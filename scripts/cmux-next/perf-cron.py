@@ -422,7 +422,12 @@ PARTS = [
     # Infinite items (scripts/measure/infinite-items.py, CMUX-571): a release acpmux and headless cmux-tui with 10, 100
     # and 1,000 workspaces (a terminal tab and an agent chat each) through simulated days; memory vs empty, idle CPU
     # and growth per day, the rows behind goal infinite-items-flat in cmuxterm-hq's NOW.
-    {"name": "infinite-items", "where": "linux", "kind": "webui", "needs": "infinite-items", "feeds_goal": "infinite-items-flat"},
+    # build_seconds: the cap of its two build runs. The Linux job has no Rust cache, and on 2026-11-29 (run
+    # 46295522453, cmux-gcp-perf-jit-x64) the cold musl build outlasted its own 1800 s and the suite's 1800 s behind
+    # it (the suite builds what the build left), so the product arm left no rows and the part failed after 7184 s; the
+    # third run finished the build about 18 minutes in, some 78 minutes of building in all.
+    {"name": "infinite-items", "where": "linux", "kind": "webui", "needs": "infinite-items", "feeds_goal": "infinite-items-flat",
+     "build_seconds": 5400},
     # A 1,000,000-event chat (webviews/bench/million-event-chat.bench.ts, CMUX-571, cmux#37713): the pane client's open,
     # one older page and its heap, for long turns and for 4-record turns. Its own part (about 2 minutes).
     {"name": "web-ui-million", "where": "linux", "kind": "webui", "needs": "web-ui-million"},
@@ -1480,8 +1485,8 @@ def linux_bench_runs(root, part="diff-viewer"):
         script = os.path.join(root, CHAT_SEARCH)
         return {"build": (["bash", script, "build-only"], root or ".", {}), "suite": (["bash", script], root or ".", {})}
     if part == "infinite-items":
-        # The release build first, in a run of its own: each run has its own 30-minute cap (linux_run_seconds) and the
-        # linux job's cap covers both (linux_job_minutes). A cold build of acpmux, cmux-tui and its Zig terminal engine
+        # The release build first, in a run of its own: each run has its own cap (linux_run_seconds: 30 minutes, the
+        # builds the part's build_seconds) and the linux job's cap covers them all (linux_job_minutes). A cold build of acpmux, cmux-tui and its Zig terminal engine
         # outlasted 38 minutes on a 4-vCPU runner (2026-11-17); its leg runs on the one cmux-linux label like the others.
         # The suite's build is then a no-op; its rows are the part's (a webui part keeps the last run's).
         # all-live: the same 1,000 items with lazy start off (every shell started at once), in a run of its own after
@@ -4515,9 +4520,25 @@ LINUX_RUN_TIMEOUT_S = 1800
 LINUX_SETUP_MINUTES = 10
 
 
-def linux_run_seconds(part):
-    """The cap of each of a Linux part's bench runs (pure): its run_seconds, else LINUX_RUN_TIMEOUT_S."""
-    return int(PART_BY_NAME[part].get("run_seconds") or LINUX_RUN_TIMEOUT_S)
+def linux_run_seconds(part, run=None):
+    """The cap of each of a Linux part's bench runs (pure): its run_seconds, else LINUX_RUN_TIMEOUT_S. A build run
+    (named "build" or "...-build") of a part with build_seconds has that cap instead."""
+    spec = PART_BY_NAME[part]
+    if run and (run == "build" or run.endswith("-build")) and spec.get("build_seconds"):
+        return int(spec["build_seconds"])
+    return int(spec.get("run_seconds") or LINUX_RUN_TIMEOUT_S)
+
+
+def linux_failed_why(runs, exits, rows_run, has_rows):
+    """Why a Linux part failed, as one line naming the failing operation (pure): the runs that did not exit 0, in the
+    order they ran, and the row run that left no rows. It is the last line of the result's tail, which record_part
+    stores as the part's reason: before it, the reason was whatever the last run printed last, and a part whose build
+    and product arm both timed out showed a later arm's progress line ("N=1000 day 1 ...", cmux#24569)."""
+    bad = [f"{name}: exit {exits[name]}" for name in runs if name in exits and exits[name] != 0]
+    out = []
+    if rows_run and not has_rows:
+        out.append(f"{rows_run} left no rows")
+    return "failed: " + "; ".join(out + bad or ["no run failed and no reason was recorded"])
 
 
 def linux_job_minutes(part):
@@ -4527,7 +4548,7 @@ def linux_job_minutes(part):
     starting a round at GOD_PAIRED_DEADLINE_S after the first, and a round may then run GOD_PAIRED_ROUND_TIMEOUT_S more;
     the part's other runs follow them."""
     runs = linux_bench_runs("", part)
-    benches = sum(linux_run_seconds(part) for name in runs if name != "paired")
+    benches = sum(linux_run_seconds(part, name) for name in runs if name != "paired")
     if "paired" in runs:
         benches += GOD_PAIRED_PANE_BUILD_S + GOD_PAIRED_DEADLINE_S + GOD_PAIRED_ROUND_TIMEOUT_S
     return LINUX_SETUP_MINUTES + -(-benches // 60)
@@ -4734,7 +4755,10 @@ def plan(o):
     if d.get("linux_parts") and state.get("current"):
         cur = state["current"]
         starved = linux_starved(state, d["linux_parts"], t)
-        runners, linux_request, waiting = linux_picks(cur, d["linux_parts"], t, bool(getattr(o, "linux_controller", False)),
+        # A part that waits for a run of its own is not routed again (linux_route would count an unanswered request).
+        detached = [p for p in linux_detached_parts(cur) if p in d["linux_parts"]]
+        runners, linux_request, waiting = linux_picks(cur, [p for p in d["linux_parts"] if p not in detached], t,
+                                                      bool(getattr(o, "linux_controller", False)),
                                                       commit_has(d["sha"], LINUX_SCRIPT), starved)
         for part in sorted(starved & set(runners)):
             print(f"perf-cron: Linux part {part}: no rows stored for {LINUX_STARVED_HOURS} h; on the runner, not asked of "
@@ -4743,9 +4767,21 @@ def plan(o):
             print(f"perf-cron: Linux part {part}: its request to the build controller waits for an answer")
         if linux_request:
             print(f"perf-cron: Linux part {linux_request}: asked of the build controller")
+        for part in detached:
+            print(f"perf-cron: Linux part {part}: its own run's result is awaited")
+        runners, detach = linux_detach(cur, runners, t)
+        for part in detach:
+            print(f"perf-cron: Linux part {part}: its job may take {linux_job_minutes(part)} minutes (over "
+                  f"{LINUX_DETACH_OVER_MINUTES}); the report starts it in a run of its own, not on this tick's linux job")
         if runners != d["linux_parts"]:
             d["reason"] += (f"; Linux: {', '.join(runners) or 'none'} on the runners, {linux_request or 'none'} asked of "
                             f"the controller, {len(waiting)} waiting for its answer")
+            if detach or detached:
+                d["reason"] += f", {', '.join([*detach, *detached])} in a run of its own"
+        for requested in detach:
+            cur.setdefault("configs", {})[requested] = part_config(requested)
+        # Like a request in its answer window: nothing else runs the part, and the wait is a yield.
+        waiting = [*waiting, *detach, *detached]
     side_request = ""
     if not linux_request and not runners and not waiting:
         side_request = side_linux_pick(state, tip, t, bool(getattr(o, "linux_controller", False)),
@@ -5230,7 +5266,7 @@ def cmd_run_linux_part(o):
     part = getattr(o, "part", "diff-viewer")
     runs = linux_bench_runs(ROOT, part)
     report, tail, ok = {}, [], True
-    load = {}
+    load, exits, rows_run, has_rows = {}, {}, None, True
     if part in GHOSTTY_PARTS:
         env, tail = prepare_ghostty(ROOT, env)
     for name, (argv, cwd, extra) in runs.items():
@@ -5242,10 +5278,11 @@ def cmd_run_linux_part(o):
             tail += [line, f"paired: {len(report['paired']['rounds'])} rounds, {report['paired']['stopped']}"]
             continue
         before = host_contention() if part != "web-ui" else []
-        stdout, stderr, code = run_capped(argv, cwd, {**env, **extra}, linux_run_seconds(part))
+        stdout, stderr, code = run_capped(argv, cwd, {**env, **extra}, linux_run_seconds(part, name))
         value = last_json_object(stdout) if code is not None else None
         if code is None:
-            code = f"timeout ({linux_run_seconds(part)} s)"
+            code = f"timeout ({linux_run_seconds(part, name)} s)"
+        exits[name] = code
         # A script that prints its error to stdout (no stderr) still shows it.
         tail += [f"{name}: exit {code}"] + (stderr.strip() or (stdout if code != 0 else "")).splitlines()[-10:]
         if before:
@@ -5282,10 +5319,13 @@ def cmd_run_linux_part(o):
             # says so in the tail, not a failed part that drops the product arm's rows.
             if name == next(n for n in runs if n not in ("build", "paired")):
                 ok = isinstance(value, dict) and bool(value.get("rows"))
+                rows_run, has_rows = name, ok
             elif name != "build" and not (isinstance(value, dict) and value.get("rows")):
                 report["incomplete"] = (report.get("incomplete") or []) + [f"{name}: no rows (exit {code})"]
         elif code != 0 or value is None:
             ok = False
+            if code == 0:
+                exits[name] = "0 with no JSON result"
         else:
             report[name] = value
     if PART_BY_NAME[part]["kind"] == "webui":
@@ -5295,6 +5335,8 @@ def cmd_run_linux_part(o):
         report["bench_versions"] = diff_bench_versions(ROOT)
         report["load"] = load
     json.dump(report, open(os.path.join(o.out, "report.json"), "w"), indent=1)
+    if not ok:
+        tail.append(linux_failed_why(runs, exits, rows_run, has_rows))
     result = {"state": "done" if ok else "failed", "seconds": round(time.monotonic() - started), "tail": tail[-40:],
               "worker": o.runner_class}
     json.dump(result, open(os.path.join(o.out, "result.json"), "w"), indent=1)
@@ -5723,6 +5765,12 @@ def report(o, t=None):
     cur = state.get("current")
     fleet_done = False
     before_names = sorted(r["name"] for r in state.get("regressions") or [])
+    detached_lost = {}
+    if linux_detached_parts(cur):
+        found, detached_lost, kept = linux_detached_results(o.repo, cur, getattr(o, "linux_runner", ""), t,
+                                                            tempfile.mkdtemp(prefix="perf-cron-linux-detached-"))
+        o.result = [*o.result, *found]
+        changed = changed or kept
     for spec in o.result:
         part, _, part_dir = spec.partition("=")
         part_dir = linux_result_dir(part_dir, part, o.result)
@@ -5736,7 +5784,9 @@ def report(o, t=None):
             with open(path) as f:
                 result = json.load(f)
         except (OSError, ValueError):
-            result = missing_result(part_dir, part, getattr(o, "linux_job", ""), getattr(o, "linux_download", ""))
+            # A detached part's own run left none (linux_detached_results), else this tick's job did.
+            result = detached_lost.get(part) or missing_result(part_dir, part, getattr(o, "linux_job", ""),
+                                                               getattr(o, "linux_download", ""))
         if result is None and not is_linux_part(part):
             # The fleet check said no: no attempt, but the wait does not count against ABANDON_HOURS, the issue
             # says when the bench host is gone from the controller, and a host it found offline is not pinned.
@@ -5990,6 +6040,142 @@ LINUX_STARVED_HOURS = 24
 def linux_answer_minutes(part):
     """How long a Linux part's request may go unanswered before it counts as such (pure)."""
     return linux_job_minutes(part) + LINUX_ANSWER_SLACK_MINUTES
+
+
+# A Linux part whose job cap (linux_job_minutes) is over this runs in a run of its own, outside the tick
+# (linux_detaches). The tick's report job needs its linux job, and the workflow's ticks share one concurrency group
+# (the plan reads the state and the report writes it in one run), so a part on the tick's linux job kept the tick
+# open and the next one pending: no Mac part was asked for and no controller result was stored until it ended, and
+# GitHub keeps one pending run a group, so a newer result run replaces an older one. 2026-11-29 (cmux#24569): ticks
+# were open 101, 145, 94 and 131 minutes on infinite-items (run 46295522453: every other Linux part was done 13
+# minutes in, the tick stayed open 18:29Z to 20:41Z; the memory-agents result run 46298268079 of 18:59Z waited 102
+# minutes behind it, and the pending run 46297049374 was cancelled) and 59 minutes on web-ui-god; every other tick
+# took 0 to 7 minutes. The plan keeps such a part in cur['linux_detached'], the report job starts this workflow for
+# it with linux_matrix (start_linux_detached; that run holds no tick and plans nothing) and a later tick's report
+# reads its result artifact by name (linux_detached_results), so no result depends on a dispatch that can be replaced.
+LINUX_DETACH_OVER_MINUTES = 90
+LINUX_DETACHED_ARTIFACT = "perf-cron-linux-detached"
+
+
+def linux_detaches(part):
+    """Whether a Linux part the runner takes runs in its own run instead of the tick's linux job (pure)."""
+    return linux_job_minutes(part) > LINUX_DETACH_OVER_MINUTES
+
+
+def linux_detached_artifact(sha, part):
+    """The artifact a detached Linux part's run uploads (pure; the workflow's linux job builds the same name): it
+    carries no run id, so a later tick finds it."""
+    return f"{LINUX_DETACHED_ARTIFACT}-{sha}-{part}"
+
+
+def linux_detached_parts(cur):
+    """The Linux parts of the measurement that wait for a run of their own (pure)."""
+    held = cur.get("linux_detached") if isinstance(cur, dict) else None
+    return sorted(p for p, e in held.items() if isinstance(e, dict)) if isinstance(held, dict) else []
+
+
+def linux_detach(cur, runners, t):
+    """Split the plan's runner parts (pure but for CUR): (the tick's linux matrix, the parts that go to a run of their
+    own). The latter are kept in cur['linux_detached'] with when they were picked; the report job starts their runs."""
+    out = [p for p in runners if linux_detaches(p)]
+    for part in out:
+        cur.setdefault("linux_detached", {})[part] = {"asked_at": iso(t)}
+    return [p for p in runners if p not in out], out
+
+
+def start_linux_detached(repo, sha, part, runner):
+    """Start this workflow for one Linux part at SHA on RUNNER, outside the tick (the report job: actions: write)."""
+    gh_request(f"/repos/{repo}/actions/workflows/{os.path.basename(STATE_WORKFLOW)}/dispatches", "POST",
+               {"ref": STATE_BRANCH, "inputs": {"linux_matrix": linux_matrix([part]), "linux_sha": sha,
+                                                "linux_runner": runner}})
+
+
+def fetch_linux_detached(repo, sha, part, since, out_dir):
+    """Download the result a detached Linux part's run uploaded after SINCE into OUT_DIR; True when there is one. Only
+    an artifact of this workflow on the measured branch counts (untrusted_state_artifact), newest first."""
+    env_id = os.environ.get("GITHUB_REPOSITORY_ID", "")
+    repo_id = int(env_id) if env_id.isdigit() and os.environ.get("GITHUB_REPOSITORY") == repo \
+        else gh_request(f"/repos/{repo}").get("id")
+    runs = {}
+
+    def run_of(run_id):
+        if run_id not in runs:
+            try:
+                runs[run_id] = gh_request(f"/repos/{repo}/actions/runs/{int(run_id)}")
+            except (TypeError, ValueError, urllib.error.HTTPError):
+                runs[run_id] = None
+        return runs[run_id]
+    name = linux_detached_artifact(sha, part)
+    found = gh_request(f"/repos/{repo}/actions/artifacts?name={name}&per_page=20").get("artifacts", [])
+    for a in sorted(found, key=lambda a: a.get("created_at") or "", reverse=True):
+        made = parse_started(a.get("created_at"))
+        if a.get("expired") or a.get("name") != name or not made or (since and made < since):
+            continue
+        why = untrusted_state_artifact(a, repo_id, run_of)
+        if why:
+            print(f"perf-cron: Linux part {part}: artifact {a.get('id')} skipped: {why}")
+            continue
+        os.makedirs(out_dir, exist_ok=True)
+        zipfile.ZipFile(io.BytesIO(download_redirected(a["archive_download_url"]))).extractall(out_dir)
+        print(f"perf-cron: Linux part {part}: the result of its own run {(a.get('workflow_run') or {}).get('id')} "
+              f"(artifact {a.get('id')}, {a.get('created_at')})")
+        return True
+    return False
+
+
+def linux_detached_results(repo, cur, runner, t, out_root, start=None, fetch=None):
+    """The report's side of the detached Linux parts (keeps cur['linux_detached']): starts the run of each part the
+    plan picked (run_at), reads the result of each started one, and gives up on one with no result
+    linux_answer_minutes after its start. Returns (specs, lost, changed): SPECS are report --result values of the
+    results read, LOST maps a part given up on to the failure to record (it names "runner left no result", so it runs
+    once more first, as a runner of the tick that left none), CHANGED says the state has to be saved. A refused call
+    (GitHub's rate limit, no token) leaves the part as it is for the next tick; a part that was never started within
+    its window goes back to the plan unrecorded."""
+    held = cur.get("linux_detached") if isinstance(cur, dict) and isinstance(cur.get("linux_detached"), dict) else {}
+    specs, lost, changed = [], {}, False
+    start, fetch = start or start_linux_detached, fetch or fetch_linux_detached
+    for part in sorted(held):
+        e = held[part]
+        if not isinstance(e, dict) or part not in PART_BY_NAME or part not in (cur.get("parts_todo") or []):
+            held.pop(part)  # stored by another route meanwhile, or not a part any more
+            changed = True
+            continue
+        asked, ran = parse_started(e.get("asked_at")), parse_started(e.get("run_at"))
+        try:
+            if not ran and runner and repo:
+                start(repo, cur["sha"], part, runner)
+                e["run_at"] = iso(t)
+                changed = True
+                print(f"perf-cron: Linux part {part}: started in a run of its own (cap {linux_job_minutes(part)} "
+                      "minutes; this tick does not wait for it)")
+                continue
+            if ran:
+                part_dir = os.path.join(out_root, part)
+                if fetch(repo, cur["sha"], part, ran, part_dir):
+                    specs.append(f"{part}={part_dir}")
+                    held.pop(part)
+                    changed = True
+                    continue
+        except (RateLimited, urllib.error.URLError, OSError, ValueError, KeyError, zipfile.BadZipFile) as error:
+            print(f"perf-cron: Linux part {part}: its own run was not {'read' if ran else 'started'} this tick "
+                  f"({type(error).__name__}: {error}); the next tick tries again")
+        since = ran or asked
+        if not since or (t - since).total_seconds() >= linux_answer_minutes(part) * 60:
+            held.pop(part)
+            changed = True
+            if ran:
+                part_dir = os.path.join(out_root, part)
+                specs.append(f"{part}={part_dir}")
+                lost[part] = {"state": "failed", "no_result": True, "tail": [
+                    f"perf cron: the {part} runner left no result (its own run, started {iso(ran)}, uploaded none "
+                    f"within {linux_answer_minutes(part)} minutes: a setup step failed, it hit its "
+                    f"{linux_job_minutes(part)}-minute timeout, it lost its runner or it never got one)"]}
+            else:
+                print(f"perf-cron: Linux part {part}: no run of its own was started in {linux_answer_minutes(part)} "
+                      "minutes; the plan picks it again")
+    if isinstance(cur, dict) and not held:
+        cur.pop("linux_detached", None)
+    return specs, lost, changed
 
 
 def linux_route(cur, part, t, controller, has_script):
@@ -6510,6 +6696,8 @@ def main(argv=None):
                    help="the linux matrix job's result (needs.linux.result): why a Linux part left no result.json")
     s.add_argument("--linux-download", default="",
                    help="the outcome of the report's download of the Linux parts' artifacts (not success: one attempt)")
+    s.add_argument("--linux-runner", default="",
+                   help="the plan's linux_runner: the label a Linux part's own run takes (start_linux_detached)")
     s.add_argument("--finish", action="store_true", help="finish a measurement whose parts all ran")
     s.add_argument("--issues", action="store_true", help="open, update or close the regression issue")
     s.add_argument("--output")

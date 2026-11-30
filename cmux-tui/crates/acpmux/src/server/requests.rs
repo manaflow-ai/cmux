@@ -2048,10 +2048,8 @@ async fn dispatch_method(
                     &params,
                 )),
             };
-            // A time watch's wake names its due time (`hub/cold_wake.rs` `due_wake`). Stamped on
-            // the provenance just built: a watch a chat set on itself sends with none, and only
-            // the note-to-itself arm above makes one (lane VM, 2026-11-29: every 2 h wake of a
-            // self-set watch came with no `dueAt` and opened a 174 to 300 s cold batch).
+            // A time watch's wake names its due time (`hub/cold_wake.rs` `due_wake`), after the
+            // match: a self-set watch's note to itself is made there.
             let provenance = crate::hub::cold_wake::stamp_due(provenance, &params);
             // A named sender whose send matched this host's sender token is `verified` by it
             // (`sender_token::label`). A label only: nothing above (the person, the owner's
@@ -2832,8 +2830,9 @@ async fn dispatch_method(
             if params.get("refresh").and_then(Value::as_bool).unwrap_or(false) {
                 hub.refresh_models().await;
             } else {
-                // An old live list is probed again behind this answer (`hub/live_ages.rs`).
+                // Old or changed-binary/auth lists are probed again behind this answer.
                 hub.revalidate_live_models().await;
+                hub.revalidate_acp_models().await;
             }
             let mut cat = hub.models_catalog().await;
             super::models_fanout::add_peer_harnesses(hub, conn.origin, &params, &mut cat).await;
