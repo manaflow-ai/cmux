@@ -4050,35 +4050,37 @@ async fn auto_placement_takes_a_running_name_only_with_reuse_here_or_on_a_peer()
     tokio::spawn(acpmux::server::serve_unix(a.clone(), l));
     let cli = acpmux::client::Client::connect(&sock).await.unwrap();
 
-    let here = resolve(&cli, "agent", Some("near"), false, false, false, &[], false)
+    let here = resolve(&cli, "agent", Some("near"), false, false, false, &[], None, false)
         .await
         .unwrap_err()
         .to_string();
     assert!(here.contains("already runs on this machine") && here.contains("--reuse"), "{here}");
     assert_eq!(
-        resolve(&cli, "agent", Some("near"), true, false, false, &[], false).await.unwrap(),
+        resolve(&cli, "agent", Some("near"), true, false, false, &[], None, false).await.unwrap(),
         None
     );
-    let there = resolve(&cli, "agent", Some("far"), false, false, false, &[], false)
+    let there = resolve(&cli, "agent", Some("far"), false, false, false, &[], None, false)
         .await
         .unwrap_err()
         .to_string();
     assert!(there.contains("already runs on b"), "{there}");
     assert_eq!(
-        resolve(&cli, "agent", Some("far"), true, false, false, &[], false)
+        resolve(&cli, "agent", Some("far"), true, false, false, &[], None, false)
             .await
             .unwrap()
             .as_deref(),
         Some("b")
     );
     // On two machines: not guessed at, even with --reuse.
-    let two = resolve(&cli, "agent", Some("both"), true, false, false, &[], false)
+    let two = resolve(&cli, "agent", Some("both"), true, false, false, &[], None, false)
         .await
         .unwrap_err()
         .to_string();
     assert!(two.contains("this machine, b") && two.contains("--machine"), "{two}");
     // A new name goes to the pick (which a busy test machine may refuse).
-    if let Err(e) = resolve(&cli, "agent", Some("fresh"), false, false, false, &[], false).await {
+    if let Err(e) =
+        resolve(&cli, "agent", Some("fresh"), false, false, false, &[], None, false).await
+    {
         let e = e.to_string();
         assert!(!e.contains("runs on") && !e.contains("--reuse"), "{e}");
     }
