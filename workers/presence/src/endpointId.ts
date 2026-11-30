@@ -58,3 +58,6 @@ function base32ToHex(value: string): string | null {
   if ((accumulator & ((1 << bits) - 1)) !== 0) return null;
   return hex;
 }
+
+// DO NOT MERGE: a planted type error proving compile-ts refuses it (cmux#70358).
+export const plantedTypeError: number = "not a number";
