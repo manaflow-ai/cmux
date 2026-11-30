@@ -124,7 +124,8 @@ public final class PerfProbes {
         started.removeAll()
     }
 
-    /// A gated method other than `perf.hangs`: refused while off, else its probe's answer.
+    /// A gated method other than `perf.hangs`: refused while off, else its probe's answer. The router answers
+    /// `perf.record` off the main actor (``methods()``); this path is for direct callers.
     public func handle(_ name: String, _ params: [String: JSONValue]) throws -> JSONValue {
         try gate.requireEnabled(for: name)
         if name == PerfRecord.method { return try record.handle(params) }

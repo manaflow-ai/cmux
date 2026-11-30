@@ -153,7 +153,7 @@ public nonisolated struct Signposter: Sendable {
         case .committed:
             signposter.endInterval(name.staticName, interval.state)
             if let id = interval.metricKitID { mirror.end(name, id: id) }
-        tally.end(name, startNanos: interval.tallyStart, detail: interval.tallyDetail)
+            tally.end(name, startNanos: interval.tallyStart, detail: interval.tallyDetail)
         case .missed:
             signposter.endInterval(name.staticName, interval.state, "commit=missed")
         }
@@ -174,7 +174,7 @@ public nonisolated struct Signposter: Sendable {
         case .committed:
             signposter.endInterval(name.staticName, interval.state, "target=\(scrollTarget.rawValue, privacy: .public)")
             if let id = interval.metricKitID { mirror.end(name, id: id) }
-        tally.end(name, startNanos: interval.tallyStart, detail: interval.tallyDetail)
+            tally.end(name, startNanos: interval.tallyStart, detail: interval.tallyDetail)
         case .missed:
             signposter.endInterval(name.staticName, interval.state, "commit=missed target=\(scrollTarget.rawValue, privacy: .public)")
         }
