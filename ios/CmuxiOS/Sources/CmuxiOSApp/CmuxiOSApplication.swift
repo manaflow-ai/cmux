@@ -1,8 +1,4 @@
 public import CmuxChiefVoiceCore
-import CmuxHomeCore
-#if canImport(CmuxMobileFFI)
-import CmuxMobileFFI
-#endif
 public import UIKit
 
 /// Entry points the app target's thin `@main` delegate calls.
@@ -15,19 +11,7 @@ public enum CmuxiOSApplication {
 
     /// Call from `application(_:didFinishLaunchingWithOptions:)` so the
     /// notification delegate exists before a cold-start banner tap arrives.
-    public static func prepare() {
-        installHomeRules()
-        _ = container
-    }
-
-    /// CmuxHomeCore's chat rules (thought headlines, the Chiefs that answer) ask cmux-mobile-ffi's
-    /// `homeJson`, the Rust the Mac asks through `cmux_home_call`. Before the first mobile-ffi pin the
-    /// app links no CmuxMobileFFI and the rules answer nothing (no thought narration).
-    private static func installHomeRules() {
-        #if canImport(CmuxMobileFFI)
-        HomeChatRules.install { op, json in try homeJson(operation: op, request: json) }
-        #endif
-    }
+    public static func prepare() { _ = container }
 
     public static func didRegisterForRemoteNotifications(deviceToken: Data) {
         Task { await container.push.didRegister(token: deviceToken) }

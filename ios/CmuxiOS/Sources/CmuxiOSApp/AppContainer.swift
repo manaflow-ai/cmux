@@ -6,6 +6,9 @@ import CmuxiOSAuth
 import CmuxiOSIdentity
 import CmuxiOSPush
 import CmuxMobileSupport
+#if canImport(CmuxMobileFFI)
+import CmuxMobileFFI
+#endif
 import Foundation
 import OSLog
 import UIKit
@@ -186,7 +189,7 @@ final class AppContainer {
         dropHome()
         homeKey = key
         let source = makeHomeSource(server: server, account: account)
-        let store = HomeStore(source: source, blobCacheDirectory: HomeStore.defaultBlobCacheDirectory)  // the app's own attachment folder, which this store owns
+        let store = HomeStore(source: source, rules: Self.homeRules, blobCacheDirectory: HomeStore.defaultBlobCacheDirectory)  // the app's own attachment folder, which this store owns
         store.start()
         home = store
         chiefBrain = (source as? any HomeChiefBrainControlling).map { HomeChiefBrainModel(control: $0) }
@@ -204,7 +207,7 @@ final class AppContainer {
         switch server {
         case .hosted:
             // No API origin configured: fail closed with the mock, never a fallback origin.
-            guard let base = Self.cloudAPIBaseURL() else { return MockHomeSource() }
+            guard let base = Self.cloudAPIBaseURL() else { return MockHomeSource(rules: Self.homeRules) }
             let coordinator = auth.coordinator
             let bearer = StackHomeBearer { forceRefresh in
                 if forceRefresh { return try await coordinator.forceRefreshAccessToken() }
@@ -220,15 +223,26 @@ final class AppContainer {
         return source
     }
 
+    /// CmuxHomeCore's chat rules (thought headlines, the Chiefs that answer) over cmux-mobile-ffi's
+    /// `homeJson`, the Rust the Mac asks through `cmux_home_call`. Before the first mobile-ffi pin the
+    /// app links no CmuxMobileFFI and the rules answer nothing (no thought narration).
+    private static var homeRules: HomeChatRules {
+        #if canImport(CmuxMobileFFI)
+        HomeChatRules { op, json in try homeJson(operation: op, request: json) }
+        #else
+        .none
+        #endif
+    }
+
     /// The DEBUG mock owner; `CMUX_IOS_PREVIEW_CHIEF_OFF=1` gives it a Hosted
     /// Chief whose brain is off, so Home shows the Chief card (simulator screenshots).
     private static func previewMock() -> MockHomeSource {
         #if DEBUG
         if ProcessInfo.processInfo.environment["CMUX_IOS_PREVIEW_CHIEF_OFF"] == "1" {
-            return MockHomeSource(options: .init(hostedChiefBrain: false))
+            return MockHomeSource(options: .init(hostedChiefBrain: false), rules: homeRules)
         }
         #endif
-        return MockHomeSource()
+        return MockHomeSource(rules: homeRules)
     }
 
     /// Stops Home and closes its sockets.

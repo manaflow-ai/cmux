@@ -9,7 +9,7 @@ public import Foundation
 /// two Chiefs cannot loop (the owner's turn budget also stops them).
 ///
 /// ```swift
-/// let who = HomeChatRules.chiefResponders(.auto, among: summary.participants, author: me, mentioned: [release])
+/// let who = rules.chiefResponders(.auto, among: summary.participants, author: me, mentioned: [release])
 /// ```
 public enum ChiefReplyPolicy: String, Hashable, Sendable, Codable, CaseIterable {
     /// With one person and one Chief, the Chief answers every message; with more, only a mention or a reply.

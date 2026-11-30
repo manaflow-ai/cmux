@@ -3,14 +3,14 @@ import Foundation
 import os
 #endif
 
-/// `cmux-home-rules-call` (cmux-home-rules `src/bin`) as ``HomeChatRules``' caller when no app installed
-/// one: the package tests' Rust, one long-lived process, a line per request and per answer.
+/// `cmux-home-rules-call` (cmux-home-rules `src/bin`) as ``HomeChatRules``' caller when no app hands one in:
+/// the package tests' Rust, one long-lived process per caller, a line per request and per answer.
 enum HomeRulesProcess {
-    static func fallback() -> HomeChatRules.Caller? {
+    static func caller() -> HomeChatRules.Caller? {
         #if os(macOS) || os(Linux)
         guard let path = binary() else {
             FileHandle.standardError.write(Data(
-                "HomeChatRules: no caller installed and no cmux-home-rules-call (cargo build -p cmux-home-rules --bin cmux-home-rules-call, or set CMUX_HOME_RULES_CALL)\n".utf8))
+                "HomeChatRules: no caller given and no cmux-home-rules-call (cargo build -p cmux-home-rules --bin cmux-home-rules-call, or set CMUX_HOME_RULES_CALL)\n".utf8))
             return nil
         }
         let pipe = OSAllocatedUnfairLock(uncheckedState: Pipe(path: path))
