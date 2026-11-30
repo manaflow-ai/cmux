@@ -39,7 +39,7 @@ pub static ACTIONS: &[Action] = &[
         id: "newCloudMachine",
         group: GROUP,
         title: t("ActionCatalog", "action.newCloudMachine", "New Cloud Machine…"),
-        description: Some("Creates a Cloud machine; returns machine_id, title, status and target once the server has it. After 30 s it answers pending: true and the create goes on: check `cmux cloud list-machines` before another. Options: --provider gcp|own-host|freestyle (omission keeps the server default), --size small|medium|large|xlarge, --name, --persistent (no idle pause), --bootstrap-script FILE (--bootstrap lane for a lane host), --machine-config FILE (a .cmux/machine.toml), --environment ID|NAME (boot in that Cloud environment), answering bootstrap, machine_config and enrollment. An agent's create may ask the person first."),
+        description: Some("Creates a Cloud machine; returns machine_id, title, status and target once the server has it. After 30 s it answers pending: true and the create goes on: check `cmux cloud list-machines` before another. Options: --provider gcp|own-host|freestyle (omission keeps the server default), --size small|medium|large|xlarge or any VCPUxGIB (6x12, 32x64: whole vCPUs and GiB the plan covers; 1 vCPU is made at the 2 vCPU floor), --name, --persistent (no idle pause), --bootstrap-script FILE (--bootstrap lane for a lane host), --machine-config FILE (a .cmux/machine.toml), --environment ID|NAME (boot in that Cloud environment), answering bootstrap, machine_config and enrollment. An agent's create may ask the person first."),
         keywords: &["vm", "remote", "create"],
         category: "cloud",
         symbol: "server.rack",
