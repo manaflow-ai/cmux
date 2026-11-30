@@ -6,10 +6,12 @@ import { afterEach, expect, test } from "bun:test";
 import { Activity, act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { Popover } from "./Popover";
-import { Menu, MenuButton, MenuItem, MenuPopup } from "./Menu";
-import { SurfaceHidden } from "./surfaceHidden";
 import { settleReact } from "../../test/support/domTeardown";
+import { importWithDom } from "../../test/support/importWithDom";
+
+const { Popover } = await importWithDom(() => import("./Popover"));
+const { Menu, MenuButton, MenuItem, MenuPopup } = await importWithDom(() => import("./Menu"));
+const { SurfaceHidden } = await importWithDom(() => import("./surfaceHidden"));
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -104,7 +106,7 @@ test("an open popover on a page another covers disappears with it and comes back
             closes.push(next);
             setOpen(next);
           }}
-          anchor={() => doc.getElementById("chip")}
+          anchor={{ getBoundingClientRect: () => doc.getElementById("chip")!.getBoundingClientRect() }}
           label="Models"
         >
           <div id="menu-body">Antigravity not installed</div>
@@ -142,7 +144,7 @@ test("an open menu on a page another covers disappears with it and comes back cl
         <Menu open={open} onOpenChange={setOpen}>
           <MenuButton>More</MenuButton>
           <MenuPopup>
-            <MenuItem onClick={() => {}}>
+            <MenuItem onSelect={() => {}}>
               <span id="menu-row">Install…</span>
             </MenuItem>
           </MenuPopup>
