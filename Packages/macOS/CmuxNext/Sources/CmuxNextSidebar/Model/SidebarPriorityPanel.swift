@@ -96,10 +96,14 @@ public nonisolated struct SidebarPriorityPanel: Hashable, Sendable {
 
     /// The Archived fold at the bottom of the rows: archived chats, folded by default.
     public var archived: SidebarArchivedChats
+    /// Running chats no row lists (ephemeral one-shots and agent-started lanes, acpmux's `requiresOpen`): one
+    /// "N running in background" row under the rows, never a row each (Leo, 2026-11-30: "if it was going to go get
+    /// sent down anyways why bother flickering the top"). 0: no row.
+    public var background: Int
 
     public init(entries: [SidebarPriorityEntry], shown: Bool = true, collapsed: Bool = false, shortcut: String? = nil,
                 filters: SidebarPriorityFilterBar? = nil, statusWords: Bool = false,
-                archived: SidebarArchivedChats = SidebarArchivedChats()) {
+                archived: SidebarArchivedChats = SidebarArchivedChats(), background: Int = 0) {
         self.entries = entries
         self.shown = shown
         self.collapsed = collapsed
@@ -107,6 +111,7 @@ public nonisolated struct SidebarPriorityPanel: Hashable, Sendable {
         self.filters = filters
         self.statusWords = statusWords
         self.archived = archived
+        self.background = background
     }
 
     /// The rows that need the person (the folded header's count and the bell's dot), the ones a
