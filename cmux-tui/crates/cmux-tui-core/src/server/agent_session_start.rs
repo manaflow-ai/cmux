@@ -385,11 +385,6 @@ impl AgentSessionStarts {
         *self.starter.lock().unwrap_or_else(|e| e.into_inner()) = starter;
     }
 
-    #[cfg(test)]
-    pub(crate) fn set_agent_home(&self, pull: AgentHomePuller) {
-        *self.agent_home.lock().unwrap_or_else(|e| e.into_inner()) = Some(pull);
-    }
-
     /// Whether a start pulls the person's agent home first: only on the caller's own solo Cloud
     /// VM (never a Mac, an SSH host or a team VM, which carries no one person's home).
     pub(super) fn pulls_agent_home(&self, caller_owns_vm: bool) -> bool {

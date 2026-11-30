@@ -521,6 +521,9 @@ impl Hub {
             }
             // Before the session is published, so its first spawn already has it; memory only.
             *session.credential.lock().unwrap_or_else(|e| e.into_inner()) = credential;
+            // Kept from now on (`kept_credential.rs`): a daemon that ends before the first start
+            // carries it (cmux#57418).
+            self.keep_held_credential(&session);
             *session.fork_from.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
                 fork_from.clone();
             // In its meta too, written below: a restart before its first start forks it still.
@@ -1109,7 +1112,7 @@ impl Hub {
         }
         let current = self.opencode_ask_now(session, profile).await;
         let profile = current.as_ref().unwrap_or(profile);
-        self.record_spawn_inputs(session, profile).await;
+        self.record_spawn_inputs_if_peer_serves(session, profile).await?;
         // What the agent runs is this argv, not the creation's (`FullAccessView::of_session`). On
         // disk before the agent starts: a daemon that dies while it starts leaves a host the next
         // one judges by this argv (review 44 of #23322). Not left to the folder check's save, which

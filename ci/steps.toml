@@ -536,8 +536,8 @@ exit "$status"
 job = "linux"
 land_gate = true
 timeout = 300
-title = "Workflow shape guards (repeated keys, JIT labels, runner sizes, runs-on fallbacks, full clones, router mirror)"
-about = "no workflow repeats a key, write-token jobs lead with a JIT label, no job takes one runner size or waits on one machine through a variable, scripts keep full clones full, and the ci router's checkout mirror is registered"
+title = "Workflow shape guards (repeated keys, JIT labels, runner sizes, runs-on fallbacks, full clones, router mirror, file size)"
+about = "no workflow repeats a key, write-token jobs lead with a JIT label, no job takes one runner size or waits on one machine through a variable, scripts keep full clones full, the ci router's checkout mirror is registered, and every workflow file stays 32,000 bytes under GitHub's 512,000-byte limit on the merge commit"
 inputs = [
   ".github/workflows/**",
   ".github/actions/**",
@@ -550,12 +550,15 @@ inputs = [
   "tests/test_ci_no_shallow_dev_fetch.py",
   "tests/test_ci_linux_single_size.py",
   "tests/test_ci_no_single_size_pins.py",
+  "tests/test_ci_workflow_file_size.py",
 ]
 run = '''
 # At once: each reads the whole workflow tree (about 20 s alone); one after another they took 2.5 min.
 pids=()
+# workflow_file_size ran only in ci-guards.yml, which feat-cmux-next PRs skip, so each PR was green on its stale base
+# and the merge crossed 480,000 bytes on feat-cmux-next five times in 11-21..11-28; here it is judged on the merge commit.
 for t in workflows_have_no_repeated_keys write_token_jit_label router_checkout_mirror runs_on_values \
-         no_shallow_dev_fetch linux_single_size no_single_size_pins; do
+         no_shallow_dev_fetch linux_single_size no_single_size_pins workflow_file_size; do
   python3 "tests/test_ci_$t.py" > "$CI_TOOLS/shape-$t.log" 2>&1 &
   pids+=("$!:$t")
 done
@@ -983,6 +986,81 @@ rc=0
 # Red on a planted drifted method, pane method and param key, and on a stale allowlist entry.
 python3 -I tests/test_check_swift_acpmux_protocol.py || rc=1
 python3 -I scripts/ci/check-swift-acpmux-protocol.py || rc=1
+exit "$rc"
+'''
+
+# Transport lockstep (cmux-tui/crates/cmux-wire-lockstep): each wire protocol's manifest (cmux-tui/spec/wire/*.json,
+# printed by the protocol's own snapshot test) at this merge commit against the base's (HEAD^1). Red on a message one
+# side would send that the other never said it knows: a new name not behind a new capability, a capability whose
+# contract changed under the same id, a capability or legacy name dropped unretired, a hard version an old peer can no
+# longer decode. Leo, 2026-11-24: "of course acpmux/cmux protocols need to be able to work in lockstep with these".
+[step.wire-lockstep]
+job = "linux"
+tier = "push"
+timeout = 300
+title = "Wire protocols stay in lockstep, old against new"
+about = "every message acpmux, cmux-mobile-link or cmux-remote adds is behind a new capability negotiated in the handshake, so an old peer and a new one still talk in both directions"
+needs = ["rust"]
+inputs = [
+  "cmux-tui/spec/wire/**",
+  "cmux-tui/crates/cmux-wire-lockstep/**",
+  "cmux-tui/crates/acpmux/spec/**",
+  "cmux-tui/crates/acpmux/src/capabilities.rs",
+  "cmux-tui/crates/acpmux/src/protocol/**",
+  "cmux-tui/crates/acpmux/src/peer_*.rs",
+  "cmux-tui/crates/cmux-remote-protocol/**",
+  "cmux-tui/crates/cmux-remote/**",
+  "cmux-next-ios/rust/crates/cmux-mobile-link/**",
+  "cmux-next-ios/rust/crates/cmux-mobile-host/**",
+  "cmux-next-ios/PROTOCOL.md",
+]
+run = '''
+cd cmux-tui
+cargo test --locked -p cmux-wire-lockstep
+wire_base="$(mktemp -d)"
+cargo run --locked -q -p cmux-wire-lockstep --bin wire-lockstep-check -- --root .. --base HEAD^1 --export-base "$wire_base"
+'''
+
+# The protocols' own old-against-new tests: the new code against a peer emulated from the PR base's wire
+# manifest (exported by wire-lockstep-check), in both directions, and each manifest's snapshot test, so a stale
+# manifest is caught too. They compile acpmux, cmux-remote and cmux-mobile-link from an empty target, so the
+# step is routed only by the protocol crates themselves and runs alone: a pull request into feat-cmux-next skips
+# acpmux's full suite (cmux-tui-spec.yml acpmux-tests), and this is the one place its wire is checked on the PR.
+[step.wire-lockstep-peers]
+job = "linux"
+tier = "push"
+alone = true
+timeout = 1800
+title = "Old and new peers talk in both directions"
+about = "acpmux, cmux-remote, cmux-mobile-link and the relay frame run their new code against a peer that knows only the PR base's messages, both ways, and fail on a message the other side never listed; each protocol's wire manifest matches its code"
+needs = ["rust"]
+inputs = [
+  "cmux-tui/spec/wire/**",
+  "cmux-tui/crates/cmux-wire-lockstep/**",
+  "cmux-tui/crates/acpmux/spec/**",
+  "cmux-tui/crates/acpmux/src/capabilities.rs",
+  "cmux-tui/crates/acpmux/src/protocol/**",
+  "cmux-tui/crates/acpmux/src/peer*.rs",
+  "cmux-tui/crates/acpmux/tests/wire_lockstep.rs",
+  "cmux-tui/crates/cmux-remote-protocol/**",
+  "cmux-tui/crates/cmux-remote/**",
+  "cmux-next-ios/rust/crates/cmux-mobile-link/**",
+  "cmux-next-ios/rust/crates/cmux-mobile-host/**",
+  "cmux-tui/crates/cmux-transport/src/relay_frame.rs",
+  "cmux-tui/crates/cmux-transport/tests/wire_lockstep.rs",
+]
+run = '''
+export CMUX_WIRE_BASE_DIR="$(mktemp -d)"
+cd cmux-tui
+# Do not run peer tests against a partial export: missing base files fall back to the head.
+cargo run --locked -q -p cmux-wire-lockstep --bin wire-lockstep-check -- --root .. --base HEAD^1 --export-base "$CMUX_WIRE_BASE_DIR" || exit $?
+rc=0
+cargo test --locked -p cmux-remote-protocol --lib wire_lockstep || rc=1
+cargo test --locked -p cmux-remote --lib wire_lockstep || rc=1
+cargo test --locked -p acpmux --test wire_lockstep || rc=1
+cargo test --locked -p cmux-transport --test wire_lockstep || rc=1
+cd ../cmux-next-ios/rust
+cargo test --locked -p cmux-mobile-link --test wire_lockstep || rc=1
 exit "$rc"
 '''
 
@@ -1449,6 +1527,7 @@ inputs = [
   "scripts/cmux-next/**/*.swift",
   "scripts/cmux-next/state-roots-baseline.tsv",
   "scripts/cmux-next/classic-ids-baseline.tsv",
+  "scripts/cmux-next/classic-ids-baseline.d/*.tsv",
   "scripts/ci/new_red_only.sh",
 ]
 ignore = [
@@ -1523,6 +1602,28 @@ run = '''
 base="$(git rev-parse HEAD^1)"
 git cat-file -e "$base^{commit}"
 scripts/ci/new_red_only.sh "No new SwiftUI" -- python3 -I scripts/cmux-next/check-no-swiftui.py --base "$base" .
+'''
+
+# Leo, 2026-11-29: "this is lint level shit you would've seen block scompiles and thereforeshouldnt merge". cmux#67167
+# put a main-actor static in @Test(arguments:) and feat-cmux-next's CmuxNextAppTests did not compile for 3 h 45 min:
+# the only check that compiles a pull request's test targets (fleet test-compile) runs once at the ready-to-land
+# label, and the head that merged was pushed after it. This reads the source in seconds on every Swift test change and
+# on its landing head (land_gate).
+[step.next-test-arguments-isolation]
+job = "linux"
+timeout = 300
+title = "Test arguments read no main-actor value"
+about = "check-test-arguments-isolation.py: no @Test(arguments:) that reads a main-actor static or a default-main-actor file-scope value, the Swift 6 'expression is async' compile error of cmux#67167 (the cmux-next.yml checks step of the same name)"
+land_gate = true
+inputs = [
+  "Packages/**/Tests/**/*.swift",
+  "Packages/**/Package.swift",
+  "scripts/cmux-next/check-test-arguments-isolation.py",
+  "scripts/cmux-next/tests/test_check_test_arguments_isolation.py",
+]
+run = '''
+python3 -I scripts/cmux-next/tests/test_check_test_arguments_isolation.py
+python3 -I scripts/cmux-next/check-test-arguments-isolation.py --root .
 '''
 
 [step.next-ui-text-budget]
@@ -3658,6 +3759,7 @@ inputs = [
   "cmux-tui/crates/acpmux/src/server/account_sign_in/*",
   "cmux-tui/crates/acpmux/src/server/accounts/*",
   "cmux-tui/crates/acpmux/src/server/chats/*",
+  "cmux-tui/crates/acpmux/src/server/connections/*",
   "cmux-tui/crates/acpmux/src/server/mesh_relay/*",
   "cmux-tui/crates/acpmux/src/server/methods/*",
   "cmux-tui/crates/acpmux/src/server/outbound_queue_tests/*",
@@ -3679,6 +3781,7 @@ inputs = [
   "cmux-tui/crates/acpmux/src/subscriptions/openrouter/*",
   "cmux-tui/crates/acpmux/src/tailnet/*",
   "cmux-tui/crates/acpmux/src/test_support/*",
+  "cmux-tui/crates/acpmux/src/testdata/cmux_vm_image/*",
   "cmux-tui/crates/acpmux/src/time_breakdown/*",
   "cmux-tui/crates/acpmux/src/vault/*",
   "cmux-tui/crates/acpmux/src/vault/store/*",
@@ -4098,6 +4201,7 @@ inputs = [
   "cmux-tui/crates/cmux-tui/tests/support/*",
   "cmux-tui/crates/cmux-tui/tests/terminal_host_recovery/*",
   "cmux-tui/crates/cmux-tui/tests/ws_cloud_conversations/*",
+  "cmux-tui/persisted-formats/window-docks/*",
 ]
 run = '''
 python3 -I tests/test_ci_daemon_pr_member_steps.py

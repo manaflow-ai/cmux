@@ -702,6 +702,23 @@ class ProjectionTests(unittest.TestCase):
                                               "mode": kept, "lacks": True, "shared": False})
                 self.assertNotIn(TEAM, json.dumps(row))
 
+    def test_an_edge_no_rule_keeps_whether_the_machine_stayed_on_the_refresh_schedule(self):
+        # cmux-platform#2662: a no_rule refresh keeps the machine rechecking for 2 h; `kept` says it did.
+        for msg in ("cloud coderouter edge", "cloud platform edge"):
+            for kept in (True, False):
+                with self.subTest(msg=msg, kept=kept):
+                    row = logs.line(event({"msg": msg, "outcome": "no_rule", "machine": VM, "kept": kept}))
+                    self.assertEqual(row["log"], {"msg": msg, "outcome": "no_rule", "machine": logs.base.tag(VM),
+                                                  "kept": kept})
+                    self.assertNotIn(VM, json.dumps(row))
+
+    def test_a_stale_gateway_token_keeps_its_route_and_age_only(self):
+        # cmux-platform#2648: an expired machine token answered 503 + retry logs its route and seconds stale.
+        for route, read in (("gateway", "gateway"), ("router", "router"), ("x" * 80, "other")):
+            with self.subTest(route=route):
+                row = logs.line(event({"msg": "inference.gateway_token_stale", "route": route, "stale_s": 42}))
+                self.assertEqual(row["log"], {"msg": "inference.gateway_token_stale", "route": read, "stale_s": 42})
+
     def test_a_late_bind_line_keeps_the_agent_state_and_whether_it_was_kicked(self):
         # cmux-platform#2182: a guest unbound at 120 s is read and its stuck bind agent restarted; the line says which
         # hold it was (Noise key, restart gate, unit down) as fixed tokens, never the agent's text.
@@ -758,6 +775,18 @@ class ProjectionTests(unittest.TestCase):
         self.assertNotIn("why", odd["log"])
         self.assertNotIn("exit", odd["log"])
         self.assertNotIn("10.0.0.2", json.dumps(row))
+
+    def test_an_unresolved_edge_dns_keeps_resolv_as_link_kind_and_counts_only(self):
+        # cmux-platform#2777 adds guest.resolv (/etc/resolv.conf's link and lines) to the unresolved edge_dns row, for
+        # the vault probe's guest-DNS reds (cmuxterm-hq run 46250339872); its search words stay on the machine.
+        guest = {"resolv": "link:../run/systemd/resolve/stub-resolv.conf|nameserver 127.0.0.53|search tenant-corp.example cmux.internal|options edns0 trust-ad"}
+        row = logs.line(event({"msg": "cloud.machine.edge_dns", "machine": VM, "outcome": "unresolved", "guest": guest}))
+        self.assertEqual(row["log"]["guest"]["resolv"], {"link": "stub", "nameservers": 1, "nameserver_kinds": ["loopback"],
+                                                          "search_internal": True, "options_lines": 1})
+        self.assertNotIn("tenant-corp", json.dumps(row))
+        flat = logs.edge_dns_resolv("file|nameserver 10.0.0.2|nameserver 8.8.8.8")
+        self.assertEqual((flat["link"], flat["nameservers"], flat["nameserver_kinds"]), ("file", 2, ["private", "public"]))
+        self.assertEqual(logs.edge_dns_resolv("link:/somewhere/else")["link"], "other")
 
     def test_an_unresolved_edge_dns_keeps_guest_facts_as_counts_and_flags_only(self):
         # Production 2026-11-26 21:50Z, 22:15Z and 23:48Z: three cloud-chat auth.signed_out guests stayed unresolved
