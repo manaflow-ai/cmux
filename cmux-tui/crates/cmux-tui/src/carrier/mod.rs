@@ -122,6 +122,10 @@
 //! session's `carrier serve` child for its whole life (launch, token
 //! refresh, park, stop, the account fence) as one state machine
 //! ([`serve_machine`]), talking to the app in JSON lines ([`supervise`]).
+//! `cmux carrier supervise --shared` runs that state machine for every
+//! machine's link in one process, each line tagged with its link
+//! ([`supervise_shared`]), so the app runs one supervisor however many
+//! machines are listed.
 //!
 //! `cmux carrier supervise-hub` runs every app session's supervisor in one
 //! process, each line tagged with its session ([`supervise_hub`]): the app
@@ -180,6 +184,7 @@ mod ssh;
 mod state_root;
 mod supervise;
 mod supervise_hub;
+mod supervise_shared;
 mod supervise_wire;
 pub(crate) mod tunnel;
 mod tunnel_cli;
@@ -613,6 +618,9 @@ pub(crate) fn run(args: &[String]) -> i32 {
         return serve::run(args);
     }
     if args.first().is_some_and(|verb| verb == "supervise") {
+        if args.get(1).is_some_and(|flag| flag == "--shared") {
+            return supervise_shared::run(args);
+        }
         return supervise::run(args);
     }
     if args.first().is_some_and(|verb| verb == "supervise-hub") {
