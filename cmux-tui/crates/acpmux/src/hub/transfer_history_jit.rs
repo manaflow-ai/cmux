@@ -95,7 +95,11 @@ impl Hub {
     /// Before `_acpmux/events` reads chat `params.sessionId`: when its history waits on the
     /// source ([`Hub::transfer_history_jit`]) and the read reaches it, fetch it first. Costs one
     /// small file read for a chat whose history waits, and none for any other (no note).
-    pub(crate) async fn history_jit_before_read(self: &Arc<Self>, session: &Arc<Session>, params: &Value) {
+    pub(crate) async fn history_jit_before_read(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        params: &Value,
+    ) {
         let Some(path) = self.jit_note(&session.id) else { return };
         let Some(note) = read_json(&path) else { return };
         let Some(through) = field(&note, "throughSeq").as_u64() else { return };
@@ -167,7 +171,8 @@ impl Hub {
                 let read = json!({"transferId": field(&export, "prepareId"), "path": path,
                                   "offset": offset, "limit": super::super::MAX_PAGE});
                 let page = source.request("_acpmux/transfer_read", read);
-                let page = tokio::time::timeout(STEP_TIMEOUT, page).await.map_err(step("read"))??;
+                let page =
+                    tokio::time::timeout(STEP_TIMEOUT, page).await.map_err(step("read"))??;
                 let next = field(&page, "next")
                     .as_u64()
                     .ok_or_else(|| anyhow::anyhow!("transfer_read: no next"))?;
@@ -184,7 +189,8 @@ impl Hub {
         let finish = json!({"stageId": stage_id});
         crate::qos::off_worker(|| self.transfer_stage_finish(&finish)).map_err(rpc)?;
         let take = json!({"sessionId": id, "stageId": stage_id});
-        let arrived = crate::qos::off_worker(|| self.transfer_history(session, &take)).map_err(rpc)?;
+        let arrived =
+            crate::qos::off_worker(|| self.transfer_history(session, &take)).map_err(rpc)?;
         Ok((field(&arrived, "records").as_u64().unwrap_or(0), sent))
     }
 }

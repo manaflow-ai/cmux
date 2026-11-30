@@ -121,7 +121,9 @@ async fn history_on_demand(
     match dst.request("_acpmux/transfer_history_jit", ask).await {
         Ok(_) => Some(json!({"arrived": false, "jit": true, "throughSeq": through})),
         Err(e) => {
-            eprintln!("acpmux: the target cannot fetch the history on demand ({e:#}); it follows now");
+            eprintln!(
+                "acpmux: the target cannot fetch the history on demand ({e:#}); it follows now"
+            );
             None
         }
     }
