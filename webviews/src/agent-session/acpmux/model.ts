@@ -4456,14 +4456,7 @@ export function layoutConversation(
   // placed at its one remembered height. The visit below could only answer that height again.
   const carry = buffers?.carry;
   const carryLimit = carry
-    ? carry.begin(
-        known,
-        rows,
-        sessionId,
-        `${scale}|${gapFactor}|${wokenGapLook()}`,
-        disclosureRevision(),
-        drawsNothing,
-      )
+    ? carry.begin(known, rows, sessionId, `${scale}|${gapFactor}|${wokenGapLook()}`, disclosureRevision(), drawsNothing)
     : 0;
   const carried = carry?.at;
   const carryWindow = resizing ?? (near?.all ? near : undefined);
@@ -4477,13 +4470,12 @@ export function layoutConversation(
       ? carry.layout
       : undefined;
   const carryRows = carry?.rows;
-  if (carried && start > 0) {
-    // Kept rows keep their record only from the layout it was made for, and only the rows no change
-    // after them can reach.
-    if (previous?.layout !== carry.layout) carried.fill(0, 0, start);
-    else if (carryLimit < start) carried.fill(0, carryLimit, start);
-  }
-  const messages = new MessagePlacement(rows, previous?.layout ?? carryFrom);
+  // Kept rows keep their record only from the layout it was made for. Their edges are checked above
+  // (the last kept row that draws is placed again when the rows after it changed its edge).
+  if (carried && start > 0 && !(previous?.layout === carry.layout && previous.rows === carry.rows))
+    carried.fill(0, 0, start);
+  // The latest message is known for the layout rows are carried from, by the same rows.
+  const messages = new MessagePlacement(rows, carryFrom ?? previous?.layout);
   const { gaps, marks, tops, heights } = buffers
     ? buffers.take(keeps ? previous.layout : undefined, start, rows.length)
     : freshLayoutArrays(keeps ? previous.layout : undefined, start, rows.length);
@@ -4513,8 +4505,8 @@ export function layoutConversation(
   }
   // The last two rows with height above the current one in the layout rows are carried from: a carried
   // row's mark holds only under the same two.
-  let carryContent = -1;
-  let carryBefore = -1;
+  let carryContent = previousContent;
+  let carryBefore = beforeContent;
   let carriedRows = 0;
   let afterCarried = false;
   for (let index = start; index < rows.length; index += 1) {
@@ -4557,7 +4549,11 @@ export function layoutConversation(
       previousContent >= 0 ? rows[previousContent] : prevDrawn,
       beforeContent >= 0 ? rows[beforeContent] : undefined,
     );
-    messages.visit(row, index, previous ? previous.rows[index] : index < carryLimit ? carryRows?.[index] : undefined);
+    messages.visit(
+      row,
+      index,
+      carryFrom ? (index < carryLimit ? carryRows![index] : undefined) : previous?.rows[index],
+    );
     if (nextDrawn <= index) {
       nextDrawn = index + 1;
       while (nextDrawn < rows.length && drawsNothing(rows[nextDrawn]!)) nextDrawn += 1;
