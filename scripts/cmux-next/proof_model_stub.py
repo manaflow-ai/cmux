@@ -107,10 +107,34 @@ CLAUDE_SETTINGS_PROGRAM = "\n".join([
 ])
 
 
-def install_command(claude: bool, nonce: str, turn: dict) -> str:
+# Root's program (argv: the stub's port): Claude Code's managed settings env names the stub. A launch credential makes
+# acpmux set ANTHROPIC_BASE_URL=https://api.anthropic.com and start Claude with `--setting-sources ""`
+# (agent_credentials.rs, a setup-token or API-key login), and a Chief turn reads only project,local; managed settings
+# are read under every setting source and their env wins over the process's, so they reach every such launch. A
+# credential or helper already there would outrank the login under test, so it goes; the rest of the file stays.
+MANAGED_SETTINGS = "/etc/claude-code/managed-settings.json"
+CLAUDE_MANAGED_PROGRAM = "\n".join([
+    "import json, os, pathlib, sys",
+    f"p = pathlib.Path({MANAGED_SETTINGS!r})",
+    "c = json.loads(p.read_text()) if p.exists() else {}",
+    "c.pop('apiKeyHelper', None)",
+    "env = c.setdefault('env', {})",
+    "[env.pop(k, None) for k in ('ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN')]",
+    "env['ANTHROPIC_BASE_URL'] = 'http://127.0.0.1:' + sys.argv[1]",
+    "p.parent.mkdir(parents=True, exist_ok=True)",
+    "t = p.with_suffix('.json.new')",
+    "t.write_text(json.dumps(c, indent=2) + '\\n')",
+    "os.chmod(t, 0o644)",
+    "os.replace(t, p)",
+    f"print('managed settings base URL: http://127.0.0.1:' + sys.argv[1])",
+])
+
+
+def install_command(claude: bool, nonce: str, turn: dict, managed: bool = False) -> str:
     """One shell command for `cmux cloud exec`: write the stub and its script, start it on a free loopback port, check
     it answers with NONCE, and point the agent at it (Claude Code's settings.json ANTHROPIC_BASE_URL, or the journey's
-    Codex model provider). Its last line is "stub-ready PORT"."""
+    Codex model provider; MANAGED: also Claude Code's managed settings, as root through `sudo -n`, for a launch that
+    ignores settings.json). Its last line is "stub-ready PORT"."""
     stub_b64 = base64.b64encode(STUB_PY.read_bytes()).decode()
     script_b64 = base64.b64encode(json.dumps(turn).encode()).decode()
     q = shlex.quote
@@ -129,7 +153,12 @@ def install_command(claude: bool, nonce: str, turn: dict) -> str:
         f"if [ -z \"$port\" ] || ! curl -fsS -m 3 \"http://127.0.0.1:$port/__stub/info\" | grep -q {q(nonce)}; then "
         f"echo stub-down; tail -5 {q(LOG_FILE + '.out')}; exit 1; fi; "
         f"python3 {q(GUEST_DIR + '/proof-model-stub-point.py')} \"$port\"; "
-        f"echo \"stub-ready $port\""
+        + (f"printf %s {q(base64.b64encode(CLAUDE_MANAGED_PROGRAM.encode()).decode())} | base64 -d > "
+           f"{q(GUEST_DIR + '/proof-model-stub-managed.py')}; "
+           f"if [ \"$(id -u)\" = 0 ]; then python3 -I {q(GUEST_DIR + '/proof-model-stub-managed.py')} \"$port\"; "
+           f"else sudo -n python3 -I {q(GUEST_DIR + '/proof-model-stub-managed.py')} \"$port\"; fi; "
+           if claude and managed else "")
+        + f"echo \"stub-ready $port\""
     )
 
 

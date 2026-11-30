@@ -38,9 +38,33 @@ class Args(unittest.TestCase):
             journey.parse_args(["--app", "/x.app", "--out", "/tmp/ccj-test"])
 
     def test_answer_prompt_holds_its_token(self):
-        prompt, token = journey.answer_prompt("cjabc")
+        prompt, token, turn = journey.answer_prompt("cjabc")
         self.assertIn("cjabc", prompt)
         self.assertTrue(token.endswith(" cjabc"))
+        self.assertIsNone(turn)
+
+    def test_model_stub_needs_the_app(self):
+        with self.assertRaises(SystemExit):
+            journey.parse_args(["--cli", "/bin/true", "--out", "/tmp/ccj-test", "--model-stub"])
+
+    def test_stub_turn_replies_the_token_from_its_shell_result(self):
+        """The stub's reply is its template filled from the shell step's real output: run the step, fill it."""
+        import re
+        import subprocess
+        prompt, token, turn = journey.answer_prompt("cj0123abcd", stub=True)
+        self.assertNotIn("Do not run any command", prompt)
+        shell, text = turn["steps"][0]["shell"], turn["steps"][1]["text"]
+        result = subprocess.run(["bash", "-c", shell], capture_output=True, text=True, check=True).stdout.strip()
+        pattern = re.fullmatch(r"\{\{result\.0~(.*)\}\}", text).group(1)
+        self.assertEqual(re.search(pattern, result, re.I | re.S).group(1), token)
+
+    def test_seeded_stub_login_is_a_claude_login_shape(self):
+        args = journey.parse_args(["--app", "/x.app", "--out", "/tmp/ccj-test", "--cloud-backend", "staging",
+                                   "--expected-api-origin", "https://x", "--credentials-file", "/dev/null",
+                                   "--model-stub"])
+        login = journey.proof_model_stub.claude_login()
+        self.assertTrue(args.model_stub)
+        self.assertRegex(login, r"^sk-ant-oat01-[A-Za-z0-9_-]{20,}$")  # seed_claude_login's own check
 
 
 class Actionable(unittest.TestCase):
