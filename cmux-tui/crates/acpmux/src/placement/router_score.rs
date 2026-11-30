@@ -70,9 +70,9 @@ impl Shape {
 /// One candidate as the cell knows it: its index in the candidates, its lanes (`None`: not a
 /// lane host), its tier and its rent.
 #[derive(Clone, Debug)]
-pub(crate) struct Member {
+pub(super) struct Member {
     pub(crate) at: usize,
-    pub(crate) lanes: Option<Lanes>,
+    pub(super) lanes: Option<Lanes>,
     pub(crate) tier: Option<(usize, String)>,
     pub(crate) rent: Option<f64>,
 }
@@ -80,7 +80,7 @@ pub(crate) struct Member {
 /// The candidates grouped into equivalence classes, built once per candidate set in one pass.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Cell {
-    pub(crate) members: Vec<Member>,
+    pub(super) members: Vec<Member>,
     /// Each class: its key and the indexes into `members` of its hosts.
     pub(crate) classes: Vec<(String, Vec<usize>)>,
     /// Each candidate's index in `members` by its canonical name.
