@@ -41,7 +41,11 @@ final class MacSession {
     /// `currentLink` once its `auth` channel opened (at once without pairing keys): what
     /// terminal tabs, files, uploads and browser tabs open their channels on, so none of
     /// them reaches the Mac ahead of `auth` (hostd refuses those `unpaired`).
-    var servedLink: (any MacLink)?
+    var servedLink: (any MacLink)? {
+        // The attachment queue follows the served link: an upload waiting for
+        // this Mac goes on from its last acked byte on the next one.
+        didSet { if servedLink !== oldValue { AttachmentUploadClient.shared.setLink(macID: macID, link: servedLink) } }
+    }
     /// The pairing run on a link: input-lane channels (another stream, which can
     /// overtake `auth`) wait for it (review m6), and Retry re-runs a refused one (M2).
     var pairingGate: (link: any MacLink, passed: Task<Bool, Never>)?
@@ -60,8 +64,6 @@ final class MacSession {
     /// (nil: connected or idle).
     var linkDownSince: ContinuousClock.Instant? { outage.since }
     var offlineTask: Task<Void, Never>?
-    /// Shows the header's "Offline" once the link has been down for the quiet bound.
-    var quietStatusTask: Task<Void, Never>?
     /// Looks again when a redial reaches ``LiveCoordinator/macStallAfter`` (cmux#52200).
     var stallTask: Task<Void, Never>?
     /// Why the chat (acpmux) channel failed on the current link, shown in the status line.

@@ -966,6 +966,8 @@ mirror test checks the commands, the resource operations and their params):
 | `set-personal-workspace` (command) | `{session_id, workspace_key, index}` only, and hostd forwards it only when the Mac's own `list-workspaces` (read on a separate connection) has that `registry_id` and that workspace `key` | Move Workspace Up / Down on a Mac with personal order (the Mac's `movePersonalWorkspace`). |
 | `notification.clear` (resource op) | `params {machine: current, session: current}`, an idempotency key | Clear All Notifications (the Mac's `clearAllNotifications`). |
 | `sidebar_layout.get` (resource op, read) | `params {machine: current, session: current}` | Which workspaces the person pinned (tiles in the Mac's pinned section). |
+| `sidebar.get` (resource op, read) | `params {machine: current, session: current}` | The sidebar document (`sidebar-doc-v1`): which workspaces the person pinned, on a Mac whose sidebar draws from it (its old `sidebar_layout` is frozen then). |
+| `sidebar.pin` / `sidebar.unpin` (resource ops) | `params.items` = exactly one workspace item id (`itm_w_<session uuid>_ws_<hex>`), an idempotency key, and hostd forwards it only when the Mac's own `list-workspaces` has that session as `registry_id` and lists that workspace | Pin / Unpin Workspace on a Mac with the sidebar document, as the Mac's own sidebar: moves the item between Pinned and its own machine section. |
 | `sidebar_layout.update` (resource op) | `params.op = {"kind":"item.remove","id":"itm_<16 base32>"}`, an idempotency key, and hostd forwards it only when a fresh `sidebar_layout.get` it reads itself has that item in `sec_pinned` with a `workspace` ref | Unpin Workspace: removes the pinned tile, as the Mac's `unpinOp`. |
 
 A `cmux.protocol/2` line was refused outright before (no `cmd`). Now hostd
@@ -1110,6 +1112,27 @@ so a prompt carrying an image reaches acpmux whole. A frame sequence that is
 not JSON closes the channel with `bad_request`. This adds no new method and
 does not change acpmux's own guard.
 
+## `acpmux`: one zstd stream per channel (`zstd-stream-v1`, 2026-11-24)
+
+A phone that lists `zstd-stream-v1` in the channel's `compressions` gets every
+acpmux message from the Mac through one zstd stream kept for the channel's
+life (PROTOCOL.md "acpmux compression"). It adds no method and changes no
+policy: hostd compresses only what `acpmux_policy` already let through to this
+phone, after filtering. Two things to know:
+
+- **Size hints across messages.** Like WebSocket permessage-deflate's context
+  takeover, a message that repeats something earlier on the channel comes out
+  smaller. The plaintext and the sizes of the compressed messages are only
+  visible inside the WireGuard tunnel, which is end to end between the phone
+  and the Mac; outside it, datagram sizes were already content-dependent with
+  per-message deflate. The stream carries only the Mac's messages to the
+  phone, so the phone cannot mix chosen text with the Mac's secrets in one
+  context (the CRIME/BREACH shape), and no relay or Worker sees either.
+- **Decoder bounds.** The phone's decoder (Rust, `ZstdStreamDecoder`) refuses a
+  window over 1 MiB, a text over 64 MiB and any envelope that does not decode
+  to exactly its stated length; a refusal closes the channel. Before the
+  pairing check the joiner's held-byte budget still bounds what it keeps.
+
 ## `upload`: phone attachments into this Mac
 
 `upload {name, size, cwd?}` writes the bytes that follow into one new file
@@ -1130,6 +1153,30 @@ sent as an ACP `resource_link` to that path.
   the `upload` cases in `tests/host.rs`: a plain upload, a workspace folder, a
   folder that is no tab's and outside the roots (`forbidden`), and
   `an_upload_past_the_old_100_mib_cap_is_saved_whole` (no size cap).
+- Resumable uploads (`upload_id`) use the authenticated device identity across
+  link sessions. Parts stay inside the authorized publish directory in a
+  device-keyed `.parts-<sha256(device)>` directory (0700); files are 0600.
+  The staging directory cannot be a symlink. Knowing another device's upload ID
+  does not permit resuming or truncating its bytes. Cleanup visits only that
+  device's staging directory, never the publish directory's parent.
+- Completion receipts bind the upload ID, declared name and size to the published
+  inode and content digest, including uploads satisfied by deduplication. A retry
+  after a lost final reply returns the same path without another copy. Publication
+  interrupted before its receipt is recovered by matching the retained part inode. Receipts expire with partial uploads after 24 hours; replaced files are
+  refused, as are same-inode content changes. Receipts are written atomically.
+  `upload_completion_recovers_interrupted_publication_and_checks_bytes` covers
+  crash recovery and changed bytes. `resumable_upload_reports_have_acks_and_path` checks replay at three
+  offsets, ID reuse with another name, and replacement of the published inode.
+- Legacy development receipts without a content digest, and partial authoritative
+  receipts from the earlier writer, fail closed without changing the receipt or
+  published file. They are not migrated from the current file's bytes. A phone
+  encountering one must start a new upload ID; retrying that old ID remains an
+  error. `upload_completion_refuses_legacy_hashless_and_partial_receipts` checks
+  this policy with and without a supplied digest.
+- **Regression detectors:** `another_phone_cannot_resume_an_earlier_upload_part`,
+  `resumable_upload_reopens_from_the_last_ack`,
+  `resumable_upload_root_alias_does_not_clean_workspace_parent`, and the
+  `upload_parts_*` unit tests cover isolation, redial, confinement and permissions.
 - **Open:** there is no total quota per phone, and old uploads are not
   cleaned up. Both are bounded only by the person's disk.
 
@@ -1435,7 +1482,10 @@ Mobile removal work as for any paired phone. Recommendation filed on #13742.
 
 Its other half holds in every build and only removes prompts: a request from a dev iPhone app
 (`dev.cmux.mobile.<tag>`) to any Mac but its own tag's dev build (NIGHTLY, release, another tag)
-shows no prompt, banner or Dock bounce; it waits in Settings > Mobile, where the person can still
+shows no prompt, banner or Dock bounce, except an app with no build space (cmux Dev
+`dev.cmux.mobile.dev`, Production `.prod`, Demo `.demo`) on a NIGHTLY, RC or release Mac, which is
+that app's own Mac and shows the usual "Allow … to connect?" prompt (2026-11-28: cmux Dev only waited
+quietly on the person's NIGHTLY, so it never connected). A quiet request waits in Settings > Mobile, where the person can still
 allow it. Quiet requests have their own few places (`MobileHostPairPrompts.quietLimit`, the oldest
 going first) and never take one of the places that cap real prompts, so dev phones can never block
 the next real phone's prompt. A signed-in phone dials the Macs it lists, which can be another build on the same
@@ -1589,3 +1639,20 @@ link request.
   until approved.
 - None for the service: production builds use the production Worker
   (`https://mobile-api.cmux.dev`), and development builds use the dev Worker.
+
+## Not from a phone: API tokens (Settings > Developer, RFD 0183)
+
+The Mac's Settings > Developer page makes, lists and revokes personal and team API tokens (`cmux_pat_`) and team
+GitHub Actions rules (cmux#56806). Its page ops, `cmux.settings.tokens.state` and `cmux.settings.tokens.run`, are
+served only by the Mac's settings page bridge (`CmuxNextAgentIntegrations/SettingsDeveloperTokens.swift`), which runs
+the bundled `cmux token ... --json`. No link service carries them: they are on neither the daemon allowlist
+(`policy.rs`, `DaemonLanePolicy.swift`) nor any other service's, so a phone request for them is refused as any
+unlisted op is.
+
+Why it is kept off the phone: a token lasts up to a year (or never expires), holds account scopes beyond any
+one Mac and is shown once. A paired phone is trusted to act on its owner's Mac, not to issue account credentials. Offering
+minting from the phone would let a stolen or borrowed phone make lasting credentials that outlive revoking the phone's pairing.
+That is a new trust class, so it needs its own section here before any phone surface. Revocation alone is the likely first
+candidate (it only removes access), and it would talk to Cloud with the account's sign-in, not through the Mac.
+
+Parity row: `verify/parity-mac/2026-11-25-developer-api-tokens.md` (not from a phone).

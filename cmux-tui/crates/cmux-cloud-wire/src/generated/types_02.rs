@@ -4,6 +4,14 @@
 #[allow(unused_imports)]
 use super::*;
 
+wire_enum! {
+    CloudSessionScope {
+        Mine = "mine",
+        Team = "team",
+        Following = "following",
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct CloudSessionView {
     pub key: String,
@@ -111,6 +119,8 @@ pub struct CloudUsageCurrent {
     pub memory_gib_seconds: WireNumber,
     pub stored_gib_seconds: WireNumber,
     pub usd: CloudUsageCurrentUsd,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rates: Option<CloudUsageCurrentRates>,
     pub gaps: Vec<String>,
     pub payment_method: CloudUsageCurrentPaymentMethod,
     pub stripe_mode: CloudUsageCurrentStripeMode,
@@ -122,6 +132,13 @@ pub struct CloudUsageCurrentUsd {
     pub memory: WireNumber,
     pub stored: WireNumber,
     pub total: WireNumber,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct CloudUsageCurrentRates {
+    pub vcpu_hour_usd: WireNumber,
+    pub memory_gib_hour_usd: WireNumber,
+    pub stored_gib_month_usd: WireNumber,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -886,11 +903,4 @@ pub struct HomeLinkPreviewImage {
     pub hash: HomeSha256,
     pub mime_type: HomeLinkPreviewImageMimeType,
     pub byte_count: i64,
-}
-
-wire_enum! {
-    HomeLinkPreviewImageMimeType {
-        ImageJpeg = "image/jpeg",
-        ImageWebp = "image/webp",
-    }
 }

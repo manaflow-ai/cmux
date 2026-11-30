@@ -4,6 +4,7 @@
 // summary's `turn.startedAt` when that record is outside the attached page (direct.ts).
 import { expect, test } from "bun:test";
 import { AcpmuxDirectClient } from "../src/agent-session/acpmux/direct";
+import { sessionTitle } from "../src/agent-session/acpmux/sessionList";
 
 const CHAT = "0190a000-0000-7000-8000-0000000000f1";
 const START = Date.UTC(2026, 9, 21, 9, 0, 0);
@@ -221,6 +222,20 @@ test("a kept tail keeps its replayed turn start over an older summary stamp", as
     });
     expect((client as any).turnOpen).toBe(true);
     expect((client as any).turnStartedAtMs).toBe(START + 2_000);
+  } finally {
+    client.close();
+  }
+});
+
+// The chat header names a fork by its kept title (acpmux titles.rs `KEPT`), as the sidebar does: the published
+// summary dropped `titleSource`, so the header read the fork's `antigravity-4-fork` handle (review, 2026-11-28).
+test("the published summary carries a fork's kept title source, so the header keeps the chat's name", async () => {
+  const daemon = fakeDaemon(record([["mux", "user_message", { text: "old prompt" }]]));
+  const { client, seen } = await connect(daemon);
+  try {
+    daemon.change({ name: "antigravity-4-fork", harness: "codex", title: "GitHub Screen Layout", titleSource: "kept" });
+    await until(() => seen.snapshot.summary?.titleSource === "kept", "the fork's summary");
+    expect(sessionTitle(seen.snapshot.summary!)).toBe("GitHub Screen Layout");
   } finally {
     client.close();
   }

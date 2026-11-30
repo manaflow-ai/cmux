@@ -34,7 +34,12 @@ NIGHTLY_POOL = "glaeda-trusted-light-xcode-26.6"
 NIGHTLY_RUNNER = "glaeda-runner-cmux22-nightly-next"
 # The GUI suites take the owned pool's gui label, never the generic side label.
 GUI = "glaeda-gui-std-xcode-26.6"
+# #61222 (RFD 0185): the workflow routes read the unified mac-* labels; the runners above keep the old ones too.
+SIDE_ROUTE = "mac-std"
+GUI_ROUTE = "mac-gui"
 GUI_JOBS = ("swift-test", "daemon-test", "generated-files")
+# What fromJSON(vars.RUNNER_POOLS).macos_26_large reads (github_context takes each pool's first member).
+LARGE_POOL = json.loads((Path(__file__).resolve().parents[1] / ".github/runners.json").read_text())["pools"]["macos_26_large"]["members"][0]
 # glaeda#1530: jobs that need a logged-in session but not the console gui token. They take the
 # session label while an online runner carries it, else the gui label exactly as before.
 SESSION = "glaeda-session-std-xcode-26.6"
@@ -79,6 +84,7 @@ def github_context(event_name, ref="refs/heads/main", **variables):
     model the Blacksmith routes; BlacksmithMacosOffSwitch reads the switch off."""
     return seed_github_context(event_name, ref, **{"CI_BLACKSMITH_MACOS": "on", **variables})
 import workflow_jobs  # noqa: E402
+from test_ci_edit_events_start_no_runner import _spans  # noqa: E402
 
 
 def runs_on_route(job: dict, name: str) -> str:
@@ -1581,6 +1587,7 @@ class GatewayRoute(unittest.TestCase):
             free = {placement.cascade.LARGE: 0, placement.cascade.SMALL: 0}
             with mock.patch.object(placement.pool, "GitHub") as github, \
                     mock.patch.object(placement.cascade, "read", return_value=(free, dict(free), None)), \
+                    mock.patch.object(placement, "fleet_queue_p90", return_value=None), \
                     contextlib.redirect_stdout(io.StringIO()):
                 github.return_value.runners.return_value = runners
                 placement.main(values)
@@ -2014,7 +2021,7 @@ class CmuxNextWiring(unittest.TestCase):
         """STACK_SLOT (cmux#45498, 2026-11-17): a labelled same-repository PR's Mac jobs take the nightly slot, a label
         no other PR job asks for, instead of queueing behind the side label's backlog. The placement's real output,
         with an idle std side runner and free Blacksmith slots, is fed into each job's runs-on."""
-        slot = "glaeda-nightly-std-xcode-26.6"
+        slot = "mac-nightly"  # #61222 (RFD 0185)
         place = next(step for step in self.workflow()["jobs"][self.PLACEMENT]["steps"] if step.get("id") == "place")
         expression = place["env"]["STACK_SLOT"]
         label = [{"name": "stack-blocker"}]
@@ -2046,6 +2053,7 @@ class CmuxNextWiring(unittest.TestCase):
                 values = dict(line.split("=", 1) for line in output.read_text().splitlines())
                 context = self.context()
                 context["github"]["event"]["pull_request"]["labels"] = label
+                context["needs"]["path_route"]["outputs"]["labels"] = ",stack-blocker,"
                 context["needs"][self.PLACEMENT]["outputs"].update(values, placed_attempt="1")
                 routes = {name: evaluate(runs_on_route(self.workflow()["jobs"][name], name), context) for name in JOBS}
                 if stack:
@@ -2069,7 +2077,8 @@ class CmuxNextWiring(unittest.TestCase):
                 self.assertEqual(evaluate(runs_on, self.push_context(runner=SIDE)), on(name, SIDE))
                 self.assertEqual(evaluate(runs_on, self.push_context(runner=STD)), on(name, STD))
                 # Skipped or unreadable placement keeps today's configured route.
-                self.assertEqual(evaluate(runs_on, self.push_context(fallback_jobs=None)), on(name, SIDE))
+                self.assertEqual(evaluate(runs_on, self.push_context(fallback_jobs=None)),
+                                 GUI_ROUTE if name in GUI_JOBS else SIDE)
                 # A person's re-run carries attempt 1's reading: Blacksmith, never the owned label.
                 self.assertEqual(evaluate(runs_on, self.push_context("2")), FALLBACK)
                 # The rescue's first re-run overflows (test_the_rescues_first_rerun_overflows_to_blacksmith).
@@ -2102,7 +2111,7 @@ class CmuxNextWiring(unittest.TestCase):
             gui_overflow=FALLBACK, placed_attempt="1")
         overflow["vars"].update(CI_SIDE_LANE_RUNNER="", MACOS_RUNNER_26="")
         for name in GUI_JOBS:
-            self.assertEqual(evaluate(runs_on_route(jobs[name], name), overflow), SIDE, name)
+            self.assertEqual(evaluate(runs_on_route(jobs[name], name), overflow), SIDE_ROUTE, name)
 
     def test_pr_routes_ignore_missing_stale_or_gui_only_placement(self):
         jobs = self.workflow()["jobs"]
@@ -2145,7 +2154,7 @@ class CmuxNextWiring(unittest.TestCase):
                             with self.subTest(job=name, attempt=attempt, actor=actor, side=side, placed=placed):
                                 # Attempt 1 with its placement skipped keeps the owned side label; a re-run
                                 # carrying another attempt's reading takes the moving Blacksmith label.
-                                self.assertEqual(evaluate(expression, context), SIDE if attempt == "1" else FALLBACK)
+                                self.assertEqual(evaluate(expression, context), (side if side == SIDE else SIDE_ROUTE) if attempt == "1" else FALLBACK)
                                 for owned in ("", "0"):
                                     context["vars"]["CI_PR_POOL_OWNED"] = owned
                                     self.assertEqual(evaluate(expression, context), FALLBACK)
@@ -2154,7 +2163,7 @@ class CmuxNextWiring(unittest.TestCase):
     def test_pr_tests_take_only_their_allocated_overflow_or_retry_route(self):
         jobs = self.workflow()["jobs"]
         for name in GUI_JOBS:
-            for output, expected in (("blacksmith_12_jobs", "blacksmith-12vcpu-macos-26"),
+            for output, expected in (("blacksmith_12_jobs", LARGE_POOL),
                                      ("blacksmith_6_jobs", FALLBACK)):
                 context = self.context(runner=STD)
                 context["needs"][self.PLACEMENT]["outputs"].update(
@@ -2496,6 +2505,17 @@ class CmuxNextWiring(unittest.TestCase):
         context["github"].update(event_name=event_name, ref="refs/heads/feat-cmux-next", run_id=run_id, event={})
         return context
 
+    @staticmethod
+    def group(text: str, context: dict) -> str:
+        """A concurrency group as Actions renders it: every `${{ }}` span evaluated and joined with the text around
+        it. Since #62221 the groups end in a second span (a ready_for_review run's own `-ready-<run>` suffix)."""
+        out, last = [], 0
+        for start, end in _spans(text):
+            value = evaluate(text[start + 3:end - 2], context)
+            out += [text[last:start], "" if value is None else str(value)]
+            last = end
+        return "".join(out + [text[last:]])
+
     def test_a_newer_push_replaces_only_a_pending_mac_job(self):
         # 2026-10-07 00:20Z to 01:05Z: pushes about once a minute, and in none of 12
         # tip runs did "cmux-next swift test" complete. The owned-pool rescue cancelled
@@ -2514,7 +2534,7 @@ class CmuxNextWiring(unittest.TestCase):
                 cancel = concurrency["cancel-in-progress"]
                 self.assertFalse(evaluate(cancel, self.push("101")) if isinstance(cancel, str) else cancel)
                 group = concurrency["group"]
-                first, second = evaluate(group, self.push("101")), evaluate(group, self.push("102"))
+                first, second = self.group(group, self.push("101")), self.group(group, self.push("102"))
                 if name == "release-compile":
                     # A started Release compile is never evicted: its group is
                     # per run, while superseded push jobs skip before queueing.
@@ -2525,7 +2545,7 @@ class CmuxNextWiring(unittest.TestCase):
                 # Dispatch runs keep a group per run. Pull request runs are kept
                 # apart per run or, for jobs that coalesce stale heads, per pull
                 # request; either way two pull requests never share a group.
-                one, other = (evaluate(group, self.push(run_id, "workflow_dispatch")) for run_id in ("101", "102"))
+                one, other = (self.group(group, self.push(run_id, "workflow_dispatch")) for run_id in ("101", "102"))
                 self.assertNotEqual(one, other, "workflow_dispatch")
                 if name != "release-compile":
                     self.assertNotEqual(one, first, "workflow_dispatch")
@@ -2533,7 +2553,7 @@ class CmuxNextWiring(unittest.TestCase):
                 for run_id, number in (("101", 1), ("102", 2)):
                     context = self.push(run_id, "pull_request")
                     context["github"]["event"] = {"pull_request": {"number": number}}
-                    pulls.append(evaluate(group, context))
+                    pulls.append(self.group(group, context))
                 self.assertNotEqual(pulls[0], pulls[1], "pull_request")
                 if name != "release-compile":
                     self.assertNotEqual(pulls[0], first, "pull_request")
@@ -2588,7 +2608,9 @@ class FeedReplyFullText(unittest.TestCase):
 class SmallMacChecks(unittest.TestCase):
     """Host-only checks use the shared Mac pool on same-repository runs and an ephemeral Mac on forks."""
 
-    JOBS = (("cmux-next-shell-integration.yml", "zsh-head-watch"), ("pr-pipeline.yml", "ios-macos"))
+    # RFD 0165: the pipeline's host-only Mac leg ignores the Blacksmith overflow switch.
+    JOBS = (("cmux-next-shell-integration.yml", "zsh-head-watch", FALLBACK),
+            ("pr-pipeline.yml", "ios-macos", CMUX_MAC))
 
     def context(self, event: str = "pull_request", attempt: str = "1", owned: str = "1",
                 head: str = "manaflow-ai/cmux", owner: str = "manaflow-ai", overflow: str = "") -> dict:
@@ -2598,14 +2620,14 @@ class SmallMacChecks(unittest.TestCase):
         return context
 
     def test_own_branch_runs_take_cmux_mac_and_a_fork_blacksmith(self):
-        for name, job in self.JOBS:
+        for name, job, overflow_route in self.JOBS:
             runs_on = runs_on_route(yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))["jobs"][job], job)
             with self.subTest(workflow=name):
                 for event in ("pull_request", "push", "workflow_dispatch"):
                     self.assertEqual(evaluate(runs_on, self.context(event=event)), CMUX_MAC, event)
                 self.assertEqual(evaluate(runs_on, self.context(attempt="2")), CMUX_MAC)
                 self.assertEqual(evaluate(runs_on, self.context(owned="0")), CMUX_MAC)
-                self.assertEqual(evaluate(runs_on, self.context(overflow=FALLBACK)), FALLBACK)
+                self.assertEqual(evaluate(runs_on, self.context(overflow=FALLBACK)), overflow_route)
                 self.assertEqual(evaluate(runs_on, self.context(head="someone/cmux")), FALLBACK)
                 self.assertEqual(evaluate(runs_on, self.context(owner="someone")), "macos-26")
 
@@ -2698,7 +2720,9 @@ class AppFfiBuildPlacement(unittest.TestCase):
     """
 
     PROMOTE = "glaeda-promote-side-trusted-std-xcode-26.6"
-    LARGE = "blacksmith-12vcpu-macos-26"
+    # The build reads fromJSON(vars.RUNNER_POOLS).macos_26_large: that pool's lead member, which runners.json moved
+    # off the 12 vCPU label on 2026-11-27 (it stranded its jobs), not a fixed label.
+    LARGE = LARGE_POOL
 
     def workflow(self) -> dict:
         return yaml.safe_load((WORKFLOWS / "app-ffi-release.yml").read_text())

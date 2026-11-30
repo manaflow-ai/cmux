@@ -38,6 +38,7 @@
 // "Subagent · <name>" with a back button (subagentScope.ts, SubagentScopeHeader.tsx).
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useSeeThroughBlur } from "../../../ui/glass/seeThroughBlur";
+import { watchPress } from "../../../ui/pressRelease";
 import { useConnectionQuiet } from "../../../ui/lasting";
 import "../../../ui/controls.css";
 import { useChatCut } from "./chatCut";
@@ -65,6 +66,8 @@ import type { SessionInfoCloudControl } from "../hybrid/SessionInfoCloud";
 
 import { SessionInfoSectionList, type SessionInfoCompactLook } from "./SessionInfoGroup";
 import { sectionOrder, tuckedSections } from "./sectionOrder";
+import { withoutHiddenSections } from "./shownSections";
+import { useSessionInfoHiddenSections } from "../chatDisplay";
 import { SessionInfoSection } from "./SessionInfoSection";
 import { SourcesSection } from "./SourcesSection";
 import {
@@ -85,8 +88,6 @@ import { ServersSection } from "./ServersSection";
 import { SubagentLimitStepper } from "./SubagentLimitStepper";
 import { SubagentCountsMeta, SubagentsSection } from "./SubagentsSection";
 import type { ResumeActions } from "../subagents/ResumeControl";
-import { CarriedSection, carriedSummary } from "./CarriedSection";
-import { useCarried, type ReadCarried, type ResolveCarried } from "./carriedSectionModel";
 import { sessionStatus } from "./childSessionRowsModel";
 import { chatOutputs } from "./chatOutputs";
 import { producedLinks, type ProducedLink } from "./producedLinks";
@@ -122,20 +123,18 @@ import { RESIZE_HANDLE_PROPS } from "../../../scrollers";
 import { useLiveSummary } from "../liveSummary";
 
 type Summary = NonNullable<AcpmuxSnapshot["summary"]>;
-/// A chat with no folders beside its own (one shared empty list, so the section's props keep their identity).
+/// No extra folders: one shared empty list keeps the section's props identity stable.
 const NO_FOLDERS: readonly string[] = [];
 
 /// How long a revealed section stays lit.
 const REVEAL_LIT_MS = 1200;
 
-/// The panel's frame: its width, its place beside the chat (push) or floating in the chat's right
-/// gutter (overlay), and the drag handle on its left edge (a double-click puts the width back). With
-/// `presence`, it enters from and leaves toward the pane's right edge. The main panel has no head and
-/// no close button: its header toggle and Esc close it (Leo, 2026-10-24: "you still didn't remove the,
-/// like, top bit with the closing mark. It doesn't— it's not necessary"), and it steps aside whenever a
-/// view takes the pane, so its toggle is always in reach. A scoped subagent supplies a title as its own
-/// breadcrumb. It starts `under` (a CSS length: the chat header's height) below the pane's top, at the
-/// top by default.
+/// The panel frame: width, placement (push beside the chat or overlay in its right gutter), and the left-edge
+/// drag handle (double-click resets width). `presence` enters/leaves via the pane's right edge. The main panel
+/// has no head or close button: the header toggle and Esc close it (Leo, 2026-10-24: "you still didn't remove
+/// the, like, top bit with the closing mark. It doesn't— it's not necessary"), and it steps aside when a view
+/// takes the pane. A scoped subagent supplies a title as its breadcrumb. It starts `under` (CSS length, the
+/// chat header's height) below the pane's top, default the top.
 export function SessionInfoPanel({
   width,
   placement,
@@ -155,22 +154,19 @@ export function SessionInfoPanel({
   under?: string;
   /// Over the chat's column, the composer's stack height in px: the card stops above it.
   foot?: number;
-  /// A popover (sessionInfoPopover): a press anywhere but the panel, its toggle, or a menu, popup or
-  /// dialog it opened hides it until the toggle opens it again.
+  /// Popover: a press outside the panel, its toggle, or a menu/popup/dialog it opened hides it until reopened.
   onDismiss?: () => void;
-  /// Floating, how far from the pane's right edge the chat ends (the side panel's width): the panel
-  /// floats in the chat's gutter, left of the side panel.
+  /// Floating, how far from the pane's right edge the chat ends (side panel width); the panel sits left of it.
   side?: number;
-  /// Pushing, how much of its width and margin lies over the chat's own gutter instead of taking room
-  /// from the chat (SessionInfo.tsx pushedRoom): a negative left margin (sessionInfo.css).
+  /// Pushing, how much width and margin lies over the chat's own gutter instead of taking chat room
+  /// (SessionInfo.tsx pushedRoom): a negative left margin (sessionInfo.css).
   overlap?: number;
   presence?: Presence;
-  /// Its own close button, in the gallery's chrome choices only.
+  /// Own close button, gallery chrome choices only.
   onClose?: () => void;
-  /// Its head's title in place of "Session Info": a subagent's panel names the subagent (SubagentTitle).
+  /// Head title replacing "Session Info": a subagent's panel names the subagent (SubagentTitle).
   title?: ReactNode;
-  /// With `onClose`, the gallery's chrome choices: a floating close, the old title row, a compact
-  /// close-only row.
+  /// With `onClose`, gallery chrome choices: floating close, old title row, compact close-only row.
   chrome?: "title" | "close" | "compact-close";
   children: ReactNode;
 }) {
@@ -178,34 +174,34 @@ export function SessionInfoPanel({
   const t = useT();
   const frame = useRef<HTMLElement | null>(null);
   const drag = useRef<{ right: number } | undefined>(undefined);
+  // Resize ends where its press does (pressRelease.ts): pointerup keeps the width; any other end (pointercancel,
+  // window blur, move with no button) drops the drag.
+  const stopPress = useRef<() => void>(undefined);
+  useEffect(() => () => stopPress.current?.(), []);
   // Glass only where the chat runs under it: floating over the chat's column (a foot) or as a popover.
   // Pushed beside the chat, or in the empty gutter, its sections sit on the pane with no card behind
   // them, as the native panel draws it (#32661; Leo, 2026-11-02: "we still HAVE AN ASININE BACKGROUND").
   const glass = placement === "overlay" && (foot !== undefined || onDismiss !== undefined);
-  // Inline (a band atop the transcript, in the chat's flow): the column's width, no drag handle (CSS), no
-  // glass and no cut out of the transcript, which runs under it, not behind it.
+  // Inline (a band atop the transcript, in flow): column width, no drag handle (CSS), no glass, no transcript cut-out.
   const inline = placement === "inline";
-  // Floating over the chat (the narrow pane's Summary popover), the chat under it blurs itself there in
-  // a see-through Chromium page (ui/glass/seeThroughBlur.ts), as WebKit's backdrop draws it, so its
-  // text never reads through the glass (Leo 2026-10-30: "I don't like the non-glassness"). Pushing,
-  // or in the gutter, it covers nothing.
+  // Floating over the chat (narrow pane's Summary popover), the chat beneath blurs itself in a see-through
+  // Chromium page (ui/glass/seeThroughBlur.ts), as WebKit's backdrop does, so text never reads through (Leo
+  // 2026-10-30: "I don't like the non-glassness"). Pushed or in the gutter it covers nothing.
   useSeeThroughBlur(frame, glass, chatUnderGlass, chatGlass);
-  // The transcript leaves the panel's box out while it shows (chatCut.ts), so nothing scrolls under
-  // it: its pixels hold still while the chat scrolls (Leo, 2026-11-03: "the session info thing not
-  // flicker EVER when im scrolling"). Its place re-measures when it moves.
+  // The transcript omits the panel's box while shown (chatCut.ts), so nothing scrolls under it and its pixels
+  // hold still (Leo, 2026-11-03: "the session info thing not flicker EVER when im scrolling"). Re-measures on move.
   useChatCut(
     frame,
     !inline && !presence?.leaving,
     `${placement}:${width}:${foot ?? ""}:${side}:${overlap}:${under ?? ""}`,
   );
-  // The foot animates only once it has been drawn at its first measure: the open draws it at once.
+  // The foot animates only after its first measure was drawn; opening draws it at once.
   const footKnown = foot !== undefined && foot > 0;
-  // Only a foot that goes down (the composer's stack shrank) glides. One that rises (the stack grew: the
-  // running tray coming in, a queued prompt, a taller draft) moves in the frame the stack moved, with it:
-  // gliding, the card's lower part lay over the grown stack for the glide, and that overlap switched
-  // its glass between the App's and the page's own (data-glass-keeps-underlay, seeThroughBlur.ts) and
-  // back, a flash each time a tool call brought the tray in or out (Leo, 2026-11-07: "im still seeing
-  // session info flash ... when im slowly scrolling down as you're doing the thinking/tool calls").
+  // Only a falling foot (composer stack shrank) glides. A rising one (running tray, queued prompt, taller draft)
+  // moves in the same frame as the stack: gliding let the card overlap the grown stack, switching its glass
+  // between the App's and the page's (data-glass-keeps-underlay, seeThroughBlur.ts), a flash on each tool call
+  // (Leo, 2026-11-07: "im still seeing session info flash ... when im slowly scrolling down as you're doing the
+  // thinking/tool calls").
   const [footWas, setFootWas] = useState(foot);
   const [footRises, setFootRises] = useState(false);
   if (foot !== footWas) {
@@ -233,8 +229,8 @@ export function SessionInfoPanel({
       const layer = target.closest(DISMISS_KEEPERS);
       // A containing dialog is below this panel, so pressing its content can dismiss the panel.
       if (layer && !layer.contains(frame.current)) return;
-      // Capture precedes a child popup's outside-press handler. Let that popup consume this
-      // dismissal even though its popup is portalled; only triggers owned by this panel count.
+      // Capture precedes a child popup's outside-press handler. Let the portalled popup consume this dismissal;
+      // only triggers owned by this panel count.
       if (frame.current?.querySelector('[aria-haspopup][data-popup-open], [aria-haspopup][aria-expanded="true"]'))
         return;
       onDismiss();
@@ -262,7 +258,7 @@ export function SessionInfoPanel({
       style={
         {
           width: inline ? undefined : width,
-          // Pushing, its enter and exit run its right margin from minus this (sessionInfo.css).
+          // Pushing, enter/exit animate its right margin from minus this (sessionInfo.css).
           "--acpmux-session-info-width": `${width}px`,
           ...(under ? { "--acpmux-session-info-top": under } : {}),
           ...(foot !== undefined ? { "--acpmux-session-info-foot": `${foot}px` } : {}),
@@ -282,19 +278,20 @@ export function SessionInfoPanel({
           event.currentTarget.setPointerCapture?.(event.pointerId);
           drag.current = { right: frame.current.getBoundingClientRect().right };
           frame.current.dataset.resizing = "";
+          stopPress.current?.();
+          stopPress.current = watchPress(event.currentTarget.ownerDocument, {
+            pointerId: event.pointerId,
+            end: (how, last) => {
+              stopPress.current = undefined;
+              if (!drag.current) return;
+              if (how === "up" && last) setSessionInfoWidth(drag.current.right - last.clientX);
+              drag.current = undefined;
+              if (frame.current) delete frame.current.dataset.resizing;
+            },
+          });
         }}
         onPointerMove={(event) => {
           if (drag.current) setSessionInfoWidth(drag.current.right - event.clientX, false);
-        }}
-        onPointerUp={(event) => {
-          if (!drag.current) return;
-          setSessionInfoWidth(drag.current.right - event.clientX);
-          drag.current = undefined;
-          if (frame.current) delete frame.current.dataset.resizing;
-        }}
-        onPointerCancel={() => {
-          drag.current = undefined;
-          if (frame.current) delete frame.current.dataset.resizing;
         }}
         onDoubleClick={() => setSessionInfoWidth(SESSION_INFO_WIDTH.fallback)}
       />
@@ -332,15 +329,13 @@ export function SessionInfoPanel({
   );
 }
 
-/// The panel frame for SessionInfoPresence, drawn again only when what it is handed changes
-/// (samePanelProps.ts): a snapshot that changes nothing it draws leaves the frame and its sections be.
+/// Panel frame for SessionInfoPresence, redrawn only when its props change (samePanelProps.ts).
 export const MemoSessionInfoPanel = memo(function MemoSessionInfoPanel(props: Parameters<typeof SessionInfoPanel>[0]) {
   return <SessionInfoPanel {...props} />;
 }, samePanelProps);
 
-/// The sections for one chat, drawn again only when a prop changes: SessionInfoPresence hands it the
-/// same lists while they hold the same things, so a streamed token, a tool call that makes nothing or a
-/// usage tick draws nothing here.
+/// Sections for one chat, redrawn only when a prop changes: SessionInfoPresence passes identical lists while
+/// contents match, so streamed tokens, no-op tool calls and usage ticks draw nothing.
 export const MemoSessionInfoSections = memo(function MemoSessionInfoSections(props: Parameters<typeof SessionInfo>[0]) {
   useCountedRender("session-info:sections");
   return <SessionInfo {...props} />;
@@ -394,8 +389,6 @@ export function SessionInfo({
   cloud,
   onSaveEnvironment,
   onReconnectMcp,
-  readCarried,
-  onResolveCarried,
   onCompact,
   onOpenFolder,
   edits,
@@ -429,19 +422,17 @@ export function SessionInfo({
   /// What the chat produced (sessionSummary).
   made?: Pick<SessionSummary, "outputs" | "pullRequests" | "scheduled"> & Partial<Pick<SessionSummary, "sources">>;
   artifacts?: number;
-  /// The documents the chat produced (OutputsSection `outputArtifacts`).
+  /// Documents the chat produced (OutputsSection `outputArtifacts`).
   documents?: readonly OutputArtifact[];
   /// Opens a document in the side panel beside the chat.
   onOpenDocument?: (artifact: Artifact) => void;
   /// The chat's rows, for its gallery.
   rows?: readonly AcpmuxRow[];
-  /// What the chat made for the person (chatOutputs.ts), where the caller reads it; else read from `rows`.
+  /// What the chat made for the person (chatOutputs.ts), if the caller reads it; else from `rows`.
   outputFiles?: ReturnType<typeof chatOutputs>;
-  /// The pull requests, issues and commits the chat produced (producedLinks.ts), where the caller reads
-  /// them; else read from `rows`.
+  /// Pull requests, issues and commits the chat produced (producedLinks.ts), if the caller reads them; else from `rows`.
   produced?: readonly ProducedLink[];
-  /// The tool calls the loaded transcript holds (toolCallIds), where the caller reads them; else read
-  /// from `rows`.
+  /// Tool calls in the loaded transcript (toolCallIds), if the caller reads them; else from `rows`.
   toolCalls?: ReadonlySet<string>;
   agents?: readonly Subagent[];
   waiting?: ReadonlySet<string>;
@@ -450,110 +441,103 @@ export function SessionInfo({
   resumeSubagent?: ResumeActions;
   /// What the App read of the pull requests, by URL.
   statuses?: Readonly<Record<string, SessionInfoPullRequestStatus>>;
-  /// The chat's background processes, in the order they started.
+  /// The chat's background processes, in start order.
   processes?: readonly SessionInfoProcess[];
-  /// The registry answered a listing for the chat: a transcript task it does not list no longer
-  /// runs (processes.ts `backgroundCommands`).
+  /// The registry answered a listing: a transcript task it omits no longer runs (processes.ts `backgroundCommands`).
   listed?: boolean;
-  /// The background commands the transcript knows (sessionSummary `backgroundTasks`): Claude's
-  /// background Bash, Ctrl-B's included, which the registry may not list.
+  /// Background commands the transcript knows (sessionSummary `backgroundTasks`): Claude's background Bash,
+  /// Ctrl-B's included, which the registry may not list.
   transcriptTasks?: readonly SummaryBackgroundTask[];
-  /// What waits on the agent's side, not the person's (agentSide.ts): plain rows at the section's foot.
+  /// What waits on the agent, not the person (agentSide.ts): plain rows at the section's foot.
   agentSide?: readonly AgentSideRow[];
   /// The chats the agent started, listed under Subagents.
   sessions?: readonly StartedSession[];
   onOpenSession?: (sessionId: string) => void;
   /// Sets or drops the chat's running limit (SubagentLimitStepper.tsx); without it the limit only reads.
   onSetRunningLimit?: (sessionId: string, maxRunning: number | null, from?: number) => Promise<unknown>;
-  /// The chat's Claude workflows (Labs): they head Background tasks, and leave Subagents.
+  /// The chat's Claude workflows (Labs): they head Background tasks, not Subagents.
   workflows?: readonly WorkflowSummary[];
   onStopWorkflow?: (id: string) => Promise<unknown>;
-  /// Gallery-only alternatives for the live workflow agent row.
+  /// Gallery-only alternatives for the workflow agent row.
   workflowAgentRowVariant?: WorkflowAgentRowVariant;
-  /// Opens a workflow agent through its workflow transcript bridge.
+  /// Opens a workflow agent via its workflow transcript bridge.
   onOpenWorkflowAgent?: (agent: WorkflowAgent) => void;
-  /// The section a running line's count opened: scrolled into view (`at` tells one ask from the next).
+  /// The section a running line's count opened, scrolled into view (`at` distinguishes asks).
   revealed?: { section: SessionInfoSectionId; at: number };
   /// The reveal has scrolled: the caller forgets it.
   onRevealed?: () => void;
   onStopProcess?: (id: string) => Promise<unknown>;
-  /// Which sections are open; uncontrolled without `onSection`.
+  /// Open sections; uncontrolled without `onSection`.
   sections?: SessionInfoSections;
   onSection?: (id: SessionInfoSectionId, open: boolean) => void;
   onOpenSourceFile?: (path: string) => unknown;
-  /// Removes one of the chat's additional directories and restarts it with the remaining folders.
+  /// Removes one additional directory and restarts the chat with the rest.
   onRemoveFolder?: (path: string) => Promise<unknown> | unknown;
   onOpenUrl?: (url: string) => void;
   onOpenImage?: (src: string, alt: string, path?: string) => void;
-  /// A pasted image's bytes by its id, for its Sources row (direct.ts `promptImage`).
+  /// A pasted image's bytes by id, for its Sources row (direct.ts `promptImage`).
   readPromptImage?: (id: string) => Promise<string | undefined>;
   remoteControl?: { on: boolean; set: (on: boolean) => void };
   cloud?: SessionInfoCloudControl;
   onSaveEnvironment?: () => Promise<unknown> | void;
-  /// Reconnects one of the chat's failed MCP servers by name (`_acpmux/mcp/reconnect`).
+  /// Reconnects a failed MCP server by name (`_acpmux/mcp/reconnect`).
   onReconnectMcp?: (server: string) => Promise<unknown>;
-  /// Carried memory (CarriedSection.tsx): reads `_acpmux/agent_home` while the section is open, and
-  /// sends `_acpmux/agent_home_resolve` on Accept or Drop. Unset (Quick Chat, a subagent's panel): no section.
-  readCarried?: ReadCarried;
-  onResolveCarried?: ResolveCarried;
-  /// Sends the chat's agent its `/compact`: Context's Compact session (ContextSection), live while a
-  /// turn runs (the /compact queues behind it), and Usage's next step for its context (UsageSection.tsx).
+  /// Sends the agent `/compact`: Context's Compact session (ContextSection) and Usage's next step
+  /// (UsageSection.tsx); live during a turn (queues behind it).
   onCompact?: () => void;
   /// Context's View Prompt (useSessionInfo's): no longer drawn (Lucas, 2026-11-23: "remove this button").
   onViewPrompt?: () => void;
-  /// Every chat acpmux lists, this Mac's and its peers', for Usage (UsageSection.tsx); unset in a
-  /// subagent's own panel.
+  /// Every chat acpmux lists, this Mac's and peers', for Usage (UsageSection.tsx); unset in a subagent's panel.
   allSessions?: readonly AcpmuxSessionEntry[];
-  /// In place of `allSessions`, what the sections draw of it (SessionInfoPresence): Usage's chats
-  /// (usageEntries.ts).
+  /// Replaces `allSessions` with what sections draw (SessionInfoPresence): Usage's chats (usageEntries.ts).
   usageSessions?: readonly UsageEntry[];
   /// Opens a chat (a Usage row).
   onOpenChat?: (sessionId: string) => void;
-  /// Asks acpmux for every listed chat's usage now (`_acpmux/sessions` `usage: true`), once each
-  /// time the panel shows: what Usage lists is otherwise the last read's, or none at all.
+  /// Asks acpmux for every listed chat's usage (`_acpmux/sessions` `usage: true`), once per panel show;
+  /// otherwise Usage shows the last read or nothing.
   onShowUsage?: () => void;
-  /// Gallery-only alternatives for the Usage section's own-metrics leading column.
+  /// Gallery-only alternatives for Usage's own-metrics leading column.
   usageOwnRowLayout?: UsageOwnRowLayout;
-  /// Gallery-only alternatives for Usage's prompt cache numbers (two rows, or one).
+  /// Gallery-only alternatives for Usage's prompt cache numbers (two rows or one).
   usageCacheLayout?: UsageCacheLayout;
   /// Opens the chat's project folder in the Files tree beside the chat.
   onOpenFolder?: (path: string) => void;
-  /// Opens an Outputs file (the panel's own: Session Info steps aside for it); the host's path open
-  /// without it.
+  /// Opens an Outputs file (Session Info steps aside); without it the host's path open runs.
   onOpenOutputFile?: (path: string) => void;
-  /// The chat folder's git changes (changeCounts.ts): Environment's Changes row, with `onOpenChanges`
-  /// opening the chat folder's diff beside the chat.
+  /// The chat folder's git changes (changeCounts.ts) for Environment's Changes row; `onOpenChanges` opens its diff.
   edits?: { additions: number; deletions: number };
   onOpenChanges?: () => void;
-  /// Shows the Bash call that started a background command in the transcript: what its row opens
-  /// in a chat whose terminal cannot open here (TasksSection).
+  /// Shows the Bash call that started a background command in the transcript: the row's action when the
+  /// terminal cannot open here (TasksSection).
   onShowCall?: (toolCallId: string) => boolean;
   onShowTurn?: (turnId: string) => void;
   /// The body's first line: whose panel it is (a subagent's, SubagentBanner).
   banner?: ReactNode;
-  /// The subagent it lists: its Context is the tokens and tool uses the harness reports for it.
+  /// The listed subagent: its Context is the tokens and tool uses the harness reports.
   agent?: Subagent;
-  /// How its sections are laid out (`RAIL_LAYOUT`); the gallery shows the others.
+  /// Section layout (`RAIL_LAYOUT`); the gallery shows the others.
   layout?: RailLayout;
-  /// How Environment's project row reads (EnvironmentSection's `name`); the gallery shows the others.
+  /// How Environment's project row reads (EnvironmentSection's `name`); gallery shows others.
   projectRowLook?: ProjectRowLook;
-  /// Remote Control's row icon (EnvironmentSection's REMOTE_CONTROL_ICON); the gallery shows the others.
+  /// Remote Control's row icon (EnvironmentSection's REMOTE_CONTROL_ICON); gallery shows others.
   remoteControlIcon?: string;
-  /// The panel's Show more is open (its less-used sections show); the pane's saved choice without it.
+  /// Show more is open (less-used sections show); without it, the pane's saved choice.
   more?: boolean;
   onMore?: (more: boolean) => void;
-  /// How the default view stays short (SessionInfoGroup.tsx); the gallery shows the others.
+  /// How the default view stays short (SessionInfoGroup.tsx); gallery shows others.
   compactLook?: SessionInfoCompactLook;
   /// Gallery fixtures; false suppresses the Mac-only connector.
   imessage?: IMessageView | false;
 }) {
   const t = useT();
-  // A usage update reaches the sections without the pane (liveSummary.ts).
+  // Usage updates reach the sections without the pane (liveSummary.ts).
   const summary = useLiveSummary(drawnSummary);
   const liveIMessage = useIMessage(imessageFixture === undefined);
   const imessage = imessageFixture || liveIMessage;
   const language = usePaneLanguage();
   const sessionInfoState = useSessionInfoState();
+  // Sections turned off in Settings are never drawn (shownSections.ts).
+  const hiddenSections = useSessionInfoHiddenSections();
   const showMore = more ?? sessionInfoState.more;
   const setMore = onMore ?? setSessionInfoMore;
   const stored = sessionInfoState.sections;
@@ -570,13 +554,12 @@ export function SessionInfo({
   const [gallery, setGallery] = useState(false);
   const usage = compactingUsage(summary?.usage, summary?.usageStats, summary?.contextBreakdown);
   const known = usage !== undefined && usage.size > 0;
-  // As the composer's context ring reads it (ComposerPickers ContextRing).
+  // Same reading as the composer's ContextRing.
   const percent = known ? Math.round(Math.min(1, Math.max(0, usage.used / usage.size)) * 100) : 0;
   const { servers, tasks: commands } = sessionInfoLists(processes, transcriptTasks, listed);
-  // A chat on this Mac opens a task's terminal; elsewhere a row shows the call that started it,
-  // when the loaded transcript holds it. A wakeup or cron job shows the call that made it on any
-  // chat (TasksSection `scheduledRow`). Read only then, so a local chat with nothing scheduled adds
-  // no pass over its rows.
+  // A local chat opens a task's terminal; elsewhere a row shows the call that started it, if the
+  // loaded transcript holds it. Wakeups and cron jobs show their creating call on any chat
+  // (TasksSection `scheduledRow`). Read only then, so nothing scheduled costs no row pass.
   const local = opensProcessTerminal(summary);
   const showsCalls =
     !!onShowCall && ((!local && commands.some((command) => command.toolCallId)) || (made?.scheduled?.length ?? 0) > 0);
@@ -585,8 +568,8 @@ export function SessionInfo({
     [showsCalls, toolCalls, rows],
   );
   const body = useRef<HTMLDivElement>(null);
-  // Rows scrolled past the body's top or bottom fade at that edge (scrollEdges.ts, sessionInfo.css)
-  // instead of being cut off. It stops following when the body unmounts.
+  // Rows scrolled past the body's top or bottom fade at that edge (scrollEdges.ts, sessionInfo.css).
+  // Stops following when the body unmounts.
   const edges = useScrollEdges();
   const bodyRef = useCallback(
     (node: HTMLDivElement | null) => {
@@ -595,11 +578,10 @@ export function SessionInfo({
     },
     [edges],
   );
-  // Once: then it is done, so the palette or another pane opening Session Info again does not jump
-  // back to this section.
-  // The section lights for a moment (sessionInfo.css `[data-revealed]`), so a reveal of a section already
-  // in view still shows it answered (the header's Environment line, Leo 2026-10-21: no dead clicks).
-  // Not the reveal effect's cleanup: `onRevealed` clears the reveal at once, which would put it out.
+  // Once, so the palette or another pane reopening Session Info does not jump back here.
+  // The section lights briefly (sessionInfo.css `[data-revealed]`) so revealing one already in view
+  // still answers (Leo 2026-10-21: no dead clicks).
+  // Not the effect's cleanup: `onRevealed` clears the reveal at once, which would put it out.
   const lit = useRef<{ section: HTMLElement; timer: number }>(undefined);
   const unlight = useCallback(() => {
     if (!lit.current) return;
@@ -621,7 +603,7 @@ export function SessionInfo({
   );
   useEffect(() => {
     if (!revealed) return;
-    // A section behind Show more: Show more opens first, and the reveal lights it once drawn.
+    // Behind Show more: open it first, and the reveal lights the section once drawn.
     if (compactLook === "more" && !showMore && tuckedSections([revealed.section], sectionOrder()).length > 0) {
       setMore(true);
       return;
@@ -629,25 +611,25 @@ export function SessionInfo({
     light(revealed.section);
     onRevealed?.();
   }, [revealed, onRevealed, light, compactLook, showMore, setMore]);
-  // Usage's Show: Subagents opens, comes into view and lights, as a reveal does.
+  // Usage's Show: Subagents opens, scrolls into view and lights, like a reveal.
   const showSubagents = useCallback(() => {
     (onSection ?? setSessionInfoSection)("subagents", true);
     light("subagents");
   }, [onSection, light]);
-  // The panel shows: Usage's numbers are read now, not left at whatever the list last carried.
+  // On panel show, re-read Usage's numbers instead of keeping what the list last carried.
   useEffect(() => onShowUsage?.(), [onShowUsage]);
   const anyUsage = useMemo(() => !!usageSessions?.some((entry) => entry.usageStats), [usageSessions]);
   const scheduled = made?.scheduled ?? [];
   const pullRequests = visibleChanges(made?.pullRequests ?? [], statuses);
   const sources = made?.sources ?? [];
   const folders = summary?.additionalDirectories ?? NO_FOLDERS;
-  // What the chat made for the person (chatOutputs.ts): the documents its replies link to and the
-  // deliverables its file tools created, never its code edits (the Changes row has those).
+  // What the chat made (chatOutputs.ts): documents its replies link to and deliverables its file
+  // tools created, never code edits (the Changes row has those).
   const cwd = summary?.cwd;
   const madeFiles = useMemo(() => outputFiles ?? chatOutputs(rows, cwd), [outputFiles, rows, cwd]);
   const produced = useMemo(() => givenProduced ?? producedLinks(rows, repository), [givenProduced, rows, repository]);
-  // A file made and then deleted drops off, as the host answers for it (only on this Mac: another
-  // machine's files are asked about nowhere).
+  // A file made then deleted drops off, as the host answers (local only: other machines' files
+  // are never asked about).
   const missing = useMissingPaths(
     useMemo(() => (local ? madeFiles.map((output) => output.path) : []), [local, madeFiles]),
   );
@@ -660,8 +642,7 @@ export function SessionInfo({
   const connectorsPendingShown = useConnectionQuiet(mcp.some((server) => server.status === "pending"));
   const connectorSummary = summarizeConnectors(mcp, connectorsPendingShown);
   const runningTasks = commands.filter((command) => command.state === "running").length;
-  // Subagents shows only for a chat that has subagents or started chats: one that never used them
-  // shows nothing.
+  // Subagents shows only for a chat with subagents or started chats.
   const limits = summary?.subsessionLimits;
   const chatId = summary?.sessionId;
   const appPanels = useAppPanelSections(
@@ -681,8 +662,8 @@ export function SessionInfo({
       />,
     ]),
   );
-  // A chat on another machine: its sub-sessions live on that machine's acpmux, which takes the
-  // limit only from its own person, so the line only reads.
+  // Another machine's sub-sessions live on its acpmux, which takes the limit only from its own
+  // person, so the line is read-only.
   const setRunningLimit =
     onSetRunningLimit && chatId && !summary?.peer
       ? (maxRunning: number | null, from?: number) => onSetRunningLimit(chatId, maxRunning, from)
@@ -718,11 +699,11 @@ export function SessionInfo({
       />
     </SessionInfoSection>
   );
-  // Context's head is its title alone; a click unfolds the share used with its tokens, the bar and the
-  // breakdown, as Claude Code desktop's card (Lucas, 2026-11-23: "move the tokens and percentage to the
-  // context bar"; 2026-11-06: "clicking on context should no longer open the context modal. instead it
-  // will just expand"). The composer's context card's Details opens Session
-  // Info on it, unfolded and lit (App.tsx `onOpenContext`, as main has it).
+  // Context's head is its title alone; a click unfolds share used, tokens, bar and breakdown, like
+  // Claude Code desktop (Lucas, 2026-11-23: "move the tokens and percentage to the context bar";
+  // 2026-11-06: "clicking on context should no longer open the context modal. instead it will just
+  // expand"). The composer card's Details opens Session Info on it, unfolded and lit (App.tsx
+  // `onOpenContext`).
   const context = known ? (
     <SessionInfoSection id="context" title={t("rail.context")} open={state.context} onOpenChange={fold("context")}>
       <ContextSection usage={usage} percent={percent} breakdown={summary?.contextBreakdown} />
@@ -732,8 +713,8 @@ export function SessionInfo({
       <SessionInfoSection id="context" title={t("rail.context")} open meta={value(progress.join(" · "))} />
     )
   );
-  // Usage and Connectors always show in the chat's own panel, folded, so the list under the Show more
-  // line reads the same in every chat (Lucas, 2026-11-05). With nothing to list, one plain line: None.
+  // Usage and Connectors always show in the chat's own panel, folded, so the list under Show more is
+  // the same in every chat (Lucas, 2026-11-05). With nothing to list: a plain None.
   const hasConnectors = mcp.length > 0 || !!imessage;
   const connectors = (hasConnectors || !agent) && (
     <SessionInfoSection
@@ -741,8 +722,8 @@ export function SessionInfo({
       title={t("rail.connectors")}
       open={hasConnectors && state.connectors}
       onOpenChange={hasConnectors ? fold("connectors") : undefined}
-      // This count describes the attached harness inventory. A loaded MCP server is not proof
-      // of provider authentication or authorization, so never present it as a green connected count.
+      // Counts the attached harness inventory. A loaded MCP server does not prove provider auth, so
+      // never show it as a green connected count.
       meta={value(
         !hasConnectors
           ? t("sessionInfo.none")
@@ -758,32 +739,6 @@ export function SessionInfo({
       )}
     >
       <ConnectorsSection servers={mcp} onReconnect={onReconnectMcp} imessage={imessage} />
-    </SessionInfoSection>
-  );
-  // Carried memory: only in the chat's own panel, read while it is open (and once for its header
-  // value as it is drawn, so the folded line says what waits).
-  const carriedRead = useCarried(readCarried, Boolean(readCarried), chatId ?? "");
-  const carriedHome = carriedRead.home;
-  const carriedValue = carriedSummary(t, carriedHome, carriedRead.failed);
-  const carriedOpens = Boolean(carriedHome?.configured || carriedRead.failed);
-  const carried = readCarried && (
-    <SessionInfoSection
-      id="carried"
-      title={t("rail.carried")}
-      open={carriedOpens && state.carried}
-      onOpenChange={carriedOpens ? fold("carried") : undefined}
-      meta={carriedValue ? value(carriedValue) : undefined}
-    >
-      <CarriedSection
-        home={carriedHome}
-        failed={carriedRead.failed}
-        onResolve={onResolveCarried}
-        onSettled={(resolution) => {
-          carriedRead.settle(resolution);
-          carriedRead.reload();
-        }}
-        locale={language}
-      />
     </SessionInfoSection>
   );
   const changes = pullRequests.length > 0 && (
@@ -821,7 +776,7 @@ export function SessionInfo({
       />
     </SessionInfoSection>
   );
-  // The rows Outputs lists (OutputsSection): its documents, the gallery's one row and its files.
+  // Rows Outputs lists (OutputsSection): documents, the gallery's one row, and files.
   const outputCount =
     produced.length +
     outputs.length +
@@ -844,8 +799,8 @@ export function SessionInfo({
         artifacts={artifacts}
         documents={documents}
         onOpenDocument={onOpenDocument}
-        // Opens as the reply's path chip opens it (chips/LinkChips.tsx): through the host, which checks
-        // the path; a chat on another machine has its files there, so they only read.
+        // Opens like the reply's path chip (chips/LinkChips.tsx): via the host, which checks the path.
+        // Another machine's files are read-only.
         onOpenFile={local ? (onOpenOutputFile ?? ((path) => void openOutputFile(path))) : undefined}
         onOpenArtifacts={rows.length > 0 ? () => setGallery(true) : undefined}
       />
@@ -854,9 +809,9 @@ export function SessionInfo({
   // A workflow Background tasks lists (Labs) is not a Subagents row too.
   const workflowIds = new Set(workflows.map((workflow) => workflow.id));
   const listedAgents = workflowIds.size > 0 ? agents.filter((agent) => !workflowIds.has(agent.id)) : agents;
-  // The running limit's line ("Started chats: 2 of 16 at once") shows only while started chats run or
-  // wait for a slot: it counts started chats, not subagents, so beside subagents alone it read as
-  // theirs (Lucas, 2026-11-05, Session Info lab: "we should hide it by default then").
+  // The running limit line ("Started chats: 2 of 16 at once") shows only while started chats run or
+  // wait for a slot: it counts chats, not subagents, so beside subagents alone it read as theirs
+  // (Lucas, 2026-11-05, Session Info lab: "we should hide it by default then").
   const limitInUse = sessions.some((child) => child.waitsForSlot || sessionStatus(child) === "running");
   const subagentsSection = listedAgents.length + sessions.length > 0 && (
     <SessionInfoSection
@@ -882,8 +837,8 @@ export function SessionInfo({
       )}
     </SessionInfoSection>
   );
-  // The dev servers are background commands too: their rows head the one Background tasks section
-  // (they were a card of their own, most often one row). Every server runs.
+  // Dev servers are background commands too: their rows head the one Background tasks section.
+  // Every server runs.
   const running = runningTasks + servers.length + workflows.filter((workflow) => workflow.state === "running").length;
   // A command a workflow's agent started is listed under that agent, not as the chat's own.
   const { own: ownCommands, workflows: workflowCommands } = attributeCommands(commands, workflows);
@@ -893,7 +848,7 @@ export function SessionInfo({
       title={t("summary.backgroundTasks")}
       open={state.tasks}
       onOpenChange={fold("tasks")}
-      // The number of what runs, no word (Leo, 2026-11-23: ""running" doesn't need text").
+      // Just the count of what runs (Leo, 2026-11-23: ""running" doesn't need text").
       meta={running > 0 ? value(String(running)) : undefined}
     >
       {workflows.length > 0 && (
@@ -920,12 +875,12 @@ export function SessionInfo({
       {agentSide.length > 0 && <AgentSideRows rows={agentSide} />}
     </SessionInfoSection>
   );
-  // Usage shows once acpmux reports what this chat or any listed chat spends.
+  // Usage shows once acpmux reports spend for this chat or any listed chat.
   const ownUsage = summary?.usageStats;
   const timeBreakdown = summary?.timeBreakdown;
   const usageValue = usageMeta(t, ownUsage, language);
   const planLimits = typeof summary?.usageLimits === "object" ? summary.usageLimits : undefined;
-  // acpmux reads a chat's spend from its harness records, so a new chat has none for a few minutes.
+  // acpmux reads spend from harness records, so a new chat has none for a few minutes.
   const hasUsage = Boolean(ownUsage || anyUsage || planLimits || timeBreakdown);
   const usageSection = (hasUsage || !agent) && (
     <SessionInfoSection
@@ -933,7 +888,7 @@ export function SessionInfo({
       title={t("sessionInfo.usage")}
       open={hasUsage && state.usage}
       onOpenChange={hasUsage ? fold("usage") : undefined}
-      // No number of its own while another chat reports some: no value rather than a made-up one.
+      // No own number while another chat reports some: show no value, not a made-up one.
       meta={hasUsage ? usageValue && value(usageValue) : value(t("sessionInfo.none"))}
     >
       <UsageSection
@@ -943,7 +898,7 @@ export function SessionInfo({
         chatId={chatId}
         onOpen={onOpenChat}
         onCompact={onCompact}
-        onShowSubagents={subagentsSection ? showSubagents : undefined}
+        onShowSubagents={subagentsSection && !hiddenSections.includes("subagents") ? showSubagents : undefined}
         locale={language}
         ownRowLayout={usageOwnRowLayout}
         cacheLayout={usageCacheLayout}
@@ -960,19 +915,21 @@ export function SessionInfo({
         look={compactLook}
         more={compactLook !== "more" || showMore}
         onMoreChange={compactLook === "more" ? setMore : undefined}
-        sections={{
-          environment,
-          context,
-          usage: usageSection,
-          connectors,
-          carried,
-          changes,
-          sources: sourcesSection,
-          outputs: outputsSection,
-          subagents: subagentsSection,
-          tasks,
-          ...appNodes,
-        }}
+        sections={withoutHiddenSections(
+          {
+            environment,
+            context,
+            usage: usageSection,
+            connectors,
+            changes,
+            sources: sourcesSection,
+            outputs: outputsSection,
+            subagents: subagentsSection,
+            tasks,
+            ...appNodes,
+          },
+          hiddenSections,
+        )}
       />
       {gallery && (
         <GalleryDialog

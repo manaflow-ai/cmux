@@ -195,7 +195,7 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(decision.base, A)
 
     def test_a_yolo_upload_counts_for_the_upload_gap(self):
-        decision = self.plan(runs=[dict(run(B, minutes_ago=20, run_id=3), yolo=True),
+        decision = self.plan(runs=[dict(run(B, minutes_ago=10, run_id=3), yolo=True),
                                    run(A, minutes_ago=8 * 60, run_id=2)])
         self.assertFalse(decision.build)
         self.assertIn("run 3", decision.reason)
@@ -236,12 +236,12 @@ class PlanTests(unittest.TestCase):
 
     def test_one_upload_per_gap(self):
         """2026-11-22: eight cmux INTERNAL uploads in five hours, one App Store Connect email each."""
-        recent = self.plan(runs=[run(A, minutes_ago=20, run_id=2)])
+        recent = self.plan(runs=[run(A, minutes_ago=10, run_id=2)])
         self.assertFalse(recent.build)
         self.assertIn("next upload waits until", recent.reason)
         in_flight = self.plan(runs=[run(B, status="in_progress", conclusion=None, minutes_ago=5, run_id=3), run(A, run_id=2)])
         self.assertFalse(in_flight.build)
-        self.assertTrue(self.plan(runs=[run(A, minutes_ago=30, run_id=2)]).build)
+        self.assertTrue(self.plan(runs=[run(A, minutes_ago=15, run_id=2)]).build)
         # A person's dispatch skips the gap.
         self.assertTrue(self.plan(runs=[run(A, minutes_ago=60, run_id=2)], force=True).build)
         # A failure does not start the gap.
@@ -255,6 +255,8 @@ class PlanTests(unittest.TestCase):
         decision = self.plan(runs=[running, run(A, minutes_ago=4 * 60, run_id=2)])
         self.assertTrue(decision.build, decision.reason)
         self.assertLess(ib.MIN_UPLOAD_GAP, dt.timedelta(hours=1))
+        # Under one build (17 to 22 min), so the gap never delays a head past the running build's end.
+        self.assertLessEqual(ib.MIN_UPLOAD_GAP, dt.timedelta(minutes=17))
 
     def test_base_is_the_newest_success(self):
         decision = self.plan(runs=[run(B, conclusion="failure", run_id=3), run(A, minutes_ago=120, run_id=2)])
@@ -669,6 +671,43 @@ class GitHubApiTests(CapturedOutput):
         runs = ib.builder_runs(runner=FakeGh((0, runs_json, "")), sleep=lambda _s: None)
         self.assertTrue(runs[0]["submittable"])
 
+    def _failed_run_with_jobs(self, jobs):
+        runs_json = json.dumps({"workflow_runs": [{"id": 46081613482, "display_title": f"cmux-next-ios INTERNAL {A}",
+                                                   "status": "completed", "conclusion": "failure",
+                                                   "created_at": "2026-10-20T08:00:00Z", "head_sha": "f" * 40}]})
+        gh = FakeGh((0, runs_json, ""), (0, json.dumps({"jobs": jobs}), ""))
+        return ib.builder_runs(runner=gh, sleep=lambda _s: None), gh
+
+    def test_an_archive_that_never_got_a_runner_is_no_attempt(self):
+        """Run 46081613482: the archive was cancelled with no runner ("not acquired by Runner of type self-hosted"),
+        the run concluded failure, and the plan held every INTERNAL build for 6 h (decide run 46083735879)."""
+        runs, gh = self._failed_run_with_jobs([
+            {"name": "Pick the archive runner", "conclusion": "success", "runner_name": "pool-1"},
+            {"name": "Archive (unsigned, no secrets)", "conclusion": "cancelled", "runner_name": ""},
+            {"name": "Sign, validate, upload to cmux INTERNAL", "conclusion": "skipped", "runner_name": None}])
+        self.assertEqual(gh.calls, 2)
+        self.assertEqual(runs[0]["conclusion"], "cancelled")
+        later = NOW + dt.timedelta(minutes=10)
+        runs[0]["created_at"] = (NOW - dt.timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        decision = ib.plan(B, ib.mark_yolo(runs, set()), [], True, later, ib.STATIC_PREFIXES,
+                           since_failure=["docs/x.md"])
+        self.assertFalse(decision.reason.startswith("BLOCKED"), decision.reason)
+
+    def test_an_archive_that_failed_on_a_runner_stays_a_failure(self):
+        runs, _ = self._failed_run_with_jobs([
+            {"name": "Archive (unsigned, no secrets)", "conclusion": "failure", "runner_name": "cmux23-glaeda-7"}])
+        self.assertEqual(runs[0]["conclusion"], "failure")
+        runs, _ = self._failed_run_with_jobs([
+            {"name": "Archive (unsigned, no secrets)", "conclusion": "cancelled", "runner_name": "cmux23-glaeda-7"}])
+        self.assertEqual(runs[0]["conclusion"], "failure")
+
+    def test_unreadable_jobs_keep_the_failure(self):
+        runs_json = json.dumps({"workflow_runs": [{"id": 9, "display_title": f"cmux-next-ios INTERNAL {A}",
+                                                   "status": "completed", "conclusion": "failure",
+                                                   "created_at": "2026-10-20T08:00:00Z", "head_sha": "f" * 40}]})
+        gh = FakeGh((0, runs_json, ""), (1, "", "gh: Not Found (HTTP 404)"))
+        self.assertEqual(ib.builder_runs(runner=gh, sleep=lambda _s: None)[0]["conclusion"], "failure")
+
     def test_unregistered_workflow_is_no_runs(self):
         gh = FakeGh((1, "", "gh: Not Found (HTTP 404)"))
         self.assertEqual(ib.builder_runs(runner=gh, sleep=lambda _s: None), [])
@@ -730,6 +769,19 @@ class GitHubApiTests(CapturedOutput):
         self.assertIn(f"inputs[sha]={A}", post)
         self.assertIn(f"inputs[base]={B}", post)
         self.assertIn(f"dispatched cmux-next-ios INTERNAL {A} (base {B})", self.out.getvalue())
+
+    def test_submittable_dispatch_asks_the_builder_for_an_app_review_build(self):
+        clock = FakeClock()
+        gh = RoutedGh((0, "", ""), clock=clock)
+        self.assertEqual(ib.cmd_dispatch(A, "", runner=gh, sleep=clock.sleep, clock=clock, submittable=True), 0)
+        self.assertIn("inputs[submittable]=true", gh.argvs[-1])
+        self.assertIn(f"dispatched cmux-next-ios INTERNAL {A} (base none) (submittable)", self.out.getvalue())
+
+    def test_a_nightly_dispatch_never_sends_submittable(self):
+        clock = FakeClock()
+        gh = RoutedGh((0, "", ""), clock=clock)
+        self.assertEqual(ib.cmd_dispatch(A, B, runner=gh, sleep=clock.sleep, clock=clock), 0)
+        self.assertFalse(any("submittable" in a for a in gh.argvs[-1]))
 
     def test_dispatch_that_never_gets_through_is_red(self):
         clock = FakeClock()

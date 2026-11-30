@@ -292,7 +292,7 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         try await waitUntil { if case .failed = screenState { true } else { false } }
         #expect(!screenState.isAttached)
         #expect(!screenState.showsProgress)
-        #expect(screenState.quietLine != nil)
+        #expect(screenState.label != nil)
         #expect(session.connectionState == screenState)
         let attempts = daemon.recorded.filter { $0["cmd"] as? String == "attach-surface" }.count
         session.reconnect()
@@ -356,6 +356,10 @@ final class FakeTerminalDaemon: @unchecked Sendable {
             try await Task.sleep(for: .milliseconds(20))
         }
         #expect(lane.recorded.contains { $0["cmd"] as? String == "send" })
+        // The lane says it is this phone's before its first key, so the daemon sends a link a
+        // program opens after them to this phone (`phone-open-link`).
+        let laneCommands = lane.recorded.compactMap { $0["cmd"] as? String }
+        #expect(laneCommands.first == "set-client-info", "\(laneCommands)")
         #expect(!lane.recorded.contains { $0["cmd"] as? String == "resize-surface" })
         #expect(main.recorded.contains { $0["cmd"] as? String == "resize-surface" })
         // Every keystroke arrived exactly once, across both channels.
@@ -878,7 +882,7 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         session.setMacOffline(true)
         #expect(session.connectionState == .offline(mac: "mini"))
         #expect(events.last == .connection(.offline(mac: "mini")))
-        #expect(TerminalConnectionState.offline(mac: "mini").quietLine == "mini is offline")
+        #expect(TerminalConnectionState.offline(mac: "mini").label == "mini is offline")
 
         session.setMacOffline(false)
         #expect(events.last == .connection(.reattaching(mac: "mini")))
