@@ -4,25 +4,15 @@ use super::*;
 use serde_json::json;
 
 fn column(root: Node) -> Column {
-    Column {
-        root,
-        ..Default::default()
-    }
+    Column { root, ..Default::default() }
 }
 
 fn screen(columns: Vec<Column>) -> Screen {
-    Screen {
-        columns,
-        ..Default::default()
-    }
+    Screen { columns, ..Default::default() }
 }
 
 fn blueprint(screens: Vec<Screen>) -> Blueprint {
-    Blueprint {
-        name: "api".into(),
-        screens,
-        ..Default::default()
-    }
+    Blueprint { name: "api".into(), screens, ..Default::default() }
 }
 
 fn two_up() -> Blueprint {
@@ -35,10 +25,7 @@ fn two_up() -> Blueprint {
 }
 
 fn spawn(cwd: &str) -> Spawn {
-    Spawn {
-        cwd: Some(cwd.into()),
-        ..Default::default()
-    }
+    Spawn { cwd: Some(cwd.into()), ..Default::default() }
 }
 
 #[test]
@@ -50,24 +37,18 @@ fn json_is_the_swift_codable_form() {
     assert_eq!(serde_json::to_value(two_up()).unwrap(), swift);
     let read: Blueprint = serde_json::from_value(swift).unwrap();
     assert_eq!(read, two_up());
-    let page: Tab = serde_json::from_value(json!({"browser": {"url": "https://a", "engine": "cef"}})).unwrap();
+    let page: Tab =
+        serde_json::from_value(json!({"browser": {"url": "https://a", "engine": "cef"}})).unwrap();
     assert_eq!(
         page,
-        Tab::Browser {
-            url: "https://a".into(),
-            engine: Some(Engine::Cef),
-            profile: None
-        }
+        Tab::Browser { url: "https://a".into(), engine: Some(Engine::Cef), profile: None }
     );
 }
 
 #[test]
 fn first_directory_is_the_first_terminal_with_one() {
     let bp = blueprint(vec![
-        screen(vec![column(Node::pane(vec![
-            Tab::browser("https://a"),
-            Tab::terminal(None),
-        ]))]),
+        screen(vec![column(Node::pane(vec![Tab::browser("https://a"), Tab::terminal(None)]))]),
         screen(vec![column(Node::split(
             Direction::Down,
             0.5,
@@ -82,21 +63,21 @@ fn first_directory_is_the_first_terminal_with_one() {
 #[test]
 fn without_browser_tabs_collapses_empty_panes_columns_and_screens() {
     let mut bp = blueprint(vec![
-            Screen {
-                name: Some("main".into()),
-                columns: vec![
-                    column(Node::split(
-                        Direction::Right,
-                        0.3,
-                        Node::pane(vec![Tab::browser("https://a")]),
-                        Node::pane(vec![Tab::terminal(Some("/b")), Tab::browser("https://b")]),
-                    )),
-                    column(Node::pane(vec![Tab::browser("https://c")])),
-                ],
-                ..Default::default()
-            },
-            screen(vec![column(Node::pane(vec![Tab::browser("https://d")]))]),
-        ]);
+        Screen {
+            name: Some("main".into()),
+            columns: vec![
+                column(Node::split(
+                    Direction::Right,
+                    0.3,
+                    Node::pane(vec![Tab::browser("https://a")]),
+                    Node::pane(vec![Tab::terminal(Some("/b")), Tab::browser("https://b")]),
+                )),
+                column(Node::pane(vec![Tab::browser("https://c")])),
+            ],
+            ..Default::default()
+        },
+        screen(vec![column(Node::pane(vec![Tab::browser("https://d")]))]),
+    ]);
     bp.color = Some("red".into());
     let kept = bp.without_browser_tabs(Some("/fallback"));
     assert_eq!(kept.color.as_deref(), Some("red"));
@@ -120,10 +101,7 @@ fn without_browser_tabs_collapses_empty_panes_columns_and_screens() {
 fn node_tabs_and_pane_count_are_depth_first() {
     let root = two_up().screens[0].columns[0].root.clone();
     assert_eq!(root.pane_count(), 2);
-    assert_eq!(
-        root.tabs(),
-        vec![&Tab::terminal(Some("/tmp")), &Tab::terminal(Some("/var"))]
-    );
+    assert_eq!(root.tabs(), vec![&Tab::terminal(Some("/tmp")), &Tab::terminal(Some("/var"))]);
 }
 
 fn tabs_of(entries: &[(&str, Vec<Tab>)]) -> HashMap<String, Vec<Tab>> {
@@ -142,9 +120,8 @@ fn capture_folds_a_stack_into_equal_down_splits_and_drops_empty_panes() {
         ("p3", vec![Tab::terminal(Some("/3"))]),
         ("empty", vec![]),
     ]);
-    let stack = Layout::Stack {
-        panes: vec!["p1".into(), "empty".into(), "p2".into(), "p3".into()],
-    };
+    let stack =
+        Layout::Stack { panes: vec!["p1".into(), "empty".into(), "p2".into(), "p3".into()] };
     let one = |cwd: &str| Node::pane(vec![Tab::terminal(Some(cwd))]);
     assert_eq!(
         capture(&stack, &tabs),
@@ -175,10 +152,7 @@ fn capture_screen_keeps_terminals_and_pages_but_not_remote_or_chat_tabs() {
         panes: [(
             "p".to_string(),
             vec![
-                SourceTab {
-                    cwd: Some("/w".into()),
-                    ..Default::default()
-                },
+                SourceTab { cwd: Some("/w".into()), ..Default::default() },
                 SourceTab {
                     kind: SourceKind::Browser,
                     url: Some("https://a".into()),
@@ -191,14 +165,8 @@ fn capture_screen_keeps_terminals_and_pages_but_not_remote_or_chat_tabs() {
                     browser_engine: Some("bogus".into()),
                     ..Default::default()
                 },
-                SourceTab {
-                    kind: SourceKind::Conversation,
-                    ..Default::default()
-                },
-                SourceTab {
-                    kind: SourceKind::RemoteTerminal,
-                    ..Default::default()
-                },
+                SourceTab { kind: SourceKind::Conversation, ..Default::default() },
+                SourceTab { kind: SourceKind::RemoteTerminal, ..Default::default() },
             ],
         )]
         .into(),
@@ -221,23 +189,12 @@ fn capture_screen_keeps_terminals_and_pages_but_not_remote_or_chat_tabs() {
     // Scrolling columns win over the screen's layout and keep their widths.
     let scrolling = SourceScreen {
         columns: vec![
-            SourceColumn {
-                width: Some(0.5),
-                layout: leaf("p"),
-                ..Default::default()
-            },
-            SourceColumn {
-                width: Some(0.5),
-                layout: Layout::Unknown,
-                ..Default::default()
-            },
+            SourceColumn { width: Some(0.5), layout: leaf("p"), ..Default::default() },
+            SourceColumn { width: Some(0.5), layout: Layout::Unknown, ..Default::default() },
         ],
         ..Default::default()
     };
-    let mut scrolling = SourceScreen {
-        panes: source.panes.clone(),
-        ..scrolling
-    };
+    let mut scrolling = SourceScreen { panes: source.panes.clone(), ..scrolling };
     scrolling.name = source.name.clone();
     let got = capture_screen(&scrolling).unwrap();
     assert_eq!(got.columns.len(), 1);
@@ -246,10 +203,7 @@ fn capture_screen_keeps_terminals_and_pages_but_not_remote_or_chat_tabs() {
     let chat_only = SourceScreen {
         panes: [(
             "p".to_string(),
-            vec![SourceTab {
-                kind: SourceKind::Conversation,
-                ..Default::default()
-            }],
+            vec![SourceTab { kind: SourceKind::Conversation, ..Default::default() }],
         )]
         .into(),
         layout: leaf("p"),
@@ -293,36 +247,19 @@ fn plan_columns_screens_and_tabs_in_daemon_order() {
         ]),
         screen(vec![column(Node::pane(vec![Tab::terminal(Some("/d"))]))]),
     ]);
-    let facts = BuildFacts {
-        browsers: true,
-        default_engine: Engine::Cef,
-        ..Default::default()
-    };
+    let facts = BuildFacts { browsers: true, default_engine: Engine::Cef, ..Default::default() };
     assert_eq!(
         plan(&bp, &facts),
         vec![
-            Step::NewTab {
-                pane: 0,
-                options: spawn("/a2")
-            },
+            Step::NewTab { pane: 0, options: spawn("/a2") },
             Step::BrowserTab {
                 pane: 0,
                 url: "https://x".into(),
                 engine: Engine::Cef,
                 profile: None
             },
-            Step::NewColumn {
-                pane: 0,
-                width: Some(0.6),
-                options: spawn("/b"),
-                new_pane: 1
-            },
-            Step::Split {
-                pane: 1,
-                direction: Direction::Down,
-                options: spawn("/c"),
-                new_pane: 2
-            },
+            Step::NewColumn { pane: 0, width: Some(0.6), options: spawn("/b"), new_pane: 1 },
+            Step::Split { pane: 1, direction: Direction::Down, options: spawn("/c"), new_pane: 2 },
             Step::NewScreen { new_pane: 3 },
         ]
     );
@@ -339,11 +276,7 @@ fn plan_a_page_first_pane_closes_its_placeholder_unless_browsers_are_off() {
         },
         Tab::terminal(Some("/t")),
     ]))])]);
-    let on = BuildFacts {
-        browsers: true,
-        default_engine: Engine::Cef,
-        ..Default::default()
-    };
+    let on = BuildFacts { browsers: true, default_engine: Engine::Cef, ..Default::default() };
     assert_eq!(
         plan(&bp, &on),
         vec![
@@ -353,28 +286,20 @@ fn plan_a_page_first_pane_closes_its_placeholder_unless_browsers_are_off() {
                 engine: Engine::Webkit,
                 profile: Some("work".into())
             },
-            Step::NewTab {
-                pane: 0,
-                options: spawn("/t")
-            },
+            Step::NewTab { pane: 0, options: spawn("/t") },
             Step::CloseInitial { pane: 0 },
         ]
     );
     assert_eq!(
         plan(&bp, &BuildFacts::default()),
-        vec![Step::NewTab {
-            pane: 0,
-            options: spawn("/t")
-        }]
+        vec![Step::NewTab { pane: 0, options: spawn("/t") }]
     );
 }
 
 #[test]
 fn plan_a_replay_terminal_gets_the_replay_environment_plus_its_file() {
-    let replay = |cwd: &str, file: &str| Tab::Terminal {
-        cwd: Some(cwd.into()),
-        replay: Some(file.into()),
-    };
+    let replay =
+        |cwd: &str, file: &str| Tab::Terminal { cwd: Some(cwd.into()), replay: Some(file.into()) };
     let bp = blueprint(vec![screen(vec![column(Node::split(
         Direction::Right,
         0.5,
@@ -401,19 +326,10 @@ fn plan_a_replay_terminal_gets_the_replay_environment_plus_its_file() {
             Step::Split {
                 pane: 0,
                 direction: Direction::Right,
-                options: Spawn {
-                    env: env("/r2"),
-                    ..spawn("/b")
-                },
+                options: Spawn { env: env("/r2"), ..spawn("/b") },
                 new_pane: 1
             },
-            Step::NewTab {
-                pane: 0,
-                options: Spawn {
-                    env: env("/r1"),
-                    ..spawn("/a")
-                }
-            },
+            Step::NewTab { pane: 0, options: Spawn { env: env("/r1"), ..spawn("/a") } },
         ]
     );
 }
@@ -449,11 +365,7 @@ fn built_split(id: Option<&str>, ratio: f64, a: Layout, b: Layout) -> Layout {
 }
 
 fn update(split: &str, ratio: f64) -> RatioUpdate {
-    RatioUpdate {
-        split: split.into(),
-        ratio,
-        ..Default::default()
-    }
+    RatioUpdate { split: split.into(), ratio, ..Default::default() }
 }
 
 #[test]
@@ -471,19 +383,8 @@ fn ratio_updates_walk_both_trees_and_skip_close_or_unnamed_splits() {
         built_split(Some("left"), 0.5, leaf("a"), leaf("b")),
         built_split(None, 0.2, leaf("c"), leaf("d")),
     )]];
-    assert_eq!(
-        ratio_updates(&bp, &built),
-        vec![
-            update("root", 0.3),
-            update("left", 0.7),
-        ]
-    );
-    let within = vec![vec![built_split(
-        Some("root"),
-        0.3005,
-        leaf("a"),
-        leaf("b"),
-    )]];
+    assert_eq!(ratio_updates(&bp, &built), vec![update("root", 0.3), update("left", 0.7),]);
+    let within = vec![vec![built_split(Some("root"), 0.3005, leaf("a"), leaf("b"))]];
     assert!(ratio_updates(&bp, &within).is_empty());
     assert!(ratio_updates(&bp, &[]).is_empty());
 }

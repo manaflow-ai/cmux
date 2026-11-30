@@ -70,19 +70,12 @@ pub enum Tab {
 impl Tab {
     /// A terminal in `cwd` with no replay file.
     pub fn terminal(cwd: Option<&str>) -> Self {
-        Tab::Terminal {
-            cwd: cwd.map(String::from),
-            replay: None,
-        }
+        Tab::Terminal { cwd: cwd.map(String::from), replay: None }
     }
 
     /// A page with no recorded engine, in the default profile.
     pub fn browser(url: &str) -> Self {
-        Tab::Browser {
-            url: url.into(),
-            engine: None,
-            profile: None,
-        }
+        Tab::Browser { url: url.into(), engine: None, profile: None }
     }
 
     pub fn is_terminal(&self) -> bool {
@@ -112,12 +105,7 @@ impl Node {
     }
 
     pub fn split(direction: Direction, ratio: f64, a: Node, b: Node) -> Self {
-        Node::Split {
-            direction,
-            ratio,
-            a: Box::new(a),
-            b: Box::new(b),
-        }
+        Node::Split { direction, ratio, a: Box::new(a), b: Box::new(b) }
     }
 
     /// Tabs in depth-first pane order.
@@ -159,12 +147,9 @@ impl Node {
                 let kept: Vec<Tab> = tabs.iter().filter(|tab| tab.is_terminal()).cloned().collect();
                 (!kept.is_empty()).then(|| Node::pane(kept))
             }
-            Node::Split {
-                direction,
-                ratio,
-                a,
-                b,
-            } => joined(*direction, *ratio, a.keeping_terminals(), b.keeping_terminals()),
+            Node::Split { direction, ratio, a, b } => {
+                joined(*direction, *ratio, a.keeping_terminals(), b.keeping_terminals())
+            }
         }
     }
 }
@@ -244,16 +229,13 @@ impl Blueprint {
                     .columns
                     .iter()
                     .filter_map(|column| {
-                        column.root.keeping_terminals().map(|root| Column {
-                            width: column.width,
-                            root,
-                        })
+                        column
+                            .root
+                            .keeping_terminals()
+                            .map(|root| Column { width: column.width, root })
                     })
                     .collect();
-                (!columns.is_empty()).then(|| Screen {
-                    name: screen.name.clone(),
-                    columns,
-                })
+                (!columns.is_empty()).then(|| Screen { name: screen.name.clone(), columns })
             })
             .collect();
         if screens.is_empty() {
@@ -265,10 +247,7 @@ impl Blueprint {
                 }],
             });
         }
-        Blueprint {
-            screens,
-            ..self.clone()
-        }
+        Blueprint { screens, ..self.clone() }
     }
 }
 
@@ -328,10 +307,7 @@ impl SourceTab {
     /// or a conversation is not re-created on duplicate.
     pub fn blueprint_tab(&self) -> Option<Tab> {
         match self.kind {
-            SourceKind::Pty => Some(Tab::Terminal {
-                cwd: self.cwd.clone(),
-                replay: None,
-            }),
+            SourceKind::Pty => Some(Tab::Terminal { cwd: self.cwd.clone(), replay: None }),
             SourceKind::Browser => self.url.as_ref().map(|url| Tab::Browser {
                 url: url.clone(),
                 engine: self.browser_engine.as_deref().and_then(engine_named),
@@ -354,17 +330,12 @@ fn engine_named(raw: &str) -> Option<Engine> {
 /// splits; an unknown node or a pane without tabs is left out.
 pub fn capture(layout: &Layout, tabs: &HashMap<String, Vec<Tab>>) -> Option<Node> {
     match layout {
-        Layout::Leaf { pane } => tabs
-            .get(pane)
-            .filter(|found| !found.is_empty())
-            .map(|found| Node::pane(found.clone())),
-        Layout::Split {
-            direction,
-            ratio,
-            a,
-            b,
-            ..
-        } => joined(*direction, *ratio, capture(a, tabs), capture(b, tabs)),
+        Layout::Leaf { pane } => {
+            tabs.get(pane).filter(|found| !found.is_empty()).map(|found| Node::pane(found.clone()))
+        }
+        Layout::Split { direction, ratio, a, b, .. } => {
+            joined(*direction, *ratio, capture(a, tabs), capture(b, tabs))
+        }
         Layout::Stack { panes } => {
             let mut nodes: Vec<Node> = panes
                 .iter()
@@ -407,10 +378,7 @@ pub fn capture_screen(screen: &SourceScreen) -> Option<Screen> {
         .panes
         .iter()
         .map(|(pane, tabs)| {
-            (
-                pane.clone(),
-                tabs.iter().filter_map(SourceTab::blueprint_tab).collect(),
-            )
+            (pane.clone(), tabs.iter().filter_map(SourceTab::blueprint_tab).collect())
         })
         .collect();
     let columns: Vec<Column> = if screen.columns.is_empty() {
@@ -423,17 +391,11 @@ pub fn capture_screen(screen: &SourceScreen) -> Option<Screen> {
             .columns
             .iter()
             .filter_map(|column| {
-                capture(&column.layout, &tabs).map(|root| Column {
-                    width: column.width,
-                    root,
-                })
+                capture(&column.layout, &tabs).map(|root| Column { width: column.width, root })
             })
             .collect()
     };
-    (!columns.is_empty()).then(|| Screen {
-        name: screen.name.clone(),
-        columns,
-    })
+    (!columns.is_empty()).then(|| Screen { name: screen.name.clone(), columns })
 }
 
 // MARK: - Build plan
@@ -479,12 +441,7 @@ pub enum Step {
     },
     /// `split` of `pane` toward `direction`; `pane` stays its `a` side.
     #[serde(rename_all = "camelCase")]
-    Split {
-        pane: usize,
-        direction: Direction,
-        options: Spawn,
-        new_pane: usize,
-    },
+    Split { pane: usize, direction: Direction, options: Spawn, new_pane: usize },
     /// `new-tab`: a terminal in `pane`.
     NewTab { pane: usize, options: Spawn },
     /// `new-frontend-browser-tab` in `pane`.
@@ -522,9 +479,7 @@ impl Planner<'_> {
     fn spawn(&self, cwd: &Option<String>, replay: &Option<String>) -> Spawn {
         Spawn {
             cwd: cwd.clone(),
-            env: replay
-                .as_deref()
-                .map(|file| replaying(file, &self.facts.replay_environment)),
+            env: replay.as_deref().map(|file| replaying(file, &self.facts.replay_environment)),
         }
     }
 
@@ -558,9 +513,7 @@ impl Planner<'_> {
     /// `pane` holds one new terminal started for `node`'s first tab.
     fn fill(&mut self, node: &Node, pane: usize) {
         match node {
-            Node::Split {
-                direction, a, b, ..
-            } => {
+            Node::Split { direction, a, b, .. } => {
                 let new_pane = self.next_slot();
                 self.steps.push(Step::Split {
                     pane,
@@ -582,11 +535,7 @@ impl Planner<'_> {
                             self.steps.push(Step::NewTab { pane, options });
                         }
                         Tab::Browser { .. } if !self.facts.browsers => {}
-                        Tab::Browser {
-                            url,
-                            engine,
-                            profile,
-                        } => {
+                        Tab::Browser { url, engine, profile } => {
                             self.steps.push(Step::BrowserTab {
                                 pane,
                                 url: url.clone(),
@@ -611,11 +560,7 @@ impl Planner<'_> {
 /// tab's directory) with `blueprint`: splits, scrolling columns, extra screens, terminal tabs
 /// and browser tabs. The split ratios follow ([`ratio_updates`]).
 pub fn plan(blueprint: &Blueprint, facts: &BuildFacts) -> Vec<Step> {
-    let mut planner = Planner {
-        facts,
-        steps: Vec::new(),
-        slots: 1,
-    };
+    let mut planner = Planner { facts, steps: Vec::new(), slots: 1 };
     let Some((first, rest)) = blueprint.screens.split_first() else {
         return Vec::new();
     };
@@ -652,13 +597,7 @@ pub fn ratio_updates(blueprint: &Blueprint, built: &[Vec<Layout>]) -> Vec<RatioU
 fn walk_ratios(node: &Node, layout: &Layout, out: &mut Vec<RatioUpdate>) {
     let (
         Node::Split { ratio, a, b, .. },
-        Layout::Split {
-            id,
-            ratio: current,
-            a: built_a,
-            b: built_b,
-            ..
-        },
+        Layout::Split { id, ratio: current, a: built_a, b: built_b, .. },
     ) = (node, layout)
     else {
         return;
@@ -666,10 +605,7 @@ fn walk_ratios(node: &Node, layout: &Layout, out: &mut Vec<RatioUpdate>) {
     if let Some(id) = id
         && (current - ratio).abs() > RATIO_TOLERANCE
     {
-        out.push(RatioUpdate {
-            split: id.clone(),
-            ratio: *ratio,
-        });
+        out.push(RatioUpdate { split: id.clone(), ratio: *ratio });
     }
     walk_ratios(a, built_a, out);
     walk_ratios(b, built_b, out);

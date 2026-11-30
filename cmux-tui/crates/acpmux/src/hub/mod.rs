@@ -862,6 +862,7 @@ pub(crate) const MAX_HELD_ROWS: usize = 256;
 static HELD_ROWS: AtomicUsize = AtomicUsize::new(0);
 
 /// Rows held now, over every event (a gauge for the tests).
+#[cfg(test)]
 pub(crate) fn held_rows() -> usize {
     HELD_ROWS.load(Ordering::Acquire)
 }
