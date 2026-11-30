@@ -666,14 +666,15 @@ impl Moving<'_> {
                     })
                     .await??;
                     carry::check_base(&read, &commit)?;
-                    if !read.patch.is_empty()
+                    // Applied whenever the daemon here pages it, as over ssh; one that cannot
+                    // is refused only for work it would drop.
+                    if carry_ok {
+                        carry = Some(carry::hub_value(&read)?);
+                    } else if !read.patch.is_empty()
                         || !read.staged_patch.is_empty()
                         || !read.intent_to_add.is_empty()
                     {
-                        if !carry_ok {
-                            bail!("{NO_HUB_CARRY}");
-                        }
-                        carry = Some(carry::hub_value(&read)?);
+                        bail!("{NO_HUB_CARRY}");
                     }
                     sent.set("uncommittedCarried", read.record());
                 } else if dirty {
