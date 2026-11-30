@@ -13,7 +13,8 @@ import { act } from "react";
 import type { Root } from "react-dom/client";
 import type { ConversationEntry, DashboardChecks, DashboardJob, PullRequestDetails } from "../src/pages/github/types";
 import { settleReact } from "./support/domTeardown";
-import { mountedRowRenders } from "./support/mountedRowRenders";
+import { importWithDom } from "./support/importWithDom";
+const { mountedRowRenders } = await importWithDom(() => import("./support/mountedRowRenders"));
 
 const scope = globalThis as Record<string, unknown>;
 const names = [
@@ -118,11 +119,13 @@ afterAll(async () => {
 });
 
 const { createRoot } = await import("react-dom/client");
-const { GitHubPage } = await import("../src/pages/github/GitHubPage");
-const { GitHubStore } = await import("../src/pages/github/store");
-const { createStrings } = await import("../src/pages/shared/i18n");
-const { GitHubOps } = await import("../src/pages/github/types");
-const { mockDetails, mockPullRequest, MOCK_URL } = await import("../src/pages/github/mockProvider");
+const { GitHubPage } = await importWithDom(() => import("../src/pages/github/GitHubPage"));
+const { GitHubStore } = await importWithDom(() => import("../src/pages/github/store"));
+const { createStrings } = await importWithDom(() => import("../src/pages/shared/i18n"));
+const { GitHubOps } = await importWithDom(() => import("../src/pages/github/types"));
+const { mockDetails, mockPullRequest, MOCK_URL } = await importWithDom(
+  () => import("../src/pages/github/mockProvider"),
+);
 const table = (await import("../src/pages/github/generated/strings.json")).default as Record<
   string,
   Record<string, string>
