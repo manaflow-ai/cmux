@@ -250,6 +250,7 @@
     "cmux-tui/crates/cmux-tab-snapshots/**",
     "cmux-tui/crates/cmux-tailnet/**",
     "cmux-tui/crates/cmux-tailnet-join/**",
+    "cmux-tui/crates/cmux-tailnet-local/**",
     "cmux-tui/crates/cmux-terminal-prediction/**",
     "cmux-tui/crates/cmux-terminal-projection/**",
     "cmux-tui/crates/cmux-terminal-sizing/**",
@@ -258,7 +259,8 @@
     "cmux-tui/crates/cmux-vault-e2e/**",
     "cmux-tui/crates/cmux-vnc/**",
     "cmux-tui/crates/cmux-wg/**",
-    "cmux-tui/crates/cmux-window-rules/**"
+    "cmux-tui/crates/cmux-window-rules/**",
+    "cmux-tui/crates/cmux-wire-lockstep/**"
    ],
    "affects": [
     "cmux-next-ios/rust/Cargo.lock",
@@ -320,6 +322,7 @@
     "cmux-tui/crates/cmux-tab-snapshots/**",
     "cmux-tui/crates/cmux-tailnet/**",
     "cmux-tui/crates/cmux-tailnet-join/**",
+    "cmux-tui/crates/cmux-tailnet-local/**",
     "cmux-tui/crates/cmux-terminal-prediction/**",
     "cmux-tui/crates/cmux-terminal-projection/**",
     "cmux-tui/crates/cmux-terminal-sizing/**",
@@ -328,7 +331,8 @@
     "cmux-tui/crates/cmux-vault-e2e/**",
     "cmux-tui/crates/cmux-vnc/**",
     "cmux-tui/crates/cmux-wg/**",
-    "cmux-tui/crates/cmux-window-rules/**"
+    "cmux-tui/crates/cmux-window-rules/**",
+    "cmux-tui/crates/cmux-wire-lockstep/**"
    ],
    "affects_why": "The linkage receipt (RFD 0051 route 2) breaks when the FFI surface, the checked-in binding, the kit manifest's Linux module, these tests, the script, the toolchain, or any crate the FFI compiles change. The crate globs are cmux-mobile-link-ffi's path dependencies, transitively (46 crates of the two workspaces): tests/test_ci_ios_link_ffi_route.py FfiClosureCovered reads them from the Cargo.toml files and fails when one is missing, so a new dependency cannot fall out. Before, a change deeper than the FFI crate was left to the feat-cmux-next push run: cmux#65536 added a field to cmux-cloud-handlers' Hint, the FFI's struct literal stopped compiling (E0063), and 140 of the last 200 push runs were cancelled by the next push (2026-11-28T13:25..22:02Z), so the break reached the screen-share pair probe (cmuxterm-hq run 46180386087, viewer.install.ffi) before any check named it; cmux#65651 fixed the literal. The job takes a median 9.5 min (the push runs that finished), so a pull request touching one of these crates pays that once at landing.",
    "land_affected": true,
