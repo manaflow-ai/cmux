@@ -12,8 +12,8 @@
 //! - hosts the person named (a self-hosted server, an API endpoint, an SSH or
 //!   git host): the code that reads such a setting calls [`allow_named`];
 //! - loopback, IP literals and reserved names (`localhost`, `.test`,
-//!   `.example`, `.invalid`, `.local`), which never reach a third party by
-//!   name.
+//!   `.example`, `.invalid`, `.local`, `.lan`, `.internal`), which never reach
+//!   a third party by name.
 //!
 //! - a host a server's answer handed this process for one transfer (a
 //!   presigned object URL): the code holds [`allow_session`]'s guard for the
@@ -56,6 +56,12 @@ use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 /// The `connects` hosts of docs/privacy.md, one per line; `*` stands for one
 /// part of a name filled in at run time (`*.atlassian.net`).
 const HOSTS_TXT: &str = include_str!("../hosts.txt");
+
+/// Where github.com hands a release download by redirect. The gate checks each hop, so a
+/// release fetched from a github.com URL (an agent install, a fork's release asset, a job's
+/// log) lands on one of these; each has a `connects` row in docs/privacy.md.
+pub const GITHUB_DOWNLOAD_REDIRECTS: [&str; 2] =
+    ["release-assets.githubusercontent.com", "objects.githubusercontent.com"];
 
 /// The environment variable that picks the mode.
 pub const MODE_ENV: &str = "CMUX_EGRESS";
@@ -356,6 +362,29 @@ pub fn allow_named(host_or_url: &str) {
     }
 }
 
+/// The proxy variables reqwest reads from the environment, in both cases.
+const PROXY_VARS: [&str; 6] =
+    ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"];
+
+/// Lets through the proxy the person's environment names (`HTTPS_PROXY`,
+/// `HTTP_PROXY`, `ALL_PROXY`, either case). reqwest sends a request through
+/// that proxy and the gate checks the proxy's host in place of the target's,
+/// so without this a company proxy refuses every request in enforce mode.
+/// Every gated builder calls it; it reads the environment once.
+pub fn allow_proxy_env() {
+    static READ: OnceLock<()> = OnceLock::new();
+    READ.get_or_init(|| allow_proxies_from(|key| std::env::var(key).ok()));
+}
+
+/// [`allow_proxy_env`] over `env`, read every time.
+fn allow_proxies_from(env: impl Fn(&str) -> Option<String>) {
+    for key in PROXY_VARS {
+        if let Some(value) = env(key).filter(|value| !value.trim().is_empty()) {
+            allow_named(&value);
+        }
+    }
+}
+
 /// A host [`allow_session`] lets through while this guard lives.
 #[must_use = "the host passes only while the guard lives"]
 #[derive(Debug)]
@@ -552,9 +581,10 @@ impl Gate {
 
 impl Resolve for Gate {
     fn resolve(&self, name: Name) -> Resolving {
-        if name.as_str() == REFUSED_PROXY_HOST {
-            // The proxy [`gated_proxy`] picks for a refused request: refuse it here.
-            let refused = Refused { host: REFUSED_PROXY_HOST.to_owned(), site: self.site };
+        if let Some(host) = refused_by_proxy(name.as_str()) {
+            // The proxy [`gated_proxy`] picks for a refused request: refuse it here, naming
+            // the host that was refused, not the proxy.
+            let refused = Refused { host, site: self.site };
             return Box::pin(async move { Err(Box::new(refused) as Box<dyn Error + Send + Sync>) });
         }
         if let Err(refused) = check(name.as_str(), self.site) {
@@ -597,6 +627,28 @@ fn trusting_capture(builder: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
 /// The host of the proxy a refused request is sent to: [`Gate`] refuses it, so
 /// the request fails before a packet leaves even when another proxy is set.
 const REFUSED_PROXY_HOST: &str = "egress-refused.cmux.invalid";
+
+/// The proxy URL for a refused request to `host`: `HOST.`[`REFUSED_PROXY_HOST`], so the
+/// resolver's refusal names the host (2026-11-29: `harness install claude` read only
+/// "egress-refused.cmux.invalid is not a host", hiding the unlisted `downloads.claude.ai`);
+/// a name too long for that gets the bare proxy host.
+fn refused_proxy(host: &str) -> Option<reqwest::Url> {
+    reqwest::Url::parse(&format!("http://{host}.{REFUSED_PROXY_HOST}:9"))
+        .ok()
+        .filter(|url| url.host_str().is_some_and(|h| h.len() <= 253))
+        .or_else(|| reqwest::Url::parse(&format!("http://{REFUSED_PROXY_HOST}:9")).ok())
+}
+
+/// The refused host a [`refused_proxy`] name stands for, or None for any other name.
+fn refused_by_proxy(name: &str) -> Option<String> {
+    if name == REFUSED_PROXY_HOST {
+        return Some(REFUSED_PROXY_HOST.to_owned());
+    }
+    name.strip_suffix(REFUSED_PROXY_HOST)
+        .and_then(|rest| rest.strip_suffix('.'))
+        .filter(|host| !host.is_empty())
+        .map(str::to_owned)
+}
 
 /// Reads one environment variable (the process's, or a test's).
 type Env = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
@@ -643,7 +695,7 @@ fn no_proxy_covers(host: &str, env: &Env) -> bool {
 fn gated_proxy(url: &reqwest::Url, site: &'static str, env: &Env) -> Option<reqwest::Url> {
     let host = host_of(url.host_str()?);
     if check(&host, site).is_err() {
-        return reqwest::Url::parse(&format!("http://{REFUSED_PROXY_HOST}:9")).ok();
+        return refused_proxy(&host);
     }
     if no_proxy_covers(&host, env) {
         return None;
@@ -660,6 +712,8 @@ fn gated_proxy_matcher(site: &'static str, env: Env) -> reqwest::Proxy {
 fn install_crypto_provider() {
     // reqwest is built without a default rustls provider; a client built before one is installed panics.
     let _ = rustls::crypto::ring::default_provider().install_default();
+    // Every gated builder comes through here: the person's proxy is theirs to name.
+    allow_proxy_env();
 }
 
 /// A reqwest client builder whose every connection passes the gate. `site`

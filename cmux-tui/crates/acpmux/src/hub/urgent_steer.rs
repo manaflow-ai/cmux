@@ -57,7 +57,7 @@ impl Hub {
                     return;
                 }
                 let child = session.child.lock().await.clone();
-                let (Some(child), Some(sid)) = (child, session.meta().agent_session_id) else {
+                let (Some(child), Some(sid)) = (child, session.read_meta(|m| m.agent_session_id.clone())) else {
                     return;
                 };
                 let ask = child.request(method::MUX_STEP_NOW, json!({"sessionId": sid}));
@@ -77,6 +77,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "urgent_steer_tests.rs"]
 mod tests;

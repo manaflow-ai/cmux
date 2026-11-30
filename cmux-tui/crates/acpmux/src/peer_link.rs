@@ -27,6 +27,13 @@ pub struct LinkTimings {
     pub handshake: Duration,
     /// A ping goes out this often; any byte from the peer counts as an answer.
     pub ping_every: Duration,
+    /// A quiet link (`Peer::link_quiet`: ready, nothing waiting on it, unused for
+    /// `peer_demand::QUIET_AFTER`) waits this long after each answered ping for its next one,
+    /// not `ping_every` (`ACPMUX_PEER_QUIET_PING_MS`, 0 off). The wait past `ping_every` is not
+    /// counted as the peer's silence, and any use, frame or request puts the link back on
+    /// `ping_every` at once: a link in use is checked exactly as before. Under `DOUBT_AFTER`
+    /// (`peer_paths.rs`) with room for a round trip, so the path never reads in doubt.
+    pub quiet_ping_every: Option<Duration>,
     /// The link is dropped after this many intervals without a byte from the peer, at first:
     /// a link to a peer that answers late gets more (`SilenceBudget`).
     pub ping_misses: u32,
@@ -82,6 +89,10 @@ impl Default for LinkTimings {
             // sub-second type things". At 6 s, detection was 93% of a dead host's recovery
             // (scripts/measure/fleet-recovery-bench.py, N=20: detect 6256 of 6761 ms p50).
             ping_every: Duration::from_millis(500),
+            // Each ping costs this daemon about 150 us of CPU (sessions_scale, cmux#66462): at
+            // 500 ms that was 6.2% idle CPU at 200 machines nobody used. A quiet link pings each
+            // 2 s instead; one in use, at 500 ms.
+            quiet_ping_every: Some(Duration::from_secs(2)),
             ping_misses: 4,
             fixed_silence: false,
             rtt_adaptive: true,
@@ -108,7 +119,16 @@ impl LinkTimings {
         if let Some(n) = secs("ACPMUX_PEER_PING_SECS") {
             t.ping_every = Duration::from_secs(n);
             t.fixed_silence = true;
+            // A fixed ping is the ping: no quieter one unless that is set too.
+            t.quiet_ping_every = None;
         }
+        if let Some(ms) = std::env::var("ACPMUX_PEER_QUIET_PING_MS")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+        {
+            t.quiet_ping_every = (ms > 0).then(|| Duration::from_millis(ms));
+        }
+        t.quiet_ping_every = t.quiet_ping_every.filter(|every| *every > t.ping_every);
         if let Some(n) = std::env::var("ACPMUX_PEER_REPLACE_SECS")
             .ok()
             .and_then(|v| v.trim().parse::<f64>().ok())
@@ -400,6 +420,18 @@ impl Backoff {
     /// redialed once a second apiece: the daemon held 130-220% CPU and a Mac's load stood at 76
     /// (2026-11-28). Each failed attempt is an ssh login, so the bound grows with the failures.
     pub const WANTED_SLOW_CAP: Duration = Duration::from_secs(15);
+
+    /// How long into an outage a wanted peer is still retried within `WANTED_CAP` whatever its
+    /// failures: a network gone for a minute (a train tunnel, a lid closed on Wi-Fi) is back on
+    /// the next try about a second after it returns, not up to `WANTED_SLOW_CAP` later. The
+    /// machines the slow cap was for are off or gone for good, so their outages outlast this.
+    pub const WANTED_FAST_OUTAGE: Duration = Duration::from_secs(90);
+
+    /// The failures `wanted_cap` counts for an outage `down_for` old: none while it is younger
+    /// than `WANTED_FAST_OUTAGE`.
+    pub fn outage_failures(failures: u32, down_for: Option<Duration>) -> u32 {
+        if down_for.is_some_and(|d| d < Self::WANTED_FAST_OUTAGE) { 0 } else { failures }
+    }
 
     /// The bound on a wanted peer's wait after `failures` failed attempts in a row.
     pub fn wanted_cap(failures: u32) -> Duration {
@@ -945,6 +977,25 @@ impl PeerState {
     }
 }
 
+/// How recent a hub heartbeat must be to say the machine is up: a few heartbeats
+/// (`mesh_book::PUSHED_FRESH_MS`).
+pub const BEAT_FRESH_MS: u64 = 2 * 60_000;
+
+/// Whether this daemon may tell a watcher the peer is offline. Two independent signals must
+/// agree: the link (two failed dials in a row, not one, since it was last ready) and the hub
+/// (no heartbeat from that machine in [`BEAT_FRESH_MS`]). A link closed because nothing used it
+/// (`Link::idle`), or a daemon restart, starts no outage and is never offline here.
+///
+/// Until 2026-11-29 one failed ssh dial set `down_since` and a watch said "Peer HOST is offline"
+/// at once: a lane VM whose ssh stalled for a few minutes while its daemon still heartbeat to the
+/// hub, its helpers still ran, and `machine doctor` said connected, was called offline every few
+/// minutes.
+pub fn offline_verdict(link: &Link, hub_beat: Option<u64>, now: u64) -> bool {
+    let link_down = !link.is_ready() && link.down_since.is_some() && link.attempts >= 2;
+    let hub_silent = hub_beat.is_none_or(|at| now.saturating_sub(at) > BEAT_FRESH_MS);
+    link_down && hub_silent
+}
+
 /// A link whose peer was heard less than this ago is taken to be on its way back (`Link::coming_back`).
 pub const COMING_BACK_MS: u64 = 30_000;
 
@@ -1216,6 +1267,6 @@ pub fn state_label(peer: &Value, now: u64) -> String {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_link_tests.rs"]
 mod tests;

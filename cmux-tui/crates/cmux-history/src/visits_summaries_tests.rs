@@ -280,6 +280,40 @@ fn summaries_answer_inside_an_open_transaction() {
     transaction.commit().unwrap();
 }
 
+/// Rows an older daemon's write left stale are summed at the next open, so a profile that is only
+/// read afterwards takes the last-visit index, not the in-place sum, on every `summaries`.
+#[test]
+fn open_settles_rows_an_older_daemon_left_stale() {
+    let directory =
+        std::env::temp_dir().join(format!("cmux-history-open-settles-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("visits.sqlite");
+    let store = VisitStore::open(&path).unwrap();
+    for (n, page) in [1, 2, 1, 3, 2, 1].iter().enumerate() {
+        store
+            .record(&NewVisit {
+                url: url(*page),
+                title: Some(format!("T{n}")),
+                tab: None,
+                actor: None,
+                at_ms: BASE_MS + n as i64 * 1_000,
+            })
+            .unwrap();
+    }
+    // An older daemon's delete of page 1's newest visit leaves its row stale.
+    store
+        .connection
+        .execute("DELETE FROM visits WHERE visit_time_ms = ?1", params![BASE_MS + 5_000])
+        .unwrap();
+    assert_eq!(stale_rows(&store), 1);
+    drop(store);
+    let store = VisitStore::open(&path).unwrap();
+    assert_eq!(stale_rows(&store), 0);
+    assert_eq!(store.summaries(usize::MAX).unwrap(), summaries_oracle(&store, usize::MAX));
+    drop(store);
+    std::fs::remove_dir_all(&directory).unwrap();
+}
+
 /// Before -> after in one harness: the omnibox seed (`history.visit.summaries`, limit 5000) of a
 /// file-backed profile at 10k and 100k visits (the per-profile cap), one URL per ten visits.
 /// Measured (fastest of 15 on a busy 32-core VM): 10k 9.2 ms -> 3.0 ms; 100k 303 ms -> 34 ms;

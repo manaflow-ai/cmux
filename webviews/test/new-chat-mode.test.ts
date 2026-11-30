@@ -30,7 +30,7 @@ beforeAll(() => {
 
 const modes = () => import("../src/agent-session/acpmux/newChatMode");
 const cloud = () => import("../src/agent-session/acpmux/cloudModePick");
-const chips = () => import("../src/agent-session/acpmux/pane/ComposerChips");
+const chips = () => import("../src/agent-session/acpmux/pane/modeBucket");
 
 /// Another page writing the store: the browser tells this page with a `storage` event.
 function otherPageWrites(key: string, value: string) {

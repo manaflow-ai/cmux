@@ -14,6 +14,15 @@
 use super::super::transfer::{Staged, refused_as};
 use super::*;
 
+/// Why `resolve` of `host` failed, in the move's words: a hub that is failing is not one that
+/// does not list the machine (`transfer_pull::HUB_UNAVAILABLE`).
+pub(super) fn unlisted(host: &str, e: &anyhow::Error) -> anyhow::Error {
+    if format!("{e:#}").contains(crate::hub::transfer_pull::HUB_UNAVAILABLE) {
+        return anyhow!("{host} is not an ssh peer of this daemon; {e:#}");
+    }
+    anyhow!("{host} is neither an ssh peer of this daemon nor a machine the team hub lists ({e:#})")
+}
+
 pub(super) async fn resolve(src: &Client, name: &str) -> Result<Value> {
     src.request("_acpmux/transfer_hub", json!({"resolve": name})).await
 }
@@ -70,6 +79,10 @@ pub(super) struct Row {
     /// (`hub/transfer_env_ask.rs`, RFD 0181 B7); none from a target older than the question.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     env_lacking: Vec<String>,
+    /// This daemon went away under the move (its connection closed, or it answered that it
+    /// is restarting): `one_across_restart` sends it again on the next daemon.
+    #[serde(skip)]
+    daemon_gone: bool,
 }
 
 impl Row {
@@ -87,6 +100,7 @@ impl Row {
             error: None,
             timings: None,
             env_lacking: Vec::new(),
+            daemon_gone: false,
         }
     }
 
@@ -125,9 +139,45 @@ pub(super) async fn one(
     }
     .await;
     if let Err(e) = result {
+        row.daemon_gone = crate::cli::output::daemon_closed_error(&e);
         row.error = Some(format!("{e:#}"));
     }
     row
+}
+
+/// `one`, sent once more on the next daemon when this one went away under it: a bulk move
+/// (a drain) outlives a daemon restart, and every chat after it moves on the new one. A drain,
+/// 2026-11-30 10:52Z: an update restarted the daemon mid-drain and the 90 chats after it all
+/// failed on the dead connection ("acpmux is restarting", "daemon connection closed"). The
+/// second try starts over from `resolve_id`: a chat the restart gave back moves, one still
+/// frozen is refused (`transfer.moving`), one already gone is not found; none moves twice.
+pub(super) async fn one_across_restart<F, Fut>(
+    src: &mut std::sync::Arc<Client>,
+    key: &str,
+    args: &MoveArgs,
+    home: &Path,
+    machine: &Value,
+    redial: F,
+) -> Row
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Result<std::sync::Arc<Client>>>,
+{
+    let row = one(src, key, args, home, machine).await;
+    if !row.daemon_gone {
+        return row;
+    }
+    match redial().await {
+        Ok(next) => {
+            *src = next;
+            one(src, key, args, home, machine).await
+        }
+        Err(e) => {
+            let mut row = row;
+            row.error = Some(format!("{}; {e:#}", row.error.unwrap_or_default()));
+            row
+        }
+    }
 }
 
 pub(crate) async fn move_out(
@@ -294,6 +344,12 @@ async fn steps(
     let lane = super::lane_of(&o.name);
     let lane = lane.as_deref();
     let env_ask = env_ask(&info);
+    // `--send-env`: this shell's values, held by the source for the move and given to the target
+    // only for names it lacks (`hub/transfer_secrets.rs`).
+    let (offer, refused) =
+        super::secret_offer::offered(&args.send_env, None, |k| std::env::var(k).ok());
+    refused.iter().for_each(|r| eprintln!("{}: {r}", o.name));
+    let offered: Vec<String> = offer.names().map(str::to_owned).collect();
     let moving = Moving {
         src,
         id: &id,
@@ -304,6 +360,7 @@ async fn steps(
         cwd: &cwd,
         checkout: checkout.as_ref(),
         env_ask: env_ask.as_ref(),
+        offer: &offer,
     };
     let (sent, answer, timing) = match moving.run(daemon, host, staged.as_ref()).await {
         Err(e) if staged.is_some() && refused_as(&e, "transfer.unstaged") => {
@@ -348,6 +405,9 @@ async fn steps(
     o.there = moved["sessionId"].as_str().map(str::to_owned);
     o.target_session_id = o.there.clone();
     o.env_lacking = super::target_ask::lacking(moved);
+    for line in super::secret_offer::not_taken(&offered, moved) {
+        eprintln!("{}: {line}", o.name);
+    }
     Ok(())
 }
 
@@ -375,6 +435,9 @@ struct Moving<'a> {
     checkout: Option<&'a Checkout>,
     /// The env names the target is asked about ([`env_ask`]).
     env_ask: Option<&'a Value>,
+    /// `--send-env`'s values, for the source to hold for the move: never in the `sent` this
+    /// returns, only in the local request (`hub/transfer_secrets.rs`).
+    offer: &'a crate::chat_secrets::Offered,
 }
 
 /// The source-side timing split for one hub move. Values are milliseconds elapsed from the
@@ -462,6 +525,11 @@ impl Timing {
                 "finishMs",
                 "finishSteps",
                 "listedMs",
+                "guardMs",
+                "folderMs",
+                "envMs",
+                "receiveMs",
+                "targetMs",
                 "via",
             ] {
                 if let Some(value) = target.get(key) {
@@ -500,7 +568,8 @@ impl Moving<'_> {
         host: &str,
         staged: Option<&Staged>,
     ) -> Result<(Value, Value, Timing)> {
-        let Moving { src, id, lane, args, home, home_text, cwd, checkout: before, env_ask } = *self;
+        let Moving { src, id, lane, args, home, home_text, cwd, checkout: before, env_ask, offer } =
+            *self;
         let (id, leave_dirty) = (id.to_owned(), args.leave_dirty);
         let started = std::time::Instant::now();
         let started_at = crate::store::now_ms();
@@ -588,7 +657,11 @@ impl Moving<'_> {
             }
         };
         let sent_ms = elapsed_ms(started);
-        match src.request("_acpmux/transfer_hub", sent.clone()).await {
+        let mut request = sent.clone();
+        if let Some(values) = offer.to_finish() {
+            request.set(crate::chat_secrets::MOVE_FIELD, values);
+        }
+        match src.request("_acpmux/transfer_hub", request).await {
             Ok(answer) => {
                 let answer_ms = elapsed_ms(started);
                 let moved = field(&answer, "moved");
@@ -666,6 +739,6 @@ fn field<'a>(v: &'a Value, k: &str) -> &'a Value {
     v.get(k).unwrap_or(&Value::Null)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "session_move_hub_tests.rs"]
 mod tests;

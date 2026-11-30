@@ -158,12 +158,12 @@ pub(super) fn transport_allows_fs(mux: &Mux, client: u64) -> bool {
     if !owner_only {
         // A Cloud host: the transport alone, from the published facts.
         return mux
-            .control_clients
+            .control_clients()
             .transport_of(client)
             .is_some_and(|transport| transport_allows_fs_in(false, transport, None));
     }
     // A poisoned registry refuses (fails closed), as `transport_of` does.
-    let record = mux.control_clients.state.lock().ok().and_then(|state| {
+    let record = mux.control_clients().state.lock().ok().and_then(|state| {
         state.clients.get(&client).map(|record| (record.transport, record.native_vm_kind))
     });
     record.is_some_and(|(transport, vm_kind)| transport_allows_fs_in(true, transport, vm_kind))
@@ -356,7 +356,7 @@ fn serve_stream(
     if watcher.is_err() {
         return;
     }
-    let client = mux.control_clients.register(ClientTransport::Remote, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Remote, writer.clone());
     // The stamped peer, as for a line dial: a revoked install (or one past
     // its offline limit) gets no stream, and a revocation closes this one.
     let bound = writer.is_open() && mux.bind_remote_peer(client, peer).is_ok();
@@ -414,7 +414,7 @@ fn serve_projection(
     if watcher.is_err() {
         return;
     }
-    let client = mux.control_clients.register(ClientTransport::Remote, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Remote, writer.clone());
     let bound = writer.is_open() && mux.bind_remote_peer(client, peer).is_ok();
     if bound {
         let roots: Vec<std::path::PathBuf> = service
@@ -478,7 +478,7 @@ fn serve_sync_live(
     if watcher.is_err() {
         return;
     }
-    let client = mux.control_clients.register(ClientTransport::Remote, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Remote, writer.clone());
     let bound = writer.is_open() && mux.bind_remote_peer(client, peer).is_ok();
     if bound {
         let roots = live_roots(service);
@@ -529,7 +529,7 @@ pub(super) fn serve_local_sync_live(
 ) {
     let kind = {
         let state =
-            mux.control_clients.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            mux.control_clients().state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         state.clients.get(&client).map(|record| record.native_vm_kind)
     };
     let service = crate::fs_ops::installed();
@@ -575,7 +575,7 @@ pub(super) fn serve_local_projection(
 ) {
     let kind = {
         let state =
-            mux.control_clients.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            mux.control_clients().state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         state.clients.get(&client).map(|record| record.native_vm_kind)
     };
     // The service once, before the check (see `try_handle`).
@@ -621,7 +621,7 @@ pub(super) fn close_remote_clients(mux: &Arc<Mux>) {
     let remote: Vec<u64> = {
         // Safety: this list only closes streams; a stale id closes nothing.
         let state =
-            mux.control_clients.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            mux.control_clients().state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         state
             .clients
             .iter()

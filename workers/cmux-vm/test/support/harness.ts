@@ -69,7 +69,7 @@ export interface HarnessOptions {
   /** Live snapshots per tenant. */
   readonly maxSnapshots?: number;
   /** Requests per minute per tenant for each limit class. */
-  readonly ratePerMinute?: Partial<Record<"read" | "write" | "exec" | "files" | "mesh", number>>;
+  readonly ratePerMinute?: Partial<Record<"read" | "write" | "create" | "exec" | "files" | "mesh", number>>;
   /** Largest file upload accepted, in bytes. */
   readonly maxUploadBytes?: number;
   /** Mesh experiment (cx-0op): flag, allowlisted tenants (default team_alpha and team_bravo) and budgets. */
