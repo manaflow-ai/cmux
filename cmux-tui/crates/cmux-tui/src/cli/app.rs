@@ -52,6 +52,7 @@ mod nightly;
 mod open;
 mod open_link;
 mod page;
+mod perf_doctor;
 mod phone;
 mod published;
 mod record;
@@ -224,6 +225,9 @@ pub(super) enum AppCommand {
         params: Value,
         seconds: u64,
     },
+    /// `app perf doctor`: the perf probes, stalls, layout work and per-process CPU and memory over one
+    /// window, in one report (app/perf_doctor.rs).
+    PerfDoctor(perf_doctor::Command),
     /// `app mac-screen-replay`: `mac_screen.replay`, then `mac_screen.state` until the replay's
     /// pane has presented its frames (app/mac_screen_replay.rs).
     MacScreenReplay(mac_screen_replay::Replay),
@@ -401,6 +405,7 @@ pub(super) fn parse(args: &[String]) -> Result<Option<AppCommand>, UsageError> {
         ("app", Some("chat")) if rest.get(1).is_some_and(|verb| verb == "perf") => {
             chat_perf::parse(rest)?
         }
+        ("app", Some("perf")) => perf_doctor::parse(rest)?,
         // A recorded screen share played through a Screen Sharing tab with no host peer
         // (`mac_screen.replay`, every build), then its Decode and Present once presented.
         ("app", Some("mac-screen-replay")) => mac_screen_replay::parse(rest)?,
@@ -1194,6 +1199,9 @@ fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ra
         }
         AppCommand::ChatPerf { params, seconds } => {
             return Ran::Done(chat_perf::run(global, stream, params, seconds));
+        }
+        AppCommand::PerfDoctor(command) => {
+            return Ran::Done(perf_doctor::run(global, stream, &command));
         }
         AppCommand::MacScreenReplay(replay) => {
             return Ran::Done(mac_screen_replay::run(global, stream, replay));
