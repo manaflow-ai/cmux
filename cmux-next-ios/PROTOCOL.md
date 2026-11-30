@@ -267,7 +267,10 @@ hub. The server selects
 subprotocol `cmux-mobile.v1` when offered (never the bearer entry). One socket per
 device: a newer connection closes the older with code 4000 `replaced` (no
 offline presence in between); a Mac re-registered into another team is
-closed with 4001 `moved`.
+closed with 4001 `moved`; a removed device with 4002 `removed`; a Mac socket
+not heard past `GONE_MS` with 4005 `silent` (reconnect: it is not a removal;
+hubs before 2026-11-29 sent 4002 `silent`, which hostd reads as a lost
+connection too).
 
 - server → client on connect: `{"type":"hello","you":deviceId,"macs":[{deviceId,name,online,lastSeenAt,ownerUserId,quietMs?}]}` (the user's own Macs in the socket's team; `quietMs`: "Mac freshness" below)
 - server → the user's sockets of the Mac's team: `{"type":"presence","mac":{deviceId,name,online,lastSeenAt,machineId,quietMs?}}` (`machineId` added 2026-10-21; `quietMs` added 2026-11-21, "Mac freshness" below; also in `hello.macs`, and sent again when a registration gives an older build its machine id); a deleted Mac's last presence adds `"removed":true` (0.7.0), and clients drop it from their lists
@@ -591,6 +594,27 @@ hole punching alone ends on TURN.
   remembered per (gateway, local address), and a router that maps nothing
   is not asked again until either changes.
 - `CMUX_MOBILE_PORTMAP=0` in hostd's environment turns it off.
+
+### Peer relays (`peer_relay`, `peer-relay-v1`; RFD 0142 T-d, added 2026-11-30, off by default)
+
+A machine of the user's own (a Cloud VM, a Mac with a mapped port) can relay
+for that user's other devices with the same frame and sealing as the PoP
+relay; it carries only sealed datagrams it cannot open.
+
+- A Mac socket offers itself with `{"type":"peer_relay","url":"https://..."}`
+  (an https URL of at most 512 characters); `"url":""` withdraws it. Anything
+  else, or the frame from a phone, is answered `bad_request`.
+- The hub holds the offer on that socket, so it goes when the socket does,
+  and puts it in the Mac's `presence` and `hello` entry as
+  `peerRelay: {deviceId, userId, url, atMs}`. The hub is the user's own, so
+  only that user's devices hear it.
+- A device keeps the latest offer per Mac (`peer_relay::PeerRelayBook`):
+  only from an online Mac, and only an offer naming that Mac itself. A dial
+  uses a peer only when it is clearly nearer both ends than the PoP
+  (`peer_relay::choose`), and only while `CMUX_MOBILE_PEER_RELAY=1`.
+- Backward compatible both ways: an older device ignores `peerRelay`; an
+  older Worker refuses the frame (`unknown frame type`), which the client
+  swallows and stops sending on that socket.
 
 ## WebSocket relay (API 0.17.0)
 
