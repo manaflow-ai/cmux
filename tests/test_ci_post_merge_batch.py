@@ -1746,6 +1746,31 @@ class EarlierConfirmRoundTest(unittest.TestCase):
         self.assertIn("POST_MERGE_CONFIRM_STAGED: ${{ vars.POST_MERGE_CONFIRM_STAGED }}", text)
 
 
+class JudgeCheckoutTest(unittest.TestCase):
+    """Judge job 141999376613 (11-30): a disk-floor prune emptied the checkout 16 min in, and stuck_chain_start's git
+    read died with "not a git repository"; the next tick then ran a full batch again."""
+
+    def judge_job(self) -> str:
+        text = (pmb.ROOT / ".github" / "workflows" / "cmux-next-post-merge.yml").read_text()
+        start = text.index("\n  judge:\n")
+        return text[start:text.index("\n  revert:\n", start)]
+
+    def test_the_judge_and_the_tick_run_from_a_copy_under_runner_temp(self) -> None:
+        job = self.judge_job()
+        copy = job.index('cp -al . "$RUNNER_TEMP/judge-root"')
+        for command in ("post_merge_batch.py judge ", "post_merge_batch.py tick "):
+            at = job.index(command)
+            self.assertLess(copy, at, command)
+            step = job[job.rindex("      - name:", 0, at):at]
+            self.assertIn("working-directory: ${{ runner.temp }}/judge-root", step, command)
+
+    def test_git_reads_run_where_the_script_lives(self) -> None:
+        with mock.patch.object(pmb.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "", "")) as run:
+            pmb.git("rev-list", "a..b")
+        self.assertEqual(run.call_args.kwargs["cwd"], pmb.ROOT)
+        self.assertEqual(pmb.ROOT, Path(pmb.__file__).resolve().parents[2])
+
+
 class SkippedProbeTest(unittest.TestCase):
     """Probes 716208d2c92 and d98c77aec8a (compile-fleet, 11-27): the job's own condition skipped it, and each ran three times."""
 
