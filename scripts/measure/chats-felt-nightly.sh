@@ -41,17 +41,23 @@
 # Release NIGHTLY to answer it. Exit 0 with a report, 2 on bad arguments.
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel 2>/dev/null || pwd)" || exit 3
-seconds=20 cpu_load=0 drive_scroll=0
+seconds=20 cpu_load=0 drive_scroll=0 fleet=0
 for arg in "$@"; do
   case "$arg" in
     --seconds=*) seconds="${arg#--seconds=}" ;;
     --cpu-load) cpu_load=1 ;;
     --drive-scroll) drive_scroll=1 ;;
+    --fleet) fleet=1 ;;
     *) echo "chats-felt-nightly: unknown argument: $arg" >&2; exit 2 ;;
   esac
 done
 case "$seconds" in ''|*[!0-9]*) echo "chats-felt-nightly: --seconds takes whole seconds" >&2; exit 2 ;; esac
 if [ "$seconds" -lt 1 ] || [ "$seconds" -gt 300 ]; then echo "chats-felt-nightly: --seconds is 1..300" >&2; exit 2; fi
+# --fleet (opt-in; scripts/measure/chats-felt-fleet.py): on a fleet Mac only, launch a fresh-home copy of the installed
+# NIGHTLY on a scratch acpmux with 1k/100k/1M-row chats and read each. Refused (exit 4) anywhere else, before any load.
+if [ "$fleet" = 1 ]; then
+  python3 -I scripts/measure/chats-felt-fleet.py --check || exit 4
+fi
 out="$(pwd)/artifacts/chats-felt-nightly"
 mkdir -p "$out"
 scratch="$(mktemp -d)"
@@ -89,6 +95,17 @@ if [ "$cpu_load" = 1 ]; then
   else
     cpu_json="{\"error\": \"spin.c did not compile\"}"
   fi
+fi
+
+if [ "$fleet" = 1 ]; then
+  fargs=("--seconds=$seconds" "--cpu-json=$cpu_json")
+  [ "$drive_scroll" = 1 ] && fargs+=("--drive-scroll")
+  [ -n "${CHATS_FELT_SIZES:-}" ] && fargs+=("--sizes=$CHATS_FELT_SIZES")
+  scripts/ci/frame-pacing/console-session.sh python3 -I scripts/measure/chats-felt-fleet.py "$out/report.json" "${fargs[@]}"
+  status=$?
+  cleanup
+  echo "chats-felt-nightly: fleet report at artifacts/chats-felt-nightly/report.json (exit $status)"
+  exit "$status"
 fi
 
 python3 -I - "$out/report.json" "$app" "$seconds" "$scratch" "$cpu_json" "$drive_scroll" <<'PY'
