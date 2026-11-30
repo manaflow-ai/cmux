@@ -362,9 +362,29 @@ jobs:
           echo "node_version_22=$(tr -d '[:space:]' < .node-version-22)" >> "$GITHUB_OUTPUT"
 
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-decide-1.md
-      - name: Mint a spare read token for decide
-        id: decide-spare-token
+      - name: Take a CI pool token over the routing App (decide-spare-token)
+        id: decide-spare-token-pool
         if: github.repository == 'manaflow-ai/cmux' && vars.GLAEDA_ROUTE_APP_ID != ''
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          # quota-goblin-9008/9009 (leo-workspace gh-app-roles.json push.actions_secrets), each its own installation
+          # hour: the routing App (manaflow-glaeda-route) is the build controller's, and workflow mints spent it
+          # unseen (2026-11-29 20:40Z: 932/5000 left, 192/min). A token at or under POOL_FLOOR core calls left, or
+          # expired, is passed over; none left mints the routing App as before (cmux#69728).
+          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          POOL_FLOOR: "1000"
+        run: |
+          best=""; most=-1
+          for t in $POOL_TOKENS; do
+            left=$(curl -fsS --max-time 10 -H "Authorization: Bearer $t" https://api.github.com/rate_limit 2>/dev/null \
+              | tr -d ' \n' | sed -n 's/.*"core":{[^}]*"remaining":\([0-9]*\).*/\1/p')
+            if [ "${left:--1}" -gt "$POOL_FLOOR" ] && [ "$left" -gt "$most" ]; then best=$t; most=$left; fi
+          done
+          if [ -n "$best" ]; then echo "::add-mask::$best"; echo "token=$best" >> "$GITHUB_OUTPUT"; echo "CI pool token: $most core calls left"; fi
+      - name: Mint a spare read token for decide
+        id: decide-spare-token-mint
+        if: ${{ (github.repository == 'manaflow-ai/cmux' && vars.GLAEDA_ROUTE_APP_ID != '') && steps.decide-spare-token-pool.outputs.token == '' }}
         continue-on-error: true
         timeout-minutes: 1
         uses: &a-app-token actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
@@ -373,6 +393,13 @@ jobs:
           private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-contents: read
           permission-actions: read
+      - name: Routing read token (decide-spare-token)
+        id: decide-spare-token
+        if: github.repository == 'manaflow-ai/cmux' && vars.GLAEDA_ROUTE_APP_ID != ''
+        env:
+          POOL: ${{ steps.decide-spare-token-pool.outputs.token }}
+          MINT: ${{ steps.decide-spare-token-mint.outputs.token }}
+        run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
 
       - name: Decide whether a nightly build is needed
         id: decide
@@ -1739,9 +1766,29 @@ jobs:
           private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-administration: read
 
-      - name: Mint the glaeda read token
-        id: snapshot-read-token
+      - name: Take a CI pool token over the routing App (snapshot-read-token)
+        id: snapshot-read-token-pool
         if: github.repository == 'manaflow-ai/cmux' && vars.CI_PR_POOL_OWNED == '1' && vars.GLAEDA_ROUTE_APP_ID != '' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/nightly-next' && !(github.run_attempt == 1 && vars.CI_NIGHTLY_ONLY_RUNNER == 'glaeda-nightly-only-m4pro' && vars.CI_NIGHTLY_ONLY_BUILDER_RUNNER == '')
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          # quota-goblin-9008/9009 (leo-workspace gh-app-roles.json push.actions_secrets), each its own installation
+          # hour: the routing App (manaflow-glaeda-route) is the build controller's, and workflow mints spent it
+          # unseen (2026-11-29 20:40Z: 932/5000 left, 192/min). A token at or under POOL_FLOOR core calls left, or
+          # expired, is passed over; none left mints the routing App as before (cmux#69728).
+          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          POOL_FLOOR: "1000"
+        run: |
+          best=""; most=-1
+          for t in $POOL_TOKENS; do
+            left=$(curl -fsS --max-time 10 -H "Authorization: Bearer $t" https://api.github.com/rate_limit 2>/dev/null \
+              | tr -d ' \n' | sed -n 's/.*"core":{[^}]*"remaining":\([0-9]*\).*/\1/p')
+            if [ "${left:--1}" -gt "$POOL_FLOOR" ] && [ "$left" -gt "$most" ]; then best=$t; most=$left; fi
+          done
+          if [ -n "$best" ]; then echo "::add-mask::$best"; echo "token=$best" >> "$GITHUB_OUTPUT"; echo "CI pool token: $most core calls left"; fi
+      - name: Mint the glaeda read token
+        id: snapshot-read-token-mint
+        if: ${{ (github.repository == 'manaflow-ai/cmux' && vars.CI_PR_POOL_OWNED == '1' && vars.GLAEDA_ROUTE_APP_ID != '' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/nightly-next' && !(github.run_attempt == 1 && vars.CI_NIGHTLY_ONLY_RUNNER == 'glaeda-nightly-only-m4pro' && vars.CI_NIGHTLY_ONLY_BUILDER_RUNNER == '')) && steps.snapshot-read-token-pool.outputs.token == '' }}
         continue-on-error: true
         timeout-minutes: 1
         uses: *a-app-token
@@ -1749,6 +1796,13 @@ jobs:
           app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
           private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-actions: read
+      - name: Routing read token (snapshot-read-token)
+        id: snapshot-read-token
+        if: github.repository == 'manaflow-ai/cmux' && vars.CI_PR_POOL_OWNED == '1' && vars.GLAEDA_ROUTE_APP_ID != '' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/nightly-next' && !(github.run_attempt == 1 && vars.CI_NIGHTLY_ONLY_RUNNER == 'glaeda-nightly-only-m4pro' && vars.CI_NIGHTLY_ONLY_BUILDER_RUNNER == '')
+        env:
+          POOL: ${{ steps.snapshot-read-token-pool.outputs.token }}
+          MINT: ${{ steps.snapshot-read-token-mint.outputs.token }}
+        run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
 
       - name: Pick the dedicated builder, else an idle owned Mac, else a moving Blacksmith label
         id: pick
@@ -1834,9 +1888,29 @@ jobs:
           submodules: false
 
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-nightly-app-mint-the-glaeda-read-token-for-the-unsigne.md
-      - name: Mint the glaeda read token for the unsigned restore
-        id: resume-read-token
+      - name: Take a CI pool token over the routing App (resume-read-token)
+        id: resume-read-token-pool
         if: inputs.nightly_next_unsigned_run != '' && github.repository == 'manaflow-ai/cmux' && vars.GLAEDA_ROUTE_APP_ID != ''
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          # quota-goblin-9008/9009 (leo-workspace gh-app-roles.json push.actions_secrets), each its own installation
+          # hour: the routing App (manaflow-glaeda-route) is the build controller's, and workflow mints spent it
+          # unseen (2026-11-29 20:40Z: 932/5000 left, 192/min). A token at or under POOL_FLOOR core calls left, or
+          # expired, is passed over; none left mints the routing App as before (cmux#69728).
+          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          POOL_FLOOR: "1000"
+        run: |
+          best=""; most=-1
+          for t in $POOL_TOKENS; do
+            left=$(curl -fsS --max-time 10 -H "Authorization: Bearer $t" https://api.github.com/rate_limit 2>/dev/null \
+              | tr -d ' \n' | sed -n 's/.*"core":{[^}]*"remaining":\([0-9]*\).*/\1/p')
+            if [ "${left:--1}" -gt "$POOL_FLOOR" ] && [ "$left" -gt "$most" ]; then best=$t; most=$left; fi
+          done
+          if [ -n "$best" ]; then echo "::add-mask::$best"; echo "token=$best" >> "$GITHUB_OUTPUT"; echo "CI pool token: $most core calls left"; fi
+      - name: Mint the glaeda read token for the unsigned restore
+        id: resume-read-token-mint
+        if: ${{ (inputs.nightly_next_unsigned_run != '' && github.repository == 'manaflow-ai/cmux' && vars.GLAEDA_ROUTE_APP_ID != '') && steps.resume-read-token-pool.outputs.token == '' }}
         continue-on-error: true
         timeout-minutes: 1
         uses: *a-app-token
@@ -1845,6 +1919,13 @@ jobs:
           private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-actions: read
           permission-contents: read
+      - name: Routing read token (resume-read-token)
+        id: resume-read-token
+        if: inputs.nightly_next_unsigned_run != '' && github.repository == 'manaflow-ai/cmux' && vars.GLAEDA_ROUTE_APP_ID != ''
+        env:
+          POOL: ${{ steps.resume-read-token-pool.outputs.token }}
+          MINT: ${{ steps.resume-read-token-mint.outputs.token }}
+        run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
 
       - name: Restore the original unsigned nightly inputs
         if: inputs.nightly_next_unsigned_run != ''
@@ -6667,9 +6748,29 @@ jobs:
           sparse-checkout: scripts/ci
 
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-pick-nightly-next-signer-1.md
-      - name: Mint a spare read token for the pick
-        id: pick-spare-token
+      - name: Take a CI pool token over the routing App (pick-spare-token)
+        id: pick-spare-token-pool
         if: vars.GLAEDA_ROUTE_APP_ID != '' && github.ref == 'refs/heads/nightly-next'
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          # quota-goblin-9008/9009 (leo-workspace gh-app-roles.json push.actions_secrets), each its own installation
+          # hour: the routing App (manaflow-glaeda-route) is the build controller's, and workflow mints spent it
+          # unseen (2026-11-29 20:40Z: 932/5000 left, 192/min). A token at or under POOL_FLOOR core calls left, or
+          # expired, is passed over; none left mints the routing App as before (cmux#69728).
+          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          POOL_FLOOR: "1000"
+        run: |
+          best=""; most=-1
+          for t in $POOL_TOKENS; do
+            left=$(curl -fsS --max-time 10 -H "Authorization: Bearer $t" https://api.github.com/rate_limit 2>/dev/null \
+              | tr -d ' \n' | sed -n 's/.*"core":{[^}]*"remaining":\([0-9]*\).*/\1/p')
+            if [ "${left:--1}" -gt "$POOL_FLOOR" ] && [ "$left" -gt "$most" ]; then best=$t; most=$left; fi
+          done
+          if [ -n "$best" ]; then echo "::add-mask::$best"; echo "token=$best" >> "$GITHUB_OUTPUT"; echo "CI pool token: $most core calls left"; fi
+      - name: Mint a spare read token for the pick
+        id: pick-spare-token-mint
+        if: ${{ (vars.GLAEDA_ROUTE_APP_ID != '' && github.ref == 'refs/heads/nightly-next') && steps.pick-spare-token-pool.outputs.token == '' }}
         continue-on-error: true
         timeout-minutes: 1
         uses: *a-app-token
@@ -6678,6 +6779,13 @@ jobs:
           private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-contents: read
           permission-actions: read
+      - name: Routing read token (pick-spare-token)
+        id: pick-spare-token
+        if: vars.GLAEDA_ROUTE_APP_ID != '' && github.ref == 'refs/heads/nightly-next'
+        env:
+          POOL: ${{ steps.pick-spare-token-pool.outputs.token }}
+          MINT: ${{ steps.pick-spare-token-mint.outputs.token }}
+        run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
 
       - name: Pick an idle signer Mac, else the one whose build ends soonest
         id: pick
@@ -6693,7 +6801,7 @@ jobs:
   nightly-next-pkg:
     environment: release-next
     needs: [published-build]
-    if: "!cancelled() && needs.published-build.outputs.track == 'nightly-next' && needs.published-build.outputs.should_publish == 'true' && needs.published-build.outputs.fast_build != 'true' && needs.published-build.outputs.publish_result == 'success' && needs.published-build.outputs.publish_source != 'recovered' && needs.published-build.outputs.publish_refused != 'true' && vars.NIGHTLY_NEXT_PKG != 'off' && needs.published-build.outputs.run_tail == 'true'"
+    if: "!cancelled() && needs.published-build.outputs.track == 'nightly-next' && needs.published-build.outputs.should_publish == 'true' && needs.published-build.outputs.fast_build != 'true' && needs.published-build.outputs.publish_result == 'success' && needs.published-build.outputs.publish_source != 'recovered' && needs.published-build.outputs.publish_refused != 'true' && vars.NIGHTLY_NEXT_PKG != 'off' && needs.published-build.outputs.run_tail == 'true' && needs.published-build.outputs.one_pkg != 'true'"
     permissions:
       contents: read
       actions: read
@@ -6735,7 +6843,7 @@ jobs:
         run: ./scripts/ci/signing-keychain.sh create
       - name: Build, sign, notarize and upload the pre-warming .pkg
         timeout-minutes: 50
-        env:
+        env: &next-pkg-env
           NEXT_PKG_KEYCHAIN_READY: "1"
           ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
           ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
@@ -6798,6 +6906,7 @@ jobs:
       feed_written: ${{ steps.upload_next_appcasts.outputs.feed_written }}
       feed_check: ${{ steps.feedcheck.outcome }}
       deltas: ${{ steps.deltas-inputs.outcome == 'success' }}
+      pkg: ${{ steps.one-pkg.outputs.uploaded }}
       deltas_build: ${{ steps.deltas-inputs.outputs.build }}
       deltas_dmg: ${{ steps.deltas-inputs.outputs.dmg }}
       deltas_dmg_release: ${{ steps.deltas-inputs.outputs.dmg_release }}
@@ -7330,6 +7439,18 @@ jobs:
       - *x49
       - *x41
       - *x50
+      # The .pkg here, from the local DMG: no second whole-Mac hold. Why: docs/ci/nightly-workflow-notes/2026-11-30-nightly-next-pkg-in-one.md
+      - name: Refuse stray processes before the notary key
+        id: one-pkg-fence
+        if: "!cancelled() && steps.upload_next_appcasts.outputs.feed_written == 'true' && !env.LEFT_SLOT && !env.NEWER_PUSH_WAITING && vars.NIGHTLY_NEXT_PKG != 'off' && vars.NIGHTLY_NEXT_PKG_IN_ONE != 'off'"
+        run: python3 "$PUBLISH_TOOLING/ci/refuse_stray_processes.py"
+      - name: Build, sign, notarize and upload the pre-warming .pkg
+        id: one-pkg
+        if: "steps.one-pkg-fence.outcome == 'success'"
+        continue-on-error: true
+        timeout-minutes: 20
+        env: *next-pkg-env
+        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/next-pkg.sh" "$NIGHTLY_DMG_IMMUTABLE" nightly-pkg/output
       - *x72
       - name: Hand the deltas job its inputs
         id: deltas-inputs
@@ -7975,6 +8096,7 @@ jobs:
       resolve_build_sha: ${{ steps.record.outputs.resolve_build_sha }}
       cross_run: ${{ steps.record.outputs.cross_run }}
       comment: ${{ steps.record.outputs.comment }}
+      one_pkg: ${{ steps.record.outputs.one_pkg }}
       run_tail: ${{ steps.record.outputs.cross_run == 'true' || steps.record.outputs.track != 'nightly-next' || github.event_name != 'push' && inputs.nightly_next_loop_retry == '' }}
     env:
       GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
