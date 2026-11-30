@@ -26,11 +26,7 @@ fn wall_mux() -> Arc<Mux> {
 }
 
 fn set_chip(mux: &Arc<Mux>, on: bool) {
-    let meta = cmux_config::WriteMeta {
-        origin: cmux_config::Origin::User,
-        idempotency_key: None,
-        if_revision: None,
-    };
+    let meta = cmux_config::WriteMeta { origin: cmux_config::Origin::User, ..Default::default() };
     mux.settings_apply(cmux_config::Op::Set {
         target: cmux_config::Target::Key(super::WALL_CHIP_SETTING.to_string()),
         value: json!(on),
