@@ -1576,8 +1576,27 @@ export function devboxSourceDriftProblems(
  */
 export const DEVBOX_PRE_SNAPSHOT_SETTLE_SECONDS = 10;
 
+/**
+ * Service watchdogs off at the snapshot itself, for the system manager and
+ * every live user manager (the acpmux daemon's unit has its own WatchdogSec).
+ * cmux-devbox-boot's park_housekeeping turns them off once, when the daemon
+ * parks, but anything between park and snapshot that reloads or re-executes a
+ * manager (a `daemon-reload`, a user manager started for the bake's last
+ * steps) brings them back on. A clone then resumes with a clock jump of days
+ * and every watchdog fires on its first second: rebakes 46277568098,
+ * 46288672116 and 46307639529 shipped `systemd-udevd.service` and
+ * `systemd-journald.service: Watchdog timeout (limit 3min)!` into the clone's
+ * boot journal. The clone's re-arm (cmux-housekeeping-rearm) turns them back
+ * on after HOUSEKEEPING_DELAY, as before. Fails the bake if the system switch
+ * still reads anything but `no`.
+ */
+export const DEVBOX_WATCHDOGS_OFF_FOR_SNAPSHOT_COMMAND =
+  "if [ -d /run/systemd/system ]; then systemd-analyze service-watchdogs no; " +
+  "for d in /run/user/[0-9]*; do [ -S \"$d/systemd/private\" ] && timeout 2 systemctl --user -M \"$(id -nu \"${d##*/}\")@\" service-watchdogs no; done; " +
+  "test \"$(systemctl show -p ServiceWatchdogs --value)\" = no; fi";
+
 export function devboxSettleBeforeSnapshotCommand(): string {
-  return `sync && sleep ${DEVBOX_PRE_SNAPSHOT_SETTLE_SECONDS} && sync && echo "settled $(cut -d' ' -f1-3 /proc/loadavg)"`;
+  return `{ ${DEVBOX_WATCHDOGS_OFF_FOR_SNAPSHOT_COMMAND}; } && sync && sleep ${DEVBOX_PRE_SNAPSHOT_SETTLE_SECONDS} && sync && echo "settled $(cut -d' ' -f1-3 /proc/loadavg) watchdogs=$(systemctl show -p ServiceWatchdogs --value 2>/dev/null || echo none)"`;
 }
 
 /**
