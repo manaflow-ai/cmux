@@ -222,6 +222,7 @@ async fn wait_for_output(events: &ProcessEventStream, transcript: &mut Vec<u8>, 
                          {expected:?}: {range:?}"
                     );
                 }
+                ProcessEvent::Unknown => panic!("unexpected process event from a newer server"),
             }
         }
     })
