@@ -2210,13 +2210,12 @@ fn paired_rounds(
     let (mut sized, mut low) = (Rounds::default(), Rounds::default());
     for round in 0..rounds {
         let floor_asks = floor_params(floor, round);
-        // Which side asks first alternates per round, so neither always pays the cold start.
         let ok = if round % 2 == 0 {
-            let floor_ok = low.take(&mut floor.rpc, method, round, &floor.prepared, floor_asks);
-            floor_ok && sized.take(rpc, method, round, prepared, params(round))
+            let f = low.take(&mut floor.rpc, method, round, &floor.prepared, floor_asks);
+            f && sized.take(rpc, method, round, prepared, params(round))
         } else {
-            let sized_ok = sized.take(rpc, method, round, prepared, params(round));
-            sized_ok && low.take(&mut floor.rpc, method, round, &floor.prepared, floor_asks)
+            let s = sized.take(rpc, method, round, prepared, params(round));
+            s && low.take(&mut floor.rpc, method, round, &floor.prepared, floor_asks)
         };
         if !ok {
             break;

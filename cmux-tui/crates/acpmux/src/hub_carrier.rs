@@ -3217,7 +3217,7 @@ mod capacity;
 #[path = "hub_carrier_echo.rs"]
 mod echo;
 #[cfg(test)]
-pub(crate) use capacity::{CAPACITY_WAITS, capacity_refusal, dial_past_capacity};
+pub(crate) use capacity::*;
 pub use echo::{ECHO_ROUNDS_MAX, EchoReport, EchoRounds};
 pub(crate) use refusals::{carrier_not_serving, relay_refusal, ticket_refusal};
 
