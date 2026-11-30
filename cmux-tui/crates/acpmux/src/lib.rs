@@ -233,6 +233,7 @@ pub mod terminal_autocompact;
 pub mod turns_file;
 #[cfg(test)]
 mod unbuffered_json_reads_tests;
+pub mod update_pending;
 pub mod working_set;
 /// `cmux github` and the GitHub MCP bridge on a joined machine ask its hub (`joined_model_plane`).
 #[cfg(unix)]
