@@ -183,6 +183,12 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             self?.keyboardWasReconciledHidden(frame)
         }
         list.collectionView.didLayout = { [weak self] in self?.transcriptLaidOut() }
+        list.carriedPlaceLost = { [weak self] in
+            guard let self else { return }
+            positionedInitially = false
+            surface.following = true
+            updateInsets()
+        }
         // A tapped disclosure in a row holds its line while it opens or closes (DisclosureReveal).
         list.context.foldHold = TranscriptFoldHold(
             begin: { [weak self] in self?.holdForDisclosure() },
@@ -234,14 +240,18 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         let identity = ObjectIdentifier(store)
         if let shown = shownIdentity, shown != identity {
             endFoldHold(force: true)
-            list.show(store: store)
+            let keepsPlace = list.show(store: store)
             emptyHost.rootView = empty
             if let dock {
                 dockHost?.rootView = Self.measuring(dock, alignment: .bottom) { _ in }
             }
             if let jump { jumpHost?.rootView = jump }
-            positionedInitially = false
-            surface.following = true
+            // A reader scrolled up keeps their row (`keepsPlaceAcrossReconnect`); else the new
+            // store's transcript opens on its newest turn.
+            if !keepsPlace {
+                positionedInitially = false
+                surface.following = true
+            }
         }
         shownIdentity = identity
         jumpHost?.view.isUserInteractionEnabled = surface.showJump
