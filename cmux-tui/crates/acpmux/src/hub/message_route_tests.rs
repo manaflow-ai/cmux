@@ -96,7 +96,7 @@ async fn the_gauge_counts_old_open_messages_to_unreachable_machines() {
     let (hub, _dir) = test_hub();
     hub.seed_down_peer("far", vec![row("s1", "lane", json!({}))]);
     let now = crate::store::now_ms();
-    assert_eq!(hub.stale_to_unreachable(now), 0);
+    assert_eq!(hub.stale_to_unreachable(now), (0, 0));
     let view = hub.message_routes_view(now);
     assert_eq!(view["staleToUnreachable"], 0);
 }
