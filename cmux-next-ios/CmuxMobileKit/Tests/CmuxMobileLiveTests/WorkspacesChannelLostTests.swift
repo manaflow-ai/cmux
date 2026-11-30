@@ -680,7 +680,7 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         try await nextTry(rig, in: Self.tries[0], "its first try")
         try await eventually("the first try's open") { rig.dialer.daemonOpens == opened + 1 }
         try await eventually("the try's line, its setup unanswered") { rig.session.workspaces.daemon != nil }
-        #expect(!rig.session.workspaces.isBound)
+        #expect(!rig.session.creation.canManage(on: "m1"), "edits went to the try's unanswered setup")
 
         let stale = try DaemonTree(reply: Data(#"{"ok":true,"data":{"workspaces":[]}}"#.utf8), macID: "m1")
         rig.session.workspaces.onTree?(stale)
