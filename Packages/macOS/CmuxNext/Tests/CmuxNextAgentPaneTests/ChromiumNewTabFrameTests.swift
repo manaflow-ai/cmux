@@ -112,5 +112,34 @@ struct ChromiumNewTabFrameTests {
         #expect(view.pageContent.frame == place, "the page is back in place with its frame drawn")
         #expect(!view.holdsPageAway && view.pageInPlace)
     }
+
+    /// The frame the page drew away was headless (a page parked away is detached), so the window has none of it: the
+    /// page comes back in place under the picture, and the picture stays until the window shows the page's frame there
+    /// (frames d790eb02: white for 450 to 680 ms when it cleared at the headless frame).
+    @Test func aHeldChromiumPageComesBackUnderThePictureUntilTheWindowShowsItsFrame() async throws {
+        let (view, hosting) = try await chromiumNewTabPage(chat: true)
+        let page = try #require(hosting.made.last)
+        page.holdsNextFrameShown = true
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: Self.size), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let host = NSView(frame: NSRect(origin: .zero, size: Self.size))
+        window.contentView = host
+        host.addSubview(view)
+        view.frame = host.bounds
+        view.layoutSubtreeIfNeeded()
+        let place = view.pageContent.frame
+        var inPlace = false
+        view.whenPageInPlace { inPlace = true }
+        view.holdChromiumPageUntilPainted()
+        view.model.markPainted()
+        for _ in 0..<300 where page.nextFrameWaiters.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        view.layoutSubtreeIfNeeded()
+        #expect(!page.nextFrameWaiters.isEmpty, "the page asks for the window's next frame of it")
+        #expect(view.pageContent.frame == place && !view.holdsPageAway, "the page is in place, under the picture")
+        #expect(!view.pageInPlace && !inPlace, "the picture stays until the window shows the page's frame")
+        page.showNextFrame()
+        #expect(inPlace && view.pageInPlace, "the window showed the page's frame: the picture may clear")
+    }
 }
 #endif

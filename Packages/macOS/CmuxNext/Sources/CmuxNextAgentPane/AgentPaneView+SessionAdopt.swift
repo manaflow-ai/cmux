@@ -135,7 +135,14 @@ extension AgentPaneView {
             }
             guard holdsPageAway, let page, page.showsChromium else { return back() }
             wait.deadline.schedule(after: .seconds(3)) { @MainActor in back() }
-            page.afterFrame(at: restingFrame(of: topBar.pageFrame(in: bounds)).size) { back() }
+            // The page drew that frame parked away, detached and headless: the window has none of it. So it moves in
+            // under the picture first, and the picture clears once the window shows its frame there (the window's
+            // resize fence; frames d790eb02: white 450 to 680 ms when it cleared at the headless frame).
+            page.afterFrame(at: restingFrame(of: topBar.pageFrame(in: bounds)).size) { [weak self, weak page] in
+                guard let self, let page, paintedPageFrameWait === wait else { return }
+                bringHeldPageBack(moved: moved, waiting: [])
+                page.whenNextFrameShown { back() }
+            }
         }
     }
 

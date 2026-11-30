@@ -62,6 +62,8 @@ extension PageChromiumPage {
 
     public func restartRenderer() { reload() }
 
+    public func whenNextFrameShown(_ body: @escaping @MainActor (_ shown: Bool) -> Void) { body(false) }
+
     public var isUnresponsive: Bool { false }
 }
 
@@ -150,6 +152,9 @@ public protocol PageChromiumPage: AnyObject {
     var hasKeys: Bool { get }
     /// Shows or hides and pauses the page.
     func setVisible(_ visible: Bool)
+    /// Runs `body` once the window shows the page's next frame where its view is now (`true`), or at the host's
+    /// deadline or at once when it cannot tell (`false`). The default: at once, `false`.
+    func whenNextFrameShown(_ body: @escaping @MainActor (_ shown: Bool) -> Void)
     /// Makes the page see-through (true) or gives it its opaque page color back: where the document
     /// draws no background of its own, the view under the page shows, as under a WebKit page that
     /// draws no background.

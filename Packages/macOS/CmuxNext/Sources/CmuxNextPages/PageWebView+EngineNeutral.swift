@@ -164,6 +164,14 @@ extension PageWebView {
         }
     }
 
+    /// Runs `body` once the window shows the Chromium page's next frame where this view is now: the page's GPU frame
+    /// and the window's commit show together (the window's resize fence, `CEFLayerHosting.whenNextFrameShown`). At
+    /// once for a WebKit page, and at the fence's deadline when no frame came.
+    public func whenNextFrameShown(_ body: @escaping () -> Void) {
+        guard let page = chromiumSession?.page else { return body() }
+        page.whenNextFrameShown { _ in body() }
+    }
+
     /// Tells the Chromium page's window to follow this view now (it moved or was laid out again
     /// elsewhere): the window follows its view only when told (`CEFHostView.pagesNeedUpdate`).
     public func chromiumWindowMoved() {

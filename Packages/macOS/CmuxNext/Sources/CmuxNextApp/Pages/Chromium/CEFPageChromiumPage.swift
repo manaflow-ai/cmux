@@ -92,11 +92,7 @@ final class CEFPageChromiumPage: PageChromiumPage, BrowserTabDelegate {
         let screen = window.convertPoint(toScreen: host.convert(local, to: nil))
         guard let page = WindowOverlayHost.frontPageWindow(at: screen, in: window) else { return false }
         let location = page.convertPoint(fromScreen: screen)
-        let now = ProcessInfo.processInfo.systemUptime
-        guard let down = NSEvent.mouseEvent(with: .leftMouseDown, location: location, modifierFlags: [], timestamp: now,
-                                            windowNumber: page.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1),
-              let up = NSEvent.mouseEvent(with: .leftMouseUp, location: location, modifierFlags: [], timestamp: now + 0.001,
-                                          windowNumber: page.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 0) else { return false }
+        guard let (down, up) = SyntheticInput.leftClick(at: location, in: page) else { return false }
         // Giving this app's page the key does not activate the app. The queued events then take
         // the normal native path, including CEFLinkClickTracker's local input monitor.
         page.makeKey()
@@ -110,6 +106,7 @@ final class CEFPageChromiumPage: PageChromiumPage, BrowserTabDelegate {
     func load(_ url: URL) { tab.load(url) }
 
     func reload() { tab.reload() }
+    func whenNextFrameShown(_ body: @escaping @MainActor (_ shown: Bool) -> Void) { tab.whenNextFrameShown(body) }
     var isUnresponsive: Bool { tab.state.isUnresponsive }
     func restartRenderer() { if tab.state.isUnresponsive { tab.answerUnresponsivePage(terminate: true) } else { tab.reload() } }
 
