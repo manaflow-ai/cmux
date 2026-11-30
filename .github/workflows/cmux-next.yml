@@ -1237,7 +1237,7 @@ jobs:
         with:
           name: cmux-next-tree-wait-${{ steps.tree.outputs.tree_key }}
           path: ${{ steps.marker.outputs.path }}
-          retention-days: 2
+          retention-days: 2  # retention-class: rerun
           overwrite: true
 
       # Why: note-103
@@ -1628,7 +1628,7 @@ jobs:
         with:
           name: ${{ steps.place.outputs.free_retry_runner == '' && 'owned-pool-watch-refusals' || 'owned-pool-watch' }}
           path: ${{ steps.marker.outputs.path }}
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
 
   checks:
     # Why: note-26, note-430, 2026-11-27-checks-not-in-tip-suites.md
@@ -2476,7 +2476,7 @@ jobs:
           name: cmux-next-web-bundles-${{ steps.web-bundle-key.outputs.key }}
           path: web-bundles-out
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
           overwrite: true
 
       # Why: note-399
@@ -2546,7 +2546,7 @@ jobs:
         with:
           name: cmux-next-tree-wait-${{ steps.unavailable.outputs.key }}
           path: ${{ steps.unavailable.outputs.marker }}
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           overwrite: true
 
   # Why: 2026-11-24-same-tree-cmux-tui-1.md, note-33
@@ -3418,7 +3418,7 @@ jobs:
           name: cmux-next-fast-tier-receipt-${{ github.run_id }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/cmux-next-fast-tier.json
           if-no-files-found: warn
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
 
       # Why: note-42
       - name: Record this pass for the same inputs
@@ -3435,7 +3435,7 @@ jobs:
           name: ${{ steps.reuse-key.outputs.key }}
           path: ${{ runner.temp }}/ci-job-pass
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
           overwrite: true
 
   # Why: note-205
@@ -3873,7 +3873,7 @@ jobs:
           name: cmux-next-fast-tier-cargo-receipt-${{ github.run_id }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/cmux-next-fast-tier-cargo.json
           if-no-files-found: warn
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       # Why: note-442
       - name: Upload the fixit-compile patch
@@ -3883,7 +3883,7 @@ jobs:
           name: fixit-compile-${{ github.job }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/fixit-compile
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       # Why: note-212
       - name: Record rebuild mirror outcome
@@ -3906,7 +3906,7 @@ jobs:
           name: ci-rebuild-mirror-${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/ci-rebuild-result.json
           if-no-files-found: warn
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       - name: Save observed candidate pass
         if: ${{ success() && steps.reuse.outputs.hit != 'true' && steps.planner-reuse.outputs.hit != 'true' && steps.rebuild-mirror.outputs.key != '' }}
@@ -3916,7 +3916,7 @@ jobs:
           name: ${{ steps.rebuild-mirror.outputs.key }}
           path: ${{ runner.temp }}/ci-rebuild-result.json
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           overwrite: true
 
       # Why: note-45
@@ -3932,7 +3932,7 @@ jobs:
           name: ${{ steps.reuse-key.outputs.key }}
           path: ${{ runner.temp }}/ci-job-pass
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
           overwrite: true
 
   # Why: note-373
@@ -4315,7 +4315,7 @@ jobs:
           name: cmux-next-build-metrics-swift-test-${{ github.run_attempt }}
           path: ${{ runner.temp }}/cmux-next-build-metrics
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       # Why: note-230
       - name: Check generated action catalog, surfaces and inventory
@@ -4440,7 +4440,7 @@ jobs:
           name: cmux-next-generated-patch
           path: ${{ runner.temp }}/generated/files
           include-hidden-files: true
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       # Why: note-236
       - name: Give the generated files verdict
@@ -4470,7 +4470,7 @@ jobs:
           name: swift-test-crash-reports-${{ github.run_attempt }}
           path: ${{ runner.temp }}/swift-test-crash-reports
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
       # Why: note-54
       - name: Record this pass for the same inputs
         if: ${{ success() && steps.reuse-key.outputs.key != '' && steps.reuse.outputs.hit != 'true' && (env.CMUX_NEXT_FOLD_GENERATED != 'true' || steps.generated-files-verdict.outputs.verdict == 'fresh') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
@@ -4484,7 +4484,7 @@ jobs:
           name: ${{ steps.reuse-key.outputs.key }}
           path: ${{ runner.temp }}/ci-job-pass
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
           overwrite: true
 
   # Why: note-55
@@ -4846,7 +4846,7 @@ jobs:
           name: cmux-next-build-metrics-daemon-test-${{ github.run_attempt }}
           path: ${{ runner.temp }}/cmux-next-build-metrics
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       # Why: note-257
       - name: Check generated action catalog, surfaces and inventory
@@ -4895,7 +4895,7 @@ jobs:
           name: ${{ steps.base-exports.outputs.name }}
           path: ${{ runner.temp }}/base-exports
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
 
       - name: Compile string catalogs into the resource bundles
         if: ${{ steps.reuse.outputs.hit != 'true' }}
@@ -4966,7 +4966,7 @@ jobs:
           name: cmux-next-generated-patch
           path: ${{ runner.temp }}/generated/files
           include-hidden-files: true
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       # Why: note-261
       - name: Give the generated files verdict
@@ -4995,7 +4995,7 @@ jobs:
           name: daemon-test-crash-reports-${{ github.run_attempt }}
           path: ${{ runner.temp }}/swift-test-crash-reports
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       # Why: 2026-11-25-daemon-reuse.md
       - name: Record this pass for the same inputs
@@ -5010,7 +5010,7 @@ jobs:
           name: ${{ steps.reuse-key.outputs.key }}
           path: ${{ runner.temp }}/ci-job-pass
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           overwrite: true
 
   # Why: 2026-11-24-daemon-test-2.md, note-556
@@ -5159,7 +5159,7 @@ jobs:
           name: ${{ steps.base-exports.outputs.name }}
           path: ${{ runner.temp }}/base-exports
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
       # Why: note-516
       - name: Pack the exports for the PR autofix
         id: pr-exports
@@ -5175,7 +5175,7 @@ jobs:
           name: ${{ steps.pr-exports.outputs.name }}
           path: ${{ runner.temp }}/pr-exports
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
           overwrite: true
       # Why: note-277
       - name: Regenerate stale files
@@ -5191,7 +5191,7 @@ jobs:
           name: cmux-next-generated-patch
           path: ${{ runner.temp }}/generated/files
           include-hidden-files: true
-          retention-days: 3
+          retention-days: 3  # retention-class: report
       - name: Verdict
         id: verdict
         if: ${{ steps.parity.outputs.go == 'true' && steps.settings.outputs.undecided != 'true' }}
@@ -5531,7 +5531,7 @@ jobs:
           name: cmux-next-build-metrics-generated-files-${{ github.run_attempt }}
           path: ${{ runner.temp }}/cmux-next-build-metrics
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       - name: Check generated action catalog, surfaces and inventory
         if: ${{ steps.reuse.outputs.hit != 'true' }}
@@ -5650,7 +5650,7 @@ jobs:
           name: ${{ steps.reuse-key.outputs.key }}
           path: ${{ runner.temp }}/ci-job-pass
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
           overwrite: true
 
   # Why: note-63
@@ -5970,7 +5970,7 @@ jobs:
           name: cmux-next-release-compile-timing-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/cmux-next-build-metrics/release
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       # Why: note-68
       - name: Fetch the Chromium engine
@@ -6018,7 +6018,7 @@ jobs:
           name: ${{ steps.reuse-key.outputs.key }}
           path: ${{ runner.temp }}/ci-job-pass
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
           overwrite: true
 
   # Why: note-70
@@ -6244,7 +6244,7 @@ jobs:
           name: cmux-next-dev-daily-unsigned-${{ inputs.dev_daily_sha }}
           path: ${{ steps.run.outputs.archive }}
           if-no-files-found: error
-          retention-days: 2
+          retention-days: 2  # retention-class: rerun
           compression-level: 0
 
   cmux-scheme-compile:
@@ -6560,7 +6560,7 @@ jobs:
           name: cmux-next-scheme-compile-timing-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/cmux-next-build-metrics/scheme
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       # Why: note-76
       - name: Key the DEV compile cache (Blacksmith)
@@ -6631,7 +6631,7 @@ jobs:
           name: cmux-next-dev-cas-holder-${{ steps.dev-holder.outputs.holder }}
           path: ${{ runner.temp }}/cmux-next-dev-cas-holder/holder.json
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           overwrite: true
 
       - name: Upload DEV daily compile timing
@@ -6642,7 +6642,7 @@ jobs:
           name: cmux-next-dev-daily-compile-timing-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/cmux-next-build-metrics/dev-daily
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       - name: Upload the cmux NEXT DEV Release app
         if: steps.compile-cmux-next-dev-release.outcome == 'success'
@@ -6651,7 +6651,7 @@ jobs:
           name: cmux-next-dev-daily-unsigned-${{ inputs.dev_daily_sha || github.sha }}
           path: ${{ steps.compile-cmux-next-dev-release.outputs.archive }}
           if-no-files-found: error
-          retention-days: 2
+          retention-days: 2  # retention-class: rerun
           compression-level: 0
 
       # Why: note-322
@@ -6680,7 +6680,7 @@ jobs:
           path: ${{ runner.temp }}/cmux-next-dev-product-record/manifest.json
           if-no-files-found: error
           # Why: 2026-11-24-cmux-scheme-compile-6.md
-          retention-days: 2
+          retention-days: 2  # retention-class: rerun
           overwrite: true
 
       # Why: note-77
@@ -6699,7 +6699,7 @@ jobs:
           name: cmux-next-crash-gate-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/crash-gate/out
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       # Why: note-78
       - name: Package the trusted cmux-next dogfood artifact
@@ -6718,7 +6718,7 @@ jobs:
           name: ${{ steps.dogfood-artifact.outputs.artifact_name }}
           path: ${{ steps.dogfood-artifact.outputs.archive }}
           if-no-files-found: error
-          retention-days: 2
+          retention-days: 2  # retention-class: rerun
           compression-level: 0
       # Why: note-79
       - name: Capture the fleet build's REF
@@ -6756,7 +6756,7 @@ jobs:
           name: ${{ steps.hybrid-ref-capture.outputs.complete != 'true' && 'hybrid-ref-capture-incomplete-' || 'hybrid-ref-capture-' }}${{ steps.hybrid-ref.outputs.key }}
           path: ${{ runner.temp }}/hybrid-ref-capture/manifest.json
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
 
   # Why: note-326
   crash-ends-app:
@@ -7105,7 +7105,7 @@ jobs:
           name: ${{ steps.cas-seed.outputs.record }}
           path: ${{ runner.temp }}/cmux-next-dev-cas-record/manifest.json
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
       - name: Upload DEV landing compile timing
         if: ${{ always() && steps.compile.outcome != 'skipped' }}
         continue-on-error: true
@@ -7114,14 +7114,14 @@ jobs:
           name: cmux-next-dev-landing-compile-timing-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/cmux-next-build-metrics/dev-landing
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
       - name: Upload the cmux NEXT DEV Release app
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: cmux-next-dev-daily-unsigned-${{ github.sha }}
           path: ${{ steps.compile.outputs.archive }}
           if-no-files-found: error
-          retention-days: 2
+          retention-days: 2  # retention-class: rerun
           compression-level: 0
       - name: Record the DEV Release app under its input key
         id: dev-product-record
@@ -7145,7 +7145,7 @@ jobs:
           name: cmux-next-dev-release-product-${{ steps.dev-product.outputs.key }}
           path: ${{ runner.temp }}/cmux-next-dev-product-record/manifest.json
           if-no-files-found: error
-          retention-days: 2
+          retention-days: 2  # retention-class: rerun
           overwrite: true
       # Why: note-335
       - name: Report the landing compile
@@ -7165,7 +7165,7 @@ jobs:
           name: cmux-next-dev-cas-holder-${{ steps.report.outputs.holder }}
           path: ${{ runner.temp }}/cmux-next-dev-cas-holder/holder.json
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           overwrite: true
 
   request-cmux-next-dev-publish:
@@ -7224,7 +7224,7 @@ jobs:
           name: cmux-next-dev-handoff-${{ inputs.dev_daily_sha }}
           path: ${{ runner.temp }}/cmux-next-dev-handoff/receipt.json
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
           compression-level: 0
       - name: Dispatch the exact source run to the publisher
         id: app-dispatch
