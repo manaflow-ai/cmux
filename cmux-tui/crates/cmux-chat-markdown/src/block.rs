@@ -16,27 +16,35 @@ pub(crate) struct Line {
 }
 
 /// Lines split at LF, CRLF and CR. A final newline does not add an empty line.
+///
+/// Each line's scalars are allocated once at their final size: a line's byte length bounds its
+/// scalar count, so `Vec::with_capacity` replaces the 4, 8, 16, ... regrowth a line pushed into
+/// an empty `Vec` paid (about five reallocations and copies for an 80-column line).
 pub(crate) fn split_lines(text: &str) -> Vec<Line> {
-    let mut out = Vec::new();
-    let mut cur = Vec::new();
-    let mut it = text.chars().peekable();
-    let mut open = false;
-    while let Some(c) = it.next() {
-        if c == '\n' || c == '\r' {
-            out.push(Line { s: std::mem::take(&mut cur) });
-            open = false;
-            if c == '\r' && it.peek() == Some(&'\n') {
-                it.next();
-            }
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.iter().filter(|&&b| b == b'\n').count() + 1);
+    let mut start = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'\n' || b == b'\r' {
+            out.push(line_of(&text[start..i]));
+            i += if b == b'\r' && bytes.get(i + 1) == Some(&b'\n') { 2 } else { 1 };
+            start = i;
             continue;
         }
-        cur.push(c);
-        open = true;
+        i += 1;
     }
-    if open {
-        out.push(Line { s: cur });
+    if start < bytes.len() {
+        out.push(line_of(&text[start..]));
     }
     out
+}
+
+fn line_of(s: &str) -> Line {
+    let mut v = Vec::with_capacity(s.len());
+    v.extend(s.chars());
+    Line { s: v }
 }
 
 impl Line {
@@ -434,7 +442,9 @@ fn parse_in(
 }
 
 fn join_lines(lines: &[Line]) -> String {
-    let mut s = String::new();
+    let len: usize =
+        lines.iter().map(|l| l.s.iter().map(|c| c.len_utf8()).sum::<usize>() + 1).sum();
+    let mut s = String::with_capacity(len);
     for (n, l) in lines.iter().enumerate() {
         if n > 0 {
             s.push('\n');
