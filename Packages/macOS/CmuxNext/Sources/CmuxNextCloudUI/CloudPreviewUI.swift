@@ -4,7 +4,8 @@ public import Foundation
 
 /// Native preview dialogs; the host forwards network and browser operations.
 @MainActor
-public enum CloudPreviewUI {
+public struct CloudPreviewUI {
+    public init() {}
     public static func present(_ inventory: CloudMachinePreviews, machineName: String,
                                present: (CmuxDialogSpec) async -> CmuxDialogAnswer,
                                share: (Int, String, String?) async throws -> String,
