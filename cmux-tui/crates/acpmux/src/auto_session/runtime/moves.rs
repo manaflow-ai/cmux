@@ -56,7 +56,7 @@ fn auto_is_off(to: MoveTo) -> RpcError {
 pub(super) const SIGNED_OUT: &str = "auto.signed_out";
 
 /// Why the store did not take a move `to`, for the person.
-fn move_error(error: &AutoCloudError, to: MoveTo) -> RpcError {
+pub(super) fn move_error(error: &AutoCloudError, to: MoveTo) -> RpcError {
     let stays = "It stays where it is.";
     let (reason, why) = match (error.move_refusal(), error.code()) {
         (Some(MoveRefusal::Off), _) => return auto_is_off(to),
@@ -84,7 +84,11 @@ fn move_error(error: &AutoCloudError, to: MoveTo) -> RpcError {
             SIGNED_OUT,
             "cmux is not signed in on this computer yet; sign in, then try again".to_owned(),
         ),
-        (None, None) => ("auto.unreachable", "the Cloud did not answer; try again".to_owned()),
+        // The transport's own words ride along: run 46341796753 read only "did not answer", in
+        // 44 ms, with nothing to tell a dropped connection from a refused TLS handshake.
+        (None, None) => {
+            ("auto.unreachable", format!("the Cloud did not answer ({error}); try again"))
+        }
     };
     let text = format!("This chat was not moved to {}: {why}. {stays}", place(to));
     refused(reason, error.retryable(), text)
@@ -260,8 +264,11 @@ impl HolderHandle {
     /// the chat is an Auto chat (its registration got no answer): the words of a move the
     /// Cloud did not answer, which can be asked again.
     pub(crate) fn cloud_did_not_answer() -> RpcError {
-        let silent = AutoCloudError::transport("the Cloud did not answer in time");
-        move_error(&silent, MoveTo::Cloud)
+        let text = format!(
+            "This chat was not moved to {}: the Cloud did not answer; try again. It stays where it is.",
+            place(MoveTo::Cloud)
+        );
+        refused("auto.unreachable", true, text)
     }
 }
 
