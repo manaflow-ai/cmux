@@ -16,6 +16,13 @@ impl Translator {
         let kind = line.get("type").and_then(Value::as_str).unwrap_or("");
         let sub = line.get("subtype").and_then(Value::as_str).unwrap_or("");
         let main_line = line.get("parent_tool_use_id").and_then(Value::as_str).is_none();
+        // A hook run's report (`--include-hook-events`): counted, never shown (hook_bytes.rs).
+        if hook_bytes::unlogged(line) {
+            if let Some(counted) = hook_bytes::response_bytes(line) {
+                self.hook_bytes.add(counted);
+            }
+            return Vec::new();
+        }
         let compaction_fenced = self.compaction_metadata_fenced.load(Ordering::SeqCst);
         if main_line && kind == "system" && sub == "status" {
             if line.get("status").and_then(Value::as_str) == Some("compacting") {
@@ -985,6 +992,8 @@ impl Translator {
                     Some(self.path_rules.turn_ended()).filter(|_| path_rules::enabled());
                 let dir_rule_counts =
                     Some(self.dir_rules.turn_ended()).filter(|_| dir_rules::enabled());
+                // The bytes hooks added to the turn's context (RFD 0179 build 10).
+                let hook_bytes = self.hook_bytes.turn_ended();
                 // The turn's cache misses by cause (RFD 0158 §1); the hub drops them when the
                 // alarm is off (`hub/cache_alarm.rs`).
                 let cache_misses = self.cache.take_turn_misses().to_json();
@@ -1018,6 +1027,9 @@ impl Translator {
                     }
                     if let Some(next) = &carried {
                         claude.set("carried", next.clone());
+                    }
+                    if let Some(bytes) = &hook_bytes {
+                        claude.set("hookBytes", bytes.clone());
                     }
                     let mut meta = json!({"claude": claude});
                     let mut hm = serde_json::Map::new();
@@ -1456,17 +1468,6 @@ pub(super) fn relabel_auto_background(text: &str) -> String {
     }
 }
 
-#[cfg(test)]
-mod relabel_tests {
-    use super::relabel_auto_background;
-
-    #[test]
-    fn an_automatic_move_is_not_called_manual() {
-        let said = "Command was manually backgrounded by user with ID: b1. Output is being written to: /t/b1.output.";
-        assert_eq!(
-            relabel_auto_background(said),
-            "Command was moved to the background (ID: b1). Output is being written to: /t/b1.output."
-        );
-        assert_eq!(relabel_auto_background("ok"), "ok");
-    }
-}
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "inbound_relabel_tests.rs"]
+mod relabel_tests;

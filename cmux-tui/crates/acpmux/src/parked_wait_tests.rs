@@ -185,9 +185,10 @@ fn the_waiter_prints_nothing_and_exits_zero_like_sleep() {
     let start = std::time::Instant::now();
     let args: Vec<String> = ["--call", "toolu_1", "--seconds", "1"].map(str::to_owned).to_vec();
     main(&args).unwrap();
-    // The waiter counts in whole wall-clock milliseconds from a truncated start, so it may end up
-    // to 1 ms short of a monotonic second (seen on rbx: an earlier start's fraction of a ms).
-    assert!(start.elapsed() >= std::time::Duration::from_millis(999), "{:?}", start.elapsed());
+    // Never under the second asked for: the wall clock's lost sub-millisecond made it end up to
+    // 1 ms early, most runs (an absolute realtime sleep ends right at the millisecond).
+    let took = start.elapsed();
+    assert!(took >= std::time::Duration::from_millis(1_000), "{took:?}");
     assert!(main(&["--seconds".to_owned(), "x".to_owned()]).is_err());
 }
 
