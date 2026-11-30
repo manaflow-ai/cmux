@@ -415,7 +415,8 @@ impl Hub {
                     // offer Continue on it. Not one whose agent runs on into the next turn.
                     let stopped =
                         stop.as_str() == Some("cancelled") || (was_stopping && !carries_on);
-                    let mut end = json!({"stopReason": stop, "turnId": turn_id, "turnSeq": turn_seq});
+                    let mut end =
+                        json!({"stopReason": stop, "turnId": turn_id, "turnSeq": turn_seq});
                     if stopped && person_stopped {
                         end["stoppedBy"] = json!("person");
                     }
