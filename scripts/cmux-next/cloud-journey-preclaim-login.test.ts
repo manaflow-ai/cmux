@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { OWN_LOGIN_CHECK, ownLoginCheck, preclaimSkipReason, spareLoginReceipt, stubCodexAuth, WARM_HOME_COMMAND, warmHomeCommand } from "./cloud-journey";
+import { OWN_LOGIN_CHECK, ownLoginCheck, preclaimSkipReason, spareLoginReceipt, stubCodexAuth, WARM_HOME_COMMAND, warmHomeCommand, warmMissText, warmSpareOnly } from "./cloud-journey";
 import { FIXTURE_LOGIN, runJourney } from "./cloud-journey-fake";
 
 // The journey plays the app's part on a warm spare (--preclaim-login): before create it copies the login on the
@@ -104,5 +104,24 @@ describe("a Codex stub leg prepares its spare and warms a Codex home chat", () =
     // No cmux-tui runs: a ledger read would always answer not installed for Codex (spare_warm.rs COPIED_PROVIDER).
     expect(await spareLoginReceipt("/nonexistent/cmux-tui", api, "/nonexistent", "", prepared, "vm_spare")).toBe(true);
     expect(await spareLoginReceipt("/nonexistent/cmux-tui", api, "/nonexistent", "", prepared, "vm_other")).toBe(false);
+  });
+});
+
+describe("a warm that names no spare says why", () => {
+  test("the platform's reason, why, pool count, skips and fill outcome ride the row", () => {
+    expect(warmMissText({ machine: null, reason: "spare.none", spares: 2, spare_skips: { capped: 2, warming: 0 }, fill: { outcome: "not_due", at: 1 } }))
+      .toBe("reason spare.none; spares 2; skips capped 2; fill not_due");
+    expect(warmMissText({ machine: null, reason: "not_eligible", why: "no_scaler" })).toBe("reason not_eligible; why no_scaler");
+  });
+  test("free text, ids and empty answers add nothing", () => {
+    expect(warmMissText({ machine: null, reason: "vm_6c5a4e7008cad4b718fa", why: "Owner Said No" })).toBe("");
+    expect(warmMissText({})).toBe("");
+    expect(warmMissText(null)).toBe("");
+  });
+  test("the login-less warm (a non-Claude leg) carries it too", async () => {
+    const api = { origin: "https://x", bearer: "b", team: "t" } as any;
+    const got = await warmSpareOnly({ api, cmux: "", stateDir: "", installToken: "", request: {}, warm: async () => ({ machine: null, reason: "spare.none", spares: 0 }) });
+    expect(got.spare).toBeNull();
+    expect(got.warmMiss).toBe("reason spare.none; spares 0");
   });
 });

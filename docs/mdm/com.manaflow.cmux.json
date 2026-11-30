@@ -6755,6 +6755,24 @@
       "title" : "Keep Agents Running While Locked",
       "type" : "boolean"
     },
+    "sessions.lockdown" : {
+      "default" : false,
+      "description" : "Turns off Cloud and computer use, and runs only the agents and models listed below.",
+      "title" : "Lockdown Mode",
+      "type" : "boolean"
+    },
+    "sessions.lockdownHarnesses" : {
+      "default" : "",
+      "description" : "Agent ids such as claude, codex, comma separated. Empty allows every agent.",
+      "title" : "Lockdown Agents",
+      "type" : "string"
+    },
+    "sessions.lockdownModels" : {
+      "default" : "",
+      "description" : "Model ids or prefixes such as claude-opus, comma separated. Empty allows every model.",
+      "title" : "Lockdown Models",
+      "type" : "string"
+    },
     "sessions.promptSuggestions" : {
       "default" : true,
       "description" : "Agents suggest next tasks you can start as child chats.",
