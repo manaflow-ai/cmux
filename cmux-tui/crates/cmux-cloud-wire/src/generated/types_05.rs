@@ -5,6 +5,25 @@
 use super::*;
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TriggerInputManual {
+    pub r#type: LitManual,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TriggerInputWebhook {
+    pub r#type: LitWebhook,
+}
+
+wire_enum! {
+    TriggerInputEventSource {
+        Integration = "integration",
+        Machine = "machine",
+        Store = "store",
+        Task = "task",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TriggerInputEvent {
     pub r#type: LitEvent,
     pub source: TriggerInputEventSource,
