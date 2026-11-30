@@ -61,7 +61,8 @@ public struct BridgeMainCall: Sendable, Equatable {
 
 /// The slow main-thread bridge calls (``bridgeCall(_:_:)``), by op. Bounded to ``opLimit`` ops per launch;
 /// past it a slow call only counts in ``overflow``.
-public enum BridgeMainCalls {
+public struct BridgeMainCalls {
+    public init() {}
     /// The main-thread time over which a bridge call is recorded (RFD 0226: 1 ms).
     public static let slowNanos: UInt64 = 1_000_000
     /// The most ops recorded per launch.
