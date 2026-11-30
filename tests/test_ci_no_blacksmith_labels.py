@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""No workflow names a Blacksmith Linux, ARM or Windows label, and the Blacksmith macOS literals only shrink.
+"""No workflow names a Blacksmith Linux label outside the named leftovers, and the Blacksmith macOS literals only shrink.
 
 Leo, 2026-11-29: "dont keep teh bullshit labels around anymore anywhere esp for jobs like we have our own borgified
 stuff". A job sat 236 min on a Blacksmith label no runner served. feat-cmux-next retired its runs-on literals in
@@ -9,7 +9,7 @@ Every non-comment line under .github/workflows and .github/actions counts: runs-
 input defaults and label lists alike, because any of them can reach runs-on.
 
 Linux x64 goes to cmux-linux, or to a one-job cmux-gcp-*-jit-x64 label for a job that holds a write token or secret.
-ARM goes to ubuntu-24.04-arm, Windows to windows-2025.
+ARM and Windows have no owned runner yet (ARM_WINDOWS below); the PR gates keep a warm literal (PR_GATES below).
 
 macOS: main's Mac routing still ends in Blacksmith macOS for fork pull requests and the signing jobs (the
 GitHub-hosted Mac ban, tests/test_ci_no_github_hosted_macos.py, and the no-secrets-on-persistent-Macs rule leave no
@@ -37,6 +37,18 @@ TESTBOX = {"cmux-tui-testbox-warmup.yml"}
 # The overflow probe measures Blacksmith sizes for runners.json's pools (scripts/ci/cloud_overflow_switch.py
 # HEALTH_LABELS); it retires with the pools' Blacksmith members, not by a label swap here.
 OVERFLOW_PROBE = {"ci-cloud-overflow-probe.yml"}
+
+# The PR gates every same-repo pull request waits on, and fast-checks admission, keep their warm Blacksmith Linux
+# literal: they hold App keys, so they may not take the persistent cmux-linux fleet
+# (tests/test_ci_fork_runner_routing.py), a one-job JIT VM's boot would delay every PR or outlast the broker's 180 s
+# re-dispatch window (tests/test_ci_secret_jobs_secret_jit.py PR_GATE_JOBS), and GitHub-hosted Linux is banned
+# (tests/test_ci_self_hosted_guard.sh). They move when an owned warm ephemeral Linux label exists. (file, job)
+PR_GATES = {("ci.yml", "changes"), ("ci-macos.yml", "admission-placement"), ("ci-macos.yml", "late-placement"),
+            ("fast-checks.yml", "admit")}
+# No owned ARM or Windows runner exists and GitHub-hosted ones are banned outside fork branches, so the TUI and
+# coderouter release matrices keep Blacksmith ARM and Windows until one does. They may not spread to a new file.
+ARM_WINDOWS = re.compile(r"blacksmith-\d+vcpu-(?:ubuntu-\d+-arm|windows-)")
+ARM_WINDOWS_FILES = {"cmux-tui-build-package.yml", "cmux-tui.yml", "coderouter-release.yml"}
 
 # file -> Blacksmith macOS literal lines today. Only shrinks.
 MAC_BASELINE: dict[str, int] = {
@@ -102,9 +114,15 @@ def literal_lines() -> list[tuple[str, str]]:
     found = []
     for base in DIRS:
         for path in sorted(base.rglob("*.y*ml")):
+            job = None
             for line in path.read_text(encoding="utf-8").splitlines():
+                head = re.match(r"^  ([A-Za-z0-9_-]+):\s*$", line)
+                if head:
+                    job = head.group(1)
                 code = line.split(" #", 1)[0]
                 if code.lstrip().startswith("#"):
+                    continue
+                if (path.name, job) in PR_GATES and code.lstrip().startswith("runs-on:"):
                     continue
                 for label in LABEL.findall(code):
                     found.append((path.name, label))
@@ -113,7 +131,8 @@ def literal_lines() -> list[tuple[str, str]]:
 
 def linux_offenders(lines: list[tuple[str, str]]) -> list[str]:
     return sorted({f"{name}: {label}" for name, label in lines
-                   if LABEL.match(label) and not MAC.match(label) and name not in CLA_POLICY | PORT_GATED | TESTBOX | OVERFLOW_PROBE})
+                   if LABEL.match(label) and not MAC.match(label) and name not in CLA_POLICY | PORT_GATED | TESTBOX | OVERFLOW_PROBE
+                   and not (ARM_WINDOWS.match(label) and name in ARM_WINDOWS_FILES)})
 
 
 def mac_growth(lines: list[tuple[str, str]], baseline: dict[str, int]) -> dict[str, int]:
@@ -122,7 +141,7 @@ def mac_growth(lines: list[tuple[str, str]], baseline: dict[str, int]) -> dict[s
 
 
 class NoBlacksmithLabels(unittest.TestCase):
-    def test_no_blacksmith_linux_arm_or_windows_label(self) -> None:
+    def test_no_blacksmith_linux_label_outside_the_named_leftovers(self) -> None:
         self.assertEqual(linux_offenders(literal_lines()), [])
 
     def test_blacksmith_macos_literals_only_shrink(self) -> None:
@@ -139,6 +158,9 @@ class NoBlacksmithLabels(unittest.TestCase):
             self.assertEqual(linux_offenders([("x.yml", label)]), [f"x.yml: {label}"])
         self.assertEqual(mac_growth([("x.yml", "blacksmith-6vcpu-macos-26")], {}), {"x.yml": 1})
         self.assertEqual(linux_offenders([("x.yml", "cmux-linux")]), [])
+        self.assertEqual(linux_offenders([("cmux-tui.yml", "blacksmith-4vcpu-ubuntu-2404-arm")]), [])
+        self.assertEqual(linux_offenders([("cmux-tui.yml", "blacksmith-4vcpu-ubuntu-2404")]),
+                         ["cmux-tui.yml: blacksmith-4vcpu-ubuntu-2404"])
 
 
 if __name__ == "__main__":

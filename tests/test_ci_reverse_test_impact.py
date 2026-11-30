@@ -479,8 +479,7 @@ class WorkflowGuardTests(unittest.TestCase):
         # pull request takes GitHub-hosted Ubuntu, never the pool.
         fork = ("github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request'"
                 " && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || ")
-        # `changes` runs on a one-job GitHub-hosted VM for everyone (Blacksmith retired, Leo 2026-11-29), forks included.
-        self.assertTrue(jobs_line(self.jobs["changes"], "runs-on").startswith("    runs-on: ubuntu-24.04"))
+        self.assertIn(fork, jobs_line(self.jobs["changes"], "runs-on"))
         self.assertEqual(self.job_line("runs-on"), "    runs-on: ${{ " + fork + "vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")
 
     def test_the_report_job_writes_no_outputs(self) -> None:

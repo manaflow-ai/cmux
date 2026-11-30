@@ -54,8 +54,6 @@ QUEUE_WORKFLOWS = frozenset({
 EXCEPTIONS = {
     "cloud-mvp-nightly-readback.yml": "a macOS job: the JIT labels are one-job GCP Linux VMs, so it names its Mac by "
     "literal where no variable can move it (test_ci_runner_set, test_ci_fork_runner_routing)",
-    "ci-cloud-overflow-probe.yml": "the overflow watch flips routing when the fleet stalls, so it may not wait on a "
-    "fleet JIT VM: a one-job GitHub-hosted VM (Blacksmith retired, Leo 2026-11-29)",
     "cla.yml": "the CLA Assistant moves to the gate label with its policy PR (exact-head human approval)",
     "resolve-runners.yml": "the resolver reads no runner variable and must not depend on a fleet it resolves",
     "web-complexity-trusted.yml": "reads untrusted source: only the one-job PR-control JIT label, with no switch a "

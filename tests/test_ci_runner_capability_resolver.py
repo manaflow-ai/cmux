@@ -329,14 +329,14 @@ class TheResolverStartsAnywhere(unittest.TestCase):
 
         workflow = Path(__file__).resolve().parents[1] / ".github/workflows/resolve-runners.yml"
         jobs = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"]
-        # A one-job GitHub-hosted VM in forks and manaflow-ai alike (Blacksmith
-        # retired, Leo 2026-11-29): the resolver must not wait on a fleet it
-        # resolves.
+        # A fork takes GitHub-hosted Linux first; manaflow-ai a one-job secret
+        # JIT VM the reconciler boots per job (Blacksmith retired, Leo
+        # 2026-11-29), never the fleet map this job resolves.
         for name, job in jobs.items():
             with self.subTest(job=name):
                 self.assertEqual(
                     job["runs-on"],
-                    "ubuntu-24.04",
+                    "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}",
                 )
 
 
