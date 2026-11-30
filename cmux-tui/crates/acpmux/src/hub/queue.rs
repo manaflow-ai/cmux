@@ -6,14 +6,17 @@
 //! relaunch, a quit and a reboot.
 
 use super::queue_admission::QueueLimits;
-use super::queue_closing::refuses_closing;
-pub(super) use super::queue_closing::{
-    closing, closing_error, is_lane_report, refuses_closing_run,
-};
 use super::subsession_runs::{ClaimedTurn, TurnGuard, WaitMark};
 use super::*;
 use cmux_json::JsonSet as _;
 use std::sync::atomic::Ordering;
+
+#[path = "queue_after_compaction.rs"]
+mod queue_after_compaction;
+#[path = "queue_closing.rs"]
+mod queue_closing;
+use queue_closing::refuses_closing;
+pub(super) use queue_closing::{closing, closing_error, is_lane_report, refuses_closing_run};
 
 /// The speculative queue count while a prompt waits for the turn lock. If its
 /// admission deadline drops that wait, no queue entry exists to retire the count.
