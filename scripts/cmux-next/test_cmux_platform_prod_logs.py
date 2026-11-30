@@ -692,6 +692,17 @@ class ProjectionTests(unittest.TestCase):
                 row = logs.line(event({"msg": "cloud.spare.promotion_failed", "step": "edge_dns", "image": image}))
                 self.assertNotIn("image_rev", row["log"])
 
+    def test_a_no_shape_create_counts_by_the_size_it_asked_never_whose(self):
+        # cmux-platform#2882: pre_no_shape was 0.29 of staging's create misses (2026-11-29) with no line naming the
+        # size; a window read groups them by cpu/memory/disk so the Scaler's spare shapes can follow the asks.
+        line = {"msg": "cloud.spare.no_shape", "cpu": 4, "memory_mb": 8192, "disk_mb": 20480, "named": 2,
+                "team": TEAM, "user": "user_secret"}
+        head, rows = logs.window_totals([event(line), event(line)], ["cloud.spare.no_shape"])
+        self.assertEqual([(r["log"], r["n"]) for r in rows],
+                         [({"msg": "cloud.spare.no_shape", "cpu": 4, "memory_mb": 8192, "disk_mb": 20480,
+                            "named": 2}, 2)])
+        self.assertNotIn("user_secret", json.dumps(rows))
+
     def test_the_spare_gateway_read_keeps_its_booleans_and_mode(self):
         # cmux-platform#1629: the 2026-11-22 09:13Z gateway claim's line was dropped unlisted (hq#18324).
         for mode, kept in (("gateway", "gateway"), (None, "null"), ("unread", "unread")):

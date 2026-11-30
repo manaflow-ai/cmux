@@ -399,7 +399,9 @@ fn shape_rule(slot: &Slot, limits: &Limits) -> Option<String> {
 /// Let guests open TCP connections to the host on `port` (the credential proxy), from their own
 /// veth only: the input chain otherwise drops every new connection a guest makes to the host.
 pub async fn allow_guest_port(port: u16) -> Result<()> {
-    nft(&guest_port_rule(port), None).await
+    nft(&guest_port_rule(port), None).await?;
+    open_foreign_input(port).await;
+    Ok(())
 }
 
 fn guest_port_rule(port: u16) -> String {
@@ -525,7 +527,7 @@ pub async fn apply_edge(slot: &Slot) -> Result<()> {
         None,
     )
     .await?;
-    open_foreign_input().await;
+    open_foreign_input(crate::edge::EDGE_PORT).await;
     Ok(())
 }
 
@@ -538,19 +540,22 @@ pub async fn clear_edge(slot: &Slot) {
 }
 
 /// As [`open_foreign_forward`], for iptables' INPUT: a co-resident firewall whose INPUT policy
-/// is DROP would cut every guest off its edge listener. Only the edge port from slot veths; our
-/// own input chain still admits each slot to its own address only.
-async fn open_foreign_input() {
-    let port = crate::edge::EDGE_PORT.to_string();
+/// is DROP (ufw, firewalld) cuts every guest off a host listener even when our own input chain
+/// accepts, since a drop in any table is final. Only `port` from slot veths, v4 and v6 (guests
+/// reach the credential proxy on either); our own input chain still admits each slot to its own
+/// address only. Hosts without iptables or ip6tables skip that family.
+async fn open_foreign_input(port: u16) {
+    let port = port.to_string();
     let rule = ["-i", "vmdh+", "-p", "tcp", "--dport", port.as_str(), "-j", "ACCEPT"];
-    let check: Vec<&str> = ["iptables", "-w", "-C", "INPUT"].into_iter().chain(rule).collect();
-    if run(&check).await.is_ok() {
-        return;
-    }
-    let insert: Vec<&str> =
-        ["iptables", "-w", "-I", "INPUT", "1"].into_iter().chain(rule).collect();
-    if let Err(e) = run(&insert).await {
-        eprintln!("cmux-vmd: iptables INPUT accept for the edge port not added: {e:#}");
+    for tool in ["iptables", "ip6tables"] {
+        let check: Vec<&str> = [tool, "-w", "-C", "INPUT"].into_iter().chain(rule).collect();
+        if run(&check).await.is_ok() {
+            continue;
+        }
+        let insert: Vec<&str> = [tool, "-w", "-I", "INPUT", "1"].into_iter().chain(rule).collect();
+        if let Err(e) = run(&insert).await {
+            eprintln!("cmux-vmd: {tool} INPUT accept for guest port {port} not added: {e:#}");
+        }
     }
 }
 
@@ -694,6 +699,22 @@ pub async fn teardown(slot: &Slot) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    /// Every chain in the scripts this module feeds nft has a name a real nft parsed: a keyword
+    /// (`fwd`, `dup`, `queue`, ...) as a chain name fails the whole script on a real host, which
+    /// unit tests without nft never see (the real-VM drill did, #67658).
+    #[test]
+    fn nft_chain_names_are_ones_nft_parses() {
+        const PARSED_ON_A_REAL_HOST: &[&str] =
+            &["forward", "input", "output", "postrouting", "post"];
+        for script in [host_table(&all_limits()), ns_table("vmdg1", "10.201.0.6", "fd01:cafe:1::2")]
+        {
+            for name in script.lines().filter_map(|l| l.trim().strip_prefix("chain ")) {
+                let name = name.trim_end_matches(" {").trim();
+                assert!(PARSED_ON_A_REAL_HOST.contains(&name), "chain {name:?} in:\n{script}");
+            }
+        }
+    }
+
     #[test]
     fn guest_port_rule_opens_one_port_from_guest_veths_only() {
         let r = guest_port_rule(7071);
