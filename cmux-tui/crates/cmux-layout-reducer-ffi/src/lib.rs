@@ -368,6 +368,12 @@ pub unsafe extern "C" fn cmux_layout_reducer_json(
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
                 serde_json::to_vec(&new_placement::plan(&request)).map_err(|_| ERR_INVALID)?
             }
+            b"new_placement_route" => {
+                use cmux_layout_reducer::new_placement;
+                let request: new_placement::RouteRequest =
+                    serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
+                serde_json::to_vec(&new_placement::route(&request)).map_err(|_| ERR_INVALID)?
+            }
             b"optimistic" => {
                 let request = cmux_layout_reducer::optimistic::parse_request(request)
                     .map_err(|_| ERR_INVALID)?;
