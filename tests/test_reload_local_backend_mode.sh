@@ -32,7 +32,7 @@ out="$(CMUX_DEV_BACKEND_MODE=local cmux_resolve_tagged_backend probe "$CHECKOUT"
 echo "PASS: CMUX_DEV_BACKEND_MODE=local resolves the local dev origin"
 
 # Local mode must not quietly accept a shared URL, and an unknown mode is an error.
-if CMUX_DEV_BACKEND_MODE=local CMUX_DEV_BACKEND_URL="https://cmux-dev-backend-1.tail137216.ts.net:3800/" \
+if CMUX_DEV_BACKEND_MODE=local CMUX_DEV_BACKEND_URL="https://dev-backend.example.ts.net:3800/" \
     cmux_resolve_tagged_backend probe "$CHECKOUT" "$LOCAL_ORIGIN" >/dev/null 2>&1; then
   fail "local mode accepted CMUX_DEV_BACKEND_URL"
 fi
@@ -42,9 +42,9 @@ fi
 echo "PASS: local mode rejects a shared URL, and unknown modes are rejected"
 
 # The shared path is unchanged: a valid tailnet URL still resolves.
-out="$(CMUX_DEV_BACKEND_URL="https://cmux-dev-backend-1.tail137216.ts.net:3800" \
+out="$(CMUX_DEV_BACKEND_TAILSCALE_HOST=dev-backend.example.ts.net CMUX_DEV_BACKEND_URL="https://dev-backend.example.ts.net:3800" \
   cmux_resolve_tagged_backend probe "$CHECKOUT" "$LOCAL_ORIGIN")" || fail "shared URL no longer resolves"
-[[ "$out" == "https://cmux-dev-backend-1.tail137216.ts.net:3800/" ]] || fail "shared URL resolved to '$out'"
+[[ "$out" == "https://dev-backend.example.ts.net:3800/" ]] || fail "shared URL resolved to '$out'"
 echo "PASS: the shared backend path is unchanged"
 
 # The caller contract in reload.sh. The resolver tests above would still pass if
