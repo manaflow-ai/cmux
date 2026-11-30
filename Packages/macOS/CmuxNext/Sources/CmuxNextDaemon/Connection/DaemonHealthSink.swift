@@ -95,7 +95,7 @@ public final class DaemonHealthSink: Sendable {
 /// One ensure's progress for app health: its first progress write is the start (``DaemonHealthSink/Signal/started``),
 /// then each write is ``DaemonHealthSink/Signal/restoring``, until ``end(_:)`` sends the ensure's outcome.
 ///
-/// The writes arrive on the stdout watch's own queue, so the ensure's last one (its JSON result) can be
+/// The lines arrive on the stdout watch's own queue, so the ensure's last one (its JSON result) can be
 /// seen after the ensure returned. A write after the end is dropped: noted late, it read as a restore
 /// that never progressed, and app health showed "Session service isn't responding" (2026-11-13).
 final class EnsureProgressNote: Sendable {
@@ -107,6 +107,17 @@ final class EnsureProgressNote: Sendable {
     private let phase = Mutex(Phase.waiting)
 
     init(_ sink: DaemonHealthSink) { self.sink = sink }
+
+    /// An ensure's stdout line handler: the restore report's (`report`), then `note`'s progress. Only stdout
+    /// counts: a stderr line (a refused replace's JSON error) is no start. Nil without a report: an external
+    /// binary without `--restore-progress` reports no progress, so app health sees only its outcome.
+    static func stdoutLines(_ report: (@Sendable (String) -> Void)?, _ note: EnsureProgressNote?) -> (@Sendable (String) -> Void)? {
+        guard let report else { return nil }
+        return { line in
+            report(line)
+            note?.progressed()
+        }
+    }
 
     func progressed() {
         phase.withLock { phase in

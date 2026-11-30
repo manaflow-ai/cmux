@@ -55,8 +55,10 @@ extension DaemonLauncher {
                 stdin: configuration.installKey?.payload,
                 timeout: progress ? nil : Self.ensureRestoreCap + Self.replaceSilence,
                 progressIdle: progress ? Self.replaceSilence : nil,
-                progressed: note.map { note in { @Sendable in note.progressed() } },
-                stdoutLine: reports?.line,
+                // App health counts the owner's stdout lines (its restore progress), not its stderr: a
+                // refused replace's one JSON error line there is no start (#55157 widened the silence
+                // bound to stderr, and with it this note).
+                stdoutLine: EnsureProgressNote.stdoutLines(reports?.line, note),
                 clock: clock
             )
             if result.status != 0, let failure = Self.ensureFailure(result), failure.code.hasPrefix("server.replace_") {
