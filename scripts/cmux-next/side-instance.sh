@@ -119,7 +119,27 @@ dir="$root/$name"
 marker="$dir/.side-instance"
 
 # The copy's .app, from the marker make wrote.
-app_of() { [[ -f "$marker" ]] || die "no side instance $name (side-instance.sh make $name)"; sed -n 's/^app=//p' "$marker"; }
+app_of() {
+  [[ -f "$marker" ]] || die "no side instance $name (side-instance.sh make $name)"
+  half_made && die "$name is half made (a make that did not finish); side-instance.sh make $name again"
+  sed -n 's/^app=//p' "$marker"
+}
+# make writes the marker with state=making before its first step can fail, and the whole marker as its last step: a make
+# that died or was killed in between (a re-seal that did not verify, a look's timeout) is remade over, not refused.
+half_made() { grep -qx 'state=making' "$marker" 2>/dev/null; }
+# What a make creates before its marker is whole. A folder holding only these, and no marker, is a make from before the
+# state=making marker that died part way: hv-fleet on a fleet Mac refused every look in 1 s for hours that way
+# (cmux#46348's look, 2026-11-29: "hv-fleet exists and is not a side instance").
+only_make_layout() {
+  local entry
+  for entry in "$dir"/* "$dir"/.[!.]*; do
+    [[ -e "$entry" ]] || continue
+    case "$(basename "$entry")" in
+      config|web-overlay|web-slot|live-code|customize|shell-home|*.app) ;;
+      *) return 1 ;;
+    esac
+  done
+}
 pid_of() { [[ -f "$dir/pid" ]] && cat "$dir/pid" || true; }
 # The caller's acpmux and sign-in names, never the copy's: with the runner's ACPMUX_SOCKET and no CMUX_SOCKET_PATH,
 # the copy's CLI asked a daemon nobody started (chat-move readback runs 46212427562 and 46217165940: "cannot start the
@@ -178,7 +198,8 @@ running() {
   [[ -n "$exe" && "$exe" == "$(app_of)/Contents/MacOS/"* ]]
 }
 # Every process running from the copy: the app, its terminal daemon and its helpers.
-copy_pids() { local app; app="$(app_of)"; ps -axo pid=,comm= | awk -v p="$app/" 'index($0, p) { print $1 }'; }
+# Reads app= itself: app_of refuses a half-made copy, and an empty path would match every process.
+copy_pids() { local app; app="$(sed -n 's/^app=//p' "$marker" 2>/dev/null)"; [[ -n "$app" ]] || return 0; ps -axo pid=,comm= | awk -v p="$app/" 'index($0, p) { print $1 }'; }
 # PlistBuddy takes the rest of a Set or Add command as the value, spaces and # included (checked
 # with "cmux PR #35" and an Application Support path), so VALUE needs no quoting.
 plist_set() { # FILE KEY VALUE: set a string key, adding it when missing
@@ -318,6 +339,22 @@ park_start() {
   [[ -n "$pid" ]] && echo "$pid" >"$dir/park.pid"
   sed -n 's/^ready .*screen=\([0-9][0-9]*\).*/\1/p' "$ready"
 }
+# side_log EVENT [KEY=VALUE...]: one JSON line in ROOT/instances.jsonl (append-only), so how many copies ran at once
+# is measured from what happened: launch (with its pid and placement) and stop.
+side_log() {
+  python3 -I - "$root/instances.jsonl" "$1" "$name" "${@:2}" <<'PY' 2>/dev/null || true
+import json, os, sys, time
+path, event, name = sys.argv[1:4]
+rec = {"ts": int(time.time()), "instance": name, "event": event, "owner": next((os.environ[k] for k in ("CMUX_AGENT_ID", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "USER") if os.environ.get(k)), "")}
+for kv in sys.argv[4:]:
+    k, _, v = kv.partition("=")
+    rec[k] = v
+fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+try: os.write(fd, (json.dumps(rec, sort_keys=True) + "\n").encode())
+finally: os.close(fd)
+PY
+}
+
 # Ends this copy's park display: the pid park_start recorded, only while it is still a park display.
 park_stop() {
   local pid
@@ -363,12 +400,18 @@ case "$cmd" in
       # The identity this make replaces: a copy remade from another app (a nightly, then a rebuild's
       # DEV build) gets another bundle id or key, and the old one's state would be left behind.
       old_bundle="$(sed -n 's/^bundle=//p' "$marker")" old_key="$(sed -n 's/^key=//p' "$marker")"
-      old="$(app_of)"; if [[ -n "$old" && -d "$old" ]]; then rm -rf "$old"; fi
+      old="$(sed -n 's/^app=//p' "$marker")"; if [[ -n "$old" && -d "$old" ]]; then rm -rf "$old"; fi
+    elif [[ -e "$dir" ]] && only_make_layout; then
+      for old in "$dir"/*.app; do [[ -d "$old" ]] && rm -rf "$old"; done
+      echo "$name: remaking a make that did not finish (no marker, only make's own folders)"
     elif [[ -e "$dir" ]]; then
       die "$dir exists and is not a side instance"
     fi
     mkdir -p "$dir/config" "$dir/web-overlay" "$dir/web-slot"
     app="$dir/$label.app"
+    # bundle= and key= name the identity whose state is on disk until this make finishes: the one it replaces, which a
+    # make over this half-made one still clears.
+    printf 'app=%s\nstate=making\nbundle=%s\nkey=%s\n' "$app" "$old_bundle" "$old_key" >"$dir/.side-instance"
     # A clone on APFS: no extra space until a file changes.
     cp -cR "$from" "$app" 2>/dev/null || { rm -rf "$app"; cp -R "$from" "$app"; }
     plist="$app/Contents/Info.plist"
@@ -574,6 +617,7 @@ PY
     done
     [[ -n "$launched" ]] || { park_stop; die "$name did not start"; }
     echo "$launched" >"$dir/pid"
+    side_log launch "pid=$launched" "placement=$placement"
     if [[ -n "$budget" ]]; then
       "$budget" record --name "$name" --kind side --app "$app" --pid "$launched" \
         --stop-argv "[\"$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/$(basename "${BASH_SOURCE[0]}")\", \"stop\", \"$name\"]" \
@@ -618,6 +662,7 @@ PY
     [[ -f "$marker" ]] || { echo "$name is not running"; exit 0; }
     if running; then
       recorded="$(pid_of)"
+      side_log stop "pid=$recorded"
       kill -TERM "$recorded" 2>/dev/null || true
       for _ in $(seq 1 150); do kill -0 "$recorded" 2>/dev/null || break; /bin/sleep 0.2; done
       kill -0 "$recorded" 2>/dev/null && die "$name (pid $recorded) is still running after 30 s"
@@ -682,6 +727,7 @@ PY
     for m in "$root"/*/.side-instance; do
       [[ -f "$m" ]] || continue
       name="$(basename "$(dirname "$m")")" dir="$root/$name" marker="$m"
+      if half_made; then echo "$name  (half made: side-instance.sh make $name again)"; continue; fi
       state=stopped; running && state="running, pid $(pid_of)"
       echo "$name  $(app_of)  ($state)"
     done

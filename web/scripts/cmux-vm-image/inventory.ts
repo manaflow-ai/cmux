@@ -85,6 +85,19 @@ export async function growForInventory(
   }
 }
 
+/**
+ * A step that ran out of its budget on the guest (status 124), as against one that failed: the builder's own speed,
+ * not a verdict on the tree. The same tree's file manifest took 40.5 s in roll 46244050158, 121.9 s in 46254450007 and
+ * 375.1 s in 46230316940 (2026-11-29), and the two slow builders ran the SBOM scan past its 600 s budget where the fast
+ * one took 88 s. Such a step is retried once, on a fresh clone of the snapshot (another VM), never on the slow builder.
+ */
+export function budgetTimedOut(error: unknown): boolean {
+  return /\bstep \S+ failed \(status 124, timed out\)/.test(String(error));
+}
+
+/** Retries on a clone for a step that ran out of its budget (budgetTimedOut), besides INVENTORY_TRIES' cut connections. */
+export const INVENTORY_BUDGET_RETRIES = 1;
+
 /** How long a retry waits for the builder to answer a trivial exec before it moves to a clone of the snapshot. */
 export const BUILDER_PROBE_MS = 60_000;
 
@@ -108,6 +121,7 @@ export async function collectWithRetries(
   },
 ): Promise<void> {
   let target = builder;
+  let budgetRetries = 0;
   for (let attempt = 1; ; attempt++) {
     try {
       await deps.collect(target.vm, attempt);
@@ -115,6 +129,13 @@ export async function collectWithRetries(
       return;
     } catch (error) {
       inventory.error = String(error);
+      if (deps.clone !== undefined && budgetTimedOut(error) && budgetRetries < INVENTORY_BUDGET_RETRIES) {
+        budgetRetries++;
+        log(`INVENTORY RETRY on a clone: ${target.vmId} ran a step out of its budget (${inventory.error}); a fresh VM of the same snapshot scans again`);
+        target = await deps.clone(attempt + 1);
+        inventory.inventoryClone = target.vmId;
+        continue;
+      }
       if (!retriesInventory(error, attempt)) throw error;
       log(`INVENTORY RETRY ${attempt}/${INVENTORY_TRIES - 1}: ${inventory.error}`);
     }
