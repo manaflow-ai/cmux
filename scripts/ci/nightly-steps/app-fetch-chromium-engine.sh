@@ -5,8 +5,8 @@
 # The step's notes, moved from nightly.yml:
 # Fills the ensure-cef cache with the pinned Chromium engine (cef-manifest.json) from private R2 with the
 # read-only key (CMUX_CEF_READ_TOKEN's release as fallback); only this background fetch gets the key. No
-# source: the app builds without the engine ("Report the embedded Chromium engine" flags it). "Finish
-# fetching the Chromium engine" joins it before the Release build and fails where it failed.
+# arm64 source fails the fetch (--required, below). "Finish fetching the Chromium engine" joins it before
+# the Release build and fails where it failed.
 # x86_64: a universal build embeds both engine slices (none: arm64 only). The remote browser host
 # (Contents/Helpers, phone tabs) comes from R2 too; missing, the phase warns; a digest mismatch fails.
 # The pinned cmux Remote (cmux-remote-dev.pin.json) is required in Release (embed-cmux-remote-dev.sh, #43516),
@@ -35,9 +35,15 @@ fi
 export CMUX_CEF_CACHE_DIR="$job_root"
 echo "CMUX_CEF_CACHE_DIR=$job_root" >> "${GITHUB_ENV:?}"
 echo "CEF cache for this job: $job_root (seeded from $host_root)"
+# arm64 is --required: every nightly app ships WebRTC.framework, whose notice is CEF's CREDITS.html.gz, so
+# an app without the engine always fails "Verify third-party notices" after the compile, signing and
+# notarization. Run 46413621123 (a bad cef-manifest.json pin, restored by #69622) warned here, built
+# without CEF and failed that check about 10 minutes later; now "Finish fetching the Chromium engine"
+# fails with the pin and the reason. x86_64 stays optional: a universal app keeps the arm64 engine
+# (embed-cef.sh).
 python3 scripts/ci/background_build.py start --state "$RUNNER_TEMP/nightly-helper-builds" chromium-engine -- \
   bash -c 'set -e
-    scripts/cmux-next/ensure-cef.sh --optional
+    scripts/cmux-next/ensure-cef.sh --required
     scripts/cmux-next/ensure-cef.sh --optional --arch x86_64
     if [[ -x scripts/cmux-next/ensure-remote-browser-host.sh ]]; then
       CMUX_RB_HOST_NO_STORE=1 scripts/cmux-next/ensure-remote-browser-host.sh --optional >/dev/null

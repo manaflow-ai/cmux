@@ -249,6 +249,8 @@ bash scripts/cmux-next/tests/cef-credits.test.sh
 bash scripts/cmux-next/tests/swift-test-summary.test.sh
 bash scripts/cmux-next/tests/cef-license.test.sh
 bash scripts/cmux-next/tests/ensure-cef-store.test.sh
+# Why: run 46413621123 built without CEF on a bad pin and failed the notice check 10 min later
+bash scripts/cmux-next/tests/ensure-cef-required.test.sh
 bash scripts/cmux-next/tests/cef-build-flags.test.sh
 bash scripts/cmux-next/tests/rust-daemon-miss-builds.test.sh
 bash scripts/cmux-next/tests/build-cmux-tui-client.test.sh

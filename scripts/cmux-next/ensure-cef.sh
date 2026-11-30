@@ -5,6 +5,15 @@
 #
 #   ensure-cef.sh             fail (exit 1) when the artifact is unavailable
 #   ensure-cef.sh --optional  warn and print nothing instead (Xcode phase)
+#   ensure-cef.sh --required  fail like the default, also over --optional and
+#                             CMUX_NEXT_SKIP_CEF=1, with an error that names the
+#                             pin and says the notice check would fail: a build
+#                             that ships WebRTC.framework (the nightly and release
+#                             apps) cannot pass "Verify third-party notices"
+#                             without CEF, whose CREDITS.html.gz is WebRTC's notice
+#                             (notices/bundle-map.json). Release and nightly fetches
+#                             pass it so a bad pin stops the job at the fetch, not
+#                             ten minutes later at the notice check (run 46413621123).
 #   --arch arm64|x86_64       which artifact (default arm64). The arm64 one
 #                             is the manifest's top-level fields; x86_64 is
 #                             its "x86_64" object (asset, sha256, r2_key,
@@ -50,21 +59,35 @@
 set -euo pipefail
 
 optional=0
+required=0
 arch=arm64
 while (($#)); do
   case "$1" in
     --optional) optional=1; shift ;;
+    --required) required=1; shift ;;
     --arch) arch="${2:?--arch needs arm64 or x86_64}"; shift 2 ;;
     *) echo "error: unknown argument: $1" >&2; exit 2 ;;
   esac
 done
 case "$arch" in arm64|x86_64) ;; *) echo "error: --arch must be arm64 or x86_64" >&2; exit 2 ;; esac
+(( required )) && optional=0
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MANIFEST="${CMUX_CEF_MANIFEST:-$SCRIPT_DIR/cef-manifest.json}"
 FRAMEWORK="Chromium Embedded Framework.framework"
 
 fail() {
+  if (( required )); then
+    local rel="$MANIFEST"
+    [[ "$MANIFEST" == "$SCRIPT_DIR/cef-manifest.json" ]] && rel=scripts/cmux-next/cef-manifest.json
+    echo "error: CEF is required for this build (--required) and is unavailable: $*" >&2
+    echo "error: CEF pin: $rel ($arch): version ${version:-?}, tag ${tag:-?}, asset ${asset:-?}, sha256 ${sha:-?}" >&2
+    echo "error: without CEF, \"Verify third-party notices cover every bundled binary\" would fail: WebRTC.framework's notice is CEF's Chromium Embedded Framework.framework/Resources/CREDITS.html.gz (scripts/cmux-next/notices/bundle-map.json). Fix the pin or its artifact; see cmuxterm-hq REPAIR.md (ensure-cef store parser)" >&2
+    if [[ -n "${GITHUB_ACTIONS:-}" ]]; then
+      echo "::error title=CEF pin unusable (${version:-?}, $arch)::$*. Pin: $rel. Without CEF the third-party notice check fails (WebRTC.framework's notice is CEF's CREDITS.html.gz)." >&2
+    fi
+    exit 1
+  fi
   if (( optional )); then
     echo "warning: CEF unavailable: $*; building without the Chromium engine" >&2
     exit 0
@@ -73,7 +96,9 @@ fail() {
   exit 1
 }
 
-if [[ "${CMUX_NEXT_SKIP_CEF:-0}" == "1" ]]; then
+version=""; tag=""; asset=""; sha=""
+# --required checks the skip below, once the pin is read for its error.
+if [[ "${CMUX_NEXT_SKIP_CEF:-0}" == "1" ]] && (( ! required )); then
   echo "note: CMUX_NEXT_SKIP_CEF=1, skipping CEF" >&2
   exit 0
 fi
@@ -123,6 +148,7 @@ fi
 asset="$(field "${prefix}asset")"; url="$(field "${prefix}url")"; sha="$(field "${prefix}sha256")"
 r2_key="$(field "${prefix}r2_key")"
 [[ -n "$version" && -n "$asset" && -n "$sha" ]] || fail "manifest $MANIFEST lacks version, asset or sha256 for $arch"
+[[ "${CMUX_NEXT_SKIP_CEF:-0}" == "1" ]] && fail "CMUX_NEXT_SKIP_CEF=1 is set"
 
 root="$("$SCRIPT_DIR/cef-cache-root.sh")"
 dest="$root/$version$suffix"

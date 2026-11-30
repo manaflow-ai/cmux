@@ -76,6 +76,10 @@ fi
 # a failed prebuild leaves the work to the phases. Cargo, rustup and CEF
 # roots come from the job's HOME so the bytes match a Blacksmith build
 # (build 74986f8b recorded /Users/cmux paths).
+# Every nightly app ships WebRTC.framework, whose notice is CEF's CREDITS.html.gz: the Embed CEF phase fails
+# without the engine (ensure-cef.sh --required names the pin) instead of "Verify third-party notices" after
+# signing and notarization (run 46413621123). The fetch step filled this job's cache.
+export CMUX_NEXT_REQUIRE_CEF=1
 if [ "${BUILD_TRACK:-}" = nightly-next ]; then
   export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
   export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"

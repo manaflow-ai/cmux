@@ -77,11 +77,12 @@ want_arm=0; want_x86=0
 [[ " ${ARCHS:-arm64} " == *" arm64 "* ]] && want_arm=1
 [[ " ${ARCHS:-arm64} " == *" x86_64 "* ]] && want_x86=1
 ensure_args=(--optional)
-[[ "${CMUX_NEXT_REQUIRE_CEF:-0}" == "1" ]] && ensure_args=()
+# --required: the error names the pin and says the notice check would fail (ensure-cef.sh).
+[[ "${CMUX_NEXT_REQUIRE_CEF:-0}" == "1" ]] && ensure_args=(--required)
 arm_dir=""; x86_dir=""
 if (( want_arm )); then
   # `${a[@]+...}`: bash 3.2 (Xcode's /bin/bash) treats an empty array as
-  # unset under `set -u`, so CMUX_NEXT_REQUIRE_CEF=1 failed here.
+  # unset under `set -u`, so CMUX_NEXT_REQUIRE_CEF=1 failed here when it passed none.
   arm_dir="$("$SCRIPT_DIR/ensure-cef.sh" ${ensure_args[@]+"${ensure_args[@]}"})"
 fi
 if (( want_x86 )); then
