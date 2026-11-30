@@ -263,8 +263,8 @@
   align-items: center;
   max-width: 100%;
   min-height: 24px;
-  margin-left: -4px;
-  padding: 0 4px;
+  margin-left: calc(-1 * var(--ds-space-fixed-1));
+  padding: 0 var(--ds-space-fixed-1);
   border: 0;
   border-radius: var(--ds-radius-control);
   background: transparent;

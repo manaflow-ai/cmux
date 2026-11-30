@@ -1,3 +1,4 @@
+import { Button } from "../../ui/Button";
 // The model picker's Claude Code row while no Claude connection serves Cloud (claudeConnect.ts):
 // the harness's mark and name, one muted line, and a Connect button at the trailing edge, above the
 // section's models and parted from them by a hairline. Connect opens the inline connect card
@@ -42,15 +43,9 @@ export function ClaudeConnectRow({
       </span>
       {!connected &&
         (onConnect ? (
-          <button
-            type="button"
-            className="ui-button ui-btn acpmux-connect-claude-row-button"
-            data-variant="subtle"
-            data-size="sm"
-            onClick={() => onConnect()}
-          >
+          <Button className="acpmux-connect-claude-row-button" variant="subtle" size="sm" onClick={() => onConnect()}>
             {t("picker.connectClaude.connect")}
-          </button>
+          </Button>
         ) : (
           <span className="ui-button ui-btn acpmux-connect-claude-row-button" data-variant="subtle" data-size="sm">
             {t("picker.connectClaude.connect")}

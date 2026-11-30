@@ -177,13 +177,13 @@
 .stash-group-restore {
   flex-shrink: 0;
   margin-inline-start: auto;
-  margin-inline-end: -8px;
+  margin-inline-end: calc(-1 * var(--ds-space-fixed-2));
 }
 
 .stash-row {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--ds-space-fixed-1);
   height: 28px;
   border-radius: var(--ds-radius-md);
 }

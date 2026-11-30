@@ -169,7 +169,7 @@
   left: calc(var(--acpmux-effort-inset) + (100% - 2 * var(--acpmux-effort-inset)) * var(--acpmux-effort));
   width: 24px;
   height: 24px;
-  margin: -12px 0 0 -12px;
+  margin: calc(-1 * var(--ds-space-fixed-3)) 0 0 calc(-1 * var(--ds-space-fixed-3));
   border: 2px solid color-mix(in srgb, var(--agent-accent, var(--agent-text)) 76%, var(--surface-popup));
   border-radius: 50%;
   background: color-mix(in srgb, var(--agent-accent, var(--agent-text)) 16%, var(--surface-popup));
@@ -185,7 +185,7 @@
 .acpmux-effort-track[data-slider-style="minimal"] .acpmux-effort-thumb {
   width: 16px;
   height: 16px;
-  margin: -8px 0 0 -8px;
+  margin: calc(-1 * var(--ds-space-fixed-2)) 0 0 calc(-1 * var(--ds-space-fixed-2));
   border-width: 1.5px;
   background: var(--surface-popup);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--agent-accent, var(--agent-text)) 32%, transparent);

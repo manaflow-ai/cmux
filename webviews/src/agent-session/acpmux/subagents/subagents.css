@@ -669,7 +669,7 @@ button.cv-subagent > :last-child {
    The same -4px as the failed count's. */
 .acpmux-running-tray__more {
   flex: none;
-  margin-inline-start: -4px;
+  margin-inline-start: calc(-1 * var(--ds-space-fixed-1));
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
@@ -678,7 +678,7 @@ button.cv-subagent > :last-child {
 .acpmux-running-tray__failed {
   flex: none;
   /* The header's 8px gap less a space: "1 subagent done · 1 failed" reads as one run of words. */
-  margin-inline-start: -4px;
+  margin-inline-start: calc(-1 * var(--ds-space-fixed-1));
   white-space: nowrap;
   color: var(--agent-status-failure);
   font-variant-numeric: tabular-nums;
@@ -730,7 +730,7 @@ button.cv-subagent > :last-child {
   margin-inline-start: calc(var(--acpmux-tray-stop-width) + 2 * var(--acpmux-tray-gap) - var(--ds-space-2));
 }
 .acpmux-running-tray__time:empty {
-  margin-left: -8px;
+  margin-left: calc(-1 * var(--ds-space-fixed-2));
 }
 .acpmux-running-tray__status,
 .acpmux-running-tray .acpmux-agent-line__chevron,

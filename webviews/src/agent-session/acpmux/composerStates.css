@@ -1321,8 +1321,8 @@ body .nt-popover.nt-popover-focused.nt-popover-focused {
   min-width: 0;
   overflow: hidden;
   /* Room for a focused tile's ring (1.5px and 1px out) inside the clip. */
-  margin: -4px;
-  padding: 4px;
+  margin: calc(-1 * var(--ds-space-fixed-1));
+  padding: var(--ds-space-fixed-1);
 }
 .acpmux-queued-image-slot[data-video] .acpmux-queued-image {
   position: relative;

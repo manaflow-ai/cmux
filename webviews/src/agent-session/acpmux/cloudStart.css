@@ -184,7 +184,7 @@
 .acpmux-cloud-ask-row {
   display: grid;
   grid-template-rows: 0fr;
-  margin-top: -8px;
+  margin-top: calc(-1 * var(--ds-space-fixed-2));
   opacity: 0;
   transition:
     grid-template-rows var(--cmux-motion-standard, 180ms) var(--cmux-ease-out, ease-out),

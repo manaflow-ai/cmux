@@ -708,8 +708,8 @@ body {
   position: sticky;
   top: 0;
   z-index: 3;
-  margin: 0 -16px;
-  padding: 8px 16px;
+  margin: 0 calc(-1 * var(--ds-space-fixed-4));
+  padding: var(--ds-space-fixed-2) var(--ds-space-fixed-4);
   background: #b62324;
   color: #fff;
   font-size: 12px;

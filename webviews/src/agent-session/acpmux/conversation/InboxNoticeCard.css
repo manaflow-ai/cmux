@@ -88,7 +88,7 @@
   justify-content: center;
   width: 20px;
   height: 20px;
-  margin: 0 0 0 -4px;
+  margin: 0 0 0 calc(-1 * var(--ds-space-fixed-1));
   padding: 0;
   border: 0;
   border-radius: 4px;

@@ -475,7 +475,7 @@
 }
 .cv-user__files.cv-user__inline-strip {
   max-width: calc(70% + 8px);
-  margin-inline-end: -4px;
+  margin-inline-end: calc(-1 * var(--ds-space-fixed-1));
   margin-bottom: calc(var(--cv-user-attachment-gap) - var(--grid-half-step));
 }
 /* The inline view draws an unplaced prompt's attachments at the end of its bubble, under its text
@@ -3197,7 +3197,7 @@ body {
    mark centres in the 16 px glyph slot on the icon column, as every transcript row's glyph does, so
    its box's left edge is the column, not 2 px left of it (gallery icon-column, invariants.ts leadEdge). */
 .cv-thinking > .acpmux-live-count > svg {
-  margin-inline-start: calc((var(--cv-glyph-slot) - 12px) / 2);
+  margin-inline-start: calc((var(--cv-glyph-slot) - var(--ds-space-fixed-3)) / 2);
 }
 /* The running turn's line as its last row (`below`): its words stand 16px under a reply (the reply
    keeps the footer's 4px meta gap) and 20px under a tool row, as the Codex and Claude desktop apps
@@ -6496,13 +6496,13 @@ a.cv-sha:focus-visible {
   width: auto;
   min-height: calc(var(--cv-font-size) * 32 / 14);
   margin-right: calc(-1 * var(--cv-actions-room, 0px));
-  padding-inline: 12px;
+  padding-inline: var(--ds-space-fixed-3);
 }
 /* Arms of `expand-row-look` (expandRow.experiment.ts), set on the root by ExpandRow.tsx; the shipped
    arm, the row continuing its block's surface, sets nothing. */
 :root[data-expand-row="fade"] :is(.cv-edit-diff, .cv-shell, .cv-tool-output__box) > .cv-expand-row[aria-expanded="false"] {
   position: relative;
-  margin-top: -24px;
+  margin-top: calc(-1 * var(--ds-space-fixed-5));
 }
 :root[data-expand-row="hairline"] :is(.cv-edit-diff, .cv-shell, .cv-tool-output__box) > .cv-expand-row {
   background-color: var(--ds-surface-card);

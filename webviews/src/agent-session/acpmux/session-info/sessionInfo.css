@@ -941,7 +941,7 @@ button.acpmux-session-info-port:hover,
 /* A note about the row above it starts on that row's label column (past its inset, icon box and gap)
    and wraps, so a long refusal never runs past the panel's edge. */
 .acpmux-session-info-note--label {
-  margin-top: -4px;
+  margin-top: calc(-1 * var(--ds-space-fixed-1));
   padding-left: calc(var(--grid-gap) * 2 + var(--grid-icon-box));
   white-space: normal;
   overflow-wrap: anywhere;
@@ -1588,16 +1588,16 @@ button.acpmux-session-info-port:focus-visible {
 .acpmux-session-info-scope {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--ds-space-fixed-1);
   min-width: 0;
 }
 .acpmux-session-info-scope[data-variant="title"] {
-  margin-left: -4px;
+  margin-left: calc(-1 * var(--ds-space-fixed-1));
 }
 .acpmux-session-info-scope__name {
   display: flex;
   align-items: baseline;
-  gap: 4px;
+  gap: var(--ds-space-fixed-1);
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;

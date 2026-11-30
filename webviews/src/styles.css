@@ -1363,7 +1363,7 @@ body[data-status-only="true"] #status-text {
 /* A review worktree's Send to agent: secondary to Post, so it is quiet until hovered. */
 .comments-action-quiet {
   height: 20px;
-  padding: 0 4px;
+  padding: 0 var(--ds-space-fixed-1);
 }
 /* The pull request under review (then the posted review) on one fixed-height line under the
    header, with Send to agent at its end: the same line in every post state, so nothing moves. */
@@ -1371,10 +1371,10 @@ body[data-status-only="true"] #status-text {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--ds-space-fixed-2);
   height: 24px;
-  margin-top: -4px;
-  padding: 0 4px 0 var(--comments-inset);
+  margin-top: calc(-1 * var(--ds-space-fixed-1));
+  padding: 0 var(--ds-space-fixed-1) 0 var(--comments-inset);
   font-size: var(--cmux-diff-ui-font-size);
 }
 #comments-review-link {

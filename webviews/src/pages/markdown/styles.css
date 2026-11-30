@@ -778,8 +778,8 @@ body {
 
 .md-run-button {
   border: 0;
-  padding: 0 4px;
-  margin: 0 -4px;
+  padding: 0 var(--ds-space-fixed-1);
+  margin: 0 calc(-1 * var(--ds-space-fixed-1));
   border-radius: var(--ds-radius-control);
   background: transparent;
   color: var(--cmux-md-faint-color);
