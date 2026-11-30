@@ -79,6 +79,10 @@ on:
         description: "Run acpmux exec-router conformance on the journey's machine, every routed side on a run VM (dispatch only: it forks one run VM per case)"
         type: boolean
         default: false
+      mac_back:
+        description: "Times the Mac side is cut mid-turn and the reconnect timed to the client catching up with the turn the VM finished (0-100; 0 skips it). p50/p95 land in summary.md under Time until useful work without your computer"
+        type: string
+        default: "0"
 
 permissions:
   contents: read
@@ -388,6 +392,7 @@ jobs:
           AGENT: ${{ matrix.agent }}
           MODEL: ${{ matrix.model }}
           CMUX_TUI: ${{ steps.build-cmux-tui.outputs.path }}
+          MAC_BACK: ${{ github.event_name == 'workflow_dispatch' && inputs.mac_back || '0' }}
           # The dedicated private sandbox repository (OWNER/REPO) the test team's GitHub connection lists: the live
           # GitHub cells and, with the real model, the agent's. Unset (the repository variable is not set): skipped.
           CMUX_JOURNEY_GITHUB_REPO: ${{ vars.CMUX_JOURNEY_GITHUB_REPO }}
@@ -425,6 +430,9 @@ jobs:
           # the claude stub (hourly) and the real legs still prove a cold create boots at the size it asked for.
           skip=sync,pause
           if [ "$AGENT" = codex ] && [ "$MODEL" = stub ]; then skip=sync,pause,cold; fi
+          # mac_back (dispatch): the Mac side cut mid-turn N times, the turn left to the VM, each reconnect timed.
+          case "$MAC_BACK" in ''|*[!0-9]*) echo "::error::mac_back must be a whole number 0-100, got '$MAC_BACK'"; exit 2;; esac
+          if [ "$MAC_BACK" -gt 0 ]; then home_chat_args+=(--mac-back "$MAC_BACK"); fi
           # --cmux: execs and the carrier dial (the app's own connect over the machine's relay slot) go through the
           # cmux-tui this job built, so the hourly run times the connect the app makes, not only connect_info.
           bun scripts/cmux-next/cloud-journey.ts --backend prod --sign-in oidc --agent "$AGENT" --model "$MODEL" --out "$out" --probe-out "$out/probe.json" --probe "$probe" --skip "$skip" \
