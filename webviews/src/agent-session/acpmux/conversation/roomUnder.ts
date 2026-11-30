@@ -101,7 +101,7 @@ export type RoomUnderInput = {
   /// A scrollbar drag's held height; wins while it holds.
   dragged?: number;
   bases: RoomBases;
-  /// A turn runs in the chat (`tailHold` grows only then).
+  /// A turn runs in the chat (`tailHold` grows only then, and the tray's own shrink keeps its room only then).
   running?: boolean;
   /// The last pass's tail (`tailHold`), undefined for none.
   tailBase?: TailBase;
@@ -230,11 +230,16 @@ export function roomUnder(input: RoomUnderInput): RoomUnder {
     following && !sessionSwitched && openedAtLatest && dockSpace > 0 && dockCard > 0 && bases.cardRest > 0;
   const grown = lifting ? Math.min(dockSpace, dockCard - bases.cardRest) : 0;
   // The tray: what the reader opened or folded lies over the rows' foot until the rows move.
-  // Its own shrink (a background command line left, the hat going) moves no row either (issue 66758:
-  // "the transcript keeps shifting up and down" while an agent works and its background commands come
-  // and go): the room stays under the last row, like a departed notice's, until rows move or Jump to
-  // latest takes it. The next line joins into that room, so a coming-and-going hat moves rows once.
-  const ownShrink = !bases.trayToggled && dockTray < bases.tray - 0.5;
+  // The tray's own shrink (a background command's line that left, the hat going once nothing runs)
+  // moves no row either (issue 66758: "the transcript keeps shifting up and down" while an agent
+  // works and its background commands come and go): the room it took stays under the last row, as a
+  // notice's that left does, until the rows move anyway (they grew: the room fills as they come) or
+  // Jump to latest takes it. The next line that joins comes back into that room, so a hat that comes
+  // and goes over a running turn moves the rows once, when it first grows, not on every change.
+  // Only while the turn runs: at its end the tray's running lines go as the end fold closes the work
+  // it takes away, and a room kept then was let go a frame or two later, so the rows rose and dropped
+  // back (chat-flow-shift-budget's background flow, `follow reversed` at "turn ends").
+  const ownShrink = input.running === true && !bases.trayToggled && dockTray < bases.tray - 0.5;
   const heldBase =
     sessionSwitched || !following || dockSpace <= 0 || (!bases.trayToggled && !ownShrink)
       ? dockTray
