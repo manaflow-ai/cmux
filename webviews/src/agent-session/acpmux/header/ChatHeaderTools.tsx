@@ -37,7 +37,7 @@ import { menuLetter, type MenuTyping } from "./menuLetters";
 import { HEADER_ACTIONS } from "./headerActions";
 import { headerQuickTools, type HeaderQuickTool } from "./headerQuickTools";
 import { headerRelevance } from "./headerRelevance";
-import { useHeaderFold } from "./headerOverflow";
+import { HEADER_FOLD_PANEL, useHeaderFold } from "./headerOverflow";
 import { nativeChatMenu, nativeCustomizeMenu } from "./nativeMenuBindings";
 import { HEADER_SYMBOLS } from "./headerSymbols";
 import { useNativeRowTools, type NativeRowToolsHost } from "./useNativeRowTools";
@@ -312,7 +312,12 @@ function ChatHeaderToolsView({
     onFiles,
     onSplitDown,
     overflow: [] as HeaderQuickTool[],
+    // The folded panel toggle (Session Info or the summary), clicked from its "..." row: the hidden button itself.
+    panelFolded: false,
   });
+  // The tools row: declared before "..."'s rows, which a published (native) menu builds during render
+  // and which read the folded panel toggle from it.
+  const toolsRef = useRef<HTMLDivElement>(null);
   live.current = {
     actions,
     tabTools,
@@ -325,6 +330,7 @@ function ChatHeaderToolsView({
     onFiles,
     onSplitDown,
     overflow: live.current.overflow,
+    panelFolded: live.current.panelFolded,
   };
   const foldedRows = (): ChatMenuItem[] => {
     const {
@@ -339,21 +345,37 @@ function ChatHeaderToolsView({
       onFiles,
       onSplitDown,
       overflow,
+      panelFolded,
     } = live.current;
     if (!tabTools) return [];
+    // The panel toggle folds last, so its row leads "..." above the quick actions that folded before it.
+    const panel = panelFolded ? toolsRef.current?.querySelector<HTMLElement>(".acpmux-header-panel-toggle") : null;
+    const panelRow: ChatMenuItem[] = panel
+      ? [
+          {
+            key: "quick-panel",
+            label: panel.getAttribute("aria-label") ?? "",
+            icon: "view.list.short",
+            onSelect: () => panel.click(),
+          },
+        ]
+      : [];
     const { lit } = headerState(paneView);
     const shownIds = new Set(actions.map((action) => action.id));
     // The buttons the pane is too narrow for come first, in their order: Changes keeps its own row below.
-    const folded: ChatMenuItem[] = overflow
-      .filter((tool) => tool.id !== "changes")
-      .map((tool) => ({
-        key: `quick-${tool.id}`,
-        label: tool.label,
-        icon: tool.icon,
-        shortcutAction: (HEADER_ACTIONS as Record<string, string | undefined>)[tool.id],
-        disabled: !tool.run,
-        onSelect: () => tool.run?.(),
-      }));
+    const folded: ChatMenuItem[] = [
+      ...panelRow,
+      ...overflow
+        .filter((tool) => tool.id !== "changes")
+        .map((tool) => ({
+          key: `quick-${tool.id}`,
+          label: tool.label,
+          icon: tool.icon,
+          shortcutAction: (HEADER_ACTIONS as Record<string, string | undefined>)[tool.id],
+          disabled: !tool.run,
+          onSelect: () => tool.run?.(),
+        })),
+    ];
     // Changes stays in "..." beside its button, as in the Codex and Claude apps' chat menus (hq#2569 item 4).
     if (onChanges && (hasChanges || lit.includes(HEADER_ACTIONS.changes)))
       folded.push({
@@ -505,7 +527,6 @@ function ChatHeaderToolsView({
       ? topRightLayout
       : undefined;
   // A pane too narrow for every button folds the trailing ones into "..." instead of cutting them off.
-  const toolsRef = useRef<HTMLDivElement>(null);
   const webButtons = !native && !trio && tabTools && actions.length > 0;
   // The plain row's own buttons: a consolidated layout draws its set instead.
   const rowButtons = webButtons && !consolidated;
@@ -514,8 +535,18 @@ function ChatHeaderToolsView({
   const peek = headerIcons === "contextualPeek" && !native;
   // Peek's dormant icons take room too: a narrow pane folds them first, then the trailing shown ones.
   const candidates = peek ? [...relevance.shown, ...relevance.dormant] : relevance.shown;
-  const fold = useHeaderFold(toolsRef, rowButtons ? candidates.length : 0);
-  const drawn = new Set(rowButtons ? candidates.slice(0, candidates.length - fold) : []);
+  // The fold order (Leo, 2026-11-29: "its browser icon then terminal icon should gradually just shrink out of view,
+  // leaving only the session info, then leaving only hte ellipsis"): the trailing quick action first (Browser, then
+  // Terminal in the default row), then the panel toggle, and "..." never.
+  const hasPanel = !native && (Boolean(sessionInfo) || Boolean(summary));
+  const foldOrder = rowButtons
+    ? [...candidates.map((tool) => tool.id).reverse(), ...(hasPanel ? [HEADER_FOLD_PANEL] : [])]
+    : [];
+  const fold = useHeaderFold(toolsRef, foldOrder);
+  const quickFold = Math.min(fold, candidates.length);
+  const panelFolded = rowButtons && hasPanel && fold > candidates.length;
+  live.current.panelFolded = panelFolded;
+  const drawn = new Set(rowButtons ? candidates.slice(0, candidates.length - quickFold) : []);
   const folded = rowButtons ? candidates.filter((tool) => !drawn.has(tool)) : [];
   // Dormant icons wait at the top of "..." unless Peek draws them.
   live.current.overflow = trio
@@ -696,6 +727,7 @@ function ChatHeaderToolsView({
       data-motion-mode={style === "still" ? undefined : motionMode()}
       data-activity={cue?.cue}
       data-activity-on={cue?.on}
+      data-header-fold-panel={panelFolded ? "" : undefined}
     >
       {preview && <HeaderToolPreview target={preview} />}
       {dormant}
