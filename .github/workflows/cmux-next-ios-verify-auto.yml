@@ -452,6 +452,9 @@ jobs:
           # the head; this bound is ios_verify.py's fallback when no flag is given.
           IOS_VERIFY_QUEUE_TIMEOUT_S: "3600"
           IOS_VERIFY_SIGNED_QUEUE_S: "3600"
+          # Park a fresh signed step unsent when the controller's simulator p90 queue wait is over 2x that bound:
+          # it would hold this runner ~62 min and be cancelled (ios_verify.py SIGNED_P90_FACTOR).
+          IOS_VERIFY_SIGNED_P90_PARK: "1"
           # A step without --sign-in goes `cmux-ci run --report-check NAME --detach` and this job ends (exit 76, no
           # record, the gate stays pending) instead of waiting on the simulator queue (p90 315 min, 11-29): 46 of 197
           # runs in 23:10-03:10Z held this runner to the 150 min timeout. The step's check run, when it ends,

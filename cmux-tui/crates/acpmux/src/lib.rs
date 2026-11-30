@@ -227,6 +227,8 @@ pub mod hub_carrier;
 /// The process that holds the far end of each held pipe past a daemon restart (`hub_carrier_pipe_host.rs`).
 #[cfg(all(unix, feature = "hub-carrier"))]
 pub mod hub_carrier_pipe_host;
+#[cfg(all(windows, feature = "hub-carrier"))]
+mod hub_carrier_session_windows;
 pub mod hunk_summary;
 pub mod idempotency;
 #[cfg(windows)]
