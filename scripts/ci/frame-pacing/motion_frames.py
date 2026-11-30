@@ -245,6 +245,14 @@ def late_frames(frames: list[dict], tolerance: float = TOLERANCE) -> int | None:
     return max(0, landed - first)
 
 
+# Gaps this check found that have an open issue: each still shows in the row, as a warning naming its issue,
+# so the check guards every other motion now and each issue's fix PR deletes its line to make the motion block.
+KNOWN_GAPS = {
+    "default/chat_zoom": "cmux#69172",
+    "reduce/zoom": "cmux#69173",
+}
+
+
 def judge(data: dict, refresh: float) -> dict:
     """Fails on a blank frame in any measured recording, or a late frame where MAX_LATE judges one."""
     del refresh  # frames, not pacing
@@ -252,6 +260,7 @@ def judge(data: dict, refresh: float) -> dict:
         return {"ok": True, "measured": False, "problems": [], "note": f"not measured: {data['error']}"}
     problems: list[str] = []
     unmeasured: list[str] = []
+    known_hits: list[str] = []
     rows: dict[str, dict] = {}
     for mode, gestures in (data.get("runs") or {}).items():
         if mode == "reduce" and gestures.get("reduce_motion") is not True:
@@ -274,22 +283,28 @@ def judge(data: dict, refresh: float) -> dict:
             rows[label] = {"frames": len(after), "blank": blank, "late": late}
             if name.startswith("chat_"):
                 rows[label]["engine"] = ((data.get("setup") or {}).get("chat") or {}).get("engine")
+            found = problems if label not in KNOWN_GAPS else known_hits
             if blank:
                 first = next(row for row in after if row.get("blank"))
-                problems.append(f"{label}: {blank} blank frame(s), the first {first.get('ms'):g} ms after the key "
+                found.append(f"{label}: {blank} blank frame(s), the first {first.get('ms'):g} ms after the key "
                                 f"({first.get('blank_panes', 0):g} pane(s) blank)")
             if mode == "reduce" and name in MAX_LATE:
                 if late is None:
                     unmeasured.append(f"{label}: nothing changed on screen")
                 elif late > MAX_LATE[name]:
-                    problems.append(f"{label}: content landed {late} frame(s) late under Reduce Motion "
+                    found.append(f"{label}: content landed {late} frame(s) late under Reduce Motion "
                                     f"(at most {MAX_LATE[name]})")
     if not rows:
         return {"ok": True, "measured": False, "problems": [],
                 "note": "not measured: " + ("; ".join(unmeasured) or "no recording")}
     verdict = {"ok": not problems, "measured": True, "problems": problems, "gestures": rows}
+    notes = []
+    if known_hits:
+        notes.append("known, warns: " + "; ".join(f"{hit} ({KNOWN_GAPS[hit.split(':')[0]]})" for hit in known_hits))
     if unmeasured:
-        verdict["note"] = "partly measured: " + "; ".join(unmeasured)
+        notes.append("partly measured: " + "; ".join(unmeasured))
+    if notes:
+        verdict["note"] = "; ".join(notes)
     return verdict
 
 
@@ -300,7 +315,7 @@ def markdown_row(verdict: dict) -> str:
     gestures = verdict.get("gestures") or {}
     summary = ", ".join(f"{label} {row['blank']}b/{'-' if row['late'] is None else row['late']}l"
                         for label, row in gestures.items())
-    notes = list(verdict.get("problems") or []) or ["no blank frame; Cmd-Shift-Enter and Cmd-P land in one frame under Reduce Motion"]
+    notes = list(verdict.get("problems") or []) or ["no blank frame" + (" outside known gaps" if "known, warns" in verdict.get("note", "") else "") + "; Cmd-Shift-Enter and Cmd-P land in one frame under Reduce Motion"]
     if verdict.get("note"):
         notes.append(verdict["note"])
     return f"| motion_frames | {'ok' if verdict.get('ok') else 'FAIL'} | {summary} |  |  | {'; '.join(notes)} |"

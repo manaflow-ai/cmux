@@ -444,6 +444,23 @@ def test_motion_frames_fails_a_zoom_that_blanks_the_pane_it_covers() -> None:
         assert "| motion_frames | FAIL |" in result.stdout
 
 
+def test_motion_frames_a_known_gap_warns_with_its_issue_and_passes() -> None:
+    """A motion with an open issue (KNOWN_GAPS) shows its blank frames as a warning; every other motion still blocks."""
+    with tempfile.TemporaryDirectory() as temp:
+        out = Path(temp)
+        write_run(out)
+        (out / "motion_frames.json").write_text(json.dumps(motion_run(**{"reduce/zoom": {"land": 3, "blank_at": (1,)}})))
+        result = judge(out)
+        assert result.returncode == 0, result.stdout + result.stderr
+        found = verdicts(out)["motion_frames"]
+        assert found["ok"] and found["measured"], found
+        assert "cmux#69173" in found["note"] and "reduce/zoom: 1 blank frame(s)" in found["note"], found
+        (out / "motion_frames.json").write_text(json.dumps(motion_run(**{
+            "reduce/zoom": {"land": 3, "blank_at": (1,)}, "default/zoom": {"land": 12, "blank_at": (2, 3)}})))
+        result = judge(out)
+        assert result.returncode == 1, result.stdout + result.stderr
+
+
 def test_motion_frames_fails_a_palette_whose_content_lands_a_frame_late() -> None:
     """Cmd-P's panel shows a frame before its content (the pill): under Reduce Motion that is one late frame."""
     with tempfile.TemporaryDirectory() as temp:
