@@ -557,6 +557,10 @@ pub struct Peer {
     /// `connect` (`DIAL_TIMED_OUT`), or the handshake past `handshake`. Typed, so the link's
     /// end is classified by what it means, not by its error text (`Peer::link_end_class`).
     link_timed_out: AtomicBool,
+    /// The last link ended because its silence budget ran out: it was answering, then the
+    /// network went away. A new outage of a live peer, not a link that crash-loops after its
+    /// handshake, however soon after it opened (`Peer::link_ending`).
+    silence_ended: AtomicBool,
     /// From the WebSocket opening until `stale_token` cleared it: callers'
     /// requests and notifications are refused, so none goes out on a link
     /// that is dropped to reconnect as a peer, or waits to go out on the next.

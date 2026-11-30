@@ -421,6 +421,18 @@ impl Backoff {
     /// (2026-11-28). Each failed attempt is an ssh login, so the bound grows with the failures.
     pub const WANTED_SLOW_CAP: Duration = Duration::from_secs(15);
 
+    /// How long into an outage a wanted peer is still retried within `WANTED_CAP` whatever its
+    /// failures: a network gone for a minute (a train tunnel, a lid closed on Wi-Fi) is back on
+    /// the next try about a second after it returns, not up to `WANTED_SLOW_CAP` later. The
+    /// machines the slow cap was for are off or gone for good, so their outages outlast this.
+    pub const WANTED_FAST_OUTAGE: Duration = Duration::from_secs(90);
+
+    /// The failures `wanted_cap` counts for an outage `down_for` old: none while it is younger
+    /// than `WANTED_FAST_OUTAGE`.
+    pub fn outage_failures(failures: u32, down_for: Option<Duration>) -> u32 {
+        if down_for.is_some_and(|d| d < Self::WANTED_FAST_OUTAGE) { 0 } else { failures }
+    }
+
     /// The bound on a wanted peer's wait after `failures` failed attempts in a row.
     pub fn wanted_cap(failures: u32) -> Duration {
         let doublings = failures.saturating_sub(Self::WANTED_FAST_FAILURES).min(8);
