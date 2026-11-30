@@ -7,10 +7,8 @@ fn update_pending_is_optional_both_ways() {
     assert_eq!(s.update_pending, None);
     assert!(!s.to_json().contains("update_pending"), "absent when nothing waits");
     assert!(!s.summary().contains("update"));
-    s.update_pending = Some(cmux_server_core::update_pending::UpdatePending {
-        version: "2.0".into(),
-        since: 7,
-    });
+    s.update_pending =
+        Some(cmux_server_core::update_pending::UpdatePending { version: "2.0".into(), since: 7 });
     let v: serde_json::Value = serde_json::from_str(&s.to_json()).unwrap();
     assert_eq!(v["update_pending"], serde_json::json!({"version": "2.0", "since": 7}));
     assert!(s.summary().ends_with(", update available: 2.0 waits on busy sessions (since 7)"));
