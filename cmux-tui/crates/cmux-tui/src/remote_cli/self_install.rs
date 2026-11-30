@@ -100,6 +100,7 @@ pub(super) fn run_probe(args: &[String]) -> anyhow::Result<()> {
         // cx-3r9mt: what `remote update-need` orders builds by.
         "build_time": crate::build_identity::time(),
         "remote_protocol": REMOTE_PROTOCOL_VERSION,
+        "remote_protocol_min": cmux_remote_protocol::REMOTE_PROTOCOL_MIN,
         "os": std::env::consts::OS,
         "arch": std::env::consts::ARCH,
         // Client-side transport capabilities a control plane can key routing on.

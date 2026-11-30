@@ -43,6 +43,8 @@ pub use features::{PEER_FEATURES, PeerFeature, gating as features_gating};
 pub(crate) mod health;
 #[path = "peer_overlay.rs"]
 pub(crate) mod overlay;
+#[path = "peer_second_route.rs"]
+mod second_route;
 #[path = "peer_tailnet.rs"]
 mod tailnet_path;
 #[path = "peer_wg_learn.rs"]
