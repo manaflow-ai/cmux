@@ -18,7 +18,7 @@
 //!   20-45 KB each); one warm round's row step (`Hub::peer_rows`), timed over `row_rounds`
 //!   rounds: µs a round and allocations a round (Linux).
 
-use super::*;
+use crate::hub::*;
 use std::collections::HashMap;
 use std::os::unix::fs::MetadataExt as _;
 
@@ -149,7 +149,8 @@ fn peer_snapshot_bench() {
         hub.capture_peer_page(on, (mux, true), &newest, &page);
     }
     hub.peer_snapshots.flush_now();
-    let copy_bytes: u64 = files(&snapshots).values().map(|f| f.1).sum::<u64>() / chats.max(1) as u64;
+    let copy_bytes: u64 =
+        files(&snapshots).values().map(|f| f.1).sum::<u64>() / chats.max(1) as u64;
 
     let mut last = grow;
     let mut round = |hub: &Arc<Hub>, change: bool| -> (u64, u64, f64) {
