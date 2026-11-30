@@ -295,7 +295,7 @@ extension AgentTabStore {
         // else a split below, never a third column. A lone chat, Home's dock and an offline daemon keep their split's route (false).
         tabs.openCloudTerminalScoped = { [weak services] chat, cwd in
             guard let services else { return false }
-            return CloudFrontedChats.openTool(.terminal, chat: chat, cwd: cwd, services: services) ?? false
+            return CloudFrontedChats.openTool(.terminal, chat: chat, cwd: cwd, splitDown: true, services: services) ?? false
         }
         tabs.openToolScoped = { [weak services] chat, kind, cwd in
             guard let services else { return false }
