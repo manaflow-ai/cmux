@@ -635,6 +635,7 @@ impl Hub {
     /// - by age (`LIVE_MAX_AGE`): catches server-side model rollouts and keychain sign-ins;
     /// - by binary & auth-file metadata: immediately detects harness upgrades and on-disk
     ///   sign-ins/account switches without waiting for `LIVE_MAX_AGE` or a daemon restart.
+    ///
     /// Never blocks the `_acpmux/models` reply.
     pub(crate) async fn revalidate_acp_models(self: &Arc<Self>) {
         use std::sync::atomic::Ordering;

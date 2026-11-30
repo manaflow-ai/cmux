@@ -108,7 +108,7 @@ jobs:
           [[ -z "$jobs" ]] || { echo "CARGO_BUILD_JOBS=$jobs" >> "$GITHUB_ENV"; echo "CARGO_BUILD_JOBS=$jobs"; }
 
       # Cargo fingerprints a registry crate by its absolute source path, so the seed is built under the CARGO_HOME the
-      # fleet's clippy-changed steps use (clippy-base-seed.sh cargo-home); under /home/runner/.cargo every registry crate
+      # fleet's clippy-changed steps use (clippy-base-seed.sh cargo-home); under another path every registry crate
       # rechecked there. Only a path that does not exist is made (never another owner's cache taken over).
       - name: Build under the fleet step's CARGO_HOME
         run: |
