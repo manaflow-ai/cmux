@@ -144,16 +144,9 @@ impl Inner {
             .map(|(chat, _)| chat.clone())
             .collect();
         // The metadata, then the logs. Neither makes a folder that is gone (`meta.rs`).
-        let replayed_metas = metas.len();
         self.apply_metas(metas)?;
-        crate::gauges::global().mark("journal metas applied");
         let work: Vec<(String, Vec<(Lsn, Vec<u8>)>)> =
             chats.into_iter().filter(|(_, lines)| !lines.is_empty()).collect();
-        tracing::warn!(
-            "DIAG journal apply: {replayed_metas} metadata images, {} chats' logs, {} lines",
-            work.len(),
-            work.iter().map(|(_, lines)| lines.len()).sum::<usize>()
-        );
         let repaired = self.repair_all(&work);
         for ((chat, journaled), repaired) in work.into_iter().zip(repaired) {
             let Some(first_lsn) = journaled.first().map(|(lsn, _)| *lsn) else { continue };
