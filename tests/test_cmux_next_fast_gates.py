@@ -269,7 +269,7 @@ class PhonePairRequiredGate(unittest.TestCase):
 
     def test_publication_dispatch_authority_never_reaches_pr_execution(self):
         pair = yaml.safe_load((WORKFLOW.parent / "ios-link-ffi-linux.yml").read_text())
-        metadata = pair["jobs"]["publication-snapshot"]
+        metadata = pair["jobs"]["publication-snapshot-fleet"]
         self.assertEqual(metadata["permissions"], {"contents": "read", "actions": "write"})
         checkout = metadata["steps"][0]
         self.assertEqual(checkout["with"]["ref"], "main")
@@ -280,7 +280,7 @@ class PhonePairRequiredGate(unittest.TestCase):
         self.assertIn("python3 -I scripts/ci/ios_snapshot_dispatch.py", dispatch["run"])
         self.assertIn("head.repo.full_name == github.repository", metadata["if"])
         pairing = pair["jobs"]["pair-skew"]
-        self.assertEqual(pairing["needs"], "publication-snapshot")
+        self.assertEqual(pairing["needs"], "publication-snapshot-fleet")
         self.assertEqual(pairing["permissions"], {"contents": "read", "actions": "read"})
         self.assertEqual(pair["permissions"], {"contents": "read", "actions": "read"})
         refresh = next(s for s in pairing["steps"] if s.get("id") == "shipped")

@@ -70,6 +70,8 @@ GATEWAY_MAC = frozenset({
     # Actions artifact; cmux-linux has no route (test_no_fleet_client_job_names_only_the_pool), as walk-fleet above.
     "first-run-decisions-check.yml#app-fleet",
     "nightly-pr-build.yml#swift-fleet",
+    # Waits on the ASC snapshot producer through the tailnet-only controller (run 46506722302: the pool timed out).
+    "ios-link-ffi-linux.yml#publication-snapshot-fleet",
 })
 
 MOVED = {
