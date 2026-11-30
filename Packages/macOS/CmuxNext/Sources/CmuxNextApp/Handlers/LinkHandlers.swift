@@ -31,6 +31,14 @@ enum LinkHandlers {
             if let url = URL(string: trimmed), let reference = DeepLink.agentReference(url, linkScheme: services.linkScheme) { // a footer's `cmux://agent?id=aid-…`
                 return try DeepLinkNavigator(services: services).openAgentLink(nil, bare: reference, background ? .bringForward : .raise, asking: true)
             }
+            // A guest's fork of a shared chat: acpmux lands it as a new chat in the person's Cloud, then it opens.
+            if let url = URL(string: trimmed), DeepLink.isShareFork(url, linkScheme: services.linkScheme) {
+                let (hud, window) = (services.refusalHUD, services.windows.active?.window)
+                Task { @MainActor in
+                    do { try DeepLinkNavigator(services: services).openLanded(try await ShareForkLanding.land(trimmed, services: services)) } catch { hud.show((error as? ActionFailure)?.message ?? RefusalStrings.linkNotRecognized(text), in: window) }
+                }
+                return
+            }
             guard let url = URL(string: trimmed), let parsed = DeepLink.read(url, scheme: services.linkScheme) else {
                 throw ActionFailure(message: RefusalStrings.linkNotRecognized(text))
             }

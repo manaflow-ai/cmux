@@ -144,6 +144,9 @@ struct DeepLinkNavigator {
         Task { if await outcome.value == .refused { hud.show(Self.gone.message, in: window) } }
     }
 
+    /// A chat the person just made here (a landed fork): its tab, else a new one, no question.
+    func openLanded(_ id: String) throws { try openSession(id, turn: nil, .raise, asking: false) }
+
     /// An agent link (`agent/<harness>/<session>`, or its cmux.com form clicked in the app) opens the
     /// chat inside the app (Leo, 2026-11-03: "we need to be able to link WITHIN THE APP"): a tab that
     /// shows the session already (the chat that adopted it, else the terminal running it, hq#2555),
