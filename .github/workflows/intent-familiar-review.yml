@@ -148,6 +148,24 @@ jobs:
           PY
           jq -r '.pull_request.body // ""' "$GITHUB_EVENT_PATH" > "$BODY_FILE"
 
+      # The API read and the advisory comment go on the cmux-bot App's own hourly budget, not github.token:
+      # github.token draws on the repository's one shared 5,000-call hour, which every workflow spends and
+      # which ran dry about 25 minutes into each hour on 2026-11-30 (ci-token-budget-sampler). A skipped or
+      # failed mint (a fork without the key, a missing permission) leaves github.token, exactly as before.
+      - name: Mint the cmux-bot token
+        id: app-token
+        if: vars.CMUX_BOT_APP_ID != ''
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: read
+          permission-pull-requests: write
+
       - name: Read the pull-request patch from the API
         id: read
         if: steps.git-read.outcome != 'success'
@@ -157,6 +175,7 @@ jobs:
           FILES_JSON: ${{ runner.temp }}/intent-files.json
           BODY_FILE: ${{ runner.temp }}/intent-body.md
         with:
+          github-token: ${{ steps.app-token.outputs.token || github.token }}
           script: |
             const fs = require('fs');
             const { owner, repo } = context.repo;
@@ -191,7 +210,9 @@ jobs:
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           RESULT_JSON: ${{ runner.temp }}/intent-result.json
+          FALLBACK_TOKEN: ${{ github.token }}
         with:
+          github-token: ${{ steps.app-token.outputs.token || github.token }}
           script: |
             const fs = require('fs');
             const result = JSON.parse(fs.readFileSync(process.env.RESULT_JSON, 'utf8'));
@@ -206,7 +227,10 @@ jobs:
             });
             const prior = comments.find(comment => comment.body && comment.body.includes(marker));
             if (prior) {
-              await github.rest.issues.updateComment({ owner, repo, comment_id: prior.id, body });
+              // A warning github.token wrote before the App took over: update it as its own author.
+              const writer = prior.user && prior.user.login === 'github-actions[bot]'
+                ? getOctokit(process.env.FALLBACK_TOKEN) : github;
+              await writer.rest.issues.updateComment({ owner, repo, comment_id: prior.id, body });
             } else {
               await github.rest.issues.createComment({ owner, repo, issue_number: context.payload.pull_request.number, body });
             }
