@@ -100,10 +100,6 @@ final class FeedShiftProbe {
     /// The moments the rig adds a row at (`tail`, `touch`).
     static let arriveOn = Set((ProcessInfo.processInfo.environment["CMUX_MOBILE_FEED_SHIFT_ARRIVE"] ?? "")
         .split(separator: ",").map(String.init))
-    /// Under this speed (pt/s: a point a frame at 60 Hz) the list looks still.
-    static let stillSpeed: CGFloat = 60
-    /// A frame this many display intervals long or longer is a stall (two frames or more dropped).
-    static let stallFrames: Double = 3
     /// The stalls named in the notes (the rest are counted).
     static let stallNoteCap = 8
     /// The rig's one new row on top (FeedStressRig).
@@ -130,24 +126,17 @@ final class FeedShiftProbe {
     /// The visible rows above the watched one, where they were on screen last frame.
     private var lastAbove: [String: CGFloat] = [:]
     private(set) var maxAbove: CGFloat = 0
-    /// The scroll's own offset move since the last frame while decelerating, and the last frame's.
-    private var decelMove: CGFloat = 0
-    private var lastDecel: (move: CGFloat, at: CFTimeInterval, velocity: CGFloat?)?
-    /// The way this deceleration moves the offset (+1, -1; 0 until known).
-    private var decelDirection: CGFloat = 0
-    /// The last decelerating frames' speeds (pt/s), newest last, at most 3.
-    private var recentSpeeds: [CGFloat] = []
+    /// The deceleration's judge: UIKit's moves while decelerating, judged against the deceleration.
+    private var deceleration = FeedDecelerationJudge()
     /// This deceleration's tail arrival was asked for; this touch's was.
     private var tailArrived = false
     private var touchDown: CFTimeInterval?
     private var touchArrived = false
     private(set) var againstFrames = 0
-    /// Decelerating frames the main thread held (``stallFrames``), and the list's own correction
-    /// during the frame (then a long frame is not a stall).
+    /// Decelerating frames the main thread held (``FeedDecelerationJudge/stallFrames``), and the list's
+    /// own correction during the frame (then a long frame is not a stall).
     private(set) var stalls = 0
     private var correctedThisFrame = false
-    /// The span being judged holds a stall (its move and time carried into this frame's).
-    private var stallSpan = false
     /// The display's interval (`FrameClock.Tick.nominal`) at the last frame.
     private var nominal: CFTimeInterval = 1.0 / 60
     private let log = Logger(subsystem: "dev.cmux.mobile", category: "feed-shift")
@@ -300,7 +289,7 @@ final class FeedShiftProbe {
             // other set while it decelerates is not the scroll's: judged on screen like a set at rest.
             let credit = Self.decelerationCredit(move: move, step: decelerationStepSetThis())
             explained += credit.explained
-            decelMove += credit.explained
+            deceleration.step(credit.explained, at: CACurrentMediaTime())
             unexplained += credit.unexplained
         } else {
             // At rest no scroll moves the list: what moves on screen moved for another reason.
@@ -415,12 +404,9 @@ final class FeedShiftProbe {
             return abs(translation - (lastFrameTranslation ?? translation)) < 0.5
         }
         lastFrameTranslation = nil
-        if table.isDecelerating { return calm }
+        if table.isDecelerating { return deceleration.calm }
         return true
     }
-
-    /// The last decelerating frames all moved under `stillSpeed`.
-    private var calm: Bool { recentSpeeds.count >= 2 && recentSpeeds.allSatisfy { abs($0) < Self.stillSpeed } }
 
     /// `touch`: once per touch, while the finger is down and has moved under 20 pt (resting before its
     /// pan begins, or creeping as it begins).
@@ -440,85 +426,37 @@ final class FeedShiftProbe {
         onArrive()
     }
 
-    /// A decelerating frame's move against the deceleration (a move back at any speed, a drop below
-    /// half the last frame's speed, or more than 2 pt once the list looks still): its size, else 0.
-    /// Logs each decelerating frame's velocity.
+    /// A decelerating frame's move against the deceleration (``FeedDecelerationJudge``), else 0. Logs
+    /// each decelerating frame's velocity, and notes a stall.
     private func checkDeceleration(_ table: UITableView, at now: CFTimeInterval) -> CGFloat {
-        // A stall's move is judged with the next frame's (``stallFrames``).
-        var carried = false
-        defer {
-            if !carried { decelMove = 0 }
-            correctedThisFrame = false
-        }
-        guard table.isDecelerating, !table.isTracking else {
-            lastDecel = nil
-            stallSpan = false
-            decelDirection = 0
-            recentSpeeds = []
-            tailArrived = false
+        defer { correctedThisFrame = false }
+        let decelerating = table.isDecelerating && !table.isTracking
+        if !decelerating { tailArrived = false }
+        // Something other than UIKit's step moved the list this frame: the list acted, an offset set that is
+        // not the step (`unexplained`), or a content height change.
+        let listActed = !actions.isEmpty || correctedThisFrame
+        let moved = listActed || abs(unexplained) > 0.5 || abs(table.contentSize.height - frameContentHeight) > 0.5
+        let verdict = deceleration.frame(at: now, previousFrame: lastFrameAt, nominal: nominal, decelerating: decelerating,
+                                         listActed: listActed, moved: moved, dragDirection: dragDirection)
+        if let length = verdict.stall {
+            stalls += 1
+            if stalls <= Self.stallNoteCap {
+                // What the frame alone read as before stalls were told apart, so a run shows both.
+                note(String(format: "stall %.0f ms (decel move %+.1f, at %.0f pt/s; alone it read %@)", length * 1000, verdict.move,
+                            verdict.previousVelocity ?? 0, verdict.alone.map { String(format: "%.1f pt against", $0) } ?? "no jump"))
+            }
             return 0
         }
-        let move = decelMove
-        // Which way it goes: the drag's way (a fling carries on), else its first move's.
-        if decelDirection == 0 { decelDirection = dragDirection != 0 ? dragDirection : abs(move) > 0.5 ? (move > 0 ? 1 : -1) : 0 }
-        let wasCalm = calm
-        var against: CGFloat = 0
-        var velocity: CGFloat?
-        if let previous = lastDecel, now > previous.at {
-            // This frame's own length (the span below may include a stall before it).
-            let length = now - lastFrameAt
-            if lastFrameAt > 0, length >= Self.stallFrames * nominal, actions.isEmpty, !correctedThisFrame {
-                stalls += 1
-                if stalls <= Self.stallNoteCap {
-                    // What the frame alone read as before stalls were told apart, so a run shows both.
-                    let alone = Self.against(move: move, seconds: now - previous.at, previousVelocity: previous.velocity,
-                                             direction: decelDirection, calm: wasCalm, stall: false)
-                    note(String(format: "stall %.0f ms (decel move %+.1f, at %.0f pt/s; alone it read %@)", length * 1000, move,
-                                previous.velocity ?? 0, alone.map { String(format: "%.1f pt against", $0) } ?? "no jump"))
-                }
-                carried = true
-                stallSpan = true
-                return 0
-            }
-            let span = stallSpan
-            stallSpan = false
-            // Per second, so a long frame (two intervals' move in one) is not taken for a jump.
-            let dt = now - previous.at
-            let v = move / CGFloat(dt)
-            velocity = v
-            if let size = Self.against(move: move, seconds: dt, previousVelocity: previous.velocity,
-                                       direction: decelDirection, calm: wasCalm, stall: span) {
-                against = size
-                againstFrames += 1
-            }
-            log.notice("FEEDSHIFT decel t=\(now, format: .fixed(precision: 3)) move=\(Double(move), format: .fixed(precision: 2)) v=\(Double(v), format: .fixed(precision: 1)) prev_v=\(Double(previous.velocity ?? 0), format: .fixed(precision: 1))\(against > 0 ? " AGAINST" : "", privacy: .public)")
+        if let v = verdict.velocity {
+            log.notice("FEEDSHIFT decel t=\(now, format: .fixed(precision: 3)) move=\(Double(verdict.move), format: .fixed(precision: 2)) v=\(Double(v), format: .fixed(precision: 1)) prev_v=\(Double(verdict.previousVelocity ?? 0), format: .fixed(precision: 1))\((verdict.against ?? 0) > 0 ? " AGAINST" : "", privacy: .public)")
         }
-        if let velocity {
-            recentSpeeds.append(velocity)
-            if recentSpeeds.count > 3 { recentSpeeds.removeFirst() }
-        }
-        lastDecel = (move, now, velocity)
+        if verdict.against != nil { againstFrames += 1 }
         // The tail: the list looks at rest while UIKit still moves it.
-        if calm, !tailArrived, Self.arriveOn.contains("tail") {
+        if decelerating, deceleration.calm, !tailArrived, Self.arriveOn.contains("tail") {
             tailArrived = true
             arrive("tail")
         }
-        return against
-    }
-
-    /// A decelerating frame's move (or a span with a stall in it, ``stallFrames``) against the
-    /// deceleration, else nil: a move back at any speed, a drop below half the last frame's speed, or,
-    /// once the list looks still (`calm`), a move 2 pt off what that speed gives over `seconds`. Over a
-    /// span with a stall only a move back or 2 pt past the speed counts: a held main thread delays the
-    /// deceleration's motion, never adds to it.
-    nonisolated static func against(move: CGFloat, seconds: CFTimeInterval, previousVelocity: CGFloat?, direction: CGFloat,
-                        calm: Bool, stall: Bool) -> CGFloat? {
-        let velocity = move / CGFloat(seconds)
-        let given = (previousVelocity ?? 0) * CGFloat(seconds)
-        let reversed = direction != 0 && move * direction < -0.5
-        let dropped = !stall && (previousVelocity.map { abs($0) > 240 && abs(velocity) < abs($0) * 0.5 } ?? false)
-        let jumped = calm && (stall ? abs(move) - abs(given) > 2 : abs(move - given) > 2)
-        return reversed || dropped || jumped ? abs(move - given) : nil
+        return verdict.against ?? 0
     }
 
     // MARK: Stacks: who moved the list while it looked at rest
