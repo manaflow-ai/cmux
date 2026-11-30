@@ -33,19 +33,20 @@ enum WebKitLinkClick: Equatable {
         self.init(flags: action.modifierFlags, button: action.buttonNumber, mapping: tab.engine?.linkClicks ?? .chrome)
     }
 
-    /// Pure: the modifiers of a link click (`button` 2 is the middle button)
-    /// through `mapping`.
+    /// The modifiers of a link click (`button` 2 is the middle button) through `mapping`, from Rust (cmux-browser-rules
+    /// `links.rs`, op `browser_rules_webkit_link_click`); the page's own behavior when it gives none.
     init(flags: NSEvent.ModifierFlags, button: Int, mapping: BrowserLinkClickMapping) {
-        let gesture = BrowserLinkGesture(flags: flags, button: button)
-        guard gesture != .plain else {
-            self = .pageDefault
-            return
-        }
-        let action = mapping.action(for: gesture)
-        if let disposition = action.newTabDisposition {
-            self = .open(disposition)
-        } else {
-            self = action == .download ? .download : .navigate
+        let reply = BrowserLinkRulesFFI.rules("webkit_link_click", [
+            "command": flags.contains(.command), "shift": flags.contains(.shift), "option": flags.contains(.option),
+            "button": button, "mapping": mapping.wire,
+        ]) as? [String: Any]
+        switch reply?.first?.key {
+        case "navigate": self = .navigate
+        case "download": self = .download
+        case "open":
+            let name = ((reply?["open"] as? [String: Any])?["_0"] as? String).flatMap(BrowserNewTabDisposition.init(rawValue:))
+            self = name.map(WebKitLinkClick.open) ?? .pageDefault
+        default: self = .pageDefault
         }
     }
 
