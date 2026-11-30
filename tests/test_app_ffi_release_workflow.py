@@ -1942,8 +1942,10 @@ class PortableUnitTests(unittest.TestCase):
                                                         "run_attempt": attempt}})
             self.assertIn(runner, ("cmux-linux", "cmux-gcp-nightly-x64"))
         self.assertFalse(job.get("continue-on-error", False))
-        suites = {(step.get("working-directory"), step.get("run"))
-                  for step in job["steps"] if step.get("run", "").startswith("cargo test")}
+        # #66625: each suite sources cargo-mem-env.sh first, so the suite is the run's cargo test line.
+        suites = {(step.get("working-directory"), line.strip())
+                  for step in job["steps"] for line in step.get("run", "").splitlines()
+                  if line.strip().startswith("cargo test")}
         self.assertEqual(suites, {
             ("cmux-tui", "cargo test -p cmux-layout-reducer --locked"),
             ("cmux-tui/crates/cmux-rd-ffi", "cargo test --locked"),

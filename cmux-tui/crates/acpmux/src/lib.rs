@@ -207,6 +207,7 @@ pub mod heap_profile;
 pub mod heap_return;
 pub mod heap_sample;
 pub mod heavy_precheck;
+pub(crate) mod heavy_tool_env;
 pub(crate) mod home_fs;
 #[cfg(test)]
 mod home_writers_by_path_tests;
