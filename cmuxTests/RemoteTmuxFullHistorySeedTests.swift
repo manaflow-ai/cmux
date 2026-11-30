@@ -267,8 +267,9 @@ import Testing
     @Test(.timeLimit(.minutes(1))) func aLoadWhoseSeedIsDroppedBeforeItPaintsFails() async throws {
         let fixture = attachedConnection()
         defer { fixture.close() }
-        let sessionMirror = mirrorHoldingPane7(fixture)
-        defer { sessionMirror.detachObserver() }
+        let held = mirrorHoldingPane7(fixture)
+        let sessionMirror = held.mirror
+        defer { held.close() }
         // tmux publishes a grid larger than the surface has applied, so the load's seed
         // waits in the mirror instead of painting.
         publishLaggingGrid(on: fixture.connection)
@@ -290,8 +291,9 @@ import Testing
     @Test(.timeLimit(.minutes(1))) func aLoadWhoseSeedWaitsForTheGridEndsWhenItPaints() async throws {
         let fixture = attachedConnection()
         defer { fixture.close() }
-        let sessionMirror = mirrorHoldingPane7(fixture)
-        defer { sessionMirror.detachObserver() }
+        let held = mirrorHoldingPane7(fixture)
+        let sessionMirror = held.mirror
+        defer { held.close() }
         publishLaggingGrid(on: fixture.connection)
 
         let search = sessionMirror.fullHistorySearch(forPane: 7)
@@ -311,7 +313,7 @@ import Testing
 
     /// A session mirror whose window 1 holds pane 7 on an 80x24 grid, with every command
     /// its attach sent answered.
-    private func mirrorHoldingPane7(_ fixture: Fixture) -> RemoteTmuxSessionMirror {
+    private func mirrorHoldingPane7(_ fixture: Fixture) -> HeldMirror {
         fixture.connection.windowsByID[1] = Self.window(columns: 80, rows: 24)
         fixture.connection.windowOrder = [1]
         fixture.connection.recordPublishedPaneOwnership(windowId: 1, paneIds: [7])
@@ -332,7 +334,20 @@ import Testing
         }
         _ = fixture.pipe.fileHandleForReading.availableData
         sessionMirror.clearPendingPaneSeedDeliveries()
-        return sessionMirror
+        return HeldMirror(mirror: sessionMirror, manager: manager, workspace: workspace)
+    }
+
+    /// A mirror with the tab manager and workspace it holds only weakly, so a test keeps
+    /// them alive for as long as it keeps this.
+    private struct HeldMirror {
+        let mirror: RemoteTmuxSessionMirror
+        let manager: TabManager
+        let workspace: Workspace
+
+        @MainActor func close() {
+            mirror.detachObserver()
+            withExtendedLifetime((manager, workspace)) {}
+        }
     }
 
     /// Publishes a grid for pane 7 larger than any surface here has applied.
