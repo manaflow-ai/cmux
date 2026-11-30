@@ -1764,6 +1764,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_fixit_handoff.py
 
+      - name: Validate registered ci fixit cargo dispatch
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_fixit_cargo_dispatch.py
+
       - name: Validate registered ci fixit lint
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_fixit_lint.py
@@ -3516,6 +3520,10 @@ jobs:
       - name: Validate cmux-tui client commit resolution
         if: ${{ matrix.group == 'tui-resolution' }}
         run: ./tests/test_ci_resolve_cmux_tui_client_commit.sh
+
+      - name: Validate a Nightly bundles its own app commit's cmux-tui tree
+        if: ${{ matrix.group == 'tui-resolution' }}
+        run: ./tests/test_nightly_require_app_cmux_tui_tree.sh
 
       - name: Validate cmux profiling support scripts
         if: ${{ matrix.group == 'profiling' }}

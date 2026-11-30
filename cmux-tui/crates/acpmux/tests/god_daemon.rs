@@ -2603,7 +2603,7 @@ fn size_run(label: &str, bytes: u64) -> Value {
         &mut rpc,
         floor.as_deref_mut(),
         "_acpmux/events",
-        rounds,
+        PROMPT_PAGE_ROUNDS,
         &prepared,
         |_| prompt_page(&id, last),
         |f, _| prompt_page(&f.id, f.last),
@@ -2887,6 +2887,14 @@ fn a_short_measured_page_is_an_error() {
 
 /// Prompts in the size sweep's fixed prompt-index page: as many as the 1 MB fixture holds.
 const PROMPT_PAGE_ROWS: u64 = 5;
+
+/// How many prompt-page reads each size times, paired with the floor's. The page is a 40 to 90 us
+/// read, so with [`ROUNDS`] a runner's scheduling set its median: three ladders at one head read
+/// 1G/1M at 0.71x, 1.21x and 1.60x, and its 100M 1.36x one run and 0.80x another, more than any
+/// size moved it. A hundred reads cost under 20 ms a size. Leo, 2026-11-19: "we need to be able to
+/// have infinite chats, infinitely long chats, that sort of thing on, you know, current day
+/// hardware".
+const PROMPT_PAGE_ROUNDS: u64 = 100;
 
 /// What each size costs against the first (1 MB): the numbers of the goal (open, scroll,
 /// typing, memory), and the startup loads beside them, which are not in the max.

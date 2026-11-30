@@ -34,7 +34,13 @@ import type { CloudStartPick } from "../newtab/draftFolder";
 import { configurationSessionMatches, pickEffort } from "../configurationActions";
 import { rememberRecentFolders } from "../newtab/recentProject";
 import { publishWarmNewTab } from "../newtab/warmSnapshot";
-import { drawPaneSnapshot, type PendingPaneDraw, drawsAtOnce, keepDrawnMembers } from "../paneSnapshotLane";
+import {
+  drawPaneSnapshot,
+  type PendingPaneDraw,
+  drawsAtOnce,
+  keepDrawnMembers,
+  KeptMembers,
+} from "../paneSnapshotLane";
 import { setBookmarkTransport } from "../threadMinimap/bookmarks";
 import { setSavedPromptsTransport } from "../savedPrompts";
 import { setStashTab, setStashTransport } from "../composer/draftStash";
@@ -933,6 +939,7 @@ export function paneSnapshotEffect({
   /// newest is it, no bypass store drew past the pane, so a same-data newest needs no redraw
   /// (paneSnapshotLane.ts `keepDrawnMembers`).
   let drawnReceived: AcpmuxSnapshot | undefined;
+  const keptMembers = new KeptMembers();
   const redrawPane = (next: AcpmuxSnapshot, urgent: boolean) => {
     drawnReceived = receivedSnapshot.current;
     streamingRow.clear();
@@ -960,7 +967,10 @@ export function paneSnapshotEffect({
   };
   /// A client record (`next`) after the pane published its rows: the row, line or overlay that
   /// draws what moved, else the pane (`redrawPane`).
-  const drawRecord = (next: AcpmuxSnapshot) => {
+  const drawRecord = (sent: AcpmuxSnapshot) => {
+    // Members the pane kept as its drawn objects read as those, so equal data the client republished
+    // does not knock each streamed chunk off the one-row paths (paneSnapshotLane.ts `KeptMembers`).
+    const next = keptMembers.adopt(sent);
     // Only the streaming reply's text grew: its row draws it (streamingRow.ts); pane, composer and
     // Session Info keep their snapshot.
     const drawn = drawnSnapshot.current;
@@ -1061,7 +1071,7 @@ export function paneSnapshotEffect({
     }
     // Nothing drawn changed: no redraw, and same-data members keep the drawn objects so a redraw
     // rebuilds only what changed. If a bypass store drew past the pane, redraw anyway to clear it.
-    const steady = drawn ? keepDrawnMembers(drawn, next) : next;
+    const steady = drawn ? keepDrawnMembers(drawn, next, keptMembers) : next;
     if (steady === drawn && received === drawnReceived) {
       drawnReceived = next;
       acpmuxPerf.render("pane:same-snapshot");
@@ -2778,13 +2788,18 @@ export function paneSnapshotEffect({
             harness: String(harness),
             ...(typeof model === "string" && model ? { model } : {}),
           });
-          await persistSession(forked);
           // l10n-allow: the composer's promise only; it keeps the text and never shows this.
           if (client.selectedSession !== forked) throw new Error("the fork is not shown");
-          // The held effort and Fast, best effort, before the first message.
-          if (typeof effort === "string" && effort)
-            await client.setConfig(HELD_EFFORT_ID, effort).catch(() => undefined);
-          if (fast === true) await client.setConfig(HELD_FAST_ID, HELD_FAST_ON).catch(() => undefined);
+          // Persist the tab's new session and apply held effort/Fast in parallel before the first message.
+          await Promise.all([
+            persistSession(forked),
+            ...(typeof effort === "string" && effort
+              ? [client.setConfig(HELD_EFFORT_ID, effort).catch(() => undefined)]
+              : []),
+            ...(fast === true ? [client.setConfig(HELD_FAST_ID, HELD_FAST_ON).catch(() => undefined)] : []),
+          ]);
+          // l10n-allow: the composer's promise only; it keeps the text and never shows this.
+          if (client.selectedSession !== forked) throw new Error("the fork is not shown");
           const message = typeof text === "string" ? text : "";
           const files = Array.isArray(attachments) ? (attachments as ComposerAttachment[]) : [];
           if (!message.trim() && files.length === 0) return forked;
