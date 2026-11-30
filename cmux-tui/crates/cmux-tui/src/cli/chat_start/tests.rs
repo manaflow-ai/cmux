@@ -1687,9 +1687,17 @@ fn a_failing_cmux_acp_keeps_whether_it_may_be_asked_again() {
         shell.args(["-c", script]);
         joined::run_acp(shell, &["session", "place"], None, Duration::from_secs(60)).unwrap_err()
     };
-    let again = run(r#"printf '%s' '{"error":{"code":"runtime","data":{"reason":"auto.unreachable","retryable":true},"retryable":true}}' >&2; exit 1"#);
-    assert_eq!((again["code"].as_str(), &again["retryable"]), (Some("acpmux.failed"), &json!(true)), "{again}");
-    let final_ = run(r#"printf '%s' '{"error":{"code":"runtime","data":{"reason":"auto.off","retryable":false}}}' >&2; exit 1"#);
+    let again = run(
+        r#"printf '%s' '{"error":{"code":"runtime","data":{"reason":"auto.unreachable","retryable":true},"retryable":true}}' >&2; exit 1"#,
+    );
+    assert_eq!(
+        (again["code"].as_str(), &again["retryable"]),
+        (Some("acpmux.failed"), &json!(true)),
+        "{again}"
+    );
+    let final_ = run(
+        r#"printf '%s' '{"error":{"code":"runtime","data":{"reason":"auto.off","retryable":false}}}' >&2; exit 1"#,
+    );
     assert_eq!(final_["retryable"], json!(false), "{final_}");
     let plain = run("echo boom >&2; exit 1");
     assert_eq!(plain["retryable"], json!(false), "{plain}");
