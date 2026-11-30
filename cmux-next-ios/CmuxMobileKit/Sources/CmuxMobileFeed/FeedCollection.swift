@@ -178,6 +178,9 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     private let webRows = NSHashTable<FeedRowCell>.weakObjects()
     /// Web bodies measured ahead whose heights wait for the next run-loop turn (`measuredAhead`).
     private var measuredAheadIDs: Set<String> = []
+    /// Heights measured ahead for rows the table has already sized, held until the Feed is still
+    /// (`resizeMeasured`): a row that changes height under a moving list moves where a jump lands.
+    private var measuredWhileMoving: [String: (markdown: String, height: CGFloat)] = [:]
     private var lastScroll: CFTimeInterval = 0
     private var settleTask: Task<Void, Never>?
     private var replyChats: [String: AgentChatStore] = [:]
@@ -1001,6 +1004,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         let maxY = max(-collectionView.adjustedContentInset.top,
                        collectionView.contentSize.height - collectionView.bounds.height + collectionView.adjustedContentInset.bottom)
         let y = min(frame.minY - collectionView.adjustedContentInset.top, maxY)
+        // Moving from now: what is measured before its first frame waits too (`resizeMeasured`).
+        if animated { markMoving() }
         collectionView.setContentOffset(CGPoint(x: 0, y: y), animated: animated)
     }
 
@@ -1076,10 +1081,13 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     }
 
     /// A height measured ahead: the row keeps it. Rows the table has not sized yet take it when they come in
-    /// (`heightForRowAt` lays them out with it); the others are sized again once per run-loop turn, the reader's
-    /// row held where it is.
+    /// (`heightForRowAt` lays them out with it); rows it has sized take it once the Feed is still (`resizeMeasured`).
     private func measuredAhead(_ id: String, markdown: String, height: CGFloat) {
         guard let item = items[id], item.markdown == markdown, states[id]?.webHeight == nil else { return }
+        guard shownHeights[id] == nil else {
+            measuredWhileMoving[id] = (markdown, height)
+            return resizeMeasured()
+        }
         states[id, default: FeedRowState()].webHeight = Double(height)
         measuredAheadIDs.insert(id)
         guard measuredAheadIDs.count == 1 else { return }
@@ -1088,11 +1096,33 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
                 guard let self else { return }
                 let ids = Array(self.measuredAheadIDs)
                 self.measuredAheadIDs.removeAll()
-                // Sized rows take the height now; the others are laid out again with it, off the main thread.
-                self.refreshRows(ids.filter { self.shownHeights[$0] != nil }, animated: false)
+                // Laid out again with the height, off the main thread; a row the table sized meanwhile takes it
+                // once the Feed is still.
                 self.layOutAhead(ids.filter { self.shownHeights[$0] == nil })
+                for id in ids where self.shownHeights[id] != nil {
+                    guard let height = self.states[id]?.webHeight, let markdown = self.items[id]?.markdown else { continue }
+                    self.states[id]?.webHeight = nil
+                    self.measuredWhileMoving[id] = (markdown, CGFloat(height))
+                }
+                self.resizeMeasured()
             }
         }
+    }
+
+    /// Rows the table has sized take their measured heights, all in one batch, once the Feed is still (settled,
+    /// no jump under way), the reader's row held where it is (`refreshRows`). Never while it moves: a jump aims at a
+    /// row's place when it starts, and rows that change height under it moved where it ended.
+    private func resizeMeasured() {
+        guard rowsSettled, !jumpingToTop, !measuredWhileMoving.isEmpty else { return }
+        let measured = measuredWhileMoving
+        measuredWhileMoving.removeAll()
+        var ids: [String] = []
+        for (id, body) in measured {
+            guard let item = items[id], item.markdown == body.markdown, states[id]?.webHeight == nil else { continue }
+            states[id, default: FeedRowState()].webHeight = Double(body.height)
+            ids.append(id)
+        }
+        refreshRows(ids, animated: false)
     }
 
     // MARK: Web bodies
@@ -1213,6 +1243,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             guard let self else { return }
             self.settleTask = nil
             self.rowsSettled = true
+            self.resizeMeasured()
             self.syncWebBodies()
         }
     }
