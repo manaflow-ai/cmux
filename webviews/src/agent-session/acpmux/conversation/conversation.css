@@ -2041,12 +2041,6 @@ img.cv-user__image {
 .cv-iconbtn.cv-codeblock__action[aria-pressed="true"] {
   color: var(--cv-text);
 }
-/* Over a picture its ink and a faint backing hold their contrast (ui/controls.css QUIET CONTROLS
-   OVER A PICTURE): Copy's glyph read 1.7:1 on the busy picture. */
-:where(:root[data-cmux-see-through]:not([data-reduce-transparency])) .cv-iconbtn.cv-codeblock__action {
-  color: var(--ui-picture-ink);
-  background-image: var(--ui-picture-backing);
-}
 .cv-codeblock__body {
   display: block;
   margin: 0 1px 13px 13px;
@@ -9438,12 +9432,6 @@ button.cv-worked.is-toggle:is(:hover, :focus-visible) * {
   min-width: 0;
   height: 100%;
   cursor: default;
-}
-/* Over a picture its ink and a faint backing hold their contrast (ui/controls.css QUIET CONTROLS
-   OVER A PICTURE): "Working for" read 4.39:1. */
-:where(:root[data-cmux-see-through]:not([data-reduce-transparency])) .cv-worked__toggle {
-  color: var(--ui-picture-ink);
-  background-image: var(--ui-picture-backing);
 }
 /* The label and its chevron, hugging (#55615), and an unseen copy of them at the widest time in the
    same cell: the cell is as wide as the wider, so the slack while the seconds tick sits after the

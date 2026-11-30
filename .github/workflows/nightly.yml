@@ -362,29 +362,15 @@ jobs:
           echo "node_version_22=$(tr -d '[:space:]' < .node-version-22)" >> "$GITHUB_OUTPUT"
 
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-decide-1.md
-      - &ats
-        name: Check out the App token spread action
-        # Why: .github/actions/app-token-spread (#64871); no if: the step is continue-on-error and only the mint is gated.
-        continue-on-error: true
-        timeout-minutes: 1
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          ref: ${{ github.event.repository.default_branch }}
-          path: .app-token-spread
-          sparse-checkout: .github/actions/app-token-spread
-          persist-credentials: false
       - name: Mint a spare read token for decide
         id: decide-spare-token
         if: github.repository == 'manaflow-ai/cmux' && vars.GLAEDA_ROUTE_APP_ID != ''
         continue-on-error: true
         timeout-minutes: 1
-        uses: ./.app-token-spread/.github/actions/app-token-spread
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          route-app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          route-private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
-          bot-app-id: ${{ vars.CMUX_BOT_APP_ID }}
-          bot-private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
-          pool-tokens: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-contents: read
           permission-actions: read
 
@@ -1729,19 +1715,15 @@ jobs:
           path: .publish-tooling
           sparse-checkout: scripts/ci
 
-      - *ats
       - name: Mint the owned-pool routing token
         id: route-token
         if: github.repository == 'manaflow-ai/cmux' && vars.CI_PR_POOL_OWNED == '1' && vars.GLAEDA_ROUTE_APP_ID != '' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/nightly-next' && !(github.run_attempt == 1 && vars.CI_NIGHTLY_ONLY_RUNNER == 'glaeda-nightly-only-m4pro' && vars.CI_NIGHTLY_ONLY_BUILDER_RUNNER == '')
         continue-on-error: true
         timeout-minutes: 1
-        uses: ./.app-token-spread/.github/actions/app-token-spread
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          route-app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          route-private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
-          bot-app-id: ${{ vars.CMUX_BOT_APP_ID }}
-          bot-private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
-          pool-tokens: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-administration: read
           permission-organization-self-hosted-runners: read
 
@@ -1757,19 +1739,15 @@ jobs:
           private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-administration: read
 
-      - *ats
       - name: Mint the glaeda read token
         id: snapshot-read-token
         if: github.repository == 'manaflow-ai/cmux' && vars.CI_PR_POOL_OWNED == '1' && vars.GLAEDA_ROUTE_APP_ID != '' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/nightly-next' && !(github.run_attempt == 1 && vars.CI_NIGHTLY_ONLY_RUNNER == 'glaeda-nightly-only-m4pro' && vars.CI_NIGHTLY_ONLY_BUILDER_RUNNER == '')
         continue-on-error: true
         timeout-minutes: 1
-        uses: ./.app-token-spread/.github/actions/app-token-spread
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          route-app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          route-private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
-          bot-app-id: ${{ vars.CMUX_BOT_APP_ID }}
-          bot-private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
-          pool-tokens: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-actions: read
 
       - name: Pick the dedicated builder, else an idle owned Mac, else a moving Blacksmith label
@@ -1856,19 +1834,15 @@ jobs:
           submodules: false
 
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-nightly-app-mint-the-glaeda-read-token-for-the-unsigne.md
-      - *ats
       - name: Mint the glaeda read token for the unsigned restore
         id: resume-read-token
         if: inputs.nightly_next_unsigned_run != '' && github.repository == 'manaflow-ai/cmux' && vars.GLAEDA_ROUTE_APP_ID != ''
         continue-on-error: true
         timeout-minutes: 1
-        uses: ./.app-token-spread/.github/actions/app-token-spread
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          route-app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          route-private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
-          bot-app-id: ${{ vars.CMUX_BOT_APP_ID }}
-          bot-private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
-          pool-tokens: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-actions: read
           permission-contents: read
 
@@ -4631,19 +4605,15 @@ jobs:
 
       - *wait-through-github-api-rate-l
 
-      - *ats
       - name: Mint the owned-pool routing token
         id: route-token
         if: github.repository == 'manaflow-ai/cmux' && vars.CI_PR_POOL_OWNED == '1' && vars.GLAEDA_ROUTE_APP_ID != '' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'nightly-next'
         continue-on-error: true
         timeout-minutes: 1
-        uses: ./.app-token-spread/.github/actions/app-token-spread
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          route-app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          route-private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
-          bot-app-id: ${{ vars.CMUX_BOT_APP_ID }}
-          bot-private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
-          pool-tokens: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-administration: read
           permission-organization-self-hosted-runners: read
 
@@ -5011,19 +4981,15 @@ jobs:
         run: bash scripts/ci/nightly-steps/visual-gate-resolve-mode.sh
 
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-route-visual-gate-nightly-mint-the-owned-pool-routing-token.md
-      - *ats
       - name: Mint the owned-pool routing token
         id: route-token
         if: steps.mode.outputs.mode != 'off' && steps.mode.outputs.mode != 'invalid' && vars.GLAEDA_ROUTE_APP_ID != ''
         continue-on-error: true
         timeout-minutes: 1
-        uses: ./.app-token-spread/.github/actions/app-token-spread
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          route-app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          route-private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
-          bot-app-id: ${{ vars.CMUX_BOT_APP_ID }}
-          bot-private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
-          pool-tokens: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-administration: read
           permission-organization-self-hosted-runners: read
 
@@ -6708,19 +6674,15 @@ jobs:
           sparse-checkout: scripts/ci
 
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-pick-nightly-next-signer-1.md
-      - *ats
       - name: Mint a spare read token for the pick
         id: pick-spare-token
         if: vars.GLAEDA_ROUTE_APP_ID != '' && github.ref == 'refs/heads/nightly-next'
         continue-on-error: true
         timeout-minutes: 1
-        uses: ./.app-token-spread/.github/actions/app-token-spread
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          route-app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          route-private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
-          bot-app-id: ${{ vars.CMUX_BOT_APP_ID }}
-          bot-private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
-          pool-tokens: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-contents: read
           permission-actions: read
 
@@ -8627,6 +8589,7 @@ jobs:
     # Why: docs/ci/nightly-workflow-notes/2026-11-25-close-nightly-failure-issue.md
     if: always() && needs.published-build.result == 'success' && needs.published-build.outputs.run_tail == 'true' && needs.published-build.outputs.should_publish == 'true' && needs.published-build.outputs.push_clean == 'true' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && needs.published-build.outputs.publish_result == 'success' && needs.published-build.outputs.publish_refused != 'true' && needs.published-build.outputs.publish_tag_status == 'updated' && (needs.generate-nightly-deltas.result == 'success' || needs.generate-nightly-deltas.result == 'skipped') && (needs.republish-nightly-deltas.result == 'success' || needs.republish-nightly-deltas.result == 'skipped') && (needs.published-build.outputs.track != 'nightly-next' || needs.published-build.outputs.publish_source == 'recovered' || (needs.sign-release-notes.result == 'success' && needs.publish-release-notes.result == 'success'))
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-close-nightly-failure-issue-2.md
+    # Why: docs/ci/nightly-workflow-notes/2026-11-30-close-nightly-failure-issue-ratelimit.md
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_NIGHTLY_MINI != '' && vars.CI_NIGHTLY_MINI || github.repository == 'manaflow-ai/cmux' && needs.decide.outputs.track == 'nightly-next' && github.run_attempt == 1 && vars.CI_NIGHTLY_ONLY_RUNNER == 'glaeda-nightly-only-m4pro' && vars.CI_NIGHTLY_ONLY_RUNNER || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
     timeout-minutes: 15
     permissions:
@@ -8643,9 +8606,6 @@ jobs:
           CHANNEL_APP_NAME: ${{ needs.published-build.outputs.app_name }}
         with:
           script: |
-            // A rate-limited request waits for its reset and goes again, as report-nightly-failure's do (run
-            // 45823496118 lost this close to one, 2026-11-26). 10 min of waits in all: this job holds a nightly Mac.
-            // JOB_END_EPOCH caps it too: a wait past the job's end fails now, naming the reset.
             const jobEnd = Number(process.env.JOB_END_EPOCH) * 1000 - 90 * 1000;
             const deadline = Math.min(Date.now() + 10 * 60 * 1000, Number.isFinite(jobEnd) && jobEnd > 0 ? jobEnd : Infinity);
             github.hook.wrap('request', async (request, options) => {
@@ -8655,8 +8615,7 @@ jobs:
                   if (!((error.status === 403 || error.status === 429) && (h['x-ratelimit-remaining'] === '0' || h['retry-after'] !== undefined || /rate limit/i.test(String(error.message)))) || Date.now() >= deadline) throw error;
                   const want = Number(h['retry-after']) * 1000 || Number(h['x-ratelimit-reset']) * 1000 - Date.now() + 2000 || 60000 * attempt;
                   if (want > deadline - Date.now()) {
-                    const until = new Date(Date.now() + want).toISOString().slice(11, 16) + 'Z';
-                    core.error(`rate-limited until ${until}; not waiting ${Math.round(want / 1000)} s: the job ends first (JOB_END_EPOCH). Rerun after ${until}.`, {title: 'GitHub rate limit'});
+                    error.rateLimitedUntil = new Date(Date.now() + want).toISOString().slice(11, 16) + 'Z';
                     throw error;
                   }
                   const ms = Math.max(5000, Math.min(want, deadline - Date.now()));
@@ -8667,8 +8626,13 @@ jobs:
             });
             const { owner, repo } = context.repo;
             const runUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
-            const open = await github.rest.issues.listForRepo({ owner, repo, labels: `${process.env.CHANNEL_RELEASE_TAG}-failure`, state: 'open', per_page: 10 });
-            for (const issue of open.data) {
-              await github.rest.issues.createComment({ owner, repo, issue_number: issue.number, body: `${process.env.CHANNEL_APP_NAME} publish succeeded again on ${process.env.HEAD_SHA}: ${runUrl}` });
-              await github.rest.issues.update({ owner, repo, issue_number: issue.number, state: 'closed' });
+            try {
+              const open = await github.rest.issues.listForRepo({ owner, repo, labels: `${process.env.CHANNEL_RELEASE_TAG}-failure`, state: 'open', per_page: 10 });
+              for (const issue of open.data) {
+                await github.rest.issues.createComment({ owner, repo, issue_number: issue.number, body: `${process.env.CHANNEL_APP_NAME} publish succeeded again on ${process.env.HEAD_SHA}: ${runUrl}` });
+                await github.rest.issues.update({ owner, repo, issue_number: issue.number, state: 'closed' });
+              }
+            } catch (error) {
+              if (!error.rateLimitedUntil) throw error;
+              core.warning(`Failure issue left open: rate-limited (${error.status}) until ${error.rateLimitedUntil}. The build is published; the next published run closes it.`, {title: 'GitHub rate limit'});
             }
