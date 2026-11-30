@@ -314,9 +314,15 @@ public final class CloudSetup {
 
     /// Live owner-only status for `agent` (`claude`, `gemini`, `antigravity`) on candidate Cloud machines.
     public func readyMachineLogins(agent: String, machine: String? = nil, environment: String? = nil, name: String? = nil) async -> [String] {
-        let reader: (@MainActor (String) async -> Bool)? = agent == "claude"
-            ? (readClaudeMachineLogin ?? readMachineLogin.map { r in { await r($0, "claude") } })
-            : readMachineLogin.map { r in { await r($0, agent) } }
+        // Spelled out so each closure is typed @MainActor: inside `?:` and `.map` Swift inferred `@concurrent`.
+        let reader: (@MainActor (String) async -> Bool)?
+        if agent == "claude", let readClaudeMachineLogin {
+            reader = readClaudeMachineLogin
+        } else if let readMachineLogin {
+            reader = { @MainActor id in await readMachineLogin(id, agent) }
+        } else {
+            reader = nil
+        }
         guard let reader else { return [] }
         let scope = accountScope?()
         await loadCloudMachines?()
