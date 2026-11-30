@@ -69,10 +69,8 @@ itself rides the commit that changed the FFI sources (hot_apply_ffi.py swaps it 
 commit changes nothing a running app loads: with its checksum comment line in Package.swift (live_apply.py PIN_LINE) it needs no build.
 Test sources never ship: a Go `*_test.go` file only `go test` compiles, and cmuxTests/ and cmuxUITests/ are the app's XCTest bundles
 (test targets in the Xcode project, linked into no app target), so a landing that changes only them needs no new app.
-The root matrix.json is the iOS/network reliability case list (id, axis, suite, test, asserts, gate, status): the tests and CI read
-it; no Xcode phase, Package.swift resource, build script or include_str! does, so a change to it ships in no app.
 '''
-pattern = '^Packages/macOS/CmuxNext/app-ffi-pin\.json$|^Prototypes/UiLayerHost/|^\.node-version[^/]*$|(^|/)(docs?|plans|research|\.github|tests?|Tests|UITests|scripts|skills|release-notes|schemas|fixtures|bench|benchmarks|tools|build-fleet)(/|$)|^(web|backend|workers|services|images|examples|cmux-tui/relays|evals|dogfood|design|vault|capture-scratch)/|^Native/.+/evals/|^\.gitattributes$|(^|/)ci-target-graph\.json$|-gallery\.html$|(^|/)CHANGELOG|LICENSE|\.gitignore$|\.test\.(ts|tsx)$|_test\.go$|^(cmuxTests|cmuxUITests)/|^matrix\.json$|\.gallery\.(ts|tsx|css)$|/gallery/'
+pattern = '^Packages/macOS/CmuxNext/app-ffi-pin\.json$|^Prototypes/UiLayerHost/|^\.node-version[^/]*$|(^|/)(docs?|plans|research|\.github|tests?|Tests|UITests|scripts|skills|release-notes|schemas|fixtures|bench|benchmarks|tools|build-fleet)(/|$)|^(web|backend|workers|services|images|examples|cmux-tui/relays|evals|dogfood|design|vault|capture-scratch)/|^Native/.+/evals/|^\.gitattributes$|(^|/)ci-target-graph\.json$|-gallery\.html$|(^|/)CHANGELOG|LICENSE|\.gitignore$|\.test\.(ts|tsx)$|_test\.go$|^(cmuxTests|cmuxUITests)/|\.gallery\.(ts|tsx|css)$|/gallery/'
 
 [[live_rule]]
 name = "WEB"

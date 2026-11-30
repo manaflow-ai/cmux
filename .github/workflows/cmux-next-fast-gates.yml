@@ -1488,7 +1488,6 @@ jobs:
         run: |
           set -uo pipefail
           start=$SECONDS
-          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo test --locked --workspace --no-run; rc=$?
           echo "- cmux-next-ios/rust compile at the merge with the base: $((SECONDS - start)) s, exit $rc" >> "$GITHUB_STEP_SUMMARY"
           if [[ $rc -ne 0 ]]; then

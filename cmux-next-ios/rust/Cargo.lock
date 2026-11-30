@@ -791,7 +791,6 @@ dependencies = [
  "cmux-rd-proto",
  "cmux-relay-snapshot",
  "cmux-tab-snapshots",
- "cmux-tailnet-local",
  "cmux-terminal-projection",
  "cmux-transport",
  "cmux-wg",
@@ -1125,16 +1124,6 @@ dependencies = [
 name = "cmux-tailnet-join"
 version = "0.1.0"
 dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "cmux-tailnet-local"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "cmux-process",
  "serde",
  "serde_json",
 ]

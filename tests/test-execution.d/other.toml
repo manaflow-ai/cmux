@@ -588,14 +588,14 @@ lane = "manual"
 reason = "Run by the lane that changes scripts/live-code/patch.py (kept manual under the 2026-10-23 no-new-CI rule, since lifted): python3 tests/test_live_code_hot_optimize.py; needs only python3."
 
 [[test]]
-path = "tests/test_live_code_keeps_swift_exports.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_live_code_keeps_swift_exports.py"
-
-[[test]]
 path = "tests/test_live_code_ldflags_quoting.py"
 lane = "manual"
 reason = "Run by the lane that changes the live code xcodebuild args (scripts/live-code/lib/xcodebuild-args.sh; kept manual under the 2026-10-23 no-new-CI rule, since lifted): python3 tests/test_live_code_ldflags_quoting.py; needs only bash and python3."
+
+[[test]]
+path = "tests/test_live_code_keeps_swift_exports.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_live_code_keeps_swift_exports.py"
 
 [[test]]
 path = "tests/test_live_code_patch_commands.py"
@@ -918,8 +918,7 @@ reason = "No new CI tests (Lawrence 2026-10-23; lifted 2026-11-18). Pins that ea
 
 [[test]]
 path = "tests/test_previous_stable_dmgs.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_previous_stable_dmgs.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_privacy_hosts_from_gate.py"
@@ -1302,11 +1301,6 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_supplychain_security.py"
 lane = "linux-guard"
-
-[[test]]
-path = "tests/test_swap_classify.py"
-lane = "manual"
-reason = "No new CI tests (Lawrence 2026-10-23). Run it yourself: python3 tests/test_swap_classify.py"
 
 [[test]]
 path = "tests/test_swiftpm_test_product.py"
