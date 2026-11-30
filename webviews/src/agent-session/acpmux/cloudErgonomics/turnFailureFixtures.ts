@@ -2,6 +2,7 @@
 // the .tsx so a save there Fast Refreshes instead of reloading the page.
 import type { FailureKind, FailureRoute } from "../failureCopy";
 
+// l10n-allow: a product name in a measurement fixture.
 const CLOUD_ROUTE: FailureRoute = { harness: "claude", name: "Claude Code", hostKind: "cloud" };
 
 export type TurnFailureFixture = { id: string; kind: FailureKind; error: string; code?: string; teamMachine?: true };
