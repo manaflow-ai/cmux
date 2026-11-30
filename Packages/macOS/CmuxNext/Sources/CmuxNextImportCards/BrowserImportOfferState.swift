@@ -49,12 +49,12 @@ public struct BrowserImportOfferState: Codable, Equatable, Sendable {
 
     /// Whether a browser tab's page may show the banner: the person's own
     /// tab (never incognito, never an agent's) on a page that asks to sign in,
-    /// with no other notice on it, until cookies came over, not in the 30 days after a Not Now, and never on a
-    /// profile it already showed on.
+    /// with no other notice on it, until cookies came over, not in the 30 days after a Not Now, never on a
+    /// profile it already showed on, and never on cmux's own sign-in page.
     /// - Parameter now: The time asked about (tests pass their own).
     public func offers(_ page: BrowserImportOfferPage, now: Date = Date()) -> Bool {
         !imported && !waitsAfterNotNow(now: now) && page.isPersonal && !page.showsOtherNotice && page.asksSignIn
-            && !hasShown(on: page.profile)
+            && !page.isOwnSignIn && !hasShown(on: page.profile)
     }
 
     /// Whether the card already showed on `profile` (nil: a page with no profile named, never held back).
