@@ -25,6 +25,8 @@ pub(super) fn machine(
         created_unix_ms: created,
         on_disk,
         state_since_ms: since,
+        dirty_base: false,
+        own_mem: false,
         lost: None,
     }
 }
@@ -322,6 +324,8 @@ async fn fake_machine_with(
         created_unix_ms: now_ms(),
         on_disk: false,
         state_since_ms: now_ms(),
+        dirty_base: false,
+        own_mem: false,
         lost: None,
     };
     host.lock_state().machines.insert(id.clone(), meta);
@@ -605,6 +609,23 @@ fn ids_are_path_safe() {
     assert!(valid_name(&new_id("vm")));
 }
 
+#[test]
+fn meta_from_before_diff_pause_writes_its_next_pause_in_full() {
+    let old = json!({
+        "id": "vm-1", "name": "vm-1", "image": "default", "vcpus": 2, "mem_mib": 4096,
+        "slot": 3, "pid": 99, "state": "running", "created_unix_ms": 5, "from_snapshot": "s-1",
+    });
+    let m: MachineMeta = serde_json::from_value(old).unwrap();
+    assert!(!m.dirty_base, "no dirty log to diff against: full");
+    assert!(!m.own_mem, "still maps its snapshot: the collector holds s-1");
+    let snap = json!({
+        "id": "s-1", "source_machine": "vm-0", "image": "default", "vcpus": 2, "mem_mib": 4096,
+        "created_unix_ms": 7,
+    });
+    let s: SnapshotMeta = serde_json::from_value(snap).unwrap();
+    assert_eq!(s.last_used_unix_ms, 0);
+}
+
 /// P2: a model wait pauses a running machine in memory and its reply resumes it; the fake's
 /// Firecracker sees Paused then Resumed.
 #[tokio::test]
@@ -722,17 +743,17 @@ async fn lingering_vmm(api: &Path, linger_s: u32) -> u32 {
     }
     let len = libc::socklen_t::try_from(size_of::<libc::sockaddr_un>()).unwrap();
     // SAFETY: fork(2); the child calls only async-signal-safe functions (socket, bind, listen,
-    // fork, sleep, pause, _exit) on memory prepared above, and never returns into the test.
+    // close_range, fork, usleep, sleep, pause, _exit) on memory prepared above, and never returns into the test.
     let pid = unsafe { libc::fork() };
     assert!(pid >= 0, "fork failed");
     if pid == 0 {
         // SAFETY: as above; `addr` is a valid sockaddr_un of length `len`.
         unsafe {
+            // Drop every descriptor inherited from the test process: a socket of another
+            // test running beside this one would otherwise stay open in the stand-in.
+            libc::syscall(libc::SYS_close_range, 3 as libc::c_uint, libc::c_uint::MAX, 0);
             let fd = libc::socket(libc::AF_UNIX, libc::SOCK_STREAM, 0);
-            if fd < 0
-                || libc::bind(fd, (&raw const addr).cast::<libc::sockaddr>(), len) != 0
-                || libc::listen(fd, 16) != 0
-            {
+            if fd < 0 || libc::bind(fd, (&raw const addr).cast::<libc::sockaddr>(), len) != 0 {
                 libc::_exit(1);
             }
             let me = libc::getpid();
@@ -747,6 +768,11 @@ async fn lingering_vmm(api: &Path, linger_s: u32) -> u32 {
                 }
                 libc::sleep(linger_s);
                 libc::_exit(0);
+            }
+            // Listen only once the grandchild holds the socket: the test kills this process as
+            // soon as the socket answers.
+            if libc::listen(fd, 64) != 0 {
+                libc::_exit(1);
             }
             loop {
                 libc::pause();
@@ -778,11 +804,12 @@ async fn a_killed_vmm_that_still_answers_keeps_its_snapshot() {
     let next = dir.join(PAUSE_NEXT_DIR);
     std::fs::create_dir_all(&next).unwrap();
     std::fs::write(next.join("mem"), b"guest memory").unwrap();
+    std::fs::write(next.join(diskstate::COMPLETE), b"").unwrap();
     std::fs::write(next.join("vmstate"), b"state").unwrap();
     let meta = m.host.machine(&m.id).unwrap();
 
     let t = Instant::now();
-    let mem_bytes = m
+    let (_, mem_bytes) = m
         .host
         .stop_and_commit(&m.id, &meta, false, Duration::from_secs(20))
         .await
@@ -805,19 +832,25 @@ async fn a_killed_vmm_that_still_answers_keeps_its_snapshot() {
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_killed_vmm_that_outlasts_the_wait_still_keeps_its_snapshot() {
-    let m = fake_machine("outlast", RunState::Paused, &[], 0).await;
+    let m = fake_machine("outlast", RunState::Running, &[], 0).await;
     let dir = m.host.machine_dir(&m.id);
     let pid = lingering_vmm(&m.host.api_sock(&dir), 3).await;
     m.host.lock_state().machines.get_mut(&m.id).unwrap().pid = pid;
     let next = dir.join(PAUSE_NEXT_DIR);
     std::fs::create_dir_all(&next).unwrap();
     std::fs::write(next.join("mem"), b"guest memory").unwrap();
+    std::fs::write(next.join(diskstate::COMPLETE), b"").unwrap();
     let meta = m.host.machine(&m.id).unwrap();
 
-    m.host.stop_and_commit(&m.id, &meta, false, Duration::from_millis(200)).await.unwrap();
+    m.host.stop_and_commit(&m.id, &meta, true, Duration::from_millis(200)).await.unwrap();
 
     assert_eq!(std::fs::read(dir.join(PAUSE_DIR).join("mem")).unwrap(), b"guest memory");
-    assert!(m.host.machine(&m.id).unwrap().on_disk);
+    let after = m.host.machine(&m.id).unwrap();
+    assert!(after.on_disk);
+    assert_eq!(after.state, RunState::Paused);
+    // A VMM the write-out ended is not a crash: the reaper finds nothing to mark.
+    m.host.reap_children();
+    assert!(m.host.machine(&m.id).unwrap().lost.is_none());
     std::fs::remove_dir_all(&m.root).unwrap();
 }
 
@@ -830,6 +863,7 @@ async fn a_vmm_that_was_not_killed_stays_in_memory() {
     let next = dir.join(PAUSE_NEXT_DIR);
     std::fs::create_dir_all(&next).unwrap();
     std::fs::write(next.join("mem"), b"guest memory").unwrap();
+    std::fs::write(next.join(diskstate::COMPLETE), b"").unwrap();
     let meta = m.host.machine(&m.id).unwrap();
 
     let err =
