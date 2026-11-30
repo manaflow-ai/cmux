@@ -228,3 +228,60 @@ fn the_pack_lines_are_pinned_to_their_rules() {
         "the pack lines changed: bump PACK_LINE_RULES, then pin the new hash\n{pinned}"
     );
 }
+
+/// The bench of the packs a chat makes again and again (ignored; `ACPMUX_PACK_BENCH_RECORDS`
+/// records, default 20,000 of about 2 KB): `rounds` packs through the newest record of an
+/// unchanged chat, then `rounds` packs each after one record more, in a fresh hub that holds a
+/// kept trust (a daemon after a relaunch). Prints the thread CPU ms and bytes rendered a pack.
+/// Run it with `ACPMUX_PACK_REUSE=0` for the packs before reuse, on the same build.
+#[test]
+#[ignore]
+fn bench_repeated_packs() {
+    let records: u64 = std::env::var("ACPMUX_PACK_BENCH_RECORDS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(20_000);
+    let rounds = 10u64;
+    let root = tempfile::tempdir().unwrap();
+    let sessions = root.path().join("sessions");
+    let id = "bench-packs";
+    {
+        let first = hub(&sessions);
+        let session = chat(&first, id);
+        append(&first, &session, 0, records);
+        first.seal_pack(id).unwrap().unwrap();
+        first.store.flush_session(id).unwrap();
+    }
+    // A fresh daemon of another build: only a kept trust can spare it the whole log.
+    let hub = hub(&sessions);
+    let meta = hub.store.load(id).unwrap().unwrap();
+    let session = hub.make_session(meta);
+    hub.sessions.lock().unwrap().insert(id.to_owned(), session.clone());
+    let store = hub.pack_store(id).unwrap();
+    let measure = |label: &str, rounds: u64, grow: bool| {
+        let (cpu0, bytes0) =
+            (pack_counters::thread_cpu_us(), pack_counters::RENDERED_BYTES.load(Relaxed));
+        let wall = std::time::Instant::now();
+        for round in 0..rounds {
+            if grow {
+                append(&hub, &session, records + 1_000 + round, 1);
+            }
+            let through = session.read_meta(|m| m.last_seq);
+            let work = root.path().join(format!("{label}-{round}"));
+            hub.pack_through(&session, through, &store, &work).unwrap();
+        }
+        let cpu_ms = (pack_counters::thread_cpu_us() - cpu0) as f64 / 1000.0 / rounds as f64;
+        let bytes = (pack_counters::RENDERED_BYTES.load(Relaxed) - bytes0) / rounds;
+        let wall_ms = wall.elapsed().as_secs_f64() * 1000.0 / rounds as f64;
+        println!(
+            "BENCH reuse={} {label}: {cpu_ms:.1} cpu ms/pack, {wall_ms:.1} wall ms/pack, {bytes} bytes rendered/pack",
+            pack_reuse()
+        );
+    };
+    // A first pack in this daemon: the kept trust, or the whole log.
+    measure("first", 1, false);
+    measure("unchanged", rounds, false);
+    measure("append-one", rounds, true);
+    let raw = pack::Manifest::load(&store, id).unwrap().unwrap().raw_bytes;
+    println!("BENCH log {raw} bytes, {records} records; counters {}", pack_counters::read());
+}
