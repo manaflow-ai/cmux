@@ -42,6 +42,6 @@ pub(crate) fn line(answer: &Value) -> Result<String> {
     Ok(json!({"held": held, "until_resume": until_resume}).to_string())
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "watchdog_hold_tests.rs"]
 mod tests;
