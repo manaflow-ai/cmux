@@ -460,10 +460,15 @@ fn wakes() -> anyhow::Result<(Wakes, watch::Sender<bool>)> {
     Ok((Wakes { chld, stop_all }, stop_tx))
 }
 
+/// The name of the supervisor runtime's own threads (its blocking pool): a stall capture and the
+/// thread test tell them from any other (at most 15 bytes, Linux's thread name).
+const RUNTIME_THREAD: &str = "acpmux-bg-sup";
+
 fn runtime() -> anyhow::Result<tokio::runtime::Runtime> {
     // One thread runs every task; the blocking pool serves only a stop's tree reads.
     Ok(tokio::runtime::Builder::new_current_thread()
         .enable_all()
+        .thread_name(RUNTIME_THREAD)
         .max_blocking_threads(2)
         .thread_keep_alive(Duration::from_secs(5))
         .build()?)

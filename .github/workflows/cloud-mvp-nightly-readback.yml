@@ -11,6 +11,7 @@ name: Cloud MVP Nightly readback
 # Leo, 2026-11-26: "austin was also really wanting to have a demo of the auto/hybrid cloud thing. and have it in
 # the nightly. can we put our mvp in?"
 #   gh workflow run cloud-mvp-nightly-readback.yml --ref feat-cmux-next -f build=4592220755201
+# proof=cloud-chat-switch-proof runs the switch/named-error proof (ask-17e4ae3662) with the same sign-in.
 
 on:
   push:
@@ -24,6 +25,14 @@ on:
         required: false
         default: ""
         type: string
+      proof:
+        description: "Which read: the MVP readback, or the local-to-cloud switch and named-error proof (scripts/measure/cloud-chat-switch-proof.sh)"
+        required: false
+        default: cloud-mvp-nightly-readback
+        type: choice
+        options:
+          - cloud-mvp-nightly-readback
+          - cloud-chat-switch-proof
 
 permissions:
   contents: read
@@ -74,6 +83,7 @@ jobs:
         id: readback
         env:
           BUILD: ${{ inputs.build }}
+          PROOF: ${{ inputs.proof || 'cloud-mvp-nightly-readback' }}
           REF_SHA: ${{ github.sha }}
           # The client's `--sign-in agent` account, and the Stack project a NIGHTLY signs in to (production;
           # scripts/cmux-next/dev-signin-token.py BACKENDS; a publishable key is public).
@@ -91,6 +101,7 @@ jobs:
             echo "::error::the production agent Stack pair is missing from this job's environment"
             exit 1
           fi
+          case "$PROOF" in cloud-mvp-nightly-readback|cloud-chat-switch-proof) ;; *) echo "::error::unknown proof $PROOF"; exit 1 ;; esac
           client="${CMUX_CI_CLIENT:-$HOME/.local/bin/cmux-ci}"
           if ! [[ -x "$client" ]]; then
             echo "::error::$client is not installed on runner $RUNNER_NAME; nothing was read back."
@@ -106,12 +117,12 @@ jobs:
           # (exit 75): chat-move-nightly-readback dispatched runs 46145802408 and 46163427711, then its push run
           # 46208592783, whose red stood on base. A push runs only when this file changes.
           # --urgent takes the urgent display hold after 5 min (hq docs/handbook/urgent-step-waits-behind-a-hold.md).
-          args+=(--urgent --reason "Cloud MVP NIGHTLY readback: a Leo ask receipt (${GITHUB_EVENT_NAME:-?} by $GITHUB_ACTOR)")
+          args+=(--urgent --reason "Cloud MVP NIGHTLY readback ($PROOF): a Leo ask receipt (${GITHUB_EVENT_NAME:-?} by $GITHUB_ACTOR)")
           status=0
           "$client" run --class light --display --sign-in agent \
-            --script scripts/measure/cloud-mvp-nightly-readback.sh --ref "$REF_SHA" --repo manaflow-ai/cmux \
-            --key "cloud-mvp-readback-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" ${args[@]+"${args[@]}"} \
-            --artifact .build/cloud-mvp-nightly-readback/report.tgz \
+            --script "scripts/measure/$PROOF.sh" --ref "$REF_SHA" --repo manaflow-ai/cmux \
+            --key "$PROOF-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" ${args[@]+"${args[@]}"} \
+            --artifact ".build/$PROOF/report.tgz" \
             --timeout 2400 --queue-timeout 10800 2>&1 | tee "$out/step.log" || status=${PIPESTATUS[0]}
           step="$(grep -o -E 'step [0-9a-f]{24}' "$out/step.log" | head -1 | cut -d' ' -f2 || true)"
           if [[ "$status" == 75 && -n "$step" ]]; then
@@ -122,7 +133,7 @@ jobs:
             "$client" artifact "$step" "$out/report.tgz" || "$client" artifact --failed "$step" "$out/report.tgz" || true
           fi
           echo "fleet step ${step:-none} exited $status; report: $([[ -s "$out/report.tgz" ]] && echo returned || echo none)"
-          grep -E '^(CMR |CLOUD_MVP_READBACK )' "$out/step.log" >> "$GITHUB_STEP_SUMMARY" || true
+          grep -E '^(CMR |CSW |CLOUD_MVP_READBACK )' "$out/step.log" >> "$GITHUB_STEP_SUMMARY" || true
           # No step id means the controller never took the step (a refusal, no route): that is the rig, whatever the
           # client's exit code. Run 46086119436 reported a refused step (HTTP 400) as a product failure.
           if [[ -z "$step" && "$status" != 0 ]]; then
@@ -150,7 +161,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: cloud-mvp-nightly-readback
+          name: ${{ inputs.proof || 'cloud-mvp-nightly-readback' }}
           path: ${{ runner.temp }}/cloud-mvp-nightly-readback
           if-no-files-found: warn
-          retention-days: 3
+          retention-days: 3  # retention-class: report
