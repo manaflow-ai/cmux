@@ -148,6 +148,17 @@ jobs:
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::bad head $SHA"; exit 1; }
           err="$(mktemp)"
           read -r -a tokens <<< "$TOKENS"
+          # The labeled event's payload can carry the head from before a push that landed seconds earlier: #66206's
+          # ready-to-land at 14:46:34Z (72 s after 772d2fcc was pushed) requested 804b7f03, and 772d2fcc merged with
+          # no simulator run (cmuxterm-hq#40986 finding 1). Verify the pull request's live head; the payload's is the
+          # fallback when every token's read fails.
+          for t in "${tokens[@]}"; do
+            live="$(GH_TOKEN="$t" gh api "repos/$REPO/pulls/$PR" --jq .head.sha 2>/dev/null)" || continue
+            [[ "$live" =~ ^[0-9a-f]{40}$ ]] || continue
+            [ "$live" = "$SHA" ] || echo "::notice title=cmux ios verify (auto)::event head ${SHA:0:12} is stale; verifying the live head ${live:0:12}"
+            SHA="$live"
+            break
+          done
           # dispatch: try each token's pool in turn; 0 = dispatched, 1 = every pool refused, last error in $err.
           # spent_reset: the soonest reset among the pools that answered `remaining 0` (rate_limit is free).
           dispatch() {
