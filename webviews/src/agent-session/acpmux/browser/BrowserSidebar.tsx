@@ -4,6 +4,7 @@ import { SessionMark } from "../../shared/AgentMark";
 import { WithFacts } from "../chips/FactsHoverCard";
 import { useT } from "../i18n";
 import { activityTime, listed, sessionTitle, type AcpmuxSessionEntry } from "../sessionList";
+import { signOutBrowserDevice } from "../browserDevice";
 import { linkedSessions, matchingWorkspaces, type BrowserWorkspaceChat, type BrowserWorkspaces } from "./workspaces";
 
 export const BrowserSidebar = memo(function BrowserSidebar({
@@ -37,6 +38,9 @@ export const BrowserSidebar = memo(function BrowserSidebar({
             {t("permission.refresh")}
           </button>
         )}
+        <button type="button" onClick={signOutBrowserDevice}>
+          {t("browserSignIn.signOut")}
+        </button>
       </div>
       <input
         type="search"

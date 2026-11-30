@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "browserSignIn.body" : {
+      "comment" : "Agent pane, browser sign-in: the card's explanation before the person enters an email",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter your cmux account email. We'll send a code to sign this browser in."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "أدخل البريد الإلكتروني لحسابك في cmux. سنرسل رمزًا لتسجيل دخول هذا المتصفح."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Unesite e-mail svog cmux računa. Poslat ćemo kod za prijavu ovog preglednika."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Angiv e-mailen til din cmux-konto. Vi sender en kode, så denne browser kan logge ind."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Gib die E-Mail-Adresse deines cmux-Kontos ein. Wir senden einen Code, um diesen Browser anzumelden."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Introduce el correo de tu cuenta de cmux. Te enviaremos un código para iniciar sesión en este navegador."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Saisissez l'e-mail de votre compte cmux. Nous enverrons un code pour connecter ce navigateur."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Inserisci l'email del tuo account cmux. Ti invieremo un codice per accedere da questo browser."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "cmux アカウントのメールアドレスを入力してください。このブラウザでサインインするためのコードを送信します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "បញ្ចូលអ៊ីមែលគណនី cmux របស់អ្នក។ យើងនឹងផ្ញើលេខកូដដើម្បីចូលកម្មវិធីរុករកនេះ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "cmux 계정 이메일을 입력하세요. 이 브라우저에 로그인할 코드를 보내드립니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Skriv inn e-postadressen til cmux-kontoen din. Vi sender en kode for å logge på denne nettleseren."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Wpisz adres e-mail konta cmux. Wyślemy kod, aby zalogować tę przeglądarkę."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Digite o e-mail da sua conta cmux. Enviaremos um código para entrar neste navegador."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Введите адрес почты аккаунта cmux. Мы отправим код для входа в этом браузере."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ป้อนอีเมลบัญชี cmux ของคุณ เราจะส่งรหัสเพื่อลงชื่อเข้าใช้เบราว์เซอร์นี้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "cmux hesabınızın e-postasını girin. Bu tarayıcıda oturum açmak için bir kod göndereceğiz."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Введіть адресу пошти облікового запису cmux. Ми надішлемо код для входу в цьому браузері."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Nhập email tài khoản cmux của bạn. Chúng tôi sẽ gửi mã để đăng nhập trình duyệt này."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "输入你的 cmux 账户邮箱。我们会发送一个代码来登录此浏览器。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "輸入你的 cmux 帳號電子郵件。我們會傳送代碼以登入此瀏覽器。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

@@ -1,3 +1,4 @@
+import { browserSignInNeeded, noteBrowserChatRefusal, subscribeBrowserSignIn } from "../browserDevice";
 import { chatOpenRefusal } from "../chatUnavailable";
 import { registerViewBridge } from "./viewBridges";
 import { startDevMotionAudit } from "../devMotionAudit";
@@ -3153,6 +3154,8 @@ export function paneSnapshotEffect({
       if (!cancelled) {
         acpWire.lifecycle("handshake failed", { message: String(error) });
         const refusal = chatOpenRefusal(error);
+        // A browser with no device signs in (BrowserSignIn.tsx) instead of reading a refusal.
+        noteBrowserChatRefusal(refusal);
         if (requestedSession && refusal) {
           const refused = {
             ...emptySnapshot(),
@@ -3279,6 +3282,11 @@ export function paneSnapshotEffect({
   };
   for (const name of HOST_WAKE_EVENTS.document) document.addEventListener(name, wake);
   for (const name of HOST_WAKE_EVENTS.window) window.addEventListener(name, wake);
+  // A browser that just signed in connects now, not at the retry loop's next tick.
+  const unwatchSignIn = subscribeBrowserSignIn(() => {
+    if (cancelled || directClient.current || browserSignInNeeded() !== undefined) return;
+    retryHost.current?.();
+  });
   void connectHost();
   return () => {
     cancelled = true;
@@ -3288,6 +3296,7 @@ export function paneSnapshotEffect({
     unregisterViewBridge?.();
     for (const name of HOST_WAKE_EVENTS.document) document.removeEventListener(name, wake);
     for (const name of HOST_WAKE_EVENTS.window) window.removeEventListener(name, wake);
+    unwatchSignIn();
     window.removeEventListener(NEW_TAB_CLOSE_EVENT, discardUnsent);
     harnessSwitch.disconnect();
     setStartModeSource(undefined);
