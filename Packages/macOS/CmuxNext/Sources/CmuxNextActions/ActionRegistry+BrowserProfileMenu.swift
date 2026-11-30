@@ -40,7 +40,7 @@ extension ActionRegistry {
                                        header: (title: String, subtitle: String?, image: NSImage?)? = nil,
                                        workspace: String? = nil, style: BrowserProfileMenuStyle = .card,
                                        account: (name: String, image: NSImage?)? = nil,
-                                       images: [String: NSImage] = [:]) -> NSMenu {
+                                       images: [String: NSImage] = [:], agentsDriving: Bool = false) -> NSMenu {
         let target = ActionTargetRef(kind: .tab, id: tabKey)
         let menu = NSMenu()
         if let header {
@@ -96,6 +96,8 @@ extension ActionRegistry {
                                          title: Self.browserProfileManage)
         if style == .card { manage?.image = rowIcon("person.2.badge.gearshape") }
         var parts: [[NSMenuItem]] = []
+        // RFD 0125 D7.5: while an agent drives a tab, Stop All leads, one click (it ends every agent's control).
+        if agentsDriving { parts.append(makeContextMenu(for: .browserPage, target: target, entries: [.action("browser.agents.stopAll")]).itemsRemoved()) }
         // New Browser Profile is a row of the profile's own menu too; here it leads, beside New Incognito Window.
         var creation = makeContextMenu(for: .browserPage, target: target, entries: [.action("browserProfile.new"), .action("newIncognitoWindow")])
             .itemsRemoved()

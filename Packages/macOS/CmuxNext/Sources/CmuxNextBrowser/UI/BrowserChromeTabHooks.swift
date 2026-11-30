@@ -35,6 +35,8 @@ struct BrowserChromeTabHooks {
         buttons.batchSources(rendering: false) { state.configureToolbar?(buttons) }
         chrome.showsFocusModeIndicator = state.showsFocusModeIndicator
         chrome.focusModeExitArmed = state.focusModeExitArmed
+        chrome.onAgentStop = state.onAgentStop
+        chrome.agentDrive = state.agentDrive
         if chrome.accessoryView !== state.accessory?.view {
             chrome.setAccessoryView(state.accessory?.view, height: state.accessory?.height ?? 0)
         }

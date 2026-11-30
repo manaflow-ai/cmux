@@ -27,7 +27,6 @@ final class AppBrowserHost {
     /// `input {event}` frames to the owning window's agent cursor (agent-cursor.md section 2).
     private let inputBridge: AgentCursorInputBridge
     private var inputObservation: ProviderInputObservation?
-    private var inputLeaseObservation: ProviderLeaseObservation?
     /// Follows `browser.showAgentCursor` (`follow(_:)`).
     private var agentCursorSettingObservation: Task<Void, Never>?
     /// The agent cursor of `cmux browser <tab>` page commands.
@@ -78,11 +77,15 @@ final class AppBrowserHost {
                   let parent = services.locateTab(surface: opener) else { return }
             provider.reportTabCreated(targetID: tab.id, openerTargetID: parent.id)
         }
-        leaseObservation = provider.observeLeases { [cursorLeases, weak services] targetID, lease in
+        leaseObservation = provider.observeLeases { [cursorLeases, inputBridge, weak services, weak provider] targetID, lease in
             // A page an agent holds never freezes or hibernates (smarter hibernation, msg 9103).
             services?.cache.hibernation?.noteLease(targetID, held: lease != nil)
             AgentCursorPresenceColors.shared.leaseChanged(target: targetID, session: lease?.session, terminal: lease?.terminal)
             cursorLeases.leaseChanged(target: targetID, session: lease?.session, wireState: lease?.state)
+            inputBridge.leaseChanged(target: targetID, session: lease?.session, wireState: lease?.state)
+            provider?.showAgentDrive(on: services?.cache.existingBrowser(targetID)?.state, targetID: targetID, lease: lease, // RFD 0125 D7.5
+                                     marks: (services?.settings?.snapshot.browserAgentDriveIndicator.rawValue).flatMap(BrowserAgentDrive.Marks.init(rawValue:)),
+                                     color: { AgentCursorPresenceColors.shared.color(for: $0, store: services?.daemon.store) })
         }
         inputObservation = provider.observeInputs { [inputBridge, weak services] event in
             // An agent's click, key or typing is a user gesture for the tab's
@@ -96,9 +99,6 @@ final class AppBrowserHost {
             }
             guard let data = try? JSONSerialization.data(withJSONObject: event.foundationValue) else { return }
             inputBridge.receive(data)
-        }
-        inputLeaseObservation = provider.observeLeases { [inputBridge] targetID, lease in
-            inputBridge.leaseChanged(target: targetID, session: lease?.session, wireState: lease?.state)
         }
         // What a type or key input types goes to the window that will draw
         // it, beside the event (its keystroke caption).

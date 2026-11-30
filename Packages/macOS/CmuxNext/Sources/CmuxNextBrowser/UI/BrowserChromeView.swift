@@ -43,11 +43,18 @@ public final class BrowserChromeView: NSView {
         didSet {
             guard showsFocusModeIndicator != oldValue else { return }
             if !showsFocusModeIndicator { focusModeExitArmed = false }
-            contentContainer.layer?.borderWidth = Metrics.lineWidth(showsFocusModeIndicator ? 2 : 0)
-            updateColors()
+            updatePageBorder()
             updateFocusModeBadge()
         }
     }
+
+    /// The agent driving this tab, or nil (RFD 0125 D7.5): its ring on the profile button, a 2 pt page
+    /// border in its color and a Stop control, as its marks say (BrowserAgentDrive.swift).
+    public var agentDrive: BrowserAgentDrive? {
+        didSet { if agentDrive != oldValue { applyAgentDrive() } }
+    }
+    /// Stop pressed: the host ends that session's control of the tab and revokes its live leases.
+    public var onAgentStop: ((String) -> Void)?
 
     /// The first Escape of focus mode's Esc Esc exit was pressed: the badge
     /// reads "Esc again to exit".
@@ -522,7 +529,7 @@ public final class BrowserChromeView: NSView {
             toolbar.layer?.backgroundColor = Palette.surfaceOverride(.browserChrome)?.cgColor ?? card
             // The bar under the toolbar (the bookmarks bar) is the same band: it takes the toolbar's fill.
             accessoryBar.layer?.backgroundColor = toolbar.layer?.backgroundColor
-            contentContainer.layer?.borderColor = Palette.separator.cgColor
+            contentContainer.layer?.borderColor = agentBorderColor ?? Palette.separator.cgColor
         }
     }
 }

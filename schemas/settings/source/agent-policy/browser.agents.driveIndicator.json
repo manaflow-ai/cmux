@@ -1,0 +1,4 @@
+{
+  "agent": "userOnly",
+  "why": "The marks and the Stop button are how the person sees and ends an agent's control of a tab: an agent must not hide them."
+}
