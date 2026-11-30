@@ -472,7 +472,10 @@ fn plan_pin(ask: &Ask, machine: &Machine) -> Result<Plan, Refusal> {
     let summary = if grows.is_empty() {
         format!("pin {label}: nothing deletes it automatically and AutoSize never shrinks it")
     } else {
-        format!("grow {label} to {} and pin it: nothing deletes it automatically and AutoSize never shrinks it", grows.join(", "))
+        format!(
+            "grow {label} to {} and pin it: nothing deletes it automatically and AutoSize never shrinks it",
+            grows.join(", ")
+        )
     };
     let cost = match (&rate, grows.is_empty()) {
         (Some(rate), true) => format!("it keeps costing {rate}/h while it runs, and its paused rate while paused, until you unpin or delete it"),
