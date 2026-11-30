@@ -36,14 +36,16 @@ public nonisolated struct MotionScale: Sendable {
     }
 
     /// Springs that move a thing through space.
-    public enum Spatial {
+    public struct Spatial {
+        public init() {}
         public static let fast = Spring(duration: 0.12, bounce: 0)
         public static let `default` = Spring(duration: 0.18, bounce: 0)
         public static let slow = Spring(duration: 0.24, bounce: 0)
     }
 
     /// Springs that change colour, opacity or blur; they never overshoot.
-    public enum Effects {
+    public struct Effects {
+        public init() {}
         public static let fast = Spring(duration: 0.08, bounce: 0)
         public static let `default` = Spring(duration: 0.12, bounce: 0)
         public static let slow = Spring(duration: 0.18, bounce: 0)
