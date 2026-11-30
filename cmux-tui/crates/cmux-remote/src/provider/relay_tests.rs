@@ -2069,7 +2069,7 @@ async fn a_standby_waits_registered_and_becomes_the_circuit_the_relay_pairs() {
         );
         // Pair one; the others stay registered and unpaired.
         let mut socket = waiting.remove(0);
-        send_test_control(&mut socket, &RelayControl::Ping { nonce: 9 }).await;
+        send_test_control(&mut socket, &RelayControl::Ping { nonce: 9, pausing: false }).await;
         assert!(matches!(receive_test_control(&mut socket).await, RelayControl::Pong { nonce: 9 }));
         send_test_control(
             &mut socket,

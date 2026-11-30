@@ -146,7 +146,7 @@ impl Standby {
                         return;
                     }
                     nonce += 1;
-                    if send_control(&mut socket, &RelayControl::Ping { nonce }).await.is_err() {
+                    if send_control(&mut socket, &RelayControl::Ping { nonce, pausing: false }).await.is_err() {
                         self.forget();
                         return;
                     }

@@ -95,7 +95,8 @@ async fn a_two_hour_clock_jump_past_the_tickets_expiry_registers_again_exactly_o
                             std::future::pending::<()>().await;
                         }
                         if let Message::Text(text) = message
-                            && let Ok(RelayControl::Ping { nonce }) = serde_json::from_str(&text)
+                            && let Ok(RelayControl::Ping { nonce, .. }) =
+                                serde_json::from_str(&text)
                         {
                             send_test_control(&mut socket, &RelayControl::Pong { nonce }).await;
                         }

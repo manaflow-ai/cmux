@@ -869,7 +869,7 @@ async fn inline_connect_pairs_with_a_standby_and_forwards_both_ways() {
     let mut daemon = register_open_daemon(&server, "slot-a").await;
     let mut standby = open_standby(&server, "slot-a").await;
 
-    send_control(&mut standby, RelayControl::Ping { nonce: 7 }).await;
+    send_control(&mut standby, RelayControl::Ping { nonce: 7, pausing: false }).await;
     assert!(matches!(receive_control(&mut standby).await, RelayControl::Pong { nonce: 7 }));
 
     let mut client = server.connect().await;
@@ -892,7 +892,7 @@ async fn inline_connect_pairs_with_a_standby_and_forwards_both_ways() {
     assert_eq!(receive_binary(&mut client).await, Bytes::from_static(b"daemon->client"));
 
     // The registration was never sent Incoming: its next control is the Pong it asked for.
-    send_control(&mut daemon, RelayControl::Ping { nonce: 9 }).await;
+    send_control(&mut daemon, RelayControl::Ping { nonce: 9, pausing: false }).await;
     assert!(matches!(receive_control(&mut daemon).await, RelayControl::Pong { nonce: 9 }));
 
     // A standby is taken once: the next inline Connect, with none free, is answered classically.
@@ -947,7 +947,7 @@ async fn a_standby_socket_pings_before_it_attaches_while_the_hold_lasts() {
     .await;
     let mut socket = held.connect().await;
     for nonce in [1, 2] {
-        send_control(&mut socket, RelayControl::Ping { nonce }).await;
+        send_control(&mut socket, RelayControl::Ping { nonce, pausing: false }).await;
         assert!(
             matches!(receive_control(&mut socket).await, RelayControl::Pong { nonce: n } if n == nonce)
         );
@@ -966,7 +966,7 @@ async fn a_standby_socket_pings_before_it_attaches_while_the_hold_lasts() {
     // The default, no hold: a Ping first is answered, then the socket is refused.
     let plain = TestServer::start(RelayConfig { allow_open: true, ..RelayConfig::default() }).await;
     let mut socket = plain.connect().await;
-    send_control(&mut socket, RelayControl::Ping { nonce: 3 }).await;
+    send_control(&mut socket, RelayControl::Ping { nonce: 3, pausing: false }).await;
     assert!(matches!(receive_control(&mut socket).await, RelayControl::Pong { nonce: 3 }));
     assert_eq!(code_of(&receive_control(&mut socket).await), ("missing-attachment", false));
 }

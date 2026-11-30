@@ -85,6 +85,10 @@ struct RelayState {
 }
 
 /// How long a slot's lapsed registration is remembered (see [`RelayState::lapsed`]).
+/// How long a daemon control socket stays open after a Ping that says its VM pauses
+/// (`RelayControl::Ping::pausing`): its daemon sends nothing until the resume, and an idle
+/// close is a packet that resumes the VM.
+pub(crate) const PAUSED_CONTROL_IDLE_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 const LAPSE_REMEMBERED: Duration = Duration::from_secs(60 * 60);
 
 /// The Connect refusal for a slot whose daemon's ticket ran out with no renewal. Retryable: the
@@ -486,7 +490,7 @@ impl Relay {
                 .map_err(ConnectionEnd::Failed)?;
                 self.run_circuit(reader, peer, circuit).await
             }
-            RelayControl::Ping { nonce } => {
+            RelayControl::Ping { nonce, .. } => {
                 peer.send_control(RelayControl::Pong { nonce }).map_err(ConnectionEnd::Failed)?;
                 Err(ConnectionEnd::Failed(RelayError::protocol(
                     "missing-attachment",
@@ -506,9 +510,17 @@ impl Relay {
         peer: &Peer,
         slot: &str,
     ) -> ConnectionResult {
+        // After a Ping that says its VM pauses, the daemon sends nothing until it resumes: the
+        // next read waits `PAUSED_CONTROL_IDLE_TIMEOUT`, so no idle close resumes the VM.
+        let mut idle = self.inner.config.control_idle_timeout;
         loop {
-            match self.read_authenticated_control(reader, peer).await? {
-                RelayControl::Ping { nonce } => {
+            match self.read_authenticated_control_within(reader, peer, idle).await? {
+                RelayControl::Ping { nonce, pausing } => {
+                    idle = if pausing {
+                        PAUSED_CONTROL_IDLE_TIMEOUT.max(self.inner.config.control_idle_timeout)
+                    } else {
+                        self.inner.config.control_idle_timeout
+                    };
                     self.touch_control(peer.id, slot).await?;
                     peer.send_control(RelayControl::Pong { nonce })
                         .map_err(ConnectionEnd::Failed)?;
@@ -557,7 +569,7 @@ impl Relay {
                         }
                     }
                 }
-                RelayControl::Ping { nonce } => {
+                RelayControl::Ping { nonce, .. } => {
                     peer.send_control(RelayControl::Pong { nonce })
                         .map_err(ConnectionEnd::Failed)?;
                 }
@@ -678,7 +690,7 @@ impl Relay {
                 ))
             })??;
             match control {
-                RelayControl::Ping { nonce } if Instant::now() < hold_until => {
+                RelayControl::Ping { nonce, .. } if Instant::now() < hold_until => {
                     peer.send_control(RelayControl::Pong { nonce })
                         .map_err(ConnectionEnd::Failed)?;
                 }
@@ -692,18 +704,25 @@ impl Relay {
         reader: &mut SplitStream<WebSocket>,
         peer: &Peer,
     ) -> ConnectionResult<RelayControl> {
-        tokio::time::timeout(
-            self.inner.config.control_idle_timeout,
-            self.read_control_or_shutdown(reader, peer),
-        )
-        .await
-        .map_err(|_| {
-            ConnectionEnd::Failed(RelayError::policy(
-                "control-idle-timeout",
-                "authenticated relay control socket exceeded its idle deadline",
-                true,
-            ))
-        })?
+        self.read_authenticated_control_within(reader, peer, self.inner.config.control_idle_timeout)
+            .await
+    }
+
+    async fn read_authenticated_control_within(
+        &self,
+        reader: &mut SplitStream<WebSocket>,
+        peer: &Peer,
+        idle: Duration,
+    ) -> ConnectionResult<RelayControl> {
+        tokio::time::timeout(idle, self.read_control_or_shutdown(reader, peer)).await.map_err(
+            |_| {
+                ConnectionEnd::Failed(RelayError::policy(
+                    "control-idle-timeout",
+                    "authenticated relay control socket exceeded its idle deadline",
+                    true,
+                ))
+            },
+        )?
     }
 
     async fn read_control(

@@ -1053,7 +1053,7 @@ impl FrameLink for RelayCircuitLink {
                                 "relay circuit was rejected after establishment".into(),
                             ));
                         }
-                        Ok(RelayControl::Ping { nonce }) => {
+                        Ok(RelayControl::Ping { nonce, .. }) => {
                             self.send_control(&RelayControl::Pong { nonce }).await?;
                         }
                         Ok(RelayControl::Pong { .. }) => {}
@@ -1429,7 +1429,7 @@ async fn read_until_allocation(
                     AllocationError::Terminal(relay_rejection())
                 });
             }
-            RelayControl::Ping { nonce } => {
+            RelayControl::Ping { nonce, .. } => {
                 send_control(socket, &RelayControl::Pong { nonce })
                     .await
                     .map_err(AllocationError::Reconnect)?;
