@@ -789,7 +789,7 @@ jobs:
   # land handoff's run; one it started always gets a post, so its pending is never orphaned (cmux#57010).
   ios-fast-status:
     name: ios fast verdict status
-    needs: [route, pipeline]
+    needs: [route, fast-gates, pipeline]
     # A head whose runner the route skipped (ios_fast_skip: CI_IOS_FAST_AT_LAND defers it to land's label) keeps the
     # route's pending, which names that label: this job would post `error` for a verdict that was never to run.
     if: ${{ !cancelled() && needs.route.outputs.ios_status == 'pending' && needs.route.outputs.ios_fast_skip != 'true' && (needs.pipeline.result != 'skipped' || contains(fromJSON(needs.route.outputs.start || '[]'), 'pr-pipeline.yml')) && github.event.pull_request.head.repo.full_name == github.repository }}
@@ -802,6 +802,8 @@ jobs:
       statuses: write
       issues: read
       pull-requests: read
+      # The post names the fast gate that failed from this run's jobs.
+      actions: read
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -826,6 +828,7 @@ jobs:
           SHA: ${{ github.event.pull_request.head.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           PIPELINE: ${{ needs.pipeline.result }}
+          FAST_GATES: ${{ needs.fast-gates.result }}
           RUN: ${{ needs.pipeline.outputs.ios_fast_run }}
           VERDICT: ${{ needs.pipeline.outputs.ios_fast_verdict }}
           SUMMARY: ${{ needs.pipeline.outputs.ios_fast_summary }}
@@ -837,7 +840,14 @@ jobs:
           # when it posts a record, so a head proved after the pipeline still turns green.
           NEED_PROOF: ${{ format('{0}', vars.CI_IOS_VERIFY_PROOF) != '0' }}
         run: |
-          if [ "$PIPELINE" = skipped ]; then
+          if [ "$PIPELINE" = skipped ] && [ "$FAST_GATES" = failure ]; then
+            # Name the red gate: "pr pipeline did not start" read as an iOS failure on a head with no iOS change
+            # (cmux#68795: the cmux-tui compile timed out at 25 min and ios-fast showed red for it).
+            gate=$(gh api "repos/$REPO/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
+              --jq '[.jobs[] | select(.conclusion == "failure" and (.name | startswith("cmux-next fast gates / ")) and (.name | test("fail-fast") | not)) | .name | ltrimstr("cmux-next fast gates / ")] | first // empty' 2>/dev/null || true)
+            gate="${gate:-unnamed}"; gate="${gate:0:60}"
+            state=error; desc="No verdict: fast gate '$gate' failed, so the iOS build did not start; rerun it"
+          elif [ "$PIPELINE" = skipped ]; then
             state=error; desc="No verdict: the pr pipeline did not start on this head (fast gates red, or skipped); rerun it"
           elif [ "$RUN" = false ]; then
             # A head that already passed on the same iOS inputs (scripts/ci/ios_fast_verdict.py reuse) says so.
