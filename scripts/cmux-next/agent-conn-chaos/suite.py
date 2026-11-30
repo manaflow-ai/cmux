@@ -61,15 +61,21 @@ CASES = ["update-midturn", "daemon-sigterm", "daemon-sigkill", "app-sigkill", "s
 BOUND = {"update-midturn": 60, "app-sigkill": 60, "daemon-sigterm": 30, "daemon-sigkill": 30,
          "sleep-wake-sim": 30, "daemon-hung": 45, "socket-gone": 30, "ws-port-block": 30}
 # Expected failures until an open PR lands: case -> the PR. Each mark comes off when its PR merges (an XPASS fails).
-XFAIL: dict[str, str] = {
-    # The app does not start its own daemon again when a reconnect finds it gone.
-    "daemon-sigterm": "cmux#60429 (lane/gui-agent-connection-dictator)",
-    "daemon-sigkill": "cmux#60429 (lane/gui-agent-connection-dictator)",
-    # An update's hand-off: the successor daemon takes the staged path's listener (acpmux daemon expect-relaunch).
-    "update-midturn": "cmux#60430 (lane/agent-conn-update-handoff)",
-    # A daemon that holds its lock but never answers is not replaced.
-    "daemon-hung": "cmux#60685 (lane/agent-conn-hung-lock-holder)",
-}
+# Empty since cmux#60429, cmux#60430 and cmux#60685 merged: every case is judged plainly.
+XFAIL: dict[str, str] = {}
+# chat_state's `connection` is the label of the page's last update, not a link state: "connected" or "disconnected"
+# when the update came from the socket opening or closing, else the event that caused it ("agent_message_chunk",
+# "history", "turn_started"). These labels say the link is down or say nothing about it; any other label is an
+# update the daemon delivered, so the link is up.
+LINK_DOWN = ("disconnected", "connecting", "reconnecting")
+LINK_SILENT = ("session changed",)
+
+
+def link_up(label) -> bool:
+    label = str(label or "")
+    return bool(label) and label not in LINK_DOWN and label not in LINK_SILENT and not label.startswith("waiting")
+
+
 FORBIDDEN = [re.compile(p, re.I) for p in (r"agent service stopped", r"didn'?t answer in time", r"not connected",
                                            r"service stopped")]
 RETRY = re.compile(r"^\s*Retry\b")  # a Retry control: an element whose own text starts with Retry
@@ -162,9 +168,9 @@ class Watch(threading.Thread):
                 self.seen.append({"at": at, "pattern": hit, "text": text[:160]})
 
     def connected_since(self, start: float) -> float | None:
-        """The first moment at or after `start` the shown chat was this session's and connected."""
+        """The first moment at or after `start` the shown chat was this session's and its link was up (link_up)."""
         for sample in self.samples:
-            if sample["at"] >= start and sample.get("connection") == "connected" and sample.get("session") == self.session:
+            if sample["at"] >= start and link_up(sample.get("connection")) and sample.get("session") == self.session:
                 return sample["at"]
         return None
 
