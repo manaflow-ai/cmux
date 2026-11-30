@@ -33,7 +33,7 @@ impl MeshHub for BookHub {
         _: &'a Heartbeat,
     ) -> BoxFuture<'a, Result<HeartbeatReply, HubError>> {
         Box::pin(async {
-            Ok(HeartbeatReply { daemon_id: "inst_a".into(), ttl_seconds: 90, max_sessions: None })
+            Ok(HeartbeatReply { daemon_id: "inst_a".into(), ttl_seconds: 90, ..Default::default() })
         })
     }
 

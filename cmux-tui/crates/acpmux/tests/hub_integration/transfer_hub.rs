@@ -623,7 +623,7 @@ impl MeshHub for Beats {
         let ids = beat.sessions.iter().map(|r| r.session_id.clone()).collect();
         self.listed.lock().unwrap().push(ids);
         Box::pin(async {
-            Ok(HeartbeatReply { daemon_id: "inst_b".into(), ttl_seconds: 90, max_sessions: None })
+            Ok(HeartbeatReply { daemon_id: "inst_b".into(), ttl_seconds: 90, ..Default::default() })
         })
     }
 }

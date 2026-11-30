@@ -32,7 +32,7 @@ impl MeshHub for Queued {
             Ok(crate::mesh::HeartbeatReply {
                 daemon_id: "inst_a".into(),
                 ttl_seconds: 90,
-                max_sessions: None,
+                ..Default::default()
             })
         })
     }

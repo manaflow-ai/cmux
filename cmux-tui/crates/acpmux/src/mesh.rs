@@ -304,7 +304,7 @@ pub fn heartbeat_session_limit(named: Option<u64>) -> usize {
 }
 
 /// The hub took a heartbeat: this daemon's rows expire `ttlSeconds` after it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HeartbeatReply {
     #[serde(default)]

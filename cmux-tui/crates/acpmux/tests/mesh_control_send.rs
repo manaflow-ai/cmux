@@ -33,7 +33,7 @@ impl MeshHub for FakeMesh {
         _: &'a Heartbeat,
     ) -> BoxFuture<'a, Result<HeartbeatReply, HubError>> {
         Box::pin(async {
-            Ok(HeartbeatReply { daemon_id: "sender".into(), ttl_seconds: 90, max_sessions: None })
+            Ok(HeartbeatReply { daemon_id: "sender".into(), ttl_seconds: 90, ..Default::default() })
         })
     }
     fn send<'a>(&'a self, message: &'a OutMessage) -> BoxFuture<'a, Result<Receipt, HubError>> {
