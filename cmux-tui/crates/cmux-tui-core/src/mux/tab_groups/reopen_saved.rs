@@ -77,6 +77,7 @@ impl Mux {
                                 profile_id: profile_id.clone(),
                                 // The app that shows the reopened tab claims it.
                                 owner: None,
+                                machine: None,
                             },
                             None,
                         )?

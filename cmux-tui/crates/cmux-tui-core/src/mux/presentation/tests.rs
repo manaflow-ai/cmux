@@ -285,6 +285,7 @@ fn cmux_next_pinned_browser_tab_keeps_its_pinned_url() {
         favicon_url: None,
         profile_id: None,
         owner: None,
+        machine: None,
     };
     let browser = mux.new_frontend_browser_tab(Some(pane), record, None).unwrap().id;
     assert!(tab_json(&mux, browser)["pinned_url"].is_null(), "an unpinned tab has no pinned page");
@@ -388,6 +389,7 @@ fn cmux_next_frontend_browser_tabs_persist_without_a_cdp_target() {
         favicon_url: None,
         profile_id: Some("default".into()),
         owner: Some("install_mac_a".into()),
+        machine: None,
     };
     assert!(
         mux.new_frontend_browser_tab(

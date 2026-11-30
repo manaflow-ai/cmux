@@ -251,12 +251,12 @@ extension DaemonConnection {
     /// without that capability gets `missingCapabilities` and no request, never a tab in `pane`.
     public func newFrontendBrowserTab(url: String, engine: BrowserEngine, in pane: PaneID?, title: String? = nil, profileID: String? = nil,
                                       activate: Bool? = nil, after: SurfaceID? = nil,
-                                      split: ConversationTabSplit? = nil) async throws -> NewFrontendBrowserTabRequest.Response {
+                                      split: ConversationTabSplit? = nil, machine: String? = nil) async throws -> NewFrontendBrowserTabRequest.Response {
         if split != nil, identity?.supports(DaemonCapability.frontendBrowserTabSplit.rawValue) != true {
             throw DaemonError.missingCapabilities([DaemonCapability.frontendBrowserTabSplit.rawValue])
         }
         return try await NewFrontendBrowserTabRequest(url: url, engine: engine, pane: pane, title: title, profileID: profileID,
-                                                      activate: activate, after: after, split: split).send(on: self)
+                                                      activate: activate, after: after, split: split, machine: machine).send(on: self)
     }
 
     /// App-rendered browser tab in workspace `workspace` itself (`frontend-browser-tab-workspace-v1`): in its pane, or in a

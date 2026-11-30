@@ -226,6 +226,7 @@ fn open(
         profile_id: Some(profile_id.clone()),
         // The app that shows the tab claims the record; a caller never does.
         owner: None,
+        machine: None,
     };
     let activate = fields.get("activate").and_then(Value::as_bool).unwrap_or(true);
     let outcome = mux

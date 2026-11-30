@@ -42,10 +42,13 @@ public struct NewFrontendBrowserTabRequest: DaemonRequest {
     /// `frontend-browser-tab-split-v1`, with `pane`: the tab opens in a new pane split from it, in
     /// one daemon commit and one `pane-added` delta; `pane` never lists it (a link opened to the right).
     public var split: ConversationTabSplit?
+    /// `frontend-browser-machine-v1`: the Cloud machine the tab shows (RFD 0089), listed as the
+    /// tab's `extra.machine` so a phone forwards its `localhost` pages through that machine.
+    public var machine: String?
 
     public init(url: String, engine: BrowserEngine, pane: PaneID? = nil, workspace: WorkspaceHandle? = nil, title: String? = nil, faviconURL: String? = nil,
                 profileID: String? = nil, size: CellSize? = nil, activate: Bool? = nil, after: SurfaceID? = nil,
-                split: ConversationTabSplit? = nil) {
+                split: ConversationTabSplit? = nil, machine: String? = nil) {
         self.url = url
         self.engine = engine
         self.pane = pane
@@ -58,6 +61,7 @@ public struct NewFrontendBrowserTabRequest: DaemonRequest {
         self.activate = activate
         self.after = after
         self.split = split
+        self.machine = machine
     }
 }
 

@@ -605,6 +605,7 @@ impl Call<'_> {
             favicon_url: None,
             profile_id: None,
             owner: None,
+            machine: None,
         }
     }
 

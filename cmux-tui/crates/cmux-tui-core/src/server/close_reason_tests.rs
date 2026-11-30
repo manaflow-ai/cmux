@@ -37,6 +37,7 @@ fn browser_tabs(mux: &Arc<Mux>, count: usize) -> (PaneId, Vec<SurfaceId>) {
                 favicon_url: None,
                 profile_id: None,
                 owner: None,
+                machine: None,
             };
             mux.new_frontend_browser_tab(Some(pane), record, None).unwrap().id
         })

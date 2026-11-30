@@ -146,6 +146,7 @@ impl CmuxClient {
             split: Optional::Missing,
             transaction: Optional::Missing,
             workspace: Optional::Missing,
+            machine: Optional::Missing,
         })?;
         let created = || -> Option<FrontendBrowserTabCreated> {
             Some(FrontendBrowserTabCreated {

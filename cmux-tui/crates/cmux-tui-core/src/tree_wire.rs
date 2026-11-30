@@ -151,6 +151,7 @@ pub(crate) fn remote_terminal_tab_apply(tab: &mut Value, remote: Option<&RemoteT
         "browser_renderer",
         "browser_engine",
         "browser_owner",
+        "browser_machine",
         "favicon_url",
         "browser_profile_id",
         "browser_frames_stalled",

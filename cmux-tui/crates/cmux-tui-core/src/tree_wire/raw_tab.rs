@@ -41,6 +41,8 @@ pub(crate) fn merge_surface_fields(
         "favicon_url": frontend_browser.and_then(|record| record.favicon_url.as_deref()),
         "browser_profile_id": frontend_browser.and_then(|record| record.profile_id.as_deref()),
         "browser_owner": frontend_browser.and_then(|record| record.owner.as_deref()),
+        // `frontend-browser-machine-v1`: the Cloud machine the tab shows (RFD 0089).
+        "browser_machine": frontend_browser.and_then(|record| record.machine.as_deref()),
         "browser_frames_stalled": surface.and_then(|s| s.browser_frames_stalled()),
         "url": surface.and_then(|s| s.browser_url()),
         "terminal_host_fallback": surface

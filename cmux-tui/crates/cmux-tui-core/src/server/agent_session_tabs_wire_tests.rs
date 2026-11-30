@@ -196,6 +196,7 @@ fn close_deletes_history_and_replay_reports_closed() {
         favicon_url: None,
         profile_id: None,
         owner: None,
+        machine: None,
     };
     let browser = mux.new_frontend_browser_tab(Some(pane), record, None).unwrap();
     mux.set_frontend_browser_history(browser.id, Some(r#"{"entries":[]}"#.into())).unwrap();

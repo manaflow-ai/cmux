@@ -18,6 +18,7 @@ fn put_test_frontend_browser(registry: &mut WorkspaceRegistry) {
                 favicon_url: None,
                 profile_id: None,
                 owner: None,
+                machine: None,
             },
             None,
         )
