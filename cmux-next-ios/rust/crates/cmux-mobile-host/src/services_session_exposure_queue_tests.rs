@@ -1,5 +1,34 @@
 use super::*;
 
+#[test]
+fn an_unresolved_request_gets_its_own_id_back() {
+    let reply: Value = serde_json::from_str(&unresolved_reply(
+        r#"{"jsonrpc":"2.0","id":"put-1","method":"_acpmux/file_put_begin","params":{"sessionId":"s"}}"#,
+    ))
+    .unwrap();
+    assert_eq!(reply["id"], "put-1");
+    assert_eq!(reply["error"]["code"], -32602);
+}
+
+#[test]
+fn an_unresolved_batch_gets_one_error_per_request() {
+    let reply: Value = serde_json::from_str(&unresolved_reply(
+        r#"[{"jsonrpc":"2.0","id":7,"method":"session/load","params":{"sessionId":"s"}},
+               {"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"s"}},
+               {"jsonrpc":"2.0","id":"r","result":{}}]"#,
+    ))
+    .unwrap();
+    let ids: Vec<Value> = reply.as_array().unwrap().iter().map(|e| e["id"].clone()).collect();
+    assert_eq!(ids, vec![serde_json::json!(7)]);
+}
+
+#[test]
+fn an_unreadable_message_still_gets_an_error() {
+    let reply: Value = serde_json::from_str(&unresolved_reply("not json")).unwrap();
+    assert!(reply["id"].is_null());
+    assert_eq!(reply["error"]["code"], -32602);
+}
+
 const CHAT: &str = "00000000-0000-7000-8000-000000000001";
 
 #[test]

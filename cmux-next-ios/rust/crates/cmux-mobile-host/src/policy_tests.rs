@@ -415,7 +415,7 @@ fn allows_the_workspace_resource_ops() {
     for line in [
         resource("notification.clear", current.clone(), Some("cmux-next-ios-notification-clear-1")),
         resource("sidebar_layout.get", current.clone(), None),
-        resource("sidebar.get", current.clone(), None),
+        resource("sidebar.get", current, None),
         resource(
             "sidebar.pin",
             json!({"machine": "current", "session": "current",
