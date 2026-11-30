@@ -8,6 +8,7 @@ extension SidebarViewComponents {
     /// The Priority view to draw, nil while it is not installed. The App ranks the rows.
     public func showPriority(_ panel: SidebarPriorityPanel?) {
         guard panel != priority else { return }
+        SidebarPerfCounters.add(.priorityShows)
         let old = priority
         priority = panel
         priorityButton.isHidden = panel == nil
