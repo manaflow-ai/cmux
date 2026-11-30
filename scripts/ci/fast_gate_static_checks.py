@@ -3,7 +3,7 @@
 
 Why: the checks job (cmux-next.yml, job `checks`) runs on a feat-cmux-next pull request only with the full-ci label,
 and the fast gates job skips a same-repository head for the land tier, so these guards first ran after the merge. On
-2026-11-29 base tier run 46286537254 had 15 of them red at once (default cursor, concurrency, crash safety, string
+2026-11-29 base tier run 46286537254 had 15 of them red at once (default cursor, concurrency, string
 tables, concentric containers, reduce motion, connection notices, retry prompts, layout grid, instrument tokens, ...),
 each landed by a pull request no check had judged; the checks job was red on 5 of 5 base tier runs that day.
 
@@ -11,6 +11,7 @@ What: each guard below whose inputs the merge changes runs on the merge (HEAD). 
 when the same guard passes on the base (HEAD^1, exported to a scratch tree): a red the base already has is base debt,
 named as a warning and never this gate's result. The guards run together; the slowest (concurrency, crash safety)
 take about 2 minutes on the base tier's runner. The checks job itself is unchanged and still judges every tier.
+Crash safety is not here: its step in the checks job is a batch cadence ratchet that skips ordinary PRs on purpose.
 
 Usage: fast_gate_static_checks.py [--repo DIR] [--base REV] [--head REV] [--changed FILE] [--list]
 """
@@ -35,8 +36,6 @@ GUARDS: list[tuple[str, list[str], tuple[str, ...]]] = [
      ["python3", "-I", S + "check-default-cursor.py", "{root}"], (PKG, "webviews/", S + "check-default-cursor.py")),
     ("Main-thread concurrency",
      ["bash", S + "check-concurrency.sh", "{root}/" + PKG.rstrip("/")], (PKG, "Packages/Shared/", S + "check-concurrency")),
-    ("Crash safety",
-     ["bash", S + "check-crash-safety.sh", "{root}/" + PKG.rstrip("/")], (PKG, S + "check-crash-safety", S + "crash")),
     ("String tables (21 languages)",
      ["bash", S + "check-l10n.sh", "{root}"], (PKG, S + "check-l10n")),
     ("Containers concentric with their buttons",
