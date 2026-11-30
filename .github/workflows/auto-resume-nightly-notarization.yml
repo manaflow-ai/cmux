@@ -287,7 +287,7 @@ jobs:
           name: cmux-${{ needs.preflight.outputs.channel }}-notarization-poll-${{ needs.preflight.outputs.short_sha }}
           path: poll-reports/*
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
 
   wait-and-staple:
     needs: [preflight, poll]
@@ -300,7 +300,7 @@ jobs:
     permissions:
       actions: read
       contents: read
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.MACOS_RUNNER_26 || 'blacksmith-6vcpu-macos-26' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.MACOS_RUNNER_26 || 'cmux-mac' }}
     timeout-minutes: 180
     # Secrets and the job token are set only on the steps that use them, so the
     # steps that verify the recovered artifact do not inherit them.
@@ -449,7 +449,7 @@ jobs:
           path: outer-recovery-staging/*
           compression-level: 0
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
 
       - name: Upload outer DMG polling metadata
         if: always() && steps.prepare-outer.outputs.prepared == 'true'
@@ -458,7 +458,7 @@ jobs:
           name: cmux-${{ needs.preflight.outputs.channel }}-outer-notarization-metadata-${{ matrix.variant }}-${{ needs.preflight.outputs.short_sha }}
           path: outer-metadata-staging/*
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
 
       - name: Generate verified Sparkle feed
         env:
@@ -503,7 +503,7 @@ jobs:
           # The accepted DMG is already compressed with LZMA.
           compression-level: 0
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
 
       - name: Cleanup signing keychain
         if: always()
@@ -581,7 +581,7 @@ jobs:
     permissions:
       actions: read
       contents: read
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.MACOS_RUNNER_26 || 'blacksmith-6vcpu-macos-26' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.MACOS_RUNNER_26 || 'cmux-mac' }}
     timeout-minutes: 150
     env:
       SOURCE_RUN_ID: ${{ needs.preflight.outputs.source_run_id }}
@@ -746,7 +746,7 @@ jobs:
           path: stapled-recovery-staging/*
           compression-level: 0
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
 
       - name: Upload stapled-app DMG polling metadata
         if: always() && steps.prepare-stapled.outputs.prepared == 'true'
@@ -755,7 +755,7 @@ jobs:
           name: cmux-${{ needs.preflight.outputs.channel }}-stapled-app-notarization-metadata-${{ matrix.variant }}-${{ needs.preflight.outputs.short_sha }}
           path: stapled-metadata-staging/*
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
 
       - name: Generate verified Sparkle feed
         env:
@@ -791,7 +791,7 @@ jobs:
           path: verified/*
           compression-level: 0
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
 
       - name: Cleanup signing keychain
         if: always()
@@ -968,7 +968,7 @@ jobs:
           path: verified/*
           compression-level: 0
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
 
   verify-stapled:
     name: Verify stapled DMG (${{ matrix.variant }})
@@ -1032,7 +1032,7 @@ jobs:
           name: cmux-${{ needs.preflight.outputs.channel }}-verified-${{ matrix.variant }}-${{ needs.preflight.outputs.short_sha }}
           path: tested/tested-${{ matrix.variant }}.sha256
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
 
   publish:
     needs: [preflight, wait-and-staple, staple-outer, staple-stapled, verify-stapled]
@@ -1480,7 +1480,7 @@ jobs:
           name: cmux-${{ needs.preflight.outputs.channel }}-notarization-deltas-${{ matrix.variant }}-${{ needs.preflight.outputs.short_sha }}
           path: nightly-delta/output/*
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
   republish-deltas:
     needs: [preflight, publish, generate-deltas]
