@@ -15,6 +15,8 @@ import importlib.util
 from pathlib import Path
 import sys
 import unittest
+import unittest.mock
+from unittest.mock import patch
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/ci/cmux_tui_artifacts_retry.py"
 spec = importlib.util.spec_from_file_location("retry", SCRIPT)
@@ -96,6 +98,54 @@ class RetryPolicyTests(unittest.TestCase):
         self.assertEqual(decision.action, "skip")
         self.assertIn("tree", decision.reason)
 
+    def published_with_daemon(self, *steps, conclusion="failure"):
+        return tree_jobs(
+            {"id": 7, "name": "publish tree-addressed cmux-tui", "conclusion": "success"},
+            {"id": 8, "name": "publish the Mac live update", "conclusion": "success"},
+            {"id": 9, "name": "cmux_next_ daemon tests", "conclusion": conclusion,
+             "steps": [{"name": name, "conclusion": state} for name, state in steps]},
+            {"id": 10, "name": "mark the published tree as daemon-tested", "conclusion": "skipped"},
+        )
+
+    def test_runner_shutdown_after_publication_retries_only_daemon_job(self):
+        # Run 46018008596: the only annotation was "The operation was canceled."
+        jobs = self.published_with_daemon(("cargo test cmux_next_", "cancelled"), ("Complete job", "success"))
+        jobs.append(job(11, "failure"))  # A recovered build leg must not run again.
+        base = "https://api.github.com/repos/owner/repo"
+        for dry_run in (False, True):
+            with self.subTest(dry_run=dry_run):
+                replies = [run(), {"jobs": jobs}, [{"message": "The operation was canceled."}], [], None]
+                with patch.dict("os.environ", GH_TOKEN="test"), patch.object(retry, "_api", side_effect=replies) as api:
+                    args = ["--repo", "owner/repo", "--run-id", "1"] + (["--dry-run"] if dry_run else [])
+                    self.assertEqual(retry.main(args), 0)
+                posts = [c.args[1] for c in api.call_args_list if c.args[0] == "POST"]
+                self.assertEqual(posts, [] if dry_run else [base + "/actions/jobs/9/rerun"])
+
+    def test_runner_loss_retry_stops_after_one_attempt_and_respects_conflicts(self):
+        jobs = self.published_with_daemon(("cargo test cmux_next_", "cancelled"))
+        for attempt in (2, 3):
+            with self.subTest(attempt=attempt):
+                self.assertEqual(retry.decide(run(run_attempt=attempt), jobs, {}).action, "skip")
+        self.assertEqual(retry.decide(run(conclusion="cancelled"), jobs, {}).action, "skip")
+        self.assertEqual(retry.decide(run(), jobs, {9: [{"title": "immutable-r2-conflict"}]}).action, "refuse")
+
+    def test_disconnected_runner_reported_only_in_annotations(self):
+        notes = {9: [{"message": "The self-hosted runner: worker-7 lost communication with the server."}]}
+        decision = retry.decide(run(), self.published_with_daemon(), notes)
+        self.assertEqual((decision.action, decision.job_id), ("rerun-job", 9))
+
+    def test_daemon_failure_needs_runner_loss_evidence(self):
+        for jobs in (
+            self.published_with_daemon(("cargo test cmux_next_", "failure")),
+            self.published_with_daemon(("cargo test cmux_next_", "failure"), ("cleanup", "cancelled")),
+            self.published_with_daemon(("cargo test cmux_next_", "cancelled"), conclusion="timed_out"),
+            self.published_with_daemon(("cargo test cmux_next_", "cancelled"), conclusion="cancelled"),
+            self.published_with_daemon(),
+        ):
+            with self.subTest(daemon=jobs[3]):
+                self.assertEqual(retry.decide(run(), jobs, {9: [{"message": "The operation was canceled."}]}).action,
+                                 "skip")
+
     def test_missing_mac_live_delivery_is_retried_after_tree_publication(self):
         published = {"id": 7, "name": "publish tree-addressed cmux-tui", "conclusion": "success"}
         delivery = {"id": 8, "name": "publish the Mac live update", "conclusion": "failure"}
@@ -120,9 +170,13 @@ class RetryPolicyTests(unittest.TestCase):
                 self.assertEqual(decision.action, "skip")
                 self.assertIn("published", decision.reason)
 
-    def test_only_feat_and_pin_pushes_are_retried(self):
-        # The runs nightly-next promotes from; a lane branch or PR red is usually a real failure.
+    def test_only_feat_nightly_next_and_pin_pushes_are_retried(self):
+        # The runs nightly-next promotes from, and nightly-next's own run (it signs the Linux release file the
+        # linux-nightly channel follows; 2026-11-27 run 45981368445 failed once and was never retried); a lane
+        # branch or PR red is usually a real failure.
         for overrides, action in (
+            ({"head_branch": "nightly-next"}, "rerun-failed-jobs"),
+            ({"event": "workflow_dispatch", "head_branch": "nightly-next"}, "skip"),
             ({"head_branch": "cmux-tui-pin-0123456789ab"}, "rerun-failed-jobs"),
             ({"head_branch": "op-next-theme/accent"}, "skip"),
             ({"event": "pull_request_target", "head_branch": "op-next-theme/accent"}, "skip"),
@@ -183,9 +237,17 @@ class RetryPolicyTests(unittest.TestCase):
         for newest in ({"id": 100, "head_sha": "a" * 40}, {"id": 200, "head_sha": "a" * 40}, None):
             with self.subTest(newest=newest):
                 self.assertEqual(retry.decide(cancelled, jobs, {}, newest).action, "rerun-failed-jobs")
-        # A failed (not cancelled) run keeps its retry whatever is newer.
+        # A failed run is superseded the same way (latest wins); with no newer push it is retried.
         failed = retry.decide(run(id=100, head_sha="a" * 40), tree_jobs(job(2, "failure")), {}, newer)
-        self.assertEqual(failed.action, "rerun-failed-jobs")
+        self.assertEqual(failed.action, "skip")
+        self.assertIn("superseded", failed.reason)
+        for newest in ({"id": 100, "head_sha": "a" * 40}, None):
+            with self.subTest(failed_newest=newest):
+                self.assertEqual(retry.decide(run(id=100, head_sha="a" * 40), tree_jobs(job(2, "failure")), {},
+                                              newest).action, "rerun-failed-jobs")
+        # nightly-next and pin branches are not superseded by feat-cmux-next pushes.
+        nightly = run(id=100, head_sha="a" * 40, head_branch="nightly-next")
+        self.assertEqual(retry.decide(nightly, tree_jobs(job(2, "failure")), {}, newer).action, "rerun-failed-jobs")
 
     def test_a_cancelled_run_is_retried_only_on_feat_pushes(self):
         for overrides in ({"head_branch": "cmux-tui-pin-0123456789ab"}, {"head_branch": "op-next-theme/accent"},
@@ -199,3 +261,107 @@ class RetryPolicyTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+COMPILE_LOG = ("2026-11-23T20:45:31.0255786Z error[E0599]: no method named `lock_or_recover` found for struct `ChatLocks`\n"
+               "2026-11-23T20:45:31.0263638Z error: could not compile `acpmux` (lib) due to 1 previous error\n")
+LEG = {"id": 5, "name": "build / build aarch64-unknown-linux-musl", "conclusion": "failure"}
+
+
+class CompileErrorTests(unittest.TestCase):
+    def test_compile_red_skips_the_rerun(self):
+        decision = retry.decide(run(), tree_jobs(LEG), {5: []}, compile_red=True)
+        self.assertEqual(decision.action, "skip")
+        self.assertIn("compile error", decision.reason)
+        self.assertEqual(retry.decide(run(), tree_jobs(LEG), {5: []}).action, "rerun-failed-jobs")
+
+    def test_detector(self):
+        self.assertTrue(retry.compile_error_failure([LEG], lambda job: COMPILE_LOG))
+        for text in (None, COMPILE_LOG + "error: process didn't exit successfully (signal: 9, SIGKILL)\n",
+                     "error[E0463]: can't find crate for `std`\nerror: could not compile `x`\n"):
+            with self.subTest(text=text):
+                self.assertFalse(retry.compile_error_failure([LEG], lambda job, t=text: t))
+        # Only failed build legs count.
+        self.assertFalse(retry.compile_error_failure([{**LEG, "name": "verify"}], lambda job: COMPILE_LOG))
+
+    def _main(self, log_text):
+        replies = [run(id=7, workflow_id=3), {"jobs": tree_jobs(LEG)}, [], {"workflow_runs": []}, None]
+        with patch.dict("os.environ", GH_TOKEN="test"), patch.object(retry, "_api", side_effect=replies) as api, \
+                patch.object(retry, "_log_text", lambda url, token: log_text):
+            self.assertEqual(retry.main(["--repo", "o/r", "--run-id", "7"]), 0)
+        return [c.args[1] for c in api.call_args_list if c.args[0] == "POST"]
+
+    def test_main_holds_a_compile_red_run(self):
+        self.assertEqual(self._main(COMPILE_LOG), [])
+
+    def test_main_reruns_a_runner_fault_or_unreadable_log(self):
+        for text in ("error: process didn't exit successfully (signal: 9, SIGKILL)\n", None):
+            with self.subTest(text=text):
+                self.assertEqual(self._main(text), ["https://api.github.com/repos/o/r/actions/runs/7/rerun-failed-jobs"])
+
+
+class RateLimitTests(unittest.TestCase):
+    """11-29 run 46307670379: the first GET died on a 403 with 0 of 5000 left and a reset two minutes off."""
+
+    @staticmethod
+    def refusal(code=403, **headers):
+        import email.message
+        import io
+        import urllib.error
+        msg = email.message.Message()
+        for key, value in headers.items():
+            msg[key] = value
+        return urllib.error.HTTPError("https://api.github.com/x", code, "Forbidden", msg,
+                                      io.BytesIO(b'{"message": "API rate limit exceeded for installation."}'))
+
+    @staticmethod
+    def ok():
+        response = unittest.mock.MagicMock()
+        response.__enter__.return_value.read.return_value = b'{"id": 1}'
+        return response
+
+    def limited(self, reset_in=120):
+        return self.refusal(**{"x-ratelimit-remaining": "0", "x-ratelimit-reset": str(1_000_000 + reset_in)})
+
+    def test_waits_for_the_named_reset_once_then_sends_again(self):
+        with patch.object(retry.urllib.request, "urlopen", side_effect=[self.limited(), self.ok()]) as opened, \
+                patch.object(retry.time, "time", return_value=1_000_000.0), \
+                patch.object(retry.time, "sleep") as slept:
+            self.assertEqual(retry._api("GET", "https://api.github.com/repos/o/r/actions/runs/1", "t"), {"id": 1})
+        self.assertEqual(opened.call_count, 2)
+        self.assertEqual([c.args[0] for c in slept.call_args_list], [120 + retry.RESET_SLACK_S])
+
+    def test_a_reset_past_the_job_deadline_fails_named_without_another_call(self):
+        # The real time.sleep stays in place: job_deadline.sleep checks the deadline only before a real sleep,
+        # and this wait does not fit, so it exits before sleeping.
+        with patch.object(retry.urllib.request, "urlopen", side_effect=[self.limited(reset_in=1800)]) as opened, \
+                patch.object(retry.time, "time", return_value=1_000_000.0), \
+                patch.dict("os.environ", {"JOB_END_EPOCH": str(1_000_000 + 300)}), \
+                patch("sys.stderr") as err:
+            with self.assertRaises(SystemExit):
+                retry._api("GET", "https://api.github.com/repos/o/r/actions/runs/1", "t")
+        self.assertEqual(opened.call_count, 1)
+        written = "".join(c.args[0] for c in err.write.call_args_list)
+        self.assertIn("::error title=GitHub rate limit::", written)
+        self.assertIn("rate-limited until", written)
+
+    def test_a_permission_403_is_raised_not_waited_on(self):
+        denied = self.refusal(**{"x-ratelimit-remaining": "4000", "x-ratelimit-reset": "1000120"})
+        with patch.object(retry.urllib.request, "urlopen", side_effect=[denied]) as opened, \
+                patch.object(retry.time, "sleep") as slept:
+            with self.assertRaises(retry.urllib.error.HTTPError):
+                retry._api("GET", "https://api.github.com/repos/o/r/actions/runs/1", "t")
+        self.assertEqual(opened.call_count, 1)
+        slept.assert_not_called()
+
+    def test_retry_after_is_honored_and_other_codes_are_not_rate_limits(self):
+        self.assertEqual(retry.rate_limit_wait(self.refusal(429, **{"retry-after": "30"}), 0.0), 30.0)
+        self.assertIsNone(retry.rate_limit_wait(self.refusal(500, **{"x-ratelimit-remaining": "0"}), 0.0))
+
+    def test_the_workflow_records_its_deadline_and_has_room_to_wait(self):
+        text = (Path(__file__).resolve().parents[1] / ".github/workflows/cmux-tui-artifacts-retry.yml").read_text()
+        self.assertIn("timeout-minutes: 15", text)
+        self.assertIn("bash scripts/ci/job_deadline.sh --set 15", text)
+
+
+if __name__ == "__main__":
+    unittest.main()
