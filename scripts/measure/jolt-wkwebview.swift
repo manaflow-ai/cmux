@@ -38,11 +38,14 @@ let pageScript = """
     };
     requestAnimationFrame(tick);
   });
+  // The click's receipt (docs/handbook/click-sent-is-not-click-landed.md): where the page saw it, trusted or not, on what.
+  window.__clicks = [];
+  addEventListener("pointerdown", (e) => window.__clicks.push({ x: e.clientX, y: e.clientY, trusted: e.isTrusted, target: e.target && e.target.closest ? (e.target.closest("button") || e.target).className : "" }), { capture: true });
   window.__fromEnd = () => { const s = document.querySelector(".acpmux-scroll"); return s ? s.scrollHeight - s.clientHeight - s.scrollTop : -1; };
   window.__watch = () => {
-    const w = { tops: [], maxes: [], on: true };
+    const w = { tops: [], maxes: [], spacer: [], on: true };
     window.__watched = w;
-    const tick = () => { const s = document.querySelector(".acpmux-scroll"); if (s) { w.tops.push(Math.round(s.scrollTop * 10) / 10); w.maxes.push(Math.round((s.scrollHeight - s.clientHeight) * 10) / 10); } if (w.on) requestAnimationFrame(tick); };
+    const tick = () => { const s = document.querySelector(".acpmux-scroll"); if (s) { w.tops.push(Math.round(s.scrollTop * 10) / 10); w.maxes.push(Math.round((s.scrollHeight - s.clientHeight) * 10) / 10); const sp = document.querySelector(".acpmux-spacer"); w.spacer.push(sp ? Math.round(sp.getBoundingClientRect().height * 10) / 10 : -1); } if (w.on) requestAnimationFrame(tick); };
     requestAnimationFrame(tick);
   };
 })();
@@ -138,11 +141,13 @@ let pageScript = """
 
     _ = await js("window.__watch()")
     var reached = false
+    var clickedBy = by == "button" ? "AppKit mouse event" : ""
+    var clickReceipt: [String: Any] = [:]
     if by == "button" {
         let jump = String(reflecting: selectors["JUMP_LATEST_SHOWN"]!)
         let rect = await js("const r = document.querySelector(\(jump))?.getBoundingClientRect(); return r ? [r.x + r.width / 2, r.y + r.height / 2] : null") as? [Double]
         guard let rect else { fail("no Jump to latest shown, \(beforeReturn) px from the end") }
-        let point = webView.convert(NSPoint(x: rect[0], y: webView.bounds.height - rect[1]), to: nil)
+        let point = webView.convert(NSPoint(x: rect[0], y: webView.isFlipped ? rect[1] : webView.bounds.height - rect[1]), to: nil)
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             let e = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                        windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
@@ -150,9 +155,11 @@ let pageScript = """
             await pause(40)
         }
         for _ in 0..<40 where !reached { await pause(50); reached = await fromEnd() <= 0.5 }
+        clickReceipt = ["aimed": rect, "seen": await js("return window.__clicks") ?? [], "landed": reached]
         // A synthetic AppKit click that missed (the window not key on a headless session): press it from the page.
         if !reached {
             FileHandle.standardError.write("jolt-wkwebview: the AppKit click did not move the view; element.click()\n".data(using: .utf8)!)
+            clickedBy = "element.click() fallback"
             _ = await js("document.querySelector(\(jump))?.click()")
             for _ in 0..<120 where !reached { await pause(50); reached = await fromEnd() <= 0.5 }
         }
@@ -169,13 +176,14 @@ let pageScript = """
     let gap = await fromEnd()
     let tops = (await js("window.__watched.on = false; return window.__watched.tops") as? [Double]) ?? []
     let maxes = (await js("return window.__watched.maxes") as? [Double]) ?? []
+    let spacer = (await js("return window.__watched.spacer") as? [Double]) ?? []
     // A fall where the scroll range also shrank is the room under the rows cut (the jolt); a fall with the
     // range unchanged is the reader's own motion (a momentum tail settling).
     var cutFall = 0.0
     for i in tops.indices.dropFirst() where i < maxes.count && maxes[i] < maxes[i - 1] { cutFall = max(cutFall, tops[i - 1] - tops[i]) }
     var maxFall = 0.0
     for i in tops.indices.dropFirst() { maxFall = max(maxFall, tops[i - 1] - tops[i]) }
-    let result: [String: Any] = ["by": by, "reached": reached, "upBeforeSend": up, "beforeReturn": beforeReturn,
+    let result: [String: Any] = ["by": by, "stream": opt("stream", "on"), "clickedBy": clickedBy, "click": clickReceipt, "spacer": spacer, "reached": reached, "upBeforeSend": up, "beforeReturn": beforeReturn,
                                  "maxFall": maxFall, "cutFall": cutFall, "finalGap": gap, "maxes": maxes, "frames": tops.count, "tops": tops]
     let json = try! JSONSerialization.data(withJSONObject: result, options: [.sortedKeys])
     say("JOLT_WKWEBVIEW " + String(decoding: json, as: UTF8.self))

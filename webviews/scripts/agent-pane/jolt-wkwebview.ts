@@ -19,64 +19,85 @@ import { JUMP_LATEST_SHOWN, TRANSCRIPT_ROW } from "../../src/agent-session/acpmu
 
 const driver = process.argv[2] ?? "/tmp/jolt-wk";
 let failed = false;
-for (const by of ["momentum", "button"]) {
-  const pane = await papercutPane(
-    () => {
-      throw new Error("no Playwright browser here");
-    },
-    { turns: 40, running: false },
-  );
-  const thought = (text: string) => ({
-    method: "session/update",
-    params: { sessionId: "agent-1", update: { sessionUpdate: "agent_thought_chunk", content: { type: "text", text } } },
-  });
-  let thinking: ReturnType<typeof setInterval> | undefined;
-  const child = Bun.spawn(
-    [
-      driver,
-      "--url",
-      pane.address(),
-      "--by",
-      by,
-      "--selectors",
-      JSON.stringify({ COMPOSER_EDITOR, MAIN_DOCK, JUMP_LATEST_SHOWN, TRANSCRIPT_ROW }),
-    ],
-    { stdout: "pipe", stderr: "inherit" },
-  );
-  const decoder = new TextDecoder();
-  let buffered = "";
-  for await (const chunk of child.stdout) {
-    buffered += decoder.decode(chunk);
-    let newline: number;
-    while ((newline = buffered.indexOf("\n")) >= 0) {
-      const line = buffered.slice(0, newline);
-      buffered = buffered.slice(newline + 1);
-      console.log(line);
-      if (line === "SENT") {
-        const before = pane.prompts.length;
-        for (let wait = 0; wait < 200 && pane.prompts.length === before; wait++) await Bun.sleep(50);
-        const promptId = (pane.prompts[before] as any)?._meta?.acpmux?.promptId as string;
-        if (!promptId) console.error("jolt-wkwebview: the send reached no daemon prompt");
-        pane.record("user_message", { text: "A long prompt", promptId, turnId: `turn-${promptId}` });
-        pane.record("turn_started", {});
-        let thoughts = 0;
-        thinking = setInterval(
-          () => pane.record("agent_thought_chunk", thought(`Reading the relay, step ${++thoughts}. `), "in"),
-          120,
-        );
+// Each return with the turn's thinking streaming and, as the control, with nothing streaming (a fall there
+// too is the platform's momentum settle, not the pane), three times each.
+const runs = Number(process.env.JOLT_RUNS ?? 3);
+for (const stream of ["on", "off"])
+  for (const by of ["momentum", "button"])
+    for (let run = 0; run < runs; run++) {
+      const pane = await papercutPane(
+        () => {
+          throw new Error("no Playwright browser here");
+        },
+        { turns: 40, running: false },
+      );
+      const thought = (text: string) => ({
+        method: "session/update",
+        params: {
+          sessionId: "agent-1",
+          update: { sessionUpdate: "agent_thought_chunk", content: { type: "text", text } },
+        },
+      });
+      let thinking: ReturnType<typeof setInterval> | undefined;
+      const child = Bun.spawn(
+        [
+          driver,
+          "--url",
+          pane.address(),
+          "--by",
+          by,
+          "--stream",
+          stream,
+          "--selectors",
+          JSON.stringify({ COMPOSER_EDITOR, MAIN_DOCK, JUMP_LATEST_SHOWN, TRANSCRIPT_ROW }),
+        ],
+        { stdout: "pipe", stderr: "inherit" },
+      );
+      const decoder = new TextDecoder();
+      let buffered = "";
+      for await (const chunk of child.stdout) {
+        buffered += decoder.decode(chunk);
+        let newline: number;
+        while ((newline = buffered.indexOf("\n")) >= 0) {
+          const line = buffered.slice(0, newline);
+          buffered = buffered.slice(newline + 1);
+          console.log(line);
+          if (line === "SENT") {
+            const before = pane.prompts.length;
+            for (let wait = 0; wait < 200 && pane.prompts.length === before; wait++) await Bun.sleep(50);
+            const promptId = (pane.prompts[before] as any)?._meta?.acpmux?.promptId as string;
+            if (!promptId) console.error("jolt-wkwebview: the send reached no daemon prompt");
+            pane.record("user_message", { text: "A long prompt", promptId, turnId: `turn-${promptId}` });
+            pane.record("turn_started", {});
+            let thoughts = 0;
+            if (stream === "on")
+              thinking = setInterval(
+                () => pane.record("agent_thought_chunk", thought(`Reading the relay, step ${++thoughts}. `), "in"),
+                120,
+              );
+          }
+          if (line.startsWith("JOLT_WKWEBVIEW ")) {
+            const result = JSON.parse(line.slice("JOLT_WKWEBVIEW ".length)) as {
+              maxFall: number;
+              cutFall: number;
+              finalGap: number;
+              reached: boolean;
+              clickedBy: string;
+            };
+            console.log(
+              `JOLT_ROW stream=${stream} by=${by} run=${run + 1} reached=${result.reached} fall=${result.maxFall} ` +
+                `cutFall=${result.cutFall} gap=${result.finalGap}${result.clickedBy ? ` click=${result.clickedBy}` : ""}`,
+            );
+            if (stream === "on" && (result.cutFall > 1 || result.finalGap > 1 || !result.reached)) failed = true;
+          }
+        }
       }
-      if (line.startsWith("JOLT_WKWEBVIEW ")) {
-        const result = JSON.parse(line.slice("JOLT_WKWEBVIEW ".length)) as { maxFall: number; finalGap: number };
-        if (result.maxFall > 1 || result.finalGap > 1) failed = true;
+      const code = await child.exited;
+      clearInterval(thinking);
+      await pane.close();
+      if (code !== 0) {
+        console.error(`jolt-wkwebview: driver exited ${code} (${by})`);
+        failed = true;
       }
     }
-  }
-  const code = await child.exited;
-  clearInterval(thinking);
-  await pane.close();
-  if (code !== 0) {
-    console.error(`jolt-wkwebview: driver exited ${code} (${by})`);
-    failed = true;
-  }
-}
 process.exit(failed ? 1 : 0);
