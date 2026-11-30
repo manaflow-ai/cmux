@@ -67,9 +67,9 @@ PINNED: dict[str, tuple[str, set[str]]] = {
      {'scan'}),
     'red-autofix.yml': ('secret-bearing jobs on the one-job secret or repair JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
      {'fix', 'land-fix', 'land-revert', 'open-fix', 'revert', 'tell-culprit', 'triage'}),
-    'ci.yml': ('credentialed PR-gate and repair jobs on the warm Blacksmith 4 vCPU literal: secret jobs may not read a variable-movable runner, and a one-job JIT VM would add 1-2 min to every PR gate (test_ci_secret_jobs_secret_jit PR_GATE_JOBS; linux-pickers-gone)',
+    'ci.yml': ('credentialed PR-gate jobs on a warm one-job GitHub-hosted VM (Blacksmith retired, Leo 2026-11-29): secret jobs may not read a variable-movable runner, and a one-job JIT VM would add 1-2 min to every PR gate (test_ci_secret_jobs_secret_jit PR_GATE_JOBS; linux-pickers-gone)',
      {'changes'}),
-    'ci-macos.yml': ('credentialed PR-gate and repair jobs on the warm Blacksmith 4 vCPU literal: secret jobs may not read a variable-movable runner, and a one-job JIT VM would add 1-2 min to every PR gate (test_ci_secret_jobs_secret_jit PR_GATE_JOBS; linux-pickers-gone)',
+    'ci-macos.yml': ('credentialed PR-gate jobs on a warm one-job GitHub-hosted VM (Blacksmith retired, Leo 2026-11-29): secret jobs may not read a variable-movable runner, and a one-job JIT VM would add 1-2 min to every PR gate (test_ci_secret_jobs_secret_jit PR_GATE_JOBS; linux-pickers-gone)',
      {'admission-placement', 'late-placement'}),
     'cmux-next-post-merge-dispatch.yml': ('repair jobs on the one-job repair JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
      {'tick'}),
@@ -399,7 +399,7 @@ class WorkflowTests(unittest.TestCase):
         runs_on = {(path, name): value for path, name, value in jobs()}[("fast-checks.yml", "checks")]
         self.assertIn("needs.admit.outputs.runner", runs_on)
         self.assertNotIn("RUNNER_POOLS", runs_on)
-        self.assertIn("blacksmith-8vcpu-ubuntu-2404", runs_on)
+        self.assertIn("cmux-linux", runs_on)
 
     def test_no_job_names_only_literal_labels(self) -> None:
         pinned = {(path, job) for path, (_, names) in PINNED.items() for job in names}

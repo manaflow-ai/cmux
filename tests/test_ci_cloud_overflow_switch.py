@@ -23,7 +23,8 @@ REPAIR_LABEL = "cmux-gcp-repair-jit-x64"
 SECRET_JIT_LABEL = "cmux-gcp-secret-jit-x64"
 # The selector written out as the label it resolves to today (CI_REPAIR_SKIP_FLEET=1, CI_TRUSTED_RUNNER outside its
 # list): no variable can move the watch at all.
-WATCH_FROZEN = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'blacksmith-2vcpu-ubuntu-2404' }}"
+# A one-job GitHub-hosted VM: Blacksmith is retired (Leo, 2026-11-29), and the watch may not wait on the fleet it judges.
+WATCH_FROZEN = "ubuntu-24.04"
 WATCH_SELECTOR = (
     "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
     "vars.CI_REPAIR_SKIP_FLEET != '1' && '" + REPAIR_LABEL + "' || contains(fromJSON('"

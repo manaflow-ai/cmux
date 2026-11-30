@@ -60,7 +60,7 @@ jobs:
   # this job, and the App token is not passed to the checks job.
   admit:
     if: github.repository == 'manaflow-ai/cmux' && inputs.setup != 'kernel-free'
-    runs-on: ${{ inputs.runner == 'blacksmith-8vcpu-ubuntu-2404' && 'blacksmith-8vcpu-ubuntu-2404' || 'blacksmith-2vcpu-ubuntu-2404' }}
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
     outputs:
@@ -143,7 +143,7 @@ jobs:
     # it avoids trusting mutable repository variables for runner selection.
     # inputs.runner is broker-controlled and limited to this allowlist so a
     # caller cannot inject an arbitrary runner label.
-    runs-on: ${{ needs.admit.outputs.runner || 'blacksmith-8vcpu-ubuntu-2404' }}
+    runs-on: ${{ needs.admit.outputs.runner || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 195
     defaults:
       run:

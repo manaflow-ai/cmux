@@ -999,7 +999,8 @@ def test_non_macos_nightly_next_orchestration_uses_the_trusted_fast_check_fallba
         "report-nightly-failure",
     ):
         runner = str(jobs[name]["runs-on"])
-        assert "blacksmith-2vcpu-ubuntu-2404" in runner, name
+        # Owned labels since Blacksmith retired (Leo, 2026-11-29): the secret JIT VM or the Linux fleet.
+        assert "cmux-gcp-secret-jit-x64" in runner or "cmux-linux" in runner, name
         assert runner != "ubuntu-24.04", name
     probe = yaml.safe_load((ROOT / ".github/workflows/nightly-tag-permission-probe.yml").read_text())
     # The probe holds a write token, so it runs on the secret JIT label.
@@ -1009,7 +1010,7 @@ def test_non_macos_nightly_next_orchestration_uses_the_trusted_fast_check_fallba
         for name, job in document["jobs"].items():
             runner = str(job.get("runs-on", ""))
             if runner:
-                assert "blacksmith-2vcpu-ubuntu-2404" in runner, f"{workflow}:{name}"
+                assert "cmux-gcp-secret-jit-x64" in runner or "cmux-linux" in runner, f"{workflow}:{name}"
 
 
 def test_only_the_wait_for_the_approval_is_cancellable() -> None:

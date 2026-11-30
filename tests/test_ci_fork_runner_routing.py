@@ -228,6 +228,10 @@ BOUNDED_LINUX_SELECTOR = (
 # The selector written out as the label it yields today (LINUX_RUNNER names none of the sizes, so 4 vCPU): no variable
 # is read, so no value can move the job at all.
 BOUNDED_LINUX_FROZEN = "'blacksmith-4vcpu-ubuntu-2404' }}"
+# The PR gates that mint App keys (ci.yml changes, ci-macos.yml admission-placement and late-placement) ran on the
+# frozen Blacksmith label; with Blacksmith retired (Leo, 2026-11-29) they run on a warm one-job GitHub-hosted VM, since
+# a one-job JIT VM's boot would delay every PR (tests/test_ci_secret_jobs_secret_jit.py PR_GATE_JOBS).
+WARM_GATE_LABEL = "ubuntu-24.04"
 # The key-holding Linux jobs that follow LINUX_RUNNER through it (#27557 pinned them to 4 vCPU,
 # so a 4 vCPU stall left them queued). Nightly jobs read no shared variable.
 BOUNDED_SELECTOR_JOBS = {
@@ -1761,8 +1765,10 @@ class ForkRunnerRoutingTests(unittest.TestCase):
         for workflow, job, runs_on in jobs:
             if (workflow, job) in APP_KEY_RUNNER_EXCEPTIONS:
                 continue
-            bounded += BOUNDED_LINUX_SELECTOR in runs_on or ("vars." not in runs_on
-                                                             and runs_on.endswith(BOUNDED_LINUX_FROZEN))
+            # The PR gates' warm hosted VM (WARM_GATE_LABEL) replaced the frozen Blacksmith selector (Blacksmith
+            # retired, Leo 2026-11-29); either keeps this check from being vacuous.
+            bounded += BOUNDED_LINUX_SELECTOR in runs_on or runs_on == WARM_GATE_LABEL or (
+                "vars." not in runs_on and runs_on.endswith(BOUNDED_LINUX_FROZEN))
             with self.subTest(workflow=workflow, job=job):
                 self.assertEqual(runner_label_errors(runs_on), [], f"{workflow}:{job} holds an App key")
         self.assertGreater(bounded, 0)
@@ -1832,7 +1838,7 @@ class ForkRunnerRoutingTests(unittest.TestCase):
         for name in ("pick-nightly-app-runner", "pick-classic-prepare-runner"):
             runs_on = jobs[name]["runs-on"]
             self.assertIn("github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64'", runs_on, name)
-            self.assertTrue(runs_on.rstrip("} ").endswith("'blacksmith-2vcpu-ubuntu-2404'"), name)
+            self.assertTrue(runs_on.rstrip("} ").endswith("'cmux-gcp-secret-jit-x64'"), name)
 
     def test_key_holding_linux_jobs_follow_linux_runner_through_the_bounded_selector(self) -> None:
         runs_on = {(workflow, job): line for workflow, job, line in app_key_jobs()}
@@ -1843,6 +1849,8 @@ class ForkRunnerRoutingTests(unittest.TestCase):
                 if key == ("sdk-release-cut.yml", "cut-tags"):
                     # The SDK release security contract pins the pre-BS8 selector.
                     expected = expected.replace(',"blacksmith-8vcpu-ubuntu-2404"', '')
+                if runs_on[key] == WARM_GATE_LABEL:
+                    continue  # A PR gate on its warm one-job hosted VM: one literal, no variable.
                 if "vars." not in runs_on[key]:
                     # The queue workflows' frozen form is their reserved label (CI_QUEUE_RESERVED was on); a
                     # secret-bearing job's is the secret one-job JIT label (tests/test_ci_secret_jobs_secret_jit.py).
