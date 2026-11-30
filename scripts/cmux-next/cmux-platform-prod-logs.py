@@ -6,7 +6,7 @@ Workers Logs query against cmux-platform-production (its deploy credential has n
 cmux-platform Workers live in the same account as cmux-api (cmux-platform-production binds cmux-api's Durable
 Objects by script name), so this reads them with cmux-api-prod-logs.yml's credential and its private store.
 
-The run log is PUBLIC: stdout contains only row_count and a private HQ issue pointer, as in cmux-api-prod-logs.py,
+The run log is PUBLIC: stdout contains only row_count and a private HQ comment pointer, as in cmux-api-prod-logs.py,
 whose private-store writer, hashing and typed projection this reuses. On top of it:
 - The service is one of SERVICES, exactly. Anything else refuses before a credential is read.
 - The id is one exact `vm_...` (a machine) or `team_...` (a team), else nothing is queried. An event belongs to it
@@ -921,6 +921,39 @@ def edge_dns_addr_kind(text):
     return "public"
 
 
+# guest.resolv (cmux-platform#2777 NeverBoundProbe.ts edge_dns_resolv): `link:TARGET` or `file`, then /etc/resolv.conf's
+# nameserver, search and options lines, joined by `|`. Only which known resolv.conf owner the link points at, the
+# nameservers' count and address kinds, and flags leave; the search and options words stay on the machine.
+EDGE_DNS_RESOLV_LINKS = (
+    ("stub", "/run/systemd/resolve/stub-resolv.conf"),
+    ("uplink", "/run/systemd/resolve/resolv.conf"),
+    ("resolvconf", "/run/resolvconf/resolv.conf"),
+    ("networkmanager", "/run/NetworkManager/resolv.conf"),
+)
+
+
+def edge_dns_resolv(text):
+    """guest.resolv's typed projection: the link kind, nameserver count and kinds, and search/options flags."""
+    lines = [x.strip() for x in text.split("|") if x.strip()]
+    head = lines[0] if lines else ""
+    if head == "file":
+        link = "file"
+    elif head.startswith("link:"):
+        target = head[5:].strip()
+        link = next((k for k, t in EDGE_DNS_RESOLV_LINKS if target.endswith(t.lstrip("/")) or target == t), "other")
+    else:
+        link = "none"
+    servers = [x.split()[1] for x in lines if x.startswith("nameserver") and len(x.split()) > 1]
+    search = " ".join(x for x in lines if x.startswith("search"))
+    return {
+        "link": link,
+        "nameservers": len(servers),
+        "nameserver_kinds": sorted({edge_dns_addr_kind(x) for x in servers})[:6],
+        "search_internal": "cmux.internal" in search,
+        "options_lines": sum(1 for x in lines if x.startswith("options")),
+    }
+
+
 def edge_dns_guest(g):
     """cloud.machine.edge_dns `guest`'s typed projection: counts and flags, never the guest's text."""
     out = {}
@@ -941,6 +974,9 @@ def edge_dns_guest(g):
         out["status_internal_scope"] = "~cmux.internal" in status
         out["status_current_server"] = any("Current DNS Server:" in x for x in lines)
         out["status_servers"] = len(EDGE_DNS_IPV4.findall(" ".join(x for x in lines if "DNS Servers:" in x)))
+    resolv = g.get("resolv")
+    if isinstance(resolv, str):
+        out["resolv"] = edge_dns_resolv(resolv)
     journal = g.get("journal")
     if isinstance(journal, str):
         lines = [x for x in journal.split("|") if x.strip()]

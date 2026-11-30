@@ -502,5 +502,39 @@ class IdleGpuDiskTests(unittest.TestCase):
         self.assertIn("--gpu", cron.bench_cmd(ns, "/r.json"))
 
 
+class EngineTests(unittest.TestCase):
+    """memory-per-chat: a run whose app fell back to WebKit (no Chromium) is not the app's ratio (step 372cc971)."""
+
+    WEBKIT_EMPTY = sample("idle-launch", 1, {"app": (1, 176.0), "webkit-webcontent": (3, 518.0)})
+    WEBKIT_TEN = sample("idle-10", 10, {"app": (1, 180.0), "webkit-webcontent": (6, 1106.0)})
+
+    def test_chromium_run_is_the_app(self):
+        self.assertIsNone(cron.engine_missing({"samples": [EMPTY, TEN]}))
+
+    def test_webkit_only_run_names_the_fallback(self):
+        why = cron.engine_missing({"samples": [self.WEBKIT_EMPTY, self.WEBKIT_TEN]})
+        self.assertIn("WebKit fallback", why)
+        self.assertIn("3 webkit-webcontent", why)
+
+    def test_no_sample_leaves_it_to_the_empty_check(self):
+        self.assertIsNone(cron.engine_missing({}))
+
+    def test_main_fails_a_webkit_run(self):
+        import json
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            def bench(cmd, cwd):
+                with open(cmd[cmd.index("--out") + 1], "w") as f:
+                    json.dump({"samples": [self.WEBKIT_EMPTY, self.WEBKIT_TEN]}, f)
+                return mock.Mock(returncode=0)
+            out_json = os.path.join(folder, "report.json")
+            with mock.patch.object(cron.subprocess, "run", side_effect=bench), mock.patch("builtins.print"), \
+                    mock.patch.object(cron.sys, "stderr"):
+                self.assertEqual(cron.main(["--app", "/x.app", "--json", out_json, "--settled-at", "0"]), 1)
+            with open(out_json) as f:
+                written = json.load(f)
+        self.assertTrue(any("WebKit fallback" in m for m in written["incomplete"]))
+
+
 if __name__ == "__main__":
     unittest.main()

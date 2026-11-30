@@ -3,11 +3,13 @@
 #ifdef CMUX_LINK_ORDER_PROBE
 
 #include <dlfcn.h>
+#include <limits.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 
 // The probe's own functions are never instrumented: a guard call inside the guard would recurse.
@@ -18,6 +20,9 @@ enum { kCapacity = 1 << 22 };
 static void *g_first_calls[kCapacity];
 static _Atomic size_t g_count;
 static _Atomic int g_written;
+// $CMUX_LINK_ORDER_OUT and $CMUX_LINK_ORDER_DUMP_MS, copied at load (see cmux_lo_start).
+static char g_out_path[PATH_MAX];
+static long g_dump_ms = 8000;
 
 // Each instrumented function has one guard; give every guard a non-zero id once, per image.
 CMUX_LO_NO_COVERAGE void __sanitizer_cov_trace_pc_guard_init(uint32_t *start, uint32_t *stop) {
@@ -39,9 +44,8 @@ CMUX_LO_NO_COVERAGE void __sanitizer_cov_trace_pc_guard(uint32_t *guard) {
 // header in hex. The first writer wins (the timer or the process's exit).
 CMUX_LO_NO_COVERAGE static void cmux_lo_write(void) {
     if (atomic_exchange(&g_written, 1)) return;
-    const char *path = getenv("CMUX_LINK_ORDER_OUT");
-    if (!path || !*path) return;
-    FILE *out = fopen(path, "w");
+    if (!g_out_path[0]) return;
+    FILE *out = fopen(g_out_path, "w");
     if (!out) return;
     size_t count = atomic_load(&g_count);
     if (count > kCapacity) count = kCapacity;
@@ -57,15 +61,20 @@ CMUX_LO_NO_COVERAGE static void cmux_lo_write(void) {
 // $CMUX_LINK_ORDER_DUMP_MS (default 8000) after the image loaded: launch has drawn its first frame by then.
 CMUX_LO_NO_COVERAGE static void *cmux_lo_timer(void *unused) {
     (void)unused;
-    const char *ms = getenv("CMUX_LINK_ORDER_DUMP_MS");
-    long wait_ms = ms && *ms ? strtol(ms, 0, 10) : 8000;
+    long wait_ms = g_dump_ms;
     if (wait_ms > 0) usleep((useconds_t)(wait_ms * 1000));
     cmux_lo_write();
     return 0;
 }
 
+// Both variables are read here, before main: the app's launch strips inherited CMUX_* variables
+// (LaunchIdentity.stripInheritedEnvironment), so a later getenv finds nothing and the probe wrote no file.
 CMUX_LO_NO_COVERAGE __attribute__((constructor)) static void cmux_lo_start(void) {
-    if (!getenv("CMUX_LINK_ORDER_OUT")) return;
+    const char *path = getenv("CMUX_LINK_ORDER_OUT");
+    if (!path || !*path || strlen(path) >= sizeof g_out_path) return;
+    memcpy(g_out_path, path, strlen(path) + 1);
+    const char *ms = getenv("CMUX_LINK_ORDER_DUMP_MS");
+    if (ms && *ms) g_dump_ms = strtol(ms, 0, 10);
     atexit(cmux_lo_write);
     pthread_t thread;
     if (pthread_create(&thread, 0, cmux_lo_timer, 0) == 0) pthread_detach(thread);

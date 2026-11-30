@@ -515,8 +515,11 @@ def source_files(workspace: Path) -> list[str]:
                              "--exclude-standard"], capture_output=True, timeout=120, check=True).stdout
     names = dict.fromkeys(os.fsdecode(name) for name in listed.split(b"\0") if name)
     git = workspace / ".git"
+    # .git's directories too: after pack-refs `.git/refs/heads` and `.git/refs/tags` hold no file, and a
+    # .git with no refs/ directory is "not a git repository" (the daemon tests' build-web-bundles.sh
+    # `git clean` exited 128 in the root; cmux runs 46314723042, 46331158978, hosted#1705).
     for base, dirs, files in os.walk(git):
-        for name in files:
+        for name in dirs + files:
             names[os.path.relpath(os.path.join(base, name), workspace)] = None
     return list(names)
 
@@ -610,6 +613,7 @@ def mirror(workspace: Path, source: Path) -> dict[str, int]:
     is never built (the next lease mirrors again)."""
     copied = removed = kept = 0
     wanted: set[str] = set()
+    gitlinks: set[str] = set()
     with contextlib.suppress(FileNotFoundError):
         if not stat.S_ISDIR(source.lstat().st_mode):
             source.unlink()  # a link or a file where the root's source belongs is never followed
@@ -622,8 +626,15 @@ def mirror(workspace: Path, source: Path) -> dict[str, int]:
             info = origin.lstat()
         except FileNotFoundError:
             continue  # listed but deleted (a .git file that moved under the walk, a removed tracked file)
+        if stat.S_ISDIR(info.st_mode):
+            # A directory: one of .git's (refs/heads may be empty, and git needs it), or a submodule
+            # gitlink: the job checks out no submodule, but its empty directory stays, as in the checkout. Without it `git status` in the root reads ` D ghostty-next` and
+            # pin-cmux-tui.sh refuse_dirty_source fails the daemon tests' same-tree fetch.
+            real_directory(source, name, made, listings)
+            gitlinks.add(name)
+            continue
         if not (stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode)):
-            continue  # a submodule gitlink: the job checks out no submodule
+            continue
         wanted.add(name)
         # Before reading or writing TARGET: every directory above it in SOURCE is a real one.
         real_directory(source, os.path.dirname(name), made, listings)
@@ -648,7 +659,7 @@ def mirror(workspace: Path, source: Path) -> dict[str, int]:
             shutil.rmtree(target)
         copy_into(origin, target, stat.S_IMODE(info.st_mode))
         copied += 1
-    parents = {str(Path(name).parent) for name in wanted}
+    parents = {str(Path(name).parent) for name in wanted} | gitlinks
     parents |= {str(parent) for name in parents for parent in Path(name).parents}
     # A directory the walk cannot read would keep its stale files: raise, and the job falls back.
     for base, dirs, files in os.walk(source, topdown=True, onerror=raise_error):
