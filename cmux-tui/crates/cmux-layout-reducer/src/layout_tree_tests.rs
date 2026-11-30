@@ -40,14 +40,16 @@ mod baseline {
         }
     }
 
-    fn minimums(node: &TreeNode, style: &TreeStyle, out: &mut HashMap<String, (Size, Size)>, count: &mut Count) -> Size {
+    fn minimums(node: &TreeNode, style: &TreeStyle, out: &mut HashMap<usize, (Size, Size)>, count: &mut Count) -> Size {
         count.visits += 1;
         match node {
             TreeNode::Leaf { .. } => style.minimum_pane,
-            TreeNode::Split { split, axis, a, b, .. } => {
+            TreeNode::Split { axis, a, b, .. } => {
                 let first = minimums(a, style, out, count);
                 let second = minimums(b, style, out, count);
-                out.insert(split.clone(), (first, second));
+                // Keyed by node, not id: a repeated split id gets its own minimums, as Swift's recursive
+                // fallback gives.
+                out.insert(node as *const TreeNode as usize, (first, second));
                 combine(first, second, *axis, style.divider_thickness)
             }
         }
@@ -63,7 +65,7 @@ mod baseline {
         laid
     }
 
-    fn pass(node: &TreeNode, rect: Rect, style: &TreeStyle, mins: &HashMap<String, (Size, Size)>, laid: &mut Laid, count: &mut Count) {
+    fn pass(node: &TreeNode, rect: Rect, style: &TreeStyle, mins: &HashMap<usize, (Size, Size)>, laid: &mut Laid, count: &mut Count) {
         count.visits += 1;
         match node {
             TreeNode::Leaf { pane } => {
@@ -74,7 +76,7 @@ mod baseline {
                 let horizontal = *axis == SplitAxis::Horizontal;
                 let extent = if horizontal { rect.width() } else { rect.height() };
                 let available = f64::max(0., extent - t);
-                let (ma, mb) = mins[split];
+                let (ma, mb) = mins[&(node as *const TreeNode as usize)];
                 let minimum_a = extent_along(ma, *axis);
                 let minimum_b = extent_along(mb, *axis);
                 let ae = first_extent(*ratio, available, minimum_a, minimum_b, style.scale);
@@ -306,15 +308,13 @@ fn viewport_resize_skips_unchanged_subtrees_and_keeps_minimums() {
 }
 
 #[test]
-fn resize_along_one_axis_skips_the_side_that_did_not_move() {
-    // A root split across whose leading side is pinned at its ratio: a taller window moves every
-    // pane, a wider one only the trailing side's (the leading side keeps its width at this ratio
-    // only when rounding lands on the same pixel; check the skip instead with a chain whose leading
-    // panes sit at their minimums).
+fn resize_of_a_chain_at_its_minimums_moves_only_the_last_pane() {
+    // 200 panes side by side in 1,200 pt: every leading pane is pinned at its minimum, so a wider
+    // window moves only the trailing pane, and the bound says so.
     let value = chain(200);
     let mut t = tree(&value);
     t.resize(Rect::new(0., 0., 1_200., 900.));
-    // Every pane at its minimum except the last: growing the window moves only the last pane.
+    assert_same_frames(&t, &value, "chain at minimums");
     let changes = t.resize(Rect::new(0., 0., 1_300., 900.));
     let ops = t.last_ops();
     eprintln!("resize chain 200 at its minimums: {} panes moved, {} visits", changes.panes.len(), ops.visits);
@@ -414,9 +414,10 @@ fn incremental_frames_equal_full_layout_on_random_trees() {
     let mut rng = Lcg(0x0199);
     for case in 0..1_000 {
         let (mut panes, mut splits) = (0, 0);
-        let mut value = random_tree(&mut rng, &mut panes, &mut splits, 2 + rng.below(40));
+        let budget = 2 + rng.below(40);
+        let mut value = random_tree(&mut rng, &mut panes, &mut splits, budget);
         // Small viewports and large minimums too, so the proportional (does-not-fit) path runs.
-        let style = if rng.below(3) == 0 { TreeStyle::default() } else { super::layout_tree_tests::style() };
+        let style = if rng.below(3) == 0 { TreeStyle::default() } else { style() };
         let viewport = Rect::new(rng.below(50) as f64, rng.below(50) as f64, 200. + rng.below(3_000) as f64, 150. + rng.below(2_000) as f64);
         let (mut t, initial) = LayoutTree::new(Some(&value), viewport, style).expect("tree");
         assert_eq!(initial.panes.len(), count_panes(&value));
