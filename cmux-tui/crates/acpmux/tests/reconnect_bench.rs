@@ -31,20 +31,15 @@
 //! `cargo test -p acpmux --release --test reconnect_bench -- --ignored --nocapture`
 //!
 //! Knobs: `PAGES` (default 60), `CHATS` (default 60), `TURNS` (default 1000), `ROUNDS` (default 3),
-//! `CASES` (default `cold,restart,update`), `DEADLINE_S` (default 60).
+//! `CASES` (default `cold,restart,update`), `DEADLINE_S` (default 60), `DAEMON_LOG` (a file for the
+//! daemons' debug logs).
 #![cfg(unix)]
 
 #[path = "support/daemon_env.rs"]
 mod daemon_env;
 // Sizes and counts only; no credential.
-const HERMETIC: daemon_env::Process = daemon_env::Process::deny().keep(&[
-    "PAGES",
-    "CHATS",
-    "TURNS",
-    "ROUNDS",
-    "CASES",
-    "DEADLINE_S",
-]);
+const HERMETIC: daemon_env::Process =
+    daemon_env::Process::deny().keep(&["PAGES", "CHATS", "TURNS", "ROUNDS", "CASES", "DEADLINE_S", "DAEMON_LOG"]);
 
 use acpmux::god_fixture;
 use serde_json::{Value, json};
@@ -95,6 +90,10 @@ impl Jitter {
 struct Conn {
     reader: BufReader<UnixStream>,
     writer: UnixStream,
+    /// When the dial connected, and the ms from then to each answer (initialize, status, list,
+    /// attach): where a page's time goes.
+    opened: Instant,
+    steps: [u64; 4],
 }
 
 #[derive(Debug)]
@@ -109,7 +108,12 @@ impl Conn {
     fn open(socket: &Path) -> Result<Self, Fail> {
         let s = UnixStream::connect(socket).map_err(|_| Fail::Refused)?;
         s.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
-        Ok(Self { reader: BufReader::new(s.try_clone().unwrap()), writer: s })
+        Ok(Self {
+            reader: BufReader::new(s.try_clone().unwrap()),
+            writer: s,
+            opened: Instant::now(),
+            steps: [0; 4],
+        })
     }
 
     fn send(&mut self, id: u64, method: &str, params: Value) -> Result<(), Fail> {
@@ -131,6 +135,9 @@ impl Conn {
             }
             let Ok(v) = serde_json::from_str::<Value>(&text) else { continue };
             let Some(id) = v.get("id").and_then(Value::as_u64) else { continue };
+            if (1..=4).contains(&id) && self.steps[id as usize - 1] == 0 {
+                self.steps[id as usize - 1] = self.opened.elapsed().as_millis().max(1) as u64;
+            }
             if !want.contains(&id) {
                 continue;
             }
@@ -143,7 +150,7 @@ impl Conn {
     }
 
     /// The pane's open of `chat`: true when the chat is usable (its newest page and its model).
-    fn connect(socket: &Path, chat: &str) -> Result<(Self, bool), Fail> {
+    fn connect(socket: &Path, chat: &str) -> Result<(Self, Option<Instant>), Fail> {
         let mut c = Self::open(socket)?;
         c.send(
             1,
@@ -154,20 +161,31 @@ impl Conn {
         )?;
         c.answers(&[1])?;
         c.send(2, "_acpmux/status", json!({}))?;
-        c.send(3, "session/list", json!({}))?;
+        // sessionPages.ts `first`: the list as keyset pages over `_acpmux/watch`.
+        c.send(3, "_acpmux/watch", json!({"enabled": true, "limit": 200}))?;
         c.send(
             4,
             "_acpmux/attach",
             json!({"sessionId": chat, "limit": 400, "maxBytes": 128 * 1024, "kinds": ATTACH_KINDS,
                    "eventStream": true, "visible": true}),
         )?;
-        let got = c.answers(&[2, 3, 4])?;
-        let attach = &got.iter().find(|(id, _)| *id == 4).unwrap().1;
+        // direct.ts `attachedBeforeList`: the chat opens on its attach; the status and the list settle
+        // behind it, so a page is usable at its attach (their times are still read, `steps`).
+        let got = c.answers(&[4])?;
+        let attach = &got[0].1;
         let drawn = attach["events"].as_array().is_some_and(|e| !e.is_empty());
         let model = attach["session"]["configOptions"].as_array().is_some_and(|options| {
             options.iter().any(|o| o["category"] == "model" && o["currentValue"].is_string())
         });
-        Ok((c, drawn && model))
+        let usable_at = (drawn && model).then(Instant::now);
+        // The status and the list behind it: not on the way to usable, but their times and failures
+        // count (a list that fails leaves the sidebar empty).
+        if !(c.steps[1] > 0 && c.steps[2] > 0) {
+            let behind: Vec<u64> =
+                [2, 3].into_iter().filter(|id| c.steps[*id as usize - 1] == 0).collect();
+            c.answers(&behind)?;
+        }
+        Ok((c, usable_at))
     }
 }
 
@@ -178,22 +196,32 @@ struct Page {
     attempts: u32,
     broken: u32,
     last_error: Option<String>,
+    /// The usable connect's ms from its dial to each answer (initialize, status, list, attach).
+    steps: [u64; 4],
 }
 
 /// One page's dial loop from `t0` until usable or `deadline`, on the pane's schedule. `lost`: the
 /// page had a connection that stayed up (its first wait is `lostRetryDelay`'s, the quick one).
-fn dial_until_usable(socket: &Path, chat: &str, t0: Instant, deadline: Duration, seed: u64) -> (Page, Option<Conn>) {
+fn dial_until_usable(
+    socket: &Path,
+    chat: &str,
+    t0: Instant,
+    deadline: Duration,
+    seed: u64,
+) -> (Page, Option<Conn>) {
     let mut jitter = Jitter(seed | 1);
-    let mut page = Page { usable_ms: None, attempts: 0, broken: 0, last_error: None };
+    let mut page =
+        Page { usable_ms: None, attempts: 0, broken: 0, last_error: None, steps: [0; 4] };
     let mut step = RETRY_FIRST_MS;
     loop {
         page.attempts += 1;
         match Conn::connect(socket, chat) {
-            Ok((conn, true)) => {
-                page.usable_ms = Some(t0.elapsed().as_millis() as u64);
+            Ok((conn, Some(at))) => {
+                page.usable_ms = Some((at - t0).as_millis() as u64);
+                page.steps = conn.steps;
                 return (page, Some(conn));
             }
-            Ok((_, false)) => {
+            Ok((_, None)) => {
                 page.broken += 1;
                 page.last_error = Some("attach without its page or model".into());
             }
@@ -214,14 +242,24 @@ fn dial_until_usable(socket: &Path, chat: &str, t0: Instant, deadline: Duration,
 
 /// `daemon run` in `home`, on its store; returns once its ready line arrived (not waiting for its
 /// logs to load: pages dial from the spawn).
-fn spawn_daemon(scratch: &Path, home: &Path, socket: &Path) -> (Child, std::sync::mpsc::Receiver<Instant>) {
+fn spawn_daemon(
+    scratch: &Path,
+    home: &Path,
+    socket: &Path,
+) -> (Child, std::sync::mpsc::Receiver<Instant>) {
+    // `DAEMON_LOG=path`: every daemon's debug log appended there, to see where a case's time goes.
+    let log = std::env::var_os("DAEMON_LOG")
+        .map(|path| std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap());
     let mut child = daemon_env::acpmux(scratch)
-        .args(["daemon", "run", "--ready-fd", "1", "--log", "warn"])
+        .args(["daemon", "run", "--ready-fd", "1", "--log", if log.is_some() { "debug" } else { "warn" }])
         .env("ACPMUX_HOME", home)
         .env("ACPMUX_SOCKET", socket)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(match &log {
+            Some(file) => Stdio::from(file.try_clone().unwrap()),
+            None => Stdio::null(),
+        })
         .spawn()
         .unwrap();
     let (tx, rx) = std::sync::mpsc::channel();
@@ -251,8 +289,14 @@ fn percentile(sorted: &[u64], p: f64) -> u64 {
 }
 
 /// Starts every page at once from `t0` and returns what each saw (and its live connection).
-fn pages_from(socket: &Path, chats: &[String], pages: usize, t0: Instant, deadline: Duration, round: u64)
--> Vec<(Page, Option<Conn>)> {
+fn pages_from(
+    socket: &Path,
+    chats: &[String],
+    pages: usize,
+    t0: Instant,
+    deadline: Duration,
+    round: u64,
+) -> Vec<(Page, Option<Conn>)> {
     let gate = Arc::new(Barrier::new(pages));
     let handles: Vec<_> = (0..pages)
         .map(|n| {
@@ -268,14 +312,26 @@ fn pages_from(socket: &Path, chats: &[String], pages: usize, t0: Instant, deadli
     handles.into_iter().map(|h| h.join().unwrap()).collect()
 }
 
+/// Per step (initialize, status, list, attach), the p50 over the usable pages of ms from the dial.
+fn step_p50(seen: &[Page]) -> Value {
+    let names = ["initialize", "status", "list", "attach"];
+    let mut out = serde_json::Map::new();
+    for (i, name) in names.iter().enumerate() {
+        let mut ms: Vec<u64> =
+            seen.iter().filter(|p| p.usable_ms.is_some()).map(|p| p.steps[i]).collect();
+        ms.sort_unstable();
+        out.insert((*name).to_owned(), json!(percentile(&ms, 50.0)));
+    }
+    Value::Object(out)
+}
+
 fn summarize(case: &str, round: u64, seen: &[Page], ready_ms: Option<u64>) -> Value {
     let mut usable: Vec<u64> = seen.iter().filter_map(|p| p.usable_ms).collect();
     usable.sort_unstable();
     let never = seen.iter().filter(|p| p.usable_ms.is_none()).count();
     let broken: u32 = seen.iter().map(|p| p.broken).sum();
     let attempts: Vec<u32> = seen.iter().map(|p| p.attempts).collect();
-    let errors: Vec<&str> =
-        seen.iter().filter_map(|p| p.last_error.as_deref()).take(3).collect();
+    let errors: Vec<&str> = seen.iter().filter_map(|p| p.last_error.as_deref()).take(3).collect();
     json!({
         "case": case, "round": round, "pages": seen.len(),
         "usable_p50_ms": percentile(&usable, 50.0), "usable_p95_ms": percentile(&usable, 95.0),
@@ -284,6 +340,7 @@ fn summarize(case: &str, round: u64, seen: &[Page], ready_ms: Option<u64>) -> Va
         "attempts_max": attempts.iter().max().copied().unwrap_or(0),
         "broken_handshakes": broken, "never_usable": never, "daemon_ready_ms": ready_ms,
         "sample_errors": errors,
+        "step_p50_ms": step_p50(seen),
     })
 }
 
@@ -338,7 +395,10 @@ fn chat_pages_reconnect_to_the_agent_service() {
                     let (mut old, ready) = spawn_daemon(&scratch, &home, &socket);
                     ready.recv_timeout(Duration::from_secs(120)).expect("daemon ready");
                     let live = pages_from(&socket, &chats, pages, Instant::now(), deadline, round);
-                    assert!(live.iter().all(|(_, c)| c.is_some()), "pages did not connect before the update");
+                    assert!(
+                        live.iter().all(|(_, c)| c.is_some()),
+                        "pages did not connect before the update"
+                    );
                     // Each page watches its socket; on close it reconnects (a connection that stayed up:
                     // lostRetryDelay's first wait, then the handshake schedule).
                     let t0 = Instant::now();
@@ -362,7 +422,14 @@ fn chat_pages_reconnect_to_the_agent_service() {
                                 }
                                 let mut jitter = Jitter((round << 32) ^ (n as u64 + 0x51ed) | 1);
                                 std::thread::sleep(jitter.delay(RETRY_FIRST_MS));
-                                dial_until_usable(&socket, &chat, t0, deadline, (round << 40) ^ n as u64).0
+                                dial_until_usable(
+                                    &socket,
+                                    &chat,
+                                    t0,
+                                    deadline,
+                                    (round << 40) ^ n as u64,
+                                )
+                                .0
                             })
                         })
                         .collect();
@@ -389,15 +456,37 @@ fn chat_pages_reconnect_to_the_agent_service() {
     // Per case over every round: medians of the rounds' p50 and p95.
     let mut table = serde_json::Map::new();
     for case in &cases {
-        let mut p50: Vec<u64> = all.iter().filter(|s| s["case"] == *case).map(|s| s["usable_p50_ms"].as_u64().unwrap()).collect();
-        let mut p95: Vec<u64> = all.iter().filter(|s| s["case"] == *case).map(|s| s["usable_p95_ms"].as_u64().unwrap()).collect();
-        let broken: u64 = all.iter().filter(|s| s["case"] == *case).map(|s| s["broken_handshakes"].as_u64().unwrap()).sum();
-        let never: u64 = all.iter().filter(|s| s["case"] == *case).map(|s| s["never_usable"].as_u64().unwrap()).sum();
+        let mut p50: Vec<u64> = all
+            .iter()
+            .filter(|s| s["case"] == *case)
+            .map(|s| s["usable_p50_ms"].as_u64().unwrap())
+            .collect();
+        let mut p95: Vec<u64> = all
+            .iter()
+            .filter(|s| s["case"] == *case)
+            .map(|s| s["usable_p95_ms"].as_u64().unwrap())
+            .collect();
+        let broken: u64 = all
+            .iter()
+            .filter(|s| s["case"] == *case)
+            .map(|s| s["broken_handshakes"].as_u64().unwrap())
+            .sum();
+        let never: u64 = all
+            .iter()
+            .filter(|s| s["case"] == *case)
+            .map(|s| s["never_usable"].as_u64().unwrap())
+            .sum();
         p50.sort_unstable();
         p95.sort_unstable();
-        table.insert((*case).to_owned(), json!({"p50_ms": percentile(&p50, 50.0), "p95_ms": percentile(&p95, 50.0),
-            "broken_handshakes": broken, "never_usable": never}));
+        table.insert(
+            (*case).to_owned(),
+            json!({"p50_ms": percentile(&p50, 50.0), "p95_ms": percentile(&p95, 50.0),
+            "broken_handshakes": broken, "never_usable": never}),
+        );
     }
-    println!("RECONNECT_SUMMARY {}", json!({"pages": pages, "chats": chats_n, "turns": turns, "rounds": rounds, "cases": table}));
+    println!(
+        "RECONNECT_SUMMARY {}",
+        json!({"pages": pages, "chats": chats_n, "turns": turns, "rounds": rounds, "cases": table})
+    );
     drop(dir);
 }
