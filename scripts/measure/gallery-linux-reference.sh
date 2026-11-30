@@ -35,7 +35,8 @@ bunx playwright install webkit > /dev/null
 mkdir -p "$root/artifacts" "$out/render"
 cp "$out/manifest.json" "$out/render/manifest.json"
 status=0
-CMUX_BROWSER_TESTS=1 CMUX_GALLERY_IN_VM=1 bun runner.ts --manifest "$out/manifest.json" --gallery-dir "$out/gallery" \
+# Scale 1: the Mac reference draws on a fleet Mac's 1x virtual screen (its results.json records dpr per case).
+GALLERY_DEVICE_SCALE="${GALLERY_DEVICE_SCALE:-1}" CMUX_BROWSER_TESTS=1 CMUX_GALLERY_IN_VM=1 bun runner.ts --manifest "$out/manifest.json" --gallery-dir "$out/gallery" \
   --output-dir "$out/render" --engines chromium,webkit || status=$?
 fc-match -- -apple-system > "$out/render/font.txt" 2>&1 || true
 tar -czf "$root/artifacts/gallery-linux-reference.tgz" -C "$out" render
