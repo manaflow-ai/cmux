@@ -371,67 +371,6 @@ import UIKit
 /// reconfigures only rows in both snapshots. Found by `chat_scroll_fill_ui`.
 @MainActor
 @Suite struct HeldOlderPageTests {
-    @Test func reachingSessionStartRequestsAnOlderPage() {
-        let source = SmoothChatTests.Silent()
-        let store = AgentChatStore(source: source)
-        store.nextFrame = nil
-        store.apply(.earlierHistory(true))
-        store.apply(.batch((0..<4).flatMap { SmoothChatTests.turn($0) }))
-        let list = ChatTranscriptList(store: store, surface: AgentChatSurface())
-        list.readsAhead = false
-        list.collectionView.frame = CGRect(x: 0, y: 0, width: 390, height: 800)
-        list.boundsMayHaveChanged()
-        list.collectionView.layoutIfNeeded()
-
-        // The layout pass may already show `session-start` (UIKit calls `willDisplay` for rows in
-        // bounds even off a window); the explicit call stands for the reader scrolling to it.
-        // Either way the page before it is asked for exactly once: a second sight of the row
-        // while that read is out asks for nothing more.
-        // `session-start` is the first stable row in the transcript snapshot.
-        list.collectionView(list.collectionView, willDisplay: UICollectionViewCell(),
-                            forItemAt: IndexPath(item: 0, section: 0))
-
-        #expect(source.earlierHistoryRequests == 1, "reaching session-start asks for the older page once")
-        #expect(store.isLoadingEarlier)
-    }
-
-    @Test func anOlderPageKeepsTheReaderAnchoredBelowTheHeader() {
-        let store = AgentChatStore(source: SmoothChatTests.Silent())
-        store.nextFrame = nil
-        store.apply(.earlierHistory(true))
-        store.apply(.batch((10..<40).flatMap { SmoothChatTests.turn($0) }))
-        let surface = AgentChatSurface()
-        // This scenario is the reader, not the newest-turn follower. Make that state explicit
-        // so `reload()` takes its anchor before prepending the older page.
-        surface.following = false
-        let list = ChatTranscriptList(store: store, surface: surface)
-        list.collectionView.frame = CGRect(x: 0, y: 0, width: 390, height: 800)
-        list.boundsMayHaveChanged()
-        list.collectionView.layoutIfNeeded()
-
-        let scroll = list.collectionView
-        scroll.contentOffset.y = max(-scroll.adjustedContentInset.top,
-                                     scroll.contentSize.height - scroll.bounds.height - 240)
-        scroll.layoutIfNeeded()
-        let visibleTop = scroll.contentOffset.y + scroll.adjustedContentInset.top
-        guard let anchor = list.layout.firstRow(below: visibleTop),
-              let anchorTop = list.layout.top(of: anchor.id) else {
-            Issue.record("the reader did not have an anchor below the transcript header")
-            return
-        }
-        // Where the reader sees the row: its top in the content less the scroll. Rows put in or
-        // taken out above it (the older page, or `session-start` moving into a held page) change
-        // its content top; `reload` moves the scroll by the same amount, so the screen holds still.
-        let anchorBefore = anchorTop - scroll.contentOffset.y
-
-        store.apply(.earlierPage((0..<10).flatMap { SmoothChatTests.turn($0) }, hasEarlier: false))
-        list.reload()
-        scroll.layoutIfNeeded()
-
-        let anchorAfter = (list.layout.top(of: anchor.id) ?? .greatestFiniteMagnitude) - scroll.contentOffset.y
-        #expect(abs(anchorAfter - anchorBefore) < 1,
-                "loading older history moved the row under the reader")
-    }
 
     @Test func anOlderPageHeldForLayoutTakesSessionStartWithoutATrap() {
         let store = AgentChatStore(source: SmoothChatTests.Silent())

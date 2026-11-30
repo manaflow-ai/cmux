@@ -64,8 +64,11 @@ capture-scratch/ holds screenshot replay output. No Xcode phase, Package.swift r
 Prototypes/UiLayerHost is the debug UI-shell host: it consumes CmuxNext's CmuxNextUi* library products (Packages/macOS/CmuxNext/Package.swift),
 nothing in the app depends on it, so its Package.swift, Package.resolved and Resources/ are not the app's. The root .node-version* files are
 the Node pin setup-node and scripts/ci read; no app target reads them.
+CmuxNext's app-ffi-pin.json is the release the NEXT app build links its Rust FFI from (the repin bot, after a publish). The library
+itself rides the commit that changed the FFI sources (hot_apply_ffi.py swaps it in from that release, not from this pin), so the repin
+commit changes nothing a running app loads: with its checksum comment line in Package.swift (live_apply.py PIN_LINE) it needs no build.
 '''
-pattern = '^Prototypes/UiLayerHost/|^\.node-version[^/]*$|(^|/)(docs?|plans|research|\.github|tests?|Tests|UITests|scripts|skills|release-notes|schemas|fixtures|bench|benchmarks|tools|build-fleet)(/|$)|^(web|backend|workers|services|images|examples|cmux-tui/relays|evals|dogfood|design|vault|capture-scratch)/|^Native/.+/evals/|^\.gitattributes$|(^|/)ci-target-graph\.json$|-gallery\.html$|(^|/)CHANGELOG|LICENSE|\.gitignore$|\.test\.(ts|tsx)$|\.gallery\.(ts|tsx|css)$|/gallery/'
+pattern = '^Packages/macOS/CmuxNext/app-ffi-pin\.json$|^Prototypes/UiLayerHost/|^\.node-version[^/]*$|(^|/)(docs?|plans|research|\.github|tests?|Tests|UITests|scripts|skills|release-notes|schemas|fixtures|bench|benchmarks|tools|build-fleet)(/|$)|^(web|backend|workers|services|images|examples|cmux-tui/relays|evals|dogfood|design|vault|capture-scratch)/|^Native/.+/evals/|^\.gitattributes$|(^|/)ci-target-graph\.json$|-gallery\.html$|(^|/)CHANGELOG|LICENSE|\.gitignore$|\.test\.(ts|tsx)$|\.gallery\.(ts|tsx|css)$|/gallery/'
 
 [[live_rule]]
 name = "WEB"
@@ -271,19 +274,25 @@ name = "Chat index and transcripts (Rust)"
 paths = ["cmux-tui/crates/cmux-chat-index"]
 situations = ["persisted-format"]
 benches = ["chat-size", "transcript-shifts"]
-tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-chat-index"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-chat-index", "cargo test --manifest-path cmux-tui/Cargo.toml --release -p cmux-chat-index --test scale_stress -- --exact at_scale_budgets"]
 
 [[area]]
 name = "Agent chat transcript (web)"
 paths = ["webviews/src/agent-session"]
 benches = ["webviews/bench/transcript-*.bench.ts", "webviews/bench/chat-*.bench.ts", "webviews/bench/million-event-chat.bench.ts", "snappy", "typing", "pane-resize-drag"]
 tests = ["bash scripts/ci/run-webviews-tests.sh src/agent-session"]
+# A count, not a time (RFD 0225 gap 5): the same verdict on any runner.
+budget = "at 100,000 transcript rows: a streamed token makes at most 4 drawn rows new and reuses every turn before the live one"
+checks = ["cd webviews && bun test test/transcript-rows-at-scale.test.ts"]
 
 [[area]]
 name = "Sidebar chat list (web)"
 paths = ["webviews/src/sidebar"]
 benches = ["webviews/bench/sidebar-chats-*.bench.ts", "webviews/bench/all-chats-list.bench.ts", "webviews/bench/session-*.bench.ts"]
 tests = ["bash scripts/ci/run-webviews-tests.sh src/sidebar"]
+# Counts, not times (RFD 0225 gap 5): the chat lists this sidebar shows, one changed chat draws one row.
+budget = "Sidebar chats at 1,000 rows and All chats: one changed chat draws only its row; a clock minute only the rows whose age moved"
+checks = ["cd webviews && bun test test/sidebar-chats-row-renders.test.tsx", "cd webviews && bun test test/all-chats-row-renders.test.tsx"]
 
 [[area]]
 name = "Sidebar chats page (web)"
@@ -555,7 +564,7 @@ name = "Tab strip and tab names"
 paths = [
   "Packages/macOS/CmuxNext/Sources/CmuxNextTabs",
   "Packages/macOS/CmuxNext/Sources/CmuxNextApp/TabTitleResolver.swift",
-  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/AgentChatTabTitle.swift",
+  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentLanes/AgentChatTabTitle.swift",
   "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/SubagentTabTitles.swift",
   "Packages/macOS/CmuxNext/Sources/CmuxNextActions/ActionRegistry+TabStripMenu.swift",
 ]
@@ -2790,6 +2799,10 @@ tests = ["swift test --package-path Packages/macOS/CmuxUpdater --filter CmuxUpda
 name = "swiftpkg:Prototypes/UiLayerHost"
 paths = ["Prototypes/UiLayerHost/**"]
 tests = ["swift test --package-path Prototypes/UiLayerHost"]
+
+[[unit]]
+name = "swift:UiActionsHost"
+paths = ["Prototypes/UiLayerHost/Sources/UiActionsHost/**"]
 
 [[unit]]
 name = "swift:UiAgentPaneHost"
