@@ -43,7 +43,7 @@ async fn a_long_v1_summary_keeps_required_shapes_without_empty_extra() {
     assert!(extra.get("usageStats").is_none());
     assert!(extra.get("tools").is_none());
     assert!(row.peer_form.is_none());
-    assert_eq!(row.last_activity, session.meta().updated_at);
+    assert_eq!(row.last_activity, session.read_meta(|m| m.updated_at));
 }
 
 #[tokio::test]
