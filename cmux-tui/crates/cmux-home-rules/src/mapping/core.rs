@@ -150,8 +150,9 @@ pub fn part(part: &Part) -> (MessagePart, Option<Value>) {
     (mapped, None)
 }
 
-/// `HomeCoreMapping.reaction`: a tapback this build does not know reads as an emoji.
-pub fn reaction(reaction: &wire::Reaction, identity: Option<&Identity>) -> Reaction {
+/// `HomeCoreMapping.reaction`: a tapback this build does not know reads as an emoji; a reaction
+/// kind it does not know is none.
+pub fn reaction(reaction: &wire::Reaction, identity: Option<&Identity>) -> Option<Reaction> {
     let kind = match &reaction.kind {
         wire::ReactionKind::Tapback(value) if TAPBACK_SET.contains(&value.as_str()) => {
             ReactionKind::Tapback { tapback: value.clone() }
@@ -159,8 +160,13 @@ pub fn reaction(reaction: &wire::Reaction, identity: Option<&Identity>) -> React
         wire::ReactionKind::Tapback(value) | wire::ReactionKind::Emoji(value) => {
             ReactionKind::Emoji { emoji: value.clone() }
         }
+        wire::ReactionKind::Unknown => return None,
     };
-    Reaction { author: author(identity, &reaction.author), part_index: reaction.part_index, kind }
+    Some(Reaction {
+        author: author(identity, &reaction.author),
+        part_index: reaction.part_index,
+        kind,
+    })
 }
 
 const TAPBACK_SET: &[&str] = home::TAPBACKS;
@@ -210,7 +216,7 @@ pub fn message(message: &wire::Message, identity: Option<&Identity>) -> home::Me
         created_at: date_or_past(&message.created_at),
         edited_at: date_opt(message.edited_at.as_ref()),
         retracted_at: date_opt(message.retracted_at.as_ref()),
-        reactions: message.reactions.iter().map(|r| reaction(r, identity)).collect(),
+        reactions: message.reactions.iter().filter_map(|r| reaction(r, identity)).collect(),
         reply_to: message.reply_to.as_ref().map(|reply| PartRef {
             message: reply.message_id.clone(),
             part_index: reply.part_index,

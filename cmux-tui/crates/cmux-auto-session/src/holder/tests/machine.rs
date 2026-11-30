@@ -342,3 +342,25 @@ fn the_person_switches_mean_nothing_on_a_machine() {
         }
     }
 }
+
+/// A newer store's assignment kind decodes to `Unknown`, and a machine away, taking or serving
+/// is left as it was by it (compat rules: readers ignore what they do not know).
+#[test]
+fn an_assignment_kind_this_build_does_not_know_changes_nothing() {
+    let read =
+        |text: &str| serde_json::from_value::<AssignmentKind>(serde_json::json!(text)).unwrap();
+    assert_eq!(read("handoff"), AssignmentKind::Unknown);
+    assert_eq!(read("takeover"), AssignmentKind::Takeover);
+    assert_eq!(read("deliver"), AssignmentKind::Deliver);
+
+    let now = 1_000_000;
+    let away = Chat::new(Side::Machine, now);
+    let (after, effects) = step(away, assigned(AssignmentKind::Unknown, 7), now);
+    assert_eq!(after.state, away.state);
+    assert!(effects.is_empty(), "{effects:?}");
+
+    let running = serving(now);
+    let (after, effects) = step(running, assigned(AssignmentKind::Unknown, 9), now);
+    assert_eq!(after.state, State::Serving { epoch: 2 });
+    assert!(effects.is_empty(), "{effects:?}");
+}

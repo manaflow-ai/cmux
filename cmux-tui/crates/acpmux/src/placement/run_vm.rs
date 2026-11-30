@@ -417,6 +417,8 @@ async fn stream<L: ForkLink>(
                 }
                 out(fd, &data);
             }
+            // A newer fork's frame this build does not know.
+            Frame::Unknown => {}
             Frame::Error(e) => return Err((started, format!("on the fork: {e}"))),
             Frame::Done { exit, patch, tree } => {
                 let patch = base64::engine::general_purpose::STANDARD

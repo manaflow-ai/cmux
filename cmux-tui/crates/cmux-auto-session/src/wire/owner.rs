@@ -63,6 +63,9 @@ pub enum AssignmentKind {
     Create,
     /// Inbox messages arrived while nobody ran the chat.
     Deliver,
+    /// A newer peer's value this build does not know: skipped, never a decode error (compat rules: readers ignore what they do not know).
+    #[serde(other)]
+    Unknown,
 }
 
 impl AssignmentKind {
@@ -74,6 +77,7 @@ impl AssignmentKind {
             AssignmentKind::Takeover => "takeover",
             AssignmentKind::Create => "create",
             AssignmentKind::Deliver => "deliver",
+            AssignmentKind::Unknown => "unknown",
         }
     }
 }

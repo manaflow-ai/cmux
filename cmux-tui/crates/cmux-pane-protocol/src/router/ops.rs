@@ -16,6 +16,10 @@ pub enum EndpointKind {
     Ws,
     /// `path` is an absolute unix socket path.
     Unix,
+    /// A newer peer's value this build does not know: skipped, never a decode error (compat rules: readers ignore what they do not know).
+    #[serde(other)]
+    #[schemars(skip)]
+    Unknown,
 }
 
 /// How a page or peer reaches a provider directly.
@@ -269,5 +273,19 @@ crate::pane_op! {
         params: PagesListParams, result: PagesListResult,
         errors: [],
         mcp: Never,
+    }
+}
+
+#[cfg(test)]
+mod compat_tests {
+    use super::*;
+
+    /// A newer app's transport decodes to `Unknown`; known ones still decode.
+    #[test]
+    fn a_newer_endpoint_kind_decodes_to_unknown() {
+        let read = |t: &str| serde_json::from_value::<EndpointKind>(serde_json::json!(t)).unwrap();
+        assert_eq!(read("quic"), EndpointKind::Unknown);
+        assert_eq!(read("ws"), EndpointKind::Ws);
+        assert_eq!(read("unix"), EndpointKind::Unix);
     }
 }

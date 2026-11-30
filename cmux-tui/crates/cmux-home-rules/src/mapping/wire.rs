@@ -218,12 +218,48 @@ impl Serialize for Part {
     }
 }
 
-/// `ConversationReactionKind`: `{"tapback": ...}` or `{"emoji": ...}`.
+/// `ConversationReactionKind`: `{"tapback": ...}` or `{"emoji": ...}`. A newer peer's kind
+/// (`{"sticker": ...}`) reads as [`ReactionKind::Unknown`], never failing its message.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case", remote = "Self")]
 pub enum ReactionKind {
     Tapback(String),
     Emoji(String),
+    /// A newer peer's value this build does not know: skipped, never a decode error (compat rules: readers ignore what they do not know).
+    #[serde(other)]
+    Unknown,
+}
+
+impl Serialize for ReactionKind {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        ReactionKind::serialize(self, s)
+    }
+}
+
+impl<'de> Deserialize<'de> for ReactionKind {
+    /// The derived reader, except that a one-key object whose key is no kind this build knows
+    /// is [`ReactionKind::Unknown`]: `#[serde(other)]` alone takes only a unit (`"sticker"`).
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let value = Value::deserialize(d)?;
+        let tag = match &value {
+            Value::Object(map) if map.len() == 1 => map.keys().next().cloned(),
+            _ => None,
+        };
+        match ReactionKind::deserialize(value) {
+            Ok(kind) => Ok(kind),
+            Err(_)
+                if tag.is_some_and(|tag| {
+                    matches!(
+                        ReactionKind::deserialize(Value::String(tag)),
+                        Ok(ReactionKind::Unknown)
+                    )
+                }) =>
+            {
+                Ok(ReactionKind::Unknown)
+            }
+            Err(e) => Err(serde::de::Error::custom(e)),
+        }
+    }
 }
 
 /// `ConversationReaction`.
@@ -391,4 +427,28 @@ pub struct InboxEntry {
 
 fn group_kind() -> String {
     "group".into()
+}
+
+#[cfg(test)]
+mod compat_tests {
+    use super::*;
+    use serde_json::json;
+
+    /// A newer peer's reaction kind decodes to `Unknown` and its message still reads; known
+    /// kinds still decode and encode as before (compat rules: readers ignore what they do not know).
+    #[test]
+    fn a_newer_reaction_kind_decodes_to_unknown() {
+        let read = |v: Value| serde_json::from_value::<ReactionKind>(v).unwrap();
+        assert_eq!(read(json!({"sticker": "s1"})), ReactionKind::Unknown);
+        assert_eq!(read(json!("sticker")), ReactionKind::Unknown);
+        assert_eq!(read(json!({"emoji": "x"})), ReactionKind::Emoji("x".into()));
+        assert_eq!(read(json!({"tapback": "love"})), ReactionKind::Tapback("love".into()));
+        let reaction: Reaction =
+            serde_json::from_value(json!({"author": "a", "kind": {"sticker": "s"}})).unwrap();
+        assert_eq!(reaction.kind, ReactionKind::Unknown);
+        assert_eq!(
+            serde_json::to_value(ReactionKind::Emoji("x".into())).unwrap(),
+            json!({"emoji": "x"})
+        );
+    }
 }

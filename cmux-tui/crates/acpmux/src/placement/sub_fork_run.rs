@@ -113,7 +113,7 @@ impl<L: ForkLink> SubRun for ForkRunner<L> {
             // A line that is not a frame (a login banner) is not the job's.
             let Ok(frame) = serde_json::from_str::<Frame>(line.trim_end()) else { continue };
             match frame {
-                Frame::Base(_) | Frame::Bytes { .. } => {}
+                Frame::Base(_) | Frame::Bytes { .. } | Frame::Unknown => {}
                 Frame::Out(text) => {
                     first_output_ms.get_or_insert(began.elapsed().as_millis() as u64);
                     if let Some(show) = &self.on_output {

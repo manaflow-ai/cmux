@@ -86,6 +86,10 @@ pub enum Frame {
     },
     /// The job could not run (a sync patch that did not apply, no git, no harness).
     Error(String),
+    /// A newer fork's frame this build does not know: skipped by the reader, never an error
+    /// (compat rules: readers ignore what they do not know).
+    #[serde(other)]
+    Unknown,
 }
 
 impl Frame {
@@ -93,5 +97,21 @@ impl Frame {
         let mut line = serde_json::to_string(self).unwrap_or_default();
         line.push('\n');
         line
+    }
+}
+
+#[cfg(test)]
+mod compat_tests {
+    use super::*;
+
+    /// A newer fork's frame decodes to `Unknown` (skipped by the reader); known frames still
+    /// decode.
+    #[test]
+    fn a_newer_forks_frame_decodes_to_unknown() {
+        assert_eq!(serde_json::from_str::<Frame>(r#""heartbeat""#).unwrap(), Frame::Unknown);
+        assert_eq!(
+            serde_json::from_str::<Frame>(r#"{"out":"hi"}"#).unwrap(),
+            Frame::Out("hi".into())
+        );
     }
 }

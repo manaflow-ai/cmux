@@ -133,6 +133,9 @@ pub enum GuestResponse {
     Error {
         message: String,
     },
+    /// A newer peer's value this build does not know: skipped, never a decode error (compat rules: readers ignore what they do not know).
+    #[serde(other)]
+    Unknown,
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)] // serde's skip_serializing_if passes a reference
@@ -273,6 +276,18 @@ pub fn frame_len(prefix: [u8; 4], max: usize) -> io::Result<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A newer guest's result decodes to `Unknown`, never failing the call's frame; known
+    /// results still decode (compat rules: readers ignore what they do not know).
+    #[test]
+    fn a_newer_guests_result_decodes_to_unknown() {
+        let unknown: GuestResponse =
+            serde_json::from_str(r#"{"result":"snapshot","id":"s1"}"#).unwrap();
+        assert_eq!(unknown, GuestResponse::Unknown);
+        let pong: GuestResponse =
+            serde_json::from_str(r#"{"result":"pong","uptime_ms":5}"#).unwrap();
+        assert_eq!(pong, GuestResponse::Pong { uptime_ms: 5 });
+    }
 
     #[test]
     fn frame_round_trip() {
