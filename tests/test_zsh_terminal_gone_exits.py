@@ -54,6 +54,19 @@ class ZshTerminalGone(unittest.TestCase):
             os.close(master)
         self.assertIn("after-hook", done.stdout, done)
 
+    def test_hooks_run_while_startup_holds_stdin_on_dev_null(self) -> None:
+        # Powerlevel10k's instant prompt points stdin at /dev/null until its own precmd
+        # hook, which runs after _cmux_precmd, while $TTY is still a live terminal (#69892).
+        master, slave = pty.openpty()
+        try:
+            for hook in ("_cmux_precmd", "_cmux_preexec 'ls'"):
+                with self.subTest(hook=hook):
+                    done = self.run_hook(hook, tty=os.ttyname(slave), stdin=subprocess.DEVNULL)
+                    self.assertIn("after-hook", done.stdout, done)
+        finally:
+            os.close(slave)
+            os.close(master)
+
     def test_last_status_is_read_before_the_guard(self) -> None:
         body = INTEGRATION.read_text(encoding="utf-8")
         start = body.index("_cmux_precmd() {\n")
