@@ -5966,7 +5966,11 @@ def test_macos_jobs_use_lane_specific_xcode_pin_vars() -> None:
     # pull-request lane, where
     # seed-derived-data.yml builds the seed admission adopts
     # (tests/test_seed_derived_data.py evaluates both against the seeder).
+    # #67486 moved compile admission to the macOS 26 pool outright, so its pin
+    # takes the macOS 26 Xcode without the macos_15 pool's failover test.
     admission_pin = PR_LANE_XCODE_PIN.replace(
+        "endsWith(fromJSON(vars.RUNNER_POOLS).macos_15, 'vcpu-macos-26') && ", "",
+    ).replace(
         "github.event_name == 'pull_request'",
         "(github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch')",
         1,
