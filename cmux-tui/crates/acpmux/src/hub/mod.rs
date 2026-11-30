@@ -1424,7 +1424,7 @@ pub struct Hub {
     /// start: by harness, the profile key it was probed under and the list. Each fills
     /// `model_lists`, stale, for a profile with the same key until its probe answers
     /// (`model_probe.rs`).
-    pub(super) acp_cached: StdMutex<HashMap<String, (String, Vec<(String, String)>)>>,
+    pub(super) acp_cached: StdMutex<HashMap<String, crate::live_models::AcpCachedEntry>>,
     /// What each ACP harness's startup probe's `session/new` answered about a new chat's choices,
     /// by profile name: its `modes` and `configOptions`, as sent. A `_acpmux/harnesses` row's
     /// `reported` falls back to it until a chat of the harness reports (`start_mode.rs`).
@@ -1439,6 +1439,10 @@ pub struct Hub {
     pub(super) live_ages: StdMutex<live_ages::LiveAges>,
     /// A check of the live lists' programs is running (`revalidate_live_models`): one at a time.
     pub(super) live_binary_check: std::sync::atomic::AtomicBool,
+    /// When each ACP list's probe last started (`hub/live_ages.rs`): a read probes an old one again.
+    pub(super) acp_ages: StdMutex<live_ages::LiveAges>,
+    /// A check of the ACP lists' binaries and auth files is running (`revalidate_acp_models`): one at a time.
+    pub(super) acp_fingerprint_check: std::sync::atomic::AtomicBool,
     /// (harness, model) pairs whose backend refused them, with its message (model_availability.rs).
     pub(super) refused_models: StdMutex<HashMap<(String, String), String>>,
     /// False while the daemon finishes startup work (login environment,
@@ -2044,6 +2048,8 @@ impl Hub {
             live_rechecks: StdMutex::new(HashMap::new()),
             live_ages: StdMutex::new(live_ages::LiveAges::default()),
             live_binary_check: std::sync::atomic::AtomicBool::new(false),
+            acp_ages: StdMutex::new(live_ages::LiveAges::default()),
+            acp_fingerprint_check: std::sync::atomic::AtomicBool::new(false),
             refused_models: StdMutex::new(HashMap::new()),
             startup_ready: tokio::sync::watch::channel(true).0,
             kept_list_probes: tokio::sync::watch::channel(true).0,
