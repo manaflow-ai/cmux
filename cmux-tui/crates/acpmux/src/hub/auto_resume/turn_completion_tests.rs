@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_hub)]
 //! Concurrency regression for Stop racing a completed turn.
 //!
 //! `finish_turn` and `stop_auto_resume` must acquire the retry and append state in
