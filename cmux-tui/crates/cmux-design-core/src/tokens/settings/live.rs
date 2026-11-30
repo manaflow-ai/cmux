@@ -354,3 +354,34 @@ pub fn change_effects(key: &str, old: &Value, new: &Value, state: &Value) -> Vec
         _ => vec![],
     }
 }
+
+/// `MetricTunable.value` (MetricTunables.swift:23): the Debug Settings override, else
+/// `Metrics.pick` at the live density and overrides, times the interface scale.
+pub fn metric_value(
+    metric: &super::tunables::MetricTunable,
+    tokens: &DensityTokens,
+    live: &super::tunables::Live,
+    debug_override: Option<f64>,
+    interface_scale: f64,
+) -> f64 {
+    crate::tokens::metrics::scale(
+        debug_override.unwrap_or_else(|| metric.default_value(tokens, live)),
+        interface_scale,
+    )
+}
+
+/// `MetricTunable.explicitValue` (MetricTunables.swift:27-30): the Debug Settings override, else
+/// the `appearance.metrics.*` override (`key`), else the density's own `tokens[name]`, scaled;
+/// none when the metric follows the density's compact and comfortable pair.
+pub fn metric_explicit_value(
+    metric: &super::tunables::MetricTunable,
+    tokens: &DensityTokens,
+    live: &super::tunables::Live,
+    debug_override: Option<f64>,
+    interface_scale: f64,
+) -> Option<f64> {
+    debug_override
+        .or_else(|| metric.key.and_then(|k| live.overrides.get(k).copied()))
+        .or_else(|| tokens.token(metric.name))
+        .map(|v| crate::tokens::metrics::scale(v, interface_scale))
+}

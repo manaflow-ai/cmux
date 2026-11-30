@@ -8,7 +8,8 @@
 //! `settings_updated_card_modes`, `settings_border_width`, `settings_type_scale`,
 //! `settings_typography` (alias `type_scale`), `settings_format_g`, `settings_swift_double`,
 //! `settings_density_family`, `settings_density_for_family`, `settings_available_densities`,
-//! `settings_density_by_id`, `settings_derived`, `settings_borders`, `settings_change_effects`.
+//! `settings_density_by_id`, `settings_derived`, `settings_borders`, `settings_change_effects`,
+//! `settings_metric_value`.
 //! Live values (density, overrides, zoom) come in the request.
 
 pub mod defaults;
@@ -125,6 +126,27 @@ struct TypographyRequest {
     /// The interface scale while Interface Size is on, else 1.
     #[serde(default = "one")]
     interface_scale: f64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MetricValueRequest {
+    key: String,
+    #[serde(flatten)]
+    density: DensityInput,
+    #[serde(flatten)]
+    live: tunables::Live,
+    #[serde(default, rename = "override")]
+    debug_override: Option<f64>,
+    #[serde(default = "one")]
+    interface_scale: f64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MetricValueReply {
+    value: f64,
+    explicit_value: Option<f64>,
 }
 
 #[derive(Deserialize)]
@@ -363,6 +385,25 @@ pub fn call(name: &str, request: &Value) -> OpResult {
                 borders: b,
                 width: r.width.map(|w| b.width(w)),
                 alpha: r.alpha.map(|a| b.alpha(a)),
+            })
+        }
+        // {key: metric name, density|tokens, ...live, override?, interfaceScale?} -> {value, explicitValue}
+        "settings_metric_value" => {
+            let r: MetricValueRequest = parse(request)?;
+            let metric = tunables::METRICS
+                .iter()
+                .find(|m| m.name == r.key)
+                .ok_or_else(|| OpError::Invalid(format!("unknown metric {}", r.key)))?;
+            let tokens = r.density.resolve();
+            reply(&MetricValueReply {
+                value: live::metric_value(metric, &tokens, &r.live, r.debug_override, r.interface_scale),
+                explicit_value: live::metric_explicit_value(
+                    metric,
+                    &tokens,
+                    &r.live,
+                    r.debug_override,
+                    r.interface_scale,
+                ),
             })
         }
         // {key, old, new, state?} -> the didSet's effects, in order
