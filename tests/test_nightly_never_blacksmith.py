@@ -51,9 +51,6 @@ OWNED_OUTPUTS = {
     "needs.pick-nightly-build-runner.outputs.helper", "needs.pick-nightly-build-runner.outputs.dedicated",
     "needs.pick-nightly-sign-runner.outputs.owned", "needs.pick-nightly-sign-runner.outputs.sign_owned",
     "needs.pick-nightly-sign-runner.outputs.sign_owned_pool",
-    # nightly_next_signer_pick.py guest_pin_for: the picked signer Mac's own compile guest
-    # (glaeda-trusted-next-compile-guest plus glaeda-host-<mac>-compile-guest), or "" (nightly-next-prebuild, #66768).
-    "needs.pick-nightly-next-signer.outputs.guest_pin",
 }
 OWNED_LABEL = '["glaeda-nightly-only-m4pro","glaeda-runner-cmux15-glaeda-nightly-only-3"]'
 # Outputs read as conditions, with the values they take.

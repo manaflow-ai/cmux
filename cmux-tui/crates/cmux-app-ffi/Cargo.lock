@@ -514,7 +514,6 @@ dependencies = [
  "plist",
  "serde",
  "serde_json",
- "unicode-segmentation",
 ]
 
 [[package]]
@@ -836,7 +835,7 @@ dependencies = [
 name = "cmux-screen-stream"
 version = "0.1.0"
 dependencies = [
- "cmux-rd-screen",
+ "base64",
  "serde",
  "serde_json",
 ]

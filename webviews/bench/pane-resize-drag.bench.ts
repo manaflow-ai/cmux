@@ -565,8 +565,6 @@ try {
         page.setDefaultTimeout(180_000);
         try {
           await gotoBenchPage(page, served);
-          // DRAG_BENCH_CSS: extra CSS for an A/B of one style's cost (e.g. hide the minimap), same harness.
-          if (process.env.DRAG_BENCH_CSS) await page.addStyleTag({ content: process.env.DRAG_BENCH_CSS });
           if (!reactChecked) {
             await requireProductionReact(page, { dev: DEV });
             reactChecked = true;
@@ -582,79 +580,6 @@ try {
           const shaped = await page.evaluate(() =>
             (window as unknown as { __shapedRows: () => number }).__shapedRows(),
           );
-          if (process.env.DRAG_BENCH_PROBE) {
-            // Local probe: DOM counts by region and a forced style+layout per width step, with each
-            // region hidden in turn, interleaved per step so host load hits every arm alike.
-            const probe = await page.evaluate(
-              (hides: string[]) => {
-                const root = document.getElementById("root")!;
-                const count = (sel: string) =>
-                  [...document.querySelectorAll(sel)].reduce((n, el) => n + el.getElementsByTagName("*").length + 1, 0);
-                const counts: Record<string, number> = { all: document.getElementsByTagName("*").length };
-                const scroller = document.querySelector(".acpmux-scroll")!.getBoundingClientRect();
-                const rowsNow = [...document.querySelectorAll<HTMLElement>("article[data-row-id]")];
-                let onScreen = 0;
-                for (const row of rowsNow) {
-                  const box = row.getBoundingClientRect();
-                  const seen = box.bottom > scroller.top && box.top < scroller.bottom;
-                  if (seen) onScreen += 1;
-                  else row.setAttribute("data-probe-off", "");
-                }
-                Object.assign(counts, {
-                  rows_mounted: rowsNow.length,
-                  rows_on_screen: onScreen,
-                  ticks: document.querySelectorAll(".acpmux-minimap__tick").length,
-                });
-                for (const sel of hides) if (!sel.includes("{")) counts[sel] = count(sel);
-                // Size containers (a query container restyles its subtree when its width changes).
-                const containers: string[] = [];
-                for (const el of document.querySelectorAll<HTMLElement>("*")) {
-                  const cs = getComputedStyle(el);
-                  if (cs.containerType && cs.containerType !== "normal")
-                    containers.push(
-                      `${el.tagName.toLowerCase()}.${[...el.classList].join(".")}[${cs.containerType}${cs.containerName && cs.containerName !== "none" ? " " + cs.containerName : ""}] n=${el.getElementsByTagName("*").length}`,
-                    );
-                }
-                (counts as Record<string, unknown>).containers = containers;
-                const arms = ["control", ...hides];
-                const ms: Record<string, number[]> = Object.fromEntries(arms.map((a) => [a, []]));
-                const st: Record<string, number[]> = Object.fromEntries(arms.map((a) => [a, []]));
-                const deep = document.querySelector(".acpmux-scroll") as HTMLElement;
-                const style = document.createElement("style");
-                document.head.append(style);
-                let w = 900;
-                for (let step = 0; step < 120; step += 1)
-                  for (const arm of arms) {
-                    style.textContent =
-                      arm === "control" ? "" : arm.includes("{") ? arm : `${arm}{display:none!important}`;
-                    root.style.width = `${(w = w === 900 ? 640 : 900)}px`;
-                    void root.offsetHeight; // style for the arm, outside the timing
-                    root.style.width = `${(w = w === 900 ? 640 : 900) - 7}px`;
-                    const t0 = performance.now();
-                    void getComputedStyle(deep).color; // style only
-                    const t1 = performance.now();
-                    void document.body.offsetHeight;
-                    st[arm]!.push(t1 - t0);
-                    ms[arm]!.push(performance.now() - t0);
-                  }
-                style.remove();
-                const pct = (xs: number[], q: number) =>
-                  [...xs].sort((a, b) => a - b)[Math.floor(q * (xs.length - 1))]!;
-                return {
-                  counts,
-                  layout: Object.fromEntries(
-                    arms.map((a) => [
-                      a,
-                      { p50: pct(ms[a]!, 0.5), p95: pct(ms[a]!, 0.95), style_p50: pct(st[a]!, 0.5) },
-                    ]),
-                  ),
-                };
-              },
-              (process.env.DRAG_BENCH_PROBE || "").split("|").filter(Boolean),
-            );
-            console.log(`PROBE ${engineName} t${turns} ${JSON.stringify(probe)}`);
-            if (process.env.DRAG_BENCH_PROBE_ONLY) continue;
-          }
           await drag(page, false); // warm-up, not reported
           const runs: DragRun[] = [];
           for (let round = 0; round < ROUNDS; round += 1) runs.push(await drag(page, false));

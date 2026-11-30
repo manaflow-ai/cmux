@@ -1183,7 +1183,6 @@
       "packages": [],
       "reads": [
         "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Control/AppControl.swift",
-        "cmux-tui/crates/cmux-tui/src/cli/app.rs",
         "cmux-tui/spec/"
       ]
     },
@@ -2820,12 +2819,6 @@
     "StringCatalogsPlugin": {
       "kind": "plugin",
       "path": "Packages/macOS/CmuxNext/Plugins/StringCatalogsPlugin",
-      "targets": [],
-      "packages": []
-    },
-    "WindowRulesWireTypesPlugin": {
-      "kind": "plugin",
-      "path": "Packages/macOS/CmuxNext/Plugins/WindowRulesWireTypesPlugin",
       "targets": [],
       "packages": []
     }

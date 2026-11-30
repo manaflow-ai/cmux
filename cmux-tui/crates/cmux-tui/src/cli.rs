@@ -65,7 +65,6 @@ mod capability_cache;
 mod cloud_host_call;
 #[cfg(unix)]
 mod device_login;
-mod engine_verbs;
 #[cfg(unix)]
 mod fs_stranded;
 #[cfg(unix)]
@@ -795,9 +794,13 @@ pub(crate) fn early_usage_error(args: &[String], message: &str) -> i32 {
 /// acpmux's (`--json` is a global clap option there).
 /// `agent` is not one of them: its verbs acpmux runs (agent_engine_requested, agent_acp_scope_args) take
 /// `--json` after the scope, and its app verbs (`agent list`, `agent open`) read the cmux global one where it is.
-const JSON_AFTER_SCOPE: &[&str] = &["acp", "harness", "chats", "board", "care"];
+const JSON_AFTER_SCOPE: &[&str] = &["acp", "harness", "chats", "board", "care", "send", "inbox"];
 
-pub(crate) use engine_verbs::TOP_LEVEL_ENGINE_VERBS;
+/// Session-engine verbs that also answer as a plain top-level `cmux` word: `cmux send` is
+/// `cmux agent send` and `cmux inbox` is the engine's team inbox, one command grammar under
+/// both names (Leo, 2026-11-25: "start renaming more things out of acpmu and into just plain
+/// cmux"). A word here must not be a cmux scope or app verb; `cli_tests` checks it.
+pub(crate) const TOP_LEVEL_ENGINE_VERBS: &[&str] = &["send", "inbox"];
 
 /// `cmux --json <scope> …` for a scope `main` routes by its first word: the
 /// leading `--json` moves to just after the scope word (to the end for `host`
@@ -830,9 +833,7 @@ pub(crate) fn hoist_leading_json(args: &mut Vec<String>) {
         let end = args.iter().position(|w| w == "--").unwrap_or(args.len());
         args.insert(end, "--json".to_owned());
     } else if only_json
-        && (JSON_AFTER_SCOPE.contains(&scope.as_str())
-            || TOP_LEVEL_ENGINE_VERBS.contains(&scope.as_str())
-            || agent_runs_in_acpmux(rest))
+        && (JSON_AFTER_SCOPE.contains(&scope.as_str()) || agent_runs_in_acpmux(rest))
     {
         // acpmux's global `--json`, right after the scope word: never after a verb whose
         // trailing words are another program's (`acp gh pr list`).

@@ -138,9 +138,9 @@ path = "tests/test_ios_sim_create.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ios_sim_linux_effects.py"
+path = "tests/test_ios_sim_warm_dd.py"
 lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ios_sim_linux_effects.py"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ios_sim_warm_dd.py"
 
 [[test]]
 path = "tests/test_ios_sim_logic_xctestrun.py"
@@ -148,17 +148,8 @@ lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ios_sim_logic_xctestrun.py"
 
 [[test]]
-path = "tests/test_ios_sim_one_build.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_ios_sim_runtime.py"
 lane = "linux-guard"
-
-[[test]]
-path = "tests/test_ios_sim_warm_dd.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ios_sim_warm_dd.py"
 
 [[test]]
 path = "tests/test_ios_snappy.py"
@@ -204,3 +195,8 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ios_workflow_dispatch_ref.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ios_sim_linux_effects.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ios_sim_linux_effects.py"
