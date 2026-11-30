@@ -303,7 +303,7 @@ src/pages/onboarding/walkArms.tsx	1
 src/pages/onboarding/walkLook.tsx	1
 src/pages/passwords/PasswordsPage.tsx	1
 src/pages/server-cards/server/ServerViews.tsx	7
-src/pages/settings/components/AccountsSection.tsx	5
+src/pages/settings/components/AccountsSection.tsx	4
 src/pages/settings/components/AccountsTeams.tsx	6
 src/pages/settings/components/AgentHarnesses.tsx	3
 src/pages/settings/components/AgentHooksSection.tsx	3
