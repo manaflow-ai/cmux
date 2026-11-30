@@ -165,7 +165,10 @@ fn account_home(family: &str, env: &BTreeMap<String, String>) -> Option<PathBuf>
 fn signs_in_by_store(family: &str) -> Option<crate::agent_login::Agent> {
     use crate::agent_login::Agent;
     Agent::parse(login_family(family)).filter(|a| {
-        matches!(a, Agent::Gemini | Agent::Antigravity | Agent::Grok | Agent::Cursor | Agent::OpenCode)
+        matches!(
+            a,
+            Agent::Gemini | Agent::Antigravity | Agent::Grok | Agent::Cursor | Agent::OpenCode
+        )
     })
 }
 
@@ -838,6 +841,6 @@ fn target_home(
     picked.and_then(|(r, _)| r.file.account_home.as_ref().map(PathBuf::from)).or(pinned)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "session_auth_tests.rs"]
 mod tests;

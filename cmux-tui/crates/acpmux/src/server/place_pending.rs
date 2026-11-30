@@ -106,6 +106,6 @@ pub(super) fn all() -> Vec<Pending> {
     out
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "place_pending_tests.rs"]
 mod tests;

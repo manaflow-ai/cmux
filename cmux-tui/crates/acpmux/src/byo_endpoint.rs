@@ -145,6 +145,14 @@ impl Kind {
         }
     }
 
+    /// The machine harness that speaks this endpoint protocol.
+    pub(crate) fn harness(self) -> &'static str {
+        match self {
+            Self::Anthropic => "claude",
+            Self::OpenAi => "opencode",
+        }
+    }
+
     /// The env key that holds the key (what `secret set` takes).
     pub fn secret_key(self) -> &'static str {
         match self {
@@ -1096,10 +1104,10 @@ pub(crate) fn clears(name: &str, profile_env: &BTreeMap<String, String>) -> bool
         && (name == OPENAI_KEY_ENV || (kind == Kind::Anthropic && cleared(name)))
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_rest, unix))]
 #[path = "byo_endpoint_tests.rs"]
 mod tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "byo_endpoint_opencode_config_tests.rs"]
 mod opencode_config_tests;
