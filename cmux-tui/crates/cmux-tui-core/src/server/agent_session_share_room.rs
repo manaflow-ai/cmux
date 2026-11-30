@@ -42,7 +42,7 @@ mod fork;
 
 #[path = "agent_session_share_room_start.rs"]
 mod start;
-pub(super) use start::name_app_in_invites;
+pub(in crate::server) use start::name_app_in_invites;
 pub use start::{set_link_share_app_scheme, start_link_share_bridge};
 
 type Ws =

@@ -10,7 +10,7 @@ use crate::mux::Mux;
 
 /// Names the build in every `invite_url` of an answer (an invite's, and each listed share's), the way a link's
 /// `url` does, so an invite made by a DEV, tagged or RC build opens in that build.
-pub(super) fn name_app_in_invites(answer: &mut Value, app_query: &str) {
+pub(in crate::server) fn name_app_in_invites(answer: &mut Value, app_query: &str) {
     if app_query.is_empty() {
         return;
     }
