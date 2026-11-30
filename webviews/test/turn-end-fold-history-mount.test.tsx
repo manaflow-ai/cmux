@@ -10,6 +10,7 @@ import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
 import { teardownDom } from "./support/domTeardown";
+import { actTurn, until } from "./support/until";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
@@ -101,10 +102,17 @@ test("a turn's fold builds no row above the view that the commit before it had n
     });
   const mounted = () =>
     new Set([...host.querySelectorAll<HTMLElement>(".acpmux-row[data-row-id]")].map((node) => node.dataset.rowId!));
-  const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 200)));
   try {
     await render([...history, prompt, ...steps], true);
-    await settle();
+    // Settled: the mount has stopped growing for a few turns (the history a frame lets in, 8 a frame).
+    let last = -1;
+    let quiet = 0;
+    await until(() => {
+      const size = mounted().size;
+      quiet = size === last && mounted().has("note-39") ? quiet + 1 : 0;
+      last = size;
+      return quiet >= 5;
+    }, actTurn);
     const before = mounted();
     expect(before.has("note-39")).toBe(true);
     // The fold: the turn's notes go, its summary comes.
@@ -118,10 +126,12 @@ test("a turn's fold builds no row above the view that the commit before it had n
     // The history rows the stack's shrink brought into reach above the view: at most a frame's few in
     // the fold's commit, give or take the row at the view's edge (48 before).
     expect(entered.length).toBeLessThanOrEqual(10);
-    // They are a frame later, there to scroll up into.
-    await settle();
-    const later = [...mounted()].filter((id) => !before.has(id) && id.startsWith("reply-"));
-    expect(later.length).toBeGreaterThan(8);
+    // They are a frame later, there to scroll up into. The history the first followed frame let in
+    // mounted in full, so what the fold reaches past it is the few replies the shrink uncovers.
+    const laterReplies = () => [...mounted()].filter((id) => !before.has(id) && id.startsWith("reply-"));
+    await until(() => laterReplies().length > 2, actTurn);
+    const later = laterReplies();
+    expect(later.length).toBeGreaterThan(2);
   } finally {
     await act(async () => root.unmount());
     host.remove();
