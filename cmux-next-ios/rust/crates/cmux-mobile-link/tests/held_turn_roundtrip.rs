@@ -105,7 +105,8 @@ impl Mac {
         let mac_options = DialOptions { include_loopback: true, timeout: WAIT, ..DialOptions::default() };
         tokio::spawn(async move {
             while let Some(session) = mac.next_session().await {
-                // struct-literal-ok: three fields, as the other answering Macs in tests/ (the gate reads the opening line)
+                // three fields, as the other answering Macs in tests/; the gate reads the opening line
+                #[rustfmt::skip]
                 let events = SessionEvents { // struct-literal-ok
                     backend: mac.events(),
                     session_id: session.first.session_id.clone(),

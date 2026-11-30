@@ -2474,7 +2474,8 @@ mod redial_tests {
                 if !answers.load(std::sync::atomic::Ordering::Relaxed) {
                     continue;
                 }
-                // struct-literal-ok: three fields, as the other answering Macs in tests/ (the gate reads the opening line)
+                // three fields, as the other answering Macs in tests/; the gate reads the opening line
+                #[rustfmt::skip]
                 let events = cmux_mobile_link::dial::SessionEvents { // struct-literal-ok
                     backend: serving.events(),
                     session_id: session.first.session_id.clone(),
