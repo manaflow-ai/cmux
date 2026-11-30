@@ -224,6 +224,8 @@ test("a send whose way there failed goes again by itself; a refusal that would r
     { error: "WebSocket is not open: readyState 3 (CLOSED)" },
     { code: "-32000", reason: "provider.overloaded" },
     { code: "rate_limit_exceeded" },
+    // acpmux ran out of time preparing it (rpc.rs `deadline_exceeded`, retryable): ask-c3692de0ef.
+    { reason: "deadline_exceeded", error: "agent_messages::person_prompt did not finish within 4.917173084s" },
   ])
     expect(sendRetriesItself(fields), JSON.stringify(fields)).toBe(true);
   for (const fields of [
