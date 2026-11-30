@@ -76,7 +76,7 @@ jobs:
         with:
           name: cmux-vmd-bins
           path: vmd-bins/
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           if-no-files-found: error
 
   publish:
@@ -190,4 +190,4 @@ jobs:
             vmd-host-out/manifest.json
             vmd-host-out/latest.json
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
