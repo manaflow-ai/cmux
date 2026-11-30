@@ -48,6 +48,6 @@ button.acpmux-managed-name:hover{text-decoration:underline}
 .acpmux-managed-card-field{padding:0 var(--grid-half-step) var(--ds-space-3);color:var(--agent-muted);font-size:var(--text-body)}
 .acpmux-managed-card-bar{display:flex;align-items:center;gap:4px}
 .acpmux-managed-card-spacer{flex:1}
-.acpmux-managed-card-chip{display:inline-flex;align-items:center;gap:var(--ds-space-1);height:var(--ds-control-compact);padding:0 var(--ds-space-2);border-radius:var(--inner);background:color-mix(in srgb,var(--agent-text) 6%,transparent);color:var(--agent-text);font-size:12.5px}
+.acpmux-managed-card-chip{display:inline-flex;align-items:center;gap:var(--ds-space-1);height:var(--ds-control-compact);padding:0 var(--ds-space-2);border-radius:var(--inner);background:color-mix(in srgb,var(--agent-text) 6%,transparent);color:var(--agent-text);font-size:var(--text-detail)}
 .acpmux-managed-card-round{display:inline-grid;place-items:center;width:var(--ds-control-compact);height:var(--ds-control-compact);border-radius:50%;color:var(--agent-muted)} /* radius-allow: round, as the one card's +, mic and Send are */
 .acpmux-managed-card-send{background:var(--agent-text);color:var(--cmux-surface-solid,var(--acpmux-base))}
