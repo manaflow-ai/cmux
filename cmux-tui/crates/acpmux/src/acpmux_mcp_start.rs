@@ -322,6 +322,12 @@ async fn run_cli(
     // daemon's gateway it is the request's scope, which a child does not inherit.
     let mut command = me.process_command(argv);
     command.envs(crate::tool_env::scoped());
+    // In the chat's folder, as its own shell's `acpmux` runs: in the daemon's gateway the
+    // process folder is the daemon's state directory, which a `new` with no folder took as its
+    // own (sessions in `~/.acpmux`, a trust card for it).
+    if let Some(dir) = crate::tool_env::caller_cwd() {
+        command.current_dir(dir);
+    }
     run_bounded_telling(command, "acpmux", argv, stdin, wait, late).await
 }
 
