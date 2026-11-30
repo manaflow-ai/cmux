@@ -40,6 +40,7 @@ check "a miss is not fatal" '[[ $rc == 0 ]]'
 
 : > "$log"; CARGO_HOME="$work/runner-cargo" CMUX_CLIPPY_SEED_CARGO_HOME="$work/fleet-cargo" bash "$work/repo/scripts/ci/clippy-base-seed.sh" restore "$work/cold4" >/dev/null 2>&1; rc=$?
 check "another CARGO_HOME than the seed's skips the restore" '[[ $rc == 0 && ! -s "$log" ]]'
+check "cargo-home defaults to a path inside the checkout, one string for writer and reader on every pool runner" '[[ "$(env -u CMUX_CLIPPY_SEED_CARGO_HOME bash "$work/repo/scripts/ci/clippy-base-seed.sh" cargo-home)" == "$work/repo/.build/clippy-seed-cargo-home" ]]'
 check "cargo-home prints the seed's CARGO_HOME" '[[ "$(CMUX_CLIPPY_SEED_CARGO_HOME=/x/cargo bash "$work/repo/scripts/ci/clippy-base-seed.sh" cargo-home)" == /x/cargo ]]'
 
 verdict() { bash "$work/repo/scripts/ci/clippy-base-seed.sh" verdict "$@"; }
