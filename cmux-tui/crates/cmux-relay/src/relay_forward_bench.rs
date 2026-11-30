@@ -358,37 +358,37 @@ async fn cached_frames_keep_a_circuit_out_of_the_idle_sweep() {
 /// Thread CPU so far (ns), from the kernel's per-thread schedstat: steadier than a wall clock on a
 /// shared runner, and none of the drainers' or another job's time.
 #[cfg(target_os = "linux")]
-fn thread_cpu_ns() -> u64 {
+fn thread_cpu_ns() -> Result<u64, String> {
     std::fs::read_to_string("/proc/thread-self/schedstat")
         .ok()
         .and_then(|text| text.split_whitespace().next()?.parse().ok())
-        .unwrap_or_else(|| panic!("no thread CPU in /proc/thread-self/schedstat"))
+        .ok_or_else(|| "no thread CPU in /proc/thread-self/schedstat".to_string())
 }
 
 /// CPU per cached forward (ns), the best of `runs` passes of `FAST_FRAMES` frames round-robin over
 /// every circuit, on one thread, each frame drained as it lands. Every frame must arrive whole.
 #[cfg(target_os = "linux")]
-async fn cached_cpu_per_frame(fleet: &mut Fleet, runs: usize) -> f64 {
+async fn cached_cpu_per_frame(fleet: &mut Fleet, runs: usize) -> Result<f64, String> {
     let payload = Bytes::from(vec![7u8; FRAME_BYTES]);
     let mut caches: Vec<Option<CachedRoute>> = (0..fleet.circuits.len()).map(|_| None).collect();
     let mut best = f64::INFINITY;
     for _ in 0..runs {
-        let started = thread_cpu_ns();
+        let started = thread_cpu_ns()?;
         for frame in 0..FAST_FRAMES {
             let index = frame % fleet.circuits.len();
             let (id, client, _) = &fleet.circuits[index];
-            fleet
-                .relay
-                .forward_cached(&mut caches[index], client.id, id, payload.clone())
-                .await
-                .unwrap_or_else(|error| panic!("forward failed: {}", error.code));
+            if let Err(error) =
+                fleet.relay.forward_cached(&mut caches[index], client.id, id, payload.clone()).await
+            {
+                return Err(format!("forward failed: {}", error.code));
+            }
             let got = delivered(&mut fleet.receivers[index].1);
             assert_eq!(got.len(), 1, "frame {frame} reached the daemon {} times", got.len());
             assert_eq!(got[0].len(), FRAME_BYTES);
         }
-        best = best.min((thread_cpu_ns() - started) as f64 / FAST_FRAMES as f64);
+        best = best.min((thread_cpu_ns()? - started) as f64 / FAST_FRAMES as f64);
     }
-    best
+    Ok(best)
 }
 
 const FAST_FRAMES: usize = 20_000;
@@ -409,19 +409,26 @@ const CACHED_CPU_CEILING_NS: f64 = 50_000.0;
     ignore = "release only: cargo test -p cmux-relay --release at_scale_budgets"
 )]
 #[test]
-fn at_scale_budgets() {
+fn at_scale_budgets() -> Result<(), String> {
     let began = Instant::now();
-    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| format!("no tokio runtime: {error}"))?;
     runtime.block_on(async {
         let mut small = fleet(20, 4).await;
         let mut big = fleet(2_000, 4).await;
         // Warm both fleets' caches once.
-        cached_cpu_per_frame(&mut small, 1).await;
-        cached_cpu_per_frame(&mut big, 1).await;
+        assert_eq!(cached_cpu_per_frame(&mut small, 1).await.err(), None);
+        assert_eq!(cached_cpu_per_frame(&mut big, 1).await.err(), None);
         let (mut small_ns, mut big_ns) = (f64::INFINITY, f64::INFINITY);
         for _ in 0..5 {
-            small_ns = small_ns.min(cached_cpu_per_frame(&mut small, 1).await);
-            big_ns = big_ns.min(cached_cpu_per_frame(&mut big, 1).await);
+            let small_run = cached_cpu_per_frame(&mut small, 1).await;
+            let big_run = cached_cpu_per_frame(&mut big, 1).await;
+            assert_eq!(small_run.as_ref().err(), None);
+            assert_eq!(big_run.as_ref().err(), None);
+            small_ns = small_ns.min(small_run.unwrap_or(f64::INFINITY));
+            big_ns = big_ns.min(big_run.unwrap_or(f64::INFINITY));
         }
         eprintln!(
             "cached forward: {small_ns:.0} ns CPU per frame at 20 circuits, {big_ns:.0} at 2,000 \
@@ -438,7 +445,8 @@ fn at_scale_budgets() {
         let payload = Bytes::from(vec![7u8; FRAME_BYTES]);
         let mut cache = None;
         let (id, client, _) = &big.circuits[0];
-        big.relay.forward_cached(&mut cache, client.id, id, payload.clone()).await.unwrap();
+        let first = big.relay.forward_cached(&mut cache, client.id, id, payload.clone()).await;
+        assert!(first.is_ok(), "the first frame did not forward");
         let guard = big.relay.inner.state.lock().await;
         let forwarded = tokio::time::timeout(
             Duration::from_secs(2),
@@ -453,4 +461,5 @@ fn at_scale_budgets() {
         }
     });
     eprintln!("at_scale_budgets: {:.1} s", began.elapsed().as_secs_f64());
+    Ok(())
 }
