@@ -32,10 +32,11 @@
  * The run's command reads nothing of the repo: the ask names repo and ref because the store requires them, and B's
  * machine has no checkout of it. That is said in the record (`repo_checked_out: false`).
  */
+import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { Api, CHAT_START_SIZE, directExec, freshAccountSignUp, http, passwordSignIn, resolveBackend, scrub, STACK, waitRunning, type Exec } from "./cloud-journey.ts";
+import { Api, CHAT_START_SIZE, directExec, freshAccountSignUp, http, passwordSignIn, resolveBackend, scrub, STACK, STACK_API, waitRunning, type Exec } from "./cloud-journey.ts";
 
 /** Each backend's cmux-platform origin (the forum's front) and the teams its FORUM_TEAMS lists (ids, not secrets). */
 export const FORUM = {
@@ -304,14 +305,18 @@ async function main(): Promise<number> {
       return { value: null, detail: `${o.machine} running` };
     })));
     host = await step("the host team (a team the forum is on, where A may act)", async () => {
-      const candidates = arg("--host-team") ? [arg("--host-team")!] : forum.teams;
+      const candidates: string[] = arg("--host-team") ? [arg("--host-team")!] : [...forum.teams];
+      // A's own Stack teams, as cmux-platform derives their ids (src/server/auth/Ids.ts): one of them may be listed.
+      const mine = await http("GET", `${STACK_API}/api/v1/teams?user_id=me`, undefined, { "x-stack-access-type": "client", "x-stack-project-id": stack.project, "x-stack-publishable-client-key": stack.clientKey, "x-stack-access-token": await bearer(a) }, 30_000);
+      const own = (mine.body?.items ?? []).map((t: any) => `team_${createHash("sha256").update(`stack-team:${stack.project}:${t.id}`).digest("hex").slice(0, 20)}`);
+      if (!arg("--host-team")) for (const team of own) if (!candidates.includes(team)) candidates.push(team);
       const seen: string[] = [];
       for (const team of candidates) {
         const r = await person(a, team, null, "GET", "/spaces");
-        seen.push(`${team} ${r.status}`);
+        seen.push(`${team}${own.includes(team) ? " (A's Stack team)" : ""} ${r.status} ${r.body?.code ?? ""} ${String(r.body?.message ?? "").slice(0, 80)}`.trim());
         if (r.status === 200) return { value: team, detail: team };
       }
-      throw new Error(`no listed team admits owner A: ${seen.join(", ")}`);
+      throw new Error(`no team the forum is on admits owner A (${own.length} Stack team(s) of its own): ${seen.join("; ")}`);
     });
     record.host_team = host;
     // Each machine says who it is with its own credential; nothing is posted yet.
