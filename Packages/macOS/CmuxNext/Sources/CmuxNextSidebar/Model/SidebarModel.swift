@@ -43,7 +43,7 @@ public final class SidebarModel {
             reprojectSections()
         }
     }
-    @ObservationIgnored private var storedSections: [SidebarSection] { didSet { contentRevision &+= 1 } }
+    @ObservationIgnored private(set) var storedSections: [SidebarSection] { didSet { contentRevision &+= 1 } }
     /// The settled chats of `contentRevision` (`settledChats()`): one Rust call per change of the rows, not per layout.
     @ObservationIgnored var settleCache: (revision: UInt64, settled: Set<WorkspaceID>)?
     /// Each row's base content, and Rust's fold and machine-mark replies, across layout passes (``RowContentCache``,
