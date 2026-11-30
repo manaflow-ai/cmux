@@ -326,7 +326,8 @@ impl Peer {
     ) -> Option<(Tunnel, crate::peer::carriers::BoxDuplex, ssh_errors::Capture)> {
         let direct = self.ssh_direct_stream(to).await?;
         let (ours, mut theirs) = tokio::io::duplex(64 * 1024);
-        let task = tokio::spawn(async move {
+        // Owned by the peer's scope: its close ends a stream still carried (check-spawn-owner).
+        let task = self.scope.spawn(async move {
             let super::direct::DirectStream { mut stream, lease } = direct;
             let _ = tokio::io::copy_bidirectional(&mut stream, &mut theirs).await;
             drop(lease);
