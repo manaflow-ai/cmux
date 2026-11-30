@@ -507,7 +507,12 @@ impl Hub {
             // the harness reports them (`reported_options`). Only for the profile it probed.
             let choices = remembered.is_some().then(|| {
                 let field = |key: &str| res.get(key).filter(|v| !v.is_null()).cloned();
-                let choices = (field("modes"), field("configOptions"));
+                let mut modes = field("modes");
+                if let Some(m) = modes.as_mut() {
+                    let family = crate::config::derive_family(name, profile);
+                    super::start_mode::augment_standin_modes(&family, m);
+                }
+                let choices = (modes, field("configOptions"));
                 let mut kept = self.probed_choices.lock().unwrap_or_else(PoisonError::into_inner);
                 kept.insert(name.to_owned(), choices.clone()) != Some(choices)
             });
