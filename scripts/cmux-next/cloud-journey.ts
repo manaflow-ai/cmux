@@ -3253,7 +3253,7 @@ export const JOURNAL_FIELD = `function field(name,   r) { if (match($0, "\\"" na
  * stopped acpmux.
  */
 /** The daemon.log lines that say why acpmux stopped or handed over (acpmux daemon.rs, take_over.rs, exe_swap.rs). */
-const ACPMUX_STOP_WORDS = /stopping|hand over|handed over|update: |SIGTERM/;
+const ACPMUX_STOP_WORDS = /stopping|hand over|handed over|update: |SIGTERM|asked this daemon to stop/;
 
 export const GUEST_CARRIER_TIMELINE = [
   `echo "guest_now $(date +%s%3N) $(awk '{ printf "%.0f", $1 * 1000 }' /proc/uptime)"`,
@@ -3272,9 +3272,26 @@ export const GUEST_CARRIER_TIMELINE = [
   'log="$HOME/.acpmux/daemon.log"; [ -r "$log" ] || log=$(ls -d /home/*/.acpmux/daemon.log 2>/dev/null | head -n 1)',
   'if [ -n "$log" ]; then',
   '  { tail -n 4000 "$log" 2>/dev/null || sudo -n tail -n 4000 "$log" 2>/dev/null; } | sed "s/\\x1b\\[[0-9;]*m//g" \\',
-  `    | grep -E '${ACPMUX_STOP_WORDS.source}' | tail -n 8 \\`,
+  `    | grep -E '${ACPMUX_STOP_WORDS.source}' | tail -n 12 \\`,
   '    | while read -r ts lvl msg; do ms=$(date -d "$ts" +%s%3N 2>/dev/null) && echo "acpmux $ms $msg"; done',
   "fi",
+  "true",
+].join("\n");
+
+/** Samples the guest's processes for 180 s; each `daemon restart|shutdown` with its parents goes to /tmp/restart-watch. */
+const GUEST_RESTART_WATCH = [
+  "cat >/tmp/restart-watch.sh <<'W'",
+  "end=$(( $(date +%s) + 180 ))",
+  "while [ $(date +%s) -lt $end ]; do",
+  "  for p in $(pgrep -f '^[^ ]*(acpmux|cmux)[^ ]* (acp )?daemon (restart|shutdown)' 2>/dev/null); do",
+  "    grep -q \"^$p \" /tmp/restart-watch 2>/dev/null && continue",
+  "    { printf '%s %s' \"$p\" \"$(date +%s%3N)\"; q=$p; while [ \"$q\" -gt 1 ] 2>/dev/null; do",
+  "        printf ' <- %s:%s:%s' \"$q\" \"$(stat -c %U /proc/$q 2>/dev/null)\" \"$(tr '\\0\\n' '  ' </proc/$q/cmdline 2>/dev/null | cut -c1-3000)\"",
+  "        q=$(awk '{print $4}' /proc/$q/stat 2>/dev/null); done; echo; } >>/tmp/restart-watch",
+  "  done; sleep 0.1",
+  "done",
+  "W",
+  "setsid nohup sh /tmp/restart-watch.sh >/dev/null 2>&1 </dev/null &",
   "true",
 ].join("\n");
 
@@ -3287,7 +3304,7 @@ export function guestTimeline(stdout: string, answeredAt: number, before: number
   const t = readGuestTimeline(stdout, answeredAt, before, after, sentAt);
   if (!t.clockRead) return `after create's answer (±${t.half} ms): no guest clock read`;
   const rel = (ms: number) => `${ms >= 0 ? "+" : ""}${ms} ms`;
-  const parts = t.events.map((e) => `${e.name}${e.text ? ` "${e.text.slice(0, 80)}"` : ""} ${rel(e.ms)}`);
+  const parts = t.events.map((e) => `${e.name}${e.text ? ` "${e.text.slice(0, 240)}"` : ""} ${rel(e.ms)}`);
   const spare = t.claimedSpare ? `; a claimed spare: bound ${t.boundBeforeAnswerMs} ms before create answered` : "";
   return `after create's answer (±${t.half} ms${t.step ? `; the guest's wall clock stepped ${t.step >= 0 ? "+" : ""}${t.step} ms after boot` : ""}${spare}): ${parts.join("; ")}`;
 }
@@ -7438,6 +7455,9 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     // carries as little of it as the journey can. Every other exec still drives the real CLI.
     const firstTextExec = cmux ? namesUnavailableFirstExec(direct) : exec;
     machineExec = exec;
+    // CMUX_JOURNEY_RESTART_WATCH=1: who on the guest runs `acpmux daemon restart|shutdown` in the first minutes (its
+    // log names only "cli: daemon restart"): a detached sampler records each such process with its parent chain.
+    if (process.env.CMUX_JOURNEY_RESTART_WATCH === "1") void exec(GUEST_RESTART_WATCH, 15_000).catch(() => {});
     if (wakeEchoN > 0) {
       const row = async (timeoutMs = 30_000) => (await api.read("cloud.machine.get", { machine: created.id }, timeoutMs).catch(() => null)) as Record<string, any> | null;
       const log = (line: string) => console.log(scrub(line, J.secrets));
@@ -8938,6 +8958,13 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         if (r.code !== 0) throw new Error(`exit ${r.code} ${r.stderr.slice(-200)}`);
         probeExtra.claimed_spare = guestTimelineFacts(r.stdout, createAnsweredAt!, before, after, createSentAt ?? createAnsweredAt!).claimed_spare;
         return { value: null, detail: guestTimeline(r.stdout, createAnsweredAt!, before, after, createSentAt ?? createAnsweredAt!) };
+      });
+    }
+
+    if (process.env.CMUX_JOURNEY_RESTART_WATCH === "1") {
+      await J.step("guest restart watch", async () => {
+        const r = await exec("cat /tmp/restart-watch 2>/dev/null | head -n 8; true");
+        return { value: null, detail: r.stdout.trim().slice(0, 8000) || "no daemon restart or shutdown process seen" };
       });
     }
 
