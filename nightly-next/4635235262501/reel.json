@@ -1,0 +1,92 @@
+{
+  "version": 1,
+  "build": "4635235262501",
+  "notes": "notes/4635235262501.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 68801,
+      "title": "acpmux: hold plain remote.pipe circuits across the far daemon's swap",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 63131,
+      "title": "cmux-next: rip CodeRouter Connect/Remove out of Accounts",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/63131/hv-adbc7a086350-video.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 69158,
+      "title": "compile-rate-bench: a heartbeat line while a warm seed builds",
+      "author": "quota-goblin-9003[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69156,
+      "title": "measure: the remote commands timing retries the open until the target is shared (run 46332943024 opened 2 s before its share host was up)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68795,
+      "title": "fix(acpmux): a daemon restart no longer ends adopted mid-turn agents as an unanswered route",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 67378,
+      "title": "acpmux: a pausing machine's hub long-poll, heartbeat and pooled connections go quiet until it resumes",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/67378/hv-535a0d4e3676-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 68845,
+      "title": "cmux-mobile-host: parse the phone API contract at hostd start, off the first keystroke",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69032,
+      "title": "perf cron: a tip after any goal give-way keeps its Mac pass",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69209,
+      "title": "app try: web bundle builders and helper-crate scripts stop flooring the live list",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69122,
+      "title": "build-acpmux: give its Cargo build ghostty-next and its Zig",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68321,
+      "title": "ci: iOS fast verdict reruns up to 3 failed kit cases alone once; a pass warns and names them",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69110,
+      "title": "screen share viewer: bound the RFB inbox, frame hops and I420 pool (cmux#66083)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69087,
+      "title": "nightly: publish-release-notes checks out from the host git mirror first",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
