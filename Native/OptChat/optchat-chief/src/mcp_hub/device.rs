@@ -220,7 +220,13 @@ impl McpHub {
             .signing_in
             .lock()
             .unwrap()
-            .insert(name.to_owned());
+            .insert(
+                name.to_owned(),
+                super::SignInPage {
+                    page: uri.clone(),
+                    code: Some(code.clone()),
+                },
+            );
         let hub = self.clone();
         let name_owned = name.to_owned();
         let _ = std::thread::Builder::new()

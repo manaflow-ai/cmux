@@ -129,13 +129,24 @@ struct Inner {
     live: Mutex<HashMap<String, Arc<Live>>>,
     connecting: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     events: Mutex<HashMap<String, EventBuffer>>,
-    signing_in: Mutex<HashSet<String>>,
+    /// Each sign-in still waiting for the person, with the page they open
+    /// (and the code they enter there, for a device-code sign-in).
+    signing_in: Mutex<HashMap<String, SignInPage>>,
     notify: Notify,
     env: EnvFn,
     /// Whose servers these are: a Chief sees the ones its scope gives it, an
     /// agent chat (`integrations serve`) its own, the person every one.
     viewer: Viewer,
     stopped: AtomicBool,
+}
+
+/// A sign-in waiting for the person: the page they open and, for a
+/// device-code sign-in (RFC 8628), the code they enter on it. Settings > MCP
+/// Servers reads it from here, never from the agent-facing prose.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SignInPage {
+    pub page: String,
+    pub code: Option<String>,
 }
 
 /// The hub. Clones share one hub.
@@ -535,6 +546,16 @@ impl McpHub {
                 "mcp: unknown action {other:?}; use add, list, remove, signin, search, describe, call, run, tasks, task, subscribe, unsubscribe, events, resources, read, prompts or prompt"
             )),
         }
+    }
+
+    /// The sign-in for `name` still waiting for the person, if one is.
+    pub fn sign_in_page(&self, name: &str) -> Option<SignInPage> {
+        self.inner
+            .signing_in
+            .lock()
+            .unwrap()
+            .get(&clean_name(name))
+            .cloned()
     }
 
     /// A subagent may add a known service by name (its exact registry URL,
@@ -1144,7 +1165,13 @@ impl McpHub {
             .signing_in
             .lock()
             .unwrap()
-            .insert(name.to_owned());
+            .insert(
+                name.to_owned(),
+                SignInPage {
+                    page: authorize.clone(),
+                    code: None,
+                },
+            );
         let hub = self.clone();
         let name_owned = name.to_owned();
         let _ = std::thread::Builder::new()
