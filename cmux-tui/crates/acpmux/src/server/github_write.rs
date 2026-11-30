@@ -218,6 +218,6 @@ async fn run(call: &Call) -> Result<(i32, String, String), RpcError> {
 #[path = "github_write_judge.rs"]
 mod judge;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "github_write_tests.rs"]
 mod tests;
