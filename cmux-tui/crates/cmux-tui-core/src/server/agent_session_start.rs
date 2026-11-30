@@ -226,7 +226,12 @@ impl StartCredentials {
                             || (name == "ANTHROPIC_AUTH_TOKEN" && value.starts_with("sk-ant-oat"))
                             || matches!(
                                 name.as_str(),
-                                "GEMINI_API_KEY" | "GOOGLE_API_KEY" | "XAI_API_KEY"
+                                "GEMINI_API_KEY"
+                                    | "GOOGLE_API_KEY"
+                                    | "XAI_API_KEY"
+                                    | "OPENROUTER_API_KEY"
+                                    | "CMUX_GROK_PLAN_ACCESS_TOKEN"
+                                    | "CMUX_COPILOT_GITHUB_TOKEN"
                             )
                     }
                     Some(endpoint) => {
@@ -355,12 +360,14 @@ pub(crate) struct AgentSessionStarts {
     agent_home: Mutex<Option<AgentHomePuller>>,
 }
 
-/// Each endpoint harness a cloud daemon can start, with the capability it advertises once the
-/// harness is on its PATH. The app records these in the home registry (`put-session`), so each
-/// must pass its capability rule (`validate_session_capabilities`).
-pub(crate) const ENDPOINT_HARNESS_CAPABILITIES: [(&str, &str); 2] = [
+/// Each endpoint harness a cloud daemon can start, with the binary checked on its PATH and the
+/// capability it advertises once installed. The app records these in the home registry
+/// (`put-session`), so each must pass its capability rule (`validate_session_capabilities`).
+pub(crate) const ENDPOINT_HARNESS_CAPABILITIES: [(&str, &str); 4] = [
     ("gemini", "agent-session-start-endpoint-harness:gemini"),
+    ("agy", "agent-session-start-endpoint-harness:antigravity"),
     ("grok", "agent-session-start-endpoint-harness:grok"),
+    ("opencode", "agent-session-start-endpoint-harness:opencode"),
 ];
 
 fn installed_endpoint_harnesses() -> Vec<&'static str> {
