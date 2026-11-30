@@ -350,13 +350,12 @@ mod tests {
     fn a_relay_timeout_on_create_is_declared_and_retryable() {
         let error = CloudError::from_wire_for(
             "cloud.machine.create",
-            &WireError {
-                code: "owner.timed_out".into(),
-                message: "the credential relay gave up on cloud.machine.create after 25.0 seconds"
-                    .into(),
-                details: None,
-                retryable: true,
-            },
+            &serde_json::from_value(serde_json::json!({
+                "code": "owner.timed_out",
+                "message": "the credential relay gave up on cloud.machine.create after 25.0 seconds",
+                "retryable": true,
+            }))
+            .expect("a wire error"),
         );
         assert_ne!(error.code, codes::PROTOCOL_ERROR);
         assert!(error.retryable);
