@@ -25,7 +25,6 @@ mod ssh_master;
 #[cfg(test)]
 pub(super) use ssh_master::SshMux;
 pub(super) use ssh_master::Tunnel;
-pub(super) use ssh_master::direct;
 
 /// How long one ask keeps the peer wanted.
 pub(super) const WANTED_FOR: Duration = Duration::from_secs(60);

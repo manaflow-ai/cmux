@@ -53,6 +53,12 @@ pub(crate) struct SshMux {
 }
 
 impl SshMux {
+    /// ssh as the config says, no master, no in-process connection (tests start from it).
+    #[cfg(test)]
+    pub(crate) fn openssh_only() -> Self {
+        Self { program: "ssh".into(), dir: None, channels: false, direct: false }
+    }
+
     /// The daemon's: `ssh`, its masters under `<home>/run/ssh`.
     pub(crate) fn for_home(home: &Path) -> Self {
         Self {

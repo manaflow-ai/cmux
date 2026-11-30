@@ -21,6 +21,7 @@
 //! own error, and a host that needs OpenSSH keeps it for `OPENSSH_FOR`.
 
 use super::Peer;
+use crate::peer::{READ_CONFIG_COMMAND, read_config_argv, ssh_errors};
 use russh::client;
 use russh::keys::{HashAlg, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
 use std::collections::HashMap;
@@ -208,14 +209,20 @@ struct Slot {
 }
 
 /// The daemon's connections, by ssh program and destination.
-#[derive(Default)]
 struct Pool {
     slots: Mutex<HashMap<(OsString, String), Arc<Slot>>>,
     openssh_until: Mutex<HashMap<(OsString, String), Instant>>,
     routes: Mutex<HashMap<(OsString, String), (Instant, Option<Route>)>>,
+    /// Owns each connection's idle reaper.
+    scope: cmux_scope::Scope,
 }
 
-static POOL: LazyLock<Pool> = LazyLock::new(Pool::default);
+static POOL: LazyLock<Pool> = LazyLock::new(|| Pool {
+    slots: Mutex::default(),
+    openssh_until: Mutex::default(),
+    routes: Mutex::default(),
+    scope: cmux_scope::Scope::new("acpmux in-process ssh"),
+});
 
 /// Connections the pool holds now (tests and the measurement count them).
 #[cfg(test)]
@@ -225,7 +232,9 @@ pub(crate) fn live_connections() -> usize {
     slots
         .iter()
         .filter(|slot| {
-            slot.conn.try_lock().is_ok_and(|conn| conn.as_ref().is_some_and(|c| !c.handle.is_closed()))
+            slot.conn
+                .try_lock()
+                .is_ok_and(|conn| conn.as_ref().is_some_and(|c| !c.handle.is_closed()))
         })
         .count()
 }
@@ -342,7 +351,10 @@ impl Peer {
     }
 
     /// A stream to `to` on the machine over the host's in-process connection; None: OpenSSH.
-    pub(in crate::peer) async fn ssh_direct_stream(&self, to: std::net::SocketAddr) -> Option<DirectStream> {
+    pub(in crate::peer) async fn ssh_direct_stream(
+        &self,
+        to: std::net::SocketAddr,
+    ) -> Option<DirectStream> {
         let conn = self.direct_conn().await.ok()?;
         let channel = conn
             .handle
@@ -354,7 +366,11 @@ impl Peer {
 
     /// Run `command` on the machine over the host's in-process connection within `within`;
     /// None: OpenSSH (or a stop while it ran, which the caller sees as its own stop).
-    pub(in crate::peer) async fn ssh_direct_exec(&self, command: &str, within: Duration) -> Option<Output> {
+    pub(in crate::peer) async fn ssh_direct_exec(
+        &self,
+        command: &str,
+        within: Duration,
+    ) -> Option<Output> {
         let conn = self.direct_conn().await.ok()?;
         let _lease = conn.open.clone();
         let mut channel = conn.handle.channel_open_session().await.ok()?;
@@ -376,9 +392,81 @@ impl Peer {
     }
 }
 
+impl Peer {
+    /// `remote_tokens`' read of the machine's config and tokens: over the host's in-process
+    /// connection, else an OpenSSH process. A stop ends it.
+    pub(in crate::peer) async fn remote_read_config(&self, host: &str) -> Result<Output, String> {
+        let direct = tokio::select! {
+            out = self.ssh_direct_exec(READ_CONFIG_COMMAND, self.timings.connect) => out,
+            _ = self.stop_signal.notified() => {
+                // Put the permit back for `run` and `serve`, which wait on it too.
+                self.stop_signal.notify_one();
+                return Err("peer stopped".to_owned());
+            }
+        };
+        match direct {
+            // The read ends with the token `cat`, which fails when there is no token: only an
+            // empty answer is a failed read.
+            Some(out) if out.stdout.is_empty() && !out.success => {
+                Err(format!("ssh to {host} failed (the remote read exited non-zero)"))
+            }
+            Some(out) => Ok(out),
+            None => self.remote_read_openssh(host).await,
+        }
+    }
+
+    /// `remote_read_config` over an OpenSSH process: its output, or the failure it names.
+    async fn remote_read_openssh(&self, host: &str) -> Result<Output, String> {
+        let mut command = self.ssh_command();
+        command
+            .args(read_config_argv(host, self.ssh_connect_secs()))
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true);
+        let login =
+            self.begin_ssh_login(&command).await.map_err(|e| format!("read remote config: {e}"))?;
+        let mut child = command.spawn().map_err(|e| format!("read remote config: {e}"))?;
+        let errors = ssh_errors::Capture::start(child.stderr.take());
+        if let Some(login) = login {
+            login.wait(self, &mut child).await.map_err(|e| format!("read remote config: {e}"))?;
+        }
+        let read = tokio::time::timeout(self.timings.connect, child.wait_with_output());
+        // A stop ends the read (its ssh is killed on drop), so no tunnel follows it.
+        let out = tokio::select! {
+            out = read => out,
+            _ = self.stop_signal.notified() => {
+                // Put the permit back for `run` and `serve`, which wait on it too.
+                self.stop_signal.notify_one();
+                return Err("peer stopped".to_owned());
+            }
+        };
+        let out = out
+            .map_err(|_| {
+                format!(
+                    "reading the remote config timed out after {}s",
+                    self.timings.connect.as_secs()
+                )
+            })?
+            .map_err(|e| format!("read remote config: {e}"))?;
+        // The read ends with the token `cat`, which fails when there is no
+        // token: only an empty answer is a failed ssh.
+        if out.stdout.is_empty() && !out.status.success() {
+            let reason = errors.finish().await;
+            self.note_ssh_failure(reason);
+            return Err(ssh_errors::describe(
+                format!("ssh to {host} failed ({})", out.status),
+                reason,
+            ));
+        }
+        Ok(Output { stdout: out.stdout, success: out.status.success() })
+    }
+}
+
 /// Close the host's connection once no channel has used it for `IDLE_FOR`.
 fn reap_when_idle(slot: Arc<Slot>, conn: std::sync::Weak<Conn>) {
-    tokio::spawn(async move {
+    // Owned by the pool's scope, which lives as long as the daemon (check-spawn-owner).
+    POOL.scope.spawn(async move {
         let mut idle_since: Option<Instant> = None;
         loop {
             tokio::time::sleep(IDLE_FOR.min(Duration::from_secs(30))).await;
@@ -414,8 +502,11 @@ async fn log_in(route: &Route) -> Result<client::Handle<Checked>, Miss> {
         nodelay: true,
         ..Default::default()
     });
-    let checked =
-        Checked { files: route.known_hosts.clone(), name: route.key_name.clone(), port: route.port };
+    let checked = Checked {
+        files: route.known_hosts.clone(),
+        name: route.key_name.clone(),
+        port: route.port,
+    };
     let socket = tokio::net::TcpStream::connect((route.hostname.as_str(), route.port))
         .await
         .map_err(|_| Miss::Unreached)?;

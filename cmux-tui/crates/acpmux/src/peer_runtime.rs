@@ -591,24 +591,7 @@ impl Peer {
         if let (Some(t), Some(p)) = (&self.token, &self.peer_token) {
             return Ok((t.clone(), Some(p.clone())));
         }
-        // The host's in-process connection (`peer_ssh_direct.rs`), else OpenSSH.
-        let direct = tokio::select! {
-            out = self.ssh_direct_exec(READ_CONFIG_COMMAND, self.timings.connect) => out,
-            _ = self.stop_signal.notified() => {
-                // Put the permit back for `run` and `serve`, which wait on it too.
-                self.stop_signal.notify_one();
-                return Err("peer stopped".to_owned());
-            }
-        };
-        let out = match direct {
-            // The read ends with the token `cat`, which fails when there is no token: only an
-            // empty answer is a failed read.
-            Some(out) if out.stdout.is_empty() && !out.success => {
-                return Err(format!("ssh to {host} failed (the remote read exited non-zero)"));
-            }
-            Some(out) => out,
-            None => self.remote_tokens_openssh(&host).await?,
-        };
+        let out = self.remote_read_config(&host).await?;
         let (config, peer) = split_remote_read(&out.stdout);
         self.note_remote_listener(remote_read_listener(&out.stdout));
         let peer = self.peer_token.clone().or(peer);
@@ -622,53 +605,6 @@ impl Peer {
             RemoteConfigError::NoToken => format!("remote {host} config has no websocket token"),
         })?;
         Ok((remote.token, peer))
-    }
-
-    /// `remote_tokens`' read over an OpenSSH process: its output, or the failure it names.
-    async fn remote_tokens_openssh(&self, host: &str) -> Result<super::wanted::direct::Output, String> {
-        let mut command = self.ssh_command();
-        command
-            .args(read_config_argv(host, self.ssh_connect_secs()))
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .kill_on_drop(true);
-        let login =
-            self.begin_ssh_login(&command).await.map_err(|e| format!("read remote config: {e}"))?;
-        let mut child = command.spawn().map_err(|e| format!("read remote config: {e}"))?;
-        let errors = ssh_errors::Capture::start(child.stderr.take());
-        if let Some(login) = login {
-            login.wait(self, &mut child).await.map_err(|e| format!("read remote config: {e}"))?;
-        }
-        let read = tokio::time::timeout(self.timings.connect, child.wait_with_output());
-        // A stop ends the read (its ssh is killed on drop), so no tunnel follows it.
-        let out = tokio::select! {
-            out = read => out,
-            _ = self.stop_signal.notified() => {
-                // Put the permit back for `run` and `serve`, which wait on it too.
-                self.stop_signal.notify_one();
-                return Err("peer stopped".to_owned());
-            }
-        };
-        let out = out
-            .map_err(|_| {
-                format!(
-                    "reading the remote config timed out after {}s",
-                    self.timings.connect.as_secs()
-                )
-            })?
-            .map_err(|e| format!("read remote config: {e}"))?;
-        // The read ends with the token `cat`, which fails when there is no
-        // token: only an empty answer is a failed ssh.
-        if out.stdout.is_empty() && !out.status.success() {
-            let reason = errors.finish().await;
-            self.note_ssh_failure(reason);
-            return Err(ssh_errors::describe(
-                format!("ssh to {host} failed ({})", out.status),
-                reason,
-            ));
-        }
-        Ok(super::wanted::direct::Output { stdout: out.stdout, success: out.status.success() })
     }
 
     /// `remote_tokens`, read again (`TOKEN_REREADS`) while the remote has
