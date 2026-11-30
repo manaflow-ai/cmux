@@ -64,6 +64,9 @@
 
   var content = null;
   var lastHeight = -1;
+  // The render whose layout a height measures: none before the first (the page's own layout, empty, is no
+  // body's height). The host takes a height only for its current render.
+  var renderedToken = null;
   function height() { return Math.ceil(content.getBoundingClientRect().height); }
   // The math font loads on first use in each web process: no height goes out while it does (the row would
   // take the height of the system font's fallback glyphs, then change again).
@@ -72,11 +75,11 @@
     if (fontsLoading()) { document.fonts.ready.then(fn); } else { fn(); }
   }
   function post() {
-    if (fontsLoading()) return;
+    if (fontsLoading() || renderedToken === null) return;
     var h = height();
     if (h === lastHeight) return;
     lastHeight = h;
-    try { window.webkit.messageHandlers.cmuxMobile.postMessage({ type: 'height', height: h }); } catch (e) {}
+    try { window.webkit.messageHandlers.cmuxMobile.postMessage({ type: 'height', height: h, token: renderedToken }); } catch (e) {}
   }
   // Renders and returns the laid-out height synchronously. With a token, posts `painted` once the frame
   // that draws it has gone by (two animation frames), so the host swaps its fallback out with no blank frame.
@@ -85,6 +88,7 @@
     document.body.className = compact ? 'compact' : '';
     document.body.classList.toggle('selectable', !!selectable);
     content.innerHTML = markdown ? marked.parse(markdown) : '';
+    renderedToken = token === undefined ? 0 : token;
     var render = ++renders;
     fitMath();
     markScrollers();

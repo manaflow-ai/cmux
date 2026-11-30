@@ -1680,7 +1680,7 @@ final class ChatRowLookup {
         #endif
         let context = context
         var actions = ChatNativeActions()
-        actions.openLink = { url in context.openURL(url) }
+        actions.openLink = { url in context.open(url) }
         if case .block(let messageID, _) = row.kind { actions.message = { context.messageText(messageID) } }
         let showAll = showAll
         actions.showAll = { showAll(id) }
@@ -1795,7 +1795,6 @@ extension ChatRow {
         case .working: "working"
         case .editedFiles: "editedFiles"
         case .stopped: "stopped"
-        case .notSent: "notSent"
         case .failed: "failed"
         case .actions: "actions"
         case .nextStep: "nextStep"
@@ -1873,7 +1872,7 @@ extension ChatRow {
         case .question: return 220
         case .subagents(let ids): return 45 + CGFloat(ids.count) * 52
         case .editedFiles(let changes): return 49 + CGFloat(changes.files.count) * 44
-        case .stopped, .notSent: return 18
+        case .stopped: return 18
         case .subagentOf: return 28
         case .subagentFooter: return 24
         case .failed: return 170

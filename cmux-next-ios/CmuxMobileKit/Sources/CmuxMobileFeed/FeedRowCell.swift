@@ -334,7 +334,7 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
         transform = .identity
         selection.end()
         // A parked cell holds no web view (the list grants one again when the row shows on screen).
-        if made.contains("web") { web.engine = .none }
+        setWebDemand(.none, mayTake: false)
         resignQuestionOther()
         if composerText.value?.isFirstResponder == true { composerText.value?.resignFirstResponder() }
     }
@@ -347,8 +347,8 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
     var shownRead: Bool? { current?.isRead }
     private(set) var timeDrawnAt: CFTimeInterval = 0
 
-    /// Binds the row to `layout`. A web body shows its native fallback until the list lets the row hold a
-    /// web view (`webEngine`): this never takes one, so a cell made off screen (an accessibility walk, a
+    /// Binds the row to `layout`. A web body shows its native fallback until the list says the row needs a
+    /// web view (`setWebDemand`): this never takes one, so a cell made off screen (an accessibility walk, a
     /// sizing pass, a prefetch, the warm-up) never starts a WebContent process.
     func apply(_ layout: FeedRowLayout, item shown: FeedItem?) {
         #if DEBUG
@@ -416,16 +416,16 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
         unread.accessibilityElementsHidden = item.isRead
     }
 
-    /// What the row's web body may do with a web view; only the list sets it (`syncWebBodies`), from
-    /// whether the row shows on screen and the Feed is settled.
-    var webEngine: WebMarkdownUIView.Engine {
-        get { made.contains("web") ? web.engine : .none }
+    /// How much the row's web body needs a web view, and whether it may take one now; only the list sets them
+    /// (`syncWebBodies`), from where the row is and whether the Feed is settled.
+    func setWebDemand(_ demand: WebMarkdownRenderer.Demand, mayTake: Bool) {
         // A row with no web body has no host to tell.
-        set { if made.contains("web") { web.engine = newValue } }
+        guard made.contains("web") else { return }
+        // Order matters: a host that may not take one is told so before it is told it needs one.
+        if !mayTake { web.mayTake = false }
+        web.demand = demand
+        if mayTake { web.mayTake = true }
     }
-
-    /// The row's web body holds a web view (tests).
-    var holdsWebView: Bool { made.contains("web") && web.isShowing }
 
     private func applyHeader(_ layout: FeedRowLayout) {
         timeDrawnAt = CACurrentMediaTime()
