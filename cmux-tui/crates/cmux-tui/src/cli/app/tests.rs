@@ -1226,6 +1226,7 @@ fn only_a_confirmed_settings_write_waits_without_a_deadline() {
         | AppCommand::DebugCall { .. }
         | AppCommand::Screenshot { .. }
         | AppCommand::Right { .. }
+        | AppCommand::PasskeyWait { .. }
         | AppCommand::Renderers { .. }
         | AppCommand::RendererProfile { .. }
         | AppCommand::ChatPerf { .. }
