@@ -102,6 +102,30 @@ def main():
     journey_out = os.path.join(out, "journey")
     # Only this run's rounds: a reused --out keeps an earlier run's summaries, which would pass for this run's.
     shutil.rmtree(journey_out, ignore_errors=True)
+    # PROBE ONLY (ask-f9684bc5a1, never lands): sample every process of this app's executable for 8 s from its start,
+    # so the relaunch's main-thread stall after launch.background_released has a stack. Files land in
+    # journey/launch-frames/samples, which relaunch-shift.sh --frames packs.
+    import plistlib, time
+    with open(os.path.join(args.app, "Contents", "Info.plist"), "rb") as f:
+        exe = os.path.join(os.path.realpath(args.app), "Contents", "MacOS", plistlib.load(f)["CFBundleExecutable"])
+    sample_dir = os.path.join(journey_out, "launch-frames", "samples")
+    os.makedirs(sample_dir, exist_ok=True)
+    sampler_stop = threading.Event()
+    def sampler():
+        seen = set()
+        with open(os.path.join(sample_dir, "samplers.log"), "a") as log:
+            while not sampler_stop.is_set():
+                ps = subprocess.run(["ps", "-axo", "pid=,comm="], capture_output=True, text=True).stdout
+                for line in ps.splitlines():
+                    pid, _, comm = line.strip().partition(" ")
+                    if comm.strip() == exe and pid not in seen:
+                        seen.add(pid)
+                        subprocess.Popen(["sample", pid, "8", "1", "-mayDie", "-file", os.path.join(sample_dir, f"sample-{pid}.txt")],
+                                         stdout=log, stderr=log)
+                        print(f"{time.time():.3f} sampling pid {pid}", file=log, flush=True)
+                        print(f"RELAUNCH-SHIFT-SAMPLE pid {pid}", flush=True)
+                time.sleep(0.05)
+    threading.Thread(target=sampler, daemon=True).start()
     variants = ",".join([args.variants] * max(1, args.rounds))
     command = [sys.executable, os.path.join(HERE, "restore-journey.py"), "--socket", app.socket, "--allow-non-slot",
                "--variants", variants, "--record-launch", str(args.seconds), "--out", journey_out]
@@ -110,6 +134,7 @@ def main():
     try:
         code = subprocess.run(command).returncode
     finally:
+        sampler_stop.set()
         app.stop()
     # The journey names each round's file after its variant, so repeated variants overwrite: read each recording.
     rounds = []
