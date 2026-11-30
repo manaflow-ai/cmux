@@ -3,6 +3,7 @@ use super::*;
 // leak into a sibling test's fork and fail its exec with ETXTBSY.
 #[cfg(unix)]
 use crate::ssh_control::tests::write_executable;
+use url::Url;
 
 #[cfg(unix)]
 #[tokio::test]
