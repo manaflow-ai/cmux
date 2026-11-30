@@ -2593,7 +2593,7 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(
             wf["jobs"]["linux"]["runs-on"],
             "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && "
-            "github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-4vcpu-ubuntu-2404' || "
+            "github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || "
             "'cmux-linux' }}")
 
     def test_the_shim_step_runs_every_cpp_script(self) -> None:
@@ -2635,12 +2635,12 @@ class MacJobTest(unittest.TestCase):
         "scripts/cmux-next/fast-tier.py",
     )
 
-    def test_it_runs_on_an_owned_mac_and_a_fork_on_blacksmith(self) -> None:
+    def test_it_runs_on_an_owned_mac_and_a_fork_on_a_hosted_runner(self) -> None:
         wf = yaml.safe_load((ROOT / ".github/workflows/pr-pipeline.yml").read_text())
         self.assertEqual(
             wf["jobs"]["mac"]["runs-on"],
             "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && "
-            "github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-6vcpu-macos-26' || "
+            "github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || "
             "'cmux-mac' }}")
 
     def test_its_mac_setup_steps_keep_their_names(self) -> None:
@@ -3193,18 +3193,18 @@ class IosJobTest(unittest.TestCase):
     def wf(self) -> dict:
         return yaml.safe_load((ROOT / ".github/workflows/pr-pipeline.yml").read_text())
 
-    def test_it_runs_where_the_picker_places_it_and_a_fork_on_blacksmith(self) -> None:
+    def test_it_runs_where_the_picker_places_it_and_a_fork_on_a_hosted_runner(self) -> None:
         jobs = self.wf()["jobs"]
         self.assertEqual(jobs["ios-macos"]["runs-on"], jobs["mac"]["runs-on"])
         self.assertEqual(jobs["ios"]["needs"], ["ios-runner"])
         self.assertEqual(
             jobs["ios"]["runs-on"],
             "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && "
-            "github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-6vcpu-macos-26' || "
+            "github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || "
             "fromJSON(github.run_attempt > 1 && contains(fromJSON('[\"github-actions[bot]\",\"cmux-bot[bot]\"]'), "
             "github.triggering_actor) && needs.ios-runner.outputs.retry_runs_on || "
             "needs.ios-runner.outputs.runs_on) }}")
-        # Only the rescue bot's re-run takes Blacksmith; a person's re-run keeps the pick (RFD 0165).
+        # Only the rescue bot's re-run takes the retry pick; a person's re-run keeps the pick (RFD 0165).
         self.assertEqual(jobs["ios-fast"]["runs-on"], jobs["ios"]["runs-on"].replace("ios-runner", "ios-fast-runner"))
         for picker in ("ios-runner", "ios-fast-runner"):
             steps = jobs[picker]["steps"]
