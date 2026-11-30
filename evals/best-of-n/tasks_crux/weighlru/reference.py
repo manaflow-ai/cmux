@@ -1,11 +1,14 @@
 """A least-recently-used cache with a byte budget.
 
 `put(key, value, size)` stores an entry of `size` bytes; `used` is the sum of held sizes and never exceeds
-`capacity`. Replacing a key drops its old size and makes it most recent. To make room, `put` evicts the least
-recently used unpinned entries other than the key being put; if the entry cannot fit even then, `put` returns False
-and changes nothing. `put` and a successful `get` refresh recency; `peek`, `in`, `pin`, `unpin` do not.
-`on_evict(key, value)` runs once per entry evicted to make room, oldest first, after the new entry is stored; never
-for `delete`, a replaced entry, or a rejected `put`.
+`capacity`. Replacing a key drops its old size and makes it most recent. An entry is *hot* once a successful `get`
+has returned it twice since it was last stored (a replace starts the count again; `peek` never counts); every other
+entry is cold. To make room, `put` and `resize` evict unpinned entries other than the key being put: all cold ones
+first, least recently used first, then hot ones, least recently used first, stopping as soon as the rest fits; if
+the entry cannot fit even then, `put` returns False and changes nothing (a rejected put does not touch hit counts).
+`put` and a successful `get` refresh recency; `peek`, `in`, `pin`, `unpin` do not.
+`on_evict(key, value)` runs once per entry evicted to make room, in eviction order, after the new entry is stored;
+never for `delete`, a replaced entry, or a rejected `put`.
 """
 from __future__ import annotations
 
@@ -20,6 +23,7 @@ class WeighLRU:
         self.on_evict = on_evict
         self._data = OrderedDict()  # key -> (value, size); first is least recently used
         self._pinned = {}  # key -> pin depth
+        self._hits = {}  # key -> successful gets since stored
         self.used = 0
 
     def __len__(self):
@@ -33,6 +37,7 @@ class WeighLRU:
         if key not in self._data:
             return default
         self._data.move_to_end(key)
+        self._hits[key] = self._hits.get(key, 0) + 1
         return self._data[key][0]
 
     def peek(self, key, default=None):
@@ -55,6 +60,12 @@ class WeighLRU:
         else:
             self._pinned[key] = depth - 1
 
+    def _victim_order(self, skip=None):
+        keys = [k for k in self._data if k != skip and k not in self._pinned]
+        cold = [k for k in keys if self._hits.get(k, 0) < 2]
+        hot = [k for k in keys if self._hits.get(k, 0) >= 2]
+        return cold + hot
+
     def resize(self, capacity):
         """Set a new capacity, evicting least recently used unpinned entries to fit; raise ValueError and change
         nothing if the pinned entries alone exceed it."""
@@ -62,13 +73,11 @@ class WeighLRU:
             raise ValueError("capacity must be >= 0")
         need = self.used - capacity
         victims = []
-        for k, (_, s) in self._data.items():
+        for k in self._victim_order():
             if need <= 0:
                 break
-            if k in self._pinned:
-                continue
             victims.append(k)
-            need -= s
+            need -= self._data[k][1]
         if need > 0:
             raise ValueError("pinned entries exceed the new capacity")
         self.capacity = capacity
@@ -76,6 +85,7 @@ class WeighLRU:
         for k in victims:
             v, s = self._data.pop(k)
             self.used -= s
+            self._hits.pop(k, None)
             evicted.append((k, v))
         if self.on_evict:
             for k, v in evicted:
@@ -92,24 +102,24 @@ class WeighLRU:
         need = base + size - self.capacity
         victims = []
         if need > 0:
-            for k, (_, s) in self._data.items():
+            for k in self._victim_order(key):
                 if need <= 0:
                     break
-                if k == key or k in self._pinned:
-                    continue
                 victims.append(k)
-                need -= s
+                need -= self._data[k][1]
             if need > 0:
                 return False
         evicted = []
         for k in victims:
             v, s = self._data.pop(k)
             self.used -= s
+            self._hits.pop(k, None)
             evicted.append((k, v))
         if old is not None:
             del self._data[key]
             self.used -= old[1]
         self._data[key] = (value, size)
+        self._hits.pop(key, None)
         self.used += size
         if self.on_evict:
             for k, v in evicted:
@@ -123,6 +133,7 @@ class WeighLRU:
             return False
         self.used -= entry[1]
         self._pinned.pop(key, None)
+        self._hits.pop(key, None)
         return True
 
     def keys(self):

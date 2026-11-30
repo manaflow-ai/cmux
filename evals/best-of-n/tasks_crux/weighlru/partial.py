@@ -1,11 +1,14 @@
 """A least-recently-used cache with a byte budget.
 
 `put(key, value, size)` stores an entry of `size` bytes; `used` is the sum of held sizes and never exceeds
-`capacity`. Replacing a key drops its old size and makes it most recent. To make room, `put` evicts the least
-recently used unpinned entries other than the key being put; if the entry cannot fit even then, `put` returns False
-and changes nothing. `put` and a successful `get` refresh recency; `peek`, `in`, `pin`, `unpin` do not.
-`on_evict(key, value)` runs once per entry evicted to make room, oldest first, after the new entry is stored; never
-for `delete`, a replaced entry, or a rejected `put`.
+`capacity`. Replacing a key drops its old size and makes it most recent. An entry is *hot* once a successful `get`
+has returned it twice since it was last stored (a replace starts the count again; `peek` never counts); every other
+entry is cold. To make room, `put` and `resize` evict unpinned entries other than the key being put: all cold ones
+first, least recently used first, then hot ones, least recently used first, stopping as soon as the rest fits; if
+the entry cannot fit even then, `put` returns False and changes nothing (a rejected put does not touch hit counts).
+`put` and a successful `get` refresh recency; `peek`, `in`, `pin`, `unpin` do not.
+`on_evict(key, value)` runs once per entry evicted to make room, in eviction order, after the new entry is stored;
+never for `delete`, a replaced entry, or a rejected `put`.
 """
 from __future__ import annotations
 

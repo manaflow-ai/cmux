@@ -82,3 +82,29 @@ def test_fit_locked_give_last():
     assert fit([30, 20, 40], M, 30, locked={2}) == [0, 0, 30]
     assert fit([30, 20, 40], M, 50, locked={2}) == [10, 0, 40]
     assert fit([30, 20], [10, 10], 40, locked={0, 1}) == [30, 10]
+
+
+def test_drag_growing_side_stops_at_max():
+    assert drag([30, 20, 40], M, 0, 25, maxs=[40, None, None]) == [40, 10, 40]
+    assert drag([30, 20, 40], M, 1, -10, maxs=[None, None, 15]) == [30, 20, 40]
+
+
+def test_drag_growing_side_cascades():
+    assert drag([20, 20, 20, 40], M + [10], 1, 30, maxs=[None, 25, None, None]) == [45, 25, 10, 20]
+    assert drag([30, 20, 40], M, 1, 10, maxs=[None, 25, None]) == [35, 25, 30]
+    assert drag([20, 20, 20, 40], M + [10], 0, -15, maxs=[None, 22, 30, None]) == [10, 22, 28, 40]
+
+
+def test_drag_max_and_lock():
+    assert drag([30, 20, 40], M, 1, 10, locked={1}, maxs=[35, None, None]) == [35, 20, 35]
+    assert drag([30, 20, 40], M, 0, 10, locked={1}, maxs=[None, 5, 50]) == [40, 20, 30]
+
+
+def test_fit_grow_respects_max_backwards():
+    assert fit([30, 10, 40], M, 100, maxs=[None, 15, 45]) == [40, 15, 45]
+    assert fit([30, 10, 40], M, 100, maxs=[30, 10, 40]) == [30, 10, 60]
+    assert fit([30, 10, 40], M, 100, locked={2}, maxs=[None, 20, None]) == [40, 20, 40]
+
+
+def test_fit_shrink_keeps_under_minimum_pane_when_enough():
+    assert fit([3, 30, 40], M, 24) == [3, 11, 10]

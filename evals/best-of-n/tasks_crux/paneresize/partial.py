@@ -41,10 +41,22 @@ def drag(sizes: list[int], mins: list[int], divider: int, delta: int, locked=())
 
 
 def fit(sizes: list[int], mins: list[int], total: int, locked=()) -> list[int]:
+    locked = set(locked)
+    n = len(sizes)
     out = list(sizes)
+    free = [i for i in range(n) if i not in locked]
+    back = [i for i in range(n - 1, -1, -1) if i not in locked]
     diff = total - sum(out)
     if diff >= 0:
-        out[-1] += diff
+        out[free[-1] if free else n - 1] += diff
         return out
-    _take(out, mins, range(len(out) - 1, -1, -1), -diff)
+    zeros = [0] * n
+    if sum(mins[i] for i in free) + sum(out[i] for i in locked) <= total:
+        _take(out, mins, back, -diff)
+        return out
+    for i in free:
+        out[i] = mins[i]
+    need = sum(out) - total
+    need -= _take(out, zeros, back, need)
+    _take(out, zeros, [i for i in range(n - 1, -1, -1) if i in locked], need)
     return out

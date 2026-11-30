@@ -172,3 +172,74 @@ def test_resize_below_pinned_changes_nothing():
     else:
         raise AssertionError("resize below the pinned total did not raise ValueError")
     assert c.capacity == 40 and c.keys() == list("abcd") and ev == []
+
+
+def test_hot_entries_evicted_after_cold():
+    ev = []
+    c = WeighLRU(40, on_evict=lambda k, v: ev.append(k))
+    for k in "abcd":
+        c.put(k, k, 10)
+    c.get("a")
+    c.get("a")  # a hot
+    c.get("b")  # b cold (one hit), now most recent
+    c.put("e", "e", 20)
+    assert ev == ["c", "d"] and c.keys() == ["a", "b", "e"]
+    ev.clear()
+    c.put("f", "f", 30)
+    assert ev == ["b", "e"] and c.keys() == ["a", "f"]
+
+
+def test_hot_order_and_stop_early():
+    ev = []
+    c = WeighLRU(30, on_evict=lambda k, v: ev.append(k))
+    for k in "abc":
+        c.put(k, k, 10)
+    for k in "ba":
+        c.get(k)
+        c.get(k)
+    c.put("d", "d", 20)
+    assert ev == ["c", "b"] and c.keys() == ["a", "d"]
+
+
+def test_peek_does_not_heat_and_replace_cools():
+    ev = []
+    c = WeighLRU(30, on_evict=lambda k, v: ev.append(k))
+    for k in "abc":
+        c.put(k, k, 10)
+    c.peek("a"); c.peek("a"); c.peek("a")
+    c.get("b"); c.get("b")
+    c.put("b", "B", 10)  # replace: b cold again, most recent
+    c.get("c"); c.get("c")  # c hot
+    c.put("d", "d", 10)
+    assert ev == ["a"]
+    c.put("e", "e", 10)
+    assert ev == ["a", "b"] and c.keys() == ["c", "d", "e"]
+
+
+def test_rejected_put_keeps_hits_and_resize_uses_hot_order():
+    ev = []
+    c = WeighLRU(30, on_evict=lambda k, v: ev.append(k))
+    for k in "abc":
+        c.put(k, k, 10)
+    c.get("a"); c.get("a")
+    c.pin("c")
+    assert c.put("a", "A", 25) is False
+    assert c.peek("a") == "a"
+    c.resize(20)
+    assert ev == ["b"] and c.keys() == ["c", "a"]
+    c.unpin("c")
+    c.resize(10)
+    assert ev == ["b", "c"]
+
+
+def test_delete_forgets_hits():
+    ev = []
+    c = WeighLRU(20, on_evict=lambda k, v: ev.append(k))
+    c.put("a", 1, 10)
+    c.get("a"); c.get("a")
+    c.delete("a")
+    c.put("a", 2, 10)
+    c.put("b", 3, 10)
+    c.get("b"); c.get("b")
+    c.put("c", 4, 10)
+    assert ev == ["a"]
