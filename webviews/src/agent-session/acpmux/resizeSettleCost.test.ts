@@ -136,8 +136,21 @@ test("a live resize's frame visits the rows near the view, whatever the chat's l
 test("a layout that takes rows unvisited places every row as one that visits them all", () => {
   // The same steps on two transcripts, one with layout buffers (rows carried) and one without (every
   // row visited): widths new and old, live frames, the view moved, rows appended, replaced and
-  // removed, and a row's open state changed.
+  // removed, a row's open state changed, and the page's gap look changed.
   let chat = rows(600);
+  const looks: Record<string, string> = {};
+  const page = globalThis as { document?: unknown };
+  const had = page.document;
+  page.document = { documentElement: { dataset: looks } };
+  try {
+    equalOverSteps(chat, looks);
+  } finally {
+    if (had === undefined) delete page.document;
+    else page.document = had;
+  }
+});
+
+function equalOverSteps(chat: AcpmuxRow[], looks: Record<string, string>) {
   const carried = transcript(true);
   const walked = transcript(false);
   let seed = 7;
@@ -158,6 +171,9 @@ test("a layout that takes rows unvisited places every row as one that visits the
       chat = chat.map((each, index) => (index === at ? row(index, each.version + 1) : each));
     } else if (what === 2 && chat.length > 300) chat = chat.slice(0, chat.length - 1 - random(3));
     else if (what === 3) setCardOpen(`r${random(chat.length)}`, random(2) === 0);
+    // The page's look changed (a gallery's `<html data-row-gap>`): nothing is taken from a layout made under another.
+    else if (what === 4) looks.rowGap = looks.rowGap === "roomy" ? "tight" : "roomy";
+    else if (what === 5 && random(3) === 0) looks.liveGap = looks.liveGap === "before" ? "slot8" : "before";
     const live = what >= 7;
     const before = layoutWork.carried;
     const a = carried.layout(chat, width, view, live);
@@ -167,4 +183,4 @@ test("a layout that takes rows unvisited places every row as one that visits the
   }
   // The steps did take rows unvisited: the comparison is of the path under test.
   expect(took).toBeGreaterThan(10_000);
-});
+}
