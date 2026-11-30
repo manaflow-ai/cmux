@@ -71,7 +71,7 @@ impl Hub {
         req: NewRequest,
         fixed_id: Option<String>,
     ) -> Result<Arc<Session>, RpcError> {
-        let mut phases = super::create_phases::CreatePhases::start();
+        let mut phases = crate::create_phases::CreatePhases::start();
         if let Some(id) = fixed_id.as_deref()
             && !crate::adopt::is_bare_id(id)
         {
@@ -736,7 +736,8 @@ impl Hub {
         })
         .await;
         phases.mark("defaults");
-        session.meta.lock().unwrap_or_else(|e| e.into_inner()).start_phases_ms = phases.into_marks();
+        session.meta.lock().unwrap_or_else(|e| e.into_inner()).start_phases_ms =
+            phases.into_marks();
         if let Err(e) = applied {
             // Never leave a half-configured session behind.
             self.discard_failed_creation(&session, created_stops).await;

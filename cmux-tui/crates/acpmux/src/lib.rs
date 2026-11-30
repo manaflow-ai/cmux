@@ -266,6 +266,7 @@ pub mod mac_lock;
 #[cfg(feature = "hub-carrier")]
 pub mod machine_call_service;
 #[path = "cli/machine_consent.rs"]
+pub(crate) mod create_phases;
 pub(crate) mod machine_consent;
 /// File and command actions for another of the person's machines (`machine_call_service.rs`).
 pub mod machine_files;
