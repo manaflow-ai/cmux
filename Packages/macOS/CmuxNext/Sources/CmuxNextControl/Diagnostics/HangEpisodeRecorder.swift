@@ -43,6 +43,21 @@ public final class HangEpisodeRecorder: Sendable {
     private let queue = DispatchQueue(label: "cmux-next.hang-episodes", qos: .utility)
     private let symbolQueue = DispatchQueue(label: "cmux-next.hang-episodes.symbols", qos: .utility)
     private let state = Mutex(State())
+    private let tally = Mutex(Counters())
+
+    /// What the hang files cost since launch: files written (each first write and rewrite), their
+    /// bytes, symbolication jobs, and the CPU the recorder's two queues used (`perf.hangs`,
+    /// ``MainThreadWatchdog/hangFileCounters``).
+    public struct Counters: Sendable, Equatable {
+        public var filesWritten = 0
+        public var bytesWritten = 0
+        public var symbolications = 0
+        public var queueCPUNanos: UInt64 = 0
+        public init() {}
+    }
+
+    /// The costs so far. A lock and a copy.
+    public var counters: Counters { tally.withLock { $0 } }
 
     /// An episode whose file may still change: still blocked, or not yet symbolicated. At most
     /// ``maxFiles`` are kept, so the raw stacks waiting for symbolication stay bounded.
@@ -173,7 +188,7 @@ public final class HangEpisodeRecorder: Sendable {
     func begin(beat: UInt64, elapsed: Duration, main: [UInt], others: [ThreadSample], load: HangLoad = HangLoad(),
                observedAt: Date = Date()) {
         let started = observedAt.addingTimeInterval(-elapsed.fractionalMilliseconds / 1_000)
-        queue.async { [self] in
+        queue.async { [self] in measuringCPU {
             guard isEnabled() else { return }
             // Raw addresses first: the evidence is on disk before anything can block.
             let raw = Self.render(main: main.map(Self.hex), others: others.map { (name: $0.name, frames: $0.addresses.map(Self.hex)) })
@@ -188,13 +203,13 @@ public final class HangEpisodeRecorder: Sendable {
             prune()
             publish(entry)
             symbolicateNext()
-        }
+        } }
     }
 
     /// The hang of `beat` is still running at a checkpoint, or ended (`ongoing` false). A nil
     /// `load` keeps the last one measured.
     func update(beat: UInt64, duration: Duration, ongoing: Bool, load: HangLoad? = nil) {
-        queue.async { [self] in
+        queue.async { [self] in measuringCPU {
             change(beat: beat) { episode in
                 episode.entry.duration = duration
                 episode.entry.ongoing = ongoing
@@ -204,7 +219,7 @@ public final class HangEpisodeRecorder: Sendable {
                     episode.entry.load = load
                 }
             }
-        }
+        } }
     }
 
     /// Waits for every queued write, and with `symbols` every symbolication too (tests).
@@ -231,9 +246,12 @@ public final class HangEpisodeRecorder: Sendable {
         }
         guard let next else { return }
         symbolQueue.async { [self] in
-            let mainFrames = symbolicate(next.main)
-            let stacks = Self.render(main: mainFrames, others: next.others.map { (name: $0.name, frames: symbolicate($0.addresses)) })
-            queue.async { [self] in
+            let (mainFrames, stacks) = measuringCPU {
+                let mainFrames = symbolicate(next.main)
+                return (mainFrames, Self.render(main: mainFrames, others: next.others.map { (name: $0.name, frames: symbolicate($0.addresses)) }))
+            }
+            tally.withLock { $0.symbolications += 1 }
+            queue.async { [self] in measuringCPU {
                 state.withLock { $0.symbolicating = false }
                 change(beat: next.beat) { episode in
                     episode.stacks = stacks
@@ -241,8 +259,17 @@ public final class HangEpisodeRecorder: Sendable {
                     episode.raw = nil
                 }
                 symbolicateNext()
-            }
+            } }
         }
+    }
+
+    /// Runs `body` and adds the CPU this thread used in it to ``counters`` (one clock read each side).
+    private func measuringCPU<T>(_ body: () -> T) -> T {
+        let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+        let result = body()
+        let used = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) &- start
+        tally.withLock { $0.queueCPUNanos &+= used }
+        return result
     }
 
     /// Applies `body` to the episode of `beat` and rewrites its file; an episode that ended and
@@ -278,6 +305,10 @@ public final class HangEpisodeRecorder: Sendable {
         // A failed write (disk full, folder removed) loses this file only; the next hang tries again.
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try? data.write(to: entry.url, options: .atomic)
+        tally.withLock { tally in
+            tally.filesWritten += 1
+            tally.bytesWritten += data.count
+        }
     }
 
     /// Keeps the newest ``maxFiles`` hang files (names sort by start time).

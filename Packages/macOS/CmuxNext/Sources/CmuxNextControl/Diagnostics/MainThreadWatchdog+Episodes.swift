@@ -30,10 +30,18 @@ extension MainThreadWatchdog {
         // Our code or the Mac: main-thread CPU against wall time so far, and the host load (StallVerdict).
         let cpu = mainThreadCPU(sinceBeat: beat).map { Duration.nanoseconds(Int64(clamping: $0)) }
         let host = stallHost(beat: beat)
-        let verdict = StallVerdict.classify(wall: duration, mainThreadCPU: cpu, host: host)
-        let cause = StallCause.classify(verdict: verdict, wall: duration, mainThreadCPU: cpu,
+        var verdict = StallVerdict.classify(wall: duration, mainThreadCPU: cpu, host: host)
+        var cause = StallCause.classify(verdict: verdict, wall: duration, mainThreadCPU: cpu,
                                         processCores: stallProcessCores(beat: beat), host: host)
+        #if DEBUG
+        if let forced = hangVerdictForTesting.withLock({ $0 }) { (verdict, cause) = forced }
+        #endif
         logger.fault("main thread hang: busy \(duration.fractionalMilliseconds, format: .fixed(precision: 0)) ms and counting, \(verdict.rawValue, privacy: .public) (\(cause?.rawValue ?? "unknown", privacy: .public)): main thread cpu \(cpu?.fractionalMilliseconds ?? -1, format: .fixed(precision: 0)) ms, host load \(host?.one ?? -1, format: .fixed(precision: 1)) on \(host?.cores ?? 0) cores")
+        // Other processes held the cores: no stack of ours to sample, write or symbolicate, and no hang report.
+        guard StallCause.writesHangFile(cause) else {
+            hostLoadSkips.add(1, ordering: .relaxed)
+            return
+        }
         let due = lastReportNanos.map { now >= $0 &+ hangIntervalNanos } ?? true
         let sink = due ? onHang : nil
         let recorder = episodes
