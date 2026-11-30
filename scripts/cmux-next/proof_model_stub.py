@@ -35,9 +35,10 @@ STUB_FILE = f"{GUEST_DIR}/proof-model-stub.py"
 SCRIPT_FILE = f"{GUEST_DIR}/proof-model-stub.json"
 LOG_FILE = f"{GUEST_DIR}/proof-model-stub.log"
 READY_FILE = f"{GUEST_DIR}/proof-model-stub.ready"
-# cmux-tui/crates/acpmux/src/chatgpt/mod.rs CODEX_CLIENT_ID (tests/test_proof_model_stub.py keeps them equal).
-CODEX_CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann"
 GUEST_AGENT_AUTH_DIR = "/home/cmux/.config/cmux/agent-auth"
+# Codex's OAuth client: acpmux's CODEX_CLIENT_ID (cmux-tui/crates/acpmux/src/chatgpt/mod.rs); a test pins the two.
+CODEX_CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann"
+ACPMUX_CODEX_CLIENT_RS = ROOT / "cmux-tui/crates/acpmux/src/chatgpt/mod.rs"
 
 
 def claude_login() -> str:
@@ -53,10 +54,10 @@ def codex_login(now: float | None = None) -> str:
     def b64(o: object) -> str:
         return base64.urlsafe_b64encode(json.dumps(o, separators=(",", ":")).encode()).decode().rstrip("=")
 
-    # acpmux's chatgpt.import (chatgpt/import.rs) reads the ID token unverified but needs its `aud` to name Codex's
-    # OAuth client (CODEX_CLIENT_ID) and a `sub`: without them run 46450289766 stopped at "import codex chatgpt
-    # connection" on staging and prod.
-    claims = {"aud": CODEX_CLIENT_ID, "sub": f"proofstub|{seed[:12]}",
+    # acpmux's import (cmux-tui/crates/acpmux/src/chatgpt/import.rs, jwt::unverified) takes only an ID token whose
+    # `aud` names Codex's OAuth client and which has a `sub`; without them every staging and prod proof stopped at
+    # "import codex chatgpt connection: chatgpt.wrong_client" (run 46450289766) once #69707 put the nightly on this stub.
+    claims = {"aud": CODEX_CLIENT_ID, "sub": f"proofstub|user_{seed[:8]}",
               "email": "proof-stub@cmux.invalid", "exp": int(now) + 30 * 86400,
               "https://api.openai.com/auth": {"chatgpt_plan_type": "pro", "chatgpt_account_id": "acct_proofstub",
                                               "chatgpt_user_id": f"user_{seed[:8]}"}}
