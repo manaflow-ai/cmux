@@ -646,7 +646,16 @@ fn write_stacks(file: &Path) -> std::io::Result<()> {
     for line in lines {
         out.push_str(&line);
     }
-    crate::home_fs::write(file, out)
+    // A new file of its own name (stamp and pid): no atomic replace, so no temp and no
+    // `dead_temps::hold` stripe, which a worker blocked inside another home write can hold while
+    // this capture runs before the wedge exit (review of #66150's home_fs move).
+    use std::io::Write as _;
+    crate::home_fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(file)?
+        .write_all(out.as_bytes())
 }
 
 /// The calling thread's id, from `/proc/thread-self` ("PID/task/TID").
