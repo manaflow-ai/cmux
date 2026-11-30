@@ -1080,7 +1080,9 @@ jobs:
     steps:
       # A hosted Mac starts empty, and fetching the whole tree took 47 of the step's 54 s (run 46185444100,
       # 2026-11-28; 54-59 s on every hosted run that day). cmux-next-ios/verify/ is a third of the tree's bytes
-      # (about 490 of 1,451 MB, PNG and MP4 proof media) and no build input reads it: ios_fast_verdict.py plans
+      # (about 490 of 1,451 MB, PNG and MP4 proof media) and no build input reads it, except the 1.6 MB of
+      # agent-cli-hybrid/ fixtures CmuxMobileLiveTests reads (re-included; tests/test_ci_ios_fast_verdict.py holds
+      # every verify/ directory a kit test reads to that list; cmux#64037 failed 5 tests without them): ios_fast_verdict.py plans
       # nothing for a verify/ change. So a hosted Mac fetches blobless and leaves it out; ios-fast-verdict-seed.yml
       # checks out the same way, so the seed's recorded directory listings match. An owned Mac reuses one
       # workspace across every job, so it keeps the full checkout. CI_IOS_FAST_SPARSE_CHECKOUT=0 turns this off.
