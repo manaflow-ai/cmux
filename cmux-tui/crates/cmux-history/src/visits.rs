@@ -226,6 +226,9 @@ impl VisitStore {
         if !summed {
             transaction.execute_batch(URL_STATS_BUILD_SQL)?;
         }
+        // Rows an older daemon's write left stale: sum them here, once, so a profile only read
+        // after this open answers `summaries` by the last-visit index, not the in-place sum.
+        settle_url_stats(&transaction)?;
         if !indexed {
             // A log from before the index: index the text it has; `fill_search` below writes the
             // rest through the update trigger.
@@ -295,6 +298,7 @@ impl VisitStore {
     /// Sets the title of `url`'s newest visit (titles arrive after the load).
     /// Returns the number of visits changed (0 or 1): a page that announces the title it already
     /// has changes none and writes nothing.
+    /// Opens its own transaction (as every write here does), so it errors inside a caller's.
     pub fn update_title(&self, url: &str, title: &str) -> Result<usize, HistoryError> {
         let transaction = self.connection.unchecked_transaction()?;
         let changed = transaction.execute(
@@ -580,6 +584,7 @@ impl VisitStore {
     }
 
     /// [`VisitStore::prune`] with explicit limits (tests use small ones).
+    /// Opens its own transaction (as every write here does), so it errors inside a caller's.
     pub fn prune_to(
         &self,
         now_ms: i64,

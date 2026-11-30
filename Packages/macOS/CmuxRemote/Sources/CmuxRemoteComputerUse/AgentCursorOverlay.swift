@@ -545,7 +545,6 @@ private final class SessionCursor {
         glow.endPoint = CGPoint(x: 1, y: 1)
         glow.bounds = CGRect(x: 0, y: 0, width: halo, height: halo)
         glow.position = CGPoint(x: Self.pointerSize.width / 2, y: Self.pointerSize.height / 2)
-        glow.allowsHitTesting = false
         figure.addSublayer(glow)
         // motion: allow an idle breathe (glow scale and opacity, a slight tilt of the kite), like Codex's.
         let breathe = CABasicAnimation(keyPath: "transform.scale")

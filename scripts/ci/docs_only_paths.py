@@ -36,6 +36,7 @@ import os
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -80,6 +81,10 @@ DOCS_ONLY_PATHS: tuple[str, ...] = (
     "docs/ci/health-report.md",  # tests/test_ci_health_report.py
     "docs/privacy.md",  # tests/test_outbound_hosts.py
     "docs/network-requirements.md",  # tests/test_network_allowlist.py
+    "docs/ci/cmux-next-workflow-notes.md",  # tests/test_cmux_next_checks_workflow.py (note-553)
+    "docs/benches/coverage-map.md",  # tests/test_bench_coverage_map.py
+    "README.md",  # tests/test_ci_linux_guard_routing.py
+    "README.ja.md",  # tests/test_ci_linux_guard_routing.py
     "**/notices/**",  # third-party notice inputs (hand-written.md, REVIEW.md) that the bundle and release tests read
     "vendor/stack-auth-swift-sdk-prerelease/README.cmux.md",  # tests/test_supplychain_security.py
     "cmux-tui/README.md",  # the Testbox tour named its public fallback here
@@ -444,7 +449,11 @@ def _api(path: str) -> object:
     })
     import deadline_http  # noqa: PLC0415 - the gate's sparse checkout has it; --sync never calls this
 
-    _status, body, _headers = deadline_http.request(request, 30, raise_errors=True)
+    try:
+        _status, body, _headers = deadline_http.request(request, 30, raise_errors=True)
+    except urllib.error.HTTPError as error:
+        from github_refusal import describe  # noqa: PLC0415 - only a refusal needs it
+        raise RuntimeError(f"GET {path}: {describe(error)}") from error
     return json.loads(body)
 
 

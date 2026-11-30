@@ -186,10 +186,15 @@ async fn a_refused_ssh_login_is_not_redialed_in_a_loop_while_a_chat_asks() {
     assert!(hour <= 6, "{hour} refused logins in an hour");
 }
 
-/// A link that is down for any other reason (a host that is off, a dead network) still redials
-/// within a second while a chat asks: only a refused login waits.
+/// A link that is down for any other reason (a host that is off, a dead network) keeps redialing
+/// while a chat asks, at least once per `Backoff::CAP`, where a refused login waits minutes. Not
+/// once a second: since #64248 a wanted peer that keeps failing backs off to
+/// `Backoff::WANTED_SLOW_CAP`, and past `WANTED_OUTAGE_FOR` asks no longer cut the wait (dozens
+/// of unreachable saved peers redialed each second held the daemon at 130-220% CPU).
 #[tokio::test(start_paused = true)]
-async fn an_unreachable_peer_a_chat_asks_for_still_redials_each_second() {
+async fn an_unreachable_peer_a_chat_asks_for_keeps_redialing_but_not_each_second() {
     let dials = dials_while_asked(5, 10, false).await;
-    assert!(dials >= 300, "{dials} dials in 10 minutes while asked");
+    let least = (600 / Backoff::CAP.as_secs()) as usize;
+    assert!(dials >= least, "{dials} dials in 10 minutes while asked, under {least}");
+    assert!(dials < 90, "{dials} dials in 10 minutes while asked: about one a second");
 }

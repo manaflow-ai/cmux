@@ -14,8 +14,7 @@ use crate::Res;
 use std::path::{Path, PathBuf};
 
 /// The portal cannot keep a restore token (ScreenCast before version 4). Not fatal.
-pub const CANT_REMEMBER: &str =
-    "this desktop's screen-share portal can't remember a grant; each share will ask once on this machine";
+pub const CANT_REMEMBER: &str = "this desktop's screen-share portal can't remember a grant; each share will ask once on this machine";
 /// No RemoteDesktop portal that can keep a grant (none, or version 1). Not fatal.
 pub const VIEW_ONLY: &str = "view only: this desktop has no remote-input portal";
 
@@ -423,24 +422,67 @@ pub fn stop_virtual_display() -> Res<()> {
 }
 
 /// Whether an app shows a window on the virtual display: the session's window manager's client
-/// list less the session's own terminal, else (no window manager) the root's mapped top-level
-/// windows, where an app's window is one. A display that does not answer counts as in use, so it is never stopped by mistake.
+/// list less the session's own terminal, or a mapped top-level window holding an app's client
+/// that the window manager has not listed yet; else (no window manager) the root's mapped
+/// top-level windows, where an app's window is one. A display that does not answer counts as in
+/// use, so it is never stopped by mistake.
+///
+/// The stack is read beside the list because a window manager started on a display that already
+/// shows an app publishes an empty `_NET_CLIENT_LIST` before it adopts that app (openbox: empty
+/// at 51 ms, the app listed at 62 ms). Trusting the list alone read that display as empty and
+/// opened the session terminal over the agent's browser, taking the agent's clicks (cmuxterm-hq
+/// desktop-agent-production row 2026-11-29T06:28:30Z: `cmux@cmux: ~` on top at the click point).
 pub fn display_in_use(display: u32) -> bool {
     use x11rb::connection::Connection as _;
     use x11rb::protocol::xproto::{ConnectionExt as _, MapState};
     let Ok((conn, screen)) = x11rb::connect(Some(&format!(":{display}"))) else { return true };
     let Some(root) = conn.setup().roots.get(screen).map(|s| s.root) else { return true };
+    let clients = net_client_list(&conn, root);
     // With the session's window manager: its client list, less the session's own terminal.
-    if let Some(clients) = net_client_list(&conn, root) {
-        return clients.iter().any(|&window| !is_session_terminal(&conn, window));
+    if clients.as_ref().is_some_and(|c| c.iter().any(|&window| !is_session_terminal(&conn, window)))
+    {
+        return true;
     }
     let Some(tree) = conn.query_tree(root).ok().and_then(|c| c.reply().ok()) else { return true };
-    tree.children.iter().any(|&window| {
-        conn.get_window_attributes(window)
-            .ok()
-            .and_then(|c| c.reply().ok())
-            .is_none_or(|a| a.map_state == MapState::VIEWABLE)
-    })
+    let attributes = |window| conn.get_window_attributes(window).ok().and_then(|c| c.reply().ok());
+    if clients.is_some() {
+        // An app's mapped top-level the list does not have yet: its own `WM_CLASS`, or its
+        // client's inside a window manager's frame. Override-redirect windows (menus, an agent's
+        // cursor overlay) and the session's terminal are not apps.
+        return tree.children.iter().any(|&window| {
+            attributes(window)
+                .is_some_and(|a| a.map_state == MapState::VIEWABLE && !a.override_redirect)
+                && client_class(&conn, window, FRAME_DEPTH)
+                    .is_some_and(|class| !wm_class_is_session(&class))
+        });
+    }
+    tree.children
+        .iter()
+        .any(|&window| attributes(window).is_none_or(|a| a.map_state == MapState::VIEWABLE))
+}
+
+/// How deep a window manager's frame nests its client (openbox: frame, then the client).
+const FRAME_DEPTH: u32 = 3;
+
+/// The `WM_CLASS` of `window`, else of the first client below it within `depth` levels (a
+/// window manager's frame has none of its own); None when nothing there names a class.
+fn client_class(
+    conn: &impl x11rb::connection::Connection,
+    window: u32,
+    depth: u32,
+) -> Option<Vec<u8>> {
+    use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _};
+    let own = conn
+        .get_property(false, window, AtomEnum::WM_CLASS, AtomEnum::STRING, 0, 256)
+        .ok()
+        .and_then(|c| c.reply().ok())
+        .filter(|r| !r.value.is_empty())
+        .map(|r| r.value);
+    if own.is_some() || depth == 0 {
+        return own;
+    }
+    let tree = conn.query_tree(window).ok()?.reply().ok()?;
+    tree.children.iter().find_map(|&kid| client_class(conn, kid, depth - 1))
 }
 
 /// The window manager's `_NET_CLIENT_LIST` on `root`: None when no window manager keeps one.

@@ -130,9 +130,9 @@ pub(super) async fn queue(
         .filter(|t| !t.is_empty())
         .ok_or_else(|| RpcError::invalid_params("request.sessionId is required"))?
         .to_owned();
-    // A name nothing live here answers to goes to the session that took it over or claimed it,
-    // and a session on a peer that is down is looked up on the mesh hub first (`send_check.rs`).
-    let asked = target.clone();
+    // A shown sender goes to the address it decorates (`inbox::readdress`), a name nothing live
+    // here answers to to who took it over, a peer that is down via the hub (`send_check.rs`).
+    let (asked, target) = crate::hub::inbox::readdress(hub, &mut request, target);
     let (target, unchecked) = super::send_check::route(hub, &mut request, target).await?;
     // Team-scoped addresses are always hub-routed and are never resolved as
     // local session names. The mesh sender applies the team-messaging gate and address
@@ -241,6 +241,7 @@ pub(super) async fn queue(
         relay_post: hub_post.as_ref().map(|(post, _)| post.clone()),
         relay_unreached: hub_post.is_some() && hub_unreached,
         direct_maybe: false,
+        broker_maybe: false,
         open_on_peer: false,
         pin: None,
         proof: None,
@@ -377,6 +378,7 @@ pub(super) async fn remember_forward(
         relay_post: None,
         relay_unreached: false,
         direct_maybe: false,
+        broker_maybe: false,
         open_on_peer: false,
         pin: None,
         proof: None,
@@ -887,7 +889,10 @@ async fn deliver(hub: &Arc<Hub>, id: &str) {
                 // that session holds it (`hub/open_delivery.rs`): open until then. One the ssh
                 // carrier took is the far daemon's own delivery now: no link sends it again.
                 // One its machine took directly is that daemon's own delivery too.
-                let direct = accepted.get("via").and_then(Value::as_str) == Some("direct");
+                let direct = matches!(
+                    accepted.get("via").and_then(Value::as_str),
+                    Some("direct" | "sendRelay")
+                );
                 let pin = if by_ssh || direct { None } else { pin };
                 let open = pin.is_some();
                 let saved = hub.outbox.update_saved(id, |d| {
@@ -1399,9 +1404,14 @@ fn retry_delay(
 async fn relay_attempt(
     hub: &Arc<Hub>,
     delivery: &Delivery,
-) -> Option<Result<Value, (String, Next)>> {
+) -> Option<(Result<Value, (String, Next)>, bool)> {
     let outcome = super::mesh_send::relay(hub, delivery).await?;
-    Some(outcome.map_err(|e| {
+    // The hub lists no session by that name, for a target only it routes: what the send relay
+    // may carry (`outbox_broker.rs`).
+    let unlisted = outcome.as_ref().err().is_some_and(|e| {
+        e.code.as_deref() == Some("mesh.unknown_recipient") && hub_only(hub, &delivery.target)
+    });
+    let outcome = outcome.map_err(|e| {
         let held =
             matches!(e.code.as_deref(), Some("mesh.idempotency_conflict" | "mesh.not_found"));
         let passes = crate::mesh_retry::transient(&e, true);
@@ -1429,7 +1439,8 @@ async fn relay_attempt(
             Next::Retry
         };
         (format!("the mesh relay did not take it: {e}"), next)
-    }))
+    });
+    Some((outcome, unlisted))
 }
 
 /// [`relay_attempt`], and while the team hub is down a copy to the target's machine directly
@@ -1444,10 +1455,20 @@ async fn relay_or_direct(
     delivery: &Delivery,
 ) -> Option<Result<Value, (String, Next)>> {
     use super::mesh_direct::{self, Direct};
-    if hub.outbox.get(&delivery.id).is_some_and(|d| d.direct_maybe) {
+    let fresh = hub.outbox.get(&delivery.id);
+    if fresh.as_ref().is_some_and(|d| d.direct_maybe) {
         return Some(direct_again(hub, delivery).await);
     }
-    let outcome = relay_attempt(hub, delivery).await;
+    if let Some(why) = fresh.as_ref().and_then(super::outbox_broker::handed_before) {
+        return Some(Err((why, Next::Fail)));
+    }
+    let outcome = match relay_attempt(hub, delivery).await {
+        // The hub does not list it: the send relay carries it when it lists it.
+        Some((outcome, true)) => {
+            Some(super::outbox_broker::after_unlisted(hub, delivery, outcome).await)
+        }
+        other => other.map(|(outcome, _)| outcome),
+    };
     let Some(Err((why, next))) = &outcome else { return outcome };
     if *next == Next::Fail {
         return outcome;
@@ -1641,6 +1662,7 @@ async fn attempt(
         "protocolVersion": 1,
         "clientCapabilities": {},
         "clientInfo": {"name": "acpmux-outbox", "version": crate::hub::VERSION},
+        "_meta": crate::abi_hello::meta(),
     });
     if let Some(caller) = caller {
         // An unproven one goes with no token, which proves nothing: the fresh connection binds it
@@ -1653,6 +1675,7 @@ async fn attempt(
         // Never a terminal's declaration: a send that names a session or declared none is no
         // owner's terminal send (`cli_caller.rs`).
         let mut mux = crate::cli_caller::agent_declaration();
+        crate::abi_hello::stamp(&mut mux);
         if let Some(id) = id {
             mux.insert(
                 crate::hub::person::CALLER_FIELD.to_owned(),
@@ -1777,7 +1800,8 @@ async fn hand_to_socket(delivery: &Delivery, socket: &str, session: &str) -> Res
     let client = crate::client::Client::connect_without_caller(path)
         .await
         .map_err(|e| format!("the daemon at {socket} does not answer: {e}"))?;
-    let init = json!({"protocolVersion": 1, "clientInfo": {"name": "acpmux-outbox"}});
+    let init = json!({"protocolVersion": 1, "clientInfo": {"name": "acpmux-outbox", "version": crate::hub::VERSION},
+        "_meta": crate::abi_hello::meta()});
     client.request(method::INITIALIZE, init).await.map_err(|e| e.to_string())?;
     let mut request = delivery.request.clone();
     request.set("sessionId", json!(session));
