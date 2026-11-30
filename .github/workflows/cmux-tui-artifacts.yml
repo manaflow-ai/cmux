@@ -1314,8 +1314,8 @@ jobs:
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          app-id: ${{ vars.CMUX_BOT_APP_ID || vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-actions: read
 
       # Only the claim script, from this run's commit, for a takeover through
@@ -2006,6 +2006,28 @@ jobs:
   # WINDOWS ... JOBS WHEN WE DONT EVEN HAVE A RELEASE FOR ... WINDOWS SUPPORT").
   # The Linux cross-check (cmux-tui-windows-check.yml) still keeps the Windows
   # build compiling on every change.
+  # A Linux cross build red with a rustc compile error and no machine fix on a feat-cmux-next push
+  # (cmux-tui-build-package.yml's fixit_nofix): fixit-handoff.yml names the culprit and pushes its revert when clear,
+  # else opens the revert's own pull request (check=cargo). A job of its own that only dispatches, as
+  # cmux-next-post-merge.yml's fixit-handoff does for the web type check; the builds stay read-only.
+  fixit-handoff:
+    needs: [build-linux, build]
+    if: >-
+      ${{ !cancelled() && (vars.FIXIT_HANDOFF || '1') != '0' && github.event_name == 'push' &&
+          github.ref == 'refs/heads/feat-cmux-next' &&
+          (needs.build-linux.outputs.fixit_nofix == 'true' || needs.build.outputs.fixit_nofix == 'true') }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch fixit-handoff on feat-cmux-next
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+          ORIGIN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: gh workflow run fixit-handoff.yml --repo "$GITHUB_REPOSITORY" --ref feat-cmux-next -f sha="$SHA" -f check=cargo -f origin="$ORIGIN"
+
   build-windows:
     name: build-windows
     if: >-
