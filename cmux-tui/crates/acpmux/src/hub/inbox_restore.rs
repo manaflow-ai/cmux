@@ -104,6 +104,11 @@ impl Hub {
                         waited: e.msg.get(crate::prompt_provenance::WAITED)
                             == Some(&Value::Bool(true)),
                         gather: super::super::cold_wake::requested(provenance.as_ref()),
+                        supersede: e
+                            .msg
+                            .get("supersede")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned),
                         watch_due: super::super::cold_wake::due_wake(provenance.as_ref()),
                         at: e.at,
                         within: crate::prompt_provenance::within(provenance.as_ref()),

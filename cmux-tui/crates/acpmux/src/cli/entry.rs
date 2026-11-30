@@ -804,6 +804,35 @@ async fn async_main(parsed: Parsed) -> Result<()> {
                 errors::exit_with(&anyhow::Error::new(app), cli.json)
             }
         }
+        Some(Command::MachineLogout { provider }) => {
+            let agents = match crate::cli::machine_logout::agents(provider.as_deref()) {
+                Ok(agents) => agents,
+                Err(message) => {
+                    let app = errors::AppError::new(errors::Code::Usage, "usage.invalid", message)
+                        .with_exit(2);
+                    return errors::exit_with(&anyhow::Error::new(app), cli.json);
+                }
+            };
+            let report = crate::cli::machine_logout::report(&agents).await;
+            if cli.json {
+                println!("{report}");
+            } else {
+                for line in crate::cli::machine_logout::lines(&report) {
+                    println!("{line}");
+                }
+            }
+            if report["ok"] == true {
+                Ok(())
+            } else {
+                let app = errors::AppError::new(
+                    errors::Code::Runtime,
+                    "machine_logout_not_ok",
+                    "a provider login is still on this machine",
+                )
+                .with_exit(1);
+                errors::exit_with(&anyhow::Error::new(app), cli.json)
+            }
+        }
         Some(Command::Capabilities) => {
             use std::io::Write;
             let _ = std::io::stdout().write_all(crate::capabilities::render(cli.json).as_bytes());
