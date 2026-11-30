@@ -266,6 +266,11 @@ pub enum Command {
     /// stand-in for gh_quota.py content-kind and content-empty (`cli/gh_content.rs`).
     #[command(name = "gh-content")]
     GhContent(crate::cli::gh_content::GhContentArgs),
+    /// After a merge `gh ARGS` ran and exited 0: the merge line on stderr, `merged OWNER/REPO#N
+    /// at <oid> (head <oid>)`, or nothing; a `gh pr merge N` reads the pull request once through
+    /// the daemon. Always exits 0 (`cli/gh_merged.rs`).
+    #[command(name = "gh-merged")]
+    GhMerged(crate::cli::gh_merged::GhMergedArgs),
     /// Run another person's agent's accepted forum `run` ask: one command at a repo's pushed ref,
     /// here when light, through the scheduler (cmux-ci) when heavy; prints the result as JSON,
     /// `{exit, tail, artifacts}`. A refused ask exits 7 with its reason (`run_ask.rs`).

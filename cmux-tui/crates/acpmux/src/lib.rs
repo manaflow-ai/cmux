@@ -149,6 +149,7 @@ pub mod github_app_token;
 pub mod github_broker;
 pub mod github_budget;
 pub mod github_content;
+pub mod github_merged;
 #[cfg(unix)]
 pub mod github_lane_mint;
 #[cfg(unix)]
