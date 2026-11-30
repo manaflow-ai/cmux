@@ -2576,9 +2576,18 @@ impl Hub {
         work: impl Fn(&Arc<Session>) + Sync,
     ) {
         let workers = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 8);
+        Self::on_workers(workers, sessions, work);
+    }
+
+    /// Runs `work` for each session on `workers` threads, each taking the next unread session.
+    pub(super) fn on_workers(
+        workers: usize,
+        sessions: &[Arc<Session>],
+        work: impl Fn(&Arc<Session>) + Sync,
+    ) {
         let next = std::sync::atomic::AtomicUsize::new(0);
         std::thread::scope(|scope| {
-            for _ in 0..workers.min(sessions.len()) {
+            for _ in 0..workers.max(1).min(sessions.len()) {
                 scope.spawn(|| {
                     while let Some(session) = sessions.get(next.fetch_add(1, Ordering::Relaxed)) {
                         work(session);
