@@ -35,6 +35,7 @@ KNOWN_DEBT: dict[str, str] = {
     "scripts/ci/guard_attribution.py": "false match: reset is a report flag, the sleep is not a rate-limit wait",
     "scripts/ci/nightly-steps/report-nightly-failure.cjs": "own bound; not on JOB_END_EPOCH yet",
     "scripts/ci/queue_janitor.py": "false match: the reset is only displayed",
+    "scripts/cmux-next/claude_login_cache.py": "false match: the Anthropic reset is only displayed; the sleep is the 90 s no-daemon connect retry",
     "scripts/cmux-next/claude-login-pool.ts": "own bound; not on JOB_END_EPOCH yet",
     "scripts/cmux-next/cloud-journey-fake.ts": "own bound; not on JOB_END_EPOCH yet",
     "scripts/cmux-next/cloud-journey.ts": "own bound; not on JOB_END_EPOCH yet",
