@@ -869,6 +869,7 @@ jobs:
       rust: ${{ steps.route.outputs.rust }}
       swift_test_packages: ${{ steps.route.outputs.swift_test_packages }}
       locks: ${{ steps.route.outputs.locks }}
+      affected: ${{ steps.route.outputs.affected }}
     steps:
       - name: Checkout the merge ref
         if: ${{ !startsWith(runner.name, 'cmux-runner-pool-') }}
@@ -926,8 +927,13 @@ jobs:
           else
             echo "no merge commit (the head conflicts with its base): nothing to route"
           fi
-          echo "swift=$swift rust=$rust locks=$locks swift_test_packages=${tests:-}"
-          { echo "swift=$swift"; echo "rust=$rust"; echo "locks=$locks"; echo "swift_test_packages=${tests:-}"; } >> "$GITHUB_OUTPUT"
+          affected=""
+          if [[ -f "$RUNNER_TEMP/changed.txt" ]]; then
+            # The TS and cargo workspaces no other compile job covers (scripts/ci/fast_compile_affected.py), comma-joined.
+            affected="$(python3 -I scripts/ci/fast_compile_affected.py route --changed-files "$RUNNER_TEMP/changed.txt" | paste -sd, -)"
+          fi
+          echo "swift=$swift rust=$rust locks=$locks swift_test_packages=${tests:-} affected=${affected:-}"
+          { echo "swift=$swift"; echo "rust=$rust"; echo "locks=$locks"; echo "swift_test_packages=${tests:-}"; echo "affected=${affected:-}"; } >> "$GITHUB_OUTPUT"
 
   # The checks job's whole-tree guards on the merge (scripts/ci/fast_gate_static_checks.py): cmux-next.yml's checks job
   # runs on a feat-cmux-next pull request only with full-ci, so these first ran after the merge (base tier run
@@ -1502,6 +1508,78 @@ jobs:
   # a feat-cmux-next pull request reached this check only through rust-workspaces.yml, a post-merge-tier workflow it
   # skips, so a stale lock was first seen by every --locked cargo step on the base. Leo, 2026-11-29: "this is lint
   # level shit you would've seen block scompiles and thereforeshouldnt merge".
+  # The compile of each TypeScript workspace with a `typecheck` script and each cargo workspace that no job above
+  # covers (scripts/ci/fast_compile_affected.py: mux, web, backend/db, workers/ci-artifacts, cmux-next-ios/backend,
+  # cmux-screen, Native/DiffSidecar, services/iroh-relay-minter), only those the change touches, on the merge. A red
+  # the base has too is a warning (base debt); a red the pull request adds fails, and post folds it into
+  # cmux-next/fast-gates. Leo, 2026-11-29: "compile breaking logic needs to be part of fast-guards absolutely".
+  # Bun's package cache and each cargo target (~/.cache/cmux-fast-compile) stay on the pool VM between jobs.
+  # vars.CI_FAST_COMPILE=0 turns it off with the other compile jobs.
+  compile-affected:
+    name: compile (changed TS and cargo workspaces)
+    needs: compile-route
+    if: ${{ !cancelled() && needs.compile-route.outputs.affected != '' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - name: Checkout the merge ref
+        if: ${{ !startsWith(runner.name, 'cmux-runner-pool-') }}
+        timeout-minutes: 6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          # The base (HEAD^1) too: a red is compiled again there.
+          fetch-depth: 2
+
+      - name: "Pool mirror: checkout the merge ref"
+        if: ${{ startsWith(runner.name, 'cmux-runner-pool-') }}
+        timeout-minutes: 6
+        env:
+          SHA: ${{ github.sha }}
+          TOKEN: ${{ github.token }}
+          SPARSE: ""
+        run: *pool-checkout
+
+      - name: Restore pinned Bun 1.4.4 from the CI cache bucket
+        shell: bash
+        continue-on-error: true
+        timeout-minutes: 2
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
+
+      - name: Setup Bun
+        timeout-minutes: 4
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: "1.4.4"
+          no-cache: true
+
+      - name: Setup Node
+        timeout-minutes: 3
+        run: scripts/ci/ensure-setup-node.sh "$([ -f .node-version ] && tr -d '[:space:]' < .node-version || echo 24.22.1)"
+
+      - name: Set up pinned Rust
+        if: ${{ contains(needs.compile-route.outputs.affected, 'cmux-screen') || contains(needs.compile-route.outputs.affected, 'DiffSidecar') || contains(needs.compile-route.outputs.affected, 'iroh-relay-minter') }}
+        timeout-minutes: 5
+        uses: ./.github/actions/setup-cmux-tui-rust
+
+      - name: Compile the changed workspaces
+        timeout-minutes: 20
+        env:
+          AFFECTED: ${{ needs.compile-route.outputs.affected }}
+        run: |
+          set -euo pipefail
+          if ! git rev-parse -q --verify 'HEAD^2^{commit}' >/dev/null; then
+            echo "no merge commit (the head conflicts with its base): nothing to compile"; exit 0
+          fi
+          args=()
+          IFS=, read -r -a names <<<"$AFFECTED"
+          for name in "${names[@]}"; do args+=(--only "$name"); done
+          python3 -I scripts/ci/fast_compile_affected.py check --base HEAD^1 "${args[@]}" --summary "$GITHUB_STEP_SUMMARY"
+
   cargo-locks:
     name: cargo locks (every Cargo.lock matches its manifests)
     needs: [compile-route, resolve]
@@ -1640,7 +1718,7 @@ jobs:
   post:
     environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: post cmux-next/fast-gates
-    needs: [resolve, fast-gates, panic-ratchet, compile-rust, compile-ios-rust, cargo-locks, compile-swift, compile-swift-tests]
+    needs: [resolve, fast-gates, panic-ratchet, compile-rust, compile-ios-rust, cargo-locks, compile-swift, compile-swift-tests, compile-affected]
     # A valid receipt posted the status itself; an audited one is judged here again by the gates.
     if: ${{ (always() && !cancelled() && needs.resolve.result == 'success' && needs.resolve.outputs.post == 'true' && (needs.resolve.outputs.receipt_valid != 'true' || needs.resolve.outputs.receipt_audit == 'true')) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     # A light job that holds a write token (statuses), so the ephemeral-only linux_4 pool on every attempt, never
@@ -1702,6 +1780,8 @@ jobs:
           # breaking logic needs to be part of fast-guards absolutely").
           SWIFT: ${{ needs.compile-swift.result }}
           SWIFT_TESTS: ${{ needs.compile-swift-tests.result }}
+          # The changed TS and cargo workspaces' compile (compile-affected): red only for a red the change adds.
+          AFFECTED: ${{ needs.compile-affected.result }}
           # The merged tree's lockfile check (cargo-locks): skipped when the change touches no Cargo input.
           LOCKS: ${{ needs.cargo-locks.result }}
           # The route (resolve) skipped the gates: the pull request touches none of their inputs.
@@ -1733,6 +1813,10 @@ jobs:
           if [[ "${IOS_RUST:-skipped}" == failure ]]; then state=failure; fi
           if [[ "${SWIFT:-skipped}" == failure || "${SWIFT_TESTS:-skipped}" == failure ]]; then
             echo "::error title=Swift compile::the pull request does not compile in Swift (compile-swift or compile-swift-tests names the first error)"
+            state=failure
+          fi
+          if [[ "${AFFECTED:-skipped}" == failure ]]; then
+            echo "::error title=Compile::a TS or cargo workspace the change touches does not compile once it merges (compile-affected names it)"
             state=failure
           fi
           description="base $BASE"
