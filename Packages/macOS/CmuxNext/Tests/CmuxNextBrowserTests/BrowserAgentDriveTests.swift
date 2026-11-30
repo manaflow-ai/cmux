@@ -35,7 +35,7 @@ import Testing
         let pink = Self.pink.cgColor
         for marks in BrowserAgentDrive.Marks.allCases {
             chrome.agentDrive = drive(marks)
-            #expect((chrome.contentContainer.layer?.borderWidth ?? 0) > 0 == marks.showsBorder, "\(marks)")
+            #expect(((chrome.contentContainer.layer?.borderWidth ?? 0) > 0) == marks.showsBorder, "\(marks)")
             if marks.showsBorder { #expect(chrome.contentContainer.layer?.borderColor == pink) }
             #expect((chrome.toolbarButtons.shownAgentRing != nil) == marks.showsRing, "\(marks)")
             #expect(chrome.agentStopButton != nil, "\(marks): Stop shows in every variant")
