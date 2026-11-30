@@ -46,13 +46,9 @@ public final class SidebarModel {
     @ObservationIgnored private var storedSections: [SidebarSection] { didSet { contentRevision &+= 1 } }
     /// The settled chats of `contentRevision` (`settledChats()`): one Rust call per change of the rows, not per layout.
     @ObservationIgnored var settleCache: (revision: UInt64, settled: Set<WorkspaceID>)?
-    /// Each row's base content, and Rust's fold and machine-mark replies, across layout passes (``RowContentCache``,
-    /// ``RustReplyCache``): a relayout for one row remakes only that row and asks Rust only for its list.
-    let rowContents = RowContentCache()
-    let listRules = RustReplyCache<ListRule, ListReply>()
-    let machineMarks = RustReplyCache<RustSidebarModel.MachinesRequest, RustSidebarModel.Machines>()
-    /// The latest document projection before user customization. Keeping this source lets a live settings reload restore
-    /// sections or rows that were hidden by the previous value.
+    /// The latest document projection before user customization. Keeping this
+    /// source lets a live settings reload restore sections or rows that were
+    /// hidden by the previous value.
     @ObservationIgnored private var sourceSections: [SidebarSection]
     // Content updates stay O(changed rows). Apply them to the source only
     // when a structural/configuration change already needs a projection.
@@ -166,7 +162,8 @@ public final class SidebarModel {
     @ObservationIgnored public var closeSuccessor = SidebarCloseSuccessor()
     /// Every workspace a selection can hold, as drawn: the pinned tiles too (`SidebarListView.selectionOrder`).
     @ObservationIgnored public var drawnSelectionOrder: () -> [WorkspaceID] = { [] }
-    /// Multi-selection (Cmd/Shift-click). Always contains `activeWorkspaceID` when that is set.
+    /// Multi-selection (Cmd/Shift-click). Always contains `activeWorkspaceID`
+    /// when that is set.
     public var selection: Set<WorkspaceID> = []
     /// Where a Shift range starts: the row last clicked, Cmd-clicked in or
     /// moved to without Shift. Shift+Arrow and Shift-click select from it to
@@ -205,7 +202,8 @@ public final class SidebarModel {
         get { if case .workspace(let id)? = selectedItem { id } else { nil } }
         set { selectedItem = newValue.map(SidebarItem.workspace) }
     }
-    /// Profiles in order (the bar at the bottom center). The bar hides while there is at most one.
+    /// Profiles in order (the bar at the bottom center). The bar hides
+    /// while there is at most one.
     public var profiles: [SidebarProfile] = []
     /// The profile this window shows.
     public var activeProfileID: ProfileKey?
@@ -884,7 +882,7 @@ public final class SidebarModel {
         (o.showsColors, o.colorIndicator) = (showsColors, colorIndicator)
         o.flattensMachines = !groupsByComputer
         let listed = sections.compactMap(\.machine)
-        if let machines = RustSidebarModel.listMachines(listed, cache: machineMarks, attention: { Strings.attentionStatus($0) != nil },
+        if let machines = RustSidebarModel.listMachines(listed, attention: listed.map { Strings.attentionStatus($0.status) != nil },
                                                          groupsByComputer: groupsByComputer, showsLocalMachine: showsLocalMachine) {
             for at in machines.statusLabelsAt where listed.indices.contains(at) {
                 o.machineStatusLabels[listed[at].id] = Strings.attentionStatus(listed[at].status)
@@ -905,7 +903,6 @@ public final class SidebarModel {
     /// layout (`listOptions`) and the Cmd-1…9 order (`itemOrder`) both start from these, so a digit counts the rows drawn.
     func rowOptions() -> SidebarLayoutOptions {
         var o = SidebarLayoutOptions()
-        (o.rowContents, o.listRules) = (rowContents, listRules)
         o.filterMatches = filterMatches
         (o.workspacesAsTabs, o.foldsDone, o.rowLimit) = (SidebarTunables.workspacesAsTabsOn, true, SidebarTunables.rowLimit)
         // Projects and Recents lists a group's first rows and "Show N more", as ChatGPT lists a project's chats.

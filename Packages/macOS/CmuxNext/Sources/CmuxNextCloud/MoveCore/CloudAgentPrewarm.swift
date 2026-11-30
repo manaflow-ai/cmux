@@ -111,12 +111,10 @@ public struct CloudAgentPrewarm: Sendable, Equatable {
 /// the folder it then checks (``root``); anything else runs its own.
 public struct CloudStartPreflight: Sendable {
     public let root: String
-    /// The CLI that reads it (a later read of another folder runs on it too).
-    public let cli: CloudMoveCLI
     private let answer: Task<CloudMoveCLI.StartChatPreflight, Never>
 
     public init(root: String, cli: CloudMoveCLI) {
-        (self.root, self.cli) = (root, cli)
+        self.root = root
         // task-owner: the start that made it awaits it (``answer(_:root:cli:)``) or cancels it (``cancel()``)
         answer = Task { await cli.startChatPreflightAnswer(local: root) }
     }

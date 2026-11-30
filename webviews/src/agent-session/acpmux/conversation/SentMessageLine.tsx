@@ -26,7 +26,6 @@ import { useT } from "../i18n";
 import type { AcpmuxActivity } from "../model";
 import type { AcpmuxSendCallPart, SendState } from "./acpmuxSends";
 import { AgentMessageRow } from "./AgentMessageRow";
-import { tagWord } from "./tagWord";
 import { messagePreview } from "./agentMessageRowModel";
 import { messageDelivery } from "./agentMessages";
 import { activityText, FindReveal, foldFind, useFindReveal } from "./chatFind";
@@ -264,7 +263,7 @@ export function SentMessageLine({
       meta={
         detail ? (
           <span className="cv-command__meta cv-agentmsg__status cv-sent__status">
-            <span className="cv-row-status">{typeof detail === "string" ? tagWord(detail) : detail}</span>
+            <span className="cv-row-status">{detail}</span>
           </span>
         ) : undefined
       }

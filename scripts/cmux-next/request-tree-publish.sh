@@ -11,8 +11,8 @@
 # Exit 0 when a publisher for <key> is now published or active (the caller then waits for it), 1 when none
 # could be started. Reuses the existing paths, builds nothing itself:
 #   1. cmux-tui-tree-request.yml (commit=<build commit>): re-runs the commit's own cmux-tui artifacts run
-#      (cancelled or failed) when its tree is missing and no run of the same key is active. It takes a same-key
-#      neighbour's run for a commit that never had one, and refuses when none has.
+#      (cancelled or failed) when its tree is missing and no run of the same key is active. It refuses a
+#      commit that never had a run.
 #   2. When no publisher of the key is active after CMUX_TUI_TREE_REQUEST_GRACE_SECONDS (default 90), one
 #      dispatch of cmux-tui-artifacts.yml on feat-cmux-next (as publish-bot-head-tree.sh does), which
 #      publishes the newest head's tree: the key, or a newer tree the fallback search then finds.

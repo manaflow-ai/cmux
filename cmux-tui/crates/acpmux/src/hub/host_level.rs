@@ -110,10 +110,9 @@ impl Hub {
             .iter()
             .filter(|other| other.id != session.id)
             .filter(|other| {
-                other.read_meta(|m| {
-                    m.status != SessionStatus::Closed
-                        && m.tags.get(super::REPORTS_TO_TAG).is_some_and(|t| t.value == session.id)
-                })
+                let m = other.meta();
+                m.status != SessionStatus::Closed
+                    && m.tags.get(super::REPORTS_TO_TAG).is_some_and(|t| t.value == session.id)
             })
             .count();
         let tag = meta.tags.get(crate::subrouter_priority::TAG).map(|t| t.value.as_str());
@@ -133,9 +132,11 @@ impl Hub {
         match session.start_for.load(Ordering::SeqCst) {
             FOR_A_PERSON => true,
             FOR_NO_PERSON => false,
-            _ => session.read_meta(|m| {
-                m.created_by.as_ref().is_none_or(|c| c.kind == crate::store::CreatorKind::Person)
-            }),
+            _ => session
+                .meta()
+                .created_by
+                .as_ref()
+                .is_none_or(|c| c.kind == crate::store::CreatorKind::Person),
         }
     }
 

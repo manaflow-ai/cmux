@@ -603,13 +603,6 @@
       "class": "read",
       "digest": "0304aec0e3361028"
     },
-    "cloud.vm.machine.keep_warm": {
-      "source": "cloud",
-      "owner": "cloud:CloudDO",
-      "class": "mutation",
-      "risk": "execute",
-      "digest": "e6afed43ed14e352"
-    },
     "cloud.vm.machine.request": {
       "source": "cloud",
       "owner": "cloud:CloudDO",

@@ -36,8 +36,6 @@ async fn tags_rules_and_unread() {
         .await
         .unwrap();
     assert_eq!(v["rules"], true);
-    // This client shows the chat: a prompt alone holds it hidden (cmux#66105).
-    c.request("_acpmux/view", json!({"sessionId": id, "visible": true})).await.unwrap();
     c.request(
         method::SESSION_PROMPT,
         json!({"sessionId": id, "prompt": [{"type": "text", "text": "ask: rm -rf /"}]}),

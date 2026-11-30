@@ -2171,7 +2171,7 @@
       }
     },
     "Tabs": {
-      "$comment": "Hand-written still, with the emitter feature each needs: create-terminal {detached} (constant fields), new-frontend-browser-tab (a bound TabPlace wire type and the owner and transaction fields), terminal-resources (a request-level custom init that filters its arguments, and a private(set) field), SetFrontendBrowserTabProfileRequest (a deliberate second type for update-frontend-browser-tab, beside the generated UpdateFrontendBrowserTabRequest).",
+      "$comment": "Hand-written still, with the emitter feature each needs: set-terminal-keep, set-terminal-tail-pin, terminal-last-command and terminal-resume-command (a request that takes exactly one of several targets: a one-of target enum with a custom encode), create-terminal {detached} (constant fields), new-frontend-browser-tab (a bound TabPlace wire type and the owner and transaction fields), terminal-resources (a request-level custom init that filters its arguments, and a private(set) field), SetFrontendBrowserTabProfileRequest (a deliberate second type for update-frontend-browser-tab, beside the generated UpdateFrontendBrowserTabRequest).",
       "requests": {
         "close-surface": {
           "name": "CloseTabRequest",
@@ -2438,137 +2438,6 @@
             }
           },
           "response": "hand-written"
-        },
-        "set-terminal-keep": {
-          "name": "SetTerminalKeepRequest",
-          "doc": [
-            "Marks one hosted terminal kept (`keep: true`) or reapable",
-            "(`terminal-reap-v1`). A kept terminal outlives its last tab; an unkept",
-            "one ends after the daemon's reap grace period (default 30 s) with no tab.",
-            "Name it by `surface` (a PTY tab showing it) or `terminal_id` (host id or",
-            "public `term_` id), exactly one."
-          ],
-          "order": [
-            "target",
-            "keep"
-          ],
-          "one_of": {
-            "cases": {
-              "surface": {},
-              "terminal_id": {
-                "case": "terminal",
-                "type": "TerminalID"
-              }
-            }
-          },
-          "initializer": {
-            "labels": {
-              "target": "_"
-            }
-          },
-          "response": "SetTerminalKeepResult"
-        },
-        "set-terminal-tail-pin": {
-          "name": "SetTerminalTailPinRequest",
-          "doc": [
-            "Pins (`pinned: true`) or unpins one hosted terminal's last output line under its workspace in",
-            "the sidebar (`terminal-tail-pin-v1`, Show Last Line in Sidebar). Name it by `surface` (a PTY",
-            "tab showing it) or `terminal` (its public `term_` id), exactly one; a pinned terminal with no",
-            "tab left still unpins by its id."
-          ],
-          "order": [
-            "target",
-            "pinned"
-          ],
-          "one_of": {
-            "cases": {
-              "surface": {},
-              "terminal": {
-                "type": "ResourceID"
-              }
-            }
-          },
-          "initializer": {
-            "labels": {
-              "target": "_"
-            }
-          },
-          "response": "SetTerminalTailPinResult"
-        },
-        "terminal-last-command": {
-          "name": "TerminalLastCommandRequest",
-          "doc": [
-            "Reads the newest command the shell of one live terminal finished",
-            "(`terminal-last-command`, `terminal-last-command-v1`), for Run Last",
-            "Command Again. Name the terminal by `surface` (a PTY tab showing it) or",
-            "`terminal_id` (host id or public `term_` id)."
-          ],
-          "order": [
-            "target"
-          ],
-          "one_of": {
-            "same_as": "set-terminal-keep",
-            "cases": {
-              "surface": {},
-              "terminal_id": {
-                "case": "terminal",
-                "type": "TerminalID"
-              }
-            },
-            "doc": [
-              "The terminal, by PTY surface or terminal id."
-            ]
-          },
-          "initializer": {
-            "labels": {
-              "target": "_"
-            }
-          },
-          "response": "TerminalLastCommandResult"
-        },
-        "terminal-resume-command": {
-          "name": "TerminalResumeCommandRequest",
-          "doc": [
-            "Reads, sets or clears the resume command of one hosted terminal",
-            "(`terminal-resume-command`, `resume-command`): the line a person chose",
-            "for it, typed on the new prompt without a newline when the daemon",
-            "respawns the terminal. Name the terminal by `surface` (a PTY tab showing",
-            "it) or `terminal_id` (host id or public `term_` id)."
-          ],
-          "order": [
-            "target",
-            "command"
-          ],
-          "one_of": {
-            "same_as": "set-terminal-keep",
-            "cases": {
-              "surface": {},
-              "terminal_id": {
-                "case": "terminal",
-                "type": "TerminalID"
-              }
-            },
-            "doc": [
-              "The terminal, by PTY surface or terminal id."
-            ]
-          },
-          "fields": {
-            "command": {
-              "name": "change",
-              "update": true,
-              "doc": [
-                "What the request does to the stored command: `.unchanged` (absent) only reads it,",
-                "`.set` stores the line (the daemon trims it and refuses an empty or multi-line one),",
-                "`.clear` (null) removes it."
-              ]
-            }
-          },
-          "initializer": {
-            "labels": {
-              "target": "_"
-            }
-          },
-          "response": "TerminalResumeCommandResult"
         }
       },
       "enums": {

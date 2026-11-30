@@ -8,7 +8,7 @@ import { execFileSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { candidateRuns, gh, ghGraphql, GH_RATE_LIMIT_WAIT_MS, guardedVarGate, HOLD_NO_END_HOURS, holdLapsed, holdOff, holdPinned, holdReleases, holdStale, isPromotableLineage, main, missingSecrets, openRegressions, pageStaleIssue, pickCandidate, rollbackPlan, serving, stagingRuns, SOAK_MINUTES, type Approvals, type GitRunner } from "../prod-promote.ts"
+import { candidateRuns, gh, ghGraphql, GH_RATE_LIMIT_WAIT_MS, guardedVarGate, HOLD_NO_END_HOURS, holdLapsed, holdOff, holdPinned, holdReleases, holdStale, isPromotableLineage, main, missingSecrets, pageStaleIssue, pickCandidate, rollbackPlan, serving, stagingRuns, SOAK_MINUTES, type Approvals, type GitRunner } from "../prod-promote.ts"
 
 const SHA = "0123456789abcdef0123456789abcdef01234567"
 const OTHER = "89abcdef0123456789abcdef0123456789abcdef"
@@ -736,42 +736,6 @@ describe("the prod-stale page goes over GraphQL when the REST hour is spent", ()
   it("a 403 with requests left is a permission: it throws and never goes to GraphQL", async () => {
     const { calls } = stub([], () => new Response("{}", { status: 403, headers: { "x-ratelimit-remaining": "4200" } }))
     await expect(pageStaleIssue(page(true, "behind:2fb993087b11"))).rejects.toThrow("HTTP 403")
-    expect(calls).toEqual(["GET /repos/manaflow-ai/cmux/issues"])
-  })
-})
-
-describe("G2's regression issues go over GraphQL when the REST hour is spent", () => {
-  // backend.yml run 46340625799 (2026-11-30 02:17Z): this read got "API rate limit exceeded for installation", promote-gates
-  // failed, and no deploy went out for over an hour (incident hosted#1677 reopened).
-  const saved: { fetch: typeof fetch; token: string | undefined } = { fetch: globalThis.fetch, token: undefined }
-  const stub = (rest: () => Response) => {
-    const calls: Array<string> = []
-    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
-      const url = new URL(String(input))
-      if (url.pathname !== "/graphql") { calls.push(`GET ${url.pathname}`); return rest() }
-      const { variables } = JSON.parse(String(init?.body)) as { variables: { label: string } }
-      calls.push(`POST /graphql ${variables.label}`)
-      const nodes = variables.label === "P0"
-        ? [{ number: 7, labels: { nodes: [{ name: "cmux-next-regression" }, { name: "P0" }] } }, { number: 8, labels: { nodes: [{ name: "P0" }] } }]
-        : []
-      return Response.json({ data: { repository: { issues: { nodes } } } })
-    }) as typeof fetch
-    return calls
-  }
-  beforeAll(() => { saved.fetch = globalThis.fetch; saved.token = process.env.GITHUB_TOKEN; process.env.GITHUB_TOKEN = "test-token" })
-  afterEach(() => { globalThis.fetch = saved.fetch })
-  afterAll(() => { if (saved.token === undefined) delete process.env.GITHUB_TOKEN; else process.env.GITHUB_TOKEN = saved.token })
-
-  it("a spent hour reads them over GraphQL at once, keeping only issues that also carry cmux-next-regression", async () => {
-    const calls = stub(() => new Response(JSON.stringify({ message: "API rate limit exceeded for installation." }), {
-      status: 403, headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(Math.floor(Date.now() / 1000) + 29 * 60) },
-    }))
-    expect(await openRegressions()).toEqual([{ number: 7 }])
-    expect(calls).toEqual(["GET /repos/manaflow-ai/cmux/issues", "POST /graphql P0", "POST /graphql P1"])
-  })
-  it("a 403 with requests left is a permission: it throws and never goes to GraphQL", async () => {
-    const calls = stub(() => new Response("{}", { status: 403, headers: { "x-ratelimit-remaining": "4200" } }))
-    await expect(openRegressions()).rejects.toThrow("HTTP 403")
     expect(calls).toEqual(["GET /repos/manaflow-ai/cmux/issues"])
   })
 })

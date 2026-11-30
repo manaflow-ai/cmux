@@ -159,13 +159,7 @@ def judge(stages, budgets):
             rows.append({"stage": name, "budget_ms": budget, "p50": None,
                          "source": (cell or {}).get("null") or "no samples", "verdict": "not measured"})
             continue
-        floor = cell.get("floor_ms")
-        source = cell["source"]
-        if isinstance(floor, (int, float)) and not isinstance(floor, bool) and floor > budget:
-            # A probe's physical floor for the stage (the screen-share probe's Screen: 2 vsyncs at the measured Hz):
-            # a budget under it would fail every run on physics, so the stage is judged at the floor and says so.
-            source, budget = f"{source}; budget {budget:g} ms is under the {floor:g} ms floor", floor
-        rows.append({"stage": name, "budget_ms": budget, "p50": cell["p50"], "source": source,
+        rows.append({"stage": name, "budget_ms": budget, "p50": cell["p50"], "source": cell["source"],
                      "verdict": "over" if cell["p50"] > budget else "ok"})
     return rows
 

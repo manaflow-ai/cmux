@@ -369,10 +369,9 @@ fn the_linux_capture_waits_on_no_home_write_lock() {
     let holder = std::thread::spawn(move || {
         let _turn = crate::dead_temps::hold(&tmp);
         held_tx.send(()).unwrap();
-        // The capture's end, or a bound past the capture's own 10 s wait below.
-        let _ = end_rx.recv_timeout(Duration::from_secs(30));
+        let _ = end_rx.recv();
     });
-    held_rx.recv_timeout(Duration::from_secs(10)).expect("the holder never took the stripe");
+    held_rx.recv().unwrap();
     let (done_tx, done_rx) = std::sync::mpsc::channel();
     let target = file.clone();
     std::thread::spawn(move || {

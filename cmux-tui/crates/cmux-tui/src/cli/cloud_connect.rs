@@ -31,12 +31,11 @@ pub(super) use acpmux::claude_token::store::SERVICE;
 /// The longest key or token (`keyLimit` in the app).
 const KEY_LIMIT: usize = 16_384;
 /// The providers `api-key` adds.
-pub(super) const KEY_PROVIDERS: &[&str] =
-    &["anthropic", "openai", "google", "vertex-express", "xai", "openrouter"];
+pub(super) const KEY_PROVIDERS: &[&str] = &["anthropic", "openai"];
 /// How long `chatgpt` waits for the browser sign-in by default.
 const CHATGPT_TIMEOUT: Duration = Duration::from_secs(600);
 
-const USAGE: &str = "usage: cmux cloud connect claude [--label L] [--token-stdin] | cmux cloud connect api-key --provider anthropic|openai|google|vertex-express|xai [--label L] | cmux cloud connect chatgpt [--id ID] [--no-wait] [--timeout SECONDS] | cmux cloud connect chatgpt --wait ATTEMPT [--timeout SECONDS] | cmux cloud connect chatgpt --cancel ATTEMPT | cmux cloud connections [--remove ID [--keychain-account ACCOUNT]]";
+const USAGE: &str = "usage: cmux cloud connect claude [--label L] [--token-stdin] | cmux cloud connect api-key --provider anthropic|openai [--label L] | cmux cloud connect chatgpt [--id ID] [--no-wait] [--timeout SECONDS] | cmux cloud connect chatgpt --wait ATTEMPT [--timeout SECONDS] | cmux cloud connect chatgpt --cancel ATTEMPT | cmux cloud connections [--remove ID [--keychain-account ACCOUNT]]";
 
 const HELP: &str = "\
 cmux cloud connect claude [--label L]
@@ -44,7 +43,7 @@ cmux cloud connect claude [--label L]
     sk-ant-oat token it prints is captured straight into the Keychain (cmux-model-key /
     claude-token-XXXXXXXX), never shown, and added as a Claude subscription connection.
     --token-stdin reads an sk-ant-oat token from stdin instead (an unattended run: CI, a script).
-cmux cloud connect api-key --provider anthropic|openai|google|vertex-express|xai [--label L]
+cmux cloud connect api-key --provider anthropic|openai [--label L]
     Reads the key from a hidden prompt (or stdin), stores it in the Keychain (cmux-model-key /
     PROVIDER-XXXXXXXX) and adds it as an API key connection.
 cmux cloud connect chatgpt [--id ID] [--no-wait] [--timeout SECONDS]

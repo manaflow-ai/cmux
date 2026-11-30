@@ -53,7 +53,6 @@ pub mod net_return;
 pub mod netcheck;
 pub mod outbox_wait;
 pub mod path_report;
-pub mod peer_relay;
 pub mod reconnect;
 pub mod relay_cache;
 pub mod relay_hold;

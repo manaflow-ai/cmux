@@ -107,7 +107,6 @@ if grep -q "still building" "$root/slow.err"; then echo "app-at-commit: progress
 cat >"$repo/scripts/reload.sh" <<EOF
 #!/usr/bin/env bash
 echo "strings best effort=\${CMUX_STRINGS_BEST_EFFORT:-unset}"
-echo "native arch=\${CMUX_RELOAD_NATIVE_ARCH:-unset}"
 echo "settings: 80 strings missing"
 exit 4
 EOF
@@ -120,10 +119,6 @@ rc=0
 grep -q "failed (status 4)" "$root/quiet.err" || { echo "app-at-commit: no failure line: $(cat "$root/quiet.err")" >&2; exit 1; }
 grep -q "the reload log's last lines" "$root/quiet.err" || { echo "app-at-commit: no log tail on a quiet failure" >&2; exit 1; }
 grep -q "strings best effort=1" "$root/quiet.err" || { echo "app-at-commit: reload.sh ran without CMUX_STRINGS_BEST_EFFORT=1" >&2; exit 1; }
-# An older commit's reload.sh builds universal outside an exclusive step; a bench builds this Mac's arch (step b25248e9).
-grep -q "native arch=1" "$root/quiet.err" || { echo "app-at-commit: reload.sh ran without CMUX_RELOAD_NATIVE_ARCH=1" >&2; exit 1; }
-(cd "$repo" && CMUX_RELOAD_NATIVE_ARCH=0 && export CMUX_RELOAD_NATIVE_ARCH && source "$lib" && measure_app_at_commit "$quiet" quiettag0 "$root/scratch/quiet0" 2>"$root/quiet0.err" >/dev/null) || true
-grep -q "native arch=0" "$root/quiet0.err" || { echo "app-at-commit: a caller's CMUX_RELOAD_NATIVE_ARCH=0 was overridden" >&2; exit 1; }
 
 # A commit nobody can fetch fails, and builds nothing.
 if (cd "$repo" && CMUX_MEASURE_FETCH_URL="$repo" && export CMUX_MEASURE_FETCH_URL && source "$lib" && measure_app_at_commit 0123456789012345678901234567890123456789 t "$root/scratch/none" 2>/dev/null); then

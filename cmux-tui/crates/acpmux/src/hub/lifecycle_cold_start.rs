@@ -772,15 +772,8 @@ impl Hub {
             .and_then(Value::as_str)
             .filter(|mode| !super::start_mode::is_full_access(mode) || off.allows_full_access())
         {
-            let wire = {
-                let meta = session.meta();
-                let family = crate::web_modes::family_of(&meta);
-                super::start_mode::standin_wire_mode(&family, &meta, mode)
-                    .unwrap_or(mode)
-                    .to_owned()
-            };
             if let Err(e) = child
-                .request(method::SESSION_SET_MODE, json!({"sessionId": sid, "modeId": wire}))
+                .request(method::SESSION_SET_MODE, json!({"sessionId": sid, "modeId": mode}))
                 .await
             {
                 tracing::warn!(session = %session.id, "replay mode {mode}: {}", e.message);

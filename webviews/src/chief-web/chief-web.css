@@ -41,7 +41,7 @@
 .chief-machine-login__heading {
   display: flex;
   align-items: center;
-  gap: var(--ds-space-fixed-2);
+  gap: 8px;
 }
 .chief-machine-login p {
   margin: 0;
@@ -58,13 +58,13 @@
 .chief-machine-login label {
   display: flex;
   flex-direction: column;
-  gap: var(--ds-space-fixed-1);
+  gap: 4px;
 }
 .chief-machine-login input {
   min-height: var(--chief-touch-target);
   box-sizing: border-box;
   width: 100%;
-  padding: var(--ds-space-fixed-2) var(--ds-space-fixed-3);
+  padding: 8px 12px;
   border: 1px solid var(--agent-border);
   border-radius: 8px;
   background: var(--agent-page-bg);
@@ -76,7 +76,7 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: var(--ds-space-fixed-2);
+  gap: 8px;
 }
 .chief-machine-login__device code {
   overflow-wrap: anywhere;
@@ -84,7 +84,7 @@
 }
 .chief-machine-login button {
   min-height: var(--chief-touch-target);
-  padding: var(--ds-space-fixed-2) var(--ds-space-fixed-3);
+  padding: 8px 12px;
   font: inherit;
   color: inherit;
   background: transparent;

@@ -93,17 +93,12 @@ impl SshSetup {
     /// `--wg-hub`, else [`default_hub`]; the state directory, the ssh
     /// client and this binary from the environment.
     pub(super) fn from_env(hub: Option<PathBuf>) -> Self {
-        Self::from_vars(hub, &super::process_var)
-    }
-
-    /// [`Self::from_env`], its environment read from `vars`.
-    pub(super) fn from_vars(hub: Option<PathBuf>, vars: super::Vars<'_>) -> Self {
-        let root = super::state_root::state_root_in(vars);
-        let state = root.as_ref().map(|dir| dir.join("carrier").join("ssh"));
+        let state = super::state_root::state_root().map(|dir| dir.join("carrier").join("ssh"));
         Self {
-            hub: hub.or_else(|| hub_in(root)),
+            hub: hub.or_else(default_hub),
             state,
-            ssh_binary: vars(SSH_BINARY_ENV)
+            ssh_binary: std::env::var(SSH_BINARY_ENV)
+                .ok()
                 .filter(|b| !b.trim().is_empty())
                 .unwrap_or_else(|| "ssh".into()),
             exe: std::env::current_exe().ok(),
@@ -115,12 +110,8 @@ impl SshSetup {
 /// app's daemon state dir, where its link serves the hub): where a dial looks for the
 /// tunnel hub when `--wg-hub` names none (`carrier tunnel --socket` takes it).
 pub(super) fn default_hub() -> Option<PathBuf> {
-    hub_in(super::state_root::state_root())
-}
-
-/// [`default_hub`] under the state root `root`.
-fn hub_in(root: Option<PathBuf>) -> Option<PathBuf> {
-    root.map(|dir| dir.join("carrier").join("tunnel.sock"))
+    super::state_root::state_root()
+        .map(|dir| dir.join("carrier").join("tunnel.sock"))
         .filter(|path| cmux_unix_socket::fits(path))
 }
 

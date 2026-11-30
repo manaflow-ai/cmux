@@ -2453,20 +2453,5 @@ class LaunchFailureTest(unittest.TestCase):
         self.assertIn("\n  logs)\n", script)
 
 
-
-class FinishLogsErrors(unittest.TestCase):
-    """A failed look prints each receipt error, not only its phases: a fleet step keeps no receipt.json when it fails
-    (cmux#64610's look, 2026-11-29, said only "look plan 4.5, side 30.1 ... (exit 1)")."""
-
-    def test_errors_reach_stderr(self):
-        phases = hv.hot().Phases()
-        with tempfile.TemporaryDirectory() as tmp:
-            receipt = {"errors": ["LookError: side-instance.sh launch said no pid: boom"], "phases": {}}
-            err = io.StringIO()
-            with contextlib.redirect_stderr(err):
-                code = hv.finish(Path(tmp), receipt, phases, 0.0, hv.EXIT_FAILED)
-        self.assertEqual(code, hv.EXIT_FAILED)
-        self.assertIn("hot-verify: look error: LookError: side-instance.sh launch said no pid: boom", err.getvalue())
-
 if __name__ == "__main__":
     unittest.main()

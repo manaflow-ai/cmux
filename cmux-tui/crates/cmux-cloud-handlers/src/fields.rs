@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use cmux_cloud_disk::{self as disk, DiskReport, DiskState, DiskView, SegmentKind};
 
 use crate::Fields;
-use crate::args::{BootstrapKind, NewMachine, create_size, size_note};
+use crate::args::{BootstrapKind, NewMachine, create_size};
 use crate::time;
 
 fn object(value: Value) -> Fields {
@@ -121,11 +121,6 @@ pub fn new_machine(request: &NewMachine, machine: Option<&Machine>) -> Fields {
     }
     if let Some(memory) = machine.and_then(|m| m.memory_mb).or(asked.map(|(.., memory)| memory)) {
         fields.insert("memory_mb".into(), json!(memory));
-    }
-    // From the size itself, so a request the app read back (no `size_note`) still says it.
-    let note = request.size_note.clone().or_else(|| request.size.as_deref().and_then(size_note));
-    if let Some(note) = note {
-        fields.insert("size_note".into(), json!(note));
     }
     if let Some(machine) = machine {
         fields.insert("persistent".into(), json!(machine.idle_pause_minutes == Some(0)));

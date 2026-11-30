@@ -44,12 +44,12 @@ struct CloudBringBack {
     typealias Failure = CloudMove.Failure
     let services: AppServices
 
-    /// The tab and chat menus' rows to hide: Bring Back Local unless a move from this Mac put the chat on its machine
-    /// and its folder here takes changes back (RFD 0211: ``CloudMovedChats/syncBackOff(_:)``; Move to Another Machine stays).
+    /// The tab and chat menus' rows to hide: Bring Back Local unless the chat runs on a machine
+    /// that a move from this Mac put it on.
     static func hiddenMenuItems(_ record: AgentSessionRef?, movedChats: CloudMovedChats?) -> Set<ActionID> {
         guard let record, record.host.hasPrefix(MachineRegistry.registryHostPrefix), let session = record.session,
-              let movedChats, let entry = movedChats.entry(host: record.host, session: session) else { return [action, toMachine] }
-        return movedChats.syncBackOff(entry.localRoot) ? [action] : []
+              movedChats?.entry(host: record.host, session: session) != nil else { return [action, toMachine] }
+        return []
     }
 
     /// Starts bringing back the invocation's machine chat tab. Throws, before anything moves,
@@ -185,8 +185,8 @@ struct CloudBringBack {
         let place = services.cloud.place, flow = toMachine ? nil : entry.session
         place.begin(session: flow, toCloud: false, trigger: invocation["trigger"]?.stringValue, from: services.machines.machineName(entry.machineID) ?? "",
                     to: CloudPlaceFlows.thisMac, cargo: CloudPlaceFlows.Cargo.read(tab: tab, session: entry.session, services: services, invocation: invocation))
-        guard let machine = try await services.cloud.confirm.session(entry.machineID, unread: { Failure(message: $0, retry: again) }) else {
-            // Gone by its own record (an unread one is no deleted machine: it throws, Retry kept): deleted, so a Retry could never reach it.
+        guard let machine = services.machines.session(entry.machineID) else {
+            // Gone from the loaded machine list: deleted, so a Retry could never reach it and none is kept.
             if services.cloud.hasLoadedCurrentMachines { throw Failure(message: CloudMoveStrings.machineDeleted, retry: pinned.map { _ in again }) }
             throw Failure(message: CloudMoveStrings.noSuchMachine(entry.machineID), retry: again)
         }
@@ -204,7 +204,7 @@ struct CloudBringBack {
         _ = try await connected(machine)
         let pending: CloudMachineSession?
         if let id = pinned {
-            guard let session = try await services.cloud.confirm.session(id, unread: { Failure(message: $0, retry: again) }) else { throw Failure(message: CloudMoveStrings.noSuchMachine(id), retry: again) }
+            guard let session = services.machines.session(id) else { throw Failure(message: CloudMoveStrings.noSuchMachine(id), retry: again) }
             progress.reaching(session.machine)
             pending = try await connected(session)
         } else {

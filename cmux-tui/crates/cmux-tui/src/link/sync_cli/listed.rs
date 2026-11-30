@@ -5,9 +5,7 @@ use std::path::Path;
 
 use anyhow::{Context as _, bail};
 
-#[cfg(test)]
-use super::local::Rules;
-use super::local::{LocalFile, LocalSet, Source, holdable, permissions_of, swapped};
+use super::local::{LocalFile, LocalSet, Rules, Source, holdable, permissions_of, swapped};
 use super::place;
 use super::skips::{self, Why};
 
@@ -47,7 +45,6 @@ pub(super) fn open_listed(path: &Path, id: Option<(u64, u64)>) -> anyhow::Result
 /// The entry `name` (not a folder) of the folder `handle` holds open, as
 /// `entry` found it, read only through that descriptor: a secret or credential
 /// file is left out, a regular file and a symlink go, anything else is named skipped.
-#[cfg(test)]
 pub(super) fn entry_in(
     set: &mut LocalSet,
     rules: Rules,
@@ -153,47 +150,30 @@ fn link_in(
     handle: &place::Dir,
     name: &str,
 ) -> anyhow::Result<()> {
-    match link_at(set.skips.top(), relative, path, handle, name)? {
-        Some(Ok(kept)) => {
-            set.links.insert(relative.to_string(), kept);
-        }
-        Some(Err(why)) => set.skips.note(relative, why),
-        None => {}
-    }
-    Ok(())
-}
-
-/// What becomes of the symlink `name` of the folder `handle` holds open (`relative` in the folder
-/// `top`, at `path` here): kept with its text, skipped with why, or none when it is gone or no
-/// longer a symlink. Its text is read through `handle`, never through `path`.
-pub(super) fn link_at(
-    top: &Path,
-    relative: &str,
-    path: &Path,
-    handle: &place::Dir,
-    name: &str,
-) -> anyhow::Result<Option<Result<super::Linked, Why>>> {
     if !holdable(relative) {
-        return Ok(Some(Err(skips::unholdable(relative))));
+        set.skips.note(relative, skips::unholdable(relative));
+        return Ok(());
     }
     let text = match handle.read_link(name) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
-            return Ok(Some(Err(Why::NameNotUtf8)));
+            set.skips.note(relative, Why::NameNotUtf8);
+            return Ok(());
         }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         // Not a symlink there any more: left out, never read through `path`.
-        Err(error) if error.raw_os_error() == Some(libc::EINVAL) => return Ok(None),
+        Err(error) if error.raw_os_error() == Some(libc::EINVAL) => return Ok(()),
         Err(error) => return Err(error).with_context(|| format!("cannot read {}", path.display())),
     };
-    Ok(Some(
-        match super::links::local_with(top, relative, path, &text)
-            .with_context(|| format!("cannot read {}", path.display()))?
-        {
-            super::links::Local::Keep(kept) => Ok(kept),
-            super::links::Local::Skip(why) => Err(why),
-        },
-    ))
+    match super::links::local_with(set.skips.top(), relative, path, &text)
+        .with_context(|| format!("cannot read {}", path.display()))?
+    {
+        super::links::Local::Keep(kept) => {
+            set.links.insert(relative.to_string(), kept);
+        }
+        super::links::Local::Skip(why) => set.skips.note(relative, why),
+    }
+    Ok(())
 }
 
 /// [`add`] for the regular file `name` (listed with `mode`) of the folder

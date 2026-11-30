@@ -55,8 +55,6 @@ mod capture_backend;
 mod carrier;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod clipboard;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-mod clipboard_files;
 mod clock;
 #[cfg(all(target_os = "macos", feature = "computer-use"))]
 pub mod computer_use_worker;

@@ -504,28 +504,14 @@ impl Hub {
                 // policy picked, which a harness that moves itself into full access does not
                 // erase, so its asks still go to the person (`full_access_allow`).
                 let reported = update.get("currentModeId").and_then(Value::as_str);
-                let family = crate::web_modes::family_of(&m);
-                let synthetic_echo = m.mode_set_by_cmux.as_deref()
-                    == Some(super::start_mode::SYNTHETIC_FULL_ACCESS_ID)
-                    && crate::web_modes::mode_of(&m).as_deref()
-                        == Some(super::start_mode::SYNTHETIC_FULL_ACCESS_ID)
-                    && reported.is_some()
-                    && reported
-                        == super::start_mode::standin_wire_mode(
-                            &family,
-                            &m,
-                            super::start_mode::SYNTHETIC_FULL_ACCESS_ID,
-                        );
-                if !synthetic_echo {
-                    if m.mode_set_by_cmux.as_deref().is_some_and(super::start_mode::is_full_access)
-                        && reported != m.mode_set_by_cmux.as_deref()
-                    {
-                        m.mode_set_by_cmux = None;
-                        // Saved now, so a restart does not load the mark back.
-                        mark_cleared = true;
-                    }
-                    mode_write = update.get("currentModeId").cloned().map(ModeWrite::CurrentMode);
+                if m.mode_set_by_cmux.as_deref().is_some_and(super::start_mode::is_full_access)
+                    && reported != m.mode_set_by_cmux.as_deref()
+                {
+                    m.mode_set_by_cmux = None;
+                    // Saved now, so a restart does not load the mark back.
+                    mark_cleared = true;
                 }
+                mode_write = update.get("currentModeId").cloned().map(ModeWrite::CurrentMode);
             }
             "config_option_update" => {
                 mode_write = update.get("configOptions").cloned().map(ModeWrite::ConfigOptions);

@@ -122,7 +122,7 @@ pub(super) struct Chase {
 pub(super) fn plan(file: &File, root: &str, now_ms: u64, bound_ms: u64) -> Vec<Chase> {
     let mut chases: Vec<(String, Vec<&Map<String, Value>>)> = Vec::new();
     for comment in file.sorted() {
-        if due_ms(comment, bound_ms).is_none_or(|due| due > now_ms) {
+        if !due_ms(comment, bound_ms).is_some_and(|due| due <= now_ms) {
             continue;
         }
         let Some(session) = comment.get("sentTo").and_then(Value::as_str) else { continue };

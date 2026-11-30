@@ -16,13 +16,7 @@ Then three flows, each timed by the app's own main-thread watchdog (`debug.hangs
   scroll  the sidebar scrolled down and back with the wheel (`debug.sidebar_wheel`),
   switch  --switches workspace switches (`goToWorkspace`) across the list.
 A flow fails when the main thread went longer than --budget-ms (default 250) without returning to its run loop
-(`max_gap_ms`, every gap whatever the watchdog's threshold; the watchdog's records name the stalls' stacks), times the
-host's measured contention for that flow (`contention`, clamped 1..CONTENTION_CAP): wall / CPU time of a short spin in
-this process right before and after the flow, as perf-cron.py's host_contention. So the gate runs under a CPU/RAM
-reservation on a shared Mac instead of a whole empty one (Leo, 2026-11-29: "a lot of these timings should not be that
-strict ... how many of these timing tests even need a truly empty mac vs just having a certain reservatoin of cpu and
-ram"): on an idle host the factor is 1 and the budget is 250 ms as before; a beach ball (seconds) still fails at the
-3x cap. cmuxterm-hq build-fleet/data/measure-kinds.json has split-spring in group b (relative, a reservation).
+(`max_gap_ms`, every gap whatever the watchdog's threshold; the watchdog's records name the stalls' stacks).
 Before the flows a 400 ms `debug.stall` proves the watchdog sees a block (`probe`): a blind gate fails, never passes.
 
 Fail open (exit 0, `verdict: "skipped"`, a `warning`): no GUI session on this Mac, the app does not come up for a
@@ -47,29 +41,6 @@ sys.path.insert(0, HERE)
 
 BUDGET_MS = 250.0
 PROBE_MS = 400
-# The budget scales with the host's contention up to this factor (750 ms): neighbours under a reservation slow the
-# main thread's wall time, not the work; a real beach ball is seconds and still fails.
-CONTENTION_CAP = 3.0
-CONTENTION_SPIN_S, CONTENTION_SPINS = 0.02, 9
-
-
-def spin_ratio(spin_s: float = CONTENTION_SPIN_S) -> float:
-    """One spin's wall time over the CPU time this process got during it (1 with a free core)."""
-    cpu, start, sink = time.process_time(), time.perf_counter(), 0.0
-    while time.perf_counter() - start < spin_s:
-        sink += (sink + 1) ** 0.5
-    wall, used = time.perf_counter() - start, time.process_time() - cpu
-    return wall / used if used > 0 else CONTENTION_CAP
-
-
-def contention_factor(ratios) -> float:
-    """The median spin ratio, clamped to 1..CONTENTION_CAP, to 2 decimals (pure)."""
-    finite = sorted(r for r in ratios if isinstance(r, (int, float)) and r == r)
-    if not finite:
-        return 1.0
-    mid = len(finite) // 2
-    median = finite[mid] if len(finite) % 2 else (finite[mid - 1] + finite[mid]) / 2
-    return round(min(CONTENTION_CAP, max(1.0, median)), 2)
 # Valid ids of schemas/settings/source/home.json's Chief characters.
 MASCOTS = ("fox", "machine", "moon", "mochi", "captain")
 
@@ -110,11 +81,8 @@ def verdict(report: dict, budget_ms: float = BUDGET_MS) -> tuple[str, int, list[
         return "blind", 2, reasons
     for name, flow in (report.get("flows") or {}).items():
         worst = max(flow.get("max_gap_ms", 0), flow.get("max_ms", 0))
-        factor = contention_factor([flow.get("contention", 1.0)])
-        allowed = budget_ms * factor
-        if worst > allowed:
-            scaled = f" ({budget_ms:.0f} ms x host contention {factor})" if factor > 1 else ""
-            reasons.append(f"{name}: main thread blocked {worst:.0f} ms > {allowed:.0f} ms{scaled}")
+        if worst > budget_ms:
+            reasons.append(f"{name}: main thread blocked {worst:.0f} ms > {budget_ms:.0f} ms")
     return ("fail", 1, reasons) if reasons else ("pass", 0, [])
 
 
@@ -159,7 +127,6 @@ def hangs(app: App, clear: bool = False) -> dict:
 
 
 def flow(app: App, name: str, body) -> dict:
-    spins = [spin_ratio() for _ in range(CONTENTION_SPINS)]
     hangs(app, clear=True)
     time.sleep(0.3)  # the clear's own turn ends
     hangs(app, clear=True)
@@ -169,12 +136,9 @@ def flow(app: App, name: str, body) -> dict:
     measured = hangs(app)
     measured["seconds"] = round(time.monotonic() - started, 2)
     measured.update(detail)
-    spins += [spin_ratio() for _ in range(CONTENTION_SPINS)]
-    measured["contention"] = contention_factor(spins)
-    measured["reserved"] = os.environ.get("CMUX_CI_MEASURE_RESERVED")  # CORES:GIB under a reservation, else None
     worst = max(measured.get("max_gap_ms") or 0, measured.get("max_ms") or 0)
     print(f"scale-fixture: {name}: max main-thread gap {worst:.0f} ms ({measured.get('count')} stalls) in "
-          f"{measured['seconds']} s, host contention {measured['contention']}", flush=True)
+          f"{measured['seconds']} s", flush=True)
     return measured
 
 

@@ -234,8 +234,6 @@ pub(super) async fn serve_connection_from(
                         line_bytes,
                     );
                 }
-                // A prompt's legs are timed from its read (`gauges.promptLegs`).
-                let prompt_read = (m == method::SESSION_PROMPT).then(std::time::Instant::now);
                 // An open of a chat's view is timed from here to its reply (`gauges.attach`).
                 let attach_from = crate::gauges::opens_a_chat(&m).then(std::time::Instant::now);
                 // Once a local connection has been admitted as a trigger
@@ -357,16 +355,12 @@ pub(super) async fn serve_connection_from(
                     let cancel =
                         std::mem::replace(&mut ticket.cancel, tokio::sync::oneshot::channel().1);
                     let claim = ticket.claim();
-                    if let Some(read) = prompt_read {
-                        crate::gauges::prompt_legs().serve_wait.record(read.elapsed());
-                    }
                     let serve = async {
                         let stage = crate::hub::RequestStage::Dispatch;
                         hub.request_hold(stage, &m, &id).await;
                         list_reply::scope(id.clone(), &m, claim, route).await
                     };
                     let serve = tracing::Instrument::instrument(serve, rpc_span);
-                    let serve = crate::gauges::PROMPT_READ.scope(prompt_read, serve);
                     // Handler time per method, for `acpmux daemon stats` (`caller_stats.rs`).
                     let busy = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
                     let serve = crate::caller_stats::polled(serve, &busy);

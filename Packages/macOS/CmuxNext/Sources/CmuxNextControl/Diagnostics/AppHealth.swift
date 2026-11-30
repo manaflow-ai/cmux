@@ -51,7 +51,7 @@ public final class AppHealth: Sendable {
 
     /// What the host does to a part (the contract's `action`).
     public enum Repair: String, Sendable {
-        case probePage, reloadPage, restartRenderer, reconnect, restartConnection, restartPageHost, holdReplace, none
+        case reloadPage, restartRenderer, reconnect, restartConnection, restartPageHost, holdReplace, none
     }
 
     /// The contract's events (`event {id, event}`). `navigationStarted`: the host started loading a page's

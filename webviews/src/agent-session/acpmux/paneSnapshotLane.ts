@@ -176,10 +176,7 @@ export function drawPaneSnapshot(
 /// identity, so what the pane derives from it (memos, Session Info, the rows' layout) is not rebuilt.
 /// The comparison stops at the first difference and costs nothing for members that are the same
 /// object, which the ones the client kept are.
-///
-/// Each member kept goes in `aliases` (`KeptMembers`), so the client's next snapshots, which still hold
-/// the client's object, read as the drawn one.
-export function keepDrawnMembers(drawn: AcpmuxSnapshot, next: AcpmuxSnapshot, aliases?: KeptMembers): AcpmuxSnapshot {
+export function keepDrawnMembers(drawn: AcpmuxSnapshot, next: AcpmuxSnapshot): AcpmuxSnapshot {
   if (drawn === next) return drawn;
   const before = drawn as unknown as Record<string, unknown>;
   const after = next as unknown as Record<string, unknown>;
@@ -188,49 +185,10 @@ export function keepDrawnMembers(drawn: AcpmuxSnapshot, next: AcpmuxSnapshot, al
   for (const key of Object.keys(after)) {
     const value = after[key];
     if (Object.is(before[key], value)) continue;
-    if (sameValue(before[key], value)) {
-      (kept ??= { ...after })[key] = before[key];
-      aliases?.keep(key, value, before[key]);
-    } else changed = true;
+    if (sameValue(before[key], value)) (kept ??= { ...after })[key] = before[key];
+    else changed = true;
   }
   if (!changed) for (const key of Object.keys(before)) if (!(key in after) && before[key] !== undefined) changed = true;
   if (!changed) return drawn;
   return (kept ?? after) as unknown as AcpmuxSnapshot;
-}
-
-/// The members `keepDrawnMembers` kept as the drawn object while the client holds another object with
-/// the same data, and what the pane reads them as from then on (`adopt`).
-///
-/// Every one-row path (streamedOnly.ts, liveToolOutput.ts `sameButRows`) compares the snapshot's other
-/// members by identity against what the pane drew. The client publishes a new object for a member once
-/// in a while with the same data (the permission client's state after a refresh, a queue or subagent
-/// views record rebuilt equal); the pane kept its drawn one, and from then on every streamed chunk
-/// differed from the drawn snapshot by that member, missed every one-row path and redrew the whole pane.
-/// The composer typing bench's WebKit L1 window (a reply streaming beside a running command, 1,500
-/// rows) drew the pane 161 times; 86 of those redraws differed only by `permissionGroups`, `queue` and
-/// `subagentViews` holding equal data, and a key typed meanwhile waited behind each one's render.
-export class KeptMembers {
-  private readonly kept = new Map<string, { client: unknown; drawn: unknown }>();
-  /// The pane drew `drawn` for `key` where the client sent `client`, which holds the same data.
-  keep(key: string, client: unknown, drawn: unknown): void {
-    if (key === "rows") return;
-    this.kept.set(key, { client, drawn });
-  }
-  /// `next` with each member still the client's object the pane kept another for read as that one,
-  /// else `next` itself. A member the client changed since drops its entry. O(kept members).
-  adopt(next: AcpmuxSnapshot): AcpmuxSnapshot {
-    if (this.kept.size === 0) return next;
-    const after = next as unknown as Record<string, unknown>;
-    let adopted: Record<string, unknown> | undefined;
-    for (const [key, { client, drawn }] of this.kept) {
-      const value = after[key];
-      if (Object.is(value, client)) (adopted ??= { ...after })[key] = drawn;
-      else if (!Object.is(value, drawn)) this.kept.delete(key);
-    }
-    return (adopted ?? next) as unknown as AcpmuxSnapshot;
-  }
-  /// Another chat, or the pane stopped: nothing it drew stands for the client's objects.
-  clear(): void {
-    this.kept.clear();
-  }
 }

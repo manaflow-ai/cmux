@@ -11602,7 +11602,6 @@
         "requireFullAccess": true,
         "resend": true,
         "restricted": true,
-        "roles": true,
         "route": true,
         "senderHarness": true,
         "senderHarnessChecked": true,
@@ -14436,13 +14435,6 @@
           "items": true,
           "type": "array"
         },
-        "pendingEffort": {
-          "description": "The resolved effort this new chat will start on, until the harness reports its options.\nUnlike a viewer's remembered chip, this is the owning daemon's answer (also for peers).",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "pendingPermissions": {
           "format": "uint64",
           "minimum": 0,
@@ -15413,13 +15405,6 @@
         },
         "peer": {
           "description": "The peer daemon a remote session runs on; absent for this daemon's own.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "pendingEffort": {
-          "description": "The resolved effort this new chat will start on, until the harness reports its options.\nUnlike a viewer's remembered chip, this is the owning daemon's answer (also for peers).",
           "type": [
             "string",
             "null"

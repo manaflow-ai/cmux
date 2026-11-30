@@ -165,7 +165,7 @@ fn the_stream_hello_lists_the_clipboard_cap_only_when_asked_and_once() {
     let hello = Hello::cloud_desktop(Some("x"));
     assert_eq!(hello.clone().for_stream(false).caps, ["cursor", "fec.blocks"]);
     let once = hello.for_stream(true);
-    assert_eq!(once.caps, ["cursor", "fec.blocks", "clipboard.text", "clipboard.media"]);
+    assert_eq!(once.caps, ["cursor", "fec.blocks", "clipboard.text"]);
     assert_eq!(once.clone().for_stream(true).caps, once.caps);
     let mut udp = Hello::new("u", "i", None, "desktop", &[]);
     udp.udp_port = Some(5000);
@@ -368,17 +368,12 @@ fn receive(t: &mut Transport, value: Value) -> crate::view::transport::ControlAc
 fn the_welcome_creates_the_consent_and_the_clipboard_both_sides_list() {
     let mut t = transport(true);
     let a = receive(&mut t, welcome(Some("desktop"), Some(&["clock", "clipboard.text"])));
-    assert!(a.parsed && a.enable_clock && a.create_clipboard && !a.clipboard_media);
+    assert!(a.parsed && a.enable_clock && a.create_clipboard);
     assert_eq!(a.create_upstream, Some(vec!["clock".to_owned(), "clipboard.text".to_owned()]));
     // Created once.
     let a = receive(&mut t, started());
     assert_eq!(a.create_upstream, None);
     assert!(!a.create_clipboard && !a.enable_clock);
-
-    // A host with images and files too.
-    let mut t = transport(true);
-    let a = receive(&mut t, welcome(Some("desktop"), Some(&["clipboard.text", "clipboard.media"])));
-    assert!(a.create_clipboard && a.clipboard_media);
 
     // The host lists clipboard.text but the viewer did not offer it.
     let mut t = transport(false);
@@ -516,16 +511,11 @@ fn transport_ops_round_trip_through_the_abi() {
     let out = call(json!({"op": "transport.connect", "state": state}));
     assert_eq!(out["start"], json!(true));
     let out = call(json!({"op": "transport.ready", "state": out["state"]}));
-    assert_eq!(
-        out["send"][0]["caps"],
-        json!(["cursor", "fec.blocks", "clipboard.text", "clipboard.media"])
-    );
-    let w =
-        welcome(Some("desktop"), Some(&["clock", "clipboard.text", "clipboard.media"])).to_string();
+    assert_eq!(out["send"][0]["caps"], json!(["cursor", "fec.blocks", "clipboard.text"]));
+    let w = welcome(Some("desktop"), Some(&["clock", "clipboard.text"])).to_string();
     let out = call(json!({"op": "transport.control", "state": out["state"], "json": w}));
     assert_eq!(out["actions"]["enableClock"], json!(true));
     assert_eq!(out["actions"]["createClipboard"], json!(true));
-    assert_eq!(out["actions"]["clipboardMedia"], json!(true));
     let out = call(
         json!({"op": "transport.control", "state": out["state"], "json": started().to_string()}),
     );

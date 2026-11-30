@@ -522,8 +522,8 @@ pub(super) fn event_json(event: &Event, progress: Option<f64>) -> Value {
         Event::Failed { step, project, error } => ("failed", step, project, error),
     };
     let mut value = json!({ "event": word, "step": step, "project": project, "detail": text });
-    if let (Some(progress), Some(fields)) = (progress, value.as_object_mut()) {
-        fields.insert("progress".into(), json!(progress));
+    if let Some(progress) = progress {
+        value["progress"] = json!(progress);
     }
     value
 }
@@ -531,14 +531,13 @@ pub(super) fn event_json(event: &Event, progress: Option<f64>) -> Value {
 /// `steps`: how many events this apply reports ([`apply::step_count`]); nil for undo.
 fn say(output: OutputMode, event: &Event, events: &mut Vec<Value>, steps: Option<usize>) {
     let value = event_json(event, steps.map(|steps| preview::progress(events.len() + 1, steps)));
-    let field = |key: &str| value.get(key).and_then(Value::as_str).unwrap_or("");
     match output {
         OutputMode::Human => eprintln!(
             "{:<7} {} {}: {}",
-            field("event"),
-            field("step"),
-            field("project"),
-            field("detail")
+            value["event"].as_str().unwrap_or(""),
+            value["step"].as_str().unwrap_or(""),
+            value["project"].as_str().unwrap_or(""),
+            value["detail"].as_str().unwrap_or("")
         ),
         _ => eprintln!("{value}"),
     }
@@ -558,15 +557,17 @@ pub(super) fn finish_answer(
         "events": events, "failed": failed, "median_first_chat_ms": median_first_chat_ms,
     });
     // The first failed step, worded for a person: the app's card says it as the run's reason.
-    let Some(fields) = answer.as_object_mut() else { return answer };
-    if let Some(first) = events.iter().find(|e| e.get("event").is_some_and(|v| v == "failed")) {
-        let field = |key: &str| first.get(key).and_then(Value::as_str).unwrap_or("");
-        let reason = format!("{} {}: {}", field("step"), field("project"), field("detail"));
-        fields.insert("reason".into(), json!(reason));
+    if let Some(first) = events.iter().find(|e| e["event"] == "failed") {
+        answer["reason"] = json!(format!(
+            "{} {}: {}",
+            first["step"].as_str().unwrap_or(""),
+            first["project"].as_str().unwrap_or(""),
+            first["detail"].as_str().unwrap_or("")
+        ));
     }
     if let Some(applied) = applied {
-        fields.insert("moved".into(), json!(applied.moved));
-        fields.insert("left".into(), json!(applied.left));
+        answer["moved"] = json!(applied.moved);
+        answer["left"] = json!(applied.left);
     }
     answer
 }

@@ -40,7 +40,7 @@ public final class DeviceHub {
     /// Verified Mac destinations for native screen actions, observed with the device list.
     public var macScreenAvailability: [String: Bool] { HubDevice.macScreenAvailability(in: devices) }
     /// Permissions by host id (`GET /v1/permissions?host=`); this device's are fetched on every refresh.
-    public internal(set) var permissions: [String: [HubPermission]] = [:]
+    public private(set) var permissions: [String: [HubPermission]] = [:]
     public private(set) var relays: [HubRelay] = []
     /// The account's "My agents can turn screen sharing and control on my machines" (`GET /v1/settings`):
     /// off until read, and off again on sign-out.
@@ -100,7 +100,7 @@ public final class DeviceHub {
     /// Relays this device saved that no listing has shown yet (kept from pruning).
     @ObservationIgnored var savedNotListed: Set<String> = []
     /// Bumped by start and stop: an answer from an older run is dropped.
-    @ObservationIgnored private(set) var generation = 0
+    @ObservationIgnored private var generation = 0
 
     public init(client: DeviceHubClient, socket: DeviceHubSocket? = nil, secrets: any RelaySecretStore, deviceName: String,
                 platform: DevicePlatform = .macos, machineKey: String? = nil, appId: String? = nil,
@@ -522,7 +522,7 @@ public final class DeviceHub {
         }
     }
 
-    func fail(_ error: any Error) {
+    private func fail(_ error: any Error) {
         lastError = (error as? DeviceHubError) ?? .transport("\(error)")
     }
 

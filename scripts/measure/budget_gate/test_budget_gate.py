@@ -52,7 +52,7 @@ def results(encode=5.0):
         "rd": {"latency": {"key": {"p50_ms": 40.0}},
                "split": {"key": {"encode_ms": encode, "transport_ms": 6.0, "decode_ms": 2.0,
                                  "input_to_capture_parts": {"render_ms": part(9.0), "sck_ms": part(3.0),
-                                                            "pickup_ms": part(0.5), "gate_ms": part(0.3),
+                                                            "pickup_ms": part(1.0), "gate_ms": part(1.0),
                                                             "encode_ms": part(encode)}}}}}}
 
 

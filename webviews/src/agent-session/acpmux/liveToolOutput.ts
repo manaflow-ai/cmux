@@ -261,16 +261,8 @@ export function toolOutputOnly(
 ): { id: string; output: string; before: string | undefined } | undefined {
   const index = oneRowChangeFrom(next.rows, previous.rows);
   if (index === undefined || !sameButRows(previous, next)) return undefined;
-  return toolRowOutputGrew(previous.rows[index], next.rows[index]);
-}
-
-/// `toolOutputOnly` for one row: the call whose output alone moved on from row `before` to row
-/// `after`, else undefined. Also for a snapshot that moved the streaming reply's text too
-/// (streamedOnly.ts `streamedWithToolOutput`).
-export function toolRowOutputGrew(
-  before: AcpmuxRow | undefined,
-  after: AcpmuxRow | undefined,
-): { id: string; output: string; before: string | undefined } | undefined {
+  const before = previous.rows[index];
+  const after = next.rows[index];
   if (!before || !after || before.id !== after.id || after.kind !== "activity") return undefined;
   if (!sameExcept(before, after, ROW_KEYS)) return undefined;
   const was = before.items;

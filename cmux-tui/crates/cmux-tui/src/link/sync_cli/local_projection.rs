@@ -24,7 +24,7 @@ pub(in super::super) fn listed_projection(
     head_only: bool,
 ) -> anyhow::Result<(LocalSet, Vec<String>)> {
     let mut set = LocalSet::new(Skips::new(folder));
-    let dirs;
+    let mut dirs = Vec::new();
     if let Some(git) = GitDirs::of(folder)? {
         set.git = true;
         let (paths, root_dirs) = worktree_root(folder)?;
@@ -42,28 +42,21 @@ pub(in super::super) fn listed_projection(
         }
         add_git_state(&mut set, &git, &git_state_path)?;
     } else {
-        let seen = std::sync::Mutex::new(Vec::new());
         walk_plain_in(
             &mut set,
             Rules::Copy,
-            &|path| {
+            &mut |path| {
                 let in_harness = harness(path);
                 if (in_harness || !path.contains('/')) && holdable(path) {
-                    seen.lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .push(path.to_owned());
+                    dirs.push(path.to_owned());
                 }
                 !head_only || in_harness
             },
             folder,
             folder,
-            place::Dir::open(folder)?,
-            plain_ignores(folder, folder),
+            &place::Dir::open(folder)?,
+            &plain_ignores(folder, folder),
         )?;
-        // Folders are listed on several threads: the names in one order whatever their timing.
-        let mut seen = seen.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
-        seen.sort();
-        dirs = seen;
     }
     Ok((set, dirs))
 }

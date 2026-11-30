@@ -273,11 +273,6 @@ struct AgentPaneHandOff {
         return code.hasPrefix("transport.") || refusedHereCodes.contains(code) ? code : nil
     }
 
-    /// Whether the App answered the start with Run on This Mac (``CloudMachineCap/runHereCode``).
-    nonisolated static func runsHere(_ reply: [String: Any]) -> Bool {
-        reply["ok"] as? Bool == false && (reply["error"] as? [String: Any])?["code"] as? String == CloudMachineCap.runHereCode
-    }
-
     private func cloudChecked(_ start: AgentPaneCloudStart) async -> [String: Any] {
         // The folder is a path on this Mac: a chat on another machine never names one to copy.
         guard let run = model.onCloudStartChat, !model.chatIsElsewhere else { return AgentPaneModel.unsupported("cloud.startChat") }
@@ -335,13 +330,6 @@ struct AgentPaneHandOff {
             start.machine = completion?.machine ?? start.machine
             start.usesMachineLogin = completion?.usesMachineLogin == true
             let reply = await run(start)
-            // The App answered Run on This Mac (a hybrid start's first turn, or the cap card's button): the
-            // page now starts the chat here in the folder this send named. The Send's gesture went to this
-            // start, which took that folder as the person's pick without making it a root, so the chat's
-            // `session/new` was refused as outside the pane's folders (cmux#66911). The pick goes on here.
-            if let folder = start.cwd, Self.runsHere(reply) {
-                await model.transport.grantPicked(folder, trust: false)
-            }
             // A chat that started on the machine keeps the hold, even if the App could not close this pane.
             // Placement handles the reservation when it binds the spare or picks a ready machine.
             if reply["ok"] as? Bool != true { replacements.endSandbox() } else if let key = start.reservationKey { model.cloudReservationBound(key) }

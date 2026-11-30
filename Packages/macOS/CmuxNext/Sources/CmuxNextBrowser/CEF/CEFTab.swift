@@ -221,9 +221,9 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     /// on the page (AppKit's `performDragOperation`, its event in dispatch), false when it left the
     /// page or was cancelled. Page script cannot make either; nil ignores it.
     @ObservationIgnored public var pageDragEnded: (@MainActor (Bool) -> Void)?
-    /// A real mouse or key event reached the page at this `systemUptime` (a cmux page's gesture), `press`
-    /// if a mouse down or key down the page receives (``CEFLinkClickTracker/onGesture``); nil ignores it.
-    @ObservationIgnored public var pageUserInput: (@MainActor (TimeInterval, _ press: Bool) -> Void)?
+    /// A real mouse down or key down reached the page, at this `systemUptime` (a cmux page backs its
+    /// calls with it as the person's gesture); nil ignores it.
+    @ObservationIgnored public var pageUserInput: (@MainActor (TimeInterval) -> Void)?
     /// The person pressed Cmd-V in the page, before Chromium pastes (``CEFRuntime/routeKey(_:browser:)``,
     /// the key event in dispatch); nil ignores it.
     @ObservationIgnored public var pagePasted: (@MainActor () -> Void)?

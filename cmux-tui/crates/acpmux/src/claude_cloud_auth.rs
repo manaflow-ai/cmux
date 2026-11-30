@@ -573,38 +573,13 @@ pub(crate) const TEAM_MARKER: &str = "ACPMUX_CLAUDE_TEAM_PLANE";
 /// `x-cmux-surface-id`; `agent-config.sh` sets them in every cmux terminal), never a person's own.
 pub(crate) const HEADERS: &str = "ANTHROPIC_CUSTOM_HEADERS";
 
-/// The lines of a `ANTHROPIC_CUSTOM_HEADERS` value team mode keeps, one per line: the `x-cmux-*`
-/// usage attribution and the call's priority line, which names no person and carries no
-/// credential. fleet-only-ok: every gateway call of every user already carries the priority line
-/// (`via_gateway`, kept by the 2026-11-26 cut); team mode is a gateway call that dropped it, so a
-/// person's Cloud chat queued as background work: held 60 s, answered 503, retried
-/// (cloud-journey-prod run 46297436549: first text 117 s, model request out at +107.8 s).
+/// The `x-cmux-*` lines of a `ANTHROPIC_CUSTOM_HEADERS` value, one per line.
 pub(crate) fn cmux_headers(value: &str) -> String {
     value
         .lines()
-        .filter(|l| {
-            let l = l.trim_start().to_ascii_lowercase();
-            // fleet-only-ok: the gateway priority line every user's gateway call already sends.
-            l.starts_with("x-cmux-") || l.starts_with("x-subrouter-priority:")
-        })
+        .filter(|l| l.trim_start().to_ascii_lowercase().starts_with("x-cmux-"))
         .collect::<Vec<_>>()
         .join("\n")
-}
-
-/// fleet-only-ok: same all-user gateway priority line as [`cmux_headers`].
-/// `kept` with the priority line the hub decided at spawn ([`crate::subrouter_priority::ENV`]
-/// in the profile env) in place of any it had. The launch adds that line to
-/// `ANTHROPIC_CUSTOM_HEADERS` only after this (`agent/command.rs`), and team mode's `--settings`
-/// env outranks the process env, so it never reached a team-mode call.
-fn with_spawn_priority(kept: String, env: &BTreeMap<String, String>) -> String {
-    let get = |k: &str| match k {
-        HEADERS => Some(kept.clone()),
-        // The team endpoint is a gateway: the header always goes.
-        "ANTHROPIC_BASE_URL" => Some("https://team-gateway.invalid".to_owned()),
-        _ => env.get(k).cloned(),
-    };
-    // fleet-only-ok: the all-user gateway priority line (see cmux_headers).
-    crate::subrouter_priority::custom_headers(get, true).unwrap_or(kept)
 }
 
 /// The team pair of a profile env [`apply_team`] marked, or None.
@@ -765,7 +740,7 @@ pub(crate) fn apply_team(
     remote: bool,
 ) {
     env.insert(TEAM_MARKER.to_owned(), "1".to_owned());
-    let kept = with_spawn_priority(cmux_headers(headers), env);
+    let kept = cmux_headers(headers);
     if !remote && let Some((program, args)) = argv.split_first() {
         let mut rest = settings_args(args).0;
         let at = rest.iter().position(|arg| arg == "--").unwrap_or(rest.len());

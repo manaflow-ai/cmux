@@ -9,10 +9,7 @@ import {
   cloudPickShown,
   holdCloudAgentEffort,
   holdCloudAgentPick,
-  isCloudPickerActive,
-  localPickForCloud,
   publishCloudAgentShown,
-  resolveCloudPick,
   useCloudAgentPicked,
 } from "../cloudAgentPick";
 import { HELD_EFFORT_ID, HELD_FAST_ID, isEffortOption, isFastModeOption } from "../heldOptions";
@@ -90,8 +87,17 @@ function PickerChips({
   // model, level or modes (cmux#59716: the chip read just "Codex", a local Codex session that had named no
   // model or level yet).
   const picked = useCloudAgentPicked();
-  const onCloud = isCloudPickerActive(snapshot);
-  const thisMac = localPickForCloud(snapshot);
+  const cloudSide = snapshot.startsOnCloud === true || snapshot.cloudPicker === true;
+  const onCloud = cloudSide && (!snapshot.summary?.sessionId || (snapshot.summary.turnCount ?? 0) === 0);
+  const localHarness = snapshot.summary?.harness;
+  const thisMac = {
+    ...(localHarness ? { harness: localHarness } : {}),
+    ...(snapshot.summary?.model ? { model: snapshot.summary.model } : {}),
+    ...(() => {
+      const family = snapshot.catalog.find((entry) => entry.id === localHarness)?.family;
+      return family ? { family } : {};
+    })(),
+  };
   const cloudAgent = onCloud ? cloudPickShown(thisMac, undefined, picked).harness : undefined;
   const picker = usePickerCatalog(
     snapshot.catalog,
@@ -107,7 +113,16 @@ function PickerChips({
   // The pick drawn and sent, with the model and level a pick naming none starts on (the model catalog's
   // default for the agent, and that model's default level), named so the start runs exactly what the
   // chip says: the machine's own saved defaults never pick a model or level the chip did not name.
-  const cloud = onCloud ? resolveCloudPick(thisMac, picker.catalog.harnesses, picked) : undefined;
+  const cloud = onCloud
+    ? (() => {
+        const row = (harness: string) =>
+          picker.catalog.harnesses.find((entry) => (entry.acpmuxHarness ?? entry.id) === harness);
+        const pick = cloudPickShown(thisMac, (harness) => row(harness)?.defaultModel, picked);
+        if (pick.effort || !pick.model) return pick;
+        const effort = row(pick.harness)?.models.find((model) => model.id === pick.model)?.defaultEffort;
+        return effort ? { ...pick, effort } : pick;
+      })()
+    : undefined;
   // What the chips draw is what the Cloud send sends (cloudStartPick): one source for both.
   publishCloudAgentShown(cloud);
   const localSession = cloud !== undefined && !!snapshot.summary?.sessionId;

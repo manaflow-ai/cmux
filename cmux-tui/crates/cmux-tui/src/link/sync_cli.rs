@@ -55,10 +55,8 @@ mod base;
 pub(super) mod fence;
 pub(super) mod fetch;
 mod git_back;
-mod hashes;
 mod history;
 mod left_note;
-mod push_start;
 mod summary;
 pub(super) use summary::Summary;
 mod links;
@@ -748,7 +746,7 @@ pub(super) fn copy_folder_with_progress(
     local: &Path,
     identity: (u64, u64),
     target: &str,
-    enter: &(dyn Fn(&str) -> bool + Sync),
+    enter: &dyn Fn(&str) -> bool,
     keep: &dyn Fn(&str, bool) -> bool,
     progress: &mut dyn FnMut(),
 ) -> anyhow::Result<(u64, u64)> {
@@ -1018,11 +1016,9 @@ pub(super) fn push(socket: &Path, local: &Path, remote_root: &str) -> anyhow::Re
 }
 
 /// [`push`] of only the files in the head of a chat opened at `subpath`
-/// (`cmux_git::harness_head::in_head`), and the head's symlinks with what they
-/// point at: what the held copy sends before the machine marks the head
-/// (`seed_cli`). Only the folders the head's files can be in are listed (and
-/// those on the way to its links' targets), never the whole folder. The
-/// [`push`] after it finds these unchanged and sends the rest.
+/// (`cmux_git::harness_head::in_head`), and every symlink with what it points
+/// at: what the held copy sends before the machine marks the head
+/// (`seed_cli`). The [`push`] after it finds these unchanged.
 pub(super) fn push_head(
     socket: &Path,
     local: &Path,
@@ -1033,6 +1029,24 @@ pub(super) fn push_head(
     let in_head = |relative: &str| cmux_git::harness_head::in_head(relative, subpath);
     let head = |relative: &str, _: bool| in_head(relative);
     push_inner(socket, local, remote_root, &head, false, Some(&in_head), Some(&mut printer))
+}
+
+/// The files the head links (`head`) of the folder `top` end at, read through every link
+/// on the way on this disk: what the machine must have before it makes them.
+fn link_targets(
+    top: &Path,
+    set: &local::LocalSet,
+    head: &dyn Fn(&str) -> bool,
+) -> BTreeSet<String> {
+    set.links
+        .keys()
+        .filter(|path| head(path))
+        .filter_map(|path| {
+            let real = std::fs::canonicalize(top.join(path)).ok()?;
+            let relative = real.strip_prefix(top).ok()?.to_str()?.to_owned();
+            set.files.contains_key(&relative).then_some(relative)
+        })
+        .collect()
 }
 
 /// Whether `folder` is in a git working copy (its top folder or below it).
@@ -1092,7 +1106,7 @@ fn push_inner(
     remote_root: &str,
     keep: &dyn Fn(&str, bool) -> bool,
     files_only: bool,
-    head_links: Option<&(dyn Fn(&str) -> bool + Sync)>,
+    head_links: Option<&dyn Fn(&str) -> bool>,
     mut progress: Option<&mut dyn FnMut(Progress)>,
 ) -> anyhow::Result<Summary> {
     let mut stages = timings::Stages::new();
@@ -1106,24 +1120,25 @@ fn push_inner(
         }
     };
     let rules = if files_only { local::Rules::Share } else { local::Rules::Copy };
-    // A fresh chat copy (no head, no base kept for the machine folder) goes as its start decided.
-    let fresh_copy = head_links.is_none() && !base::kept(&local, remote_root);
-    let (mut set, targets) = push_start::list(&local, rules, fresh_copy, head_links)?;
+    // A chat's copy stops at its limits before it sends anything, unless `--allow-large` said so.
+    let cap = (rules == local::Rules::Copy && !size_cap::allowed(&local)).then(size_cap::Cap::new);
+    let mut set = local::collect(&local, rules, cap)?;
     // A fresh chat copy that would take longer than the start's budget on this link goes as a
     // first pass too, as its start said before any machine (estimate.rs). A re-push (a base is
     // kept for the machine folder) never does: it would delete what a whole copy left there.
-    if fresh_copy && let Some(estimate) = estimate::for_copy(&local, &mut set) {
+    if head_links.is_none()
+        && !base::kept(&local, remote_root)
+        && let Some(estimate) = estimate::for_copy(&local, &mut set)
+    {
         eprintln!("{}", json!({ "estimate": estimate.json() }));
     }
-    let before = set.files.len() + set.links.len();
+    let before = set.files.len();
     let in_git = set.git;
+    // A head link's file goes with it: the machine makes no link to nothing (`CLAUDE.md` to
+    // a `docs/` file not sent yet). One that still lands short is counted ([`Summary`]).
+    let targets = head_links.map(|head| link_targets(&local, &set, head)).unwrap_or_default();
     set.files.retain(|relative, _| keep(relative, in_git) || targets.contains(relative));
-    // A head's symlinks are its own; the rest go with the whole copy after it, whose targets
-    // it sends (each placed alone, a round trip or more each, they were most of a head's time).
-    if let Some(head) = head_links {
-        set.links.retain(|relative, _| head(relative));
-    }
-    set.skipped += (before - set.files.len() - set.links.len()) as u64;
+    set.skipped += (before - set.files.len()) as u64;
     // A share of files (`cmux link access`) takes no symlink.
     if files_only {
         for relative in std::mem::take(&mut set.links).into_keys() {
@@ -1165,34 +1180,72 @@ fn push_inner(
     let (skipped_files, skipped_counts) = set.skips.json();
     let mut summary =
         Summary { skipped: set.skips.total(), skipped_files, skipped_counts, ..Summary::default() };
-    // What a pull compares the machine's branch and staged changes with.
-    let git = if git_record { Some(git_back::base_of(&local)?) } else { None };
-    // And each repository's inside it, which a pull brings back one by one.
-    let repos = git_back::nested_bases(&local, set.files.keys());
-    // Every file is hashed and sized on threads of its own while the machine is asked what it
-    // has, below; the hashes are joined before the first one is needed.
-    let manifest_path = format!("{remote_root}/{manifest_name}");
-    let (asked, mut hashed) =
-        hashes::beside(&set.files, || push_start::ask(socket, remote_root, &manifest_path));
-    let push_start::Asked { mut remote, mut fresh, left, fetch_served, previous, mut listings } =
-        asked?;
-    stages.hashed(hashed.took);
     let done = Progress {
         files_total: set.files.len() as u64,
-        bytes_total: set.files.keys().map(|relative| hashed.size(relative)).sum(),
+        bytes_total: set.files.values().map(|file| size(file).unwrap_or(0)).sum(),
         ..Progress::default()
     };
     if let Some(report) = progress.as_mut() {
         report(done);
+    }
+    // What a pull compares the machine's branch and staged changes with.
+    let git = if git_record { Some(git_back::base_of(&local)?) } else { None };
+    // And each repository's inside it, which a pull brings back one by one.
+    let repos = git_back::nested_bases(&local, set.files.keys());
+    let mut remote = Remote::connect_negotiated(socket)?;
+    let mut fresh = fresh::Fresh::make_root(&mut remote, remote_root)?;
+    // A store fetch of an earlier push may still be running there: it stops
+    // before this push deletes or writes anything.
+    let served = store::fetch_served(socket);
+    let left = match served {
+        Some(true) => store::fence(&mut remote, remote_root)?,
+        Some(false) => store::Left::default(),
+        None => store::fence_unknown(&mut remote, remote_root)?,
+    };
+    let fetch_served = served == Some(true);
+    let manifest_path = format!("{remote_root}/{manifest_name}");
+    let mut previous: Manifest = remote
+        .read(&manifest_path)?
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    // A key that is not a plain relative path (empty, absolute, `.` or `..`
+    // parts) names nothing this push made: it is dropped, never deleted.
+    previous.files.retain(|relative, _| plain_relative(relative));
+    previous.links.retain(|relative, _| plain_relative(relative));
+    let mut listings = Listings::default();
+    // A file an earlier store fetch wrote may be in no manifest (its push
+    // failed after the fetch wrote). One the machine still has as that fetch
+    // left it counts as this push's, so one gone from the tree is deleted
+    // below and one still in it is rewritten. One the manifest has at a
+    // revision a fetch left is already recorded; one changed since (a later
+    // link write, or the machine's own edit) is not taken over.
+    let prefix = format!("{remote_root}/");
+    for (path, revisions) in &left.written {
+        let Some(relative) = path.strip_prefix(&prefix) else { continue };
+        if !plain_relative(relative)
+            || previous
+                .files
+                .get(relative)
+                .is_some_and(|pushed| revisions.contains(&pushed.revision))
+        {
+            continue;
+        }
+        let Some(current) = listings.revision(&mut remote, path)? else { continue };
+        if revisions.contains(&current) {
+            previous.files.insert(
+                relative.to_owned(),
+                Pushed { sha256: String::new(), permissions: 0, revision: current },
+            );
+        }
     }
     // A folder too big for the machine stops here, before any file goes. A
     // file the machine already holds is rewritten in place and needs no new
     // room; a daemon too old to name its free space is not asked.
     let needed = set
         .files
-        .keys()
-        .filter(|relative| !previous.files.contains_key(*relative))
-        .map(|relative| hashed.size(relative))
+        .iter()
+        .filter(|(relative, _)| !previous.files.contains_key(*relative))
+        .map(|(_, file)| size(file).unwrap_or(0))
         .fold(0, u64::saturating_add);
     if let Some(free) = remote
         .stat(remote_root)?
@@ -1275,10 +1328,8 @@ fn push_inner(
         }
         let target = format!("{remote_root}/{relative}");
         let (parent, _) = remote::split(&target)?;
-        let (sha256, bytes) = match hashed.take(relative) {
-            Some(hashed) => hashed?,
-            None => hash_sized(file)?,
-        };
+        let sha256 = stages.hashing(|| hash(file))?;
+        let bytes = size(file)?;
         if let Some(pushed) = previous.files.get(relative) {
             let there = listings.revision(&mut remote, &target)?;
             let mut pushed = pushed.clone();
@@ -1446,7 +1497,6 @@ fn push_inner(
         }
         set.skips.note(&relative, why);
     }
-    stages.mark("links");
     // Links skipped since the summary began are named too.
     let (skipped_files, skipped_counts) = set.skips.json();
     summary.skipped = set.skips.total();
@@ -1471,7 +1521,6 @@ fn push_inner(
         None => {}
     }
     store::forget(&mut remote, &left.jobs);
-    stages.mark("record");
     // A pull's base is this copy, never the machine's.
     base::save(&local, remote_root, &next).context("cannot keep the sync record on this Mac")?;
     // What this push left, for `cmux link sync undo`: every file's blob this
@@ -1991,25 +2040,18 @@ fn size(file: &LocalFile) -> anyhow::Result<u64> {
     })
 }
 
-/// `file`'s SHA-256 and the bytes it was read from, from one read of it.
-fn hash_sized(file: &LocalFile) -> anyhow::Result<(String, u64)> {
+fn hash(file: &LocalFile) -> anyhow::Result<String> {
     let mut hasher = Sha256::new();
     let mut reader = open(file)?;
     let mut buffer = vec![0u8; 1 << 20];
-    let mut bytes = 0u64;
     loop {
         let read = reader.read(&mut buffer)?;
         if read == 0 {
             break;
         }
-        bytes = bytes.saturating_add(read as u64);
         hasher.update(&buffer[..read]);
     }
-    Ok((hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect(), bytes))
-}
-
-fn hash(file: &LocalFile) -> anyhow::Result<String> {
-    hash_sized(file).map(|(sha256, _)| sha256)
+    Ok(hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
 #[cfg(test)]

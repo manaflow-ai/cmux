@@ -78,11 +78,6 @@
     "glaeda-trusted-next-nightly"
   ],
   "variables": {
-    "NIGHTLY_NEXT_REPUBLISH_ON_SIGNER": {
-      "fallback": "unset or any value but on (the default), republish-nightly-deltas takes the Linux publisher label cmux-gcp-nightly-jit-x64 on nightly-next, off the signer Macs; an operator sets it to on to put the job back on glaeda-trusted-next-signing exactly as before, when no Linux runner takes the job within 10 minutes",
-      "after_minutes": 10,
-      "note": "Read by nightly.yml's republish-nightly-deltas job only; the job is continue-on-error (R2 and feed uploads, no Mac). Leo, 2026-11-30: the publishing step does not need to take over the whole machine."
-    },
     "CI_IOS_SIM_LOOP_SLOT": {
       "fallback": "unset (the default), the iOS simulator screenshot loop takes its own Mac labels exactly as before (CI_SIDE_LANE_LABELS, CI_LIGHT_LANE_RUNNER, MACOS_RUNNER_26, RUNNER_POOLS.macos_26); set, it names a runner-slot label served by several slots on a Linux controller host (cmuxterm-hq build-fleet/runner-slots, RFD 0030), which grant the job's steps to any Mac with 6 free cores. An operator deletes it when no slot takes a queued loop job within 10 minutes, which puts new runs back on the Mac labels",
       "after_minutes": 10,
@@ -379,10 +374,6 @@
     },
     "CI_PR_CONTROL_SKIP_FLEET": {
       "fallback": "an off switch, not a host: unset (or anything but `1`) sends feat-cmux-next's and main's PR and issue bot jobs (risk evidence, merge freeze, labels, triage, PR status...) to cmux-gcp-pr-control-jit-x64, one-job JIT VMs the cmuxterm-hq runner_pool reconciler makes on demand under a warm floor (never one host); `1` restores the CI_TRUSTED_RUNNER selector after it in the same runs-on, Blacksmith 4 vCPU by default. That is the Blacksmith overflow (Leo, 2026-11-19: \"stop ... relying on it\")",
-      "after_minutes": 10
-    },
-    "CI_GATE_SKIP_FLEET": {
-      "fallback": "an off switch, not a host: unset (or anything but `1`) sends backend-migrations.yml's plan, apply-staging, apply-production and gate jobs to cmux-gcp-gate-jit-x64, the reserved required-gate label: one-job GCP JIT VMs the cmuxterm-hq runner_pool reconciler makes on demand under a warm floor (never one host); `1` restores the frozen blacksmith-4vcpu-ubuntu-2404 literal after it in the same runs-on",
       "after_minutes": 10
     },
     "CI_REPAIR_SKIP_FLEET": {

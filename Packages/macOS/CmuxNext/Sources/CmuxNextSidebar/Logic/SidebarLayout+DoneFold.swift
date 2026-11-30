@@ -77,8 +77,7 @@ nonisolated extension SidebarLayout {
         let indices = 0..<((drawn.map { $0.index }.max() ?? -1) + 1)
         let rule = ListRule(rule: "fold", drawn: entries(drawn), workspaces: indices.map { workspace($0).map(ListWorkspace.init) },
                             limits: indices.map(limits), options: ListOptions(o, list: id))
-        // A relayout asks again for every list with unchanged rows: answered by the model's cache, not a JSON call.
-        return o.listRules.reply(rule) { rules(rule) }?.drawn?.map { ($0.index, $0.depth) } ?? drawn
+        return rules(rule)?.drawn?.map { ($0.index, $0.depth) } ?? drawn
     }
 
     /// Whether a drag of `dragged` unfolds every list: Rust rule `dragUnfolds`. `workspace` looks up the session tree's

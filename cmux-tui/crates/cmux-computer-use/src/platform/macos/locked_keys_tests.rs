@@ -20,17 +20,3 @@ fn locked_keys_reach_only_the_apps_one_visible_window() {
     assert!(!reach(38, &[w(38, 3, true, 1.0)]));
     assert!(!reach(38, &[]));
 }
-
-/// Leo, on a locked Mac: "CAN'T WE DO SOMETHING?" A press on a locked
-/// screen names its window whatever the front-app readings say (cmux-ci step
-/// bbc84147: unaddressed, the locked click moved no caret); unlocked, the
-/// readings decide as before.
-#[test]
-fn a_locked_press_names_its_window() {
-    use super::super::roles::{Aiming, press_aiming};
-    use super::press_aiming_now;
-    for (a, k) in [(Some(5), Some(5)), (Some(9), Some(9)), (Some(9), Some(5)), (None, None)] {
-        assert_eq!(press_aiming_now(true, a, k, 5), Aiming::Addressed, "{a:?} {k:?}");
-        assert_eq!(press_aiming_now(false, a, k, 5), press_aiming(a, k, 5), "{a:?} {k:?}");
-    }
-}

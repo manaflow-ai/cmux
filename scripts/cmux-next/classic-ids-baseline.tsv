@@ -8,6 +8,7 @@
 # roots and com.cmuxterm.app.next.
 Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AcpmuxEnvironment+Resolve.swift	appending(path: "cmux",	1	move	lane A: Classic-named root, socket or id in a resolver or writer (lane/next-own-state-roots)
 Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneCapture.swift	appendingPathComponent("cmux",	1	move	lane A: Classic-named root, socket or id in a resolver or writer (lane/next-own-state-roots)
+Packages/macOS/CmuxNext/Sources/CmuxNextApp/Cloud/CloudGitHubSetup.swift	.cache/cmux"	1	move	lane A: Classic-named root, socket or id in a resolver or writer (lane/next-own-state-roots)
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Control/DebugDialog.swift	/tmp/cmux-fixture.sock	1	move	lane A: Classic-named root, socket or id in a resolver or writer (lane/next-own-state-roots)
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Onboarding/AppOnboardingServices+ClassicMigration.swift	com.cmuxterm.app"	1	keep	the Classic importer lists Classic's shipping bundle ids
 Packages/macOS/CmuxNext/Sources/CmuxNextCLIInstall/CLIPathCheck.swift	appendingPathComponent("cmux")	2	keep	detects an installed Classic CLI to warn about, not a NEXT path

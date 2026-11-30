@@ -803,13 +803,6 @@ try {
         newTurn(target, arm === "stream");
         await settleIdle(page);
         if (arm === "stream") startStream();
-        if (PROFILE) {
-          // The show's own work: the long task from `visibilitychange` to the first frame showing the target.
-          profiler = await context.newCDPSession(page);
-          await profiler.send("Profiler.enable");
-          await profiler.send("Profiler.setSamplingInterval", { interval: 100 });
-          await profiler.send("Profiler.start");
-        }
         await page.evaluate(() => {
           (window as unknown as { __hidden: boolean }).__hidden = false;
           const w = window as unknown as { __settle: { start(t0: number): void } };

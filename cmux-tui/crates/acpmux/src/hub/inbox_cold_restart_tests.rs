@@ -38,7 +38,6 @@ async fn explicit_gather_fyi_compacts_then_restarts_at_the_original_cold_deadlin
             PromptClass::Fyi,
             true,
             None,
-            None,
             Some(&provenance),
             false,
             false,

@@ -33,7 +33,6 @@ pub(super) mod agent_session_link;
 pub(super) mod agent_session_observe;
 #[path = "agent_session_start.rs"]
 pub(super) mod agent_session_start;
-#[cfg(all(test, unix))]
 pub(crate) use agent_session_start::ENDPOINT_HARNESS_CAPABILITIES;
 #[path = "agent_session_trust.rs"]
 mod agent_session_trust;
@@ -735,8 +734,8 @@ fn login_request(session: Option<&str>, params: LoginParams) -> Option<(String, 
     };
     let (mut body, timeout) = match params.op.as_str() {
         "start" | "recover_start" => (json!({"agent": agent()?}), CALL_TIMEOUT * 6),
-        "status" | "logout" if matches!(agent(), Some("claude" | "gemini" | "antigravity")) => {
-            (json!({"agent": agent()?}), CALL_TIMEOUT * 6)
+        "status" | "logout" if agent() == Some("claude") => {
+            (json!({"agent": "claude"}), CALL_TIMEOUT * 6)
         }
         "finish" | "recover_finish" => {
             let login_id = text(&params.login_id)?;
@@ -1947,17 +1946,20 @@ fn submit_steering_prompt(
     // mobile carrier must retain the Web asking policy for this prompt. This
     // marker is inserted by the typed agent-session path, never accepted from
     // the phone or forwarded as arbitrary ACP metadata.
-    if attachment.cloud_mobile
-        && let Some(meta) = params.pointer_mut("/_meta/acpmux").and_then(Value::as_object_mut)
-    {
-        meta.insert("via".to_owned(), json!("cloud-mobile"));
-        // The phone the Cloud link's owner check admitted (owner_phone.rs): acpmux treats it as
-        // the owner's own phone under D13, never with Full access (RFD 0135 gate 4).
-        #[cfg(unix)]
-        if let Some(device) =
-            attachment.mux.upgrade().and_then(|mux| mux.owner_phone(attachment.client))
-        {
-            meta.insert("ownerPhone".to_owned(), json!({"device": device, "fullAccess": false}));
+    if attachment.cloud_mobile {
+        if let Some(meta) = params.pointer_mut("/_meta/acpmux").and_then(Value::as_object_mut) {
+            meta.insert("via".to_owned(), json!("cloud-mobile"));
+            // The phone the Cloud link's owner check admitted (owner_phone.rs): acpmux treats it as
+            // the owner's own phone under D13, never with Full access (RFD 0135 gate 4).
+            #[cfg(unix)]
+            if let Some(device) =
+                attachment.mux.upgrade().and_then(|mux| mux.owner_phone(attachment.client))
+            {
+                meta.insert(
+                    "ownerPhone".to_owned(),
+                    json!({"device": device, "fullAccess": false}),
+                );
+            }
         }
     }
     // Only the owner and team members steer. Even a Drive invite submits ordinary prompts.

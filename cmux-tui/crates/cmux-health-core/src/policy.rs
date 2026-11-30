@@ -23,11 +23,6 @@ pub const PAGE_SLOW_INPUT_MS: u64 = 3_000;
 /// Silent (or input pending) this long is `stuck`.
 pub const PAGE_STUCK_MS: u64 = 10_000;
 pub const PAGE_LADDER: &[RepairAction] = &[RepairAction::ReloadPage, RepairAction::RestartRenderer];
-/// How long a page stuck by silence or by unhandled input has to answer its probe
-/// ([`RepairAction::ProbePage`]) before the ladder's first step reloads it. A page that answers was
-/// throttled or slow, not hung (Leo's NIGHTLY, 2026-11-29 06:29:19Z: a visible chat drawing 1 s frames
-/// was reloaded for "Has not handled your clicks or typing for 10 s").
-pub const PAGE_PROBE_MS: u64 = 2_000;
 
 /// Several visible pages silent together are one stall of what they share (their Chromium renderer,
 /// or the whole Mac), not one hung page each. A page stuck by silence while another visible,

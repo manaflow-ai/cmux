@@ -157,12 +157,6 @@ pub struct Delivery {
     /// did not run it (no circuit, or the far daemon refused before it ran).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub direct_maybe: bool,
-    /// The hub answered `mesh.unknown_recipient` and the send relay, which lists its target, was
-    /// handed it (`server/outbox_broker.rs`): saved before the relay runs, cleared when the relay
-    /// provably sent nothing. Set, it may have been delivered, so it is never sent again. False
-    /// for a record saved before the field.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub broker_maybe: bool,
     /// Delivered to a peer's session, and not yet seen in that peer's journal after a later
     /// link: the machine may have lost it with its disk (a session moved to a fresh machine,
     /// a VM back on an older snapshot). Every link of the peer that comes up gives back its
@@ -835,7 +829,6 @@ impl OutboxState {
             relay_post: None,
             relay_unreached: false,
             direct_maybe: false,
-            broker_maybe: false,
             open_on_peer: false,
             pin: None,
             proof: None,
@@ -1076,7 +1069,7 @@ impl OutboxState {
                     use std::io::Write;
                     let appended = crate::store::open_private_append(&journal).and_then(|mut f| {
                         let start = f.metadata()?.len();
-                        let written = f.write_all(lines).and_then(|()| {
+                        let written = f.write_all(&lines).and_then(|()| {
                             #[cfg(test)]
                             crate::config::startup_seams::sync(&journal);
                             #[cfg(debug_assertions)]
@@ -1105,7 +1098,7 @@ impl OutboxState {
                 } else {
                     // A new journal: written whole and renamed in, its folder synced, so a power
                     // loss never drops the file a change was answered from.
-                    let fresh = [disk.header.as_slice(), lines].concat();
+                    let fresh = [disk.header.as_slice(), &lines].concat();
                     crate::config::write_atomic(&journal, &fresh)?;
                     disk.torn = false;
                     disk.written += disk.header.len() as u64;
@@ -1151,6 +1144,7 @@ impl OutboxState {
             Ok(())
         };
         let written = crate::qos::off_worker(|| write(&lines));
+        drop(write);
         // Failed writes never advance saved. A retry of the same in-memory intent
         // must try the write again before it can report success.
         if let Err(e) = written {
@@ -1405,11 +1399,8 @@ fn projected_message(d: &Delivery) -> Option<&Value> {
 
 #[path = "outbox_cap.rs"]
 mod cap;
-#[path = "outbox_fail.rs"]
-mod fail;
 #[path = "outbox_sweep.rs"]
 mod sweep;
-#[cfg(test)]
 pub use cap::{MAX_SETTLED, MAX_SETTLED_RECEIPTS};
 
 #[cfg(test)]
