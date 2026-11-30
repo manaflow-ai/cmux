@@ -307,13 +307,21 @@ fn native_install(bin: &str) -> Option<String> {
 
 /// [`native_install`] under `home`.
 fn native_install_in(home: &std::path::Path, bin: &str) -> Option<String> {
-    if !matches!(bin, "claude" | "codex") {
-        return None;
-    }
-    let candidate = home.join(".local/bin").join(bin);
+    // Where each CLI's own installer (or its package manager's global bin) puts it. OpenCode's
+    // `curl opencode.ai/install` uses `~/.opencode/bin` and edits only the interactive shell rc, so
+    // a login-shell PATH read misses it and the agent picker said OpenCode was unavailable
+    // (Leo, ask c-b1c4bf40e6). `~/.bun/bin` is where `bun add -g` puts `opencode`, `pi-acp`, `gemini`.
+    let dirs: &[&str] = match bin {
+        "claude" | "codex" => &[".local/bin"],
+        "opencode" | "opencode2" => &[".opencode/bin", ".local/bin", ".bun/bin"],
+        "pi-acp" | "gemini" => &[".bun/bin"],
+        _ => return None,
+    };
     // A stale or non-executable file there is no installed CLI (as `harness install` checks).
-    crate::harness_install::is_executable(&candidate)
-        .then(|| candidate.to_string_lossy().into_owned())
+    dirs.iter()
+        .map(|d| home.join(d).join(bin))
+        .find(|c| crate::harness_install::is_executable(c))
+        .map(|c| c.to_string_lossy().into_owned())
 }
 
 #[cfg(all(test, unix))]
@@ -357,8 +365,34 @@ mod tests {
         }
         std::fs::write(bin.join("opencode"), "").unwrap();
         assert_eq!(super::native_install_in(home.path(), "opencode"), None);
+        assert_eq!(super::native_install_in(home.path(), "cursor-agent"), None);
         let empty = tempfile::tempdir().unwrap();
         assert_eq!(super::native_install_in(empty.path(), "codex"), None);
+    }
+
+    /// OpenCode's own installer puts `opencode` in `~/.opencode/bin` (and bun in `~/.bun/bin`), which
+    /// a login PATH does not list: it must still be found (ask c-b1c4bf40e6, "opencode shows as
+    /// unavailable ... even though i have it"). A file that cannot run is no install.
+    #[test]
+    fn opencode_from_its_own_installer_is_found_outside_the_login_path() {
+        for dir in [".opencode/bin", ".bun/bin"] {
+            let home = tempfile::tempdir().unwrap();
+            let bin = home.path().join(dir);
+            std::fs::create_dir_all(&bin).unwrap();
+            let file = bin.join("opencode");
+            std::fs::write(&file, "#!/bin/sh\n").unwrap();
+            assert_eq!(
+                super::native_install_in(home.path(), "opencode"),
+                None,
+                "{dir} not runnable"
+            );
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+            assert_eq!(
+                super::native_install_in(home.path(), "opencode"),
+                Some(file.to_string_lossy().into_owned()),
+                "{dir}"
+            );
+        }
     }
 
     /// A Cloud image keeps `claude` in `/opt/cmux/current/bin`, which only a login shell lists on
