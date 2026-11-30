@@ -14,28 +14,21 @@ enum CloudGroupLink {
     @MainActor
     static func open(_ id: String, workspace named: String?, intent: WindowActivation.Intent, services: AppServices) {
         services.registry.track(Task { @MainActor () -> ActionWorkFailure? in
-            let reply: [String: Any]?
-            do {
-                reply = try CloudPairingSource.okValue(try await services.feed.call("v1/read", ["op": "group.get", "params": ["group": id]])) as? [String: Any]
-            } catch {
-                reply = nil
-            }
+            let reply = (try? await CloudPairingSource.okValue(services.feed.call("v1/read", ["op": "group.get", "params": ["group": id]]))) as? [String: Any]
             let open = services.machines.allWorkspaces.map(\.0)
             let plan = DeepLink.groupPlan(reply: reply, named: named) { ws in open.contains { $0.resourceID?.rawValue == ws } }
+            var reason = RefusalStrings.linkTargetGone
             switch plan {
             case .reveal(let ws):
                 guard let workspace = open.first(where: { $0.resourceID?.rawValue == ws }),
                       let window = services.windows.reveal(workspaceID: workspace.id), let nsWindow = window.window else { break }
                 services.showJumpWindow(nsWindow, intent)
                 return nil
-            case .notOpenHere:
-                services.registry.refuse(RefusalStrings.cloudGroupNotOpenHere)
-                return ActionWorkFailure(refusal: .unavailable, reason: RefusalStrings.cloudGroupNotOpenHere)
-            case .gone:
-                break
+            case .notOpenHere: reason = RefusalStrings.cloudGroupNotOpenHere
+            case .gone: break
             }
-            services.registry.refuse(RefusalStrings.linkTargetGone)
-            return ActionWorkFailure(refusal: .unavailable, reason: RefusalStrings.linkTargetGone)
+            services.registry.refuse(reason)
+            return ActionWorkFailure(refusal: .unavailable, reason: reason)
         })
     }
 }

@@ -9,6 +9,11 @@ nonisolated extension RefusalStrings {
         format("handlers.refusal.linkNotRecognized", "not a link this build of cmux opens: %@", truncatedLinkText(url))
     }
 
+    /// A guest's fork link (`cmux://share-fork`) acpmux did not land; acpmux's reason (an expired claim, a refused fork).
+    public static func shareForkNotLanded(_ reason: String) -> String {
+        format("handlers.refusal.shareForkNotLanded", "the fork did not open: %@", reason)
+    }
+
     /// A link carried parameters cmux does not use: a name no link of its kind reads, a repeated
     /// one, or a hint whose value it cannot read. The link opened; this names what was left out.
     ///
