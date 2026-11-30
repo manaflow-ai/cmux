@@ -63,10 +63,15 @@ pub fn keychain_delete(account: &str) -> Result<(), String> {
         macos::Deleted::Legacy => {}
     }
     let argv: &[&str] = if os() == "macos" {
+        // keychain-guard: checked below, before the command runs.
         &["/usr/bin/security", "delete-generic-password", "-s", SERVICE, "-a", account]
     } else {
         &["secret-tool", "clear", "service", SERVICE, "account", account]
     };
+    // A locked keychain would raise macOS's unlock prompt (vault::store::keychain_locked).
+    if os() == "macos" && crate::vault::store::keychain_locked() {
+        return Err("the login keychain is locked; unlock it, then try again".into());
+    }
     let Some((program, rest)) = argv.split_first() else { return Ok(()) };
     let status = cmux_process::Command::new(program)
         .args(rest)

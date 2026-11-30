@@ -169,6 +169,19 @@ fn pick(usable: bool) -> std::sync::Arc<dyn SecretStore> {
     if usable { std::sync::Arc::new(OsStore) } else { std::sync::Arc::new(ProcessMemory) }
 }
 
+/// A `/usr/bin/security` call refused before it starts: the login keychain is locked, and asking would put
+/// macOS's unlock prompt on a screen nobody may be at.
+pub const KEYCHAIN_LOCKED: &str = "vault.keychain_locked";
+
+/// Whether the default keychain is locked (macOS; never elsewhere). Asks nothing: every `/usr/bin/security`
+/// start here checks it first, so a locked keychain fails fast instead of raising the unlock prompt.
+pub fn keychain_locked() -> bool {
+    #[cfg(target_os = "macos")]
+    return macos::default_keychain_locked();
+    #[cfg(not(target_os = "macos"))]
+    false
+}
+
 /// The OS store of this machine.
 pub struct OsStore;
 
@@ -226,6 +239,9 @@ impl SecretStore for OsStore {
         }
         let account = account(name);
         let macos = Self::os() == "macos";
+        if macos && keychain_locked() {
+            return Err(KEYCHAIN_LOCKED);
+        }
         let cmd = if macos {
             let mut c = Command::new("/usr/bin/security");
             // -g: the password on stderr (`0x` hex for non-ASCII), never in argv.
@@ -267,6 +283,9 @@ impl SecretStore for OsStore {
             return Err(UNAVAILABLE);
         }
         let account = account(name);
+        if Self::os() == "macos" && keychain_locked() {
+            return Err(KEYCHAIN_LOCKED);
+        }
         let mut cmd = if Self::os() == "macos" {
             let mut c = Command::new("/usr/bin/security");
             c.args(["delete-generic-password", "-s", SERVICE, "-a", &account]);
