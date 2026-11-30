@@ -53,6 +53,16 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     (
+        "machine-logout",
+        &[
+            (
+                "Break glass: sign this machine out of every provider and check none stays",
+                "acpmux machine-logout",
+            ),
+            ("Only Codex, as JSON", "acpmux --json machine-logout --provider codex"),
+        ],
+    ),
+    (
         "pr-wait",
         &[
             (
