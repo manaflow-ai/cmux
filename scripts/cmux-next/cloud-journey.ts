@@ -158,6 +158,8 @@ export const CHAT_START_SIZE = Object.freeze({ cpu: 2, memory_mb: 4096, disk_mb:
 export const DEFAULT_SIZE_STEP = "default machine size";
 /** The break-glass step: the agent's `cmux machine request` answers on the machine (fits; a GPU ask is unavailable). */
 export const MACHINE_REQUEST_STEP = "break glass: machine request";
+/** The break-glass keep-warm step: `cmux machine keep-warm` holds off the idle pause for an hour (billed, its $/h said), then 0 ends it. */
+export const KEEP_WARM_STEP = "break glass: keep warm";
 
 /** Null when the size cloud.machine.get recorded is CHAT_START_SIZE on every axis; else what it read. */
 export function defaultSizeProblem(size: { cpu?: unknown; memory_mb?: unknown; disk_mb?: unknown } | null | undefined): string | null {
@@ -1661,6 +1663,46 @@ async function stackVmTenant(stack: { project: string; clientKey: string }, acce
 }
 
 /**
+ * The cmux-vm VM behind a platform machine, found by its label through each of the account's Stack teams (the
+ * personal VM tenant, the selected team, then the rest), and a live read of its state (GET /v1/vms/{id} reads Freestyle
+ * /v5/vms/{id} on every call). Read-only: a session never changes a VM the platform made. The bearer is read per call,
+ * so a re-sign-in mid-run carries over.
+ */
+export async function findProviderVm(stack: { project: string; clientKey: string }, bearer: string | (() => string), backend: string, machine: string): Promise<{ vm: string; tried: string[]; read: (timeoutMs: number) => Promise<{ state: string; updatedAt?: string }> }> {
+  const origin = vmApiOrigin(backend);
+  if (!origin) throw new Error(`no VM API origin for backend ${backend}`);
+  const token = () => (typeof bearer === "string" ? bearer : bearer());
+  const headers = {
+    "x-stack-access-type": "client",
+    "x-stack-project-id": stack.project,
+    ...(stack.clientKey ? { "x-stack-publishable-client-key": stack.clientKey } : {}),
+    "x-stack-access-token": token(),
+  };
+  const teams = await http("GET", `${STACK_API}/api/v1/teams?user_id=me`, undefined, headers, 15_000);
+  if (teams.status !== 200) throw new Error(`Stack GET /api/v1/teams?user_id=me: HTTP ${teams.status}`);
+  const me = await http("GET", `${STACK_API}/api/v1/users/me`, undefined, headers, 15_000).catch(() => null);
+  const items: Record<string, any>[] = Array.isArray(teams.body?.items) ? teams.body.items : [];
+  const selected = me?.status === 200 ? me.body?.selected_team_id ?? me.body?.selected_team?.id : null;
+  const rank = (t: Record<string, any>) => (t.client_read_only_metadata?.cmuxVmPersonalTenant === true ? 0 : t.id === selected ? 1 : 2);
+  const ids = items.filter((t) => typeof t.id === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(t.id)).sort((a, b) => rank(a) - rank(b)).map((t) => t.id as string);
+  const tried: string[] = [];
+  for (const team of ids) {
+    const h = () => ({ authorization: `Bearer ${token()}`, "x-cmux-team-id": team });
+    const r = await http("GET", `${origin}/v1/vms?limit=10&label=${encodeURIComponent(`cmux_next_machine=${machine}`)}`, undefined, h(), 30_000);
+    const vm = r.status === 200 && Array.isArray(r.body?.items) ? r.body.items.find((v: any) => v?.labels?.cmux_next_machine === machine)?.id : undefined;
+    tried.push(`${team.slice(0, 8)}: HTTP ${r.status}${r.status === 200 ? ` ${r.body?.items?.length ?? 0} VMs` : ""}`);
+    if (typeof vm !== "string") continue;
+    const read = async (timeoutMs: number) => {
+      const g = await http("GET", `${origin}/v1/vms/${encodeURIComponent(vm)}`, undefined, h(), timeoutMs);
+      if (g.status !== 200) return { state: `unread (HTTP ${g.status} ${String(g.body?.code ?? g.body?.error?.code ?? g.body?.error ?? "").slice(0, 60)})` };
+      return { state: String(g.body?.state ?? "unread (no state)"), updatedAt: String(g.body?.updatedAt ?? "") };
+    };
+    return { vm, tried, read };
+  }
+  throw new Error(`no cmux-vm VM labelled cmux_next_machine=${machine} in the account's ${ids.length} Stack teams (${tried.join("; ") || "none"})`);
+}
+
+/**
  * --start-bench N (with --preclaim): create-to-first-command, phase by phase, N samples on each start path
  * (cloud-start-bench.ts says which paths and phases). Every machine, VM and snapshot it makes is deleted by exact id.
  */
@@ -2030,28 +2072,46 @@ export function preclaimPhasesText(phases: PreclaimPhases | undefined): string {
 }
 
 /** A claim's bounded wait for a ready spare: how long, how many warms, and whether the bound ran out first. */
-export type SpareWait = { waited_ms: number; attempts: number; cold_after_wait: boolean; ready_by: "warm" | "claim_path" | null };
+export type SpareWait = { waited_ms: number; attempts: number; cold_after_wait: boolean; ready_by: "warm" | "claim_path" | null; misses?: string };
+
+/**
+ * The warms that named no spare during a wait, each distinct warmMiss once with its count in first-seen order
+ * (`3x reason spare.none; spares 0, 1x reason spare.owner`). A passing row waited 146-178 s over 8-10 warms on
+ * prod (runs 46332232913, 46334606420) and named none of them, so the refill gate it waited on was never seen.
+ */
+export function spareMissesText(misses: readonly string[]): string | undefined {
+  const counts = new Map<string, number>();
+  for (const m of misses) counts.set(m, (counts.get(m) ?? 0) + 1);
+  return counts.size ? [...counts].map(([m, n]) => `${n}x ${m}`).join(", ") : undefined;
+}
 
 /**
  * --spare-wait: before a claim, ask the warm (the same warm-spare the claim path reads) until it names a ready spare, for at
  * most budgetMs, so a one-spare pool can refill between claims and a burst tests make-before-break rather than refill speed.
  * With no budget it asks once (wait null). When the bound runs out the claim still goes ahead, marked cold_after_wait.
  */
-export async function waitForReadySpare<T extends { spare: string | null }>(prepare: () => Promise<T>, budgetMs: number, opts: { pollMs?: number; now?: () => number; sleep?: (ms: number) => Promise<void>; ready?: (ms: number) => Promise<string | null> } = {}): Promise<{ prepared: T; wait: SpareWait | null }> {
+function missesOf(missed: readonly string[]): { misses?: string } {
+  const misses = spareMissesText(missed);
+  return misses ? { misses } : {};
+}
+
+export async function waitForReadySpare<T extends { spare: string | null; warmMiss?: string }>(prepare: () => Promise<T>, budgetMs: number, opts: { pollMs?: number; now?: () => number; sleep?: (ms: number) => Promise<void>; ready?: (ms: number) => Promise<string | null> } = {}): Promise<{ prepared: T; wait: SpareWait | null }> {
   if (!(budgetMs > 0)) return { prepared: await prepare(), wait: null };
   const pollMs = opts.pollMs ?? 15_000;
   const now = opts.now ?? Date.now;
   const pause = opts.sleep ?? sleep;
   const started = now();
+  const missed: string[] = [];
   for (let attempts = 1; ; attempts++) {
     const prepared = await prepare();
     const waited = now() - started;
-    if (prepared.spare !== null) return { prepared, wait: { waited_ms: waited, attempts, cold_after_wait: false, ready_by: "warm" } };
-    if (waited + pollMs > budgetMs) return { prepared, wait: { waited_ms: waited, attempts, cold_after_wait: true, ready_by: null } };
+    if (prepared.spare !== null) return { prepared, wait: { waited_ms: waited, attempts, cold_after_wait: false, ready_by: "warm", ...missesOf(missed) } };
+    if (prepared.warmMiss) missed.push(prepared.warmMiss);
+    if (waited + pollMs > budgetMs) return { prepared, wait: { waited_ms: waited, attempts, cold_after_wait: true, ready_by: null, ...missesOf(missed) } };
     // Between warms, listen for the claim path's own ready spare (waitForAnySpareReady): one the claim takes counts as
     // ready even when the warm named none, so the claim goes now and the warm's miss stays on the row (warm_named).
     if (!opts.ready) { await pause(pollMs); continue; }
-    if (await opts.ready(pollMs) !== null) return { prepared, wait: { waited_ms: now() - started, attempts, cold_after_wait: false, ready_by: "claim_path" } };
+    if (await opts.ready(pollMs) !== null) return { prepared, wait: { waited_ms: now() - started, attempts, cold_after_wait: false, ready_by: "claim_path", ...missesOf(missed) } };
   }
 }
 
@@ -4184,7 +4244,7 @@ export const SIZE_READ = "echo journey-ok; uname -m; echo cpu=$(nproc) mem_mib=$
 export const COLD_CREATE_STEP = "cold create (asked size)";
 /** Journey-only checks whose red is recorded while the run goes on: the platform's own record of the machine. */
 export const RECORD_ONLY_STEPS = ["listed", DEFAULT_SIZE_STEP] as const;
-export const JOURNEY_ONLY_STEPS = ["listed", DEFAULT_SIZE_STEP, "first exec", COLD_CREATE_STEP, "machine facts", MACHINE_REQUEST_STEP, "GitHub connection (team status)", "GitHub on the machine (stub)", "GitHub on the machine (live)", "GitHub by the agent (live)"] as const;
+export const JOURNEY_ONLY_STEPS = ["listed", DEFAULT_SIZE_STEP, "first exec", COLD_CREATE_STEP, "machine facts", MACHINE_REQUEST_STEP, KEEP_WARM_STEP, "GitHub connection (team status)", "GitHub on the machine (stub)", "GitHub on the machine (live)", "GitHub by the agent (live)"] as const;
 
 /** A Swift `static let NAME = #"""...."""#` raw string, with the closing delimiter's indentation stripped. */
 export function swiftRawString(source: string, name: string): string {
@@ -4729,6 +4789,33 @@ export function claudeStubSettingsProgram(placeholderKey: boolean): string {
     "(d / 'claude').write_text('own\\n')",
     "print('stub-ready')",
   ].join("\n");
+}
+
+/**
+ * --model stub, Claude, right before the agent's start: whether ~/.claude/settings.json still names the stub at this
+ * port (prints "@@stub-kept"), else "@@stub-lost", the settings.json file fact STUB_BYPASS_PROGRAM reads (inode and
+ * mtime against the stub's stamp, env key names only), then claudeStubSettingsProgram again so the start reads the
+ * stub. Staging journeys from 2026-11-29 19:44Z (incident hosted#1677) failed every reply with a 401: on a warm spare
+ * whose daemon restarted, settings.json had lost the stub's ANTHROPIC_BASE_URL between the stub step and the start, so
+ * Claude took the machine's own route. The writer is not named yet; the step's detail names how the file changed.
+ */
+export function stubSettingsKeepProgram(port: string, placeholderKey: boolean): string {
+  const settings = "/home/cmux/.claude/settings.json";
+  return (
+    `if python3 -I -c 'import json,sys; sys.exit(0 if (json.load(open(sys.argv[1])).get("env") or {}).get("ANTHROPIC_BASE_URL") == "http://127.0.0.1:" + sys.argv[2] else 1)' ${settings} ${shq(port)} 2>/dev/null; ` +
+    `then echo "@@stub-kept"; else echo "@@stub-lost"; ` +
+    `echo "settings.json file: $(stat -c '%i %Y' ${settings} 2>/dev/null || echo missing), stub wrote $(head -c 64 ${STUB_SETTINGS_STAMP} 2>/dev/null | tr -d '\\n' || true), env keys $(python3 -I -c 'import json,sys; print(",".join(sorted((json.load(open(sys.argv[1])).get("env") or {}).keys())) or "none")' ${settings} 2>/dev/null)"; ` +
+    `python3 - ${shq(port)} ${shq(GUEST_AGENT_AUTH_DIR)} <<'PY'\n${claudeStubSettingsProgram(placeholderKey)}\nPY\nfi`
+  );
+}
+
+/** stubSettingsKeepProgram's output as a step detail: kept, or lost and re-pointed with settingsRewrite's cause. */
+export function stubSettingsKeepDetail(stdout: string, port: string): { ok: boolean; detail: string } {
+  if (stdout.includes("@@stub-kept")) return { ok: true, detail: `settings.json still names the stub at 127.0.0.1:${port}` };
+  if (!stdout.includes("@@stub-lost")) return { ok: false, detail: `the check did not run: ${stdout.trim().slice(-200)}` };
+  const why = settingsRewrite(stdout).replace(/^; /, "") || "how it changed is unread";
+  if (!stdout.includes("stub-ready")) return { ok: false, detail: `settings.json lost the stub's base URL (${why}) and pointing it back failed: ${stdout.trim().slice(-200)}` };
+  return { ok: true, detail: `settings.json had lost the stub's base URL (${why}); pointed it back at 127.0.0.1:${port} before the start` };
 }
 
 /**
@@ -6536,6 +6623,10 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   if (wakeScope && (wakeEchoN < 1 || keep || preclaim || argv.includes("--app-cli"))) throw new Error("--wake-cleanup-record requires a new wake-echo machine");
   const wakeEchoHoldMs = Number(argValue("--wake-echo-hold", argv) ?? 5) * 1000;
   const wakeEchoDeadline = argValue("--wake-echo-deadline", argv);
+  // --wake-echo-provider-poll MS (diagnostic, off by default): each cycle also reads the provider's own state of the VM
+  // (cmux-vm GET /v1/vms/{id}, a live Freestyle read) every MS from just before the pause until the start answers.
+  const wakeEchoProviderPollMs = Number(argValue("--wake-echo-provider-poll", argv) ?? 0);
+  if (!Number.isInteger(wakeEchoProviderPollMs) || (wakeEchoProviderPollMs !== 0 && (wakeEchoProviderPollMs < 50 || wakeEchoProviderPollMs > 10_000))) throw new Error("--wake-echo-provider-poll takes 50..10000 ms");
   const resumeFill = Number(argValue("--resume-fill", argv) ?? 0);
   if (!Number.isFinite(resumeFill) || resumeFill < 0 || resumeFill > 80) throw new Error("--resume-fill must be 0..80 percent");
   // --resume-deadline EPOCH_S: the matrix takes no sample it cannot finish by then (each pause length its even share of
@@ -7150,7 +7241,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           const { prepared: got, wait } = await waitForReadySpare(() => warmSpareOnly({
             api, cmux: preclaimLoginCmux!, stateDir: preclaimStateDir!, installToken: install.token, request: { platform, account }, wireTeam, readyBudgetMs: 120_000,
           }), preclaimSpareWait * 1000, { ready: spareWaitListener(homeChat, (ms) => waitForAnySpareReady({ ...api, team: wireTeam }, ms)) });
-          const waited = wait ? `; waited ${wait.waited_ms} ms over ${wait.attempts} warm(s)${wait.cold_after_wait ? ", bound ran out" : wait.ready_by === "claim_path" ? ", the claim path's spare ready" : ""}` : "";
+          const waited = wait ? `; waited ${wait.waited_ms} ms over ${wait.attempts} warm(s)${wait.cold_after_wait ? ", bound ran out" : wait.ready_by === "claim_path" ? ", the claim path's spare ready" : ""}${wait.misses ? `; misses: ${wait.misses}` : ""}` : "";
           J.record({ step: name, status: got.spare ? "pass" : "skip", ms: Date.now() - t0, detail: (got.spare ? `agent ${agent}: a spare warmed (no login copy: the spare copy is Claude's)${got.ready ? "" : ", not ready within its bound"}` : `warm-spare named no spare${got.warmMiss ? ` (${got.warmMiss})` : ""}`) + waited + preclaimPhasesText(got.phases) });
         } catch (e) {
           J.record({ step: name, status: "skip", ms: Date.now() - t0, detail: `agent ${agent}: warm failed: ${String((e as Error)?.message ?? e).slice(0, 300)}` });
@@ -7179,7 +7270,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
             ownerScope: team ? "owner or team" : "owner", index: 0, journey: J, readyBudgetMs: 120_000,
           }), preclaimSpareWait * 1000, { ready: spareWaitListener(homeChat, (ms) => waitForAnySpareReady({ ...api, team: wireTeam }, ms)) });
           prepared = got;
-          const waited = wait ? `; waited ${wait.waited_ms} ms over ${wait.attempts} warm(s)${wait.cold_after_wait ? ", bound ran out" : wait.ready_by === "claim_path" ? ", the claim path's spare ready" : ""}` : "";
+          const waited = wait ? `; waited ${wait.waited_ms} ms over ${wait.attempts} warm(s)${wait.cold_after_wait ? ", bound ran out" : wait.ready_by === "claim_path" ? ", the claim path's spare ready" : ""}${wait.misses ? `; misses: ${wait.misses}` : ""}` : "";
           J.record({ step: name, status: prepared.spare ? "pass" : "skip", ms: Date.now() - t0, detail: (prepared.spare ? `a spare warmed; the login copied on its spare.ready and reported installed${prepared.generation ? "" : " (no copy generation: no receipt to read)"}` : `warm-spare named no spare${prepared.warmMiss ? ` (${prepared.warmMiss})` : ""}: the login goes with the agent's start`) + waited + preclaimPhasesText(prepared.phases) });
         } catch (e) {
           prepared = null;
@@ -7222,6 +7313,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     // 45939724879 answered "No cmux inference gateway is online for this team" while the stub step passed.
     // A spare it could not be set up on is only noted: the step after the claim sets it up there as before.
     let stubOn: string | null = null;
+    /** The stub's port on the chat machine: the start re-checks settings.json still names it (stubSettingsKeepProgram). */
+    let stubPort: string | undefined;
     if (modelStub && provider && homeChat === "reserved" && prepared?.spare && !only.has("chat")) {
       const spare = prepared.spare;
       const t0 = Date.now();
@@ -7231,6 +7324,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       });
       if (port !== null) {
         stubOn = spare;
+        stubPort = port;
         J.record({ step: "model stub on the machine", status: "pass", ms: Date.now() - t0, detail: `the shared model stub at 127.0.0.1:${port}, nonce ${nonce}, one shell tool round trip (${provider}), on the spare before warm-home` });
       }
     }
@@ -7374,8 +7468,22 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         // daemon at both ends: run 46158958288's updater swapped it mid-run (c6cd14b5 -> d788eb8c).
         meta.deploy = await readDeploy();
         meta.daemon_before = bound.image?.daemon_version ?? null;
+        // The provider's own read (--wake-echo-provider-poll): the platform made the VM in its cmux-vm tenant, one of the
+        // account's Stack teams (vmapi/CloudProvider.ts labels it cmux_next_machine=<machine id>). Found once here, so a
+        // session that cannot read it fails in the first minutes, not after 50 cycles.
+        const providerState = wakeEchoProviderPollMs > 0
+          ? (await J.step("wake-echo provider read", async () => {
+            const found = await findProviderVm(stack, () => api.bearer, backend.name, created.id);
+            const first = await found.read(10_000);
+            meta.provider_poll = { every_ms: wakeEchoProviderPollMs, vm: found.vm, tried: found.tried, first };
+            log(`wake-echo provider read: ${found.vm} ${JSON.stringify(first)} (tried ${found.tried.join(", ")})`);
+            if (first.state.startsWith("unread")) throw new Error(`the provider's read of ${found.vm}: ${first.state}`);
+            return { value: found.read, detail: `${found.vm} reads ${first.state}, every ${wakeEchoProviderPollMs} ms through each pause` };
+          }))
+          : undefined;
         cycles = await runWakeEcho({
           exec, guest: GUEST, netHost, netPort: 443, holdMs: wakeEchoHoldMs, quiet: argv.includes("--wake-echo-quiet"), log,
+          ...(providerState ? { providerState, providerPollMs: wakeEchoProviderPollMs } : {}),
           deadlineAt: wakeEchoDeadline === undefined ? undefined : Number(wakeEchoDeadline) * 1000,
           status: async (timeoutMs) => await statusOf(timeoutMs),
           pause: async () => {
@@ -7788,6 +7896,28 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         J.record({ step: MACHINE_REQUEST_STEP, status: "skip", ms: Date.now() - askAt, detail: `exec failed: ${String((e as Error)?.message ?? e).slice(0, 300)}` });
       }
 
+      // Break glass, keep warm (Leo, 2026-11-29: "a few break in case of glass type things if it needs"): the agent's
+      // `cmux machine keep-warm` holds off every idle pause for an hour, billed at the machine's size (the answer says
+      // $/h, and the platform writes one audit line), then `--hours 0` ends the hold so the machine pauses as before.
+      // An image whose cmux has no `machine keep-warm` skips.
+      const warmAt = Date.now();
+      try {
+        const r = await exec(
+          // The guest's own cmux-tui (GUEST): the image has no `cmux` on PATH (run 46290987152).
+          `${GUEST}"$c" machine keep-warm --hours 1 --for "cloud journey" --json 2>&1; echo; "$c" machine keep-warm --hours 0 --for "cloud journey" --json 2>&1`,
+        );
+        const out = r.stdout.trim();
+        const outcomes = [...out.matchAll(/"outcome"\s*:\s*"([a-z_]+)"/g)].map((m) => m[1]);
+        if (/usage: cmux(-tui)? machine keep-warm|unknown (command|subcommand)/i.test(out) && outcomes.length === 0)
+          J.record({ step: KEEP_WARM_STEP, status: "skip", ms: Date.now() - warmAt, detail: `not on this image: ${out.slice(0, 200)}` });
+        else if (outcomes[0] === "kept" && outcomes[1] === "ended")
+          J.record({ step: KEEP_WARM_STEP, status: "pass", ms: Date.now() - warmAt, detail: `kept 1 h, then ended: ${out.replace(/\s+/g, " ").slice(0, 300)}` });
+        else
+          J.record({ step: KEEP_WARM_STEP, status: "fail", ms: Date.now() - warmAt, detail: `outcomes ${outcomes.join(",") || "none"}: ${out.slice(0, 400)}` });
+      } catch (e) {
+        J.record({ step: KEEP_WARM_STEP, status: "skip", ms: Date.now() - warmAt, detail: `exec failed: ${String((e as Error)?.message ?? e).slice(0, 300)}` });
+      }
+
       await readGuestDiagnostics("journey-facts");
       // GitHub through the team's connection with no setup on the machine (HQ docs/design/remote-integrations.md).
       // First, from here, what the app's Set Up GitHub reads: the team's connection (GET /v1/integrations/github/status)
@@ -8148,7 +8278,19 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     if (modelStub && provider && !only.has("chat") && stubOn !== created.id) {
       await J.step("model stub on the machine", async () => {
         const port = await setUpModelStub(created.id, exec);
+        stubPort = port;
         return { value: null, detail: `the shared model stub at 127.0.0.1:${port}, nonce ${nonce}, one shell tool round trip (${provider})` };
+      });
+    }
+    if (modelStub && provider === "claude" && !only.has("chat") && stubPort) {
+      // Incident hosted#1677: on a warm spare whose daemon restarted, settings.json lost the stub's base URL between
+      // the stub step and the start, and every reply was a 401 from the machine's own route. Point it back first.
+      const port = stubPort;
+      await J.step("stub base URL kept", async () => {
+        const r = await exec(stubSettingsKeepProgram(port, !login));
+        const kept = stubSettingsKeepDetail(r.stdout, port);
+        if (!kept.ok) throw new Error(kept.detail);
+        return { value: null, detail: kept.detail };
       });
     }
     let session = `journey-${tag}`;

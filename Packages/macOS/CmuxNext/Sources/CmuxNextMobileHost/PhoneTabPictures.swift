@@ -155,9 +155,7 @@ public final class PhoneTabPictures {
                 guard icon != nil, let self, let image = favicon(), let surface = self.phoneSurface(key),
                       let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { continue }
                 self.surfaces[key] = surface
-                let png = await Task.detached(priority: .utility) {
-                    NSBitmapImageRep(cgImage: cgImage).representation(using: .png, properties: [:])
-                }.value
+                let png = await cgImage.pngDataOffMain()
                 guard !Task.isCancelled, let png else { continue }
                 self.offer(surface: surface, part: .favicon, data: png, width: cgImage.width, height: cgImage.height)
             }

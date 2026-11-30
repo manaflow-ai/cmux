@@ -169,6 +169,23 @@ class Watch(threading.Thread):
         return None
 
 
+    def tally_since(self, start: float, origin: float) -> list[dict]:
+        """What the samples at or after `start` showed, one row per distinct reading in the order first seen, so
+        a case with no recovery says which reading it sat in: a connection word, another session, or an error."""
+        rows: dict[tuple, dict] = {}
+        for sample in self.samples:
+            if sample["at"] < start:
+                continue
+            key = (sample.get("connection"), sample.get("session") == self.session, sample.get("working"),
+                   sample.get("unavailable"), sample.get("missing"), sample.get("error"))
+            row = rows.setdefault(key, {"connection": key[0], "this_session": key[1], "working": key[2],
+                                        "unavailable": key[3], "missing": key[4], "error": key[5], "count": 0,
+                                        "first_s": round(sample["at"] - origin, 1)})
+            row["count"] += 1
+            row["last_s"] = round(sample["at"] - origin, 1)
+        return list(rows.values())[:12]
+
+
 def words_of(text: str, tag: str) -> list[int]:
     return [int(m) for m in re.findall(rf"\b{re.escape(tag)}-(\d+)\b", text or "")]
 
@@ -352,6 +369,7 @@ def run_case(run: Run, case: str) -> dict:
         cleanup()
     connected = watch.connected_since(fault_end)
     result["recovery_s"] = None if connected is None else round(connected - fault_end, 1)
+    result["post_fault"] = watch.tally_since(fault_end, fault_end)
     if connected is None or connected - fault_end > BOUND[case]:
         result["failures"].append(f"no recovery within {BOUND[case]} s (connected after {result['recovery_s']})")
     late = watch.seen  # CONTRACT.md: never, at any moment of the case
