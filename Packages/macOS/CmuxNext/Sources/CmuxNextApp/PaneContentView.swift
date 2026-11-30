@@ -361,7 +361,7 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
         var leaving = hosted !== view && !holds ? hosted : nil
         // Its omnibar row on this pane's edge before it lays out here.
         (view as? any ToolbarEdgeHosting)?.toolbarPosition = toolbarPosition
-        BenchSpans.measure("show.install") { contentHost.easesGround(TabSwitchMorph.isOn) { if let view, !windowEntry.defers(view, to: contentHost) { install(view, replacing: leaving) } } } // TabSwitchMorph
+        BenchSpans.measure("show.install") { contentHost.easesGround(TabSwitchMorph.isOn) { if let view, !BenchSpans.measure("install.defers", { windowEntry.defers(view, to: contentHost) }) { BenchSpans.measure("install.body") { install(view, replacing: leaving) } } } } // TabSwitchMorph
         if holds || (kept == nil && !isBandActive && PanePaintHold.holds(view, replacing: hosted)), let shown, let view { leaving = nil; BenchSpans.measure("show.paintHold") { beginPaintHold(outgoing: shown, incoming: view) } } // asked again once in: a chat back from drawn parking learns its move here (`AgentPaneView.movedPageWaits`)
         // A terminal's theme scope inherits this pane's workspace theme.
         BenchSpans.measure("show.theme") { view?.reparentRootedThemeScope() }

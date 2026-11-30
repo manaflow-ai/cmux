@@ -45,12 +45,12 @@ extension PaneContentView {
     /// Puts `view` on screen as the pane's content: unhides it when it is parked here, else adds it (also from another
     /// pane, a moved tab). `leaving`, retired right after, does not count as content above it.
     func install(_ view: NSView, replacing leaving: NSView? = nil) {
-        if AgentPageDrawnParking.install(content: view, in: contentHost, at: parkedFrame(of: view) ?? contentHost.contentBounds(for: view), fills: parkedFrame(of: view) == nil, cover: self) { needsLayout = true; return refreshNativeToolOwner() } // waited drawn: shows its last frame as it is
+        if BenchSpans.measure("install.drawn", { AgentPageDrawnParking.install(content: view, in: contentHost, at: parkedFrame(of: view) ?? contentHost.contentBounds(for: view), fills: parkedFrame(of: view) == nil, cover: self) }) { needsLayout = true; return BenchSpans.measure("install.toolOwner") { refreshNativeToolOwner() } } // waited drawn: shows its last frame as it is
         guard view.superview === contentHost else {
             view.frame = contentHost.contentBounds(for: view)
             view.autoresizingMask = [.width, .height]
-            contentHost.addSubview(view)
-            refreshNativeToolOwner()
+            BenchSpans.measure("install.add") { contentHost.addSubview(view) }
+            BenchSpans.measure("install.toolOwner") { refreshNativeToolOwner() }
             if view is PaneParkableContent { view.isHidden = false } // parked in the pane it came from
             return
         }
@@ -70,7 +70,7 @@ extension PaneContentView {
         let subviews = contentHost.subviews
         if let mine = subviews.firstIndex(of: view),
            let above = subviews.lastIndex(where: { !$0.isHidden && $0 !== view && $0 !== leaving }), above > mine {
-            contentHost.addSubview(view, positioned: .above, relativeTo: subviews[above])
+            BenchSpans.measure("install.raise") { contentHost.addSubview(view, positioned: .above, relativeTo: subviews[above]) }
         }
         if view is PaneParkableContent { view.isHidden = false }
     }
