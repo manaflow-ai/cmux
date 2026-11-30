@@ -1167,6 +1167,29 @@
             "context",
             "tokens"
           ]
+        },
+        {
+          "key": "experiments.hostInputs",
+          "note": "RFD 0216 adoption 11: the host sends one density input (appearance.density's id) and one accessibility input (the macOS display options that are on: contrast, reduce-transparency, differentiate-without-color) to every cmux page as data-cmux-density and data-cmux-a11y on <html>, and to native views as HostInputs.environment. Off by default; off sends neither, so nothing changes.",
+          "title": {
+            "key": "settings.experiments.hostInputs",
+            "text": "Host Density and Accessibility Inputs"
+          },
+          "help": {
+            "key": "settings.experiments.hostInputs.help",
+            "text": "Pages and native views read the density and accessibility options from one place. Nothing draws differently yet."
+          },
+          "kind": "toggle",
+          "default": false,
+          "keywords": [
+            "experiments",
+            "experimental",
+            "prototype",
+            "density",
+            "accessibility",
+            "contrast",
+            "transparency"
+          ]
         }
       ]
     }
