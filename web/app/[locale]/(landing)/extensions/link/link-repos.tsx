@@ -44,6 +44,9 @@ type Outcome =
 
 type ApiError = { code?: string; message?: string; signInUrl?: string };
 
+/** How long a link-page API call may take before the page shows its error. */
+const API_TIMEOUT_MS = 20_000;
+
 /** {repo} and {login} in a label: the server formats the rest, so only these fill in here. */
 function fill(label: string, values: Record<string, string | number>): string {
   return label.replace(/\{(\w+)\}/g, (match, key: string) => (key in values ? String(values[key]) : match));
@@ -53,7 +56,12 @@ function fill(label: string, values: Record<string, string | number>): string {
 async function api<T>(input: string, init?: RequestInit): Promise<{ ok: true; value: T } | { ok: false; error: ApiError }> {
   let response: Response;
   try {
-    response = await fetch(input, { ...init, credentials: "same-origin", cache: "no-store" });
+    response = await fetch(input, {
+      ...init,
+      credentials: "same-origin",
+      cache: "no-store",
+      signal: init?.signal ?? AbortSignal.timeout(API_TIMEOUT_MS),
+    });
   } catch {
     return { ok: false, error: {} };
   }

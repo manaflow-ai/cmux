@@ -9,7 +9,7 @@ import {
 } from "@/services/vms/auth";
 import { browserMutationOriginAllowed } from "@/services/vms/routeHelpers";
 import { withStackAuthSpan } from "@/services/auth/stackTelemetry";
-import { LINK_PAGE_PATH, type LinkDeps, type SessionResult, json, personalTeamId, platformBaseUrl, signInRequired } from "./link";
+import { LINK_PAGE_PATH, PLATFORM_TIMEOUT_MS, type LinkDeps, type SessionResult, json, personalTeamId, platformBaseUrl, signInRequired } from "./link";
 import { fetchFreshAuthorListings } from "./registry";
 
 /** Sign-in that comes back to the link page. */
@@ -55,7 +55,7 @@ export async function resolveLinkSession(request: Request): Promise<SessionResul
 export function linkDeps(): LinkDeps {
   return {
     session: resolveLinkSession,
-    fetch: (input, init) => fetch(input, init),
+    fetch: (input, init) => fetch(input, { ...init, signal: init?.signal ?? AbortSignal.timeout(PLATFORM_TIMEOUT_MS) }),
     baseUrl: platformBaseUrl(),
     authorListings: (owner) => fetchFreshAuthorListings(owner),
   };

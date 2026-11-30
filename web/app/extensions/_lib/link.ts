@@ -44,7 +44,7 @@ export type LinkDeps = {
 };
 
 const NO_STORE = { "cache-control": "no-store" } as const;
-const PLATFORM_TIMEOUT_MS = 15_000;
+export const PLATFORM_TIMEOUT_MS = 15_000;
 const MAX_PLATFORM_BYTES = 2 * 1024 * 1024;
 
 export function json(body: unknown, status = 200): Response {
