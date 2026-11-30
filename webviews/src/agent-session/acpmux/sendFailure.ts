@@ -60,10 +60,16 @@ export function sendRetriesItself(
   const code = text(fields?.code);
   const reason = text(fields?.reason);
   if (code === "timeout" || code === "transport.closed" || code?.startsWith("native.")) return true;
+  // acpmux ran out of time preparing it (`RpcError::deadline_exceeded`, rpc.rs: `retryable: true`):
+  // it never queued the prompt, so the same prompt id goes again (Leo, 2026-11-30, of "Not sent:
+  // agent_messages::person_prompt did not finish within 4.9s": "wtf ... this doesnt disappear").
+  if (reason === DEADLINE_EXCEEDED) return true;
   if (peerLinkFailure({ reason, message: text(fields?.error) ?? "" })) return true;
   if ([code, reason].some((value) => value !== undefined && BUSY_CODE.test(value))) return true;
   return connectionClosed(text(fields?.error), fields ?? undefined);
 }
+/// acpmux's reason for a request whose handler waited past its deadline (rpc.rs `deadline_exceeded`).
+const DEADLINE_EXCEEDED = "deadline_exceeded";
 /// A refusal for want of room right now, which passes by itself: an overloaded provider, a busy host.
 const BUSY_CODE = /overload|capacity|rate_limit|busy|unavailable/i;
 

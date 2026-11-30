@@ -168,6 +168,20 @@ test("F3: a send acpmux already took counts as sent; one it never took still say
   await expect(refused).rejects.toThrow("refused");
 });
 
+test("an answer acpmux ran out of time preparing is on its way, not Not sent (ask-c3692de0ef)", async () => {
+  // rpc.rs `deadline_exceeded`: a failed row that sends itself again (direct.ts `resendItself`).
+  const late = Object.assign(new Error("agent_messages::person_prompt did not finish within 4.917173084s"), {
+    code: -32000,
+    reason: "deadline_exceeded",
+    failedRow: "local-p1",
+  });
+  await expect(answerThrough(() => Promise.reject(late))("Yes")).resolves.toBeUndefined();
+  // With no failed row left to resend it, the card still says it was not sent.
+  const { failedRow: _row, ...noRow } = late;
+  const unrowed = Object.assign(new Error(late.message), noRow);
+  await expect(answerThrough(() => Promise.reject(unrowed))("Yes")).rejects.toThrow("did not finish");
+});
+
 test("dismissals without local storage: a second one keeps the first", () => {
   delete scope.localStorage;
   resetAnswerClaims();
