@@ -3,6 +3,13 @@
 
 use super::*;
 
+tokio::task_local! {
+    /// Told when a `session/prompt` sent from inside its scope is handed to the link (queued on
+    /// it, ahead of every later frame): a prompt held for its chat's turn gives the turn up there,
+    /// not when the far daemon's turn ends (`server/peer_forward/prompt_order.rs`).
+    pub(crate) static PROMPT_ON_WIRE: Arc<tokio::sync::Notify>;
+}
+
 impl Peer {
     /// [`Self::send_request`]; `retry`: sent again on the next link if this one switches paths
     /// before it answers (`peer_carried.rs`).
@@ -18,6 +25,9 @@ impl Peer {
         // or a full queue ahead of it) times out on the schedule of one the peer is slow to
         // answer, never later.
         let started = tokio::time::Instant::now();
+        if m == method::SESSION_PROMPT {
+            crate::gauges::prompt_leg(|l| &l.to_forward);
+        }
         let turn_wait = waits_on_turn(m)
             || (m == method::MUX_DISPATCH
                 && params.get("durable").and_then(Value::as_bool) == Some(true)
@@ -127,6 +137,9 @@ impl Peer {
             tell: self.lists(crate::request_cancel::FEATURE),
             peer: self.name.clone(),
         });
+        if m == method::SESSION_PROMPT {
+            crate::gauges::prompt_legs().queued(&self.name, &key);
+        }
         let frame = Outbound { epoch: tag, key: Some(key), line };
         let sending = async {
             if sent_early {
@@ -136,7 +149,13 @@ impl Peer {
             }
         };
         match sending.await {
-            Ok(Ok(())) => forget.cancel = cancel,
+            Ok(Ok(())) => {
+                forget.cancel = cancel;
+                if m == method::SESSION_PROMPT {
+                    crate::gauges::prompt_legs().link_in.record(started.elapsed());
+                    let _ = PROMPT_ON_WIRE.try_with(|on_wire| on_wire.notify_one());
+                }
+            }
             Ok(Err(_)) => {
                 return Err(RpcError::internal(format!("peer {} connection closed", self.name)));
             }

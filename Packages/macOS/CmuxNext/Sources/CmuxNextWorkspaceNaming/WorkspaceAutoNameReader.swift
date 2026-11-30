@@ -1,6 +1,7 @@
 public import CmuxNextBridge
 public import CmuxNextDaemon
 public import Foundation
+import CmuxNextBrowserCore
 
 /// Reads what `WorkspaceAutoName` needs from the app's live sources: the
 /// setting, the Debug Settings variant and a front tab's names. Reading in an
@@ -30,6 +31,8 @@ public struct WorkspaceAutoNameReader {
     /// The title an unnamed workspace whose shell idles at its home reads (a Cloud machine's "Terminal",
     /// `SidebarMapping.homeShellName`); nil for a machine whose home folder names its rows.
     let homeShellTitle: @MainActor (WorkspaceModel) -> String?
+    /// Whether a workspace is on this Mac, where only this account's home is a home (`SidebarMapping.namesHome`).
+    let onThisMac: @MainActor (WorkspaceModel) -> Bool
     /// The title a Cloud chat start lends the New Tab page that sent it, and the chat it opened (`AgentCloudStartTitles`).
     let cloudStarts: AgentCloudStartTitles
     /// The Cloud tab a Mac tab shows in place (the app's `CloudFrontedChats`), nil for any other tab: the row of a
@@ -46,6 +49,7 @@ public struct WorkspaceAutoNameReader {
     ///   - hold: the names rows keep while their front tab's is unknown; the
     ///     app's one (`AppServices.autoNameHold`), since it builds a reader per row it maps.
     ///   - homeShellTitle: what an unnamed workspace whose shell idles at its home reads, by its machine.
+    ///   - onThisMac: whether a workspace is on this Mac (its home is this account's, not any `/Users/<name>`).
     ///   - cloudStarts: the titles of Cloud chat starts (the app's `AppServices.cloudStartTitles`).
     ///   - shown: the Cloud tab a Mac tab shows in place, if it shows one.
     public init(enabled: @escaping @MainActor () -> Bool, isNewTabPage: @escaping @MainActor (TabModel) -> Bool,
@@ -53,6 +57,7 @@ public struct WorkspaceAutoNameReader {
                 terminal: @escaping @MainActor (TabModel) -> NewWorkspaceName.Tab, turns: AgentTurnStateStore = .shared,
                 hold: WorkspaceAutoNameHold, allowsLegacyDefaults: @escaping @MainActor (WorkspaceModel) -> Bool = { _ in true },
                 homeShellTitle: @escaping @MainActor (WorkspaceModel) -> String? = { _ in nil },
+                onThisMac: @escaping @MainActor (WorkspaceModel) -> Bool = { _ in false },
                 cloudStarts: AgentCloudStartTitles = AgentCloudStartTitles(),
                 shown: @escaping @MainActor (TabModel) -> TabModel? = { _ in nil }) {
         self.enabled = enabled
@@ -64,6 +69,7 @@ public struct WorkspaceAutoNameReader {
         self.hold = hold
         self.allowsLegacyDefaults = allowsLegacyDefaults
         self.homeShellTitle = homeShellTitle
+        self.onThisMac = onThisMac
         self.cloudStarts = cloudStarts
         self.shown = shown
     }
@@ -102,11 +108,16 @@ public struct WorkspaceAutoNameReader {
             // acpmux keeps only a few former names, so the hold remembers a match once seen (`WorkspaceAutoNameHold`).
             var formerNames = turns.formerNames(for: session)
             // Another machine's names never unlock a name the person gave the workspace (cmux#55668).
-            let launcherNamed = workspace.nameRevision == 0 && sessionName != nil && !turns.namesAreRemote(session)
+            // A workspace pinned to the chat's name (revision 1, `agents chat new --name`) follows once the chat
+            // is renamed off that name; while the chat still has it, it stays pinned (`isFormerSessionName`).
+            let matches = workspace.nameRevision == 0
+                ? SidebarMapping.isSessionNamed(workspace.name, sessionName: sessionName, displayName: givenName,
+                                                formerSessionNames: formerNames)
+                : SidebarMapping.isFormerSessionName(workspace.name, sessionName: sessionName, displayName: givenName,
+                                                     formerSessionNames: formerNames)
+            let launcherNamed = sessionName != nil && !turns.namesAreRemote(session)
                 && hold.launcherNamed(workspace: workspace.id, name: workspace.name, session: session.session ?? "",
-                                      matches: SidebarMapping.isSessionNamed(workspace.name, sessionName: sessionName,
-                                                                             displayName: givenName,
-                                                                             formerSessionNames: formerNames))
+                                      matches: matches)
             if launcherNamed, !formerNames.contains(workspace.name) { formerNames.append(workspace.name) }
             let mayName = (workspace.title ?? "").isEmpty && (!protectedName || launcherNamed)
             guard rule.enabled, mayName else { hold.forget(workspace: workspace.id); return nil }
@@ -201,7 +212,8 @@ public struct WorkspaceAutoNameReader {
         let newTabPages = Set(tabs.filter { isNewTabPage($0) }.map(\.id))
         let face = SidebarMapping.shared.faceTabs(workspace, selectedTab: selectedTab, newTabPages: newTabPages).face
         let name = displayName(workspace, front: face)
-        return SidebarMapping.homeShellName(homeShellTitle(workspace), workspace: workspace, label: name, face: face) ?? name
+        return SidebarMapping.homeShellName(homeShellTitle(workspace), workspace: workspace, label: name, face: face,
+                                            home: onThisMac(workspace) ? SidebarMapping.shared.home : nil) ?? name
     }
 
     /// A browser tab's title as a workspace name: the tab's user name, else
@@ -215,6 +227,11 @@ public struct WorkspaceAutoNameReader {
         if let name = clean(tab.name) { return name }
         let page = livePage(tab)
         let url = page?.url ?? tab.url.flatMap(URL.init(string:))
+        // The New Tab page is "New Tab", as its tab reads, never its address's host ("newtab"; Lucas 2026-11-14). The live
+        // page's address only when there is one: the saved address lags a navigation by up to 500 ms.
+        if BrowserNewTabPage.isNewTabPage(url) {
+            return NewWorkspaceName.newTabName
+        }
         for candidate in [page?.title, tab.titleText] {
             guard let title = clean(candidate), title != clean(url?.absoluteString), title != clean(tab.url) else { continue }
             return title

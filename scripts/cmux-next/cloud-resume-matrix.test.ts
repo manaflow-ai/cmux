@@ -1,8 +1,9 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, test } from "bun:test";
 import type { ProviderAdapter } from "./resume-slo-provider.ts";
-import { cliExecResult } from "./cloud-journey.ts";
+import { cliExecResult, cloudMachinePausingFrame } from "./cloud-journey.ts";
 import * as matrix from "./cloud-resume-matrix.ts";
-import { armOrder, armUnavailable, awaitPaused, lostPromptFacts, RELAY_REGISTERED, infraCause, largestPhase, productSuspect, cellDeadline, parseAgents, CLIENT_SESSION_MAX_S, CLIENT_SESSION_MIN_S, directSessionPlan, parseServerTiming, parseWakeFacts, percentile, resumeCells, resumeMarkdown, runProviderArm, syncRunning, type ResumeSample } from "./cloud-resume-matrix.ts";
+import { armOrder, clientArm, armUnavailable, awaitPaused, lostPromptFacts, RELAY_REGISTERED, infraCause, largestPhase, productSuspect, cellDeadline, parseAgents, CLIENT_SESSION_MAX_S, CLIENT_SESSION_MIN_S, directSessionPlan, parseServerTiming, parseWakeFacts, percentile, resumeCells, resumeMarkdown, runProviderArm, syncRunning, type ResumeSample } from "./cloud-resume-matrix.ts";
 
 describe("parseWakeFacts", () => {
   test("takes the gap spanning the event and the first relay line after it, guest clock corrected", () => {
@@ -115,7 +116,7 @@ describe("listedMachine (run 45174448964: `vm_... missing from 49 machines` on a
     const list = async (p: any) => { seen.push(p); return p.cursor ? { machines: rows(49, 52) } : { machines: rows(0, 49), next_cursor: "c2" }; };
     const r = await listedMachine("vm_51", list, async () => { throw new Error("not asked"); });
     expect(r.detail).toBe("52 machines");
-    expect(seen).toEqual([{ limit: 100 }, { limit: 100, cursor: "c2" }]);
+    expect(seen).toEqual([{ limit: 25 }, { limit: 25, cursor: "c2" }]);
   });
   test("a capped page with no cursor: confirmed by cloud.machine.get, the cap named", async () => {
     const r = await listedMachine("vm_51", async () => ({ machines: rows(0, 49) }), async (id: string) => ({ id, status: "running", size: { cpu: 2 } }));
@@ -353,4 +354,57 @@ describe("the resume arm's route (run 45389803263: every resume sample read HTTP
     const e = await matrix.resumeRouteCall("https://platform.example", "vm_1", auth, answering(409, { code: "machine.conflict" })).catch((x: Error) => x);
     expect(armUnavailable((e as Error).message)).toBe(false);
   });
+});
+
+test("a hold signs in again before its read: a 3600 s hold outlives the hour-long Stack token (runs 46183236460, 46183263817 read `unread` 7 of 7)", () => {
+  const src = readFileSync(new URL("./cloud-resume-matrix.ts", import.meta.url), "utf8");
+  const hold = src.indexOf("await sleep(pause_s * 1000);");
+  const refresh = src.indexOf("await deps.refreshAuth?.();", hold);
+  const read = src.indexOf("pause did not hold", hold);
+  expect(hold).toBeGreaterThan(0);
+  expect(refresh).toBeGreaterThan(hold);
+  expect(refresh).toBeLessThan(read);
+});
+
+test("the pausing frame is read as the app reads it (CloudMachineWire.machinePausing): ephemeral, this machine, this team", () => {
+  const f = { t: "ephemeral", event: "cloud.machine.pausing", data: { machine: "vm_a", team: "team_1", at: 1 } };
+  expect(cloudMachinePausingFrame(f, "vm_a", "team_1")).toBe(true);
+  expect(cloudMachinePausingFrame(f, "vm_b", "team_1")).toBe(false);
+  expect(cloudMachinePausingFrame(f, "vm_a", "team_2")).toBe(false);
+  expect(cloudMachinePausingFrame({ ...f, t: "event" }, "vm_a", "team_1")).toBe(false);
+  expect(cloudMachinePausingFrame({ ...f, event: "cloud.spare.ready" }, "vm_a", "team_1")).toBe(false);
+});
+
+test("a held dial parks on the pausing frame as the app does, and redials at the wake (fs-25: an unparked dial's pings re-wake the VM)", () => {
+  const src = readFileSync(new URL("./cloud-resume-matrix.ts", import.meta.url), "utf8");
+  const listen = src.indexOf("closeFrame = deps.pausingFrame(");
+  const park = src.indexOf("chat.suspend();", listen);
+  const pause = src.indexOf("await pauseNow();", listen);
+  const close = src.indexOf("closeFrame?.();", pause);
+  const redial = src.indexOf("const redial = reattach || parked;");
+  const wake = src.indexOf("if (redial) chat.wake();");
+  expect(listen).toBeGreaterThan(0);
+  expect(park).toBeGreaterThan(listen);
+  expect(pause).toBeGreaterThan(park);
+  expect(close).toBeGreaterThan(pause);
+  expect(wake).toBeGreaterThan(redial);
+  expect(redial).toBeGreaterThan(close);
+});
+
+test("clientArm keeps a held client's samples apart from the app's parked ones", () => {
+  const base = { pause_s: 3600, arm: "platform" } as ResumeSample;
+  expect(clientArm({ ...base, client: "park" }).arm).toBe("platform");
+  expect(clientArm(base).arm).toBe("platform");
+  expect(clientArm({ ...base, client: "held" }).arm).toBe("platform (held)");
+  expect(clientArm({ ...base, client: "held+gate" }).arm).toBe("platform (held+gate)");
+});
+
+test("the long plan runs held shards without and with the pausing gate, and the shard step passes both", () => {
+  const wf = readFileSync(new URL("../../.github/workflows/cloud-resume-matrix.yml", import.meta.url), "utf8");
+  expect(wf).toContain('park=0)');
+  expect(wf).toContain('park=0, gate=1)');
+  expect(wf).toContain("CMUX_RESUME_MATRIX_PARK: ${{ matrix.park == 0 && '0' || '1' }}");
+  expect(wf).toContain("CMUX_CARRIER_PAUSING_GATE: ${{ matrix.gate == 1 && '1' || '0' }}");
+  const journey = readFileSync(new URL("./cloud-journey.ts", import.meta.url), "utf8");
+  expect(journey).toContain('process.env.CMUX_RESUME_MATRIX_PARK === "0" ? undefined');
 });

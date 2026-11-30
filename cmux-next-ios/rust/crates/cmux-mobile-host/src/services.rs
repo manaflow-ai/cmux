@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use cmux_mobile_link::link::{ChannelReceiver, ChannelSender};
+use cmux_mobile_link::names::HostService;
 use cmux_mobile_link::{ChannelEvent, IncomingChannel, names};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::Value;
@@ -20,10 +21,10 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
 use crate::chief_policy::ChiefPolicy;
-use crate::cloud_acp::{Adapter as CloudAcpAdapter, Effects as CloudAcpEffects};
 use crate::config::{AcpmuxTarget, ServiceConfig};
 use crate::control;
 use crate::policy::{DaemonPolicy, MAXIMUM_LINE_BYTES, Verdict};
+use cmux_cloud_phone_acp::{Adapter as CloudAcpAdapter, Effects as CloudAcpEffects};
 
 /// Who opened the channel.
 #[derive(Debug, Clone)]
@@ -66,6 +67,21 @@ impl Peer {
     }
 }
 
+/// Parse the phone API contract (`phone-api.json`, ~580 KB) on its own thread.
+/// The daemon policy checks every request's fields against it, so the first
+/// request after a start would otherwise parse it inline: a phone's first
+/// keystroke waited 69 ms (debug, idle) to 169 ms (a loaded CI runner) on it.
+/// hostd calls this at start; a request that arrives first waits only for the
+/// parse already under way.
+pub fn warm_contract() -> Option<std::thread::JoinHandle<()>> {
+    std::thread::Builder::new()
+        .name("contract-warm".into())
+        .spawn(|| {
+            cmux_mobile_api::contract();
+        })
+        .ok()
+}
+
 /// Serve one incoming channel to completion. With pairing on, only `auth`
 /// is served until the link's phone proved keys the Mac approved; a channel
 /// opened after `auth` waits for it.
@@ -100,14 +116,15 @@ pub async fn serve_with_upload_timeout(
         peer = peer.device_id,
         "channel opened"
     );
-    let gate = if config.pairing.is_none() || service == "auth" {
+    let host_service = HostService::parse(&service);
+    let gate = if config.pairing.is_none() || host_service == Some(HostService::Auth) {
         crate::pairing::Gate::Paired
     } else {
         link.gate().await
     };
     // A machine (not a phone) opens only what the person granted it on this Mac,
     // read again at every open so a removed or narrowed peer loses it at once.
-    let machine_grants = if service == "auth" || gate != crate::pairing::Gate::Paired {
+    let machine_grants = if host_service == Some(HostService::Auth) || gate != crate::pairing::Gate::Paired {
         None
     } else {
         machine_grants(&config, &peer, &link)
@@ -140,8 +157,8 @@ pub async fn serve_with_upload_timeout(
             return;
         }
     }
-    let result = match service.as_str() {
-        "auth" => {
+    let result = match host_service {
+        Some(HostService::Auth) => {
             crate::pairing::note_phone_app(&peer.device_id, &args, peer.path_name());
             crate::pairing::serve(
                 config.pairing.as_ref(),
@@ -160,45 +177,52 @@ pub async fn serve_with_upload_timeout(
         _ if gate != crate::pairing::Gate::Paired => {
             Err(Refusal::new("unpaired", "pair this iPhone with the Mac first (auth)"))
         }
-        "echo" => echo(&sender, receiver).await,
-        "daemon" => daemon(&config, &peer, &args, &sender, receiver).await,
-        "chief" => chief(&config, &peer, &sender, receiver).await,
-        "acpmux" => acpmux(&config, &peer, &args, &sender, receiver).await,
-        "cloud-directory" => cloud_directory(&sender, &args).await,
-        "catch-up" => crate::catch_up::serve(&config, &peer, &args, &sender).await,
-        "cloud-acpmux" => cloud_acpmux(&sender, receiver, &args).await,
-        "file" => file(&config, &args, &sender, false).await,
-        "file-preview" => file(&config, &args, &sender, true).await,
-        "upload" => upload(&config, &peer, &args, &sender, receiver, upload_timeout).await,
-        "bundle" => crate::bundle::serve(&config, &peer, &args, &sender, receiver).await,
-        "version" => version(&config, &sender).await,
-        crate::lan::SERVICE => crate::lan::enroll(&peer, &args, &sender).await,
-        "machine" => {
+        Some(HostService::Echo) => echo(&sender, receiver).await,
+        Some(HostService::Daemon) => daemon(&config, &peer, &args, &sender, receiver).await,
+        Some(HostService::Chief) => chief(&config, &peer, &sender, receiver).await,
+        Some(HostService::Acpmux) => acpmux(&config, &peer, &args, &sender, receiver).await,
+        Some(HostService::CloudDirectory) => cloud_directory(&sender, &args).await,
+        Some(HostService::CatchUp) => crate::catch_up::serve(&config, &peer, &args, &sender).await,
+        Some(HostService::CloudAcpmux) => cloud_acpmux(&sender, receiver, &args).await,
+        Some(HostService::File) => file(&config, &args, &sender, false).await,
+        Some(HostService::FilePreview) => file(&config, &args, &sender, true).await,
+        Some(HostService::Upload) => upload(&config, &peer, &args, &sender, receiver, upload_timeout).await,
+        Some(HostService::Bundle) => crate::bundle::serve(&config, &peer, &args, &sender, receiver).await,
+        Some(HostService::Version) => version(&config, &sender).await,
+        Some(HostService::Api) => api(&config, &args, &sender).await,
+        Some(HostService::Lan) => crate::lan::enroll(&peer, &args, &sender).await,
+        Some(HostService::Machine) => {
             let grants = machine_grants.and_then(Result::ok).unwrap_or_default();
             let name = std::env::var("CMUX_MOBILE_DEVICE_NAME").unwrap_or_else(|_| crate::config::hostname());
             crate::machine::serve(&sender, &name, &grants).await
         }
-        "needs-you" => crate::needs_you::serve(&sender, receiver).await,
-        "pair-requests" => {
+        Some(HostService::NeedsYou) => crate::needs_you::serve(&sender, receiver).await,
+        Some(HostService::PairRequests) => {
             crate::pair_requests::serve(config.pairing.as_ref(), &peer.device_id, &link, &args, &sender)
                 .await
                 .map_err(|(code, reason)| Refusal::new(code, reason))
         }
-        "appearance" => crate::appearance::serve(&sender, receiver, &peer.device_id).await,
+        Some(HostService::Appearance) => crate::appearance::serve(&sender, receiver, &peer.device_id).await,
         // Swift live code patches for a cmux Dev app on this phone (live_code.rs).
-        "live-code" => crate::live_code::serve(&sender, receiver).await,
-        "appearance-wallpaper" => crate::appearance::serve_wallpaper(&sender, &args).await,
-        "browser" => crate::browser::serve(&config.browser, &*config, &peer, &args, &sender, receiver).await,
-        "surface" => crate::surface::serve(&config.surface, &*config, &peer, &args, &sender, receiver).await,
-        "localhost" => crate::localhost::serve(&args, &sender, receiver).await,
-        "try-pr" => crate::try_pr::serve(&sender, &args).await,
-        "site-data" => {
+        Some(HostService::LiveCode) => crate::live_code::serve(&sender, receiver).await,
+        Some(HostService::AppearanceWallpaper) => crate::appearance::serve_wallpaper(&sender, &args).await,
+        Some(HostService::Browser) => {
+            crate::browser::serve(&config.browser, &*config, &peer, &args, &sender, receiver).await
+        }
+        Some(HostService::Surface) => {
+            crate::surface::serve(&config.surface, &*config, &peer, &args, &sender, receiver).await
+        }
+        Some(HostService::Localhost) => crate::localhost::serve(&args, &sender, receiver).await,
+        Some(HostService::TryPr) => crate::try_pr::serve(&sender, &args).await,
+        Some(HostService::SiteData) => {
             let (socket, query) = (config.daemon_socket(), crate::site_data::tabs_query());
             let tabs = daemon_query(&socket, query.as_bytes(), "cmux-mobile-site-data");
             crate::site_data::serve(tabs, &args, &control::emit, &sender).await
         }
-        cmux_phone_page::SERVICE => crate::phone_page::serve(&peer.device_id, &args, &sender, receiver).await,
-        "phone-frames" => {
+        Some(HostService::PhonePage) => {
+            crate::phone_page::serve(&peer.device_id, &args, &sender, receiver).await
+        }
+        Some(HostService::PhoneFrames) => {
             let route = peer.route.clone();
             crate::phone_frames::serve_on(
                 &peer.device_id,
@@ -209,14 +233,14 @@ pub async fn serve_with_upload_timeout(
             )
             .await
         }
-        "tabs" => {
+        Some(HostService::Tabs) => {
             let tabs = &*crate::tab_snapshots::TABS;
             let socket = Some(config.daemon_socket());
             // Agent tabs' last turns come from this acpmux (`tab_agent_screen`).
             tabs.set_acpmux(Some(config.acpmux.clone()));
             crate::tab_snapshots::serve(tabs, socket, peer.session_exposure.clone(), &sender, receiver).await
         }
-        _ => Err(Refusal::new("unknown_service", format!("no service {service}"))),
+        None => Err(Refusal::new("unknown_service", format!("no service {service}"))),
     };
     match result {
         Ok(()) => sender.close("eof", "").await,
@@ -290,6 +314,7 @@ const UPLOAD_PART_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(
 /// The `version` service's `capabilities` (PROTOCOL.md "Services").
 /// `localhost-forward-v1`: the `localhost` service (a phone's native browser tab
 /// reaches a port on this Mac's loopback).
+/// `localhost-hosts-v1`: the same service may target a private host named by the phone.
 /// `needs-you-v1`: the `needs-you` service (the Mac app's own open Feed requests, `needs_you.rs`).
 /// `appearance-v1`: the `appearance` and `appearance-wallpaper` services (the Mac's theme and
 /// wallpaper, `appearance.rs`).
@@ -306,10 +331,11 @@ const UPLOAD_PART_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(
 /// `bundle-v1`: the `bundle` service (attachment `put` and file `get` as sealed
 /// content-defined chunks, `bundle.rs`).
 /// The names are declared once in `cmux_mobile_link::names`.
-pub const CAPABILITIES: [&str; 14] = [
+pub const CAPABILITIES: [&str; 16] = [
     names::REMOVAL,
     names::FILE_PREVIEW,
     names::LOCALHOST_FORWARD,
+    names::LOCALHOST_HOSTS,
     names::CLOUD_DIRECTORY,
     names::CLOUD_ACPMUX,
     names::NEEDS_YOU,
@@ -321,6 +347,7 @@ pub const CAPABILITIES: [&str; 14] = [
     names::MAILBOX_SEND,
     names::BUNDLE,
     names::ZSTD_STREAM,
+    names::API_DESCRIBE,
 ];
 /// Added to [`CAPABILITIES`] when this Mac can stream browser tabs (`browser`).
 pub const BROWSER_STREAM: &str = names::BROWSER_STREAM;
@@ -366,8 +393,17 @@ pub fn capabilities(config: &ServiceConfig) -> Vec<&'static str> {
     out
 }
 
-async fn version(config: &ServiceConfig, sender: &ChannelSender) -> Result<(), Refusal> {
-    let reply = serde_json::json!({
+/// `api`: this Mac's phone method list (api.rs).
+async fn api(config: &ServiceConfig, args: &Value, sender: &ChannelSender) -> Result<(), Refusal> {
+    let reply = crate::api::answer(args, &capabilities(config))
+        .map_err(|(code, reason)| Refusal::new(code, reason))?;
+    let _ = sender.send(Bytes::from(reply.to_string())).await;
+    Ok(())
+}
+
+/// Response on a version channel, including features enabled on this host.
+pub fn version_reply(config: &ServiceConfig) -> Value {
+    serde_json::json!({
         "hostd": env!("CARGO_PKG_VERSION"),
         // 2: control frames ahead of data, any frame counts as life, the
         // reader never stalls on one full channel, the `version` service.
@@ -376,8 +412,11 @@ async fn version(config: &ServiceConfig, sender: &ChannelSender) -> Result<(), R
         // removes this Mac (4002 `removed`) it stays off until allowed again on the Mac.
         // `browser-stream-v1`: it streams browser tabs (`browser`).
         "capabilities": capabilities(config),
-    });
-    let _ = sender.send(Bytes::from(reply.to_string())).await;
+    })
+}
+
+async fn version(config: &ServiceConfig, sender: &ChannelSender) -> Result<(), Refusal> {
+    let _ = sender.send(Bytes::from(version_reply(config).to_string())).await;
     Ok(())
 }
 
@@ -539,77 +578,31 @@ async fn cloud_acpmux(
     served
 }
 
-const MAX_CLOUD_NATIVE_LINE: usize = 8 * 1024 * 1024;
+#[cfg(test)]
+const MAX_CLOUD_NATIVE_LINE: usize = cmux_cloud_phone_acp::MAX_NATIVE_LINE;
+
+fn cloud_refusal(fault: cmux_cloud_phone_acp::Fault) -> Refusal {
+    Refusal::new(fault.code, fault.message)
+}
 
 // The app already dialed the authenticated native carrier. Identify the VM's
-// supported policy before marking this connection mobile; an old daemon may
-// accept unknown client capabilities without enforcing them.
+// supported policy before marking this connection mobile
+// (`cmux_cloud_phone_acp::handshake`, which the Cloud machine's own link runs
+// for a phone that dials it directly).
 async fn cloud_mobile_handshake<R, W>(read: &mut R, write: &mut W) -> Result<(), Refusal>
 where
     R: tokio::io::AsyncBufRead + Unpin,
     W: tokio::io::AsyncWrite + Unpin,
 {
-    for request in [
-        serde_json::json!({"cmd":"identify","id":"cloud-mobile-identify"}),
-        serde_json::json!({"cmd":"set-client-info","id":"cloud-mobile-host",
-            "kind":"ios","device_kind":"iphone",
-            "capabilities":[names::CLOUD_MOBILE_CHAT,names::CONVERSATION_TABS,names::AGENT_SESSION_TABS]}),
-    ] {
-        write
-            .write_all(request.to_string().as_bytes())
-            .await
-            .map_err(|_| Refusal::new("unavailable", "Cloud carrier closed"))?;
-        write.write_all(b"\n").await.map_err(|_| Refusal::new("unavailable", "Cloud carrier closed"))?;
-        let bytes = read_cloud_line(read, &mut Vec::new()).await?;
-        let response: Value = serde_json::from_slice(&bytes)
-            .map_err(|_| Refusal::new("unavailable", "Cloud carrier returned an invalid handshake"))?;
-        if response.get("id") != request.get("id")
-            || response.get("ok").and_then(Value::as_bool) != Some(true)
-        {
-            return Err(Refusal::new("forbidden", "Cloud carrier refused mobile chat handshake"));
-        }
-        if request["cmd"] == "identify"
-            && !response
-                .pointer("/data/capabilities")
-                .and_then(Value::as_array)
-                .is_some_and(|caps| caps.iter().any(|cap| cap == names::CLOUD_MOBILE_CHAT))
-        {
-            return Err(Refusal::new(
-                "forbidden",
-                "Cloud machine does not support phone prompt restrictions",
-            ));
-        }
-    }
-    Ok(())
+    cmux_cloud_phone_acp::handshake(read, write).await.map_err(cloud_refusal)
 }
 
+// Cancel-safe: the partial line stays in `line` (`cmux_cloud_phone_acp::read_line`).
 async fn read_cloud_line<R: tokio::io::AsyncBufRead + Unpin>(
     reader: &mut R,
     line: &mut Vec<u8>,
 ) -> Result<Vec<u8>, Refusal> {
-    loop {
-        let chunk =
-            reader.fill_buf().await.map_err(|_| Refusal::new("unavailable", "Cloud carrier closed"))?;
-        if chunk.is_empty() {
-            return Err(Refusal::new("unavailable", "Cloud carrier closed"));
-        }
-        let newline = chunk.iter().position(|byte| *byte == b'\n');
-        let take = newline.unwrap_or(chunk.len());
-        if line.len().saturating_add(take) > MAX_CLOUD_NATIVE_LINE {
-            return Err(Refusal::new("bad_request", "Cloud carrier line is too large"));
-        }
-        line.extend_from_slice(&chunk[..take]);
-        reader.consume(take + usize::from(newline.is_some()));
-        if newline.is_some() {
-            if line.last() == Some(&b'\r') {
-                line.pop();
-            }
-            return Ok(std::mem::take(line));
-        }
-        // Keep the accumulated bytes outside the future. If select! cancels this
-        // read while a phone frame arrives, the next poll resumes from this exact
-        // partial line instead of dropping it.
-    }
+    cmux_cloud_phone_acp::read_line(reader, line).await.map_err(cloud_refusal)
 }
 
 async fn apply_cloud_effects(
@@ -729,7 +722,9 @@ async fn daemon(
         &path,
         session,
         LinePolicy::Daemon(
-            DaemonPolicy::new(&peer.device_id).with_agent_tab_host(config.agent_tab_host.clone()),
+            DaemonPolicy::new(&peer.device_id)
+                .with_agent_tab_host(config.agent_tab_host.clone())
+                .with_strict(args.get("strict") == Some(&Value::Bool(true))),
         ),
         config.pairing.as_ref().map(|pairing| std::sync::Arc::clone(&pairing.spent_replies)),
         sender,
@@ -805,6 +800,10 @@ async fn splice(
     let claims = terminal_folders.is_some();
     let _active = claims.then(crate::size_release::ActiveSplice::begin);
     let pending = Arc::new(crate::size_release::PendingReleases::default());
+    // The daemon lane: the phone's `list-personal` answers lose `sessions` (personal_trim.rs).
+    let personal_trim = matches!(policy, LinePolicy::Daemon(_))
+        .then(|| Arc::new(crate::personal_trim::PersonalTrim::default()));
+    let trim_replies = personal_trim.clone();
 
     let side_completion = Arc::new(crate::side_completion::SideCompletion::default());
     // Clear pending mutation authority before the service closes, even if its
@@ -844,6 +843,10 @@ async fn splice(
                     }
                     let line = completed.answer(line);
                     let Some(line) = reply_policy.reply(line) else { continue };
+                    let line = match &trim_replies {
+                        Some(trim) => trim.reply(line),
+                        None => line,
+                    };
                     let Some(line) = exposed_daemon_line(line, daemon_exposure.as_ref()) else { continue };
                     if let Some(viewport) = &mut viewport {
                         // Its own lines and this one, stamped when asked, in order.
@@ -961,8 +964,13 @@ async fn splice(
                 }
                 None => return,
             };
+            // Only the new bytes are scanned: the bytes held from earlier chunks have no
+            // newline, so a long line in many chunks costs one pass, not one per chunk.
+            let mut from = pending.len();
             pending.extend_from_slice(&bytes);
-            while let Some(newline) = pending.iter().position(|&b| b == b'\n') {
+            while let Some(at) = pending[from..].iter().position(|&b| b == b'\n') {
+                let newline = from + at;
+                from = 0;
                 let mut line: Vec<u8> = pending.drain(..=newline).collect();
                 line.pop();
                 if line.last() == Some(&b'\r') {
@@ -973,6 +981,11 @@ async fn splice(
                 }
                 let (checked, verdict) = daemon_line_verdict(&policy, line, request_exposure.as_ref());
                 line = checked;
+                if let Some(trim) = &personal_trim
+                    && !matches!(verdict, Verdict::Refuse(_))
+                {
+                    trim.observe_request(&line);
+                }
                 // A hybrid attach's surface never syncs (its stream is not the PTY's bytes).
                 if let Some(marks) = &hybrid_marks
                     && !matches!(verdict, Verdict::Refuse(_))
@@ -1446,7 +1459,8 @@ impl<'a> AcpmuxRelay<'a> {
         text: &str,
     ) -> Upstream {
         let Some((text, dependencies)) = canonicalize_requests(self.target, text, known).await else {
-            return Upstream::Unresolved(serde_json::json!({"jsonrpc":"2.0","id":null,"error":{"code":-32602,"message":"Session exposure could not be resolved"}}).to_string());
+            tracing::warn!("acpmux request refused: its session could not be resolved");
+            return Upstream::Unresolved(unresolved_reply(text));
         };
         let state = self.state();
         if !state.available || dependencies.iter().any(|session| state.blocked.contains(session)) {
@@ -1766,6 +1780,26 @@ async fn current_mode(
         *side = None;
     }
     mode
+}
+
+/// The error a phone gets for a message whose session could not be resolved (a slow or
+/// failed `_acpmux/info`, a mismatched name): one error per request in it, each carrying that
+/// request's own id, so the phone's waiter for it ends at once. An `id: null` error matched no
+/// waiter: a photo's `_acpmux/file_put_begin` sat at "Uploading 0%" and a chat's history load
+/// spun until the phone's own 30 s timeout, then again on every retry.
+fn unresolved_reply(text: &str) -> String {
+    fn error(id: Value) -> Value {
+        serde_json::json!({"jsonrpc":"2.0","id":id,"error":{"code":-32602,"message":"Session exposure could not be resolved"}})
+    }
+    let ids = |value: &Value| value.get("method").is_some().then(|| value.get("id").cloned()).flatten();
+    match serde_json::from_str::<Value>(text) {
+        Ok(Value::Array(items)) => {
+            let errors = items.iter().filter_map(ids).map(error).collect::<Vec<_>>();
+            if errors.is_empty() { error(Value::Null).to_string() } else { Value::Array(errors).to_string() }
+        }
+        Ok(request) => error(ids(&request).unwrap_or(Value::Null)).to_string(),
+        Err(_) => error(Value::Null).to_string(),
+    }
 }
 
 /// Resolve aliases over a fresh trusted side socket. A fresh request id and
@@ -2254,6 +2288,7 @@ fn side_requirements(line: &[u8]) -> Option<(bool, bool, bool)> {
         Some(Ownership::PinnedWorkspaceTile { .. }) => Some((false, false, true)),
         Some(Ownership::OwnGroup { .. }) => Some((true, true, false)),
         Some(Ownership::PlaceWorkspace { group, .. }) => Some((true, group.is_some(), false)),
+        Some(Ownership::DocumentWorkspaceItem { .. }) => Some((true, false, false)),
         None => serde_json::from_slice::<Value>(line)
             .ok()
             .filter(|v| {
@@ -2284,6 +2319,9 @@ fn owned_check(cache: &crate::workspace_cache::WorkspaceCache, line: &[u8], verd
             registry_id(tree).is_some_and(|registry| {
                 cache.personal().as_ref().is_some_and(|personal| owns_group(personal, registry, group))
             })
+        }),
+        Ownership::DocumentWorkspaceItem { session, workspace } => tree.as_ref().is_some_and(|tree| {
+            registry_id(tree) == Some(session.as_str()) && lists_workspace(tree, workspace)
         }),
         Ownership::PlaceWorkspace { workspace, group } => tree.as_ref().is_some_and(|tree| {
             lists_workspace(tree, workspace)
@@ -3510,6 +3548,7 @@ mod tests {
                 "removal-v1",
                 "file-preview-v1",
                 "localhost-forward-v1",
+                "localhost-hosts-v1",
                 "cloud-directory-v1",
                 "cloud-acpmux-v1",
                 "needs-you-v1",
@@ -3520,7 +3559,8 @@ mod tests {
                 "phone-page-v1",
                 "mailbox-send-v1",
                 "bundle-v1",
-                "zstd-stream-v1"
+                "zstd-stream-v1",
+                "api-describe-v1"
             ]
         );
         let launcher: crate::browser::Launcher = std::sync::Arc::new(|_| {
@@ -3533,6 +3573,7 @@ mod tests {
                 "removal-v1",
                 "file-preview-v1",
                 "localhost-forward-v1",
+                "localhost-hosts-v1",
                 "cloud-directory-v1",
                 "cloud-acpmux-v1",
                 "needs-you-v1",
@@ -3544,6 +3585,7 @@ mod tests {
                 "mailbox-send-v1",
                 "bundle-v1",
                 "zstd-stream-v1",
+                "api-describe-v1",
                 BROWSER_STREAM,
                 BROWSER_VIDEO_TRACK
             ]
@@ -3848,6 +3890,35 @@ mod tests {
 #[cfg(test)]
 mod session_exposure_queue_tests {
     use super::*;
+
+    #[test]
+    fn an_unresolved_request_gets_its_own_id_back() {
+        let reply: Value = serde_json::from_str(&unresolved_reply(
+            r#"{"jsonrpc":"2.0","id":"put-1","method":"_acpmux/file_put_begin","params":{"sessionId":"s"}}"#,
+        ))
+        .unwrap();
+        assert_eq!(reply["id"], "put-1");
+        assert_eq!(reply["error"]["code"], -32602);
+    }
+
+    #[test]
+    fn an_unresolved_batch_gets_one_error_per_request() {
+        let reply: Value = serde_json::from_str(&unresolved_reply(
+            r#"[{"jsonrpc":"2.0","id":7,"method":"session/load","params":{"sessionId":"s"}},
+               {"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"s"}},
+               {"jsonrpc":"2.0","id":"r","result":{}}]"#,
+        ))
+        .unwrap();
+        let ids: Vec<Value> = reply.as_array().unwrap().iter().map(|e| e["id"].clone()).collect();
+        assert_eq!(ids, vec![serde_json::json!(7)]);
+    }
+
+    #[test]
+    fn an_unreadable_message_still_gets_an_error() {
+        let reply: Value = serde_json::from_str(&unresolved_reply("not json")).unwrap();
+        assert!(reply["id"].is_null());
+        assert_eq!(reply["error"]["code"], -32602);
+    }
 
     const CHAT: &str = "00000000-0000-7000-8000-000000000001";
 

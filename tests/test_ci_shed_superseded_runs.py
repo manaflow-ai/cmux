@@ -36,8 +36,15 @@ def run(**over):
     return base
 
 
-def why(r):
-    return shed.verdict(r, REPO, TIPS)
+def why(r, newer=()):
+    """newer: other listed runs; a base run is superseded only behind a newer run of its own workflow."""
+    return shed.verdict(r, REPO, TIPS, newest=shed.newest_base_runs([r, *newer]))
+
+
+def newer_push(r):
+    """A later push run of r's workflow on r's branch."""
+    return run(head_branch=r["head_branch"], event="push", path=r["path"], name=r["name"], head_sha="later",
+               created_at="2026-11-19T21:00:00Z")
 
 
 class VerdictTests(unittest.TestCase):
@@ -74,7 +81,8 @@ class VerdictTests(unittest.TestCase):
 
     def test_base_push_runs_are_shed_only_when_a_newer_push_replaced_them(self):
         base = dict(head_branch="feat-cmux-next", event="push")
-        self.assertEqual(why(run(**base)), "superseded-base")
+        old = run(**base)
+        self.assertEqual(why(old, [newer_push(old)]), "superseded-base")
         # The tip's own run is never touched: the newest head is always tested.
         self.assertEqual(why(run(**base, head_sha="base")), "keep:current-push")
         # Only push runs: any other base event answers one event, not one commit.
@@ -93,6 +101,29 @@ class VerdictTests(unittest.TestCase):
             self.assertEqual(why(run(event="push", path=path)), "superseded", path)
         for name in ("Nightly NEXT", "Dev build", "Promote", "Release", "Publish"):
             self.assertEqual(why(run(**base, name=name)), "keep:protected-workflow", name)
+
+
+    def test_a_path_filtered_base_run_is_kept_until_its_own_workflow_runs_again(self):
+        # 2026-11-29: cmux-mobile-ffi.yml runs only on its paths, so its runs are almost never at the tip. Each
+        # unrelated merge shed its queued run (46232701513, 46233535519, 46234469660) and the FFI release never ran.
+        ffi = dict(head_branch="feat-cmux-next", event="push", name="cmux-mobile-ffi",
+                   path=".github/workflows/cmux-mobile-ffi.yml")
+        old = run(**ffi, created_at="2026-11-29T06:15:59Z")
+        newest = run(**ffi, created_at="2026-11-29T06:39:34Z")
+        other = run(head_branch="feat-cmux-next", event="push", head_sha="base", created_at="2026-11-29T06:50:00Z")
+        self.assertEqual(why(newest, [old, other]), "keep:newest-of-workflow")
+        self.assertEqual(why(old, [newest, other]), "superseded-base")
+        # Another branch's or another workflow's newer run does not supersede it.
+        self.assertEqual(why(old, [other, run(**{**ffi, "head_branch": "main"}, created_at="2026-11-29T07:00:00Z")]),
+                         "keep:newest-of-workflow")
+        # Same created_at: the higher run id is the newer one.
+        twin = run(**ffi, created_at="2026-11-29T06:15:59Z")
+        self.assertEqual(why(old, [twin]), "superseded-base")
+        self.assertEqual(why(twin, [old]), "keep:newest-of-workflow")
+        # Lane branches are unchanged: the branch tip alone supersedes.
+        self.assertEqual(why(run(event="push", path=ffi["path"])), "superseded")
+        picks, counts = shed.plan([old, newest, other], REPO, TIPS, 10)
+        self.assertEqual([(r["id"], w) for r, w in picks], [(old["id"], "superseded-base")])
 
 
 class RetiredRouteTests(unittest.TestCase):
@@ -164,7 +195,9 @@ class BaseAutofixCarrierTests(unittest.TestCase):
     def test_only_the_base_push_run_of_that_workflow_is_kept(self):
         # Another base push workflow in the same state is still shed, and so is this workflow on a lane branch.
         other = self.carrier(path=".github/workflows/ci.yml", name="CI", status="queued")
-        self.assertEqual(self.why(other), "superseded-base")
+        later = dict(other, id=other["id"] + 1, created_at="2026-11-24T10:20:00Z")
+        self.assertEqual(shed.verdict(other, "manaflow-ai/cmux", {"feat-cmux-next": "newer-tip"},
+                                      newest=shed.newest_base_runs([other, later])), "superseded-base")
         self.assertEqual(self.why(self.carrier(head_branch="feature", status="queued")), "superseded")
 
 
@@ -195,11 +228,13 @@ class UnstartedTests(unittest.TestCase):
         a = run(status="in_progress", created_at="2026-11-19T20:03:00Z")
         b = run(status="in_progress", created_at="2026-11-19T20:01:00Z")
         c = run(status="in_progress", created_at="2026-11-19T20:02:00Z", head_branch="feat-cmux-next", event="push")
-        kept = [run(status="in_progress", head_sha="tip"), run(), run(status="in_progress", name="Nightly NEXT"),
+        kept = [newer_push(c), run(status="in_progress", head_sha="tip"), run(), run(status="in_progress", name="Nightly NEXT"),
                 run(status="in_progress", head_branch="feat-cmux-next", event="workflow_run")]
         got = shed.needs_jobs([a, b, c, a, *kept], REPO, TIPS, 300)
         self.assertEqual([r["id"] for r in got], [b["id"], c["id"], a["id"]])
-        self.assertEqual([r["id"] for r in shed.needs_jobs([a, b, c], REPO, TIPS, 2)], [b["id"], c["id"]])
+        self.assertEqual([r["id"] for r in shed.needs_jobs([a, b, c, kept[0]], REPO, TIPS, 2)], [b["id"], c["id"]])
+        # Without a newer run of its workflow, the base run is not shed, so its jobs are not read.
+        self.assertEqual([r["id"] for r in shed.needs_jobs([a, b, c], REPO, TIPS, 300)], [b["id"], a["id"]])
         self.assertEqual(shed.needs_jobs([a, b], REPO, TIPS, 0), [])
         self.assertEqual(shed.needs_jobs([a, b], REPO, TIPS, -1), [])
 
@@ -229,11 +264,12 @@ class PlanTests(unittest.TestCase):
         idle = run(status="in_progress", created_at="2026-11-19T20:02:00Z")
         busy = run(status="in_progress", created_at="2026-11-19T20:03:00Z")
         unread = run(status="in_progress", created_at="2026-11-19T20:04:00Z")
+        later = newer_push(base)
         jobs = {idle["id"]: [job()], busy["id"]: [job("in_progress")]}
-        picks, counts = shed.plan([base, idle, busy, unread], REPO, TIPS, 10, jobs)
+        picks, counts = shed.plan([base, idle, busy, unread, later], REPO, TIPS, 10, jobs)
         self.assertEqual([(r["id"], w) for r, w in picks], [(base["id"], "superseded-base"), (idle["id"], "superseded")])
         self.assertEqual(counts, {"superseded-base": 1, "superseded": 1, "keep:running": 1,
-                                  "keep:status-in_progress": 1})
+                                  "keep:status-in_progress": 1, "keep:newest-of-workflow": 1})
 
 
 class WindowTests(unittest.TestCase):

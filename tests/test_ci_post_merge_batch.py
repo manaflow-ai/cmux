@@ -14,7 +14,7 @@ from argparse import Namespace
 from unittest import mock
 import io
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import yaml
@@ -29,6 +29,11 @@ import post_merge_batch as pmb  # noqa: E402
 
 WORKFLOW = ROOT / ".github" / "workflows" / pmb.WORKFLOW
 NOW = datetime(2026, 11, 21, 12, 0, tzinfo=timezone.utc)
+
+
+def ago(minutes: int) -> str:
+    """A created_at this many minutes before the real clock (cmd_tick reads datetime.now)."""
+    return (datetime.now(timezone.utc) - timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def run(run_id: int, sha: str, created: str, *, status: str = "completed", title: str = "batch tick") -> dict:
@@ -142,6 +147,46 @@ class TickTest(unittest.TestCase):
         self.assertTrue(last["continue-on-error"])
         self.assertIn("inputs.mode != 'probe'", last["if"])
 
+    def test_a_stalled_batch_is_superseded(self) -> None:
+        # Run 46164328032 (11-28 16:17Z): a Mac job stuck in runner setup held every tick 2.5 h and no base row moved.
+        live = [run(9, "b" * 40, "2026-11-21T08:30:00Z", status="in_progress"), run(8, "c" * 40, "2026-11-21T05:00:00Z")]
+        self.assertEqual(pmb.tick_decision("a" * 40, live, NOW, 240)[0], "skip")  # before: held with no bound
+        none_judging = lambda rid: False  # noqa: E731
+        stalled = pmb.stalled_batches(live, NOW, 200, none_judging)
+        self.assertEqual([r["id"] for r in stalled], [9])
+        after = pmb.superseded(live, stalled)
+        self.assertEqual(pmb.tick_decision("a" * 40, after, NOW, 240, judged=lambda rid: rid == 8)[0], "dispatch")
+        # Healthy: younger than the bound, or its judge has started, or the bound is off, or it is the asking run.
+        self.assertEqual(pmb.stalled_batches(live, NOW, 240, none_judging), [])
+        self.assertEqual(pmb.stalled_batches(live, NOW, 200, lambda rid: True), [])
+        self.assertEqual(pmb.stalled_batches(live, NOW, 0, none_judging), [])
+        self.assertEqual(pmb.stalled_batches(live, NOW, 200, none_judging, self_run_id=9), [])
+        probe = [run(10, "b" * 40, "2026-11-21T01:00:00Z", status="in_progress", title="probe web all at x")]
+        self.assertEqual(pmb.stalled_batches(probe, NOW, 200, none_judging), [])
+
+    def test_a_slow_batch_whose_jobs_all_run_is_not_stalled(self) -> None:
+        # Run 46231028589 (11-29 05:52Z, the first batch after cmux#66170): cancelled at 207 min with 128 of 129
+        # jobs done and pr-pipeline-linux running, so its judge never ran. Linux took 151 to 207+ min that night.
+        live = [run(9, "b" * 40, ago(207), status="in_progress")]
+        none_judging = lambda rid: False  # noqa: E731
+        running = [{"name": "pr-pipeline-linux / linux", "status": "in_progress", "created_at": ago(206)}]
+        now = datetime.now(timezone.utc)
+        self.assertFalse(pmb.waiting_on_runner(running, now))
+        self.assertEqual(pmb.stalled_batches(live, now, 200, none_judging, waiting=lambda rid: False), [])
+        # A job queued for a runner 30+ min past the bound is stalled (run 46164328032's Mac job); a job just queued is not.
+        queued = [{"name": "pr-pipeline-mac / mac", "status": "queued", "created_at": ago(45)}]
+        self.assertTrue(pmb.waiting_on_runner(queued, now))
+        self.assertFalse(pmb.waiting_on_runner([{**queued[0], "created_at": ago(5)}], now))
+        # Every job running but past RUNNING_STALL_MINUTES: a hung job under a long timeout is still superseded.
+        old = [run(9, "b" * 40, ago(pmb.RUNNING_STALL_MINUTES + 5), status="in_progress")]
+        self.assertEqual([r["id"] for r in pmb.stalled_batches(old, now, 200, none_judging, waiting=lambda rid: False)], [9])
+
+    def test_stall_value(self) -> None:
+        self.assertEqual(pmb.stall_minutes(None), pmb.DEFAULT_STALL_MINUTES)
+        self.assertEqual(pmb.stall_minutes("bad"), pmb.DEFAULT_STALL_MINUTES)
+        self.assertEqual(pmb.stall_minutes("0"), 0)
+        self.assertEqual(pmb.stall_minutes("90"), 90)
+
     def test_window_value(self) -> None:
         self.assertEqual(pmb.window_minutes(""), 240)
         self.assertEqual(pmb.window_minutes("bad"), 240)
@@ -186,10 +231,54 @@ class WebTickTest(unittest.TestCase):
             return {"sha": "a" * 40} if path.endswith("/commits/feat-cmux-next") else None
 
         with unittest.mock.patch.object(pmb, "gh_api", covered), \
-                unittest.mock.patch.object(pmb, "list_runs", lambda repo, branch: [run(1, "b" * 40, "2026-11-21T11:00:00Z", status="in_progress")]), \
+                unittest.mock.patch.object(pmb, "list_runs", lambda repo, branch: [run(1, "b" * 40, ago(60), status="in_progress")]), \
                 unittest.mock.patch("sys.stdout"):
             self.assertEqual(pmb.cmd_tick(args), 0)
         self.assertFalse([p for p in dispatched if pmb.WORKFLOW in p])
+
+    def test_a_tick_cancels_a_stalled_batch_and_starts_the_next(self) -> None:
+        # Detector for a batch that holds the base: run 46164328032's shape, 200+ min live with no judge job.
+        posts = []
+        jobs = {9: [{"name": "pr-pipeline-mac / mac", "status": "queued", "created_at": ago(120)}],
+                8: [{"name": "judge", "status": "completed", "conclusion": "success"}]}
+
+        def api(path, method="GET", fields=None, **_):
+            if method == "POST":
+                posts.append(path)
+                return None
+            if path.endswith("/commits/feat-cmux-next"):
+                return {"sha": "a" * 40}
+            if "/runs/" in path and "/jobs" in path:
+                return {"jobs": jobs[int(path.split("/runs/")[1].split("/")[0])]}
+            return None
+
+        def tick(runs) -> None:
+            posts.clear()
+            args = Namespace(repo="o/r", branch="feat-cmux-next", window_minutes="240", dry_run=False, stall_minutes="200")
+            with unittest.mock.patch.object(pmb, "gh_api", api), \
+                    unittest.mock.patch.object(pmb, "list_runs", lambda repo, branch: runs), \
+                    unittest.mock.patch.object(pmb, "hourly_kick", lambda *a, **k: "skip"), \
+                    unittest.mock.patch("sys.stdout"):
+                self.assertEqual(pmb.cmd_tick(args), 0)
+
+        dispatch = f"repos/o/r/actions/workflows/{pmb.WORKFLOW}/dispatches"
+        for age, how in ((210, "cancel"), (270, "force-cancel")):
+            tick([run(9, "b" * 40, ago(age), status="in_progress"), run(8, "c" * 40, ago(age + 180))])
+            self.assertEqual(posts, [f"repos/o/r/actions/runs/9/{how}", dispatch])
+        # Under the bound, or its judge started (the batch is ending): the tick leaves it alone.
+        tick([run(9, "b" * 40, ago(150), status="in_progress"), run(8, "c" * 40, ago(330))])
+        self.assertEqual(posts, [])
+        jobs[9].append({"name": "judge", "status": "in_progress"})
+        tick([run(9, "b" * 40, ago(210), status="in_progress"), run(8, "c" * 40, ago(390))])
+        self.assertEqual(posts, [])
+        # Every job running (none waiting on a runner): slow, not stalled, until RUNNING_STALL_MINUTES; then cancel,
+        # and an hour past that, force-cancel.
+        jobs[9] = [{"name": "pr-pipeline-linux / linux", "status": "in_progress", "created_at": ago(209)}]
+        tick([run(9, "b" * 40, ago(210), status="in_progress"), run(8, "c" * 40, ago(390))])
+        self.assertEqual(posts, [])
+        for age, how in ((pmb.RUNNING_STALL_MINUTES + 5, "cancel"), (pmb.RUNNING_STALL_MINUTES + 65, "force-cancel")):
+            tick([run(9, "b" * 40, ago(age), status="in_progress"), run(8, "c" * 40, ago(age + 180))])
+            self.assertEqual(posts, [f"repos/o/r/actions/runs/9/{how}", dispatch])
 
 
 class PlanAndJudgeTest(unittest.TestCase):
@@ -210,6 +299,30 @@ class PlanAndJudgeTest(unittest.TestCase):
         plan = pmb.plan_batch("a" * 40, runs, self.suites, lambda base: [], lambda rid: rid == 1)
         self.assertEqual(plan["base"], "c" * 40)
         self.assertEqual(pmb.plan_batch("a" * 40, runs, self.suites, lambda base: None or [], lambda rid: False)["suites"], ["web", "rust"])
+
+    def test_tip_compile_keeps_package_changes_after_a_no_verdict_batch(self) -> None:
+        suites = {
+            **self.suites,
+            "tip-test-compile": pmb.Suite("tip-test-compile", "tip.yml", ["Packages/**"], {}),
+        }
+        runs = [run(2, "b" * 40, "2026-11-21T10:00:00Z"), run(1, "c" * 40, "2026-11-21T09:00:00Z")]
+        paths = {"b" * 40: ["webviews/src/x.ts"], "c" * 40: ["Packages/Example/Tests/ExampleTests.swift"]}
+        jobs = {
+            2: [{"name": pmb.TIP_COMPILE_JOB, "conclusion": "success",
+                 "steps": [{"name": pmb.TIP_COMPILE_PASS_STEP, "conclusion": "skipped"}]}],
+            1: [{"name": pmb.TIP_COMPILE_JOB, "conclusion": "success",
+                 "steps": [{"name": pmb.TIP_COMPILE_PASS_STEP, "conclusion": "success"}]}],
+        }
+        plan = pmb.plan_batch("a" * 40, runs, suites, paths.__getitem__,
+                              tip_verified=lambda rid: pmb.tip_compile_passed(jobs[rid]))
+        self.assertEqual(plan["base"], "b" * 40)
+        self.assertEqual(plan["tip_compile_base"], "c" * 40)
+        self.assertEqual(plan["suites"], ["web", "tip-test-compile"])
+
+        plan = pmb.plan_batch("a" * 40, runs[:1], suites, paths.__getitem__,
+                              tip_verified=lambda rid: pmb.tip_compile_passed(jobs[rid]))
+        self.assertEqual(plan["tip_compile_base"], "--all")
+        self.assertEqual(plan["suites"], ["web", "tip-test-compile"])
 
     def test_job_id_matches_matrix_legs(self) -> None:
         self.assertEqual(self.suites["rust"].job_id("test (linux, 1)"), "test")
@@ -357,6 +470,21 @@ class RateLimitTest(unittest.TestCase):
         self.assertEqual(got, {"jobs": []})
         self.assertEqual(slept, [105.0])
 
+    def test_reset_is_the_soonest_of_the_tokens(self) -> None:
+        # Probe run 46155774726 (11-28): token resets 14:51:46 and 14:55:12; the first one back lets the read through.
+        replies = {"app": '{"resources": {"core": {"reset": 1795877712}}}', "job": '{"resources": {"core": {"reset": 1795877506}}}', "bad": "nope"}
+
+        def fake(argv, env=None, **_):
+            return subprocess.CompletedProcess(argv, 0, stdout=replies[(env or {}).get("GH_TOKEN", "bad")], stderr="")
+
+        with mock.patch.object(pmb.subprocess, "run", fake):
+            self.assertEqual(pmb._core_reset(["app", "job", "bad"]), 1795877506.0)
+            self.assertIsNone(pmb._core_reset(["bad"]))
+
+    def test_judge_budget_outlasts_an_hourly_reset(self) -> None:
+        with mock.patch.object(pmb, "cmd_judge", lambda _a: pmb.API_WAIT_BUDGET["seconds"]):
+            self.assertGreaterEqual(pmb.main(["judge", "--branch", "b", "--mode", "batch", "--sha", "s", "--run-id", "1"]), 3600)
+
     def test_gives_up_past_the_budget_and_never_retries_other_errors(self) -> None:
         limited = "gh: API rate limit exceeded for installation ID 1. (HTTP 403)"
         with self.assertRaises(RuntimeError):
@@ -472,7 +600,7 @@ class BisectTest(unittest.TestCase):
         runs = 0
         while True:
             runs += 1
-            red = commits.index(probe.sha) >= commits.index(culprit)
+            red = probe.sha != good and commits.index(probe.sha) >= commits.index(culprit)
             head = probe.bad or probe.sha
             span = commits[: commits.index(head) + 1] if probe.good == good else commits[commits.index(probe.good) + 1 : commits.index(head) + 1]
             step, value = pmb.next_step(probe, "failure" if red else "success", span)
@@ -481,12 +609,20 @@ class BisectTest(unittest.TestCase):
             self.assertEqual(step, "probe")
             probe = value
 
-    def test_every_culprit_in_31_commits_in_six_runs(self) -> None:
+    def test_every_culprit_in_31_commits_in_seven_runs(self) -> None:
         commits = [f"c{i:02d}" for i in range(31)]
         for culprit in commits:
             found, runs = self.walk(commits, culprit)
             self.assertEqual(found, culprit)
-            self.assertLessEqual(runs, 6, culprit)  # one confirming run, then log2(31) = 5
+            self.assertLessEqual(runs, 7, culprit)  # one confirming run, the good anchor, then log2(31) = 5
+
+    def test_every_culprit_in_31_commits_in_six_runs_with_the_anchor_off(self) -> None:
+        commits = [f"c{i:02d}" for i in range(31)]
+        with mock.patch.dict(os.environ, {"POST_MERGE_GOOD_ANCHOR": "0"}):
+            for culprit in commits:
+                found, runs = self.walk(commits, culprit)
+                self.assertEqual(found, culprit)
+                self.assertLessEqual(runs, 6, culprit)  # one confirming run, then log2(31) = 5
 
     def test_one_commit_needs_no_bisect(self) -> None:
         self.assertEqual(self.walk(["c0"], "c0"), ("c0", 1))
@@ -524,6 +660,51 @@ class BisectTest(unittest.TestCase):
             self.assertEqual(pmb.PR_RE.search(g("log", "-1", "--format=%s")).group(1), "103")
 
 
+class GoodAnchorTest(unittest.TestCase):
+    """A new red's bisect probes its last green once before walking good..bad (good_anchor_on): 13 of 30 confirm
+    rounds in the 24 h to 11-27 23:30Z found the parent (good itself) red too, after a walk where every probe failed."""
+
+    span = ["c1", "c2", "c3", "c4"]
+
+    def test_the_red_repeating_on_the_batch_commit_probes_good_next(self) -> None:
+        first = pmb.Probe("s", "s / j", "j", "c4", "g", "", "1", step="build")
+        step, anchor = pmb.next_step(first, "failure", self.span)
+        self.assertEqual(step, "probe")
+        self.assertEqual((anchor.sha, anchor.good, anchor.bad, anchor.step), ("g", "g", "c4", "build"))
+        self.assertTrue(pmb.is_anchor(anchor))
+
+    def test_good_red_too_ends_the_bisect_with_no_culprit(self) -> None:
+        anchor = pmb.Probe("s", "s / j", "j", "g", "g", "c4", "1")
+        self.assertEqual(pmb.next_step(anchor, "failure", self.span), ("anchored", None))
+
+    def test_good_green_walks_the_range_as_before(self) -> None:
+        anchor = pmb.Probe("s", "s / j", "j", "g", "g", "c4", "1")
+        step, nxt = pmb.next_step(anchor, "success", self.span)
+        self.assertEqual((step, nxt.sha, nxt.good, nxt.bad), ("probe", "c2", "g", "c4"))
+        self.assertFalse(pmb.is_anchor(nxt))
+        self.assertEqual(pmb.next_step(pmb.Probe("s", "s / j", "j", "g", "g", "c1", "1"), "success", ["c1"]), ("culprit", "c1"))
+
+    def test_a_one_commit_range_and_the_off_switch_skip_the_anchor(self) -> None:
+        first = pmb.Probe("s", "s / j", "j", "c1", "g", "", "1")
+        self.assertEqual(pmb.next_step(first, "failure", ["c1"]), ("culprit", "c1"))
+        with mock.patch.dict(os.environ, {"POST_MERGE_GOOD_ANCHOR": "0"}):
+            step, nxt = pmb.next_step(pmb.Probe("s", "s / j", "j", "c4", "g", "", "1"), "failure", self.span)
+        self.assertEqual((step, nxt.sha), ("probe", "c2"))
+
+    def test_probe_refusal_takes_the_anchor_at_the_last_green(self) -> None:
+        origin = {"id": 9, "path": f".github/workflows/{pmb.WORKFLOW}", "head_branch": "main", "head_sha": "c4",
+                  "display_title": "batch", "event": "schedule"}
+        found = [("s / j", "s", "g")]
+        covered = lambda good, head: self.span
+        with mock.patch.object(pmb, "is_batch", return_value=True):
+            self.assertEqual(pmb.probe_refusal(pmb.Probe("s", "s / j", "j", "g", "g", "c4", "9"), "main", origin, found, covered), "")
+            # Only the last green itself: another commit outside the range is still refused.
+            self.assertIn("not in the commits", pmb.probe_refusal(pmb.Probe("s", "s / j", "j", "x", "x", "c4", "9"), "main", origin, found, covered))
+
+    def test_the_judge_step_passes_the_switch(self) -> None:
+        self.assertIn("POST_MERGE_GOOD_ANCHOR: ${{ vars.POST_MERGE_GOOD_ANCHOR }}", WORKFLOW.read_text())
+
+
 class WiringTest(unittest.TestCase):
     """The manifest, the caller jobs and the callees agree."""
 
@@ -547,7 +728,10 @@ class WiringTest(unittest.TestCase):
                 # #61885 folded several Swift checks into one workflow); an expression is plan's output of its name.
                 if isinstance(v, str) and "${{" not in v:
                     continue
-                self.assertEqual(v, f"${{{{ needs.plan.outputs.{k} }}}}", f"{key}: {k}")
+                expected = f"${{{{ needs.plan.outputs.{k} }}}}"
+                if (key, k) == (pmb.TIP_COMPILE_SUITE, "base"):
+                    expected = "${{ needs.plan.outputs.tip_compile_base || needs.plan.outputs.base }}"
+                self.assertEqual(v, expected, f"{key}: {k}")
             if key == "gallery-health":
                 self.assertEqual(job["with"]["base"], "${{ needs.plan.outputs.base }}")
             self.assertNotIn("name", job, f"{key}: the caller job's name must be the suite key")
@@ -560,16 +744,27 @@ class WiringTest(unittest.TestCase):
         import ci_steps  # noqa: PLC0415
 
         steps = ci_steps.load().steps.values()
-        for key, job in (("pr-pipeline-mac", "mac"), ("pr-pipeline-ios", "ios")):
+        # pr-pipeline-ios also names its `ios macos` leg (ios-macos), which runs the same `--job ios` table alone.
+        for key, job, ids in (("pr-pipeline-mac", "mac", {"mac"}), ("pr-pipeline-ios", "ios", {"ios", "ios-macos"})):
             with self.subTest(suite=key):
                 suite = self.suites[key]
-                self.assertEqual(set(suite.jobs), {job})
+                self.assertEqual(set(suite.jobs), ids)
                 want = set(ci_steps.PIPELINE_PATHS) | {f".github/workflows/{suite.workflow}"}
                 want |= {p for s in steps if s.job == job for p in s.inputs}
                 self.assertLessEqual(want, set(suite.paths), sorted(want - set(suite.paths)))
                 text = (WORKFLOW.parent / suite.workflow).read_text()
                 self.assertIn(f"ci/run run --job {job}", text)
                 self.assertIn("inputs.base", text)
+
+    def test_a_red_ios_macos_probes_that_leg_alone(self) -> None:
+        suite = self.suites["pr-pipeline-ios"]
+        self.assertEqual(suite.probe_only("ios macos"), "ios-macos")
+        self.assertEqual(suite.probe_only("ios"), "ios")
+        callee = yaml.safe_load((WORKFLOW.parent / suite.workflow).read_text())
+        jobs = callee["jobs"]
+        self.assertIn("inputs.only == 'ios-macos'", jobs["ios-macos"]["if"])
+        for other in ("ios-runner", "ios", "kit-sim-fleet"):
+            self.assertNotIn("'ios-macos'", jobs[other]["if"], other)
 
     def test_each_callee_takes_sha_and_only_and_gates_its_jobs(self) -> None:
         for key, suite in self.suites.items():
@@ -583,6 +778,46 @@ class WiringTest(unittest.TestCase):
                 gate = str(callee["jobs"][callee_id].get("if", ""))
                 self.assertIn(f"inputs.only == '{job_id}'", gate, f"{key}/{job_id}")
             self.assertIn("inputs.sha", (WORKFLOW.parent / suite.workflow).read_text(), key)
+
+    def test_root_probe_runs_the_red_workspace_alone(self) -> None:
+        """A probe of `rust-workspaces / cmux-tui/crates/cmux-app-ffi` runs only=workspace=ROOT, and rust-workspaces.yml
+        plans that root alone (the detector for a red workspace's probe running all ~21: run 46200410373, 11-28)."""
+        rust = self.suites["rust-workspaces"]
+        self.assertEqual(rust.probe_only("cmux-tui/crates/cmux-app-ffi"), "workspace=cmux-tui/crates/cmux-app-ffi")
+        self.assertEqual(rust.probe_only("cmux-tui"), "workspace=cmux-tui")
+        self.assertTrue(rust.probe_only("plan (changed Cargo workspaces)").startswith(pmb.LONE_PREFIX))
+        with mock.patch.dict(os.environ, {pmb.ROOT_PROBE_ENV: "0"}):
+            self.assertTrue(rust.probe_only("cmux-tui/crates/cmux-app-ffi").startswith(pmb.LONE_PREFIX))
+        for key, suite in self.suites.items():
+            if not suite.root_probe:
+                continue
+            callee = yaml.safe_load((WORKFLOW.parent / suite.workflow).read_text())
+            job = callee["jobs"][suite.root_probe]
+            self.assertIn(f"startsWith(inputs.only, '{suite.root_probe}=')", str(job.get("if", "")), key)
+            plan = "\n".join(str(step.get("run", "")) for j in callee["jobs"].values() for step in j.get("steps", []))
+            self.assertIn(f'"$ONLY" == {suite.root_probe}=*', plan, key)
+
+    def test_leg_probe_runs_the_red_leg_alone(self) -> None:
+        """A probe of `Web tests (3/4)` runs only=web-tests-3, and ci-web.yml's matrix holds that one shard for it (the
+        detector for a matrix probe running every leg: 943 runner-min of probes on 11-28, mostly web shards unread)."""
+        web = self.suites["web"]
+        self.assertEqual(web.probe_only("Web tests (3/4)"), "web-tests-3")
+        self.assertEqual(web.probe_only("web-typecheck"), "web-typecheck")
+        with mock.patch.dict(os.environ, {pmb.LEG_PROBE_ENV: "0"}):
+            self.assertEqual(web.probe_only("Web tests (3/4)"), "web-tests")
+        for key, suite in self.suites.items():
+            callee = yaml.safe_load((WORKFLOW.parent / suite.workflow).read_text())
+            for job_id in suite.leg_probes:
+                job = callee["jobs"][job_id]
+                self.assertIn(f"startsWith(inputs.only, '{job_id}-')", str(job.get("if", "")), f"{key}/{job_id}")
+                legs = str(job["strategy"]["matrix"]["shard"])
+                for n in range(1, 5):
+                    self.assertIn(f"inputs.only == '{job_id}-{n}'", legs, f"{key}/{job_id}-{n}")
+
+    def test_every_web_probe_job_is_gated_on_only(self) -> None:
+        """webviews-typecheck ran on every web probe whatever job it bisected (run 46207347316)."""
+        callee = yaml.safe_load((WORKFLOW.parent / "ci-web.yml").read_text())
+        self.assertIn("inputs.only == 'webviews-typecheck'", str(callee["jobs"]["webviews-typecheck"]["if"]))
 
     def test_a_hung_checkout_is_bounded_and_tried_once_more(self) -> None:
         """A fetch that hangs must not take the job's whole budget and its verdict with it (plan job
@@ -858,11 +1093,6 @@ class PushTokenTest(unittest.TestCase):
         self.assertIn("steps.workflows-token.outputs.token", run["env"]["WORKFLOWS_TOKEN"])
         self.assertIn("{token}", run["run"])
 
-
-if __name__ == "__main__":
-    unittest.main()
-
-
 class DispatchProbeRetryTests(unittest.TestCase):
     probe = pmb.Probe("web", "web / Web tests (2/4)", "web-tests", "f" * 40, "a" * 40, "b" * 40, "1")
     title = f"probe web web-tests at {'f' * 40}"
@@ -902,6 +1132,41 @@ class DispatchProbeRetryTests(unittest.TestCase):
         with self.assertRaises(RuntimeError), unittest.mock.patch("sys.stderr"):
             pmb.dispatch_probe("o/r", "feat-cmux-next", self.probe, api=api, sleep=lambda s: None)
         self.assertEqual(calls.count("POST"), 3)
+
+
+class JudgeEarlierRunUnreadableTest(unittest.TestCase):
+    """Batch 46199718366's judge died on one earlier run's jobs read (HTTP 502, then a dropped stream) and judged nothing."""
+
+    def judge(self, bad: int):
+        args = Namespace(mode="batch", manifest=str(pmb.MANIFEST), repo="o/r", branch="feat-cmux-next", run_id="70",
+                         sha="f" * 40, reds_dir="", dry_run=True, summary=None, github_output=None)
+        seen: list = []
+
+        def run_jobs(repo, rid, api=None):
+            if int(rid) == bad:
+                raise RuntimeError(f"gh api GET repos/o/r/actions/runs/{rid}/jobs: stream error: stream ID 1; CANCEL; received from peer")
+            return []
+
+        def new_reds(sha, verdicts, runs, jobs_of, *a, **k):
+            seen.append(jobs_of(60))
+            return [], []
+
+        with mock.patch.object(pmb, "run_jobs", run_jobs), mock.patch.object(pmb, "list_runs", return_value=[]), \
+                mock.patch.object(pmb, "new_reds", new_reds), mock.patch.object(pmb, "stuck_reds", return_value=[]), \
+                mock.patch.object(pmb, "red_states", return_value=""), mock.patch("sys.stderr"):
+            return pmb.cmd_judge(args), seen
+
+    def test_an_unreadable_earlier_run_reads_as_unjudged(self) -> None:
+        code, seen = self.judge(60)
+        self.assertEqual(code, 0)
+        self.assertEqual(seen, [({}, False)])
+
+    def test_an_unreadable_own_run_still_fails_the_judge(self) -> None:
+        with self.assertRaises(RuntimeError):
+            self.judge(70)
+
+    def test_a_dropped_stream_is_a_transient_read(self) -> None:
+        self.assertTrue(pmb.TRANSIENT_READ.search("gh api GET x: stream error: stream ID 1; CANCEL; received from peer"))
 
 
 class JudgeOriginUnreadableTest(unittest.TestCase):
@@ -1102,6 +1367,117 @@ class DeeperReachTest(unittest.TestCase):
         self.assertEqual(pmb.stuck_reds("6" * 40, self.verdicts, runs, jobs_of, self.suites),
                          [(self.job, "cmux-tui-sdks", "2" * 40, "3" * 40)])
 
+    def test_a_skipped_red_says_why(self) -> None:
+        """Run 45987000605 said only "a known red, no bisect" for 23 of its 25 known reds."""
+        jobs_of = lambda rid: self.jobs[rid]
+        skipped: dict = {}
+        self.assertEqual(pmb.stuck_reds("6" * 40, self.verdicts, self.reach, jobs_of, self.suites, skipped=skipped), [])
+        self.assertEqual(list(skipped), [self.job])
+        self.assertIn("no green batch run in reach (2 read)", skipped[self.job])
+        note = f"`{self.job}` was already red on `44444444444` (run 40): a known red, no bisect."
+        self.assertEqual(pmb.with_skip_reason(note, skipped), note[:-1] + ": " + skipped[self.job] + ".")
+        self.assertEqual(pmb.with_skip_reason("`other / job` was already red: a known red, no bisect.", skipped),
+                         "`other / job` was already red: a known red, no bisect.")
+
+    # Gallop: batch run 46164328032 (11-28) named 23 reds "no green batch run in reach (82 read)" and bisected none.
+    def gallop_probe(self, rid: int, sha: str, verdict: str, status: str = "completed") -> dict:
+        self.jobs[rid] = ({self.job: ("cmux-tui-sdks", verdict)}, True)
+        return run(rid, "9" * 40, "2026-11-27T09:00:00Z", status=status, title=f"probe cmux-tui-sdks {self.only()} at {sha}")
+
+    def only(self) -> str:
+        return self.suites["cmux-tui-sdks"].probe_only(self.job.partition(" / ")[2])
+
+    def gallop(self, runs: list[dict], **kw):
+        self.jobs[20] = ({self.job: ("cmux-tui-sdks", "failure")}, True)  # red on every batch run read
+        back = lambda sha, n: f"{n:040x}" if sha == "2" * 40 else ""
+        gallops: list = []
+        skipped: dict = {}
+        stuck = pmb.stuck_reds("6" * 40, self.verdicts, runs + self.reach + self.deep, lambda rid: self.jobs[rid],
+                               self.suites, skipped=skipped, back=back, gallops=gallops, **kw)
+        return stuck, gallops, skipped
+
+    def test_a_red_with_no_green_in_reach_gallops_back_one_commit_first(self) -> None:
+        stuck, gallops, skipped = self.gallop([])
+        self.assertEqual(stuck, [])
+        self.assertEqual(gallops, [(self.job, "cmux-tui-sdks", f"{1:040x}", "2" * 40, 1)])
+        self.assertIn("galloping back 1 commits", skipped[self.job])
+        with mock.patch.dict(os.environ, {"POST_MERGE_GALLOP": "0"}):
+            stuck, gallops, skipped = self.gallop([])
+        self.assertEqual((stuck, gallops), ([], []))
+        self.assertNotIn("galloping", skipped[self.job])
+
+    def test_a_red_gallop_doubles_the_distance(self) -> None:
+        probes = [self.gallop_probe(61, f"{1:040x}", "failure"), self.gallop_probe(62, f"{2:040x}", "failure")]
+        _, gallops, skipped = self.gallop(probes)
+        self.assertEqual(gallops, [(self.job, "cmux-tui-sdks", f"{4:040x}", "2" * 40, 4)])
+        self.assertIn("galloping back 4 commits", skipped[self.job])
+        # A gallop probe still running starts no other.
+        _, gallops, _ = self.gallop([self.gallop_probe(63, f"{4:040x}", "", status="in_progress")] + probes)
+        self.assertEqual(gallops, [])
+
+    def test_a_green_gallop_is_bisected_like_a_stuck_red(self) -> None:
+        probes = [self.gallop_probe(61, f"{1:040x}", "failure"), self.gallop_probe(62, f"{2:040x}", "success")]
+        # The bisect's chain starts mid-range (stuck_chain_start), so the gallop probes are no finished bisects of it.
+        stuck, gallops, _ = self.gallop(probes, chain_start=lambda good, bad: "c" * 40)
+        self.assertEqual(gallops, [])
+        self.assertEqual(stuck, [(self.job, "cmux-tui-sdks", f"{2:040x}", "2" * 40)])
+
+    def test_the_gallop_stops_at_its_cap(self) -> None:
+        probes = [self.gallop_probe(100 + k, f"{2 ** k:040x}", "failure") for k in range(20) if 2 ** k <= pmb.GALLOP_MAX_COMMITS]
+        stuck, gallops, skipped = self.gallop(probes)
+        self.assertEqual((stuck, gallops), ([], []))
+        self.assertIn(f"no green galloping back {pmb.GALLOP_MAX_COMMITS} commits", skipped[self.job])
+
+    def test_a_capped_gallop_keeps_the_reach_reason_and_starts_no_probe(self) -> None:
+        self.jobs[20] = ({self.job: ("cmux-tui-sdks", "failure")}, True)
+        stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        today = [run(200 + i, "9" * 40, stamp, title=f"probe cmux-tui-sdks {self.only()} at {i:040x}")
+                 for i in range(pmb.DEFAULT_JOB_PROBES_PER_DAY)]
+        for r in today:
+            self.jobs[r["id"]] = ({}, True)
+        real = pmb.stuck_reds
+
+        def stuck(sha, verdicts, runs, jobs_of, suites, **kw):
+            return real(sha, verdicts, runs, lambda rid: self.jobs.get(rid, ({}, True)), suites,
+                        **{**kw, "back": lambda s, n: f"{n:040x}"})
+        note = f"`{self.job}` was already red on `55555555555` (run 50): a known red, no bisect."
+        dispatched: list = []
+        summaries: list = []
+        args = Namespace(manifest="m", mode="batch", reuse="", run_id=70, repo="o/r", branch="feat", sha="6" * 40,
+                         reds_dir="", dry_run=False, summary=None, github_output=None)
+        with mock.patch.object(pmb, "load_manifest", return_value=self.suites), \
+                mock.patch.object(pmb, "run_jobs", return_value=[]), \
+                mock.patch.object(pmb, "suite_verdicts", return_value=self.verdicts), \
+                mock.patch.object(pmb, "list_runs", return_value=today + self.reach), \
+                mock.patch.object(pmb, "with_deeper_runs", return_value=today + self.reach + self.deep), \
+                mock.patch.object(pmb, "new_reds", return_value=([], [note])), \
+                mock.patch.object(pmb, "stuck_reds", stuck), \
+                mock.patch.object(pmb, "dispatch_probe", lambda repo, branch, probe: dispatched.append(probe)), \
+                mock.patch.object(pmb, "summary", lambda path, text: summaries.append(text)), \
+                mock.patch.object(pmb, "write_outputs", lambda path, values: None):
+            self.assertEqual(pmb.cmd_judge(args), 0)
+        self.assertEqual(dispatched, [])
+        text = "\n".join(summaries)
+        self.assertIn("no green batch run in reach", text)
+        self.assertNotIn("galloping back", text)
+        self.assertIn(f"cap {pmb.DEFAULT_JOB_PROBES_PER_DAY}", text)
+        # Under the cap the same red's gallop probe is dispatched: the good-anchor probe at the gallop sha.
+        summaries.clear()
+        with mock.patch.object(pmb, "load_manifest", return_value=self.suites), \
+                mock.patch.object(pmb, "run_jobs", return_value=[]), \
+                mock.patch.object(pmb, "suite_verdicts", return_value=self.verdicts), \
+                mock.patch.object(pmb, "list_runs", return_value=self.reach), \
+                mock.patch.object(pmb, "with_deeper_runs", return_value=self.reach + self.deep), \
+                mock.patch.object(pmb, "new_reds", return_value=([], [note])), \
+                mock.patch.object(pmb, "stuck_reds", stuck), \
+                mock.patch.object(pmb, "dispatch_probe", lambda repo, branch, probe: dispatched.append(probe)), \
+                mock.patch.object(pmb, "summary", lambda path, text: summaries.append(text)), \
+                mock.patch.object(pmb, "write_outputs", lambda path, values: None):
+            self.assertEqual(pmb.cmd_judge(args), 0)
+        self.assertEqual([(p.sha, p.good, p.bad) for p in dispatched], [(f"{1:040x}", f"{1:040x}", "2" * 40)])
+        self.assertTrue(pmb.is_anchor(dispatched[0]))
+        self.assertIn("galloping back 1 commits", "\n".join(summaries))
+
     def test_no_deeper_read_when_every_red_has_a_green_in_reach(self) -> None:
         self.jobs[40] = ({self.job: ("cmux-tui-sdks", "success")}, True)
         with mock.patch.object(pmb, "list_runs", side_effect=AssertionError("read deeper")):
@@ -1148,12 +1524,16 @@ class KnownVerdictTest(unittest.TestCase):
 
     def test_earlier_verdicts_are_read_instead_of_probed_again(self) -> None:
         # e failed (this run); c passed and d failed earlier: d is the culprit with no new probe.
-        # It is confirmed before any revert: CONFIRM_RUNS more runs at d and at its parent c, all at once.
+        # It is confirmed before any revert: CONFIRM_RUNS more runs at d and at its parent c, staged: the first pair now.
         sent, out = self.judge({"c": "success", "d": "failure"})
+        self.assertEqual(sorted((p.confirm, p.sha, p.good, p.bad) for p in sent),
+                         sorted([("red-1", "d" * 40, "c" * 40, "d" * 40), ("green-1", "c" * 40, "c" * 40, "d" * 40)]))
+        self.assertEqual(out["culprit"], "")
+        with mock.patch.dict(pmb.os.environ, {pmb.CONFIRM_STAGED_ENV: "0"}):
+            sent, out = self.judge({"c": "success", "d": "failure"})  # off: the whole round at once, as before
         self.assertEqual(sorted((p.confirm, p.sha, p.good, p.bad) for p in sent),
                          sorted((f"{side}-{n}", sha * 40, "c" * 40, "d" * 40) for n in range(1, pmb.CONFIRM_RUNS + 1)
                                 for side, sha in (("red", "d"), ("green", "c"))))
-        self.assertEqual(out["culprit"], "")
 
     def test_an_earlier_probe_without_verdict_is_probed_again(self) -> None:
         sent, _ = self.judge({"c": "cancelled"})
@@ -1224,6 +1604,26 @@ class FlakeAwareConfirmTest(unittest.TestCase):
         _, out = self.judge("green-2", "success", {"red-1": ("failure", done), "green-1": ("", "in_progress"), "red-2": ("failure", done)})
         self.assertEqual(out["culprit"], "")
 
+    def test_a_staged_round_starts_its_later_runs_only_once_the_first_pair_agrees(self) -> None:
+        done = "completed"
+        # The first pair disagrees (the parent failed too): a flake, and red-2/green-2 never start.
+        sent, out = self.judge("green-1", "failure", {"red-1": ("failure", done)}, run_id=95)
+        self.assertEqual((sent, out["culprit"]), ([], ""))
+        # The first pair agrees, the rest not started: the newest judge starts red-2 and green-2, no revert yet.
+        sent, out = self.judge("green-1", "success", {"red-1": ("failure", done)}, run_id=95)
+        self.assertEqual((sorted(p.confirm for p in sent), out["culprit"]), (["green-2", "red-2"], ""))
+        self.assertEqual({p.confirm: p.sha for p in sent}, {"red-2": self.culprit, "green-2": self.parent})
+        # Still running first pair: wait, nothing starts.
+        sent, out = self.judge("red-1", "failure", {"green-1": ("", "in_progress")}, run_id=70)
+        self.assertEqual((sent, out["culprit"]), ([], ""))
+        # One later run started, the other missing: the missing one starts once the started ones agree.
+        sent, out = self.judge("green-2", "success", {"red-1": ("failure", done), "green-1": ("success", done)})
+        self.assertEqual(([p.confirm for p in sent], out["culprit"]), (["red-2"], ""))
+        # Off: a missing run is waited on, as before.
+        with mock.patch.dict(pmb.os.environ, {pmb.CONFIRM_STAGED_ENV: "0"}):
+            sent, out = self.judge("green-1", "success", {"red-1": ("failure", done)}, run_id=95)
+        self.assertEqual((sent, out["culprit"]), ([], ""))
+
     def test_a_confirm_run_with_no_verdict_runs_again(self) -> None:
         sent, out = self.judge("red-1", "cancelled", {})
         self.assertEqual([(p.confirm, p.sha, p.tries) for p in sent], [("red-1", self.culprit, 1)])
@@ -1277,6 +1677,19 @@ class EarlierConfirmRoundTest(unittest.TestCase):
                          {"red-1": ("failure", done), "green-1": ("success", done), "red-2": ("failure", done), "green-2": ("", "in_progress")},
                          {"red-1": ("failure", done), "green-1": ("success", done), "red-2": ("failure", done), "green-2": ("cancelled", done)}):
             runs, jobs_of = self.runs(verdicts)
+            with mock.patch.dict(pmb.os.environ, {pmb.CONFIRM_STAGED_ENV: "0"}):
+                self.assertIsNone(pmb.earlier_confirm_round(self.round_(), runs, jobs_of))
+        # Staged: the missing green-2 is a later run still to start, so the agreeing rest asks for it ("more").
+        runs, jobs_of = self.runs({"red-1": ("failure", done), "green-1": ("success", done), "red-2": ("failure", done)})
+        self.assertEqual(pmb.earlier_confirm_round(self.round_(), runs, jobs_of)[0], "more")
+
+    def test_a_staged_round_that_stopped_at_its_first_pair_is_read(self) -> None:
+        done = "completed"
+        runs, jobs_of = self.runs({"red-1": ("failure", done), "green-1": ("failure", done)})
+        self.assertEqual(pmb.earlier_confirm_round(self.round_(), runs, jobs_of)[0], "flake")
+        runs, jobs_of = self.runs({"red-1": ("failure", done), "green-1": ("success", done)})
+        self.assertEqual(pmb.earlier_confirm_round(self.round_(), runs, jobs_of)[0], "more")
+        with mock.patch.dict(pmb.os.environ, {pmb.CONFIRM_STAGED_ENV: "0"}):
             self.assertIsNone(pmb.earlier_confirm_round(self.round_(), runs, jobs_of))
 
     def test_the_off_switch_renders_the_round_again(self) -> None:
@@ -1288,6 +1701,7 @@ class EarlierConfirmRoundTest(unittest.TestCase):
     def test_the_workflow_passes_the_off_switch_to_the_judge(self) -> None:
         text = (pmb.ROOT / ".github" / "workflows" / "cmux-next-post-merge.yml").read_text()
         self.assertIn("POST_MERGE_CONFIRM_REUSE: ${{ vars.POST_MERGE_CONFIRM_REUSE }}", text)
+        self.assertIn("POST_MERGE_CONFIRM_STAGED: ${{ vars.POST_MERGE_CONFIRM_STAGED }}", text)
 
 
 class SkippedProbeTest(unittest.TestCase):
@@ -1353,6 +1767,13 @@ class LoneJobProbeTest(unittest.TestCase):
         code, sent = self.judge("lone-webviews-test-history", jobs)
         self.assertEqual(code, 0)
         self.assertEqual([(p.only, p.sha, p.tries) for p in sent], [("", "6" * 40, 0)])
+
+    def test_a_lone_probe_that_never_reached_its_suite_retries_alone(self) -> None:
+        # Run 46200001292: the probe's plan failed and no suite job ran; it is retried lone, not run as the whole suite.
+        jobs = [{"name": "plan", "status": "completed", "conclusion": "failure"}]
+        code, sent = self.judge("lone-webviews-test-history", jobs)
+        self.assertEqual(code, 0)
+        self.assertEqual([(p.only, p.tries) for p in sent], [("lone-webviews-test-history", 1)])
 
     def test_a_whole_suite_skip_with_nothing_lost_is_not_run_again(self) -> None:
         step = [{"name": "Test webviews", "conclusion": "failure"}]
@@ -1560,9 +1981,10 @@ class JobProbeCapTest(unittest.TestCase):
         now = pmb.datetime.now(pmb.timezone.utc)
         at = (now - pmb.timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
         old = (now - pmb.timedelta(hours=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
-        runs = [{"id": 500 + i, "display_title": f"{pmb.PROBE} web web-tests at {'c' * 40} confirm red-1", "created_at": at,
+        only = pmb.load_manifest()["web"].probe_only(self.job.partition(" / ")[2])  # web-tests-2 since cmux#66350's lone shard
+        runs = [{"id": 500 + i, "display_title": f"{pmb.PROBE} web {only} at {'c' * 40} confirm red-1", "created_at": at,
                  "status": "completed"} for i in range(probes)]
-        runs.append({"id": 400, "display_title": f"{pmb.PROBE} web web-tests at {'c' * 40}", "created_at": old, "status": "completed"})
+        runs.append({"id": 400, "display_title": f"{pmb.PROBE} web {only} at {'c' * 40}", "created_at": old, "status": "completed"})
         with tempfile.NamedTemporaryFile("r", suffix=".md") as out:
             args = Namespace(mode="batch", manifest=str(pmb.MANIFEST), repo="o/r", branch="feat-cmux-next", run_id="70",
                              sha="f" * 40, reds_dir="", dry_run=False, summary=out.name, github_output=None)
@@ -1592,3 +2014,147 @@ class JobProbeCapTest(unittest.TestCase):
     def test_zero_turns_the_cap_off(self) -> None:
         sent, _ = self.judge(200, {pmb.JOB_PROBES_ENV: "0"})
         self.assertEqual(len(sent), 1)
+
+
+def cargo_log(*failed: str, ok: tuple = ("hub::fine",)) -> str:
+    """A cargo test log that fails the tests named failed."""
+    lines = [f"running {len(failed) + len(ok)} tests", *[f"test {t} ... ok" for t in ok], *[f"test {t} ... FAILED" for t in failed],
+             "", "failures:", ""]
+    for t in failed:
+        lines += [f"---- {t} stdout ----", f"thread '{t}' panicked at src/lib.rs:1:1:", "boom", ""]
+    lines += ["failures:", *[f"    {t}" for t in failed], "",
+              f"test result: FAILED. {len(ok)} passed; {len(failed)} failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s"]
+    return "\n".join(lines)
+
+
+class PerTestRedTest(unittest.TestCase):
+    """A test job's red is its failing tests, not its step (11-28): cmux-tui-spec's acpmux tests job was red on its test
+    step for 47 lib tests, so every later acpmux drift on the same step read as that known red, and the confirm round at
+    d5ab54e9 called its culprit a flake because the parent's runs (46209027224, 46209030544) were red for the older tests."""
+
+    job = "cmux-tui-spec / acpmux tests (lib, hub_integration)"
+    suites = {"cmux-tui-spec": pmb.Suite("cmux-tui-spec", "cmux-tui-spec.yml", ["cmux-tui/**"], {"acpmux": "acpmux tests"})}
+
+    def steps(self, *failed: str, step: str = "Run tests", log: str | None = "", job: str = "", reads: list | None = None):
+        """One run's Steps: job failed on step with these tests (log None: unreadable)."""
+        job = job or self.job
+        text = cargo_log(*failed) if log == "" else log
+
+        def read(job_id):
+            if reads is not None:
+                reads.append(job_id)
+            return text
+        jobs = [{"id": 7, "name": job, "status": "completed", "conclusion": "failure",
+                 "steps": [{"name": step, "conclusion": "failure"}]}]
+        return pmb.failing_steps(jobs, read)
+
+    def setup_runs(self):
+        verdicts = {self.job: ("cmux-tui-spec", "failure")}
+        runs = [run(3, "b" * 40, "2026-11-21T10:00:00Z"), run(2, "c" * 40, "2026-11-21T08:00:00Z"),
+                run(1, "d" * 40, "2026-11-21T06:00:00Z")]
+        red = ({self.job: ("cmux-tui-spec", "failure")}, True)
+        older = {3: red, 2: red, 1: ({self.job: ("cmux-tui-spec", "success")}, True)}
+        return verdicts, runs, older
+
+    def test_a_log_names_its_failing_tests_or_nothing(self) -> None:
+        self.assertEqual(pmb.log_tests(cargo_log("acpmux::a", "acpmux::b")), frozenset({"acpmux::a", "acpmux::b"}))
+        self.assertIsNone(pmb.log_tests(None))
+        self.assertIsNone(pmb.log_tests("error[E0425]: cannot find value `x`\n"))  # a compile red: no tests ran
+        cut = "running 2 tests\ntest acpmux::a ... FAILED\n"  # no `test result:` line: not whole
+        self.assertIsNone(pmb.log_tests(cut))
+
+    def test_a_new_failing_test_behind_a_known_red_is_a_new_red(self) -> None:
+        verdicts, runs, older = self.setup_runs()
+        theirs = {3: self.steps("acpmux::old"), 2: self.steps("acpmux::old"), 1: pmb.Steps()}
+        tests: dict = {}
+        found, notes = pmb.new_reds("a" * 40, verdicts, runs, lambda rid: older[rid], self.suites,
+                                    self.steps("acpmux::old", "acpmux::new"), theirs.get, tests)
+        self.assertEqual(found, [(self.job, "cmux-tui-spec", "b" * 40)])
+        self.assertEqual(tests, {self.job: frozenset({"acpmux::new"})})
+        self.assertEqual(notes, [])
+        # It is new_reds' bisect, not also a stuck red's.
+        self.assertEqual(pmb.stuck_reds("a" * 40, verdicts, runs, lambda rid: older[rid], self.suites,
+                                        steps=self.steps("acpmux::old", "acpmux::new"), steps_of=theirs.get), [])
+
+    def test_the_same_failing_tests_stay_a_known_red(self) -> None:
+        verdicts, runs, older = self.setup_runs()
+        theirs = {3: self.steps("acpmux::old", "acpmux::new"), 2: self.steps("acpmux::old"), 1: pmb.Steps()}
+        found, notes = pmb.new_reds("a" * 40, verdicts, runs, lambda rid: older[rid], self.suites,
+                                    self.steps("acpmux::new"), theirs.get, {})
+        self.assertEqual(found, [])
+        self.assertIn("known red", notes[0])
+
+    def test_unknown_tests_keep_the_step_reading(self) -> None:
+        verdicts, runs, older = self.setup_runs()
+        for theirs in ({3: self.steps(log=None), 2: self.steps(log=None), 1: pmb.Steps()},  # unreadable earlier log
+                       {3: {self.job: frozenset({"Run tests"})}, 2: {self.job: frozenset({"Run tests"})}, 1: {}}):  # no log reader
+            found, notes = pmb.new_reds("a" * 40, verdicts, runs, lambda rid: older[rid], self.suites,
+                                        self.steps("acpmux::new"), theirs.get, {})
+            self.assertEqual(found, [])
+            self.assertIn("known red", notes[0])
+        # A job not named a test job never has its log read.
+        reads: list = []
+        mine = self.steps("acpmux::new", job="cmux-tui-spec / clippy", reads=reads)
+        self.assertIsNone(mine.tests("cmux-tui-spec / clippy"))
+        self.assertEqual(reads, [])
+
+    def test_a_stuck_red_gets_its_green_where_its_tests_passed(self) -> None:
+        # Run 3 and this run fail old and new; run 2 fails old only: new is stuck since run 3, green for it at run 2.
+        verdicts, runs, older = self.setup_runs()
+        theirs = {3: self.steps("acpmux::old", "acpmux::new"), 2: self.steps("acpmux::old"), 1: pmb.Steps()}
+        tests: dict = {}
+        stuck = pmb.stuck_reds("a" * 40, verdicts, runs, lambda rid: older[rid], self.suites,
+                               steps=self.steps("acpmux::old", "acpmux::new"), steps_of=theirs.get, tests=tests)
+        self.assertEqual(stuck, [(self.job, "cmux-tui-spec", "c" * 40, "b" * 40)])
+        self.assertEqual(tests, {self.job: frozenset({"acpmux::new"})})
+
+    def probe(self, confirm: str = "") -> "pmb.Probe":
+        return pmb.Probe("cmux-tui-spec", self.job, "", "e" * 40, "c" * 40, "d" * 40, "60", confirm=confirm,
+                         step=pmb.probe_step({self.job: frozenset({"Run tests"})}, self.job, frozenset({"acpmux::new"})))
+
+    def test_a_probe_is_red_only_for_its_own_tests(self) -> None:
+        verdicts = {self.job: ("cmux-tui-spec", "failure")}
+        self.assertEqual(self.probe().step, "Run tests|test:acpmux::new")
+        self.assertEqual(pmb.probe_conclusion(verdicts, self.probe(), self.steps("acpmux::old")), "success")
+        self.assertEqual(pmb.probe_conclusion(verdicts, self.probe(), self.steps("acpmux::old", "acpmux::new")), "failure")
+        # An unreadable log, or no test step at all, is judged by the step as before.
+        self.assertEqual(pmb.probe_conclusion(verdicts, self.probe(), self.steps(log=None)), "failure")
+        self.assertEqual(pmb.probe_conclusion(verdicts, self.probe(), self.steps(log=None, step="Build")), "success")
+
+    def test_a_confirm_at_a_parent_red_for_older_tests_names_the_culprit(self) -> None:
+        p = self.probe("red-1")
+        others = pmb.confirm_probes(p, p.bad, p.good)
+        runs = [{"id": 80 + n, "status": "completed", "display_title": pmb.probe_title(o)} for n, o in enumerate(others) if o.confirm != "red-1"]
+        steps = {80 + n: self.steps("acpmux::old", "acpmux::new") if o.confirm.startswith("red") else self.steps("acpmux::old")
+                 for n, o in enumerate(others)}
+        jobs_of = lambda rid: ({self.job: ("cmux-tui-spec", "failure")}, True)
+        self.assertEqual(pmb.judge_confirm(p, "failure", 90, runs, jobs_of, steps.get)[0], "culprit")
+        # By step alone (the old reading) the parent's red was the culprit's: a flake.
+        bare = {rid: {self.job: frozenset({"Run tests"})} for rid in steps}
+        self.assertEqual(pmb.judge_confirm(pmb.Probe(**{**p.__dict__, "step": "Run tests"}), "failure", 90, runs, jobs_of, bare.get)[0], "flake")
+
+    def test_a_runs_log_is_read_once_and_legs_merge(self) -> None:
+        reads: list = []
+        logs = {7: cargo_log("acpmux::a"), 8: cargo_log("acpmux::b")}
+        jobs = [{"id": i, "name": f"cmux-tui-spec / acpmux tests ({leg})", "status": "completed", "conclusion": "failure",
+                 "steps": [{"name": "Run tests", "conclusion": "failure"}]} for i, leg in ((7, "lib"), (8, "integration"))]
+        steps = pmb.failing_steps(jobs, lambda i: reads.append(i) or logs[i])
+        self.assertEqual(steps.tests(self.job), frozenset({"acpmux::a", "acpmux::b"}))
+        self.assertEqual(steps.tests(self.job), frozenset({"acpmux::a", "acpmux::b"}))
+        self.assertEqual(sorted(reads), [7, 8])
+        self.assertEqual(dict(steps), {j["name"]: frozenset({"Run tests"}) for j in jobs})
+
+    def test_a_long_test_list_leaves_the_step_alone(self) -> None:
+        many = frozenset(f"acpmux::t{n:05d}_{'x' * 40}" for n in range(1000))
+        self.assertEqual(pmb.probe_step({self.job: frozenset({"Run tests"})}, self.job, many), "Run tests")
+
+    def test_an_unreadable_log_is_none(self) -> None:
+        failed = lambda argv, **kw: subprocess.CompletedProcess(argv, 1, b"", b"HTTP 410")
+        with mock.patch.object(pmb, "read_tokens", return_value=[""]):
+            self.assertIsNone(pmb.job_log("o/r", 7, run=failed))
+            ok = lambda argv, **kw: subprocess.CompletedProcess(argv, 0, "test result: ok".encode(), b"")
+            self.assertEqual(pmb.job_log("o/r", 7, run=ok), "test result: ok")
+
+
+if __name__ == "__main__":
+    unittest.main()
