@@ -594,7 +594,7 @@ enum Escalated {
 /// The roaming messages (JSON in one overlay UDP datagram).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "kebab-case")]
-enum RoamMessage {
+pub enum RoamMessage {
     /// This side's endpoints now; `gen` grows with every announcement.
     Endpoints {
         generation: u64,
@@ -1365,7 +1365,8 @@ impl Session {
                         });
                     }
                     Some(SessionEvent::Signal(SignalEnvelope {
-                        payload: SignalPayload::WgRelay {}, ..
+                        payload: SignalPayload::WgRelay { .. },
+                        ..
                     })) => {
                         relay_shared.ask();
                     }
@@ -2304,7 +2305,7 @@ async fn run_relay_watch(session: Weak<Session>) {
                 let _ = session.signaling().send_signal(
                     &session.peer,
                     &session.session_id,
-                    SignalPayload::WgRelay {},
+                    SignalPayload::WgRelay { peer_relay: None },
                 );
             }
         } else {
@@ -2439,7 +2440,7 @@ async fn run_relay_watch(session: Weak<Session>) {
                     let _ = session.signaling().send_signal(
                         &session.peer,
                         &session.session_id,
-                        SignalPayload::WgRelay {},
+                        SignalPayload::WgRelay { peer_relay: None },
                     );
                 }
             }

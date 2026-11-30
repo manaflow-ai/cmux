@@ -23,6 +23,7 @@ pub(super) fn handles(cmd: &Command) -> bool {
             | Command::TagCmd { .. }
             | Command::UnsettleCmd { .. }
             | Command::Archive { .. }
+            | Command::AuditExport(..)
             | Command::Unarchive { .. }
             | Command::RulesCmd { .. }
             | Command::Compare { .. }
@@ -185,6 +186,9 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
         }
         Command::Archive { sessions } => {
             crate::cli::archive::run(connect(true).await?, sessions, true, json_out).await
+        }
+        Command::AuditExport(args) => {
+            crate::cli::audit_export::run(connect(true).await?, args).await
         }
         Command::Unarchive { sessions } => {
             crate::cli::archive::run(connect(true).await?, sessions, false, json_out).await
@@ -356,7 +360,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             // (`cli/place.rs` `new_target`); the app's chats never come through here.
             let interactive = crate::cli::place::here_is_interactive();
             let folder_named = args.cwd.is_some() || launch.worktree.is_some();
-            let agent = crate::cli_caller::in_session_env(|key| crate::tool_env::var(key));
+            let agent = crate::cli_caller::in_session_env(crate::tool_env::var);
             let target = crate::cli::place::new_target(
                 args.host.as_deref(),
                 interactive,
@@ -382,13 +386,13 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                             interactive,
                             args.host.is_none(),
                             &[],
-                            args.model
-                                .as_deref()
-                                .map(|s| orchestrate::split_target_raw(s).0)
-                                .as_deref(),
                             args.host
                                 .as_deref()
                                 .is_some_and(|host| host.eq_ignore_ascii_case("auto")),
+                            crate::cli::place::Agent {
+                                model: args.model.as_deref(),
+                                preset: args.preset.as_deref(),
+                            },
                         ),
                     )
                     .await?
@@ -609,13 +613,13 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                                 interactive,
                                 args.host.is_none(),
                                 &refused_here,
-                                args.model
-                                    .as_deref()
-                                    .map(|s| orchestrate::split_target_raw(s).0)
-                                    .as_deref(),
                                 args.host
                                     .as_deref()
                                     .is_some_and(|host| host.eq_ignore_ascii_case("auto")),
+                                crate::cli::place::Agent {
+                                    model: args.model.as_deref(),
+                                    preset: args.preset.as_deref(),
+                                },
                             ),
                         )
                         .await
