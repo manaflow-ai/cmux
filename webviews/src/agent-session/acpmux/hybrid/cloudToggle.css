@@ -234,7 +234,7 @@
   padding: var(--grid-half-step);
   gap: var(--grid-half-step);
   border-radius: var(--ds-radius-control, 8px);
-  background: color-mix(in srgb, var(--agent-text) 6%, transparent);
+  background: var(--ds-surface-inset);
 }
 .acpmux-machine-place-seg[data-look="stacked"] {
   display: grid;
