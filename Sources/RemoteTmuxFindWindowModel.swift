@@ -90,6 +90,7 @@ final class RemoteTmuxFindWindowModel {
         paneCount = candidates.count
         settledPaneCount = 0
         unreadPaneCount = 0
+        truncatedPaneCount = 0
         texts = [:]
         textBudget = RemoteTmuxFindWindowTextBudget(bytes: textBudgetBytes)
         runSearch()
@@ -153,6 +154,7 @@ final class RemoteTmuxFindWindowModel {
             unreadPaneCount += 1
             return
         }
+        if text.isTruncated { truncatedPaneCount += 1 }
         texts[candidate.id] = text
         searchContents(of: candidate, text: text)
     }

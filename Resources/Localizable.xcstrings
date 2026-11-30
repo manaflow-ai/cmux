@@ -674391,55 +674391,55 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Match pane contents, including all tmux history (tmux -C)"
+            "value": "Match pane contents and tmux history (tmux -C). Long histories are searched from the newest rows, and the panel says when older rows were left out."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "المطابقة في محتوى الأجزاء، بما في ذلك سجل tmux بالكامل (tmux -C)"
+            "value": "المطابقة في محتوى الأجزاء وسجل tmux (tmux -C). يُبحث في السجلات الطويلة بدءًا من أحدث الأسطر، وتُبيّن اللوحة متى تُركت أسطر أقدم."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bereichsinhalte einschließlich des gesamten tmux-Verlaufs vergleichen (tmux -C)"
+            "value": "Bereichsinhalte und tmux-Verlauf vergleichen (tmux -C). Lange Verläufe werden ab den neuesten Zeilen durchsucht; das Fenster zeigt an, wenn ältere Zeilen ausgelassen wurden."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Buscar en el contenido de los paneles, incluido todo el historial de tmux (tmux -C)"
+            "value": "Buscar en el contenido de los paneles y el historial de tmux (tmux -C). Los historiales largos se recorren desde las filas más recientes y el panel avisa cuando se omitieron filas más antiguas."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Chercher dans le contenu des volets, tout l’historique tmux compris (tmux -C)"
+            "value": "Chercher dans le contenu des volets et l’historique tmux (tmux -C). Les longs historiques sont parcourus à partir des lignes les plus récentes, et le panneau indique quand des lignes plus anciennes ont été omises."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "tmux 履歴全体を含むペインの内容を照合（tmux -C）"
+            "value": "ペインの内容と tmux 履歴を照合（tmux -C）。長い履歴は新しい行から検索し、古い行を検索できなかった場合はパネルに表示します。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "tmux 기록 전체를 포함한 패널 내용 검색 (tmux -C)"
+            "value": "패널 내용과 tmux 기록 검색 (tmux -C). 긴 기록은 최신 행부터 검색하며, 오래된 행이 빠지면 패널에 표시합니다."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "匹配窗格内容，包括完整的 tmux 历史记录（tmux -C）"
+            "value": "匹配窗格内容和 tmux 历史记录（tmux -C）。较长的历史记录从最新的行开始搜索，若有较早的行未搜索，面板会提示。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "比對窗格內容，包含完整的 tmux 歷史記錄（tmux -C）"
+            "value": "比對窗格內容與 tmux 歷史記錄（tmux -C）。較長的歷史記錄會從最新的行開始搜尋，若有較早的行未搜尋，面板會提示。"
           }
         }
       }
@@ -681273,6 +681273,65 @@
           "stringUnit": {
             "state": "translated",
             "value": "不明なドキュメントのトピック '%@'。トピック一覧は 'cmux docs' で確認してください。"
+          }
+        }
+      }
+    },
+    "remoteTmux.findWindow.someTruncated": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Some panes' oldest history was left out of the search"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لم يُبحث في أقدم سجل لبعض الأجزاء"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bei einigen Bereichen wurde der älteste Verlauf nicht durchsucht"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se buscó en el historial más antiguo de algunos paneles"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Le plus ancien historique de certains volets n’a pas été parcouru"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一部のペインでは古い履歴を検索できませんでした"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "일부 패널의 오래된 기록은 검색하지 않았습니다"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "部分窗格最早的历史记录未被搜索"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "部分窗格最早的歷史記錄未被搜尋"
           }
         }
       }

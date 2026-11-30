@@ -72,7 +72,7 @@ struct RemoteTmuxFindWindowView: View {
             }
             .safeHelp(String(
                 localized: "remoteTmux.findWindow.contents.help",
-                defaultValue: "Match pane contents, including all tmux history (tmux -C)"
+                defaultValue: "Match pane contents and tmux history (tmux -C). Long histories are searched from the newest rows, and the panel says when older rows were left out."
             ))
             Spacer(minLength: 8)
             Picker(selection: $model.options.syntax) {
@@ -135,13 +135,23 @@ struct RemoteTmuxFindWindowView: View {
                 localized: "remoteTmux.findWindow.invalidRegex",
                 defaultValue: "The regular expression is not valid"
             ))
-        } else if model.results.isEmpty, !model.isReadingHistory {
-            footerText(String(localized: "remoteTmux.findWindow.noMatches", defaultValue: "No matches"))
-        } else if model.unreadPaneCount > 0, !model.isReadingHistory {
-            footerText(String(
-                localized: "remoteTmux.findWindow.someUnread",
-                defaultValue: "Some panes' history could not be read"
-            ))
+        } else if !model.isReadingHistory {
+            if model.results.isEmpty {
+                footerText(String(localized: "remoteTmux.findWindow.noMatches", defaultValue: "No matches"))
+            }
+            if model.unreadPaneCount > 0 {
+                footerText(String(
+                    localized: "remoteTmux.findWindow.someUnread",
+                    defaultValue: "Some panes' history could not be read"
+                ))
+            }
+            // Only content matches reach into history, so the cut only matters to them.
+            if model.truncatedPaneCount > 0, model.options.matchesContents {
+                footerText(String(
+                    localized: "remoteTmux.findWindow.someTruncated",
+                    defaultValue: "Some panes' oldest history was left out of the search"
+                ))
+            }
         }
     }
 
