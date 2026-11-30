@@ -7,6 +7,7 @@
 pub mod app_bridge;
 pub mod app_open;
 pub(crate) mod archive;
+pub(crate) mod audit_export;
 pub mod beads;
 pub mod bg;
 pub(crate) use crate::bounded_child;
@@ -74,6 +75,7 @@ pub(crate) mod ls_far;
 pub(crate) mod ls_ssh;
 pub mod ls_table;
 pub mod machine_auth;
+pub mod machine_logout;
 pub mod memory;
 pub(crate) mod one_shot;
 pub(crate) mod owned_child;
