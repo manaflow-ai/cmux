@@ -51,7 +51,13 @@ class Wiring(unittest.TestCase):
         # compile-rust and compile-swift run on pull_request only; this one must run when a merger dispatches.
         condition = jobs()["compile-ios-rust"]["if"]
         self.assertNotIn("github.event_name == 'pull_request' &&", condition.split("||")[0])
-        self.assertEqual(condition, jobs()["fast-gates"]["if"])
+        receipt = (" && (needs.resolve.outputs.receipt_valid != 'true' "
+                   "|| needs.resolve.outputs.receipt_audit == 'true')")
+        self.assertEqual(condition, jobs()["fast-gates"]["if"].replace(receipt, "", 1))
+
+    def test_a_lane_receipt_does_not_skip_it(self):
+        # The lane receipt covers fast gates only; skipping this compile under it let #69204 break the base.
+        self.assertNotIn("receipt_valid", jobs()["compile-ios-rust"]["if"])
 
     def test_its_failure_fails_the_fast_gates_status(self):
         post = jobs()["post"]
