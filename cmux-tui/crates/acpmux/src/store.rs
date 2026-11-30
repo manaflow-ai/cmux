@@ -2322,10 +2322,19 @@ impl LocalStore {
             // The segment that holds `after + 1` is read from a line at or before it, found by a
             // search, not from its start: a read near the log's end (a settled attach's records
             // since its view) cost the whole segment being written (`log_line::start_of_seq`).
-            // A cold segment is read from its start, as before.
-            if n == 0 && after > 0 && file.local().is_some() {
-                let from = start_of_seq(&mut file, after.saturating_add(1))?;
-                std::io::Seek::seek(&mut file, std::io::SeekFrom::Start(from))?;
+            // A cold segment seeks too, from its index's chunk first seqs: only the chunk that
+            // holds `after + 1` is decoded, not every chunk before it (`ColdFile::offset_of_seq`).
+            // Read from its start, a peer's page past a cursor in an older segment decoded up to
+            // the whole segment, 8 MiB, per call (`events_peer_bench.rs`).
+            if n == 0 && after > 0 {
+                let from = if let cold_segments::SegmentFile::Cold(cold) = &mut file {
+                    (!cold_seek_off()).then(|| cold.offset_of_seq(after.saturating_add(1)))
+                } else {
+                    Some(start_of_seq(&mut file, after.saturating_add(1)))
+                };
+                if let Some(from) = from.transpose()? {
+                    std::io::Seek::seek(&mut file, std::io::SeekFrom::Start(from))?;
+                }
             }
             let mut reader = BufReader::with_capacity(256 * 1024, file);
             loop {
@@ -2350,6 +2359,20 @@ impl LocalStore {
         }
         Ok(())
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests only: this thread's forward reads read a cold segment from its start, as before
+    /// the seek (`events_peer_bench.rs`'s before).
+    pub(crate) static COLD_SEEK_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn cold_seek_off() -> bool {
+    #[cfg(test)]
+    return COLD_SEEK_OFF.with(std::cell::Cell::get);
+    #[cfg(not(test))]
+    false
 }
 
 #[cfg(test)]

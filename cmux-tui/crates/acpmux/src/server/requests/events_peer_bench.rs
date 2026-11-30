@@ -25,28 +25,56 @@ fn rec(seq: u64, dir: &str, kind: &str, msg: Value) -> EventRecord {
 
 /// One working turn from `seq`: its prompt, then `chunks` reply chunks and `tools` tool calls
 /// whose updates each carry `output` bytes, as a coding agent's turn logs them. Returns the next seq.
-fn turn(store: &dyn Store, id: &str, mut seq: u64, n: u64, chunks: u64, tools: u64, output: usize) -> u64 {
+fn turn(
+    store: &dyn Store,
+    id: &str,
+    mut seq: u64,
+    n: u64,
+    chunks: u64,
+    tools: u64,
+    output: usize,
+) -> u64 {
     let mut put = |r: EventRecord| store.append(id, &r).unwrap();
-    put(rec(seq, "mux", "user_message", json!({"text": format!("prompt {n}"), "promptId": format!("p{n}")})));
+    put(rec(
+        seq,
+        "mux",
+        "user_message",
+        json!({"text": format!("prompt {n}"), "promptId": format!("p{n}")}),
+    ));
     seq += 1;
     let body = "x".repeat(output);
     for i in 0..chunks.max(tools) {
         if i < chunks {
-            put(rec(seq, "in", "session/update", json!({"method": "session/update", "params": {
+            put(rec(
+                seq,
+                "in",
+                "session/update",
+                json!({"method": "session/update", "params": {
                 "sessionId": id, "update": {"sessionUpdate": "agent_message_chunk",
-                "content": {"type": "text", "text": "a few words of the reply "}}}})));
+                "content": {"type": "text", "text": "a few words of the reply "}}}}),
+            ));
             seq += 1;
         }
         if i < tools {
             let call = format!("call-{n}-{i}");
-            put(rec(seq, "in", "session/update", json!({"method": "session/update", "params": {
+            put(rec(
+                seq,
+                "in",
+                "session/update",
+                json!({"method": "session/update", "params": {
                 "sessionId": id, "update": {"sessionUpdate": "tool_call", "toolCallId": call,
-                "title": "Bash", "kind": "execute", "status": "in_progress"}}})));
+                "title": "Bash", "kind": "execute", "status": "in_progress"}}}),
+            ));
             seq += 1;
-            put(rec(seq, "in", "session/update", json!({"method": "session/update", "params": {
+            put(rec(
+                seq,
+                "in",
+                "session/update",
+                json!({"method": "session/update", "params": {
                 "sessionId": id, "update": {"sessionUpdate": "tool_call_update", "toolCallId": call,
                 "status": "completed", "content": [{"type": "content",
-                "content": {"type": "text", "text": body}}]}}})));
+                "content": {"type": "text", "text": body}}]}}}),
+            ));
             seq += 1;
         }
     }
