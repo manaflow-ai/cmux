@@ -706,7 +706,7 @@ export function ModelPicker(props: ModelPickerProps) {
   const setUpPick = (owner: HarnessChoice, model: string, effort?: string, fast?: boolean) => {
     if (pickerState(owner) !== undefined || !needsSetup(owner) || !onSetUpPick) return false;
     const login = loginFor(owner);
-    onSetUpPick({
+    const inPlace = onSetUpPick({
       harness: owner.acpmuxHarness ?? owner.id,
       name: owner.name,
       model,
@@ -715,6 +715,12 @@ export function ModelPicker(props: ModelPickerProps) {
       notInstalled: owner.notInstalled === true,
       ...(login ? { login } : {}),
     });
+    // The Harnesses page took it: the menu goes, never left open over the page (ask-c328aebd40: "the
+    // context menu didn't disappear when i went to the harnesses area thing").
+    if (inPlace === false) {
+      close();
+      return false;
+    }
     return true;
   };
   /// Install for a missing harness: the composer's in-place setup with no model (a pick of none).

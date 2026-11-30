@@ -665,13 +665,13 @@ export function ComposerPickers({
   // place, signs in if needed, then the chat starts on the model (harnessSetup.ts).
   const setup = useHarnessSetup();
   const setupCwd = folder ?? summary?.cwd;
-  const setUpPick = (pick: SetupRequest) => {
+  const setUpPick = (pick: SetupRequest): false | undefined => {
     const { notInstalled, login, ...picked } = pick;
     const install = notInstalled ? INSTALL_COMMANDS[pick.harness] : undefined;
     // No command installs it here: the Harnesses page offers its setup.
     if (notInstalled && !install) {
       onAddAgent?.();
-      return;
+      return false;
     }
     const entry = pickerCatalog?.harnesses.find(
       (candidate) => (candidate.acpmuxHarness ?? candidate.id) === pick.harness,
