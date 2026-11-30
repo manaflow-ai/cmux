@@ -98,6 +98,7 @@ fn ask() -> ApprovalFacts {
         warning: true,
         has_session: true,
         on_local_host: true,
+        ..Default::default()
     }
 }
 
