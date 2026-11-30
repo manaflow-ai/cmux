@@ -5,7 +5,12 @@
 //! cmux-vmd fleet place VxG [same flags] [--ledger PATH] [--steer-pct N]
 //! cmux-vmd fleet started|failed HOST --ledger PATH [--start-id ID]
 //! cmux-vmd fleet refused HOST --ledger PATH [--start-id ID] [--reason TEXT]
+//! cmux-vmd fleet scale VxG --state PATH [same flags as place] [--want N] [--apply] [--min-hosts N] [--max-hosts N] [--idle-grace-s N] [--up-cooldown-s N]
 //! ```
+//!
+//! `scale` grows or shrinks the host fleet with load ([`crate::scale`]): it prints one
+//! `vmd-scale-decision/v1` record (`up`, `down` or `hold`, and why) and keeps its clocks in `--state`.
+//! Dry run unless `--apply`, which acts only through the registry's `vmd_scale` block.
 //!
 //! `--ledger PATH` (a `vmd-ledger/v1` file, made on first use, locked for each run) keeps the starts this
 //! fleet placed until they are reported, and the start limits hosts taught by refusing
@@ -57,9 +62,13 @@ struct Args {
     report_host: Option<String>,
     start_id: Option<String>,
     reason: Option<String>,
+    scale_state: Option<PathBuf>,
+    want: u64,
+    apply: bool,
+    scale: crate::scale::ScalePolicy,
 }
 
-const USAGE: &str = "usage: cmux-vmd fleet fill|place VxG [--host NAME=ORIGIN[@TOKEN_FILE]]... [--token-file PATH] [--capacity-file PATH]... [--registry PATH] [--class VxG]... [--min-spare N] [--max-age-s N] [--ledger PATH] [--steer-pct N]\n       cmux-vmd fleet started|failed|refused HOST --ledger PATH [--start-id ID] [--reason TEXT]";
+const USAGE: &str = "usage: cmux-vmd fleet fill|place VxG [--host NAME=ORIGIN[@TOKEN_FILE]]... [--token-file PATH] [--capacity-file PATH]... [--registry PATH] [--class VxG]... [--min-spare N] [--max-age-s N] [--ledger PATH] [--steer-pct N]\n       cmux-vmd fleet scale VxG --state PATH [same flags] [--want N] [--apply] [--min-hosts N] [--max-hosts N] [--idle-grace-s N] [--up-cooldown-s N]\n       cmux-vmd fleet started|failed|refused HOST --ledger PATH [--start-id ID] [--reason TEXT]";
 
 fn parse(args: impl IntoIterator<Item = String>) -> Result<Args> {
     let mut a = Args { min_spare: 1, max_age_s: 120, ..Args::default() };
@@ -67,7 +76,7 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Args> {
     a.verb = it.next().context(USAGE)?;
     match a.verb.as_str() {
         "fill" => {}
-        "place" => {
+        "place" | "scale" => {
             let c = it.next().context(USAGE)?;
             a.place_class =
                 Some(Class::parse(&c).with_context(|| format!("class {c}: want VxG, like 2x4"))?);
@@ -77,6 +86,10 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Args> {
         other => bail!("unknown fleet verb {other}\n{USAGE}"),
     }
     while let Some(flag) = it.next() {
+        if flag == "--apply" {
+            a.apply = true;
+            continue;
+        }
         let value = it.next().with_context(|| format!("{flag} needs a value"))?;
         match flag.as_str() {
             "--host" => {
@@ -105,6 +118,12 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Args> {
             "--steer-pct" => a.steer_pct = Some(value.parse()?),
             "--start-id" => a.start_id = Some(value),
             "--reason" => a.reason = Some(value),
+            "--state" => a.scale_state = Some(value.into()),
+            "--want" => a.want = value.parse()?,
+            "--min-hosts" => a.scale.min_hosts = value.parse()?,
+            "--max-hosts" => a.scale.max_hosts = value.parse()?,
+            "--idle-grace-s" => a.scale.idle_grace_ms = value.parse::<u64>()? * 1000,
+            "--up-cooldown-s" => a.scale.up_cooldown_ms = value.parse::<u64>()? * 1000,
             other => bail!("unknown flag {other}\n{USAGE}"),
         }
     }
@@ -113,6 +132,9 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Args> {
             bail!("{} needs --ledger\n{USAGE}", a.verb);
         }
         return Ok(a);
+    }
+    if a.verb == "scale" && a.scale_state.is_none() {
+        bail!("scale needs --state PATH (its clocks between runs)\n{USAGE}");
     }
     if a.hosts.is_empty() && a.capacity_files.is_empty() {
         bail!("name at least one --host or --capacity-file\n{USAGE}");
@@ -432,6 +454,7 @@ pub async fn run(args: impl IntoIterator<Item = String>) -> Result<()> {
     }
     let policy = Policy { min_spare: a.min_spare.max(1), steer_pct: steer_pct(&a) };
     let out = match &a.place_class {
+        Some(class) if a.verb == "scale" => scale(&a, &hosts, class, policy, now).await?,
         Some(class) => {
             let decision = place::place(&hosts, class, policy);
             let mut v = serde_json::to_value(&decision)?;
@@ -451,6 +474,137 @@ pub async fn run(args: impl IntoIterator<Item = String>) -> Result<()> {
     };
     println!("{}", serde_json::to_string_pretty(&out)?);
     Ok(())
+}
+
+/// The `--state` file (schema `vmd-scale/v1`), locked for the run so two `scale` runs never both buy.
+fn open_scale_state(path: &std::path::Path) -> Result<(std::fs::File, crate::scale::ScaleState)> {
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+        .with_context(|| format!("open {}", path.display()))?;
+    file.lock().with_context(|| format!("lock {}", path.display()))?;
+    let text = std::io::read_to_string(&file)?;
+    let st: crate::scale::ScaleState = if text.trim().is_empty() {
+        crate::scale::ScaleState::default()
+    } else {
+        serde_json::from_str(&text).with_context(|| path.display().to_string())?
+    };
+    if st.schema != crate::scale::STATE_SCHEMA {
+        bail!("{}: schema {}, want {}", path.display(), st.schema, crate::scale::STATE_SCHEMA);
+    }
+    Ok((file, st))
+}
+
+/// Drains `host` through its daemon (`POST /v1/host/drain`) before it is released.
+async fn drain_host(a: &Args, host: &str) -> Result<()> {
+    let (_, origin, tf) = a
+        .hosts
+        .iter()
+        .find(|(n, _, _)| n == host)
+        .with_context(|| format!("{host}: no --host origin to drain it through"))?;
+    let token = match tf {
+        Some(p) => read_token(p)?,
+        None => read_token(a.token_file.as_ref().context("no --token-file for this host")?)?,
+    };
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let client = cmux_egress::client_builder("cmux_vmd::fleet")
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(150))
+        .build()
+        .context("http client")?;
+    cmux_egress::allow_named(origin);
+    let r = client
+        .post(format!("{origin}/v1/host/drain"))
+        .bearer_auth(token)
+        .json(&json!({"deadline_ms": 120_000}))
+        .send()
+        .await
+        .with_context(|| format!("POST {origin}/v1/host/drain"))?;
+    let status = r.status();
+    let body: serde_json::Value = r.json().await.unwrap_or_default();
+    if !status.is_success() {
+        bail!("drain {host}: HTTP {status}");
+    }
+    // Machines the drain could not write to disk would be lost with the host.
+    let left = body.pointer("/host/in_memory").and_then(serde_json::Value::as_u64).unwrap_or(0);
+    if left > 0 {
+        bail!("drain {host}: {left} machine(s) still in memory; not releasing it");
+    }
+    Ok(())
+}
+
+/// `scale`: decide ([`crate::scale::decide`]), and with `--apply` act through the registry's `vmd_scale`.
+async fn scale(
+    a: &Args,
+    hosts: &[HostCapacity],
+    class: &Class,
+    policy: Policy,
+    now: u64,
+) -> Result<serde_json::Value> {
+    use crate::scale::Action;
+    let path = a.scale_state.as_deref().context("scale needs --state")?;
+    let (mut file, mut st) = open_scale_state(path)?;
+    let d = crate::scale::decide(hosts, class, policy, a.want, &a.scale, &mut st, now);
+    let mut v = serde_json::to_value(&d)?;
+    let mut applied = json!(false);
+    if a.apply {
+        let plan = match a.registry.as_deref().filter(|r| r.is_file()) {
+            Some(r) => {
+                let text = std::fs::read_to_string(r).with_context(|| r.display().to_string())?;
+                let reg: serde_json::Value =
+                    serde_json::from_str(&text).with_context(|| r.display().to_string())?;
+                crate::scale::plan(&reg, r)
+            }
+            None => None,
+        };
+        applied = match (&d.action, plan) {
+            (Action::Hold { .. }, _) => json!(false),
+            (_, None) => json!({"skipped": "no vmd_scale block in --registry (a registry file)"}),
+            (Action::Up { hosts: n }, Some(p)) => {
+                let mut got = Vec::new();
+                let mut log = Vec::new();
+                for _ in 0..*n {
+                    let (host, l) = crate::scale::add_one(&p, class).await;
+                    log.extend(l);
+                    match host {
+                        Some(h) => got.push(Some(h)),
+                        None => break,
+                    }
+                }
+                // The cooldown starts even when nothing came, so a failing provider is not hammered.
+                st.upped(&got, d.host_slots, now);
+                json!({"added": got, "providers": log})
+            }
+            (Action::Down { host }, Some(p)) if p.release.is_some() => {
+                let res = async {
+                    drain_host(a, host).await?;
+                    crate::scale::release(&p, host).await
+                }
+                .await;
+                match res {
+                    Ok(()) => {
+                        st.downed(host, now);
+                        json!({"released": host})
+                    }
+                    Err(e) => json!({"error": format!("{e:#}")}),
+                }
+            }
+            (Action::Down { .. }, Some(_)) => json!({"skipped": "vmd_scale has no release argv"}),
+        };
+    }
+    crate::set_field(&mut v, "applied", applied);
+    {
+        use std::io::{Seek as _, Write as _};
+        let text = serde_json::to_string_pretty(&st)?;
+        file.set_len(0)?;
+        file.rewind()?;
+        file.write_all(text.as_bytes())?;
+        file.sync_data()?;
+    }
+    Ok(v)
 }
 
 #[cfg(test)]
@@ -488,6 +642,26 @@ mod tests {
         assert!(parse(s(&["fill"])).is_err());
         assert!(parse(s(&["place", "big", "--capacity-file", "x"])).is_err());
         assert!(parse(s(&["grow"])).is_err());
+        // `scale` needs its state file; --apply is a switch.
+        assert!(parse(s(&["scale", "2x4", "--capacity-file", "x"])).is_err());
+        let sc = parse(s(&[
+            "scale",
+            "2x4",
+            "--capacity-file",
+            "x",
+            "--apply",
+            "--state",
+            "/s",
+            "--want",
+            "12",
+            "--max-hosts",
+            "4",
+            "--idle-grace-s",
+            "60",
+        ]))
+        .unwrap();
+        assert!(sc.apply);
+        assert_eq!((sc.want, sc.scale.max_hosts, sc.scale.idle_grace_ms), (12, 4, 60_000));
         // Reports need a ledger and a host, and nothing else.
         let r =
             parse(s(&["refused", "h1", "--ledger", "/l", "--reason", "429", "--start-id", "x"]))

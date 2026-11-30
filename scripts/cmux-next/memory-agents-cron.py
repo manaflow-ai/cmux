@@ -123,6 +123,37 @@ def window_disk(s: dict) -> float | None:
     return round(sum(values), 2) if values else None
 
 
+def disk_kind_rows(s: dict) -> list[dict]:
+    """The worst idle window's writer split (pure), report-only: each process kind's MB/h to the storage device
+    (disk_write_mb_per_h.KIND, ri_diskio_byteswritten) and what it wrote itself (logical_write_mb_per_h.KIND,
+    ri_logical_writes). At 10 idle chats the daemons' physical and logical bytes differ several times over
+    (2026-11-22, cmux21: acpmux-daemon 5.86 physical, 22.1 logical), so which writer to cut, and whether the cut is
+    fewer commits or less amplification, needs both, per kind, from every run, not one hand-read report."""
+    rows = []
+    for kind, k in sorted((s.get("kinds") or {}).items()):
+        if not isinstance(k, dict):
+            continue
+        for key in ("disk_write_mb_per_h", "logical_write_mb_per_h"):
+            value = k.get(key)
+            if isinstance(value, (int, float)):
+                rows.append({"name": f"{BREAKDOWN_PREFIX}{key}.{row_key(kind)}", "p50": value, "p95": value,
+                             "unit": "MB/h", "floor": DISK_FLOOR_MB_PER_H, "window": s["label"]})
+    return rows
+
+
+def idle_files_written(report: dict) -> dict | None:
+    """The worst idle window's file census (bench_memory's files_written: the files that grew, the files each process
+    holds open for writing, the ones rewritten in place), or None when the run took none (pure). The disk row says how
+    many bytes; this says which files, so the next cut names its writer from the cron's own report.json."""
+    windows = idle_windows(report, "settled") or idle_windows(report, "idle")
+    disks = [(window_disk(s), s["label"]) for s in windows if s.get("files_written")]
+    disks = [(v, label) for v, label in disks if v is not None]
+    if not disks:
+        return None
+    _, label = max(disks)
+    return {"window": label, **next(s for s in windows if s["label"] == label)["files_written"]}
+
+
 def idle_rows(report: dict) -> list[dict]:
     """Goal idle-gpu-disk's rows from bench_memory.py's report (pure), the worst idle window of the run (the empty
     app and each count whose chats all opened):
@@ -145,6 +176,7 @@ def idle_rows(report: dict) -> list[dict]:
         value, label = max(disks)
         rows.append({"name": DISK_ROW, "p50": value, "p95": value, "unit": "MB/h", "floor": DISK_FLOOR_MB_PER_H,
                      "window": label})
+        rows += disk_kind_rows(next(s for s in windows if s["label"] == label))
     launch = [(window_disk(s), s["label"]) for s in idle_windows(report, "idle")]
     launch = [(v, label) for v, label in launch if v is not None]
     if launch and windows and windows[0]["label"].startswith("settled-"):
@@ -166,6 +198,21 @@ def idle_rows(report: dict) -> list[dict]:
                          "window": label})
     return rows
 KIND_FLOOR_MB = 1.0  # kinds under this at every sample fold into "other": a row each would only be noise
+
+
+def engine_missing(report: dict) -> str | None:
+    """Why this run did not measure the product's engine, or None (pure). Chat and cmux pages run in Chromium (CEF);
+    when CEF does not load (no runtime on the Mac, a failed start, a download still running) the app falls back to
+    WebKit and every page runs there. That run's ratio measures the fallback, not the app a person has: step
+    372cc9714f37ced75742122e (cmux27, 2026-11-30) read 1.746x idle with 0 cef processes and 3 to 6 webkit-webcontent,
+    where 42bb44c2 on the same commit read 1.338x with 4 cef-renderer. The empty sample decides it."""
+    empty = next((s for s in report.get("samples") or [] if isinstance(s, dict) and s.get("label") == "idle-launch"), None)
+    kinds = (empty or {}).get("kinds") or {}
+    if not kinds or any(str(k).startswith("cef-") for k in kinds):
+        return None
+    webkit = (kinds.get("webkit-webcontent") or {}).get("count") if isinstance(kinds.get("webkit-webcontent"), dict) else None
+    return (f"no Chromium in the empty app (0 cef processes, {webkit or 0} webkit-webcontent): pages ran in the "
+            "WebKit fallback, so ratio_vs_empty is not the app's")
 
 
 def row_key(name: str) -> str:
@@ -414,12 +461,18 @@ def main(argv: list[str] | None = None) -> int:
         out["breakdown"] = breakdown
     if settled:
         out["settled_breakdown"] = settled
+    files = idle_files_written(report)
+    if files:
+        out["idle_files_written"] = files
     empty = next((s for s in report.get("samples") or [] if isinstance(s, dict) and s.get("label") == "idle-launch"), {})
     if empty.get("app_vm"):
         out["app_vm"] = empty["app_vm"]
     # perf-cron.py: an incomplete report keeps its rows for diagnostics but is no done part (incomplete_why names it).
     missing = [] if any(r["name"].endswith(".empty.total_footprint_mb") for r in rows) else \
         [f"no empty-app sample (bench_memory.py exit {status})"]
+    engine = engine_missing(report)
+    if engine:
+        missing.append(engine)
     out["chats"] = chat_counts(report, args.agents)
     for c in out["chats"]:
         n = c["expected"]
