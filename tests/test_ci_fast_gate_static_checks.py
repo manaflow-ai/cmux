@@ -24,6 +24,9 @@ class Test(unittest.TestCase):
         self.assertEqual(len(names(["Packages/macOS/CmuxNext/Sources/A.swift"])), len(mod.GUARDS))
         self.assertIn("Reduce Motion audit", names(["webviews/src/x.tsx"]))
         self.assertNotIn("Main-thread concurrency", names(["webviews/src/x.tsx"]))
+        # The retry-prompts check reads Rust and Shared sources too; their prompts landed unjudged on 11-30.
+        for path in ("cmux-tui/crates/acpmux/src/a.rs", "Packages/Shared/A.swift", "scripts/cmux-next/retry-prompts-baseline.tsv"):
+            self.assertIn("Retry prompts", names([path]))
 
     def test_only_a_new_red_fails(self):
         merge = {"a": (1, "", 0.0), "b": (1, "", 0.0), "c": (0, "", 0.0)}
