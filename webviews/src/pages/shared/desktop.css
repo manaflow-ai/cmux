@@ -197,6 +197,7 @@ body {
   --ds-color-divider: var(--cmux-chrome-divider, var(--cmux-sidebar-line, var(--ds-color-separator))); /* a page's chrome line against the window chrome (WebTheme: the separator x the divider strength, the window's sidebar line and split lines); an older app's sidebar line, else the separator */
   --ds-color-focus: var(--cmux-focus-ring-color, currentColor); /* the keyboard focus ring (desktop.css: the host's ring at 48%) */
   --ds-color-accent: var(--cmux-accent, var(--cmux-app-accent, CanvasText)); /* the theme accent: the text colour unless the theme names a hue */
+  --ds-color-accent-text: var(--cmux-app-accent-text, var(--ds-color-accent)); /* links and accented labels: the theme's 4.5:1 accent text (appTheme accentText); --ds-color-accent is the 3:1 mark */
   --ds-color-on-accent: var(--cmux-on-accent, var(--cmux-app-on-accent, Canvas)); /* text and glyphs on the accent */
   --ds-color-attention: var(--cmux-app-warning, light-dark(#a15c00, #f0c674)); /* warnings and needs-you marks */
   --ds-color-danger: var(--cmux-app-danger, light-dark(#c0392b, #ff6b6b)); /* errors and destructive actions */
@@ -885,6 +886,19 @@ label:not([for]):has(:is(input, select, textarea):disabled):not(
      --agent-motion-in, which ui.animationSpeed scales; a look may set its own. */
   --cmux-motion-stream: initial;
   --cmux-ease-stream: initial;
+  /* The spatial (moves) and effects (colour, opacity, blur) springs: a duration and its linear(). */
+  --cmux-spring-spatial-fast-duration: 120ms;
+  --cmux-spring-spatial-fast: linear(0, 0.0596, 0.186, 0.3294, 0.4656, 0.584, 0.6819, 0.7601, 0.821, 0.8677, 0.9029, 0.9292, 0.9487, 0.963, 0.9734, 0.9809, 1);
+  --cmux-spring-spatial-default-duration: 180ms;
+  --cmux-spring-spatial-default: linear(0, 0.0596, 0.186, 0.3294, 0.4656, 0.584, 0.6819, 0.7601, 0.821, 0.8677, 0.9029, 0.9292, 0.9487, 0.963, 0.9734, 0.9809, 1);
+  --cmux-spring-spatial-slow-duration: 240ms;
+  --cmux-spring-spatial-slow: linear(0, 0.0596, 0.186, 0.3294, 0.4656, 0.584, 0.6819, 0.7601, 0.821, 0.8677, 0.9029, 0.9292, 0.9487, 0.963, 0.9734, 0.9809, 1);
+  --cmux-spring-effects-fast-duration: 80ms;
+  --cmux-spring-effects-fast: linear(0, 0.0596, 0.186, 0.3294, 0.4656, 0.584, 0.6819, 0.7601, 0.821, 0.8677, 0.9029, 0.9292, 0.9487, 0.963, 0.9734, 0.9809, 1);
+  --cmux-spring-effects-default-duration: 120ms;
+  --cmux-spring-effects-default: linear(0, 0.0596, 0.186, 0.3294, 0.4656, 0.584, 0.6819, 0.7601, 0.821, 0.8677, 0.9029, 0.9292, 0.9487, 0.963, 0.9734, 0.9809, 1);
+  --cmux-spring-effects-slow-duration: 180ms;
+  --cmux-spring-effects-slow: linear(0, 0.0596, 0.186, 0.3294, 0.4656, 0.584, 0.6819, 0.7601, 0.821, 0.8677, 0.9029, 0.9292, 0.9487, 0.963, 0.9734, 0.9809, 1);
   /* One turn of every spinner (`cmux-spin`); not a transition. */
   --cmux-spinner-period: 2000ms;
 }
