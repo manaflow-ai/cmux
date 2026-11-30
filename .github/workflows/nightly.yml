@@ -2695,7 +2695,8 @@ jobs:
           TREE_PENDING: ${{ needs.resolve-nightly-cmux-tui-client.outputs.tree_pending }}
           TREE_CANDIDATES: ${{ needs.resolve-nightly-cmux-tui-client.outputs.tree_candidates }}
           TREE_FALLBACK: ${{ needs.resolve-nightly-cmux-tui-client.outputs.tree_fallback }}
-          CMUX_TUI_TREE_FROM: ${{ needs.resolve-nightly-cmux-tui-client.outputs.tree_from }}
+          # Never another commit's tree: wait for the build commit's own, else fail (require-app-cmux-tui-tree.sh).
+          CMUX_TUI_TREE_CLIENT_FALLBACK: "off"
         run: bash scripts/ci/nightly-steps/app-bundle-cmux-tui-client.sh
 
       - &x47

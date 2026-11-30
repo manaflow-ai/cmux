@@ -1,6 +1,8 @@
 //! Part of `Hub`: writes `crate::turns_file` (`$ACPMUX_HOME/turns.json`) from the live
 //! sessions' turns, the count `daemon status` reports as `host_pressure.local_turns`
 //! (`hub/views/host_load.rs`), so `acpmux host load` reads it without asking this daemon.
+// Only a Linux daemon writes it (`daemon.rs`).
+#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
 use crate::hub::*;
 
