@@ -14,17 +14,6 @@ public nonisolated enum ComputerUseMode: String, Sendable, Hashable, CaseIterabl
     /// Any app except the denied ones, without asking (the default).
     case fullAccess
 
-    /// The modes of earlier Computer Use development builds, read as the nearest mode today, so a
-    /// file written by one shows no invalid-value warning: `standard` and `unrestricted` asked no
-    /// questions (full access), `bounded` kept a grown list of apps (approved apps), `ask` asked.
-    public init?(earlierBuildValue value: String) {
-        switch value {
-        case "standard", "unrestricted": self = .fullAccess
-        case "bounded": self = .approvedApps
-        case "ask": self = .askEveryTime
-        default: return nil
-        }
-    }
 }
 
 /// `computerUse.*` in cmux.json: what agents may do with the apps on this Mac through cmux
@@ -79,37 +68,32 @@ public nonisolated struct ComputerUseSettings: Sendable, Equatable {
     public var whileLocked = ComputerUseSettings.whileLockedDefault
     public init() {}
 
+    /// Reads `computerUse.*` (Rust `computer_use.parse`, cmux-config app_ops/section_reads.rs): an earlier
+    /// build's mode reads as the nearest mode today, an old file's `"enabled": false` keeps it off, the
+    /// deny list loses duplicates; a bad value keeps its default and adds a diagnostic.
     static func parse(_ root: JSONValue, diagnostics: inout [SettingsDiagnostic]) -> Self {
         var settings = Self()
-        guard var reader = ConfigFieldReader(root, at: ["computerUse"], diagnostics: &diagnostics) else { return settings }
-        if let raw = reader.members["mode"]?.stringValue, let earlier = ComputerUseMode(earlierBuildValue: raw) {
-            settings.mode = earlier
-        } else if let value = reader.choice("mode", ComputerUseMode.self) {
-            settings.mode = value
-        } else if reader.members["mode"] == nil, reader.members["enabled"]?.boolValue == false {
-            // The retired switch: an old file's "enabled": false keeps Computer Use off.
-            settings.mode = .off
+        let reply = SettingsRust.answer("computer_use.parse", ["root": root])
+        diagnostics += (reply["diagnostics"]?.arrayValue ?? []).compactMap { item in
+            guard let path = item["path"]?.stringValue, let message = item["message"]?.stringValue else { return nil }
+            return SettingsDiagnostic(kind: .invalidValue, path: path, message: message)
         }
-        if let value = reader.bool("allowOwnMachines") { settings.allowOwnMachines = value }
-        if let value = reader.bool("pauseOnTakeover") { settings.pauseOnTakeover = value }
-        if let value = reader.bool("allowForeground") { settings.allowForeground = value }
-        if let value = reader.bool("showCursor") { settings.showCursor = value }
-        if let value = reader.choice("cursorTag", ComputerUseCursorTag.self) { settings.cursorTag = value }
-        if let value = reader.choice("settle", ComputerUseSettle.self) { settings.settle = value }
-        if let value = reader.bool("livePreview") { settings.livePreview = value }
-        if let value = reader.bool("floatingPreview") { settings.floatingPreview = value }
-        if let value = reader.choice("menus", ComputerUseMenus.self) { settings.menus = value }
-        if let value = reader.bool("whileLocked") { settings.whileLocked = value }
-        diagnostics = reader.diagnostics
-        if let value = root.value(at: deniedAppsPath) {
-            if let items = value.arrayValue, items.allSatisfy({ !($0.stringValue ?? "").isEmpty }) {
-                var seen = Set<String>()
-                settings.deniedApps = items.compactMap(\.stringValue).filter { seen.insert($0).inserted }
-            } else {
-                diagnostics.append(SettingsDiagnostic(kind: .invalidValue, path: deniedAppsPath.joined(separator: "."),
-                                                      message: "expected a list of app ids"))
-            }
+        let values = reply["values"]?.objectValue ?? [:]
+        func choice<T: RawRepresentable>(_ key: String, _ fallback: T) -> T where T.RawValue == String {
+            values[key]?.stringValue.flatMap(T.init(rawValue:)) ?? fallback
         }
+        settings.mode = choice("mode", settings.mode)
+        if let apps = values["deniedApps"]?.arrayValue { settings.deniedApps = apps.compactMap(\.stringValue) }
+        settings.allowOwnMachines = values["allowOwnMachines"]?.boolValue ?? settings.allowOwnMachines
+        settings.pauseOnTakeover = values["pauseOnTakeover"]?.boolValue ?? settings.pauseOnTakeover
+        settings.allowForeground = values["allowForeground"]?.boolValue ?? settings.allowForeground
+        settings.showCursor = values["showCursor"]?.boolValue ?? settings.showCursor
+        settings.cursorTag = choice("cursorTag", settings.cursorTag)
+        settings.settle = choice("settle", settings.settle)
+        settings.livePreview = values["livePreview"]?.boolValue ?? settings.livePreview
+        settings.floatingPreview = values["floatingPreview"]?.boolValue ?? settings.floatingPreview
+        settings.menus = choice("menus", settings.menus)
+        settings.whileLocked = values["whileLocked"]?.boolValue ?? settings.whileLocked
         return settings
     }
 
@@ -158,24 +142,14 @@ extension ComputerUseSettings {
     /// the Settings page, its Reset All, the `--confirm` sheet and Saved approvals check this.
     public static func isPersonOnly(_ path: [String]) -> Bool { path.first == modePath.first }
 
-    /// The entries earlier default deny lists held that today's does not: the terminals and cmux
-    /// itself (Leo, 2026-11-22: "why not. it should be able to"). The engine's list, entry for entry
-    /// (`policy.rs`, `retired_default_denied_apps`; `ComputerUseSettingsTests` compares the two).
-    public static let retiredDefaultDeniedApps = [
-        "com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty", "net.kovidgoyal.kitty",
-        "com.github.wez.wezterm", "org.alacritty", "dev.warp.*", "windowsterminal.exe", "cmd.exe",
-        "powershell.exe", "pwsh.exe", "org.gnome.Terminal", "org.gnome.Ptyxis", "org.kde.konsole",
-        "com.cmuxterm.app", "com.cmuxterm.app.*",
-    ]
-
     /// A stored deny list as it applies today, or nil when it stays as it is: a list that still holds
-    /// every retired entry was copied from an earlier default (an edit of the list stores all of it),
-    /// so those entries leave and the person's own stay. A list missing any of them was shaped by the
-    /// person (a terminal kept on purpose stays). The engine's `migrate_denied_apps`, the same rule.
+    /// every entry an earlier default held and today's does not (the terminals and cmux itself; Leo,
+    /// 2026-11-22: "why not. it should be able to") was copied from that default, so those entries leave
+    /// and the person's own stay; a list missing any of them was shaped by the person. Rust
+    /// `computer_use.migrated_denied_apps`, the engine's `migrate_denied_apps` rule.
     public static func migratedDeniedApps(_ list: [String]) -> [String]? {
-        let trimmed = Set(list.map { $0.trimmingCharacters(in: .whitespaces) })
-        guard retiredDefaultDeniedApps.allSatisfy(trimmed.contains) else { return nil }
-        return list.filter { !retiredDefaultDeniedApps.contains($0.trimmingCharacters(in: .whitespaces)) }
+        let reply = SettingsRust.answer("computer_use.migrated_denied_apps", ["list": .array(list.map(JSONValue.string))])
+        return reply["list"]?.arrayValue?.compactMap(\.stringValue)
     }
 }
 
