@@ -393,6 +393,12 @@ pub unsafe extern "C" fn cmux_layout_reducer_json(
                 serde_json::to_vec(&cmux_bookmarks_core::preview::respond(request))
                     .map_err(|_| ERR_INVALID)?
             }
+            b"bookmarks_chromium" => {
+                let request: cmux_bookmarks_core::chromium::Request =
+                    serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
+                serde_json::to_vec(&cmux_bookmarks_core::chromium::respond(request))
+                    .map_err(|_| ERR_INVALID)?
+            }
             b"cloud_agent_check" => {
                 use cmux_cloud_start_core::agent_check;
                 let request: agent_check::Request =

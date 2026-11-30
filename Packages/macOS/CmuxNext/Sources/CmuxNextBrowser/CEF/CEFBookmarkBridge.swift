@@ -9,17 +9,18 @@ public import Foundation
 public final class CEFBookmarkBridge {
     public static let shared = CEFBookmarkBridge()
 
-    /// A store's Chromium event, for the cmux profile the store belongs to.
-    /// `.loaded` and `.reset` ask for `sync(store:treeJSON:)`.
-    public var onEvent: ((_ profile: BrowserProfileID, _ store: String, _ event: CEFBookmarkEvent) -> Void)?
+    /// A store's Chromium event (its `cmux_bookmarks_observe` JSON, read by cmux-bookmarks-core's
+    /// `bookmarks_chromium`), for the cmux profile the store belongs to. `loaded` and `reset` ask for
+    /// `sync(store:treeJSON:)`.
+    public var onEvent: ((_ profile: BrowserProfileID, _ store: String, _ event: String) -> Void)?
 
     /// Stores that reported, per cmux profile.
     public private(set) var stores: [BrowserProfileID: Set<String>] = [:]
 
     func arrived(json: String, cachePath: String) {
-        guard let profile = Self.profile(ofCachePath: cachePath), let event = CEFBookmarkEvent(json: json) else { return }
+        guard let profile = Self.profile(ofCachePath: cachePath) else { return }
         stores[profile, default: []].insert(cachePath)
-        onEvent?(profile, cachePath, event)
+        onEvent?(profile, cachePath, json)
     }
 
     /// Makes the store's Chromium tree equal to `treeJSON` ({"nodes": [...]},
@@ -44,64 +45,5 @@ public final class CEFBookmarkBridge {
         guard name.hasPrefix("Profile-") else { return nil }
         let uuid = name.dropFirst("Profile-".count).prefix(36)
         return UUID(uuidString: String(uuid)).map(BrowserProfileID.init(rawValue:))
-    }
-}
-
-/// One `cmux_bookmarks_observe` event.
-public enum CEFBookmarkEvent: Equatable {
-    case loaded
-    case reset
-    case added([CEFBookmarkNode])
-    case changed(id: String, title: String, url: String?)
-    case moved(id: String, parent: String, index: Int)
-    case removed(id: String)
-    case reordered(parent: String, children: [String])
-
-    init?(json: String) {
-        guard let object = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any],
-              let op = object["op"] as? String else { return nil }
-        let id = object["id"] as? String
-        switch op {
-        case "loaded": self = .loaded
-        case "reset": self = .reset
-        case "added":
-            self = .added(((object["nodes"] as? [[String: Any]]) ?? []).compactMap(CEFBookmarkNode.init))
-        case "changed":
-            guard let id else { return nil }
-            self = .changed(id: id, title: object["title"] as? String ?? "", url: object["url"] as? String)
-        case "moved":
-            guard let id, let parent = object["parent"] as? String, let index = object["index"] as? Int else { return nil }
-            self = .moved(id: id, parent: parent, index: index)
-        case "removed":
-            guard let id else { return nil }
-            self = .removed(id: id)
-        case "reordered":
-            guard let parent = object["parent"] as? String, let children = object["children"] as? [String] else { return nil }
-            self = .reordered(parent: parent, children: children)
-        default: return nil
-        }
-    }
-}
-
-/// A Chromium bookmark node as the bridge reports it.
-public struct CEFBookmarkNode: Equatable {
-    public var id: String
-    public var parent: String
-    public var index: Int
-    public var isFolder: Bool
-    public var title: String
-    public var url: String?
-    public var addedMs: Double?
-
-    init?(_ object: [String: Any]) {
-        guard let id = object["id"] as? String, let parent = object["parent"] as? String,
-              let index = object["index"] as? Int, let kind = object["kind"] as? String else { return nil }
-        self.id = id
-        self.parent = parent
-        self.index = index
-        isFolder = kind == "folder"
-        title = object["title"] as? String ?? ""
-        url = object["url"] as? String
-        addedMs = object["added_ms"] as? Double
     }
 }

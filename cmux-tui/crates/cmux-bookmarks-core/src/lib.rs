@@ -33,6 +33,7 @@ use std::fmt;
 
 use serde::{Deserialize, Deserializer, Serialize};
 
+pub mod chromium;
 pub mod preview;
 mod tree;
 

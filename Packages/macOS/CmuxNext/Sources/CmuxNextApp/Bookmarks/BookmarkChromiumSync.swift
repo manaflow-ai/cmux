@@ -1,6 +1,8 @@
 import CmuxNextBookmarks
 import CmuxNextBrowser
 import CmuxNextCompat
+import CmuxNextDaemon
+import CmuxNextWindowRules
 import Foundation
 import os
 import CmuxNextWakeups
@@ -65,7 +67,7 @@ final class BookmarkChromiumSync {
         }
     }
 
-    private func handle(_ event: CEFBookmarkEvent, profile: String, store: String) {
+    private func handle(_ event: String, profile: String, store: String) {
         guard let service else { return }
         // Chromium is still changing this store: its sync waits until it settles.
         defer { schedule(store, profile: profile) }
@@ -77,27 +79,9 @@ final class BookmarkChromiumSync {
             return
         }
         do {
-            var operations: [BookmarkOperation] = []
-            switch event {
-            case .loaded, .reset:
-                break
-            case .added(let nodes):
-                let tree = service.tree(profile)
-                for node in nodes where tree.node(Self.cmuxID(node.id)) == nil { try operations.append(Self.create(node)) }
-            case .changed(let id, let title, let url):
-                let parsed = url.flatMap(URL.init(string:))
-                guard (url == nil) == (parsed == nil) else { throw BookmarkChromiumSyncError.badURL }
-                operations.append(.update(id: Self.cmuxID(id), title: title, url: parsed))
-            case .moved(let id, let parent, let index):
-                operations.append(.move(id: Self.cmuxID(id), parent: Self.cmuxID(parent), index: index))
-            case .removed(let id):
-                let id = Self.cmuxID(id)
-                if service.tree(profile).node(id) != nil { operations.append(.delete(id: id)) }
-            case .reordered(let parent, let children):
-                operations = children.enumerated().map { index, child -> BookmarkOperation in
-                    .move(id: Self.cmuxID(child), parent: Self.cmuxID(parent), index: index)
-                }
-            }
+            // The event's cmux ops are cmux-bookmarks-core's (`bookmarks_chromium`).
+            let event = try JSONDecoder().decode(JSONValue.self, from: Data(event.utf8))
+            let operations = try (Self.ask(service.tree(profile), event: event)?.ops ?? []).map(\.operation)
             // One bookmarks_apply call per event. An extension's bookmark is not the star's folder.
             let lastFolder = service.lastFolder[profile]
             defer { service.lastFolder[profile] = lastFolder }
@@ -106,14 +90,6 @@ final class BookmarkChromiumSync {
             // The deferred sync puts cmux's tree back in Chromium.
             logger.error("chrome.bookmarks change refused: \(String(describing: error), privacy: .public)")
         }
-    }
-
-    private static func create(_ node: CEFBookmarkNode) throws -> BookmarkOperation {
-        let id = cmuxID(node.id), parent = cmuxID(node.parent)
-        let created = node.addedMs.map { Date(timeIntervalSince1970: $0 / 1000) } ?? Date()
-        if node.isFolder { return .create(.folder(node.title, in: parent, id: id, created: created), index: node.index) }
-        guard let url = node.url.flatMap(URL.init(string:)) else { throw BookmarkChromiumSyncError.badURL }
-        return .create(.bookmark(node.title, url: url, in: parent, id: id, created: created), index: node.index)
     }
 
     /// Syncs `store` once its events have settled for `settle`; a later
@@ -138,40 +114,70 @@ final class BookmarkChromiumSync {
             return
         }
         waiting[store] = nil
-        if bridge.sync(store: store, treeJSON: Self.json(service.tree(profile))) < 0 {
+        // No answer (an FFI pin without the op) sends nothing: an empty tree would empty Chromium's model.
+        guard let json = Self.json(service.tree(profile)) else { return }
+        if bridge.sync(store: store, treeJSON: json) < 0 {
             logger.error("chrome.bookmarks sync refused for a store of \(profile, privacy: .public)")
         }
     }
 
-    /// {"nodes": [...]} in the tree's preorder.
-    static func json(_ tree: BookmarkTree) -> String {
-        let nodes: [[String: Any]] = tree.ordered.map { node in
-            var object: [String: Any] = [
-                "id": chromiumID(node.id), "parent": chromiumID(node.parent),
-                "kind": node.isFolder ? "folder" : "url", "title": node.title,
-                "added_ms": BookmarkTime.ms(node.created),
-            ]
-            if let url = node.url { object["url"] = url.absoluteString }
-            return object
-        }
-        let data = (try? JSONSerialization.data(withJSONObject: ["nodes": nodes])) ?? Data("{\"nodes\":[]}".utf8)
-        return String(decoding: data, as: UTF8.self)
+    /// {"nodes": [...]} in the tree's preorder, Chromium's ids (`bookmarks_chromium`).
+    static func json(_ tree: BookmarkTree) -> String? {
+        ask(tree, event: nil)?.chromiumTree
     }
 
-    /// `bm_<32 hex>` as a lowercase UUID; roots unchanged.
-    static func chromiumID(_ id: String) -> String {
-        guard BookmarkID.isValid(id) else { return id }
-        let hex = Array(id.dropFirst(3))
-        return [0..<8, 8..<12, 12..<16, 16..<20, 20..<32].map { String(hex[$0]) }.joined(separator: "-")
-    }
-
-    /// A Chromium UUID as `bm_<32 hex>`; roots unchanged.
-    static func cmuxID(_ id: String) -> String {
-        guard !BookmarkRoot.isRoot(id) else { return id }
-        return "bm_" + id.replacingOccurrences(of: "-", with: "").lowercased()
+    private static func ask(_ tree: BookmarkTree, event: JSONValue?) -> ChromiumReply? {
+        let request = ChromiumRequest(tree: tree.ordered, event: event, nowMs: BookmarkTime.ms(Date()))
+        return WindowRules().call("bookmarks_chromium", request, as: ChromiumReply.self)
     }
 }
 
-enum BookmarkChromiumSyncError: Error {
+private nonisolated struct ChromiumRequest: Encodable {
+    var tree: [BookmarkNode]
+    var event: JSONValue?
+    var nowMs: Int64
+
+    enum CodingKeys: String, CodingKey {
+        case tree, event, nowMs = "now_ms"
+    }
+}
+
+private nonisolated struct ChromiumReply: Decodable {
+    /// One cmux op of a Chromium event.
+    nonisolated struct Op: Decodable {
+        var op: String
+        var id: String
+        var node: BookmarkNode?
+        var parent: String?
+        var index: Int?
+        var title: String?
+        var url: String?
+
+        var operation: BookmarkOperation {
+            get throws {
+                switch op {
+                case "create":
+                    guard let node, node.isFolder || node.url != nil else { throw BookmarkChromiumSyncError.badURL }
+                    return .create(node, index: index)
+                case "update":
+                    let parsed = url.flatMap(URL.init(string:))
+                    guard (url == nil) == (parsed == nil) else { throw BookmarkChromiumSyncError.badURL }
+                    return .update(id: id, title: title, url: parsed)
+                case "move": return .move(id: id, parent: parent ?? "", index: index ?? 0)
+                default: return .delete(id: id)
+                }
+            }
+        }
+    }
+
+    var chromiumTree: String
+    var ops: [Op]
+
+    enum CodingKeys: String, CodingKey {
+        case chromiumTree = "chromium_tree", ops
+    }
+}
+
+nonisolated enum BookmarkChromiumSyncError: Error {
     case badURL
 }
