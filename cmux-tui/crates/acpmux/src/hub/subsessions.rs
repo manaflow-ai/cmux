@@ -554,7 +554,7 @@ impl Hub {
             if kept.source_decided {
                 self.trust_made_worktree(&kept.made.cwd).await;
             }
-            kept.keep();
+            let _ = kept.keep();
         }
         Ok(reply)
     }
@@ -1276,7 +1276,7 @@ impl Hub {
 /// Extract and mask one turn's agent reply. `max_chars` is only applied to the
 /// normal session summary path; race callers pass `None` so a reviewer result
 /// remains valid JSON even when it is longer than the summary cap.
-fn masked_reply(
+pub(super) fn masked_reply(
     events: &[crate::store::EventRecord],
     upto: u64,
     max_chars: Option<usize>,
