@@ -25,8 +25,10 @@ public final class HarnessIconBook {
     @ObservationIgnored private var loop: Task<Void, Never>?
 
     /// The app's resolver runs on the blocking file lane, including executable and signature checks.
-    public convenience init(work: BackgroundWork, build: BuildIdentity?, mock: Bool) {
+    /// `kept`: the last launch's icons (``seed(_:)``), drawn until acpmux answers.
+    public convenience init(work: BackgroundWork, build: BuildIdentity?, mock: Bool, kept: HarnessIcons = .none) {
         self.init(work: work, environment: { AcpmuxEnvironment.app(build: build, mock: mock) })
+        seed(kept)
     }
 
     /// - Parameters:
@@ -52,14 +54,35 @@ public final class HarnessIconBook {
     }
 
     /// Takes the icons of one `_acpmux/harnesses` reply; observers hear only a change.
-    /// - Parameter reply: The decoded reply.
-    public func apply(harnessesReply reply: [String: Any]) {
-        let next = HarnessIcons(harnessesReply: reply)
+    /// - Parameter next: The reply's icons, decoded off the main actor (``decode(_:using:)``).
+    public func apply(_ next: HarnessIcons) {
+        answered = true
         if next != icons { icons = next }
     }
 
+    /// The icons the last launch's chat tabs drew (`KeptChatFaces.harnessIcons`), laid in before acpmux's first
+    /// reply so a relaunch draws each chat's harness icon in its first frame. A reply already read wins; the
+    /// first reply replaces these, and observers hear it only when it differs.
+    /// - Parameter kept: The kept icons.
+    public func seed(_ kept: HarnessIcons) {
+        guard icons == .none, kept != .none, !answered else { return }
+        icons = kept
+    }
+
+    /// Whether an acpmux reply has been applied: a kept seed never covers it.
+    @ObservationIgnored private var answered = false
+
     func resolveEnvironment() async -> AcpmuxEnvironment? {
         try? await work.run(.userVisible, mayBlock: .files, environment)
+    }
+
+    /// Decodes a reply on the CPU lane: image icons are inline base64, so parsing the reply on the
+    /// main actor stalled it (hang-watch 8a1dbcadaa, cmuxterm-hq#11534).
+    /// - Parameters:
+    ///   - data: The reply's JSON bytes.
+    ///   - decode: The decoder (tests pass one that records its thread).
+    func decode(_ data: Data, using decode: @escaping @Sendable (Data) -> HarnessIcons? = { HarnessIcons(harnessesReplyData: $0) }) async -> HarnessIcons? {
+        (try? await work.run(.userVisible, mayBlock: .cpu) { decode(data) }) ?? nil
     }
 
     private func follow() async {
@@ -80,9 +103,8 @@ public final class HarnessIconBook {
     }
 
     private func refresh(_ environment: AcpmuxEnvironment) async -> Bool {
-        guard let data = try? await environment.harness(.list),
-              let reply = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
-        apply(harnessesReply: reply)
+        guard let data = try? await environment.harness(.list), let next = await decode(data) else { return false }
+        apply(next)
         return true
     }
 

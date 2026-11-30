@@ -107,7 +107,7 @@ final class FocusEffectApplier: FocusEffectApplying {
             }
             blurChildWindowPage()
             let view = entry.session.surfaceView
-            if window.firstResponder !== view { window.makeFirstResponder(view) }
+            if window.firstResponder !== view { FocusRoute(.system, "focus model: pane content").moveKeyboard(in: window, to: view) }
         case .browserPage(let pane, let tab):
             guard case .browser(let entry)? = presented(pane: pane, tab: tab) else { return }
             focusPage(entry.tab, in: window)
@@ -121,6 +121,7 @@ final class FocusEffectApplier: FocusEffectApplying {
             guard let bar = entry.chrome?.addressBar else { return }
             if bar.window === window, !bar.isHiddenOrHasHiddenAncestor, !responder(of: window, isInside: bar) {
                 if controller.focus.isReturningToOmnibar { bar.restoreFocus() } else { bar.focus() }
+                if bar.editsAsFirstResponder { controller.services.keyRouter.creationInputCoordinator.focusDidSettle(in: window) } // keys held since the key (Cmd-Shift-L) go into it now
             }
         case .findBar(let pane, let tab):
             guard case .browser(let entry)? = presented(pane: pane, tab: tab) else { return }
@@ -133,7 +134,7 @@ final class FocusEffectApplier: FocusEffectApplying {
             // An agent page in Chromium shows in a child window: it takes the keys like a Chromium page.
             if let page = TabContent.agent(view).childWindowTab { return focusPage(page, in: window) }
             blurChildWindowPage()
-            if !responder(of: window, isInside: view) { window.makeFirstResponder(view.webView) }
+            if !responder(of: window, isInside: view) { FocusRoute(.system, "focus model: browser page").moveKeyboard(in: window, to: view.webView) }
         case .page(let pane, let tab):
             guard case .page(let view)? = presented(pane: pane, tab: tab) else { return }
             // A page in Chromium shows in a child window: it takes the keys like a Chromium browser tab.
@@ -142,7 +143,7 @@ final class FocusEffectApplier: FocusEffectApplying {
             // A page with a primary input (the docked Home, a Home tab) lands the keyboard there by
             // the same rule as a conversation tab; its page view itself takes no keys.
             if TabContent.page(view).landKeyboardInPrimaryInput(in: window) { return }
-            if !responder(of: window, isInside: view) { window.makeFirstResponder(view.focusTarget) }
+            if !responder(of: window, isInside: view) { FocusRoute(.system, "focus model: page tab").moveKeyboard(in: window, to: view.focusTarget) }
         case .conversation(let pane, let tab):
             // Home's primary input, its message box (spec/app-screens.md 3).
             blurChildWindowPage()
@@ -170,7 +171,7 @@ final class FocusEffectApplier: FocusEffectApplying {
     /// Takes the keyboard from a view inside any pane of this window.
     private func resignPaneResponder(in window: NSWindow) {
         if let view = window.firstResponder as? NSView, controller.content?.panes.values.contains(where: { view.isDescendant(of: $0.view) }) == true {
-            window.makeFirstResponder(nil)
+            FocusRoute(.system, "focus model: resign pane").moveKeyboard(in: window, to: nil)
         }
     }
 
@@ -198,12 +199,15 @@ final class FocusEffectApplier: FocusEffectApplying {
             // this window is key because of a click, the click decides.
             // The page window has the keys: nothing in this window keeps a
             // responder (a field editor or the sidebar would show a caret).
-            if window.firstResponder !== window { window.makeFirstResponder(nil) }
-            // Another of this window's Chromium page windows took the keys without a click (the New
-            // Tab spare made right after Cmd-N): the recorded page asks again, or typing goes there.
-            // Its own window being key ends it, so the ask runs once.
+            if window.firstResponder !== window { FocusRoute(.system, "focus model: page window").moveKeyboard(in: window, to: nil) }
+            // Another Chromium page took the keys, or a click returned them to this window while
+            // the selected page stayed recorded: ask again so typing reaches the selected page.
+            // Its own child window taking the keys ends the ask; hidden pages keep it for later.
+            // Only a click (CMUX-655): this window being key for another reason (activation, an
+            // accessibility raise, the palette) is no ask, or every re-apply takes the keys away.
             if pageFocus.page === page {
-                if anotherPageWindowIsKey(than: page, in: window) { setPageFocus(page, true) }
+                if anotherPageWindowIsKey(than: page, in: window) { pageFocus.refocus(page, afterClick: false) }
+                else if controller.services.keyWindowSource() === window { pageFocus.refocus(page) }
                 return
             }
             // One key change (#24913): the old page blurs without this window taking the keys
@@ -227,7 +231,7 @@ final class FocusEffectApplier: FocusEffectApplying {
         guard let devTools = page as? any BrowserDevToolsHosting, devTools.devTools.isOpen else {
             return focusPage(page, in: window)
         }
-        if window.firstResponder !== window { window.makeFirstResponder(nil) }
+        if window.firstResponder !== window { FocusRoute(.system, "focus model: devtools window").moveKeyboard(in: window, to: nil) }
         guard focusedDevTools !== devTools else { return }
         blurDevTools()
         // Not `blurChildWindowPage`: that would make this window key again.
@@ -351,7 +355,7 @@ final class FocusEffectApplier: FocusEffectApplying {
             pageFocus.replace(with: nil)
             focusedDevTools = devTools.tab
             controller.focus.responderDidChange(.devTools(pane: devTools.key), source: .mouse)
-            if window.firstResponder !== window { window.makeFirstResponder(nil) }
+            if window.firstResponder !== window { FocusRoute(.system, "a child page window became key").moveKeyboard(in: window, to: nil) }
         case .unchosenPage:
             // A page window took the keys without a click: Chromium activated
             // it (a new tab's page, a page script) or AppKit restored key
@@ -372,7 +376,7 @@ final class FocusEffectApplier: FocusEffectApplying {
             // click re-applies the model.
             let chosen = decision == .chosenPage
             controller.focus.responderDidChange(chosen ? .content(pane: pane.key) : .windowOrNone, source: chosen ? .mouse : .programmatic)
-            if window.firstResponder !== window { window.makeFirstResponder(nil) }
+            if window.firstResponder !== window { FocusRoute(.system, "a child page window became key").moveKeyboard(in: window, to: nil) }
         }
     }
 
@@ -427,6 +431,7 @@ final class FocusEffectApplier: FocusEffectApplying {
         if FileExplorerService.hasKeyboard(controller.window) { next.insert(.fileExplorerFocused) }
         // The Files tree follows the focused terminal's folder.
         services.fileExplorers.focusChanged(in: controller)
+        services.projectActions.focusChanged()
         if registry.context != next { registry.context = next }
     }
 
@@ -434,6 +439,8 @@ final class FocusEffectApplier: FocusEffectApplying {
 
     /// The CEF page this window focused, for `debug.focus`.
     var focusedChildWindowPageID: String? { (pageFocus.page as? any BrowserTab)?.id.rawValue }
+    /// Tests: a click into this window returned the keys while the page stayed focused.
+    func noteOwnerClickReturnedKeys() { pageFocus.noteClickReturnedKeys() }
 
     /// The tab whose docked DevTools this window focused, for `debug.focus`.
     var focusedDevToolsTabID: String? { (focusedDevTools as? any BrowserTab)?.id.rawValue }

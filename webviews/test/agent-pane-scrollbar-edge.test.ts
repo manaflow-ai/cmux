@@ -6,6 +6,7 @@ import { mkdir } from "node:fs/promises";
 import { chromium, type Browser, type Page } from "playwright";
 import { papercutPane } from "./support/papercutChat";
 import { requireBrowserLane } from "./support/requireBrowserLane";
+import { SESSION_INFO, SESSION_INFO_TOGGLE } from "../src/agent-session/acpmux/session-info/sessionInfoSelectors";
 
 await requireBrowserLane("agent-pane-scrollbar-edge.test.ts", async () => {
   setDefaultTimeout(180_000);
@@ -35,8 +36,8 @@ await requireBrowserLane("agent-pane-scrollbar-edge.test.ts", async () => {
             actions.configureQuickActions(tools ? undefined : { quickActions: [] });
             window.cmuxAcpmuxBridge?.applyHeaderState?.({ inspector: true, version: 2 });
           }, tools);
-          const toggle = page.locator("button.acpmux-session-info-toggle");
-          const panel = page.locator("aside.acpmux-session-info");
+          const toggle = page.locator(SESSION_INFO_TOGGLE);
+          const panel = page.locator(SESSION_INFO);
           await toggle.waitFor();
           if ((await toggle.getAttribute("aria-pressed")) !== "true") await toggle.click();
           await page.locator('.acpmux-session-info[data-presence="shown"]').waitFor();
@@ -45,15 +46,17 @@ await requireBrowserLane("agent-pane-scrollbar-edge.test.ts", async () => {
             const rect = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
             const pane = rect(".acpmux-main");
             const scroll = rect(".acpmux-scroll");
-            const row = rect(".acpmux-row");
+            const row = rect(".acpmux-row:not(.acpmux-user)");
             // The composer's card: its wrapper keeps the chat's whole width and pads the column's
-            // insets, which differ left and right while Session Info moves the column aside.
+            // insets, which differ left and right while Session Info moves the column aside. Rows
+            // start on its + glyph and keep its right edge (#50920).
             const composer = rect(".acpmux-composer-box");
+            const plus = rect(".acpmux-composer-box .acpmux-picker-button svg");
             const scrollNode = document.querySelector<HTMLElement>(".acpmux-scroll")!;
             const thumb = getComputedStyle(scrollNode, "::-webkit-scrollbar-thumb");
             return {
               rightInset: pane.right - scroll.right,
-              columnOffset: Math.abs((row.left + row.right - composer.left - composer.right) / 2),
+              columnOffset: Math.max(Math.abs(row.left - plus.left), Math.abs(row.right - composer.right)),
               overflow: scrollNode.scrollHeight - scrollNode.clientHeight,
               scrollbarWidth: parseFloat(getComputedStyle(scrollNode, "::-webkit-scrollbar").width),
               thumbInk: thumb.backgroundColor,
