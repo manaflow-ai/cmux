@@ -55,7 +55,9 @@ jobs:
           PRODUCT_TEAM: ${{ vars.CMUX_JOURNEY_PRODUCT_TEAM }}
           PR_BODY: ${{ github.event.pull_request.body }}
           # Only a body with the real-chat line passes the repository's Claude login (cloud-journey-prod's fallback).
-          CLAUDE_CODE_OAUTH_TOKEN: "${{ contains(github.event.pull_request.body, 'wake-echo-chat: real') && (secrets.CMUX_JOURNEY_CLAUDE_CODE_OAUTH_TOKEN || secrets.CLAUDE_CODE_OAUTH_TOKEN) || '' }}"
+          CLAUDE_CODE_OAUTH_TOKEN: "${{ contains(github.event.pull_request.body, 'wake-echo-chat: real') && secrets.CMUX_JOURNEY_CLAUDE_CODE_OAUTH_TOKEN || '' }}"
+          # The repository's login as the next slot, not only when the journey's is unset (run 46351238619: 1 slot, spent).
+          CLAUDE_CODE_OAUTH_TOKEN_FALLBACK: "${{ contains(github.event.pull_request.body, 'wake-echo-chat: real') && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}"
           # The journey's login pool (claude-login-pool.ts): a spent slot (HTTP 429, run 46344817385) moves to the next.
           CMUX_JOURNEY_CLAUDE_OAUTH_POOL: "${{ contains(github.event.pull_request.body, 'wake-echo-chat: real') && secrets.CMUX_JOURNEY_CLAUDE_OAUTH_POOL || '' }}"
         run: |
