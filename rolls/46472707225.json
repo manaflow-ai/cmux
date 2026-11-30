@@ -1,0 +1,72 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46472707225",
+  "recorded_at": "2026-11-30T17:39:23Z",
+  "reason": "cmux-tui 763917b69462 changes the image's cmux-tui (pinned c40af75eecc9)",
+  "dry_run": false,
+  "cmux_tui": "763917b6946256ea45b55b34de6fad7680c3fec8",
+  "fixes": [
+    {
+      "sha": "da02a04768f8a7b3adcf7ea048f85180d3a4b4c0",
+      "mergedAt": "2026-11-30T16:45:04Z",
+      "subject": "Window membership: move show/claim/move/open rules to Rust (step A) (#69465)"
+    },
+    {
+      "sha": "7f734e59e5fc9b1fecf604a4cd9e41fc0614b09c",
+      "mergedAt": "2026-11-30T16:42:06Z",
+      "subject": "acpmux wire lockstep: list replySlot, abiMin, machine; regen wire manifests (#69418)"
+    },
+    {
+      "sha": "55448bae4e43699cd6dd37f31e8498025895e7bf",
+      "mergedAt": "2026-11-30T16:38:28Z",
+      "subject": "cmux-tui: restore journey test for relaunch and crash (#69668)"
+    },
+    {
+      "sha": "c925d8ec8955732fdc68a65722950d4a32f1b940",
+      "mergedAt": "2026-11-30T16:37:09Z",
+      "subject": "App hybrid Cloud send passes --turn-end for attached sends (flagged) (#64369)"
+    },
+    {
+      "sha": "cb2ff5b676dbee570ff6c0fc0cd5de7bb491ab4e",
+      "mergedAt": "2026-11-30T16:37:00Z",
+      "subject": "machine agents: a joined host's team route reads as signed in (#69111)"
+    },
+    {
+      "sha": "2a9dd8ab791a9cb299622d412413d4a600a2aaa7",
+      "mergedAt": "2026-11-30T16:26:16Z",
+      "subject": "CmuxNextDaemon: generate the Cloud conversation and conversation-run requests from sdk-schema.json (#69701)"
+    },
+    {
+      "sha": "a0774e1056bed1923f98786b7d9b187bbe522eef",
+      "mergedAt": "2026-11-30T16:22:10Z",
+      "subject": "projection: sync status counts gitignored files apart (ignored_bytes) (#69340)"
+    },
+    {
+      "sha": "a61f342be1744ab4ac103bd19459121f0316d373",
+      "mergedAt": "2026-11-30T16:19:46Z",
+      "subject": "cmux-remote: a refused relay ticket or grant names its code and retries with a fresh pair (#69748)"
+    },
+    {
+      "sha": "c9c068352277ea53d82032e0ae40767a4d63210e",
+      "mergedAt": "2026-11-30T16:19:36Z",
+      "subject": "acpmux: a subagent retry its chat answered and left stopped is not asked again (#69860)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-11-30T17:39:23Z",
+    "snapshot_id": "sh-d0ac06fd6ef44aceba10cd982bb2f862",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46472707225): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "d1bba64589e6ef7269d744506f800b2daf30bff2",
+    "image": "cloud-native-auto-763917b6-46472707225-1",
+    "revision": "ci-46472707225-1",
+    "at": "2026-11-30T17:39:23Z"
+  },
+  "rolled_back": false
+}
