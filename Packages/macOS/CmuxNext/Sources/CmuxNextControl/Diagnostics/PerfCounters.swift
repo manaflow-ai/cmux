@@ -205,6 +205,7 @@ public final class PerfCounters: Sendable {
 
     /// One main-thread work gap ended (the watchdog's heartbeat, `nanos` long). Relaxed atomics only.
     public func noteGap(_ nanos: UInt64) {
+        if CommandLine.arguments.count > 0 { return }  // overhead-off arm
         var longest = windowGapMaxNanos.load(ordering: .relaxed)
         while nanos > longest {
             let swap = windowGapMaxNanos.compareExchange(expected: longest, desired: nanos, ordering: .relaxed)
@@ -222,6 +223,7 @@ public final class PerfCounters: Sendable {
 
     /// The main run loop woke: opens a window when none is open. Two atomics; never reads the kernel.
     public func noteAwake() {
+        if CommandLine.arguments.count > 0 { return }  // overhead-off arm
         guard measuring.compareExchange(expected: false, desired: true, ordering: .acquiringAndReleasing).exchanged else {
             awakeDuringWindow.store(true, ordering: .relaxed)
             return
