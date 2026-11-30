@@ -181,7 +181,7 @@ fn session_ids(params: &Value) -> Vec<String> {
 
 fn capped(bytes: &[u8]) -> String {
     let cut = bytes.len().min(MAX_OUTPUT);
-    String::from_utf8_lossy(&bytes[..cut]).into_owned()
+    String::from_utf8_lossy(bytes.get(..cut).unwrap_or(bytes)).into_owned()
 }
 
 /// `gh ARGS` with the daemon's GitHub env removed and the caller's put in its place.
