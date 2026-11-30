@@ -106,10 +106,15 @@ public struct DaemonLanePolicy: Sendable {
     /// `.delete`) or place a workspace (`workspace.place`): cmux-mobile-host confirms
     /// those against the Mac's state, so this lane refuses them
     /// (`needsOwnershipCheck`); a new group (`workspace_group.create`) names
-    /// no existing object.
+    /// no existing object. `sidebar.get` reads the sidebar document; Pin and
+    /// Unpin (`sidebar.pin`, `.unpin`) name one document workspace item that
+    /// cmux-mobile-host confirms is this session's, so this lane refuses them too.
     static let allowedResourceOperations: [String: Set<String>] = [
         "notification.clear": ["machine", "session"],
         "sidebar_layout.get": ["machine", "session"],
+        "sidebar.get": ["machine", "session"],
+        "sidebar.pin": ["machine", "session", "items"],
+        "sidebar.unpin": ["machine", "session", "items"],
         "sidebar_layout.update": ["machine", "session", "op"],
         "workspace_group.create": ["machine", "session", "name", "color", "room"],
         "workspace_group.update": ["machine", "session", "workspace_group", "name", "color", "collapsed"],
@@ -338,7 +343,8 @@ public struct DaemonLanePolicy: Sendable {
     /// workspace tile). This lane has no such check, so it refuses them.
     static func needsOwnershipCheck(_ object: [String: Any]) -> Bool {
         if object["cmd"] as? String == "set-personal-workspace" { return true }
-        return ["sidebar_layout.update", "workspace_group.update", "workspace_group.delete", "workspace.place"]
+        return ["sidebar_layout.update", "sidebar.pin", "sidebar.unpin", "workspace_group.update", "workspace_group.delete",
+                "workspace.place"]
             .contains(object["operation"] as? String ?? "")
     }
 
@@ -371,7 +377,7 @@ public struct DaemonLanePolicy: Sendable {
             guard let value = params.first(where: { $0.key == key })?.value, value as? String != "current" else { continue }
             return "\(key) must be current"
         }
-        if operation != "sidebar_layout.get" {
+        if operation != "sidebar_layout.get" && operation != "sidebar.get" {
             let key = object["idempotency_key"] as? String ?? ""
             guard (1...128).contains(key.utf8.count), !key.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) else {
                 return "\(operation) needs an idempotency_key"
@@ -384,6 +390,11 @@ public struct DaemonLanePolicy: Sendable {
             guard let op = params["op"] as? [String: Any], op.count == 2, op["kind"] as? String == "item.remove",
                   let id = op["id"] as? String, mintedItem(id) else {
                 return "a phone may only unpin a workspace from the sidebar"
+            }
+        }
+        if operation == "sidebar.pin" || operation == "sidebar.unpin" {
+            guard let items = params["items"] as? [Any], items.count == 1, let item = items[0] as? String, documentWorkspaceItem(item) else {
+                return "\(operation) takes exactly one workspace item from a phone"
             }
         }
         return nil
@@ -433,6 +444,19 @@ public struct DaemonLanePolicy: Sendable {
             }
         }
         return nil
+    }
+
+    /// `itm_w_<session uuid>_ws_<hex>` (policy.rs `document_item_parts`): a lowercase
+    /// 36-character session uuid and 1 to 64 lowercase hex digits.
+    static func documentWorkspaceItem(_ id: String) -> Bool {
+        guard id.hasPrefix("itm_w_") else { return false }
+        let rest = id.dropFirst(6)
+        guard let range = rest.range(of: "_ws_") else { return false }
+        let session = rest[..<range.lowerBound].utf8
+        let workspace = rest[range.upperBound...].utf8
+        let lowerHex: (UInt8) -> Bool = { ($0 >= 0x30 && $0 <= 0x39) || ($0 >= 0x61 && $0 <= 0x66) }
+        return session.count == 36 && session.allSatisfy { $0 == 0x2D || lowerHex($0) }
+            && (1...64).contains(workspace.count) && workspace.allSatisfy(lowerHex)
     }
 
     /// `itm_` and 16 characters of `a-z2-7` (`LayoutItemID.mint()`), never a built-in item.

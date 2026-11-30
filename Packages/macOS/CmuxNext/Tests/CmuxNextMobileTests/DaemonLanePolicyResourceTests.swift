@@ -23,6 +23,7 @@ struct DaemonLanePolicyResourceTests {
         for request in [
             resource("notification.clear", current, key: "cmux-next-ios-notification-clear-1"),
             resource("sidebar_layout.get", current),
+            resource("sidebar.get", current),
         ] {
             guard case .rewrite(let sent) = policy.evaluate(request) else {
                 Issue.record("refused \(String(decoding: request, as: UTF8.self))")
@@ -42,6 +43,28 @@ struct DaemonLanePolicyResourceTests {
                                                    "workspace_key": "k", "index": 3])) else {
             Issue.record("forwarded set-personal-workspace")
             return
+        }
+        let item = "itm_w_0123abcd-0123-4567-89ab-0123456789ab_ws_0a1b2c"
+        for operation in ["sidebar.pin", "sidebar.unpin"] {
+            let pin = resource(operation, current.merging(["items": [item]]) { a, _ in a }, key: "cmux-next-ios-pin-1")
+            guard case .refuse = policy.evaluate(pin) else { Issue.record("forwarded \(operation)"); return }
+        }
+    }
+
+    /// Pin and Unpin name exactly one document workspace item (policy.rs `resource_params`).
+    @Test func pinTakesOneDocumentWorkspaceItem() {
+        let item = "itm_w_0123abcd-0123-4567-89ab-0123456789ab_ws_0a1b2c"
+        #expect(DaemonLanePolicy.documentWorkspaceItem(item))
+        for bad in ["itm_abcdefgh234567ab", "itm_w_0123ABCD-0123-4567-89ab-0123456789ab_ws_0a1b2c",
+                    "itm_w_0123abcd-0123-4567-89ab-0123456789ab_ws_", "itm_w_short_ws_0a", "itm_w_ws_0a", "itm_w__ws_0a"] {
+            #expect(!DaemonLanePolicy.documentWorkspaceItem(bad), "\(bad)")
+        }
+        for items: [Any] in [[], [item, item], [1]] {
+            let request = resource("sidebar.pin", current.merging(["items": items]) { a, _ in a }, key: "k")
+            guard case .refuse(let answer) = policy.evaluate(request) else { Issue.record("forwarded \(items)"); continue }
+            let object = try? JSONSerialization.jsonObject(with: answer) as? [String: Any]
+            let message = (object?["error"] as? [String: Any])?["message"] as? String
+            #expect(message?.contains("exactly one workspace item") == true, "\(message ?? "")")
         }
     }
 
