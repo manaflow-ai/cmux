@@ -14,7 +14,7 @@ def _class(pat: str, i: int):
     if k < len(pat) and pat[k] == "]":
         k += 1
     while k < len(pat) and pat[k] != "]":
-        k += 1
+        k += 2 if pat[k] == "\\" else 1
     if k >= len(pat):
         return None
     raw, m = pat[start:k], []
@@ -93,12 +93,12 @@ def _tr(pat: str, seg_start: bool) -> str:
 def translate(pattern: str) -> str:
     """Regex source that matches a whole path when used with re.fullmatch."""
     dir_only = pattern.endswith("/") and len(pattern) > 1
-    if dir_only:
-        pattern = pattern[:-1]
     if pattern.startswith("/"):
         pattern = pattern[1:]
     elif "/" not in pattern:
         pattern = "**/" + pattern
+    if dir_only:
+        pattern = pattern[:-1]
     return _tr(pattern, True) + ("/.+" if dir_only else "")
 
 
