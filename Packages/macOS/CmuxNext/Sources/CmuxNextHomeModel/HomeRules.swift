@@ -1,4 +1,5 @@
 internal import CCmuxHomeFFI
+internal import CmuxHomeCore
 internal import CmuxNextCompat
 internal import Foundation
 
@@ -38,6 +39,12 @@ public nonisolated struct HomeRules {
             throw HomeRulesError(op: op, code: .decode, detail: "reply is not UTF-8")
         }
         return text
+    }
+
+    /// Makes CmuxHomeCore's chat rules (``HomeChatRules``: thought headlines, the Chiefs that answer)
+    /// ask this library: once, at launch.
+    public static func installChatRules() {
+        HomeChatRules.install { op, json in try callJSON(op, json) }
     }
 
     /// `CMUX_HOME_ABI_VERSION` of the linked library.

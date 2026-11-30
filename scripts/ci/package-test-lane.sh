@@ -987,6 +987,11 @@ run_suite() {
   if [ "$suite_package" = cmux-next-ios/CmuxMobileKit ] && [ "$lane_os" != Linux ]; then
     ensure_mobile_link_ffi
   fi
+  # CmuxHomeCore's chat rules are Rust (HomeChatRules); swift test asks cmux-home-rules-call.
+  if [ -z "${CMUX_HOME_RULES_CALL:-}" ] && grep -rqs 'CmuxHomeCore' "$suite_package/Package.swift" "$suite_package/Package.resolved"; then
+    if CMUX_HOME_RULES_CALL="$(bash scripts/ci/home-rules-call.sh)"; then export CMUX_HOME_RULES_CALL; else
+      echo "::warning title=cmux-home-rules-call::not built; HomeChatRules tests fail" >&2; fi
+  fi
   # CMUX_SWIFT_SUITE_CONFIGURATION=release builds the suites optimized (measurements of what the
   # user runs); @testable imports then need -enable-testing. The default stays debug.
   local configuration=(-c "${CMUX_SWIFT_SUITE_CONFIGURATION:-debug}" ${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"}

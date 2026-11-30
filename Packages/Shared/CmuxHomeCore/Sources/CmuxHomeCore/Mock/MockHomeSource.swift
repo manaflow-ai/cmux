@@ -862,7 +862,8 @@ public actor MockHomeSource: HomeSource {
         for case .text(_, let mentions) in parts { mentioned.formUnion(mentions.map(\.participant)) }
         let repliedTo = answering.flatMap { id in stored[conversation]?.first { $0.id == id }?.author }
         let policy = summary.chiefReplies ?? .default
-        let ids = policy.responders(among: summary.participants, author: me.id, mentioned: mentioned, repliedTo: repliedTo)
+        let ids = HomeChatRules.chiefResponders(policy, among: summary.participants, author: me.id, mentioned: mentioned,
+                                                repliedTo: repliedTo)
         let responders = ids.compactMap { id in summary.participants.first { $0.id == id } }
         guard !responders.isEmpty else { return }
         let delay = options.replyDelay

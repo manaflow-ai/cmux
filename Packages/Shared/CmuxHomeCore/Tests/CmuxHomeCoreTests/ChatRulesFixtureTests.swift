@@ -2,8 +2,8 @@ import Foundation
 import Testing
 @testable import CmuxHomeCore
 
-/// schemas/home-chat/fixtures.json against the Swift rules: the cases cmux-home-rules' `chat` area
-/// (and the phones' `home_json`) replay in Rust, so the two cannot drift before the Swift goes
+/// schemas/home-chat/fixtures.json through ``HomeChatRules``: the Swift requests the Mac and the phones
+/// send reach cmux-home-rules' `chat` area in the shape its own fixture tests replay
 /// (plans/cmux-next/mobile-rust-core.md, slice 2).
 @Suite struct ChatRulesFixtureTests {
     struct Fixtures: Decodable {
@@ -35,7 +35,7 @@ import Testing
         let cases = try Self.fixtures().thoughtHeadline
         #expect(cases.count > 20)
         for item in cases {
-            #expect(item.text.thoughtHeadline == item.headline, "\(item.name)")
+            #expect(HomeChatRules.thoughtHeadline(item.text) == item.headline, "\(item.name)")
         }
     }
 
@@ -44,8 +44,8 @@ import Testing
         #expect(cases.count > 10)
         for item in cases {
             let request = item.request
-            let got = request.policy.responders(
-                among: request.participants, author: request.author,
+            let got = HomeChatRules.chiefResponders(
+                request.policy, among: request.participants, author: request.author,
                 mentioned: Set(request.mentioned ?? []), repliedTo: request.repliedTo)
             #expect(got == item.responders, "\(item.name)")
         }

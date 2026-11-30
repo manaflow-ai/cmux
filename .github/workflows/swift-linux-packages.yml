@@ -330,6 +330,13 @@ jobs:
           done < scripts/ci/swift-linux-packages.txt
           [ -n "$MAC_FALLBACK" ] || exit "$status"
 
+      # CmuxHomeCore's chat rules are Rust (HomeChatRules): its tests ask cmux-home-rules-call.
+      - name: Set up pinned Rust (cmux-home-rules-call)
+        if: env.REACHED == '1' && matrix.group == 'mobile-core'
+        uses: ./.github/actions/setup-cmux-tui-rust
+      - name: Build cmux-home-rules-call
+        if: env.REACHED == '1' && matrix.group == 'mobile-core'
+        run: echo "CMUX_HOME_RULES_CALL=$(bash scripts/ci/home-rules-call.sh)" >> "$GITHUB_ENV"
       - name: Build and test
         if: env.REACHED == '1' && matrix.group != 'listed'
         env:
