@@ -7,6 +7,10 @@ public nonisolated struct SiteInfoAgentRowsSetting: Sendable {
     /// Creates the `browser.siteInfo.agentRows` parser.
     public init() {}
 
+    /// The value in the effective settings `root` (``CmuxConfigSnapshot/root``), read live like
+    /// `diagnostics.hangReports`: on only when the key is `true`.
+    public func value(in root: JSONValue) -> Bool { parse(root).0 }
+
     /// Absent is off; a value that is not a bool is off plus a diagnostic.
     func parse(_ root: JSONValue) -> (Bool, SettingsDiagnostic?) {
         guard let value = root.value(at: Self.configPath) else { return (Self.fallback, nil) }

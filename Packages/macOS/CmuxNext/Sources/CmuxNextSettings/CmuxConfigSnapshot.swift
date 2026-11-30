@@ -51,8 +51,6 @@ public struct CmuxConfigSnapshot: Sendable, Equatable {
     public var browserShowBookmarksBar = false
     /// `browser.vimKeys`; on when unset or invalid (``BrowserVimKeysSetting``).
     public var browserVimKeys = BrowserVimKeysSetting.fallback
-    /// `browser.siteInfo.agentRows`; off when unset or invalid (``SiteInfoAgentRowsSetting``).
-    public var browserSiteInfoAgentRows = SiteInfoAgentRowsSetting.fallback
     /// `browser.showLoadingBar`; off when unset.
     public var browserShowLoadingBar = BrowserLoadingBarSetting.fallback
     /// `browser.import.enabled`; on when unset or invalid.
@@ -419,7 +417,6 @@ public struct CmuxConfigSnapshot: Sendable, Equatable {
         snapshot.take(BrowserNewTabPage.parse(root), \.browserNewTabPage)
         snapshot.take(BookmarksBarSetting.parse(root), \.browserShowBookmarksBar)
         snapshot.take(BrowserVimKeysSetting().parse(root), \.browserVimKeys)
-        snapshot.take(SiteInfoAgentRowsSetting().parse(root), \.browserSiteInfoAgentRows)
         snapshot.keyboardStyle = KeyboardStyleSettings.parse(root, diagnostics: &snapshot.diagnostics)
         // The Vim key style turns the browser's vim page keys on too (design/keyboard-style.md).
         if snapshot.keyboardStyle.keyStyle == .vim { snapshot.browserVimKeys = true }
