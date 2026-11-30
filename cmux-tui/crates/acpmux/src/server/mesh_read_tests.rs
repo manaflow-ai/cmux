@@ -2352,8 +2352,10 @@ async fn a_web_connection_without_a_device_hears_no_hub_row_change() {
 
     // The browser does not, and its follow from the watch's cursor lists none.
     let epoch = watched["listEpoch"].clone();
-    let follow =
-        web.request(method::MUX_WATCH, json!({"afterSeq": after, "listEpoch": epoch})).await.unwrap();
+    let follow = web
+        .request(method::MUX_WATCH, json!({"afterSeq": after, "listEpoch": epoch}))
+        .await
+        .unwrap();
     assert_eq!(follow["follow"], true, "{follow}");
     assert!(!follow.to_string().contains(LISTED), "{follow}");
     while let Ok(line) = web.rx.try_recv() {

@@ -147,7 +147,7 @@ async fn a_first_page_reads_a_window_of_the_peers_rows() {
     }
     let most = 20 + super::WINDOW_ROOM;
     for open_only in [false, true] {
-        let window = hub.window(None, most, open_only);
+        let window = hub.window(None, most, open_only, super::Reach::ALL);
         assert_eq!(window.list.rows().len(), most, "the window holds the page and its room");
         assert!(!window.all);
         let first = window.list.rows().first().map(|r| r.session_id().to_owned());

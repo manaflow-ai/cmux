@@ -444,7 +444,7 @@ impl Hub {
         with_tools: bool,
     ) -> Result<(Vec<BuiltRow>, Option<Value>), RpcError> {
         let fields = row_fields(params)?;
-        let (list, Picked { rows: picked, next }) = self.picked_page(params)?;
+        let (list, Picked { rows: picked, next }) = self.picked_page(params, Reach::ALL)?;
         let built = picked
             .iter()
             .filter_map(|&at| list.rows().get(at))
