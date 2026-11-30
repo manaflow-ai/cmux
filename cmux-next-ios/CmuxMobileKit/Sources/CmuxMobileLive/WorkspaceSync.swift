@@ -900,9 +900,11 @@ public final class WorkspaceSync {
     public func listNow() async throws -> DaemonTree {
         guard let client else { throw DaemonReplyError(message: "Not connected") }
         await refresh()
+        guard self.client === client else { throw DaemonReplyError(message: "Not connected") }
         // Events applied before the list may still wait for the frame; the caller reads them now.
+        // After the check: a line that went publishes nothing.
         flushPublication()
-        guard self.client === client, let tree else { throw DaemonReplyError(message: "Not connected") }
+        guard let tree else { throw DaemonReplyError(message: "Not connected") }
         if let lastError { throw DaemonReplyError(message: lastError) }
         return tree
     }
