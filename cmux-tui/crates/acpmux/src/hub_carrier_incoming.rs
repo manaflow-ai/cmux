@@ -103,7 +103,7 @@ impl Incoming {
 
 #[async_trait]
 impl RelayIncoming for Incoming {
-    pub(super) async fn incoming(self: Arc<Self>, link: Box<dyn FrameLink>) {
+    async fn incoming(self: Arc<Self>, link: Box<dyn FrameLink>) {
         self.accept(link, NetworkPeer::Relay).await;
     }
 }
