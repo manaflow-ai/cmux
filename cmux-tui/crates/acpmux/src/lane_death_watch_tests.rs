@@ -273,3 +273,31 @@ fn a_machine_down_within_the_grace_asks_it_to_start() {
     // code before #61428, and the two merged into a red.
     assert_eq!(r, Route::StartHost);
 }
+
+/// The watch read its rows every minute even with none to read (daemon_idle on the fleet,
+/// 2026-11-29: `lane-death-watch` ran at 60 s in a daemon with no peers). With no change, the
+/// rows can only come to read dead when a `lastSeen` or `stuckSince` grace ends: the watch sleeps
+/// until the first of those, and with none it has no deadline at all.
+#[test]
+fn idle_wake_the_watch_sleeps_until_the_first_grace_ends_and_with_none_has_no_deadline() {
+    let watch = Watch::new(MAX_DEATHS).born_at(NOW - 2 * MIN);
+    assert_eq!(watch.next_due([], NOW, GRACE_MS), None, "no rows: nothing can come to read dead");
+    let running = json!({"status": "running"});
+    let gone = json!({"status": "disconnected", "updatedAt": NOW - MIN});
+    let closed = json!({"status": "closed", "stuckSince": NOW - MIN});
+    assert_eq!(watch.next_due([&running, &gone, &closed], NOW, GRACE_MS), None);
+    // Away 1 min (seen after this daemon started): dead at its grace from then.
+    let away = json!({"status": "unreachable", "lastSeen": NOW - MIN});
+    assert_eq!(watch.next_due([&away], NOW, GRACE_MS), Some(NOW - MIN + GRACE_MS));
+    // Away since before this daemon started: its grace counts from the start.
+    let long_away = json!({"status": "unreachable", "lastSeen": NOW - 30 * MIN});
+    assert_eq!(watch.next_due([&long_away], NOW, GRACE_MS), Some(NOW - 2 * MIN + GRACE_MS));
+    // Stuck in seconds, as the rows say it; the first grace to end wins.
+    let stuck = json!({"status": "running", "stuckSince": (NOW - 9 * MIN) / 1000});
+    assert_eq!(watch.next_due([&away, &stuck], NOW, GRACE_MS), Some(NOW - 9 * MIN + GRACE_MS));
+    // Past its grace already: read dead by this pass, so no deadline of its own.
+    let stuck_long = json!({"status": "running", "stuckSince": NOW - 11 * MIN});
+    assert_eq!(watch.next_due([&stuck_long], NOW, GRACE_MS), None);
+    let away_unseen = json!({"status": "unreachable"});
+    assert_eq!(watch.next_due([&away_unseen], NOW, GRACE_MS), None, "never seen: never reads dead");
+}
