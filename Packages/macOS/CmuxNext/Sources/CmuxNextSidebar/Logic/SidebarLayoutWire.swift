@@ -2,343 +2,267 @@ import CmuxNextDesign
 import CoreGraphics
 import Foundation
 
-/// The wire of the layout ops (`cmux_layout_reducer::sidebar_layout_engine` and `sidebar_layout_fold`): the sections,
-/// metrics, options and layout as Rust reads them (camelCase fields, snake_case tags, serde's externally tagged enums).
-/// A workspace carries its row's height (`metrics.height(for: options.rowContent(ws, machine:))`): the row content
-/// rules stay with `WorkspaceRowContent`, so Rust only places rows. A reply's rows come back with what Rust decides of
-/// their content (tree depth, chevron, roll-up), and `SidebarLayoutWire.layout` puts the row content back on them.
+/// The wire of the layout ops (`cmux_layout_reducer::sidebar_layout_engine` and `sidebar_layout_fold`) as plain Codable
+/// structs: the sections, metrics, options and layout as Rust reads them (camelCase fields, snake_case tags, serde's
+/// externally tagged enums). A workspace carries its row's height (`metrics.height(for: options.rowContent(ws,
+/// machine:))`): the row content rules stay with `WorkspaceRowContent`, so Rust only places rows. A reply's rows come
+/// back with what Rust decides of their content (tree depth, chevron, roll-up), and `Layout.rows(content:)` puts the
+/// row content back on them. `Request` is one rule of `sidebar_layout_fold` (`call`: nil when the FFI cannot answer or
+/// the rule declines).
 nonisolated enum SidebarLayoutWire {
-    // MARK: - Encoding
+    struct Tag: CodingKey, ExpressibleByStringLiteral {
+        var stringValue: String
+        var intValue: Int? { nil }
+        init(stringValue: String) { self.stringValue = stringValue }
+        init?(intValue: Int) { nil }
+        init(stringLiteral value: String) { stringValue = value }
+    }
 
-    static func sectionID(_ id: SectionID) -> JSONValue {
-        switch id {
-        case .pinned: .string("pinned")
-        case let .machine(machine): .object(["machine": .string(machine.rawValue)])
-        case let .custom(custom): .object(["custom": .string(custom)])
+    struct Request: Encodable {
+        var rule: String, layout: Layout, metrics: SidebarLayoutMetrics, options: Options
+        var group: Group? = nil, collapsed: Bool? = nil, section: Section? = nil
+        var insertion: Change? = nil, removal: Change? = nil, pending: [Int]? = nil, keycaps: Bool? = nil
+    }
+
+    struct Change: Encodable { var section: Section, node: Int, workspace: Workspace? }
+
+    static func call(_ request: Request) -> Layout? {
+        RustSidebarClient.call("sidebar_layout_fold", request, as: Layout?.self) ?? nil
+    }
+
+    struct Layout: Codable {
+        var rows: [Row], totalHeight: CGFloat, gapY: CGFloat?, gapHeight, gapShift, rowSpacing: CGFloat
+        var pinnedChatsY, earlierChatsY: CGFloat?
+
+        init(_ l: SidebarLayout, rows: some Collection<SidebarRow>) {
+            (self.rows, totalHeight, gapY, gapHeight, gapShift) = (rows.map(Row.init), l.totalHeight, l.gapY, l.gapHeight, l.gapShift)
+            (rowSpacing, pinnedChatsY, earlierChatsY) = (l.rowSpacing, l.pinnedChatsY, l.earlierChatsY)
         }
+
+        func rows(content: (WorkspaceID) -> WorkspaceRowContent?) -> [SidebarRow] { rows.map { $0.row(content) } }
     }
 
-    static func section(_ s: SidebarSection, metrics m: SidebarLayoutMetrics, options o: SidebarLayoutOptions) -> JSONValue {
-        let kind: JSONValue = switch s.kind {
-        case .pinned: .string("pinned")
-        case let .machine(machine): .object(["machine": .object(["id": .string(machine.id.rawValue), "kind": .string(machine.kind.rawValue)])])
-        case let .custom(custom): .object(["custom": .string(custom.id)])
+    struct Row: Codable {
+        struct Content: Codable { var treeDepth: Int, treeFold: SidebarTreeFold?, rollUp: SidebarTreeRollUp? }
+        var key: SidebarRowKey, y, height: CGFloat, section: SectionID, group: String?, siblingIndex: Int, parentIndex: Int?
+        var isLastInGroup, isCollapsed: Bool, childCount: Int, groupColor: GroupColor?, titlesProjects: Bool, depth: Int
+        var standsForGroup: Bool, content: Content?
+
+        init(_ r: SidebarRow) {
+            (key, y, height, section, group, siblingIndex) = (r.key, r.y, r.height, r.section, r.group?.rawValue, r.siblingIndex)
+            (parentIndex, isLastInGroup, isCollapsed, childCount, groupColor) = (r.parentIndex, r.isLastInGroup, r.isCollapsed, r.childCount, r.groupColor)
+            (titlesProjects, depth, standsForGroup) = (r.titlesProjects, r.depth, r.standsForGroup)
+            content = r.content.map { Content(treeDepth: $0.treeDepth, treeFold: $0.treeFold, rollUp: $0.rollUp) }
         }
-        let label = SidebarLayout.machineLabel(s, options: o)
-        return .object([
-            "kind": kind, "isCollapsed": .bool(s.isCollapsed), "isHostGroup": .bool(s.isHostGroup),
-            "drawsAsGroup": .bool(s.drawsAsGroup),
-            "nodes": .array(s.nodes.map { node(_: $0, machine: label, metrics: m, options: o) }),
-        ])
-    }
 
-    static func node(_ n: SidebarNode, machine: String?, metrics m: SidebarLayoutMetrics, options o: SidebarLayoutOptions) -> JSONValue {
-        switch n {
-        case let .workspace(ws): .object(["workspace": workspace(ws, machine: machine, metrics: m, options: o)])
-        case let .group(g): .object(["group": group(g, machine: machine, metrics: m, options: o)])
-        case let .item(item): .object(["item": self.item(item)])
-        }
-    }
-
-    static func item(_ item: SidebarListItem) -> JSONValue {
-        .object(["id": .string(item.id), "archived": .bool(item.isArchived)])
-    }
-
-    static func group(_ g: SidebarGroup, machine: String?, metrics m: SidebarLayoutMetrics, options o: SidebarLayoutOptions) -> JSONValue {
-        var fields: [String: JSONValue] = [
-            "id": .string(g.id.rawValue), "name": .string(g.name), "color": .string(g.color.rawValue),
-            "isCollapsed": .bool(g.isCollapsed),
-            "workspaces": .array(g.workspaces.map { workspace($0, machine: machine, metrics: m, options: o) }),
-            "items": .array(g.items.map { entry in
-                var item: [String: JSONValue] = ["item": self.item(entry.item)]
-                if let after = entry.after { item["after"] = .string(after.rawValue) }
-                return .object(item)
-            }),
-            "depth": .number(Double(g.depth)), "isArchived": .bool(g.isArchived),
-        ]
-        if let parent = g.parent { fields["parent"] = .string(parent.rawValue) }
-        return .object(fields)
-    }
-
-    /// `ws` with its row's height under `o` (`m` already resolved for `o`).
-    static func workspace(_ ws: SidebarWorkspace, machine: String?, metrics m: SidebarLayoutMetrics, options o: SidebarLayoutOptions) -> JSONValue {
-        let content = o.rowContent(ws, machine: machine)
-        let lane = o.sessionTree?.states[ws.id]
-        var fields: [String: JSONValue] = [
-            "id": .string(ws.id.rawValue), "title": .string(ws.title), "done": .bool(ws.taskStatus == .done),
-            "archived": .bool(ws.isArchived), "needsYou": .bool(ws.agentChip == .needsYou),
-            "statusSection": .string(statusSection(o.grouping.section(ws))),
-            "agentState": .string(agentState(SidebarAgentState.of(ws, lane: lane))),
-            "height": .number(Double(m.height(for: content))),
-            "machineId": .string(ws.machineID.rawValue),
-        ]
-        if let activity = ws.rowAge { fields["lastActivity"] = .number(activity.timeIntervalSince1970) }
-        if let folder = ws.folder { fields["folder"] = .string(folder) }
-        if let fold = content.treeFold { fields["treeFold"] = .string(treeFold(fold)) }
-        return .object(fields)
-    }
-
-    static func metrics(_ m: SidebarLayoutMetrics) -> JSONValue {
-        .object([
-            "topPadding": .number(Double(m.topPadding)), "bottomPadding": .number(Double(m.bottomPadding)),
-            "sectionHeaderHeight": .number(Double(m.sectionHeaderHeight)), "sectionSpacing": .number(Double(m.sectionSpacing)),
-            "rowHeight": .number(Double(m.rowHeight)), "rowHeightWithSubtitle": .number(Double(m.rowHeightWithSubtitle)),
-            "rowSpacing": .number(Double(m.rowSpacing)), "emptySectionHeight": .number(Double(m.emptySectionHeight)),
-            "twoLineRows": .bool(m.twoLineRows),
-        ])
-    }
-
-    static func options(_ o: SidebarLayoutOptions) -> JSONValue {
-        func ids(_ set: Set<WorkspaceID>) -> JSONValue { .array(set.map { .string($0.rawValue) }) }
-        func strings(_ set: Set<String>) -> JSONValue { .array(set.map { .string($0) }) }
-        var fields: [String: JSONValue] = [
-            "excludedWorkspaces": ids(o.excludedWorkspaces),
-            "blockHeights": .object(o.blockHeights.mapValues { .number(Double($0)) }),
-            "collapsedDocSections": strings(o.collapsedDocSections), "emptyDocSections": strings(o.emptyDocSections),
-            "showEmptyPinned": .bool(o.showEmptyPinned), "gapHeight": .number(Double(o.gapHeight)),
-            "showsSoleMachineHeader": .bool(o.showsSoleMachineHeader), "flattensMachines": .bool(o.flattensMachines),
-            "revealedWorkspaces": .object(Dictionary(uniqueKeysWithValues: o.revealedWorkspaces.map { ($0.key.rawValue, ids($0.value)) })),
-            "expanded": .bool(o.expanded), "workspacesAsTabs": .bool(o.workspacesAsTabs), "hidesWorkspaces": .bool(o.hidesWorkspaces),
-            "grouping": .object([
-                "by": .string(o.grouping.by.rawValue), "byStatus": .bool(o.grouping.byStatus),
-                "collapsed": .array(o.grouping.collapsed.map { .string(statusSection($0)) }),
-            ]),
-            "foldsDone": .bool(o.foldsDone), "settled": ids(o.settled), "foldsArchived": .bool(o.foldsArchived),
-            "archiveSection": .bool(o.archiveSection), "openDoneFolds": .array(o.openDoneFolds.map(foldID)),
-            "rowLimit": .number(Double(o.rowLimit)), "openShowMore": .array(o.openShowMore.map(foldID)),
-        ]
-        if let group = o.excludedGroup { fields["excludedGroup"] = .string(group.rawValue) }
-        if let item = o.excludedItem { fields["excludedItem"] = .string(item) }
-        if let matches = o.filterMatches { fields["filterMatches"] = ids(matches) }
-        if let gap = o.gap { fields["gap"] = self.gap(gap) }
-        if let active = o.activeWorkspaceID { fields["activeWorkspaceId"] = .string(active.rawValue) }
-        if let tree = o.sessionTree {
-            fields["sessionTree"] = .object([
-                "parents": .object(Dictionary(uniqueKeysWithValues: tree.parents.map { ($0.key.rawValue, .string($0.value.rawValue)) })),
-                "collapsed": ids(tree.collapsed), "opened": ids(tree.opened), "foldsDeep": .bool(tree.foldsDeep),
-                "hidesStarted": .bool(tree.hidesStarted), "keeps": ids(tree.keeps),
-            ])
-        }
-        if let history = o.chatHistory {
-            fields["chatHistory"] = .object([
-                "pinned": .number(Double(history.pinned.count)), "hasEarlier": .bool(history.hasEarlier),
-                "earlierFolded": .bool(history.earlierFolded), "earlier": .number(Double(history.earlier.count)),
-                "hasMore": .bool(history.hasMore), "showsLoading": .bool(history.showsLoading),
-            ])
-        }
-        return .object(fields)
-    }
-
-    static func gap(_ gap: DropPosition) -> JSONValue {
-        var fields: [String: JSONValue] = ["section": sectionID(gap.section), "index": .number(Double(gap.index))]
-        if let group = gap.group { fields["group"] = .string(group.rawValue) }
-        return .object(fields)
-    }
-
-    static func foldID(_ id: SidebarDoneFoldID) -> JSONValue {
-        let kind = switch id.kind {
-        case .done: "done"
-        case .settled: "settled"
-        case .archived: "archived"
-        case .projects: "projects"
-        }
-        var fields: [String: JSONValue] = ["section": sectionID(id.section), "kind": .string(kind)]
-        if let group = id.group { fields["group"] = .string(group.rawValue) }
-        if let folder = id.folder { fields["folder"] = .string(folder) }
-        return .object(fields)
-    }
-
-    static func key(_ key: SidebarRowKey) -> JSONValue {
-        switch key {
-        case let .section(id): .object(["section": sectionID(id)])
-        case let .group(id): .object(["group": .string(id.rawValue)])
-        case let .workspace(id): .object(["workspace": .string(id.rawValue)])
-        case let .emptySection(id): .object(["empty_section": sectionID(id)])
-        case let .emptyGroup(id): .object(["empty_group": .string(id.rawValue)])
-        case let .folder(id, folder): .object(["folder": .array([sectionID(id), .string(folder)])])
-        case let .status(status): .object(["status": .string(statusSection(status))])
-        case let .item(id): .object(["item": .string(id)])
-        case let .block(id): .object(["block": .string(id)])
-        case let .doneFold(id): .object(["done_fold": foldID(id)])
-        case let .showMore(id): .object(["show_more": foldID(id)])
-        case let .listHeader(header): .object(["list_header": .string(header.rawValue)])
-        }
-    }
-
-    static func layout(_ l: SidebarLayout) -> JSONValue {
-        func optional(_ v: CGFloat?) -> JSONValue { v.map { .number(Double($0)) } ?? .null }
-        return .object([
-            "rows": .array(l.rows.map(row)), "totalHeight": .number(Double(l.totalHeight)), "gapY": optional(l.gapY),
-            "gapHeight": .number(Double(l.gapHeight)), "gapShift": .number(Double(l.gapShift)),
-            "rowSpacing": .number(Double(l.rowSpacing)), "pinnedChatsY": optional(l.pinnedChatsY),
-            "earlierChatsY": optional(l.earlierChatsY),
-        ])
-    }
-
-    static func row(_ r: SidebarRow) -> JSONValue {
-        let content: JSONValue = r.content.map { c in
-            var fields: [String: JSONValue] = ["treeDepth": .number(Double(c.treeDepth)), "treeFold": c.treeFold.map { .string(treeFold($0)) } ?? .null]
-            fields["rollUp"] = c.rollUp.map { u in
-                .object(["blocked": .number(Double(u.blocked)), "failed": .number(Double(u.failed)), "running": .number(Double(u.running)),
-                         "unread": .number(Double(u.unread)), "total": .number(Double(u.total))])
-            } ?? .null
-            return .object(fields)
-        } ?? .null
-        return .object([
-            "key": key(r.key), "y": .number(Double(r.y)), "height": .number(Double(r.height)), "section": sectionID(r.section),
-            "group": r.group.map { .string($0.rawValue) } ?? .null, "siblingIndex": .number(Double(r.siblingIndex)),
-            "parentIndex": r.parentIndex.map { .number(Double($0)) } ?? .null, "isLastInGroup": .bool(r.isLastInGroup),
-            "isCollapsed": .bool(r.isCollapsed), "childCount": .number(Double(r.childCount)),
-            "groupColor": r.groupColor.map { .string($0.rawValue) } ?? .null, "titlesProjects": .bool(r.titlesProjects),
-            "depth": .number(Double(r.depth)), "standsForGroup": .bool(r.standsForGroup), "content": content,
-        ])
-    }
-
-    static func statusSection(_ s: SidebarStatusSection) -> String {
-        switch s {
-        case .needsYou: "needs_you"
-        case .done: "done"
-        case .failed: "failed"
-        case .ciFailing: "ci_failing"
-        case .working: "working"
-        case .idle: "idle"
-        }
-    }
-
-    static func agentState(_ s: SidebarAgentState) -> String {
-        switch s {
-        case .idle: "idle"
-        case .finishedUnread: "finished_unread"
-        case .running: "running"
-        case .failed: "failed"
-        case .blocked: "blocked"
-        }
-    }
-
-    static func treeFold(_ f: SidebarTreeFold) -> String {
-        switch f {
-        case .expanded: "expanded"
-        case .collapsed: "collapsed"
-        }
-    }
-
-    // MARK: - Decoding
-
-    /// A reply's layout as rows: each workspace row keeps the content `old` drew for it when Rust left its tree
-    /// fields as they were, else takes `content(id)` (nil: a plain row) with Rust's tree fields.
-    static func layout(_ value: JSONValue, old: SidebarLayout,
-                       content: (WorkspaceID) -> WorkspaceRowContent?) -> SidebarLayout? {
-        guard case let .object(l) = value, case let .array(rawRows) = l["rows"] ?? .null else { return nil }
-        var rows: [SidebarRow] = []
-        rows.reserveCapacity(rawRows.count)
-        for raw in rawRows {
-            guard var row = row(raw) else { return nil }
-            if case let .object(fields) = raw, case let .object(c) = fields["content"] ?? .null {
-                let depth = c["treeDepth"]?.int ?? 0
-                let fold = c["treeFold"]?.string.flatMap(treeFold)
-                let rollUp = c["rollUp"].flatMap(rollUp)
-                var drawn: WorkspaceRowContent
-                if case let .workspace(id) = row.key {
-                    drawn = old.row(for: row.key)?.content ?? content(id) ?? WorkspaceRowContent()
-                } else {
-                    drawn = WorkspaceRowContent()
-                }
-                (drawn.treeDepth, drawn.treeFold, drawn.rollUp) = (depth, fold, rollUp)
-                row.content = drawn
+        func row(_ shown: (WorkspaceID) -> WorkspaceRowContent?) -> SidebarRow {
+            let drawn = content.map { c -> WorkspaceRowContent in
+                var drawn = WorkspaceRowContent()
+                if case let .workspace(id) = key, let content = shown(id) { drawn = content }
+                (drawn.treeDepth, drawn.treeFold, drawn.rollUp) = (c.treeDepth, c.treeFold, c.rollUp)
+                return drawn
             }
-            rows.append(row)
+            return SidebarRow(key: key, y: y, height: height, section: section, group: group.map(GroupID.init), siblingIndex: siblingIndex,
+                              parentIndex: parentIndex, isLastInGroup: isLastInGroup, isCollapsed: isCollapsed, childCount: childCount,
+                              groupColor: groupColor, titlesProjects: titlesProjects, depth: depth, standsForGroup: standsForGroup, content: drawn)
         }
-        var layout = SidebarLayout(rows: rows, totalHeight: CGFloat(l["totalHeight"]?.double ?? 0),
-                                   gapY: l["gapY"]?.double.map { CGFloat($0) }, gapHeight: CGFloat(l["gapHeight"]?.double ?? 0),
-                                   gapShift: CGFloat(l["gapShift"]?.double ?? 0))
-        layout.rowSpacing = CGFloat(l["rowSpacing"]?.double ?? 0)
-        layout.pinnedChatsY = l["pinnedChatsY"]?.double.map { CGFloat($0) }
-        layout.earlierChatsY = l["earlierChatsY"]?.double.map { CGFloat($0) }
-        return layout
     }
 
-    static func row(_ value: JSONValue) -> SidebarRow? {
-        guard case let .object(r) = value, let key = r["key"].flatMap(key), let section = r["section"].flatMap(sectionID) else { return nil }
-        var row = SidebarRow(
-            key: key, y: CGFloat(r["y"]?.double ?? 0), height: CGFloat(r["height"]?.double ?? 0), section: section,
-            group: r["group"]?.string.map(GroupID.init(rawValue:)), siblingIndex: r["siblingIndex"]?.int ?? 0,
-            parentIndex: r["parentIndex"]?.int, isLastInGroup: r["isLastInGroup"]?.bool ?? false,
-            isCollapsed: r["isCollapsed"]?.bool ?? false, childCount: r["childCount"]?.int ?? 0,
-            groupColor: r["groupColor"]?.string.flatMap(GroupColor.init(rawValue:))
-        )
-        row.titlesProjects = r["titlesProjects"]?.bool ?? false
-        row.depth = r["depth"]?.int ?? 0
-        row.standsForGroup = r["standsForGroup"]?.bool ?? false
-        return row
-    }
+    struct Section: Encodable {
+        var section: SidebarSection, nodes: [Node]
 
-    static func sectionID(_ value: JSONValue) -> SectionID? {
-        if value.string == "pinned" { return .pinned }
-        guard case let .object(o) = value else { return nil }
-        if let id = o["machine"]?.string { return .machine(MachineID(rawValue: id)) }
-        if let id = o["custom"]?.string { return .custom(id) }
-        return nil
-    }
-
-    static func foldID(_ value: JSONValue) -> SidebarDoneFoldID? {
-        guard case let .object(o) = value, let section = o["section"].flatMap(sectionID) else { return nil }
-        let kind: SidebarDoneFoldID.Kind
-        switch o["kind"]?.string ?? "done" {
-        case "done": kind = .done
-        case "settled": kind = .settled
-        case "archived": kind = .archived
-        case "projects": kind = .projects
-        default: return nil
+        init(_ s: SidebarSection, metrics m: SidebarLayoutMetrics, options o: SidebarLayoutOptions) {
+            let label = SidebarLayout.machineLabel(s, options: o)
+            section = s
+            nodes = s.nodes.map { n in
+                switch n {
+                case let .workspace(ws): Node(workspace: Workspace(ws, machine: label, metrics: m, options: o))
+                case let .group(g): Node(group: Group(g, machine: label, metrics: m, options: o))
+                case let .item(item): Node(item: Item(id: item.id, archived: item.isArchived))
+                }
+            }
         }
-        return SidebarDoneFoldID(section: section, group: o["group"]?.string.map(GroupID.init(rawValue:)), kind: kind,
-                                 folder: o["folder"]?.string)
+
+        func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: Tag.self)
+            switch section.kind {
+            case .pinned: try c.encode("pinned", forKey: "kind")
+            case let .machine(machine): try c.encode(["machine": ["id": machine.id.rawValue, "kind": machine.kind.rawValue]], forKey: "kind")
+            case let .custom(custom): try c.encode(["custom": custom.id], forKey: "kind")
+            }
+            try c.encode(section.isCollapsed, forKey: "isCollapsed")
+            try c.encode(section.isHostGroup, forKey: "isHostGroup")
+            try c.encode(section.drawsAsGroup, forKey: "drawsAsGroup")
+            try c.encode(nodes, forKey: "nodes")
+        }
     }
 
-    static func key(_ value: JSONValue) -> SidebarRowKey? {
-        guard case let .object(o) = value, let (tag, body) = o.first, o.count == 1 else { return nil }
-        switch tag {
-        case "section": return sectionID(body).map(SidebarRowKey.section)
-        case "group": return body.string.map { .group(GroupID(rawValue: $0)) }
-        case "workspace": return body.string.map { .workspace(WorkspaceID(rawValue: $0)) }
-        case "empty_section": return sectionID(body).map(SidebarRowKey.emptySection)
-        case "empty_group": return body.string.map { .emptyGroup(GroupID(rawValue: $0)) }
+    struct Node: Encodable { var workspace: Workspace?, group: Group?, item: Item? }
+
+    struct Item: Encodable { var id: String, archived: Bool }
+
+    struct Group: Encodable {
+        struct Entry: Encodable { var item: Item, after: String? }
+        var id, name: String, color: GroupColor, isCollapsed: Bool, workspaces: [Workspace], items: [Entry], parent: String?
+        var depth: Int, isArchived: Bool
+
+        init(_ g: SidebarGroup, machine: String?, metrics m: SidebarLayoutMetrics, options o: SidebarLayoutOptions) {
+            (id, name, color, isCollapsed, parent, depth, isArchived) = (g.id.rawValue, g.name, g.color, g.isCollapsed, g.parent?.rawValue, g.depth, g.isArchived)
+            workspaces = g.workspaces.map { Workspace($0, machine: machine, metrics: m, options: o) }
+            items = g.items.map { Entry(item: Item(id: $0.item.id, archived: $0.item.isArchived), after: $0.after?.rawValue) }
+        }
+    }
+
+    static let agentStates: [SidebarAgentState: String] = [
+        .idle: "idle", .finishedUnread: "finished_unread", .running: "running", .failed: "failed", .blocked: "blocked",
+    ]
+
+    /// A Swift case name as Rust's snake_case tag (`ciFailing` -> `ci_failing`).
+    static func snake(_ name: String) -> String { name.reduce(into: "") { $0 += $1.isUppercase ? "_" + $1.lowercased() : String($1) } }
+
+    struct Workspace: Encodable {
+        var id, title: String, done, archived, needsYou: Bool, lastActivity: Double?, folder: String?, statusSection, agentState: String
+        var height: CGFloat, treeFold: SidebarTreeFold?, machineId: String
+
+        /// `ws` with its row's height under `o` (`m` already resolved for `o`).
+        init(_ ws: SidebarWorkspace, machine: String?, metrics m: SidebarLayoutMetrics, options o: SidebarLayoutOptions) {
+            let content = o.rowContent(ws, machine: machine)
+            (id, title, done, archived, needsYou) = (ws.id.rawValue, ws.title, ws.taskStatus == .done, ws.isArchived, ws.agentChip == .needsYou)
+            (lastActivity, folder, height, treeFold) = (ws.lastActivity?.timeIntervalSince1970, ws.folder, m.height(for: content), content.treeFold)
+            statusSection = snake(o.grouping.section(ws).rawValue)
+            agentState = agentStates[SidebarAgentState.of(ws, lane: o.sessionTree?.states[ws.id])] ?? "idle"
+            machineId = ws.machineID.rawValue
+        }
+    }
+
+    struct Gap: Encodable { var section: SectionID, index: Int, group: String? }
+
+    struct Options: Encodable {
+        struct Grouping: Encodable { var by: String, byStatus: Bool, collapsed: [String] }
+        struct Tree: Encodable { var parents: [String: String], collapsed, opened: [String], foldsDeep, hidesStarted: Bool, keeps: [String] }
+        struct History: Encodable { var pinned: Int, hasEarlier, earlierFolded: Bool, earlier: Int, hasMore, showsLoading: Bool }
+        var excludedWorkspaces: [String], blockHeights: [String: CGFloat], collapsedDocSections, emptyDocSections: [String]
+        var showEmptyPinned: Bool, gapHeight: CGFloat, showsSoleMachineHeader, flattensMachines: Bool, revealedWorkspaces: [String: [String]]
+        var expanded, workspacesAsTabs, hidesWorkspaces: Bool, grouping: Grouping, foldsDone: Bool, settled: [String]
+        var foldsArchived, archiveSection: Bool, openDoneFolds: [SidebarDoneFoldID], rowLimit: Int, openShowMore: [SidebarDoneFoldID]
+        var excludedGroup, excludedItem: String?, filterMatches: [String]?, gap: Gap?, activeWorkspaceId: String?
+        var sessionTree: Tree?, chatHistory: History?
+
+        init(_ o: SidebarLayoutOptions) {
+            func ids(_ set: Set<WorkspaceID>) -> [String] { set.map(\.rawValue) }
+            (excludedWorkspaces, blockHeights, collapsedDocSections) = (ids(o.excludedWorkspaces), o.blockHeights, Array(o.collapsedDocSections))
+            (emptyDocSections, showEmptyPinned, gapHeight) = (Array(o.emptyDocSections), o.showEmptyPinned, o.gapHeight)
+            (showsSoleMachineHeader, flattensMachines, expanded) = (o.showsSoleMachineHeader, o.flattensMachines, o.expanded)
+            revealedWorkspaces = Dictionary(uniqueKeysWithValues: o.revealedWorkspaces.map { ($0.key.rawValue, ids($0.value)) })
+            (workspacesAsTabs, hidesWorkspaces, foldsDone, settled) = (o.workspacesAsTabs, o.hidesWorkspaces, o.foldsDone, ids(o.settled))
+            grouping = Grouping(by: o.grouping.by.rawValue, byStatus: o.grouping.byStatus, collapsed: o.grouping.collapsed.map { snake($0.rawValue) })
+            (foldsArchived, archiveSection, openDoneFolds) = (o.foldsArchived, o.archiveSection, Array(o.openDoneFolds))
+            (rowLimit, openShowMore, excludedGroup, excludedItem) = (o.rowLimit, Array(o.openShowMore), o.excludedGroup?.rawValue, o.excludedItem)
+            (filterMatches, activeWorkspaceId) = (o.filterMatches.map(ids), o.activeWorkspaceID?.rawValue)
+            gap = o.gap.map { Gap(section: $0.section, index: $0.index, group: $0.group?.rawValue) }
+            sessionTree = o.sessionTree.map { t in
+                Tree(parents: Dictionary(uniqueKeysWithValues: t.parents.map { ($0.key.rawValue, $0.value.rawValue) }), collapsed: ids(t.collapsed),
+                     opened: ids(t.opened), foldsDeep: t.foldsDeep, hidesStarted: t.hidesStarted, keeps: ids(t.keeps))
+            }
+            chatHistory = o.chatHistory.map { h in
+                History(pinned: h.pinned.count, hasEarlier: h.hasEarlier, earlierFolded: h.earlierFolded, earlier: h.earlier.count,
+                        hasMore: h.hasMore, showsLoading: h.showsLoading)
+            }
+        }
+    }
+}
+
+/// serde's `SectionId`: `"pinned"`, `{"machine": id}` or `{"custom": id}`.
+nonisolated extension SectionID: Codable {
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if (try? c.decode(String.self)) == "pinned" { self = .pinned; return }
+        let tagged = try c.decode([String: String].self)
+        if let id = tagged["machine"] { self = .machine(MachineID(id)) } else if let id = tagged["custom"] { self = .custom(id) } else {
+            throw DecodingError.dataCorruptedError(in: c, debugDescription: "section id")
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.singleValueContainer()
+        switch self {
+        case .pinned: try c.encode("pinned")
+        case let .machine(id): try c.encode(["machine": id.rawValue])
+        case let .custom(id): try c.encode(["custom": id])
+        }
+    }
+}
+
+/// serde's `FoldId` (ids as plain strings).
+nonisolated extension SidebarDoneFoldID: Codable {
+    private enum CodingKeys: String, CodingKey { case section, group, kind, folder }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(section: c.decode(SectionID.self, forKey: .section), group: c.decodeIfPresent(String.self, forKey: .group).map(GroupID.init),
+                      kind: c.decode(Kind.self, forKey: .kind), folder: c.decodeIfPresent(String.self, forKey: .folder))
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(section, forKey: .section)
+        try c.encodeIfPresent(group?.rawValue, forKey: .group)
+        try c.encode(kind, forKey: .kind)
+        try c.encodeIfPresent(folder, forKey: .folder)
+    }
+}
+
+/// serde's `Key`: one snake_case tag over its body (`{"workspace": id}`, `{"folder": [section, folder]}`).
+nonisolated extension SidebarRowKey: Codable {
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: SidebarLayoutWire.Tag.self)
+        guard let tag = c.allKeys.first else { throw DecodingError.dataCorrupted(.init(codingPath: c.codingPath, debugDescription: "row key")) }
+        func id() throws -> String { try c.decode(String.self, forKey: tag) }
+        func section() throws -> SectionID { try c.decode(SectionID.self, forKey: tag) }
+        func fold() throws -> SidebarDoneFoldID { try c.decode(SidebarDoneFoldID.self, forKey: tag) }
+        switch tag.stringValue {
+        case "section": self = try .section(section())
+        case "group": self = try .group(GroupID(id()))
+        case "workspace": self = try .workspace(WorkspaceID(id()))
+        case "empty_section": self = try .emptySection(section())
+        case "empty_group": self = try .emptyGroup(GroupID(id()))
         case "folder":
-            guard case let .array(pair) = body, pair.count == 2, let id = sectionID(pair[0]), let folder = pair[1].string else { return nil }
-            return .folder(id, folder)
-        case "status": return body.string.flatMap(statusSection).map(SidebarRowKey.status)
-        case "item": return body.string.map(SidebarRowKey.item)
-        case "block": return body.string.map(SidebarRowKey.block)
-        case "done_fold": return foldID(body).map(SidebarRowKey.doneFold)
-        case "show_more": return foldID(body).map(SidebarRowKey.showMore)
-        case "list_header": return body.string.flatMap(SidebarListHeader.init(rawValue:)).map(SidebarRowKey.listHeader)
-        default: return nil
+            var pair = try c.nestedUnkeyedContainer(forKey: tag)
+            let folderSection = try pair.decode(SectionID.self)
+            self = try .folder(folderSection, pair.decode(String.self))
+        case "status":
+            let name = try id()
+            guard let status = SidebarStatusSection.allCases.first(where: { SidebarLayoutWire.snake($0.rawValue) == name }) else {
+                throw DecodingError.dataCorruptedError(forKey: tag, in: c, debugDescription: name)
+            }
+            self = .status(status)
+        case "item": self = try .item(id())
+        case "block": self = try .block(id())
+        case "done_fold": self = try .doneFold(fold())
+        case "show_more": self = try .showMore(fold())
+        case "list_header": self = try .listHeader(c.decode(SidebarListHeader.self, forKey: tag))
+        default: throw DecodingError.dataCorruptedError(forKey: tag, in: c, debugDescription: "row key")
         }
     }
 
-    static func statusSection(_ s: String) -> SidebarStatusSection? {
-        SidebarStatusSection.allCases.first { statusSection($0) == s }
-    }
-
-    static func treeFold(_ s: String) -> SidebarTreeFold? {
-        switch s {
-        case "expanded": .expanded
-        case "collapsed": .collapsed
-        default: nil
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: SidebarLayoutWire.Tag.self)
+        switch self {
+        case let .section(id): try c.encode(id, forKey: "section")
+        case let .group(id): try c.encode(id.rawValue, forKey: "group")
+        case let .workspace(id): try c.encode(id.rawValue, forKey: "workspace")
+        case let .emptySection(id): try c.encode(id, forKey: "empty_section")
+        case let .emptyGroup(id): try c.encode(id.rawValue, forKey: "empty_group")
+        case let .folder(id, folder):
+            var pair = c.nestedUnkeyedContainer(forKey: "folder")
+            try pair.encode(id)
+            try pair.encode(folder)
+        case let .status(status): try c.encode(SidebarLayoutWire.snake(status.rawValue), forKey: "status")
+        case let .item(id): try c.encode(id, forKey: "item")
+        case let .block(id): try c.encode(id, forKey: "block")
+        case let .doneFold(id): try c.encode(id, forKey: "done_fold")
+        case let .showMore(id): try c.encode(id, forKey: "show_more")
+        case let .listHeader(header): try c.encode(header, forKey: "list_header")
         }
-    }
-
-    static func rollUp(_ value: JSONValue) -> SidebarTreeRollUp? {
-        guard case let .object(u) = value else { return nil }
-        return SidebarTreeRollUp(blocked: u["blocked"]?.int ?? 0, failed: u["failed"]?.int ?? 0, running: u["running"]?.int ?? 0,
-                                 unread: u["unread"]?.int ?? 0, total: u["total"]?.int ?? 0)
-    }
-
-    // MARK: - Call
-
-    /// One rule of the op `op` (`{"rule": rule, ...fields}`); nil when the FFI cannot answer.
-    static func call(_ op: String, rule: String, _ fields: [String: JSONValue]) -> JSONValue? {
-        var request = fields
-        request["rule"] = .string(rule)
-        return RustSidebarClient.call(op, JSONValue.object(request), as: JSONValue.self)
     }
 }
