@@ -231,6 +231,17 @@ jobs:
           if-no-files-found: warn
           retention-days: 3  # retention-class: report
 
+      # SUMMARY.md names screens/*.png (launch, pairing, theme-file phone and Mac) that no step uploaded, so a
+      # leg's "no link" or "NAMES NO FILE" had no picture, and an iOS fix to it had no Visual-diff to land with.
+      - name: Upload the screens
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: pair-e2e-screens-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/ios-sim/screens/
+          if-no-files-found: warn
+          retention-days: 3  # retention-class: report
+
       - name: Remove the CI auth profile
         if: always()
         run: |
