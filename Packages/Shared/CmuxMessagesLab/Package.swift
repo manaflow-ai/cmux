@@ -29,9 +29,13 @@ let package = Package(
         .package(path: "../CmuxSpinner"),
     ],
     targets: [
+        // Header-only: the chat markdown parser's C ABI (cmux-tui/crates/cmux-chat-markdown).
+        // The app links the symbols through CCmuxAppFFI.
+        .target(name: "CCmuxChatMarkdown"),
         .target(
             name: "MessagesLabHome",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+                "CCmuxChatMarkdown",
                 .product(name: "CmuxAgentBrands", package: "CmuxAgentBrands"),
                 .product(name: "CmuxAgentQuestion", package: "CmuxAgentQuestion"),
                 .product(name: "CmuxEgress", package: "CmuxEgress"),
