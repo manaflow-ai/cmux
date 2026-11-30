@@ -96,8 +96,9 @@ extension MainThreadWatchdog {
     /// The host load the stall of `beat` is judged by: the highest read since the watchdog first
     /// sampled it (each checkpoint and its end read again), so a hang that began in a load storm
     /// stays `starved` when the storm is over by its end; the load now for any other beat.
+    /// Watchdog thread only: it reads the host (the main thread takes the stored peak).
     func stallHost(beat: UInt64) -> HostLoad? {
-        let now = HostLoad.current()
+        let now = readHostLoad()
         return stallEvents.withLock { base in
             guard base?.beat == beat else { return now }
             let peak = HostLoad.peak(base?.host, now)
@@ -108,9 +109,23 @@ extension MainThreadWatchdog {
 
     /// This process's CPU in cores since the watchdog first sampled the stall of `beat`; nil for
     /// any other beat or when unread (``StallCause``: a starved stall's own queues or the host).
+    /// Watchdog thread only.
     func stallProcessCores(beat: UInt64) -> Double? {
         guard let counts = stallEvents.withLock({ $0?.beat == beat ? $0?.counts : nil }) else { return nil }
-        return counts.processCores(to: TaskEventCounts.current())
+        return counts.processCores(to: readTaskEvents())
+    }
+
+    /// One check of a stall past its first sample: the host load (kept at its peak) and this
+    /// process's counters now, read outside the lock, for the main thread to end the stall with
+    /// (``StallReadings``). Watchdog thread only.
+    func refreshStallReadings(beat: UInt64) {
+        let host = readHostLoad(), counts = readTaskEvents()
+        stallEvents.withLock { stored in
+            guard var readings = stored, readings.beat == beat else { return }
+            readings.host = HostLoad.peak(readings.host, host)
+            readings.latest = counts
+            stored = readings
+        }
     }
 
     /// The hang of `beat`'s load so far: the main thread's CPU (`cpuNanos`), the process's
@@ -122,7 +137,7 @@ extension MainThreadWatchdog {
         guard let base = stallEvents.withLock({ $0 }), base.beat == beat, let counts = base.counts else {
             return HangLoad(mainThreadCPU: cpu, host: host)
         }
-        var load = counts.load(to: TaskEventCounts.current(), cpu: cpu)
+        var load = counts.load(to: readTaskEvents(), cpu: cpu)
         load.host = host
         if let start = base.memory, let now = HostMemory.current() { load.memory = HostMemoryDelta(from: start, to: now) }
         return load
@@ -148,4 +163,18 @@ extension MainThreadWatchdog {
         guard beatSequence.load(ordering: .acquiring) == beat, let now = busy.mainThreadCPUNanos() else { return nil }
         return now > start ? now - start : 0
     }
+}
+
+/// What the watchdog thread read for one stall (``MainThreadWatchdog/stallEvents``): the base at
+/// its first sample, the peak host load and the counters at its latest check since.
+struct StallReadings: Sendable {
+    var beat: UInt64
+    var counts: TaskEventCounts?
+    var memory: HostMemory?
+    var host: HostLoad?
+    /// The counters at the watchdog's latest check of the stall (nil: none past its first sample).
+    var latest: TaskEventCounts?
+
+    /// This process's CPU in cores from the first sample to the latest check; nil when unread.
+    var processCores: Double? { counts?.processCores(to: latest) }
 }

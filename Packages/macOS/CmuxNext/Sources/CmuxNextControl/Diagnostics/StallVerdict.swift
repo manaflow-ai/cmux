@@ -103,8 +103,8 @@ public struct HostLoad: Sendable, Equatable {
     /// More runnable threads than cores over the last minute.
     public var isOverloaded: Bool { one > Double(max(cores, 1)) }
 
-    /// The load now; nil when `getloadavg` fails. One sysctl, no allocation (safe on the main
-    /// thread at a stall's end).
+    /// The load now; nil when `getloadavg` fails. One sysctl, no allocation, but not for the main
+    /// thread: under memory pressure that sysctl sat 2 s on it (cmuxterm-hq#8670).
     public static func current() -> HostLoad? {
         var loads: (Double, Double, Double) = (0, 0, 0)
         let count = withUnsafeMutableBytes(of: &loads) { getloadavg($0.baseAddress?.assumingMemoryBound(to: Double.self), 3) }
