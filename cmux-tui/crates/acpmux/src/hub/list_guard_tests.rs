@@ -687,16 +687,30 @@ async fn scratch_profile_warm_list_of_live_rows() {
     let _ = list_of(&hub, false, false);
     let sessions = hub.sessions();
     let t = std::time::Instant::now();
-    for _ in 0..20 { let _ = list_of(&hub, false, false); }
+    for _ in 0..20 {
+        let _ = list_of(&hub, false, false);
+    }
     let whole = t.elapsed().as_secs_f64() * 1000.0 / 20.0;
     let t = std::time::Instant::now();
-    for _ in 0..20 { for s in &sessions { std::hint::black_box(hub.row_inputs(s, false, None)); } }
+    for _ in 0..20 {
+        for s in &sessions {
+            std::hint::black_box(hub.row_inputs(s, false, None));
+        }
+    }
     let inputs = t.elapsed().as_secs_f64() * 1000.0 / 20.0;
     let t = std::time::Instant::now();
-    for _ in 0..20 { for s in &sessions { std::hint::black_box(hub.live_row_text(s, false)); } }
+    for _ in 0..20 {
+        for s in &sessions {
+            std::hint::black_box(hub.live_row_text(s, false));
+        }
+    }
     let texts = t.elapsed().as_secs_f64() * 1000.0 / 20.0;
     let t = std::time::Instant::now();
-    for _ in 0..20 { std::hint::black_box(hub.sessions()); }
+    for _ in 0..20 {
+        std::hint::black_box(hub.sessions());
+    }
     let sess = t.elapsed().as_secs_f64() * 1000.0 / 20.0;
-    println!("PERF 300 live: whole list {whole:.3} ms, row_inputs {inputs:.3} ms, live_row_text {texts:.3} ms, sessions() {sess:.3} ms");
+    println!(
+        "PERF 300 live: whole list {whole:.3} ms, row_inputs {inputs:.3} ms, live_row_text {texts:.3} ms, sessions() {sess:.3} ms"
+    );
 }
