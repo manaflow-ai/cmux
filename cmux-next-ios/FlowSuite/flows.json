@@ -348,6 +348,20 @@
       ]
     },
     {
+      "id": "feed-new-pill-lands-at-top",
+      "title": "The Feed's \"N new\" pill jumps to the very top, over tall rows too, goes only once the top holds, and never counts old events read back from disk",
+      "source": ["regression:22"],
+      "kit": ["CmuxMobileLiveTests/FeedJumpLandingTests", "CmuxMobileLiveTests/FeedReadBackPillTests"],
+      "ui": ["FeedNewPillTapUITests"],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedCollection.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedListPlan.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedStore.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedScreen.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedJumpTouchCatcher.swift"
+      ]
+    },
+    {
       "id": "feed-reply-above-keyboard",
       "title": "Reply on a Feed row shows its reply field above the keyboard, moving the list only as far as it must",
       "source": ["regression:23"],
