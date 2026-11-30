@@ -650,6 +650,9 @@ jobs:
             # tests/test_outbound_hosts.py reads the host list; the Bun cache keys hash these lockfiles.
             /docs/privacy.md
             /agent-chat/bun.lock
+            # check:motion-scale (gen-motion-scale.py) writes the chat's spinner period here; without it the check
+            # crashed on every run, the base's too (tests/test_fast_gates_sparse_covers_check_inputs.py).
+            /agent-chat/public/app.css
             /backend/bun.lock
             /backend/apps/api/
             *.xcstrings
