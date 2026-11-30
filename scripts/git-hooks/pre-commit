@@ -288,8 +288,12 @@ def child_path(search_path, dirs, found):
     and kept: the next commit with the same tools reuses it once every entry reads back
     as planned, so a commit makes no new paths. macOS fseventsd keeps a record of every
     path it has seen until reboot, and a new directory of a link per PATH name each
-    commit (about a thousand) was one of the busiest makers of new paths on a busy Mac."""
-    for base in (tempfile.gettempdir(), "/tmp"):
+    commit (about a thousand) was one of the busiest makers of new paths on a busy Mac.
+    It lives in the cache folder of the user first, the temporary directory only without one:
+    each agent session has its own TMPDIR, so a directory there was made again per session
+    and kept (one host, 2026-11-30: 112 copies of 2,557 entries in the session folders of /tmp,
+    /tmp out of inodes and every command failing ENOSPC)."""
+    for base in (cache_home(), tempfile.gettempdir(), "/tmp"):
         if base.startswith("/") and os.path.isdir(base) \
                 and not any(within(real(base), directory) for directory in dirs):
             break
@@ -322,6 +326,16 @@ def child_path(search_path, dirs, found):
         say(f"could not make the PATH of the hook\x27s children ({shims}): {error.strerror or error}; not committing.")
         sys.exit(1)
     return shims
+
+
+def cache_home():
+    """XDG_CACHE_HOME, else ~/.cache, when it is an absolute directory this user owns; else ""."""
+    base = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
+    try:
+        st = os.stat(base)
+    except OSError:
+        return ""
+    return base if base.startswith("/") and stat.S_ISDIR(st.st_mode) and st.st_uid == os.geteuid() else ""
 
 
 def fill(staging, shims, links, stubbed):

@@ -2804,6 +2804,24 @@ class ChildPathStubNamesTests(unittest.TestCase):
         patch = mock.patch.object(tempfile, "tempdir", str(self.temp))
         patch.start()
         self.addCleanup(patch.stop)
+        # The cache folder comes first (cache_home); these tests put it in self.temp.
+        cache = mock.patch.dict(os.environ, {"XDG_CACHE_HOME": str(self.temp)})
+        cache.start()
+        self.addCleanup(cache.stop)
+
+    def test_the_cache_folder_comes_before_a_session_tmpdir(self):
+        """One host, 2026-11-30: each agent session has its own TMPDIR, so the directory was made
+        again per session and kept (112 copies of 2,557 entries), and /tmp ran out of inodes."""
+        session = self.root / "session-tmp"
+        session.mkdir()
+        entry = self.path_dir("bin", "probe")
+        with mock.patch.object(tempfile, "tempdir", str(session)):
+            shims = self.child_path(entry)
+        self.assertEqual(shims.parent, self.temp)
+        self.assertEqual(os.listdir(session), [])
+        with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": str(self.root / "missing")}), \
+                mock.patch.object(tempfile, "tempdir", str(session)):
+            self.assertEqual(self.child_path(entry).parent, session, "no cache folder: the TMPDIR")
 
     def path_dir(self, label, *names, mode=0o755):
         directory = self.root / label
