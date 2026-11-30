@@ -154,7 +154,7 @@ impl TurnHold {
     /// allocation: the one in hand when it is still good, or the one under
     /// way (a dial waiting for it that gets none allocates itself). `None`
     /// when the hold has nothing to give (the dial allocates on its own).
-    pub(crate) fn take(&self, options: &DialOptions) -> Option<EarlyTurn> {
+    pub fn take(&self, options: &DialOptions) -> Option<EarlyTurn> {
         let mut state = lock(&self.state);
         match std::mem::take(&mut state.slot) {
             Slot::Empty => None,
