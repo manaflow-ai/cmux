@@ -2163,6 +2163,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_next_closes_issues.py
 
+      - name: Validate feat-cmux-next merges before a green compile are named
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_merged_before_compile.py
+
       - name: Validate cmux-tui focused filter routing
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_tui_focused_filter_guard.py
