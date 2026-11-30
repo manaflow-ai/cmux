@@ -63,6 +63,16 @@ class StubShape(unittest.TestCase):
         self.assertEqual(proof_model_stub.bearer(False, login), json.loads(login)["tokens"]["access_token"])
         self.assertEqual(proof_model_stub.bearer(True, "tok"), "tok")
 
+    def test_codex_login_id_token_names_codex_client(self):
+        # acpmux's import refuses an ID token for another client (chatgpt.wrong_client): runs 46450289766, 46450242852.
+        import base64
+        id_token = json.loads(proof_model_stub.codex_login(now=1_700_000_000))["tokens"]["id_token"]
+        body = id_token.split(".")[1]
+        claims = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+        self.assertEqual(claims["aud"], ["app_EMoamEEZ73f0CkXaXp7hrann"])
+        mod_rs = Path(__file__).resolve().parents[1] / "cmux-tui/crates/acpmux/src/chatgpt/mod.rs"
+        self.assertIn(f'CODEX_CLIENT_ID: &str = "{proof_model_stub.CODEX_CLIENT_ID}"', mod_rs.read_text())
+
     def test_turn_reads_folder_and_browser_then_replies(self):
         turn = proof_model_stub.script("https://example.com/?x=1", "MARK", "cmux-folder-proof.txt")
         steps = turn["steps"]

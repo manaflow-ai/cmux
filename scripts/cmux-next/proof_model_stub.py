@@ -41,6 +41,10 @@ def claude_login() -> str:
     return "sk-ant-oat01-proofstub" + secrets.token_hex(24)
 
 
+# Codex's OAuth client id, cmux-tui/crates/acpmux/src/chatgpt/mod.rs CODEX_CLIENT_ID.
+CODEX_CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann"
+
+
 def codex_login(now: float | None = None) -> str:
     """A made-up Codex ChatGPT sign-in (auth.json), cloud-journey.ts stubCodexAuth's shape."""
     seed = secrets.token_hex(16)
@@ -56,8 +60,11 @@ def codex_login(now: float | None = None) -> str:
     def jwt(extra: dict) -> str:
         return f"{b64({'alg': 'none', 'typ': 'JWT'})}.{b64({**claims, **extra})}.proofstub"
 
+    # acpmux's import (cmux-tui/crates/acpmux/src/chatgpt/import.rs) takes only an ID token whose audience is Codex's
+    # OAuth client, and refuses any other as chatgpt.wrong_client: runs 46450289766 and 46450242852 failed so on both
+    # proof legs once #69707 put the nightly on this stub.
     return json.dumps({"OPENAI_API_KEY": None,
-                       "tokens": {"id_token": jwt({}), "access_token": jwt({"jti": f"proofstub-{seed}"}),
+                       "tokens": {"id_token": jwt({"aud": [CODEX_CLIENT_ID]}), "access_token": jwt({"jti": f"proofstub-{seed}"}),
                                   "refresh_token": f"proofstub-refresh-{seed}", "account_id": "acct_proofstub"},
                        "last_refresh": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))})
 
