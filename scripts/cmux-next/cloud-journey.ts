@@ -140,7 +140,7 @@ import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { appStartDetail } from "./cloud-chat-matrix.ts";
 import { codeword, deviceHome as memoryDeviceHome, follow as memoryFollow, PROMPT as MEMORY_PROMPT, push as memoryPush, PUSH_STEP as MEMORY_PUSH_STEP, REPLY_STEP as MEMORY_REPLY_STEP, replyNamesCodeword } from "./cloud-memory-codeword.ts";
-import { collectGuestDiagnostics, type GuestDiagnostics } from "./cloud-journey-guest-diagnostics.ts";
+import { collectGuestDiagnostics, guestFailedStep, type GuestDiagnostics } from "./cloud-journey-guest-diagnostics.ts";
 import { authDetail, authReading, FIRST_RUN_AUTH_STEP, FIRST_RUN_FLOW_STEP, FIRST_RUN_FORK_STEP, flowCommand, flowDetail, flowProblem, forkProblem, forkRetryable, MACHINE_AUTH, PLANT_LOGINS, UNPLANT_LOGINS } from "./cloud-journey-first-run.ts";
 import { parseRepoSeed, REPO_SEED_STEP, repoSeedDetail, repoSeedRuns, repoSeedScripts } from "./cloud-journey-repo-seed.ts";
 import { EXEC_CONFORMANCE_CARGO_CASE, EXEC_CONFORMANCE_STEP, execConformanceCargoStart, execConformanceCargoWait, execConformanceCase, execConformanceOn, execConformanceProbe, JOURNEY_ACPMUX_DIR, JOURNEY_ACPMUX_MAX_BYTES, journeyAcpmuxAssemble, journeyAcpmuxPieces, journeyAcpmuxWrite, parseCaseNames, parseRows, rowText, verdict } from "./cloud-journey-exec-conformance.ts";
@@ -2762,7 +2762,7 @@ CMUX_FIRST_TEXT`;
  * first real split read init at +7.4 s with the agent's first line at +1.4 s, and nothing named the 6 s between.
  * goal: "fix the largest stage of the 17 s" (shadow-leo).
  */
-export type FirstTurnSplit = { agent_first?: number; agent_init?: number; request?: number; first_token?: number; ttft?: number; first_text?: number; retries: number; retry_status?: string; cache_write?: number; cache_read?: number; gap?: { ms: number; after: string; before: string; at: number }; mcp?: string[] };
+export type FirstTurnSplit = { agent_first?: number; agent_init?: number; request?: number; first_token?: number; ttft?: number; first_text?: number; retries: number; retry_status?: string; cache_write?: number; cache_read?: number; gap?: { ms: number; after: string; before: string; at: number }; mcp?: string[]; mcp_lists?: { server: string; method: string; ms: number; from: string; ok: boolean }[] };
 
 export function firstTurnSplitCommand(session: string): string {
   return `timeout 60 "$c" acp tail ${shq(session)} --since 0 2>/dev/null | python3 -c ${shq(FIRST_TURN_SPLIT_PY)}`;
@@ -2786,6 +2786,13 @@ const FIRST_TURN_SPLIT_PY = [
   "        continue",
   "    kind = str(e.get('kind') or '')",
   "    at = e.get('at')",
+  "    if kind == 'mcp_listed' and 'first_token' not in out:",
+  "        m = e.get('msg') if isinstance(e.get('msg'), dict) else {}",
+  "        if isinstance(m.get('ms'), (int, float)):",
+  "            ls = out.setdefault('mcp_lists', [])",
+  "            if len(ls) < 40:",
+  "                ls.append({'server': str(m.get('server'))[:40], 'method': str(m.get('method'))[:20], 'ms': int(m['ms']), 'from': str(m.get('from'))[:8], 'ok': m.get('ok') is not False})",
+  "        continue",
   "    if kind == 'turn_started':",
   "        if t0 is None and isinstance(at, (int, float)):",
   "            t0 = at",
@@ -2878,6 +2885,20 @@ export function parseFirstTurnSplit(stdout: string): (FirstTurnSplit & { none?: 
   }
 }
 
+/** Each server's slowest `tools/list` (else `initialize`) through the gateway before the
+ *  first token, slowest first: init waits for every one, so the first names a slow start. */
+export function describeMcpLists(lists: NonNullable<FirstTurnSplit["mcp_lists"]>): string {
+  const worst = new Map<string, (typeof lists)[number]>();
+  for (const l of lists) {
+    const had = worst.get(l.server);
+    if (!had || l.ms > had.ms) worst.set(l.server, l);
+  }
+  return [...worst.values()]
+    .sort((a, b) => b.ms - a.ms)
+    .map((l) => `${l.server} ${l.method === "tools/list" ? "" : `${l.method} `}${l.ms} ms${l.from === "kept" ? " (kept)" : ""}${l.ok ? "" : " (failed)"}`)
+    .join(", ");
+}
+
 /** One line a person reads: the parts in time order, then what the first call held. */
 export function describeFirstTurnSplit(s: FirstTurnSplit & { none?: string }): string {
   if (s.none) return `no split: ${s.none}`;
@@ -2889,6 +2910,7 @@ export function describeFirstTurnSplit(s: FirstTurnSplit & { none?: string }): s
     ...(typeof s.cache_write === "number" ? [`prompt ${s.cache_write} written + ${s.cache_read ?? 0} read from cache`] : []),
     ...(s.gap ? [`longest quiet ${s.gap.ms} ms from +${s.gap.at} ms, after ${s.gap.after} until ${s.gap.before}`] : []),
     ...(s.mcp ? [`MCP at init ${s.mcp.join(", ") || "none"}`] : []),
+    ...(s.mcp_lists?.length ? [`MCP lists ${describeMcpLists(s.mcp_lists)}`] : []),
   ];
   return `from turn start: ${parts.join(", ") || "no marks"}; ${extra.join("; ")}`;
 }
@@ -6655,7 +6677,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     J.guestDiagnostics.push(observation);
     try {
       J.record({ step: `guest updater (${phase})`, status: "skip", ms: observation.duration_ms,
-        detail: `${observation.status}; updater=${observation.updater.look.outcome}${observation.updater.last_failed_step ? `(${observation.updater.last_failed_step})` : ""}; first_ready=${observation.updater.first_ready.outcome}; full evidence: guest-updater.json` });
+        detail: `${observation.status}; updater=${observation.updater.look.outcome}${guestFailedStep(observation)}; first_ready=${observation.updater.first_ready.outcome}${observation.updater.first_ready.reason ? `(${observation.updater.first_ready.reason})` : ""}; full evidence: guest-updater.json` });
     } catch { console.warn("Guest updater evidence could not be written; continuing cleanup"); }
   };
   // The journey-only checks, once the machine runs: after the reply, or after the failure that cut the chat off.
