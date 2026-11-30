@@ -1,0 +1,72 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46360468586",
+  "recorded_at": "2026-11-30T05:53:08Z",
+  "reason": "cmux-tui 5482a03733b3 changes the image's cmux-tui (pinned 77be1c1d1048)",
+  "dry_run": false,
+  "cmux_tui": "5482a03733b3d908dc99e3772159b58d0f8c36de",
+  "fixes": [
+    {
+      "sha": "61bd0ea5be8b62613ab2a0314c35fa200bced27d",
+      "mergedAt": "2026-11-30T05:06:26Z",
+      "subject": "cmux-vmd: per-machine root drive rate limit (S8) (#68722)"
+    },
+    {
+      "sha": "6b2b4f9d7aec502471c76e4a5b9315af9b8c6795",
+      "mergedAt": "2026-11-30T05:05:35Z",
+      "subject": "acpmux: hook bytes per turn on the turn_result (RFD 0179 build 10) (#68110)"
+    },
+    {
+      "sha": "b91490113387c4fd3f463917658124e51104c70c",
+      "mergedAt": "2026-11-29T20:59:42-08:00",
+      "subject": "acpmux: gate Unix shell-script tests with #[cfg(unix)] for Windows (#69272)"
+    },
+    {
+      "sha": "912ff00fa7e7d64ddbe300820c26fecfc9cd442c",
+      "mergedAt": "2026-11-29T20:59:14-08:00",
+      "subject": "Computer Use in Release and NIGHTLY: the menu bar's agent rows, Stop, Show Cursor, Show Window and the live preview (#67032)"
+    },
+    {
+      "sha": "344e34c3c21bf3dda4a1ffcbd6e3e41989414d42",
+      "mergedAt": "2026-11-30T04:57:18Z",
+      "subject": "Sidebar list drag: move drop-target rules to Rust (step A) (#69063)"
+    },
+    {
+      "sha": "62090181780843ac0c3df367b30099483210719a",
+      "mergedAt": "2026-11-30T04:54:57Z",
+      "subject": "polish: the studio-app look's working dot pulses in steps, as its reference (statusIndicator.pulse, default off) (#67096)"
+    },
+    {
+      "sha": "b5698ad60c20ea464b0ce95614219ab87b0fd16b",
+      "mergedAt": "2026-11-30T04:54:38Z",
+      "subject": "looks: one short plain phrase in every look file, checked at any depth (#69249)"
+    },
+    {
+      "sha": "c1cf6902f80dff5eab90216bda9148a67ef77952",
+      "mergedAt": "2026-11-30T04:48:12Z",
+      "subject": "acpmux god_daemon: time 100 prompt-page reads a size, not 20 (#69115)"
+    },
+    {
+      "sha": "5397258a985e0304cf0a810bb5161b7283d1ef58",
+      "mergedAt": "2026-11-30T04:44:06Z",
+      "subject": "cmux-hop-relay: zero-downtime PoP upgrade hands sockets and leg state to the successor (RFD 0142 M3, off by default) (#68777)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-11-30T05:53:08Z",
+    "snapshot_id": "sh-113aed5608604a66a3eb96dcfca026dd",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46360468586): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "48afcce5d119dfac536176f3958d96e320f23181",
+    "image": "cloud-native-auto-5482a037-46360468586-1",
+    "revision": "ci-46360468586-1",
+    "at": "2026-11-30T05:53:08Z"
+  },
+  "rolled_back": false
+}
