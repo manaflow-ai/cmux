@@ -175,5 +175,5 @@ jobs:
             artifacts/ios-sim/simctl.log
             artifacts/ios-sim/simctl-launch-cold.png
             artifacts/ios-sim/simctl-launch-warm.png
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           if-no-files-found: warn

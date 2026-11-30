@@ -364,7 +364,7 @@ jobs:
         with:
           name: cmux-mobile-internal-archive-${{ github.run_id }}
           path: ${{ runner.temp }}/handoff/
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           if-no-files-found: error
           compression-level: 0  # the archive is already a ditto zip; deflating it again cost ~10 s
 
@@ -380,7 +380,7 @@ jobs:
         with:
           name: cnx-ios-internal-archive-failed-${{ github.run_id }}
           path: ${{ runner.temp }}/archive-failed.txt
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       - name: Clear the hand-off and checkout copies
         if: always()
@@ -487,7 +487,7 @@ jobs:
         with:
           name: cnx-ios-internal-notes-${{ github.run_id }}
           path: ${{ runner.temp }}/notes/what-to-test.txt
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           if-no-files-found: ignore
 
       # The signer's wait learns from this marker that no note is coming (it reads no job list).
@@ -501,7 +501,7 @@ jobs:
         with:
           name: cnx-ios-internal-notes-failed-${{ github.run_id }}
           path: ${{ runner.temp }}/note-failed.txt
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
   # The signer starts with the run, not after the archive: its Blacksmith queue (0.4-2 min) and
   # setup (checkout, Xcode, asc, key, certificate, profiles: ~35 s) overlap the archive build, and
@@ -725,7 +725,7 @@ jobs:
         with:
           name: cmux-internal-submission-ipa-${{ github.run_id }}
           path: ${{ runner.temp }}/submission-ipa/CmuxMobileApp.ipa
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           if-no-files-found: error
 
       - name: Keep the manifest and logs
@@ -733,7 +733,7 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: cmux-mobile-internal-${{ github.run_id }}
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           path: |
             ${{ runner.temp }}/cmux-mobile-builds/*-testflight/MANIFEST.md
             ${{ runner.temp }}/cmux-mobile-builds/*-testflight/ExportOptions.plist
@@ -806,5 +806,5 @@ jobs:
         with:
           name: cmux-internal-submission-receipt-${{ github.run_id }}
           path: ${{ runner.temp }}/receipt/submission.json
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           if-no-files-found: error

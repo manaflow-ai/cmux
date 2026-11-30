@@ -422,7 +422,12 @@ PARTS = [
     # Infinite items (scripts/measure/infinite-items.py, CMUX-571): a release acpmux and headless cmux-tui with 10, 100
     # and 1,000 workspaces (a terminal tab and an agent chat each) through simulated days; memory vs empty, idle CPU
     # and growth per day, the rows behind goal infinite-items-flat in cmuxterm-hq's NOW.
-    {"name": "infinite-items", "where": "linux", "kind": "webui", "needs": "infinite-items", "feeds_goal": "infinite-items-flat"},
+    # build_seconds: the cap of its two build runs. The Linux job has no Rust cache, and on 2026-11-29 (run
+    # 46295522453, cmux-gcp-perf-jit-x64) the cold musl build outlasted its own 1800 s and the suite's 1800 s behind
+    # it (the suite builds what the build left), so the product arm left no rows and the part failed after 7184 s; the
+    # third run finished the build about 18 minutes in, some 78 minutes of building in all.
+    {"name": "infinite-items", "where": "linux", "kind": "webui", "needs": "infinite-items", "feeds_goal": "infinite-items-flat",
+     "build_seconds": 5400},
     # A 1,000,000-event chat (webviews/bench/million-event-chat.bench.ts, CMUX-571, cmux#37713): the pane client's open,
     # one older page and its heap, for long turns and for 4-record turns. Its own part (about 2 minutes).
     {"name": "web-ui-million", "where": "linux", "kind": "webui", "needs": "web-ui-million"},
@@ -515,13 +520,14 @@ PARTS = [
     # cmuxterm-hq's NOW): blank rows, missing rows and viewport jumps while scrolled back, on a local daemon and over
     # a loopback sshd, in the byte client's own mirror and in the daemon's render viewport. Counts, target 0. Its
     # rows keep their own names (terminal.scroll.*), not webui.*.
-    {"name": "terminal-scroll", "where": "linux", "kind": "webui", "needs": "terminal-scroll", "row_prefix": ""},
+    {"name": "terminal-scroll", "where": "linux", "kind": "webui", "needs": "terminal-scroll", "row_prefix": "",
+     "feeds_goal": "terminal-scroll-integrity"},
     # The daemon's restart to a non-empty chat attach (scripts/measure/daemon-restart-linux.sh, goal restart-to-chat's
     # daemon half in cmuxterm-hq's NOW, row restart_chat_attach_daemon_ms, target 178 ms): god_daemon.rs's small and god
     # homes, up to three runs in 15 minutes after the build (the job's 40-minute cap holds setup, a cold build of about
     # 15 minutes and this), each home's median restartChatAttachMs (daemon_restart.<shape>_home.chat_attach_ms). No god
     # home reading gives no metric, so the small home never stands in for the worst of both.
-    {"name": "daemon-restart", "where": "linux", "kind": "webui", "needs": "daemon-restart"},
+    {"name": "daemon-restart", "where": "linux", "kind": "webui", "needs": "daemon-restart", "feeds_goal": "restart-to-chat"},
     # Coordinator load (scripts/measure/coord-sim-linux.sh, crate cmux-tui/crates/coord-sim): 3 synthetic coordinator
     # chats shaped like the heaviest real ones (histograms only) streamed at 10x into a release acpmux at once, with
     # readers attached: event delivery p50/p95/p99, lost and duplicated events, attach and first paint under load, a
@@ -530,13 +536,13 @@ PARTS = [
     # sessions-2000-attached; 2,000 needs more than this runner and cap): attach through one controller, the fleet
     # listing, fan-out p50/p95/max, controller CPU and RSS per session and their slope over N. Its rows are
     # webui.coord_sim.*.
-    {"name": "coord-sim", "where": "linux", "kind": "webui", "needs": "coord-sim"},
+    {"name": "coord-sim", "where": "linux", "kind": "webui", "needs": "coord-sim", "feeds_goal": "sessions-2000-attached"},
     # Full-text chat search (cmux-tui/crates/acpmux/tests/chats_search_bench.rs, goal chat-history-search in
     # cmuxterm-hq's NOW): phrases typed a key at a time into the Cmd-K chats page's window
     # (`_acpmux/chats_window {query, content: true}`) on a
     # 2,000-chat fixture sized like real stores; the p95 per keystroke (chat_search.keystroke) and, report-only, the
     # scan through `_acpmux/chats_search` (chat_search.scan_keystroke). The release build runs first under its own cap.
-    {"name": "chat-search", "where": "linux", "kind": "webui", "needs": "chat-search"},
+    {"name": "chat-search", "where": "linux", "kind": "webui", "needs": "chat-search", "feeds_goal": "chat-history-search"},
 ]
 PART_BY_NAME = {p["name"]: p for p in PARTS}
 # Which part measures a row (bisect re-measures only the parts of the regressed rows).
@@ -1479,8 +1485,8 @@ def linux_bench_runs(root, part="diff-viewer"):
         script = os.path.join(root, CHAT_SEARCH)
         return {"build": (["bash", script, "build-only"], root or ".", {}), "suite": (["bash", script], root or ".", {})}
     if part == "infinite-items":
-        # The release build first, in a run of its own: each run has its own 30-minute cap (linux_run_seconds) and the
-        # linux job's cap covers both (linux_job_minutes). A cold build of acpmux, cmux-tui and its Zig terminal engine
+        # The release build first, in a run of its own: each run has its own cap (linux_run_seconds: 30 minutes, the
+        # builds the part's build_seconds) and the linux job's cap covers them all (linux_job_minutes). A cold build of acpmux, cmux-tui and its Zig terminal engine
         # outlasted 38 minutes on a 4-vCPU runner (2026-11-17); its leg runs on the one cmux-linux label like the others.
         # The suite's build is then a no-op; its rows are the part's (a webui part keeps the last run's).
         # all-live: the same 1,000 items with lazy start off (every shell started at once), in a run of its own after
@@ -1845,7 +1851,7 @@ def wants_newest(state, cur, tip, tree_ready=lambda sha: True):
                 or goal_harness_fixed(state, cur, tip) or goal_product_fixed(state, cur, tip))
 
 
-def supersede_for_unread(state, t, newest, supported_parts, changed=None):
+def supersede_for_unread(state, t, newest, supported_parts, changed=None, side_route=False):
     """End the Mac parts still to do of the tip measurement in flight as 'superseded' when a part that never produced a
     reading (unread_missing) runs at newest, the newest measurable commit with a published cmux-tui tree (plan): the
     measurement finishes with the parts that ran, as after no_host_for_tip, and the next tip, which has the part,
@@ -1853,7 +1859,10 @@ def supersede_for_unread(state, t, newest, supported_parts, changed=None):
     SUPERSEDE_AFTER_HOURS keeps its parts. Returns why, or None.
 
     2026-11-22: tip 9a55953f had measured 24 of its 28 parts in 165 h, and chat-size (cmux#48916, merged after it)
-    had never run, so NOW's infinite_chat_size_ratio_max read unknown for days."""
+    had never run, so NOW's infinite_chat_size_ratio_max read unknown for days.
+
+    side_route: the plan side-asks goal Linux parts at the newer tip beside the Mac pass (side_linux_pick, on the
+    build controller's Linux route); an unread Linux part it serves (side_servable) then gives up no Mac part."""
     cur = state.get("current")
     gave = cur.get("superseded") if isinstance(cur, dict) and isinstance(cur.get("superseded"), dict) else None
     if not gave and isinstance(cur, dict) and cur.get("parts_todo") and all(is_linux_part(p) for p in cur["parts_todo"]):
@@ -1965,6 +1974,13 @@ def supersede_for_unread(state, t, newest, supported_parts, changed=None):
     if mac_done and hours_between(parse_iso(cur["started_at"]), t) < SUPERSEDE_AFTER_HOURS:
         return None
     have = [p for p in missing if p in supported_parts(newest)]
+    # An unread Linux part the side ask measures at newest (side_linux_pick) needs no Mac: ending the Mac pass for it
+    # only threw the pass away. 2026-11-29 18:17Z: web-ui-ladder-500 (cmux#68221, merged 18:06Z) ended tip
+    # e21b12629599's 27 Mac parts, whose app had built at 13:46Z and which had waited for cmux20-bench since 04:52Z;
+    # the newer tip ea55962b built again and queued its batch at the back, and NOW's hot_swap_mac_unfocused_pane_p95_ms
+    # (goal hot-swap-fast) went on without a value, 5 d 9 h. The Linux part ran at ea55962b 19 minutes later anyway.
+    if side_route:
+        have = [p for p in have if not side_servable(p)]
     if not have:
         return None
     why = f"{', '.join(have)} never produced a reading; {newest[:12]} has it"
@@ -2420,7 +2436,7 @@ def wait_for_tree(cur, t, tree_ready):
 
 
 def decide(state, t, candidate, bisect, supported_parts, github_busy, measurable=lambda sha: True, mac_disabled=None,
-           controller_route=False, tree_ready=lambda sha: True, newest=None, idle_hosts=None):
+           controller_route=False, tree_ready=lambda sha: True, newest=None, idle_hosts=None, side_route=False):
     """The tick's work: {'action': 'part'|'none'|'finish', 'part': a fleet part or '', 'linux_parts': [every Linux
     part still to do]}. The Linux parts run at once, one runner each (the workflow's linux matrix): one at a time, a
     measurement's ten Linux parts took ten ticks, each paying a runner queue wait of up to hours.
@@ -2442,11 +2458,14 @@ def decide(state, t, candidate, bisect, supported_parts, github_busy, measurable
     (unread_missing), whose build failed, or whose tree is unpublished (tree_waiting); its Mac parts then end so the
     next tip measures it first (supersede_for_unread).
     idle_hosts: the measure hosts the controller called idle (controller_idle_hosts), or None; a new tip pins only to
-    one of them (tip_pin_host). A bisect step keeps its host: its rows are judged only there."""
+    one of them (tip_pin_host). A bisect step keeps its host: its rows are judged only there.
+    side_route: the plan side-asks goal Linux parts at a newer tip (side_linux_pick): an unread one of them keeps the
+    Mac pass in flight (supersede_for_unread)."""
     drop_dead_measurement(state, t, measurable)
     no_host = no_host_for_tip(state, t)
     give_up_host(state, t)
-    superseded = None if mac_disabled else supersede_for_unread(state, t, newest, supported_parts)
+    superseded = None if mac_disabled else supersede_for_unread(state, t, newest, supported_parts,
+                                                                side_route=side_route)
     cur = state.get("current")
     if not cur and bisect and not (candidate and tip_due(state, t)):
         regressed = {part_for_row(name) for name in bisect["rows"]}
@@ -4501,9 +4520,25 @@ LINUX_RUN_TIMEOUT_S = 1800
 LINUX_SETUP_MINUTES = 10
 
 
-def linux_run_seconds(part):
-    """The cap of each of a Linux part's bench runs (pure): its run_seconds, else LINUX_RUN_TIMEOUT_S."""
-    return int(PART_BY_NAME[part].get("run_seconds") or LINUX_RUN_TIMEOUT_S)
+def linux_run_seconds(part, run=None):
+    """The cap of each of a Linux part's bench runs (pure): its run_seconds, else LINUX_RUN_TIMEOUT_S. A build run
+    (named "build" or "...-build") of a part with build_seconds has that cap instead."""
+    spec = PART_BY_NAME[part]
+    if run and (run == "build" or run.endswith("-build")) and spec.get("build_seconds"):
+        return int(spec["build_seconds"])
+    return int(spec.get("run_seconds") or LINUX_RUN_TIMEOUT_S)
+
+
+def linux_failed_why(runs, exits, rows_run, has_rows):
+    """Why a Linux part failed, as one line naming the failing operation (pure): the runs that did not exit 0, in the
+    order they ran, and the row run that left no rows. It is the last line of the result's tail, which record_part
+    stores as the part's reason: before it, the reason was whatever the last run printed last, and a part whose build
+    and product arm both timed out showed a later arm's progress line ("N=1000 day 1 ...", cmux#24569)."""
+    bad = [f"{name}: exit {exits[name]}" for name in runs if name in exits and exits[name] != 0]
+    out = []
+    if rows_run and not has_rows:
+        out.append(f"{rows_run} left no rows")
+    return "failed: " + "; ".join(out + bad or ["no run failed and no reason was recorded"])
 
 
 def linux_job_minutes(part):
@@ -4513,7 +4548,7 @@ def linux_job_minutes(part):
     starting a round at GOD_PAIRED_DEADLINE_S after the first, and a round may then run GOD_PAIRED_ROUND_TIMEOUT_S more;
     the part's other runs follow them."""
     runs = linux_bench_runs("", part)
-    benches = sum(linux_run_seconds(part) for name in runs if name != "paired")
+    benches = sum(linux_run_seconds(part, name) for name in runs if name != "paired")
     if "paired" in runs:
         benches += GOD_PAIRED_PANE_BUILD_S + GOD_PAIRED_DEADLINE_S + GOD_PAIRED_ROUND_TIMEOUT_S
     return LINUX_SETUP_MINUTES + -(-benches // 60)
@@ -4708,7 +4743,8 @@ def plan(o):
     # Read only when this tick may start a tip that could pin a host (tip_pin_host).
     idle_hosts = controller_idle_hosts() if controller_route and candidate and not state.get("current") else None
     d = decide(state, t, candidate, bisect, supported_parts_at, busy, lambda sha: fleet_runs(sha, tip_version), no_mac,
-               controller_route=controller_route, tree_ready=tree_ready, newest=newest, idle_hosts=idle_hosts)
+               controller_route=controller_route, tree_ready=tree_ready, newest=newest, idle_hosts=idle_hosts,
+               side_route=bool(getattr(o, "linux_controller", False)) and bool(newest) and commit_has(newest, LINUX_SCRIPT))
     state["mac_off"] = no_mac  # the issue says why no Mac row is measured
     if state.get("current") and isinstance(tip_version, int):
         # The measurement version its Mac rows carry (fleet_runs measures only commits of the tip's version).
@@ -5215,7 +5251,7 @@ def cmd_run_linux_part(o):
     part = getattr(o, "part", "diff-viewer")
     runs = linux_bench_runs(ROOT, part)
     report, tail, ok = {}, [], True
-    load = {}
+    load, exits, rows_run, has_rows = {}, {}, None, True
     if part in GHOSTTY_PARTS:
         env, tail = prepare_ghostty(ROOT, env)
     for name, (argv, cwd, extra) in runs.items():
@@ -5227,10 +5263,11 @@ def cmd_run_linux_part(o):
             tail += [line, f"paired: {len(report['paired']['rounds'])} rounds, {report['paired']['stopped']}"]
             continue
         before = host_contention() if part != "web-ui" else []
-        stdout, stderr, code = run_capped(argv, cwd, {**env, **extra}, linux_run_seconds(part))
+        stdout, stderr, code = run_capped(argv, cwd, {**env, **extra}, linux_run_seconds(part, name))
         value = last_json_object(stdout) if code is not None else None
         if code is None:
-            code = f"timeout ({linux_run_seconds(part)} s)"
+            code = f"timeout ({linux_run_seconds(part, name)} s)"
+        exits[name] = code
         # A script that prints its error to stdout (no stderr) still shows it.
         tail += [f"{name}: exit {code}"] + (stderr.strip() or (stdout if code != 0 else "")).splitlines()[-10:]
         if before:
@@ -5267,10 +5304,13 @@ def cmd_run_linux_part(o):
             # says so in the tail, not a failed part that drops the product arm's rows.
             if name == next(n for n in runs if n not in ("build", "paired")):
                 ok = isinstance(value, dict) and bool(value.get("rows"))
+                rows_run, has_rows = name, ok
             elif name != "build" and not (isinstance(value, dict) and value.get("rows")):
                 report["incomplete"] = (report.get("incomplete") or []) + [f"{name}: no rows (exit {code})"]
         elif code != 0 or value is None:
             ok = False
+            if code == 0:
+                exits[name] = "0 with no JSON result"
         else:
             report[name] = value
     if PART_BY_NAME[part]["kind"] == "webui":
@@ -5280,6 +5320,8 @@ def cmd_run_linux_part(o):
         report["bench_versions"] = diff_bench_versions(ROOT)
         report["load"] = load
     json.dump(report, open(os.path.join(o.out, "report.json"), "w"), indent=1)
+    if not ok:
+        tail.append(linux_failed_why(runs, exits, rows_run, has_rows))
     result = {"state": "done" if ok else "failed", "seconds": round(time.monotonic() - started), "tail": tail[-40:],
               "worker": o.runner_class}
     json.dump(result, open(os.path.join(o.out, "result.json"), "w"), indent=1)
@@ -6083,6 +6125,12 @@ def side_goal(name):
     return p.get("goal") or p.get("feeds_goal")
 
 
+def side_servable(name):
+    """Whether side_linux_pick can ask for the part at a newer tip (pure): a goal Linux part the controller runs."""
+    p = PART_BY_NAME.get(name, {})
+    return p.get("where") == "linux" and bool(side_goal(name)) and name not in LINUX_RUNNER_ONLY
+
+
 def side_linux_pick(state, tip, t, controller, has_script, supported=None):
     """The goal Linux part (side_goal, where linux) asked of the build controller at TIP beside the measurement in
     flight, or "" (pure on state; plan records the ask with side_ask). Only while that measurement is a tip with only
@@ -6114,7 +6162,7 @@ def side_linux_pick(state, tip, t, controller, has_script, supported=None):
     best = None
     for p in PARTS:
         name = p["name"]
-        if p.get("where") != "linux" or not side_goal(name) or name in LINUX_RUNNER_ONLY or name in waiting:
+        if not side_servable(name) or name in waiting:
             continue
         if supported is not None and name not in supported:
             continue
