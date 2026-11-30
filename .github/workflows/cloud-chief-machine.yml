@@ -114,7 +114,7 @@ jobs:
           name: optchat-chief-linux-${{ github.run_id }}
           path: ${{ runner.temp }}/chief/optchat-chief-x86_64-unknown-linux-musl
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
 
   check:
     needs: build
@@ -161,7 +161,7 @@ jobs:
             ${{ runner.temp }}/cloud-chief-check/journey.json
             ${{ runner.temp }}/cloud-chief-check/summary.md
           if-no-files-found: warn
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
   publish:
     needs: build
@@ -169,7 +169,7 @@ jobs:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     environment:
       name: artifacts
-      deployment: false
+      deployment: ${{ contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
