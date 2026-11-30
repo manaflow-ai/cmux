@@ -1,4 +1,5 @@
 public import AppKit
+public import CmuxNextDesign
 import CmuxNextPages
 import CmuxNextWakeups
 
@@ -289,17 +290,6 @@ public final class PanePaintHold {
     }
 }
 
-/// A page in a workspace that draws its own frames (a chat's web page). Parked with its workspace,
-/// it draws nothing, and shown again it shows the last frame it drew, at the size it drew it, until
-/// it lays out again.
-@MainActor
-public protocol WorkspacePageRedrawing: AnyObject {
-    /// It drew before. One that has not covers itself with its own loading state.
-    var hasDrawnFrame: Bool { get }
-    /// Runs `body` once it drew at the size it shows at after the next layout.
-    func whenRedrawn(_ body: @escaping () -> Void)
-}
-
 extension AgentPaneView: WorkspacePageRedrawing {
     public var hasDrawnFrame: Bool { model.hasPainted }
     public func whenRedrawn(_ body: @escaping () -> Void) { redraw.when(self, body) }
@@ -337,6 +327,11 @@ public struct DrawnPages {
                 if left == 0 { body() }
             }
         }
+    }
+
+    /// The layout ``whenRedrawn(_:)`` was asked before is done.
+    public func layoutDone() {
+        for page in pages { page.revealLayoutDone() }
     }
 }
 
