@@ -66,6 +66,16 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(w.plan(["Prototypes/UiLayerHost/Sources/UiCloudHost/UiCloudHostMain.swift"])["swift"],
                          ["env-secrets"])
 
+    def test_the_action_catalog_shoots_its_menus_host(self):
+        for f in ("Packages/macOS/CmuxNext/Sources/CmuxNextActions/ActionRegistry+Menus.swift",
+                  "Packages/macOS/CmuxNext/Sources/CmuxNextActions/MenuBarMenuBuilder.swift",
+                  "Packages/macOS/CmuxNext/Sources/CmuxNextActions/ActionCatalog.xcstrings"):
+            p = w.plan([f])
+            self.assertEqual((p["swift"], p["needs_build"]), (["action-menus"], []), f)
+        self.assertEqual(w.HEAVY_SCENES["action-menus"], "cmux-ui-actions")
+        self.assertEqual(w.plan(["Prototypes/UiLayerHost/Sources/UiActionsHost/UiActionsHostMain.swift"])["swift"],
+                         ["action-menus"])
+
     def test_the_screen_map_names_each_unmapped_file(self):
         app = "Packages/macOS/CmuxNext/Sources/CmuxNextApp/AppDelegate.swift"
         got = w.screen_map([app, "Packages/macOS/CmuxNext/Sources/CmuxNextTabs/X.swift", "webviews/src/a.ts",
@@ -98,6 +108,20 @@ class PlanTests(unittest.TestCase):
         both = w.plan([src + "CmuxNextLayout/A.swift", src + "CmuxNextBrowser/B.swift"])
         self.assertEqual(both["swift"], ["browser-chrome", "layout-columns"])
         self.assertEqual({w.HEAVY_SCENES[s] for s in both["swift"]}, {"cmux-ui-browser", "cmux-ui-layout"})
+
+    def test_a_module_that_draws_a_bundled_page_shows_that_page(self):
+        # AgentActivityHostView is a WKWebView over webviews/src/agent-activity: its Swift gets the page's entries.
+        f = "Packages/macOS/CmuxNext/Sources/CmuxNextAgentActivity/AgentActivitySocketSource.swift"
+        p = w.plan([f])
+        self.assertEqual((p["web"], p["needs_build"], p["swift"]), (True, [], []))
+        self.assertEqual(p["web_pages"], list(w.SWIFT_WEB_PAGES["CmuxNextAgentActivity"]))
+        self.assertEqual(p["web_page_of"], ["CmuxNextAgentActivity"])
+        self.assertEqual(w.screen_map([f]), {f: "web"})
+        self.assertNotIn("web_pages", w.plan(["webviews/src/App.tsx"]))
+        for pages in w.SWIFT_WEB_PAGES.values():
+            for page in pages:
+                self.assertTrue((ROOT / page).is_file(), page)
+                self.assertTrue(page.startswith(w.WEB_PREFIXES), page)
 
     def test_swift_outside_the_shell_needs_a_build(self):
         f = "Packages/macOS/CmuxNext/Sources/CmuxNextApp/AppDelegate.swift"
