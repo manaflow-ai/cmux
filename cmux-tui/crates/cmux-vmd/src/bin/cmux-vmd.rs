@@ -4,13 +4,17 @@
 //! cmux-vmd --listen 127.0.0.1:7070 --token-file /etc/cmux-vmd/token \
 //!          [--root /var/lib/cmux-vmd] [--firecracker /usr/local/bin/firecracker] \
 //!          [--image default] [--vcpus 2] [--mem-mib 1024] [--dns 1.1.1.1] [--warm-slots 8] [--max-mem-mib N] [--idle-pause-seconds N] [--disk-reserve-mib N] [--jailer PATH [--jail-uid-base N] [--vm-cgroup-parent PATH] [--vm-mem-overhead-mib N]] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--lease-grace-secs N] [--edge] [--raw-guest-io] [--no-diff-pause] [--snapshot-ttl-secs N] [--disk-budget-gib N] [--r2-env PATH] [--r2-ttl-days 14] [--r2-lifecycle-days 30] [--r2-concurrency 16]
-//!          [--block-smtp] [--conn-rate N] [--egress-mbit N] [--egress-pool IP,IP] [--quarantine-smtp N] [--quarantine-rate N]
+//!          [--forward-auth-config JSON] [--ingress-listen ADDR]
+//!          [--ingress-tls-listen ADDR --ingress-tls-cert PEM --ingress-tls-key PEM]
+//!          [--block-smtp] [--conn-rate N] [--egress-mbit N] [--disk-mbps N] [--disk-iops N] [--egress-pool IP,IP] [--quarantine-smtp N] [--quarantine-rate N]
 //!          [--forward-bind 127.0.0.1]   # where port forwards listen; loopback unless set
 //! cmux-vmd fleet fill|place VxG [--host NAME=ORIGIN]... [--registry PATH] ...   (see cmux_vmd::fleet)
 //! ```
 //!
 //! `--edge` serves edge rules (`crate::edge`): off by default.
 //!
+//! The front door (`cmux_vmd::ingress`) serves nothing unless `--ingress-listen` (plain HTTP,
+//! behind a TLS terminator or tunnel) or `--ingress-tls-listen` is given.
 //! The abuse flags are all off by default; see `net::Limits` and the hq runbook
 //! `docs/cloud/autocloud-abuse-runbook.md`.
 
@@ -31,6 +35,11 @@ async fn main() -> Result<()> {
     let mut r2_env = PathBuf::from("/etc/cmux-vmd/r2.env");
     let mut ttl = cmux_vmd::tier::Ttl::default();
     let mut concurrency = 16usize;
+    let mut forward_auth_config: Option<PathBuf> = None;
+    let mut ingress_listen: Option<String> = None;
+    let mut ingress_tls_listen: Option<String> = None;
+    let mut ingress_tls_cert: Option<PathBuf> = None;
+    let mut ingress_tls_key: Option<PathBuf> = None;
     let mut edge = false;
     let mut forward_bind: std::net::IpAddr = std::net::Ipv4Addr::LOCALHOST.into();
     let mut credproxy_rules: Option<PathBuf> = None;
@@ -73,7 +82,7 @@ async fn main() -> Result<()> {
         }
         if flag == "-h" || flag == "--help" {
             println!(
-                "usage: cmux-vmd --listen ADDR --token-file PATH [--root DIR] [--firecracker PATH] [--image NAME] [--vcpus N] [--mem-mib N] [--dns IP] [--warm-slots N] [--max-mem-mib N] [--idle-pause-seconds N] [--disk-reserve-mib N] [--jailer PATH [--jail-uid-base N] [--vm-cgroup-parent PATH] [--vm-mem-overhead-mib N]] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--lease-grace-secs N] [--edge] [--credproxy-rules PATH] [--credproxy-port N] [--block-smtp] [--conn-rate N] [--egress-mbit N] [--egress-pool IP,IP] [--quarantine-smtp N] [--quarantine-rate N] [--forward-bind IP] [--raw-guest-io]\n       cmux-vmd fleet fill|place VxG ... (cmux-vmd fleet --help) [--no-diff-pause] [--snapshot-ttl-secs N] [--disk-budget-gib N] [--r2-env PATH] [--r2-ttl-days 14] [--r2-lifecycle-days 30] [--r2-concurrency 16]"
+                "usage: cmux-vmd --listen ADDR --token-file PATH [--root DIR] [--firecracker PATH] [--image NAME] [--vcpus N] [--mem-mib N] [--dns IP] [--warm-slots N] [--max-mem-mib N] [--idle-pause-seconds N] [--disk-reserve-mib N] [--jailer PATH [--jail-uid-base N] [--vm-cgroup-parent PATH] [--vm-mem-overhead-mib N]] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--lease-grace-secs N] [--edge] [--credproxy-rules PATH] [--credproxy-port N] [--forward-auth-config JSON] [--ingress-listen ADDR] [--ingress-tls-listen ADDR --ingress-tls-cert PEM --ingress-tls-key PEM] [--block-smtp] [--conn-rate N] [--egress-mbit N] [--disk-mbps N] [--disk-iops N] [--egress-pool IP,IP] [--quarantine-smtp N] [--quarantine-rate N] [--forward-bind IP] [--raw-guest-io]\n       cmux-vmd fleet fill|place VxG ... (cmux-vmd fleet --help) [--no-diff-pause] [--snapshot-ttl-secs N] [--disk-budget-gib N] [--r2-env PATH] [--r2-ttl-days 14] [--r2-lifecycle-days 30] [--r2-concurrency 16]"
             );
             return Ok(());
         }
@@ -81,6 +90,11 @@ async fn main() -> Result<()> {
         match flag.as_str() {
             "--listen" => listen = value,
             "--token-file" => token_file = Some(value.into()),
+            "--forward-auth-config" => forward_auth_config = Some(value.into()),
+            "--ingress-listen" => ingress_listen = Some(value),
+            "--ingress-tls-listen" => ingress_tls_listen = Some(value),
+            "--ingress-tls-cert" => ingress_tls_cert = Some(value.into()),
+            "--ingress-tls-key" => ingress_tls_key = Some(value.into()),
             "--credproxy-rules" => credproxy_rules = Some(value.into()),
             "--credproxy-port" => credproxy_port = value.parse()?,
             "--root" => cfg.root = value.into(),
@@ -115,6 +129,8 @@ async fn main() -> Result<()> {
             }
             "--conn-rate" => cfg.limits.new_conns_per_sec = value.parse()?,
             "--egress-mbit" => cfg.limits.egress_mbit = value.parse()?,
+            "--disk-mbps" => cfg.disk_mbps = value.parse()?,
+            "--disk-iops" => cfg.disk_iops = value.parse()?,
             "--egress-pool" => {
                 cfg.limits.egress_pool = value
                     .split(',')
@@ -148,6 +164,18 @@ async fn main() -> Result<()> {
     if let Some(c) = &cfg.cold {
         eprintln!("cmux-vmd: cold tier {c:?}");
     }
+    let tls_cert = match (&ingress_tls_listen, ingress_tls_cert, ingress_tls_key) {
+        (None, None, None) => None,
+        (Some(_), Some(cert), Some(key)) => {
+            let _ = rustls::crypto::ring::default_provider().install_default();
+            Some(cmux_vmd::ingress::ReloadingCert::open(&cert, &key)?)
+        }
+        _ => bail!("--ingress-tls-listen, --ingress-tls-cert and --ingress-tls-key go together"),
+    };
+    let auths = match &forward_auth_config {
+        Some(p) => cmux_vmd::ingress::load_forward_auth(p)?,
+        None => Default::default(),
+    };
     let host = Host::open(cfg).await?;
     let listener =
         tokio::net::TcpListener::bind(&listen).await.with_context(|| format!("bind {listen}"))?;
@@ -172,11 +200,41 @@ async fn main() -> Result<()> {
     let edge = if edge { Some(cmux_vmd::edge::Edge::open(&host.config().root)?) } else { None };
     let own =
         cmux_vmd::ownhost::OwnHost::open_with_edge(std::sync::Arc::clone(&host), edge).await?;
-    axum::serve(
-        listener,
-        cmux_vmd::server::router_with_forward_bind(host, own, token, forward_bind),
-    )
-    .await?;
+    let ingress = cmux_vmd::ingress::Ingress::open(
+        &host.config().root,
+        auths,
+        std::sync::Arc::clone(&host) as std::sync::Arc<dyn cmux_vmd::ingress::Vms>,
+        std::sync::Arc::new(cmux_vmd::ingress::NetnsDial),
+    )?;
+    ingress.spawn_sweeper();
+    // Owns the front door's listeners; they end with the daemon.
+    let listeners = cmux_scope::Scope::new("cmux-vmd ingress listeners");
+    if let Some(addr) = &ingress_listen {
+        let l =
+            tokio::net::TcpListener::bind(addr).await.with_context(|| format!("bind {addr}"))?;
+        eprintln!("cmux-vmd: ingress (http) on {addr}");
+        let ing = std::sync::Arc::clone(&ingress);
+        listeners.spawn_until_cancelled("ingress-http", async move {
+            if let Err(e) = cmux_vmd::ingress::serve_plain(l, ing).await {
+                eprintln!("cmux-vmd: ingress (http) stopped: {e}");
+            }
+        });
+    }
+    if let (Some(addr), Some(cert)) = (&ingress_tls_listen, tls_cert) {
+        let l =
+            tokio::net::TcpListener::bind(addr).await.with_context(|| format!("bind {addr}"))?;
+        eprintln!("cmux-vmd: ingress (https) on {addr}");
+        cert.spawn_watcher();
+        let ing = std::sync::Arc::clone(&ingress);
+        listeners.spawn_until_cancelled("ingress-https", async move {
+            if let Err(e) = cmux_vmd::ingress::serve_tls(l, ing, cert).await {
+                eprintln!("cmux-vmd: ingress (https) stopped: {e:#}");
+            }
+        });
+    }
+    let app = cmux_vmd::server::router_with(host, own, Some(ingress), token, forward_bind);
+    axum::serve(listener, app).await?;
+    drop(listeners);
     Ok(())
 }
 
