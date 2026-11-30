@@ -1281,6 +1281,18 @@ jobs:
           echo "- cmux-tui compile (clippy, compile errors only): $((SECONDS - start)) s, exit $rc" >> "$GITHUB_STEP_SUMMARY"
           exit $rc
 
+      - name: "probe only: dump the serde_core fingerprints (seed vs this run)"
+        if: ${{ always() && steps.clippy-seed.outputs.dir != '' }}
+        env:
+          CLIPPY_SEED_DIR: ${{ steps.clippy-seed.outputs.dir }}
+        run: |
+          set -uo pipefail
+          rustc -vV; cargo -vV; env | grep -E '^(CARGO|RUST|CC|CFLAGS|CXX|TARGET)' | sort
+          for d in "$CLIPPY_SEED_DIR"/debug/.fingerprint/serde_core-* "$CLIPPY_SEED_DIR"/debug/.fingerprint/acpmux-build-id-*; do
+            ls -la --time-style=full-iso "$d"
+            for j in "$d"/*.json; do echo "== $j"; cat "$j"; echo; done
+          done
+
   # The iPhone app's Rust (cmux-next-ios/rust, CmuxMobileLinkFFI), built on the same merge the gates judge: the pull
   # request's merge ref, and on a dispatch the pull request merged into feat-cmux-next's current tip (prepare). That
   # workspace reaches cmux-tui/crates by path, so a PR green on its own base broke only the TestFlight archive when a
