@@ -880,6 +880,7 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `experiments.composerButtonsVisible` | boolean | `false` |  | Always Show Composer Buttons. Keep Send, attachment removal, and queued message actions visible in agent chats. |
 | `experiments.startedTaskTitleChip` | boolean | `false` |  | Started Tasks: Title Opens Chat. In Suggested Tasks, a started task opens its chat and highlights from its title only, not the whole row. |
 | `experiments.composerV2` | boolean | `false` |  | Composer Refresh. A glass composer with mode chips, mention chips and a round send button. Still being shaped. |
+| `experiments.lookDescriptions` | string | `"phrase"` | `phrase`, `name`, `tagged` | Look Descriptions. How each look in the Looks gallery is described. |
 | `experiments.paletteV2` | string | `"off"` | `off`, `flat`, `rail`, `scoped` | Command Palette v2. Groups results under Workspaces, Sessions, Commands and Agents, regrouping as you type, with the top match selected. |
 | `experiments.palettePreview` | boolean | `false` |  | Command Palette Preview. Shows the selected workspace or session's details beside the results, with its primary action and Actions ⌘K at the bottom. |
 | `experiments.hoverLook` | boolean | `false` |  | Tooltip Refresh. Tooltips and hover cards get a crisper glass, a sharper edge and a softer shadow. |
@@ -895,6 +896,7 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `experiments.composerHatGroups` | boolean | `true` |  | Composer Hat: Two Groups. Show subagents and background tasks as two groups, with the hat aligned to the composer's plus glyph. |
 | `experiments.forumCallCard` | boolean | `false` |  | Forum Tool Calls. Agent forum searches, reads and posts show as forum rows with links to their threads. |
 | `experiments.toastsV2` | boolean | `false` |  | Toasts v2. Spinner toasts that turn into their result in place, and an Undo after closing a tab or workspace or archiving a chat. |
+| `experiments.quietToasts` | boolean | `false` |  | Quiet Toasts. Show a toast only when there is something to do, such as Undo, or something went wrong. Confirmations go to the toast log instead. |
 | `experiments.themedPrompts` | boolean | `false` |  | Themed Floating Prompts. Prompts over other apps, such as a teammate asking to control this Mac, use your theme's glass and colors. |
 | `experiments.findGlass` | boolean | `false` |  | Find Glass. The find bar in chats sits on the same glass as the app's own find bar. |
 | `experiments.toastGlass` | boolean | `false` |  | Toast Glass. Toasts in chats sit on the same glass as the app's own toasts. |
