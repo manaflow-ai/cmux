@@ -43,6 +43,7 @@ import { type ReadChanges } from "./changeCounts";
 import { useStepAside } from "./stepAside";
 import { sameLink } from "../liveToolOutput";
 import { SessionInfoPresence } from "./SessionInfoPresence";
+import type { StorageSource } from "./StorageSection";
 import { useStableCallback } from "./useStableCallback";
 
 /// Whether the pane lacks room for Session Info beside a readable chat (sessionInfoFits), tracked
@@ -107,6 +108,7 @@ export function useSessionInfo({
   onOpenChat,
   onShowUsage,
   onRender,
+  storage,
 }: {
   snapshot: AcpmuxSnapshot;
   /// A view replaces the chat in the pane (App.tsx: a turn's diff, the event Inspector):
@@ -148,6 +150,8 @@ export function useSessionInfo({
   processes?: ProcessRegistry;
   /// `_acpmux/process/kill`.
   onStopProcess?: (id: string) => Promise<unknown>;
+  /// This Mac's worktree cleanup (StorageSection.tsx), the same object while the client is.
+  storage?: StorageSource;
   subagents?: {
     views: Record<string, AcpmuxRow[]> | undefined;
     /// Tool calls the chat's open asks concern (SubagentStatusList.tsx `pendingToolCalls`).
@@ -469,6 +473,7 @@ export function useSessionInfo({
         onOpenDocument={stableOnOpenDocument}
         onShowCall={stableOnShowCall}
         onShowTurn={stableOnShowTurn}
+        storage={storage}
         scope={subagent}
       />
     ),

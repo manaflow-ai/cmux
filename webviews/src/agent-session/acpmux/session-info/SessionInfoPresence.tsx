@@ -58,6 +58,7 @@ import { chatPlace } from "../chatMachine";
 import { agentSideRowsOf } from "./agentSide";
 import type { SessionInfoLists } from "./useSessionInfo";
 import { useStableCallback } from "./useStableCallback";
+import type { StorageSource } from "./StorageSection";
 
 /// How long after an output click a narrowing counts as that diff's split.
 const SPLIT_SETTLE_MS = 2000;
@@ -204,6 +205,7 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
   onOpenDocument,
   onShowCall,
   onShowTurn,
+  storage,
   scope,
 }: {
   /// Chat whose width and folds it draws (sessionInfoState.ts `useSessionInfoState`).
@@ -281,6 +283,7 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
   onOpenDocument?: (artifact: Artifact) => void;
   onShowCall?: (toolCallId: string) => boolean;
   onShowTurn?: (turnId: string) => void;
+  storage?: StorageSource;
   /// The subagent it lists, while the pane shows one's own view.
   scope?: SubagentScope;
 }) {
@@ -802,6 +805,8 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
         onOpenDocument={onOpenDocument}
         onShowCall={onShowCall}
         onShowTurn={onShowTurn}
+        // This Mac's, in the chat's own panel only.
+        storage={scope ? undefined : storage}
       />
     </MemoSessionInfoPanel>
   );
