@@ -1,6 +1,7 @@
 public import AppKit
 import CmuxNextCompat
 import CmuxNextDesign
+import CmuxNextHomeModel
 
 /// One account the Chief can act through (cmux issue 34263): Gmail or Google Calendar.
 public struct HomeChiefConnection: Equatable, Sendable {
