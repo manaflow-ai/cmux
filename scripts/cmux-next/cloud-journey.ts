@@ -5676,7 +5676,8 @@ export function strandedGatewayMode(body: any): boolean {
  * ("offline") instead of setting it off: the heal that set it off during the 11-27 gateway outage left the team off
  * after the gateway came back, and every later real leg read "has no model route" (run 46059370159). Any other run
  * sets a stranded team back to off ("off", #61939) and leaves the rest alone ("keep").
- * A model stub run (`stub`) sets gateway mode off even with a gateway online, and puts it back at cleanup: its chat
+ * A model stub run (`stub`) sets gateway mode off even with a gateway online (put back at cleanup as gatewayModeRestore
+ * says): its chat
  * machine, made while the team is in gateway mode, sent the acpmux-started Claude to the team's route
  * (coderouter.cmux.internal), never settings.json's stub endpoint, so the stub logged 0 turn requests. Since the
  * real leg with no login (#63318) leaves the shared production team in gateway mode, every hourly claude stub leg
@@ -5692,6 +5693,25 @@ export function gatewayModeAction(body: unknown, gatewayOnly: boolean, stub = fa
     return g.online === true ? "keep" : "offline";
   }
   return strandedGatewayMode(body) ? "off" : "keep";
+}
+
+/**
+ * The gateway mode a run puts back at cleanup ("team gateway mode restored"), or null to leave the team as the run
+ * left it. The shared production team rests in off mode, so the hourly legs stop churning its spares: every switch
+ * into gateway mode remakes the spares made with no rule (CloudDO.remakeUnruledSpares), and in off mode a spare made in
+ * gateway mode is passed over as gateway_rule, so a team flipped off and back on every run never had a spare its next
+ * claim could take. All 10 stub runs 46444054979..46484461974 read "was gateway; set to off ... restored at cleanup",
+ * none claimed a spare (`gateway_rule`, `fill_stuck`), and each paid a cold create (6-130 s) after a 165-176 s warm.
+ * - A run that set gateway mode itself (its only model route is the gateway) puts back what it found.
+ * - A model stub run that set it off puts gateway back only when a gateway was online (another run's route in use);
+ *   gateway mode with none online is a leftover, and a run that needs gateway mode sets it itself (gatewayModeAction).
+ */
+export function gatewayModeRestore(body: unknown, action: "keep" | "off" | "gateway" | "offline", stub = false): string | null {
+  const g = (body as { gateway?: { mode?: unknown; online?: unknown } } | null)?.gateway;
+  const mode = g && typeof g === "object" && typeof g.mode === "string" ? g.mode : "off";
+  if (action === "gateway") return mode;
+  if (action === "off" && stub && mode === "gateway" && g?.online === true) return "gateway";
+  return null;
 }
 
 export function staleJourneyMachines(rows: any[], nowMs: number, maxAgeMs = STALE_JOURNEY_MS, longMs = LONG_JOURNEY_MS, shortMs = SHORT_JOURNEY_MS, dayMs = DAY_JOURNEY_MS): StaleMachine[] {
@@ -7167,15 +7187,19 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         const to = action === "gateway" ? "gateway" : "off";
         const r = await installApi.raw("PUT", "/v1/cloud/inference-gateway", { mode: to, machine: null });
         if (r.status !== 200) throw new Error(`gateway.put_refused: was ${mode}; PUT ${to} HTTP ${r.status} ${short(r.body?.error ?? r.body)}`);
-        if (stubLeg && mode === "gateway") {
-          // Put back at cleanup ("team gateway mode restored"), so a real leg with no login finds its route as it left it.
-          gatewayModeBefore = mode;
-          gatewayMachineBefore = typeof g.body?.gateway?.machine === "string" ? g.body.gateway.machine : null;
+        // Put back at cleanup ("team gateway mode restored") only what gatewayModeRestore says, so the team rests off.
+        const restore = gatewayModeRestore(g.body, action, stubLeg);
+        if (restore !== null) {
+          gatewayModeBefore = restore;
+          gatewayMachineBefore = restore !== "off" && typeof g.body?.gateway?.machine === "string" ? g.body.gateway.machine : null;
           gatewayApi = installApi;
-          return { value: null, detail: `was gateway${online ? " (gateway online)" : ""}; set to off for this run: in gateway mode the chat's Claude takes the team's route, not the model stub; restored at cleanup` };
+        }
+        const back = restore !== null ? `; ${restore} restored at cleanup` : "; left off at cleanup (the team rests off)";
+        if (stubLeg && mode === "gateway") {
+          return { value: null, detail: `was gateway${online ? " (gateway online)" : ""}; set to off for this run: in gateway mode the chat's Claude takes the team's route, not the model stub${back}` };
         }
         return { value: null, detail: to === "gateway"
-          ? `was ${mode}; set to gateway: this run's agent has no login of its own, so the team's gateway is its model route${online ? " (gateway online)" : ""}`
+          ? `was ${mode}; set to gateway: this run's agent has no login of its own, so the team's gateway is its model route${online ? " (gateway online)" : ""}${back}`
           : "was gateway with no gateway online (a killed --gateway run's); set back to off" };
       }).catch(() => undefined);
     }
