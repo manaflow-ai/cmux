@@ -44,6 +44,8 @@ export type FoldCost = {
   /// Chromium trace: Layout passes, how many script forced, and per frame.
   layouts?: number;
   forcedLayouts?: number;
+  /// PROBE_SITES=1: geometry reads by call site, with the ms each took (Probe.sites).
+  sites?: Record<string, { n: number; ms: number }>;
   layoutsPerFrame?: number;
   /// The most layout objects one Layout pass touched (`totalObjects`), and their sum.
   layoutObjectsMax?: number;
@@ -69,6 +71,9 @@ type Probe = {
   longTasks: number;
   /// Bumped by each measurement, so a frame loop from an earlier one stops.
   run: number;
+  /// PROBE_SITES=1: each geometry read's call site (the two frames above the probe's own), its count
+  /// and the ms the read itself took, so a read that paid a forced layout shows as ms, not count.
+  sites?: Record<string, { n: number; ms: number }>;
 };
 
 declare global {
@@ -82,6 +87,31 @@ function defineFoldProbe() {
   if (window.__foldProbe) return;
   const probe: Probe = { on: false, reads: 0, ro: 0, roEntries: 0, commits: 0, frames: [], longTasks: 0, run: 0 };
   window.__foldProbe = probe;
+  // One read: counted, and with `probe.sites` set, timed and filed under its caller. A read that comes
+  // first after a DOM write pays the layout, so its ms is where the forced layout lands.
+  const read = <T>(name: string, run: () => T): T => {
+    if (!probe.on) return run();
+    probe.reads += 1;
+    const sites = probe.sites;
+    if (!sites) return run();
+    const at = performance.now();
+    const value = run();
+    const ms = performance.now() - at;
+    const frames = (new Error().stack ?? "").split("\n").slice(3, 5);
+    const where = frames
+      .map((frame) =>
+        frame
+          .trim()
+          .replace(/^at /, "")
+          .replace(/\(?https?:\/\/[^/]+\//, "("),
+      )
+      .join(" < ");
+    const site = `${name} @ ${where}`;
+    const entry = (sites[site] ??= { n: 0, ms: 0 });
+    entry.n += 1;
+    entry.ms += ms;
+    return value;
+  };
   const countGetter = (proto: object, name: string) => {
     const own = Object.getOwnPropertyDescriptor(proto, name);
     if (!own?.get) return;
@@ -89,8 +119,7 @@ function defineFoldProbe() {
     Object.defineProperty(proto, name, {
       ...own,
       get(this: unknown) {
-        if (probe.on) probe.reads += 1;
-        return get.call(this);
+        return read(name, () => get.call(this));
       },
     });
   };
@@ -98,8 +127,7 @@ function defineFoldProbe() {
     const method = proto[name] as ((...args: unknown[]) => unknown) | undefined;
     if (typeof method !== "function") return;
     proto[name] = function (this: unknown, ...args: unknown[]) {
-      if (probe.on) probe.reads += 1;
-      return method.apply(this, args);
+      return read(name, () => method.apply(this, args));
     };
   };
   for (const name of ["getBoundingClientRect", "getClientRects"])
@@ -238,7 +266,7 @@ export async function measureToggle(
   rest: () => Promise<void>,
   cdp?: CDPSession,
 ): Promise<FoldCost> {
-  await page.evaluate(() => {
+  await page.evaluate((sitesOn) => {
     const perf = (window as unknown as { __acpmuxPerf?: { enabled: boolean; resetRenders(): void } }).__acpmuxPerf;
     if (perf) {
       perf.enabled = true;
@@ -246,6 +274,7 @@ export async function measureToggle(
     }
     const probe = window.__foldProbe;
     Object.assign(probe, { reads: 0, ro: 0, roEntries: 0, commits: 0, frames: [], longTasks: 0, on: true });
+    probe.sites = sitesOn ? {} : undefined;
     const run = (probe.run += 1);
     const tick = (now: number) => {
       if (!probe.on || probe.run !== run) return;
@@ -253,7 +282,7 @@ export async function measureToggle(
       requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
-  });
+  }, process.env.PROBE_SITES === "1");
   if (cdp) await startTrace(cdp);
   await act();
   await rest();
@@ -268,6 +297,7 @@ export async function measureToggle(
     return {
       frames: probe.frames,
       reads: probe.reads,
+      sites: probe.sites,
       ro: probe.ro,
       roEntries: probe.roEntries,
       commits: probe.commits,
@@ -300,6 +330,7 @@ export async function measureToggle(
     mounts: page_.mounts,
     remounts: page_.remounts,
     reads: page_.reads,
+    sites: page_.sites,
     resizeCallbacks: page_.ro,
     resizeEntries: page_.roEntries,
     mounted: page_.mounted,

@@ -958,6 +958,12 @@ async function startLive(ctx: Ctx, daemon: Daemon, log: ReplayLog): Promise<Live
         const sum = (prefix: string) =>
           Object.entries(renders).reduce((total, [name, count]) => total + (name.startsWith(prefix) ? count : 0), 0);
         const per = (value: number) => Math.round((value / records) * 100) / 100;
+        // PROBE_SITES=1: the read sites that cost most per record (a read that paid a forced layout shows as ms).
+        if (process.env.PROBE_SITES === "1")
+          for (const [site, entry] of Object.entries(cost.sites ?? {})
+            .sort((a, b) => b[1].ms - a[1].ms)
+            .slice(0, 8))
+            console.log(`    site ${burst.kind} ${per(entry.ms)} ms ${per(entry.n)} reads per record: ${site}`);
         probe = {
           reads: per(cost.reads),
           forced: per(cost.forcedLayouts ?? 0),
@@ -1401,7 +1407,7 @@ if (import.meta.main) {
     });
     // Under bench/web-ui-suite.ts, the suite's one pane build of the run (bench/support/sharedBuilds.ts).
     // PROFILE_BUILD keeps the build it made, so it makes its own.
-    const variant = Boolean(PROFILE || process.env.PROFILE_BUILD);
+    const variant = Boolean(PROFILE || process.env.PROFILE_BUILD || process.env.PROBE_SITES === "1");
     const shared = sharedPaneDir({ variant });
     const out = shared ?? fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), "transcript-replay-bench-"));
     // PROFILE_BUILD=DIR keeps the pane's build there: a profile's `file:line` read against it names an anonymous function.
@@ -1416,7 +1422,11 @@ if (import.meta.main) {
     if (!shared)
       await build({
         configFile: path.join(webviews, "vite.config.acpmux-pane.mjs"),
-        build: { outDir: out, emptyOutDir: true, ...(PROFILE ? { minify: false } : {}) },
+        build: {
+          outDir: out,
+          emptyOutDir: true,
+          ...(PROFILE || process.env.PROBE_SITES === "1" ? { minify: false } : {}),
+        },
         logLevel: "error",
       });
     console.log(
