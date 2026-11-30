@@ -6689,7 +6689,7 @@ GUARD_WORKFLOWS = {
                          "cmux-scheme-compile-fleet", "swift-canary", "fast-tier-fleet", "fast-tier", "fast-tier-cargo",
                          "swift-test", "swift-test-fleet", "fast-tier-fleet-mac",
                          "daemon-test", "daemon-test-fleet", "generated-files", "generated-verdict",
-                         "release-compile-fast", "release-compile", "swift-exports-cache", "cmux-scheme-compile",
+                         "release-compile-fast", "release-compile", "release-compile-fleet", "swift-exports-cache", "cmux-scheme-compile",
                          "crash-ends-app", "dev-landing-compile", "dev-release-fleet", "release-compile-revert",
                          "compile-status",
                          "generated-files-linux"), _PRODUCT),
@@ -6776,7 +6776,13 @@ PACKAGE_JOBS = {
     "CmuxMobileKit tests (macOS swift test, iOS simulator)": {
         "steps": ("swift test (macOS)", "xcodebuild test (iOS simulator)"),
         "swift": ("cmux-next-ios/CmuxMobileKit",),
+        # The phone's crates are members of cmux-tui's workspace and share its one lock (RFD 0240); the walk starts
+        # at them, not at all ~250 members, so a desktop-only crate is not one of this job's reads.
         "cargo_lock": "cmux-tui/Cargo.lock",
+        "cargo_roots": ("cmux-next-ios/rust", "cmux-next-ios/rust/crates/cmux-mobile-api",
+                        "cmux-next-ios/rust/crates/cmux-mobile-auto", "cmux-next-ios/rust/crates/cmux-mobile-host",
+                        "cmux-next-ios/rust/crates/cmux-mobile-link", "cmux-next-ios/rust/crates/cmux-mobile-link-ffi",
+                        "cmux-next-ios/rust/crates/cmux-mobile-tailnet", "cmux-next-ios/rust/crates/cmux-region-pick"),
         "reads": ("cmux-next-ios/CmuxMobileKit/", "cmux-next-ios/rust/", "cmux-next-ios/.cargo/", ".cargo/",
                   "Packages/Shared/", "Packages/iOS/", "cmux-tui/Cargo.toml", "cmux-tui/Cargo.lock",
                   "cmux-tui/rust-toolchain.toml", "cmux-tui/rust-toolchain", "cmux-tui/.cargo/",
@@ -6800,6 +6806,10 @@ PACKAGE_JOBS = {
                   # which reads the bundle rule from cmux-agent-pane-policy; its `testing` feature adds cmux-scope
                   "cmux-tui/crates/cmux-build-space/", "cmux-tui/crates/cmux-agent-pane-policy/",
                   "cmux-tui/crates/cmux-scope/", "cmux-tui/crates/cmux-unix-socket/",
+                  # cmux-mobile-link depends on cmux-wire-lockstep (#54206); its tests read the committed wire
+                  # manifests and the backend relay sources they are checked against
+                  "cmux-tui/crates/cmux-wire-lockstep/", "cmux-tui/spec/wire/",
+                  "cmux-next-ios/backend/src/link-relay.ts", "cmux-next-ios/backend/src/team-hub.ts",
                   # cmux-next-ios/rust names the phone's message preview words (cmux-message-preview, d1024754)
                   "cmux-tui/crates/cmux-message-preview/",
                   # cmux-agent-pane-policy's bundle rule tests read the shared build-identity vectors
@@ -6827,6 +6837,8 @@ PACKAGE_JOBS = {
                   "cmux-tui/crates/cmux-relay-snapshot/", "cmux-tui/crates/cmux-remote-protocol/",
                   "cmux-tui/crates/cmux-share-approval/", "cmux-tui/crates/cmux-tab-snapshots/",
                   "cmux-tui/crates/cmux-tailnet-join/", "cmux-tui/crates/cmux-tailnet/",
+                  # cmux-mobile-host reads tailscaled's path for a peer (direct-only, #68094)
+                  "cmux-tui/crates/cmux-tailnet-local/",
                   "cmux-tui/crates/cmux-terminal-sizing/", "cmux-tui/crates/ghostty-vt-sys/",
                   "cmux-tui/crates/ghostty-vt/",
                   # cmux-remote reaches cmux-proxy (#53785); ghostty-vt-sys and cmux-tui-core reach
@@ -6900,11 +6912,16 @@ CARGO_DEPENDENCY_TABLES = ("dependencies", "dev-dependencies", "build-dependenci
 CARGO_MANIFESTS = 200  # a bound on the manifests one resolution reads
 
 
-def cargo_crates(repo: str, sha: str, lock: str, github) -> dict[str, str]:
+def cargo_crates(repo: str, sha: str, lock: str, github, roots: tuple[str, ...] = ()) -> dict[str, str]:
     """{directory: its crate's name} of every path crate the Cargo workspace beside LOCK builds at SHA: its members,
     then each path dependency (a `path`, or `workspace = true` resolved in the crate's own workspace root, the nearest
     ancestor manifest with a [workspace]), read from the manifests at SHA, never from a declaration. Raises Refused
-    when a manifest cannot be read or parsed, a member is a glob, or a path crate in LOCK resolves to no directory."""
+    when a manifest cannot be read or parsed, a member is a glob, or a path crate in LOCK resolves to no directory.
+
+    ROOTS, when given, are the crate directories one job builds inside a larger workspace (the phone's crates in
+    cmux-tui's since RFD 0240): the walk starts at them instead of every member, follows their path dependencies the
+    same way, and adds a [patch] entry of the workspace root only for a crate they name. LOCK then covers the whole
+    workspace, so its path crates are not all expected to be reached, and that check is skipped."""
     import posixpath
     import tomllib
     manifests: dict[str, dict | None] = {}
@@ -6927,6 +6944,14 @@ def cargo_crates(repo: str, sha: str, lock: str, github) -> dict[str, str]:
         return manifests[where]
 
     def workspace_of(where: str) -> tuple[str, dict]:
+        # A crate's `package.workspace` names its root outright (the phone's crates: "../../cmux-tui", RFD 0240).
+        package = (manifest(where, True) or {}).get("package")
+        if isinstance(package, dict) and isinstance(package.get("workspace"), str):
+            at = posixpath.normpath(posixpath.join(where, package["workspace"]))
+            found = manifest(at, True)
+            if found is not None and isinstance(found.get("workspace"), dict):
+                return at, found["workspace"]
+            raise Refused(f"{where}/Cargo.toml names {package['workspace']} as its workspace, which has no [workspace]")
         at = where
         while True:
             found = manifest(at, at == where)
@@ -6943,7 +6968,11 @@ def cargo_crates(repo: str, sha: str, lock: str, github) -> dict[str, str]:
     members = top.get("members") or []
     if any(not isinstance(member, str) or any(c in member for c in "*?[") for member in members):
         raise Refused(f"{root}/Cargo.toml names its members by a glob")
-    queue = [posixpath.normpath(posixpath.join(root, member)) for member in members] + [root]
+    if roots:
+        queue = [posixpath.normpath(where) for where in roots]
+    else:
+        queue = [posixpath.normpath(posixpath.join(root, member)) for member in members] + [root]
+    named: set[str] = set()  # every dependency name the walk meets (ROOTS: which root [patch] entries apply)
     crates: dict[str, str] = {}  # by directory: two path crates may share a name (an aliased dependency)
     seen: set[str] = set()
     while queue:
@@ -6967,6 +6996,7 @@ def cargo_crates(repo: str, sha: str, lock: str, github) -> dict[str, str]:
         tables += [shared] if where == home else []
         for table in tables:
             for name, spec in (table or {}).items() if isinstance(table, dict) else ():
+                named.add(name)
                 if not isinstance(spec, dict):
                     continue
                 if isinstance(spec.get("path"), str):
@@ -6975,6 +7005,17 @@ def cargo_crates(repo: str, sha: str, lock: str, github) -> dict[str, str]:
                 elif spec.get("workspace") and isinstance(shared.get(name), dict) \
                         and isinstance(shared[name].get("path"), str):
                     queue.append(posixpath.normpath(posixpath.join(home, shared[name]["path"])))
+        if not queue and roots:
+            # A [patch] of the workspace root replaces a crate the roots reach (cmux-tui's vendored smoltcp under
+            # cmux-wg): walk it too, once its name has been met.
+            for patch in ((manifest(root, True) or {}).get("patch") or {}).values():
+                for name, spec in patch.items() if isinstance(patch, dict) else ():
+                    if name in named and isinstance(spec, dict) and isinstance(spec.get("path"), str):
+                        path = posixpath.normpath(posixpath.join(root, spec["path"]))
+                        if path not in seen:
+                            queue.append(path)
+    if roots:
+        return crates
     try:
         locked = tomllib.loads(source_text(repo, sha, lock, github)).get("package", [])
     except (Refused, tomllib.TOMLDecodeError) as why:
@@ -7020,7 +7061,7 @@ def package_reads(repo: str, sha: str, package: dict, github) -> tuple[str, ...]
             if path.startswith("..") or path.startswith("/"):
                 raise Refused(f"{where}/Package.swift reaches {found.group(1)}, outside the repository")
             queue.append(path)
-    crates = cargo_crates(repo, sha, package["cargo_lock"], github)
+    crates = cargo_crates(repo, sha, package["cargo_lock"], github, package.get("cargo_roots", ()))
     for where, crate in sorted(crates.items()):
         if not any(touches(where + "/Cargo.toml", read) for read in reads + GUARD_READS_DEFAULT):
             raise Refused(f"its Rust crate {crate} at {where} is outside its declared reads (PACKAGE_JOBS)")

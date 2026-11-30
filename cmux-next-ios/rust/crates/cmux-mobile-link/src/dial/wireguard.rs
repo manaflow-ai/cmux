@@ -69,8 +69,13 @@ pub mod dormant;
 pub mod multipath;
 #[path = "wireguard_paths.rs"]
 mod paths;
+#[path = "wireguard_reply_source.rs"]
+mod reply_source;
 pub use multipath::{InterfaceKind, NetInterface, set_cellular_assist, set_interfaces};
 pub use paths::{app_backgrounded, set_app_backgrounded};
+#[cfg(feature = "testing")]
+#[doc(hidden)]
+pub use roam::RoamMessage;
 use roam::apply_multipath_to_live_sessions;
 pub use roam::{
     network_changed, portmap_use, rehome, relay_hold_port, resume_session, roam_timeline, route_destinations,
@@ -217,13 +222,13 @@ async fn open_liveness(
 
 /// How long the input lane's second connection may take before input stays
 /// on the main stream.
-const LANE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+const LANE_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long the Mac takes the next connection on a link's listener as that
 /// link's input lane: past the phone's own [`LANE_TIMEOUT`] by a slow round
 /// trip, so a lane the phone opened in time is never taken for a resumed
 /// link (which ends the live link it belongs to). The wait also ends as
 /// soon as the link is gone ([`accept_lane`]).
-const HOST_LANE_WAIT: std::time::Duration = std::time::Duration::from_secs(12);
+const HOST_LANE_WAIT: Duration = Duration::from_secs(12);
 
 /// Whether this tunnel's links take the input lane (a second TCP stream to
 /// the link port): only when both sides offered it and the link is not the
@@ -400,7 +405,7 @@ impl StunClock {
     }
 
     /// The next item `recv` yields, or `None` once the wait is over.
-    async fn next<T>(&mut self, recv: impl std::future::Future<Output = Option<T>>) -> Option<T> {
+    async fn next<T>(&mut self, recv: impl Future<Output = Option<T>>) -> Option<T> {
         tokio::pin!(recv);
         loop {
             let silent_at = self.silent_at;
@@ -495,8 +500,8 @@ impl EarlyTurn {
     /// The early allocation for a dial over `kind` on `options` (those the
     /// dial will use, ICE servers included): only a WireGuard dial takes one.
     /// Call it inside a Tokio runtime.
-    pub fn for_dial(kind: super::TransportKind, options: &DialOptions) -> Option<Self> {
-        (kind == super::TransportKind::WireGuard).then(|| Self::start(options))
+    pub fn for_dial(kind: TransportKind, options: &DialOptions) -> Option<Self> {
+        (kind == TransportKind::WireGuard).then(|| Self::start(options))
     }
 
     /// Start the allocation `options` ask for (`turn_early_allocated` once
@@ -513,6 +518,42 @@ impl EarlyTurn {
             turn
         });
         Self { task: Some(task), stun: Some(stun) }
+    }
+
+    /// An allocation already in hand (a [`super::turn_hold::TurnHold`]'s).
+    /// The dial's STUN wait runs on its own: nothing is allocated beside it.
+    pub(crate) fn held(carrier: TurnCarrier) -> Self {
+        Self {
+            task: Some(tokio::spawn(async move { Allocated { carrier: Some(carrier), refusal: None } })),
+            stun: None,
+        }
+    }
+
+    /// The allocation a [`super::turn_hold::TurnHold`] is making, once it
+    /// comes; when none comes (it failed, or the hold's allocation was
+    /// dropped), the dial allocates itself with `options`, as it would
+    /// without a hold.
+    pub(crate) fn awaiting(held: oneshot::Receiver<Option<TurnCarrier>>, options: &DialOptions) -> Self {
+        let options = options.clone();
+        let task = tokio::spawn(async move {
+            if let Ok(Some(carrier)) = held.await {
+                // The dial took the hold's allocation, made while it waited.
+                options.timeline.mark("turn_held");
+                return Allocated { carrier: Some(carrier), refusal: None };
+            }
+            options.timeline.mark("turn_hold_missed");
+            let turn = TurnCarrier::allocate_with(&options, None, true, None).await;
+            if turn.carrier.is_some() {
+                options.timeline.mark("turn_early_allocated");
+            }
+            turn
+        });
+        Self { task: Some(task), stun: None }
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn carrier_for_test(&mut self) -> Option<TurnCarrier> {
+        self.carrier().await.carrier
     }
 
     /// The allocation, once done. Dropped while it waits, `self` still
@@ -695,7 +736,65 @@ fn relay_offer(options: &DialOptions, own_now: bool) -> Option<String> {
 fn relay_endpoint(options: &DialOptions) -> Option<RelayEndpoint> {
     let mut endpoint = options.relay.clone()?;
     endpoint.egress = options.egress.clone();
-    Some(endpoint)
+    Some(crate::peer_relay::endpoint_for(endpoint, &options.relay_choice))
+}
+
+/// The phone's peer relay pick for this dial (RFD 0142 T-d, [`crate::peer_relay::pick_for_dial`]),
+/// when the host chose none and the switch is on; `None` (nothing timed, the dial as before)
+/// otherwise. Only with relay first: the early `wg-relay` cue is how the Mac learns the pick.
+async fn picked_relay(
+    signaling: &SignalingClient,
+    mac: &str,
+    options: &DialOptions,
+) -> Option<crate::peer_relay::RelayChoice> {
+    use crate::peer_relay::{self, RelayChoice};
+    if !peer_relay::enabled() || options.relay_choice != RelayChoice::Pop || !options.relay_first {
+        return None;
+    }
+    let pop = options.relay.as_ref()?.base_url.clone();
+    let book = signaling.peer_relays();
+    let egress = &options.egress;
+    let choice = peer_relay::pick_for_dial(
+        &book,
+        signaling.device_id(),
+        mac,
+        &pop,
+        peer_relay::now_ms(),
+        |url| async move { peer_relay::connect_ms(&url, egress, peer_relay::PROBE_CAP).await },
+    )
+    .await;
+    options.timeline.mark("peer_relay_picked");
+    match choice {
+        RelayChoice::Pop => None,
+        peer => {
+            tracing::info!(?peer, "peer relay picked for this dial");
+            Some(peer)
+        }
+    }
+}
+
+/// The Mac's side: the peer relay the phone's early `wg-relay` named, when this device's own
+/// book holds that offer ([`crate::peer_relay::adopt`]) and the host chose none.
+fn adopted_relay(
+    signaling: &SignalingClient,
+    first: &SignalEnvelope,
+    options: &DialOptions,
+) -> Option<crate::peer_relay::RelayChoice> {
+    use crate::peer_relay::{self, RelayChoice};
+    let SignalPayload::WgRelay { peer_relay: Some(named) } = &first.payload else {
+        return None;
+    };
+    if options.relay_choice != RelayChoice::Pop {
+        return None;
+    }
+    let book = signaling.peer_relays();
+    match peer_relay::adopt(&book, &first.from, signaling.device_id(), Some(named), peer_relay::now_ms()) {
+        RelayChoice::Pop => {
+            tracing::info!(named, "phone named a peer relay this Mac does not hold; joining the PoP");
+            None
+        }
+        peer => Some(peer),
+    }
 }
 
 /// Stops a join started on an early ticket that no plan will take.
@@ -2136,6 +2235,8 @@ impl HybridUnderlay {
         if cmux_transport::classify(datagram) != cmux_transport::DatagramClass::WireGuardInitiation {
             return;
         }
+        // A rig counts these against the answers below (flap rig, ask-7a463b923d).
+        tracing::debug!("WireGuard sends a handshake initiation");
         self.handshake_repeat = Some(HandshakeRepeat {
             datagram: Bytes::copy_from_slice(datagram),
             class,
@@ -2144,6 +2245,14 @@ impl HybridUnderlay {
         });
         // The receive task polls the timer: have it register this one.
         self.wake_receiver();
+    }
+
+    /// The pending initiation was answered (anything authenticated arrived):
+    /// stop repeating it, and log it for a rig counting answers lost.
+    fn note_answered(&mut self) {
+        if let Some(repeat) = self.handshake_repeat.take() {
+            tracing::debug!(repeats = repeat.sent, "WireGuard hears its handshake initiation answered");
+        }
     }
 
     /// Send the unanswered handshake initiation again now, the peer having
@@ -2888,7 +2997,7 @@ impl Underlay for HybridUnderlay {
     fn authenticated(&mut self, origin: Origin) {
         let now = Instant::now();
         if self.assist_heard(origin, now) {
-            self.handshake_repeat = None;
+            self.note_answered();
             return;
         }
         let carrier = match origin.path {
@@ -2900,7 +3009,7 @@ impl Underlay for HybridUnderlay {
         };
         let Some(addr) = origin.addr else { return };
         // The peer answered (or sent anything authenticated): the path works.
-        self.handshake_repeat = None;
+        self.note_answered();
         self.relay_initiations_after = None;
         if !self.reached {
             self.reached = true;
@@ -3233,7 +3342,7 @@ type GatherDial = (Gathered, Allocated, Option<HopCarrier>, tokio::task::JoinSet
 
 enum RelayAllocation {
     Hop(Option<HopCarrier>),
-    Turn(Box<super::turn::Allocated>),
+    Turn(Box<Allocated>),
 }
 
 /// Start both relay protocols on the same gather clock. A usable allocation
@@ -3262,7 +3371,7 @@ async fn gather_dial(socket: &UdpSocket, options: &DialOptions, early: Option<Ea
     let hop_options = options.clone();
     pending.spawn(async move { RelayAllocation::Hop(hop::allocate(&hop_options).await) });
     let gathered = gather_endpoints(socket, options, stun).await;
-    let (mut allocated, mut hop) = (super::turn::Allocated::default(), None);
+    let (mut allocated, mut hop) = (Allocated::default(), None);
     let needs_relay = no_plain_udp(options) || gathered.endpoints.is_empty();
     loop {
         let result = if needs_relay && allocated.carrier.is_none() && hop.is_none() {
@@ -3507,7 +3616,10 @@ pub(super) fn dial_wireguard<'a>(
 ) -> DialFuture<'a> {
     Box::pin(async move {
         // Debug "relay via cmux only": no TURN server, no plain UDP.
-        let effective = effective_options(options);
+        let mut effective = effective_options(options);
+        if let Some(choice) = picked_relay(signaling, mac, &effective).await {
+            effective.to_mut().relay_choice = choice;
+        }
         let options: &DialOptions = &effective;
         // Relay first: tell the Mac now, before the gather that `wg-init` waits
         // for, so it joins the relay meanwhile (an older Mac ignores the kind).
@@ -3516,7 +3628,8 @@ pub(super) fn dial_wireguard<'a>(
         // round trip: the relay is up when the Mac's answer arrives.
         let mut early_join: Option<roam::EarlyJoin> = None;
         if let Some(endpoint) = relay_endpoint(options).filter(|_| options.relay_first) {
-            let sent = signaling.send_signal(mac, session_id, SignalPayload::WgRelay {}).is_ok();
+            let cue = SignalPayload::WgRelay { peer_relay: crate::peer_relay::named(&options.relay_choice) };
+            let sent = signaling.send_signal(mac, session_id, cue).is_ok();
             options.timeline.mark("early_wg_relay_sent");
             if sent && options.relay_join_early {
                 early_join =
@@ -3668,7 +3781,7 @@ pub(super) fn dial_wireguard<'a>(
                     // the tunnel learns its endpoints from inside.
                     SignalPayload::WgEndpoints { .. } => {}
                     // The Mac already joined the relay; so will this side.
-                    SignalPayload::WgRelay {} => {}
+                    SignalPayload::WgRelay { .. } => {}
                     // The service's answer to `ticketEarly`: this side's ticket,
                     // before the Mac's. The join starts now, off the wait.
                     SignalPayload::WgTicket {} => {
@@ -3801,7 +3914,7 @@ pub(super) fn dial_wireguard<'a>(
                             timeline.mark("wg_handshake_done");
                             return;
                         }
-                        Ok(None) => tokio::time::sleep(std::time::Duration::from_millis(5)).await,
+                        Ok(None) => tokio::time::sleep(Duration::from_millis(5)).await,
                         Err(_) => return,
                     }
                 }
@@ -3904,7 +4017,10 @@ impl Dialer for WireGuardDialer {
                 return dormant::resumed(ticket);
             }
             let from_user_id = first.from_user_id.clone();
-            let effective = effective_options(options);
+            let mut effective = effective_options(options);
+            if let Some(choice) = adopted_relay(signaling, &first, &effective) {
+                effective.to_mut().relay_choice = choice;
+            }
             let options: &DialOptions = &effective;
             // The phone's early `wg-relay` came first (relay first): join the relay now,
             // while its `wg-init` is still being gathered, then wait for that. The cue bound
@@ -5039,7 +5155,7 @@ mod tests {
         let turn = crate::testing::TestTurn::start().await;
         let options = DialOptions {
             ice_servers: vec![turn.ice.clone()],
-            turn_tls_roots: Some(std::sync::Arc::clone(&turn.roots)),
+            turn_tls_roots: Some(Arc::clone(&turn.roots)),
             include_loopback: true,
             ..DialOptions::default()
         };
@@ -5153,7 +5269,7 @@ mod tests {
         ice.urls.push(format!("stun:{}", silent.local_addr().unwrap()));
         let options = DialOptions {
             ice_servers: vec![ice],
-            turn_tls_roots: Some(std::sync::Arc::clone(&turn.roots)),
+            turn_tls_roots: Some(Arc::clone(&turn.roots)),
             include_loopback: true,
             ..DialOptions::default()
         };
@@ -5183,7 +5299,7 @@ mod tests {
         ice.urls.push(format!("stun:{}", silent.local_addr().unwrap()));
         let options = DialOptions {
             ice_servers: vec![ice],
-            turn_tls_roots: Some(std::sync::Arc::clone(&turn.roots)),
+            turn_tls_roots: Some(Arc::clone(&turn.roots)),
             include_loopback: true,
             ..DialOptions::default()
         };
@@ -5216,7 +5332,7 @@ mod tests {
         ice.urls.push(format!("stun:{answering}"));
         let options = DialOptions {
             ice_servers: vec![ice],
-            turn_tls_roots: Some(std::sync::Arc::clone(&turn.roots)),
+            turn_tls_roots: Some(Arc::clone(&turn.roots)),
             include_loopback: true,
             ..DialOptions::default()
         };

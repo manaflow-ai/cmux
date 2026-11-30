@@ -589,7 +589,7 @@ mod tests {
     }
 
     /// Answer every outstanding probe, `rtt` after it left.
-    fn answer_all(paths: &mut Paths, at: Instant, rtt: std::time::Duration) -> Instant {
+    fn answer_all(paths: &mut Paths, at: Instant, rtt: Duration) -> Instant {
         let due = paths.poll(at);
         for (id, probe) in due.pings {
             paths.on_pong(id, probe, at + rtt);
@@ -606,10 +606,10 @@ mod tests {
             let due = paths.poll(now);
             for (id, probe) in due.pings {
                 if paths.route_of(id) == Some(relay) {
-                    paths.on_pong(id, probe, now + std::time::Duration::from_millis(20));
+                    paths.on_pong(id, probe, now + Duration::from_millis(20));
                 }
             }
-            now += std::time::Duration::from_millis(100);
+            now += Duration::from_millis(100);
         }
         let id = paths.entries.iter().find(|entry| entry.route == lan).unwrap().id;
         assert_eq!(paths.current(), Some(relay));
@@ -619,13 +619,7 @@ mod tests {
 
     /// Pings for `id` over `span` in 50 ms steps (the others answered), `busy`
     /// marking data sent at every step.
-    fn pings_for(
-        paths: &mut Paths,
-        id: PathId,
-        from: Instant,
-        span: std::time::Duration,
-        busy: bool,
-    ) -> usize {
+    fn pings_for(paths: &mut Paths, id: PathId, from: Instant, span: Duration, busy: bool) -> usize {
         let mut now = from;
         let mut count = 0;
         while now < from + span {
@@ -637,10 +631,10 @@ mod tests {
                 if ping == id {
                     count += 1;
                 } else {
-                    paths.on_pong(ping, probe, now + std::time::Duration::from_millis(20));
+                    paths.on_pong(ping, probe, now + Duration::from_millis(20));
                 }
             }
-            now += std::time::Duration::from_millis(50);
+            now += Duration::from_millis(50);
         }
         count
     }
@@ -651,11 +645,11 @@ mod tests {
         let (lan, relay) = (udp("192.168.1.30:4100"), turn("203.0.113.9:4100"));
         let (now, id) = relayed_with_a_dead_lan(&mut paths, lan, relay);
         // Idle (keepalives only): the dead path keeps its 30 s turn.
-        let idle = pings_for(&mut paths, id, now, std::time::Duration::from_secs(6), false);
+        let idle = pings_for(&mut paths, id, now, Duration::from_secs(6), false);
         assert!(idle <= 1, "idle: {idle} probes in 6 s");
         // Busy: about one probe per UPGRADE_PROBE_EVERY.
-        let later = now + std::time::Duration::from_secs(6);
-        let busy = pings_for(&mut paths, id, later, std::time::Duration::from_secs(6), true);
+        let later = now + Duration::from_secs(6);
+        let busy = pings_for(&mut paths, id, later, Duration::from_secs(6), true);
         assert!((6..=9).contains(&busy), "busy: {busy} probes in 6 s");
     }
 
@@ -668,34 +662,28 @@ mod tests {
         let (now, id) = relayed_with_a_dead_lan(&mut paths, lan, relay);
         BACKGROUNDED.store(true, Ordering::Relaxed);
         // Busy but backgrounded: the dead path keeps its 30 s turn.
-        let background = pings_for(&mut paths, id, now, std::time::Duration::from_secs(6), true);
+        let background = pings_for(&mut paths, id, now, Duration::from_secs(6), true);
         assert!(background <= 1, "backgrounded: {background} probes in 6 s");
         // Back in front: the upgrade probes resume at once.
         BACKGROUNDED.store(false, Ordering::Relaxed);
-        let later = now + std::time::Duration::from_secs(6);
-        let front = pings_for(&mut paths, id, later, std::time::Duration::from_secs(6), true);
+        let later = now + Duration::from_secs(6);
+        let front = pings_for(&mut paths, id, later, Duration::from_secs(6), true);
         assert!((6..=9).contains(&front), "foreground: {front} probes in 6 s");
     }
 
     /// Probes for `id` over `span` in 100 ms steps; every path answers but
     /// the ones in `quiet`.
-    fn probes_to(
-        paths: &mut Paths,
-        id: PathId,
-        from: Instant,
-        span: std::time::Duration,
-        quiet: &[PathId],
-    ) -> usize {
+    fn probes_to(paths: &mut Paths, id: PathId, from: Instant, span: Duration, quiet: &[PathId]) -> usize {
         let mut now = from;
         let mut count = 0;
         while now < from + span {
             for (ping, probe) in paths.poll(now).pings {
                 count += usize::from(ping == id);
                 if !quiet.contains(&ping) {
-                    paths.on_pong(ping, probe, now + std::time::Duration::from_millis(20));
+                    paths.on_pong(ping, probe, now + Duration::from_millis(20));
                 }
             }
-            now += std::time::Duration::from_millis(100);
+            now += Duration::from_millis(100);
         }
         count
     }
@@ -710,20 +698,20 @@ mod tests {
         let start = Instant::now();
         let id = |paths: &Paths, route| paths.entries.iter().find(|entry| entry.route == route).unwrap().id;
         let (lan_id, relay_id) = (id(&paths, lan), id(&paths, relay));
-        probes_to(&mut paths, relay_id, start, std::time::Duration::from_secs(2), &[]);
+        probes_to(&mut paths, relay_id, start, Duration::from_secs(2), &[]);
         assert_eq!(paths.current(), Some(lan));
         // In front: the relay standby hears a probe every WARM_EVERY.
-        let minute = std::time::Duration::from_secs(60);
-        let warm = probes_to(&mut paths, relay_id, start + std::time::Duration::from_secs(2), minute, &[]);
+        let minute = Duration::from_secs(60);
+        let warm = probes_to(&mut paths, relay_id, start + Duration::from_secs(2), minute, &[]);
         assert!((2..=3).contains(&warm), "in front: {warm} standby probes in 60 s");
         // Backgrounded, the LAN answering: the standby rests.
         BACKGROUNDED.store(true, Ordering::Relaxed);
-        let at = start + std::time::Duration::from_secs(62);
+        let at = start + Duration::from_secs(62);
         let resting = probes_to(&mut paths, relay_id, at, minute, &[]);
         assert_eq!(resting, 0, "backgrounded: {resting} standby probes in 60 s");
         // The LAN goes quiet: the relay is probed again and takes over.
         let at = at + minute;
-        let failover = probes_to(&mut paths, relay_id, at, std::time::Duration::from_secs(10), &[lan_id]);
+        let failover = probes_to(&mut paths, relay_id, at, Duration::from_secs(10), &[lan_id]);
         assert!(failover >= 1, "no probe to the standby after the current path went quiet");
         // It answered, so the spray that follows the quiet path reaches the
         // peer through it.
@@ -740,7 +728,7 @@ mod tests {
         paths.sent_data(now);
         let due = paths.poll(now);
         let (_, probe) = *due.pings.iter().find(|(ping, _)| *ping == id).expect("an upgrade probe at once");
-        paths.on_pong(id, probe, now + std::time::Duration::from_millis(3));
+        paths.on_pong(id, probe, now + Duration::from_millis(3));
         assert_eq!(paths.current(), Some(lan));
     }
 
@@ -757,11 +745,11 @@ mod tests {
         let now = Instant::now();
         for (id, probe) in paths.poll(now).pings {
             let delay = if paths.route_of(id) == Some(hop.route) { 30 } else { 2 };
-            paths.on_pong(id, probe, now + std::time::Duration::from_millis(delay));
+            paths.on_pong(id, probe, now + Duration::from_millis(delay));
         }
         assert_eq!(paths.current(), Some(hop.route));
         paths.sync(&[relay, hop, lan]);
-        answer_all(&mut paths, now + std::time::Duration::from_secs(1), std::time::Duration::from_millis(5));
+        answer_all(&mut paths, now + Duration::from_secs(1), Duration::from_millis(5));
         assert_eq!(paths.current(), Some(lan.route));
         paths.sync(&[relay]);
         assert_eq!(paths.current(), Some(relay.route));
@@ -780,7 +768,7 @@ mod tests {
         ]);
         assert_eq!(paths.current(), None, "nothing answered yet: the route rules decide");
         assert!(!paths.drives());
-        answer_all(&mut paths, Instant::now(), std::time::Duration::from_millis(5));
+        answer_all(&mut paths, Instant::now(), Duration::from_millis(5));
         assert_eq!(paths.current(), Some(lan));
         assert!(paths.drives());
     }
@@ -791,7 +779,7 @@ mod tests {
     /// (an idle peer would otherwise find out at its next 5 s probe).
     #[test]
     fn a_quiet_chosen_route_is_reported_once_within_its_window() {
-        let ms = std::time::Duration::from_millis;
+        let ms = Duration::from_millis;
         let mut paths = paths_on(lan_table());
         let relayed = udp("203.0.113.9:4100");
         paths.sync(&[Wanted { route: relayed, relayed: true }]);
@@ -824,7 +812,7 @@ mod tests {
     /// at most one probe per dial interval.
     #[test]
     fn a_dead_direct_path_the_peer_reaches_is_probed_at_once_despite_an_outstanding_probe() {
-        let ms = std::time::Duration::from_millis;
+        let ms = Duration::from_millis;
         let mut paths = paths_on(lan_table());
         let lan = udp("192.168.1.30:4100");
         let relay = turn("203.0.113.9:4100");
@@ -879,7 +867,7 @@ mod tests {
 
     #[test]
     fn a_quiet_route_hands_the_session_to_the_relay_that_answers() {
-        let ms = std::time::Duration::from_millis;
+        let ms = Duration::from_millis;
         let mut paths = paths_on(lan_table());
         let lan = udp("192.168.1.30:4100");
         let relay = turn("203.0.113.9:4100");
@@ -917,7 +905,7 @@ mod tests {
 
     #[test]
     fn a_cut_that_takes_every_direct_path_falls_back_to_the_relay_not_a_stale_one() {
-        let ms = std::time::Duration::from_millis;
+        let ms = Duration::from_millis;
         let mut paths = paths_on(lan_table());
         let lan = udp("192.168.1.30:4100");
         let tailnet = udp("100.80.2.3:4100");
@@ -953,12 +941,12 @@ mod tests {
         }
         assert_eq!(seen, vec![lan, relay], "never moves to the stale tailnet path");
         let relay_after = now.duration_since(cut);
-        assert!(relay_after <= std::time::Duration::from_secs(5), "relay after {relay_after:?}");
+        assert!(relay_after <= Duration::from_secs(5), "relay after {relay_after:?}");
     }
 
     #[test]
     fn a_slow_route_that_loses_a_probe_probes_the_others_at_once() {
-        let ms = std::time::Duration::from_millis;
+        let ms = Duration::from_millis;
         let mut paths = paths_on(lan_table());
         let lan = udp("192.168.1.30:4100");
         let tailnet = udp("100.80.2.3:4100");
@@ -1008,7 +996,7 @@ mod tests {
     /// One step of a session that sends data every 10 ms: the relay answers
     /// every probe, the LAN path only while `lan_up`. Returns the route.
     fn step_busy(paths: &mut Paths, lan: Route, now: Instant, lan_up: bool) -> Option<Route> {
-        let ms = std::time::Duration::from_millis;
+        let ms = Duration::from_millis;
         paths.sent_data(now);
         match paths.current() {
             Some(route) => paths.sent(route, now),
@@ -1030,7 +1018,7 @@ mod tests {
     /// the flapping path never earns it back while it flaps.
     #[test]
     fn an_alternating_direct_path_switches_a_few_times_a_minute_and_the_relay_carries() {
-        let ms = std::time::Duration::from_millis;
+        let ms = Duration::from_millis;
         let mut paths = paths_on(lan_table());
         let lan = udp("192.168.1.30:4100");
         let relay = turn("203.0.113.9:4100");
@@ -1040,7 +1028,7 @@ mod tests {
         let mut now = start;
         let mut last = paths.current();
         let (mut switches, mut uncarried, mut steps) = (0, 0, 0);
-        while now < start + std::time::Duration::from_secs(60) {
+        while now < start + Duration::from_secs(60) {
             let lan_up = (now - start).as_secs().is_multiple_of(2);
             let route = step_busy(&mut paths, lan, now, lan_up);
             if route != last {
@@ -1056,7 +1044,7 @@ mod tests {
         // The direct path steadies: it takes the session back within the regain bound.
         let steady = now;
         while paths.current() != Some(lan) {
-            assert!(now - steady <= std::time::Duration::from_secs(40), "never regained");
+            assert!(now - steady <= Duration::from_secs(40), "never regained");
             step_busy(&mut paths, lan, now, true);
             now += ms(10);
         }
@@ -1065,7 +1053,7 @@ mod tests {
 
     #[test]
     fn a_route_announced_as_relayed_later_is_ranked_as_a_relay() {
-        let ms = std::time::Duration::from_millis;
+        let ms = Duration::from_millis;
         let mut paths = paths_on(lan_table());
         let wan = udp("198.51.100.20:41000");
         let new_relay = udp("203.0.113.9:50002");
@@ -1091,7 +1079,7 @@ mod tests {
         let lan = udp("192.168.1.30:4100");
         let relay = turn("203.0.113.9:4100");
         paths.sync(&[Wanted { route: lan, relayed: false }, Wanted { route: relay, relayed: true }]);
-        answer_all(&mut paths, Instant::now(), std::time::Duration::from_millis(2));
+        answer_all(&mut paths, Instant::now(), Duration::from_millis(2));
         assert_eq!(paths.current(), Some(lan));
         paths.sync(&[Wanted { route: relay, relayed: true }]);
         assert_eq!(paths.current(), Some(relay));
@@ -1105,12 +1093,12 @@ mod tests {
         let mut paths = paths_on(lan_table());
         let lan = udp("192.168.1.30:4100");
         paths.sync(&[Wanted { route: lan, relayed: false }]);
-        answer_all(&mut paths, Instant::now(), std::time::Duration::from_millis(2));
+        answer_all(&mut paths, Instant::now(), Duration::from_millis(2));
         assert!(paths.drives());
         paths.on_network_change();
         paths.networks = lan_table();
         assert!(!paths.drives());
-        answer_all(&mut paths, Instant::now(), std::time::Duration::from_millis(2));
+        answer_all(&mut paths, Instant::now(), Duration::from_millis(2));
         assert_eq!(paths.current(), Some(lan));
     }
 

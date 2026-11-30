@@ -5771,7 +5771,9 @@ def test_package_lane_fleet_step_is_opt_in_and_restates_its_runner() -> None:
     assert cells is not None, "swift-package-tests: runs-on matrix does not resolve"
     runs_on = "\n".join(cells)
     assert "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository" in runs_on
-    assert "!contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && 'blacksmith-6vcpu-macos-15'" in runs_on
+    # A fork head takes the hosted macos-15 label: blacksmith labels are retired
+    # (.github/live-runner-labels.txt), and this job asserts an SDK 15 helper.
+    assert "!contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && 'macos-15'" in runs_on
     assert via_step + " && vars.CI_SWIFT_PACKAGE_TESTS_STEP_GATEWAY" in runs_on
     assert workflow_jobs.resolve(job).env["PACKAGE_TESTS_VIA_STEP"] == (
         "${{ github.repository_owner == 'manaflow-ai' && "
@@ -6109,7 +6111,7 @@ def test_guard_python_setup_is_scoped_to_owning_groups() -> None:
         "matrix.group == 'app-host-cache' || "
         "matrix.group == 'release-notary' || matrix.group == 'release-tooling') }}"
     ) in prepare_block
-    assert "python3 -m venv" in prepare_block
+    assert "bash scripts/ci/venv-with-packages.sh \"$RUNNER_TEMP/workflow-guard-venv\"" in prepare_block
     assert "packages=(PyYAML==6.0.3)" in prepare_block
     assert 'if [[ "${{ matrix.group }}" == "release-tooling" ]]; then' in prepare_block
     assert "packages+=(bashlex==0.18)" in prepare_block

@@ -480,6 +480,28 @@ class InstallGitHooksTests(unittest.TestCase):
         self.assertFalse(Path(config).resolve().is_relative_to(self.repo.resolve()), config)
         self.assertEqual(self.git("show", ":Native/OptChat/probe/src/main.rs").stdout, source.read_text())
 
+    def test_pre_commit_follows_package_workspace_to_the_edition(self):
+        """RFD 0240: the phone crates (cmux-next-ios/rust/crates/*) are members of cmux-tui's workspace through
+        `package.workspace = "../../../../cmux-tui"`; no [workspace.package] sits above them. The hook read edition
+        2015 for them and rustfmt refused every `async fn`, so phone commits went in unformatted."""
+        self.assertEqual(self.install().returncode, 0)
+        (self.repo / "tui").mkdir()
+        (self.repo / "tui/Cargo.toml").write_text(
+            '[package]\nname = "root"\n\n[workspace]\nmembers = ["../phone/rust/crates/probe"]\n\n'
+            '[workspace.package]\nedition = "2024"\n')
+        package = self.repo / "phone/rust/crates/probe"
+        (package / "src").mkdir(parents=True)
+        (self.repo / "phone/rust/Cargo.toml").write_text(
+            '[package]\nname = "anchor"\nedition.workspace = true\nworkspace = "../../tui"\n')
+        (package / "Cargo.toml").write_text(
+            '[package]\nname = "probe"\nedition.workspace = true\nworkspace = "../../../../tui"\n')
+        (package / "src/main.rs").write_text("fn main() {}\n")
+        self.git("add", "tui", "phone")
+        result = self.run_pre_commit(self.formatter_env(with_rustfmt=True))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.rustfmt_log.read_text().splitlines() if self.rustfmt_log.exists() else []
+        self.assertEqual([c.split(" ")[:2] for c in calls], [["--edition", "2024"]], calls)
+
     def test_an_edit_saved_while_rustfmt_runs_is_kept(self):
         """Review F1 on #50609: the hook wrote rustfmt's earlier snapshot over the file, so an edit saved in an
         editor while rustfmt ran was lost from both the worktree and the index."""
@@ -2291,7 +2313,14 @@ mkdir -p node_modules/.bin
         # Each source a stamp reads is an input post-merge refuses to trust when it differs from the trusted branch.
         self.git("update-ref", "refs/remotes/origin/main", newer)
         for entry in [self.COPY_INPUTS, *self.copy_sources()]:
-            path = self.repo / (entry + "prepush-gate.py" if entry.endswith("/") else entry)
+            path = self.repo / entry
+            if entry.endswith("/"):
+                # A folder entry is dirtied through one of its files (the gate for scripts/cmux-next/); a folder the
+                # fixture has no file in (classic-ids-baseline.d/, #68900) has nothing to dirty.
+                files = sorted(p for p in path.glob("*") if p.is_file())
+                if not files:
+                    continue
+                path = path / "prepush-gate.py" if (path / "prepush-gate.py").is_file() else files[0]
             reviewed = path.read_bytes()
             try:
                 path.write_bytes(reviewed + b"\n# dirty candidate\n")

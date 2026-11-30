@@ -176,7 +176,7 @@ async fn offer(
     Ok(())
 }
 
-async fn settle(chunks: PathBuf, ids: Vec<bundle_link::cmux_bundle::ChunkId>) {
+async fn settle(chunks: PathBuf, ids: Vec<ChunkId>) {
     let _ = tokio::task::spawn_blocking(move || {
         bundle_link::touch(&chunks, ids);
         bundle_link::evict(&chunks, bundle_link::PHONE_STORE_CAP);

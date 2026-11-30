@@ -58,8 +58,10 @@ class FFIRepoCase(unittest.TestCase):
         for d in (self.origin,):
             sh(d, "git", "config", "user.email", "t@example.com")
             sh(d, "git", "config", "user.name", "t")
-        write(self.origin / "cmux-next-ios/rust/Cargo.toml", "[workspace]\n")
-        write(self.origin / "cmux-next-ios/rust/Cargo.lock", "# lock\n")
+        write(self.origin / "cmux-next-ios/rust/Cargo.toml", "[package]\nname = \"anchor\"\n")
+        write(self.origin / "cmux-tui/Cargo.toml", "[workspace]\n")
+        write(self.origin / "cmux-tui/Cargo.lock", "# lock\n")
+        write(self.origin / "cmux-tui/rust-toolchain.toml", "[toolchain]\n")
         write(self.origin / "cmux-next-ios/rust/.gitignore", "/target\n")
         write(self.origin / "cmux-tui/crates/cmux-wg/src/lib.rs", "pub fn wg() {}\n")
         write(self.origin / "cmux-tui/crates/unrelated/src/lib.rs", "pub fn u() {}\n")
@@ -131,6 +133,23 @@ class FFICacheTest(FFIRepoCase):
         self.assertEqual((self.checkout / SWIFT).read_text(), "// generated built\n")
         self.assertTrue((entry / "used").exists())
 
+    def test_a_simulator_only_build_is_never_stored(self):
+        # build-xcframework.sh --simulator-only (the ios fast verdict's Mac fallback) builds one slice under the same
+        # input key as the full framework; stored, a worker, the fleet store or the R2 seed would hand it to a reader
+        # that needs the device slice too.
+        key = self.key()
+        self.build()
+        write(self.checkout / XCF / "simulator-only", "ios-arm64-simulator only\n")
+        p = self.probe_and_store()
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("not stored, a simulator-only build", p.stdout)
+        self.assertFalse((self.cache / "ios-ffi" / key).exists())
+        # The full build of the same inputs is stored as before.
+        (self.checkout / XCF / "simulator-only").unlink()
+        p = self.probe_and_store()
+        self.assertIn("stored", p.stdout, p.stdout + p.stderr)
+        self.assertTrue((self.cache / "ios-ffi" / key / "manifest.json").is_file())
+
     def test_key_follows_inputs_and_toolchain_only(self):
         key = self.key()
         write(self.checkout / "cmux-tui/crates/unrelated/src/lib.rs", "pub fn u2() {}\n")
@@ -145,7 +164,7 @@ class FFICacheTest(FFIRepoCase):
         self.assertNotIn(p.stdout.strip(), (key, changed))
 
     def test_uncommitted_input_has_no_key(self):
-        write(self.checkout / "cmux-next-ios/rust/Cargo.lock", "# edited\n")
+        write(self.checkout / "cmux-tui/Cargo.lock", "# edited\n")
         p = self.run_helper("key", str(self.checkout), str(self.work / "inputs.json"))
         self.assertEqual(p.returncode, 3)
 
@@ -968,9 +987,11 @@ class RestorePatchLock(unittest.TestCase):
     def setUp(self):
         self.tmp = pathlib.Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp)
-        self.ws = self.tmp / "cmux-next-ios/rust"
-        (self.ws / "scripts").mkdir(parents=True)
-        shutil.copy(RESTORE, self.ws / "scripts" / RESTORE.name)
+        self.ws = self.tmp / "cmux-tui"  # the phone crates' lock and target/ are cmux-tui's (RFD 0240)
+        script_dir = self.tmp / "cmux-next-ios/rust/scripts"
+        script_dir.mkdir(parents=True)
+        self.ws.mkdir()
+        shutil.copy(RESTORE, script_dir / RESTORE.name)
         self.lock = self.ws / "Cargo.lock"
         self.saved = self.ws / "target/ios-patches/Cargo.lock.orig"
         sh_quiet(self.tmp, "git", "init", "-q")
@@ -987,7 +1008,7 @@ class RestorePatchLock(unittest.TestCase):
         self.saved.write_text(text)
 
     def run_helper(self):
-        p = subprocess.run(["bash", str(self.ws / "scripts" / RESTORE.name)], capture_output=True, text=True)
+        p = subprocess.run(["bash", str(self.tmp / "cmux-next-ios/rust/scripts" / RESTORE.name)], capture_output=True, text=True)
         self.assertEqual(p.returncode, 0, p.stderr)
         return p.stderr
 
@@ -1035,7 +1056,7 @@ class EntryPointsCallIt(unittest.TestCase):
             self.assertIn(line, text)
         # The saved lock sits where the helper looks (this checkout's target/, not the shared
         # CARGO_TARGET_DIR), and a normal restore removes it.
-        self.assertIn('lock_orig="$rust_dir/target/ios-patches/Cargo.lock.orig"', text)
+        self.assertIn('lock_orig="$tui_dir/target/ios-patches/Cargo.lock.orig"', text)
         self.assertIn('rm -f "$lock_orig"', text)
 
     def test_ios_ffi_cache_restores_before_its_locked_fetch(self):

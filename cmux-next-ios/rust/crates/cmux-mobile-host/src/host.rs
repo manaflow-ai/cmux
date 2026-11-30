@@ -27,7 +27,7 @@ pub struct AnswerContext {
     pub exclude_cgnat: bool,
     /// Supervised: sealed replies the backend holds for this Mac (`mailbox.rs`).
     pub mailbox: Option<Arc<crate::mailbox::Mailbox>>,
-    pub session_exposure: Option<tokio::sync::watch::Receiver<crate::control::SessionExposure>>,
+    pub session_exposure: Option<tokio::sync::watch::Receiver<control::SessionExposure>>,
 }
 
 #[derive(Clone)]
@@ -117,21 +117,16 @@ impl IceSource {
     /// "WebSocket relay"): on the backend this source asks for ICE servers,
     /// with a current access token at each join. `None` for fixed servers
     /// (tests, tools) and when `CMUX_MOBILE_RELAY=0` turns it off.
-    pub fn relay(&self, device_id: &str) -> Option<cmux_mobile_link::dial::relay::RelayEndpoint> {
+    pub fn relay(&self, device_id: &str) -> Option<dial::relay::RelayEndpoint> {
         let Self::Api { base_url, build_space, tokens, .. } = self else { return None };
         if std::env::var("CMUX_MOBILE_RELAY").is_ok_and(|value| value == "0") {
             return None;
         }
         let tokens = Arc::clone(tokens);
-        Some(cmux_mobile_link::dial::relay::RelayEndpoint::new(
-            base_url.clone(),
-            build_space.clone(),
-            device_id,
-            move || {
-                let tokens = Arc::clone(&tokens);
-                Box::pin(async move { tokens.access_token().await.ok() })
-            },
-        ))
+        Some(dial::relay::RelayEndpoint::new(base_url.clone(), build_space.clone(), device_id, move || {
+            let tokens = Arc::clone(&tokens);
+            Box::pin(async move { tokens.access_token().await.ok() })
+        }))
     }
 
     pub fn api(base_url: String, build_space: Option<BuildSpace>, tokens: Arc<Tokens>) -> Self {
@@ -287,6 +282,8 @@ async fn run_with_changes(
     config: HostConfig,
     mut changes: tokio::sync::watch::Receiver<u64>,
 ) -> Result<Stopped> {
+    // Off the first keystroke's path (services::warm_contract).
+    let _ = services::warm_contract();
     let tokens = Arc::new(Tokens::new(config.tokens.clone()));
     let mut services = config.services.clone();
     if let Some(pairing) = services.pairing.as_mut() {
@@ -546,9 +543,12 @@ pub const EXIT_REMOVED: i32 = 78;
 pub const EXIT_NOT_OWNED: i32 = 79;
 
 /// Whether the signaling socket closed because the owner removed this device
-/// (`DELETE /v1/devices/:id` closes it with 4002 `removed`, PROTOCOL.md).
+/// (`DELETE /v1/devices/:id` closes it with 4002 `removed`, PROTOCOL.md). Only that
+/// reason: a hub before 2026-11-29 also closed a Mac it had not heard from in a while
+/// with 4002 `silent` (cmux#52200), which is a lost connection, not a removal; reading
+/// it as one stopped hostd for good and left the Mac offline until Allow Again.
 pub fn removed(reason: &str) -> bool {
-    reason.starts_with("signaling closed by server: 4002 ")
+    reason.trim_end() == "signaling closed by server: 4002 removed"
 }
 
 /// Whether registering this device was refused because another account owns its id
@@ -582,7 +582,7 @@ pub fn unauthorized(error: &anyhow::Error) -> bool {
 /// services a link reaches, and the replies already spent (on disk).
 fn mailbox_for(
     services: &ServiceConfig,
-    session_exposure: Option<tokio::sync::watch::Receiver<crate::control::SessionExposure>>,
+    session_exposure: Option<tokio::sync::watch::Receiver<control::SessionExposure>>,
 ) -> Option<Arc<crate::mailbox::Mailbox>> {
     let pairing = services.pairing.as_ref()?;
     let daemon_socket = services
@@ -607,7 +607,7 @@ fn mailbox_for(
 }
 
 /// How long hostd waits before it tries an item it could not settle again.
-const MAILBOX_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
+const MAILBOX_RETRY: Duration = Duration::from_secs(30);
 
 /// Checks and applies a `mailbox` frame in the background, then acks every
 /// settled item (signed). An item it could not settle yet (the app has not
@@ -663,7 +663,7 @@ fn relay_hold() -> bool {
 /// Mac's socket goes through the mailbox like a mailbox frame (its spent ids apply an id once, whichever
 /// route carried it), and every settled one is acked over the relay. Ends with the session.
 pub fn drain_relay_held(session_id: &str, mailbox: Arc<crate::mailbox::Mailbox>) {
-    let Some(ports) = cmux_mobile_link::dial::wireguard::relay_hold_port(session_id, false) else { return };
+    let Some(ports) = dial::wireguard::relay_hold_port(session_id, false) else { return };
     let session = session_id.to_owned();
     tokio::spawn(cmux_mobile_link::hold_route::drain_held(ports, move |items| {
         let (mailbox, session) = (Arc::clone(&mailbox), session.clone());
@@ -879,8 +879,7 @@ pub(crate) async fn serve_link(
 ) {
     let session_id = peer.session_id.clone();
     let path = *connected.path.borrow();
-    peer.route =
-        Some(crate::services::LinkRoute { path: connected.path.clone(), peer: connected.peer.clone() });
+    peer.route = Some(services::LinkRoute { path: connected.path.clone(), peer: connected.peer.clone() });
     peer.path = Some(connected.path.clone());
     if let Some(cmux_mobile_link::media::MediaLane::Out(video)) = connected.link.media() {
         peer.video = Some(video);
@@ -989,6 +988,9 @@ mod tests {
     #[test]
     fn a_4002_close_is_a_removal() {
         assert!(removed("signaling closed by server: 4002 removed"));
+        // The hub's reaper of a quiet Mac is a lost connection: reconnect, never stop.
+        assert!(!removed("signaling closed by server: 4002 silent"));
+        assert!(!removed("signaling closed by server: 4005 silent"));
         assert!(!removed("signaling closed by server: 4000 replaced"));
         assert!(!removed("signaling closed by server: 4001 moved"));
         assert!(!removed("signaling read failed: 4002"));

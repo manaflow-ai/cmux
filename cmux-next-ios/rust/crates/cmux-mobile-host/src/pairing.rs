@@ -1159,8 +1159,8 @@ mod tests {
         link.begin();
         link.begin();
         let waiter = {
-            let link = std::sync::Arc::new(link);
-            let held = std::sync::Arc::clone(&link);
+            let link = Arc::new(link);
+            let held = Arc::clone(&link);
             (tokio::spawn(async move { held.paired().await }), link)
         };
         waiter.1.end(false);
@@ -1285,13 +1285,13 @@ mod tests {
 
     #[tokio::test]
     async fn only_so_many_channels_wait_behind_auth() {
-        let link = std::sync::Arc::new(LinkAuth::default());
+        let link = Arc::new(LinkAuth::default());
         assert_eq!(link.gate().await, Gate::Unpaired);
         assert!(link.try_begin());
         assert!(!link.try_begin(), "one auth at a time");
         let waiters: Vec<_> = (0..MAX_WAITERS)
             .map(|_| {
-                let link = std::sync::Arc::clone(&link);
+                let link = Arc::clone(&link);
                 tokio::spawn(async move { link.gate().await })
             })
             .collect();

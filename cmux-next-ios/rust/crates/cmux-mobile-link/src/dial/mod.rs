@@ -21,8 +21,10 @@ pub mod relay;
 pub(crate) mod turn;
 #[doc(hidden)]
 pub use dpi::dropped_wireguard_datagrams;
+pub mod turn_hold;
 /// Measurement support (cmux-mobile-path-probe).
 pub use turn::{TimedAllocation, TurnTransport, timed_allocation};
+pub use turn_hold::{HOLD_MAX_AGE, TurnHold};
 pub use wireguard::EarlyTurn;
 pub mod webrtc;
 pub mod wireguard;
@@ -160,6 +162,13 @@ pub struct DialOptions {
     /// side joins it when neither plain UDP nor TURN reaches the peer.
     /// `None`: no relay (tests, tools, and the dial fails as before).
     pub relay: Option<relay::RelayEndpoint>,
+    /// Which relay a join uses (RFD 0142 T-d, [`crate::peer_relay`]): the
+    /// host picks it with [`crate::peer_relay::choose`] before the dial, and both
+    /// ends of a session pass the same one. A [`crate::peer_relay::RelayChoice::Peer`]
+    /// joins that device's relay URL instead of [`Self::relay`]'s, with the same
+    /// device id, token and egress; only while [`crate::peer_relay::enabled`], so
+    /// with `CMUX_MOBILE_PEER_RELAY` unset every join is where it was.
+    pub relay_choice: crate::peer_relay::RelayChoice,
     /// Debug "Relay via cmux (HTTPS) only" (and the rig's
     /// `CMUX_MOBILE_DEV_FORCE_RELAY`): WireGuard sends no plain UDP, takes no
     /// TURN allocation, and joins the relay at once, so the link rides it
@@ -361,6 +370,7 @@ impl Default for DialOptions {
         Self {
             ice_servers: Vec::new(),
             relay: None,
+            relay_choice: crate::peer_relay::RelayChoice::Pop,
             force_relay: false,
             relay_first: true,
             relay_join_early: true,
@@ -781,6 +791,21 @@ pub async fn connect_with_early_turn(
         .await
 }
 
+/// [`connect_with_early_turn`], a WireGuard dial taking `held`'s allocation
+/// when it has a good one ([`TurnHold`]): no Allocate on the dial's path.
+/// Without one the dial is [`connect`]'s.
+pub async fn connect_held(
+    signaling: &SignalingClient,
+    mac: &str,
+    kind: TransportKind,
+    options: &DialOptions,
+    link_config: LinkConfig,
+    held: Option<&TurnHold>,
+) -> Result<Connected, DialError> {
+    let early = held.filter(|_| kind == TransportKind::WireGuard).and_then(|held| held.take(options));
+    connect_with_early_turn(signaling, mac, kind, options, link_config, early).await
+}
+
 /// Phone side, a redial: `signaling` is the signaling reconnect, and the
 /// dial ([`connect`]) follows it on the client it gives. A WireGuard dial's
 /// TURN allocation starts now, beside the reconnect, instead of after it:
@@ -797,8 +822,26 @@ pub async fn connect_after<E: std::fmt::Display>(
     options: &DialOptions,
     link_config: LinkConfig,
 ) -> Result<(SignalingClient, Connected), DialError> {
+    connect_after_held(signaling, mac, kind, options, link_config, None).await
+}
+
+/// [`connect_after`], a WireGuard redial taking `held`'s allocation when it
+/// has a good one ([`TurnHold`]) instead of starting one beside the
+/// reconnect: no Allocate on the redial's path. Without one it is
+/// [`connect_after`]'s.
+pub async fn connect_after_held<E: std::fmt::Display>(
+    signaling: impl Future<Output = Result<SignalingClient, E>>,
+    mac: &str,
+    kind: TransportKind,
+    options: &DialOptions,
+    link_config: LinkConfig,
+    held: Option<&TurnHold>,
+) -> Result<(SignalingClient, Connected), DialError> {
     refuse_unreachable(kind, options)?;
-    let early = EarlyTurn::for_dial(kind, options);
+    let early = held
+        .filter(|_| kind == TransportKind::WireGuard)
+        .and_then(|held| held.take(options))
+        .or_else(|| EarlyTurn::for_dial(kind, options));
     let signaling = signaling.await.map_err(|error| DialError::Signaling(error.to_string()))?;
     options.timeline.mark("signaling_connected");
     let connected = connect_on(&signaling, mac, kind, options, link_config, early).await?;
@@ -837,7 +880,7 @@ async fn connect_on(
     kind: TransportKind,
     options: &DialOptions,
     link_config: LinkConfig,
-    early: Option<wireguard::EarlyTurn>,
+    early: Option<EarlyTurn>,
 ) -> Result<Connected, DialError> {
     let (dialed, session_id) = dial_transport(signaling, mac, kind, options, early).await?;
     let link_config = reliable_config(link_config, dialed.reliable, None);
@@ -929,7 +972,7 @@ async fn dial_transport(
     mac: &str,
     kind: TransportKind,
     options: &DialOptions,
-    early: Option<wireguard::EarlyTurn>,
+    early: Option<EarlyTurn>,
 ) -> Result<(Dialed, String), DialError> {
     let session_id = uuid::Uuid::new_v4().to_string();
     let events = SessionEvents::subscribe(signaling, &session_id);
@@ -1002,7 +1045,7 @@ pub async fn answer(
         // resumes one of this device's.
         let link_config = reliable_config(link_config, true, options.resume_registry.as_ref());
         drop(dialed.lane);
-        let accepted = crate::Link::accept_reliable(dialed.stream, link_config, Some(dialed.guard))
+        let accepted = Link::accept_reliable(dialed.stream, link_config, Some(dialed.guard))
             .await
             .map_err(|error| DialError::Transport(error.to_string()))?;
         let (link, resumed) = match accepted {
@@ -1210,8 +1253,7 @@ mod tests {
             let phone_agreed = reliable_agreed(&phone_options, &mac_lanes);
             let mac_agreed = reliable_agreed(&mac_options, &phone_lanes);
             assert!(!phone_agreed && !mac_agreed, "{label}: only one side offered it");
-            let quick =
-                LinkConfig { keepalive: Some(std::time::Duration::from_millis(20)), ..LinkConfig::default() };
+            let quick = LinkConfig { keepalive: Some(Duration::from_millis(20)), ..LinkConfig::default() };
             let registry = std::sync::Arc::new(crate::ResumeRegistry::default());
             let phone_config = reliable_config(quick.clone(), phone_agreed, None);
             let mac_config = reliable_config(quick, mac_agreed, Some(&registry));
@@ -1235,7 +1277,7 @@ mod tests {
             let mut channel = phone.open("echo", serde_json::json!({})).await.unwrap();
             for round in 0..3u8 {
                 channel.send(Bytes::from(vec![round; 1000])).await.unwrap();
-                match tokio::time::timeout(std::time::Duration::from_secs(5), channel.recv()).await {
+                match tokio::time::timeout(Duration::from_secs(5), channel.recv()).await {
                     Ok(Some(ChannelEvent::Data(bytes))) => {
                         assert_eq!(&bytes[..], &[round; 1000][..], "{label}");
                     }
@@ -1243,7 +1285,7 @@ mod tests {
                 }
             }
             phone.ping().await.expect("a round trip");
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            tokio::time::sleep(Duration::from_millis(100)).await;
             channel.close("done", "").await;
             phone.close("done");
             mac.closed().await;
@@ -1323,7 +1365,7 @@ mod tests {
         events: SessionEvents,
         options: &DialOptions,
     ) -> Result<Connected, DialError> {
-        super::answer(mac, first, events, options, LinkConfig::default()).await
+        answer(mac, first, events, options, LinkConfig::default()).await
     }
 
     fn relayed(turn: &crate::testing::TestTurn) -> DialOptions {
