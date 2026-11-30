@@ -522,6 +522,17 @@ def main(argv: list[str] | None = None) -> int:
     text: list[str] = []
     lint_started = time.monotonic()
     result = run_clippy(warnings_soft(command, repo), repo / ROOT, repo, text, hidden)
+    if result.rc and (fewer := kill_retry_jobs()) and (killed := killed_units(text)):
+        # Most units fit side by side; only two big lib-test rustc (acpmux, cmux-tui-lib) outgrow a 25 GiB slot
+        # together (#67096). Running every unit at one job for that took the compile past its 25-min cap on acpmux
+        # changes (jobs 141533484341, 141535966918), so the run goes wide and only a kill reruns narrow: cargo keeps
+        # the units that finished, so the retry rebuilds only the killed units and what waited on them.
+        print(f"cmux-tui-clippy-changed: the compiler was killed ({killed[0]}) on "
+              f"{', '.join(killed[1:]) or 'a unit'} at CARGO_BUILD_JOBS={os.environ.get('CARGO_BUILD_JOBS', '?')}; "
+              f"retrying at {fewer} job(s)", flush=True)
+        text = []
+        result = run_clippy(warnings_soft(command, repo), repo / ROOT, repo, text, hidden,
+                            env={**os.environ, "CARGO_BUILD_JOBS": fewer})
     lint_seconds = time.monotonic() - lint_started
     report_lints(result.lints, scope)
     if paths is None and (verdict_out := os.environ.get("CMUX_CLIPPY_VERDICT_OUT")):
@@ -698,8 +709,18 @@ class ClippyRun(NamedTuple):
     lint_errors: int  # error diagnostics that are lints (a level --cap-lints did not reach)
 
 
+def kill_retry_jobs() -> str:
+    """CMUX_TUI_CLIPPY_KILL_RETRY_JOBS: the job count a run the kernel killed is retried once at, when it is
+    fewer than the run's own CARGO_BUILD_JOBS; else "" (no retry)."""
+    fewer = os.environ.get("CMUX_TUI_CLIPPY_KILL_RETRY_JOBS", "").strip()
+    wide = os.environ.get("CARGO_BUILD_JOBS", "").strip()
+    if not fewer.isdigit() or int(fewer) < 1:
+        return ""
+    return fewer if not wide.isdigit() or int(fewer) < int(wide) else ""
+
+
 def run_clippy(command: list[str], cwd: Path, repo: Path, text: list[str] | None = None,
-               hidden: frozenset[str] = frozenset()) -> ClippyRun:
+               hidden: frozenset[str] = frozenset(), env: dict[str, str] | None = None) -> ClippyRun:
     """Run clippy (`--message-format=json`) with each diagnostic's rendered text and cargo's own lines
     passed to stderr as they come, and sort what it said into lints and compile errors. TEXT, when given,
     collects every raw line (ci-oops fault isolation reads cargo's `could not compile` lines from it).
@@ -711,7 +732,7 @@ def run_clippy(command: list[str], cwd: Path, repo: Path, text: list[str] | None
     lock = None
     compile_errors = lint_errors = 0
     process = subprocess.Popen(command, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                               text=True, errors="replace")
+                               text=True, errors="replace", env=env)
     assert process.stdout is not None
     for line in process.stdout:
         if text is not None:
