@@ -120,8 +120,8 @@ struct TabsToolbar: View {
     var onHistoryItem: (TabsKitHistoryItem) -> Void
     var onBack: () -> Void
     var onForward: () -> Void
-    /// PROTOTYPE: where page history lives (`TabsKitHistoryStyle`); `today` ships.
-    var historyStyle: TabsKitHistoryStyle = .today
+    /// Where page history lives (`TabsKitHistoryStyle`); the Thumb Dock ships.
+    var historyStyle: TabsKitHistoryStyle = .shipped
     /// Top-left Back under a style whose Back leaves the tab.
     var onLeave: () -> Void = {}
     /// The page's own back step (the style's page controls).

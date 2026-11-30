@@ -10,15 +10,17 @@ private func tab(pageBack: Bool, forward: Bool, features: TabsKitTabFeatures = .
 }
 
 struct TabsKitHistoryStyleTests {
-    /// Unknown, empty and missing names fall back to what ships.
-    @Test func namesFallBackToToday() {
-        #expect(TabsKitHistoryStyle.named(nil) == .today)
-        #expect(TabsKitHistoryStyle.named("") == .today)
-        #expect(TabsKitHistoryStyle.named("nope") == .today)
+    /// Unknown, empty and missing names fall back to what ships: the Thumb Dock.
+    @Test func namesFallBackToShipped() {
+        #expect(TabsKitHistoryStyle.shipped == .dock)
+        #expect(TabsKitHistoryStyle.named(nil) == .dock)
+        #expect(TabsKitHistoryStyle.named("") == .dock)
+        #expect(TabsKitHistoryStyle.named("nope") == .dock)
+        #expect(TabsKitHistoryStyle.named("today") == .today)
         #expect(TabsKitHistoryStyle.named(" Dock ") == .dock)
         let defaults = UserDefaults(suiteName: "tabs-history-style-tests")!
         defaults.removePersistentDomain(forName: "tabs-history-style-tests")
-        #expect(TabsKitHistoryStyle.current(defaults: defaults) == .today)
+        #expect(TabsKitHistoryStyle.current(defaults: defaults) == .dock)
     }
 
     /// Only today's Back walks the page; every prototype keeps Back for leaving.

@@ -69,13 +69,13 @@ private struct AccessoryKeyboardPadding: ViewModifier {
 }
 
 struct TabsScreen<Source: TabsDataSource>: View {
-    /// PROTOTYPE: the page-history style (`TabsKitHistoryStyle`), live from the DEBUG pickers.
+    /// Where page history lives (`TabsKitHistoryStyle`): the shipped dock, or a DEBUG pick.
     @AppStorage(TabsKitHistoryStyle.defaultsKey) private var historyStyleName = ""
     private var historyStyle: TabsKitHistoryStyle {
         #if DEBUG
         TabsKitHistoryStyle.named(historyStyleName)
         #else
-        .today
+        TabsKitHistoryStyle.shipped
         #endif
     }
     let source: Source

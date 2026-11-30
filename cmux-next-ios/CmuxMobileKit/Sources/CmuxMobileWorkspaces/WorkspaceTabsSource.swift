@@ -1851,7 +1851,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
         if let tab = workspaceTab(id), tab.kind == .browser { browser(tab).goForward() }
     }
 
-    // MARK: Page history prototypes (TabsKitHistoryStyle, DEBUG pickers)
+    // MARK: Page history (TabsKitHistoryStyle: the Thumb Dock ships)
 
     /// Back under a style that keeps it for leaving: the workspace list, whatever the page's history.
     public func leave(_ id: TabsKitTab.ID) { exit() }
@@ -1860,7 +1860,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
         if let tab = workspaceTab(id), tab.kind == .browser, browser(tab).canGoBack { browser(tab).goBack() }
     }
 
-    /// The history lists feed the prototypes' long-press menus; today's Back has none.
+    /// The history lists feed the dock's long-press menus; the old Back (`today`) has none.
     public var providesHistoryMenus: Bool { TabsKitHistoryStyle.current() != .today }
 
     public func history(_ direction: TabsKitHistoryDirection, for id: TabsKitTab.ID) -> [TabsKitHistoryItem] {
@@ -2825,18 +2825,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
                     self?.openOnPhone(tab.id)
                 }]
                 : []
-            #if DEBUG
-            // PROTOTYPE: flip the page-history style without leaving the tab (TabsKitHistoryStyle).
-            let style = TabsKitHistoryStyle.current()
-            let prototype = [TabsKitMenuItem(id: "browser.historyStyle", title: "History Style: \(style.title) → \(style.next.title)",
-                                             systemImage: "flask") {
-                UserDefaults.standard.set(style.next.rawValue, forKey: TabsKitHistoryStyle.defaultsKey)
-            }]
-            #else
-            let prototype: [TabsKitMenuItem] = []
-            #endif
             return [
-                prototype,
                 [
                     TabsKitMenuItem(title: "Copy Link", systemImage: "link", isEnabled: model.url != nil) { UIPasteboard.general.url = model.url },
                     // retry-prompt-ok: a browser's deliberate Reload (it may resubmit a form or lose page state)
