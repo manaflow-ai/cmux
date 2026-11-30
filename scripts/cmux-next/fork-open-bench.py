@@ -137,11 +137,12 @@ def seed_templates(root):
                         raise SystemExit(f"fork-open: send: {(sent.stdout + sent.stderr).strip()[-2000:]}")
                 made[size] = (session, time.monotonic() - made_at)
                 say(f"seeded {size}: {TURNS[size]} turns in {made[size][1]:.1f} s")
+            # Read before the stop: its last checkpoint writes no session.json (idle_cost_load.PeerDaemon.settled).
+            chats = dict(zip(made, peer.settled([session for session, _ in made.values()])))
         finally:
-            # The store is journaled: a chat's session.json is written by the checkpoint a shutdown makes.
             peer.stop()
         for size, (session, seconds) in made.items():
-            got[size] = {size: icl.read_chat(peer.home, session)}
+            got[size] = {size: chats[size]}
             if cache_root:
                 seed_cache.put(cache_root, keys[size], specs[size], got[size], seconds)
     if cache_root:

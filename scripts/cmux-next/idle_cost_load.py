@@ -66,10 +66,44 @@ def private_write(path: str, data: bytes):
         handle.write(data)
 
 
-# acpmux journals a chat's metadata and writes `session.json` only at a checkpoint: one every 30 s
-# (store/journal_store.rs CHECKPOINT_EVERY) and one at its shutdown (#37118). A read from a running
-# daemon waits for the next one; a seeder that is done with its daemon reads after `stop()` instead.
+# acpmux journals a chat's metadata and writes `session.json` (and syncs its event log) only at a
+# periodic checkpoint of a running daemon: one every 30 s while the journal has work
+# (store/journal_store.rs CHECKPOINT_EVERY). The shutdown's last checkpoint writes no image: it
+# leaves them to the next daemon's replay (journal_store/checkpoint.rs `leave_to_replay`), so a read
+# after `stop()` finds no `session.json` for a chat no periodic checkpoint saw. A seeder reads while
+# its daemon runs, after `PeerDaemon.settled` saw a checkpoint cover its last write.
 CHECKPOINT_WAIT = 75.0
+CHECKPOINT_EVERY = 30.0
+# Each checkpoint that wrote work ends by writing this file (journal_store.rs CHECKPOINT_NAME).
+PROJECTED = "journal-projected.json"
+
+
+def projected_stamp(home: str) -> int | None:
+    try:
+        return os.stat(os.path.join(home, PROJECTED)).st_mtime_ns
+    except FileNotFoundError:
+        return None
+
+
+def wait_checkpointed(home: str, wait: float = 3 * CHECKPOINT_EVERY + 30) -> float:
+    """Returns once a checkpoint of the running daemon of `home` that began after this call has run:
+    the second write of its checkpoint file from now (the first may be of a checkpoint under way
+    now), or a quiet period past one checkpoint interval after the last write (no work was left: a
+    checkpoint with no work writes nothing). Returns the seconds it took."""
+    began = time.monotonic()
+    deadline = began + wait
+    last, writes, changed = projected_stamp(home), 0, began
+    while time.monotonic() < deadline:
+        stamp = projected_stamp(home)
+        now = time.monotonic()
+        if stamp != last:
+            last, writes, changed = stamp, writes + 1, now
+            if writes >= 2:
+                return now - began
+        elif now - changed > CHECKPOINT_EVERY + 10:
+            return now - began
+        time.sleep(0.25)
+    raise RuntimeError(f"no checkpoint of the acpmux daemon of {home} settled in {wait:.0f} s")
 
 
 def read_chat(home: str, session: str, wait: float = CHECKPOINT_WAIT) -> dict:
@@ -242,7 +276,14 @@ class PeerDaemon:
         killed = self.acpmux("kill", closed)
         if killed.returncode != 0:
             raise SystemExit(f"idle-cost: acpmux kill: {(killed.stdout + killed.stderr).strip()[:2000]}")
-        return read_chat(self.home, answered), read_chat(self.home, closed)
+        return tuple(self.settled([answered, closed]))
+
+    def settled(self, sessions: list[str]) -> list[dict]:
+        """`sessions` as this running daemon stored them, once a checkpoint covered their last
+        write (`wait_checkpointed`): each `session.json` holds its newest image. Call before `stop()`,
+        whose last checkpoint writes no image."""
+        wait_checkpointed(self.home)
+        return [read_chat(self.home, session, wait=5) for session in sessions]
 
     def pids(self) -> set[int]:
         """The daemon and every process under it: the remote machine's, never the app's."""
