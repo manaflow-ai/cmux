@@ -11,6 +11,9 @@ mkdir -p "$scratch/repo/scripts/ci" "$scratch/repo/scripts/cmux-next" "$scratch/
 cp "$here/scripts/ci/cmux-next-member-tests.sh" "$here/scripts/ci/cargo-mem-jobs.sh" "$scratch/repo/scripts/ci/"
 # A fake cgroup v2 tree: the slot's memory.max is MEM_GIB (cargo-mem-jobs.sh reads it, 16 GiB a job).
 mkdir -p "$scratch/cg/slot"; echo "0::/slot" > "$scratch/proc-cgroup"
+# And a host MemTotal past every slot here (256 GiB): the runner's own MemTotal, when smaller than MEM_GIB, would
+# decide the count instead (a fast-checks runner under 32 GiB started at one job: run 46316646076).
+echo "MemTotal: $((256 * 1048576)) kB" > "$scratch/meminfo"
 printf '#!/bin/sh\necho "-p cmux-tui --test it"\n' > "$scratch/repo/scripts/ci/cmux-next-daemon-test-packages.sh"
 printf '#!/bin/sh\nexit 0\n' > "$scratch/repo/scripts/ci/cmux-tui-test-target.sh"
 printf 'import sys\nsys.exit(1)\n' > "$scratch/repo/scripts/cmux-next/cargo-locks.py"
@@ -37,7 +40,7 @@ run() { # NAME KILLS BUMP WANT_EXIT WANT_CALLS [MEM_GIB]
   echo $(( ${6:-64} * 1073741824 )) > "$scratch/cg/slot/memory.max"
   set +e
   PATH="$scratch/bin:$PATH" STUB_DIR="$scratch" KILLS="$2" BUMP="$3" MEMBER_TESTS_VMSTAT="$scratch/vmstat" \
-    CARGO_GROUPS_CGROUP_ROOT="$scratch/cg" CARGO_GROUPS_PROC_CGROUP="$scratch/proc-cgroup" \
+    CARGO_GROUPS_CGROUP_ROOT="$scratch/cg" CARGO_GROUPS_PROC_CGROUP="$scratch/proc-cgroup" CARGO_GROUPS_MEMINFO="$scratch/meminfo" \
     bash "$scratch/repo/scripts/ci/cmux-next-member-tests.sh" crates/cmux-tui > "$scratch/out" 2>&1
   local got=$?
   set -e

@@ -272,7 +272,8 @@ const FAILED_DEPENDENCY = /\(([A-Za-z][A-Za-z0-9._-]{0,63})(?: \((?:HTTP (\d{3})
  * `failKind` its classification (capacity_overloaded), `createCut` given up unanswered at CREATE_SEND_TIMEOUT_MS, and
  * `send` what the provider answered the POST (live-http.ts CallTrail: first status and ms, a cut's timeout or network
  * error, a 202's polls). A recovered create keeps the failure it recovered from. `growStartReads`: the reads a VM found
- * at its slug took to stop "starting" before its disk grow (live-create.ts grow).
+ * at its slug took to run before its disk grow, `growFoundState` the state it was found in when not running and
+ * `growStarted` whether the grow started it (live-create.ts grow).
  * A failed create also names the step that failed: `failedStep` (createSendUncertain, createQueueFull, createVm, ...)
  * and `failedStatus`, including a failure before any provider call.
  */
@@ -297,6 +298,7 @@ const vmCreateLine = (phases: TimedPhases, request: { readonly ok: boolean; read
   recoverAfterMs: phases["recoverAfterMs"] ?? null,
   resizeMs: phases["resizeMs"] ?? null,
   ...("growStartReads" in phases ? { growStartReads: phases["growStartReads"] } : {}),
+  ...("growFoundState" in phases ? { growFoundState: phases["growFoundState"], growStarted: phases["growStarted"] ?? false } : {}),
   recordMs: phases["recordMs"] ?? null,
   ...("recordConflict" in phases ? { recordConflict: phases["recordConflict"] } : {}),
   meshAtCreate: request.meshId !== null,
