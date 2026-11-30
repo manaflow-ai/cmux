@@ -76,9 +76,6 @@ on:
       - "cmux-tui/vendor/terminput-crossterm/README.md"
       - "mux/packages/brain/conformance/README.md"
       - "Native/OptChat/chief-kernel/src/turn_checks.md"
-      - "README.ja.md"
-      - "README.md"
-      - "docs/ci/cmux-next-workflow-notes.md"
     # docs-only paths: END
   # docs-only-fallback.yml calls this in a pull request's own context when the docs-only `paths:` above could
   # have skipped it wrongly (over 300 changed files, or a full-ci/dev-build label): scripts/ci/docs_only_paths.py.
@@ -166,7 +163,9 @@ jobs:
       # and the hourly copy ran the same eight react-apps-check shards about 37 min each, ten minutes after the batch's
       # (runs 45971503699 and 45972762730, 2026-11-27): about 7.1k runner-min a day. Leo: "de facto, im asking for 99%
       # fewer minutes of ci time, period."
-      web: ${{ (steps.tier.outputs.tier == 'cheap' || steps.tier.outputs.tier == 'none' || (github.event_name != 'pull_request' && steps.line.outputs.next_line == 'true')) && 'false' || (steps.detect.outputs.web) }}
+      # A landing head on the affected tier (head_tier.py LAND_AFFECTED_REASON) keeps the router's web answer: the land
+      # waits on the webview verdict of every head that routes react_apps (cmux#58073), and ci-web's shards run there.
+      web: ${{ ((steps.tier.outputs.tier == 'cheap' && !startsWith(steps.tier.outputs.reason, 'landing on the affected tier')) || steps.tier.outputs.tier == 'none' || (github.event_name != 'pull_request' && steps.line.outputs.next_line == 'true')) && 'false' || (steps.detect.outputs.web) }}
       agent_session_web: ${{ (steps.tier.outputs.tier == 'cheap' || steps.tier.outputs.tier == 'none' || (github.event_name != 'pull_request' && steps.line.outputs.next_line == 'true')) && 'false' || (steps.detect.outputs.agent_session_web) }}
       release_build: ${{ (steps.tier.outputs.tier == 'cheap' || steps.tier.outputs.tier == 'none') && 'false' || (steps.next-route.outputs.release_build || steps.detect.outputs.release_build) }}
       owned_head_repos: ${{ steps.owned-head-repos.outputs.repos }}
@@ -916,8 +915,8 @@ jobs:
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          app-id: ${{ vars.CMUX_BOT_APP_ID || vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-administration: read
           permission-organization-self-hosted-runners: read
 
@@ -931,8 +930,8 @@ jobs:
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          app-id: ${{ vars.CMUX_BOT_APP_ID || vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-administration: read
 
       # The janitor's pool snapshot as a feat-cmux-next push job last read it (this ref's newest entry, else the
@@ -1240,17 +1239,37 @@ jobs:
       # Reads go through the manaflow-glaeda-route App's own budget, not the GITHUB_TOKEN
       # budget every workflow shares (it ran out on 2026-10-25 and the nightly publish
       # failed). No key (a fork) or a failed mint leaves it empty: GITHUB_TOKEN reads.
-      - name: Mint the glaeda read token
-        id: admitted-read-token
+      - name: Take a CI pool token over the routing App (admitted-read-token)
+        id: admitted-read-token-pool
         if: ${{ (steps.inputs.outputs.fingerprint != '' && steps.suite.outputs.full_suite == 'false' && steps.unchanged_inputs.outputs.compile_admitted != 'true' && steps.next-route.outputs.macos != 'false') && vars.GLAEDA_ROUTE_APP_ID != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          # quota-goblin-9008/9009 (leo-workspace gh-app-roles.json push.actions_secrets), each its own installation
+          # hour: the routing App (manaflow-glaeda-route) is the build controller's, and workflow mints spent it
+          # unseen (2026-11-29 20:40Z: 932/5000 left, 192/min). A token at or under POOL_FLOOR core calls left, or
+          # expired, is passed over; none left mints the routing App as before (scripts/ci/pool-token-pick.sh).
+          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          POOL_FLOOR: "1000"
+        run: bash scripts/ci/pool-token-pick.sh
+      - name: Mint the glaeda read token
+        id: admitted-read-token-mint
+        if: ${{ ((steps.inputs.outputs.fingerprint != '' && steps.suite.outputs.full_suite == 'false' && steps.unchanged_inputs.outputs.compile_admitted != 'true' && steps.next-route.outputs.macos != 'false') && vars.GLAEDA_ROUTE_APP_ID != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && steps.admitted-read-token-pool.outputs.token == '' }}
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          app-id: ${{ vars.CMUX_BOT_APP_ID || vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-actions: read
           permission-pull-requests: read
+      - name: Routing read token (admitted-read-token)
+        id: admitted-read-token
+        if: ${{ (steps.inputs.outputs.fingerprint != '' && steps.suite.outputs.full_suite == 'false' && steps.unchanged_inputs.outputs.compile_admitted != 'true' && steps.next-route.outputs.macos != 'false') && vars.GLAEDA_ROUTE_APP_ID != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        env:
+          POOL: ${{ steps.admitted-read-token-pool.outputs.token }}
+          MINT: ${{ steps.admitted-read-token-mint.outputs.token }}
+        run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
 
       - name: Look for an earlier run that compiled these inputs
         id: admitted
