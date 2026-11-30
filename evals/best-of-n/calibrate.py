@@ -16,14 +16,18 @@ def one(i):
         shutil.copy(run.TASKS / a.task / "prompt.md", repo / a.task / run.brief_name())
         subprocess.run(["git", "init", "-q"], cwd=repo); subprocess.run(["git", "add", "."], cwd=repo)
         subprocess.run(["git", "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-qm", "s"], cwd=repo)
+        target = repo / a.task / f"{a.task}.py"; before = target.read_bytes()
         try:
-            subprocess.run(["claude", "-p", "--model", a.model, "--effort", a.effort, "--dangerously-skip-permissions",
-                            run.prompt_for(a.task)], cwd=repo, capture_output=True, timeout=1500)
+            rc = subprocess.run(["claude", "-p", "--model", a.model, "--effort", a.effort, "--dangerously-skip-permissions",
+                                 run.prompt_for(a.task)], cwd=repo, capture_output=True, timeout=1500).returncode
         except subprocess.TimeoutExpired:
-            pass
+            rc = "timeout"
+        edited = target.is_file() and target.read_bytes() != before
         p, t, f = run.hidden_tests(a.task, repo / a.task)
-        return p == t and t > 0, p, t, f[:2]
+        # A no-op attempt (timeout, error exit, file untouched) measures the harness, not the task: kept out of the rate.
+        return p == t and t > 0, p, t, f[:2], rc, edited
 with cf.ThreadPoolExecutor(a.k) as ex:
     res = list(ex.map(one, range(a.k)))
 for r in res: print(r)
-print(f"{a.set}/{a.task}: solve {sum(r[0] for r in res)}/{a.k}")
+real = [r for r in res if r[5] and r[4] == 0]
+print(f"{a.set}/{a.task}: solve {sum(r[0] for r in real)}/{len(real)} (of {a.k} attempts; {a.k - len(real)} no-op: timeout, error exit or unedited)")

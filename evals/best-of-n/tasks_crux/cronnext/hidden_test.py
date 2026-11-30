@@ -58,3 +58,16 @@ def test_invalid_raise():
 def test_never_matches_raises():
     raises(ValueError, next_run, "0 0 31 2 *", D(2026, 1, 1))
     raises(ValueError, next_run, "0 0 30 2 *", D(2026, 1, 1))
+
+
+def test_month_and_day_names():
+    # 2026-12-04 is a Friday
+    assert next_runs("0 9 * * mon-fri", D(2026, 12, 4, 10, 0), 2) == [D(2026, 12, 7, 9, 0), D(2026, 12, 8, 9, 0)]
+    assert next_run("0 9 * * SAT,Sun", D(2026, 12, 4, 10, 0)) == D(2026, 12, 5, 9, 0)
+    assert next_run("0 0 1 jun-aug/2 *", D(2026, 6, 2)) == D(2026, 8, 1)
+    assert next_run("0 0 1 Dec *", D(2026, 1, 1)) == D(2026, 12, 1)
+    # names and the day rule together: the 13th, or any Friday
+    assert next_runs("0 0 13 * fri", D(2026, 12, 4, 1, 0), 3) == [D(2026, 12, 11), D(2026, 12, 13), D(2026, 12, 18)]
+    raises(ValueError, next_run, "0 0 * * mon-xyz", D(2026, 1, 1))
+    raises(ValueError, next_run, "0 0 * jan/feb *", D(2026, 1, 1))
+    raises(ValueError, next_run, "0 0 * * fri-mon", D(2026, 1, 1))

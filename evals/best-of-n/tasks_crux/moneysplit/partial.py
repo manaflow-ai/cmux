@@ -7,6 +7,9 @@ What is left over is handed out one `unit` at a time to the parts with the large
 the larger weight, then to the earlier part. A negative amount splits as its absolute value would, every share
 negated. A part with weight 0 always gets 0. Every share is a multiple of `unit`.
 
+`weights` may also be a dict of name -> weight: the result is then a dict with the same keys in the same
+order ("earlier" means earlier in that order). split_even and describe take what split takes.
+
 ValueError: an amount that is not a multiple of `unit`, a unit below 1, a negative weight, or weights that are
 empty or all zero.
 """

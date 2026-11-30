@@ -2,7 +2,9 @@
 
 Fields: minute 0-59, hour 0-23, day of month 1-31, month 1-12, day of week 0-7 (0 and 7 are Sunday, 1 Monday).
 Each field is a comma-separated list of items: `*`, `a`, `a-b`, or any of those with a step `/n` (`*/n` from the
-field's lowest, `a-b/n` = a, a+n, ... <= b, `a/n` = a, a+n, ... <= the field's highest).
+field's lowest, `a-b/n` = a, a+n, ... <= b, `a/n` = a, a+n, ... <= the field's highest). Month names jan-dec
+and day names sun-sat (any case) may stand wherever a month or day-of-week number may, ranges included
+(`mon-fri`, `jun-aug/2`); a step is always a number.
 
 Day rule: if both day of month and day of week are restricted (neither is `*`), a day matches when either does;
 otherwise it must match both.

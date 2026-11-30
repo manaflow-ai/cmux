@@ -72,3 +72,14 @@ def test_tie_larger_weight_even_when_later():
     # exact .5 and 2.5: equal remainders, the larger weight (later) takes the leftover cent
     assert split(3, [1, 5]) == [0, 3]
     assert split(-3, [1, 5]) == [0, -3]
+
+
+def test_dict_weights_keep_keys_and_order():
+    got = split(100, {"ann": 1, "bob": 1, "cy": 1})
+    assert got == {"ann": 34, "bob": 33, "cy": 33} and list(got) == ["ann", "bob", "cy"]
+    got = split(-5, {"z": 1, "a": 2, "m": 1, "b": 2})
+    assert got == {"z": -1, "a": -2, "m": -1, "b": -1} and list(got) == ["z", "a", "m", "b"]
+    assert split(3, {"x": 0, "y": 1, "w": 5}, ) == {"x": 0, "y": 0, "w": 3}
+    assert split(100, {"a": 1, "b": 1, "c": 1}, unit=5) == {"a": 35, "b": 35, "c": 30}
+    raises(ValueError, split, 10, {})
+    raises(ValueError, split, 10, {"a": 0})
