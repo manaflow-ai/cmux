@@ -158,6 +158,8 @@ fn a_link_pinned_in_a_space_is_that_spaces() {
     );
     req.room = Some("work".into());
     assert_eq!(plan(&req).unwrap()[0]["item"]["extra"], json!({"room": "work"}));
+    req.item_rooms.insert("itm_l".into(), "home".into());
+    assert_eq!(plan(&req).unwrap()[0]["item"]["extra"], json!({"room": "home"}));
     req.ops = vec![LayoutOp::ItemAdd { item: link, section: "sec_top".into(), index: 0 }];
     assert!(plan(&req).unwrap()[0]["item"].get("extra").is_none());
 }

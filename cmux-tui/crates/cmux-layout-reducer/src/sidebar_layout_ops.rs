@@ -258,6 +258,9 @@ pub struct Request {
     /// The space a Pinned item is made in or moved into Pinned in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub room: Option<String>,
+    /// The spaces of layout items the ops add, by item id (`LayoutItem.room`, kept off the layout's wire).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub item_rooms: BTreeMap<String, String>,
 }
 
 /// Why a band edit has no document op (`SidebarDocStore.LayoutOpGap`).
@@ -622,7 +625,9 @@ impl<'r> Planner<'r> {
         }
         // A link, tab or app pinned in one space is that space's; other bands are not per space.
         if section == PINNED && item.item_ref.belongs_to_a_space() {
-            if let Some(room) = item.room.as_deref().or(self.request.room.as_deref()) {
+            let room =
+                item.room.as_deref().or(self.request.item_rooms.get(&item.id).map(String::as_str));
+            if let Some(room) = room.or(self.request.room.as_deref()) {
                 wire["extra"] = json!({"room": room});
             }
         }
