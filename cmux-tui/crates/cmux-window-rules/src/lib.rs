@@ -49,6 +49,7 @@ pub mod right_column;
 pub mod run_banner;
 pub mod screen_share;
 pub mod server;
+pub mod sidebar_doc_drag;
 pub mod sidebar_group_drag;
 pub mod sidebar_list_drag;
 pub mod status_alerts;
