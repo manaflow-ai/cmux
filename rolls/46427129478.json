@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46427129478",
+  "recorded_at": "2026-11-30T13:37:09Z",
+  "reason": "cmux-tui f36b9fe28e2e changes the image's cmux-tui (pinned 6be5387a1410)",
+  "dry_run": false,
+  "cmux_tui": "f36b9fe28e2ef05da71f8d39262564b5ac1e0cea",
+  "fixes": [
+    {
+      "sha": "23d174da1d056652ccf29029e03aa7a15e1705b9",
+      "mergedAt": "2026-11-30T12:15:56Z",
+      "subject": "acpmux hub carrier: ACPMUX_HUB_HOLD_CIRCUITS=* holds a circuit to every listed machine (weft-first-byte) (#69610)"
+    },
+    {
+      "sha": "418e8bdf38ec2a287196280ac7e314a3642b5471",
+      "mergedAt": "2026-11-30T12:12:08Z",
+      "subject": "base-linux: own two acpmux spawns, map three new benches, drop the satisfied desktop rebake entry (#69376)"
+    },
+    {
+      "sha": "a6d2d926f61008d1d9cb8dba3025559d21cef87c",
+      "mergedAt": "2026-11-30T04:11:27-08:00",
+      "subject": "acpmux: a restore's proofs clone only the peer's open deliveries (#69069)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-11-30T13:37:09Z",
+    "snapshot_id": "sh-2e96df4ae97d4154832495cfbc8883b3",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46427129478): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "79917a8c36e6b0383fe759239d25600406bcb491",
+    "image": "cloud-native-auto-f36b9fe2-46427129478-1",
+    "revision": "ci-46427129478-1",
+    "at": "2026-11-30T13:37:09Z"
+  },
+  "rolled_back": false
+}
