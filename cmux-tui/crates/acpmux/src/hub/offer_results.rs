@@ -82,7 +82,7 @@ impl Hub {
             provenance: Some(provenance),
             // The suggested task's chat's message: an idle parent's turn gathers the ones after
             // it, and a cold parent's waits for its batch (`cold_wake.rs`).
-            agent: Some(child.meta().name),
+            agent: Some(child.read_meta(|m| m.name.clone())),
             class: Some(crate::prompt_class::PromptClass::Result),
             ..PromptOptions::default()
         };

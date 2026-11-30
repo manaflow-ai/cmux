@@ -111,11 +111,8 @@ fn verify_launchers_checked(
     let candidates: Vec<(String, Vec<String>)> = cfg
         .harnesses
         .iter()
-        .filter(|(n, p)| {
-            is_subrouter_proxy(&p.argv)
-                || (n.as_str() == super::CODEROUTER_CLAUDE_PROFILE
-                    && p.kind == HarnessKind::ClaudeStdio)
-        })
+        // fleet-only-ok: the base already checks these; this only drops the CodeRouter arm.
+        .filter(|(_, p)| is_subrouter_proxy(&p.argv))
         .map(|(n, p)| (n.clone(), p.argv.clone()))
         .collect();
     let checked: Vec<_> = std::thread::scope(|scope| {
@@ -319,7 +316,7 @@ fn native_install_in(home: &std::path::Path, bin: &str) -> Option<String> {
         .then(|| candidate.to_string_lossy().into_owned())
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_rest, unix))]
 mod tests {
     use super::which_in;
     use std::os::unix::fs::PermissionsExt as _;
@@ -385,6 +382,6 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "launchers_cache_tests.rs"]
 mod cache_tests;
