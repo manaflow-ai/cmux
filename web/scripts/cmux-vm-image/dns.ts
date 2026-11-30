@@ -75,6 +75,14 @@ export function dnsScopeUnits(): Record<string, string> {
       // `nameserver 10.32.0.28` with the image's stub link gone). The pass is idempotent and bounded
       // (TimeoutStartSec), so running it as often as the files change costs nothing.
       "StartLimitIntervalSec=0",
+      // No start limit: the path unit starts this on every change it watches, and a resumed clone
+      // sees a burst of them (the provider's agent rewrites resolv.conf, resolved rewrites its stub
+      // on each restart or reload, this pass's own relink and link settings). systemd's default of 5
+      // starts in 10 s failed it with start-limit-hit, which also fails the path unit
+      // (unit-start-limit-hit), so nothing relinked resolv.conf again and every name went to the
+      // silent edge resolver for good (one new VM, 2026-11-30). Each pass is idempotent and bounded
+      // by TimeoutStartSec, and the path unit's own trigger limit still stops a true busy loop.
+      "StartLimitIntervalSec=0",
       "",
       "[Service]",
       "Type=oneshot",
