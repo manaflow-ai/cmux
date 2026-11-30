@@ -470,6 +470,14 @@ path = "tests/test_shell_cli_shim_private_dir.py"
 lane = "macos-shell"
 
 [[test]]
+path = "tests/test_zsh_terminal_gone_exits.py"
+lane = "macos-shell"
+
+[[test]]
+path = "tests/test_fuzz_app_stop_ends_shells.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_workspace_initial_command_shim_root_owner.py"
 lane = "macos-shell"
 
@@ -1366,6 +1374,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_cron_tick_rate_limit_skip.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_perf_cron_dispatch_part_runs.py"
 lane = "linux-guard"
 
 [[test]]
@@ -2646,3 +2658,12 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ci_fast_checks_mtime_restore.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_sync_labels.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_console_user_on_console.py"
+lane = "manual"
+reason = "No new CI tests (Lawrence 2026-10-23). Pins the console-user read in scripts/ci/preflight-e2e-gui-activation.py and scripts/release-media/host_agent.py to the IOConsoleUsers session on the console, not /dev/console's last login; run python3 tests/test_console_user_on_console.py yourself after changing either (under a second, no build)."

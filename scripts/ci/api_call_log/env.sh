@@ -16,7 +16,8 @@
 # docs/handbook/app-installation-spend-per-caller.md), the routing App installation 164690637, the repository's
 # GITHUB_TOKEN hour (about 8,000 calls an hour on 2026-11-21, ci-token-budget-sampler.yml).
 #
-# This file must never fail, never print, and never change what a step does. It does these things:
+# This file must never fail, never print, and never change what a step does (the gh shim may delay a call to keep
+# the GITHUB_TOKEN hour on pace; see the shim). It does these things:
 #   - puts scripts/ci/api_call_log/gh first on PATH, a shim that logs one line and execs the real gh with the same
 #     argv; the first call on each token also logs that token's hour (GET /rate_limit, which costs no quota);
 #   - puts sitecustomize.py on PYTHONPATH, which wraps http.client to log requests to api.github.com;
