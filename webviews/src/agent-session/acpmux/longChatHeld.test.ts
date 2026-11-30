@@ -196,3 +196,22 @@ test("a chat the reader scrolled up in keeps every record it holds", async () =>
     chat.cleanup();
   }
 }, 300_000);
+
+// The turns a turn's end lets go of stay on the rail by name (the snapshot's `earlierPrompts`), as a window's top
+// keeps them (`shedWindowTop`). Count-only, each one's tick lost its prompt and its key at the turn's end, and the
+// rail remounted every one (56-104 entries at 6,000 rows, bench/composer-typing.bench.ts --modes stream --probe).
+test("the prompts of the turns a chat lets go of stay named on the rail", async () => {
+  const chat = await streamed(16_000, true);
+  try {
+    const oldest = chat.events()[0]!.seq;
+    expect(oldest).toBeGreaterThan(1);
+    const snapshot = chat.snapshot() as unknown as {
+      earlierPrompts?: { length: number; seqs: ArrayLike<number> };
+    };
+    const shed = Array.from({ length: (oldest - 1) / TURN }, (_, turn) => turn * TURN + 1);
+    const named = Array.from(snapshot.earlierPrompts?.seqs ?? []).slice(0, snapshot.earlierPrompts?.length ?? 0);
+    expect(named).toEqual(shed);
+  } finally {
+    chat.cleanup();
+  }
+}, 300_000);

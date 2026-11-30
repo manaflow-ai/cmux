@@ -1,0 +1,316 @@
+{
+  "note": "Expected = AgentPaneHandshakeReply.swift's catch block and AgentPaneHostError+Transient.swift at 4aedb396 on the same inputs.",
+  "host_error": [
+    {
+      "note": "acpmux missing is said at once",
+      "error": {
+        "case": "acpmuxNotFound"
+      },
+      "transient": false,
+      "planned_restart": false
+    },
+    {
+      "note": "daemonFailed replacedBundle",
+      "error": {
+        "case": "daemonFailed",
+        "cause": "replacedBundle"
+      },
+      "transient": true,
+      "planned_restart": false
+    },
+    {
+      "note": "daemonFailed foreignHome",
+      "error": {
+        "case": "daemonFailed",
+        "cause": "foreignHome"
+      },
+      "transient": false,
+      "planned_restart": false
+    },
+    {
+      "note": "daemonFailed peerRefused",
+      "error": {
+        "case": "daemonFailed",
+        "cause": "peerRefused"
+      },
+      "transient": true,
+      "planned_restart": false
+    },
+    {
+      "note": "daemonFailed noWebSocket",
+      "error": {
+        "case": "daemonFailed",
+        "cause": "noWebSocket"
+      },
+      "transient": true,
+      "planned_restart": false
+    },
+    {
+      "note": "daemonFailed exited",
+      "error": {
+        "case": "daemonFailed",
+        "cause": "exited"
+      },
+      "transient": true,
+      "planned_restart": false
+    },
+    {
+      "note": "daemonFailed personRestart",
+      "error": {
+        "case": "daemonFailed",
+        "cause": "personRestart"
+      },
+      "transient": true,
+      "planned_restart": false
+    },
+    {
+      "note": "daemonFailed refused",
+      "error": {
+        "case": "daemonFailed",
+        "cause": "refused"
+      },
+      "transient": false,
+      "planned_restart": false
+    },
+    {
+      "note": "daemonFailed other",
+      "error": {
+        "case": "daemonFailed",
+        "cause": "other"
+      },
+      "transient": true,
+      "planned_restart": false
+    },
+    {
+      "note": "an update's handoff",
+      "error": {
+        "case": "daemonRestarting"
+      },
+      "transient": true,
+      "planned_restart": true
+    },
+    {
+      "note": "a reconnect starts the app's own stopped daemon",
+      "error": {
+        "case": "daemonStopped"
+      },
+      "transient": true,
+      "planned_restart": false
+    },
+    {
+      "note": "chief stopped",
+      "error": {
+        "case": "chiefStopped"
+      },
+      "transient": true,
+      "planned_restart": false
+    },
+    {
+      "note": "chief starting",
+      "error": {
+        "case": "chiefStarting"
+      },
+      "transient": true,
+      "planned_restart": true
+    },
+    {
+      "note": "timed out",
+      "error": {
+        "case": "timedOut"
+      },
+      "transient": true,
+      "planned_restart": false
+    },
+    {
+      "note": "an unknown peer: retries",
+      "error": {
+        "case": "daemonRefused",
+        "holder": false,
+        "owner": false,
+        "reason": "the socket's peer process is unknown"
+      },
+      "transient": true,
+      "planned_restart": false
+    },
+    {
+      "note": "another build's holder",
+      "error": {
+        "case": "daemonRefused",
+        "holder": true,
+        "owner": false,
+        "reason": "x"
+      },
+      "transient": false,
+      "planned_restart": false
+    },
+    {
+      "note": "another binary owns the socket",
+      "error": {
+        "case": "daemonRefused",
+        "holder": false,
+        "owner": true,
+        "reason": "x"
+      },
+      "transient": false,
+      "planned_restart": false
+    },
+    {
+      "note": "a daemon of another home",
+      "error": {
+        "case": "daemonRefused",
+        "holder": false,
+        "owner": false,
+        "reason": "it serves the acpmux home /Users/a/.acpmux, not /Users/a/.cmux-next/acpmux"
+      },
+      "transient": false,
+      "planned_restart": false
+    },
+    {
+      "note": "another home, holder known",
+      "error": {
+        "case": "daemonRefused",
+        "holder": true,
+        "owner": false,
+        "reason": "it serves the acpmux home /Users/a/.acpmux, not /Users/a/.cmux-next/acpmux"
+      },
+      "transient": false,
+      "planned_restart": false
+    }
+  ],
+  "failure": [
+    {
+      "note": "an unclassified error retries (#45047)",
+      "error": null,
+      "refusal": false,
+      "details": {
+        "reconnecting": true
+      },
+      "restart_acpmux": false
+    },
+    {
+      "note": "a refusal without a machine says it at once",
+      "error": null,
+      "refusal": true,
+      "details": null,
+      "restart_acpmux": false
+    },
+    {
+      "note": "a refused chat of another machine names it (cx-k21v)",
+      "error": null,
+      "refusal": true,
+      "machine_name": "cosmic-gray",
+      "details": {
+        "machineName": "cosmic-gray"
+      },
+      "restart_acpmux": false
+    },
+    {
+      "note": "a machine name of a non-refusal is not read",
+      "error": null,
+      "refusal": false,
+      "machine_name": "m",
+      "details": {
+        "reconnecting": true
+      },
+      "restart_acpmux": false
+    },
+    {
+      "note": "a handoff",
+      "error": {
+        "case": "daemonRestarting"
+      },
+      "refusal": false,
+      "details": {
+        "reconnecting": true,
+        "handoff": true
+      },
+      "restart_acpmux": false
+    },
+    {
+      "note": "a host error that is also a refusal",
+      "error": {
+        "case": "chiefStarting"
+      },
+      "refusal": true,
+      "machine_name": "m",
+      "details": {
+        "reconnecting": true,
+        "handoff": true,
+        "machineName": "m"
+      },
+      "restart_acpmux": false
+    },
+    {
+      "note": "timed out",
+      "error": {
+        "case": "timedOut"
+      },
+      "refusal": false,
+      "details": {
+        "reconnecting": true
+      },
+      "restart_acpmux": false
+    },
+    {
+      "note": "acpmux missing",
+      "error": {
+        "case": "acpmuxNotFound"
+      },
+      "refusal": false,
+      "details": null,
+      "restart_acpmux": false
+    },
+    {
+      "note": "refused to start",
+      "error": {
+        "case": "daemonFailed",
+        "cause": "refused"
+      },
+      "refusal": false,
+      "details": null,
+      "restart_acpmux": false
+    },
+    {
+      "note": "another binary on the socket offers Restart acpmux",
+      "error": {
+        "case": "daemonRefused",
+        "holder": false,
+        "owner": true,
+        "reason": "x"
+      },
+      "refusal": false,
+      "details": {
+        "restartAcpmux": true
+      },
+      "restart_acpmux": true
+    },
+    {
+      "note": "owner and machine",
+      "error": {
+        "case": "daemonRefused",
+        "holder": true,
+        "owner": true,
+        "reason": "it serves the acpmux home /Users/a/.acpmux, not /Users/a/.cmux-next/acpmux"
+      },
+      "refusal": true,
+      "machine_name": "m",
+      "details": {
+        "machineName": "m",
+        "restartAcpmux": true
+      },
+      "restart_acpmux": true
+    },
+    {
+      "note": "a holder without an owner offers nothing",
+      "error": {
+        "case": "daemonRefused",
+        "holder": true,
+        "owner": false,
+        "reason": "x"
+      },
+      "refusal": false,
+      "details": null,
+      "restart_acpmux": false
+    }
+  ]
+}

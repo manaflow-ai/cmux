@@ -97,6 +97,9 @@ pub struct CreateInput {
     pub name: Option<String>,
     #[serde(default)]
     pub environment: Option<String>,
+    /// Explicit infrastructure provider; absent preserves the platform default.
+    #[serde(default)]
+    pub provider: Option<String>,
     /// The size the app read off the request (`CloudMachineRequest.atLeast`); the default machine's when none.
     #[serde(default)]
     pub cpu: Option<i64>,
@@ -125,9 +128,11 @@ pub struct CreateParams {
 }
 
 pub const CREATE_OP: &str = "cloud.machine.create";
+pub const PLACE_OP: &str = "cloud.machine.place";
 pub const BOOT_OP: &str = "cloud.environment.boot";
 
-/// The create's params: `cloud.environment.boot` in an environment, else `cloud.machine.create`.
+/// The create's params: `cloud.environment.boot` in an environment, else `cloud.machine.place`
+/// (server-owned placement, so future placement policy changes need no client update).
 pub fn create_params(input: &CreateInput) -> CreateParams {
     let machine = named(input.name.as_deref());
     let mut args = Map::new();
@@ -144,6 +149,9 @@ pub fn create_params(input: &CreateInput) -> CreateParams {
     }
     if let Some(environment) = &input.environment {
         args.insert("environment".into(), json!(environment));
+    }
+    if let Some(provider) = &input.provider {
+        args.insert("provider".into(), json!(provider));
     }
     let mut options = args.clone();
     if let Some(size) = &input.size_name {
@@ -162,7 +170,7 @@ pub fn create_params(input: &CreateInput) -> CreateParams {
         options.insert("machine_config_base64".into(), json!(config));
     }
     CreateParams {
-        op: if input.environment.is_none() { CREATE_OP } else { BOOT_OP },
+        op: if input.environment.is_none() { PLACE_OP } else { BOOT_OP },
         args: Value::Object(args),
         options: Value::Object(options),
     }
