@@ -48,6 +48,21 @@ fn a_peer_chat_names_the_peer_and_carries_no_env() {
     assert!(parse_new(&["--peer="]).is_err());
 }
 
+/// `--role topic:T` (repeatable, `cmux chat --topic`) goes in `_meta.acpmux.roles`, here and on
+/// a peer alike, so the daemon that starts it claims the address at the start.
+#[test]
+fn chat_new_roles_go_in_the_session_meta_on_every_route() {
+    let key = "0123456789abcdef0123456789abcdef";
+    let here = parse_new(&["--role", "topic:lane-x", "--role=goal:ci", "--", "go"]).unwrap();
+    assert_eq!(here.roles, ["topic:lane-x", "goal:ci"]);
+    assert_eq!(session_meta(&here, key).get("roles"), Some(&json!(["topic:lane-x", "goal:ci"])));
+    let there = parse_new(&["--peer", "studio", "--role", "topic:lane-x", "--", "go"]).unwrap();
+    assert_eq!(session_meta(&there, key).get("roles"), Some(&json!(["topic:lane-x"])));
+    let none = parse_new(&["--", "go"]).unwrap();
+    assert_eq!(session_meta(&none, key).get("roles"), None);
+    assert!(parse_new(&["--role"]).is_err());
+}
+
 #[test]
 fn a_codex_agent_chat_keeps_working_until_it_reports_completion() {
     let chat = parse_new(&[

@@ -37,16 +37,17 @@ extension AgentPaneImageCopies {
     }
 
     /// The pasteboard item for `file` (Copy, a drag out): its file URL, its name, and an image's
-    /// `data` under its type and as TIFF.
+    /// `data` under its type, as PNG and as TIFF (a JPEG or WebP still pastes where only PNG is read).
     @MainActor static func pasteboardItem(_ file: URL, data: Data?) -> NSPasteboardItem {
         let item = NSPasteboardItem()
         item.setString(file.absoluteString, forType: .fileURL)
         item.setString(file.lastPathComponent, forType: .string)
         if let type = UTType(filenameExtension: file.pathExtension), type.conforms(to: .image), let data {
             item.setData(data, forType: NSPasteboard.PasteboardType(type.identifier))
-            // The TIFF is made when a reader asks (``AgentPaneLazyTIFF``): decoding and re-encoding a
-            // large picture here held the main thread at every Copy Image (ask-80aba21356).
-            if type != .tiff { item.setDataProvider(AgentPaneLazyTIFF(source: data), forTypes: [.tiff]) }
+            // The TIFF and PNG are made when a reader asks (``AgentPaneLazyTIFF``): decoding and
+            // re-encoding a large picture here held the main thread at every Copy Image (ask-80aba21356).
+            let lazy = [NSPasteboard.PasteboardType.tiff, .png].filter { $0.rawValue != type.identifier }
+            if !lazy.isEmpty { item.setDataProvider(AgentPaneLazyTIFF(source: data), forTypes: lazy) }
         }
         return item
     }
@@ -99,9 +100,10 @@ extension AgentPaneImageCopies {
     }
 }
 
-/// An image's TIFF, made from its own bytes only when a pasteboard reader asks for `.tiff` (apps
-/// that read only TIFF: older Cocoa apps, Preview's New from Clipboard); Finder, Messages, Mail and
-/// Slack take the file URL or the image's own type and never pay for the decode.
+/// An image's TIFF and PNG, made from its own bytes only when a pasteboard reader asks for `.tiff`
+/// or `.png` (apps that read only TIFF or only PNG: older Cocoa apps, Preview's New from Clipboard,
+/// a JPEG pasted where PNG is read); Finder, Messages, Mail and Slack take the file URL or the
+/// image's own type and never pay for the decode.
 nonisolated final class AgentPaneLazyTIFF: NSObject, NSPasteboardItemDataProvider, Sendable {
     let source: Data
 
@@ -114,8 +116,16 @@ nonisolated final class AgentPaneLazyTIFF: NSObject, NSPasteboardItemDataProvide
         NSImage(data: source)?.tiffRepresentation
     }
 
+    /// The PNG of ``source``; nil when it is not a picture NSImage reads.
+    func png() -> Data? {
+        tiff().flatMap { NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:]) }
+    }
+
     func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {
-        guard type == .tiff, let tiff = tiff() else { return }
-        item.setData(tiff, forType: .tiff)
+        switch type {
+        case .tiff: if let tiff = tiff() { item.setData(tiff, forType: .tiff) }
+        case .png: if let png = png() { item.setData(png, forType: .png) }
+        default: break
+        }
     }
 }

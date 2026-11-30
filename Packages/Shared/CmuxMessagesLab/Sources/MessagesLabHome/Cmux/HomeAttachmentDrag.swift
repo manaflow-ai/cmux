@@ -51,7 +51,7 @@ final class HomeAttachmentDrag: NSObject, NSDraggingSource, NSFilePromiseProvide
             let options: [CFString: Any] = [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
                 kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceThumbnailMaxPixelSize: Int(side * 2),
+                kCGImageSourceThumbnailMaxPixelSize: side * 2,
             ]
             guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
                   cg.width > 0, cg.height > 0 else { return nil }
