@@ -52,6 +52,13 @@ import UIKit
             list.update(items: items, header: AnyView(EmptyView()), signature: AnyHashable(0), headerContent: AnyHashable(0))
         }
 
+        /// The store changes every event in `ids` in one update (a workspace or a tab renamed: each of its events
+        /// gets a new key).
+        func change(every ids: Set<String>, _ edit: (inout FeedItem) -> Void) {
+            for index in items.indices where ids.contains(items[index].id) { edit(&items[index]) }
+            list.update(items: items, header: AnyView(EmptyView()), signature: AnyHashable(0), headerContent: AnyHashable(0))
+        }
+
         /// The height of the list's visible area (between its bars and its bottom inset: the keyboard's top).
         var visibleHeight: CGFloat { table.bounds.height - table.adjustedContentInset.top - table.adjustedContentInset.bottom }
 
@@ -285,6 +292,13 @@ import UIKit
         case atTheEnd = "lines on the last row at the list's end"
         /// A line, then a pasted draft, in one run-loop turn.
         case lineThenPaste = "a line, then a paste, in one turn"
+        /// Three lines at once on the list's last row, at the list's end: the field grows past the list's old
+        /// end by more than the room below it (the row's footer).
+        case pastedAtTheEnd = "a pasted draft on the last row at the list's end"
+        /// Four lines at once there.
+        case fiveLinesPastedAtTheEnd = "five pasted lines on the last row at the list's end"
+        /// On the list's last row at its end.
+        var atTheListsEnd: Bool { self == .atTheEnd || self == .pastedAtTheEnd || self == .fiveLinesPastedAtTheEnd }
         var description: String { rawValue }
     }
 
@@ -303,8 +317,8 @@ import UIKit
         host.list.setBottomRoom(68)
         let keyboard = Self.raiseKeyboard()
         await host.settle()
-        let id = lines == .atTheEnd ? host.ids.last! : Self.reply
-        if lines == .atTheEnd {
+        let id = lines.atTheListsEnd ? host.ids.last! : Self.reply
+        if lines.atTheListsEnd {
             host.list.scrollTo(id: id, animated: false)
             await host.settle(.milliseconds(100))
         }
@@ -313,7 +327,7 @@ import UIKit
         await host.settle()
         host.list.rowReplyDraft(id, "one")
         await host.settle()
-        if lines == .atTheEnd {
+        if lines.atTheListsEnd {
             // The list at its end, the last row's field just above the keyboard.
             let table = host.table
             table.contentOffset.y = max(-table.adjustedContentInset.top, table.contentSize.height + table.adjustedContentInset.bottom - table.bounds.height)
@@ -358,6 +372,10 @@ import UIKit
         case .lineThenPaste:
             host.list.rowReplyDraft(id, drafts[0])
             host.list.rowReplyDraft(id, drafts[2])
+        case .pastedAtTheEnd:
+            host.list.rowReplyDraft(id, drafts[2])
+        case .fiveLinesPastedAtTheEnd:
+            host.list.rowReplyDraft(id, drafts[2] + "\nfive")
         }
         await host.settle()
         await Self.frames(3)
@@ -378,6 +396,12 @@ import UIKit
         }
         let field = host.layout(id)?.composer?.height ?? 0
         #expect(field > 80, "\(state): the field did not grow (\(field) pt)")
+        if let composer = host.layout(id)?.composer {
+            let row = host.table.rectForRow(at: host.indexPath(id))
+            let bottom = host.table.convert(CGRect(x: 0, y: row.minY + composer.maxY, width: 1, height: 1), to: host.window).minY
+            #expect(bottom <= keyboard.minY - FeedReplyReveal.gap + 0.5,
+                    "\(lines): settled, the field's bottom is \(bottom - keyboard.minY) pt from the keyboard's top (\(state))")
+        }
         let replyMoves = moves.filter { $0.contains(" reply ") }
         print("FEEDLINES \(lines.rawValue): layout passes \(table.layoutPasses - passes), list moves \(replyMoves.count): \(replyMoves + shown)")
     }
@@ -496,10 +520,11 @@ import UIKit
         }
     }
 
-    /// The store resolves a permission more than a screen above the reader: it is laid out before the change
-    /// shows, so the list above the reader has the row's real height. Left to the table's 140 pt guess
-    /// until it came near (the list's offset moved by the guess), the guess was put right as it came in.
-    @Test func aStoreChangeFarAboveGivesTheRowItsRealHeight() async {
+    /// The store resolves a permission more than a screen above the reader: nothing waits on its layout (it is
+    /// beyond the rows laid out before a change shows), and until it comes near the list gives the table the
+    /// row's last height, not the table's 140 pt guess (the list's offset moved by the guess as it came in).
+    /// Laid out once near, it has its new height.
+    @Test func aStoreChangeFarAboveKeepsTheRowsLastHeightUntilItComesNear() async {
         let host = Self.host()
         defer { host.close() }
         await host.settle()
@@ -516,8 +541,41 @@ import UIKit
         let given = host.list.tableView(host.table, estimatedHeightForRowAt: host.indexPath(far))
         await host.place(far, above: 0)
         #expect(abs(host.height(far) - height) > 10, "the far row's height did not change (\(height))")
-        #expect(abs(host.height(far) - given) <= 0.5,
-                "above the reader the list gave the row \(given) pt (it was \(height)); laid out it is \(host.height(far))")
+        #expect(abs(given - height) <= 0.5,
+                "above the reader the list gave the row \(given) pt, not its last height \(height) (laid out it is \(host.height(far)))")
+    }
+
+    /// A workspace renamed while the reader is far down the list (a terminal title, a reconnect's ledger read
+    /// again: every event of it gets a new key): before the change shows, the list lays out only the rows near
+    /// the screen (those shown, a screen above and a screen below), not every changed row above the reader,
+    /// and the reader's row stays where it is. Rows further up keep their last height as the table's estimate.
+    @Test func aRenameAboveTheReaderLaysOutOnlyTheRowsNearTheScreen() async {
+        let items = (0..<300).map { index in
+            var item = FeedStore.stressItem(index: index % 20, now: Self.now.addingTimeInterval(-Double(index) * 37))
+            item.id = "row-\(index)"
+            item.tabID = "tab-\(index)"
+            item.workspaceTitle = "web"
+            item.opensTerminal = false
+            return item
+        }
+        let host = Host(items)
+        defer { host.close() }
+        await host.settle()
+        let shownFirst = "row-1", kept = "row-260"
+        let lastHeight = host.list.tableView(host.table, estimatedHeightForRowAt: host.indexPath(shownFirst))
+        await host.place(kept, above: 10)
+        let rows = (host.table.indexPathsForVisibleRows ?? []).filter { $0.section == 1 }.map(\.row)
+        let span = (rows.max() ?? 0) - (rows.min() ?? 0) + 1
+        let laidOut = host.list.rowsLaidOut
+        let renamed = Set(host.ids.prefix(264))
+        await Self.check(host, kept, "a workspace above the reader is renamed", holds: .rowTop, resizes: false) {
+            host.change(every: renamed) { $0.workspaceTitle = "site" }
+        }
+        let count = host.list.rowsLaidOut - laidOut
+        #expect(count <= 3 * span + 2,
+                "the rename laid out \(count) rows; the rows near the screen are \(3 * span) (\(span) a screen)")
+        let given = host.list.tableView(host.table, estimatedHeightForRowAt: host.indexPath(shownFirst))
+        #expect(abs(given - lastHeight) <= 0.5, "a renamed row far above gives the table \(given) pt, not its last height \(lastHeight)")
     }
 
     /// Show less of a body several screens long, read past its new end, the row filling the screen (no
@@ -616,6 +674,36 @@ import UIKit
         await host.settle()
         await host.place(Self.long, above: 30)
         await Self.check(host, Self.long, "Copy", holds: .rowTop, resizes: false) { host.list.rowCopy(Self.long) }
+    }
+
+    // MARK: The keyboard's inset
+
+    /// The keyboard goes down where the host gave it as safe area: the host takes that area back just before
+    /// the keyboard's frame comes, in the same turn. The list's bottom inset goes once, to the New Task room.
+    /// Before, it went first to the keyboard's height above the bars (0 -> 252 -> 68 on an iPhone 17 Pro).
+    @Test func theKeyboardGoingDownSetsTheListsInsetOnce() async {
+        let host = Self.host()
+        defer { host.close() }
+        await host.settle()
+        host.list.setBottomRoom(68)
+        let keyboard = Self.raiseKeyboard()
+        let root = host.window.rootViewController!
+        root.additionalSafeAreaInsets.bottom = keyboard.height - host.window.safeAreaInsets.bottom
+        await host.settle(.milliseconds(100))
+        #expect(host.table.contentInset.bottom <= 0.5, "with the keyboard as safe area the list's own inset is \(host.table.contentInset.bottom)")
+        let traced = Set(host.trace)
+        root.additionalSafeAreaInsets.bottom = 0
+        host.window.layoutIfNeeded()
+        let screen = UIScreen.main.bounds
+        NotificationCenter.default.post(name: UIResponder.keyboardWillChangeFrameNotification, object: nil, userInfo: [
+            UIResponder.keyboardFrameEndUserInfoKey: NSValue(cgRect: CGRect(x: 0, y: screen.maxY, width: screen.width, height: keyboard.height)),
+            UIResponder.keyboardAnimationDurationUserInfoKey: 0.0,
+            UIResponder.keyboardAnimationCurveUserInfoKey: 7,
+        ])
+        await host.settle(.milliseconds(100))
+        let insets = host.trace.filter { !traced.contains($0) && $0.contains(" bottom inset ") }
+        #expect(abs(host.table.contentInset.bottom - 68) <= 0.5, "the inset is \(host.table.contentInset.bottom), not the room (68)")
+        #expect(insets.count == 1, "the list's inset went through \(insets) on the way to the room")
     }
 
     // MARK: The keyboard's inset off the window

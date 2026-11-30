@@ -267,6 +267,37 @@ final class FeedReplyKeyboardUITests: XCTestCase {
         assertShownClear(list, row.id, since: traced, "pasted draft")
     }
 
+    /// The last row at the list's very end, a four-line draft pasted (the field grows three lines at once,
+    /// more than the row's footer below it): the list moves past its old end with the row's new height, so
+    /// every frame committed or shown has the field whole above the keyboard (``assertShownClear``).
+    @MainActor
+    func testLastRowPastedDraftStaysAboveTheKeyboard() {
+        let (app, list) = launch()
+        guard let last = scrollToEnd(app, list) else {
+            return XCTFail("could not reach the list's end\n\(app.debugDescription)")
+        }
+        guard let reply = last.reply, visibleArea(app).contains(reply) else {
+            return XCTFail("the last row's Reply is not on screen (\(last.frame))\n\(app.debugDescription)")
+        }
+        list.cells[last.id].buttons["Reply"].firstMatch.tap()
+        _ = openField(app, list, last.id)
+        attach(app, "end-paste-open")
+        let text = list.cells[last.id].textViews.firstMatch
+        UIPasteboard.general.string = "one\ntwo\nthree\nfour"
+        let traced = Set(trace(list))
+        text.tap()
+        let paste = app.menuItems["Paste"]
+        XCTAssertTrue(paste.waitForExistence(timeout: 5), "the edit menu offers Paste\n\(app.debugDescription)")
+        paste.tap()
+        let (field, keyboard) = settledField(app, list, last.id)
+        attach(app, "end-paste-four-lines")
+        note("end-paste-four-lines", ["field": field, "keyboard": keyboard], extra: list.value as? String ?? "")
+        XCTAssertEqual(text.value as? String, "one\ntwo\nthree\nfour", "the paste did not land in the field")
+        XCTAssertGreaterThan(field.height, 80, "the pasted draft did not grow the field")
+        assertAboveKeyboard(field, keyboard, area: visibleArea(app), "pasted draft at the end")
+        assertShownClear(list, last.id, since: traced, "pasted draft at the end")
+    }
+
     /// The last row at the list's very end: the list scrolls past its old end (it takes the
     /// keyboard's room as its bottom inset) to show the field, and when the reply closes it comes
     /// back to its end, with the last row where it rested before.
