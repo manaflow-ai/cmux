@@ -757,16 +757,23 @@ class Harness:
         if "chat" in self.index:
             chat = shown["chat"]
             cterm, cchat = (judge.crop(f, self.rec.w, self.content) for f in (terminal, chat))
-            if judge.diff_share(cterm, cchat) <= self.args.tolerance:
+            share = judge.diff_share(cterm, cchat)
+            say(f"  calibrate: chat vs terminal differ in {share:.2%} of the content (tolerance {self.args.tolerance:.2%})")
+            if share <= self.args.tolerance:
                 # Its tab stays in the pane (the indexes hold); its scenario is reported unmeasured.
-                self.chat_note = "the chat tab shows the same pixels as the terminal (its page not in the capture?)"
+                self.chat_note = (f"the chat tab shows the same pixels as the terminal ({share:.2%} differ; its page not "
+                                  "in the capture?)")
             else:
                 self.refs["chat"] = chat
         if "chat2" in self.index and "chat" in self.refs:
             second = shown["chat2"]
             cfirst, csecond = (judge.crop(f, self.rec.w, self.content) for f in (self.refs["chat"], second))
-            if judge.diff_share(cfirst, csecond) <= self.args.tolerance:
-                self.chat2_note = "the two chat tabs show the same pixels (the second chat's page not in the capture?)"
+            share = judge.diff_share(cfirst, csecond)
+            say(f"  calibrate: chat vs second chat differ in {share:.2%} of the content (tolerance "
+                f"{self.args.tolerance:.2%})")
+            if share <= self.args.tolerance:
+                self.chat2_note = (f"the two chat tabs show the same pixels ({share:.2%} differ; the second chat's page "
+                                   "not in the capture?)")
             else:
                 self.refs["chat2"] = second
 
