@@ -16,6 +16,4 @@ public nonisolated enum CalmMode: String, Sendable, CaseIterable, Codable {
     public var reducesMotion: Bool { self != .off }
     /// Every animation is instant, as with the master switch off.
     public var stopsAnimations: Bool { self == .still }
-    /// Hover cards open and the pointer paints hover fills.
-    public var showsHoverEffects: Bool { self == .off }
 }
