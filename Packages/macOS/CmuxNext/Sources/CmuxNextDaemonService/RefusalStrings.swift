@@ -121,6 +121,7 @@ public nonisolated enum RefusalStrings {
     }
     /// The running daemon is newer than the app and no longer speaks its protocol.
     public static var updateAppForDaemon: String {
+        // retry-prompt-ok: only the person can install the cmux update (it relaunches the app); nothing reconnects an older app to a newer service.
         text("handlers.refusal.updateAppForDaemon", "cmux’s background service is newer than this app. Update cmux to reconnect.")
     }
     /// A feature with no implementation in this build.

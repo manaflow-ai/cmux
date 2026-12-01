@@ -55,17 +55,37 @@ public struct ViewedMachineTerminal {
         let viewed = ViewedMachine.match(name: name, machineID: machineID, joined: known.joined, connected: known.connected,
                                          joinedByMachine: known.joinedByMachine)
         Self.logger.info("open terminal on \(name, privacy: .public): \(String(describing: viewed), privacy: .public) command=\(command != nil)")
-        let answer: JoinedDialAnswer
-        switch viewed {
-        case .connected(let id):
-            answer = spawn(id, name, command) ? .opened : .unavailable("machine.notConnected")
-        case .joined(let machine):
-            answer = await dial { id in spawn(id, name, command) }.open(machine)
-        case .unknown:
-            answer = .unavailable("machine.unknown")
+        var answer = await ask(viewed, name: name, command: command)
+        // A machine that isn't connected yet is asked again by itself, 1 s then 2 s apart, before the dialog says so.
+        var asks = 1
+        while Self.askedAgain(answer), asks < Self.asks {
+            Self.logger.info("open terminal on \(name, privacy: .public): not connected, asking again (\(asks + 1) of \(Self.asks))")
+            try? await Task.sleep(for: .seconds(asks))
+            asks += 1
+            answer = await ask(viewed, name: name, command: command)
         }
         if let spec = Self.refusal(answer, name: name) { refuse(spec) }
         return answer
+    }
+
+    /// How many times a not-connected machine is asked before the dialog: 3 tries over 3 s, as its line says.
+    nonisolated static let asks = 3
+
+    /// An answer a later ask may change: the machine is known but not connected right now.
+    nonisolated static func askedAgain(_ answer: JoinedDialAnswer) -> Bool {
+        if case .unavailable(let reason) = answer { return reason != "machine.unknown" }
+        return false
+    }
+
+    private func ask(_ viewed: ViewedMachine, name: String, command: String?) async -> JoinedDialAnswer {
+        switch viewed {
+        case .connected(let id):
+            spawn(id, name, command) ? .opened : .unavailable("machine.notConnected")
+        case .joined(let machine):
+            await dial { id in spawn(id, name, command) }.open(machine)
+        case .unknown:
+            .unavailable("machine.unknown")
+        }
     }
 
     /// The dialog for an answer that did not open; nil when it opened.
@@ -74,16 +94,18 @@ public struct ViewedMachineTerminal {
         switch answer {
         case .opened: return nil
         case .consentRequired:
+            // retry-prompt-ok: only that machine's person can allow this Mac; opening again after is the person's own ask.
             line = String(format: String(localized: "viewedTerminal.consentRequired", defaultValue: "%@ asks its person first: allow this Mac there, then try again.",
                                          table: "AddMachine", bundle: .localizedModule), name)
         case .consentDeclined:
             line = String(format: String(localized: "viewedTerminal.consentDeclined", defaultValue: "%@ doesn’t allow terminals from this Mac.",
                                          table: "AddMachine", bundle: .localizedModule), name)
         case .unavailable("machine.unknown"):
+            // retry-prompt-ok: only the person can add the machine to their devices; nothing here can do it for them.
             line = String(format: String(localized: "viewedTerminal.unknown", defaultValue: "%@ isn’t one of your machines in cmux yet. Add it in Settings › Devices, then try again.",
                                          table: "AddMachine", bundle: .localizedModule), name)
         case .unavailable:
-            line = String(format: String(localized: "viewedTerminal.notConnected", defaultValue: "cmux on %@ isn’t connected right now. Try again in a moment.",
+            line = String(format: String(localized: "viewedTerminal.notConnected", defaultValue: "cmux on %@ isn’t connected: 3 tries over 3 s got no answer.",
                                          table: "AddMachine", bundle: .localizedModule), name)
         }
         let title = String(format: String(localized: "viewedTerminal.failedTitle", defaultValue: "Couldn’t open a terminal on %@",

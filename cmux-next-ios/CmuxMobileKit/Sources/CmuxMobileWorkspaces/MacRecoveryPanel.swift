@@ -60,6 +60,7 @@ struct MacRecoveryPanel: View {
                 .padding(.top, 20)
                 .accessibilityIdentifier("mac.recovery.open-tailscale")
                 if let retry {
+                    // retry-prompt-ok: the fix is the person's own, in the Tailscale app; this is their way back once they've done it.
                     SecondaryCapsule("Retry", systemImage: "arrow.clockwise", action: retry)
                         .padding(.top, 10)
                         .accessibilityIdentifier("mac.recovery.retry")

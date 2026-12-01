@@ -102,6 +102,7 @@ public enum CloudFrontedChatAvailability {
         case .paused(let name):
             return CloudFrontedChatNoticeView(message: "\(name) is paused", actionTitle: "Resume", onAction: onResume)
         case .disconnected(let name):
+            // retry-prompt-ok: shown only after the tab's own automatic reconnect (CloudFrontedChats.unavailableNotice, claimAutoRetry) failed or the machine refused the link; a reconnect after that is the person's call.
             return CloudFrontedChatNoticeView(message: "Couldn't connect to \(name)", actionTitle: "Reconnect", onAction: onReconnect)
         case .chatEnded:
             return CloudFrontedChatNoticeView(message: "This Cloud chat ended", actionTitle: "New Tab", onAction: onNewTab)

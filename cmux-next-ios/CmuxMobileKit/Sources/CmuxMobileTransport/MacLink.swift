@@ -310,6 +310,7 @@ extension LinkError: LocalizedError {
         case LinkError.tailscaleUnreachable:
             return (reason: "the Mac isn't reachable on your tailnet",
                     sentence: "Your Mac isn't reachable on your tailnet. Make sure both devices are on the same tailnet and the Mac is awake.")
+        // retry-prompt-ok: only the person can update cmux on the Mac and wake it.
         case LinkError.tailscaleNoAnswer:
             return (reason: "the Mac's cmux can't take Tailscale Only yet",
                     sentence: "Your Mac can't take a Tailscale Only connection yet. Update cmux on your Mac and make sure it's awake, then try again.")

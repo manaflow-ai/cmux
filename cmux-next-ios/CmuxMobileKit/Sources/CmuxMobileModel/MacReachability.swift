@@ -185,14 +185,17 @@ public enum MacReachability: Equatable, Sendable {
         case .serviceDown:
             "This iPhone reached \(macName), but cmux on it didn't respond. Your sessions stay on the Mac. Retry, or quit and reopen cmux on the Mac."
         case .authRequired: "The cmux service refused this iPhone's session. Sign in again to reach \(macName)."
+        // retry-prompt-ok: only the person can allow this iPhone on the Mac.
         case .notAllowed: "Allow this iPhone on \(macName), then retry."
         case .phoneOffline: "Connect to Wi-Fi or cellular. \(macName) reconnects on its own when the network is back."
         case .tailscale(.phoneOff):
             "Connect Tailscale to reach \(macName), or turn on Fall back to WireGuard in Settings."
+        // retry-prompt-ok: only the person can connect Tailscale on the Mac.
         case .tailscale(.macOff):
             "Connect Tailscale on \(macName), then retry."
         case .tailscale(.unreachable):
             "Put this iPhone and \(macName) on the same tailnet and make sure the Mac is awake."
+        // retry-prompt-ok: only the person can update cmux on the Mac.
         case .tailscale(.noAnswer):
             "Update cmux on \(macName), then retry."
         case .tailscale(.unsupported):
