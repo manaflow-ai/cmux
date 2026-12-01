@@ -659,6 +659,12 @@ pub enum Command {
         /// 60 for an FYI (a block or a question wakes it at once). This only tightens that.
         #[arg(long, value_name = "DURATION", value_parser = crate::prompt_class::parse_within)]
         within: Option<u64>,
+        /// Send the same text to more than 8 sessions on other machines from outside any chat
+        /// on purpose. Without it, a script's ninth such send of one text in 10 minutes is
+        /// refused: that is a loop over `acpmux ls --json`, which lists every machine, when
+        /// `--machine local` was meant (`server/script_fanout.rs`). `--tag` sends pass it.
+        #[arg(long)]
+        fanout_ok: bool,
     },
     /// Team-scoped durable messages. Needs a team hub (`meshRelay`); on there by default.
     #[command(aliases = aliases::INBOX)]
