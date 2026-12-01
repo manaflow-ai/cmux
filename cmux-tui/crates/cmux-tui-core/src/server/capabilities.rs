@@ -2,6 +2,10 @@
 //! always serves, plus the ones a binary installs at startup.
 
 use super::*;
+use crate::server::agent_session_attach::MuxAgentSessionAttachExt;
+use crate::server::agent_transfer::MuxAgentTransferExt;
+use crate::server::agent_transfer::agent_update::MuxAgentUpdateExt;
+use crate::server::page_listener::MuxPageListenerExt;
 
 /// `tab.create_browser` takes `after`: a tab of the target pane the new tab goes right after
 /// (mux/browser_tab_create.rs). The CLI sends it only to a daemon that says so.
@@ -128,6 +132,8 @@ pub(super) fn identify_capabilities(mux: &Mux) -> Vec<&'static str> {
             .push(agent_session_attach::agent_session_start::CLAUDE_MACHINE_LOGIN_CAPABILITY);
         capabilities
             .push(agent_session_attach::agent_session_start::CREDENTIAL_REATTACH_CAPABILITY);
+        // The person's hosted MCP pick, applied on their own Cloud VM only (agent_session_start.rs).
+        capabilities.push(agent_session_attach::agent_session_start::HOSTED_MCP_CAPABILITY);
         capabilities.push(agent_session_attach::agent_session_start::BOUND_CREDENTIALS_CAPABILITY);
         capabilities.push(agent_session_attach::CREDENTIAL_WITHDRAWAL_CAPABILITY);
         // A Codex credential's provider reaches app-server (acpmux agent_credentials.rs, cmux#45774).
