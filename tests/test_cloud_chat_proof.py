@@ -93,8 +93,9 @@ class CloudChatProofTests(unittest.TestCase):
             def run(command, *, env=None, capture_output, text, timeout, input=None):
                 nonlocal clock, auth_reads
                 clock += 0.25
-                if command[0] == "/usr/bin/pgrep":
-                    # launch_diagnostics (#64908) lists the app's processes when a launch never answers.
+                if command[0] in ("/usr/bin/pgrep", "/usr/sbin/lsof"):
+                    # launch_diagnostics (#64908) lists the app's processes when a launch never answers;
+                    # proof_acpmux_daemon.owners asks lsof who holds the run's acpmux socket (none here).
                     return subprocess.CompletedProcess(command, 1, "", "")
                 self.assertEqual(command[0], str(app / "Contents/Resources/bin/cmux"))
                 # The token reaches the CLI on `cloud secret set`'s stdin only, never its environment or argv.

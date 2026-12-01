@@ -977,6 +977,10 @@ lane = "manual"
 reason = "Pins that scripts/privacy_hosts_from_gate.py drops a hand row for a host the generated table lists; in CI the same rule is enforced by test_egress_gate (doc is generated) and test_outbound_hosts (listed twice). Run python3 tests/test_privacy_hosts_from_gate.py after changing the script (under a second)."
 
 [[test]]
+path = "tests/test_proof_acpmux_daemon.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_proof_model_stub.py"
 lane = "linux-guard"
 

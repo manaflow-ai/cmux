@@ -67,6 +67,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import claude_login_cache  # noqa: E402
 import codex_chatgpt_import  # noqa: E402
+import proof_acpmux_daemon  # noqa: E402
 import proof_model_stub  # noqa: E402
 from app_launch_env import launch_env  # noqa: E402
 from state_wait import wait_stable  # noqa: E402
@@ -173,6 +174,11 @@ CODEX_IMPORT = None
 CLAUDE_ACP_HOME = None
 # --model-stub: the runner's stub the app's daemon checks the made-up Claude login against; stopped in finish().
 CHECK_STUB = None
+# --model-stub: the acpmux this proof starts on CLAUDE_ACP_HOME to add the made-up login (proof_acpmux_daemon.py);
+# stopped before the launch, and again in finish() if a failure left it up.
+OWN_DAEMON = None
+# --model-stub: the Claude connection was added on OWN_DAEMON before the launch, so the step after sign-in skips it.
+STUB_CONNECTED = False
 # The cached login entries this run stored, removed in finish().
 CACHED_LOGINS: list[str] = []
 # The Claude connections this run added (claude_login_cache.connect), removed in finish().
@@ -429,6 +435,7 @@ def finish(result: str) -> None:
         record("clear codex import", 1 if left else 0, "", ", ".join(left))
         if left and result == "pass":
             result = "fail: codex import left on the runner"
+    proof_acpmux_daemon.stop(OWN_DAEMON)
     if CHECK_STUB is not None and CHECK_STUB.poll() is None:
         CHECK_STUB.kill()
     if CLAUDE_ACP_HOME:
@@ -967,7 +974,34 @@ elif not args.cleanup_machine and not args.cleanup_tag and not args.paused_captu
         record("claude token check stub", 0 if CHECK_STUB else 1, check_base, why)
         if not CHECK_STUB:
             finish("fail: claude token check stub")
-        launch.extend(["--env", f"{proof_model_stub.CHECK_BASE_ENV}={check_base}"])
+        # A signed app passes its acpmux none of the launch's --env (AcpmuxDaemonLauncher.signedInheritedKeys), so the
+        # switch never reached the daemon that checked the login and Anthropic refused it (nightly 46680357562). Add
+        # the connection on a daemon this run starts with the switch, before the launch; the app's daemon then takes
+        # the home over and reads it (proof_acpmux_daemon.py, as codex_chatgpt_import.py does for Codex).
+        own_exe = codex_chatgpt_import.bundled_acpmux(Path(args.app).resolve())
+        OWN_DAEMON, why = proof_acpmux_daemon.start(own_exe, Path(CLAUDE_ACP_HOME),
+                                                    {proof_model_stub.CHECK_BASE_ENV: check_base})
+        record("start the run's own acpmux", 0 if OWN_DAEMON else 1, str(own_exe), why,
+               pid=OWN_DAEMON.pid if OWN_DAEMON else None)
+        if not OWN_DAEMON:
+            finish("fail: start the run's own acpmux")
+        held = proof_acpmux_daemon.answering(Path(CLAUDE_ACP_HOME), own_exe, own_pid=OWN_DAEMON.pid)
+        evidence["claude_login"]["stub_daemon"] = held
+        record("the run's own acpmux holds its socket", 1 if held["foreign"] else 0,
+               "; ".join(f"pid {d['pid']} {d['exe']} {d['version']}" for d in held["daemons"]), held["foreign"] or "")
+        if held["foreign"]:
+            finish("fail: infra: another acpmux holds the run's socket")
+        code, err, added = claude_login_cache.connect(CLI, ENV, CLAUDE_TOKEN, f"proof {args.tag}")
+        if added:
+            ADDED_CONNECTIONS.append(added)
+        record("add claude connection", code if code != 0 or added else 1, "",
+               err or ("" if added else "no connection in the answer"), on="the run's own acpmux",
+               connection=added and {"id": added["id"], "serves_cloud": added["serves_cloud"]})
+        evidence["claude_login"]["connection"] = bool(added)
+        proof_acpmux_daemon.stop(OWN_DAEMON)
+        if not added:
+            finish("fail: add claude connection")
+        STUB_CONNECTED = True
 if CONFIG_FILE:
     # Its own cmux.json, as the socket: LaunchServices passes the app only what --env names.
     launch.extend(["--env", f"CMUX_NEXT_CONFIG_FILE={CONFIG_FILE}"])
@@ -1299,12 +1333,26 @@ if CACHE_CLAUDE_LOGIN:
     evidence["claude_login"]["cached"] = True
     # A cached login is not a connection: the start gate runs a Claude chat only when one serves Cloud (or the
     # team's gateway does). Add the token as this account's Claude connection, as Settings > Cloud's Set up Claude.
-    code, err, added = claude_login_cache.connect(CLI, ENV, CLAUDE_TOKEN, f"proof {args.tag}")
-    if added:
-        ADDED_CONNECTIONS.append(added)
-    record("add claude connection", code if code != 0 or added else 1, "", err or ("" if added else "no connection in the answer"),
-           connection=added and {"id": added["id"], "serves_cloud": added["serves_cloud"]})
-    evidence["claude_login"]["connection"] = bool(added)
+    if not STUB_CONNECTED:
+        code, err, added = claude_login_cache.connect(CLI, ENV, CLAUDE_TOKEN, f"proof {args.tag}")
+        if added:
+            ADDED_CONNECTIONS.append(added)
+        record("add claude connection", code if code != 0 or added else 1, "", err or ("" if added else "no connection in the answer"),
+               connection=added and {"id": added["id"], "serves_cloud": added["serves_cloud"]})
+        evidence["claude_login"]["connection"] = bool(added)
+
+# Which acpmux answers on the run's home now: its pid, executable and build. A daemon that is not the launched
+# app's own acpmux answered the run's calls in its place; fail fast and name it rather than read its answers.
+run_home = ENV.get("ACPMUX_HOME")
+if run_home and not args.cleanup_machine and not args.cleanup_tag:
+    app_exe = codex_chatgpt_import.bundled_acpmux(Path(args.app).resolve())
+    held = proof_acpmux_daemon.answering(Path(run_home), app_exe)
+    evidence["acpmux_daemon"] = held
+    record("the acpmux answering on the run's home", 1 if held["foreign"] else 0,
+           "; ".join(f"pid {d['pid']} {d['exe']} {d['version']}" for d in held["daemons"]) or "no daemon holds it yet",
+           held["foreign"] or "")
+    if held["foreign"]:
+        finish("fail: infra: a foreign acpmux answers on the run's home")
 
 # 2. A VM agent key at the selected environment's issuer.
 started = time.monotonic()

@@ -2158,6 +2158,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_proof_model_stub.py
 
+      - name: Validate registered proof acpmux daemon
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_proof_acpmux_daemon.py
+
       - name: Validate Python HTTP servers bind without a reverse lookup
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_python_http_server_no_lookup.py
