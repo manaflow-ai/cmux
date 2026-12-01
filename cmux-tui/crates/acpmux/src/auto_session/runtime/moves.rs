@@ -82,6 +82,7 @@ pub(super) fn move_error(error: &AutoCloudError, to: MoveTo) -> RpcError {
         // in yet, or is signed out). The person's to fix, not the network's.
         (None, None) if error.sign_in_problem().is_some() => (
             SIGNED_OUT,
+            // retry-prompt-ok: the person must sign in to cmux on this computer first
             "cmux is not signed in on this computer yet; sign in, then try again".to_owned(),
         ),
         (None, None) => {

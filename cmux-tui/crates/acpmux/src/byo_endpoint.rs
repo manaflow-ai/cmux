@@ -181,6 +181,7 @@ impl CmuxModels {
             Self::SignedOut => "cmux models need you signed in to cmux",
             Self::Off => "cmux models are not available on this cmux deployment",
             Self::Empty => "no cmux models are available here yet: the model router lists none",
+            // retry-prompt-ok: a cmux models turn the person sent; resending it spends their models quota, so only they choose to
             Self::Busy => "cmux models are busy: try again in a minute",
             Self::Down => "cmux models are not answering right now: try again in a few minutes",
         }
@@ -201,24 +202,29 @@ pub fn cmux_models_fix(problem: Problem, detail: &str) -> String {
             .to_owned();
     }
     if has_code(&t, "429") || t.contains("rate limit") || t.contains("rate_limited") {
+        // retry-prompt-ok: a cmux models turn the person sent; resending it spends their models quota, so only they choose to
         return "cmux models are busy or this team reached its limit: wait a minute, then try again"
             .to_owned();
     }
+    // retry-prompt-ok: a cmux models turn the person sent; resending it spends their models quota, so only they choose to
     if has_code(&t, "503") || has_code(&t, "502") || t.contains("unavailable") {
         return "cmux models are not answering right now: try again in a few minutes".to_owned();
     }
     match problem {
         Problem::Key => {
+            // retry-prompt-ok: the person must sign in to cmux first
             "sign in to cmux in the cmux app (Sign In to cmux), then try again".to_owned()
         }
         Problem::Model => {
             "this model is no longer served: fetch the cmux models again and pick one".to_owned()
         }
         Problem::BaseUrl => {
+            // retry-prompt-ok: the person checks their connection; resending the turn spends their models quota
             "cmux was not reached: check your connection, then try again".to_owned()
         }
         Problem::UpdateOpenCode => "Update OpenCode to use this connection.".to_owned(),
         Problem::Credit | Problem::Other => {
+            // retry-prompt-ok: the person checks their sign-in and model choice first
             "check your cmux sign-in and the model, then try again".to_owned()
         }
     }

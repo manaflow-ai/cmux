@@ -202,6 +202,7 @@ public struct TerminalLoadStalledPanel: View {
         case .offline:
             return (state.quietLine ?? "Your Mac is offline", status ?? "The terminal opens when it is back.")
         case .connecting(let mac), .reattaching(let mac):
+            // retry-prompt-ok: progress text: the view is already retrying on its own, it asks nothing of the person
             return ("Still connecting to \(named(mac))", "Trying again.")
         case .attached:
             return nil
