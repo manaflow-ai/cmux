@@ -1025,6 +1025,10 @@ name = "github:cloud-machine-count-probe"
 paths = [".github/cloud-machine-count-probe/**"]
 
 [[unit]]
+name = "github:cloud-prod-test-sweep"
+paths = [".github/cloud-prod-test-sweep/**"]
+
+[[unit]]
 name = "github:cloud-staging-test-sweep"
 paths = [".github/cloud-staging-test-sweep/**"]
 
@@ -4996,6 +5000,10 @@ paths = ["docs/findings/**"]
 [[unit]]
 name = "docs:investigations"
 paths = ["docs/investigations/**"]
+
+[[unit]]
+name = "docs:lifecycle"
+paths = ["docs/lifecycle/**"]
 
 [[unit]]
 name = "docs:mdm"
