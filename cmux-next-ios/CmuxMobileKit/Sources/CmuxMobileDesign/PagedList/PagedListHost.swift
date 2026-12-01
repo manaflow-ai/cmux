@@ -287,7 +287,7 @@ public struct PagedListNewestPill: View {
                             }
                         }
                 }
-                .buttonStyle(.cmuxPressFillCircle)
+                .buttonStyle(.cmuxPressFill)
                 .accessibilityLabel(Text(newest.unseen > 0 ? "\(newest.unseen) new" : "Newest"))
                 .accessibilityIdentifier("pagedList.newest")
                 .transition(reduceMotion ? .opacity : .scale(scale: 0.6).combined(with: .opacity))
