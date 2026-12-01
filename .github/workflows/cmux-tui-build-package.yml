@@ -1028,6 +1028,17 @@ jobs:
           if [[ "$LTO" != thin ]]; then
             export CARGO_GROUPS_HEAVY="1" CARGO_GROUPS_LOCK_GIANTS=1 CARGO_GROUPS_GIANTS="cmux_tui acpmux_standalone"
           fi
+          # lto=thin builds group 1's cmux-tui bins only: the machine channel ships cmux-tui and cmux-tui-hook
+          # alone (scripts/ci/cmux-machine-channel.py NAMES; cmux-machine-linux-bytes.sh reads no other file), and
+          # acpmux-standalone, the app host, both relays and the screen detector, which it never ships, ended
+          # every warm leg 49-93 s after the cmux-tui bins (runs 43984596960 to 44024715027). "Stage binary"
+          # stages the two for thin legs; the relay uploads are skipped.
+          if [[ "$LTO" == thin ]]; then
+            ../scripts/ci/cargo-groups.sh "$PWD/target" "$t" \
+              "cmux-tui cmux-tui-hook cmux-tui-host" "$(zb 1) -p cmux-tui --bin cmux-tui --bin cmux-tui-hook --bin cmux-tui-host" \
+              2>&1 | tee "$RUNNER_TEMP/cmux-tui-linux-cross.log"
+            exit 0
+          fi
           ../scripts/ci/cargo-groups.sh "$PWD/target" "$t" \
             "$lead_bins" "$lead" \
             "cmux-app-host" "$(zb 2) -p cmux-app-host --bin cmux-app-host" \
@@ -1271,11 +1282,19 @@ jobs:
           BUILD_AGENT_PLUGIN: ${{ inputs.build_agent_plugin }}
           BUILD_CMUX_RD: ${{ inputs.build_cmux_rd }}
           STAGE_TARGET: ${{ matrix.target }}
+          LTO: ${{ inputs.lto }}
         shell: bash
         run: |
           mkdir -p dist
           binary="dist/cmux-tui-${{ matrix.target }}${{ matrix.ext }}"
           hook_binary="dist/cmux-tui-hook-${{ matrix.target }}${{ matrix.ext }}"
+          # lto=thin built the cmux-tui bins only: the binaries the machine channel reads.
+          if [[ "$LTO" == thin ]]; then
+            cp "cmux-tui/target/${{ matrix.target }}/release/cmux-tui${{ matrix.ext }}" "$binary"
+            cp "cmux-tui/target/${{ matrix.target }}/release/cmux-tui-hook${{ matrix.ext }}" "$hook_binary"
+            ls -la dist
+            exit 0
+          fi
           relay_binary="dist/cmux-relay-${{ matrix.target }}${{ matrix.ext }}"
           # Published as cmux-tui-app-host-<target> so it rides the cmux-tui
           # artifact, checksums and manifest; install it as cmux-app-host next
@@ -1463,6 +1482,8 @@ jobs:
           if-no-files-found: error
 
       - name: Upload relay binary artifact
+        # lto=thin builds no relays (Build cmux-tui (Linux cross)).
+        if: inputs.lto != 'thin'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           retention-days: ${{ inputs.retention_days }}
@@ -1471,6 +1492,8 @@ jobs:
           if-no-files-found: error
 
       - name: Upload chatmux relay binary artifact
+        # lto=thin builds no relays (Build cmux-tui (Linux cross)).
+        if: inputs.lto != 'thin'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           retention-days: ${{ inputs.retention_days }}
