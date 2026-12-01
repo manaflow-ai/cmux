@@ -5,6 +5,7 @@ use crate::text::{
     CharClass, FoldedText, Query, char_class, has_prefix, is_lu, js_trim, mask_of, title_is_query,
     whole_key,
 };
+use smallvec::SmallVec;
 
 pub(crate) const TITLE_WEIGHT: i64 = 100;
 const KEYWORD_WEIGHT: i64 = 80;
@@ -295,11 +296,11 @@ fn is_transposition(a: &[char], b: &[char]) -> bool {
     if a.len() != b.len() {
         return false;
     }
-    let diff: Vec<usize> = (0..a.len()).filter(|&i| a[i] != b[i]).collect();
-    diff.len() == 2
-        && diff[1] == diff[0] + 1
-        && a[diff[0]] == b[diff[1]]
-        && a[diff[1]] == b[diff[0]]
+    // At most three differing positions matter, so they stay inline: no heap Vec per candidate.
+    let diff: SmallVec<[usize; 3]> =
+        (0..a.len()).filter(|&i| a.get(i) != b.get(i)).take(3).collect();
+    let [x, y] = diff.as_slice() else { return false };
+    y.checked_sub(*x) == Some(1) && a.get(*x) == b.get(*y) && a.get(*y) == b.get(*x)
 }
 
 /// The query with each mistyped token replaced by the title word it is one edit from.
@@ -641,20 +642,24 @@ pub(crate) fn highlights_for(query: &Query, title: &FoldedText) -> Vec<usize> {
             .filter(|&index| title.folded[index] != ' ')
             .collect();
     }
-    let mut positions = std::collections::BTreeSet::new();
+    // A title's highlighted positions are few: collect them inline, then sort and dedup once,
+    // instead of a BTreeSet that allocates tree nodes for every row on every keystroke.
+    let mut positions: SmallVec<[usize; 32]> = SmallVec::new();
     for token in &query.tokens {
         let Some(found) = token_score(token, title) else { continue };
         let mut matched = 0;
         let mut index = found.start;
         while index <= found.end && matched < token.len() {
             if title.folded[index] == token[matched] {
-                positions.insert(index);
+                positions.push(index);
                 matched += 1;
             }
             index += 1;
         }
     }
-    positions.into_iter().collect()
+    positions.sort_unstable();
+    positions.dedup();
+    positions.into_vec()
 }
 
 /// The match quality inside a tier.

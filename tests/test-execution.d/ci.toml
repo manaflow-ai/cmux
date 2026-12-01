@@ -228,6 +228,10 @@ path = "tests/test_ci_compile_preflight.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_compile_rust_inputs_key.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_compile_test_plan.py"
 lane = "linux-guard"
 
@@ -543,6 +547,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_ios_fast_dispatch.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_ios_sim_udid.py"
 lane = "linux-guard"
 
 [[test]]
