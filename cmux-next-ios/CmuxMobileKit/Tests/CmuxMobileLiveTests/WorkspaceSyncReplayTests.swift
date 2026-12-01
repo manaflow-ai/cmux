@@ -1013,8 +1013,8 @@ extension WorkspaceSyncReplayTests {
             }
             let sync = session.workspaces
             let consumeLoss = sync.onChannelLost
-            sync.onChannelLost = {
-                consumeLoss?()
+            sync.onChannelLost = { owner in
+                consumeLoss?(owner)
                 lostContinuation.yield(())
             }
             _ = try await replayValue(ready) { _ in true }

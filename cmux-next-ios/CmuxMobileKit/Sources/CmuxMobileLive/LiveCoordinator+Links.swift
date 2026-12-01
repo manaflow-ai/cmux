@@ -98,9 +98,9 @@ extension LiveCoordinator {
             self.updateDiagnostics(session)
         }
         // The list's channel lost under a link that stays up (`workspacesChannelLost`).
-        session.workspaces.onChannelLost = { [weak self, weak session] in
+        session.workspaces.onChannelLost = { [weak self, weak session] owner in
             guard let self, let session else { return }
-            self.workspacesChannelLost(session)
+            self.workspacesChannelLost(session, lostOn: owner)
         }
         session.workspaces.onTree = { [weak self, weak session] tree in
             guard let self, let session else { return }
@@ -514,7 +514,7 @@ extension LiveCoordinator {
                     await ready.client.close()
                     return
                 }
-                await session.workspaces.bind(ready, macID: macID, cached: cached)
+                await session.workspaces.bind(ready, macID: macID, cached: cached, owner: link)
             } else {
                 let daemon = try await link.openChannel(service: "daemon", args: [:])
                 ConnectTimeline.shared.mark("daemon_channel_open")
@@ -524,7 +524,7 @@ extension LiveCoordinator {
                     await daemon.close(code: "eof", reason: "link replaced")
                     return
                 }
-                await session.workspaces.bind(daemon, macID: macID, cached: cached)
+                await session.workspaces.bind(daemon, macID: macID, cached: cached, owner: link)
             }
             if rebinding() { return }
             // The link may have moved on (closed, or this Mac was removed).
@@ -557,12 +557,14 @@ extension LiveCoordinator {
     /// - `retry(macID:)` binds it again, as it does any list that is not live (review H1: the store
     ///   stayed `.live`, so Retry only pinged a link that was fine, and Recovery said Connected);
     /// - the list binds again by itself, bounded (`rebindWorkspaces`), and after the last try says so.
-    func workspacesChannelLost(_ session: MacSession) {
+    func workspacesChannelLost(_ session: MacSession, lostOn owner: AnyObject?) {
         let macID = session.macID
         // A loss said after another bind already took its place is stale (`onChannelLost` comes after
-        // the close is awaited).
+        // the close is awaited). So is the loss of a channel another link opened: a standby's channel
+        // that ends after a new link is served and before its bind binds (review L4 of #66704) would
+        // cancel that bind's deadline and start a rebind beside it.
         guard sessions[macID] === session, let link = session.servedLink, session.currentLink === link,
-              session.workspaces.daemon == nil else { return }
+              owner === link, session.workspaces.daemon == nil else { return }
         session.workspacesLost = true
         // The bind's deadline no longer applies: each of the rebind's tries arms its own, and its last says so.
         session.workspacesTimeout?.cancel()

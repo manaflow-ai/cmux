@@ -33,8 +33,10 @@ public final class WorkspaceSync {
     /// The bound `daemon` channel was lost under this sync, not unbound by it: it closed (the
     /// Mac's daemon dropped a connection its link could not drain in time) or its setup got no
     /// answer. The sync is unbound by then (`daemon` nil); only a new channel brings the list
-    /// back, so the coordinator binds one on the same link.
-    @ObservationIgnored var onChannelLost: (@MainActor () -> Void)?
+    /// back, so the coordinator binds one on the same link. `owner` is what the lost line was bound
+    /// with (`bind(_:macID:cached:owner:)`: the coordinator's link), so a loss is credited to the
+    /// link its channel was on, not to whichever link serves the Mac when it is said.
+    @ObservationIgnored var onChannelLost: (@MainActor (_ owner: AnyObject?) -> Void)?
 
     @ObservationIgnored public var onTree: (@MainActor (DaemonTree) -> Void)?
     /// Metadata-only changes; consumers can update just these workspace rows.
@@ -166,7 +168,7 @@ public final class WorkspaceSync {
     /// snapshot): the first live list keeps those rows' known activity times,
     /// so it reconciles with them instead of resorting every row to "no
     /// activity seen yet".
-    public func bind(_ channel: (any LinkChannel)?, macID: String, cached: [Workspace] = []) async {
+    public func bind(_ channel: (any LinkChannel)?, macID: String, cached: [Workspace] = [], owner: AnyObject? = nil) async {
         stopUpdates()
         let oldClient = client
         client = nil
@@ -193,7 +195,7 @@ public final class WorkspaceSync {
             await prepared.client.close()
             return
         }
-        await bind(prepared, macID: macID, cached: cached)
+        await bind(prepared, macID: macID, cached: cached, owner: owner)
     }
 
     /// A `daemon` channel whose client is reading and whose setup batch is on
@@ -277,7 +279,8 @@ public final class WorkspaceSync {
 
     /// Binds a prepared `daemon` channel for `macID` and publishes its list
     /// when the setup answers arrive.
-    public func bind(_ prepared: Prepared, macID: String, cached: [Workspace] = []) async {
+    /// `owner` names the line for `onChannelLost` (the coordinator passes the link the channel came on).
+    public func bind(_ prepared: Prepared, macID: String, cached: [Workspace] = [], owner: AnyObject? = nil) async {
         stopUpdates()
         let oldClient = client
         initializing = true
@@ -312,7 +315,7 @@ public final class WorkspaceSync {
             }
             // The stream ends with its channel. An unbind of this sync's own cancels this task first.
             guard !Task.isCancelled else { return }
-            await self?.channelClosed(client)
+            await self?.channelClosed(client, owner: owner)
         }
         // Publish the new owner before closing the old one; close can suspend
         // while another bind arrives. Stale cleanup must never replace that owner.
@@ -340,7 +343,7 @@ public final class WorkspaceSync {
             lastError = LinkController.reason(error)
             identity = nil
             await closeFailedClient(client)
-            onChannelLost?()
+            onChannelLost?(owner)
             return
         }
         do {
@@ -558,12 +561,12 @@ public final class WorkspaceSync {
     /// the Mac still read as connected, and every folder tap failed at once on the closed channel
     /// ("Couldn't expand …") until the link itself dropped. Now the sync unbinds (edits wait for
     /// a channel instead of failing on this one) and asks for a new channel (`onChannelLost`).
-    private func channelClosed(_ closed: DaemonClient) async {
+    private func channelClosed(_ closed: DaemonClient, owner: AnyObject?) async {
         guard client === closed else { return }
         log.error("daemon channel closed under the workspaces list")
         if tree != nil { isStale = true }
         await closeFailedClient(closed)
-        onChannelLost?()
+        onChannelLost?(owner)
     }
 
     /// The chats' asks the line handed on as it went: mapped on the projection it left and their rows

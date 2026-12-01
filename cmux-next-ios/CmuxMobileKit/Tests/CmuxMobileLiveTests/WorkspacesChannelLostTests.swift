@@ -376,16 +376,19 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
     @Test func aChannelTheMacClosesUnbindsTheSync() async throws {
         let channel = KnownDaemonChannel(workspaces: 3, advertisesKnown: true)
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
-        var lost = 0
-        sync.onChannelLost = { lost += 1 }
-        await sync.bind(channel, macID: "mac")
+        var lost: [AnyObject?] = []
+        sync.onChannelLost = { lost.append($0) }
+        let owner = NSObject()
+        await sync.bind(channel, macID: "mac", owner: owner)
         #expect(sync.tree?.workspaces.count == 3)
         #expect(sync.daemon != nil)
 
         channel.finish()
         // `daemon` clears before the close is awaited; the loss is said after it.
-        try await eventually("the loss") { lost > 0 }
-        #expect(lost == 1)
+        try await eventually("the loss") { !lost.isEmpty }
+        #expect(lost.count == 1)
+        // Said with what the line was bound with (the coordinator's link: review L4 of #66704).
+        #expect(lost.first.map { $0 === owner } ?? false, "the loss was not credited to the line's owner")
         #expect(sync.daemon == nil)
         #expect(sync.tree?.workspaces.count == 3, "the rows went with the channel")
 
@@ -397,7 +400,32 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         next.finish()
         // A loss is said a hop after its stream ends (as the first one above was): give one the time.
         try await letWokenTasksRun()
-        #expect(lost == 1, "its own unbind was said as a loss")
+        #expect(lost.count == 1, "its own unbind was said as a loss")
+    }
+
+    /// Review L4 of #66704: a loss is credited to the link its channel was on. A standby link's
+    /// channel can end after a new link is served and before the new link's bind binds; that loss
+    /// is not the served link's, so it neither cancels the new bind's deadline nor starts a rebind
+    /// beside it. The same loss said for the served link does both.
+    @Test func aLossOfAnotherLinksChannelIsNotTheServedLinks() async throws {
+        let rig = try await rig()
+        defer { rig.stop() }
+        let link = try #require(rig.session.servedLink)
+        // Unbound by the list's own hand (not a loss), as in the window before a new link's bind binds.
+        await rig.session.workspaces.bind(nil, macID: "m1")
+        #expect(rig.session.workspaces.daemon == nil)
+        let deadline = Task<Void, Never> {}
+        rig.session.workspacesTimeout = deadline
+
+        rig.live.workspacesChannelLost(rig.session, lostOn: NSObject())
+        #expect(!rig.session.workspacesLost, "another link's loss was credited to the served link")
+        #expect(rig.session.workspacesRebind == nil, "another link's loss started a rebind")
+        #expect(rig.session.workspacesTimeout != nil, "another link's loss cancelled the served link's bind deadline")
+
+        rig.live.workspacesChannelLost(rig.session, lostOn: link)
+        #expect(rig.session.workspacesLost)
+        #expect(rig.session.workspacesRebind != nil)
+        #expect(rig.session.workspacesTimeout == nil)
     }
 
     /// Review H1: the loss moves the list off live at once (one owner decides it), so the rows read
