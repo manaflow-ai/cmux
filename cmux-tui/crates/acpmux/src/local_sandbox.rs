@@ -241,13 +241,12 @@ pub(crate) fn git_dirs(folder: &Path) -> Vec<PathBuf> {
         return Vec::new();
     }
     let mut out = vec![gitdir.clone()];
-    if let Ok(common) = std::fs::read_to_string(gitdir.join("commondir")) {
-        if let Ok(common) = std::fs::canonicalize(gitdir.join(common.trim()))
-            && common.is_dir()
-            && common.starts_with(&common_root)
-        {
-            out.push(common);
-        }
+    if let Ok(common) = std::fs::read_to_string(gitdir.join("commondir"))
+        && let Ok(common) = std::fs::canonicalize(gitdir.join(common.trim()))
+        && common.is_dir()
+        && common.starts_with(&common_root)
+    {
+        out.push(common);
     }
     out
 }
@@ -289,7 +288,7 @@ fn source_enabled(args: &[String], source: &str) -> bool {
     }
     setting_sources
         .as_deref()
-        .map_or(true, |sources| sources.split(',').any(|candidate| candidate.trim() == source))
+        .is_none_or(|sources| sources.split(',').any(|candidate| candidate.trim() == source))
 }
 
 /// A launch may use settings in a project, including one named by a config-home override or
