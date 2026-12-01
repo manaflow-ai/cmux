@@ -105,6 +105,7 @@ pub fn router_with(
         .route("/v1/machines/{id}/exec", post(exec))
         .route("/v1/machines/{id}/ports", get(ports).post(open_port))
         .route("/v1/machines/{id}/ports/{port}", delete(close_port))
+        .route("/v1/machines/{id}/replace", post(replace))
         .route("/v1/machines/{id}/quarantine", post(quarantine))
         .route("/v1/machines/{id}/release", post(release))
         .route("/v1/abuse", get(abuse))
@@ -182,6 +183,7 @@ impl From<VmdError> for ApiError {
             VmdError::InvalidState { .. } => Self(StatusCode::CONFLICT, "invalid_state", msg),
             VmdError::InvalidInput(_) => Self(StatusCode::BAD_REQUEST, "invalid_input", msg),
             VmdError::HostFull(_) => Self(StatusCode::SERVICE_UNAVAILABLE, "host_full", msg),
+            VmdError::WorkMachineLost(_) => Self(StatusCode::BAD_GATEWAY, "work_machine_lost", msg),
             VmdError::Backend(_) => Self(StatusCode::INTERNAL_SERVER_ERROR, "backend", msg),
         }
     }
@@ -361,11 +363,32 @@ async fn exec(
     Path(id): Path<String>,
     Json(req): Json<ExecRequest>,
 ) -> ApiResult {
-    let (exit_code, stdout, stderr) = st.host.exec(&id, req).await?;
-    Ok(Json(
-        json!({"exit_code": exit_code, "stdout": B64.encode(stdout), "stderr": B64.encode(stderr)}),
-    )
-    .into_response())
+    let (exit_code, stdout, stderr, facts) = st.host.exec(&id, req).await?;
+    let mut out =
+        json!({"exit_code": exit_code, "stdout": B64.encode(stdout), "stderr": B64.encode(stderr)});
+    merge_facts(&mut out, &facts);
+    Ok(Json(out).into_response())
+}
+
+/// Add an exec's facts (signal, oom_killed, disk_full, note) beside its exit code, when any.
+pub(crate) fn merge_facts(out: &mut serde_json::Value, facts: &crate::health::ExecFacts) {
+    if let (Some(o), Ok(serde_json::Value::Object(f))) =
+        (out.as_object_mut(), serde_json::to_value(facts))
+    {
+        o.extend(f);
+    }
+}
+
+/// A new machine in place of a lost (or unwanted) one: same image, size, labels and egress.
+async fn replace(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult {
+    let (machine, lost, timing) = st.host.replace(&id).await?;
+    let body = json!({
+        "machine": machine,
+        "replaced": id,
+        "reason": lost.as_ref().map(|l| l.reason.as_str()),
+        "timing": timing,
+    });
+    Ok((StatusCode::CREATED, Json(body)).into_response())
 }
 
 async fn ports(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult {

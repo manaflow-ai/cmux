@@ -113,6 +113,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from state_wait import StateWaitTimeout, wait_stable, wait_until  # noqa: E402
 import look_page_log  # noqa: E402
+import control_settings  # noqa: E402
 ROOT = HERE.parents[1]
 BASE_BRANCH = "feat-cmux-next"
 NO_APP = "/nonexistent/hot-verify-no-app"
@@ -2214,9 +2215,12 @@ def set_theme(sock: str, mode: str) -> None:
     """The copy in light or dark: its own appearance where the build serves debug.appearance, and its terminal
     theme (cmux's chrome follows it while App Theme is Match Terminal Theme). Never the Mac's appearance."""
     rpc(sock, "debug.appearance", {"mode": mode}, timeout=10)
-    answer = rpc(sock, "settings.set", {"path": "appearance.theme", "value": THEMES[mode]}, timeout=30)
+    # A new copy answers before its settings writer (its daemon) connects: retried while "unavailable" (#64610).
+    answer = control_settings.settings_set(lambda method, params: rpc(sock, method, params, timeout=30),
+                                           "appearance.theme", THEMES[mode])
     if "error" in answer:
-        raise LookError(f"settings.set appearance.theme: {answer['error']}")
+        raise LookError(f"settings.set appearance.theme: {answer['error']} (after {answer['attempts']} tries, "
+                        f"{answer['waited_s']} s)")
 
 
 def png_pixels(path: Path) -> str:

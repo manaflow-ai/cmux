@@ -12,6 +12,7 @@ import {
   unmeasuredReason,
   visibilitySummary,
   keydownSummary,
+  keyPhases,
 } from "./chatPerfCapture";
 import { startFrameOwners } from "./frameOwners";
 
@@ -109,6 +110,48 @@ describe("chat perf capture: pure parts", () => {
       p95_ms: null,
       max_ms: null,
     });
+  });
+
+  test("key phases split each keydown and name what held a stalled key", () => {
+    const keys = [
+      // Fast key: 2 ms queued, 3 ms handler, 11 ms to paint, no long frame.
+      { name: "keydown", startTime: 1000, processingStart: 1002, processingEnd: 1005, duration: 16 },
+      // Stalled behind a 70 ms task: queued 60, handler 4, painted 16 later.
+      { name: "keydown", startTime: 2000, processingStart: 2060, processingEnd: 2064, duration: 80 }, // motion-allow: a key event's length, not motion
+      // Stalled after its frame: handler and render fast, 70 ms past the frame's end (compositor/GPU/present).
+      { name: "keydown", startTime: 3000, processingStart: 3001, processingEnd: 3003, duration: 90 },
+      { name: "keyup", startTime: 3000, processingStart: 3001, processingEnd: 3003, duration: 90 },
+    ];
+    const frames = [
+      {
+        startTime: 1990,
+        duration: 70,
+        blockingDuration: 20,
+        renderStart: 2055,
+        scripts: [{ invoker: "FrameRequestCallback", sourceFunctionName: "tick", sourceURL: "app.js", duration: 60 }],
+      },
+      { startTime: 3003, duration: 60, renderStart: 3010, styleAndLayoutStart: 3040, scripts: [] },
+    ];
+    const report = keyPhases(keys, frames, 0);
+    expect(report.count).toBe(3);
+    expect(report.stalled_count).toBe(2);
+    expect(report.explains.queued).toBe(1);
+    expect(report.explains.render).toBe(1);
+    const [worst, next] = report.stalled as Record<string, any>[];
+    expect(worst.ms).toBe(90);
+    expect(worst.render_ms).toBe(53);
+    expect(worst.after_frame_ms).toBe(27);
+    expect(worst.painted_in.style_layout_ms).toBe(23);
+    expect(next.worst).toBe("queued");
+    expect(next.queued_ms).toBe(60);
+    expect(next.behind.scripts[0]).toMatchObject({ invoker: "FrameRequestCallback", function: "tick", ms: 60 });
+    expect(next.painted_in).toBeNull();
+    expect(next.after_frame_ms).toBe(16);
+    expect(report.phases.handler.p50_ms).toBe(3);
+  });
+
+  test("key phases without Event Timing processing times count nothing", () => {
+    expect(keyPhases([{ name: "keydown", duration: 90 }], []).count).toBe(0);
   });
 
   test("layout shift sums only shifts without recent input", () => {

@@ -957,14 +957,37 @@ impl Hub {
 
     #[cfg(feature = "hub-carrier")]
     async fn resolve_hub_machine(&self, name: &str) -> Result<Value, RpcError> {
-        // Only a just-started daemon waits: later, an unread list is a relay that is off, and a
-        // local PARENT/CHILD key (`session_move_hub::holder`) must not wait on it.
-        let age = std::time::Duration::from_millis(now_ms().saturating_sub(self.started_at));
-        let wait = FIRST_BOOK_READ_WAIT.saturating_sub(age);
-        let Some(mut machines) = self.mesh_book_machines_once_read(wait).await else {
+        // An unread list waits for its read while a mesh relay runs here, asking for a heartbeat
+        // (a book read follows each one the hub takes), however long ago this daemon started: a
+        // first read that took past 20 s after a restart (one read alone may take 20 s,
+        // `BOOK_READ_BUDGET`) refused every later move at once until a read landed (a drain,
+        // 2026-11-30 10:52Z: 33 moves "has not read the team hub's machine list"). With no
+        // relay past its first seconds the list is never read, so a local PARENT/CHILD key
+        // (`session_move_hub::holder`) is answered at once.
+        let relay = self.mesh_beat.lock().unwrap_or_else(|e| e.into_inner()).upgrade();
+        let machines = match relay {
+            Some(beat) => {
+                let read = self.mesh_book_machines_once_read(FIRST_BOOK_READ_WAIT);
+                tokio::pin!(read);
+                // The beat is a nudge; only the read answers.
+                tokio::select! {
+                    biased;
+                    m = &mut read => m,
+                    () = beat.now(FIRST_BOOK_READ_WAIT) => read.await,
+                }
+            }
+            // A just-started daemon whose relay is not up yet still waits for it, the rest of
+            // the window since it started.
+            None => {
+                let age =
+                    std::time::Duration::from_millis(now_ms().saturating_sub(self.started_at));
+                self.mesh_book_machines_once_read(FIRST_BOOK_READ_WAIT.saturating_sub(age)).await
+            }
+        };
+        let Some(mut machines) = machines else {
             return Err(RpcError::not_found(format!(
                 "{name}: this daemon has not read the team hub's machine list since it started \
-                 (is the mesh relay on? a just-started daemon waits up to {} s for its first read)",
+                 (is the mesh relay on? a move waits up to {} s for the first read)",
                 FIRST_BOOK_READ_WAIT.as_secs()
             )));
         };
@@ -1007,10 +1030,10 @@ impl Hub {
     }
 }
 
-/// How long `resolve` waits for a just-started daemon's first read of the hub book: its first
-/// heartbeat, then a read of at most 5 s (`server/mesh_relay.rs`).
+/// How long `resolve` waits for the first read of the hub book while a mesh relay runs: a
+/// heartbeat, then a read of at most 20 s (`server/mesh_relay.rs` `BOOK_READ_BUDGET`), with room.
 #[cfg(feature = "hub-carrier")]
-const FIRST_BOOK_READ_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+pub(crate) const FIRST_BOOK_READ_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// What `resolve` says when the hub is failing and the machine is not in the last list read.
 /// `session move` words its error from it, not as "the hub does not list it".

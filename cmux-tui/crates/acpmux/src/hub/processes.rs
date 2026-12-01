@@ -319,10 +319,15 @@ impl ProcessTable {
     /// (`at_once`: once more than `HELD_ENDED` have), whole ends at a time: every ended row held
     /// ended at or after every dropped one, so a chat's page reads only rows it holds
     /// ([`Self::answers_recent`]). Running rows stay, however old.
+    ///
+    /// At `SHRINK_AT`, not one past it: the rows' Vec, grown by doubling from the `HELD_ENDED` a
+    /// shrink leaves, is full at `SHRINK_AT`, and one more push doubled it to `2 * SHRINK_AT`
+    /// slots (1.87 MB of a 1 GB chat's daemon heap peak at that push, dhat; none at 1M) only for
+    /// this shrink to cut it back.
     fn shrink(&mut self, at_once: bool) {
         let live = self.running.len() + self.daemon_running.len();
         let ended = self.processes.len().saturating_sub(live);
-        if self.held_whole || ended <= if at_once { HELD_ENDED } else { SHRINK_AT } {
+        if self.held_whole || if at_once { ended <= HELD_ENDED } else { ended < SHRINK_AT } {
             return;
         }
         let mut ends: Vec<u64> = self

@@ -1665,7 +1665,7 @@ const repliesOnly = (rows: readonly AcpmuxRow[]) =>
 /// Subagent" under "Worked for 0s": "honestly in these cases should we just... not do our folding
 /// situation? this edge case? cuz otherwise it's so weird"). A failed or stopped turn keeps its line. An unknown time leaves it to the rows.
 export const FOLD_MIN_ROWS = 3;
-export const FOLD_MIN_MS = 5_000;
+export const FOLD_MIN_MS = 5_000; // motion-allow: the work time that folds a turn, not a motion
 export const FLOOR_MS = 1_000; // motion-allow: the shortest turn that folds, not a motion
 
 /// The rows a fold would hide: each tool call and each row another agent wrote (the turn's prompt among them). Thinking counts by time.

@@ -77,6 +77,13 @@ def log(msg: str) -> None:
 # --- loads -------------------------------------------------------------------------------------
 
 
+# The cpu load runs as a background build does, at the lowest priority: every CPU stays busy and the load
+# average reaches --cpu-load, but a waiting daemon thread runs first. At nice 0 the 100 workers took about
+# 11/12 of every CPU (the runner's systemd cgroup turns autogroup off), and the restart a person waits on
+# took 6.2 s against 0.27 s recovered: the lab measured the CPU share, not the daemon.
+LOAD_NICE = 19
+
+
 class Load:
     """A load this script starts and stops by its own process group, never by name."""
 
@@ -90,10 +97,10 @@ class Load:
     def start(self) -> None:
         if self.kind == "cpu":
             if shutil.which("stress-ng"):
-                cmd = ["stress-ng", "--cpu", str(self.cpu_load), "--cpu-load", "100", "--timeout", "0"]
+                cmd = ["nice", "-n", str(LOAD_NICE), "stress-ng", "--cpu", str(self.cpu_load), "--cpu-load", "100", "--timeout", "0"]
                 self.detail["tool"] = "stress-ng"
             else:
-                burner = "import os\nos.nice(0)\nwhile True: pass\n"
+                burner = f"import os\nos.nice({LOAD_NICE})\nwhile True: pass\n"
                 cmd = None
                 for _ in range(self.cpu_load):
                     self.procs.append(subprocess.Popen([sys.executable, "-I", "-c", burner], start_new_session=True))
@@ -118,6 +125,8 @@ class Load:
             p.stdout.readline()
             self.procs.append(p)
             self.detail.update({"heldBytes": hold, "availableBefore": avail, "swapTotal": swap})
+        if self.kind == "cpu":
+            self.detail["nice"] = LOAD_NICE
         if self.procs and self.kind == "cpu":
             # The load reaches its level: the machine's CPUs are as busy as the load asks (the mem hog said
             # "held" above once it held its pages).

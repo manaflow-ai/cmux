@@ -386,7 +386,7 @@ public final class AgentPaneModel {
     @ObservationIgnored public internal(set) var handedWake: AgentPaneWakeState?
     /// Whether the page has asked for a handshake, so its bridge is up and
     /// a turn can be revealed through it directly.
-    @ObservationIgnored public internal(set) var hasHandshake = false
+    @ObservationIgnored public internal(set) var hasHandshake = false { didSet { if hasHandshake, !oldValue { onHandshake?() } } }; @ObservationIgnored var onHandshake: (() -> Void)? // a kept loading cover's wait (`armPaintGiveUp`)
     /// A tab took this New Tab page before its handshake (``AgentPaneView/adoptNewTab(_:)``): that can be unheard. Read with no page host only.
     @ObservationIgnored var newTabAdoptUnheard = false
     /// The New Tab context came from the spare pool's prepare (the tab a Cmd-T would make), not from a tab: the

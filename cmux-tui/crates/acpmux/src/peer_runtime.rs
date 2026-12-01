@@ -124,6 +124,7 @@ impl Peer {
             host_key_refused: AtomicBool::new(false),
             remote_listen: StdMutex::new(None),
             link_timed_out: AtomicBool::new(false),
+            silence_ended: AtomicBool::new(false),
             admitting: AtomicBool::new(false),
             attached: StdMutex::new(HashMap::new()),
             marks: AtomicU64::new(0),

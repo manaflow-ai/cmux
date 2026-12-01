@@ -121,9 +121,10 @@ impl Rules {
 }
 
 /// The slot whose guest sent from `ip`: guests reach the host from their namespace's veth address
-/// ([`crate::net::Slot::ns_ip`], `ns_ip6`), never from anything else.
+/// ([`crate::net::Slot::ns_ip`], `ns_ip6`), never from anything else. The listener is a dual-stack
+/// `[::]` socket, so a v4 guest arrives as `::ffff:10.201.x.y`: that is its v4 address.
 pub fn slot_of(ip: IpAddr) -> Option<u16> {
-    let slot = match ip {
+    let slot = match ip.to_canonical() {
         IpAddr::V4(a) => {
             let o = a.octets();
             if o[0] != 10 || o[1] != 201 {
@@ -370,7 +371,16 @@ mod tests {
             assert_eq!(slot_of(s.host_ip().parse().unwrap()), None, "host side {n}");
             assert_eq!(slot_of(s.host_ip6().parse().unwrap()), None, "host side v6 {n}");
         }
-        for ip in ["127.0.0.1", "172.16.0.2", "10.200.0.2", "fd00:cafe::2", "::1"] {
+        for n in [0u16, 1, 255, crate::net::MAX_SLOT] {
+            let s = Slot { n };
+            let v4: std::net::Ipv4Addr = s.ns_ip().parse().unwrap();
+            assert_eq!(slot_of(IpAddr::V6(v4.to_ipv6_mapped())), Some(n), "v4-mapped slot {n}");
+            let h: std::net::Ipv4Addr = s.host_ip().parse().unwrap();
+            assert_eq!(slot_of(IpAddr::V6(h.to_ipv6_mapped())), None, "v4-mapped host side {n}");
+        }
+        for ip in
+            ["127.0.0.1", "172.16.0.2", "10.200.0.2", "fd00:cafe::2", "::1", "::ffff:127.0.0.1"]
+        {
             assert_eq!(slot_of(ip.parse().unwrap()), None, "{ip}");
         }
     }

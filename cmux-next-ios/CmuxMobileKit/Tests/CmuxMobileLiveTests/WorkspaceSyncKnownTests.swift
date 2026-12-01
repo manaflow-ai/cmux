@@ -17,6 +17,10 @@ import Testing
     /// The phone's lists at 1,000 workspaces: after the first whole tree with a
     /// revision, each list of the same tree is answered `unchanged` and keeps it.
     @Test func aListOfTheHeldTreeIsAnsweredUnchanged() async throws {
+        // Its own Mac: `WorkspaceSync.heldKnown` is per process and keyed by Mac, so a test that
+        // listed "mac" in parallel made this setup list send that tree's revision, not `{}`
+        // (run 46265531351: `knownSent.first` held a revision).
+        let macID = "mac-\(UUID().uuidString)"
         let channel = KnownDaemonChannel(workspaces: 1_000, advertisesKnown: true)
         defer { channel.finish() }
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
@@ -26,6 +30,9 @@ import Testing
         let first = try await sync.listNow()
         #expect(first.workspaces.count == 1_000)
         let wholeLists = channel.wholeReplies
+        // The bind's own check after its setup joined the first list (it may have listed twice,
+        // by scheduling); counted from here, each list below is exactly one answer.
+        let unchangedBefore = channel.unchangedReplies
         let publishedBefore = published
         // The phone asked with `{}` before it held a revision, then with the revision it got.
         #expect(channel.knownSent.first?.isEmpty == true)
@@ -37,7 +44,7 @@ import Testing
         let elapsed = clock.now - started
         let bytes = channel.listBytes - before
         #expect(channel.wholeReplies == wholeLists, "a list of the held tree read the whole tree again")
-        #expect(channel.unchangedReplies == 5)
+        #expect(channel.unchangedReplies - unchangedBefore == 5)
         #expect(channel.knownSent.last?["tree_revision"] as? String == channel.treeRevision)
         #expect(bytes < 5 * 400, "unchanged answers took \(bytes) bytes")
         #expect(published == publishedBefore, "an unchanged answer republished the tree")
@@ -56,6 +63,7 @@ import Testing
     /// revision, so the check after the list is drawn is answered `unchanged` (one whole tree
     /// per connection, not two).
     @Test func theSetupListHoldsTheRevision() async throws {
+        let macID = "mac-\(UUID().uuidString)"
         let channel = KnownDaemonChannel(workspaces: 1_000, advertisesKnown: true)
         defer { channel.finish() }
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
@@ -73,6 +81,7 @@ import Testing
     /// A Mac that refuses the setup list's `known` (the last Mac took it, this older one does
     /// not) still shows its list: listed again without it, and never sent it after.
     @Test func aRefusedSetupKnownListsAgainWithout() async throws {
+        let macID = "mac-\(UUID().uuidString)"
         let channel = KnownDaemonChannel(workspaces: 3, advertisesKnown: false)
         defer { channel.finish() }
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
@@ -90,7 +99,7 @@ import Testing
     /// phone keeps its 1,000 rows without reading the whole tree again. A Mac whose tree moved
     /// meanwhile still sends it whole.
     @Test func aRedialToTheSameMacKeepsTheHeldTree() async throws {
-        let macID = "mac-redial-\(UUID().uuidString)"
+        let macID = "mac-\(UUID().uuidString)"
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
         let first = KnownDaemonChannel(workspaces: 1_000, advertisesKnown: true)
         await sync.bind(await WorkspaceSync.prepare(first, deviceID: "test", deviceName: "iPhone",
@@ -132,6 +141,7 @@ import Testing
     /// A daemon that does not advertise the capability gets no `known` (its Mac
     /// lane refuses a field it does not know), and every list is the whole tree.
     @Test func anOlderDaemonNeverGetsKnown() async throws {
+        let macID = "mac-\(UUID().uuidString)"
         let channel = KnownDaemonChannel(workspaces: 3, advertisesKnown: false)
         defer { channel.finish() }
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")

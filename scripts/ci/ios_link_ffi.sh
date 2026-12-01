@@ -8,9 +8,11 @@
 #
 # Where: an owned Mac submits with its cmux-ci client (the pull request head when the merge commit has the same FFI
 # inputs, so reruns reuse it, else the merge commit). A hosted Mac has no client and asks the controller's public
-# route with the job's OIDC token (scripts/ci/fleet_ios_build.py, the run's own commit). A run with neither (a
-# fork's pull request gets no OIDC token), CI_IOS_FFI_FLEET=0, or a fleet that gives no verdict (timeout, unreachable,
-# no output; its red still fails the step) builds on this Mac, logged "Mac fallback".
+# route with the job's OIDC token (scripts/ci/fleet_ios_build.py), which builds only the token's commit, so only when
+# that is the commit checked out here. A run with neither (a fork's pull request gets no OIDC token; a checkout that
+# is not the token's commit, such as a dispatched ios fast verdict's merge commit), CI_IOS_FFI_FLEET=0, or a fleet
+# that gives no verdict (timeout, unreachable, no output; its red still fails the step) builds on this Mac, logged
+# "Mac fallback".
 #
 # A copy is marked with its input key (scripts/ci/ios_link_ffi_key.py, in RUNNER_TEMP): the job's next step with the
 # same inputs reuses it instead of building again.
@@ -60,9 +62,17 @@ if [[ -x "$client" ]]; then
   fi
   echo "CmuxMobileLinkFFI.xcframework: the build fleet builds $ref (cmux-ci client)"
   "$client" ios-build --what ffi --ref "$ref" --out "$out" --timeout 480 --queue-timeout 600 || status=$?
-elif [[ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]]; then
+elif [[ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" && "${GITHUB_SHA:-}" == "$(git rev-parse HEAD 2>/dev/null)" ]]; then
   echo "CmuxMobileLinkFFI.xcframework: the build fleet builds this run's commit (OIDC route)"
   python3 -I scripts/ci/fleet_ios_build.py --what ffi --out "$out" --timeout 480 --queue-timeout 600 || status=$?
+elif [[ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]]; then
+  # A dispatched ios fast verdict (ios-fast-verdict-dispatch.yml) checks out the pull request's merge commit, while
+  # its token names the branch it was dispatched on. The route built that branch's tip, and a pull request that
+  # changed the FFI got the base's framework under its own bindings: run 46437201221 (cmux#66704 at e0f30ad2) crashed
+  # every test bundle with "UniFFI API checksum mismatch". scripts/ci/ios_fast_verdict.sh's app build has the same
+  # guard.
+  mac_build "this checkout ($(git rev-parse HEAD 2>/dev/null)) is not the token's commit (${GITHUB_SHA:-none}), so the public route cannot build it"
+  exit
 else
   mac_build "no build fleet client and no OIDC token on ${RUNNER_NAME:-this runner}"
   exit

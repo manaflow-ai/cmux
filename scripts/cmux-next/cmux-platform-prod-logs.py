@@ -227,6 +227,9 @@ PLATFORM_MSGS = frozenset({
     "cloud.spare.claimed",
     "cloud.spare.gateway_read",
     "cloud.spare.hold_refused",
+    # cmux-platform#2882 (CloudDO.ts claimSpareCreate): a create no spare shape fits (pre_no_shape), with only the
+    # size it asked and how many of cpu/memory/disk it named, so the misses can be counted by shape.
+    "cloud.spare.no_shape",
     "cloud.spare.promotion_failed",
     "cloud.spare.ready_failed",
     "cloud.spare.ready_told",
@@ -522,7 +525,9 @@ PUBLIC_FIELDS = {"team": ID, "teamId": ID, "machine": ID, "machineId": ID, "vm":
                  # tag and its retry-after, and a kept or adopted ACL's version and the members it leaves unreached, so
                  # a mesh whose every pass is refused names the limit it hits.
                  "vms": INT, "retry_after_s": INT, "acl_version": INT, "unreached": INT,
-                 "carried": INT}
+                 "carried": INT,
+                 # cloud.spare.no_shape (cmux-platform#2882): the size a create no spare shape fits asked for.
+                 "cpu": INT, "memory_mb": INT, "disk_mb": INT, "named": INT}
 # Booleans a kept line may keep, only as true or false (cloud.spare.gateway_read, cmux-platform#1629: what a spare
 # claim's gateway check read: the shared route, a gateway host here, and whether the team's creates lack a rule;
 # cloud.machine.start_overdue and power_overdue: whether the machine's create or call was still running).

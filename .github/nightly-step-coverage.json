@@ -833,6 +833,7 @@
         "Add the workflow commit's new step scripts to an older build tree": {"plumbing": true, "note": "only runs when the build tree predates the step scripts it calls"},
         "Wait through GitHub API rate limits in this job's gh calls": {"pr": "ci-guards.yml:workflow-guard-tests:Validate nightly publish-path gh calls wait through a rate limit"},
         "Fetch the published span": {"pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly-next release notes fetch (published span only)"},
+        "Mint the comments' App token": {"nightly_only": "mints the cmux-bot App token the PR comments write with, so they never wait on github.token's shared hourly budget"},
         "Comment the build on its PRs": {"nightly_only": "posts comments on merged PRs (published_in_comments.py tested by tests/test_published_in_comments.py)"}},
       "sign-release-notes": {
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {"nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"},

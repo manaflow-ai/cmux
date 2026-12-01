@@ -217,6 +217,7 @@ mod tests {
             created_unix_ms: 1,
             on_disk: state == RunState::Paused,
             state_since_ms: since,
+            lost: None,
         }
     }
 

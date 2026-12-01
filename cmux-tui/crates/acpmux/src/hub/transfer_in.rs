@@ -1120,7 +1120,7 @@ impl Hub {
         if !secrets_set.is_empty() {
             summary.set(super::transfer_secrets::SET_FIELD, json!(secrets_set));
         }
-        let _ = planted.keep();
+        planted.keep();
         Ok(summary)
     }
 

@@ -1,3 +1,4 @@
+#![allow(clippy::needless_update)] // literals end in `..Default::default()` (check_test_struct_literals)
 use super::*;
 
 fn style() -> SplitStyle {
@@ -125,7 +126,7 @@ fn push_resize_widens_the_column() {
     assert_eq!(push.ancestors[0].available, 1000.);
     let targets = push.targets(100.);
     assert_eq!(targets[1], DragValue::Ratio { split: "s1".into(), ratio: 600. / 1100. });
-    let mut docked = start.clone();
+    let mut docked = start;
     docked.docked = true;
     assert!(PushResize::start(&docked).is_none());
 }

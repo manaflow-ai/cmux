@@ -154,6 +154,11 @@ pub const CLIENT_NAME: &str = "acpmux-peer";
 /// record (`_acpmux/lagged {sessionIds}`).
 pub const REATTACHED_NOTICE: &str = "_acpmux/peer_reattached";
 
+/// The hub record of a peer's journal of one chat that went back below what this daemon relayed
+/// of it (`_acpmux/rewound`, `replay_chat`): each client reading it here drops its records past
+/// the journal's new end and reads on from there (`server/delivery.rs`).
+pub(crate) const PEER_REWOUND: &str = "peer_rewound";
+
 /// The link's own `_acpmux/attach` of a peer's session `id`: it subscribes and reads no history,
 /// and names its byte limit all the same, as `bound_page` does for a client's attach. A peer on an
 /// older build reads `limit: 0` as no limit and has none of its own, so it answers with the whole
@@ -552,6 +557,10 @@ pub struct Peer {
     /// `connect` (`DIAL_TIMED_OUT`), or the handshake past `handshake`. Typed, so the link's
     /// end is classified by what it means, not by its error text (`Peer::link_end_class`).
     link_timed_out: AtomicBool,
+    /// The last link ended because its silence budget ran out: it was answering, then the
+    /// network went away. A new outage of a live peer, not a link that crash-loops after its
+    /// handshake, however soon after it opened (`Peer::link_ending`).
+    silence_ended: AtomicBool,
     /// From the WebSocket opening until `stale_token` cleared it: callers'
     /// requests and notifications are refused, so none goes out on a link
     /// that is dropped to reconnect as a peer, or waits to go out on the next.

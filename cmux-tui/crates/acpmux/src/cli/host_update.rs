@@ -473,6 +473,10 @@ pub fn busy_sessions(ls: &str, caller: Option<&str>) -> Option<Vec<String>> {
             }
             asks || !s.get("turn").unwrap_or(&Value::Null).is_null()
                 || matches!(s.get("status").and_then(Value::as_str), Some("running" | "waiting"))
+                // A move of it under way (`moving`): a restart cuts the transfer, and the move
+                // fails as "acpmux is restarting" (a drain, 2026-11-30 10:52Z: the self-update
+                // swapped the binary mid-drain and 54 moves were cut).
+                || s.get("moving").and_then(Value::as_bool) == Some(true)
                 // An agent start under way (`starting`): a restart now ends it. A row without the
                 // field is from an older acpmux: one it made or changed in the last two minutes
                 // may be starting.

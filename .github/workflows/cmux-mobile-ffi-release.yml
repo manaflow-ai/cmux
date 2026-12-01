@@ -182,34 +182,48 @@ jobs:
           grep -qxF "$CHECKSUM  CmuxMobileFFIFFI.xcframework.zip" "$assets/SHA256SUMS"
           notes="cmux-mobile-ffi for the iOS app: CmuxMobileFFIFFI.xcframework (static, iOS arm64, iOS simulator arm64/x86_64, macOS arm64/x86_64) and the uniffi Swift bindings generated from the same build (CmuxMobileFFI.swift). Source $SOURCE. SwiftPM binaryTarget checksum: $CHECKSUM"
           # Only gh's "release not found" means absent; any other failed read is asked again.
-          exists=""
+          probe_release() {
+            exists=""
+            for attempt in 1 2 3 4 5 6; do
+              if gh release view "$TAG" >/dev/null 2>"$probe"; then exists=1; return; fi
+              if grep -qi "release not found" "$probe"; then exists=no; return; fi
+              echo "read $attempt of release $TAG failed: $(tr '\n' ' ' < "$probe")"
+              [[ "$attempt" == 6 ]] || sleep 10
+            done
+          }
           probe="$(mktemp)"
-          for attempt in 1 2 3 4 5 6; do
-            if gh release view "$TAG" >/dev/null 2>"$probe"; then exists=1; break; fi
-            if grep -qi "release not found" "$probe"; then exists=no; break; fi
-            echo "read $attempt of release $TAG failed: $(tr '\n' ' ' < "$probe")"
-            [[ "$attempt" == 6 ]] || sleep 10
-          done
-          if [[ -z "$exists" ]]; then
-            echo "::error title=Publish by hand::could not read release $TAG after 6 tries; rerun this job, or publish by hand: $HAND_PUBLISH"
-            exit 1
-          fi
-          if [[ "$exists" == 1 ]]; then
-            existing="$(mktemp -d)"
-            gh release download "$TAG" --pattern "CmuxMobileFFIFFI.xcframework.zip" --dir "$existing"
-            published="$(sha256sum "$existing/CmuxMobileFFIFFI.xcframework.zip" | awk '{print $1}')"
-            if [[ "$published" != "$CHECKSUM" ]]; then
-              echo "::error::release $TAG exists with checksum $published, not $CHECKSUM; it is never overwritten" >&2
+          # A failed create is read again before the next try: GitHub can answer 5xx
+          # (HTTP 504 in run 46413298976) and still have made the release.
+          for create in 1 2 3 4; do
+            probe_release
+            if [[ -z "$exists" ]]; then
+              echo "::error title=Publish by hand::could not read release $TAG after 6 tries; rerun this job, or publish by hand: $HAND_PUBLISH"
               exit 1
             fi
-            echo "release $TAG already has the matching archive"
-          elif ! gh release create "$TAG" \
-              "$assets/CmuxMobileFFIFFI.xcframework.zip" "$assets/CmuxMobileFFI.swift" \
-              "$assets/SHA256SUMS" "$assets/SOURCE_SHA" \
-              --target "$SOURCE" --title "$TAG" --notes "$notes" --prerelease --latest=false; then
-            echo "::error title=Publish by hand::the release App token could not create release $TAG (see the gh error above). Publish by hand: $HAND_PUBLISH"
-            exit 1
-          fi
+            if [[ "$exists" == 1 ]]; then
+              existing="$(mktemp -d)"
+              gh release download "$TAG" --pattern "CmuxMobileFFIFFI.xcframework.zip" --dir "$existing"
+              published="$(sha256sum "$existing/CmuxMobileFFIFFI.xcframework.zip" | awk '{print $1}')"
+              if [[ "$published" != "$CHECKSUM" ]]; then
+                echo "::error::release $TAG exists with checksum $published, not $CHECKSUM; it is never overwritten" >&2
+                exit 1
+              fi
+              echo "release $TAG has the matching archive"
+              break
+            fi
+            if gh release create "$TAG" \
+                "$assets/CmuxMobileFFIFFI.xcframework.zip" "$assets/CmuxMobileFFI.swift" \
+                "$assets/SHA256SUMS" "$assets/SOURCE_SHA" \
+                --target "$SOURCE" --title "$TAG" --notes "$notes" --prerelease --latest=false; then
+              break
+            fi
+            if [[ "$create" == 4 ]]; then
+              echo "::error title=Publish by hand::the release App token could not create release $TAG after 4 tries (see the gh errors above). Publish by hand: $HAND_PUBLISH"
+              exit 1
+            fi
+            echo "create $create of release $TAG failed; reading it again in $((create * 20))s"
+            sleep $((create * 20))
+          done
           echo "release: https://github.com/$GH_REPO/releases/tag/$TAG"
 
       - name: The latest release is not an FFI tag

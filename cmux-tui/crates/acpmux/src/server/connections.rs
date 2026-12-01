@@ -1718,15 +1718,16 @@ pub(super) async fn handle(
                     .or_else(|| launch.models.first().cloned())
                     .ok_or_else(|| not_cloud(&id))?;
                 let var = kind.secret_key();
-                let wire = json!({"env": {var: value}, "endpoint": launch});
-                AgentCredential::parse(&wire)?;
+                let env = json!({var: value});
+                let endpoint = json!(launch);
+                AgentCredential::parse(&json!({"env": env, "endpoint": endpoint}))?;
                 return Ok(json!({
                     "family": id,
                     "kind": "endpoint",
-                    "env": wire["env"],
+                    "env": env,
                     "harness": launch.harness(),
                     "model": model,
-                    "endpoint": wire["endpoint"],
+                    "endpoint": endpoint,
                     "expires_at": null,
                     "credential_instance": instance,
                 }));

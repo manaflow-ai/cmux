@@ -115,12 +115,23 @@ pub async fn set_clock(vsock_uds: &Path, timeout: Duration) -> Result<i64> {
     }
 }
 
+/// One ping: the guest's health when its agent reports it, `None` from an older agent.
+pub async fn ping(
+    vsock_uds: &Path,
+    timeout: Duration,
+) -> Result<Option<crate::proto::GuestHealth>> {
+    match request(vsock_uds, &GuestRequest::Ping, timeout).await? {
+        GuestResponse::Pong { health, .. } => Ok(health),
+        other => bail!("unexpected ping reply: {other:?}"),
+    }
+}
+
 /// Ping the agent until it answers or `deadline` passes; returns the guest's uptime in ms.
 pub async fn wait_ready(vsock_uds: &Path, deadline: Duration) -> Result<u64> {
     let start = Instant::now();
     loop {
         match request(vsock_uds, &GuestRequest::Ping, Duration::from_millis(500)).await {
-            Ok(GuestResponse::Pong { uptime_ms }) => return Ok(uptime_ms),
+            Ok(GuestResponse::Pong { uptime_ms, .. }) => return Ok(uptime_ms),
             Ok(other) => bail!("unexpected ping reply: {other:?}"),
             Err(e) if start.elapsed() >= deadline => {
                 return Err(e.context(format!("guest agent not ready after {deadline:?}")));

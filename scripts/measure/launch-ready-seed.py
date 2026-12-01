@@ -99,6 +99,24 @@ class Seed:
         return {"workspace": key, "tab": focus.get("tab"), "page": page, "top_page": keys.get("topPage"),
                 "home": keys.get("topPage") == "home" or page == "home-dock", "windows": len(top.get("windows") or [])}
 
+    def front_is_terminal(self):
+        """Whether the focused tab is a live terminal tab (snapshot.get `kind` "terminal", no store page)."""
+        top = self.topology()
+        focused = (top.get("focus") or {}).get("tab")
+        found = []
+
+        def walk(node):
+            if isinstance(node, dict):
+                if focused and node.get("id") == focused:
+                    found.append(node)
+                for value in node.values():
+                    walk(value)
+            elif isinstance(node, list):
+                for value in node:
+                    walk(value)
+        walk(top.get("workspaces") or [])
+        return any(t.get("kind") == "terminal" and not t.get("page") and not t.get("dead") for t in found)
+
     def window_ids(self):
         return [w.get("id") for w in self.topology().get("windows") or [] if w.get("id")]
 
@@ -181,8 +199,16 @@ class Seed:
             counts[window] += 1
         if self.front_mode == "home":  # --front tab: the last workspace's terminal tab stays in front
             self.action("home.show")
-        elif self.front == "chat":  # --front chat: a new agent chat tab in the last workspace stays in front
+        elif self.front_mode == "chat":  # --front chat: a new agent chat tab in the last workspace stays in front
             self.chat()
+        elif self.front_mode == "tab" and not self.front_is_terminal():
+            # workspace.newAtBottom copies the anchor workspace's first-tab kind (WorkspaceVerbHandlers.firstTab): where
+            # the first workspace opens an agent chat, the seeded workspace held only a conversation tab. 2026-11-30 step
+            # d00331fd0bea028ace713614 (startup_loop): "no terminal tab restored to keep in front". --front tab means a
+            # terminal tab in front, so open one (newSurface) where the front is not one.
+            self.action("newSurface")
+            if not wait(self.front_is_terminal, 10):
+                raise RuntimeError(f"--front tab: newSurface left no terminal tab in front ({json.dumps(self.front())})")
         final = self.topology()
         listed = {w.get("id"): set(w.get("workspaces") or []) for w in final.get("windows") or []}
         mine = set().union(*ours.values())
