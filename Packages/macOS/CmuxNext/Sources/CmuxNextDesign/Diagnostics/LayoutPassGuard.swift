@@ -2,6 +2,7 @@ public import AppKit
 import CoreFoundation
 import ObjectiveC
 import os
+import QuartzCore
 
 /// Catches a layout feedback loop before AppKit does.
 ///
@@ -304,7 +305,10 @@ public final class LayoutPassGuard {
     private nonisolated static func override(calling original: Layout, _ selector: Selector) -> @convention(block) (NSView) -> Void {
         { view in
             guard Thread.isMainThread else { return original(view, selector) }
-            MainActor.assumeIsolated { LayoutPassGuard.shared.laying(view) { original(view, selector) } } // main-proof: checked above
+            let began = CACurrentMediaTime()
+            original(view, selector)
+            let ended = CACurrentMediaTime()
+            MainActor.assumeIsolated { LayoutPassGuard.shared.laid(view, began: began, ended: ended) } // main-proof: checked above
         }
     }
 

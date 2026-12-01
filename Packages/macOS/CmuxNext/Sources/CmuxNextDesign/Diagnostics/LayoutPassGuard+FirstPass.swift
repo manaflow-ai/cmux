@@ -19,8 +19,8 @@ public nonisolated final class LayoutPassTimes: Sendable {
 struct FirstPassTiming {
     var attributing = false
     var attributed = false
-    /// Child layout seconds of each view layout in progress while attributing (exclusive times).
-    var childSeconds: [Double] = []
+    /// Finished view layouts not yet claimed by a parent (post-order: a parent takes those that began after it).
+    var finished: [(began: Double, seconds: Double)] = []
     var seconds: [ObjectIdentifier: (type: AnyClass, seconds: Double)] = [:]
 }
 
@@ -45,7 +45,7 @@ extension LayoutPassGuard {
     /// Ends the first pass's timing (`seconds`: the whole pass) and hands it to ``onFirstPass``.
     public func endFirstPassAttribution(seconds: Double) {
         firstPass.attributing = false
-        firstPass.childSeconds.removeAll()
+        firstPass.finished.removeAll()
         var times: [String: Double] = [:]
         var inViews = 0.0
         for entry in firstPass.seconds.values {
@@ -62,19 +62,15 @@ extension LayoutPassGuard {
     public func rearmFirstPassAttributionForTesting() { firstPass.attributed = false }
     #endif
 
-    /// One view's `layout()` (`run`), counted, and timed while the first pass is attributed.
-    func laying(_ view: NSView, _ run: () -> Void) {
-        guard firstPass.attributing else { run(); record(view); return }
-        firstPass.childSeconds.append(0)
-        let began = CACurrentMediaTime()
-        run()
+    /// One view's finished `layout()` (`began`..`ended`), counted, and timed by class while the first pass is attributed.
+    func laid(_ view: NSView, began: Double, ended: Double) {
         record(view)
-        guard let children = firstPass.childSeconds.popLast() else { return }
-        let total = CACurrentMediaTime() - began
-        if !firstPass.childSeconds.isEmpty { firstPass.childSeconds[firstPass.childSeconds.count - 1] += total }
+        guard firstPass.attributing else { return }
+        var children = 0.0
+        while let last = firstPass.finished.last, last.began >= began { children += last.seconds; firstPass.finished.removeLast() }
+        firstPass.finished.append((began, ended - began))
         let type: AnyClass = Swift.type(of: view)
-        let own = max(0, total - children)
         let id = ObjectIdentifier(type)
-        firstPass.seconds[id] = (type, (firstPass.seconds[id]?.seconds ?? 0) + own)
+        firstPass.seconds[id] = (type, (firstPass.seconds[id]?.seconds ?? 0) + max(0, ended - began - children))
     }
 }
