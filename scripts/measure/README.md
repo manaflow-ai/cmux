@@ -294,6 +294,7 @@ actions, including doctor refusal and terminal MCP denial.
 | `cloud-machine-directory.py` | Before and after CLI directory benchmark with a guest-program provider. | - | 2026-11-12 | active |
 | `git-cache-bench.sh` | A clone straight from GitHub against the per-VM git cache proxy (cold, then the second clone), n=3, and 4 clones at once; capped, bytes pulled per clone. | Leo ask-6b8661d57a | 2026-11-25 | active |
 | `cloud-machine-read.py` | Two built binaries through the same fake-provider file-read route. | - | 2026-11-12 | active |
+| `hub-link-proof.py` | AutoCloud hub proof: a client's links to the fleet (ssh clients by destination, ssh_carry children, acpmux sockets by remote host) split into hub and fleet links, while throwaway chats on 3+ machines answer a nonce; PASS when fleet links stay 0 and hub links 1. `count` is read-only and safe on a person's Mac. | Leo 2026-12-01 autocloud-hub | 2026-12-01 | active |
 
 ## Agents and chat
 
