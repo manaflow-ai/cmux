@@ -427,11 +427,6 @@ export const RowFrame = React.memo(function RowFrame({
     ];
     queuedFor.current = now;
     const versionOnly = was !== undefined && now.every((value, at) => value === was[at]);
-    if (was !== undefined && !versionOnly) {
-      const d = ((globalThis as any).__rf ??= {});
-      const k = now.map((v, i) => (v === was[i] ? "" : i)).filter((x) => x !== "").join(",") + ":" + row.kind;
-      d[k] = (d[k] ?? 0) + 1;
-    }
     // The row is read for its open state; its id and version say when that changed, so a new object
     // with the same version queues nothing again (a toggle inside it is its observer's report).
     return queueDrawn(node, row.id, row.version, replyActions, status, versionOnly, drawnRow.current);
