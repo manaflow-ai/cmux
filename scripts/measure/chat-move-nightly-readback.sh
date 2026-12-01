@@ -5,7 +5,8 @@
 # (cmux-ci run --sign-in agent; cloud-mvp-nightly-readback.py prepare puts its refresh token in the copy's
 # own token store file, never argv, environment or logs), with experiments.cloudToggle and cloud.autoCloud
 # on in the copy's own settings only. scripts/measure/chat-move-nightly-readback.py then drives the copy's
-# bundled `cmux` CLI: one chat on a small git folder, moved L->C, C->A, A->L, L->A, A->C, C->L with
+# bundled `cmux` CLI: one chat on a small git folder (it starts in Auto, as
+# cloud.autoCloud makes a new chat, and is moved home A->L first), moved L->C, C->A, A->L, L->A, A->C, C->L with
 # `cmux chat move SESSION --on PLACE --json`, each move timed to the point where the same move answers
 # `already` (the chat's row reads that place), and one move by the chat's own agent (`cmux chat move --on
 # cloud` from its shell).

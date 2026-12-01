@@ -28,6 +28,12 @@ from pathlib import Path
 DIRECTIONS = [("local", "cloud"), ("cloud", "auto"), ("auto", "local"),
               ("local", "auto"), ("auto", "cloud"), ("cloud", "local")]
 ARROW = {"local": "L", "cloud": "C", "auto": "A"}
+# Where a chat made with `chat --on here` starts: Auto, since the copy's settings turn cloud.autoCloud on and
+# a new chat starts with Auto on while it is (acpmux auto_session/laptop.rs auto_for_new_chats). Runs up to
+# 46396657146 read local only because the copy's daemon was never signed in, so Auto's holder never started;
+# once #68981/#69459 signed it in, run 46523868758 read auto and failed "does not read local". The journey
+# brings it home (A->L, a timed move like the rest) before the six directions, which start from Local.
+START_PLACE = "auto"
 LAND_DEADLINE_S = 600
 
 
@@ -393,13 +399,21 @@ def main() -> int:
         receipt["session"] = sid
         receipt["start_ms"] = round((time.monotonic() - t0) * 1000)
         print(f"CMV chat {sid} started here in {receipt['start_ms']} ms; {attempt_line(receipt)}")
-        status, read, tries = read_place_settled(cli, env, sid, "local")
+        status, read, tries = read_place_settled(cli, env, sid, START_PLACE)
         receipt["start_read_tries"] = tries
-        if not (status == "already" and read.get("from") == "local"):
-            print(f"CMV FAIL start: the new chat does not read local after {tries} reads "
+        if not (status == "already" and read.get("from") == START_PLACE):
+            print(f"CMV FAIL start: the new chat does not read {START_PLACE} after {tries} reads "
                   f"({status} {json.dumps(read)[:300]})")
             receipt["start_place"] = read
             return finish(receipt, out, 1)
+        print(f"CMV PASS start: the new chat reads {START_PLACE} (cloud.autoCloud is on in the copy)")
+        home = move(cli, env, sid, START_PLACE, "local", out, 0)
+        receipt["steps"].append(home)
+        if not home["ok"]:
+            print(f"CMV FAIL home {ARROW[START_PLACE]}->L: {home.get('why')}")
+            return finish(receipt, out, 1)
+        print(f"CMV PASS home {ARROW[START_PLACE]}->L answered {home['answered_ms']} ms, reads local "
+              f"at {home['landed_ms']} ms")
     except Rig as rig:
         print(f"CMV FAIL rig: {rig}")
         return finish(receipt, out, 3)

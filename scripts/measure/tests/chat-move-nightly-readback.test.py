@@ -205,5 +205,58 @@ class PauseResume(unittest.TestCase):
         self.assertFalse(steps[-1]["ok"])
 
 
+class StartPlace(unittest.TestCase):
+    """Run 46523868758: cloud.autoCloud is on in the copy, so a new chat starts in Auto (acpmux
+    auto_session/laptop.rs); the journey read it with `--on local`, which moved it, and failed "does not read
+    local". The start now reads auto, then moves it home A->L before the six directions."""
+
+    def run_main(self, start_place):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        app = make_app(root, {})
+        places = {"s1": start_place}
+        moves = []
+
+        def fake_read(cli, env, sid, place):
+            if places[sid] == place:
+                return "already", {"status": "already", "from": place, "to": place}
+            frm, places[sid] = places[sid], place
+            return "moved", {"status": "moved", "from": frm, "to": place}
+
+        def fake_move(cli, env, sid, frm, to, out, n, agent=False):
+            moves.append((frm, to))
+            places[sid] = to
+            # Stop the journey at its first direction: these tests are about the start.
+            return {"ok": n == 0, "answered_ms": 1, "landed_ms": 2, "why": "stop", "status": "moved",
+                    "read_back": to, "polls": 1}
+
+        argv = ["cmv", "--app", str(app), "--folder", "/f", "--out", str(root / "out")]
+        with mock.patch.object(cmv, "cli_of", lambda app, sock: ("cmux", {})), \
+                mock.patch.object(cmv, "call", lambda *a, **k: (0, {}, "CLI 1.0.0")), \
+                mock.patch.object(cmv, "wait_signed_in", lambda out: (True, "signed in")), \
+                mock.patch.object(cmv, "start_chat", lambda *a: "s1"), \
+                mock.patch.object(cmv, "read_place", fake_read), \
+                mock.patch.object(cmv, "move", fake_move), \
+                mock.patch("sys.argv", argv), mock.patch("builtins.print") as printed:
+            code = cmv.main()
+        lines = [" ".join(str(a) for a in c.args) for c in printed.call_args_list]
+        return code, moves, lines
+
+    def test_a_new_chat_in_auto_is_moved_home_before_the_directions(self):
+        code, moves, lines = self.run_main("auto")
+        self.assertEqual(moves[:2], [("auto", "local"), ("local", "cloud")])
+        self.assertTrue(any(l.startswith("CMV PASS start: the new chat reads auto") for l in lines), lines)
+        self.assertFalse(any("does not read" in l for l in lines), lines)
+        self.assertEqual(code, 1)  # the faked first direction fails; the start passed
+
+    def test_a_new_chat_in_local_fails_the_start(self):
+        # With cloud.autoCloud on, a new chat in Local is the product not honouring the switch.
+        code, moves, lines = self.run_main("local")
+        self.assertEqual(code, 1)
+        self.assertEqual(moves, [])
+        self.assertTrue(any("CMV FAIL start: the new chat does not read auto" in l for l in lines), lines)
+
+
 if __name__ == "__main__":
     unittest.main()
