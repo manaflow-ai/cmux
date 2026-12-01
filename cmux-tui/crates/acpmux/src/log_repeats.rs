@@ -372,6 +372,8 @@ impl RepeatLayer {
     }
 }
 
+// test-hook-allow: holds no hook; the daemon's one log limiter, installed once by `cli::entry` at
+// startup and never replaced; no test installs one, so no test replaces or clears another's
 static INSTALLED: OnceLock<Arc<Repeats>> = OnceLock::new();
 
 /// Says the installed limiter's held-back counts now: the daemon calls it before its last flush.
