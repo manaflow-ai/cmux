@@ -156,10 +156,10 @@ fn the_browser_host_repl_tools_run_on_a_cloud_machine() {
         "/../../spec/browser-host-operations.json"
     )))
     .expect("the checked-in catalog");
-    let ops = catalog["operations"].as_array().expect("operations");
+    let ops = catalog["operations"].as_object().expect("operations");
     let names: Vec<String> = ops
-        .iter()
-        .filter_map(|op| op["name"].as_str())
+        .keys()
+        .map(String::as_str)
         .filter(|name| name.starts_with("browser.repl."))
         .map(|name| name.replace('.', "_"))
         .collect();
