@@ -143,7 +143,7 @@ public final class PerfProbes {
         let summary = watchdog.log.summary
         let longFrames = watchdog.longFrameStats
         let gaps = watchdog.gapStats
-        return [
+        let counters: [String: JSONValue] = [
             "installed": .bool(watchdog.isRunning),
             "threshold_ms": .number(watchdog.configuration.threshold.fractionalMilliseconds),
             "count": JSONValue(summary.count),
@@ -155,7 +155,8 @@ public final class PerfProbes {
             "frames_over_8_3ms": JSONValue(gaps.over120HzFrame),
             "max_gap_ms": .number(gaps.max.fractionalMilliseconds),
             "main_wakes": JSONValue(Int(clamping: watchdog.mainRunLoopWakes)),
-        ].merging(watchdog.hangFileCounters) { $1 }
+        ]
+        return .object(counters.merging(watchdog.hangFileCounters) { $1 })
     }
 }
 
