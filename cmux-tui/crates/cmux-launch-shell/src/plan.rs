@@ -114,6 +114,15 @@ impl Reason {
         matches!(self, Self::FreshInstall | Self::NoWindows | Self::SessionDiffers)
     }
 
+    /// The real launch window takes the record's saved frame before its first commit, even when
+    /// stage 0 draws nothing: without it the window drew at its own initial frame and moved after
+    /// (relaunch-shift window_moves 0 at 7e6f92ff, 1 at 673ea3fe, once the plain shell that set it
+    /// was gone). Not across a display change (the frame may be off every screen), into full screen,
+    /// or where nothing of the record is restored.
+    pub fn pins_frame(self) -> bool {
+        !matches!(self, Self::LayoutDiffers | Self::FullScreen) && !self.uses_default_frame()
+    }
+
     /// The bare launch's content (Home with its composer): only when the real launch lands on
     /// Home. After another session's record it shows its connecting state instead, so stage 0
     /// makes no window (it never draws the plain shell).
