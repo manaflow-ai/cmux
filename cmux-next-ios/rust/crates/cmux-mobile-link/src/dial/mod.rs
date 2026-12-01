@@ -200,7 +200,8 @@ pub struct DialOptions {
     /// then dies waits out a fresh join. While it is held the selector keeps
     /// it probed, and keystrokes and screen frames are copied onto it (RFD
     /// 0229 Next 2), so whichever path is faster delivers them. Off unless
-    /// `CMUX_LINK_WARM_RELAY=on` until a real-phone test; both sides read it.
+    /// `CMUX_LINK_WARM_RELAY=on` or the app's switch ([`set_warm_relay`])
+    /// until a real-phone test; both sides read it.
     pub warm_relay: bool,
     /// Where a WireGuard dial records each path's failure, for the error it
     /// returns when none works ([`DialError::Blocked`]). Shared by clones.
@@ -373,6 +374,37 @@ pub const PHONE_AIR_FLOOR: Duration = Duration::from_millis(4500);
 /// (a third of an idle link's datagrams in `typing_echo`).
 pub const IDLE_AIR_GAP: Duration = Duration::from_secs(20);
 
+/// Switches [`DialOptions::warm_relay`] on in a process that never calls
+/// [`set_warm_relay`] (`on`: on).
+pub const WARM_RELAY_ENV: &str = "CMUX_LINK_WARM_RELAY";
+/// 0: follow [`WARM_RELAY_ENV`]; 1: off; 2: on.
+static WARM_RELAY: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Whether new dials keep the relay warm ([`DialOptions::warm_relay`]'s
+/// default): the app's switch ([`set_warm_relay`]) when it set one, else
+/// [`WARM_RELAY_ENV`]. A GUI-launched app has no environment to set, so the
+/// app's switch is how a real phone turns it on.
+pub fn warm_relay() -> bool {
+    match WARM_RELAY.load(std::sync::atomic::Ordering::Relaxed) {
+        1 => false,
+        2 => true,
+        _ => std::env::var(WARM_RELAY_ENV).is_ok_and(|value| value == "on"),
+    }
+}
+
+/// Turn the warm relay on or off for dials made from now on (`None`: back to
+/// [`WARM_RELAY_ENV`]).
+pub fn set_warm_relay(on: Option<bool>) {
+    WARM_RELAY.store(
+        match on {
+            None => 0,
+            Some(false) => 1,
+            Some(true) => 2,
+        },
+        std::sync::atomic::Ordering::Relaxed,
+    );
+}
+
 impl Default for DialOptions {
     fn default() -> Self {
         Self {
@@ -382,7 +414,7 @@ impl Default for DialOptions {
             force_relay: false,
             relay_first: true,
             relay_join_early: true,
-            warm_relay: std::env::var("CMUX_LINK_WARM_RELAY").is_ok_and(|value| value == "on"),
+            warm_relay: warm_relay(),
             diagnosis: diagnosis::Diagnosis::default(),
             relay_leave_after: None,
             include_loopback: false,
