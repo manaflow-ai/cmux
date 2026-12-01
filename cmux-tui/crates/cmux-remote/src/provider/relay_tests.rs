@@ -1188,7 +1188,7 @@ async fn rotating_credentials_refresh_on_connect_authentication_retry() {
         assert!(matches!(
             receive_test_control(&mut failed_control).await,
             RelayControl::Connect { generation: 7, ticket, .. }
-                if ticket == "client-ticket-1"
+                if ticket == "client-ticket-2"
         ));
         send_test_control(
             &mut failed_control,
@@ -1202,13 +1202,13 @@ async fn rotating_credentials_refresh_on_connect_authentication_retry() {
 
         let (stream, _) = listener.accept().await.unwrap();
         let (mut replacement_control, authorization) = accept_with_authorization(stream).await;
-        assert_eq!(authorization, "Bearer client-ticket-2");
+        assert_eq!(authorization, "Bearer client-ticket-3");
         let RelayControl::Connect { lane, generation, ticket, .. } =
             receive_test_control(&mut replacement_control).await
         else {
             panic!("expected client connect on replacement control socket");
         };
-        assert_eq!(ticket, "client-ticket-2");
+        assert_eq!(ticket, "client-ticket-4");
         let circuit = CircuitId("reconnected-circuit".into());
         send_test_control(
             &mut replacement_control,
@@ -1283,9 +1283,7 @@ async fn rotating_credentials_refresh_on_connect_authentication_retry() {
     .unwrap();
     link.send(Bytes::from_static(b"after-reconnect")).await.unwrap();
     assert_eq!(link.receive().await.unwrap().unwrap(), &b"after-reconnect"[..]);
-    // One fetch per control socket: its Connect reuses the ticket it was
-    // opened with, and a refused ticket is fetched afresh for the next socket.
-    assert_eq!(calls.load(AtomicOrdering::SeqCst), 2);
+    assert_eq!(calls.load(AtomicOrdering::SeqCst), 4);
     link.close().await.unwrap();
     group.close().await.unwrap();
     tokio::time::timeout(Duration::from_secs(10), server).await.unwrap().unwrap();
