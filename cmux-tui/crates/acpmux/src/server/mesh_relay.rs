@@ -433,6 +433,13 @@ impl Beat {
         self.asked.load(std::sync::atomic::Ordering::SeqCst)
     }
 
+    /// A heartbeat the hub took, covering every request so far: what the heartbeat loop does,
+    /// for a test of a reader that waits on it.
+    #[cfg(test)]
+    pub(crate) fn take_for_test(&self) {
+        self.taken(self.covers());
+    }
+
     fn taken(&self, covered: u64) {
         self.listed.send_if_modified(|n| {
             let newer = covered > *n;
@@ -1092,6 +1099,17 @@ fn without_unsent_answer(mut params: serde_json::Value, message: &InMessage) -> 
     params
 }
 
+/// The machine a `move_out` asked with `to: "local"` moves the chat to: the asker, as the hub
+/// stamped it (its daemon key, and its host when the stamp names one), the shape
+/// `transfer_hub {resolve}` answers.
+fn local_move_target(key: &str, host: Option<&str>) -> serde_json::Value {
+    let mut machine = serde_json::json!({"daemonId": key});
+    if let Some(host) = host.filter(|h| !h.is_empty()) {
+        machine["host"] = serde_json::Value::String(host.to_owned());
+    }
+    machine
+}
+
 async fn run_control(
     hub: &Arc<Hub>,
     message: &InMessage,
@@ -1136,11 +1154,15 @@ async fn run_control(
             Ok(args) => args,
             Err(why) => return Some(Ack::refused(why)),
         };
-        // Only the hub's authenticated sender stamp identifies the requesting machine.
-        if args.to.eq_ignore_ascii_case("local") {
+        // Only the hub's authenticated sender stamp identifies the requesting machine, and it is
+        // the target as stamped: no read of this daemon's machine list (`move_out`).
+        let sender = if args.to.eq_ignore_ascii_case("local") {
             args.to = message.from.daemon_id.clone()?;
-        }
-        let result = crate::cli::run::session_move::move_out(hub, args).await;
+            Some(local_move_target(&args.to, message.from.host.as_deref()))
+        } else {
+            None
+        };
+        let result = crate::cli::run::session_move::move_out(hub, args, sender).await;
         return Some(match result {
             Ok(result) => Ack::answered(&message.message_id, result.to_string()),
             Err(error) => Ack::refused(format!("{error:#}")),

@@ -19,10 +19,12 @@ const MAX_BOOK_ROWS: usize = 2048;
 #[cfg(feature = "hub-carrier")]
 pub(crate) const RELIST_GRACE: std::time::Duration = std::time::Duration::from_secs(120);
 
-/// The longest a gate waits for a machine dropped a moment ago to be listed again: past a
+/// How long `resolve` waits for a machine dropped a moment ago to be listed again: past a
 /// backoff's 60 s cap less the stall itself, with this daemon reading the book every 10 s.
+/// Gates wait at most [`GATE_RELIST_WAIT`] (inside the dialer's answer wait); the move's own
+/// resolve on the source takes the long wait first.
 #[cfg(feature = "hub-carrier")]
-pub(crate) const RELIST_WAIT: std::time::Duration = std::time::Duration::from_secs(45);
+pub(crate) const DROPPED_RELIST_WAIT: std::time::Duration = std::time::Duration::from_secs(45);
 
 #[derive(Default)]
 pub(crate) struct MeshBook {
@@ -66,6 +68,10 @@ pub(crate) struct MeshBook {
     /// list means "not read yet", not "the hub lists none" (`mesh_book_machines_once_read`).
     #[cfg(feature = "hub-carrier")]
     machines_read: bool,
+    /// The reads of `machines` so far: a lookup that missed waits for one past it
+    /// (`mesh_book_find_fresh`).
+    #[cfg(feature = "hub-carrier")]
+    machines_reads: u64,
     /// Why the hub's last heartbeat or book read failed with a failure that passes (a 503
     /// `mesh.unavailable`, no answer); None once a read succeeds. While set, `machines` is the
     /// last list read, not the hub's current one: a name it lacks is "not known", not "not listed".
@@ -433,6 +439,7 @@ impl Hub {
         book.machines = machines;
         // A set book is a read one: a move that resolves a name must not wait for a heartbeat.
         book.machines_read = true;
+        book.machines_reads = book.machines_reads.wrapping_add(1);
         book.machines_changed.notify_waiters();
     }
 
@@ -473,16 +480,43 @@ impl Hub {
         })
     }
 
-    /// The host of machine `key` once the book lists it: at once when it does, else, when it
-    /// was dropped within [`RELIST_GRACE`] or the hub is failing, after the reads of up to
-    /// [`RELIST_WAIT`] list it again; `None` for a machine never listed, or not back in time.
-    /// Every gate that admits a machine by the book asks this, never the bare lookup: a read
-    /// right after a hub stall lists only the machines the hub heard from since, so a bare
-    /// lookup refused a live machine of the same person (2026-12-01 04:48Z). It admits only
-    /// what a read lists: the wait never stands in for the hub's word.
+    /// The host of machine `key` (a `daemonId`) once the book lists it, within
+    /// [`GATE_RELIST_WAIT`] ([`Self::mesh_book_find_settled`]). Every gate that admits another
+    /// machine's circuit by the book asks this, never the bare lookup, and its bound stays inside
+    /// the dialer's 10 s answer wait. It admits only what a read lists.
     #[cfg(feature = "hub-carrier")]
     pub(crate) async fn mesh_book_machine_settled(&self, key: &str) -> Option<String> {
-        self.mesh_book_listed_within(key, false, RELIST_WAIT).await.map(|(_, host)| host)
+        self.mesh_book_find_settled(key, false, GATE_RELIST_WAIT).await.map(|(_, host)| host)
+    }
+
+    /// The `(daemonId, host)` the book lists for `name` (a `daemonId`, or a host when `by_host`),
+    /// within one bound `within`: a hit at once; on a miss, a fresh read asked for
+    /// ([`Self::mesh_book_find_fresh`]: a machine that restarted or joined since the last read);
+    /// then, for a machine a read dropped within [`RELIST_GRACE`] or while the hub is failing,
+    /// the reads until the bound ([`Self::mesh_book_listed_within`]). The fresh read alone misses
+    /// the case of a hub stall past the 30 s row TTL: the read after it lists only the machines
+    /// the hub heard from since, and a live one still in its heartbeat backoff (up to 60 s) is
+    /// missing from that read and the next (2026-12-01 04:48Z, refused both ways). A machine no
+    /// read ever listed is refused after the fresh read, never waited for.
+    #[cfg(feature = "hub-carrier")]
+    pub(crate) async fn mesh_book_find_settled(
+        &self,
+        name: &str,
+        by_host: bool,
+        within: std::time::Duration,
+    ) -> Option<(String, String)> {
+        let deadline = tokio::time::Instant::now() + within;
+        let named = |machines: &BTreeMap<String, String>| {
+            machines
+                .iter()
+                .find(|(k, h)| *k == name || (by_host && h.eq_ignore_ascii_case(name)))
+                .map(|(k, h)| (k.clone(), h.clone()))
+        };
+        if let Some(hit) = self.mesh_book_find_fresh(within, named).await {
+            return Some(hit);
+        }
+        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        self.mesh_book_listed_within(name, by_host, left).await
     }
 
     /// The `(daemonId, host)` the book lists for `name` (a `daemonId`, or a host when `by_host`),
@@ -565,6 +599,61 @@ impl Hub {
             }
         }
     }
+
+    /// `find` over the machines the book lists; on a miss while a mesh relay runs, a heartbeat
+    /// asked for (a book read follows each one the hub takes) and `find` again over each read
+    /// that lands after it, within `within`. A miss in the last read is not a verdict: a machine
+    /// that restarted or joined after it is listed by the next. A rollout restarts every lane VM
+    /// within a minute; each one's first read misses the others that had left the hub, and moves
+    /// both ways were refused "the hub book does not list" for up to a heartbeat
+    /// (session-move-gcp, 2026-12-01 04:48Z, 47 s after the source's daemon started).
+    #[cfg(feature = "hub-carrier")]
+    pub(crate) async fn mesh_book_find_fresh<T>(
+        &self,
+        within: std::time::Duration,
+        find: impl Fn(&BTreeMap<String, String>) -> Option<T>,
+    ) -> Option<T> {
+        let deadline = tokio::time::Instant::now() + within;
+        let (mut seen, changed) = {
+            let book = self.mesh_book.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(found) = find(&book.machines) {
+                return Some(found);
+            }
+            (book.machines_reads, book.machines_changed.clone())
+        };
+        let beat = self.mesh_beat.lock().unwrap_or_else(|e| e.into_inner()).upgrade()?;
+        let notified = changed.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        // The beat is a nudge; only a read answers. A read landing before the heartbeat is taken
+        // may be an older one, so the verdict is the first read after it, or the bound.
+        let nudge = beat.now(within);
+        tokio::pin!(nudge);
+        let mut taken = None;
+        loop {
+            {
+                let book = self.mesh_book.lock().unwrap_or_else(|e| e.into_inner());
+                if book.machines_reads != seen {
+                    seen = book.machines_reads;
+                    if let Some(found) = find(&book.machines) {
+                        return Some(found);
+                    }
+                    if taken.is_some_and(|at| seen != at) {
+                        return None;
+                    }
+                }
+            }
+            tokio::select! {
+                () = &mut notified => {
+                    notified.set(changed.notified());
+                    notified.as_mut().enable();
+                }
+                () = &mut nudge, if taken.is_none() => taken = Some(seen),
+                () = tokio::time::sleep_until(deadline) => return None,
+            }
+        }
+    }
+
 
     /// The machines of [`Self::mesh_book_machines`] no ssh peer of this daemon already names:
     /// the app's workspace targets (`_acpmux/machine_routes`), where an ssh peer's machine is
@@ -874,6 +963,19 @@ impl Hub {
         found.next().is_none().then_some(row)
     }
 
+    /// Machine `host`'s newest health reading through the hub, however old, and when it was taken
+    /// (ms): its heartbeat's or a pulled one, whichever is newer. A lane death says what a silent
+    /// machine last read (`lane_death_watch::overloaded_why`), where placement drops a stale one.
+    pub(crate) fn mesh_book_last_health(&self, host: &str) -> Option<(u64, Value)> {
+        let pushed =
+            self.mesh_book.lock().unwrap_or_else(|e| e.into_inner()).pushed.get(host).cloned();
+        let pulled = self.hub_health.lock().unwrap_or_else(|e| e.into_inner()).reading(host);
+        match (pushed, pulled) {
+            (Some(a), Some(b)) => Some(if b.0 > a.0 { b } else { a }),
+            (a, b) => a.or(b),
+        }
+    }
+
     /// Machine `host`'s newest hub heartbeat (ms), an ssh peer's too; `None` when the hub has not
     /// listed it.
     pub(crate) fn mesh_book_beat(&self, host: &str) -> Option<u64> {
@@ -914,3 +1016,9 @@ fn names_by_handle(r: &RemoteSession, key: &str) -> bool {
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "mesh_book_tests.rs"]
 mod tests;
+
+/// How long a gate admitting another machine's circuit waits for a fresh book read that lists
+/// the dialer: inside the dialer's 10 s wait for the service answer (`HubCarrierTimings::handshake`).
+#[cfg(feature = "hub-carrier")]
+// timeout: a bound on one re-read of the hub book, not a retry loop; past it the gate refuses.
+pub(crate) const GATE_RELIST_WAIT: std::time::Duration = std::time::Duration::from_secs(7);

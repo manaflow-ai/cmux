@@ -94,6 +94,24 @@ fn pending_listings() -> std::sync::MutexGuard<'static, Listings> {
     LISTINGS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// The target's side of a pre-copied move that answered `listPending` over its circuit: once
+/// the heartbeat [`Hub::list_on_mesh_after`] started lists the chat (at most
+/// [`MOVED_LISTED_WAIT`]), `listed {transferId, listed, listedMs}` on that circuit, so the
+/// source's `listed` ask is answered without the hub's legs. A source before it refuses the
+/// method; its ask goes over the hub as before.
+pub(super) async fn tell_listed(pages: &mut dyn PageSource, transfer_id: &str) {
+    let wait = pending_listings().get(transfer_id).cloned();
+    let Some(mut wait) = wait else { return };
+    let ms = tokio::time::timeout(MOVED_LISTED_WAIT, wait.wait_for(Option::is_some))
+        .await
+        .ok()
+        .and_then(|r| r.ok().and_then(|ms| *ms));
+    let told = json!({"transferId": transfer_id, "listed": ms.is_some(), "listedMs": ms});
+    if let Err(e) = pages.call("listed", told).await {
+        tracing::debug!(transfer_id, "a listing told over its circuit: {}", e.message);
+    }
+}
+
 pub(super) fn pull_error(what: &str, message: impl std::fmt::Display) -> RpcError {
     RpcError::new(-32000, format!("transfer.{what}: {message}"))
 }
@@ -615,7 +633,9 @@ impl Hub {
     }
 
     /// The source's ask, after its commit, for the listing of the chat move `transfer_id` landed
-    /// on `daemon` ([`Self::transfer_pull_listed`]): its answer.
+    /// on `daemon` ([`Self::transfer_pull_listed`]): its answer. A pre-copied move's target tells
+    /// it over the move's circuit too (`transfer_park.rs` `listed_over_circuit`), about 0.05 s
+    /// after its heartbeat against the hub's legs' 0.2 s and more: whichever comes first.
     async fn transfer_hub_listed(&self, params: &Value) -> Result<Value, RpcError> {
         let text = |k: &str| params.get(k).and_then(Value::as_str).unwrap_or("");
         let (transfer_id, daemon) = (text("listed"), text("daemonId"));
@@ -628,7 +648,14 @@ impl Hub {
         let key = format!("listed-{transfer_id}-{}", uuid::Uuid::now_v7());
         let op = crate::mesh_relay_config::MOVE_OP;
         let wait = MOVED_LISTED_WAIT + ANSWER_WAIT;
-        match self.hub_control(daemon, op, body, key, wait).await? {
+        let asked = tokio::select! {
+            biased;
+            told = super::transfer_park::listed_over_circuit(transfer_id, daemon) => {
+                return Ok(told);
+            }
+            asked = self.hub_control(daemon, op, body, key, wait) => asked,
+        };
+        match asked? {
             Ok(result) => Ok(result
                 .and_then(|r| serde_json::from_str::<Value>(&r).ok())
                 .unwrap_or(json!({"listed": Value::Null}))),
@@ -1041,23 +1068,18 @@ impl Hub {
             if let Some((key, host)) = found {
                 return Ok(json!({"daemonId": key, "host": host}));
             }
-            // A machine a read dropped a moment ago is not a verdict either: the first read
-            // after a hub stall past the row TTL lists only the machines heard from since
-            // (2026-12-01 04:48Z, `RELIST_GRACE`). Wait for the reads to list it again.
-            if self.mesh_hub_failure().is_none() && self.mesh_book_dropped_lately(name) {
-                let listed =
-                    self.mesh_book_listed_within(name, true, super::mesh_book::RELIST_WAIT).await;
-                if let Some((key, host)) = listed {
+            let Some(why) = self.mesh_hub_failure() else {
+                // A healthy hub's last read is still a past one: a target that restarted or
+                // joined since is listed by the next, and one a read dropped a moment ago (a hub
+                // stall past the row TTL, 2026-12-01 04:48Z) by a read after its heartbeat
+                // backoff. Ask before the verdict (`mesh_book_find_settled`).
+                let within = RELIST_WAIT.max(super::mesh_book::DROPPED_RELIST_WAIT);
+                if let Some((key, host)) = self.mesh_book_find_settled(name, true, within).await {
                     return Ok(json!({"daemonId": key, "host": host}));
                 }
-            }
-            let why = match self.mesh_hub_failure() {
-                Some(why) => why,
-                None => {
-                    return Err(RpcError::not_found(format!(
-                        "{name} is not one of your machines the team hub lists"
-                    )));
-                }
+                return Err(RpcError::not_found(format!(
+                    "{name} is not one of your machines the team hub lists"
+                )));
             };
             let Some(pause) = tries.next() else {
                 return Err(RpcError::new(
@@ -1085,6 +1107,12 @@ impl Hub {
 /// heartbeat, then a read of at most 20 s (`server/mesh_relay.rs` `BOOK_READ_BUDGET`), with room.
 #[cfg(feature = "hub-carrier")]
 pub(crate) const FIRST_BOOK_READ_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// How long `resolve` waits, on a miss in a healthy hub's last read, for a fresh read that may
+/// list the target: one heartbeat asked for, then a read of at most 20 s (`BOOK_READ_BUDGET`).
+#[cfg(feature = "hub-carrier")]
+// timeout: one re-read of the hub book before "not listed"; not a retry loop.
+const RELIST_WAIT: std::time::Duration = std::time::Duration::from_secs(25);
 
 /// What `resolve` says when the hub is failing and the machine is not in the last list read.
 /// `session move` words its error from it, not as "the hub does not list it".

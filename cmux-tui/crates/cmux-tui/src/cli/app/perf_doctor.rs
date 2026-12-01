@@ -254,7 +254,7 @@ pub(super) fn run(global: &GlobalArgs, stream: &mut UnixStream, command: &Comman
     // The probes: read their state; turn them on for the window if they were off.
     let probes_on = match call("perf.probes.enable", json!({})) {
         Ok(Ok(state)) => {
-            let was_on = state["enabled"].as_bool() == Some(true);
+            let was_on = state.get("enabled").and_then(Value::as_bool) == Some(true);
             measured.probes_were_on = Some(was_on);
             if was_on {
                 true
@@ -312,10 +312,13 @@ pub(super) fn run(global: &GlobalArgs, stream: &mut UnixStream, command: &Comman
 
     let mut report = report(&measured);
     if let Some(path) = &command.log {
-        report["log"] = match append_line(path, &report) {
+        let log = match append_line(path, &report) {
             Ok(()) => json!({ "path": path.display().to_string() }),
             Err(error) => json!({ "path": path.display().to_string(), "error": error.to_string() }),
         };
+        if let Some(fields) = report.as_object_mut() {
+            fields.insert("log".into(), log);
+        }
     }
     match global.output {
         OutputMode::Human => {
@@ -351,7 +354,7 @@ fn probe_value(result: Option<&Result<Value, Value>>, probes_error: Option<&Valu
 pub(super) fn report(measured: &Measured) -> Value {
     let at_ms = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
     let frames = probe_value(measured.frames.as_ref(), measured.probes_error.as_ref());
-    let frame_count = frames["frames"].as_u64().unwrap_or(0);
+    let frame_count = frames.get("frames").and_then(Value::as_u64).unwrap_or(0);
     let layout = match &measured.layout {
         Some((Ok(before), Ok(after))) => layout(before, after, frame_count, measured.top),
         Some((Err(error), _) | (_, Err(error))) => json!({ "unavailable": true, "error": error }),
@@ -424,7 +427,11 @@ pub(super) fn layout(before: &Value, after: &Value, frames: u64, top: usize) -> 
         .flatten()
         .filter_map(|(site, count)| {
             let now = count.as_u64()?;
-            let was = before["sources"][site].as_u64().unwrap_or(0);
+            let was = before
+                .pointer("/sources")
+                .and_then(|s| s.get(site))
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
             let delta = now.checked_sub(was).unwrap_or(now);
             (delta > 0).then(|| (site.clone(), delta))
         })
@@ -459,9 +466,9 @@ fn new_pane_counts(before: &Value, after: &Value) -> Vec<i64> {
     let after: Vec<i64> =
         after.as_array().into_iter().flatten().filter_map(Value::as_i64).collect();
     for start in 0..=before.len() {
-        let tail = &before[start..];
-        if after.starts_with(tail) {
-            return after[tail.len()..].to_vec();
+        let tail = before.get(start..).unwrap_or_default();
+        if let Some(new) = after.strip_prefix(tail) {
+            return new.to_vec();
         }
     }
     after
@@ -469,7 +476,7 @@ fn new_pane_counts(before: &Value, after: &Value) -> Vec<i64> {
 
 /// How many times a count came straight back (1, 2, 1): a pane shown then taken back, a flicker.
 fn flips(changes: &[i64]) -> usize {
-    changes.windows(3).filter(|w| w[0] == w[2] && w[0] != w[1]).count()
+    changes.windows(3).filter(|w| matches!(w, [a, b, c] if a == c && a != b)).count()
 }
 
 /// The app, its daemons and each chat page's process: CPU over the window and memory at its end.
@@ -531,10 +538,15 @@ pub(super) fn processes(measured: &Measured) -> Value {
             }
             _ => Value::Null,
         };
-        row["wakeups_per_s"] = per_s(before.wakeups, after.wakeups);
-        row["disk_write_bytes_per_s"] = per_s(before.disk_written_bytes, after.disk_written_bytes);
-        if let Some(tabs) = chats_by_pid.get(&pid) {
-            row["chats"] = json!(tabs);
+        if let Some(fields) = row.as_object_mut() {
+            fields.insert("wakeups_per_s".into(), per_s(before.wakeups, after.wakeups));
+            fields.insert(
+                "disk_write_bytes_per_s".into(),
+                per_s(before.disk_written_bytes, after.disk_written_bytes),
+            );
+            if let Some(tabs) = chats_by_pid.get(&pid) {
+                fields.insert("chats".into(), json!(tabs));
+            }
         }
         rows.push(row);
     }
@@ -682,11 +694,11 @@ pub(super) fn human(report: &Value) -> String {
             );
         }
     }
-    if report["probes"]["left_on"] == true {
+    if report.pointer("/probes/left_on") == Some(&Value::Bool(true)) {
         let _ = writeln!(out, "  {}", messages.left_on);
     }
-    if let Some(path) = report["log"]["path"].as_str() {
-        match report["log"]["error"].as_str() {
+    if let Some(path) = report.pointer("/log/path").and_then(Value::as_str) {
+        match report.pointer("/log/error").and_then(Value::as_str) {
             Some(error) => {
                 let _ = writeln!(
                     out,
