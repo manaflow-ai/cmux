@@ -13,6 +13,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -66,6 +67,26 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(w.plan(["Prototypes/UiLayerHost/Sources/UiCloudHost/UiCloudHostMain.swift"])["swift"],
                          ["env-secrets"])
 
+    def test_the_action_catalog_shoots_its_menus_host(self):
+        for f in ("Packages/macOS/CmuxNext/Sources/CmuxNextActions/ActionRegistry+Menus.swift",
+                  "Packages/macOS/CmuxNext/Sources/CmuxNextActions/MenuBarMenuBuilder.swift",
+                  "Packages/macOS/CmuxNext/Sources/CmuxNextActions/ActionCatalog.xcstrings"):
+            p = w.plan([f])
+            self.assertEqual((p["swift"], p["needs_build"]), (["action-menus"], []), f)
+        self.assertEqual(w.HEAVY_SCENES["action-menus"], "cmux-ui-actions")
+        self.assertEqual(w.plan(["Prototypes/UiLayerHost/Sources/UiActionsHost/UiActionsHostMain.swift"])["swift"],
+                         ["action-menus"])
+
+    def test_the_accounts_module_shoots_its_section_host(self):
+        for f in ("Packages/macOS/CmuxNext/Sources/CmuxNextAccounts/Views/AccountRowView.swift",
+                  "Packages/macOS/CmuxNext/Sources/CmuxNextAccounts/AccountsStrings.swift",
+                  "Packages/macOS/CmuxNext/Sources/CmuxNextAccounts/Localizable.xcstrings"):
+            p = w.plan([f])
+            self.assertEqual((p["swift"], p["needs_build"]), (["accounts-section"], []), f)
+        self.assertEqual(w.HEAVY_SCENES["accounts-section"], "cmux-ui-accounts")
+        self.assertEqual(w.plan(["Prototypes/UiLayerHost/Sources/UiAccountsHost/UiAccountsHostMain.swift"])["swift"],
+                         ["accounts-section"])
+
     def test_the_screen_map_names_each_unmapped_file(self):
         app = "Packages/macOS/CmuxNext/Sources/CmuxNextApp/AppDelegate.swift"
         got = w.screen_map([app, "Packages/macOS/CmuxNext/Sources/CmuxNextTabs/X.swift", "webviews/src/a.ts",
@@ -98,6 +119,20 @@ class PlanTests(unittest.TestCase):
         both = w.plan([src + "CmuxNextLayout/A.swift", src + "CmuxNextBrowser/B.swift"])
         self.assertEqual(both["swift"], ["browser-chrome", "layout-columns"])
         self.assertEqual({w.HEAVY_SCENES[s] for s in both["swift"]}, {"cmux-ui-browser", "cmux-ui-layout"})
+
+    def test_a_module_that_draws_a_bundled_page_shows_that_page(self):
+        # AgentActivityHostView is a WKWebView over webviews/src/agent-activity: its Swift gets the page's entries.
+        f = "Packages/macOS/CmuxNext/Sources/CmuxNextAgentActivity/AgentActivitySocketSource.swift"
+        p = w.plan([f])
+        self.assertEqual((p["web"], p["needs_build"], p["swift"]), (True, [], []))
+        self.assertEqual(p["web_pages"], list(w.SWIFT_WEB_PAGES["CmuxNextAgentActivity"]))
+        self.assertEqual(p["web_page_of"], ["CmuxNextAgentActivity"])
+        self.assertEqual(w.screen_map([f]), {f: "web"})
+        self.assertNotIn("web_pages", w.plan(["webviews/src/App.tsx"]))
+        for pages in w.SWIFT_WEB_PAGES.values():
+            for page in pages:
+                self.assertTrue((ROOT / page).is_file(), page)
+                self.assertTrue(page.startswith(w.WEB_PREFIXES), page)
 
     def test_swift_outside_the_shell_needs_a_build(self):
         f = "Packages/macOS/CmuxNext/Sources/CmuxNextApp/AppDelegate.swift"
@@ -1023,6 +1058,7 @@ class StallTests(unittest.TestCase):
             finally:
                 w.git = real_git
 
+    @mock.patch.object(w, "SHALLOW_FETCH", False)  # the branch fetch, the fallback
     def test_every_fetch_is_one_the_brokered_fetch_carries_and_a_branch_tip_passes(self):
         """lane-1/2 (2026-11-26): the lane VMs' git fetch goes through the broker, which carries plain branch names
         and tracking refspecs only; the worker's --filter=blob:none fetch killed every warm-up."""
@@ -1428,6 +1464,7 @@ class FetchPathTests(unittest.TestCase):
     pushes waited in line (fetch p95 19.4 s, four looks 166-190 s at 01:23Z on 2026-11-28)."""
 
     def clone_of(self, tmp: str):
+        Path(tmp).mkdir(parents=True, exist_ok=True)
         src = Path(tmp) / "src"
         subprocess.run(["git", "init", "-q", "-b", w.BASE_BRANCH, str(src)], check=True)
         base = commit(src, {"a": "1"})
@@ -1437,6 +1474,7 @@ class FetchPathTests(unittest.TestCase):
         subprocess.run(["git", "-C", str(worker.clone), "remote", "add", "origin", str(src)], check=True)
         return src, worker, base
 
+    @mock.patch.object(w, "SHALLOW_FETCH", False)  # the branch fetch, the fallback
     def test_a_head_that_brings_its_base_fetches_only_its_branch(self):
         with tempfile.TemporaryDirectory() as tmp:
             src, worker, base = self.clone_of(tmp)
@@ -1452,6 +1490,48 @@ class FetchPathTests(unittest.TestCase):
                 w.git = real_git
             self.assertEqual(fetched, ["+refs/heads/lane/x:refs/remotes/origin/lane/x"])
 
+    def test_a_missing_head_comes_by_id_at_depth_one_and_a_refusal_falls_back_to_its_branch(self):
+        """11-28/29: fetch p95 38.6 s, max 176 s going through the branch's whole gap; a head by id at depth 1 is
+        two commits' trees. A fetch the remote refuses (the brokered one) leaves the branch fetch to do it."""
+        with tempfile.TemporaryDirectory() as tmp:
+            src, worker, base = self.clone_of(tmp)
+            subprocess.run(["git", "-C", str(src), "checkout", "-q", "-b", "lane/x"], check=True)
+            for i in range(3):
+                head = commit(src, {f"b{i}": "x"})
+            fetched = []
+            real_git = w.git
+            w.git = lambda repo, *a, **kw: (a[0] == "fetch" and fetched.append(a)) or real_git(repo, *a, **kw)
+            try:
+                worker.fetch(head, base, branches=("lane/x",))
+            finally:
+                w.git = real_git
+            self.assertTrue(worker.has_commit(head) and worker.has_commit(base))
+            self.assertEqual(len(fetched), 1)
+            self.assertIn("--depth=1", fetched[0])
+            self.assertEqual(fetched[0][-2:], (head, base))
+            self.assertNotIn("+refs/heads/lane/x:refs/remotes/origin/lane/x", fetched[0])
+            # a remote that refuses --depth: the branch fetch brings the head
+            src2, worker2, base2 = self.clone_of(str(Path(tmp, "two")))
+            subprocess.run(["git", "-C", str(src2), "checkout", "-q", "-b", "lane/y"], check=True)
+            head2 = commit(src2, {"y": "1"})
+            fetched = []
+
+            def refuse(repo, *a, **kw):
+                if a[0] == "fetch":
+                    fetched.append(a)
+                    if "--depth=1" in a:
+                        raise w.LookError("fetch --depth: refused")
+                return real_git(repo, *a, **kw)
+
+            w.git = refuse
+            try:
+                worker2.fetch(head2, base2, branches=("lane/y",))
+            finally:
+                w.git = real_git
+            self.assertTrue(worker2.has_commit(head2))
+            self.assertEqual(fetched[-1][-1], "+refs/heads/lane/y:refs/remotes/origin/lane/y")
+
+    @mock.patch.object(w, "SHALLOW_FETCH", False)  # the branch fetch, the fallback
     def test_two_branches_fetch_at_once_and_one_branch_fetches_once(self):
         with tempfile.TemporaryDirectory() as tmp:
             src, worker, base = self.clone_of(tmp)

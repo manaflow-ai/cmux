@@ -1,80 +1,74 @@
-// A shell call that does nothing but send another agent a message with `acpmux send` (or `cmux acp
-// send`), read from its command line: who it went to and what it said, so the pane names it
-// "Sending message to <target>" or "Sent message to <target>" (the live line, Background tasks,
-// the transcript's row) instead of its raw command line.
+// A shell call that only sends another agent a message with `acpmux send` (or `cmux acp send`).
+// Its target and text are read from the command line, so the pane shows "Sending message to
+// <target>" or "Sent message to <target>" instead of the raw command.
 //
-// The line is read as a shell reads it (`shellCommands`): quotes, `$'…'`, backslashes,
-// here-documents and here-strings, `$(…)` and backticks kept whole, comments, and the operators
-// between commands. A wrapper that runs the command it is given is looked through: `reach HOST '…'`
-// and `ssh [OPTIONS] [USER@]HOST '…'` (the target then lives on HOST), `bash -c '…'`, `timeout N`,
-// `env X=Y`, `perl -e 'alarm N; exec @ARGV'`, `nohup`, `nice`, `command`, `exec`. Only a command
-// in command position counts: `echo "acpmux send x y"` prints words. A line that also does other
-// work (`git push && acpmux send …`) stays a command row, so that work stays in sight; `cd`,
-// `export`, an echo and filters on the send's output that read no file (`| tail -1`) do none. A
-// redirect that writes a file is work, and so is a command substitution (`$(…)`, backticks) unless
-// it only reads (`"$(cat note.md)"`).
+// The line is parsed as a shell would (`shellCommands`). Wrappers that run a given command are
+// looked through: `reach HOST '…'` and `ssh [OPTIONS] [USER@]HOST '…'` (target lives on HOST),
+// `bash -c`, `timeout N`, `env X=Y`, `perl -e 'alarm N; exec @ARGV'`, `nohup`, `nice`, `command`,
+// `exec`. Only a command in command position counts: `echo "acpmux send x y"` prints words.
+// A line that also does other work (`git push && acpmux send …`) stays a command row. `cd`,
+// `export`, echo and filters that read no file (`| tail -1`) are not work. A file-writing
+// redirect is work, and so is a command substitution unless it only reads (`"$(cat note.md)"`).
 //
-// Options are read per `acpmux send --help`; `--status ID` (a delivery's state) and `--help` send
-// nothing. The text is unknown when the prompt comes from stdin that is not in the line (`-`, or no
-// prompt) or holds an expansion (`"$(cat note.md)"`): the row then names only the target. No list
-// of session names is involved: the target is the word the command gives (`name`, `host/name`,
-// `host:name`, `reports:person`).
+// Options follow `acpmux send --help`; `--status ID` and `--help` send nothing. The text is
+// unknown when the prompt is stdin not in the line (`-`, or none) or holds an expansion: the row
+// then names only the target. The target is the word given (`name`, `host/name`, `host:name`,
+// `reports:person`), with no session-name list.
 import type { AcpmuxActivity } from "../model";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
 
 export type AcpmuxSend = {
-  /// The session the message went to, as the command names it; `host/name` when it ran through
-  /// `reach HOST` and names no host of its own.
+  /// The session the message went to, as named; `host/name` when run through `reach HOST` with no
+  /// host of its own.
   target: string;
   /// The message, when the command line holds it.
   text?: string;
-  /// The file the message is read from when the line does not hold its words (`"$(cat note.md)"`,
-  /// `"$(<note.md)"`, `- < note.md`), as the line names it: the row shows it in place of the text.
+  /// The file the message is read from when the line lacks its words (`"$(cat note.md)"`,
+  /// `"$(<note.md)"`, `- < note.md`); the row shows it instead of the text.
   file?: string;
-  /// `--no-wait`: it printed how the daemon took it (`queued`, `steered`) instead of the reply.
+  /// `--no-wait`: it printed how the daemon took it (`queued`, `steered`), not the reply.
   noWait: boolean;
-  /// How many other commands the line runs that do work of their own (`git push && acpmux send …`,
-  /// a redirect that writes a file): the row says "and N more", its command behind Raw.
+  /// Count of other commands doing work (`git push && acpmux send …`, a file-writing redirect): the
+  /// row says "and N more".
   others?: number;
-  /// The call's exit status is the send's: it is the line's last command, its output piped nowhere,
-  /// and no `||` before it could skip it. Otherwise (`acpmux send … | tail -1`, `… && make`) the
-  /// status is another command's.
+  /// The call's exit status is the send's: last command, output piped nowhere, no earlier `||` that
+  /// could skip it. Otherwise (`… | tail -1`, `… && make`) another command's.
   ownsExit?: true;
-  /// Whether the send ran is not known from the line: a `&&` or `||` before it may have skipped it.
+  /// Unknown whether the send ran: an earlier `&&` or `||` may have skipped it.
   unsure?: true;
 };
 
-/// What acpmux prints when a send fails: its text line (`acpmux: no_session: no session matches
-/// "x"; …`), or with `--json` its error object (`{"error":{"code":"no_session",…}}`).
+/// What acpmux prints on a failed send: the text line (`acpmux: no_session: …`) or, with
+/// `--json`, its error object.
 const SEND_ERROR = /^acpmux: [a-z_]+: |"error"\s*:\s*\{\s*"code"/m;
 
-/// What acpmux prints when a `--no-wait` send went: how the daemon took it (`queued`, `steered`,
-/// `delivered`), as a word on its own line or a JSON field.
+/// What acpmux prints when a `--no-wait` send went: `queued`, `steered` or `delivered`, as a
+/// line or JSON field.
 const SEND_TAKEN = /^(?:queued|steered|delivered)\b|"(?:queued|steered|delivered)"\s*:\s*true/m;
 
-/// Whether the send failed: by the call's status and exit code when they are the send's, else by
-/// the error line acpmux printed; a failed background run counts either way.
+/// Whether the send failed: by exit status when it is the send's, else by acpmux's error line; a
+/// failed background run counts either way.
 export function sendFailed(send: AcpmuxSend, status: { failed: boolean; output?: string }): boolean {
   if (send.ownsExit) return status.failed;
   return SEND_ERROR.test(status.output ?? "");
 }
 
-/// A send's state as its row reads it; `ended` when the call ended but neither its status nor its
-/// output says whether the message went (`git push && acpmux send …; git status`).
+/// A send's row state; `ended` when the call ended but neither status nor output says whether
+/// the message went (`git push && acpmux send …; git status`).
 export type SendState = "sending" | "sent" | "failed" | "ended";
 
 export type AcpmuxSendCall = AcpmuxSend & { state: SendState };
 
-/// The send a shell call makes, with its state, or nil for every other call.
+/// The send a shell call makes, with its state, or nil for other calls.
 export function acpmuxSendCall(tool: Tool, priorFiles?: ReadonlyMap<string, string>): AcpmuxSendCall | undefined {
   if (tool.kind !== "execute" || !tool.command) return undefined;
   const send = acpmuxSend(tool.command, undefined, 0, priorFiles);
   if (!send) return undefined;
-  // A send moved to the background runs, and ends, there (model.ts `background`).
+  // A backgrounded send runs and ends there (model.ts `background`).
   const background = tool.background?.state;
-  // Failed by its status, a nonzero exit (toolGroups.ts `isFailed`), or its background run, even
-  // while the call that started it still reads as running.
+  // Failed by status (toolGroups.ts `isFailed`) or its background run, even while the starting call
+  // still reads as running.
   const failed =
     sendFailed(send, {
       failed: tool.status === "failed" || (tool.exitCode !== undefined && tool.exitCode !== 0),
@@ -82,40 +76,39 @@ export function acpmuxSendCall(tool: Tool, priorFiles?: ReadonlyMap<string, stri
     }) ||
     (send.ownsExit === true && (background === "failed" || background === "stopped"));
   const running = tool.status === "pending" || tool.status === "in_progress" || background === "running";
-  // A send that may have been skipped went when its status is its own or acpmux said it took it.
+  // A possibly skipped send went if its status is its own or acpmux said it took it.
   const went = send.ownsExit || !send.unsure || (send.noWait && SEND_TAKEN.test(tool.output ?? ""));
   const state = failed ? "failed" : running ? "sending" : went ? "sent" : "ended";
   return { ...send, state };
 }
 
-/// One shell word: its text after quote removal, and whether it is that text whatever the shell's
-/// state (no `$` expansion, command substitution or backtick in it).
+/// One shell word: its text after quote removal, and whether that text is fixed (no expansion,
+/// substitution or backtick).
 export type ShellWord = { text: string; literal: boolean };
 
-/// A simple command: its words, its stdin when the line gives it (a here-document, a here-string,
-/// or `file` for `< path`), the operator after it (`;` for a line break, "" at the end), whether a
-/// redirect writes a file (`> out`, not `2>&1` or `>/dev/null`), and the scripts its command
-/// substitutions run (`$(…)`, backticks, in its words or an unquoted here-document).
+/// A simple command: its words, its stdin if given (here-document, here-string, or `file` for
+/// `< path`), the operator after it (`;` for a line break, "" at the end), whether a redirect
+/// writes a file (not `2>&1` or `>/dev/null`), and the scripts its substitutions run.
 export type ShellCommand = {
   words: ShellWord[];
   stdin?: ShellWord | "file";
   stdinQuoted?: boolean;
   stdinUnsafe?: true;
   stdinRedirects?: number;
-  /// The path used by a file stdin redirect. It is only resolved when a prior command in
-  /// this same recorded shell call wrote a literal here-document to that path.
+  /// Path of a file stdin redirect; resolved only if an earlier command in this recorded call
+  /// wrote a literal here-document there.
   stdinFile?: ShellWord;
   op: "" | ";" | "&&" | "||" | "|" | "&";
   writes?: true;
-  /// Number of output/path redirects in this command (`2>` counts too).
+  /// Count of output/path redirects (`2>` counts).
   redirectWrites?: number;
-  /// Redirects are ambiguous for recorded message provenance (append, fd duplication, non-stdout,
-  /// dynamic path or a second output target).
+  /// Redirects too ambiguous for recorded message provenance (append, fd duplication, non-stdout,
+  /// dynamic path, second output target).
   redirectUnsafe?: true;
   grouped?: true;
-  /// A literal path written by this command. The parser never reads this path from disk.
+  /// A literal path this command writes; never read from disk.
   writeFile?: ShellWord;
-  /// Its stdout goes somewhere other than the next command (`> out`, `>/dev/null`; not `2>&1`).
+  /// Its stdout goes elsewhere than the next command (`> out`, `>/dev/null`; not `2>&1`).
   stdout?: true;
   runs?: string[];
 };
@@ -123,12 +116,12 @@ export type ShellCommand = {
 type Pending = Partial<Pick<ShellCommand, "stdin" | "runs">>;
 
 const REDIRECT = /^(?:\d*(?:<<<|<<-|<<|>>|>&|<&|>\||<>|>|<)|&>>|&>)/;
-/// What ends a word: the shell's blanks (a space, a tab, a line break; not U+00A0 or other Unicode
-/// spaces, which a shell keeps in the word) and its operators.
+/// What ends a word: shell blanks (space, tab, line break; not U+00A0 or Unicode spaces) and
+/// operators.
 const META = /[ \t\r\n;&|()<>]/;
 
-/// A command line's simple commands, in order, as a POSIX shell (bash, zsh) splits and quotes them.
-/// Lenient: an unclosed quote or substitution runs to the end of the line.
+/// A line's simple commands in order, split and quoted as POSIX shell does. Lenient: an unclosed
+/// quote or substitution runs to the end.
 export function shellCommands(line: string): ShellCommand[] {
   const commands: ShellCommand[] = [];
   let words: ShellWord[] = [];
@@ -145,12 +138,12 @@ export function shellCommands(line: string): ShellCommand[] {
   let stdout = false;
   let runs: string[] = [];
   /// Here-documents opened on the current line, read once it ends; `stdin` false when a later
-  /// redirect (`<<EOF < file`) took the command's stdin from it.
+  /// redirect (`<<EOF < file`) took stdin.
   let pending: { delimiter: string; strip: boolean; quoted: boolean; stdin: boolean; command: Pending }[] = [];
-  /// The here-documents the command being read opened, so their bodies read after its line land on it.
+  /// Here-documents the current command opened; their bodies land on it after the line.
   let docs: (typeof pending)[number][] = [];
   let index = 0;
-  /// A `)` just closed a group: the operator after it (`) | tail`, `) && x`) is its last command's.
+  /// A `)` just closed a group: the operator after it belongs to its last command.
   let closed = false;
   const end = (op: ShellCommand["op"]) => {
     const empty = !(words.length || stdin || writes || runs.length || docs.length);
@@ -173,7 +166,7 @@ export function shellCommands(line: string): ShellCommand[] {
         ...(runs.length && { runs }),
       };
       commands.push(command);
-      // The here-document's body is read after the line; it fills this command's stdin then.
+      // The here-document body is read after the line and fills this command's stdin.
       for (const doc of docs) doc.command = command;
     }
     words = [];
@@ -239,8 +232,8 @@ export function shellCommands(line: string): ShellCommand[] {
       const start = index;
       const [target, next] = readWord(line, index, runs);
       index = next;
-      // Stdout leaves the pipe: `> f`, `&> f`, `>&f`, `1> f`; `2> f` keeps the
-      // command's output on the terminal and must not become a message body source.
+      // Stdout leaves the pipe (`> f`, `&> f`, `>&f`, `1> f`); `2> f` keeps output on the terminal and
+      // is not a message body source.
       const fd = /^\d+/.exec(redirect[0])?.[0];
       if (op.startsWith("<")) {
         stdinRedirects += 1;
@@ -256,9 +249,8 @@ export function shellCommands(line: string): ShellCommand[] {
         )
           redirectUnsafe = true;
       }
-      // A later stdout redirect or fd duplication shadows an earlier candidate. Only one plain
-      // truncating `>` to a literal path may remain publishable; append, combined, `>&` and
-      // dynamic redirects all clear it, including `1>&2` and `> candidate >> other`.
+      // A later stdout redirect or fd duplication shadows an earlier candidate. Only one plain `>` to
+      // a literal path stays publishable; append, combined, `>&` and dynamic redirects clear it.
       if ((fd === undefined || fd === "1") && (op.startsWith(">") || op.startsWith("&>")))
         writeFile = op === ">" && target.literal && target.text !== "/dev/null" ? target : undefined;
       if (redirectUnsafe) writeFile = undefined;
@@ -267,8 +259,7 @@ export function shellCommands(line: string): ShellCommand[] {
       }
       if ((op.startsWith(">") || op.startsWith("&>")) && (fd === undefined || fd === "1") && target.text !== "1")
         stdout = true;
-      // The last redirect of stdin wins: one after a here-document takes its place. A here-string
-      // is handled below and must not be mistaken for a file redirect (`<<<` starts with `<`).
+      // The last stdin redirect wins. A here-string (`<<<`, also starts with `<`) is handled below.
       const takesStdin = (fd === undefined || fd === "0") && (op === "<" || op === "<>" || op === "<<" || op === "<<-");
       if (takesStdin) {
         if ((stdin !== undefined && stdin !== "file") || stdinQuoted || docs.some((doc) => doc.stdin))
@@ -298,8 +289,7 @@ export function shellCommands(line: string): ShellCommand[] {
         docs.push(doc);
         stdin = undefined;
         stdinFile = undefined;
-        // A non-zero descriptor's heredoc is not this command's stdin. Do not leave its quoted
-        // metadata behind for stdinOf or a following pipe to mistake for fd 0.
+        // A non-zero fd's heredoc is not stdin; leave no quoted metadata for stdinOf or a pipe.
         stdinQuoted = validDelimiter && (fd === undefined || fd === "0") ? quoted : false;
       } else if (op === "<<<") {
         if (fd !== undefined || stdinQuoted || stdinFile !== undefined || docs.some((doc) => doc.stdin))
@@ -310,8 +300,8 @@ export function shellCommands(line: string): ShellCommand[] {
       } else if (op === "<" || op === "<>") {
         stdin = "file";
       }
-      // An fd 0 output redirect replaces any earlier heredoc/file source. This is distinct from
-      // ordinary stdout `> out`, which leaves a command's stdin intact (`cat <<EOF > out`).
+      // An fd 0 output redirect replaces any earlier heredoc/file source; ordinary `> out` keeps stdin
+      // (`cat <<EOF > out`).
       if (fd === "0" && (op.startsWith(">") || op.startsWith("&>"))) {
         for (const doc of docs) doc.stdin = false;
         stdin = undefined;
@@ -319,8 +309,8 @@ export function shellCommands(line: string): ShellCommand[] {
         stdinQuoted = false;
         stdinUnsafe = true;
       }
-      // Descriptor duplication can close or replace fd 0 (`0<&-`, `0<&3`). It is not a body
-      // source and must shadow any heredoc/file that appeared earlier in this command.
+      // fd duplication can close or replace fd 0 (`0<&-`, `0<&3`): not a body source, and it shadows
+      // an earlier heredoc/file.
       if (op === "<&" && (fd === undefined || fd === "0")) {
         for (const doc of docs) doc.stdin = false;
         stdin = undefined;
@@ -331,8 +321,8 @@ export function shellCommands(line: string): ShellCommand[] {
       continue;
     }
     if (char === ";" || char === "&" || char === "|" || char === "(" || char === ")") {
-      // Only syntax reached by the lexer counts. Quoted words, substitutions, comments and
-      // heredoc bodies are consumed elsewhere and may contain these characters as message text.
+      // Only syntax the lexer reaches counts; quotes, substitutions, comments and heredoc bodies are
+      // consumed elsewhere and may hold these characters as text.
       if (char === "(" || char === ")") grouped = true;
       const two = line.slice(index, index + 2);
       if (two === "&&" || two === "||" || two === ";;" || two === "|&") {
@@ -348,7 +338,7 @@ export function shellCommands(line: string): ShellCommand[] {
     const [word, next] = readWord(line, index, runs);
     const raw = line.slice(index, next);
     index = next;
-    // `{ …; }` groups commands; the braces are not words of them.
+    // `{ …; }` groups commands; braces are not words.
     if (raw === "{" || raw === "}") {
       grouped = true;
       end(";");
@@ -358,15 +348,14 @@ export function shellCommands(line: string): ShellCommand[] {
   }
   end("");
   readBodies();
-  // A group can close after its command was emitted; mark the complete parsed line once.
+  // A group can close after its command was emitted; mark the whole line once.
   if (grouped) for (const command of commands) command.grouped = true;
   return commands;
 }
 
 /**
- * Bodies a preceding recorded shell call wrote to a literal path. This is deliberately a
- * transcript-only projection: it never reads the host filesystem. `undefined` means the path was
- * overwritten by a write whose contents were not safely recorded, so callers must forget it.
+ * Bodies an earlier recorded shell call wrote to a literal path. Transcript-only: never reads the
+ * host filesystem. `undefined` means an unrecorded overwrite, so callers must forget the path.
  */
 export type RecordedMessageBodyChange = { path: string; text?: string } | { reset: true };
 const MESSAGE_PATH_MUTATORS = new Set([
@@ -384,8 +373,8 @@ const MESSAGE_PATH_MUTATORS = new Set([
 ]);
 
 function recordedMessageBodyChange(command: ShellCommand): RecordedMessageBodyChange | undefined {
-  // `;` is the parser's synthetic terminator for a standalone heredoc command. Every other
-  // operator may skip the write or alter its working directory before the send.
+  // `;` is the synthetic terminator of a standalone heredoc. Any other operator may skip the write
+  // or change cwd before the send.
   if (command.op !== "" && command.op !== ";") return { reset: true };
   if (
     command.grouped ||
@@ -400,8 +389,8 @@ function recordedMessageBodyChange(command: ShellCommand): RecordedMessageBodyCh
   const name = program(words[0]);
   if (command.writeFile?.literal) {
     const path = command.writeFile.text;
-    // Relative paths, dot segments and duplicate separators depend on the writer's cwd or
-    // filesystem normalization. Keep the body unresolved unless the recorded path is unambiguous.
+    // Relative paths, dot segments and duplicate separators depend on cwd or normalization; leave
+    // the body unresolved unless the path is unambiguous.
     if (!path.startsWith("/") || path.includes("//") || path.includes("/./") || path.includes("/../"))
       return { reset: true };
     const body = command.words.length === 1 && name === "cat" && command.stdinQuoted ? command.stdin : undefined;
@@ -413,21 +402,20 @@ function recordedMessageBodyChange(command: ShellCommand): RecordedMessageBodyCh
   }
   if (command.writes || !name || MESSAGE_PATH_MUTATORS.has(name) || SHELLS.has(name) || REMOTES.has(name))
     return { reset: true };
-  // Unknown commands may write through libraries, scripts, xargs or shell APIs. Without a typed
-  // recorded-write event, fail closed instead of preserving an older producer body.
+  // Unknown commands may write via libraries, scripts or xargs; fail closed rather than keep an
+  // older body.
   return { reset: true };
 }
 
 export function recordedMessageBodyChanges(line: string): RecordedMessageBodyChange[] {
   const commands = shellCommands(line);
-  // A control operator can skip a write or change its working directory. Without an event-level
-  // execution record, discard every cached producer rather than guessing which branch ran.
-  // A heredoc line ends with the parser's synthetic `;`; with no second command it is still a
-  // single executed writer. Any other operator means execution or directory state is uncertain.
+  // A control operator can skip a write or change cwd; with no event-level execution record, drop
+  // every cached producer. A heredoc line's synthetic `;` with no second command is still one
+  // executed writer.
   if (commands.length !== 1) return [{ reset: true }];
   const command = commands[0]!;
-  // A successful standalone send only reads its input. Preserve a prior producer for another
-  // send, including through a shell/reach wrapper; writes and uncertain shell state still reset.
+  // A successful standalone send only reads input, so a prior producer survives for another send,
+  // even through a shell/reach wrapper; writes and uncertain shell state still reset.
   if (
     !command.grouped &&
     !command.writes &&
@@ -444,10 +432,9 @@ export function recordedMessageBodyChanges(line: string): RecordedMessageBodyCha
   return change ? [change] : [];
 }
 
-// Tool rows are immutable snapshots but the enclosing turn is rebuilt as streamed calls arrive.
-// Keep parsing by tool snapshot identity plus command revision so appending a later call does not
-// reparse earlier shell lines, even for turns longer than a fixed cache cap. Weak ownership keeps
-// entries only as long as their tool snapshots are live; no cache entry retains a transcript row.
+// Tool rows are immutable but the turn is rebuilt as calls stream in. Key parsing on tool
+// snapshot identity plus command revision so later calls don't reparse earlier lines, at any turn
+// length. Weak keys free entries with their snapshots; no entry retains a transcript row.
 let recordedBodyCache = new WeakMap<object, { command: string; changes: readonly RecordedMessageBodyChange[] }>();
 let recordedBodyParseCount = 0;
 
@@ -475,25 +462,25 @@ function applyRecordedMessageBodyChange(command: ShellCommand, files: Map<string
   else files.set(change.path, { text: change.text, literal: true });
 }
 
-/** Test-only observability for the lifetime-owned revision memo. */
+/** Test-only observability for the revision memo. */
 export function resetRecordedMessageBodyCacheForTests(): void {
   recordedBodyCache = new WeakMap();
   recordedBodyParseCount = 0;
 }
 
-/** Test-only observability for the lifetime-owned revision memo. */
+/** Test-only observability for the revision memo. */
 export function recordedMessageBodyParseCountForTests(): number {
   return recordedBodyParseCount;
 }
 
-/// What an unclosed quote leaves among a command's scripts: the shell refuses the line, so the
-/// command runs nothing a send row could name (`onlyReads` reads it as no reader).
+/// What an unclosed quote leaves among a command's scripts: the shell refuses the line, so no
+/// send runs (`onlyReads` reads it as no reader).
 const UNCLOSED = "\u0000";
 
 /// Redirects that write the file they name.
 const WRITES = new Set([">", ">>", ">|", "<>", "&>", "&>>"]);
 
-/// The word at `from`, and where it ends; the scripts of its command substitutions go in `runs`.
+/// The word at `from` and where it ends; its substitutions' scripts go in `runs`.
 function readWord(line: string, from: number, runs: string[] = []): [ShellWord, number] {
   let text = "";
   let literal = true;
@@ -513,7 +500,7 @@ function readWord(line: string, from: number, runs: string[] = []): [ShellWord, 
       while (index < line.length && line[index] !== "'") {
         if (line[index] === "\\" && index + 1 < line.length) {
           const escape = line[index + 1]!;
-          // `\x41`, `\u00e9`, octal and the like: not read here, so the word is not the text shown.
+          // `\x41`, `\u00e9`, octal etc. are not decoded, so the word is not the shown text.
           if (!Object.prototype.hasOwnProperty.call(ANSI_C, escape)) literal = false;
           text += ANSI_C[escape] ?? escape;
           index += 2;
@@ -546,7 +533,7 @@ function readWord(line: string, from: number, runs: string[] = []): [ShellWord, 
       text += line.slice(index, stop);
       index = stop;
     } else {
-      // An unquoted glob (`*`, `?`, `[`) or brace expansion (`{a,b}`) is not the word as typed.
+      // An unquoted glob or brace expansion is not the word as typed.
       if (char === "*" || char === "?" || char === "[" || (char === "}" && brace)) literal = false;
       // `~` at a word's start is a home directory.
       if (char === "~" && index === from) literal = false;
@@ -559,8 +546,8 @@ function readWord(line: string, from: number, runs: string[] = []): [ShellWord, 
 
 const ANSI_C: Record<string, string> = { n: "\n", t: "\t", r: "\r", "'": "'", '"': '"', "\\": "\\", e: "\u001b" };
 
-/// Where an expansion at `from` (`$name`, `${…}`, `$(…)`, `` `…` ``) ends; a lone `$` is one
-/// character. A command substitution's script goes in `runs`.
+/// Where an expansion at `from` (`$name`, `${…}`, `$(…)`, backticks) ends; a lone `$` is one
+/// character. Substitution scripts go in `runs`.
 function expansionEnd(line: string, from: number, runs: string[] = []): number {
   if (line[from] === "`") {
     let index = from + 1;
@@ -575,9 +562,8 @@ function expansionEnd(line: string, from: number, runs: string[] = []): number {
       runs.push(UNCLOSED);
       return line.length;
     }
-    // `$((…))` is arithmetic text, not a command. A command substitution nested inside the
-    // expression still runs, so scan only its body for actual `$()` or backtick expansions.
-    // `${V:-$(cmd)}` likewise runs cmd too.
+    // `$((…))` is arithmetic, not a command, but substitutions nested inside it still run, so scan
+    // its body for them. `${V:-$(cmd)}` runs cmd too.
     runs.push(
       ...(next === "("
         ? line[from + 2] === "("
@@ -591,7 +577,7 @@ function expansionEnd(line: string, from: number, runs: string[] = []): number {
   return name ? from + 1 + name[0].length : from + 1;
 }
 
-/// The scripts of the command substitutions in an unquoted here-document's body.
+/// Scripts of the command substitutions in an unquoted here-document body.
 function substitutions(body: string): string[] {
   const runs: string[] = [];
   for (let index = 0; index < body.length;) {
@@ -603,7 +589,7 @@ function substitutions(body: string): string[] {
   return runs;
 }
 
-/// The end of the bracket at `open` and what it holds, quotes inside kept whole; -1 when it never closes.
+/// End of the bracket at `open`, quotes inside kept whole; -1 if it never closes.
 function balancedEnd(line: string, open: number): number {
   const close = line[open] === "(" ? ")" : "}";
   let depth = 0;
@@ -622,10 +608,10 @@ function balancedEnd(line: string, open: number): number {
   return -1;
 }
 
-/// Words that only set the stage for the command after them.
+/// Words that only set the stage for the next command.
 const RESERVED = new Set(["if", "then", "else", "elif", "do", "while", "until", "!", "time"]);
-/// Programs that run the command their arguments give: the options that take a value, and the
-/// flags, that still run it. Any other option (`--help`, `env -S`) is not looked through.
+/// Programs that run the command their arguments give: value-taking options and flags that still
+/// run it. Other options (`--help`, `env -S`) are not looked through.
 type Runner = { values: ReadonlySet<string>; flags: RegExp };
 const RUNNERS: Record<string, Runner> = {
   nohup: { values: new Set(), flags: /^$/ },
@@ -638,11 +624,10 @@ const RUNNERS: Record<string, Runner> = {
     flags: /^(?:--foreground|--preserve-status|-v|--verbose)$/,
   },
 };
-/// Steps that only set up the shell, or report: they do no work a send row would hide.
+/// Setup or reporting steps: no work a send row would hide.
 const SETUP = new Set(["cd", "pushd", "popd", "export", "set", "unset", "true", ":", "wait", "echo", "printf"]);
-/// Steps a send's output may pipe through (`| tail -1`): how many operands each may have (a
-/// pattern, a jq filter) and the options it may take, none of which reads or writes a file. A word
-/// that is a number is an option's value (`-n 5`). They only cut what the send printed.
+/// Steps a send's output may pipe through (`| tail -1`): allowed operand counts and options, none
+/// reading or writing a file. A numeric word is an option's value (`-n 5`).
 const FILTERS: Record<string, { operands: number; options: RegExp; values?: ReadonlySet<string> }> = {
   tail: { operands: 0, options: /^-(?:[nc]?\d*|[qv])$/, values: new Set(["-n", "-c"]) },
   head: { operands: 0, options: /^-(?:[nc]?\d*|[qv])$/, values: new Set(["-n", "-c"]) },
@@ -654,25 +639,25 @@ const FILTERS: Record<string, { operands: number; options: RegExp; values?: Read
 /// What a command substitution may run and still only read (`"$(cat note.md)"`).
 const READERS = new Set(["cat", "head", "tail", "date", "basename", "dirname", "pwd", "echo", "printf"]);
 const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish"]);
-/// `reach`'s options that take a value and still run the command (`reach --help`); any other
-/// option (`--help`, `--list`, `--why`, …) does something else.
+/// `reach` options taking a value that still run the command; any other option does something
+/// else.
 const REACH_VALUES = new Set(["--origin", "--registry", "--timeout"]);
-/// Wrappers that run their command line on another machine: `reach HOST '…'` and `ssh HOST '…'`.
-/// The session a send there names is on that host unless it names its own.
+/// Wrappers running their command line on another machine; a send there names a session on that
+/// host unless it names its own.
 const REMOTES = new Set(["reach", "ssh"]);
-/// `ssh`'s options that take a value (`ssh -p 22 -o X=Y host …`), and its flags that still run the
-/// command. -G, -N, -O, -Q, -V, -W and -s do something else (print, forward, control, a subsystem).
+/// `ssh` value-taking options and flags that still run the command. -G, -N, -O, -Q, -V, -W and -s
+/// do something else.
 const SSH_VALUES = "BbcDEeFIiJLlmoPpRSw";
 const SSH_FLAGS = "46AaCfgKkMnqTtvXxYy";
-/// ssh options that point its stdin at /dev/null (`-n`, `-f`): no stream reaches the remote send.
+/// ssh options that point stdin at /dev/null (`-n`, `-f`): no stream reaches the remote send.
 const SSH_NO_STDIN = /^-[^-]*[nf]/;
-/// `-o` keys that change what ssh runs or where its stdin goes (SessionType=none is -N, StdinNull
-/// is -n, LocalCommand runs a local command): the line is not read as a plain remote send.
+/// `-o` keys that change what ssh runs or where stdin goes (SessionType=none is -N, StdinNull is
+/// -n, LocalCommand runs locally): not a plain remote send.
 const SSH_REFUSED_KEYS =
   /^(?:sessiontype|stdinnull|forkafterauthentication|localcommand|permitlocalcommand|remotecommand)\b/i;
 
-/// The host and command line a remote wrapper runs, or nil when the words run no command there
-/// (an option that does something else, a missing value, no host or no command).
+/// The host and command line a remote wrapper runs, or nil when no command runs there (other-purpose
+/// option, missing value, no host or command).
 function remoteRun(
   name: string,
   words: readonly ShellWord[],
@@ -681,7 +666,7 @@ function remoteRun(
   let stdin = true;
   if (name === "reach") {
     while (REACH_VALUES.has(words[at]?.text ?? "")) {
-      // A missing value, or one that looks like an option, is a line reach refuses.
+      // A missing or option-like value is a line reach refuses.
       if ((words[at + 1]?.text ?? "-").startsWith("-")) return undefined;
       at += 2;
     }
@@ -694,7 +679,7 @@ function remoteRun(
         break;
       }
       if (!word.text.startsWith("-") || word.text === "-") break;
-      // A cluster of flags, possibly ending in one option with its value (`-tt`, `-qp22`, `-i key`).
+      // A flag cluster, possibly ending in an option with its value (`-tt`, `-qp22`, `-i key`).
       let place = 1;
       for (; place < word.text.length; place++) {
         const letter = word.text[place]!;
@@ -720,30 +705,29 @@ function remoteRun(
   const inner = words.slice(at + 1);
   if (!destination?.literal || destination.text.startsWith("-") || !inner.length) return undefined;
   // `user@host`, `ssh://user@host:22`: the session lives on the host. ssh takes the user up to the
-  // last `@`; only the URI form carries a port.
+  // last `@`; only the URI form has a port.
   const uri = destination.text.match(/^ssh:\/\/(.*?)(?::\d+)?$/);
   const host = name === "ssh" ? (uri ? uri[1]! : destination.text).replace(/^.*@/, "") : destination.text;
   if (!host) return undefined;
   return { host, inner, stdin };
 }
-/// `acpmux send`'s options that take a value, and its flags (`acpmux send --help`).
+/// `acpmux send`'s value options and flags (`acpmux send --help`).
 const SEND_VALUES = new Set(["--timeout", "--on-permission", "--stall", "--prompt-id", "--from", "--supersede"]);
-/// The values clap checks (`--timeout 30`, `--on-permission deny`).
+/// Values clap checks (`--timeout 30`, `--on-permission deny`).
 const SEND_VALUE_FORMS: Record<string, RegExp> = {
   "--timeout": /^\d+$/,
   "--stall": /^\d+$/,
   "--on-permission": /^(?:wait|deny|fail)$/,
 };
 const SEND_FLAGS = new Set(["--json", "--steer", "--no-steer", "--suppress-reads", "--no-wait", "-q", "--quiet"]);
-/// `acpmux`'s own flags, which may come before `send` (`acpmux --help`).
+/// `acpmux`'s own flags, allowed before `send`.
 const ACPMUX_FLAGS = new Set(["--json", "--suppress-reads"]);
 
 const ASSIGNMENT = /^[A-Za-z_]\w*=/;
 const own = (record: object, key: string) => Object.prototype.hasOwnProperty.call(record, key);
 const program = (word: ShellWord | undefined) => (word?.literal ? (word.text.split("/").pop() ?? "") : "");
 
-/// The words of the command a wrapper runs: assignments, `env`, `timeout`, `nohup` and the like
-/// before it left out.
+/// The command a wrapper runs, minus assignments, `env`, `timeout`, `nohup` and the like.
 function unwrapped(words: readonly ShellWord[]): ShellWord[] {
   let rest = [...words];
   for (let guard = 0; guard < 16 && rest.length; guard++) {
@@ -754,11 +738,11 @@ function unwrapped(words: readonly ShellWord[]): ShellWord[] {
       const runner = RUNNERS[name === "gtimeout" ? "timeout" : name]!;
       const after = afterOptions(rest.slice(1), runner, name === "env");
       if (!after) return rest;
-      // `timeout [OPTIONS] DURATION COMMAND…`, the duration a number with an optional unit.
+      // `timeout [OPTIONS] DURATION COMMAND…`: duration is a number with optional unit.
       if (runner === RUNNERS.timeout && !/^\d+(?:\.\d+)?[smhd]?$/.test(after[0]?.text ?? "")) return rest;
       rest = runner === RUNNERS.timeout ? after.slice(1) : after;
     } else if (name === "perl") {
-      // `perl -e 'alarm N; exec @ARGV' COMMAND…`: a script that does nothing but run its arguments.
+      // `perl -e 'alarm N; exec @ARGV' COMMAND…`: a script that only runs its arguments.
       const flag = rest[1]?.text;
       if ((flag !== "-e" && flag !== "-E") || !PERL_EXEC.test(rest[2]?.text ?? "")) return rest;
       rest = rest.slice(3);
@@ -770,8 +754,7 @@ function unwrapped(words: readonly ShellWord[]): ShellWord[] {
 /// `alarm N; exec @ARGV` and nothing else.
 const PERL_EXEC = /^\s*alarm\s+\d+\s*;\s*exec\s+@ARGV\s*;?\s*$/;
 
-/// The words after a runner's options (and, for `env`, its assignments), or nil at an option that
-/// does not run the command.
+/// Words after a runner's options (and `env`'s assignments), or nil at an option that doesn't run the command.
 function afterOptions(words: ShellWord[], runner: Runner, assignments = false): ShellWord[] | undefined {
   let index = 0;
   while (index < words.length) {
@@ -780,7 +763,7 @@ function afterOptions(words: ShellWord[], runner: Runner, assignments = false): 
     const name = text.split("=", 1)[0]!;
     if (assignments && ASSIGNMENT.test(text)) index += 1;
     else if (runner.values.has(name)) {
-      // A value that looks like an option is a missing value: the runner refuses the line.
+      // A value that looks like an option is missing: the runner refuses the line.
       if (!text.includes("=") && (words[index + 1]?.text ?? "-").startsWith("-")) return undefined;
       index += text.includes("=") ? 1 : 2;
     } else if (text.startsWith("-") && (text.length > 1 || assignments)) {
@@ -791,13 +774,13 @@ function afterOptions(words: ShellWord[], runner: Runner, assignments = false): 
   return words.slice(index);
 }
 
-/// The send a command line makes, or nil when it makes none, makes more than one, or does other work.
+/// The send a line makes, or nil if it makes none, several, or does other work.
 export function acpmuxSend(
   line: string,
   host?: string,
   depth = 0,
   priorFiles?: ReadonlyMap<string, string>,
-  // A shell/reach wrapper's recorded stdin, inherited unless its inner command replaces it.
+  // A wrapper's recorded stdin, inherited unless the inner command replaces it.
   inheritedStdin?: ShellWord | "file",
 ): AcpmuxSend | undefined {
   return readAcpmuxSend(line, host, depth, priorFiles, inheritedStdin, undefined, { sends: 0, opaque: false });
@@ -821,17 +804,14 @@ function readAcpmuxSend(
   }
   if (!/acp/.test(line)) return undefined;
   const commands = shellCommands(line);
-  // File-backed bodies come only from recorded writers in this turn. Pass the current safe map
-  // through wrappers; resolving a path never reads the host filesystem.
+  // File-backed bodies come only from writers recorded this turn; resolving a path never reads the host filesystem.
   const recordedFiles = new Map<string, ShellWord>(
     [...(priorFiles ?? [])].map(([path, text]) => [path, { text, literal: true }]),
   );
-  // A shell line with more than one simple command is intentionally opaque. Producer inference
-  // is only for a standalone writer; cross-tool Bash calls use the bounded turn map instead.
+  // A line with several simple commands is opaque. Producer inference is for a standalone writer; cross-tool calls use the bounded turn map.
   const uncertainControlFlow =
     commands.length > 1 || commands.some((command) => command.op !== "" && command.op !== ";");
-  // A chain of bare cats only forwards the wrapper's already-captured stdin. Other compound
-  // shell work remains opaque; no prefix may replace stdin, write, expand or group commands.
+  // A chain of bare cats only forwards the wrapper's captured stdin. Other compound work stays opaque.
   const forwardingPipeline =
     commands.length > 1 &&
     commands.every(
@@ -849,8 +829,7 @@ function readAcpmuxSend(
             !command.stdin &&
             !command.stdinRedirects),
     );
-  // A send whose output only goes through filters that read nothing else (`… < note.md 2>&1 |
-  // tail -1`) runs no other step that could write the file it reads: the turn's bodies hold.
+  // A send piped only through filters that read nothing else (`… < note.md 2>&1 | tail -1`) has no step that could write its file, so the turn's bodies hold.
   const filteredSend =
     commands.length > 1 &&
     commands[0]!.op === "|" &&
@@ -879,12 +858,11 @@ function readAcpmuxSend(
   }
   let found: AcpmuxSend | undefined;
   let at = -1;
-  /// The send came from `acpmux send`'s own words here, not from a nested line.
+  /// The send came from `acpmux send`'s own words, not a nested line.
   let direct = false;
-  /// Commands that send, read or not (`acpmux send "$LANE" hi` is a send whose target is unknown).
+  /// Commands that send, read or not (`acpmux send "$LANE" hi` has an unknown target).
   for (const [index, command] of commands.entries()) {
-    // Apply producer events in shell order before examining a send. A later unknown write or
-    // shadowing redirect therefore cannot reuse an earlier heredoc body.
+    // Apply producer events in shell order first, so a later unknown write or shadowing redirect can't reuse an earlier heredoc body.
     const commandWords = unwrapped(command.words);
     const commandName = program(commandWords[0]);
     const isSendCommand =
@@ -896,8 +874,7 @@ function readAcpmuxSend(
       (command.grouped ||
         command.writes ||
         command.runs?.length ||
-        // A redirect that writes no file and leaves stdin alone (`2>&1`, `>/dev/null`) cannot
-        // change what the send reads; `writes` and `stdinUnsafe` cover the ones that can.
+        // A redirect that writes no file and leaves stdin alone (`2>&1`, `>/dev/null`) can't change what the send reads; `writes` and `stdinUnsafe` cover the rest.
         (command.redirectUnsafe && !isSendCommand) ||
         (command.stdinUnsafe && command.stdin !== "file"))
     ) {
@@ -915,8 +892,7 @@ function readAcpmuxSend(
           remote.inner.map((word) => word.text).join(" "),
           remote.host,
           depth + 1,
-          // Paths inside the remote script belong to that host. Only stdin already opened by
-          // the local wrapper is a known stream; a remote redirect must resolve independently.
+          // Remote script paths belong to that host. Only stdin the local wrapper opened is known; remote redirects resolve independently.
           undefined,
           remote.stdin ? stdinOf(commands, index, recordedFiles, inheritedStdin) : undefined,
           provenance,
@@ -926,9 +902,9 @@ function readAcpmuxSend(
       else if (remote || words.slice(1).some((word) => !word.literal || /\bacp/.test(word.text)))
         sendScan.opaque = true;
     } else if (SHELLS.has(name)) {
-      // `-c` among the options before the first operand (`bash script -c …` runs script).
+      // `-c` among options before the first operand (`bash script -c …` runs script).
       let flag = -1;
-      // Only options that still run the script (`-n` only checks it, `-o` takes a value).
+      // Only options that still run the script (`-n` only checks, `-o` takes a value).
       for (let place = 1; place < words.length && words[place]!.text.startsWith("-"); place++) {
         if (!/^-[cilex]+$/.test(words[place]!.text)) break;
         if (words[place]!.text.includes("c")) {
@@ -974,9 +950,7 @@ function readAcpmuxSend(
     }
   }
   if (!found) {
-    // A command substitution can contain a send even when the nested parser cannot resolve it
-    // (for example, a dynamic target). Scan its executable runs before returning so an outer send
-    // cannot be mistaken for the only message; quoted mentions produce no runs and stay harmless.
+    // A substitution can hold a send the nested parser can't resolve (dynamic target). Scan its runs so an outer send isn't taken as the only message; quoted mentions give no runs.
     for (const command of commands) {
       const busy = (command.runs ?? []).filter((script) => !onlyReads(script, depth));
       if (busy.some((script) => /\bacp/.test(script))) {
@@ -986,10 +960,7 @@ function readAcpmuxSend(
     }
   }
   if (!found || sendScan.sends > 1 || sendScan.opaque) return undefined;
-  // Every other step that does more than set up, report, feed the send or filter what it printed
-  // is other work, and so is a step that writes a file or runs a substitution that does more than
-  // read: the row counts them ("and 1 more"). A line the shell refuses (an unclosed quote), a send
-  // inside a substitution (a second message), or an `exit` before the send is no send row.
+  // Other work: any step beyond setup, reporting, feeding or filtering the send, a file write, or a substitution that does more than read. The row counts it ("and 1 more"). A refused line (unclosed quote), a send inside a substitution, or `exit` before the send gives no send row.
   let others = found.others ?? 0;
   let pipedFromSend = false;
   for (const [index, command] of commands.entries()) {
@@ -998,9 +969,7 @@ function readAcpmuxSend(
     if (runs.includes(UNCLOSED)) return undefined;
     const busy = runs.filter((script) => !onlyReads(script, depth));
     if (busy.some((script) => /\bacp/.test(script))) {
-      // A substitution or unquoted here-document can run a nested send. The command's
-      // descriptor is no longer safe to resolve; propagate that ambiguity to the outer scan so
-      // a later direct send cannot be mistaken for the only message.
+      // A substitution or unquoted here-document can run a nested send, so the descriptor is unsafe to resolve; mark the outer scan opaque so a later send isn't taken as the only message.
       sendScan.opaque = true;
       return undefined;
     }
@@ -1023,19 +992,18 @@ function readAcpmuxSend(
   delete send.ownsExit;
   delete send.unsure;
   if (others) send.others = others;
-  // A nested line (`reach host '…'`, `bash -c '…'`) passes on whether its send owns its status
-  // and whether it surely ran.
+  // A nested line (`reach host '…'`, `bash -c '…'`) passes on whether its send owns the status and surely ran.
   const before = commands.slice(0, at).map((command) => command.op);
   const skippable = before.includes("||");
   if (found.unsure || skippable || before.includes("&&")) send.unsure = true;
-  // `! acpmux send …` inverts the status: it is not the send's.
+  // `! acpmux send …` inverts the status: it isn't the send's.
   const inverted = commands[at]!.words[0]?.literal === true && commands[at]!.words[0]!.text === "!";
   const last = !inverted && at === commands.length - 1 && commands[at]!.op !== "|" && commands[at]!.op !== "&";
   if (last && !skippable && (direct || found.ownsExit)) send.ownsExit = true;
   return send;
 }
 
-/// Whether a filter's words are options it may take, their numbers (`-n 5`), and at most its operands.
+/// Whether a filter's words are only its options, their numbers (`-n 5`), and at most its operands.
 function onlyFilters(words: readonly ShellWord[], filter: (typeof FILTERS)[string]): boolean {
   let operands = 0;
   for (const [index, word] of words.entries()) {
@@ -1048,7 +1016,7 @@ function onlyFilters(words: readonly ShellWord[], filter: (typeof FILTERS)[strin
   return true;
 }
 
-/// Whether a command substitution's script only reads: readers piped or listed, writing nothing.
+/// Whether a substitution's script only reads, writing nothing.
 function onlyReads(script: string, depth: number): boolean {
   if (depth > 3) return false;
   return shellCommands(script).every(
@@ -1059,19 +1027,17 @@ function onlyReads(script: string, depth: number): boolean {
   );
 }
 
-/// The text the command at `index` reads from stdin, when the line holds it: its here-document or
-/// here-string, or an `echo`, `printf` or a chain of bare cats piped into it.
+/// The stdin text of the command at `index`: its here-document/string, or an `echo`, `printf` or bare-cat chain piped in.
 function stdinOf(
   commands: readonly ShellCommand[],
   index: number,
   recordedFiles: ReadonlyMap<string, ShellWord>,
   inheritedStdin?: ShellWord | "file",
 ): ShellWord | "file" | undefined {
-  // Walk bare-cat input pipes iteratively so even a long forwarding chain uses constant stack.
+  // Walk bare-cat pipes iteratively so a long chain uses constant stack.
   while (true) {
     const command = commands[index]!;
-    // Any competing stdin source (including a later fd-0 output or here-string) makes the final
-    // source ambiguous; do not fall back to a recorded file when stdinUnsafe is set.
+    // Any competing stdin source (even a later fd-0 output or here-string) makes the source ambiguous; with stdinUnsafe, don't fall back to a recorded file.
     if (command.stdinUnsafe) return undefined;
     const own = command.stdin;
     if (own) {
@@ -1092,7 +1058,7 @@ function stdinOf(
       const args = words.slice(1);
       while (args[0] && /^-[neE]+$/.test(args[0].text)) args.shift();
       const text = args.map((word) => word.text).join(" ");
-      // zsh's echo, and bash's with -e, turn backslash escapes into characters.
+      // zsh's echo, and bash's with -e, expands backslash escapes.
       return { text, literal: !text.includes("\\") && args.every((word) => word.literal) };
     }
     // `printf 'text\n'`: its format is the text when it formats nothing.
@@ -1111,13 +1077,12 @@ function stdinOf(
 /// The literal path a command's `< path` stdin names.
 const pathOf = (command: ShellCommand) => (command.stdinFile?.literal ? command.stdinFile.text : undefined);
 
-/// `acpmux send [OPTIONS] [SESSION] [PROMPT]...`, read as clap reads it: options anywhere until
-/// `--`, the first other word the session, the rest the prompt; none or `-` reads stdin.
+/// `acpmux send [OPTIONS] [SESSION] [PROMPT]...` as clap reads it: options anywhere until `--`, first other word the session, rest the prompt; none or `-` reads stdin.
 function sendArgs(
   args: readonly ShellWord[],
   stdin: ShellWord | "file" | undefined,
   host?: string,
-  /// The path of a `< path` stdin, when the line names it literally.
+  /// The path of a literal `< path` stdin.
   stdinPath?: string,
 ) {
   const positional: ShellWord[] = [];
@@ -1130,10 +1095,9 @@ function sendArgs(
     if (options && text === "--") options = false;
     else if (options && text.startsWith("-") && text !== "-") {
       const name = text.split("=", 1)[0]!;
-      // `--status ID` reads a delivery's state; help prints usage. Neither sends anything.
+      // `--status ID` reads a delivery's state; help prints usage. Neither sends.
       if (name === "--status" || name === "--help" || /^-[a-zA-Z]*h/.test(name)) return undefined;
-      // An option acpmux does not know, a value on a flag, or both --steer and --no-steer fail the
-      // call: it sends nothing.
+      // An unknown option, a value on a flag, or both --steer and --no-steer fail the call: nothing is sent.
       if (SEND_FLAGS.has(name) ? text.includes("=") : !SEND_VALUES.has(name)) return undefined;
       if (name === "--steer" || name === "--no-steer") {
         if (steer && steer !== name) return undefined;
@@ -1142,8 +1106,7 @@ function sendArgs(
       if (name === "--no-wait") noWait = true;
       if (SEND_VALUES.has(name)) {
         const value = text.includes("=") ? text.slice(name.length + 1) : args[++index]?.text;
-        // clap parses these: a value it rejects fails the call.
-        // A missing value, or one clap would read as an option, fails the call too.
+        // clap rejects bad values and missing values (or ones that look like options), failing the call.
         if (value === undefined || (!text.includes("=") && value.startsWith("-"))) return undefined;
         if (!(SEND_VALUE_FORMS[name]?.test(value) ?? true)) return undefined;
       }
@@ -1163,7 +1126,7 @@ function sendArgs(
       : undefined;
   const name = session.text.trim();
   const target = host && !/[/:]/.test(name) ? `${host}/${name}` : name;
-  // The words are not known but where they come from is: `"$(cat note.md)"` or a `< note.md` stdin.
+  // Words unknown but their source known: `"$(cat note.md)"` or `< note.md` stdin.
   const file = text?.trim()
     ? undefined
     : fromStdin
@@ -1176,43 +1139,34 @@ function sendArgs(
   return { target, ...(text?.trim() && { text }), ...(file && { file }), noWait } satisfies AcpmuxSend;
 }
 
-/// `$(cat PATH)`, `$(cat -- PATH)`, `$(<PATH)` or `$(< PATH)`, PATH one word with no expansion left
-/// in it (quotes allowed): the file a prompt word reads, else nil.
+/// `$(cat PATH)`, `$(cat -- PATH)`, `$(<PATH)` or `$(< PATH)` with PATH one expansion-free word (quotes allowed): the file a prompt word reads, else nil.
 const READ_FILE = /^\$\((?:\s*cat\s+(?:--\s+)?|\s*<\s*)(["']?)([^\s"'$`;&|<>()]+)\1\s*\)$/;
 function readFileOf(text: string): string | undefined {
   return READ_FILE.exec(text)?.[2];
 }
 
-// Several messages from one shell call: a coordinator's batch, read so each message draws as its
-// own sent-message row (Leo 2026-10-30: "these should be properly rendered too/acpmux batch send
-// tools given to you rendered consistently with other stuff"). The shapes it reads:
+// Several messages from one shell call (a coordinator's batch), each drawn as its own sent-message row (Leo 2026-10-30: "these should be properly rendered too/acpmux batch send
+// tools given to you rendered consistently with other stuff"). Shapes read:
 //   s(){ acpmux send --no-wait --from me "$1" "$(cat "$2")" 2>&1 | tail -1; }; s a a.md; s b b.md
 //   for lane in a b c; do acpmux send --no-wait "$lane" "$(cat "/tmp/briefs/$lane.md")"; done
 //   acpmux send a 'one' && acpmux send b 'two'
-// A shell function's `$1`…`$9` take each call's words, a `for NAME in WORDS` loop's `$NAME` takes
-// each word, and a send's prompt that only reads a file (`"$(cat "$2")"`) names that file. A send
-// whose target is still an expansion afterwards (`"$LANE"`, a glob, `while read`), a wrapper that
-// runs a script (`bash -c`, `reach`), a send inside a substitution, or more than `BATCH_CAP` sends
-// leave the call a command row: nothing is guessed. Other work is counted as a single send counts
-// it (`others`); its command, as always, stays behind Raw.
+// Function `$1`…`$9` take each call's words, a `for` loop's `$NAME` each word, and a file-reading prompt names that file. A target still an expansion (`"$LANE"`, glob, `while read`), a script-running wrapper (`bash -c`, `reach`), a send in a substitution, or over `BATCH_CAP` sends leaves a command row: nothing is guessed. Other work is counted as for a single send (`others`); the command stays behind Raw.
 
 /// One message of a batch, as its row names it.
 export type AcpmuxBatchSend = { target: string; text?: string; file?: string; noWait: boolean };
 export type AcpmuxSendBatch = { sends: AcpmuxBatchSend[]; others?: number };
 
-/// More sends than this from one call stay a command row: the transcript lists no unbounded fan-out.
+/// More sends than this stay a command row: no unbounded fan-out in the transcript.
 const BATCH_CAP = 64;
 const FUNCTION_HEAD = /(?:function[ \t]+)?([A-Za-z_][\w-]*)[ \t]*\([ \t]*\)[ \t\n]*\{/y;
 const FUNCTION_KEYWORD = /function[ \t]+([A-Za-z_][\w-]*)[ \t\n]*\{/y;
 const NAME = /^[A-Za-z_]\w*$/;
-/// Words that start or branch a construct whose body may not run: its sends are not known to go.
+/// Words that start or branch a construct whose body may not run.
 const CONDITIONAL = new Set(["while", "until", "if", "then", "elif", "else", "fi", "case", "esac", "select"]);
-/// `$(<path)`: bash's way to read a file, which does nothing else.
+/// `$(<path)`: bash's file read, nothing else.
 const READS_FILE = /^\s*<\s*[^\s;&|<>()]+\s*$/;
 
-/// The line with its function definitions taken out, and their bodies by name; nil for a
-/// definition that never closes. A line with a here-document keeps its text as is (its body may
-/// hold anything), so it defines no function.
+/// The line minus function definitions, plus their bodies by name; nil if a definition never closes. A line with a here-document is kept as is, defining no function.
 function splitFunctions(line: string): { rest: string; functions: Map<string, string> } | undefined {
   const functions = new Map<string, string>();
   if (line.includes("<<")) return { rest: line, functions };
@@ -1265,8 +1219,7 @@ function splitFunctions(line: string): { rest: string; functions: Map<string, st
   return { rest, functions };
 }
 
-/// A word with the values the batch knows put in: a function's `$1`…`$9`, a loop's `$NAME` and
-/// `${NAME}`. It is literal again when no expansion is left in it.
+/// A word with known batch values put in (`$1`…`$9`, loop `$NAME`, `${NAME}`); literal again when no expansion is left.
 function bound(word: ShellWord, values: ReadonlyMap<string, string>): ShellWord {
   if (word.literal || !values.size) return word;
   const text = word.text.replace(/\$(?:\{(\w+)\}|(\d|[A-Za-z_]\w*))/g, (whole, braced, bare) => {
@@ -1276,7 +1229,7 @@ function bound(word: ShellWord, values: ReadonlyMap<string, string>): ShellWord 
   return { text, literal: !/[$`]/.test(text) };
 }
 
-/// The messages a shell call sends, read as a batch; nil when it is not one this can name in full.
+/// The messages a shell call sends as a batch; nil unless it can be named in full.
 export function acpmuxSendBatch(line: string): AcpmuxSendBatch | undefined {
   if (!/acp/.test(line)) return undefined;
   const split = splitFunctions(line);
@@ -1315,15 +1268,13 @@ export function acpmuxSendBatch(line: string): AcpmuxSendBatch | undefined {
         loop = { name: name.text, words: words.map((word) => word.text), body: [], nested: 0 };
         continue;
       }
-      // A `while` or `until` loop's targets come from what it reads: not known here. Whether a
-      // send after `exit` or a `||` runs is not known from the line either (the single reader
-      // refuses those too).
+      // A `while`/`until` loop's targets come from what it reads, unknown here. A send after `exit` or `||` may not run (the single reader refuses those too).
       if ((head?.literal && CONDITIONAL.has(head.text)) || program(head) === "exit" || command.op === "||") {
         refused = true;
         return;
       }
       const words = unwrapped(command.words).map((word) => bound(word, values));
-      // Reserved words alone (`do`, `then` on a line of their own) do nothing.
+      // Bare reserved words (`do`, `then`) do nothing.
       if (!words.length && !command.writes && !command.runs?.length) continue;
       const name = program(words[0]);
       const runs = command.runs ?? [];
@@ -1336,7 +1287,7 @@ export function acpmuxSendBatch(line: string): AcpmuxSendBatch | undefined {
         const args = new Map(values);
         for (let at = 1; at <= 9; at++) {
           const arg = words[at];
-          // An argument that is still an expansion leaves whatever uses it unknown.
+          // An argument still an expansion leaves its uses unknown.
           if (arg?.literal) args.set(String(at), arg.text);
           else args.delete(String(at));
         }
@@ -1351,8 +1302,7 @@ export function acpmuxSendBatch(line: string): AcpmuxSendBatch | undefined {
           : name === "cmux" && words[1]?.text === "acp" && words[2]?.text === "send"
             ? words.slice(3)
             : undefined;
-      // A substitution that does more than read is work of its own, and may itself send; a wrapper
-      // that runs a script with a send in it is not read as a batch.
+      // A substitution doing more than read is its own work and may send; a wrapper running a script with a send isn't read as a batch.
       const busy = runs.filter((script) => !onlyReads(script, depth) && !READS_FILE.test(script));
       if (
         busy.some((script) => /\bacp/.test(script)) ||
@@ -1362,8 +1312,7 @@ export function acpmuxSendBatch(line: string): AcpmuxSendBatch | undefined {
         return;
       }
       if (args) {
-        // A send that also writes a file or runs a substitution that does more than read does
-        // work of its own: counted, as a single send counts it.
+        // A send that also writes a file or runs a non-reading substitution is other work, counted as for a single send.
         if (command.writes || busy.length) others += 1;
         const send = sendArgs(args, stdinOf(commands, index, new Map()), undefined, pathOf(command));
         if (!send) {
@@ -1399,22 +1348,18 @@ export function acpmuxSendBatch(line: string): AcpmuxSendBatch | undefined {
   return { sends, ...(others && { others }) };
 }
 
-/// What each `--no-wait` send of a batch printed, in order, when every send's output is one line
-/// (`2>&1 | tail -1`): how the daemon took it or acpmux's error.
+/// What each `--no-wait` send of a batch printed, in order, when every output is one line (`2>&1 | tail -1`): the daemon's intake or acpmux's error.
 const BATCH_LINE = /^(?:(queued|steered|delivered)\b|acpmux: [a-z_]+: )/;
 
-/// One message of a shell call with its state: a single send (`acpmuxSendCall`) or one of a
-/// batch's (`acpmuxSendBatch`); `index` and `count` place a batch's message among its others.
+/// One message of a shell call with its state: a single send (`acpmuxSendCall`) or a batch's (`acpmuxSendBatch`); `index`/`count` place it in the batch.
 export type AcpmuxSendCallPart = AcpmuxSendCall & {
   index?: number;
   count?: number;
-  /// How the daemon took this message, read from its own line of the batch's output.
+  /// How the daemon took this message, from its line of the batch output.
   delivery?: "queued" | "delivered";
 };
 
-/// The states of a batch's messages. A message whose line of output says how it went takes that;
-/// the others take the call's state: sending while it runs, sent once it ended well, and `ended`
-/// (not known whether it went) when it failed or printed an error no line can be matched to.
+/// A batch's message states. A message whose output line says how it went takes that; others take the call's: sending while running, sent on success, `ended` (unknown) on failure or an unmatched error.
 function batchCalls(tool: Tool, batch: AcpmuxSendBatch): AcpmuxSendCallPart[] {
   const background = tool.background?.state;
   const running = tool.status === "pending" || tool.status === "in_progress" || background === "running";
@@ -1454,9 +1399,7 @@ function batchCalls(tool: Tool, batch: AcpmuxSendBatch): AcpmuxSendCallPart[] {
   });
 }
 
-// Every streamed update rebuilds the turn's groups (toolGroups.ts), but a call's snapshot only
-// changes when that call does: keep its reading by snapshot identity and revision, so a token
-// elsewhere in the turn never parses this call's command line again.
+// Every streamed update rebuilds the turn's groups (toolGroups.ts), but a call's snapshot changes only with that call: memoize by snapshot identity and revision so unrelated tokens never reparse this command.
 type SendCallsMemo = {
   command: string;
   status: Tool["status"];
@@ -1468,9 +1411,7 @@ type SendCallsMemo = {
 let sendCallsCache = new WeakMap<object, SendCallsMemo>();
 let sendCallsParseCount = 0;
 
-/// The messages a shell call sends, each with its state: one for a single `acpmux send`, several
-/// for a batch, nil for any other call. Memoized per call snapshot when no recorded message files
-/// are in play (those depend on the calls before it).
+/// The messages a shell call sends with their states: one for a single `acpmux send`, several for a batch, nil otherwise. Memoized per snapshot unless recorded message files are in play (they depend on earlier calls).
 export function acpmuxSendCalls(
   tool: Tool,
   priorFiles?: ReadonlyMap<string, string>,
@@ -1509,7 +1450,7 @@ export function acpmuxSendCalls(
   return calls;
 }
 
-/** Test-only: how many times `acpmuxSendCalls` read a command line instead of its memo. */
+/** Test-only: times `acpmuxSendCalls` parsed a command instead of using its memo. */
 export function acpmuxSendCallsParseCountForTests(): number {
   return sendCallsParseCount;
 }

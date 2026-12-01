@@ -1136,15 +1136,22 @@ mark {
   resize: vertical;
 }
 
+/* One variable per row, Vercel-style: name, kind, value, Remove, in fixed columns so rows line up.
+   The kind picker is a `ui-btn` trigger, the height, radius and fill of the fields beside it; it drew
+   as a bare square-cornered bezel, shorter than the fields, with its caret off their baseline
+   (https://github.com/manaflow-ai/cmux/issues/66913). */
 .environment-variable {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--page-size-140) minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--ds-space-2);
+  width: 100%;
+  max-width: var(--page-size-520);
 }
 
-.environment-variable > .field {
-  width: var(--page-size-160);
+.environment-variable > .ui-select,
+.environment-variable > .ui-select .ui-select-button {
+  width: 100%;
 }
 
 /* Wrap complete controls rather than shrinking their labels in narrow profile editors. */
@@ -1893,7 +1900,7 @@ mark {
   text-align: center;
   padding: 0 var(--page-size-7);
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: var(--ds-radius-full, 999px);
   color: var(--muted-text);
 }
 
@@ -3595,6 +3602,14 @@ button.menu-disclosure {
   margin-block-start: var(--ds-space-2);
 }
 
+.models-alternative {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  padding-block-start: var(--ds-space-1);
+  border-block-start: var(--cmux-hairline) solid var(--ds-border-subtle);
+}
+
 .models-access-line {
   display: flex;
   align-items: center;
@@ -3932,6 +3947,16 @@ button.menu-disclosure {
   -webkit-line-clamp: 2;
 }
 
+/* Look Descriptions `tagged`: the look's traits as one quiet line under its tagline. */
+.looks-traits {
+  overflow: hidden;
+  font-size: var(--text-caption);
+  letter-spacing: 0.02em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.75;
+}
+
 .looks-controls {
   display: inline-flex;
   flex: none;
@@ -4154,12 +4179,6 @@ button.menu-disclosure {
   color: inherit;
   font: inherit;
   text-align: left;
-}
-
-/* Over a picture its ink and a faint backing hold their contrast (ui/controls.css QUIET CONTROLS OVER A PICTURE): a tile's name read 3.9:1 on the busy picture. */
-:where(:root[data-cmux-see-through]:not([data-reduce-transparency])) .font-tile {
-  color: var(--ui-picture-ink);
-  background-image: var(--ui-picture-backing);
 }
 
 .font-tile[data-on] {
@@ -4613,13 +4632,6 @@ button.menu-disclosure {
   color: var(--text);
 }
 
-/* Over a picture its ink and a faint backing hold their contrast (ui/controls.css QUIET CONTROLS OVER A PICTURE): a picked slot read #fff on #868686; it lays the field's underlay under its fill. */
-:where(:root[data-cmux-see-through]:not([data-reduce-transparency])) .ui-button.row-layout-slot[aria-pressed="true"] {
-  background:
-    linear-gradient(var(--accent-soft), var(--accent-soft)),
-    var(--ui-input-glass-underlay);
-}
-
 .row-layout-slot-check {
   display: inline-flex;
   align-items: center;
@@ -4896,7 +4908,7 @@ button.menu-disclosure {
   width: fit-content;
 }
 .models-claude-paste[open] > summary {
-  margin-bottom: 8px;
+  margin-bottom: var(--ds-space-fixed-2);
 }
 
 /* Settings > General's Replay the Intro card (ReplayIntroCard), right under Text Size: a line and a button that
@@ -4946,7 +4958,7 @@ button.menu-disclosure {
 /* A link that named nothing on the page says what it asked for. */
 .link-missing {
   display: block;
-  margin: 0 0 12px;
+  margin: 0 0 var(--ds-space-fixed-3);
 }
 
 /* RFD 0123 Slack awake card (gallery-first): the right-hand spent / allowance value. */
