@@ -21,11 +21,6 @@ import { sliceWhole } from "../../ui/wholeChars";
 /** Messages closer than this from the same author share one head. */
 const GROUP_GAP_MS = 5 * 60 * 1000;
 
-export interface RailSections {
-  channels: HomeConversation[];
-  direct: HomeConversation[];
-}
-
 /** The channels: every group, and every titled room that repeats a member's direct message. With
  * one other member, the oldest conversation (created, then id; the rule HomeChiefName.select uses
  * for the Chief) is the direct message, whatever its title (the Chief's DM is titled "Chief" in
