@@ -82,6 +82,9 @@ HERE = Path(__file__).resolve().parent
 # rc/cmux-next-rc-10. Not rc/cmux-next-ios-appstore-100 (an iOS build number, not an RC).
 RC_BRANCH = re.compile(r"^rc/cmux-next-(?:rc|dry|handoff-dry)-(\d+)$")
 RC_TAG = re.compile(r"^rc(\d+)-b(\d+)$")
+REPO_REMOTE_URL = re.compile(
+    rf"^(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/){re.escape(REPO)}(?:\.git)?$"
+)
 PLIST_VERSION = re.compile(r"(<key>CFBundleVersion</key>\s*<string>)([^<]*)(</string>)")
 PLIST_SHORT = re.compile(r"(<key>CFBundleShortVersionString</key>\s*<string>)([^<]*)(</string>)")
 PBX_MARKETING = re.compile(r"MARKETING_VERSION = ([0-9][0-9.]*);")
@@ -181,6 +184,10 @@ def release_tag(rc: int, build: int) -> str:
     return f"rc{rc}-b{build}"
 
 
+def matches_repo_remote(url: str) -> bool:
+    return bool(REPO_REMOTE_URL.match(url.strip()))
+
+
 # shell helpers ------------------------------------------------------------------------------------
 
 def run(*args: str, env: dict | None = None, input: str | None = None) -> str:
@@ -195,8 +202,16 @@ def gh_json(*args: str):
     return json.loads(run("gh", *args) or "null")
 
 
+def repo_remote() -> str:
+    """Use `origin` when it points at manaflow-ai/cmux (preserves SSH/credential setup), else HTTPS."""
+    done = subprocess.run(["git", "remote", "get-url", "origin"], check=False, capture_output=True, text=True)
+    if done.returncode == 0 and matches_repo_remote(done.stdout):
+        return "origin"
+    return f"https://github.com/{REPO}.git"
+
+
 def remote_rc_branches() -> list[str]:
-    out = run("git", "ls-remote", "--heads", f"https://github.com/{REPO}.git", "refs/heads/rc/cmux-next-*")
+    out = run("git", "ls-remote", "--heads", repo_remote(), "refs/heads/rc/cmux-next-*")
     return [line.split("refs/heads/", 1)[1] for line in out.splitlines() if "refs/heads/" in line]
 
 
@@ -210,8 +225,48 @@ def fetch_classic_build() -> int:
         return classic_build(response.read().decode("utf-8"))
 
 
+def check_tui_tree(source: str) -> dict:
+    """Verify whether `source`'s cmux-tui tree is published on files.cmux.com.
+
+    release.yml runs `pin-cmux-tui.sh resolve-exact`, which waits up to 45 minutes and fails if the
+    commit's tree was never published (for example a coalesced feat-cmux-next push). Checking here
+    stops `cut` from burning an RC branch before the tree exists.
+    """
+    pin_script = str(HERE / "pin-cmux-tui.sh")
+    seen: list[str] = []
+    primary_key = ""
+    last_error = ""
+    for key_version in ("v2", "v2-legacy", "v1"):
+        key_run = subprocess.run([pin_script, "key", "--version", key_version, "--rev", source],
+                                 check=False, capture_output=True, text=True)
+        if key_run.returncode != 0:
+            if key_version == "v2":
+                return {"key": "", "status": "error", "commit": None,
+                        "detail": key_run.stderr.strip() or key_run.stdout.strip()}
+            continue
+        key = key_run.stdout.strip()
+        if not primary_key:
+            primary_key = key
+        if not key or key in seen:
+            continue
+        seen.append(key)
+        verify = subprocess.run([pin_script, "verify-key", key], check=False, capture_output=True, text=True)
+        if verify.returncode == 0:
+            commit = ""
+            for line in verify.stdout.splitlines():
+                if line.startswith("commit="):
+                    commit = line.split("=", 1)[1].strip()
+                    break
+            return {"key": key, "status": "published", "commit": commit or None, "detail": ""}
+        if verify.returncode != 1:
+            last_error = verify.stderr.strip() or verify.stdout.strip()
+    if last_error:
+        return {"key": primary_key, "status": "error", "commit": None, "detail": last_error}
+    return {"key": primary_key, "status": "missing", "commit": None, "detail": ""}
+
+
 def resolve_source(sha: str | None) -> str:
-    run("git", "fetch", "--quiet", "origin", SOURCE_BRANCH)
+    run("git", "fetch", "--quiet", repo_remote(), SOURCE_BRANCH)
     tip = run("git", "rev-parse", "FETCH_HEAD").strip()
     if not sha:
         return tip
@@ -229,20 +284,33 @@ def make_plan(sha: str | None, build: int | None, version: str | None = None) ->
     classic = fetch_classic_build()
     pbxproj = run("git", "show", f"{source}:{PBXPROJ_PATH}")
     project = project_version(pbxproj)
+    chosen_version = version or marketing_version(pbxproj)
+    if not SEMVER.match(chosen_version):
+        raise Refused(f"version {chosen_version!r} is not X.Y.Z")
     floor = next_build(last, classic, project)
     if build is not None and build < floor:
         raise Refused(f"build {build} is below {floor} (last RC {last}, classic stable {classic}, "
                       f"CURRENT_PROJECT_VERSION {project}); installs would not take it")
     chosen = build if build is not None else floor
-    return {"rc": rc, "build": chosen, "version": version or marketing_version(pbxproj), "source": source, "branch": f"{BRANCH_PREFIX}{rc}",
+    tui = check_tui_tree(source)
+    return {"rc": rc, "build": chosen, "version": chosen_version, "source": source, "branch": f"{BRANCH_PREFIX}{rc}",
             "tag": release_tag(rc, chosen), "last_rc_build": last, "classic_build": classic,
-            "project_version": project}
+            "project_version": project, "tui": tui}
 
 
 def show_plan(plan: dict) -> None:
     print(f"RC {plan['rc']}: {plan['version']} build {plan['build']} from {SOURCE_BRANCH} {plan['source']}")
-    print(f"  branch  {plan['branch']}")
-    print(f"  release {TEST_REPO} {plan['tag']}")
+    print(f"  branch   {plan['branch']}")
+    print(f"  release  {TEST_REPO} {plan['tag']}")
+    tui = plan.get("tui") or {}
+    key_short = (tui.get("key") or "?")[:12]
+    if tui.get("status") == "published":
+        by = (tui.get("commit") or "")[:12]
+        print(f"  cmux-tui tree {key_short} published" + (f" (by {by})" if by else ""))
+    elif tui.get("status") == "missing":
+        print(f"  cmux-tui tree {key_short} NOT published yet (wait for cmux-tui-artifacts.yml or pass an older --sha)")
+    elif tui:
+        print(f"  cmux-tui tree {key_short} could not be verified ({tui.get('detail') or 'unknown error'})")
     print(f"  (last RC build {plan['last_rc_build']}, classic stable build {plan['classic_build']}, "
           f"CURRENT_PROJECT_VERSION {plan['project_version']})")
 
@@ -257,6 +325,17 @@ def cmd_plan(args) -> int:
 def cmd_cut(args) -> int:
     plan = make_plan(args.sha, args.build, args.version)
     show_plan(plan)
+    tui = plan["tui"]
+    if tui["status"] != "published" and not args.allow_unpublished_tui:
+        if tui["status"] == "missing":
+            raise Refused(
+                f"cmux-tui tree {tui['key'][:12]} for {plan['source'][:12]} is not published yet; "
+                "wait for cmux-tui-artifacts.yml to finish, pass an older --sha, or pass --allow-unpublished-tui"
+            )
+        raise Refused(
+            f"could not verify cmux-tui tree {tui['key'][:12] or '?'} ({tui['detail']}); "
+            "retry once files.cmux.com is reachable, or pass --allow-unpublished-tui"
+        )
     if not args.yes:
         if not sys.stdin.isatty():
             raise Refused("pass --yes to cut without a prompt")
@@ -279,7 +358,7 @@ def cmd_cut(args) -> int:
         raise Refused(f"the RC commit changes {changed}, not only {PLIST_PATH}")
 
     # A new branch only: --force-with-lease against an empty ref refuses an existing one.
-    run("git", "push", f"--force-with-lease=refs/heads/{plan['branch']}:", f"https://github.com/{REPO}.git",
+    run("git", "push", f"--force-with-lease=refs/heads/{plan['branch']}:", repo_remote(),
         f"{commit}:refs/heads/{plan['branch']}")
     print(f"pushed {commit} as {plan['branch']}")
 
@@ -372,9 +451,10 @@ def cmd_publish(args) -> int:
         dmg = work / "dry/cmux-macos.dmg"
         short = verify_dmg(dmg, version, build, info["headSha"])
         dmg_url = f"https://github.com/{TEST_REPO}/releases/download/{tag}/cmux-macos.dmg"
+        release_url = f"https://github.com/{TEST_REPO}/releases/tag/{tag}"
         appcast = work / "appcast.xml"
         run(sys.executable, "-I", str(HERE / "classic-handoff-test-feed.py"), "--appcast", str(work / "dry/appcast.xml"),
-            "--dmg-url", dmg_url, "--out", str(appcast),
+            "--dmg-url", dmg_url, "--release-notes-url", release_url, "--out", str(appcast),
             "--title", f"cmux-next {short} ({build}) release candidate {rc} (TEST FEED)")
         notes = (f"cmux-next {short} build {build}, release candidate {rc}. TEST ONLY: no shipped build reads this feed.\n\n"
                  f"- Source: https://github.com/{REPO}/commit/{source} ({SOURCE_BRANCH})\n"
@@ -393,14 +473,18 @@ def cmd_publish(args) -> int:
 def cmd_promote(args) -> int:
     rc = args.rc
     branch = f"{BRANCH_PREFIX}{rc}"
+    remote = repo_remote()
     published = [t for t in test_release_tags() if (m := RC_TAG.match(t)) and int(m.group(1)) == rc]
     if len(published) != 1:
         raise Refused(f"RC {rc} was never published to {TEST_REPO} (run publish first): {published}")
-    heads = run("git", "ls-remote", "--heads", f"https://github.com/{REPO}.git", f"refs/heads/{branch}").split()
+    heads = run("git", "ls-remote", "--heads", remote, f"refs/heads/{branch}").split()
     if not heads:
         raise Refused(f"no branch {branch}")
     rc_commit = heads[0]
-    run("git", "fetch", "--quiet", f"https://github.com/{REPO}.git", rc_commit)
+    run("git", "fetch", "--quiet", remote, f"refs/heads/{branch}")
+    fetched = run("git", "rev-parse", "FETCH_HEAD").strip()
+    if fetched != rc_commit:
+        raise Refused(f"{branch} moved during fetch ({rc_commit[:12]} -> {fetched[:12]}); retry")
     message = run("git", "log", "-1", "--format=%B", rc_commit)
     number, version, build, source = parse_message(message)
     if number != rc or published[0] != release_tag(rc, build):
@@ -408,7 +492,7 @@ def cmd_promote(args) -> int:
     if plist_pins(run("git", "show", f"{rc_commit}:{PLIST_PATH}")) != (version, build):
         raise Refused(f"{PLIST_PATH} at {rc_commit} does not pin {version} build {build}")
     tag = f"v{version}"
-    stable_tags = run("git", "ls-remote", "--tags", f"https://github.com/{REPO}.git", "refs/tags/v*").split()
+    stable_tags = run("git", "ls-remote", "--tags", remote, "refs/tags/v*").split()
     stable_tags = [ref.rsplit("/", 1)[1] for ref in stable_tags if ref.startswith("refs/tags/")]
     if tag in stable_tags:
         raise Refused(f"{tag} already exists; cut a new RC with --version above it")
@@ -418,11 +502,22 @@ def cmd_promote(args) -> int:
     classic = fetch_classic_build()
     if build <= classic:
         raise Refused(f"build {build} is not above the stable feed's build {classic}; installs would not take it")
+    rc_project = project_version(run("git", "show", f"{rc_commit}:{PBXPROJ_PATH}"))
+    if rc_project <= classic:
+        guard = run("git", "show", f"{rc_commit}:tests/test_ci_sparkle_build_monotonic.sh")
+        if "CMUX_SPARKLE_INFO_PLIST" not in guard:
+            raise Refused(
+                f"{branch} ({rc_commit[:12]}) predates Info.plist pin support in "
+                "tests/test_ci_sparkle_build_monotonic.sh; release.yml's tag guard would fail on "
+                f"CURRENT_PROJECT_VERSION={rc_project} <= {classic}. Cut a new RC from a commit with that fix."
+            )
 
     print(f"Promote RC {rc} ({published[0]}) to production as {tag}:")
     print(f"  source   {SOURCE_BRANCH} {source}")
     print(f"  RC       {rc_commit} ({branch})")
     print(f"  version  {version}, build {build} (stable feed serves build {classic}, latest release {latest})")
+    if len(version.split(".")) != 3:
+        print("  note     update-homebrew.yml only updates the Homebrew cask for 3-part X.Y.Z versions")
     print("  The tag push runs release.yml: it builds and signs this tree, publishes the GitHub release as Latest,")
     print("  the stable appcasts and files.cmux.com/stable. Every classic install on the stable feed then updates.")
     if not args.yes:
@@ -435,7 +530,7 @@ def cmd_promote(args) -> int:
     tree = run("git", "rev-parse", f"{rc_commit}^{{tree}}").strip()
     release_commit = run("git", "commit-tree", tree, "-p", rc_commit,
                          input=release_message(rc, version, build, rc_commit)).strip()
-    run("git", "push", f"https://github.com/{REPO}.git", f"{release_commit}:refs/tags/{tag}")
+    run("git", "push", remote, f"{release_commit}:refs/tags/{tag}")
     print(f"pushed {tag} at {release_commit} (tree {tree}, the RC's)")
     print(f"release.yml: https://github.com/{REPO}/actions/workflows/{WORKFLOW}?query=branch%3A{tag}")
     return 0
@@ -460,6 +555,8 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--version", help="the version, X.Y.Z (default: the source's MARKETING_VERSION)")
         if name == "cut":
             p.add_argument("--yes", action="store_true", help="do not ask before pushing")
+            p.add_argument("--allow-unpublished-tui", action="store_true",
+                           help="cut even if the commit's cmux-tui tree is not published yet (release.yml waits up to 45m)")
     p = sub.add_parser("publish")
     p.add_argument("--run", type=int, required=True, help="the release.yml run id `cut` printed")
     p.add_argument("--notes", help="extra release notes (what to test)")

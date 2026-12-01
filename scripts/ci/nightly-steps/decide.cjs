@@ -102,9 +102,11 @@ const requestedRef = context.ref.startsWith('refs/heads/')
   ? context.ref.replace('refs/heads/', '')
   : 'main';
 const isMainRef = requestedRef === 'main';
-// `rc/<version>` branches publish the RC channel. Any other
-// non-main ref is a branch dogfood run that publishes nothing.
-const isRcRef = requestedRef.startsWith('rc/');
+// `rc/<version>` branches publish the classic RC channel. `rc/cmux-next-*`
+// branches belong to release.yml dry runs (release_candidate.py) and never
+// publish to files.cmux.com/rc. Any other non-main ref is a branch dogfood
+// run that publishes nothing.
+const isRcRef = requestedRef.startsWith('rc/') && !requestedRef.startsWith('rc/cmux-next-');
 // `nightly-next` publishes the cmux-next track (see the header).
 const isNextRef = requestedRef === 'nightly-next';
 const isTrackRef = isMainRef || isNextRef;
