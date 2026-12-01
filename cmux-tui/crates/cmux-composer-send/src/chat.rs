@@ -390,6 +390,8 @@ pub struct DurablePrompt {
     /// It may be on the Mac: it goes again as a resend.
     pub resend: bool,
     pub tapped: Instant,
+    /// It was still uploading a photo, whose bytes did not survive: it comes back not sent.
+    pub photos_lost: bool,
 }
 
 /// The chat's prompts the Mac has not answered yet, in tap order.
@@ -1079,26 +1081,37 @@ impl PromptOutbox {
     }
 
     /// The prompts worth keeping across an app kill, in tap order: every one not being taken
-    /// off the Mac whose attachments are all on the Mac (a prompt still uploading has its bytes
-    /// only in the uploader's memory). `resend` is set for one that may be on the Mac already:
-    /// sent again with its `promptId`, acpmux runs it at most once.
+    /// off the Mac. `resend` is set for one that may be on the Mac already: sent again with its
+    /// `promptId`, acpmux runs it at most once. One still uploading a photo has the photo's
+    /// bytes only in the uploader's memory: it is kept with `photos_lost`, so a relaunch gives
+    /// its text back to the composer as not sent instead of dropping it.
     pub fn durable(&self) -> Vec<DurablePrompt> {
         self.entries
             .iter()
-            .filter(|e| e.state != State::Cancelling && e.uploaded())
+            .filter(|e| e.state != State::Cancelling)
             .map(|e| DurablePrompt {
                 id: e.id.clone(),
                 text: e.text.clone(),
                 resend: e.resend || e.may_be_on_mac(),
                 tapped: e.tapped,
+                photos_lost: !e.uploaded(),
             })
             .collect()
     }
 
+    /// Whether a prompt with this id is here.
+    pub fn contains(&self, id: &str) -> bool {
+        self.entries.iter().any(|e| e.id == id)
+    }
+
     /// A kept prompt back after a relaunch ([`durable`](Self::durable)): queued in tap order,
-    /// waiting from `now`. False when its id is already here.
+    /// waiting from `now`. False when its id is already here, or its photos were lost (the
+    /// owner gives that one back as not sent).
     pub fn restore(&mut self, prompt: DurablePrompt, now: Instant) -> bool {
-        let DurablePrompt { id, text, resend, tapped } = prompt;
+        let DurablePrompt { id, text, resend, tapped, photos_lost } = prompt;
+        if photos_lost {
+            return false;
+        }
         let Some(entry) = self.insert(id, text, Vec::new(), resend, tapped, now) else {
             return false;
         };

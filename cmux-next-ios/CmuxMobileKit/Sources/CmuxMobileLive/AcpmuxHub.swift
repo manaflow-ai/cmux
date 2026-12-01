@@ -1062,6 +1062,8 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         if let first {
             if holdHead { head = [first] } else { continuation.yield(first) }
         }
+        for event in restoredNotSent { continuation.yield(event) }
+        restoredNotSent.removeAll()
         let id = UUID()
         continuations[id] = continuation
         readers += 1
@@ -1302,6 +1304,10 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         return base.appendingPathComponent("HeldSends", isDirectory: true).appendingPathComponent(name + ".json").path
     }
 
+    /// Sends a previous run kept that come back not sent (their photo was lost); the first reader
+    /// gets them, since a not-sent notice is not history.
+    private var restoredNotSent: [AgentSessionEvent] = []
+
     /// What is kept of a held prompt on disk: its text and the blocks it writes (a photo kept is
     /// its upload's reference on the Mac, never its bytes).
     private struct StoredPayload: Codable {
@@ -1321,6 +1327,13 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         let restored = promptOutbox.openStore(path: path, nowMs: ChatPromptClock.milliseconds(nowInstant),
                                               wallNowMs: UInt64(max(Date().timeIntervalSince1970 * 1000, 0)))
         for prompt in restored {
+            if prompt.photosLost {
+                // Killed while its photo uploaded: the photo did not survive, so its text comes
+                // back to the composer, as any send that did not go.
+                restoredNotSent.append(.promptNotSent(text: prompt.text, attachments: [], promptID: prompt.promptId,
+                                                      reason: "Not sent: cmux closed while its photo uploaded."))
+                continue
+            }
             guard let data = prompt.payload.data(using: .utf8),
                   let stored = try? JSONDecoder().decode(StoredPayload.self, from: data) else {
                 _ = promptOutbox.delete(promptId: prompt.promptId)
@@ -1349,9 +1362,10 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         guard hub != nil else { return }
         let nowMs = ChatPromptClock.milliseconds(now())
         promptPayloads[prompt.promptID] = prompt
+        // Before the push, so the push writes the held file once with it.
+        keepPayload(prompt)
         _ = promptOutbox.push(promptId: prompt.promptID, text: prompt.text, uploadIds: [], resend: prompt.resend,
                               tappedMs: ChatPromptClock.milliseconds(prompt.at), nowMs: nowMs)
-        keepPayload(prompt)
         pumpPrompts()
     }
 
@@ -1376,9 +1390,9 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         promptPayloads[promptID] = HeldPrompt(text: text, attachments: attachments, promptID: promptID, steer: steer,
                                               resend: resend, blocks: Self.promptBlocks(text: text, attachments: []),
                                               at: sentAt)
+        if let held = promptPayloads[promptID], attachments.isEmpty { keepPayload(held) }
         _ = promptOutbox.push(promptId: promptID, text: text, uploadIds: keys, resend: resend,
                               tappedMs: ChatPromptClock.milliseconds(sentAt), nowMs: ChatPromptClock.milliseconds(now()))
-        if let held = promptPayloads[promptID], attachments.isEmpty { keepPayload(held) }
         pumpPrompts()
         guard !attachments.isEmpty else { return }
         let prestaged = prestager.claim(attachments, directory: baseDirectory)

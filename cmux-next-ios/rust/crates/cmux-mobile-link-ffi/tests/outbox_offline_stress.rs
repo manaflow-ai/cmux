@@ -104,11 +104,12 @@ fn in_order(delivered: &[String], ids: &[String]) -> bool {
     delivered.iter().collect::<Vec<_>>() == want
 }
 
+/// As the source does: the payload first, so the push writes the held file once with it.
 fn push(o: &ChatPromptOutbox, id: &str, t: &str, at: u64, store: bool) {
-    assert!(o.push(id.to_string(), t.to_string(), vec![], false, at, at));
     if store {
         o.set_payload(id.to_string(), format!("{{\"steer\":false,\"blocks\":[{:?}]}}", t));
     }
+    assert!(o.push(id.to_string(), t.to_string(), vec![], false, at, at));
 }
 
 /// N sends tapped while offline for `offline_ms`, then the link comes back on a 150 kbit/s pipe.
@@ -301,8 +302,8 @@ fn killed_mid_queue() {
     assert_eq!(worst_lost, 0);
 }
 
-/// A photo send killed while its upload runs: the store keeps only uploaded prompts
-/// (`PromptOutbox::durable`), so this send is not kept. Reported, not asserted.
+/// A photo send killed while its upload runs: the photo's bytes are gone, so the store keeps it
+/// as `photos_lost` and the relaunch gives its text back to the composer, not sent.
 #[test]
 fn killed_mid_photo_upload() {
     let path = tmp_store("photo");
@@ -318,15 +319,20 @@ fn killed_mid_photo_upload() {
         std::mem::forget(o);
     }
     let o = ChatPromptOutbox::new(chat_prompt_default_hold_ms(), 8);
-    let restored: Vec<String> = o.open_store(p, 0, WALL0 + 60_000).into_iter().map(|r| r.prompt_id).collect();
+    let back = o.open_store(p, 0, WALL0 + 60_000);
+    let restored: Vec<String> = back.iter().map(|r| r.prompt_id.clone()).collect();
+    let photo = back.iter().find(|r| r.prompt_id == "ph");
     println!(
-        "STRESS kill_mid_photo_upload sent=[t0,ph,t1] restored={restored:?} photo_send_kept={}",
-        restored.contains(&"ph".to_string())
+        "STRESS kill_mid_photo_upload sent=[t0,ph,t1] restored={restored:?} photo_send_given_back={}",
+        photo.is_some_and(|r| r.photos_lost)
     );
+    assert_eq!(restored, ["t0", "ph", "t1"], "nothing tapped is lost");
+    let photo = photo.expect("the photo send comes back");
+    assert!(photo.photos_lost && photo.text == "look at this", "its text goes back to the composer");
 }
 
-/// Main-thread cost of one Send with the store on: push + set_payload, each rewriting the whole
-/// held file. Wall clock, real disk, by how many sends are already held.
+/// Main-thread cost of one Send with the store on: set_payload, then push, which rewrites the
+/// whole held file once. Wall clock, real disk, by how many sends are already held.
 #[test]
 fn send_cost_by_queue_depth() {
     for &depth in &[0usize, 10, 100, 500] {

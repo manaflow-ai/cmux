@@ -192,6 +192,9 @@ struct StoredPrompt {
     resend: bool,
     tapped_wall_ms: u64,
     payload: String,
+    /// Its photo was still uploading: it comes back not sent (``DurablePrompt::photos_lost``).
+    #[serde(default)]
+    photos_lost: bool,
 }
 
 impl Store {
@@ -224,13 +227,19 @@ impl Inner {
         let prompts: Vec<StoredPrompt> = durable
             .into_iter()
             .filter_map(|d| {
-                let payload = store.payloads.get(&d.id)?.clone();
+                // One still uploading needs only its text: it comes back to the composer.
+                let payload = match store.payloads.get(&d.id) {
+                    Some(payload) => payload.clone(),
+                    None if d.photos_lost => String::new(),
+                    None => return None,
+                };
                 Some(StoredPrompt {
                     tapped_wall_ms: store.wall_ms(d.tapped),
                     id: d.id,
                     text: d.text,
                     resend: d.resend,
                     payload,
+                    photos_lost: d.photos_lost,
                 })
             })
             .collect();
@@ -274,6 +283,9 @@ pub struct ChatRestoredPrompt {
     pub resend: bool,
     pub tapped_ms: u64,
     pub payload: String,
+    /// Killed while its photo uploaded: not queued again; the source gives its text back to the
+    /// composer as not sent.
+    pub photos_lost: bool,
 }
 
 impl Inner {
@@ -426,7 +438,26 @@ impl ChatPromptOutbox {
         let mut restored = Vec::new();
         for p in file.map(|f| f.prompts).unwrap_or_default() {
             let tapped = store.instant(p.tapped_wall_ms);
-            let durable = DurablePrompt { id: p.id.clone(), text: p.text.clone(), resend: p.resend, tapped };
+            if p.photos_lost {
+                if !inner.outbox.contains(&p.id) {
+                    restored.push(ChatRestoredPrompt {
+                        tapped_ms: inner.ms(tapped),
+                        prompt_id: p.id,
+                        text: p.text,
+                        resend: p.resend,
+                        payload: p.payload,
+                        photos_lost: true,
+                    });
+                }
+                continue;
+            }
+            let durable = DurablePrompt {
+                id: p.id.clone(),
+                text: p.text.clone(),
+                resend: p.resend,
+                tapped,
+                photos_lost: false,
+            };
             if inner.outbox.restore(durable, now) {
                 store.payloads.insert(p.id.clone(), p.payload.clone());
                 restored.push(ChatRestoredPrompt {
@@ -435,6 +466,7 @@ impl ChatPromptOutbox {
                     text: p.text,
                     resend: p.resend,
                     payload: p.payload,
+                    photos_lost: false,
                 });
             }
         }
@@ -443,14 +475,13 @@ impl ChatPromptOutbox {
         restored
     }
 
-    /// What the source writes for `prompt_id` (its own encoding), kept beside it on disk. Without
-    /// a store, or for a prompt not here, nothing happens.
+    /// What the source writes for `prompt_id` (its own encoding), kept beside it on disk by the
+    /// next call that changes what is held: set it just before ``push`` (or the last
+    /// ``uploaded``), so each send rewrites the file once. Without a store nothing happens.
     pub fn set_payload(&self, prompt_id: String, payload: String) {
-        let mut inner = self.inner();
-        if let Some(store) = inner.store.as_mut() {
+        if let Some(store) = self.inner().store.as_mut() {
             store.payloads.insert(prompt_id, payload);
         }
-        inner.persist();
     }
 
     pub fn set_hold_ms(&self, hold_ms: u64) {
@@ -892,16 +923,20 @@ mod tests {
         let first = ChatPromptOutbox::new(30_000, 1);
         assert!(first.open_store(path.clone(), 0, wall).is_empty());
         first.set_link(false, 0);
-        assert!(first.push("a".into(), "first".into(), vec![], false, 0, 0));
         first.set_payload("a".into(), "{\"blocks\":1}".into());
-        assert!(first.push("b".into(), "second".into(), vec![], false, 5, 5));
+        assert!(first.push("a".into(), "first".into(), vec![], false, 0, 0));
         first.set_payload("b".into(), "{\"blocks\":2}".into());
+        assert!(first.push("b".into(), "second".into(), vec![], false, 5, 5));
+        // A photo send killed mid-upload comes back to the composer, not lost.
+        assert!(first.push("p".into(), "look".into(), vec!["p#1".into()], false, 6, 6));
         assert!(first.expire(3_600_000).is_empty(), "held offline for an hour");
         drop(first); // the app is killed
 
         let next = ChatPromptOutbox::new(30_000, 2);
         let restored = next.open_store(path.clone(), 0, wall + 3_600_000);
-        assert_eq!(restored.iter().map(|r| r.prompt_id.as_str()).collect::<Vec<_>>(), ["a", "b"]);
+        assert_eq!(restored.iter().map(|r| r.prompt_id.as_str()).collect::<Vec<_>>(), ["a", "b", "p"]);
+        assert_eq!(restored.iter().map(|r| r.photos_lost).collect::<Vec<_>>(), [false, false, true]);
+        assert_eq!(restored[2].text, "look");
         assert_eq!(restored[1].payload, "{\"blocks\":2}");
         next.set_link(true, 10);
         let a = next.next_request(10).expect("a goes first");

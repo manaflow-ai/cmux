@@ -1473,14 +1473,15 @@ fn durable_prompts_survive_a_relaunch_and_a_written_one_goes_again_as_a_resend()
     outbox.push("c", "photo", vec!["u1".into()], false, t0 + ms(2), t0 + ms(2));
     outbox.next_request(t0).expect("a goes");
     outbox.wrote("a");
-    let kept = outbox.durable();
-    assert_eq!(
-        kept.iter().map(|k| k.id.as_str()).collect::<Vec<_>>(),
-        ["a", "b"],
-        "c still uploads"
-    );
+    let mut kept = outbox.durable();
+    assert_eq!(kept.iter().map(|k| k.id.as_str()).collect::<Vec<_>>(), ["a", "b", "c"]);
     assert!(kept[0].resend, "a may be on the Mac");
     assert!(!kept[1].resend);
+    assert!(kept[2].photos_lost, "c's photo was still uploading");
+    assert!(!kept[0].photos_lost && !kept[1].photos_lost);
+    let photo = kept.pop().expect("c");
+    let mut dup = kept[0].clone();
+    dup.text = "x".into();
 
     // The app is killed; the next launch restores them, offline.
     let t1 = t0 + Duration::from_secs(60);
@@ -1490,10 +1491,8 @@ fn durable_prompts_survive_a_relaunch_and_a_written_one_goes_again_as_a_resend()
     for k in kept.into_iter().rev() {
         assert!(next.restore(k, t1));
     }
-    assert!(!next.restore(
-        DurablePrompt { id: "a".into(), text: "x".into(), resend: false, tapped: t1 },
-        t1
-    ));
+    assert!(!next.restore(dup, t1), "an id already here is not queued twice");
+    assert!(!next.restore(photo, t1), "a prompt whose photo was lost is given back, not sent");
     assert!(next.expire(t1 + Duration::from_secs(3600)).is_empty());
     next.set_link(true, t1 + ms(10));
     let a = next.next_request(t1 + ms(10)).expect("a first, by tap");
