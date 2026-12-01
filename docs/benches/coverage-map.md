@@ -152,6 +152,7 @@ as a gate. `stress` has a dispatch-only compare workflow (`cmux-next-stress-benc
 | `graceful-swap` | web bundle swap | open pages | no |
 | `idle` | app idle | default session | no |
 | `idle-compare` | app idle | default session | no |
+| `ios-pagedlist` | iOS shared infinite-scroll list (PagedList) | 100,000 rows in a 300-row window, scroll x load matrix | no |
 | `launch` | launch | default session | no |
 | `launch-background` | launch | default session | no |
 | `launch-bare` | launch | empty | no |
@@ -233,6 +234,7 @@ whether it fails on a number.
 | `ExtensionsMenuPerformanceTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextBrowserTests/ExtensionsMenuPerformanceTests.swift` | a display | yes: open and hover within a frame, calibrated to the host (`FrameBudgetCalibration`) |
 | `FolderNameIndexSpeedTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextFilesTests/FolderNameIndexSpeedTests.swift` | none | yes |
 | `HomeBackgroundLoadPerfTests` | `Packages/Shared/CmuxMessagesLab/Tests/MessagesLabHomeTests/HomeBackgroundLoadPerfTests.swift` | none | yes: frame under background load p95 < 4 ms, live-line store pass p95 < 2 ms |
+| `HomeChiefNamePassCostTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextHomeEngineTests/HomeChiefNamePassCostTests.swift` | none | yes: 0 bridge calls on an unchanged pass; 1,000 rows within 4× of 50 |
 | `HomeComposerPastePicturesCostTests` | `Packages/Shared/CmuxMessagesLab/Tests/MessagesLabHomeTests/HomeComposerPastePicturesCostTests.swift` | none | yes: a count |
 | `HomeComposerTypingLatencyTests` | `Packages/Shared/CmuxMessagesLab/Tests/MessagesLabHomeTests/HomeComposerTypingLatencyTests.swift` | none | yes |
 | `HomeListLoadPerfTests` | `cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileInstantPerfTests/HomeListLoadPerfTests.swift` | none | yes: five whole-list reads on one task allocate < 10 MB |
@@ -245,8 +247,10 @@ whether it fails on a number.
 | `KeyRouterBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/KeyRouterBench.swift` | `CMUX_BENCH` | no |
 | `LargeSessionChiefFacesPerfTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/LargeSessionChiefFacesPerfTests.swift` | none | yes: a large-session sidebar flush under `flushBound` |
 | `LayoutDragBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/LayoutDragBench.swift` | `CMUX_DRAG_BENCH` | no |
+| `LineTransportReaderBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextDaemonTests/LineTransportReaderBench.swift` | `CMUX_LINE_TRANSPORT_BENCH` | no |
 | `LinkSmoothnessBenchTests` | `cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/LinkSmoothnessBenchTests.swift` | none | yes |
 | `MachineWorkspaceResourceLookupBenchTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/MachineWorkspaceResourceLookupBenchTests.swift` | none | a lookup at 11,000 workspaces at most 4x one at 110 (#61663) |
+| `MacScreenHomeConstraintPassTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/MacScreenHomeConstraintPassTests.swift` | none | yes: resize and rebuild pass < 250 ms, quiet pass < 5 ms |
 | `MacScreenHomeManyHostsPerfTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/MacScreenHomeManyHostsPerfTests.swift` | none | none (prints build, presence and permission storm ms at 150 hosts, #67572) |
 | `MainTaskRecordBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextControlTests/MainTaskRecordBench.swift` | `CMUX_MAIN_TASK_RECORD_BENCH` | no |
 | `MobileBenchFlowsUITests` | `cmux-next-ios/UITests/MobileBenchFlowsUITests.swift` | `mobile-flows` harness | no |
@@ -258,6 +262,7 @@ whether it fails on a number.
 | `PaletteBenchmarkTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextPaletteTests/PaletteBenchmarkTests.swift` | none | median under 2× budget |
 | `PaneContentPolicyBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/PaneContentPolicyBench.swift` | `CMUX_PANE_BENCH` | no |
 | `PaneMotionBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/PaneMotionBench.swift` | `CMUX_PANE_BENCH` | layout p95 |
+| `ParkedConstraintEngineCostTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/ParkedConstraintEngineCostTests.swift` | none | no |
 | `PeerTurnEndCostBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/PeerTurnEndCostBench.swift` | `CMUX_PEER_TURN_END_BENCH` | no |
 | `PersonalSidebarOrderCostTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/PersonalSidebarOrderCostTests.swift` | none | no |
 | `PhoneViewBytesTests` | `Packages/Shared/CmuxVNCWebRTC/Tests/CmuxVNCWebRTCTests/PhoneViewBytesTests.swift` | `CMUX_VNC_PHONE_BYTES` | no |
@@ -306,6 +311,7 @@ A row whose path cell reads "pending <branch>" is a suite on an open branch: the
 
 | bench | on PR |
 |---|---|
+| `cmux-tui/crates/acpmux/benches/log_volume.rs` | no (by hand: log bytes and lines a minute, repeat limiter off and on) |
 | `cmux-tui/crates/acpmux/benches/v2.rs` | cmux-tui-spec checks that it emits its gate rows, without timing; timed after merge in cmux-next-quality-report |
 | `cmux-tui/crates/acpmux/benches/icount.rs` | no (baseline file kept beside it) |
 | `cmux-tui/crates/acpmux/benches/stderr_clean.rs` | no (by hand: harness stderr cleaning, ns per line) |
@@ -314,6 +320,7 @@ A row whose path cell reads "pending <branch>" is a suite on an open branch: the
 | `cmux-tui/crates/cmux-api-compat/benches/rex_parity.rs` | no |
 | `cmux-tui/crates/cmux-api-compat/benches/version_pin.rs` | no |
 | `cmux-tui/crates/cmux-launch-record/benches/read.rs` | no |
+| `cmux-tui/crates/cmux-palette-ranker/benches/rank.rs` | no (by hand: palette rank per keystroke, 2,000 commands, median of 400) |
 
 ## Web benches
 
@@ -356,6 +363,7 @@ and gates nothing. The rest run in the perf cron's web UI suite or by hand.
 | `webviews/bench/apps-catalog-*.bench.ts` | apps catalog | no |
 | `webviews/bench/glass-*.bench.ts` | glass surfaces | no |
 | `webviews/bench/agent-*.bench.ts` | agent pane idle, activity | no |
+| `webviews/bench/agent-activity-scrub-render.bench.tsx` | Agent Activity scrub step render | no |
 | `webviews/bench/host-line-shift*.bench.ts` | layout shift | no |
 | `webviews/bench/scroll-edges-idle.bench.ts` | idle frames | no |
 | `webviews/bench/idle-frame-sources.bench.ts` | idle frames | no |
