@@ -96,8 +96,8 @@ jobs:
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          app-id: ${{ vars.CMUX_BOT_APP_ID || vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-administration: read
           # Queue, job and capacity-snapshot reads use this App's quota.
           permission-actions: read
@@ -109,8 +109,8 @@ jobs:
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          app-id: ${{ vars.CMUX_BOT_APP_ID || vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-administration: read
           permission-actions: read
       - name: Pick the macOS pool
@@ -889,21 +889,10 @@ jobs:
           # A red macOS test step skips the simulator test step above, and with it the
           # simulator choice: the bench then picks its own, so its numbers never go missing.
           if [[ -z "$UDID" ]]; then
-            UDID="$(xcrun simctl list devices available -j | python3 -c '
-          import json, sys
-          devices = json.load(sys.stdin)["devices"]
-          found = sorted(
-              (runtime, device["udid"])
-              for runtime, items in devices.items()
-              if ".SimRuntime.iOS-26" in runtime
-              for device in items
-              if device["name"].startswith("iPhone")
-          )
-          print(found[-1][1] if found else "")
-          ')"
+            UDID="$(python3 -I ../../scripts/ci/ios_sim_udid.py)"
           fi
           if [[ -z "$UDID" ]]; then
-            echo "::error::no available iOS 26 iPhone simulator on this runner" >&2
+            echo "::error::no available iPhone simulator on this runner" >&2
             exit 1
           fi
           # The build/test split (scripts/ci/ios-kit-sim-mac-test.sh): with the pool build's products in this

@@ -51,6 +51,8 @@ pub const IDLE_BOUND_MS: u64 = 30_000;
 pub enum Signal {
     /// The app or the machine's chat became key / visible.
     Focus,
+    /// The person clicked or focused the chat composer.
+    ComposerFocus,
     /// A terminal on that machine opened.
     Terminal,
     /// The phone unlocked with that machine's chat in front.

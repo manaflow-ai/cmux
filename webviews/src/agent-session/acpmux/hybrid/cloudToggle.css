@@ -101,7 +101,7 @@
   content: "";
   position: absolute;
   inset: -4px;
-  border-radius: 999px;
+  border-radius: var(--ds-radius-full, 999px);
   background: conic-gradient(
     from 200deg,
     var(--acpmux-hybrid-1),
@@ -234,7 +234,7 @@
   padding: var(--grid-half-step);
   gap: var(--grid-half-step);
   border-radius: var(--ds-radius-control, 8px);
-  background: color-mix(in srgb, var(--agent-text) 6%, transparent);
+  background: var(--ds-surface-inset); /* the segmented track: a filled secondary control */
 }
 .acpmux-machine-place-seg[data-look="stacked"] {
   display: grid;
@@ -259,7 +259,7 @@
   color: var(--agent-text);
 }
 .acpmux-machine-place-segbtn[data-on="true"] {
-  background: color-mix(in srgb, var(--agent-text) 12%, transparent);
+  background: var(--ds-color-selection); /* the checked segment */
   color: var(--agent-text);
 }
 .acpmux-machine-place-segbtn:focus-visible {
@@ -279,7 +279,7 @@
   flex: none;
   width: 6px;
   aspect-ratio: 1;
-  border-radius: 999px;
+  border-radius: var(--ds-radius-full, 999px);
   background: linear-gradient(135deg, var(--acpmux-hybrid-1), var(--acpmux-hybrid-4), var(--acpmux-hybrid-5));
 }
 .acpmux-hybrid-word {
@@ -360,7 +360,7 @@
   inset-inline-end: 0;
   width: 5px;
   aspect-ratio: 1;
-  border-radius: 999px;
+  border-radius: var(--ds-radius-full, 999px);
   background: var(--agent-warning);
   box-shadow: 0 0 0 1.5px var(--agent-page-bg, transparent);
   pointer-events: none;
