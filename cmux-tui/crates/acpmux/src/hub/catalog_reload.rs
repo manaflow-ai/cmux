@@ -104,8 +104,6 @@ impl Hub {
                 remote_pipe,
                 lane_gh_broker,
                 lane_gh_carrier,
-                model_relay_home,
-                model_relay_serve,
                 direct_port,
                 iroh_direct,
                 notify_command,
@@ -211,11 +209,6 @@ impl Hub {
             // The daemon starts the carrier forward once, at its start (`server/machine_enroll.rs`);
             // a restart applies a change.
             current.lane_gh_carrier = lane_gh_carrier;
-            // The daemon starts the model relay forward once, at its start
-            // (`server/machine_enroll.rs`); a restart applies a change.
-            current.model_relay_home = model_relay_home;
-            // The next relay stream reads it (`hub_carrier_model_relay.rs`).
-            current.model_relay_serve = model_relay_serve;
             // The carrier binds its direct port at its start (`hub_carrier_direct.rs`); a
             // restart applies a change.
             current.direct_port = direct_port;

@@ -296,13 +296,6 @@ async fn start_carrier(hub: &Arc<Hub>, carrier: Option<std::net::SocketAddr>) {
                 crate::cli::host_broker_forward::held_socket_path(),
             );
         }
-        // The home-machine model relay, off unless `modelRelayHome` names the home: Gemini's
-        // model calls over the carrier this join keeps (`model_relay_forward.rs`), once per daemon.
-        if hub.hub_carrier_serve.lock_or_recover().is_some()
-            && let Some(home) = hub.config.read().await.model_relay_home.clone()
-        {
-            crate::model_relay_forward::hold(hub, &home);
-        }
     }
     // A joined machine whose build left the carrier out says so: the app's and the packages'
     // acpmux once shipped without it and logged nothing (scripts/ci/acpmux-build-features.sh).

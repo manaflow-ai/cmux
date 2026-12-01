@@ -1811,20 +1811,6 @@ pub struct Config {
     /// changes. Set with `acpmux config --set lane_gh_carrier=OWNER[,OWNER...]`; a restart applies it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lane_gh_carrier: Option<Vec<String>>,
-    /// `modelRelayHome`: the person's home machine (its name in the hub's address book), whose
-    /// own Gemini sign-in this machine's Gemini uses: a Gemini launch here with no key or sign-in
-    /// of its own sends its model calls through a loopback forward this daemon holds
-    /// (`model_relay_forward.rs`) to that machine, which makes them (`model_relay.rs`). Unset
-    /// (the default): nothing changes. Set with `acpmux config --set model_relay_home=MACHINE`;
-    /// a restart applies it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model_relay_home: Option<String>,
-    /// `modelRelayServe`: this machine is the person's home machine: it makes Gemini calls for
-    /// the same person's other machines with the sign-in that lives here
-    /// (`hub_carrier_model_relay.rs`). Unset or false (the default): it relays for no one. Set
-    /// with `acpmux config --set model_relay_serve=on`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model_relay_serve: Option<bool>,
     /// `directPort`: the TCP port of this machine's direct carrier path (Weft move 2,
     /// `hub_carrier_direct.rs`). Set, the carrier also listens on it and dials the person's other
     /// machines on it first when their name resolves to a private address (one GCP region's VPC),

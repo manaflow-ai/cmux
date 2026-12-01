@@ -82,36 +82,6 @@ impl Config {
         }
         if matches!(
             key.trim().replace('-', "_").to_ascii_lowercase().as_str(),
-            "model_relay_home" | "modelrelayhome"
-        ) {
-            let value = value.trim();
-            self.model_relay_home = match value.to_ascii_lowercase().as_str() {
-                "" | "none" | "clear" | "off" | "default" => None,
-                _ if value.len() <= 128
-                    && value
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-')) =>
-                {
-                    Some(value.to_owned())
-                }
-                _ => anyhow::bail!("model_relay_home takes one machine name (or none)"),
-            };
-            return Ok(());
-        }
-        if matches!(
-            key.trim().replace('-', "_").to_ascii_lowercase().as_str(),
-            "model_relay_serve" | "modelrelayserve"
-        ) {
-            self.model_relay_serve = match value.trim().to_ascii_lowercase().as_str() {
-                "true" | "on" | "1" => Some(true),
-                "false" | "off" | "0" => Some(false),
-                "" | "none" | "clear" | "default" => None,
-                _ => anyhow::bail!("model_relay_serve must be on or off"),
-            };
-            return Ok(());
-        }
-        if matches!(
-            key.trim().replace('-', "_").to_ascii_lowercase().as_str(),
             "direct_port" | "directport"
         ) {
             self.direct_port = match value.trim().to_ascii_lowercase().as_str() {

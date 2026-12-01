@@ -228,12 +228,9 @@ pub mod hub;
 /// The live stream to one's own machines through the platform's relay (`hub_carrier.rs`).
 #[cfg(feature = "hub-carrier")]
 pub mod hub_carrier;
-/// The home machine's end of the model relay (`model_relay.rs`).
+/// The home-machine token broker (`home_token.rs`).
 #[cfg(feature = "hub-carrier")]
-pub mod model_relay;
-/// The other machine's loopback forward to its home machine's model relay.
-#[cfg(feature = "hub-carrier")]
-pub mod model_relay_forward;
+pub mod home_token;
 /// The process that holds the far end of each held pipe past a daemon restart (`hub_carrier_pipe_host.rs`).
 #[cfg(all(unix, feature = "hub-carrier"))]
 pub mod hub_carrier_pipe_host;
