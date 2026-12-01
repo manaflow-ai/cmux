@@ -230,23 +230,38 @@ class ShimPace(unittest.TestCase):
     def sleeps(self) -> list[int]:
         return [int(x) for x in self.slept.read_text().split()] if self.slept.exists() else []
 
-    def test_ahead_of_pace_sleeps_at_most_120_s_and_says_so(self) -> None:
-        # 10 minutes in, the line allows 5000 * (0.04 + 0.96 / 6) = 1000; 3000 used is 25 minutes ahead.
-        done = self.step("gh api repos/o/r/pulls/1", extra_env=self.pool(3000, 600))
+    def test_ahead_of_pace_sleeps_to_the_line_and_says_so(self) -> None:
+        # 10 minutes in, the line allows 5000 * (0.04 + 0.96 / 6) = 1000; 1100 used is 75 s ahead (80 a minute).
+        done = self.step("gh api repos/o/r/pulls/1", extra_env=self.pool(1100, 600))
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(done.stdout.strip(), "ok")
-        self.assertEqual(self.sleeps(), [120])
+        (slept,) = self.sleeps()
+        self.assertTrue(74 <= slept <= 120, slept)  # 75 s plus 0-30 s of jitter, at most 120
         pending = self.temp / "api-call-log" / "pending.log"
         text = done.stderr + (pending.read_text() if pending.exists() else "")
         self.assertIn("job-token-pace: gh-shim", text)
-        # allowed is 1000 at exactly 10 minutes in, and the line rises 80 a minute (1.33 a second), so the
-        # seconds between building the pool and the shim's read move it either way (main ran 1001, 2026-11-30
-        # 18:24Z, and red-autofix blamed #69882 for it). Pin what the shim owes: ahead is used - allowed.
-        m = re.search(r"used=3000 allowed=(\d+) ahead=(\d+) waited=120 workflow=wf job=job", text)
+        # allowed is 1000 at exactly 10 minutes in, and the line rises 1.33 a second, so pin what the shim owes:
+        # ahead is used - allowed (main ran 1001 once, 2026-11-30 18:24Z).
+        m = re.search(r"used=1100 allowed=(\d+) ahead=(\d+) waited=\d+ workflow=wf job=job", text)
         self.assertIsNotNone(m, text)
         allowed, ahead = int(m.group(1)), int(m.group(2))
         self.assertTrue(990 <= allowed <= 1010, text)
-        self.assertEqual(allowed + ahead, 3000, text)
+        self.assertEqual(allowed + ahead, 1100, text)
+
+    def test_far_ahead_of_pace_does_not_hold_the_runner(self) -> None:
+        # 3000 used 10 minutes in is 25 minutes off the line: 120 s cannot reach it, so the call goes now
+        # (12-01 09-12Z: resolve and post jobs slept 120 s per call 13-23 minutes off, then met the rate limit anyway).
+        done = self.step("gh api repos/o/r/pulls/1", extra_env=self.pool(3000, 600))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.strip(), "ok")
+        self.assertEqual(self.sleeps(), [])
+
+    def test_the_reset_inside_120_s_is_waited_for(self) -> None:
+        # Spent with the reset 60 s off: the wait reaches it, so the call does not meet a 403.
+        env = self.pool(5000, 3540)
+        self.step("gh api repos/o/r/pulls/1 >/dev/null", extra_env=env)
+        (slept,) = self.sleeps()
+        self.assertTrue(59 <= slept <= 91, slept)
 
     def test_on_pace_does_not_sleep(self) -> None:
         done = self.step("gh pr view 1", extra_env=self.pool(900, 600))
@@ -261,17 +276,18 @@ class ShimPace(unittest.TestCase):
         self.assertEqual(len(self.probes.read_text().split()), 2)
 
     def test_a_job_waits_600_s_at_most(self) -> None:
-        env = self.pool(4000, 600)
+        env = self.pool(1100, 600)
         state = self.temp / "api-call-log"
         done = self.step("gh api repos/o/r/pulls/1 >/dev/null", extra_env=env)
         self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(len(self.sleeps()), 1)
         mark = next(state.glob("pace-*"))
-        mark.write_text("0 0 550\n")  # 550 s already spent by this job
-        done = self.step("gh api repos/o/r/pulls/2 >/dev/null", extra_env=env)
-        self.assertEqual(self.sleeps(), [120, 50])
+        mark.write_text("0 0 550\n")  # 550 s already spent: 50 s left cannot reach a line 75 s off
+        self.step("gh api repos/o/r/pulls/2 >/dev/null", extra_env=env)
+        self.assertEqual(len(self.sleeps()), 1)
         mark.write_text("0 0 600\n")
         self.step("gh api repos/o/r/pulls/3 >/dev/null", extra_env=env)
-        self.assertEqual(self.sleeps(), [120, 50])
+        self.assertEqual(len(self.sleeps()), 1)
 
     def test_graphql_and_off_do_not_ask(self) -> None:
         env = self.pool(4000, 600)
@@ -293,11 +309,12 @@ class ShimPace(unittest.TestCase):
         self.assertEqual(len(self.probes.read_text().split()), 1)
 
     def test_a_bulk_caller_is_paced_from_its_41st_call(self) -> None:
-        env = self.pool(4000, 600)
+        # 1100 used 10 minutes in is 75 s off the line: reachable, so the 41st call waits for it.
+        env = self.pool(1100, 600)
         del env["API_CALL_LOG_PACE_FROM"]
         done = self.step("for i in $(seq 1 41); do gh api repos/o/r/pulls/$i >/dev/null; done", extra_env=env)
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual(self.sleeps(), [120])
+        self.assertEqual(len(self.sleeps()), 1)
 
     def test_a_pre_threshold_state_file_still_reads(self) -> None:
         # A job mid-run when the shim changes has the old three-field mark: it counts from zero, never breaks.
