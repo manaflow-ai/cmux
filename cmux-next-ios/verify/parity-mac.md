@@ -956,3 +956,9 @@ or the relay. States here are from the live run in this batch's proof report. Ri
 | Pre-claim spare login receipt from the Mac Keychain (`CloudSpareWarm`, Rust `spare_warm`) | — | — | not from a phone | Reuses the Mac-owned credential transfer; the phone cannot read the Mac Keychain or initiate local credential-copy commands (SECURITY.md, Remote CLI relay). No new phone operation. |
 
 | Terminal scrollback after process replacement | terminal output store snapshot replay, respawn seed | The respawned terminal is seeded with every row the lost terminal's scrollback held (snapshot plus tail, rebuilt at the terminal's own scrollback limit; a seed over the replay budget keeps its newest rows instead of being dropped), above the existing restart marker line, so scrolling and terminal-find reach rows written before the restart | parity by daemon projection | The seed is the daemon terminal's history, which Mac and iOS mirrors both read; bounded by the terminal's scrollback limit and the 15 MiB replay budget. |
+
+## Sheet styling (2026-12-01)
+
+| Mac action | Mac sends | Phone | State | Notes |
+|---|---|---|---|---|
+| Edit cloud environment sheet drawn as a settings list: title-size heading, the name and the four sections as grouped rows (value on the right, chevron), standard Cancel/Save with key hints (`webviews/src/pages/cloud/EnvironmentSheet.tsx`, design/design-language.md "Sheets and settings lists") | no change (`cloud.environment.*`) | none | exception: styling only | A restyle of an existing Mac sheet with no new action. The phone has no Cloud environment editor to match yet; when it gets one it takes the native grouped `List` (inset grouped, value on the trailing side, disclosure chevron), which is what this sheet now follows. |
