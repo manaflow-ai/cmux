@@ -156,7 +156,8 @@ pub fn plan_release(req: &ReleaseReq) -> ReleasePlan {
             })
             .map(|p| p.key.as_str())
             .collect();
-        eligible[eligible.len().saturating_sub(req.warm_hidden)..].iter().copied().collect()
+        let skip = eligible.len().saturating_sub(req.warm_hidden);
+        eligible.into_iter().skip(skip).collect()
     };
     let mut plan = ReleasePlan { release: Vec::new(), clear_retry: Vec::new(), next: None };
     for page in due {
