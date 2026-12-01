@@ -148,6 +148,7 @@ HEAVY_SCENES = {
     "density-overlay": "cmux-ui-settings",  # CmuxNextSettingsWindow: DensityOverlayPlaygroundWindow
     "env-secrets": "cmux-ui-cloud",  # CmuxNextCloudUI: EnvSecretsPlayground
     "action-menus": "cmux-ui-actions",  # CmuxNextActions: ActionsUiScene
+    "menu-bar": "cmux-ui-actions",  # CmuxNextActions: MenuBarUiScene
     "accounts-section": "cmux-ui-accounts",  # CmuxNextAccounts: AccountsUiScene
 }
 HEAVY_HOST_SOURCES = {
@@ -158,7 +159,7 @@ HEAVY_HOST_SOURCES = {
     "UiLayoutHost": ("layout-columns",),
     "UiSettingsHost": ("density-overlay",),
     "UiCloudHost": ("env-secrets",),
-    "UiActionsHost": ("action-menus",),
+    "UiActionsHost": ("action-menus", "menu-bar"),
     "UiAccountsHost": ("accounts-section",),
 }
 ALL_SWIFT_SCENES = SHELL_SCENES + tuple(HEAVY_SCENES)
@@ -175,7 +176,7 @@ SWIFT_SCENES = {
     "CmuxNextLayout": ("layout-columns",),
     "CmuxNextSettingsWindow": ("density-overlay",),
     "CmuxNextCloudUI": ("env-secrets",),
-    "CmuxNextActions": ("action-menus",),
+    "CmuxNextActions": ("action-menus", "menu-bar"),
     "CmuxNextAccounts": ("accounts-section",),
 }
 # A Swift module whose screen is a bundled web page (build-web-bundles.sh copies webviews/ into its Resources): the
