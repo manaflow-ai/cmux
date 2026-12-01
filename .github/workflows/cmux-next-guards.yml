@@ -1860,11 +1860,16 @@ jobs:
         if: steps.touched.outputs.runtime_only_caps == 'true'
         timeout-minutes: 3
         run: |
-          # The sparse checkout holds only the workflows and the lints: add what the test reads (every cmux-tui crate's
-          # Rust sources for the capability constants, the app's list, RUNTIME_ONLY), from the commits already fetched.
-          git sparse-checkout add /cmux-tui/crates/ /plans/cmux-next/daemon-capabilities.json \
-            /scripts/cmux-next/daemon_capability_needs.py /tests/test_cmux_next_static_capability_runtime_only.py
-          python3 tests/test_cmux_next_static_capability_runtime_only.py
+          # The checkout holds only the workflows and the lints (and `git sparse-checkout add` refuses it: "no
+          # sparse-checkout to add to"): copy what the test reads out of HEAD (every cmux-tui crate's Rust sources for
+          # the capability constants, the app's list, RUNTIME_ONLY) and run it there; the test finds its root from its
+          # own path.
+          tree="$RUNNER_TEMP/runtime-only-caps"
+          rm -rf "$tree" && mkdir -p "$tree"
+          git archive HEAD cmux-tui/crates plans/cmux-next/daemon-capabilities.json \
+            scripts/cmux-next/daemon_capability_needs.py tests/test_cmux_next_static_capability_runtime_only.py \
+            | tar -x -C "$tree"
+          python3 "$tree/tests/test_cmux_next_static_capability_runtime_only.py"
 
       - name: Each Cargo.lock names its workspace crates at their Cargo.toml versions (a change to a manifest or lock)
         if: steps.touched.outputs.cargo_lock == 'changed' || steps.touched.outputs.cargo_lock == 'all'
