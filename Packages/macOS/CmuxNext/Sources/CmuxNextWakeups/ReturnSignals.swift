@@ -20,7 +20,7 @@ public struct ReturnSignals {
     public init() {}
     @MainActor
     public static func stream() -> AsyncStream<ReturnSignal> {
-        AsyncStream { continuation in
+        AsyncStream(bufferingPolicy: .bufferingNewest(4)) { continuation in
             let activated = Task { @MainActor in
                 for await _ in NotificationCenter.default.notifications(named: NSApplication.didBecomeActiveNotification) {
                     continuation.yield(.appActivated)
