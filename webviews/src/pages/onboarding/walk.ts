@@ -8,6 +8,7 @@
 // No pick flips a default by itself: each row opens on what the settings hold (the shipped value on a
 // new Mac), and Tidy is off unless the person already has it.
 import type { MakeItYoursState } from "./ops";
+import type { WalkTraits } from "./walkLook";
 
 export type WalkValue = string | number | boolean | null;
 /** Settings by dotted path; null (or absent): unset, the shipped default. */
@@ -33,6 +34,18 @@ export const WALK_PATHS = {
   archive: "agents.chats.archiveInactive",
   autoArchive: "workspaces.autoArchive.style",
   settle: "sidebar.settleFinished",
+  finishSound: "agentPane.display.finishSound",
+  computerUse: "computerUse.mode",
+  sendPop: "agentPane.display.sendPop",
+  sendScrollsToTop: "agentPane.display.sendScrollsToTop",
+  composerLook: "agentPane.composerLook",
+  emptyComposer: "agentPane.emptyChatComposerPosition",
+  presentation: "agentPane.display.presentation",
+  groupBy: "sidebar.groupBy",
+  sidebarDensity: "sidebar.density",
+  timestamps: "sidebar.showTimestamps",
+  drawnMenus: "sidebar.drawnMenus",
+  rowDirectory: "sidebar.workspaceRow.directory",
 } as const;
 const P = WALK_PATHS;
 
@@ -52,6 +65,18 @@ const SHIPPED: WalkValues = {
   [P.archive]: "never",
   [P.autoArchive]: "manual",
   [P.settle]: false,
+  [P.finishSound]: false,
+  [P.computerUse]: "fullAccess",
+  [P.sendPop]: false,
+  [P.sendScrollsToTop]: false,
+  [P.composerLook]: "auto",
+  [P.emptyComposer]: "bottom",
+  [P.presentation]: "transcript",
+  [P.groupBy]: "none",
+  [P.sidebarDensity]: "compact",
+  [P.timestamps]: false,
+  [P.drawnMenus]: false,
+  [P.rowDirectory]: false,
 };
 
 /** The step's settings now, by dotted path: its own choices and the host's `walk` values. */
@@ -84,7 +109,7 @@ function diff(targets: WalkValues, current: WalkValues): WalkWrite[] {
 
 // MARK: Look bundles
 
-export type WalkBundleId = "house" | "glasshouse" | "twoToneStudio" | "quietSolid" | "denseOperator";
+export type WalkBundleId = "house" | "codex" | "glasshouse" | "studio" | "quietSolid" | "denseOperator";
 
 export interface WalkBundleDef {
   id: WalkBundleId;
@@ -93,15 +118,33 @@ export interface WalkBundleDef {
   lineKey: string;
   /** What the one write sets; every other bundle path goes back to its opening value. */
   sets: WalkValues;
-  /** How its miniature draws (walkArms.tsx `Miniature`). */
-  traits: { glass?: boolean; twoTone?: boolean; solid?: boolean; dense?: boolean };
+  /** How its miniature draws (walkLook.tsx `Miniature`). */
+  traits: WalkTraits;
+  /** The one look we root for: its tile wears an "Our pick" badge. It is not preselected. */
+  pick?: true;
 }
 
 const K = "onboarding.makeItYours.bundle.";
 
-/** The five look tiles, House (what the person has) first. */
+/** The six look tiles, House (what the person has) first. Codex and Studio are the app looks: each
+ * sets the settings of its whole look in examples/looks (codex/profile, studio) that ship in the app,
+ * without the theme files and add-ons a full install brings. Studio is our pick. */
 export const LOOK_BUNDLES: readonly WalkBundleDef[] = [
   { id: "house", nameKey: `${K}house`, lineKey: `${K}house.line`, sets: {}, traits: {} },
+  {
+    id: "codex",
+    nameKey: `${K}codex`,
+    lineKey: `${K}codex.line`,
+    sets: {
+      [P.presentation]: "messages",
+      [P.composerLook]: "studio",
+      [P.groupBy]: "folder",
+      [P.sidebarDensity]: "comfortable",
+      [P.timestamps]: true,
+      [P.density]: "comfortable",
+    },
+    traits: { messages: true, round: true },
+  },
   {
     id: "glasshouse",
     nameKey: `${K}glasshouse`,
@@ -110,11 +153,22 @@ export const LOOK_BUNDLES: readonly WalkBundleDef[] = [
     traits: { glass: true },
   },
   {
-    id: "twoToneStudio",
-    nameKey: `${K}twoTone`,
-    lineKey: `${K}twoTone.line`,
-    sets: { [P.twoTone]: "auto", [P.background]: null },
-    traits: { twoTone: true },
+    id: "studio",
+    nameKey: `${K}studio`,
+    lineKey: `${K}studio.line`,
+    sets: {
+      [P.twoTone]: "auto",
+      [P.background]: null,
+      [P.composerLook]: "studio",
+      [P.emptyComposer]: "center",
+      [P.groupBy]: "folder",
+      [P.sidebarDensity]: "comfortable",
+      [P.timestamps]: true,
+      [P.drawnMenus]: true,
+      [P.rowDirectory]: true,
+    },
+    traits: { twoTone: true, round: true, centered: true },
+    pick: true,
   },
   {
     id: "quietSolid",
@@ -193,6 +247,39 @@ export function permissionWrites(value: WalkPermission, opened: WalkValues, curr
   return diff({ [P.permission]: resolve(opened, P.permission, value) }, current);
 }
 
+// MARK: Trust: Computer Use (cmux#56827)
+
+/** `computerUse.mode`'s values, Settings' order (most open first). */
+export type WalkComputerUse = "fullAccess" | "approvedApps" | "askEveryTime" | "lookOnly" | "off";
+export const COMPUTER_USE_MODES: readonly WalkComputerUse[] = [
+  "fullAccess",
+  "approvedApps",
+  "askEveryTime",
+  "lookOnly",
+  "off",
+];
+
+export function computerUse(current: WalkValues): WalkComputerUse {
+  const value = effective(current, P.computerUse);
+  return COMPUTER_USE_MODES.includes(value as WalkComputerUse) ? (value as WalkComputerUse) : "fullAccess";
+}
+
+export function computerUseWrites(value: WalkComputerUse, opened: WalkValues, current: WalkValues): WalkWrite[] {
+  return diff({ [P.computerUse]: resolve(opened, P.computerUse, value) }, current);
+}
+
+// MARK: Noise: the chime when an agent finishes (cmux#56827), a switch of its own
+
+export function finishSoundOn(current: WalkValues): boolean {
+  return effective(current, P.finishSound) === true;
+}
+
+/** On writes true; off puts back the opening value (unset when that was on too). */
+export function finishSoundWrites(on: boolean, opened: WalkValues, current: WalkValues): WalkWrite[] {
+  const target = on ? true : finishSoundOn(opened) ? null : (opened[P.finishSound] ?? null);
+  return diff({ [P.finishSound]: target }, current);
+}
+
 // MARK: Noise: banners and sound as one three-way row
 
 export type WalkNoise = "quiet" | "banners" | "bannersSound";
@@ -217,8 +304,70 @@ export function noiseWrites(value: WalkNoise, opened: WalkValues, current: WalkV
   return diff(targets, current);
 }
 
+// MARK: Chat feel: how a sent prompt arrives (design: "Send pop (chat feel)")
+
+/** Pinned (`top`): the sent prompt scrolls to the top with room below for the reply (cmux#56827, Leo:
+ * "sent message scrolls to top"), over agentPane.display.sendScrollsToTop; it keeps the pop as opened. */
+export type WalkChatFeel = "instant" | "pop" | "top";
+export const CHAT_FEELS: readonly WalkChatFeel[] = ["instant", "pop", "top"];
+
+export function chatFeel(current: WalkValues): WalkChatFeel {
+  if (effective(current, P.sendScrollsToTop) === true) return "top";
+  return effective(current, P.sendPop) === true ? "pop" : "instant";
+}
+
+export function chatFeelWrites(value: WalkChatFeel, opened: WalkValues, current: WalkValues): WalkWrite[] {
+  const pop = value === "top" ? (opened[P.sendPop] ?? null) : resolve(opened, P.sendPop, value === "pop");
+  return diff(
+    { [P.sendPop]: pop, [P.sendScrollsToTop]: resolve(opened, P.sendScrollsToTop, value === "top") },
+    current,
+  );
+}
+
 // MARK: The screens
 
 /** The walk's four screens, in order: look bundles first (hq RFD 0057). */
 export type MakeItYoursScreen = "look" | "work" | "trust" | "tune";
 export const MAKE_IT_YOURS_SCREENS: readonly MakeItYoursScreen[] = ["look", "work", "trust", "tune"];
+
+// MARK: Undo and Redo (cmux#56827)
+
+/** The step ops whose clicks the walk's Undo puts back: every row on the four screens. */
+export const UNDOABLE_OPS: ReadonlySet<string> = new Set([
+  "cmux.onboarding.makeItYours.walk",
+  "cmux.onboarding.makeItYours.workStyle",
+  "cmux.onboarding.makeItYours.density",
+  "cmux.onboarding.makeItYours.background",
+  "cmux.onboarding.makeItYours.opacity",
+  "cmux.onboarding.makeItYours.material",
+]);
+
+/** What takes `current` back to `target`, the settings before a click: the work style as its own op
+ * (the host reads the first chat from it), every other path as one walk write. */
+export function restoreWrites(
+  target: WalkValues,
+  current: WalkValues,
+): { workStyle: "gui" | "terminal" | null; writes: WalkWrite[] } {
+  const writes = diff(
+    Object.fromEntries(
+      Object.values(P)
+        .filter((path) => path !== P.template)
+        .map((path) => [path, target[path] ?? null]),
+    ),
+    current,
+  );
+  const workStyle =
+    effective(target, P.template) === effective(current, P.template)
+      ? null
+      : target[P.template] === "terminal"
+        ? "terminal"
+        : "gui";
+  return { workStyle, writes };
+}
+
+/** The walk's history: the settings before each click, and the ones Undo stepped back from. */
+export interface WalkHistory {
+  past: WalkValues[];
+  future: WalkValues[];
+}
+export const EMPTY_HISTORY: WalkHistory = { past: [], future: [] };
