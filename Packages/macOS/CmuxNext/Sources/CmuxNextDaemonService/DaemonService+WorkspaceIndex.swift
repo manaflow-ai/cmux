@@ -1,4 +1,4 @@
-import CmuxNextDaemon
+public import CmuxNextDaemon
 
 extension Sequence where Element == DaemonService {
     /// Every workspace these daemons list, by `WorkspaceModel.id`, with the first daemon (in sequence order) that lists
