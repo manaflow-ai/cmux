@@ -991,6 +991,19 @@ fn start(
     // command), never its name. Only the native engine with the API
     // compactor runs without acpmux.
     let uses_acpmux = !(engine_choice.as_deref() == Some("native") && route == CompactRoute::Api);
+    // The Chief drives the cmux engine when the app gave it one
+    // (engine_port::discovery); else acpmux, while it still ships.
+    let engine_source = crate::engine_port::discovery::Source::wanted()
+        .then(crate::engine_port::Source::from_env)
+        .flatten();
+    if crate::engine_port::discovery::Source::wanted() && engine_source.is_none() {
+        return Err(format!(
+            "{}=engine, but no engine endpoint is configured ({} or $CMUX_CHIEF_HOME/state/{})",
+            crate::engine_port::discovery::PORT_ENV,
+            crate::engine_port::discovery::ENDPOINT_FILE_ENV,
+            crate::engine_port::discovery::ENDPOINT_FILE_NAME,
+        ));
+    }
     let mut families = BTreeMap::new();
     let mut profiles_by_name: BTreeMap<String, String> = BTreeMap::new();
     // The open-source brains (brain_home.rs): each one's state, and its home written for an
@@ -1000,8 +1013,13 @@ fn start(
     // each harness is found by kind and command, and a refused one leaves
     // the host up with each of its sessions refused in the chat.
     let (family, compactor_family, sub_family, profiles) = if uses_acpmux {
-        let answer = crate::acpmux::query_harnesses(&acpmux_socket, &|line: &str| log(line))
-            .map_err(|e| format!("reading acpmux's harnesses: {e}"))?;
+        // The cmux engine's agents (engine_port), or acpmux's harnesses.
+        let answer = match &engine_source {
+            Some(source) => crate::engine_port::query_catalog(source)
+                .map_err(|e| format!("reading the cmux engine's agents: {e}"))?,
+            None => crate::acpmux::query_harnesses(&acpmux_socket, &|line: &str| log(line))
+                .map_err(|e| format!("reading acpmux's harnesses: {e}"))?,
+        };
         let plan = |name: &str, role: &str| {
             let plan = crate::harness_gate::plan(&answer, name);
             match &plan.admitted {
@@ -1405,11 +1423,29 @@ fn start(
             })
             .ok()
         });
-    let agents = Acpmux::new(acpmux_socket.clone(), preset, required);
+    // The agent port: the cmux engine (engine_port) when the app runs one,
+    // else the home acpmux daemon with the Chief's presets.
+    let engine_port = engine_source
+        .clone()
+        .map(crate::engine_port::EnginePort::new);
+    let acpmux_agents = match &engine_port {
+        Some(port) => {
+            log(format!("agents: {}", port.describe()));
+            None
+        }
+        None => Some(Acpmux::new(acpmux_socket.clone(), preset, required)),
+    };
+    let agents: Arc<dyn AgentPort> = match (&engine_port, &acpmux_agents) {
+        (Some(port), _) => port.clone(),
+        (None, Some(port)) => port.clone(),
+        (None, None) => unreachable!("one agent port is always built"),
+    };
     // A Chief that moved here reaches the subagents its move handed to this
     // machine's default acpmux daemon (placed_agents.rs); the brain and the
-    // spawner use that port, the rest the home daemon's.
-    let placed = place_moved_subagents(home, &acpmux_socket, &agents, &tx);
+    // spawner use that port, the rest the home daemon's. Not on the engine.
+    let placed = acpmux_agents
+        .as_ref()
+        .and_then(|acpmux| place_moved_subagents(home, &acpmux_socket, acpmux, &tx));
     let reported_elsewhere = placed
         .as_ref()
         .map(|port| port.placed().clone())
@@ -1423,8 +1459,7 @@ fn start(
         let tx = tx.clone();
         let first_link = first_link.clone();
         let link_log: crate::brain::Log = Arc::new(|line: &str| log(line));
-        agents.spawn_link(
-            Arc::new(move |event| {
+        let sink: Arc<dyn Fn(AgentEvent) + Send + Sync> = Arc::new(move |event| {
                 let event = match &placed {
                     Some(port) => port.home_event(event),
                     None => event,
@@ -1437,9 +1472,12 @@ fn start(
                     first_link.1.notify_all();
                 }
                 let _ = tx.send(Input::from(event));
-            }),
-            link_log,
-        );
+            });
+        match (&engine_port, &acpmux_agents) {
+            (Some(port), _) => port.spawn_link(sink, link_log),
+            (None, Some(port)) => port.spawn_link(sink, link_log),
+            (None, None) => {}
+        }
     }
 
     // The describer of turn images (chief-done.md item 12) is the compactor's
