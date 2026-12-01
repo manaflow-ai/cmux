@@ -95,6 +95,44 @@ async fn websocket_without_or_with_a_wrong_token_is_refused() {
     assert_eq!(status(port, upgrade("wrong", &host, None)).await, 401);
 }
 
+#[tokio::test]
+async fn browser_app_token_is_scoped_to_its_upgrade_endpoint() {
+    let port = listener().await;
+    let host = format!("127.0.0.1:{port}");
+    let token = acpmux::ws_auth::browser_app_token(TOKEN);
+    let origin = format!("http://{host}");
+    assert_eq!(status(port, upgrade_at("app/ws", &token, &host, Some(&origin))).await, 101);
+    for wrong in ["", "wrong", TOKEN] {
+        assert_eq!(status(port, upgrade_at("app/ws", wrong, &host, None)).await, 401);
+    }
+    for path in ["", "ws", "app/", "app/ws/", "app/%77s"] {
+        assert_eq!(status(port, upgrade_at(path, &token, &host, None)).await, 401, "{path}");
+    }
+    let query = format!("app/ws?token={token}");
+    assert_eq!(status(port, upgrade_at(&query, "", &host, None)).await, 401);
+    assert_eq!(
+        status(port, upgrade_at("app/ws", &token, &host, Some("https://evil.example"))).await,
+        403,
+    );
+    assert_eq!(status(port, upgrade_at("app/ws", &token, "evil.example", None)).await, 403);
+    // The dashboard's original credential continues to work only on the legacy path.
+    assert_eq!(status(port, upgrade(TOKEN, &host, None)).await, 101);
+}
+
+#[tokio::test]
+async fn browser_app_subprotocol_never_echoes_its_capability() {
+    let port = listener().await;
+    let host = format!("127.0.0.1:{port}");
+    let token = acpmux::ws_auth::browser_app_token(TOKEN);
+    let offered = format!("acpmux.v1, acpmux.token.{token}");
+    let request = upgrade_offering(&host, &offered).replacen("GET / ", "GET /app/ws ", 1);
+    let head = response_head(port, request).await;
+    assert!(head.starts_with("HTTP/1.1 101"), "{head}");
+    assert!(head.to_ascii_lowercase().contains("sec-websocket-protocol: acpmux.v1\r\n"), "{head}");
+    assert!(!head.contains(&token), "{head}");
+    assert!(!head.contains(TOKEN), "{head}");
+}
+
 /// Send one raw request and return the whole response head.
 async fn response_head(port: u16, request: String) -> String {
     let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
@@ -222,6 +260,33 @@ async fn an_empty_token_never_starts_the_listener() {
     assert!(serve_ws(hub, listener, String::new()).await.is_err());
 }
 
+/// An upgrade request whose head reaches the listener in two parts (a client that writes its
+/// headers one by one, a slow link) is still an upgrade. The listener routed on the bytes it had
+/// at its first look: with only the request line and Host, it took the request for a page and
+/// answered `200` with the dashboard (a base red of `web_token_rotation`, whose client writes
+/// its head with several writes).
+#[tokio::test]
+async fn an_upgrade_whose_head_arrives_in_two_parts_upgrades() {
+    let port = listener().await;
+    let host = format!("127.0.0.1:{port}");
+    let request = upgrade(TOKEN, &host, None);
+    let (first, rest) = request.split_at(request.find("Upgrade:").unwrap());
+    let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    stream.set_nodelay(true).unwrap();
+    stream.write_all(first.as_bytes()).await.unwrap();
+    // The listener has the first part, which says nothing of an upgrade, before the rest leaves.
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    stream.write_all(rest.as_bytes()).await.unwrap();
+    let mut buf = vec![0u8; 1024];
+    let n = tokio::time::timeout(std::time::Duration::from_secs(5), stream.read(&mut buf))
+        .await
+        .expect("response")
+        .unwrap();
+    let head = String::from_utf8_lossy(&buf[..n]);
+    let status = head.split_whitespace().nth(1).unwrap_or_default().to_owned();
+    assert_eq!(status, "101", "{head}");
+}
+
 #[tokio::test]
 async fn a_head_larger_than_the_peek_window_is_refused() {
     let port = listener().await;
@@ -341,4 +406,20 @@ async fn a_partial_websocket_upgrade_is_closed_within_the_handshake_deadline() {
         .expect("the stalled handshake is bounded")
         .expect("the server closes the stalled handshake");
     assert_eq!(closed, 0, "a partial upgrade must not receive a protocol response");
+}
+
+/// The pane uses exactly the dashboard's listener policy, including its static assets.
+#[tokio::test]
+async fn app_assets_keep_the_listener_host_and_origin_policy() {
+    let port = listener().await;
+    let host = format!("127.0.0.1:{port}");
+    for path in ["app/", "app/index.html", "app/pane.js", "app/locales/en.js"] {
+        assert_eq!(status(port, page(path, &host, Some("https://evil.example"))).await, 403);
+        assert_eq!(status(port, page(path, "evil.example", None)).await, 403);
+    }
+    for path in ["app/../config.json", "app/%2e%2e/config.json", "app/chunks/../../secret.js"] {
+        assert_eq!(status(port, page(path, &host, None)).await, 404);
+    }
+    assert_eq!(status(port, page("app/__snapshot/chat.js", &host, None)).await, 200);
+    assert_eq!(status(port, page("health", &host, None)).await, 200);
 }

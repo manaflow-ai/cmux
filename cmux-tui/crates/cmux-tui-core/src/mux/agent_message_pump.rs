@@ -229,7 +229,8 @@ impl Mux {
     /// One claimed hand-over, outside the delivery lock, then its outcome
     /// under it; wakes the pump for the recipient's next message once done.
     fn hand_over(&self, session_id: &str, message: &Value, id: &str, recipient: &str) {
-        let handover = self.acp_prompt_message(message, recipient);
+        let handover =
+            (crate::server_hooks::server_hooks().acp_prompt_message)(self, message, recipient);
         let pumped = {
             let _delivering = self.agent_message_delivery_lock();
             let pumped = match self.queued_message(session_id, id, recipient) {
@@ -387,6 +388,26 @@ fn run(mux: &Weak<Mux>, woken: &Receiver<()>) {
 #[cfg(not(unix))]
 impl Mux {
     pub(crate) fn acp_prompt_message(&self, _message: &Value, _recipient: &str) -> Handover {
+        Handover::Unreachable
+    }
+
+    pub(crate) fn acp_prompt(
+        &self,
+        _session: &str,
+        _prompt_id: &str,
+        _text: String,
+        _meta: Value,
+    ) -> Handover {
+        Handover::Unreachable
+    }
+
+    pub(crate) fn acp_prompt_diff_comments(
+        &self,
+        _session: &str,
+        _prompt_id: &str,
+        _text: String,
+        _meta: Value,
+    ) -> Handover {
         Handover::Unreachable
     }
 

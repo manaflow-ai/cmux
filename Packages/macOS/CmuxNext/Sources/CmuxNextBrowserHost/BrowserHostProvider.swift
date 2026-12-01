@@ -80,9 +80,13 @@ public final class BrowserHostProvider {
 
     // Tab and access state sent on the current connection (`+Tabs`).
     @ObservationIgnored var latestTabs: [ProviderTab] = []
+    /// Where each tab of `latestTabs` is, by id (`readTabs(_:)` reads one tab with no walk of the list).
+    @ObservationIgnored var latestIndex: [String: Int] = [:]
     @ObservationIgnored var latestAccess: [String: ProviderTabAccess] = [:]
     @ObservationIgnored var announced: [String: ProviderTab] = [:]
     @ObservationIgnored var accessSent: [String: AccessKey] = [:]
+    /// Popups reported before the child's announce left, in report order (`reportTabCreated`).
+    @ObservationIgnored var createdWaiting: [(child: String, opener: String)] = []
     @ObservationIgnored var observation = 0
     @ObservationIgnored var calledTargets: Set<String> = []
     // CDP relays of the current connection (`+Relay`).
@@ -176,9 +180,12 @@ public final class BrowserHostProvider {
         }
     }
 
-    /// Re-reads the tab list (for state that is not observable: visibility,
-    /// a page created or released).
+    /// Re-reads the whole tab list: for a change that names no tab. A change that names its tabs uses `refreshTabs(_:)`.
     public func refreshTabs() { observeTabs() }
+
+    /// Re-reads the listed tabs `targetIDs` only (their state that is not observable: shown or hidden, the page
+    /// under the tab, an agent's extension grant). O(changed tabs): the push of every tab show and hide.
+    public func refreshTabs(_ targetIDs: Set<String>) { readTabs(targetIDs) }
 
     /// A person pressed a key or clicked in tab `targetID`: when the tab is
     /// leased, the host pauses the lease. Call only from the app's own event
@@ -188,6 +195,18 @@ public final class BrowserHostProvider {
     public func reportUserInput(event: NSEvent, synthetic: Bool = false, targetID: String) -> Bool {
         guard ProviderUserInput.pausesLease(event, synthetic: synthetic), leases[targetID] != nil, connection != nil else { return false }
         send(.userInput(targetID: targetID))
+        return true
+    }
+
+    /// A person's Take over, Hand back or Stop on tab `targetID` (the
+    /// shared lease action path: badge button, palette, menu). Sends
+    /// `lease.user`; the host applies it and answers with a `lease` frame.
+    /// False when the tab has no lease, the action does not apply to its
+    /// state, or the link is down. Never call it for agent input.
+    @discardableResult
+    public func requestLeaseAction(_ action: ProviderLeaseAction, targetID: String) -> Bool {
+        guard let lease = leases[targetID], action.applies(toWireState: lease.state), connection != nil else { return false }
+        send(.leaseUser(op: action.rawValue, targetID: targetID, actor: nil))
         return true
     }
 
@@ -274,6 +293,7 @@ public final class BrowserHostProvider {
         for targetID in Array(relays.keys) { endRelay(targetID) }
         announced = [:]
         accessSent = [:]
+        createdWaiting = []
         calledTargets = []
         let ended = leases.keys
         leases = [:]

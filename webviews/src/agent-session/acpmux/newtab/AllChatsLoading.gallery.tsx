@@ -1,7 +1,8 @@
 // l10n-allow-file: deterministic, public-safe gallery chat fixtures.
 import type { ComponentProps } from "react";
 import { componentEntry } from "../../../gallery/format";
-import type { AllChatsList, AllChatsPage } from "./AllChatsList";
+import type { AllChatsList } from "./AllChatsList";
+import type { AllChatsPage } from "./allChatsListModel";
 
 const props = { onOpen: () => undefined, now: 1_800_000_000_000 };
 const pending = () => new Promise<AllChatsPage>(() => {});
@@ -47,7 +48,7 @@ export default componentEntry<ComponentProps<typeof AllChatsList>>({
       props: { ...props, load: async () => ({ chats: [], ready: true }) },
     },
     failed: {
-      note: "A failed read keeps the existing error and Try again action.",
+      note: "A first read that keeps failing is asked again on its own; past the deadline one quiet line says the chats are still loading, with no button.",
       props: { ...props, load: async () => undefined },
     },
   },

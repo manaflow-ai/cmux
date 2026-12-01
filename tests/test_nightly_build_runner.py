@@ -20,6 +20,7 @@ import datetime as dt
 import gzip
 import io
 import json
+import re
 import os
 import itertools
 import sys
@@ -35,6 +36,15 @@ sys.path.insert(0, str(Path(__file__).parent))
 import nightly_build_runner as picker  # noqa: E402
 from test_ci_fork_runner_routing import parse_expression  # noqa: E402
 from test_nightly_trusted_routing import DOC, evaluate  # noqa: E402
+import workflow_jobs  # noqa: E402
+
+
+def runs_on_text(job: dict, name: str) -> str:
+    """The job's runs-on as its one cell; a matrix nothing resolves, or more than one cell, fails."""
+    cells = workflow_jobs.runs_on_cells(job)
+    if cells is None or len(cells) != 1:
+        raise AssertionError(f"{name}: runs-on does not resolve to one value: {cells!r}")
+    return cells[0]
 
 NOW = dt.datetime(2026, 10, 27, 6, 0, tzinfo=dt.timezone.utc)
 SIDE = "glaeda-side-std-xcode-26.6"
@@ -364,6 +374,27 @@ class NightlyOnlyBuilderRoute(unittest.TestCase):
                 self.assertEqual(picker.nightly_only_builder_route(label, plain, runners)[0], plain)
 
 
+    def test_the_idle_xl_builder_comes_first_and_never_waits(self) -> None:
+        builder, plain, xl = (picker.NIGHTLY_ONLY_BUILDER_LABEL, picker.NIGHTLY_ONLY_LABEL,
+                              picker.NIGHTLY_ONLY_XL_BUILDER_LABEL)
+
+        def runner(label: str, status: str = "online", busy: bool = False) -> dict:
+            return {"status": status, "busy": busy, "labels": [{"name": label}]}
+        self.assertEqual(picker.nightly_only_builder_route(builder, plain, [runner(builder), runner(xl)])[0], xl)
+        self.assertEqual(picker.nightly_only_builder_route(builder, plain, [runner(xl, busy=True), runner(xl)])[0], xl)
+        # Busy or offline xl builders fall to the M4 Pro builders, then the plain label, with no wait.
+        for xl_runner in (runner(xl, busy=True), runner(xl, "offline")):
+            with self.subTest(xl=xl_runner):
+                self.assertEqual(picker.nightly_only_builder_route(builder, plain, [xl_runner, runner(builder)])[0],
+                                 builder)
+                self.assertEqual(picker.nightly_only_builder_route(
+                    builder, plain, [xl_runner, runner(builder, busy=True)])[0], plain)
+        # The xl builder is offered only while the M4 Pro builder variable is the enrolled label (the switch).
+        for label in ("", "glaeda-unregistered"):
+            self.assertEqual(picker.nightly_only_builder_route(label, plain, [runner(xl)])[0], plain)
+        self.assertEqual(picker.nightly_only_builder_route(builder, plain, None)[0], plain)
+
+
 class BlacksmithRoute(unittest.TestCase):
     def test_the_moving_label_is_picked(self) -> None:
         self.assertEqual(picker.blacksmith_route(LARGE, snapshot({LARGE: 90}), NOW)[0], SMALL)
@@ -552,64 +583,6 @@ class Main(unittest.TestCase):
                             read_runners=lambda t, r: [runner(*BUILDER)])
         self.assertEqual(out, {"dedicated": DEDICATED})
 
-    def test_the_verify_mode_prints_owned_only_and_never_the_dedicated_builder(self) -> None:
-        fleet = [runner(*BUILDER), runner(SIDE)]
-        out = self.run_main({"DEDICATED_LABEL": DEDICATED}, argv=("verify",), read_runners=lambda t, r: fleet,
-                            read_snapshot=lambda t, r: snapshot({}))
-        self.assertEqual(out, {"owned": SIDE})
-        out = self.run_main({}, argv=("verify",), read_runners=lambda t, r: [runner(SIDE, busy=True)],
-                            read_snapshot=lambda t, r: snapshot({LARGE: 90}))
-        self.assertEqual(out, {"owned": ""})
-        # While every Blacksmith label is stalled, a busy owned pool is queued on instead: it frees within
-        # one build, and the rescue holds the job there until the Blacksmith label moves.
-        out = self.run_main({}, argv=("verify",), read_runners=lambda t, r: [runner(SIDE, busy=True)],
-                            read_snapshot=lambda t, r: snapshot({LARGE: 90, SMALL: 90}))
-        self.assertEqual(out, {"owned": SIDE})
-
-    def test_the_verify_mode_takes_the_all_nightly_reservation_without_a_runner_read(self) -> None:
-        # Run 41365440328: signer-dmg-image sat 809 s in glaeda's admission on a shared nightly slot mini
-        # ("1 of 14 units free"); the reservation's runners hold no shared capacity. Run 41400519218: the
-        # verify pick's live read got a 403 (routing-App budget spent) and both jobs waited 6-15 min on the
-        # shared pool. The reservation is taken with no read, even when every read would fail or show it busy.
-        plain = picker.NIGHTLY_ONLY_LABEL
-        reserved = {"GITHUB_REPOSITORY": "manaflow-ai/cmux", "NIGHTLY_ONLY_LABEL": plain}
-        calls: list[str] = []
-
-        def counted(token: str, repo: str):
-            calls.append("read")
-            raise OSError("HTTP 403: API rate limit exceeded for installation")
-        for env in (reserved, {**reserved, "UNREAD_OWNED_FALLBACK": "1"}, {**reserved, "ROUTE_TOKEN": ""}):
-            with self.subTest(env=env):
-                out = self.run_main(env, argv=("verify",), read_runners=counted, read_snapshot=counted)
-                self.assertEqual(out, {"owned": plain})
-        self.assertEqual(calls, [])
-        # A re-run, another ref, an unset or foreign label, or another repository keeps the old owned pick.
-        idle = [runner(plain), runner(plain), runner(SIDE)]
-        for env in ({**reserved, "GITHUB_RUN_ATTEMPT": "2"}, {**reserved, "GITHUB_REF": "refs/heads/main"},
-                    {**reserved, "GITHUB_EVENT_NAME": "schedule"}, {**reserved, "NIGHTLY_ONLY_LABEL": ""},
-                    {**reserved, "NIGHTLY_ONLY_LABEL": "glaeda-other"}, {"NIGHTLY_ONLY_LABEL": plain}):
-            with self.subTest(env=env):
-                out = self.run_main(env, argv=("verify",), read_runners=lambda t, r: idle,
-                                    read_snapshot=lambda t, r: snapshot({}))
-                self.assertEqual(out, {"owned": SIDE})
-
-    def test_the_verify_pick_reads_the_reservation_variable(self) -> None:
-        text = (Path(__file__).resolve().parents[1] / ".github/workflows/nightly.yml").read_text(encoding="utf-8")
-        step = text[text.index("- name: Pick an owned Mac for the verify jobs"):]
-        step = step[:step.index("nightly_build_runner.py verify")]
-        self.assertIn("NIGHTLY_ONLY_LABEL: ${{ vars.CI_NIGHTLY_ONLY_RUNNER }}", step)
-
-    def test_the_verify_mode_queues_unread_runners_on_the_owned_pool(self) -> None:
-        # Run 41335987427: every routing-App read got a 403 rate limit, and the verify jobs went blind to
-        # blacksmith-6vcpu-macos-26. A refused read is not "no owned runners": with the opt-in they queue on
-        # the first watched owned pool; without it they keep Blacksmith.
-        def broken(token: str, repo: str):
-            raise OSError("HTTP 403: API rate limit exceeded for installation")
-        out = self.run_main({"UNREAD_OWNED_FALLBACK": "1"}, argv=("verify",), read_runners=broken, read_snapshot=broken)
-        self.assertEqual(out, {"owned": SIDE})
-        out = self.run_main({}, argv=("verify",), read_runners=broken, read_snapshot=broken)
-        self.assertEqual(out, {"owned": ""})
-
     def test_every_blacksmith_label_stalled_queues_on_the_busy_owned_pool(self) -> None:
         # Run 40622241620 (2026-10-28): build-nightly-app waited 15 min on a stalled Blacksmith label
         # while the owned nightly slots took the next two tips.
@@ -702,11 +675,10 @@ class SharedWait(unittest.TestCase):
 
 
 class Workflow(unittest.TestCase):
-    def test_only_the_nightly_build_and_verify_picks_opt_into_the_unread_owned_fallback(self) -> None:
-        # nightly.yml's build pick and the sign picker's verify pick (run 41335987427): on only while the
-        # CI_PR_POOL_OWNED kill switch is on.
+    def test_only_the_nightly_build_pick_opts_into_the_unread_owned_fallback(self) -> None:
+        # nightly.yml's build pick (run 41335987427): on only while the CI_PR_POOL_OWNED kill switch is on.
         import yaml  # noqa: PLC0415
-        picks = {"pick-nightly-build-runner": "pick", "pick-nightly-sign-runner": "owned"}
+        picks = {"pick-nightly-build-runner": "pick"}
         for job, step_id in picks.items():
             steps = DOC["jobs"][job]["steps"]
             pick = next(step for step in steps if step.get("id") == step_id)
@@ -717,9 +689,6 @@ class Workflow(unittest.TestCase):
                 with self.subTest(job=job, owned_on=owned_on, rescue_on=rescue_on):
                     context = {"vars.CI_PR_POOL_OWNED": owned_on, "vars.CI_OWNED_POOL_RESCUE": rescue_on}
                     self.assertEqual(evaluate(parse_nightly_expression(flag), context) or "", want)
-        # The signing pick (signing_runner.py owned) never takes it: its exclusive claim needs a pinned runner.
-        sign = next(step for step in DOC["jobs"]["pick-nightly-sign-runner"]["steps"] if step.get("id") == "sign-owned")
-        self.assertNotIn("UNREAD_OWNED_FALLBACK", sign.get("env") or {})
         # nightly-next-train.yml has no owned-pool rescue, so its pick never sets it.
         train = yaml.safe_load((ROOT / ".github" / "workflows" / "nightly-next-train.yml").read_text())
         for step in train["jobs"]["pick-train-runner"]["steps"]:
@@ -728,17 +697,17 @@ class Workflow(unittest.TestCase):
     def test_no_guarded_job_reads_a_single_label_variable(self) -> None:
         for job in GUARDED:
             with self.subTest(job=job):
-                runs_on = DOC["jobs"][job]["runs-on"]
+                runs_on = runs_on_text(DOC["jobs"][job], job)
                 self.assertNotIn("CI_NIGHTLY_NEXT_BUILD_RUNNER", runs_on)
                 self.assertIn(f"needs.{GUARDED[job]}.outputs.owned", runs_on)
-                self.assertIn(f"needs.{GUARDED[job]}.outputs.blacksmith", runs_on)
+                self.assertNotIn(f"needs.{GUARDED[job]}.outputs.blacksmith", runs_on)
 
-    def test_every_nightly_next_route_has_a_blacksmith_fallback(self) -> None:
-        # Owned only when the picker saw it idle for this very attempt; anything else (a re-run of
-        # failed jobs that kept an earlier attempt's pick included) is Blacksmith, whatever
-        # vars.MACOS_RUNNER_26 holds (a hosted or owned value never routes around the pick).
+    def test_every_nightly_next_route_falls_back_to_the_nightly_only_builder(self) -> None:
+        # The pick only when the picker saw it idle for this very attempt; anything else (a re-run of
+        # failed jobs that kept an earlier attempt's pick included) is our plain nightly-only pool,
+        # never Blacksmith (nightlies never use Blacksmith), whatever vars.MACOS_RUNNER_26 holds.
         for job, pick in GUARDED.items():
-            source = DOC["jobs"][job]["runs-on"].removeprefix("${{").removesuffix("}}")
+            source = runs_on_text(DOC["jobs"][job], job).removeprefix("${{").removesuffix("}}")
             for event, attempt, picked_for, owned, blacksmith, owned_on, variable in itertools.product(
                     ("push", "workflow_dispatch"), (1, 2, 3), ("1", "2", ""), ("", SIDE), ("", SMALL), ("1", "0"),
                     ("macos-26", "macos-15", SIDE, LARGE, "")):
@@ -755,14 +724,14 @@ class Workflow(unittest.TestCase):
                     if picked_for == str(attempt) and owned:
                         self.assertEqual(label, owned)
                     else:
-                        self.assertTrue(str(label).startswith("blacksmith-"), label)
+                        self.assertEqual(label, "glaeda-nightly-only-m4pro")
 
-    def test_the_ghostty_helper_takes_the_owned_or_blacksmith_pick_never_the_dedicated_builder(self) -> None:
+    def test_the_ghostty_helper_takes_the_owned_pick_or_our_nightly_pool_never_the_dedicated_builder(self) -> None:
         # Starved on Blacksmith macos-26 behind the bare label (run 40500413442). The dedicated
         # builder's hook admits only build-nightly-app, so the helper never takes it.
         job = DOC["jobs"]["build-nightly-ghostty-cli-helper"]
         self.assertIn("pick-nightly-build-runner", job["needs"])
-        source = job["runs-on"].removeprefix("${{").removesuffix("}}")
+        source = runs_on_text(job, "build-nightly-ghostty-cli-helper").removeprefix("${{").removesuffix("}}")
         pick = "pick-nightly-build-runner"
         for event, attempt, picked_for, helper, dedicated, blacksmith in itertools.product(
                 ("push", "workflow_dispatch"), (1, 2), ("1", "2"), ("", SIDE, DEDICATED), ("", DEDICATED), ("", LARGE)):
@@ -786,8 +755,8 @@ class Workflow(unittest.TestCase):
                 if picked_for == str(attempt) and helper == SIDE:
                     self.assertEqual(label, SIDE)
                 else:
-                    # The picker's moving label, else the default; never a dropped pick.
-                    self.assertEqual(label, blacksmith or SMALL)
+                    # The owned nightly pool, never the picker's Blacksmith label nor a dropped pick.
+                    self.assertEqual(label, "mac-nightly")
 
     def test_the_pickers_never_block_their_job(self) -> None:
         for job, pick in GUARDED.items():
@@ -805,7 +774,11 @@ class Workflow(unittest.TestCase):
                 self.assertEqual(step["env"]["DEDICATED_LABEL"], "${{ vars.CI_NIGHTLY_NEXT_DEDICATED_LABEL }}")
                 # The wait for a busy dedicated builder fits in the step and the job.
                 self.assertGreaterEqual(step["timeout-minutes"] * 60, picker.DEDICATED_WAIT_SECONDS + 120)
-                self.assertGreater(definition["timeout-minutes"], step["timeout-minutes"] + 2)
+                # One-mini mode adds room for glaeda's capacity wait (tests/test_nightly_mini_gate_timeouts.py):
+                # the smaller limit, the mode off, is the one that must hold.
+                limit = definition["timeout-minutes"]
+                limit = min(int(n) for n in re.findall(r"\b\d+\b", limit)) if isinstance(limit, str) else limit
+                self.assertGreater(limit, step["timeout-minutes"] + 2)
                 self.assertIn("steps.pick.outputs.owned", definition["outputs"]["owned"])
                 self.assertEqual(definition["outputs"]["blacksmith"], "${{ steps.pick.outputs.blacksmith }}")
                 # The helper's pick stands on the same terms as `owned`.
@@ -859,12 +832,12 @@ class Workflow(unittest.TestCase):
                                "github.event_name": event, "github.ref": "refs/heads/nightly-next",
                                "github.run_attempt": attempt, "vars.CI_PR_POOL_OWNED": "1",
                                **{f"needs.{pick}.outputs.{key}": value for key, value in out.items()}}
-                    source = DOC["jobs"][job]["runs-on"].removeprefix("${{").removesuffix("}}")
+                    source = runs_on_text(DOC["jobs"][job], job).removeprefix("${{").removesuffix("}}")
                     self.assertEqual(evaluate(parse_nightly_expression(source), context), SIDE)
-                    # A re-run of failed jobs that kept the previous attempt's pick takes the moving
-                    # Blacksmith label, so a refused owned label is never taken again.
+                    # A re-run of failed jobs that kept the previous attempt's pick takes our nightly-only
+                    # pool (never the warm builder label), so a refused owned label is never taken again, and never Blacksmith.
                     stale = {**context, "github.run_attempt": attempt + 1}
-                    self.assertEqual(evaluate(parse_nightly_expression(source), stale), LARGE)
+                    self.assertEqual(evaluate(parse_nightly_expression(source), stale), "glaeda-nightly-only-m4pro")
 
     def test_an_owned_pick_outside_the_workflow_run_watch_leaves_a_marker(self) -> None:
         for pick in GUARDED.values():
@@ -901,7 +874,7 @@ class BuilderReadDeadline(unittest.TestCase):
     def test_a_slow_builder_read_takes_the_plain_label_within_the_deadline(self):
         import time as _time
         def slow(_token, _repo):
-            _time.sleep(5)
+            _time.sleep(5)  # sleep-ok: a simulated slow builder read, past the deadline under test
             return [{"status": "online", "busy": False, "labels": [{"name": picker.NIGHTLY_ONLY_BUILDER_LABEL}]}]
         with tempfile.TemporaryDirectory() as scratch:
             out = Path(scratch) / "output"
