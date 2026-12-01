@@ -201,8 +201,7 @@ public nonisolated struct LaunchTimesRecord: Codable, Equatable, Sendable {
     /// already running (`daemon.reused`: false), whichever came first; nil when neither was marked.
     public var daemonSpawned: Bool?
     /// The ``binderCount`` slowest binders of the launch's `AppActions.bind`, each its main-thread milliseconds, by
-    /// binder (startup-under-100ms: which binders the pre-frame cut defers), and the first window layout pass's view
-    /// classes among them (`layout.<class>`, `LayoutPassGuard.onFirstPass`). Nil in a row written before it.
+    /// binder (startup-under-100ms: which binders the pre-frame cut defers). Nil in a row written before it.
     public var binders: [String: Double]?
     /// The binders a row keeps.
     public static let binderCount = 16
@@ -419,11 +418,6 @@ public nonisolated final class LaunchBinderLaps: Sendable {
     public func restart() {
         let now = ContinuousClock.now
         state.withLock { $0.last = now }
-    }
-
-    /// Adds spans timed elsewhere (the first window layout pass's view classes, `layout.*`), each name's milliseconds.
-    public func add(_ spans: [String: Double]) {
-        state.withLock { state in for (name, ms) in spans { state.times[name, default: 0] += ms } }
     }
 
     /// Each binder's milliseconds so far.
