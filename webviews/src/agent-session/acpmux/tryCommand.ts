@@ -78,7 +78,9 @@ export function tryRequest(args: string | undefined): TryRun | undefined {
 
 /** What the pane needs to run `/try` and say how it went. */
 export type TryDeps = {
-  client: { servesAppTryRun: boolean; appTryRun(run: TryRun): Promise<{ ok: boolean; output: string; line?: string }> } | undefined;
+  client:
+    | { servesAppTryRun: boolean; appTryRun(run: TryRun): Promise<{ ok: boolean; output: string; line?: string }> }
+    | undefined;
   /** A toast by the composer: neutral news, or an error drawn as one. */
   toast(text: string, tone: "neutral" | "error"): void;
   /** A line in the shown chat, when there is one: the whole result, which outlives a toast. */

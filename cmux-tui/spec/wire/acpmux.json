@@ -451,6 +451,7 @@
     "param:_acpmux/app_reply#text",
     "param:_acpmux/app_reply#threadId",
     "param:_acpmux/app_reply#to",
+    "param:_acpmux/app_try_run#run",
     "param:_acpmux/archive#archived",
     "param:_acpmux/archive#opId",
     "param:_acpmux/archive#sessionId",
@@ -857,6 +858,9 @@
     "agent-session-turn-rewind-v1": [
       "method:agent-session-turn-abandon",
       "method:agent-session-turn-prepare"
+    ],
+    "app-try-run-v1": [
+      "method:_acpmux/app_try_run"
     ],
     "attach-hold-v1": [
       "method:_acpmux/attach"

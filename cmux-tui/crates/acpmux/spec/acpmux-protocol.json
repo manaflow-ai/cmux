@@ -1486,6 +1486,14 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/app_try_run",
+      "params": {
+        "$ref": "#/types/AppTryRunParams"
+      },
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/mail/send",
       "params": {
         "$ref": "#/types/MailSendParams"
@@ -3889,6 +3897,16 @@
         "text": true,
         "threadId": true,
         "to": true
+      },
+      "type": "object"
+    },
+    "AppTryRunParams": {
+      "additionalProperties": false,
+      "properties": {
+        "_meta": {
+          "$ref": "#/types/RequestMeta"
+        },
+        "run": true
       },
       "type": "object"
     },
