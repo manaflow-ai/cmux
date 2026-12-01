@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextDesignTokens
 
 /// A toast's action (Undo, Reopen, Details), Don't Show Again or close button: a clear text button
 /// in the primary text color (Don't Show Again in the secondary one, lit under the pointer: it is the
@@ -55,8 +56,10 @@ public final class CmuxToastButton: ClickableButton {
     /// The open disclosure's chevron: the close button's size and weight, so the two read as a pair.
     static let disclosureChevron = NSImage(systemSymbolName: "chevron.up", accessibilityDescription: nil)?
         .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 9, weight: .semibold))
-    /// Room between an open disclosure's title and its chevron.
-    static let chevronGap: CGFloat = 4
+    /// Room between an open disclosure's title and its chevron: the layout grid's one chevron token
+    /// (docs/cmux-next/ui-guidelines.md; Leo, 2026-11-27: "these chevrons are too close dont we have any guidelines
+    /// for these yet?").
+    static let chevronGap: CGFloat = LayoutGrid.chevronGap
     /// A quiet button that rests on a faint fill of the toast's text color, so it reads as a button and not as
     /// more of the message (``CmuxToastButtonRow/chips``); the pointer still lights it with the hover fill.
     public var restsOnFill = false {
@@ -126,13 +129,13 @@ public final class CmuxToastButton: ClickableButton {
                 // Open, it is a quiet link (secondary text, lit to primary under the pointer).
                 let color = Palette.toastText(!isOn || hover.state.hovering || hover.state.pressed ? .primary : .secondary)
                 attributedTitle = NSAttributedString(string: plainTitle, attributes: [
-                    .font: Typography.bodyEmphasized,
+                    .font: Typography.cardTitle,
                     .foregroundColor: color,
                 ])
                 contentTintColor = color
             case .quiet:
                 let color = Palette.toastText(hover.state.hovering || hover.state.pressed ? .primary : .secondary)
-                attributedTitle = NSAttributedString(string: plainTitle, attributes: [.font: Typography.body, .foregroundColor: color])
+                attributedTitle = NSAttributedString(string: plainTitle, attributes: [.font: Typography.cardMessage, .foregroundColor: color])
                 contentTintColor = color
                 // The hover fill lives in this layer's background (ChromeHover behindContent): the resting fill
                 // goes there only while the pointer is off, and nothing here clears the hover's own fill.
@@ -152,7 +155,7 @@ public final class CmuxToastButton: ClickableButton {
                 let lit = hover.state.pressed ? fill.blended(withFraction: 0.2, of: .black) : hover.state.hovering ? fill.blended(withFraction: 0.1, of: .black) : fill
                 layer?.backgroundColor = (lit ?? fill).cgColor
                 attributedTitle = NSAttributedString(string: plainTitle, attributes: [
-                    .font: Typography.bodyEmphasized,
+                    .font: Typography.cardTitle,
                     .foregroundColor: Palette.onAccent,
                 ])
                 contentTintColor = Palette.onAccent

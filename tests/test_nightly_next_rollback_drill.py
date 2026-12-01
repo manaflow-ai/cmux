@@ -31,7 +31,8 @@ def load(name: str, path: Path):
 
 drill = load("rollback_drill", ROOT / "scripts/ci/nightly_next_rollback_drill.py")
 # By name: other tests load this script too, and one module object per file is what they share
-# (tests/test_script_module_loads.py). workflow_jobs put scripts/ci on sys.path.
+# (tests/test_script_module_loads.py).
+sys.path.insert(0, str(ROOT / "scripts/ci"))
 import nightly_next_feed_rollback as rollback  # noqa: E402
 GUARD = ROOT / "scripts/ci/nightly-next-guard.py"
 BASE = "https://files-next.cmux.com/nightly-next/"
@@ -143,12 +144,34 @@ class ReceiptTests(unittest.TestCase):
         with self.assertRaisesRegex(drill.Refused, "another publish replaced it"):
             drill.pull_receipt(receipt, "7", "2", "2026-11-09T10:15:00Z", "", "failed", pull_run)
 
+    def test_order_stamps_the_pull_before_it_starts_and_pull_keeps_it(self):
+        receipt = drill.publish_receipt("300", "200", AT, RUN)
+        pull_run = {**RUN, "run_id": "8"}
+        ordered = drill.order_receipt(receipt, "7", "1", "2026-11-09T10:15:00Z")
+        # A reader sees the order at once; the publish stays unserved until the pull lands.
+        self.assertEqual((ordered["outcome"], ordered["pull_ordered_at"], ordered["served_at"]),
+                         ("published", "2026-11-09T10:15:00Z", ""))
+        with self.assertRaisesRegex(drill.Refused, "already pulled"):
+            drill.check_receipt(ordered, "2026-11-09T10:16:00Z")
+        with self.assertRaisesRegex(drill.Refused, "already ordered"):
+            drill.order_receipt(ordered, "7", "1", "2026-11-09T10:16:00Z")
+        with self.assertRaisesRegex(drill.Refused, "another publish replaced it"):
+            drill.order_receipt(receipt, "6", "1", "2026-11-09T10:15:00Z")
+        done = drill.pull_receipt(ordered, "7", "1", "2026-11-09T10:15:00Z", "2026-11-09T10:16:10Z", "served", pull_run)
+        self.assertEqual((done["outcome"], done["pull_ordered_at"], done["served_at"]),
+                         ("served", "2026-11-09T10:15:00Z", "2026-11-09T10:16:10Z"))
+        with self.assertRaisesRegex(drill.Refused, "another pull"):
+            drill.pull_receipt(ordered, "7", "1", "2026-11-09T10:17:00Z", "", "failed", pull_run)
+
     def test_cli_round_trip(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "receipt.json"
             common = ["--run-id", "7", "--attempt", "1", "--run-url", RUN["run_url"], "--out", str(out)]
             self.assertEqual(drill.main(["receipt", "publish", "--bad", "300", "--kept", "200", "--at", AT, *common]), 0)
             self.assertEqual(drill.main(["receipt", "check", "--existing", str(out), "--now", "2026-11-09T10:15:00Z"]), 0)
+            self.assertEqual(drill.main(["receipt", "order", "--existing", str(out), "--publish-run-id", "7",
+                                         "--publish-attempt", "1", "--ordered-at", "2026-11-09T10:15:00Z", *common]), 0)
+            self.assertEqual(json.loads(out.read_text())["pull_ordered_at"], "2026-11-09T10:15:00Z")
             self.assertEqual(drill.main(["receipt", "pull", "--existing", str(out), "--publish-run-id", "7",
                                          "--publish-attempt", "1", "--ordered-at",
                                          "2026-11-09T10:15:00Z", "--served-at", "2026-11-09T10:15:40Z",
@@ -197,7 +220,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("drill-call", caller)
 
     def test_every_write_is_guarded_and_runs_only_on_nightly_next(self):
-        for name in ("publish", "receipt"):
+        for name in ("publish", "stamp", "receipt"):
             job = self.job(self.text, name)
             self.assertIn("environment: release-next", job)
             self.assertIn("nightly-next-guard.py r2-key", job)
@@ -215,8 +238,17 @@ class WorkflowTests(unittest.TestCase):
 
     def test_a_failed_pull_still_writes_its_receipt(self):
         job = self.job(self.text, "receipt")
-        self.assertIn("if: always() && needs.order.result == 'success'", job)
+        self.assertIn("if: always() && needs.stamp.result == 'success'", job)
         self.assertIn("--outcome \"$outcome\"", job)
+
+    def test_the_pull_order_is_stamped_on_the_receipt_before_the_pull_starts(self):
+        stamp = self.job(self.text, "stamp")
+        self.assertIn("receipt order --existing", stamp)
+        self.assertIn("--replace-sha256", stamp)
+        for name in ("rollback", "health"):
+            self.assertIn("needs: [order, stamp]", self.job(self.text, name))
+        self.assertIn("needs.stamp.outputs.ordered_at", self.job(self.text, "receipt"))
+        self.assertNotIn("needs.order.outputs.ordered_at", self.text)
 
 
 if __name__ == "__main__":
