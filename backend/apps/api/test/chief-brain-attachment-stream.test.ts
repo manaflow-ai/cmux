@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { Env } from "../src/env.ts"
 import { stageAttachments } from "../src/chief-brain-cc/attachments.ts"
+import { useChiefVmPlatform } from "./chief-vm-platform-fake.ts"
 
 const directory = "/home/chief/work/.attachments"
 const sourceChunk = new Uint8Array(1024 * 1024 + 7).fill(37)
@@ -11,6 +12,8 @@ const hashOf = (chunks: number) => {
   return hash.digest("hex")
 }
 
+// execRoot goes through the platform's chiefVm operations, which make the faked vendor requests.
+beforeEach(() => void useChiefVmPlatform())
 afterEach(() => vi.unstubAllGlobals())
 
 type StreamOptions = { wrongHash?: boolean; sizeDelta?: number; failWrite?: boolean; corruptVm?: boolean; readFailure?: boolean; forbidden?: boolean; variant?: boolean }
