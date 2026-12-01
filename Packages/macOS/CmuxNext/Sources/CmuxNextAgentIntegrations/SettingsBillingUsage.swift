@@ -5,7 +5,9 @@ public import Foundation
 /// Settings > Accounts > Billing (on for everyone): the plan and this period's usage meters,
 /// the bundled `cmux --json billing usage` answer passed through (cmux-tui `cli/billing_usage.rs`
 /// reads `cloud.plan.get`, `cloud.usage.current` and `cloud.machine.list` and works out every meter).
-/// This type only relays; it computes nothing.
+/// This type only relays; it computes nothing, except that the plan's name is the app's one product-name
+/// mapping (`planName`, the app passes `BillingStrings.planName`), so the page says "cmux NEXT Pro" as every
+/// other billing surface does. Every number is the server's.
 ///
 /// No bundled CLI, or a failed run is one refusal, which the page draws as "couldn't
 /// load" with Retry. It reads only on the page's ask (mount and Retry); it never polls.
@@ -17,12 +19,14 @@ public final class SettingsBillingUsage: PageProvider {
     public static let summaryOp = "cmux.settings.billing.summary"
 
     private let cli: @MainActor () async -> URL?
+    private let planName: @MainActor (String) -> String?
     private let runCLI: @Sendable (URL, [String]) async throws -> (Int32, Data, Data)
 
-    /// `runCLI` is the bundled CLI's runner (a fake in tests).
-    public init(cli: @escaping @MainActor () async -> URL?,
+    /// `planName`: a plan id's product name (nil: keep the CLI's). `runCLI` is the bundled CLI's runner (a fake in tests).
+    public init(cli: @escaping @MainActor () async -> URL?, planName: @escaping @MainActor (String) -> String? = { _ in nil },
                 runCLI: @escaping @Sendable (URL, [String]) async throws -> (Int32, Data, Data) = SettingsAgentIntegrations.run) {
         self.cli = cli
+        self.planName = planName
         self.runCLI = runCLI
     }
 
@@ -36,7 +40,15 @@ public final class SettingsBillingUsage: PageProvider {
             throw PageError(code: failure?["error"]?["code"]?.stringValue ?? "cmux.page.unavailable",
                             message: failure?["error"]?["message"]?.stringValue ?? "billing usage did not answer")
         }
-        return summary
+        return Self.named(summary, planName)
+    }
+
+    /// The summary with `plan_name` from `planName` when the account has a plan.
+    static func named(_ summary: JSONValue, _ planName: (String) -> String?) -> JSONValue {
+        guard case .object(var fields) = summary, fields["has_plan"]?.boolValue == true,
+              let id = fields["plan_id"]?.stringValue, let name = planName(id) else { return summary }
+        fields["plan_name"] = .string(name)
+        return .object(fields)
     }
 
     static func unavailable(_ why: String) -> PageError {

@@ -21,7 +21,7 @@ test("a plan with no card on file shows its usage", async () => {
     setup: (provider) => void (provider.billing = structuredClone(mockBilling.planNoCard)),
   });
   const element = card(page.container)!;
-  expect(element.querySelector("[data-billing-plan-name]")!.textContent).toBe("Team");
+  expect(element.querySelector("[data-billing-plan-name]")!.textContent).toBe("cmux Team");
   expect(element.querySelectorAll("[data-billing-meter]").length).toBe(4);
   expect(element.querySelector("[data-billing-action]")).toBeNull();
   expect(element.querySelector("[data-billing-payment]")!.textContent).toBe("None on file");
@@ -33,7 +33,7 @@ test("on, mid-period: the plan, every meter as the CLI sent it, and the card on 
   const element = card(page.container)!;
   expect(reads(page.provider.log)).toEqual(["cmux.settings.billing.summary"]);
   expect(element.dataset.billingPlan).toBe("next_pro");
-  expect(element.querySelector("[data-billing-plan-name]")!.textContent).toBe("Pro");
+  expect(element.querySelector("[data-billing-plan-name]")!.textContent).toBe("cmux NEXT Pro");
   expect(element.textContent).toContain("This period ends");
   const meters = [...element.querySelectorAll<HTMLElement>("[data-billing-meter]")].map(
     (row) => row.dataset.billingMeter,
@@ -84,6 +84,6 @@ test("a failed read draws one line with Try Again, which reads again", async () 
   await act(async () => element.querySelector<HTMLElement>("[data-billing-failed] button")!.click());
   await act(async () => await new Promise((resolve) => setTimeout(resolve, 0)));
   expect(reads(page.provider.log).length).toBe(2);
-  expect(card(page.container)!.querySelector("[data-billing-plan-name]")!.textContent).toBe("Pro");
+  expect(card(page.container)!.querySelector("[data-billing-plan-name]")!.textContent).toBe("cmux NEXT Pro");
   page.unmount();
 });

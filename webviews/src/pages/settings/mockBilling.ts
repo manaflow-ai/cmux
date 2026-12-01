@@ -1,6 +1,7 @@
 // Settings > Accounts > Billing as `cmux billing usage --json` answers it (cmux-tui
 // cli/billing_usage.rs, whose tests build the same shapes): the gallery's states and the
-// mock host's default. The numbers are made up; no price comes from here.
+// mock host's default. The numbers are made up (the page never has a plan's numbers of its own: every
+// limit is the server's); plan names are the app's (`BillingStrings.planName`); no price comes from here.
 import type { BillingMeter, BillingSummary } from "./ops";
 
 const END = Date.UTC(2027, 0, 1);
@@ -18,7 +19,7 @@ export type MockBillingState = "noPlan" | "planNoCard" | "midUsage" | "overLimit
 export const mockBilling: Record<MockBillingState, BillingSummary> = {
   noPlan: {
     plan_id: "free",
-    plan_name: "Free",
+    plan_name: "free",
     has_plan: false,
     upgrade_plan: "next_plus",
     period_end_ms: null,
@@ -29,8 +30,8 @@ export const mockBilling: Record<MockBillingState, BillingSummary> = {
   },
   // A plan the server reports with no billing account behind it yet (a team or granted plan).
   planNoCard: {
-    plan_id: "next_team",
-    plan_name: "Team",
+    plan_id: "team",
+    plan_name: "cmux Team",
     has_plan: true,
     upgrade_plan: null,
     period_end_ms: END,
@@ -46,7 +47,7 @@ export const mockBilling: Record<MockBillingState, BillingSummary> = {
   },
   midUsage: {
     plan_id: "next_pro",
-    plan_name: "Pro",
+    plan_name: "cmux NEXT Pro",
     has_plan: true,
     upgrade_plan: "next_max",
     period_end_ms: END,
@@ -63,7 +64,7 @@ export const mockBilling: Record<MockBillingState, BillingSummary> = {
   },
   overLimit: {
     plan_id: "next_pro",
-    plan_name: "Pro",
+    plan_name: "cmux NEXT Pro",
     has_plan: true,
     upgrade_plan: "next_max",
     period_end_ms: END,

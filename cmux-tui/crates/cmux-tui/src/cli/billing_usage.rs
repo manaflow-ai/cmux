@@ -134,20 +134,6 @@ pub(super) fn meter(id: &'static str, unit: &'static str, used: f64, limit: Opti
     }
 }
 
-/// The plan's name to show.
-pub(super) fn plan_name(id: &str) -> String {
-    match id.strip_prefix("next_").unwrap_or(id) {
-        "go" | "plus" => "Plus".into(),
-        "pro" => "Pro".into(),
-        "max" => "Max".into(),
-        "team" => "Team".into(),
-        "founders" => "Founders".into(),
-        "intro" => "Intro".into(),
-        "free" | "" => "Free".into(),
-        other => other.to_owned(),
-    }
-}
-
 /// `cloud.plan.get` answers the plan at the top, under `value` or under `plan`.
 fn plan_body(raw: &Value) -> &Value {
     let raw = raw.get("value").filter(|value| value.is_object()).unwrap_or(raw);
@@ -232,7 +218,9 @@ pub(super) fn summarize(plan: &Value, usage: Option<&Value>, awake: Option<&Awak
     }
     Summary {
         has_plan: !matches!(plan_id.as_str(), "free" | "none" | ""),
-        plan_name: plan_name(&plan_id),
+        plan_name: super::super::billing::plan_name(
+            plan_id.strip_prefix("next_").unwrap_or(&plan_id),
+        ),
         plan_id,
         upgrade_plan: text(plan.get("upgrade_plan")),
         period_end_ms: millis(used.get("period_end"))

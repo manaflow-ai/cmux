@@ -70,7 +70,7 @@ fn a_stub_account_reads_as_five_meters() {
 fn free_plan_has_no_plan() {
     let summary = summarize(&json!({"plan_id": "free", "limits": {}, "usage": {}}), None, None);
     assert!(!summary.has_plan);
-    assert_eq!(summary.plan_name, "Free");
+    assert_eq!(summary.plan_name, "free");
     assert!(summary.meters.is_empty());
     assert_eq!(summary.missing, ["usage", "machines"]);
 }
