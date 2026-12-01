@@ -425,7 +425,7 @@ fn a_far_lan_address_this_machine_would_send_out_its_public_interface_is_never_o
     assert!(!off_net_private("198.51.100.7".parse().unwrap()));
     assert!(!off_net_private("127.0.0.1".parse().unwrap()));
     assert!(!off_net_private("2001:db8::5".parse().unwrap()));
-    // cmux-vmd's VM pairs and taps are host bridges: never offered.
+    // A VM host's per-VM pairs and taps are host bridges: never offered.
     for name in ["vmdh0", "vmdg9", "tap0"] {
         assert!(host_bridge(name), "{name}");
     }

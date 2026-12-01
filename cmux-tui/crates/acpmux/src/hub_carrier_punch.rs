@@ -281,8 +281,8 @@ pub fn local_candidates(
 /// the same on every such host (Docker's 172.17.0.1), so no other machine reaches this one at
 /// it: offered, it sends the far side's punch into the far side's own bridge.
 pub fn host_bridge(name: &str) -> bool {
-    // `vmdh`/`vmdg`/`tap`: cmux-vmd's per-VM veth pairs and Firecracker taps (the same
-    // 10.201.0.x/30 addresses on every VM host).
+    // `vmdh`/`vmdg`/`tap`: a VM host's per-VM veth pairs and taps (the same small private
+    // addresses on every such host).
     const PREFIXES: [&str; 14] = [
         "docker", "br-", "veth", "virbr", "lxdbr", "lxcbr", "podman", "cni", "flannel", "cali",
         "vnet", "vmdh", "vmdg", "tap",
