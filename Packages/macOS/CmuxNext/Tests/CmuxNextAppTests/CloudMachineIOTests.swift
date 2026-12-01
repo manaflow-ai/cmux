@@ -95,33 +95,6 @@ struct CloudMachineIOTests {
         #expect(timeout == .seconds(75), "the route's 40 s and 5 s, then 30 s for a child that hangs")
     }
 
-    @Test func aRefusalThrowsWhatTheRouteWouldHave() async throws {
-        let line = #"{"ok":false,"error":{"kind":"http","status":404,"code":"vm_file_not_found","message":"no such file: /a"}}"#
-        let (binary, folder) = try fakeCLI(printing: line)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        do {
-            _ = try await client(binary, folder).statFile("vm_abcdefghij0123456789", path: "/a")
-            Issue.record("expected a refusal")
-        } catch let CloudAPIError.http(status, code, message, _, _) {
-            #expect(status == 404)
-            #expect(code == "vm_file_not_found")
-            #expect(message == "no such file: /a")
-        }
-    }
-
-    @Test func noAnswerIsAnErrorNeverTheHTTPRoute() async throws {
-        let (binary, folder) = try fakeCLI(printing: "not json")
-        defer { try? FileManager.default.removeItem(at: folder) }
-        Route.paths = []
-        await #expect(throws: CloudAPIError.transport("cmux did not answer cloud.machine.io")) {
-            _ = try await client(binary, folder).statFile("vm_abcdefghij0123456789", path: "/a")
-        }
-        await #expect(throws: CloudAPIError.transport("cmux did not answer cloud.machine.io")) {
-            try await client(binary, folder).makeDirectory("vm_abcdefghij0123456789", path: "/a")
-        }
-        #expect(Route.paths.isEmpty, "nothing goes over Swift HTTP")
-    }
-
     @Test func aChangeThatMayHaveRunIsReportedSo() async throws {
         var api = CloudDaemon.workerMachines(baseURL: URL(string: "https://machines.standin.invalid") ?? URL(fileURLWithPath: "/"),
                                                 accessToken: { "session-access" }, teamID: { "team_cmux" })

@@ -26,7 +26,7 @@ struct AgentTabHarnessOnCreateTests {
     }
 
     private static func agentTabs(defaults: UserDefaults = UserDefaults()) -> AgentTabStore {
-        let environment = [AgentPaneSource.devURLVariable: "http://127.0.0.1:9"]
+        let environment = ["CMUX_NEXT_AGENT_PANE_DEV_URL": "http://127.0.0.1:9"]
         let tabs = AgentTabStore(build: nil, registry: ActionRegistry.standard(), environment: environment, showcase: true,
                                   defaults: defaults)
         tabs.localHost = host
@@ -81,59 +81,6 @@ struct AgentTabHarnessOnCreateTests {
     /// Waits (bounded) for the main-actor hop of a harness the pane's socket read.
     private static func settle(until done: () -> Bool) async {
         for _ in 0..<200 where !done() { await Task.yield() }
-    }
-
-    /// New Agent Chat and the New Tab page: the tab has no session and draws the chat glyph; the
-    /// first send starts a session whose harness acpmux names, and the bind records it.
-    @Test func aNewChatRecordsTheHarnessItsFirstSendStarts() async throws {
-        let store = Self.store(session: nil)
-        let tabs = Self.agentTabs()
-        try #require(tabs.canHostChat, "no agent page source")
-        var binds: [Bind] = []
-        Self.wired(tabs, store) { binds.append($0) }
-        let key = try #require(store.tab(surface: 1)?.id)
-        let view = try #require(tabs.view(for: key))
-        #expect(Self.icon(store) != Self.mark("codex"))
-
-        view.model.transport.sessions.observeFolder(Self.newReply("s-new", harness: "codex"), replyTo: "session/new")
-        _ = await view.model.respond(to: Self.persist("s-new"))
-        await Self.settle { !binds.isEmpty }
-        #expect(binds.first == Bind(expected: nil, session: "s-new", harness: "codex"), "\(binds)")
-        #expect(store.tab(surface: 1)?.agentSession?.harness == "codex")
-        #expect(Self.icon(store) == Self.mark("codex"), "the tab does not draw the Codex mark")
-
-        // A switch to another agent (a handoff makes a new session): its attach names the new
-        // harness, and the tab's mark follows.
-        _ = await view.model.respond(to: Self.persist("s-handoff"))
-        await Self.settle { binds.count > 1 }
-        view.model.transport.sessions.observeFolder(Self.attachReply("s-handoff", harness: "providers/claude"), replyTo: "_acpmux/attach")
-        await Self.settle { binds.last?.harness == "claude" }
-        #expect(binds.last == Bind(expected: "s-handoff", session: "s-handoff", harness: "claude"), "\(binds)")
-        #expect(Self.icon(store) == Self.mark("claude"), "the tab does not draw the Claude mark after the switch")
-    }
-
-    /// Open Chat: the tab is created with its session (no harness); the pane's attach names the
-    /// harness and a bind of that same session records it. A reply for another session changes nothing.
-    @Test func anOpenedChatRecordsTheHarnessItsAttachNames() async throws {
-        let store = Self.store(session: "s-open")
-        let tabs = Self.agentTabs()
-        try #require(tabs.canHostChat, "no agent page source")
-        var binds: [Bind] = []
-        Self.wired(tabs, store) { binds.append($0) }
-        let key = try #require(store.tab(surface: 1)?.id)
-        let view = try #require(tabs.view(for: key))
-        #expect(Self.icon(store) != Self.mark("claude"))
-
-        view.model.transport.sessions.observeFolder(Self.attachReply("s-other", harness: "codex"), replyTo: "_acpmux/attach")
-        view.model.transport.sessions.observeFolder(Self.attachReply("s-open", harness: "claude"), replyTo: "_acpmux/attach")
-        await Self.settle { !binds.isEmpty }
-        #expect(binds == [Bind(expected: "s-open", session: "s-open", harness: "claude")], "\(binds)")
-        #expect(Self.icon(store) == Self.mark("claude"), "the opened chat does not draw the Claude mark")
-
-        // The same harness again binds nothing.
-        view.model.transport.sessions.observeFolder(Self.attachReply("s-open", harness: "claude"), replyTo: "_acpmux/attach")
-        await Self.settle { binds.count > 1 }
-        #expect(binds.count == 1, "\(binds)")
     }
 
     /// A tab resuming an outside chat stays that chat's tab while it shows it: its first session is

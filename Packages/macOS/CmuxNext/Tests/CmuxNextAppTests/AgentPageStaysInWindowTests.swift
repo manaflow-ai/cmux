@@ -15,7 +15,7 @@ import Testing
 /// hidden, as it does a browser (cx-asb1), so showing it again never re-enters the window.
 @MainActor @Suite(.serialized, .closesItsWindows) struct AgentPageStaysInWindowTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     /// Counts the times its agent page left the window.
@@ -45,7 +45,7 @@ import Testing
         window.orderFrontRegardless()
 
         let page = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), newTab: AgentPaneNewTab(kind: .agent)),
-                                              source: .bundled(file)))
+                                              source: .engine(file.deletingLastPathComponent())))
         defer { page.close() }
         let probe = WindowProbe()
         page.addSubview(probe)

@@ -9,7 +9,7 @@ import Testing
 @MainActor
 struct AgentChatPullRequestStatusTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     private static let fields = AgentPanePullRequest.fields

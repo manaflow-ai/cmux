@@ -21,7 +21,7 @@ import Testing
 @MainActor @Suite(.serialized)
 struct NewTabHoldTypesIntoItsOwnPageTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     /// Stands in for the other page's Chromium page window: records every key event sent to it.
@@ -54,7 +54,7 @@ struct NewTabHoldTypesIntoItsOwnPageTests {
         let hosting = FakeChromiumHosting()
         let model = AgentPaneModel(host: NoHost(), allowsTabConversion: true)
         model.becomeNewTab(AgentPaneNewTab(kind: .agent))
-        let view = try #require(AgentPaneView(model: model, source: .bundled(file), pageHost: true, chromium: hosting))
+        let view = try #require(AgentPaneView(model: model, source: .engine(file.deletingLastPathComponent()), pageHost: true, chromium: hosting))
         await view.page?.chromiumStart?.value
         let page = try #require(hosting.made.first, "no Chromium page was made")
         page.answer = { method, _ in method == "Runtime.evaluate" ? #"{"result":{"type":"boolean","value":true}}"# : nil }

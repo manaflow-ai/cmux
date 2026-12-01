@@ -83,12 +83,6 @@ import Testing
         var chief = launch
         chief.chiefSession = "cmux-chief-c39c6f72"
         #expect(chief.environment(inherited: [:])["CMUX_MOBILE_CHIEF_SESSION"] == "cmux-chief-c39c6f72")
-        // The app's acpmux home, where hostd stats agent tabs' logs; never inherited.
-        #expect(environment["CMUX_MOBILE_ACPMUX_HOME"] == nil)
-        #expect(launch.environment(inherited: ["CMUX_MOBILE_ACPMUX_HOME": "/x"])["CMUX_MOBILE_ACPMUX_HOME"] == nil)
-        var withHome = launch
-        withHome.acpmuxHome = "/Users/me/.acpmux"
-        #expect(withHome.environment(inherited: [:])["CMUX_MOBILE_ACPMUX_HOME"] == "/Users/me/.acpmux")
     }
 
     /// Test rigs: several hidden tagged apps on one mini each set their own
@@ -111,8 +105,6 @@ import Testing
         #expect(line.last == 0x0A)
         let object = try #require(JSONSerialization.jsonObject(with: line.dropLast()) as? [String: String])
         #expect(object == ["type": "token", "token": "a.b.c"])
-        let acpmux = MobileHostLaunch.acpmuxLine(url: try #require(URL(string: "ws://127.0.0.1:4/")), token: "t")
-        #expect(String(decoding: acpmux, as: UTF8.self) == #"{"token":"t","type":"acpmux","url":"ws:\/\/127.0.0.1:4\/"}"# + "\n")
     }
 
     @Test func deviceIDPersists() throws {
@@ -151,7 +143,7 @@ import Testing
         let supervisor = MobileHostSupervisor()
         let states = supervisor.states
         await supervisor.start(.init(launch: Self.launch(executable: script), accessToken: { _ in "h.e.s" },
-                                     acpmux: { nil }, log: directory.appendingPathComponent("log")))
+                                     log: directory.appendingPathComponent("log")))
         var reached = false
         for await state in states where state.phase == .online && state.phones.count == 1 {
             #expect(state.phones.first?.phoneDeviceID == "phone")
@@ -225,7 +217,7 @@ import Testing
         let supervisor = MobileHostSupervisor()
         let states = supervisor.states
         await supervisor.start(.init(launch: Self.launch(executable: script), accessToken: { _ in "h.e.s" },
-                                     acpmux: { nil }, log: nil, browserHosts: hosts))
+                                     log: nil, browserHosts: hosts))
         for await state in states where state.phase == .online { break }
         let line = try String(contentsOf: answer, encoding: .utf8)
         #expect(line.contains(#""addr":"127.0.0.1:4567""#) && line.contains(#""request":7"#) && line.contains("s3cr3t"))
@@ -237,7 +229,7 @@ import Testing
     @Test func missingHostdIsUnavailable() async {
         let supervisor = MobileHostSupervisor()
         await supervisor.start(.init(launch: Self.launch(executable: URL(fileURLWithPath: "/nonexistent/cmux-mobile-host")),
-                                     accessToken: { _ in "t" }, acpmux: { nil }, log: nil))
+                                     accessToken: { _ in "t" }, log: nil))
         if case .unavailable = await supervisor.current.phase {} else { Issue.record("expected unavailable") }
     }
 
@@ -286,7 +278,7 @@ import Testing
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
         let supervisor = MobileHostSupervisor()
         let states = supervisor.states
-        await supervisor.start(.init(launch: Self.launch(executable: script), accessToken: { _ in "t" }, acpmux: { nil }, log: nil))
+        await supervisor.start(.init(launch: Self.launch(executable: script), accessToken: { _ in "t" }, log: nil))
         for await state in states where state.phase == .deviceIDTaken { break }
         // A restart would come after the first backoff (1 s ± 20%); wait past it.
         try await Task.sleep(for: .seconds(2))
@@ -340,7 +332,7 @@ import Testing
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
         let supervisor = MobileHostSupervisor()
         let states = supervisor.states
-        await supervisor.start(.init(launch: Self.launch(executable: script), accessToken: { _ in "t" }, acpmux: { nil }, log: nil))
+        await supervisor.start(.init(launch: Self.launch(executable: script), accessToken: { _ in "t" }, log: nil))
         for await state in states where state.phase == .removed { break }
         // A restart would come after the first backoff (1 s ± 20%); wait past it.
         try await Task.sleep(for: .seconds(2))

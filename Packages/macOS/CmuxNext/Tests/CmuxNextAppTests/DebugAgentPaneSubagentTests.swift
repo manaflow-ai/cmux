@@ -15,7 +15,7 @@ import Testing
 @MainActor
 struct DebugAgentPaneSubagentTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     /// What the store's placement was asked: the main-pane open (chat, focus) and the panes located.

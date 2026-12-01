@@ -13,7 +13,7 @@ import Testing
 @MainActor
 struct AgentPaneLanguageTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     /// Gives the main actor to the pane's followers until `done`, for at most 2 s.
@@ -26,7 +26,7 @@ struct AgentPaneLanguageTests {
         _ = NSApplication.shared
         let before = DesignSettings.shared.appLanguage
         defer { DesignSettings.shared.appLanguage = before }
-        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .bundled(URL(filePath: "/dev/null"))))
+        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .engine(URL(filePath: "/dev/null"))))
         defer { view.close() }
         #expect(view.page == nil, "fixture: the old host")
         var scripts: [String] = []
@@ -45,7 +45,7 @@ struct AgentPaneLanguageTests {
         _ = NSApplication.shared
         let before = DesignSettings.shared.appLanguage
         defer { DesignSettings.shared.appLanguage = before }
-        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .bundled(URL(filePath: "/dev/null"))))
+        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .engine(URL(filePath: "/dev/null"))))
         defer { view.close() }
         DesignSettings.shared.appLanguage = "de"
         var scripts: [String] = []

@@ -13,7 +13,7 @@ import Testing
 @MainActor @Suite(.serialized, .closesItsWindows)
 struct AgentPageHibernationNewTabTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     private func rig() -> AgentPageHibernationTests.Rig {
@@ -57,7 +57,7 @@ struct AgentPageHibernationNewTabTests {
         let context = AgentPaneNewTab(kind: .agent, cwd: "/tmp/hibernation-newtab")
         try hiddenNewTab(key, in: rig, context: context)
         let hosting = FakeChromiumHosting()
-        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), newTab: context), source: .bundled(file),
+        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), newTab: context), source: .engine(file.deletingLastPathComponent()),
                                              pageHost: true, testRoot: true, chromium: hosting))
         defer { view.close() }
         await view.page?.chromiumStart?.value

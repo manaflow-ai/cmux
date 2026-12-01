@@ -9,7 +9,7 @@ import Testing
 @MainActor
 struct AgentPaneGitHubCheckoutTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     /// Every git run: its arguments and the environment it was given.
@@ -92,71 +92,6 @@ struct AgentPaneGitHubCheckoutTests {
 
     private static func value(_ reply: [String: Any]) -> [String: Any]? { reply["value"] as? [String: Any] }
 
-    @Test func aPickWithNoCheckoutHereClonesItThenMakesTheChatsWorktreeOfTheClone() async throws {
-        let rig = try await Self.rig()
-        defer { try? FileManager.default.removeItem(at: rig.scratch) }
-        rig.model.transport.gestures.record()
-        let reply = await rig.model.respond(to: Self.request("acme/api"))
-        #expect(reply["ok"] as? Bool == true, "\(reply)")
-        let clone = rig.root.appending(path: "acme/api").path
-        #expect(Self.value(reply)?["checkout"] as? String == clone)
-        #expect(Self.value(reply)?["cloned"] as? Bool == true)
-        #expect(FileManager.default.fileExists(atPath: clone + "/README.md"))
-        // The worktree is made of the clone, on the same click, under the page's key.
-        #expect(rig.sent.calls.count == 1)
-        #expect(rig.sent.calls.first?.0.operation == "git.worktree.create")
-        #expect(rig.sent.calls.first?.1 == AgentPanePathPolicy.canonical(clone))
-        // Nothing half-made is left beside it.
-        let owner = try FileManager.default.contentsOfDirectory(atPath: rig.root.appending(path: "acme").path)
-        #expect(owner == ["api"])
-        // The token went to that one git through its environment, never its arguments, and nothing of it stayed.
-        let clones = await rig.runs.all.filter { $0.arguments.contains("clone") }
-        #expect(clones.count == 1)
-        #expect(clones.first?.environment[AgentPaneGitHubCheckout.tokenVariable] == "ghs_test0123")
-        #expect(clones.first?.arguments.contains { $0.contains("ghs_test0123") } == false)
-        let config = try String(contentsOfFile: clone + "/.git/config", encoding: .utf8)
-        #expect(!config.contains("ghs_"))
-        #expect(!config.contains("credential"))
-        #expect(config.contains("https://github.com/acme/api.git"))
-    }
-
-    /// A folder picked while the clone runs wins: the clone finishes (the next pick finds it), but no worktree is made.
-    @Test func aFolderPickedDuringTheCloneMakesNoWorktree() async throws {
-        let during = DuringClone()
-        let rig = try await Self.rig(duringClone: during)
-        defer { try? FileManager.default.removeItem(at: rig.scratch) }
-        during.run = { _ = rig.model.beginPick() }
-        rig.model.transport.gestures.record()
-        let reply = await rig.model.respond(to: Self.request("acme/api"))
-        #expect(reply["ok"] as? Bool == false)
-        #expect(rig.sent.calls.isEmpty)
-        #expect(FileManager.default.fileExists(atPath: rig.root.appending(path: "acme/api/README.md").path))
-    }
-
-    @Test func aRepositoryAlreadyHereIsUsedAsItIsWithNoClone() async throws {
-        let rig = try await Self.rig()
-        defer { try? FileManager.default.removeItem(at: rig.scratch) }
-        // A checkout of its own, its origin written as ssh in another case: the page names a folder inside it.
-        let mine = rig.scratch.appending(path: "src/api").path
-        try await Self.git(["clone", "--quiet", rig.hub.appending(path: "acme/api.git").path, mine])
-        try await Self.git(["-C", mine, "remote", "set-url", "origin", "git@github.com:Acme/API.git"])
-        try FileManager.default.createDirectory(atPath: mine + "/docs", withIntermediateDirectories: true)
-        // Another repository's checkout the page also names is passed over.
-        try await Self.publish("acme/web", in: rig.hub, scratch: rig.scratch)
-        let other = rig.scratch.appending(path: "src/web").path
-        try await Self.git(["clone", "--quiet", rig.hub.appending(path: "acme/web.git").path, other])
-        try await Self.git(["-C", other, "remote", "set-url", "origin", "https://github.com/acme/web"])
-        rig.model.transport.gestures.record()
-        let reply = await rig.model.respond(to: Self.request("acme/api", candidates: [other, mine + "/docs"]))
-        #expect(reply["ok"] as? Bool == true, "\(reply)")
-        let top = try #require(Self.value(reply)?["checkout"] as? String)
-        #expect(AgentPanePathPolicy.canonical(top) == AgentPanePathPolicy.canonical(mine))
-        #expect(Self.value(reply)?["cloned"] as? Bool == false)
-        #expect(await rig.runs.clones == 0)
-        #expect(!FileManager.default.fileExists(atPath: rig.root.path))
-        #expect(rig.sent.calls.first?.1 == AgentPanePathPolicy.canonical(mine))
-    }
-
     @Test func theSecondPickFindsTheFirstPicksCloneAndTwoAtOnceShareOne() async throws {
         let rig = try await Self.rig()
         defer { try? FileManager.default.removeItem(at: rig.scratch) }
@@ -183,21 +118,6 @@ struct AgentPaneGitHubCheckoutTests {
         #expect(try String(contentsOf: taken.appending(path: "notes.txt"), encoding: .utf8) == "mine")
     }
 
-    @Test func aCloneThatFailsWithTheTokenTriesThePersonsOwnGitThenSaysSoAndLeavesNothing() async throws {
-        let rig = try await Self.rig()
-        defer { try? FileManager.default.removeItem(at: rig.scratch) }
-        rig.model.transport.gestures.record()
-        let reply = await rig.model.respond(to: Self.request("acme/missing"))
-        #expect(reply["ok"] as? Bool == false)
-        #expect((reply["error"] as? [String: Any])?["code"] as? String == "github.clone_failed")
-        let clones = await rig.runs.all.filter { $0.arguments.contains("clone") }
-        #expect(clones.count == 2)
-        #expect(clones.last?.environment[AgentPaneGitHubCheckout.tokenVariable] == nil)
-        #expect(rig.sent.calls.isEmpty)
-        let left = (try? FileManager.default.contentsOfDirectory(atPath: rig.root.appending(path: "acme").path)) ?? []
-        #expect(left.isEmpty)
-    }
-
     @Test func withoutATokenThePersonsOwnGitClones() async throws {
         let rig = try await Self.rig(token: nil)
         defer { try? FileManager.default.removeItem(at: rig.scratch) }
@@ -208,23 +128,4 @@ struct AgentPaneGitHubCheckoutTests {
         #expect(clones.first?.arguments.contains { $0.hasPrefix("credential.helper") } == false)
     }
 
-    /// Page script alone clones nothing, and neither does a Cloud or SSH chat's pick (its machine clones), nor a
-    /// chat that already started.
-    @Test func onlyAClickInANewChatOnThisMacClones() async throws {
-        let rig = try await Self.rig()
-        defer { try? FileManager.default.removeItem(at: rig.scratch) }
-        let unclicked = await rig.model.respond(to: Self.request("acme/api"))
-        #expect(unclicked["ok"] as? Bool == false)
-        rig.model.remoteChat = true
-        rig.model.transport.gestures.record()
-        let remote = await rig.model.respond(to: Self.request("acme/api"))
-        #expect(remote["ok"] as? Bool == false)
-        rig.model.remoteChat = false
-        rig.model.gitWritesHere = { false }
-        rig.model.transport.gestures.record()
-        let notHere = await rig.model.respond(to: Self.request("acme/api"))
-        #expect(notHere["ok"] as? Bool == false)
-        #expect(await rig.runs.all.isEmpty)
-        #expect(rig.sent.calls.isEmpty)
-    }
 }

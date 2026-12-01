@@ -33,7 +33,7 @@ struct ChatDockLinkSplitMotionTests {
     }
 
     private actor NoChatHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     final class Panes: LayoutPaneContentProvider {
@@ -80,7 +80,7 @@ struct ChatDockLinkSplitMotionTests {
                 guard let root = PageID.bundledRoot(for: PageDescriptor.agent.id)
                         ?? AgentPaneView.bundledPage?.deletingLastPathComponent(),
                       case let file = root.appending(path: "index.html"),
-                      let chat = AgentPaneView(model: AgentPaneModel(host: NoChatHost()), source: .bundled(file), pageHost: true,
+                      let chat = AgentPaneView(model: AgentPaneModel(host: NoChatHost()), source: .engine(file.deletingLastPathComponent()), pageHost: true,
                                                chromium: hosting) else { return NSView() }
                 self.chat = chat
                 return chat

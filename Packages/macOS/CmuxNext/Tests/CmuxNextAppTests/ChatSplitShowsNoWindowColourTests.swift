@@ -30,7 +30,7 @@ import Testing
 @MainActor @Suite(.serialized, .closesItsWindows)
 struct ChatSplitShowsNoWindowColourTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     /// The screen's coordinates, as the layout's: the origin is the top left corner.
@@ -72,7 +72,7 @@ struct ChatSplitShowsNoWindowColourTests {
         content.barPosition = bar
         if hidesStrip || vertical != nil { content.showStrip(hidden: hidesStrip, vertical: vertical) }
         content.paneScope.setSurfaceBackgrounds(SurfaceBackgrounds(overrides: [.agentPane: SurfaceBackground(color: Self.chatGround, opacity: 1)]))
-        let chat = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .bundled(page)))
+        let chat = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .engine(page.deletingLastPathComponent())))
         return (content, chat)
     }
 

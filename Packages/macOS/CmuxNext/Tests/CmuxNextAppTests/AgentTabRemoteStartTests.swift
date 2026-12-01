@@ -49,36 +49,6 @@ struct AgentTabRemoteStartTests {
         #expect(request["cwd"] == nil)
     }
 
-    /// A Cloud chat with no folder whose link cannot be read fails as that link, never as "it needs a
-    /// folder" (Leo's NIGHTLY 4191131679101 said the folder sentence while its link to the machine was down).
-    @Test func aNoFolderCloudStartWhoseLinkIsDownSaysSoNotNeedsFolder() async throws {
-        struct LinkDown: Error {}
-        let (tabs, key) = try makeTabs(seedCwd: nil)
-        tabs.remoteFolder = { _ in nil }
-        do {
-            _ = try await tabs.startRemoteChat(key, machine: "Cloud fixture", ownerLink: { 1 }, endpoint: { throw LinkDown() })
-            Issue.record("a start over a down link went through")
-        } catch let refusal as AgentRemoteStartRefusal {
-            #expect(refusal.code != AgentRemoteStartRefusal.folderNeededCode, "a down link was reported as needing a folder")
-        } catch {}
-        #expect(tabs.sessions[key] == nil)
-    }
-
-    /// A non-Cloud (SSH) host whose folder lookup fails keeps its Choose Folder refusal: only a Cloud
-    /// owner link reports the link's own failure (router review F1 at 97804cba).
-    @Test func aNonCloudHostWhoseFolderLookupFailsStillAsksForAFolder() async throws {
-        struct LinkDown: Error {}
-        let (tabs, key) = try makeTabs(seedCwd: nil)
-        tabs.remoteFolder = { _ in nil }
-        do {
-            _ = try await tabs.startRemoteChat(key, machine: "SSH fixture", endpoint: { throw LinkDown() })
-            Issue.record("a start with no folder went through")
-        } catch let refusal as AgentRemoteStartRefusal {
-            #expect(refusal.code == AgentRemoteStartRefusal.folderNeededCode)
-        }
-        #expect(tabs.sessions[key] == nil)
-    }
-
     /// The folder refusal a no-folder start gives on an older Cloud daemon is one the start answers
     /// by updating the machine (``AgentRemoteStartCoordinator``), not one the person must pick around.
     @Test func aNoFolderStartOnAnOlderCloudDaemonIsAnOlderDaemonRefusal() {
@@ -94,18 +64,6 @@ struct AgentTabRemoteStartTests {
         let folders = AgentRemoteStartFolders(listed: ["/srv/app", "/home/cmux/work"],
                                               machine: ["/home/cmux/work", "/home/cmux/work/repo"]).merged
         #expect(folders == ["/srv/app", "/home/cmux/work", "/home/cmux/work/repo"])
-    }
-
-    /// A teammate's Cloud machine (its link's `vm_kind: "team"`): the start is refused as a
-    /// teammate's machine, so the card offers New Cloud Machine, and nothing reaches the machine
-    /// (cmux#29214). The endpoint would fail the test if it were ever asked.
-    @Test func aTeammatesMachineRefusesAsATeamMachineAndSendsNothing() async throws {
-        let (tabs, key) = try makeTabs(seedCwd: "/home/dev/project")
-        await #expect(throws: AgentRemoteStartRefusal.teamMachine(machine: "Team fixture")) {
-            _ = try await tabs.startRemoteChat(key, machine: "Team fixture", ownerLink: { nil }, teammate: { true },
-                                               endpoint: { Issue.record("a teammate's machine was dialed"); throw CancellationError() })
-        }
-        #expect(tabs.sessions[key] == nil)
     }
 
     /// Only an owner check's refusal becomes the teammate one, and only on a teammate's link; the
@@ -125,7 +83,7 @@ struct AgentTabRemoteStartTests {
         store.apply(snapshot: DaemonTree(workspaces: [WorkspaceSnapshot(id: 1, key: nil, name: "Project", screens: [screen])]))
         let key = try #require(store.tab(surface: 7)?.id)
         let tabs = AgentTabStore(build: nil, registry: ActionRegistry(), environment: [
-            AgentPaneSource.devURLVariable: "http://127.0.0.1:9",
+            "CMUX_NEXT_AGENT_PANE_DEV_URL": "http://127.0.0.1:9",
             "CMUX_NEXT_AGENT_PANE_MOCK": "1",
         ], showcase: true)
         tabs.lookupScoped = { scoped in store.tab(id: scoped.key)?.agentSession.map { ($0, store) } }

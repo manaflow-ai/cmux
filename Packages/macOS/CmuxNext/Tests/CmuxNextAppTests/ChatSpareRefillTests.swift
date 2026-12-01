@@ -76,7 +76,7 @@ struct ChatSpareRefillTests {
             pool.dropAll()
             pool.makeSpare = { page in
                 let model = AgentPaneModel(host: services.agentTabs.host, newTab: page)
-                guard let view = AgentPaneView(model: model, source: .bundled(html)) else { return nil }
+                guard let view = AgentPaneView(model: model, source: .engine(html.deletingLastPathComponent())) else { return nil }
                 model.hasHandshake = true
                 model.markPainted()
                 model.clientReady = true

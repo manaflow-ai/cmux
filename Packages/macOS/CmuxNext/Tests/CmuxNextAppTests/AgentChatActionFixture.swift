@@ -14,7 +14,7 @@ enum AgentChatActionFixture {
     static let localCwd = "/private/tmp"
 
     static let environment = [
-        AgentPaneSource.devURLVariable: "http://127.0.0.1:9",
+        "CMUX_NEXT_AGENT_PANE_DEV_URL": "http://127.0.0.1:9",
         "CMUX_NEXT_AGENT_PANE_MOCK": "1",
     ]
 

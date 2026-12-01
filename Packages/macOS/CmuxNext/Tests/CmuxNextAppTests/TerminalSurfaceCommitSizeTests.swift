@@ -223,43 +223,6 @@ struct TerminalSurfaceCommitSizeTests {
                 "the new size's frame was not presented in a commit (host_fresh_presents \(before?.hostFreshPresents ?? 0) -> \(after?.hostFreshPresents ?? 0))")
     }
 
-    /// Reduce Motion, one Ctrl-Shift-H/L press at a time (films px-keys-single-3k-s1r-reduce: 6 refreshes missed per 4
-    /// presses; the key's turn lands the layout at once). The key's turn never holds the main thread for the terminals:
-    /// - the key turn, timed with `ContinuousClock` from `PaneResize.press` to the end of that turn's Core Animation
-    ///   commit (stamped inside ``CommitBoundary``; a boundary that missed the commit is not a sample), is at most one
-    ///   120 Hz refresh (8.33 ms) at the median of 6 presses (one slow press on a shared host is not the code's);
-    /// - each press resized both terminals and both frames came through the presenter (`stats.presented` grows by 2,
-    ///   no fallback);
-    /// - Ghostty runs no display pass and draws no frame on main for the new sizes (render counters
-    ///   `host_display_passes`, `host_main_draws`: a display pass of a new size waits up to 4 ms for the renderer's
-    ///   frame);
-    /// - every turn keeps ready-or-keep (no commit with the layer at one size and its frame at another).
-    @Test func aReduceMotionKeyResizeNeverHoldsTheMainThreadForTheTerminals() async throws {
-        let screen = try await KeyScreen()
-        defer { screen.close() }
-        // Warm-up press: one-time setup is not the key turn's cost.
-        _ = await screen.press(.left)
-        let before = screen.counters
-        var turns: [Double] = []
-        for direction in [LayoutDirection.right, .left, .right, .left, .right, .left] {
-            let presentedBefore = screen.presented
-            let pressed = await screen.press(direction)
-            #expect(pressed.moved, "the press moved nothing")
-            // Both terminals change size on each press: both new frames come through the presenter.
-            #expect(screen.presented >= presentedBefore + 2, "a press's frames did not both come through the presenter (\(presentedBefore) -> \(screen.presented))")
-            if let ms = pressed.turnMs { turns.append(ms) }
-        }
-        print("S4 m26 Reduce Motion presses: presenter \(TerminalFramePresenter.forWindow(screen.window).stats)")
-        try #require(turns.count >= 4, "too few key turns were timed (\(turns.count) of 6: the boundary missed the rest)")
-        let median = turns.sorted()[turns.count / 2]
-        let after = screen.counters
-        #expect(after.displayPasses == before.displayPasses,
-                "Ghostty ran \(after.displayPasses - before.displayPasses) display passes on main for the key's new sizes")
-        #expect(after.mainDraws == before.mainDraws, "Ghostty drew \(after.mainDraws - before.mainDraws) frames on main")
-        #expect(median <= 1000.0 / 120, "the key turn's median is longer than one 120 Hz refresh (ms per press): \(turns)")
-        #expect(screen.mismatches.isEmpty, "turns with the layer and its frame at different sizes: \(screen.mismatches.prefix(6))")
-    }
-
     /// Two terminals side by side in a real layout (p1 | p2, Reduce Motion), in a window on screen; the presses are
     /// the app's (`PaneResize.press`).
     final class KeyScreen {

@@ -13,7 +13,7 @@ import Testing
 @MainActor
 struct AgentPageTerminationsTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     private final class Markers {
@@ -33,7 +33,7 @@ struct AgentPageTerminationsTests {
 
     private static func chat(_ session: String, file: URL, pageHost: Bool = false,
                              terminations: AgentPageTerminations) throws -> AgentPaneView {
-        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: session), source: .bundled(file),
+        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: session), source: .engine(file.deletingLastPathComponent()),
                                               pageHost: pageHost, testRoot: pageHost, chromium: nil, terminations: terminations))
         view.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
         // These chats kept ending: their retries are spent, so the next end shows the notice

@@ -9,7 +9,7 @@ import Testing
 struct AgentPaneNewTabPaintTests {
     private actor NoHost: AgentPaneHostProviding {
         func handshake(sessionId: String?) async throws -> AgentPaneHandshake {
-            throw AgentPaneHostError.daemonStopped
+            throw AgentPaneHostError.engineStarting
         }
     }
 

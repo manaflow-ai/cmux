@@ -11,7 +11,7 @@ import Testing
 @MainActor
 struct SubagentMainPaneRoutingTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     /// The main pane opens placement asked for (chat, focus).

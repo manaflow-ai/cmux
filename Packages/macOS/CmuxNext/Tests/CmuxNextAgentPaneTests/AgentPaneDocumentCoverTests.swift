@@ -17,7 +17,7 @@ import Testing
 @MainActor
 struct AgentPaneDocumentCoverTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     /// What one sampled frame of the pane shows.
@@ -29,7 +29,7 @@ struct AgentPaneDocumentCoverTests {
         let terminations = AgentPageTerminations()
         terminations.afterTurn = { _ in }
         terminations.writeMarker = { _, _, _ in }
-        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: "s-reload"), source: .bundled(file),
+        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: "s-reload"), source: .engine(file.deletingLastPathComponent()),
                                               pageHost: true, testRoot: true, chromium: chromium ? FakeChromiumHosting() : nil,
                                               terminations: terminations))
         if chromium {

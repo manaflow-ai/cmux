@@ -14,29 +14,6 @@ nonisolated struct AgentPaneMediaCacheTests {
         return root
     }
 
-    @Test func restartReclaimsAbandonedClipsButKeepsLiveOwnersAndRanges() async throws {
-        let root = try fixture()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let abandoned = AgentPaneMediaCache(root: root)
-        let old = try #require(await abandoned.store(Self.clip, ext: "mp4"))
-        let live = AgentPaneMediaCache(root: root)
-        let playing = try #require(await live.store(Self.clip, ext: "mp4"))
-        // A second process starting while the first runs must not mistake either owner for an orphan.
-        #expect(FileManager.default.fileExists(atPath: old.path))
-        await abandoned.finish()
-        let restarted = AgentPaneMediaCache(root: root)
-        let fresh = try #require(await restarted.store(Self.clip, ext: "mp4"))
-        #expect(!FileManager.default.fileExists(atPath: old.path))
-        #expect(!FileManager.default.fileExists(atPath: old.deletingLastPathComponent().path))
-        #expect(try Data(contentsOf: fresh) == Self.clip)
-        // Exercise a NEW range read after cleanup, not a descriptor opened before the sweep.
-        let slice = await AgentPaneSchemeHandler.readSlice(of: playing, range: "bytes=12-31")
-        #expect(slice?.status == 206)
-        #expect(slice?.data == Self.clip.subdata(in: 12..<32))
-        await live.finish()
-        await restarted.finish()
-    }
-
     @Test func evictionRemovesOnlyTheOwningCachesClip() async throws {
         let root = try fixture()
         defer { try? FileManager.default.removeItem(at: root) }

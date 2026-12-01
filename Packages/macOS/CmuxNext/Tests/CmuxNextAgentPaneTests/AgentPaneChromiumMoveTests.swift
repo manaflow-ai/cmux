@@ -17,14 +17,14 @@ import Testing
 @MainActor
 struct AgentPaneChromiumMoveTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     /// A Chromium page parked at 800 x 600, out of any window, laid out there as a Chromium page.
     private func parkedChromiumPage() async throws -> (AgentPaneView, FakeChromiumPage) {
         let file = try #require(AgentPageTestRoot.page)
         let hosting = FakeChromiumHosting()
-        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .bundled(file), pageHost: true, testRoot: true,
+        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .engine(file.deletingLastPathComponent()), pageHost: true, testRoot: true,
                                               chromium: hosting))
         view.frame = NSRect(x: 0, y: 0, width: 800, height: 600)
         view.layoutSubtreeIfNeeded()

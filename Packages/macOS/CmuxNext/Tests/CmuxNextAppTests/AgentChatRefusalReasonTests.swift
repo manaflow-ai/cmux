@@ -102,7 +102,7 @@ struct AgentChatRefusalReasonTests {
     }
 
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     /// A started chat with no project folder (an agent-home chat never gives its folder to a
@@ -138,7 +138,7 @@ struct AgentChatRefusalReasonTests {
         let tabKey = try #require(paneController.currentTabKey, "the pane shows no tab")
         key = tabKey
         // A chat whose session has started, with no folder of its own.
-        let chat = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: "started"), source: .bundled(URL(filePath: "/dev/null"))))
+        let chat = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: "started"), source: .engine(URL(filePath: "/dev/null"))))
         services.agentTabs.views[tabKey] = chat
         try #require(chat.model.terminalFolder == nil)
 

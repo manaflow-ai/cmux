@@ -8,7 +8,7 @@ import Testing
 @MainActor
 struct AgentPaneDroppedPushTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     /// The chat's staged upload, as each request reached it; it keeps the bytes it was sent.

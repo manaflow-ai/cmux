@@ -14,7 +14,7 @@ import WebKit
 @MainActor
 struct AgentPaneSelfFocusTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     /// An agent page inside `host`, as a pane's content host holds it.
@@ -23,7 +23,7 @@ struct AgentPaneSelfFocusTests {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let file = directory.appending(path: "index.html")
         try Data("<html><body></body></html>".utf8).write(to: file)
-        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .bundled(file)))
+        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .engine(file.deletingLastPathComponent())))
         host.addSubview(view)
         return (view, directory)
     }

@@ -327,7 +327,7 @@ struct NewTabHoldInTheFirstNewTabTests {
     static func withScene(_ body: @MainActor (Scene) async throws -> Void) async throws {
         _ = NSApplication.shared
         let services = AppServices(environment: AppEnvironment.current([:]),
-                                   agentPaneEnvironment: [AgentPaneSource.devURLVariable: "http://127.0.0.1:9"],
+                                   agentPaneEnvironment: ["CMUX_NEXT_AGENT_PANE_DEV_URL": "http://127.0.0.1:9"],
                                    heldKeyReplay: { event, window, router in
                                        let took = router.dispatchingSynthetic(event) { router.interceptKeyDown(event, in: window) }
                                        if !took { window.sendEvent(event) }

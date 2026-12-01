@@ -128,7 +128,7 @@ extension LetterBetweenTwoNewTabKeysTests {
 
     /// Runs `body` in a window of the `large` session. `pages`: the environment that the agent pages read; the
     /// default is an inert address, so the pages load nothing.
-    static func withScene(pages environment: [String: String] = [AgentPaneSource.devURLVariable: "http://127.0.0.1:9"],
+    static func withScene(pages environment: [String: String] = ["CMUX_NEXT_AGENT_PANE_DEV_URL": "http://127.0.0.1:9"],
                           _ body: @MainActor (Scene) async throws -> Void) async throws {
         let givenOn = GivenOn()
         let services = Self.services(pages: environment, givenOn: givenOn)

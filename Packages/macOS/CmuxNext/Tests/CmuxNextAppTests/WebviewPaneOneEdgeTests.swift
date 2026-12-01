@@ -24,7 +24,7 @@ extension MainPaneGutterSuites {
     /// where it meets the window, so one outline shows. The default keeps today's 6 pt gutter.
     @MainActor struct WebviewPaneOneEdgeTests {
         private actor NoHost: AgentPaneHostProviding {
-            func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+            func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
         }
 
         /// Hands the layout one pane: the app's pane view (tab strip and content host) showing `content`.
@@ -182,7 +182,7 @@ extension MainPaneGutterSuites {
                 let file = try Self.page("<html><body></body></html>")
                 defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
                 let model = AgentPaneModel(host: NoHost(), newTab: AgentPaneNewTab(kind: .agent))
-                let newTab = try #require(AgentPaneView(model: model, source: .bundled(file)))
+                let newTab = try #require(AgentPaneView(model: model, source: .engine(file.deletingLastPathComponent())))
                 let rig = Rig(content: newTab)
                 defer { rig.tearDown() }
                 try expectOneEdge(rig, content: newTab, "New Tab")
@@ -207,7 +207,7 @@ extension MainPaneGutterSuites {
             let file = try Self.page("<html><body></body></html>")
             defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
             let newTab = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), newTab: AgentPaneNewTab(kind: .agent)),
-                                                    source: .bundled(file)))
+                                                    source: .engine(file.deletingLastPathComponent())))
             let web = Rig(content: newTab)
             defer { web.tearDown() }
             let plain = NSView()

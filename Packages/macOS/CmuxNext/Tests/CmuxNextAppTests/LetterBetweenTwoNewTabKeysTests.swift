@@ -217,7 +217,7 @@ struct LetterBetweenTwoNewTabKeysTests {
 
     private static func aLetterBetweenTwoNewTabKeys(beforeTheFirstFrame early: Bool) async throws {
         // An inert address for each New Tab page: the pages load nothing.
-        let environment = [AgentPaneSource.devURLVariable: "http://127.0.0.1:9"]
+        let environment = ["CMUX_NEXT_AGENT_PANE_DEV_URL": "http://127.0.0.1:9"]
         let givenOn = GivenOn()
         let services = Self.services(pages: environment, givenOn: givenOn)
         try await LargeSessionWindowFixture.withController(.large, services: services) { _, controller in

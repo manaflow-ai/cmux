@@ -12,14 +12,14 @@ import Testing
 @MainActor @Suite(.serialized, .closesItsWindows)
 struct AgentPaneSavedCoverRevealTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     private func pane(chromium: Bool) async throws -> (AgentPaneView, NSWindow, NSView) {
         _ = NSApplication.shared
         let file = try #require(AgentPageTestRoot.page)
         let hosting = FakeChromiumHosting()
-        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .bundled(file),
+        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .engine(file.deletingLastPathComponent()),
                                               pageHost: chromium, testRoot: true, chromium: hosting))
         if chromium {
             let page = try #require(view.page)

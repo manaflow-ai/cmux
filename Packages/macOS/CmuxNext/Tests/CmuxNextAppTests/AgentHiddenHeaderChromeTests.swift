@@ -11,7 +11,7 @@ import Testing
 /// above it (Austin, 2026-10-23).
 @MainActor @Suite(.serialized) struct AgentHiddenHeaderChromeTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     @Test func hiddenAgentHeaderIsAChromeBand() throws {
@@ -22,7 +22,7 @@ import Testing
         try Data("<html><body>Agent</body></html>".utf8).write(to: file)
         let pane = PaneContentView(stripModel: TabStripModel(tabs: [TabItem(id: TabID("chat"), title: "Chat")]),
                                    reveal: LaunchReveal(deadline: .zero))
-        let page = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .bundled(file)))
+        let page = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .engine(file.deletingLastPathComponent())))
         defer { page.close() }
         pane.hidesStrip = true
         pane.show(page)

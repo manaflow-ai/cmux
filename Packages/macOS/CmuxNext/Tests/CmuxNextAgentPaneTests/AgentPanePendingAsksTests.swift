@@ -35,14 +35,7 @@ struct AgentPanePendingAsksTests {
     static let context = PageCallContext(page: PageDescriptor.agent.id)
 
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
-    }
-
-    /// A pane whose last handshake connected it to the acpmux at `socket` (nil: none yet).
-    static func pane(socket: String?) -> AgentPaneModel {
-        let model = AgentPaneModel(host: NoHost())
-        model.transport.acpmuxSocket = socket
-        return model
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     static func permissionIds(_ reply: JSONValue) -> [String]? {

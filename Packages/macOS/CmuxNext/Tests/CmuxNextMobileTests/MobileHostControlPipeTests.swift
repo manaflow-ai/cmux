@@ -67,7 +67,7 @@ import Testing
         let supervisor = MobileHostSupervisor()
         await supervisor.start(.init(launch: MobileHostTests.launch(executable: script), accessToken: { _ in
             await gate.fetch()
-        }, acpmux: { nil }, log: nil))
+        }, log: nil))
         var pairing = supervisor.pairing.makeAsyncIterator()
         #expect(await pairing.next() == .unpaired(phoneDeviceID: "test-phone"))
         await gate.waitForFetch()
@@ -76,51 +76,6 @@ import Testing
         for await state in supervisor.states where state.phase == .online { break }
         await supervisor.stop()
     }
-
-    /// A stalled acpmux lookup must not consume the phone's approval window.
-    /// The pairing and status events arrive while the endpoint is still held.
-    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
-    func acpmuxRefreshDoesNotHoldPairingOrShutdown(stopWhileHeld: Bool) async throws {
-        let directory = try Self.directory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let identity = MobileHostPairingTests.identity
-        let approval = MobileHostPairingTests.approval
-        let script = try Self.script(in: directory, body: """
-        i=0
-        while [ "$i" -lt 32 ]; do
-          echo '{"type":"need_acpmux"}'
-          i=$((i + 1))
-        done
-        echo '{"type":"pair_request","phone_device_id":"test-phone","name":"Test phone","identity_key":"\(identity)","approval_key":"\(approval)"}'
-        echo '{"type":"online","device_id":"d","team_id":"personal-u"}'
-        while read line; do
-          case "$line" in
-            *'"type":"acpmux"'*) echo '{"type":"unpaired","phone_device_id":"endpoint-received"}' ;;
-          esac
-        done
-        """)
-        let gate = AcpmuxEndpointGate()
-        let supervisor = MobileHostSupervisor()
-        await supervisor.start(.init(launch: MobileHostTests.launch(executable: script), accessToken: { _ in "h.e.s" },
-                                     acpmux: { await gate.fetch() }, log: nil))
-        var pairing = supervisor.pairing.makeAsyncIterator()
-        #expect(await pairing.next() == .pairRequest(MobileHostPairRequest(
-            phoneDeviceID: "test-phone", name: "Test phone", identityKey: identity, approvalKey: approval)))
-        for await state in supervisor.states where state.phase == .online { break }
-        await gate.waitForFetch()
-        #expect(await gate.calls == 1)
-        if stopWhileHeld {
-            await supervisor.stop()
-            #expect(await supervisor.current.phase == .off)
-            await gate.release(Self.endpoint)
-        } else {
-            await gate.release(Self.endpoint)
-            #expect(await pairing.next() == .unpaired(phoneDeviceID: "endpoint-received"))
-            await supervisor.stop()
-        }
-    }
-
-    private static let endpoint = (url: URL(string: "ws://127.0.0.1:12345")!, token: "test-token")
 
     private static func directory() throws -> URL {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("cmux-control-pipe-\(UUID().uuidString)")
@@ -134,27 +89,6 @@ import Testing
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
         return script
     }
-}
-
-private actor AcpmuxEndpointGate {
-    private(set) var calls = 0
-    private var started: CheckedContinuation<Void, Never>?
-    private var wanted = 1
-
-    func waitForFetch(count: Int = 1) async {
-        if calls >= count { return }
-        wanted = count
-        await withCheckedContinuation { started = $0 }
-    }
-
-}
-
-private final class AcpmuxEndpointLog: @unchecked Sendable {
-    private let lock = NSLock()
-    private var tokens: [String] = []
-
-    var values: [String] { lock.withLock { tokens } }
-    func record(_ token: String) { lock.withLock { tokens.append(token) } }
 }
 
 private actor TokenGate {

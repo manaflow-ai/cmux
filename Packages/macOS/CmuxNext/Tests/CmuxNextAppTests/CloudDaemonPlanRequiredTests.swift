@@ -15,29 +15,6 @@ struct CloudDaemonPlanRequiredTests {
         CloudAPIError.from(status: 402, data: Data(body.utf8), headerCode: nil)
     }
 
-    /// A desktop setup is the daemon's `machine.setup_desktop`, and its plan refusal comes back typed.
-    @Test func aDesktopSetupIsTheDaemonsCallAndItsPlanRefusalIsTyped() async throws {
-        let seen = Mutex<Data?>(nil)
-        guard let baseURL = URL(string: "https://vm-api.standin.invalid") else { return }
-        var api = CloudDaemon.workerMachines(baseURL: baseURL, accessToken: { "access" }, teamID: { "team-1" })
-        api.daemonCall = { input, _ in
-            seen.withLock { $0 = input }
-            return Data(#"{"ok":false,"error":{"kind":"plan_required","message":"Cloud VMs require a cmux Pro subscription.","upgrade_url":"https://cmux.com/pricing","plan":"pro"}}"#.utf8)
-        }
-        await #expect(throws: CloudAPIError.planRequired(message: "Cloud VMs require a cmux Pro subscription.",
-                                                         upgradeURL: URL(string: "https://cmux.com/pricing"))) {
-            try await api.setupDesktop("vm_aaaaaaaaaaaaaaaaaaaa")
-        }
-        let body = try #require(seen.withLock { $0 })
-        let request = try #require(try JSONSerialization.jsonObject(with: body) as? [String: Any])
-        #expect(request["call"] as? String == "machine.setup_desktop")
-        #expect(request["auth"] as? String == "owner")
-        #expect(request["credential"] as? String == "access")
-        #expect((request["args"] as? [String: Any])?["id"] as? String == "vm_aaaaaaaaaaaaaaaaaaaa")
-        api.daemonCall = { _, _ in Data(#"{"ok":true,"body":{"ok":true}}"#.utf8) }
-        try await api.setupDesktop("vm_aaaaaaaaaaaaaaaaaaaa")
-    }
-
     @Test func aFreeAccountsCreateIsThePlanRefusal() async {
         let error = await create(answering: #"""
             {"error":"vm_active_limit_exceeded","message":"Cloud VMs require a cmux Pro subscription.",

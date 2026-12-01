@@ -10,7 +10,7 @@ import Testing
 @MainActor
 struct AgentPaneComputerUseStateTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     @Test func theSetupPhaseMapsToWhatThePageHolds() {
@@ -61,7 +61,7 @@ struct AgentPaneComputerUseStateTests {
         let model = AgentPaneModel(host: NoHost())
         let follower = AgentPaneComputerUse(read: nil)
         model.computerUse = follower
-        let view = try #require(AgentPaneView(model: model, source: .bundled(URL(filePath: "/dev/null"))))
+        let view = try #require(AgentPaneView(model: model, source: .engine(URL(filePath: "/dev/null"))))
         try #require(view.pageEvents == nil, "setup: not the pane's own WebKit host")
         var scripts: [String] = []
         view.evaluateScript = { scripts.append($0) }

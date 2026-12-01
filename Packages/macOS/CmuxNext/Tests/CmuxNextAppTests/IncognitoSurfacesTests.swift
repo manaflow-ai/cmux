@@ -143,7 +143,7 @@ struct IncognitoSurfacesTests {
     /// that, a removed tab no longer reads as incognito): every chat view's tab and every held composer's.
     @Test func theQuitTakesTheIncognitoTabsUpFront() {
         let tabs = AgentTabStore(build: nil, registry: ActionRegistry(),
-                                 environment: [AgentPaneSource.devURLVariable: "http://127.0.0.1:9/"], showcase: true)
+                                 environment: ["CMUX_NEXT_AGENT_PANE_DEV_URL": "http://127.0.0.1:9/"], showcase: true)
         tabs.wakeStates["tab_secret"] = AgentPaneWakeState(shell: true, shellText: "cat ~/.ssh/id_ed25519")
         tabs.wakeStates["tab_normal"] = AgentPaneWakeState(shell: true, shellText: "make test")
         #expect(AgentQuitFiles.incognitoTabs(tabs, isIncognito: { $0.key == "tab_secret" }).map(\.key) == ["tab_secret"])
@@ -160,7 +160,7 @@ struct IncognitoSurfacesTests {
             "tab_secret": AgentSessionRef(host: Self.thisMac, hostName: "This Mac", session: "s-secret", harness: "claude"),
         ]
         let tabs = AgentTabStore(build: nil, registry: ActionRegistry(),
-                                 environment: [AgentPaneSource.devURLVariable: "http://127.0.0.1:9/"], showcase: true)
+                                 environment: ["CMUX_NEXT_AGENT_PANE_DEV_URL": "http://127.0.0.1:9/"], showcase: true)
         tabs.localHost = Self.thisMac
         let tree = DaemonStore()
         tabs.lookupScoped = { key in records[key.key].map { ($0, tree) } }

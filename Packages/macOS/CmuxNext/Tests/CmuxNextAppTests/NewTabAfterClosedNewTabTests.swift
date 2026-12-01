@@ -59,7 +59,7 @@ struct NewTabAfterClosedNewTabTests {
     /// daemon's side of its creation waits until `body` ends.
     private static func withPane(_ body: @MainActor (Start) throws -> Void) async throws {
         // An inert address for each New Tab page: the pages load nothing.
-        let environment = [AgentPaneSource.devURLVariable: "http://127.0.0.1:9"]
+        let environment = ["CMUX_NEXT_AGENT_PANE_DEV_URL": "http://127.0.0.1:9"]
         try await LargeSessionWindowFixture.withController(.large, agentPaneEnvironment: environment) { _, controller in
             let services = controller.services
             let tabs = services.agentTabs

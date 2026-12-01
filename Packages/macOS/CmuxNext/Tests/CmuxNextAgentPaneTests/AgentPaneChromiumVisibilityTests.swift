@@ -10,7 +10,7 @@ import Testing
 @MainActor
 struct AgentPaneChromiumVisibilityTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     private final class GatedHost: NSView, PaneFirstPaintGated {
@@ -22,7 +22,7 @@ struct AgentPaneChromiumVisibilityTests {
         _ = NSApplication.shared
         let file = try #require(AgentPageTestRoot.page)
         let hosting = FakeChromiumHosting()
-        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .bundled(file),
+        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .engine(file.deletingLastPathComponent()),
                                               pageHost: true, chromium: hosting))
         let page = try #require(view.page)
         await page.chromiumStart?.value
@@ -244,7 +244,7 @@ struct AgentPaneChromiumVisibilityTests {
         _ = NSApplication.shared
         let file = try #require(AgentPageTestRoot.page)
         let hosting = FakeChromiumHosting()
-        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .bundled(file),
+        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .engine(file.deletingLastPathComponent()),
                                               pageHost: true, chromium: hosting))
         let page = try #require(view.page)
         let window = NSWindow(contentRect: view.bounds, styleMask: .titled, backing: .buffered, defer: false)

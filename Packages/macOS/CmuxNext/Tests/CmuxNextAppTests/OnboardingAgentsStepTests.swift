@@ -106,18 +106,6 @@ import Testing
         #expect(harnesses.health.isEmpty)
     }
 
-    /// A recheck whose harness list fails also leaves no sign-in state showing as current.
-    @Test func aRecheckWithNoHarnessListForgetsTheLastHealth() async {
-        let health = Health(#"{"harnesses":[{"id":"codex","path":"/opt/homebrew/bin/codex","auth":"signedIn"}]}"#)
-        let (harnesses, _) = await make(health: health)
-        // Claude Code, not found, is listed ahead as not installed, for Install.
-        #expect(await harnesses.agentSignIns(recheck: false).filter(\.installed).map(\.auth) == [.signedIn])
-        health.listed = false
-        _ = await harnesses.agentSignIns(recheck: true)
-        #expect(harnesses.health.isEmpty)
-        #expect(!harnesses.healthAnswered)
-    }
-
     @Test func aSignInThatOpensNoTerminalFails() async {
         let (harnesses, terminal) = await make(health: nil)
         _ = await harnesses.agentSignIns(recheck: false)

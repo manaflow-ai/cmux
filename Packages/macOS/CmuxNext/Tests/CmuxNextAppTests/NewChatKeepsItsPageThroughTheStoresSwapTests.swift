@@ -19,7 +19,7 @@ import Testing
 @Suite(.serialized, .closesItsWindows)
 @MainActor struct NewChatKeepsItsPageThroughTheStoresSwapTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     private static let realTab = "tab_split_open_chat_real"
@@ -75,7 +75,7 @@ import Testing
         defer { try? FileManager.default.removeItem(at: directory) }
         let file = directory.appending(path: "index.html")
         try Data("<html><body></body></html>".utf8).write(to: file)
-        let chat = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: "s-new-chat"), source: .bundled(file),
+        let chat = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: "s-new-chat"), source: .engine(file.deletingLastPathComponent()),
                                               pageHost: true, chromium: nil))
         defer { chat.close() }
         let machine = pane.daemon.machineID

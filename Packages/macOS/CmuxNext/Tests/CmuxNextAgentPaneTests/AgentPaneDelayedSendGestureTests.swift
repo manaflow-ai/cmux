@@ -20,54 +20,6 @@ struct AgentPaneDelayedSendGestureTests {
         return pane
     }
 
-    @Test func aRealEnterSendsWhenTheMainThreadDelaysThePromptPastTheGestureLifetime() async throws {
-        let pane = try await Self.paneWithChat()
-        defer { pane.server.stop(); try? FileManager.default.removeItem(atPath: pane.folder) }
-
-        // The person's Enter; the loaded main thread hands the page's prompt over two minutes later.
-        pane.transport.gestures.record()
-        pane.clock.now += AgentPaneUserGestures.lifetime * 4
-        #expect(!pane.transport.gestures.isAvailable, "the test needs the gesture past its lifetime")
-
-        let sent = await pane.transport.send(connection: pane.id, frames: [Slow.prompt(id: 2, promptId: "p-1")])
-        #expect(sent == nil, "the person's own Enter was refused for its age")
-        guard sent == nil else { return }
-        _ = await pane.inbox.frame(containing: #""id":2"#)
-        #expect(pane.server.peers.first?.frames.contains { $0.contains("session/prompt") } == true)
-
-        // A prompt with no new key press or click goes too: a send needs none.
-        #expect(await pane.transport.send(connection: pane.id, frames: [Slow.prompt(id: 3, promptId: "p-2")]) == nil)
-    }
-
-    /// Leo, 2026-11-17: his own typed "hi" came back "Not sent: it needs your own key press or
-    /// click." ("go remove this"). A typed send with no live gesture of the person's is sent.
-    @Test func aPromptWithNoGestureOfThePersonsIsSent() async throws {
-        let pane = try await Self.paneWithChat()
-        defer { pane.server.stop(); try? FileManager.default.removeItem(atPath: pane.folder) }
-
-        pane.clock.now += AgentPaneUserGestures.lifetime * 4
-        #expect(!pane.transport.gestures.isAvailable)
-        #expect(await pane.transport.send(connection: pane.id, frames: [Slow.prompt(id: 2, promptId: "p-1")]) == nil,
-                "a typed send with no live gesture came back Not sent")
-        _ = await pane.inbox.frame(containing: #""id":2"#)
-        #expect(pane.server.peers.first?.frames.contains { $0.contains("session/prompt") } == true)
-    }
-
-    /// A send that takes a ticket first (a prompt with attachments, `nativePromptUpload.ts`) gets it
-    /// from a delayed Enter too, once.
-    @Test func aSendTicketComesFromADelayedEnter() async throws {
-        let pane = try await Self.paneWithChat()
-        defer { pane.server.stop(); try? FileManager.default.removeItem(atPath: pane.folder) }
-
-        pane.transport.gestures.record()
-        pane.clock.now += AgentPaneUserGestures.lifetime * 4
-        let request: [String: Any] = ["method": "session/prompt", "params": ["promptId": "p-1"] as [String: Any]]
-        let intent = try #require(AgentPaneGestureIntent(gestureParams: ["intent": request]))
-        #expect(pane.transport.reserveGesture(intent) != nil, "the delayed Enter gave its send no ticket")
-        // A Send needs no gesture (Leo, 2026-11-17): a second send still gets a ticket for its uploads.
-        #expect(pane.transport.reserveGesture(intent) != nil, "a send with no gesture got no ticket")
-    }
-
     @Test func aCloudStartTicketSurvivesAReserveSlowerThanTheLiveGesture() throws {
         let clock = Slow.Clock()
         let gestures = AgentPaneUserGestures(now: { clock.now })

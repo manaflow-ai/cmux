@@ -15,7 +15,7 @@ struct SpareNewTabChatOpensTabsTests {
 
     /// The tabs' page: a loopback dev server origin (Debug), so views are made without the bundle.
     private static func agentTabs() -> AgentTabStore {
-        let environment = [AgentPaneSource.devURLVariable: "http://127.0.0.1:9"]
+        let environment = ["CMUX_NEXT_AGENT_PANE_DEV_URL": "http://127.0.0.1:9"]
         let tabs = AgentTabStore(build: nil, registry: ActionRegistry.standard(), environment: environment, showcase: true)
         tabs.localHost = host
         return tabs
@@ -37,33 +37,6 @@ struct SpareNewTabChatOpensTabsTests {
 
     private static var open: AgentPaneRequest { AgentPaneRequest(body: ["method": "tab.open", "params": ["kind": "terminal", "text": "ls"]]) }
     private static var typeAhead: AgentPaneRequest { AgentPaneRequest(body: ["method": "tab.typeAhead", "params": ["text": "!ls"]]) }
-
-    @Test func aChatFromThePrewarmedNewTabPageStillOpensTabs() async throws {
-        let store = Self.store()
-        let tabs = Self.agentTabs()
-        try #require(tabs.canHostChat, "no agent page source")
-        tabs.lookupScoped = { key in store.tab(id: key.key)?.agentSession.map { ($0, store) } }
-        var opened: [AgentPaneOpenTab] = []
-        tabs.firstPageNewTab = { _, _ in (AgentPaneNewTab(kind: .agent), Self.handler { opened.append($0) }) }
-        tabs.blankChatHandler = { _ in Self.handler { opened.append($0) } }
-        let spare = try #require(tabs.makeSpare(AgentPaneNewTab(kind: .agent)))
-        tabs.takeSpare = { _ in spare }
-        let key = try #require(store.tab(surface: 1)?.id)
-
-        // The New Tab page made for the tab adopts the prewarmed spare (cx-ec99).
-        let view = try #require(tabs.view(for: key))
-        #expect(view === spare, "the tab's page is not the spare")
-        view.model.transport.gestures.record()  // the person's Return (cx-hnpxh)
-        #expect(await view.model.respond(to: Self.open)["ok"] as? Bool == true, "the New Tab page refused tab.open")
-
-        // Its first send makes it a chat; the chat in this tab still opens tabs and types ahead.
-        _ = await view.model.respond(to: AgentPaneRequest(body: ["method": "chat.persistSession", "params": ["sessionId": "s-ckt2z"]]))
-        #expect(view.model.newTab == nil, "the page did not become a chat")
-        view.model.transport.gestures.record()  // the person's Return (cx-hnpxh)
-        #expect(await view.model.respond(to: Self.open)["ok"] as? Bool == true, "the chat from the spare refused tab.open")
-        #expect(await view.model.respond(to: Self.typeAhead)["ok"] as? Bool == true, "the chat from the spare refused tab.typeAhead")
-        #expect(opened.count == 2, "\(opened)")
-    }
 
     /// A chat outside any tab has no tab to convert: it refuses both, even with handlers set.
     @Test func aStandaloneChatStillRefusesTabOpen() async throws {

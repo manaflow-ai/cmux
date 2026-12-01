@@ -88,7 +88,7 @@ struct ACloseInTheTurnOfANewTabStaysClosedTests {
     @Test(arguments: Made.allCases, Closed.allCases)
     func aTabClosedBeforeTheNewTabsAnswerStaysOutOfTheStrip(made: Made, closed: Closed) async throws {
         // An inert address for the New Tab page: the page loads nothing.
-        let environment = [AgentPaneSource.devURLVariable: "http://127.0.0.1:9"]
+        let environment = ["CMUX_NEXT_AGENT_PANE_DEV_URL": "http://127.0.0.1:9"]
         try await LargeSessionWindowFixture.withController(.large, agentPaneEnvironment: environment) { store, controller in
             let services = controller.services
             let pane = try #require(controller.focusedPane, "setup: the window has no focused pane")

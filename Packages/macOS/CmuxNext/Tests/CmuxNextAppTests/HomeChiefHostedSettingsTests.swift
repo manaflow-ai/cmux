@@ -26,30 +26,6 @@ struct HomeChiefHostedSettingsTests {
 
     // MARK: This Mac's Chief beside the cloud Chiefs
 
-    /// Leo 2026-10-21: this Mac's Chief's name-pill card said "Runs in the cloud" and "The server with
-    /// this Chief is not connected." with empty pickers. With a hosted cloud Chief (and a placed one)
-    /// in the cloud list, all named "Chief", this Mac's Chief, also "Chief" in the Home store, still
-    /// talks to this Mac's brain: a classification by name would put it in the cloud.
-    @Test func thisMacsChiefStaysLocalBesideAHostedCloudChief() async throws {
-        let services = try await Self.servicesWithCloudChiefs()
-        let control = HomeChiefControl(services: services, conversation: ConversationID(Self.local), muxHome: Self.home())
-        #expect(!services.home.isCloudConversation(ConversationID(Self.local)))
-        #expect(!control.isCloud)
-        #expect(!control.isHosted)
-        #expect(control.hostedChiefID == nil)
-        #expect(control.server == nil)
-        #expect(control.named == nil)
-        #expect(control.brainHome == control.muxHome)
-        #expect(control.engineSource() is HomeChiefLocalEngine)
-        // Its card's place line is the engine's own ("Runs here"), with no switch to a cloud host.
-        #expect(services.home.chiefHost(of: Self.local) == HomeChiefHostLine())
-        // The cloud Chiefs keep their own brains.
-        #expect(HomeChiefControl(services: services, conversation: ConversationID(Self.main), muxHome: Self.home()).engineSource()
-            is HomeChiefHostedEngine)
-        #expect(HomeChiefControl(services: services, conversation: ConversationID(Self.placedMain), muxHome: Self.home()).engineSource()
-            is HomeChiefRemoteEngine)
-    }
-
     /// A named local Chief (chief-brains-v1) beside the cloud Chiefs: its own brain on this Mac.
     @Test func aNamedLocalChiefStaysLocalBesideTheCloudChiefs() async throws {
         let services = try await Self.servicesWithCloudChiefs()

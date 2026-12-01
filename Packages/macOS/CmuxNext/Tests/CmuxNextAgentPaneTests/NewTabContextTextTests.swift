@@ -159,7 +159,7 @@ struct NewTabContextTextTests {
         try Data("<html></html>".utf8).write(to: file)
         let shared = AgentPaneShared()
         let pages = try (0..<2).map { key in
-            try #require(AgentPaneView(model: AgentPaneModel(host: Host(), newTab: Self.context(key: key)), source: .bundled(file), shared: shared), "fixture: no page")
+            try #require(AgentPaneView(model: AgentPaneModel(host: Host(), newTab: Self.context(key: key)), source: .engine(file.deletingLastPathComponent()), shared: shared), "fixture: no page")
         }
         defer {
             pages.forEach { $0.close() }

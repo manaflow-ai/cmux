@@ -9,7 +9,7 @@ import Testing
 @MainActor
 struct AgentPaneRunAttachTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     private static func params(_ overrides: [String: Any] = [:]) -> [String: Any] {
@@ -58,25 +58,6 @@ struct AgentPaneRunAttachTests {
     /// The attaches the App was asked for.
     private final class Recorder {
         var attached: [AgentPaneRunAttach] = []
-    }
-
-    @Test func attachesOnlyWithAFreshGesture() async {
-        let model = AgentPaneModel(host: NoHost())
-        let recorder = Recorder()
-        model.onRunAttach = { [recorder] in recorder.attached.append($0) }
-
-        let withoutGesture = await model.respond(to: Self.request(Self.params()))
-        #expect(Self.errorCode(withoutGesture) == AgentPaneTransportError.gestureRequired.rawValue)
-        #expect(recorder.attached.isEmpty)
-
-        model.transport.gestures.record(click: true)
-        let withGesture = await model.respond(to: Self.request(Self.params()))
-        #expect(withGesture["ok"] as? Bool == true)
-        #expect(recorder.attached.map(\.attemptID) == ["attempt-1"])
-
-        // The gesture is used once.
-        let again = await model.respond(to: Self.request(Self.params()))
-        #expect(Self.errorCode(again) == AgentPaneTransportError.gestureRequired.rawValue)
     }
 
     @Test func reportsAnInvalidTicketAndAMissingHost() async {

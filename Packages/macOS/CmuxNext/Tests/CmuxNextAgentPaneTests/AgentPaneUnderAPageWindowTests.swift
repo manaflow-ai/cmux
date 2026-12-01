@@ -19,7 +19,7 @@ import Testing
 @MainActor
 struct AgentPaneUnderAPageWindowTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     /// The incoming side of a paint hold. The hold takes a view that says when it painted, and the agent pane view
@@ -72,7 +72,7 @@ struct AgentPaneUnderAPageWindowTests {
     private func paneWithAChromiumPage() async throws -> (AgentPaneView, FakeChromiumPage) {
         let file = try #require(AgentPageTestRoot.page)
         let hosting = FakeChromiumHosting()
-        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .bundled(file),
+        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .engine(file.deletingLastPathComponent()),
                                               pageHost: true, chromium: hosting))
         let page = try #require(view.page)
         await page.chromiumStart?.value

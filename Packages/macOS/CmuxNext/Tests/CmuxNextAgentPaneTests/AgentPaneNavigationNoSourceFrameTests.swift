@@ -11,7 +11,7 @@ import WebKit
 @MainActor
 struct AgentPaneNavigationNoSourceFrameTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     @MainActor private final class Answers {
@@ -24,7 +24,7 @@ struct AgentPaneNavigationNoSourceFrameTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let file = directory.appending(path: "index.html")
         try Data("<html></html>".utf8).write(to: file)
-        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .bundled(file)))
+        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .engine(file.deletingLastPathComponent())))
         let navigation = AgentPaneNavigation()
         navigation.view = view
         let answers = Answers()

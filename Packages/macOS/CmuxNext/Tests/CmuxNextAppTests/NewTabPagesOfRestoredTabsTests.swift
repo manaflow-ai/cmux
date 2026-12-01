@@ -48,7 +48,7 @@ struct NewTabPagesOfRestoredTabsTests {
     static func withWindow(_ body: @MainActor (AppServices, PaneController) async throws -> Void) async throws {
         _ = NSApplication.shared
         let services = AppServices(environment: AppEnvironment.current([:]),
-                                   agentPaneEnvironment: [AgentPaneSource.devURLVariable: "http://127.0.0.1:9"])
+                                   agentPaneEnvironment: ["CMUX_NEXT_AGENT_PANE_DEV_URL": "http://127.0.0.1:9"])
         AppActions.bind(services)
         services.windows.ordersWindowsIn = false
         // Before the window opens: a tab that the pane shows at the open is this Mac's, and no page is made ahead.

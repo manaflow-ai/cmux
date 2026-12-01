@@ -18,12 +18,12 @@ struct AgentTabExistingViewCostTests {
     final class Reads { var count = 0 }
 
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     static func store(listed: [String], reads: Reads) -> AgentTabStore {
         let tabs = AgentTabStore(build: nil, registry: ActionRegistry(),
-                                 environment: [AgentPaneSource.devURLVariable: "http://127.0.0.1:9/"], showcase: true)
+                                 environment: ["CMUX_NEXT_AGENT_PANE_DEV_URL": "http://127.0.0.1:9/"], showcase: true)
         tabs.localHost = thisMac
         let records = Dictionary(uniqueKeysWithValues: listed.map {
             ($0, AgentSessionRef(host: thisMac, hostName: "This Mac", session: "s-\($0)", harness: "claude"))
@@ -50,7 +50,7 @@ struct AgentTabExistingViewCostTests {
         try Data("<html><body></body></html>".utf8).write(to: file)
         let reads = Reads()
         let tabs = Self.store(listed: ["tab_chat", "tab_new"], reads: reads)
-        let page = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .bundled(file)))
+        let page = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .engine(file.deletingLastPathComponent())))
         defer { page.close() }
         tabs.views[AgentTabKey(machine: Self.thisMac, key: "tab_chat")] = page
         #expect(tabs.existingView("tab_chat") === page)

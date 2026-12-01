@@ -12,13 +12,13 @@ import Testing
 @MainActor
 struct AgentPaneWhenSeenTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     private static func view(session: String? = nil) throws -> AgentPaneView {
         _ = NSApplication.shared
         let model = AgentPaneModel(host: NoHost(), sessionId: session)
-        return try #require(AgentPaneView(model: model, source: .bundled(URL(filePath: "/dev/null"))))
+        return try #require(AgentPaneView(model: model, source: .engine(URL(filePath: "/dev/null"))))
     }
 
     /// A few turns of the main actor, for work owed to a later turn.

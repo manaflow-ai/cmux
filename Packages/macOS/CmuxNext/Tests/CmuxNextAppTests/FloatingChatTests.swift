@@ -45,7 +45,7 @@ struct FloatingChatTests {
     }
 
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     final class Rig {
@@ -86,7 +86,7 @@ struct FloatingChatTests {
         let controller = QuickComposerController(
             makeChat: { session in
                 rig.made.append(session)
-                return AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: session), source: .bundled(page))
+                return AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: session), source: .engine(page.deletingLastPathComponent()))
             },
             makeWindow: { rig.window },
             openInWindow: { session in

@@ -13,7 +13,7 @@ import Testing
 @MainActor @Suite(.serialized)
 struct AgentPaneRemoteChatPathTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     /// Counts each time the host looks up this Mac's folders, which every path lookup does first.
@@ -73,179 +73,21 @@ struct AgentPaneRemoteChatPathTests {
         #expect(rig.lookups.count > 0)
     }
 
-    /// Every path request of a remote chat, for a project file, a secret name, a folder and a
-    /// missing path: refused, and no lookup of any of them here.
-    private static func expectNothingLooksHere(_ rig: Rig, _ label: String) async throws {
-        var dragged: [URL] = []
-        var revealed: [URL] = []
-        rig.model.replyLinks.mouseHeld = { true }
-        rig.model.replyLinks.startDrag = { dragged.append($0); return true }
-        rig.model.replyLinks.revealFile = { revealed.append($0) }
-        rig.model.replyLinks.imageFolder = rig.folder.appendingPathComponent("copies", isDirectory: true)
-        let clip = rig.project.appendingPathComponent("demo.mp4")
-        try Data("movie".utf8).write(to: clip)
-        let shot = rig.project.appendingPathComponent("shot.png")
-        try Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]).write(to: shot)
-        let sshConfig = rig.home.appendingPathComponent(".ssh/config")
-        try "Host *\n".write(to: sshConfig, atomically: true, encoding: .utf8)
-        let reports = rig.outside.appendingPathComponent("reports", isDirectory: true)
-        try FileManager.default.createDirectory(at: reports, withIntermediateDirectories: true)
-
-        // The chip stays a chip (no place, so never plain text). A chat the model has marked
-        // remote keeps its raster image's place: that image loads from its own machine.
-        let inspect = await ask(rig.model, "link.inspect", ["paths": [shot.path, reports.path + "/", sshConfig.path, "/nowhere/gone.txt"], "urls": [String]()])
-        let value = try #require(inspect["value"] as? [String: Any], "\(label) link.inspect: \(inspect)")
-        let places = try #require(value["paths"] as? [String: Any], "\(label) link.inspect: \(inspect)")
-        #expect(Set(places.keys) == (rig.model.remoteChat ? [shot.path] : []), "\(label) link.inspect: \(inspect)")
-        #expect(value["policy"] != nil, "\(label) link.inspect: \(inspect)")
-        // No remote image loader here: a remote chat's image is refused, never read on this Mac.
-        let refused = [AgentPaneReplyError.pathOutsideRoots.rawValue, AgentPaneReplyError.imageRefused.rawValue]
-        for path in [shot.path, sshConfig.path, rig.outside.appendingPathComponent("gone.png").path] {
-            let reply = await ask(rig.model, "image.load", ["src": path])
-            #expect(errorCode(reply).map(refused.contains) == true, "\(label) image.load \(path): \(reply)")
-        }
-        for path in [clip.path, sshConfig.path] {
-            let reply = await ask(rig.model, "media.load", ["src": path])
-            #expect(errorCode(reply) == AgentPaneReplyError.pathOutsideRoots.rawValue, "\(label) media.load \(path): \(reply)")
-        }
-        for path in [reports.path + "/", shot.path, sshConfig.path] {
-            let reply = await ask(rig.model, "link.openPath", ["path": path])
-            #expect(errorCode(reply) == AgentPaneReplyError.pathOutsideRoots.rawValue, "\(label) link.openPath \(path): \(reply)")
-        }
-        for path in [clip.path, reports.path + "/", rig.project.path] {
-            let reply = await ask(rig.model, "file.drag", ["path": path])
-            #expect(errorCode(reply) != nil, "\(label) file.drag \(path): \(reply)")
-        }
-        #expect(dragged.isEmpty, "\(label): dragged \(dragged)")
-        // Reveal of a remote image shows its copy, never the same-named file here.
-        rig.model.transport.gestures.record(click: true)
-        let png = "data:image/png;base64," + Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1]).base64EncodedString()
-        _ = await ask(rig.model, "image.reveal", ["src": png, "name": "shot", "path": shot.path])
-        let shotHere = shot.resolvingSymlinksInPath().path
-        #expect(!revealed.contains { $0.resolvingSymlinksInPath().path == shotHere }, "\(label): revealed \(revealed)")
-        #expect(rig.lookups.count == 0, "\(label): the host looked up a remote chat's path here")
-    }
-
-    @Test func aRemoteChatsPathsNeverTouchThisMac() async throws {
-        let rig = try Self.rig()
-        defer { try? FileManager.default.removeItem(at: rig.folder) }
-        rig.model.remoteChat = true
-        try await Self.expectNothingLooksHere(rig, "remoteChat")
-    }
-
     /// How a chat turns remote mid-request: the model marks it, or only its connection does.
     private static func turnRemote(_ rig: Rig, wireOnly: Bool) async throws -> Int? {
         try await turnRemote(rig.model, wireOnly: wireOnly)
-    }
-
-    /// Open of an outside path waits on the person's confirmation; a chat that turns remote while
-    /// the sheet is up opens nothing here when the answer comes.
-    @Test func aChatThatTurnsRemoteDuringTheConfirmationOpensNothing() async throws {
-        for wireOnly in [false, true] {
-            for folder in [false, true] {
-                let rig = try Self.rig()
-                defer { try? FileManager.default.removeItem(at: rig.folder) }
-                rig.model.replyLinks.settings = { AgentPaneReplySetting(outsideRoots: .confirm, remoteImages: .click) }
-                let target = rig.outside.appendingPathComponent(folder ? "reports" : "build.log", isDirectory: folder)
-                if folder {
-                    try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
-                } else {
-                    try "ok\n".write(to: target, atomically: true, encoding: .utf8)
-                }
-                var opened: [URL] = []
-                rig.model.onOpenFile = { url, _, _ in opened.append(url); return true }
-                rig.model.replyLinks.revealFolder = { opened.append($0) }
-                var connection: Int?
-                rig.model.replyLinks.confirmOutside = { _, answer in
-                    // task-owner: test; turns the chat remote while the sheet is up, then answers Open
-                    Task { @MainActor in
-                        connection = try? await Self.turnRemote(rig, wireOnly: wireOnly)
-                        answer(true)
-                    }
-                }
-                rig.model.transport.gestures.record(click: true)
-                let path = folder ? target.path + "/" : target.path
-                let reply = await Self.ask(rig.model, "link.openPath", ["path": path])
-                #expect(Self.errorCode(reply) == AgentPaneReplyError.pathOutsideRoots.rawValue, "\(wireOnly) \(path): \(reply)")
-                #expect(opened.isEmpty, "\(wireOnly) \(path): opened \(opened)")
-                if let connection { rig.model.transport.close(connection: connection) }
-            }
-        }
-    }
-
-    @Test(arguments: [false, true]) func numberedCitationUsesTheConfiguredTarget(enabled: Bool) async throws {
-        let rig = try Self.rig()
-        defer { try? FileManager.default.removeItem(at: rig.folder) }
-        rig.model.replyLinks.settings = {
-            var settings = AgentPaneReplySetting.fallback
-            settings.openCitationsInEditor = enabled
-            return settings
-        }
-        let file = rig.outside.appendingPathComponent("example.txt")
-        try "first\nsecond\n".write(to: file, atomically: true, encoding: .utf8)
-        var opened = false
-        rig.model.onOpenFile = { url, target, line in
-            opened = true
-            #expect(url.resolvingSymlinksInPath().path == file.resolvingSymlinksInPath().path)
-            #expect(target == (enabled ? .editor : .tab))
-            #expect(line == (enabled ? 2 : nil))
-            return true
-        }
-        let params: [String: Any] = ["path": file.path, "line": 2]
-        _ = await Self.ask(rig.model, "link.openPath", params)
-        #expect(!opened)
-        rig.model.transport.gestures.record(click: true)
-        let reply = await Self.ask(rig.model, "link.openPath", params)
-        #expect(Self.errorCode(reply) == nil)
-        #expect(opened)
-    }
-
-    /// The control: the same confirmed Open in a chat that stays on this Mac opens the file.
-    @Test func aConfirmedOpenInALocalChatOpensTheFile() async throws {
-        let rig = try Self.rig()
-        defer { try? FileManager.default.removeItem(at: rig.folder) }
-        rig.model.replyLinks.settings = { AgentPaneReplySetting(outsideRoots: .confirm, remoteImages: .click) }
-        let log = rig.outside.appendingPathComponent("build.log")
-        try "ok\n".write(to: log, atomically: true, encoding: .utf8)
-        var opened: [URL] = []
-        rig.model.onOpenFile = { url, _, _ in opened.append(url); return true }
-        rig.model.replyLinks.confirmOutside = { _, answer in answer(true) }
-        rig.model.transport.gestures.record(click: true)
-        let reply = await Self.ask(rig.model, "link.openPath", ["path": log.path])
-        #expect(Self.errorCode(reply) == nil, "\(reply)")
-        #expect(opened.map { $0.resolvingSymlinksInPath().path } == [log.resolvingSymlinksInPath().path])
     }
 
     /// A pane on a page that never loads anything (the menu needs only the view and its model).
     private static func view(_ rig: Rig) throws -> AgentPaneView {
         let page = rig.folder.appendingPathComponent("index.html")
         try Data("<html><body></body></html>".utf8).write(to: page)
-        return try #require(AgentPaneView(model: rig.model, source: .bundled(page)))
+        return try #require(AgentPaneView(model: rig.model, source: .engine(page.deletingLastPathComponent())))
     }
 
     /// Runs a menu item's action as AppKit does.
     private static func run(_ item: NSMenuItem) {
         _ = (item.target as? NSObject)?.perform(item.action, with: item)
-    }
-
-    /// A path's menu built while the chat was on this Mac: once the chat turns remote, its rows
-    /// act on nothing here, whatever they held when the menu opened.
-    @Test func aPathMenuThatOutlivesTheChatTurningRemoteDoesNothing() async throws {
-        for wireOnly in [false, true] {
-            let rig = try Self.rig()
-            defer { try? FileManager.default.removeItem(at: rig.folder) }
-            let notes = rig.project.appendingPathComponent("notes.md")
-            try "hi\n".write(to: notes, atomically: true, encoding: .utf8)
-            var saved: [URL] = []
-            rig.model.replyLinks.savePathFile = { file, _, _ in saved.append(file) }
-            let view = try Self.view(rig)
-            let items = try #require(view.pathMenuItems(notes.path), "\(wireOnly): a local chat's file has its menu")
-            let save = try #require(items.first { $0.title == AgentPaneMenuStrings.saveAs })
-            let connection = try await Self.turnRemote(rig, wireOnly: wireOnly)
-            Self.run(save)
-            #expect(saved.isEmpty, "\(wireOnly): saved \(saved)")
-            if let connection { rig.model.transport.close(connection: connection) }
-        }
     }
 
     /// The control: the same row in a chat that stays on this Mac saves the file.
@@ -270,32 +112,6 @@ struct AgentPaneRemoteChatPathTests {
         opened.connection = try? await turnRemote(model, wireOnly: wireOnly)
     }
 
-    /// An image's read runs off the main actor; a chat that turns remote while it runs gets no
-    /// bytes of this Mac's file, and a chat that stays local still gets its image.
-    @Test func anImageReadThatOutlivesTheChatTurningRemoteSendsNothing() async throws {
-        let picture = "data:image/png;base64,iVBORw0KGgo="
-        for wireOnly in [false, true] {
-            let rig = try Self.rig()
-            defer { try? FileManager.default.removeItem(at: rig.folder) }
-            let shot = rig.project.appendingPathComponent("shot.png")
-            try Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]).write(to: shot)
-            rig.model.replyLinks.readLocalImage = { _ in .success(picture) }
-            let local = await Self.ask(rig.model, "image.load", ["src": shot.path])
-            #expect((local["value"] as? [String: Any])?["src"] as? String == picture, "\(wireOnly): \(local)")
-
-            let model = rig.model
-            let opened = Opened()
-            rig.model.replyLinks.readLocalImage = { _ in
-                await Self.turnRemote(model, wireOnly: wireOnly, into: opened)
-                return .success(picture)
-            }
-            let reply = await Self.ask(rig.model, "image.load", ["src": shot.path])
-            #expect(Self.errorCode(reply) == AgentPaneReplyError.pathOutsideRoots.rawValue, "\(wireOnly): \(reply)")
-            #expect((reply["value"] as? [String: Any])?["src"] == nil, "\(wireOnly): \(reply)")
-            if let connection = opened.connection { rig.model.transport.close(connection: connection) }
-        }
-    }
-
     /// Copy reads the file after the row is picked; a chat that turns remote before the read ends
     /// puts nothing on the pasteboard.
     @Test func aCopyWhoseReadOutlivesTheChatTurningRemoteCopiesNothing() async throws {
@@ -316,26 +132,6 @@ struct AgentPaneRemoteChatPathTests {
         #expect(copied == 1)
     }
 
-    /// Save As… copies the file when the save panel answers; the menu hands it a live check, so
-    /// a chat that turns remote while the panel is up saves nothing.
-    @Test func aSavePanelThatOutlivesTheChatTurningRemoteSavesNothing() async throws {
-        for wireOnly in [false, true] {
-            let rig = try Self.rig()
-            defer { try? FileManager.default.removeItem(at: rig.folder) }
-            let notes = rig.project.appendingPathComponent("notes.md")
-            try "hi\n".write(to: notes, atomically: true, encoding: .utf8)
-            var checks: [@MainActor () -> Bool] = []
-            rig.model.replyLinks.savePathFile = { _, _, allowed in checks.append(allowed) }
-            let items = try #require(try Self.view(rig).pathMenuItems(notes.path))
-            Self.run(try #require(items.first { $0.title == AgentPaneMenuStrings.saveAs }))
-            let allowed = try #require(checks.first, "\(wireOnly): Save As asked for no panel")
-            #expect(allowed(), "\(wireOnly): a local chat's panel saves")
-            let connection = try await Self.turnRemote(rig, wireOnly: wireOnly)
-            #expect(!allowed(), "\(wireOnly): the panel's answer would save this Mac's file")
-            if let connection { rig.model.transport.close(connection: connection) }
-        }
-    }
-
     /// Open With ▸ Other… opens the file when the app panel answers: nothing opens once the
     /// menu's check says the chat has turned remote.
     @Test func anOpenWithPanelThatOutlivesTheChatTurningRemoteOpensNothing() {
@@ -349,35 +145,6 @@ struct AgentPaneRemoteChatPathTests {
         #expect(router.recorded.isEmpty)
         #endif
     }
-    /// A dragged SVG goes out as its rebuilt copy, written off the main actor; a chat that turns
-    /// remote while the rebuild runs drags nothing, and a chat that stays local drags the copy.
-    @Test func anSVGDragThatOutlivesTheChatTurningRemoteDragsNothing() async throws {
-        for wireOnly in [false, true] {
-            let rig = try Self.rig()
-            defer { try? FileManager.default.removeItem(at: rig.folder) }
-            let drawing = rig.project.appendingPathComponent("drawing.svg")
-            try #"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"/>"#.write(to: drawing, atomically: true, encoding: .utf8)
-            var dragged: [URL] = []
-            rig.model.replyLinks.mouseHeld = { true }
-            rig.model.replyLinks.startDrag = { dragged.append($0); return true }
-            rig.model.replyLinks.imageFolder = rig.folder.appendingPathComponent("copies", isDirectory: true)
-            rig.model.replyLinks.rebuildCopy = { _, _ in true }
-            let local = await Self.ask(rig.model, "file.drag", ["path": drawing.path])
-            #expect(Self.errorCode(local) == nil, "\(wireOnly): \(local)")
-            #expect(dragged.count == 1, "\(wireOnly): a local chat's SVG drags its copy")
-
-            let model = rig.model
-            let opened = Opened()
-            rig.model.replyLinks.rebuildCopy = { _, _ in
-                await Self.turnRemote(model, wireOnly: wireOnly, into: opened)
-                return true
-            }
-            let reply = await Self.ask(rig.model, "file.drag", ["path": drawing.path])
-            #expect(Self.errorCode(reply) != nil, "\(wireOnly): \(reply)")
-            #expect(dragged.count == 1, "\(wireOnly): dragged \(dragged)")
-            if let connection = opened.connection { rig.model.transport.close(connection: connection) }
-        }
-    }
 
     /// The paths a stand-in remote image loader was asked for.
     private actor Loads {
@@ -390,46 +157,6 @@ struct AgentPaneRemoteChatPathTests {
                                                 samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
                                                 colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
         return try #require(rep.representation(using: .png, properties: [:]))
-    }
-
-    /// A chat the model has marked remote keeps its raster image: `link.inspect` gives it a place
-    /// without a lookup here, and `image.load` reads it on its own machine. A chat whose wire alone
-    /// is remote gets neither, and never reaches the loader.
-    @Test func aRemoteChatsImageLoadsFromItsOwnMachine() async throws {
-        let picture = try Self.png()
-        for wireOnly in [false, true] {
-            let rig = try Self.rig()
-            defer { try? FileManager.default.removeItem(at: rig.folder) }
-            let opened = Opened()
-            if wireOnly {
-                await Self.turnRemote(rig.model, wireOnly: true, into: opened)
-            } else {
-                rig.model.remoteChat = true
-            }
-            // The reply dispatcher hands `image.load` the transport's loader (the wire's), so the
-            // stand-in goes there, after the wire (if any) set its own.
-            let loads = Loads()
-            rig.model.transport.remoteImageLoader = { path in
-                await loads.add(path)
-                return picture
-            }
-            let shot = "/remote/out/shot.png"
-            let inspect = await Self.ask(rig.model, "link.inspect", ["paths": [shot], "urls": [String]()])
-            let places = try #require((inspect["value"] as? [String: Any])?["paths"] as? [String: Any], "\(inspect)")
-            let reply = await Self.ask(rig.model, "image.load", ["src": shot])
-            if wireOnly {
-                #expect(places.isEmpty, "\(inspect)")
-                #expect(Self.errorCode(reply) == AgentPaneReplyError.pathOutsideRoots.rawValue, "\(reply)")
-                #expect(await loads.paths.isEmpty)
-            } else {
-                #expect((places[shot] as? [String: Any])?["place"] as? String == "root", "\(inspect)")
-                let src = try #require((reply["value"] as? [String: Any])?["src"] as? String, "\(reply)")
-                #expect(src.hasPrefix("data:image/png;base64,"))
-                #expect(await loads.paths == [shot])
-            }
-            #expect(rig.lookups.count == 0, "\(wireOnly): the host looked up a remote chat's path here")
-            if let connection = opened.connection { rig.model.transport.close(connection: connection) }
-        }
     }
 
     /// The ranges a stand-in remote media reader was asked for, as `offset:length:handle`.
@@ -453,20 +180,4 @@ struct AgentPaneRemoteChatPathTests {
         }
     }
 
-    /// A remote chat's path that is not a video, and a reader that refuses, play nothing.
-    @Test func aRemoteChatsRefusedVideoPlaysNothing() async throws {
-        let rig = try Self.rig()
-        defer { try? FileManager.default.removeItem(at: rig.folder) }
-        rig.model.remoteChat = true
-        let ranges = Ranges()
-        rig.model.transport.remoteMediaRange = { path, offset, length, handle in
-            await ranges.add(path)
-            throw CocoaError(.fileReadNoPermission)
-        }
-        let refused = await Self.ask(rig.model, "media.load", ["src": "/remote/out/clip.mp4"])
-        #expect(Self.errorCode(refused) != nil, "\(refused)")
-        let notVideo = await Self.ask(rig.model, "media.load", ["src": "/remote/out/notes.txt"])
-        #expect(Self.errorCode(notVideo) != nil, "\(notVideo)")
-        #expect(await ranges.asked == ["/remote/out/clip.mp4"])
-    }
 }

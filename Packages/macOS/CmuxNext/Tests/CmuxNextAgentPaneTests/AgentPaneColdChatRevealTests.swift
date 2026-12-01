@@ -15,13 +15,13 @@ import Testing
 @MainActor
 struct AgentPaneColdChatRevealTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     private static func pane(newTab: AgentPaneNewTab? = nil) throws -> (AgentPaneView, NSWindow) {
         _ = NSApplication.shared
         let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), newTab: newTab),
-                                              source: .bundled(URL(filePath: "/dev/null"))))
+                                              source: .engine(URL(filePath: "/dev/null"))))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.borderless],
                               backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false

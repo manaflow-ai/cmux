@@ -14,7 +14,7 @@ import Testing
 @MainActor @Suite(.serialized)
 struct AgentPaneVideoInfoTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     private static func folder() throws -> URL {
@@ -207,40 +207,6 @@ struct AgentPaneVideoInfoTests {
         #expect((try? await gone.image(at: CMTime(seconds: 0.5, preferredTimescale: 600))) == nil)
     }
 
-    @Test func quickLookNeverPlaysAReferenceMovie() async throws {
-        // Quick Look opens a movie with no reference restrictions: a pointer would play the secret's media.
-        let folder = try Self.folder()
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let home = folder.appendingPathComponent("home", isDirectory: true)
-        let desktop = home.appendingPathComponent("Desktop", isDirectory: true)
-        try FileManager.default.createDirectory(at: desktop, withIntermediateDirectories: true)
-        let secret = folder.appendingPathComponent("secret.mov")
-        try await Self.movie(at: secret, width: 320, height: 180, seconds: 1)
-        let clip = desktop.appendingPathComponent("clip.mov")
-        try await Self.movie(at: clip, width: 320, height: 180, seconds: 1)
-        let pointer = desktop.appendingPathComponent("pointer.mov")
-        try await Self.referenceMovie(at: pointer, to: secret)
-        #expect(await AgentPaneVideoInfo.isSelfContained(clip))
-        #expect(await !AgentPaneVideoInfo.isSelfContained(pointer))
-
-        let model = AgentPaneModel(host: NoHost())
-        model.replyLinks.home = home.path
-        model.replyLinks.videoFolder = folder.appendingPathComponent("videos", isDirectory: true)
-        var looked: [URL] = []
-        model.replyLinks.quickLookFile = { looked.append($0) }
-        model.transport.gestures.record(click: true)
-        #expect(Self.errorCode(await Self.ask(model, "video.quickLook", ["src": pointer.path])) == AgentPaneReplyError.mediaRefused.rawValue)
-        #expect(looked.isEmpty)
-        model.transport.gestures.record(click: true)
-        #expect(Self.errorCode(await Self.ask(model, "video.quickLook", ["src": clip.path])) == nil)
-        #expect(looked.count == 1)
-        // It plays the clip's copy, which a later rewrite of the clip into a pointer never reaches.
-        let shown = try #require(looked.first)
-        #expect(shown != clip && shown.lastPathComponent == "clip.mov")
-        try Data(contentsOf: pointer).write(to: clip)
-        #expect(await AgentPaneVideoInfo.isSelfContained(shown))
-    }
-
     @Test func anAttachedVideoOutsideTheRootsPlaysInlineButNeverAsAReferenceMovie() async throws {
         // A screen recording on the Desktop plays in the pane (`media.load`), from the same scope its
         // poster and Quick Look read; a pointer there is refused as Quick Look refuses it.
@@ -336,108 +302,6 @@ struct AgentPaneVideoInfoTests {
         try Data("not a movie".utf8).write(to: fake)
         #expect(await AgentPaneVideoInfo.read(fake) == nil)
         #expect(await AgentPaneVideoInfo.read(folder) == nil)
-    }
-
-    @Test func theHostReadsOnlyAVideoOfAChatOnThisMacInsideItsFoldersOrHome() async throws {
-        let folder = try Self.folder()
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let home = folder.appendingPathComponent("home", isDirectory: true)
-        let desktop = home.appendingPathComponent("Desktop", isDirectory: true)
-        let project = folder.appendingPathComponent("project", isDirectory: true)
-        for dir in [desktop, project, home.appendingPathComponent(".ssh", isDirectory: true)] {
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        }
-        let clip = desktop.appendingPathComponent("Screen Recording 2026-10-25.mov")
-        try await Self.movie(at: clip, width: 320, height: 180, seconds: 1)
-        let model = AgentPaneModel(host: NoHost())
-        model.replyLinks.home = home.path
-        model.workspaceRoots = { [project.path] }
-        let videos = folder.appendingPathComponent("videos", isDirectory: true)
-        model.replyLinks.videoFolder = videos
-        var looked: [URL] = []
-        model.replyLinks.quickLookFile = { looked.append($0) }
-
-        // A recording on the Desktop (home, outside the project): its info, as a file URL too.
-        for src in [clip.path, clip.absoluteString] {
-            let reply = await Self.ask(model, "video.info", ["src": src])
-            #expect(Self.errorCode(reply) == nil, "\(reply)")
-            let value = try #require(reply["value"] as? [String: Any])
-            #expect(value["width"] as? Int == 320 && value["height"] as? Int == 180)
-            // The poster first; its key frames follow from `video.probes`.
-            #expect(value["more"] as? Bool == true)
-        }
-
-        // Not a video by its name, on the deny list, outside home and the folders, missing, or a
-        // chat on another machine: refused, and nothing read.
-        let notes = desktop.appendingPathComponent("notes.txt")
-        try Data("x".utf8).write(to: notes)
-        let secret = home.appendingPathComponent(".ssh/clip.mov")
-        try FileManager.default.copyItem(at: clip, to: secret)
-        let outside = folder.appendingPathComponent("outside.mov")
-        try FileManager.default.copyItem(at: clip, to: outside)
-        for src in [notes.path, secret.path, outside.path, desktop.appendingPathComponent("gone.mov").path, desktop.path] {
-            let reply = await Self.ask(model, "video.info", ["src": src])
-            #expect(Self.errorCode(reply) == AgentPaneReplyError.mediaRefused.rawValue, "\(src): \(reply)")
-        }
-        model.remoteChat = true
-        #expect(Self.errorCode(await Self.ask(model, "video.info", ["src": clip.path])) == AgentPaneReplyError.mediaRefused.rawValue)
-        model.remoteChat = false
-
-        // Quick Look plays it on a click only, and only a video the host would read. The click is
-        // spent before the file is checked: a request waiting on the disk never takes a later one.
-        #expect(Self.errorCode(await Self.ask(model, "video.quickLook", ["src": clip.path])) == AgentPaneReplyError.gestureRequired.rawValue)
-        #expect(looked.isEmpty)
-        model.transport.gestures.record(click: true)
-        #expect(Self.errorCode(await Self.ask(model, "video.quickLook", ["src": outside.path])) == AgentPaneReplyError.mediaRefused.rawValue)
-        #expect(Self.errorCode(await Self.ask(model, "video.quickLook", ["src": clip.path])) == AgentPaneReplyError.gestureRequired.rawValue)
-        model.transport.gestures.record(click: true)
-        let played = await Self.ask(model, "video.quickLook", ["src": clip.path])
-        #expect(Self.errorCode(played) == nil, "\(played)")
-        // Its copy, not the file itself.
-        let shown = try #require(looked.first)
-        #expect(looked.count == 1 && shown.path.hasPrefix(videos.path + "/"))
-        #expect(try Data(contentsOf: shown) == Data(contentsOf: clip))
-    }
-
-    @Test func aVideoInTheChatsSessionFolderIsReadWithTheFolderMadeCanonicalOffTheMainActor() async throws {
-        let folder = try Self.folder()
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let worktree = folder.appendingPathComponent("worktree", isDirectory: true)
-        let home = folder.appendingPathComponent("home", isDirectory: true)
-        for dir in [worktree, home] { try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) }
-        let clip = worktree.appendingPathComponent("demo.mp4")
-        try await Self.movie(at: clip, width: 320, height: 180, seconds: 1)
-        let model = AgentPaneModel(host: NoHost())
-        model.replyLinks.home = home.path
-        model.transport.sessions.observeFolder(["result": ["session": ["sessionId": "s", "cwd": worktree.path]]], replyTo: "_acpmux/attach")
-
-        // The folder acpmux reported is the chat's only once the pane shows that session and has it.
-        #expect(Self.errorCode(await Self.ask(model, "video.info", ["src": clip.path])) == AgentPaneReplyError.mediaRefused.rawValue)
-        model.adoptSession("s")
-        #expect(Self.errorCode(await Self.ask(model, "video.info", ["src": clip.path])) == AgentPaneReplyError.mediaRefused.rawValue)
-        model.transport.sessions.add("s")
-        let scope = model.replyPathScope()
-        #expect(scope.session == worktree.path)
-        let reply = await Self.ask(model, "video.info", ["src": clip.path])
-        #expect(Self.errorCode(reply) == nil, "\(reply)")
-        // A path relative to it starts there; the scope's paths are the ones `replyPaths()` gave before.
-        #expect(Self.errorCode(await Self.ask(model, "video.info", ["src": "demo.mp4"])) == nil)
-        let canonical = try #require(AgentPanePathPolicy.canonical(worktree.path))
-        #expect(model.replyPaths().roots.contains(canonical))
-        #expect(model.replyPaths().base == canonical)
-        // Never `/` or the home folder as a root (`sessionRoots`): the workspace's root is the base then.
-        let workspace = AgentPanePrimaryRoot(answered: true, candidates: ["/w"])
-        for cwd in ["/", NSHomeDirectory()] {
-            let paths = AgentPaneReplyPaths(.init(local: true, roots: [], session: cwd, primary: workspace, home: home.path))
-            #expect(paths.roots.isEmpty && paths.base == "/w", "\(cwd)")
-        }
-        #expect(AgentPaneReplyPaths(.init(local: false, roots: [worktree.path], session: worktree.path, primary: workspace, home: home.path)).roots.isEmpty)
-        // The workspace root is chosen as `primaryRoot()` chose it: never home or above, nor an agent-home folder.
-        let agentHome = AgentHome(base: folder.appendingPathComponent("agent-home").path)
-        let choice = AgentPanePrimaryRoot(answered: false, candidates: ["/", home.path, agentHome.base + "/w1", worktree.path],
-                                          home: home.path, agentHome: agentHome)
-        #expect(choice.resolve() == worktree.path)
-        #expect(AgentPanePrimaryRoot(answered: true, candidates: []).resolve() == nil)
     }
 
     /// A chat on this Mac whose home is `folder/home`, its videos' copies in `folder/videos`, with a

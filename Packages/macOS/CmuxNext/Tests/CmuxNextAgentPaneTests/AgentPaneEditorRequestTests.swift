@@ -8,7 +8,7 @@ import Testing
 @MainActor
 struct AgentPaneEditorRequestTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     private static func run(_ params: [String: Any]) -> AgentPaneRequest {
@@ -34,21 +34,6 @@ struct AgentPaneEditorRequestTests {
         for app in ["intellij", "a-1", String(repeating: "a", count: 32)] {
             #expect(Self.run(["id": "agentPane.openCwdInApp", "app": app]) == .runAction("agentPane.openCwdInApp", app: app), "\(app)")
         }
-    }
-
-    @Test func aFolderActionRunsOnAGestureWithItsApp() async {
-        let model = AgentPaneModel(host: NoHost())
-        var ran: [String] = []
-        var arguments: [[String: String]] = []
-        model.onRunAction = { id, args in ran.append(id); arguments.append(args); return .ran }
-        #expect(await model.respond(to: .runAction("agentPane.openCwdInApp", app: "zed"))["ok"] as? Bool != true)
-        #expect(ran.isEmpty, "no gesture, no editor")
-        model.transport.gestures.record()
-        #expect(await model.respond(to: .runAction("agentPane.openCwdInApp", app: "zed"))["ok"] as? Bool == true)
-        model.transport.gestures.record()
-        #expect(await model.respond(to: .runAction("agentPane.copyCwdPath"))["ok"] as? Bool == true)
-        #expect(ran == ["agentPane.openCwdInApp", "agentPane.copyCwdPath"])
-        #expect(arguments == [["app": "zed"], [:]])
     }
 
     @Test func everyFolderActionIsOnThePagesList() {

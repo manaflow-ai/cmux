@@ -20,7 +20,7 @@ struct AgentChatTargetAppTests {
     typealias JSONValue = CmuxNextSettings.JSONValue
 
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     /// Two panes side by side: the first has one terminal tab, the second two tabs.
@@ -91,10 +91,10 @@ struct AgentChatTargetAppTests {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let file = directory.appending(path: "index.html")
             try Data("<html><body></body></html>".utf8).write(to: file)
-            let page = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), allowsTabConversion: true), source: .bundled(file)))
+            let page = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), allowsTabConversion: true), source: .engine(file.deletingLastPathComponent())))
             services.agentTabs.views[chatTab] = page
             services.agentTabs.views[parkedTab] = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), allowsTabConversion: true),
-                                                                             source: .bundled(file)))
+                                                                             source: .engine(file.deletingLastPathComponent())))
 
             controller.focus.send(.focusPane(terminal.paneKey, source: .programmatic))
             services.registry.context.remove(.agentPaneFocused)

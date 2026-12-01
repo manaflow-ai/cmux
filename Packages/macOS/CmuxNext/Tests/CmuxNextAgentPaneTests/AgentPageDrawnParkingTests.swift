@@ -14,7 +14,7 @@ import Testing
 @MainActor
 struct AgentPageDrawnParkingTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     private static let size = NSRect(x: 0, y: 0, width: 800, height: 600)
@@ -24,7 +24,7 @@ struct AgentPageDrawnParkingTests {
         _ = NSApplication.shared
         let file = try #require(AgentPageTestRoot.page)
         let hosting = FakeChromiumHosting()
-        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .bundled(file),
+        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .engine(file.deletingLastPathComponent()),
                                               pageHost: true, chromium: hosting))
         let page = try #require(view.page)
         await page.chromiumStart?.value

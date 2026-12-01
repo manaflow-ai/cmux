@@ -13,11 +13,11 @@ import Testing
 /// the shorter height before it snapped down (Leo 2026-11-15: "there is layout shift here... why...").
 @MainActor @Suite(.serialized) struct PaneHoldKeepsPlaceTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     private func page(_ file: URL) throws -> AgentPaneView {
-        try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .bundled(file)))
+        try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .engine(file.deletingLastPathComponent())))
     }
 
     /// The view's frame in the pane's coordinates.

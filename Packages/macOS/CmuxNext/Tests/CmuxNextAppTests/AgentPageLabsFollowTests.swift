@@ -21,7 +21,7 @@ struct AgentPageLabsFollowTests {
         // libghostty retains environ slices after ghostty_init and concurrent test
         // suites must never rewrite that storage.
         let agentPaneEnvironment = [
-            AgentPaneSource.devURLVariable: "http://127.0.0.1:9",
+            "CMUX_NEXT_AGENT_PANE_DEV_URL": "http://127.0.0.1:9",
             "CMUX_NEXT_AGENT_PANE_MOCK": "1",
         ]
         _ = NSApplication.shared

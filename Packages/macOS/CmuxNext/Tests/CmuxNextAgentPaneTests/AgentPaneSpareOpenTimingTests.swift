@@ -10,7 +10,7 @@ import Testing
 @MainActor
 struct AgentPaneSpareOpenTimingTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     private func pane() throws -> (AgentPaneView, URL) {
@@ -18,7 +18,7 @@ struct AgentPaneSpareOpenTimingTests {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let file = directory.appending(path: "index.html")
         try Data("<html></html>".utf8).write(to: file)
-        return (try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .bundled(file))), directory)
+        return (try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .engine(file.deletingLastPathComponent()))), directory)
     }
 
     @Test func aParkedSpareKeepsNoOpenRecordAndItsHandOutStartsOne() throws {

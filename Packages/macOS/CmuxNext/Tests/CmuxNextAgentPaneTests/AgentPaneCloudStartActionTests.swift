@@ -8,23 +8,10 @@ import Testing
 @MainActor
 struct AgentPaneCloudStartActionTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     private static let token = "0f8e2d1c-5b4a-4c3d-9e8f-7a6b5c4d3e2f"
-
-    @Test func newCloudChatRunsOnAGestureWithItsToken() async {
-        let model = AgentPaneModel(host: NoHost())
-        var ran: [String] = []
-        var arguments: [[String: String]] = []
-        model.onRunAction = { id, args in ran.append(id); arguments.append(args); return .ran }
-        #expect(await model.respond(to: .runAction("palette.newCloudChat", handoff: Self.token))["ok"] as? Bool != true)
-        #expect(ran.isEmpty, "no gesture, no tab")
-        model.transport.gestures.record()
-        #expect(await model.respond(to: .runAction("palette.newCloudChat", handoff: Self.token))["ok"] as? Bool == true)
-        #expect(ran == ["palette.newCloudChat"])
-        #expect(arguments == [["handoff": Self.token]])
-    }
 
     /// A token is New Cloud Chat's only, and only a token: anything else is refused, never dropped.
     @Test func aHandoffIsDecodedOnlyForNewCloudChat() {

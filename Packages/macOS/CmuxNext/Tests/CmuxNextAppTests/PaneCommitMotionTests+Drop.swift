@@ -106,7 +106,7 @@ final class PaneDropRig {
     typealias Drop = PaneCommitMotionTests.Drop
 
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     /// The file viewer's page (a markdown file), made as its provider makes it: a React page in an internal page tab.
@@ -213,7 +213,7 @@ final class PaneDropRig {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let file = directory.appending(path: "index.html", directoryHint: .notDirectory)
             try Data("<html><body>Agent</body></html>".utf8).write(to: file)
-            let chat = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .bundled(file)))
+            let chat = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .engine(file.deletingLastPathComponent())))
             let chats = services.agentTabs, key = chats.tabKey(movedKey, machine: services.daemon.machineID)
             chats.views[key] = chat
             return [{

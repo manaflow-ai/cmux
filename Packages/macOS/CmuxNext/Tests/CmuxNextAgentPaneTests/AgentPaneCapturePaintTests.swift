@@ -9,13 +9,13 @@ import Testing
 struct AgentPaneCapturePaintTests {
     private actor NoHost: AgentPaneHostProviding {
         func handshake(sessionId: String?) async throws -> AgentPaneHandshake {
-            throw AgentPaneHostError.daemonStopped
+            throw AgentPaneHostError.engineStarting
         }
     }
 
     @Test func aLoadingCoverGivingUpDoesNotCountAsDocumentPaint() throws {
         let file = try #require(AgentPageTestRoot.page)
-        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .bundled(file),
+        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .engine(file.deletingLastPathComponent()),
                                               pageHost: true, chromium: FakeChromiumHosting()))
         let page = try #require(view.page)
         #expect(!page.hasPainted)
@@ -31,7 +31,7 @@ struct AgentPaneCapturePaintTests {
 
     @Test func theLegacyWebKitHostUsesItsPanePaintSignal() throws {
         let file = try #require(AgentPageTestRoot.page)
-        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .bundled(file),
+        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .engine(file.deletingLastPathComponent()),
                                               pageHost: false, chromium: nil))
         #expect(!view.debugPageHasPainted)
         view.model.markPainted()
@@ -40,7 +40,7 @@ struct AgentPaneCapturePaintTests {
 
     @Test func documentPaintStillWaitsForTheAgentContent() throws {
         let file = try #require(AgentPageTestRoot.page)
-        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .bundled(file),
+        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .engine(file.deletingLastPathComponent()),
                                               pageHost: true, chromium: FakeChromiumHosting()))
         let page = try #require(view.page)
         page.notePainted()

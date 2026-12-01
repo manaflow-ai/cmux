@@ -13,7 +13,7 @@ import Testing
 @MainActor
 struct NewTabPlacesPayloadTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     /// A New Tab page whose bar holds what a real one holds: hundreds of palette actions and recent pages.
@@ -31,7 +31,7 @@ struct NewTabPlacesPayloadTests {
     private static func view(_ page: AgentPaneNewTab) throws -> AgentPaneView {
         _ = NSApplication.shared
         return try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), newTab: page),
-                                          source: .bundled(URL(filePath: "/dev/null"))))
+                                          source: .engine(URL(filePath: "/dev/null"))))
     }
 
     /// The event's `detail` object, parsed from the script the refresh sent.

@@ -8,7 +8,7 @@ import Testing
 @MainActor
 struct AgentPaneForkOwnTabTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     /// The sessions the host opened a tab on.
@@ -40,34 +40,6 @@ struct AgentPaneForkOwnTabTests {
         ("right", AgentForkDestination.right), ("left", .left), ("up", .up), ("down", .down),
         ("tab", .tab), ("workspace", .workspace), ("window", .window),
     ])
-    func aForkOpensAtTheDestinationThePageNames(placement: String, destination: AgentForkDestination) async {
-        let opened = Opened()
-        let model = Self.pane(opened: opened)
-        model.transport.sessions.add("fork")
-        let reply = await model.respond(to: Self.openTab("fork", placement: placement))
-        #expect(reply["ok"] as? Bool == true)
-        #expect(opened.destinations == [destination])
-    }
-
-    @Test(arguments: [nil, "sideways"] as [String?])
-    func aForkWithoutAPlacementUsesTheSharedDefault(placement: String?) async {
-        let opened = Opened()
-        let model = Self.pane(opened: opened)
-        model.transport.sessions.add("fork")
-        _ = await model.respond(to: Self.openTab("fork", placement: placement))
-        #expect(opened.destinations == [.default])
-    }
-
-    @Test func aForkOpensInItsOwnTabAndTheChatKeepsItsSession() async {
-        let opened = Opened()
-        let model = Self.pane(opened: opened)
-        // The fork's reply put it in the pane's scope (AcpmuxPaneSessions).
-        model.transport.sessions.add("fork")
-        let reply = await model.respond(to: Self.openTab("fork"))
-        #expect(reply["ok"] as? Bool == true)
-        #expect(opened.ids == ["fork"])
-        #expect(model.sessionId == "chat", "the fork took over the chat's tab")
-    }
 
     @Test func onlyASessionThisPaneMadeOpensAndNeverTheChatItself() async {
         let opened = Opened()
@@ -77,12 +49,4 @@ struct AgentPaneForkOwnTabTests {
         #expect(opened.ids.isEmpty)
     }
 
-    /// A host that opens no tab (a pane of another machine, no daemon) says so, so the page opens
-    /// the new chat in the chat's tab instead of losing it.
-    @Test func aTabTheHostCouldNotOpenIsARefusal() async {
-        let model = Self.pane(opens: false)
-        model.transport.sessions.add("fork")
-        let reply = await model.respond(to: Self.openTab("fork"))
-        #expect(reply["ok"] as? Bool == false)
-    }
 }

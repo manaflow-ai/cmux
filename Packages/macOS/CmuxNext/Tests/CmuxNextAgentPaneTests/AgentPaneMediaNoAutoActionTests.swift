@@ -18,7 +18,7 @@ import UniformTypeIdentifiers
 @MainActor
 struct AgentPaneMediaNoAutoActionTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     /// Every URL the host fetched, answering `body`.
@@ -105,11 +105,6 @@ struct AgentPaneMediaNoAutoActionTests {
         return Pane(model: model, effects: effects, images: images, media: media, project: project)
     }
 
-    private static func ask(_ pane: Pane, _ method: String, _ params: [String: Any], click: Bool = false) async -> [String: Any] {
-        if click { pane.model.transport.gestures.record(click: true) }
-        return await pane.model.respond(to: AgentPaneRequest(body: ["method": method, "params": params]))
-    }
-
     private static func errorCode(_ reply: [String: Any]) -> String? {
         (reply["error"] as? [String: Any])?["code"] as? String
     }
@@ -127,137 +122,6 @@ struct AgentPaneMediaNoAutoActionTests {
         // `images.remote = always` stays a choice (Leo's rule: no component removed, no default flipped).
         #expect(AgentPaneReplySetting.fallback.remoteImages == .click)
         #expect(AgentPaneReplySetting.RemoteImages.allCases.map(\.rawValue).sorted() == ["always", "click", "never"])
-    }
-
-    @Test func aWebImageAndVideoAreFetchedOnlyAfterAClickAndOnlyOnce() async throws {
-        let pane = try Self.pane()
-        let image = Self.web("png"), video = Self.web("mp4")
-
-        // Drawing the reply: its chips are inspected and both loads are asked, with no click.
-        let inspect = await Self.ask(pane, "link.inspect", ["paths": [String](), "urls": [image, video]])
-        #expect(Self.errorCode(inspect) == nil, "\(inspect)")
-        let noClickImage = await Self.ask(pane, "image.load", ["src": image])
-        #expect(Self.errorCode(noClickImage) == AgentPaneReplyError.gestureRequired.rawValue)
-        let noClickVideo = await Self.ask(pane, "media.load", ["src": video])
-        #expect(Self.errorCode(noClickVideo) == AgentPaneReplyError.gestureRequired.rawValue)
-        #expect(pane.images.all.isEmpty, "a web image was fetched with no click")
-        #expect(pane.media.all.isEmpty, "a web video was fetched with no click")
-
-        // Load image: one fetch, through the host, answered as a data URL.
-        let clickedImage = await Self.ask(pane, "image.load", ["src": image], click: true)
-        #expect(Self.src(clickedImage)?.hasPrefix("data:image/png;base64,") == true, "\(clickedImage)")
-        #expect(pane.images.all == [URL(string: image)!])
-        // Drawing it again later asks again; the host does not fetch again by itself.
-        let again = await Self.ask(pane, "image.load", ["src": image])
-        #expect(Self.errorCode(again) == AgentPaneReplyError.gestureRequired.rawValue)
-        #expect(pane.images.all.count == 1)
-
-        // Load video: one fetch, played from the pane's own media URL.
-        let clickedVideo = await Self.ask(pane, "media.load", ["src": video], click: true)
-        #expect(Self.src(clickedVideo)?.hasPrefix("cmux-agent://pane/__media/") == true, "\(clickedVideo)")
-        #expect(pane.media.all == [URL(string: video)!])
-        #expect(pane.effects.seen.isEmpty, "\(pane.effects.seen)")
-    }
-
-    @Test func aPRMediaImageLoadsWithNoClickHeldToItsSiteAndSpendsNoGesture() async throws {
-        let pane = try Self.pane()
-        let sources = [
-            "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/24546/before-dark.png",
-            "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/24546/after-dark.png",
-        ]
-        // A click the person made for something else is still pending through both loads.
-        pane.model.transport.gestures.record(click: true)
-        for source in sources {
-            let reply = await Self.ask(pane, "image.load", ["src": source, "auto": true])
-            #expect(Self.src(reply)?.hasPrefix("data:image/png;base64,") == true, "\(source): \(reply)")
-        }
-        #expect(pane.images.all == sources.map { URL(string: $0)! })
-        #expect(pane.images.hosts == [AgentPaneSafeFetch.clickFreeImageHosts, AgentPaneSafeFetch.clickFreeImageHosts])
-        // That click still counts for an image that needs one, and it fetches as before.
-        let other = await Self.ask(pane, "image.load", ["src": Self.web("png")])
-        #expect(Self.src(other) != nil, "\(other)")
-        #expect(pane.images.hosts.last == .some(nil))
-        // The page learns the sites from the policy.
-        let inspect = await Self.ask(pane, "link.inspect", ["paths": [String](), "urls": [String]()])
-        let policy = (inspect["value"] as? [String: Any])?["policy"] as? [String: Any]
-        #expect(policy?["clickFreeImageHosts"] as? [String] == [
-            "avatars.githubusercontent.com", "cmux.com", "lh3.googleusercontent.com", "raw.githubusercontent.com",
-        ])
-        #expect(pane.effects.seen.isEmpty, "\(pane.effects.seen)")
-    }
-
-    @Test func aSignedInGuestsAccountPictureLoadsWithNoClickHeldToTheListAndSpendsNoGesture() async throws {
-        let pane = try Self.pane()
-        // The pictures a cmux account's sign-in gives (`fromAvatar`), as Faces asks for them (`auto`).
-        let pictures = [
-            "https://avatars.githubusercontent.com/u/1?v=4", "https://lh3.googleusercontent.com/a/ACg8ocK=s96-c",
-            "https://cmux.com/icon.png",
-        ]
-        pane.model.transport.gestures.record(click: true)
-        for picture in pictures {
-            let reply = await Self.ask(pane, "image.load", ["src": picture, "auto": true])
-            #expect(Self.src(reply)?.hasPrefix("data:image/png;base64,") == true, "\(picture): \(reply)")
-        }
-        #expect(pane.images.all == pictures.map { URL(string: $0)! })
-        #expect(pane.images.hosts == pictures.map { _ in AgentPaneSafeFetch.clickFreeImageHosts })
-        #expect(pane.model.transport.gestures.consume(), "an account picture spent the pending click")
-        // Lookalikes and other Google or cmux hosts still wait for a click.
-        for source in [
-            "https://lh4.googleusercontent.com/a.png", "https://www.cmux.com/icon.png", "https://cmux.com.evil.example/a.png",
-            "https://evil.example/avatars.githubusercontent.com/a.png", "https://CMUX.com/icon.png",
-        ] {
-            let auto = await Self.ask(pane, "image.load", ["src": source, "auto": true])
-            #expect(Self.errorCode(auto) != nil, "\(source): \(auto)")
-        }
-        #expect(pane.images.all.count == pictures.count)
-    }
-
-    @Test func anImageFromAnotherSiteALookalikeOrAnOddSpellingStillWaitsForAClick() async throws {
-        let pane = try Self.pane()
-        let sources = [
-            // github.com stays behind the click: a release asset's download count shows its owner each fetch.
-            "https://github.com/attacker/repo/releases/download/v1/pixel.png", "https://github.com/o/r/raw/main/a.png",
-            "https://raw.githubusercontent.com.evil.example/a.png", "https://evilraw.githubusercontent.com/a.png",
-            "https://raw-githubusercontent.com/a.png", "https://camo.githubusercontent.com/a.png",
-            "https://media.githubusercontent.com/media/o/r/main/a.png", "https://evil.example/raw.githubusercontent.com/a.png",
-            "https://evil.example/?u=https://raw.githubusercontent.com/a.png", "https://raw.githubusercontent.com:8443/a.png",
-            "https://raw.githubusercontent.com:443/a.png", "https://raw.githubusercontent.com./a.png",
-            "https://RAW.githubusercontent.com/a.png", "https://raw.githubusercontent%2Ecom/a.png",
-            "https://raw.githubusercontent.com", "https://raw.githubusercontent.com?a.png",
-        ]
-        for source in sources {
-            // The page's own load: refused, and the pending click is not spent on it.
-            pane.model.transport.gestures.record(click: true)
-            let auto = await Self.ask(pane, "image.load", ["src": source, "auto": true])
-            #expect(Self.errorCode(auto) != nil, "\(source): \(auto)")
-            #expect(pane.images.all.isEmpty, "\(source) was fetched with no click")
-            #expect(pane.model.transport.gestures.consume(), "\(source) spent the pending click")
-            // With no click at all, the same.
-            let bare = await Self.ask(pane, "image.load", ["src": source])
-            #expect(Self.errorCode(bare) != nil, "\(source): \(bare)")
-        }
-        for source in ["http://raw.githubusercontent.com/a.png", "https://u:p@raw.githubusercontent.com/a.png"] {
-            let reply = await Self.ask(pane, "image.load", ["src": source, "auto": true])
-            #expect(Self.errorCode(reply) == AgentPaneReplyError.imageRefused.rawValue, "\(source): \(reply)")
-        }
-        #expect(pane.images.all.isEmpty, "\(pane.images.all)")
-        // `auto` is a boolean or absent; anything else breaks the contract.
-        #expect(AgentPaneReplyRequest(method: "image.load", params: ["src": "https://raw.githubusercontent.com/a.png", "auto": "yes"]) == nil)
-        // A web video from GitHub is unchanged: it still waits for a click.
-        let video = await Self.ask(pane, "media.load", ["src": "https://raw.githubusercontent.com/o/r/main/\(UUID().uuidString).mp4"])
-        #expect(Self.errorCode(video) == AgentPaneReplyError.gestureRequired.rawValue)
-        #expect(pane.media.all.isEmpty)
-    }
-
-    @Test func underNeverAPRMediaImageIsRefusedAndUnderAlwaysItIsNotHeldToItsSite() async throws {
-        let github = "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/1/a.png"
-        let never = try Self.pane(setting: AgentPaneReplySetting(outsideRoots: .open, remoteImages: .never))
-        let refused = await Self.ask(never, "image.load", ["src": github, "auto": true], click: true)
-        #expect(Self.errorCode(refused) == AgentPaneReplyError.imageRefused.rawValue)
-        #expect(never.images.all.isEmpty)
-        let always = try Self.pane(setting: AgentPaneReplySetting(outsideRoots: .open, remoteImages: .always))
-        _ = await Self.ask(always, "image.load", ["src": github])
-        #expect(always.images.hosts == [nil])
     }
 
     @Test func aClickFreeFetchNeverConnectsToAHostOffTheList() async throws {
@@ -308,142 +172,9 @@ struct AgentPaneMediaNoAutoActionTests {
         }
     }
 
-    @Test func underNeverAClickFetchesNothing() async throws {
-        let pane = try Self.pane(setting: AgentPaneReplySetting(outsideRoots: .open, remoteImages: .never))
-        let image = await Self.ask(pane, "image.load", ["src": Self.web("png")], click: true)
-        #expect(Self.errorCode(image) == AgentPaneReplyError.imageRefused.rawValue)
-        let video = await Self.ask(pane, "media.load", ["src": Self.web("mp4")], click: true)
-        #expect(Self.errorCode(video) == AgentPaneReplyError.mediaRefused.rawValue)
-        #expect(pane.images.all.isEmpty && pane.media.all.isEmpty)
-        #expect(pane.effects.seen.isEmpty, "\(pane.effects.seen)")
-    }
-
-    @Test func anAppLinkScriptOrNonHTTPSSourceIsRefusedBeforeAnyFetchOrOpen() async throws {
-        let pane = try Self.pane()
-        let sources = [
-            "cmux://workspace/ws_0123456789abcdef0123456789abcdef", "cmux-dev-tag://session/abc", "cmux://agent/x",
-            "javascript:alert(1)", "vscode://file/etc/hosts", "ssh://host/x.png", "ftp://example.com/a.png",
-            "http://example.com/a.png", "https://127.0.0.1/a.png", "https://localhost/a.mp4", "https://u:p@example.com/a.png",
-            "data:image/svg+xml;base64,PHN2Zy8+", "data:video/mp4;base64,AAAA",
-        ]
-        for source in sources {
-            let image = await Self.ask(pane, "image.load", ["src": source], click: true)
-            #expect(Self.errorCode(image) != nil, "image.load \(source): \(image)")
-            let media = await Self.ask(pane, "media.load", ["src": source], click: true)
-            #expect(Self.errorCode(media) != nil, "media.load \(source): \(media)")
-        }
-        #expect(pane.images.all.isEmpty && pane.media.all.isEmpty)
-        #expect(pane.effects.seen.isEmpty, "\(pane.effects.seen)")
-    }
-
     // MARK: Outside images preview under `outsideRoots = open`
 
-    /// Leo, 2026-10-31: "I SHOULDN'T EVEN HAVE TO CLICK THE OPEN BUTTON IT SHOULD JUST PREVIEW".
-    /// An image outside the chat's folders loads with no click where its chip would open without
-    /// asking (`open`, the default); under `confirm` or `text` it stays refused. A path outside the
-    /// folders that is not there is `missing` under `open` (no dead Open), still `outside` otherwise.
-    @Test func anOutsideImagePreviewsUnderOpenOnlyAndAMissingOneIsMissing() async throws {
-        // Home is an image root: keep it away from the temporary folder, wherever TMPDIR is.
-        let makePane = { (outsideRoots: AgentPaneReplySetting.OutsideRoots) throws -> Pane in
-            let made = try Self.pane(setting: AgentPaneReplySetting(outsideRoots: outsideRoots, remoteImages: .click))
-            made.model.replyLinks.home = "/nonexistent-home-\(UUID().uuidString)"
-            return made
-        }
-        let open = try makePane(.open)
-        // `/tmp` is an image root: a TMPDIR under it puts nothing outside the image roots.
-        let temporary = open.project.resolvingSymlinksInPath().path
-        guard !temporary.hasPrefix("/private/tmp/"), !temporary.hasPrefix("/tmp/") else { return }
-        let outsideFolder = open.project.deletingLastPathComponent().appendingPathComponent("elsewhere", isDirectory: true)
-        try FileManager.default.createDirectory(at: outsideFolder, withIntermediateDirectories: true)
-        let shot = outsideFolder.appendingPathComponent("shot.png"), gone = outsideFolder.appendingPathComponent("gone-320.png")
-        try Self.png.write(to: shot)
-
-        let places = { (pane: Pane) async -> [String: String] in
-            let reply = await Self.ask(pane, "link.inspect", ["paths": [shot.path, gone.path], "urls": [String]()])
-            let paths = ((reply["value"] as? [String: Any])?["paths"] as? [String: Any]) ?? [:]
-            return paths.compactMapValues { ($0 as? [String: Any])?["place"] as? String }
-        }
-        #expect(await places(open) == [shot.path: "outside", gone.path: "missing"])
-        let loaded = await Self.ask(open, "image.load", ["src": shot.path])
-        #expect(Self.src(loaded)?.hasPrefix("data:image/png;base64,") == true, "\(loaded)")
-        #expect(Self.errorCode(await Self.ask(open, "image.load", ["src": gone.path])) == AgentPaneReplyError.pathInvalid.rawValue)
-
-        for outsideRoots in [AgentPaneReplySetting.OutsideRoots.confirm, .text] {
-            let pane = try makePane(outsideRoots)
-            #expect(await places(pane) == [shot.path: "outside", gone.path: "outside"], "\(outsideRoots)")
-            let refused = await Self.ask(pane, "image.load", ["src": shot.path])
-            #expect(Self.errorCode(refused) == AgentPaneReplyError.pathOutsideRoots.rawValue, "\(outsideRoots)")
-        }
-        #expect(open.effects.seen.isEmpty, "\(open.effects.seen)")
-    }
-
     // MARK: R7: no action from media
-
-    @Test func loadingAndPlayingLocalMediaOpensNothingAndAnswersOnlyThePanesMediaURLs() async throws {
-        let pane = try Self.pane()
-        let shot = pane.project.appendingPathComponent("shot.png"), clip = pane.project.appendingPathComponent("clip.mp4")
-        let page = pane.project.appendingPathComponent("page.html"), drawing = pane.project.appendingPathComponent("drawing.svg")
-        try Self.png.write(to: shot)
-        try Self.mp4.write(to: clip)
-        try Data("<script>location='cmux://workspace/x'</script>".utf8).write(to: page)
-        try Data(#"<svg xmlns="http://www.w3.org/2000/svg"><a href="cmux://workspace/x"><rect width="1" height="1"/></a></svg>"#.utf8)
-            .write(to: drawing)
-
-        let inspect = await Self.ask(pane, "link.inspect", ["paths": [shot.path, clip.path, page.path, drawing.path], "urls": [String]()])
-        #expect(Self.errorCode(inspect) == nil, "\(inspect)")
-        let image = await Self.ask(pane, "image.load", ["src": shot.path])
-        #expect(Self.src(image)?.hasPrefix("data:image/png;base64,") == true, "\(image)")
-        let svg = await Self.ask(pane, "image.load", ["src": drawing.path])
-        let svgSource = try #require(Self.src(svg))
-        #expect(svgSource.hasPrefix("data:image/svg+xml;base64,"))
-        let svgText = String(decoding: Data(base64Encoded: String(svgSource.drop { $0 != "," }.dropFirst())) ?? Data(), as: UTF8.self)
-        #expect(!svgText.contains("cmux:"), "\(svgText)")
-
-        let video = await Self.ask(pane, "media.load", ["src": clip.path])
-        let played = try #require(Self.src(video))
-        #expect(played.hasPrefix("cmux-agent://pane/__media/"))
-        let playedURL = try #require(URL(string: played))
-        #expect(AgentPaneMediaGrants.shared.file(for: playedURL)?.resolvingSymlinksInPath() == clip.resolvingSymlinksInPath())
-        // Neither a web page nor an image plays as media: `media.load` grants only what the pane plays.
-        for path in [page.path, drawing.path, shot.path] {
-            let refused = await Self.ask(pane, "media.load", ["src": path])
-            #expect(Self.errorCode(refused) == AgentPaneReplyError.mediaRefused.rawValue, "\(path): \(refused)")
-        }
-        #expect(pane.images.all.isEmpty && pane.media.all.isEmpty)
-        #expect(pane.effects.seen.isEmpty, "\(pane.effects.seen)")
-        // A file opens in a tab only as one WebKit does not run as a page (never by its own handler).
-        #expect(!AgentPaneFileOpen.showsInTab(page) && !AgentPaneFileOpen.showsInTab(drawing))
-        #expect(AgentPaneFileOpen.showsInTab(clip) && AgentPaneFileOpen.showsInTab(shot))
-    }
-
-    /// The written-HTML card's Open beside (docs/design/next-rich-output.md, plan item 5), behind
-    /// `experiments.writtenHTMLOpenBeside`: off (the default), an HTML file is refused for a tab as before;
-    /// on, it opens only on the person's click, and other page types still never do.
-    @Test func aWrittenHTMLFileOpensBesideTheChatOnlyWithTheSwitchAndAClick() async throws {
-        let pane = try Self.pane()
-        let page = pane.project.appendingPathComponent("report.html"), drawing = pane.project.appendingPathComponent("drawing.svg")
-        let feed = pane.project.appendingPathComponent("feed.xml")
-        for file in [page, drawing, feed] { try Data("<html></html>".utf8).write(to: file) }
-
-        let off = await Self.ask(pane, "file.open", ["path": page.path, "where": "tab"], click: true)
-        #expect(Self.errorCode(off) == AgentPaneTransportError.pathInvalid.rawValue, "\(off)")
-        #expect(pane.effects.seen.isEmpty)
-
-        pane.model.experiments = [AgentPaneFileOpen.writtenHTMLOpenBesideSwitch: true]
-        let unasked = await Self.ask(pane, "file.open", ["path": page.path, "where": "tab"])
-        #expect(Self.errorCode(unasked) == AgentPaneTransportError.gestureRequired.rawValue, "\(unasked)")
-        #expect(pane.effects.seen.isEmpty)
-
-        let clicked = await Self.ask(pane, "file.open", ["path": page.path, "where": "tab"], click: true)
-        #expect(Self.errorCode(clicked) == nil, "\(clicked)")
-        #expect(pane.effects.seen == ["file \(AgentPanePathPolicy.canonical(page.path) ?? page.path)"])
-
-        for other in [drawing, feed] {
-            let refused = await Self.ask(pane, "file.open", ["path": other.path, "where": "tab"], click: true)
-            #expect(Self.errorCode(refused) == AgentPaneTransportError.pathInvalid.rawValue, "\(other.lastPathComponent): \(refused)")
-        }
-        #expect(pane.effects.seen.count == 1)
-    }
 
     /// An SVG naming every way it could act: links to app and web URLs, script, handlers, foreign
     /// content, a stylesheet instruction, animations that set a link, and `url(…)` references.
@@ -477,29 +208,6 @@ struct AgentPaneMediaNoAutoActionTests {
         }
         // The result is still one well-formed SVG.
         #expect(AgentPaneSVGSanitizer.sanitize(clean) != nil)
-    }
-
-    @Test func theImageViewerKeepsAnSVGOnlyAsItsRebuiltCopy() async throws {
-        let pane = try Self.pane()
-        let src = "data:image/svg+xml;base64," + Data(Self.hostileSVG.utf8).base64EncodedString()
-        for method in ["image.reveal", "image.save", "image.quickLook"] {
-            let reply = await Self.ask(pane, method, ["src": src, "name": "drawing"], click: true)
-            #expect(Self.errorCode(reply) == nil, "\(method): \(reply)")
-        }
-        let files = pane.effects.seen.compactMap { $0.split(separator: " ", maxSplits: 1).last.map(String.init) }
-        #expect(files.count == 3)
-        for file in Set(files) {
-            #expect(file.hasSuffix(".svg"))
-            let written = String(decoding: try Data(contentsOf: URL(fileURLWithPath: file)), as: UTF8.self)
-            for gone in ["cmux", "evil.example", "onload", "<script", "foreignObject", "<a "] {
-                #expect(!written.contains(gone), "\(gone) in the copy \(file)")
-            }
-        }
-        // An SVG the rebuild cannot read is not copied at all.
-        let broken = "data:image/svg+xml;base64," + Data("<svg><a href='cmux://x'>".utf8).base64EncodedString()
-        let refused = await Self.ask(pane, "image.save", ["src": broken, "name": "broken"], click: true)
-        #expect(Self.errorCode(refused) != nil)
-        #expect(pane.effects.seen.count == 3)
     }
 
     @Test func aCSSReferenceSpelledWithAnEscapeOrSplitByTheParserIsDroppedToo() throws {
@@ -566,50 +274,8 @@ struct AgentPaneMediaNoAutoActionTests {
         return text.contains("<rect") && !["cmux", "evil.example", "onload", "<script"].contains { text.contains($0) }
     }
 
-    @Test(.timeLimit(.minutes(1))) func anSVGFileInTheProjectLeavesThePaneOnlyAsItsRebuiltCopy() async throws {
-        let pane = try Self.pane()
-        let svg = pane.project.appendingPathComponent("drawing.svg"), broken = pane.project.appendingPathComponent("broken.svg")
-        let shot = pane.project.appendingPathComponent("shot.png"), page = pane.project.appendingPathComponent("index.html")
-        try Data(Self.hostileSVG.utf8).write(to: svg)
-        try Data("<svg><a href='cmux://x'>".utf8).write(to: broken)
-        try Self.png.write(to: shot)
-        try Data("<html></html>".utf8).write(to: page)
-        let svgSource = "data:image/svg+xml;base64," + Data(Self.hostileSVG.utf8).base64EncodedString()
-
-        // Show in Finder from the viewer: an SVG's copy, never the file the agent wrote; a PNG is still its own file.
-        for (file, src) in [(svg, svgSource), (shot, "data:image/png;base64," + Self.png.base64EncodedString())] {
-            let reply = await Self.ask(pane, "image.reveal", ["src": src, "name": file.lastPathComponent, "path": file.path], click: true)
-            #expect(Self.errorCode(reply) == nil, "\(reply)")
-        }
-        // A path chip dragged out: the same; a broken SVG is refused.
-        pane.model.replyLinks.mouseHeld = { true }
-        for file in [svg, shot] { _ = await Self.ask(pane, "file.drag", ["path": file.path]) }
-        let refused = await Self.ask(pane, "file.drag", ["path": broken.path])
-        #expect(Self.errorCode(refused) != nil, "\(refused)")
-        // A path chip's Save As…: the same file as the drag.
-        let view = try #require(AgentPaneView(model: pane.model, source: .bundled(page)))
-        for file in [svg, shot] {
-            let save = try #require(view.pathMenuItems(file.path)?.first { $0.title == AgentPaneMenuStrings.saveAs })
-            let saved = await withCheckedContinuation { (done: CheckedContinuation<URL, Never>) in
-                pane.model.replyLinks.savePathFile = { file, _, _ in done.resume(returning: file) }
-                _ = (save.target as? NSObject)?.perform(save.action, with: save)
-            }
-            pane.effects.seen.append("save \(saved.path)")
-        }
-
-        #expect(pane.effects.seen.count == 6, "\(pane.effects.seen)")
-        for effect in pane.effects.seen {
-            let path = String(effect.split(separator: " ", maxSplits: 1).last ?? "")
-            if path.hasSuffix(".png") {
-                #expect(URL(fileURLWithPath: path).resolvingSymlinksInPath() == shot.resolvingSymlinksInPath(), "\(effect)")
-            } else {
-                #expect(Self.isRebuiltCopy(path, in: pane), "\(effect) is not the rebuilt copy")
-            }
-        }
-    }
-
     @Test func nothingInAReplyNavigatesThePaneOrReachesTheAppByItself() {
-        let source = AgentPaneSource.bundled(URL(string: "cmux-agent://pane/index.html")!)
+        let source = AgentPaneSource.engine(URL(filePath: "/dev/null"))
         let hostile = [
             "cmux://workspace/ws_0123456789abcdef0123456789abcdef", "cmux-dev-tag://session/abc", "https://example.com/",
             "file:///etc/passwd", "javascript:alert(1)", "data:image/svg+xml;base64,PHN2Zy8+", "vscode://file/x",

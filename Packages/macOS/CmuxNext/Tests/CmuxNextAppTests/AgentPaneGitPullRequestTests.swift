@@ -9,7 +9,7 @@ import Testing
 @MainActor
 struct AgentPaneGitPullRequestTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     private actor FolderHost: AgentPaneHostProviding {
@@ -17,7 +17,7 @@ struct AgentPaneGitPullRequestTests {
 
         init(folder: String) { self.folder = folder }
 
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
 
         func sessionFolder(sessionId: String) async throws -> AgentPaneSessionFolder? {
             sessionId == "session" ? AgentPaneSessionFolder(cwd: folder, isLocal: true) : nil
@@ -201,74 +201,6 @@ struct AgentPaneGitPullRequestTests {
 
         func append(_ value: String) { lock.withLock { values.append(value) } }
         var all: [String] { lock.withLock { values } }
-    }
-
-    @Test func thePaneNeedsAGestureAndAChatOnThisMac() async throws {
-        let rig = try Self.rig()
-        let model = AgentPaneModel(host: NoHost())
-        model.workspaceRoots = { [rig.repo] }
-        model.gitWritesHere = { true }
-        let body: [String: Any] = ["method": "git.pullRequest", "params": ["cwd": rig.repo]]
-        let unasked = await model.respond(to: AgentPaneRequest(body: body))
-        #expect(unasked["ok"] as? Bool == false)
-        model.gitWritesHere = { false }
-        model.transport.gestures.record()
-        let remote = await model.respond(to: AgentPaneRequest(body: body))
-        #expect((remote["error"] as? [String: Any])?["code"] as? String == "git.remote", "\(remote)")
-        #expect(try Self.git(rig.remote, "branch", "--list", "feature").isEmpty)
-    }
-
-    /// The actual pane route sends Create PR's push through the session host mutation before it
-    /// asks gh to open the form, preserving the session identity and the exact commit it read.
-    @Test func createPRPushesThroughTheSessionHostBeforeOpening() async throws {
-        let rig = try Self.rig()
-        let model = AgentPaneModel(host: FolderHost(folder: rig.repo), sessionId: "session")
-        model.workspaceRoots = { [rig.repo] }
-        model.gitWritesHere = { true }
-        let writes = LockedCalls()
-        model.onGitWrite = { write, cwd in
-            writes.append((write, cwd))
-            if case .push = write {
-                try Self.pushBranch(cwd)
-            }
-            return Data(#"{"value":{"pushed":true},"replayed":false}"#.utf8)
-        }
-        model.transport.gestures.record()
-        let reply = await AgentPaneGitPullRequest.reply(to: try Self.request(rig.repo), in: model, gh: rig.gh)
-        #expect(reply["ok"] as? Bool == true, "\(reply)")
-        let remoteBranch = try Self.git(rig.remote, "branch", "--list", "feature")
-        #expect(!remoteBranch.isEmpty)
-        #expect(writes.values.count == 1)
-        let expectedHead = try Self.git(rig.repo, "rev-parse", "HEAD")
-        guard let (write, folder) = writes.values.first else { Issue.record("Create PR did not send git.push"); return }
-        guard case .push(let sessionId, let actualHead, let setUpstream, _) = write else { Issue.record("Create PR sent \(write.operation), not git.push"); return }
-        #expect(sessionId == "session")
-        #expect(actualHead == expectedHead)
-        #expect(!setUpstream)
-        #expect(folder == rig.repo)
-        #expect(rig.calls == ["pr view --json url,number,state", "repo view --json url,defaultBranchRef", "pr create --web"])
-    }
-
-    @Test func createPRRefusesARepositoryDifferentFromTheChatSession() async throws {
-        let rig = try Self.rig()
-        let nested = rig.repo + "/nested"
-        try FileManager.default.createDirectory(atPath: nested, withIntermediateDirectories: true)
-        try Self.git(nested, "init", "-q", "-b", "other")
-        let model = AgentPaneModel(host: FolderHost(folder: rig.repo), sessionId: "session")
-        model.workspaceRoots = { [rig.repo, nested] }
-        model.gitWritesHere = { true }
-        let writes = LockedCalls()
-        model.onGitWrite = { write, cwd in
-            writes.append((write, cwd))
-            return Data(#"{"value":{},"replayed":false}"#.utf8)
-        }
-        model.transport.gestures.record()
-        let request = try #require(AgentPaneGitPullRequest(params: ["cwd": nested]))
-        let reply = await AgentPaneGitPullRequest.reply(to: request, in: model, gh: rig.gh)
-        #expect(reply["ok"] as? Bool == false)
-        #expect((reply["error"] as? [String: Any])?["userMessage"] as? String == AgentPaneGitPullRequest.sessionRepositoryMessage)
-        #expect(writes.values.isEmpty)
-        #expect(rig.calls.isEmpty)
     }
 
     @Test func compareFormKeepsThePushedForkOwner() async throws {

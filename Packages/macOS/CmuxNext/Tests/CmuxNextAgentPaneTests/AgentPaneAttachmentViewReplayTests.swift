@@ -9,7 +9,7 @@ import CmuxNextSettings
 @MainActor
 struct AgentPaneAttachmentViewReplayTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     @Test func eachReadyRestoresThePersistedViewAfterTheDocumentResets() async throws {
@@ -18,7 +18,7 @@ struct AgentPaneAttachmentViewReplayTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let file = directory.appending(path: "index.html")
         try Data("<html></html>".utf8).write(to: file)
-        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .bundled(file)))
+        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .engine(file.deletingLastPathComponent())))
         let page = try #require(JSContext())
         page.evaluateScript("var window = { attachmentView: 'inline', cmuxAgentComposer(value) { this.attachmentView = value.attachmentView; } };")
         view.evaluateScript = { page.evaluateScript($0) }

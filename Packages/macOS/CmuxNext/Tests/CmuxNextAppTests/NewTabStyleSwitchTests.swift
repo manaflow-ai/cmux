@@ -12,7 +12,7 @@ import Testing
 @MainActor
 struct NewTabStyleSwitchTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     private static func settings() async throws -> (SettingsController, URL) {

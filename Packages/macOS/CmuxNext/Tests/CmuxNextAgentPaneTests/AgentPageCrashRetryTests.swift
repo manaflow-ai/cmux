@@ -14,7 +14,7 @@ import Testing
 @MainActor
 struct AgentPageCrashRetryTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     /// The backoff waits a test runs itself.
@@ -32,7 +32,7 @@ struct AgentPageCrashRetryTests {
         let terminations = AgentPageTerminations()
         terminations.afterTurn = { _ in }
         terminations.writeMarker = { _, _, _ in }
-        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: session), source: .bundled(file),
+        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: session), source: .engine(file.deletingLastPathComponent()),
                                               pageHost: true, testRoot: true, chromium: nil, terminations: terminations))
         view.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
         view.crashRetry.nobodySees = { _ in !shown }

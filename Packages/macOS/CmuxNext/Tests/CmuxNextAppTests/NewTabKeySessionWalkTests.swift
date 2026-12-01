@@ -131,7 +131,7 @@ struct NewTabKeySessionWalkTests {
         _ = NSApplication.shared
         let visits = Visits()
         // An inert address for each New Tab page: the pages load nothing.
-        let environment = [AgentPaneSource.devURLVariable: "http://127.0.0.1:9"]
+        let environment = ["CMUX_NEXT_AGENT_PANE_DEV_URL": "http://127.0.0.1:9"]
         let services = AppServices(environment: AppEnvironment.current([:]), agentPaneEnvironment: environment,
                                    newTabPlaceSource: { visits.source($0) })
         let directory = FileManager.default.temporaryDirectory.appending(path: "new-tab-key-walk-\(UUID().uuidString)")

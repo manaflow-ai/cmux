@@ -26,7 +26,7 @@ import Testing
 @MainActor
 struct NewTabHeldTextHostMarkTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     /// A view with a New Tab page on a fake Chromium page, in a window. Nothing went to the page.
@@ -35,7 +35,7 @@ struct NewTabHeldTextHostMarkTests {
         let file = try #require(AgentPageTestRoot.page)
         let hosting = FakeChromiumHosting()
         let model = AgentPaneModel(host: NoHost(), newTab: AgentPaneNewTab(kind: .agent))
-        let view = try #require(AgentPaneView(model: model, source: .bundled(file), pageHost: true, chromium: hosting))
+        let view = try #require(AgentPaneView(model: model, source: .engine(file.deletingLastPathComponent()), pageHost: true, chromium: hosting))
         let page = try #require(view.page)
         await page.chromiumStart?.value
         let chromium = try #require(hosting.made.first)

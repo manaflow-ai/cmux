@@ -13,7 +13,7 @@ private final class ReanchorSpy: CmuxToastReanchoring {
 }
 
 private actor NoHost: AgentPaneHostProviding {
-    func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+    func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
 }
 
 /// A toast never covers the composer, and the composer never moves for a toast (Leo, 2026-11-07:
@@ -61,7 +61,7 @@ struct AgentPaneToastAvoidanceTests {
     /// report decides where the toasts rest.
     @Test func aStackIsPlacedAtTheZoomItWasMeasuredAt() async throws {
         let file = try #require(AgentPageTestRoot.page)
-        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: "session-a"), source: .bundled(file)))
+        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: "session-a"), source: .engine(file.deletingLastPathComponent())))
         defer { view.close() }
         view.frame = NSRect(x: 0, y: 0, width: 900, height: 700)
         view.layoutSubtreeIfNeeded()
@@ -76,7 +76,7 @@ struct AgentPaneToastAvoidanceTests {
     /// The pane neither reserves room for toasts nor changes what it avoids while a toast shows.
     @Test func aToastRestsAboveTheComposerAndTheComposerStays() async throws {
         let file = try #require(AgentPageTestRoot.page)
-        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: "session-a"), source: .bundled(file)))
+        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: "session-a"), source: .engine(file.deletingLastPathComponent())))
         defer { view.close() }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.borderless],
                               backing: .buffered, defer: false)
@@ -114,7 +114,7 @@ struct AgentPaneToastAvoidanceTests {
     /// above the composer (review of #37545: it stayed over the composer until another geometry change).
     @Test func aToastShownWhileThePaneWasHiddenMovesAboveTheComposerWhenItShows() async throws {
         let file = try #require(AgentPageTestRoot.page)
-        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: "session-a"), source: .bundled(file)))
+        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: "session-a"), source: .engine(file.deletingLastPathComponent())))
         defer { view.close() }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.borderless],
                               backing: .buffered, defer: false)
@@ -156,7 +156,7 @@ struct AgentPaneToastAvoidanceTests {
     /// stops avoiding it.
     @Test func aToastInTheWindowAChatMovesToMovesAboveItsComposer() async throws {
         let file = try #require(AgentPageTestRoot.page)
-        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: "session-a"), source: .bundled(file)))
+        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: "session-a"), source: .engine(file.deletingLastPathComponent())))
         defer { view.close() }
         let windows = (0..<2).map { _ in
             NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.borderless], backing: .buffered, defer: false)

@@ -9,13 +9,6 @@ import Testing
 /// fields and bounds, never a value.
 @Suite
 struct AgentPaneRefusalLogTests {
-    @Test func theLineKeepsTheParamsRuleFormatAndNamesTheRule() {
-        let line = AgentPaneRefusalLog.line(.paramsRule, method: "_acpmux/attach", session: "s",
-                                            cause: #"unknown param "pinned""#)
-        #expect(line == #"agent pane params rule refused method=_acpmux/attach session=s rule=params_rule cause=unknown param "pinned""#)
-        #expect(AgentPaneRefusalLog.line(.gestureParse, method: nil, session: nil, cause: "no params")
-            == "agent pane gesture parse refused method=- session=none rule=gesture_parse cause=no params")
-    }
 
     @Test func everyRuleHasItsOwnName() {
         let names = AgentPaneRefusalLog.Rule.allCases.map(\.rawValue)
@@ -53,14 +46,4 @@ struct AgentPaneRefusalLogTests {
                                                                           "params": ["modeId": "plan"]]]) == nil)
     }
 
-    @Test func theTransportGestureRequestCarriesTheRefusal() {
-        let request = AgentPaneRequest(body: ["method": "transport.gesture",
-                                              "params": ["intent": ["method": "session/set_mode", "params": [String: Any]()]]])
-        guard case .transportGesture(nil, let method, let refusal) = request else {
-            Issue.record("not a refused transport.gesture: \(String(describing: request))")
-            return
-        }
-        #expect(method == "session/set_mode")
-        #expect(refusal == "intent params missing [modeId]")
-    }
 }

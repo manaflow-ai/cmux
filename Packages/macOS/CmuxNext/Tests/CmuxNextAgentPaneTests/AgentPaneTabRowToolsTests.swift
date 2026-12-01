@@ -5,7 +5,7 @@ import Testing
 
 @MainActor struct AgentPaneTabRowToolsTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     /// A page that loads again starts without the old page's native tools: no stale button stays,

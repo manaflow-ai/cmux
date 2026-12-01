@@ -79,7 +79,7 @@ struct AgentPaneLastPageTests {
     }
 
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     /// #56159: a workspace switch hid the workspace before each pane's leave, so its chats were never pictured and
@@ -87,7 +87,7 @@ struct AgentPaneLastPageTests {
     /// those (a chat in another workspace or window is left alone).
     @Test func aWorkspaceAboutToHidePicturesTheChatsItShows() throws {
         _ = NSApplication.shared
-        let source = AgentPaneSource.bundled(URL(filePath: "/dev/null"))
+        let source = AgentPaneSource.engine(URL(filePath: "/dev/null"))
         let inside = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: source))
         let elsewhere = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: source))
         let workspace = NSView(), other = NSView(), pane = NSView()

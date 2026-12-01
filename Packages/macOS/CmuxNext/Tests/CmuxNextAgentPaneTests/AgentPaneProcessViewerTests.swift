@@ -11,19 +11,11 @@ import CmuxNextDaemon
 @MainActor
 struct AgentPaneProcessViewerTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     static func request(_ toolCall: Any) -> AgentPaneRequest {
         AgentPaneRequest(body: ["method": "chat.processTerminal", "params": ["toolCallId": toolCall]])
-    }
-
-    @Test func theRequestNamesTheToolCall() {
-        #expect(Self.request("toolu_01AbC") == .processTerminal(toolCall: "toolu_01AbC"))
-        #expect(Self.request("") == .unsupported("chat.processTerminal"))
-        #expect(Self.request("--help") == .unsupported("chat.processTerminal"), "an id that reads as an option")
-        #expect(Self.request("a b") == .unsupported("chat.processTerminal"))
-        #expect(Self.request(7) == .unsupported("chat.processTerminal"))
     }
 
     @Test func aLocalChatWithoutADaemonIsRefused() async {

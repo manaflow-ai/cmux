@@ -13,7 +13,7 @@ import Testing
 struct CachedChatPaintFadeTests {
     /// No daemon: nothing here gets as far as a handshake.
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     @Test func aPaintReportCarriesWhetherThePageDrewAKeptTail() {

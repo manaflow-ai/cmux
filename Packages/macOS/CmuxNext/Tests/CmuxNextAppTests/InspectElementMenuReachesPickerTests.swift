@@ -11,7 +11,7 @@ import Testing
 /// palette or a key had run the toggle, so in a fresh launch the row reached nothing.
 @MainActor @Suite(.serialized, .closesItsWindows) struct InspectElementMenuReachesPickerTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     @Test func theAgentTabMenuRowStartsThePickerRightAfterLaunch() async throws {
@@ -20,7 +20,7 @@ import Testing
         TunableStore.shared.set(AgentPaneTunables.pointerInspector.key, .bool(true))
         defer { TunableStore.shared.set(AgentPaneTunables.pointerInspector.key, nil) }
         let services = AppServices(environment: AppEnvironment.current([:]))
-        let chat = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .bundled(URL(filePath: "/dev/null"))))
+        let chat = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .engine(URL(filePath: "/dev/null"))))
         services.agentTabs.views["tab_inspect"] = chat
         defer { services.agentTabs.views["tab_inspect"] = nil }
         let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 600, height: 400), styleMask: [.titled], backing: .buffered, defer: false)

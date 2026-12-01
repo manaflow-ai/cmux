@@ -7,7 +7,7 @@ import Testing
 /// load, and never as the pane's own page or with anything after it.
 @MainActor
 struct AgentPaneHtmlPreviewFrameTests {
-    private let source = AgentPaneSource.bundled(URL(string: "cmux-agent://pane/index.html")!)
+    private let source = AgentPaneSource.engine(URL(filePath: "/dev/null"))
     private let srcdoc = URL(string: "about:srcdoc")!
 
     @Test func aPreviewFrameLoadsOnlyAsASubframe() {

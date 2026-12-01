@@ -17,7 +17,7 @@ import Testing
 @MainActor @Suite(.serialized)
 struct NewTabHoldFocusTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     /// One workspace, two panes side by side. The first has one tab; the second has 2 and shows its first (its second
@@ -82,7 +82,7 @@ struct NewTabHoldFocusTests {
         try Data("<html><body><input></body></html>".utf8).write(to: file)
         let model = AgentPaneModel(host: NoHost(), allowsTabConversion: true)
         model.becomeNewTab(AgentPaneNewTab(kind: .agent))
-        let page = try #require(AgentPaneView(model: model, source: .bundled(file)))
+        let page = try #require(AgentPaneView(model: model, source: .engine(file.deletingLastPathComponent())))
         page.frame = other.view.bounds
         other.view.addSubview(page)
         services.agentTabs.views[key] = page

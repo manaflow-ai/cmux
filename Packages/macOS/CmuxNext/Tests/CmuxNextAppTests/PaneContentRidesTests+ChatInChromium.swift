@@ -16,7 +16,7 @@ import Testing
 @MainActor @Suite(.closesItsWindows, .serialized)
 struct PaneContentRidesChatInChromiumTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     /// A pane content's area that shows a chat on the Chromium engine (`chromium` true) or on WebKit, laid out.
@@ -28,7 +28,7 @@ struct PaneContentRidesChatInChromiumTests {
         try Data("<html><body><textarea></textarea></body></html>".utf8).write(to: file)
         let engine = FakeChromiumHosting()
         engine.onMade = { $0.drawsInHostLayer = hosted }
-        let chat = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .bundled(file), pageHost: true,
+        let chat = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .engine(file.deletingLastPathComponent()), pageHost: true,
                                               testRoot: true, chromium: chromium ? engine : nil))
         if let start = chat.page?.chromiumStart { await start.value }
         let content = NSView(frame: CGRect(x: 0, y: 0, width: 400, height: 300))

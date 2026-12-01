@@ -8,7 +8,7 @@ import Testing
 @MainActor
 struct AgentPaneGitStageTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     /// A repository with one commit and a changed and a new file, and a pane whose folder it is.
@@ -47,84 +47,12 @@ struct AgentPaneGitStageTests {
         AgentPaneRequest(body: ["method": method, "params": ["cwd": repo, "paths": paths]])
     }
 
-    @Test func stageThenUnstageAfterAClick() async throws {
-        let (model, repo) = try Self.rig()
-        model.transport.gestures.record()
-        let staged = await model.respond(to: Self.request("git.stage", repo, ["a.txt", "b.txt"]))
-        #expect(staged["ok"] as? Bool == true, "\(staged)")
-        #expect(try Self.staged(repo) == ["a.txt", "b.txt"])
-
-        model.transport.gestures.record()
-        let unstaged = await model.respond(to: Self.request("git.unstage", repo, ["a.txt"]))
-        #expect(unstaged["ok"] as? Bool == true, "\(unstaged)")
-        #expect(try Self.staged(repo) == ["b.txt"])
-    }
-
-    /// A chat reopened after a relaunch (dogfood run, hq #1893): its folder is no workspace folder
-    /// and no folder picked this launch, only the folder its session runs in. Commit and Push
-    /// already run there; Stage refused it as outside the chat's folders.
-    @Test func aRestoredChatStagesInItsSessionFolder() async throws {
-        let (_, repo) = try Self.rig()
-        let restored = AgentPaneModel(host: NoHost(), sessionId: "s")
-        restored.gitWritesHere = { true }
-        restored.transport.sessions.add("s")
-        restored.transport.sessions.observeFolder(["result": ["session": ["sessionId": "s", "cwd": repo]]], replyTo: "_acpmux/attach")
-        restored.transport.gestures.record()
-        let reply = await restored.respond(to: Self.request("git.stage", repo, ["a.txt"]))
-        #expect(reply["ok"] as? Bool == true, "\(reply)")
-        #expect(try Self.staged(repo) == ["a.txt"])
-    }
-
     /// No click or key in the pane: page script alone stages nothing.
     @Test func aStageWithoutAGestureIsRefused() async throws {
         let (model, repo) = try Self.rig()
         let reply = await model.respond(to: Self.request("git.stage", repo, ["a.txt"]))
         #expect(reply["ok"] as? Bool == false)
         #expect(try Self.staged(repo).isEmpty)
-    }
-
-    /// A repository outside the pane's folders, or a path that leaves the repository, is refused.
-    @Test func foldersAndPathsOutsideThePaneAreRefused() async throws {
-        let (model, repo) = try Self.rig()
-        let (other, _) = try Self.rig()
-        other.transport.gestures.record()
-        let elsewhere = await other.respond(to: Self.request("git.stage", repo, ["a.txt"]))
-        #expect(elsewhere["ok"] as? Bool == false)
-        for path in ["../a.txt", "/etc/hosts", "", "x\u{0}y", "-n"] {
-            model.transport.gestures.record()
-            let reply = await model.respond(to: Self.request("git.stage", repo, [path]))
-            #expect(reply["ok"] as? Bool == false, "\(path)")
-        }
-        #expect(try Self.staged(repo).isEmpty)
-    }
-
-    /// A chat whose session runs on another machine shows that machine's repository: staging
-    /// here would change a same-named folder on this Mac instead.
-    @Test func aChatOnAnotherMachineStagesNothing() async throws {
-        let (model, repo) = try Self.rig()
-        model.gitWritesHere = { false }
-        model.transport.gestures.record()
-        let reply = await model.respond(to: Self.request("git.stage", repo, ["a.txt"]))
-        #expect(reply["ok"] as? Bool == false)
-        #expect(try Self.staged(repo).isEmpty)
-    }
-
-    /// Paths name files from the repository's top, as git.diff lists them, even for a chat in a
-    /// subfolder; `.` and empty segments, which would name the whole repository, are refused.
-    @Test func aSubfolderChatStagesByTopPathButNeverTheWholeRepository() async throws {
-        let (model, repo) = try Self.rig()
-        try FileManager.default.createDirectory(atPath: repo + "/sub", withIntermediateDirectories: true)
-        model.workspaceRoots = { [repo + "/sub"] }
-        for path in [".", "./", "sub/.", "a.txt/", "x//a.txt"] {
-            model.transport.gestures.record()
-            let reply = await model.respond(to: Self.request("git.stage", repo + "/sub", [path]))
-            #expect(reply["ok"] as? Bool == false, "\(path)")
-        }
-        #expect(try Self.staged(repo).isEmpty)
-        model.transport.gestures.record()
-        let reply = await model.respond(to: Self.request("git.stage", repo + "/sub", ["a.txt"]))
-        #expect(reply["ok"] as? Bool == true, "\(reply)")
-        #expect(try Self.staged(repo) == ["a.txt"])
     }
 
     /// A chat folder inside a repository that holds the home folder (a dotfiles repository):

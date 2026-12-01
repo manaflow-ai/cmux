@@ -14,7 +14,7 @@ import Testing
 @MainActor
 struct AgentPaneTranscriptStepTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     /// A page subscribed to the shared host's events. Subscribing queues the replay and flushes it in
@@ -55,7 +55,7 @@ struct AgentPaneTranscriptStepTests {
 
     @Test(.timeLimit(.minutes(5))) func eachStepSendsItsPageCommand() async throws {
         let file = try #require(AgentPageTestRoot.page)
-        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: "session-a"), source: .bundled(file), pageHost: true, testRoot: true))
+        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: "session-a"), source: .engine(file.deletingLastPathComponent()), pageHost: true, testRoot: true))
         let page = try await Subscribed(view)
         defer { page.subscription.cancel() }
 
@@ -71,7 +71,7 @@ struct AgentPaneTranscriptStepTests {
 
     @Test(.timeLimit(.minutes(5))) func stopTurnSendsTheComposerStopCommand() async throws {
         let file = try #require(AgentPageTestRoot.page)
-        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: "session-a"), source: .bundled(file), pageHost: true, testRoot: true))
+        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: "session-a"), source: .engine(file.deletingLastPathComponent()), pageHost: true, testRoot: true))
         let page = try await Subscribed(view)
         defer { page.subscription.cancel() }
 

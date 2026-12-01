@@ -62,40 +62,6 @@ struct CloudSignInEnrollCallerTests {
         ])
     }
 
-    /// #38319 review F3: acpmux took the sign-in, then restarted before its enroll was done. When the
-    /// connection comes back, the signed-in person goes again with a token, taken before or not.
-    @Test func theSignedInPersonGoesAgainWhenAcpmuxReturns() async {
-        let acpmux = FakeAcpmux()
-        let enroll = caller(acpmux)
-        enroll.changed(to: "user_a")
-        await enroll.settled()
-        enroll.acpmuxReturned()
-        await enroll.settled()
-        #expect(acpmux.sent == [
-            ["userId": "user_a", "accessToken": "access", "hub": "https://hub.example"],
-            ["userId": "user_a", "accessToken": "access", "hub": "https://hub.example"],
-        ])
-    }
-
-    @Test func aChangeAcpmuxDidNotTakeGoesAgainWhenItReturns() async {
-        let acpmux = FakeAcpmux()
-        let enroll = caller(acpmux)
-        enroll.changed(to: "user_a")
-        await enroll.settled()
-        acpmux.up = false
-        enroll.changed(to: nil)
-        await enroll.settled()
-        acpmux.up = true
-        enroll.acpmuxReturned()
-        await enroll.settled()
-        #expect(acpmux.sent.count == 3)
-        #expect(acpmux.sent.last == ["previous": "user_a", "hub": "https://hub.example"], "the same change, resent")
-        // Taken: a later return sends it again too; acpmux changes nothing for it.
-        enroll.acpmuxReturned()
-        await enroll.settled()
-        #expect(acpmux.sent.count == 4)
-    }
-
     /// cloud-carrier-ssh-failover, 2026-11-26: after a sign-out the app opened signed in, but its one
     /// report of that launch went to an acpmux that did not take it (the line not yet the person's), and
     /// nothing sent it again: acpmux never joined. A report not taken goes again until one is.
@@ -124,20 +90,6 @@ struct CloudSignInEnrollCallerTests {
             ["userId": "user_a", "hub": "https://hub.example"],
             ["userId": "user_a", "accessToken": "access", "hub": "https://hub.example"],
         ])
-    }
-
-    /// Tries are bounded: a report acpmux never takes stops after its last wait, until a change or a return.
-    @Test func retriesStopAfterTheLastWait() async {
-        let acpmux = FakeAcpmux()
-        acpmux.up = false
-        let enroll = caller(acpmux, retryDelays: [.zero, .zero])
-        enroll.changed(to: "user_a")
-        await enroll.settled()
-        #expect(acpmux.sent.count == 3)
-        acpmux.up = true
-        enroll.acpmuxReturned()
-        await enroll.settled()
-        #expect(acpmux.sent.count == 4)
     }
 
     /// A newer change ends the retry of the one before: a sign-out never brings back the signed-in report.

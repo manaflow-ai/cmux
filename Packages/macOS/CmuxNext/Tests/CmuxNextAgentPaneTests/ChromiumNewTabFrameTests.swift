@@ -17,7 +17,7 @@ import Testing
 @MainActor @Suite(.serialized, .closesItsWindows)
 struct ChromiumNewTabFrameTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     /// A size no other test stores a New Tab frame at (the frames are the app's, shared).
@@ -29,7 +29,7 @@ struct ChromiumNewTabFrameTests {
         let file = try #require(AgentPageTestRoot.page)
         let hosting = FakeChromiumHosting()
         let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), newTab: AgentPaneNewTab(kind: .agent)),
-                                              source: .bundled(file), pageHost: true, testRoot: true, chromium: hosting))
+                                              source: .engine(file.deletingLastPathComponent()), pageHost: true, testRoot: true, chromium: hosting))
         if let page = view.page { await page.chromiumStart?.value }
         view.frame = NSRect(origin: .zero, size: Self.size)
         view.layoutSubtreeIfNeeded()

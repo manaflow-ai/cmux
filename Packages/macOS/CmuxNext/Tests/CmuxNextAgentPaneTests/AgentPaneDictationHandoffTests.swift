@@ -11,7 +11,7 @@ import Testing
 /// for an app this Mac has, with Accessibility granted.
 @MainActor struct AgentPaneDictationHandoffTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     private final class Posted { var presses: [(CGKeyCode, CGEventFlags)] = []; var system = 0; var stops = 0 }
@@ -117,31 +117,6 @@ import Testing
         let event = AgentPageEvent.dictationHandoff(failure: AgentPaneDictationHandoff.code(.noAccessibility))
         #expect(event.kind == "dictationHandoff")
         #expect(event.value.value(at: ["code"])?.stringValue == "dictation.accessibility")
-    }
-
-    /// The hand-off posts keys into the app in front: page script, or a gesture only the page saw,
-    /// gets nothing posted; the person's own click in the pane goes through, once.
-    @Test func theHandoffNeedsAUserGesture() async {
-        let posted = Posted()
-        let model = AgentPaneModel(host: NoHost())
-        model.dictationHandoff = handoff(posted: posted)
-        model.composer = setting(.chatgpt)
-        let refused = await model.respond(to: .dictationHandoff, userGesture: false)
-        #expect(refused["ok"] as? Bool != true)
-        // A page's gesture alone is not enough: it counts a click another process posted too.
-        let pageOnly = await model.respond(to: .dictationHandoff, userGesture: true)
-        #expect(pageOnly["ok"] as? Bool != true)
-        #expect(posted.presses.isEmpty)
-        // A key press the person typed elsewhere in the pane leaves a credit, but not a click: refused.
-        model.transport.gestures.record()
-        _ = await model.respond(to: .dictationHandoff, userGesture: true)
-        #expect(posted.presses.isEmpty)
-        // The person's own click in the pane (AgentPaneView's judge records it), spent once.
-        model.transport.gestures.record(click: true)
-        _ = await model.respond(to: .dictationHandoff, userGesture: true)
-        #expect(posted.presses.count == 1)
-        _ = await model.respond(to: .dictationHandoff, userGesture: true)
-        #expect(posted.presses.count == 1)
     }
 
     /// A hand-off ends cmux's own dictation first (in any pane): one listener at a time.

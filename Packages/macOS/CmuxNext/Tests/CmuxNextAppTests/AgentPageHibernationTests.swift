@@ -38,7 +38,7 @@ struct AgentPageHibernationTests {
 
         init() {
             tabs = AgentTabStore(build: nil, registry: ActionRegistry(),
-                                 environment: [AgentPaneSource.devURLVariable: "http://127.0.0.1:9/"], showcase: true)
+                                 environment: ["CMUX_NEXT_AGENT_PANE_DEV_URL": "http://127.0.0.1:9/"], showcase: true)
             tabs.localHost = AgentPageHibernationTests.thisMac
             turns.localHost = AgentPageHibernationTests.thisMac
             turns.watching = true

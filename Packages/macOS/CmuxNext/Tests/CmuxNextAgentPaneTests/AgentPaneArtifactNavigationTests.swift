@@ -5,7 +5,7 @@ import Testing
 @MainActor
 struct AgentPaneArtifactNavigationTests {
     @Test func artifactsCannotNavigateEvenToAnotherAllowedFrame() throws {
-        let pane = AgentPaneSource.bundled(try #require(URL(string: "cmux-agent://pane/index.html")))
+        let pane = AgentPaneSource.engine(URL(filePath: "/dev/null"))
         let frame = try #require(URL(string: "cmux-agent://render/artifact"))
         #expect(AgentPaneNavigation.decision(for: frame, source: pane, userClicked: false, mainFrame: false,
                                              sourceFrameURL: pane.pageURL) == .allow)
@@ -21,7 +21,7 @@ struct AgentPaneArtifactNavigationTests {
     }
 
     @Test func srcdocArtifactCannotNavigateOutOfItsSandbox() throws {
-        let pane = AgentPaneSource.bundled(try #require(URL(string: "cmux-agent://pane/index.html")))
+        let pane = AgentPaneSource.engine(URL(filePath: "/dev/null"))
         let srcdoc = try #require(URL(string: "about:srcdoc"))
         for text in ["http://127.0.0.1:8080/leak", "https://example.com", "file:///tmp/private", "cmux-agent://pane/index.html"] {
             let url = try #require(URL(string: text))
@@ -33,7 +33,7 @@ struct AgentPaneArtifactNavigationTests {
     }
 
     @Test func onlyTheTrustedPaneMayCreateAnArtifactFrame() throws {
-        let pane = AgentPaneSource.bundled(try #require(URL(string: "cmux-agent://pane/index.html")))
+        let pane = AgentPaneSource.engine(URL(filePath: "/dev/null"))
         let artifact = try #require(URL(string: "cmux-agent://render/artifact"))
         let render = try #require(URL(string: "cmux-agent://render/frame"))
         for text in ["http://127.0.0.1:8080/preview", "https://example.com/", "cmux-agent://pane/other.html", "about:blank"] {

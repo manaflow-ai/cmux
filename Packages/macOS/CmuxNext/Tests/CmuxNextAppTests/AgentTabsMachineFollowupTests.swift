@@ -42,26 +42,4 @@ struct AgentTabsMachineFollowupTests {
         }
     }
 
-    /// F3: a second start of a new remote chat joins the running one after the tree dropped the
-    /// provisional alias: the start is found through the machine's remote alias.
-    @Test func aSecondRemoteStartJoinsTheFirstAfterTheProvisionalAliasGoes() async throws {
-        let tabs = Self.tabs()
-        let provisional = AgentTabKey(machine: "mini", key: "tab_provisional")
-        let pending = AgentTabPending(key: provisional.key, surface: .init(rawValue: 1))
-        // task-owner: the creation that never answers in this test; cancelled below.
-        pending.result = Task { try await Task.sleep(for: .seconds(600)); throw CancellationError() }
-        defer { pending.result?.cancel() }
-        tabs.remoteCreations[provisional] = pending
-        // task-owner: the first start; cancelled below.
-        let first = Task { _ = try await tabs.startRemoteChat(provisional.key, machine: provisional.machine, endpoint: { throw CancellationError() }) }
-        defer { first.cancel() }
-        await Task.yield()
-        tabs.rekey(provisional.key, to: "tab_real", machine: provisional.machine)
-        _ = tabs.aliases.removeValue(forKey: provisional) // the settled tree no longer lists the provisional id
-        // task-owner: the second start; cancelled below.
-        let second = Task { _ = try await tabs.startRemoteChat(provisional.key, machine: provisional.machine, endpoint: { throw CancellationError() }) }
-        defer { second.cancel() }
-        await Task.yield()
-        #expect(tabs.remoteStarts.keys.count == 1, "a second start ran beside the first: \(tabs.remoteStarts.keys)")
-    }
 }

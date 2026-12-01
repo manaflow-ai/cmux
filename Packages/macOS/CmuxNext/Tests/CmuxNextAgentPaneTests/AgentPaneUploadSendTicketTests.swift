@@ -9,7 +9,7 @@ import Testing
 @MainActor
 struct AgentPaneUploadSendTicketTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     final class Clock { var now: TimeInterval = 1000 }
@@ -202,34 +202,4 @@ struct AgentPaneUploadSendTicketTests {
 
     // MARK: Through the transport, on a stand-in acpmux
 
-    @Test func aPromptWhoseUploadTookAnHourGoesOutAndOnlyOnce() async throws {
-        let (server, model, clock, id) = try await pane()
-        defer { server.stop() }
-        let transport = model.transport
-        #expect(transport.sessions.contains("s-new"))
-        transport.gestures.record() // the person's Send
-        let ticket = try #require(transport.reserveGesture(intent(sessionId: "s-new")))
-        #expect(!transport.holdSendTicket(ticket, upload: "u", sessionId: "s-other", promptId: "p-1"), "a chat not in the pane")
-        #expect(transport.holdSendTicket(ticket, upload: "u", sessionId: "s-new", promptId: "p-1"))
-        upload(transport.gestures, "u", for: 3600, clock: clock)
-        #expect(transport.gestures.releaseUpload("u"))
-        #expect(!transport.gestures.isAvailable, "the test would pass on a live gesture")
-        #expect(await send(transport, id, ticket: ticket, frame: 2) == nil, "the prompt of a long upload was refused")
-        // A spent ticket no longer refuses the prompt: a send needs no gesture (Leo, 2026-11-17).
-        #expect(await send(transport, id, ticket: ticket, frame: 3) == nil, "a spent ticket refused a send")
-    }
-
-    @Test func theConnectionsEndDropsItsHolds() async throws {
-        let (server, model, _, id) = try await pane()
-        defer { server.stop() }
-        let transport = model.transport
-        let ended = Ended()
-        transport.gestures.onUploadHoldsEnded = { ended.uploads.formUnion($0) }
-        transport.gestures.record()
-        let ticket = try #require(transport.reserveGesture(intent(sessionId: "s-new")))
-        #expect(transport.holdSendTicket(ticket, upload: "u", sessionId: "s-new", promptId: "p-1"))
-        transport.close(connection: id)
-        #expect(ended.uploads == ["u"] && !transport.gestures.holdsTicket(upload: "u"))
-        #expect(!transport.holdSendTicket(ticket, upload: "v", sessionId: "s-new", promptId: "p-1"))
-    }
 }

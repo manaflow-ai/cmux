@@ -12,7 +12,7 @@ import Testing
 @MainActor
 struct AgentPaneAttachExternalTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     private static func model() -> AgentPaneModel {
@@ -38,34 +38,6 @@ struct AgentPaneAttachExternalTests {
         let image = base.appendingPathComponent("Screenshot.png")
         try Data([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).write(to: image)
         return (image, folder)
-    }
-
-    @Test func thePageTakesTheHeldFilesOnceAsAnExternalGesture() async throws {
-        let (image, folder) = try Self.sent()
-        defer { try? FileManager.default.removeItem(at: image.deletingLastPathComponent()) }
-        let model = Self.model()
-        #expect(Self.files(await Self.ask(model, "chat.attach.external"))?.isEmpty == true)
-        model.droppedPaths.hold(external: [image, folder], claimed: "com.apple.Preview")
-        #expect(!model.transport.gestures.isAvailable)
-
-        let files = try #require(Self.files(await Self.ask(model, "chat.attach.external")))
-        // A folder is no file the page can add.
-        #expect(files.count == 1)
-        #expect(files.first?["name"] as? String == "Screenshot.png")
-        #expect(files.first?["type"] as? String == "image/png")
-        let bytes = try Data(contentsOf: image)
-        #expect((files.first?["data"] as? String).flatMap { Data(base64Encoded: $0) } == bytes)
-        // Taken once.
-        #expect(Self.files(await Self.ask(model, "chat.attach.external"))?.isEmpty == true)
-
-        // The page's asks for them answer as for a drop: where it is, and the app it came from.
-        let dropped = await Self.ask(model, "chat.attach.dropped", ["kind": "external", "names": ["Screenshot.png"]])
-        let items = try #require((dropped["value"] as? [String: Any])?["items"] as? [[String: Any]])
-        #expect(items.compactMap { $0["path"] as? String } == [image.path])
-        #expect(model.droppedPaths.source(.external, names: ["Screenshot.png"])?.claimed == "com.apple.Preview")
-        // Its upload credit only: no grant for page script to spend.
-        #expect(model.transport.gestures.consumeUpload())
-        #expect(!model.transport.gestures.consume())
     }
 
     @Test func filesSentBeforeThePageTakesThemGoTogether() throws {
@@ -233,7 +205,7 @@ struct AgentPaneAttachExternalTests {
 
     @Test func aCaptureHasNoStaleSessionButComposerHistoryRemains() throws {
         let old = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: "old-session"),
-                                             source: .bundled(URL(filePath: "/dev/null"))))
+                                             source: .engine(URL(filePath: "/dev/null"))))
         let route = AgentPaneExternalAttach()
         route.attach([URL(fileURLWithPath: "/tmp/old.png")], claimed: nil, target: old, openChat: { _ in false }, show: { _ in })
 

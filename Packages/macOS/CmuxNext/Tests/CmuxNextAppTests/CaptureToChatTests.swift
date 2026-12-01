@@ -15,7 +15,7 @@ import Testing
     static let key = Shortcut("s", modifiers: [.control, .option, .command])
 
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     /// Records registrations instead of calling Carbon.
@@ -120,9 +120,9 @@ import Testing
 
     @Test func theControlAnswerDoesNotBorrowAnUnrelatedSynchronousDelivery() async throws {
         let old = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: "old-session"),
-                                             source: .bundled(URL(filePath: "/dev/null"))))
+                                             source: .engine(URL(filePath: "/dev/null"))))
         let target = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: "capture-session"),
-                                                source: .bundled(URL(filePath: "/dev/null"))))
+                                                source: .engine(URL(filePath: "/dev/null"))))
         let file = URL(fileURLWithPath: "/tmp/capture.png")
         let unrelated = URL(fileURLWithPath: "/tmp/unrelated.png")
         let next: ScreenshotToChat.Outcome = .taken(file, bytes: 12)

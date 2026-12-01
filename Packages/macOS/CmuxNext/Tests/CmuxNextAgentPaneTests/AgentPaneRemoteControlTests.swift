@@ -11,7 +11,7 @@ import CmuxNextSettings
 @MainActor
 struct AgentPaneRemoteControlTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     @MainActor private final class WriteBox { var writes: [Bool] = [] }

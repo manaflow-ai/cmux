@@ -41,7 +41,7 @@ struct AgentPaneSVGImageNavigationTests {
         // The sentinel: once it arrives, anything the image could have started has been decided.
         try await recorder.sentinel { _ = try? await view.evaluateJavaScript("location.href = 'https://sentinel.invalid/'") }
         #expect(recorder.urls == ["https://sentinel.invalid/"], "\(recorder.urls)")
-        let pane = AgentPaneSource.bundled(URL(string: "cmux-agent://pane/index.html")!)
+        let pane = AgentPaneSource.engine(URL(filePath: "/dev/null"))
         for text in ["cmux://workspace/ws_x", "cmux://session/abc", "https://sentinel.invalid/"] {
             #expect(AgentPaneNavigation.decision(for: URL(string: text), source: pane, userClicked: false) == .cancel)
         }

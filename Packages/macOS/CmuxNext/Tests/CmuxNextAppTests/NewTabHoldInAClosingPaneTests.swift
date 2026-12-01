@@ -28,7 +28,7 @@ import Testing
 @MainActor @Suite(.serialized, .closesItsWindows)
 struct NewTabHoldInAClosingPaneTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     /// A model of a pane's host in a layout: it says whether its pane left the layout.
@@ -79,14 +79,14 @@ struct NewTabHoldInAClosingPaneTests {
 
         /// What the key left in each view: the host's touch mark and the gesture record.
         var marks: String {
-            "the pane that stays: mark \(stays.model.hostTouch.marked), gesture \(stays.model.transport.gestures.isAvailable); "
-                + "the pane that leaves: mark \(leaves.model.hostTouch.marked), gesture \(leaves.model.transport.gestures.isAvailable)"
+            "the pane that stays: mark \(stays.model.hostTouch.marked), gesture \(stays.model.gestures.isAvailable); "
+                + "the pane that leaves: mark \(leaves.model.hostTouch.marked), gesture \(leaves.model.gestures.isAvailable)"
         }
     }
 
     private static func paneWithAChromiumPage(from file: URL) async throws -> (AgentPaneView, FakeChromiumPage) {
         let hosting = FakeChromiumHosting()
-        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .bundled(file),
+        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .engine(file.deletingLastPathComponent()),
                                               pageHost: true, testRoot: true, chromium: hosting))
         let page = try #require(view.page)
         await page.chromiumStart?.value
@@ -165,83 +165,5 @@ struct NewTabHoldInAClosingPaneTests {
         #expect(!dropped, "the hold dropped a key of the page that the new tab took: its record has \(answer)")
     }
 
-    /// The replay of a held letter, through the true `NewTabInputCoordinator.replay`. The app has no key window in a
-    /// test process, so the replay takes the first child window over a shown agent page: the page window of the pane
-    /// that stays. Want: that window gets the letter once, and the letter's touch mark and gesture record are in the
-    /// view of the pane that stays, not in the view of the pane that leaves.
-    @Test func aReplayedLetterIsJudgedInThePaneThatStays() async throws {
-        let scene = try await Self.scene()
-        defer { scene.close() }
-        // The router holds its registry unowned: the test keeps it alive to its end.
-        let registry = ActionRegistry.standard()
-        defer { withExtendedLifetime(registry) {} }
-        let router = KeyRouter(registry: registry)
-        let letter = try Self.letter()
-        NewTabInputCoordinator.replay(letter, held: letter, in: scene.window, router: router)
-        print("NewTabHoldInAClosingPaneTests: row 2, a replayed letter: \(scene.marks); the page window of the pane that stays got "
-            + "\(scene.staysWindow.got) event(s), want 1; the page window of the pane that leaves got \(scene.leavesWindow.got), want 0")
-        try #require(scene.staysWindow.got == 1, "setup: the replay did not send the letter to the page window of the pane that stays")
-        #expect(scene.leavesWindow.got == 0, "the page window of the pane that leaves got a held key")
-        #expect(scene.stays.model.hostTouch.marked && scene.stays.model.transport.gestures.isAvailable,
-                "the view of the pane that stays has no mark or no gesture of the replayed letter: \(scene.marks)")
-        #expect(!scene.leaves.model.hostTouch.marked && !scene.leaves.model.transport.gestures.isAvailable,
-                "the view of the pane that leaves took the replayed letter's mark or gesture: \(scene.marks)")
-    }
-
-    /// A key in the page window of the pane that stays, as the key monitor gives it to each agent pane view of the
-    /// window. Each view judges it by its own place. Want: the view of the pane that leaves takes no mark and no
-    /// gesture, and the view of the pane that stays takes both.
-    @Test func aViewInAPaneThatLeavesJudgesNoKeyOfAPageWindow() async throws {
-        let scene = try await Self.scene()
-        defer { scene.close() }
-        let letter = try Self.letter()
-        scene.leaves.judge(letter, eventWindow: scene.staysWindow)
-        scene.stays.judge(letter, eventWindow: scene.staysWindow)
-        print("NewTabHoldInAClosingPaneTests: row 3, each view's judge of a key in the page window of the pane that stays: \(scene.marks)")
-        #expect(!scene.leaves.model.hostTouch.marked && !scene.leaves.model.transport.gestures.isAvailable,
-                "the view of the pane that leaves took the mark or the gesture of a key that is for the pane over it: \(scene.marks)")
-        #expect(scene.stays.model.hostTouch.marked && scene.stays.model.transport.gestures.isAvailable,
-                "the view of the pane that stays has no mark or no gesture of the key in its page window: \(scene.marks)")
-    }
-
-    /// The replay of a held letter while a chat waits drawn. The person left that chat by a tab switch: its view waits
-    /// far outside the window's content, the app still tells Chromium that its page shows, and its page window is
-    /// visible there. No pane leaves in this row. The chat's page window is the first child window, and the lookup
-    /// finds the chat's view under it, so a replay that asks only for a view under a page window sends the letter to
-    /// the chat that the person left. Want: that window gets no event, the page window of the pane that shows its
-    /// page gets the letter once, and the chat's view takes no mark and no gesture.
-    @Test func aReplayedLetterPassesAChatThatWaitsDrawn() async throws {
-        let scene = try await Self.scene(leaving: false)
-        defer { scene.close() }
-        let chat = scene.stays, chatWindow = scene.staysWindow, shown = scene.leaves, shownWindow = scene.leavesWindow
-        chat.model.markPainted()
-        try #require(AgentPageDrawnParking.park(chat), "setup: the chat does not wait drawn")
-        let content = scene.staysPage.contentView
-        let place = try #require(content.window.map { $0.convertToScreen(content.convert(content.bounds, to: nil)) },
-                                 "setup: the page of the chat that waits drawn is in no window")
-        chatWindow.setFrame(place, display: false)
-        try #require(chat.page?.isDrawnAway == true && chat.page?.chromiumShows == true && chatWindow.isVisible,
-                     "setup: the chat is not drawn away, or the app told Chromium that its page is hidden")
-        try #require(AgentPaneView.chromiumAgentPane(under: chatWindow, in: scene.window) === chat,
-                     "setup: the lookup does not find the chat's view under the chat's page window")
-        try #require(AgentPaneView.chromiumAgentPane(under: shownWindow, in: scene.window) === shown,
-                     "setup: the lookup does not find the shown view under its page window")
-        // The router holds its registry unowned: the test keeps it alive to its end.
-        let registry = ActionRegistry.standard()
-        defer { withExtendedLifetime(registry) {} }
-        let router = KeyRouter(registry: registry)
-        let letter = try Self.letter()
-        NewTabInputCoordinator.replay(letter, held: letter, in: scene.window, router: router)
-        let marks = "the chat that waits drawn: mark \(chat.model.hostTouch.marked), gesture \(chat.model.transport.gestures.isAvailable); "
-            + "the shown view: mark \(shown.model.hostTouch.marked), gesture \(shown.model.transport.gestures.isAvailable)"
-        print("NewTabHoldInAClosingPaneTests: row 4, a replayed letter with a chat that waits drawn: the chat's page window got "
-            + "\(chatWindow.got) event(s), want 0; the page window of the shown view got \(shownWindow.got), want 1; \(marks)")
-        #expect(chatWindow.got == 0, "the page window of a chat that waits drawn got a held key")
-        #expect(shownWindow.got == 1, "the page window of the shown view did not get the held key once: \(shownWindow.got)")
-        #expect(!chat.model.hostTouch.marked && !chat.model.transport.gestures.isAvailable,
-                "the chat that waits drawn took the replayed letter's mark or gesture: \(marks)")
-        #expect(shown.model.hostTouch.marked && shown.model.transport.gestures.isAvailable,
-                "the shown view has no mark or no gesture of the replayed letter: \(marks)")
-    }
 }
 #endif

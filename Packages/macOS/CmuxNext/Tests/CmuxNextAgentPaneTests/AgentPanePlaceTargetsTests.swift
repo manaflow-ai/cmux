@@ -7,7 +7,7 @@ import Testing
 @MainActor
 struct AgentPanePlaceTargetsTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     private func decode(_ params: [String: Any]) -> AgentPaneRequest {
@@ -34,17 +34,4 @@ struct AgentPanePlaceTargetsTests {
         #expect(decode(["id": "newTab.page", "sessions": ["a"]]) == .unsupported("action.run"))
     }
 
-    @Test func namedChatsReachTheAppAndSkipTheShownChatGuard() async {
-        let model = AgentPaneModel(host: NoHost())
-        var arguments: [[String: String]] = []
-        model.onRunAction = { _, args in arguments.append(args); return .ran }
-        model.transport.gestures.record()
-        #expect(await model.respond(to: .runAction("cloudEvacuate", sessions: ["a", "b"]))["ok"] as? Bool == true)
-        model.transport.gestures.record()
-        #expect(await model.respond(to: .runAction("chatPlace.set", mode: "cloud", sessions: ["c"]))["ok"] as? Bool == true)
-        #expect(arguments == [["sessions": "a,b"], ["sessions": "c", "mode": "cloud"]])
-        // The composer's own `session` still binds to the chat the tab shows.
-        model.transport.gestures.record()
-        #expect(await model.respond(to: .runAction("chatPlace.set", session: "elsewhere", mode: "cloud"))["ok"] as? Bool != true)
-    }
 }

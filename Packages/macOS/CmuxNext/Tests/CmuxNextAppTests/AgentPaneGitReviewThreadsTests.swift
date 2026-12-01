@@ -10,7 +10,7 @@ import Testing
 @MainActor
 struct AgentPaneGitReviewThreadsTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     nonisolated private static let graphQL = """

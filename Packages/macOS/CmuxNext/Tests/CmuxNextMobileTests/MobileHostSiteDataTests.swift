@@ -27,7 +27,7 @@ struct MobileHostSiteDataTests {
         let supervisor = MobileHostSupervisor()
         if enabled { await supervisor.setSiteDataHandoff(enabled: true) }
         await supervisor.start(.init(launch: MobileHostTests.launch(executable: script), accessToken: { _ in "test" },
-            acpmux: { nil }, log: nil, siteData: { request in
+            log: nil, siteData: { request in
                 #expect(enabled)
                 #expect(request.surface == 42)
                 if scenario == "timeout" {

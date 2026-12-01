@@ -13,7 +13,7 @@ import Testing
 @MainActor
 struct AgentPaneHostGlassTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     private static func request(_ surfaces: Any) -> AgentPaneRequest {
@@ -52,7 +52,7 @@ struct AgentPaneHostGlassTests {
     /// it moves with the next report and goes with the surface, and a reload clears it.
     @Test func aReportedSurfaceGetsTheAppsGlassUnderThePage() async throws {
         let file = try #require(AgentPageTestRoot.page)
-        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: "session-a"), source: .bundled(file)))
+        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: "session-a"), source: .engine(file.deletingLastPathComponent())))
         defer { view.close() }
         view.frame = CGRect(x: 0, y: 0, width: 900, height: 700)
         view.layoutSubtreeIfNeeded()
@@ -120,7 +120,7 @@ struct AgentPaneHostGlassTests {
         }
 
         let file = try #require(AgentPageTestRoot.page)
-        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: "session-a"), source: .bundled(file)))
+        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: "session-a"), source: .engine(file.deletingLastPathComponent())))
         defer { view.close() }
         view.frame = CGRect(x: 0, y: 0, width: 900, height: 700)
         view.layoutSubtreeIfNeeded()
@@ -156,7 +156,7 @@ struct AgentPaneHostGlassTests {
     /// The page's frame moved (a pane resize): the glass follows in the same layout.
     @Test func theGlassFollowsThePageFrame() async throws {
         let file = try #require(AgentPageTestRoot.page)
-        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: "session-a"), source: .bundled(file)))
+        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: "session-a"), source: .engine(file.deletingLastPathComponent())))
         defer { view.close() }
         view.frame = CGRect(x: 0, y: 0, width: 900, height: 700)
         view.layoutSubtreeIfNeeded()

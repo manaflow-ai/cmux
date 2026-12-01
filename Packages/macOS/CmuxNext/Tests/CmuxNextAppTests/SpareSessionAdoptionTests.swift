@@ -18,7 +18,7 @@ struct SpareSessionAdoptionTests {
     /// A tab store as the App wires it: tab records in a tree, pages on a loopback port nobody serves.
     static func run(records: [String: AgentSessionRef]) -> AgentTabStore {
         let tabs = AgentTabStore(build: nil, registry: ActionRegistry(),
-                                 environment: [AgentPaneSource.devURLVariable: "http://127.0.0.1:9/"], showcase: true)
+                                 environment: ["CMUX_NEXT_AGENT_PANE_DEV_URL": "http://127.0.0.1:9/"], showcase: true)
         tabs.localHost = thisMac
         let tree = DaemonStore()
         tabs.lookupScoped = { key in records[key.key].map { ($0, tree) } }

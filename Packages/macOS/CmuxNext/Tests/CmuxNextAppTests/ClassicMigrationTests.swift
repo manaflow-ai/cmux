@@ -96,7 +96,6 @@ struct ClassicMigrationTests {
             return answer
         }
         services.onboarding.importClassicSettings = { mac.settingsImportCalls += 1 }
-        services.onboarding.classicChatPlan = { _, _ in nil }
         services.daemon.start {
             DaemonConnection(configuration: DaemonConnection.Configuration(terminalEnvironment: nil, clientHello: .init(installKey: key)),
                              endpointProvider: launcher.endpointProvider)

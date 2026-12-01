@@ -364,7 +364,7 @@ struct ACloseTabKeyAfterKeptNewTabKeysTests {
     /// open.
     static func withTerminalPane(_ body: (AppServices, NSWindow, KeyLog) async throws -> Void) async throws {
         // An inert address for each New Tab page: the pages load nothing.
-        let environment = [AgentPaneSource.devURLVariable: "http://127.0.0.1:9"]
+        let environment = ["CMUX_NEXT_AGENT_PANE_DEV_URL": "http://127.0.0.1:9"]
         let log = KeyLog()
         try await PasswordManagerRouteTests.withApp(agentPaneEnvironment: environment, heldKeyReplay: log.replay) { services, _ in
             let content = try #require(services.windows.active?.workspaceContent, "setup: the window shows no workspace")

@@ -13,7 +13,7 @@ import CmuxNextTestSupport
 /// loop (this test host) still makes no panel.
 @MainActor @Suite(.closesItsWindows, .serialized, .timeLimit(.minutes(1))) struct AgentPaneOpenPanelWarmUpTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     @Test func aChatInAWindowWarmsThePickerAndMakesNoPanelInATestHost() async throws {
@@ -27,7 +27,7 @@ import CmuxNextTestSupport
         defer { try? FileManager.default.removeItem(at: directory) }
         let file = directory.appending(path: "index.html")
         try Data("<html><body></body></html>".utf8).write(to: file)
-        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .bundled(file), openPanel: shared))
+        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .engine(file.deletingLastPathComponent()), openPanel: shared))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.titled, .resizable],
                               backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false

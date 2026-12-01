@@ -6,7 +6,7 @@ import Testing
 /// own link opener after a real gesture, and never to the system's URL handler.
 @MainActor
 struct AgentPaneAppLinkTests {
-    private let source = AgentPaneSource.bundled(URL(string: "cmux-agent://pane/index.html")!)
+    private let source = AgentPaneSource.engine(URL(filePath: "/dev/null"))
     private let workspace = URL(string: "cmux://workspace/ws_0123456789abcdef0123456789abcdef")!
 
     @Test func aClickedAppLinkLeavesThePaneAndAnUnclickedOneIsCancelled() {

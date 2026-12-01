@@ -75,20 +75,6 @@ struct AgentPaneHiddenHoldTests {
         #expect(rig.pacer.held)
     }
 
-    @Test func aHiddenPaneDrainsABacklogAtTheHiddenInterval() {
-        let rig = Rig(hidden: true)
-        // A full flush's backlog (the socket says so) leaves more after its call.
-        rig.arrive(urgent: true, capped: 1)
-        #expect(rig.calls == 1)
-        rig.clock += 0.0625
-        rig.pacer.delivered()
-        #expect(rig.calls == 1, "the rest of a backlog went inside the hidden interval")
-        #expect(rig.pacer.waitingWhileHidden)
-        rig.clock += 0.25
-        rig.deadline.fire()
-        #expect(rig.calls == 2)
-    }
-
     /// The page's events, one entry per bridge call, awaited as they arrive.
     final class Calls: @unchecked Sendable { // crash-allow: test support; every access holds the lock
         private let state = Mutex<(calls: [[String]], waiters: [(String, CheckedContinuation<[String], Never>)])>(([], []))

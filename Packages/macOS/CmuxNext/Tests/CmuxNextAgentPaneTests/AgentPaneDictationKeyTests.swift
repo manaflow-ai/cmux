@@ -13,7 +13,7 @@ import WebKit
 @MainActor
 struct AgentPaneDictationKeyTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     /// Debug Settings as the app holds them, with `agent.systemDictation` `on` (nil: never set).
@@ -37,7 +37,7 @@ struct AgentPaneDictationKeyTests {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let file = directory.appending(path: "index.html")
         try Data("<html><body><textarea></textarea></body></html>".utf8).write(to: file)
-        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .bundled(file)))
+        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .engine(file.deletingLastPathComponent())))
         let host = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
         host.addSubview(view)
         let routes = Routes()

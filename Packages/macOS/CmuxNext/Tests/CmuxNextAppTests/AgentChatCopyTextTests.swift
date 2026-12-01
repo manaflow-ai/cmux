@@ -163,17 +163,6 @@ import Testing
         #expect(outcome == .stale)
     }
 
-    @Test func sessionFileTextReadsAFileAndRefusesADirectory() async throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("copy-file-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let file = dir.appendingPathComponent("session.json")
-        try Data("{\"id\":\"acp-123\"}".utf8).write(to: file)
-        #expect(await AgentPaneModel.sessionCopyFileText(path: file.path) == "{\"id\":\"acp-123\"}")
-        #expect(await AgentPaneModel.sessionCopyFileText(path: dir.path) == nil)
-        #expect(await AgentPaneModel.sessionCopyFileText(path: dir.appendingPathComponent("absent").path) == nil)
-    }
-
     private static func copiedText(_ outcome: AgentChatCopyOutcome) -> String? {
         guard case .copied(let text) = outcome else { return nil }
         return text

@@ -39,7 +39,7 @@ struct NewTabRapidPairTests {
         pool.capacity = 2
         pool.makeSpare = { page in
             let model = AgentPaneModel(host: services.agentTabs.host, newTab: page)
-            guard let view = AgentPaneView(model: model, source: .bundled(html)) else { return nil }
+            guard let view = AgentPaneView(model: model, source: .engine(html.deletingLastPathComponent())) else { return nil }
             let parked = rig.made.count - 1 // made[0] is the launch's spare, handed out below
             if parked < 0 || painted(parked) {
                 model.hasHandshake = true
@@ -200,7 +200,7 @@ struct NewTabRapidPairTests {
             pool.dropAll()
             pool.makeSpare = { page in
                 let model = AgentPaneModel(host: services.agentTabs.host, newTab: page)
-                guard let view = AgentPaneView(model: model, source: .bundled(html)) else { return nil }
+                guard let view = AgentPaneView(model: model, source: .engine(html.deletingLastPathComponent())) else { return nil }
                 model.hasHandshake = true
                 model.markPainted()
                 rig.made.append(view)

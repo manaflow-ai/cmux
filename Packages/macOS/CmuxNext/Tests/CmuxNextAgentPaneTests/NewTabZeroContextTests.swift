@@ -28,7 +28,7 @@ struct NewTabZeroContextTests {
         _ = NSApplication.shared
         let model = AgentPaneModel(host: Host(), sessionId: "chat-1", newTab: AgentPaneNewTab(kind: .agent))
         #expect(model.newTab == nil, "a chat's model was made as a New Tab page")
-        let view = try #require(AgentPaneView(model: model, source: .bundled(URL(filePath: "/dev/null"))), "setup: no page view")
+        let view = try #require(AgentPaneView(model: model, source: .engine(URL(filePath: "/dev/null"))), "setup: no page view")
         #expect(!view.isUntouchedNewTab, "a chat's view is offered to a New Tab tab (idlePage, the spare pool)")
     }
 

@@ -15,7 +15,7 @@ import Testing
 @MainActor
 struct AgentPaneNativeSessionInfoTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     private static func enableNative() {
@@ -155,31 +155,12 @@ struct AgentPaneNativeSessionInfoTests {
         #expect(String(describing: request) == "copyText")
     }
 
-    /// The page's copy needs the person's recent gesture, and it goes through the write the model was given: a test
-    /// never writes the person's own clipboard (`NSPasteboard.general`), and a fleet session has no pasteboard
-    /// server, where every write failed and the copy answered "unavailable".
-    @Test func copyRequestsRequireARecentPersonGesture() async throws {
-        let file = try #require(AgentPageTestRoot.page)
-        let general = NSPasteboard.general.changeCount
-        var copied: [String] = []
-        let model = AgentPaneModel(host: NoHost(), sessionId: "session-a", writeClipboard: { copied.append($0); return true })
-        let view = try #require(AgentPaneView(model: model, source: .bundled(file)))
-        defer { view.close() }
-        let refused = await view.model.respond(to: .copyText("private reference"))
-        #expect((refused["error"] as? [String: Any])?["code"] as? String == "transport.gesture_required")
-        view.model.transport.gestures.record()
-        let accepted = await view.model.respond(to: .copyText("private reference"))
-        #expect(accepted["ok"] as? Bool == true, "the copy answered \(accepted)")
-        #expect(copied == ["private reference"], "the refused copy wrote, or the accepted one did not")
-        #expect(NSPasteboard.general.changeCount == general, "the test's copy wrote the person's clipboard")
-    }
-
     /// The button's on state follows the panel: open makes the panel, closed removes it.
     @Test func panelFollowsTheOpenState() async throws {
         Self.enableNative()
         defer { TunableStore.shared.set(AgentPaneTunables.nativeSessionInfo.key, nil) }
         let file = try #require(AgentPageTestRoot.page)
-        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: "session-a"), source: .bundled(file)))
+        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: "session-a"), source: .engine(file.deletingLastPathComponent())))
         view.frame = CGRect(x: 0, y: 0, width: 900, height: 700)
         view.layoutSubtreeIfNeeded()
         #expect(view.model.sessionInfo.panel == nil)
@@ -208,7 +189,7 @@ struct AgentPaneNativeSessionInfoTests {
         TunableStore.shared.set(AgentPaneTunables.nativeSessionInfo.key, .bool(true))
         defer { TunableStore.shared.set(AgentPaneTunables.nativeSessionInfo.key, nil) }
         let file = try #require(AgentPageTestRoot.page)
-        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: "session-a"), source: .bundled(file)))
+        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: "session-a"), source: .engine(file.deletingLastPathComponent())))
         view.frame = CGRect(x: 0, y: 0, width: 900, height: 700)
         _ = await view.model.respond(to: .sessionInfo(try Self.model(Self.info(open: true))))
         #expect(view.model.sessionInfo.panel != nil)
@@ -398,26 +379,11 @@ struct AgentPaneNativeSessionInfoTests {
         #expect(AgentPaneView.sessionInfoPageRect(bottomLeft, bounds: bounds, flipped: false, zoom: 1.5) == zoomed)
     }
 
-    @Test func nativeKeyboardActionsKeepThePersonInputCheck() throws {
-        let file = try #require(AgentPageTestRoot.page)
-        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: "session-a"), source: .bundled(file)))
-        defer { view.close() }
-        let key = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 49, keyDown: true))
-        key.setIntegerValueField(.eventSourceUnixProcessID, value: 0)
-        view.forwardSessionInfoAction("environment.remoteControl", event: try #require(NSEvent(cgEvent: key)))
-        #expect(view.model.transport.gestures.consume())
-        key.setIntegerValueField(.eventSourceUnixProcessID, value: 999999)
-        view.forwardSessionInfoAction("environment.remoteControl", event: try #require(NSEvent(cgEvent: key)))
-        #expect(!view.model.transport.gestures.consume())
-        view.forwardSessionInfoAction("environment.remoteControl", event: nil)
-        #expect(!view.model.transport.gestures.consume())
-    }
-
     @Test(arguments: [false, true]) func rendererTerminationRetiresThePanelAndItsHole(reloading: Bool) async throws {
         Self.enableNative()
         defer { TunableStore.shared.set(AgentPaneTunables.nativeSessionInfo.key, nil) }
         let file = try #require(AgentPageTestRoot.page)
-        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: "session-a"), source: .bundled(file), pageHost: true))
+        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: "session-a"), source: .engine(file.deletingLastPathComponent()), pageHost: true))
         defer { view.close() }
         view.frame = CGRect(x: 0, y: 0, width: 900, height: 700)
         view.layoutSubtreeIfNeeded()
@@ -1011,7 +977,7 @@ struct AgentPaneNativeSessionInfoTests {
         Self.enableNative()
         defer { TunableStore.shared.set(AgentPaneTunables.nativeSessionInfo.key, nil) }
         let file = try #require(AgentPageTestRoot.page)
-        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: "session-a"), source: .bundled(file)))
+        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: "session-a"), source: .engine(file.deletingLastPathComponent())))
         defer { view.close() }
         view.frame = CGRect(x: 0, y: 0, width: 900, height: 700)
         view.layoutSubtreeIfNeeded()

@@ -16,7 +16,7 @@ import Testing
 @MainActor @Suite(.serialized, .closesItsWindows)
 struct AgentPaneNewPaneGroundTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     struct Case: CustomTestStringConvertible, Sendable {
@@ -59,7 +59,7 @@ struct AgentPaneNewPaneGroundTests {
         _ = NSApplication.shared
         let file = try #require(AgentPageTestRoot.page)
         let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), newTab: c.newTab ? AgentPaneNewTab(kind: .agent) : nil),
-                                              source: .bundled(file), pageHost: c.chromium, testRoot: true,
+                                              source: .engine(file.deletingLastPathComponent()), pageHost: c.chromium, testRoot: true,
                                               chromium: FakeChromiumHosting()))
         if c.chromium, let page = view.page { await page.chromiumStart?.value }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.borderless],

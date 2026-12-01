@@ -76,7 +76,7 @@ struct NewTabAdoptBeforeHandshakeTests {
         _ = NSApplication.shared
         let model = AgentPaneModel(host: Host(), newTab: Self.context(tab: 0))
         model.startFolders.resolve = { _ in nil }
-        let source = AgentPaneSource.bundled(URL(filePath: "/dev/null"))
+        let source = AgentPaneSource.engine(URL(filePath: "/dev/null"))
         let view = try #require(AgentPaneView(model: model, source: source), "setup: no page view")
         let sent = Sent()
         view.evaluateScript = { script in sent.note(script, handshake: model.hasHandshake) }

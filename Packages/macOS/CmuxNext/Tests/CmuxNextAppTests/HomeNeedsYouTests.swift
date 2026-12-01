@@ -152,35 +152,6 @@ import Testing
         #expect(host.pinnedSection == nil)
     }
 
-    /// `permission-feed-peer`: the scene's bridge (the same arguments as
-    /// `CaptureSceneRegistry.renderPermissionFeedPeer`) against the scene's acpmux fixture posts the
-    /// peer's prompt to the feed, and Needs you draws it. The feed ops go to a fake Needs you view
-    /// instead of the app's daemon. Review of #41480: the scene failed before it drew Needs you.
-    @Test func thePermissionFeedPeerSceneDrawsThePrompt() async throws {
-        let scene = try await PermissionFeedScene.start()
-        defer { scene.stop() }
-        try await scene.posted()
-        #expect(scene.waiting == 1, "Needs you drew the prompt")
-        // Review F2 of #41480: assert only once the bridge handled the notice, so a second post fails.
-        let handled = scene.pendingNoticesHandled
-        scene.capture.notifyPending()
-        try await scene.until("the bridge never handled the live notice") { scene.pendingNoticesHandled > handled }
-        #expect(scene.bridgePosts == 1, "the live notice posts no second item: \(scene.feed.ops)")
-        #expect(scene.feed.ops.filter { $0 == "feed.post" }.count <= 1, "the live notice posts no second item: \(scene.feed.ops)")
-    }
-
-    /// `permission-feed-peer-resolved`: answered on the peer, the bridge withdraws the item and
-    /// Needs you hides it.
-    @Test func thePermissionFeedPeerResolvedSceneWithdrawsThePrompt() async throws {
-        let scene = try await PermissionFeedScene.start()
-        defer { scene.stop() }
-        try await scene.posted()
-        scene.capture.notifyPending()
-        scene.capture.resolve()
-        try await scene.withdrawn()
-        #expect(scene.waiting == 0, "Needs you hid the answered prompt")
-    }
-
     @Test func thePinnedSectionSitsUnderTheHeaderAndMovesNoMessage() async throws {
         let source = EmptyChiefSource()
         let id = ConversationID("conv_chief")

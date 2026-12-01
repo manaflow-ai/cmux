@@ -14,7 +14,7 @@ import Testing
 @MainActor
 struct AgentPaneActAsMePillBuildTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     private static func pills(in page: AgentPaneView) -> [AgentPaneActAsMeBadge] {
@@ -25,7 +25,7 @@ struct AgentPaneActAsMePillBuildTests {
     private static func pages(_ count: Int, grant: AgentPaneActAsMe, page file: URL) throws -> [AgentPaneView] {
         let shared = AgentPaneShared(actAsMe: grant)
         return try (0..<count).map { _ in
-            try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .bundled(file), shared: shared), "fixture: no page")
+            try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .engine(file.deletingLastPathComponent()), shared: shared), "fixture: no page")
         }
     }
 

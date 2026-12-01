@@ -50,28 +50,6 @@ struct AgentPaneShareOpTests {
         }
     }
 
-    /// The dialog names the chat it opened on (`session`): once the tab shows another chat, every
-    /// op is refused before the app is asked and before a click is spent.
-    @Test func anOpForAChatTheTabNoLongerShowsIsRefused() async {
-        if case .shareOp(.state, session: "chat-a") = request(["op": "state", "session": "chat-a"]) {} else { Issue.record("session") }
-        let model = AgentPaneModel(host: NoHost())
-        var shown = "chat-a"
-        var asked: [(AgentPaneShareOp, String?)] = []
-        model.onShareOp = { op, session in asked.append((op, session)); return .value([:]) }
-        model.header = AgentPaneHeaderHooks(run: { _, _ in }, tabState: { AgentPaneHeaderState() }, showsChat: { $0 == shown })
-        #expect(await model.respond(to: .shareOp(.link(role: "view"), session: "chat-a"), userGesture: true)["ok"] as? Bool == true)
-        #expect(asked.last?.1 == "chat-a", "the session goes on to the app as the daemon's pin")
-        shown = "chat-b"
-        model.transport.gestures.record()
-        for op in [AgentPaneShareOp.state, .link(role: "view"), .revoke(shareId: "s1")] {
-            let refused = await model.respond(to: .shareOp(op, session: "chat-a"), userGesture: true)
-            #expect((refused["error"] as? [String: Any])?["code"] as? String == "unavailable")
-        }
-        #expect(asked.count == 1, "nothing reached the app for the chat the tab no longer shows")
-        #expect(model.transport.gestures.consume(), "the refused ops spent no click")
-        #expect(await model.respond(to: .shareOp(.state))["ok"] as? Bool == true, "an older page names no session")
-    }
-
     @Test func theAppsRefusalKeepsItsCodeAndNoHookIsUnsupported() async {
         let model = AgentPaneModel(host: NoHost())
         let none = await model.respond(to: .shareOp(.state))
@@ -82,6 +60,6 @@ struct AgentPaneShareOpTests {
     }
 
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 }

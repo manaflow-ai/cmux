@@ -39,7 +39,7 @@ import Testing
 @Suite(.serialized, .closesItsWindows)
 struct PaneContentFollowsPaneAllKindsTests {
     private actor NoHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     /// One kind's content as the app shows it, what keeps it alive, and how it goes.
@@ -83,7 +83,7 @@ struct PaneContentFollowsPaneAllKindsTests {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let file = directory.appending(path: "index.html")
             try Data("<html><body>Agent</body></html>".utf8).write(to: file)
-            let chat = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .bundled(file)))
+            let chat = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .engine(file.deletingLastPathComponent())))
             return Shown(content: .agent(chat), close: {
                 chat.close()
                 try? FileManager.default.removeItem(at: directory)

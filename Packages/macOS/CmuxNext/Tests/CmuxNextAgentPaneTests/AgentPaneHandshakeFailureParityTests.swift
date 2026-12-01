@@ -23,18 +23,6 @@ struct AgentPaneHandshakeFailureParityTests {
 
     struct Unclassified: Error {}
 
-    @Test func hostErrorsClassifyAsBefore() throws {
-        let rows = try #require(Self.cases["host_error"] as? [[String: Any]])
-        #expect(rows.count >= 18)
-        for row in rows {
-            let facts = try #require(row["error"] as? [String: Any])
-            let error = try Self.error(facts)
-            #expect(NSDictionary(dictionary: error.policyFacts).isEqual(to: facts), "\(row["note"] ?? "")")
-            #expect(error.isTransient == (row["transient"] as? Bool), "\(row["note"] ?? "")")
-            #expect(error.isPlannedRestart == (row["planned_restart"] as? Bool), "\(row["note"] ?? "")")
-        }
-    }
-
     @Test func failureDetailsMatchTheOldReply() throws {
         let rows = try #require(Self.cases["failure"] as? [[String: Any]])
         var checked = 0

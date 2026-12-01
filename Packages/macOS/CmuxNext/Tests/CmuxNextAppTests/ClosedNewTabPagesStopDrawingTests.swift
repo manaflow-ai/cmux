@@ -58,7 +58,7 @@ struct ClosedNewTabPagesStopDrawingTests {
         let pane = try #require(content.panes.values.first)
         let made: (AgentPaneNewTab) -> AgentPaneView? = { page in
             let model = AgentPaneModel(host: services.agentTabs.host, newTab: page)
-            guard let view = AgentPaneView(model: model, source: .bundled(html)) else { return nil }
+            guard let view = AgentPaneView(model: model, source: .engine(html.deletingLastPathComponent())) else { return nil }
             model.hasHandshake = true
             model.markPainted()
             view.redraw.nextFrameOverride = { body in body() }

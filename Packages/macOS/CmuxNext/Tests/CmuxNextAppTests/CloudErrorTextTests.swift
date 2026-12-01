@@ -68,16 +68,6 @@ struct CloudErrorTextTests {
         #expect(error.text(trace: { "[\($0)]" }) == "Try again. [t-9]")
     }
 
-    @Test func theOtherAPIFailuresSayWhatToDoWithoutAnAPIPath() {
-        #expect(CloudStrings.errorText(CloudAPIError.notSignedIn) == CloudStrings.signInFirst)
-        #expect(CloudStrings.errorText(CloudAPIError.noBackend(URL(string: "http://127.0.0.1:1")!)) == CloudStrings.localBackend)
-        #expect(CloudStrings.errorText(CloudAPIError.timedOut("/api/vm")) == CloudStrings.apiTimedOut)
-        #expect(!CloudStrings.apiTimedOut.contains("/api/"))
-        #expect(CloudStrings.errorText(CloudAPIError.transport("The Internet connection appears to be offline.")) == CloudStrings.apiUnreachable)
-        #expect(!CloudStrings.apiUnreachable.contains("offline."), "the system's network text reached the toast")
-        #expect(CloudStrings.errorText(CloudAPIError.decoding("keyNotFound(…)")) == CloudStrings.apiUnreadable)
-    }
-
     private struct Opaque: Error {}
 
     /// A system error reads in plain words, any other as one plain generic line: never Cocoa's
