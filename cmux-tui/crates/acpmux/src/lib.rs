@@ -265,6 +265,7 @@ pub mod live_models;
 pub mod local_stream;
 pub mod lockdown;
 pub mod log_keep;
+pub mod log_repeats;
 pub mod log_sink;
 pub mod login_env;
 pub mod lossy_lines;
