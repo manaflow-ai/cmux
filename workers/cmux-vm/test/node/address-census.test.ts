@@ -6,7 +6,7 @@
  */
 import { Effect, Redacted } from "effect";
 import { expect, it } from "vitest";
-import { addressCensus, ALERT_RATIO, censusLogLines, ownerOf, parseDefaultNetworkAddresses, usableAddresses } from "../../src/upstream/address-census.ts";
+import { addressCensus, ALERT_RATIO, censusLogLines, ipv4Held, ownerOf, parseDefaultNetworkAddresses, usableAddresses } from "../../src/upstream/address-census.ts";
 
 const NOW = Date.parse("2026-11-29T01:00:00Z");
 const OURS = "d13acd51-0000-0000-0000-000000000000";
@@ -32,7 +32,16 @@ const provider = (vms: Vm[], vpcs: Array<{ id: string; cidr: string | null; rese
       return Response.json({ vpcs: page, totalCount: vpcs.length });
     }
     const ips = /^\/v5\/vpcs\/([^/]+)\/ips$/u.exec(url.pathname);
-    if (ips) return Response.json({ ips: [], totalCount: vpcs.find((x) => x.id === decodeURIComponent(ips[1]!))?.reserved ?? 0 });
+    if (ips) {
+      // As the provider answers (read 2026-12-01): every row at once whatever limit/offset say, each IPv4 holder twice
+      // (its IPv4 row and its IPv6 row, both in the `ipv4` field), and totalCount counting both.
+      const reserved = vpcs.find((x) => x.id === decodeURIComponent(ips[1]!))?.reserved ?? 0;
+      const rows = Array.from({ length: reserved }, (_, n) => [
+        { ipv4: `10.0.${Math.floor(n / 250)}.${(n % 250) + 1}`, owner: `vm-${n}` },
+        { ipv4: `fd75:7a05:8be2::${n.toString(16)}`, owner: `vm-${n}` },
+      ]).flat();
+      return Response.json({ ips: rows, totalCount: rows.length });
+    }
     return new Response(null, { status: 404 });
   };
   return { baseUrl: "https://provider.test", apiKey: Redacted.make("key"), environment: "production" as const, fetch };
@@ -113,4 +122,12 @@ it("reads usable addresses and owners", () => {
   expect(ownerOf({ cmux_env: "production", cmux_tenant: "team_a" }, "production", internal)).toBe("customer");
   expect(ownerOf({ cmux_env: "staging", cmux_tenant: "team_a" }, "production", internal)).toBe("internal");
   expect(ownerOf({}, "production", internal)).toBe("internal");
+});
+
+it("counts a network's IPv4 holders, not the IPv6 rows the address list mixes in", async () => {
+  // 2026-12-01, the Slack bot's network: totalCount 526 = 263 IPv4 + 263 IPv6 rows. A /24 at 130 holders is 51%, not full.
+  const census = await Effect.runPromise(addressCensus(provider([], [{ id: "vpc_half", cidr: "10.166.100.0/24", reserved: 130 }]), { nowMs: NOW, internalTenants: [] }));
+  expect(census.networks).toEqual([{ id: "vpc_half", slug: "slug-vpc_half", cidr: "10.166.100.0/24", capacity: 254, held: 130, ratio: 0.512 }]);
+  expect(census.alerts).toEqual([]);
+  expect(ipv4Held([{ ipv4: "10.0.0.1" }, { ipv4: "10.0.0.1" }, { ipv4: "fd75::1" }, { ipv4: null }, {}])).toBe(1);
 });
