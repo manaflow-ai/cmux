@@ -18,10 +18,15 @@ should offer it for codex too! ..." (and for the other harnesses people use).
   (`~/.claude/sessions/<pid>.json`) is anyone's to write, so what it says is taken only from a
   process the kernel proves: Claude Code by its code signature (Anthropic's, checked on the live
   process with `codesign`), the listener on its inbox (peer credentials, this user), and the only
-  live claimant of its conversation. Then it takes two steps: `cmux agent register NAME` delivers a
-  one-time code into that inbox with the session's own token (only a genuine session accepts it,
-  and only its model reads it), and the session finishes with `cmux agent register NAME --code CODE`
-  within ten minutes. Otherwise `register.unproven`. An unregistered Claude Code chat's own
+  live claimant of its conversation. Then the chat has to be the one that asked. When the kernel
+  shows it ran the command itself (every process between the caller and the Claude Code process
+  is a shell run with `-c`, as its Bash tool runs one, or `cmux agent`'s own launcher), `cmux agent
+  register NAME` registers it in one step and tells it so in its inbox (`one_step`; how to use
+  it: [register.md](register.md)). Anything else the chat started (a script file, an
+  interpreter, a long-running loop that carries its environment) takes two steps: a one-time
+  code goes into that inbox with the session's own token (only a genuine session accepts it),
+  naming the process that asked, and the session finishes with `cmux agent register NAME --code
+  CODE` within ten minutes. Otherwise `register.unproven`. An unregistered Claude Code chat's own
   `cmux agent send` (no `--from`, no `ACPMUX_FROM`, not in an cmux agent session, with the inbox
   variables set) takes the first step itself (`src/cli/reply_address.rs`, `auto`), under
   `claude-desktop-<first 8 of CLAUDE_CODE_SESSION_ID>` (`claude-vscode-`, `claude-code-`), and
