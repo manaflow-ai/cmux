@@ -35,6 +35,10 @@ import Testing
         #expect(pool.threadCount == 2)
         #expect(pool.socketCounts.reduce(0, +) == sockets)
         #expect((pool.socketCounts.max() ?? 0) - (pool.socketCounts.min() ?? 0) <= 1)
+        // The perf doctor's counters saw every tick's bytes.
+        let counters = pool.counters
+        #expect(counters.reads >= 1)
+        #expect(counters.bytes >= UInt64(sockets * ticks * #"{"event":"tick","n":1}"#.utf8.count))
 
         // A request on one socket gets its reply while the others stay quiet.
         let peer = peers[7]
