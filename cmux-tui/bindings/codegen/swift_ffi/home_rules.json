@@ -152,6 +152,135 @@
     "chief_brain::notices::WatchdogReply": {
       "swift": "HomeRules.WatchdogReply",
       "access": "internal"
+    },
+    "chief_brain::host::BundleRequest": {
+      "swift": "HomeRules.HostBundleRequest",
+      "access": "internal"
+    },
+    "chief_brain::host::BundleReply": {
+      "swift": "HomeRules.HostBundleReply",
+      "access": "internal"
+    },
+    "chief_brain::host::EnvRequest": {
+      "swift": "HomeRules.HostEnvRequest",
+      "access": "internal"
+    },
+    "chief_brain::host::AgentsDisabledReply": {
+      "swift": "HomeRules.HostAgentsDisabledReply",
+      "access": "internal"
+    },
+    "chief_brain::host::ResolvePlanRequest": {
+      "swift": "HomeRules.HostResolvePlanRequest",
+      "access": "internal"
+    },
+    "chief_brain::host::ResolvePlanReply": {
+      "swift": "HomeRules.HostResolvePlan",
+      "access": "internal"
+    },
+    "chief_brain::host::ArgumentsRequest": {
+      "swift": "HomeRules.HostArgumentsRequest",
+      "access": "internal"
+    },
+    "chief_brain::host::ArgumentsReply": {
+      "swift": "HomeRules.HostArgumentsReply",
+      "access": "internal"
+    },
+    "chief_brain::host::SearchPathRequest": {
+      "swift": "HomeRules.HostSearchPathRequest",
+      "access": "internal"
+    },
+    "chief_brain::host::SearchPathReply": {
+      "swift": "HomeRules.HostSearchPathReply",
+      "access": "internal"
+    },
+    "chief_brain::host::EnvironmentRequest": {
+      "swift": "HomeRules.HostEnvironmentRequest",
+      "access": "internal"
+    },
+    "chief_brain::host::EnvironmentReply": {
+      "swift": "HomeRules.HostEnvironmentReply",
+      "access": "internal"
+    },
+    "chief_brain::host::StartPhase": {
+      "swift": "HomeRules.HostStartPhase",
+      "access": "internal"
+    },
+    "chief_brain::host::OutcomeKind": {
+      "swift": "HomeRules.HostOutcomeKind",
+      "access": "internal"
+    },
+    "chief_brain::host::StartOutcome": {
+      "swift": "HomeRules.HostStartOutcome",
+      "access": "internal",
+      "fields": {
+        "pid": {
+          "type": "Int32?"
+        }
+      }
+    },
+    "chief_brain::host::StartState": {
+      "swift": "HomeRules.HostStartState",
+      "access": "internal",
+      "fields": {
+        "launched_pid": {
+          "type": "Int32?"
+        }
+      }
+    },
+    "chief_brain::host::StartEvent": {
+      "swift": "HomeRules.HostStartEvent",
+      "access": "internal",
+      "cases": {
+        "Stopped": {
+          "fields": {
+            "pid": {
+              "type": "Int32?"
+            }
+          }
+        },
+        "Launched": {
+          "fields": {
+            "pid": {
+              "type": "Int32?"
+            }
+          }
+        },
+        "LockRead": {
+          "fields": {
+            "pid": {
+              "type": "Int32?"
+            }
+          }
+        }
+      }
+    },
+    "chief_brain::host::StartEffect": {
+      "swift": "HomeRules.HostStartEffect",
+      "access": "internal",
+      "cases": {
+        "WaitForExit": {
+          "fields": {
+            "pid": {
+              "type": "Int32"
+            }
+          }
+        },
+        "MarkPid": {
+          "fields": {
+            "pid": {
+              "type": "Int32"
+            }
+          }
+        }
+      }
+    },
+    "chief_brain::host::StartStepRequest": {
+      "swift": "HomeRules.HostStartStepRequest",
+      "access": "internal"
+    },
+    "chief_brain::host::StartStepReply": {
+      "swift": "HomeRules.HostStartStepReply",
+      "access": "internal"
     }
   }
 }

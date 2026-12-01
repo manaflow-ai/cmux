@@ -51,10 +51,8 @@ public nonisolated struct HomeBrainHost: Sendable {
     /// classic → cmux-next handoff ships with the Chief bundled). Another app's bundle id
     /// never starts it. Developer tools keep their own DEV and NIGHTLY rule (``DevTools``).
     public static func bundledChiefAllowed(bundleID: String?, isDebugBuild: Bool) -> Bool {
-        nonisolated struct Request: Encodable { var bundleId: String?; var stableBundleId: String?; var isDebugBuild: Bool }
-        nonisolated struct Reply: Decodable { var allowed: Bool }
-        let request = Request(bundleId: bundleID, stableBundleId: stableBundleID, isDebugBuild: isDebugBuild)
-        return (try? HomeRules.chiefBrain("bundled_chief_allowed", request) as Reply)?.allowed ?? false
+        let request = HomeRules.HostBundleRequest(bundleId: bundleID, stableBundleId: stableBundleID, isDebugBuild: isDebugBuild)
+        return (try? HomeRules.chiefBrain("bundled_chief_allowed", request) as HomeRules.HostBundleReply)?.allowed ?? false
     }
 
     /// The stable cmux bundle id; RC and NIGHTLY add a suffix to it.
@@ -72,25 +70,9 @@ public nonisolated struct HomeBrainHost: Sendable {
         return plan?.candidates.contains { FileManager.default.isExecutableFile(atPath: $0) } ?? false
     }
 
-    private nonisolated struct ResolvePlanRequest: Encodable {
-        var environment: [String: String]
-        var bundledBinDirectory: String?
-        var bundledChiefAllowed: Bool
-        var usesAppAcpmux: Bool
-        var acpmuxHome: String
-    }
-
-    private nonisolated struct ResolvePlan: Decodable {
-        var disabled: Bool
-        /// The host executables to try, in order (`CMUX_NEXT_MUX_HOST`, then the bundled Chief).
-        var candidates: [String]
-        var acpmuxSet: [String: String]
-        var acpmuxRemove: [String]
-    }
-
     private static func resolvePlan(environment: [String: String], bundledBinDirectory: URL?, bundledChiefAllowed: Bool,
-                                    usesAppAcpmux: Bool, acpmuxHome: String) -> ResolvePlan? {
-        try? HomeRules.chiefBrain("host_resolve_plan", ResolvePlanRequest(
+                                    usesAppAcpmux: Bool, acpmuxHome: String) -> HomeRules.HostResolvePlan? {
+        try? HomeRules.chiefBrain("host_resolve_plan", HomeRules.HostResolvePlanRequest(
             environment: environment, bundledBinDirectory: bundledBinDirectory?.path, bundledChiefAllowed: bundledChiefAllowed,
             usesAppAcpmux: usesAppAcpmux, acpmuxHome: acpmuxHome))
     }
@@ -98,9 +80,8 @@ public nonisolated struct HomeBrainHost: Sendable {
     /// Home's notice on this Mac's Chief while the build-session kill switch
     /// is on (cx-tgf4h): no host starts, so the Chief cannot answer; nil else.
     public static func agentsDisabledNotice(environment: [String: String] = ProcessInfo.processInfo.environment) -> String? {
-        nonisolated struct Request: Encodable { var environment: [String: String] }
-        nonisolated struct Reply: Decodable { var disabled: Bool }
-        let reply = try? HomeRules.chiefBrain("agents_disabled", Request(environment: environment)) as Reply
+        let reply = try? HomeRules.chiefBrain("agents_disabled", HomeRules.HostEnvRequest(environment: environment))
+            as HomeRules.HostAgentsDisabledReply
         return reply?.disabled == true ? HomeStrings.chiefAgentsDisabled : nil
     }
 
@@ -144,12 +125,10 @@ public nonisolated struct HomeBrainHost: Sendable {
     /// The shell prints the host's pid (with the helper, its launcher's, which forwards signals and
     /// exits with the host's status), so Home watches that process's exit.
     var arguments: [String] {
-        nonisolated struct Request: Encodable { var executable: String; var filesHostExecutable: String?; var daemonSocket: String; var muxHome: String }
-        nonisolated struct Reply: Decodable { var arguments: [String] }
-        let request = Request(executable: executable.path, filesHostExecutable: filesHost?.executable.path,
+        let request = HomeRules.HostArgumentsRequest(executable: executable.path, filesHostExecutable: filesHost?.executable.path,
                               daemonSocket: daemonSocket, muxHome: muxHome.path)
         // No argv: the shell runs nothing and prints no pid, so no host starts.
-        return (try? HomeRules.chiefBrain("host_arguments", request) as Reply)?.arguments ?? []
+        return (try? HomeRules.chiefBrain("host_arguments", request) as HomeRules.HostArgumentsReply)?.arguments ?? []
     }
 
     var childEnvironment: [String: String] { childEnvironment(process: ProcessInfo.processInfo.environment) }
@@ -164,31 +143,14 @@ public nonisolated struct HomeBrainHost: Sendable {
         // OPTCHAT_ACPMUX_SHARED: its last Chief to leave ends every session of the daemon), the
         // app's USER, TMPDIR, MUX_HARNESS, DO_NOT_TRACK and CMUX_BUILD_SPACE, then the analytics ids.
         let analytics = Self.analyticsEnvironment(bundle: .main)
-        let request = EnvironmentRequest(
+        let request = HomeRules.HostEnvironmentRequest(
             process: process, home: FileManager.default.homeDirectoryForCurrentUser.path, muxHome: muxHome.path,
             bundledBinDirectory: Self.bundledBinPath, userName: HomeChiefName.localUserName, chiefTitle: HomeStrings.chiefName,
             appLinks: ChiefAppLinks.hostEnvironment(ChiefHome(root: muxHome, isolated: false)),
             acpmuxEnvironment: acpmux?.childEnvironment, acpmuxExecutable: acpmux?.executable.path, usesAppAcpmux: usesAppAcpmux,
             buildSpaceKey: DaemonLauncher.buildSpaceKey, bundleId: analytics["CMUX_CHIEF_APP_BUNDLE_ID"],
             appVersion: analytics["CMUX_CHIEF_APP_VERSION"])
-        nonisolated struct Reply: Decodable { var environment: [String: String] }
-        return (try? HomeRules.chiefBrain("host_environment", request) as Reply)?.environment ?? [:]
-    }
-
-    private nonisolated struct EnvironmentRequest: Encodable {
-        var process: [String: String]
-        var home: String
-        var muxHome: String
-        var bundledBinDirectory: String?
-        var userName: String
-        var chiefTitle: String
-        var appLinks: [String: String]
-        var acpmuxEnvironment: [String: String]?
-        var acpmuxExecutable: String?
-        var usesAppAcpmux: Bool
-        var buildSpaceKey: String?
-        var bundleId: String?
-        var appVersion: String?
+        return (try? HomeRules.chiefBrain("host_environment", request) as HomeRules.HostEnvironmentReply)?.environment ?? [:]
     }
 
     /// This app's bundled bin folder (`Contents/Resources/bin`), as the host's PATH names it first.
@@ -208,9 +170,8 @@ public nonisolated struct HomeBrainHost: Sendable {
     /// user's tool directories, where acpmux finds agent harnesses such as `sr` (claude-sr),
     /// then the system. Phase A stand-in for the daemon login environment (spec D26, open).
     static func searchPath(home: URL) -> String {
-        nonisolated struct Request: Encodable { var bundledBinDirectory: String?; var home: String }
-        nonisolated struct Reply: Decodable { var path: String }
-        let reply = try? HomeRules.chiefBrain("search_path", Request(bundledBinDirectory: bundledBinPath, home: home.path)) as Reply
+        let request = HomeRules.HostSearchPathRequest(bundledBinDirectory: bundledBinPath, home: home.path)
+        let reply = try? HomeRules.chiefBrain("search_path", request) as HomeRules.HostSearchPathReply
         return reply?.path ?? "/usr/bin:/bin:/usr/sbin:/sbin"
     }
 
@@ -254,11 +215,12 @@ public nonisolated struct HomeBrainHost: Sendable {
         let chiefHome = ChiefHome(root: muxHome, isolated: false)
         // Swift's `if usesAppAcpmux, let acpmux` took the app's-acpmux path only with an acpmux; the
         // rules get that, so a missing acpmux takes the leave path as before.
-        var state = StartState()
-        var event = StartEvent(kind: "begin", usesAppAcpmux: usesAppAcpmux && acpmux != nil, hasAcpmux: acpmux != nil)
+        var state = HomeRules.HostStartState(phase: .idle)
+        var event = HomeRules.HostStartEvent.begin(usesAppAcpmux: usesAppAcpmux && acpmux != nil, hasAcpmux: acpmux != nil)
         // Every step names one effect; the bound only ends a reply that never finishes.
         for _ in 0..<32 {
-            let reply: StartReply = try HomeRules.chiefBrain("host_start_step", StartRequest(state: state, event: event))
+            let reply: HomeRules.HostStartStepReply = try HomeRules.chiefBrain("host_start_step",
+                                                                              HomeRules.HostStartStepRequest(state: state, event: event))
             state = reply.state
             guard let effect = reply.effects.last else { break }
             for effect in reply.effects.dropLast() { _ = try await run(effect, chiefHome: chiefHome, mintToken: mintToken) }
@@ -271,94 +233,48 @@ public nonisolated struct HomeBrainHost: Sendable {
     }
 
     private nonisolated enum StartStep {
-        case next(StartEvent)
+        case next(HomeRules.HostStartEvent)
         case finished(StartOutcome)
     }
 
     /// Runs one effect of the start; returns the event it gives the rules, or the start's outcome.
-    private func run(_ effect: StartEffect, chiefHome: ChiefHome,
+    private func run(_ effect: HomeRules.HostStartEffect, chiefHome: ChiefHome,
                      mintToken: @Sendable () async throws -> String) async throws -> StartStep {
-        switch effect.kind {
-        case "adoptBuildHomes":
+        switch effect {
+        case .adoptBuildHomes:
             await AcpmuxEnvironment.adoptBuildHomes()
-            return .next(StartEvent(kind: "done"))
-        case "ensureAppAcpmux":
+            return .next(.done)
+        case .ensureAppAcpmux:
             await ensureAppAcpmux?()
-            return .next(StartEvent(kind: "done"))
-        case "runAppAcpmuxMove":
-            guard let acpmux else { return .next(StartEvent(kind: "moved", ok: false)) }
-            return .next(StartEvent(kind: "moved", ok: await ChiefAppAcpmuxMove(home: chiefHome, app: acpmux).run()))
-        case "leaveAppAcpmux":
-            return .next(StartEvent(kind: "moved", ok: await ChiefAppAcpmuxMove.leaveAppAcpmux(home: chiefHome)))
-        case "handOffIfStale":
-            guard let acpmux else { return .next(StartEvent(kind: "handOff", stale: false)) }
+            return .next(.done)
+        case .runAppAcpmuxMove:
+            guard let acpmux else { return .next(.moved(ok: false)) }
+            return .next(.moved(ok: await ChiefAppAcpmuxMove(home: chiefHome, app: acpmux).run()))
+        case .leaveAppAcpmux:
+            return .next(.moved(ok: await ChiefAppAcpmuxMove.leaveAppAcpmux(home: chiefHome)))
+        case .handOffIfStale:
+            guard let acpmux else { return .next(.handOff(stale: false)) }
             let stale = await AcpmuxChiefHandoff(environment: acpmux, chiefMuxHome: muxHome.path)
                 .handOffIfStale(waitFor: { ChiefHostStop.askToHandOffWhenIdle(home: chiefHome) != nil })
-            return .next(StartEvent(kind: "handOff", stale: stale))
-        case "stopHost":
-            return .next(StartEvent(kind: "stopped", pid: await ChiefHostStop.stop(home: chiefHome)))
-        case "waitForExit":
-            if let pid = effect.pid {
-                _ = await AgentPaneProcessExit(pid: pid).event(within: .seconds(effect.seconds ?? 15))
-            }
-            return .next(StartEvent(kind: "done"))
-        case "checkToken":
-            return .next(StartEvent(kind: "token", hasToken: runningHostHasToken))
-        case "mintAndLaunch":
+            return .next(.handOff(stale: stale))
+        case .stopHost:
+            return .next(.stopped(pid: await ChiefHostStop.stop(home: chiefHome)))
+        case .waitForExit(let pid, let seconds):
+            _ = await AgentPaneProcessExit(pid: pid).event(within: .seconds(seconds))
+            return .next(.done)
+        case .checkToken:
+            return .next(.token(hasToken: runningHostHasToken))
+        case .mintAndLaunch:
             let token = try await mintToken()
-            return .next(StartEvent(kind: "launched", pid: await launch(agentToken: token)))
-        case "readLock":
-            return .next(StartEvent(kind: "lockRead", pid: ChiefHostStop.runningHostPID(home: chiefHome)))
-        case "markPid":
-            if let acpmux, let pid = effect.pid { ChiefAppAcpmuxMove(home: chiefHome, app: acpmux).mark(pid: pid) }
-            return .next(StartEvent(kind: "done"))
-        case "finish":
-            let pid = effect.outcome?.pid
-            return .finished(effect.outcome?.kind == "launched" ? .launched(pid: pid) : .reusedRunningHost(pid: pid))
-        default:
-            throw HomeRulesError(op: "chief_brain.host_start_step", code: .decode, detail: "unknown effect \(effect.kind)")
+            return .next(.launched(pid: await launch(agentToken: token)))
+        case .readLock:
+            return .next(.lockRead(pid: ChiefHostStop.runningHostPID(home: chiefHome)))
+        case .markPid(let pid):
+            if let acpmux { ChiefAppAcpmuxMove(home: chiefHome, app: acpmux).mark(pid: pid) }
+            return .next(.done)
+        case .finish(let outcome):
+            return .finished(outcome.kind == .launched ? .launched(pid: outcome.pid) : .reusedRunningHost(pid: outcome.pid))
         }
-    }
-
-    /// `chief_brain.host_start_step`'s state, round-tripped whole.
-    private nonisolated struct StartState: Codable {
-        nonisolated struct Outcome: Codable {
-            var kind: String
-            var pid: Int32?
-        }
-        var phase: String?
-        var usesAppAcpmux: Bool?
-        var hasAcpmux: Bool?
-        var pending: String?
-        var launchedPid: Int32?
-        var outcome: Outcome?
-    }
-
-    private nonisolated struct StartEvent: Encodable {
-        var kind: String
-        var usesAppAcpmux: Bool?
-        var hasAcpmux: Bool?
-        var ok: Bool?
-        var stale: Bool?
-        var pid: Int32?
-        var hasToken: Bool?
-    }
-
-    private nonisolated struct StartEffect: Decodable {
-        var kind: String
-        var pid: Int32?
-        var seconds: Int?
-        var outcome: StartState.Outcome?
-    }
-
-    private nonisolated struct StartRequest: Encodable {
-        var state: StartState
-        var event: StartEvent
-    }
-
-    private nonisolated struct StartReply: Decodable {
-        var state: StartState
-        var effects: [StartEffect]
     }
 
     /// Whether a host holds this home's lock (`state/host.lock`) and the
