@@ -53,12 +53,8 @@ final class HomeService {
         home: chief.home, connection: { [weak self] in self?.connection },
         resolveHost: { [weak self] connection in
             guard let self, let socket = await connection.endpoint?.socketPath else { return nil }
-            var host = HomeBrainHost.resolve(daemonSocket: socket, controlSocket: services.environment.launch.socketPath, home: chief.home,
-                                             appBuild: services.environment.build)
-            // A Chief on the app's own acpmux waits for it: the local pane host starts it.
-            let local = services.agentTabs.host
-            host?.ensureAppAcpmux = { try? await local.prewarm() }
-            return host
+            return HomeBrainHost.resolve(daemonSocket: socket, controlSocket: services.environment.launch.socketPath, home: chief.home,
+                                         appBuild: services.environment.build)
         },
         mint: { connection in try await ConversationClient(connection).agentToken(for: HomeService.mux.id) },
         // The default Chief is this Mac's while its brain runs, so a brain that
@@ -90,9 +86,6 @@ final class HomeService {
     @ObservationIgnored let chiefTabKey = HomeChiefTabKey()
     @ObservationIgnored let chiefHomes = HomeChiefHomes() // each Home's turn actions; Start now on a queued agent
     @ObservationIgnored let dock = HomeDock() // the Home dock's page tab and links (cx-ebm.59.5, cx-ebm.59.6)
-    /// The signed-in user's cloud Chiefs (the Hosted Chief and the one
-    /// placed on a paired server), as last read on a connect or sign-in.
-    private(set) var cloudChiefs = HomeCloudChiefs()
     /// Chief renames being saved, shown at once on every surface (``chiefName(of:)``).
     var chiefRenames = HomeChiefNames()
     /// ``chiefNames`` and ``chiefName(of:)`` answered once per change of their inputs.
@@ -101,25 +94,12 @@ final class HomeService {
     /// Every live Home view, for `debug.home.api` `chief_names` (each one's header name).
     @ObservationIgnored let debugHostViews = NSHashTable<HomeHostView>.weakObjects()
     #endif
-    /// The cloud Chief whose main conversation is the Chief tab, or nil (the local Chief, also
-    /// whenever it is the default Chief: ``prefersLocalChief``). After a teleport to cmux Cloud, the
-    /// Chief it moved into when the tab's two cloud Chiefs include it (HomeService+ChiefRoster).
-    var cloudChief: CloudChief? {
-        guard !prefersLocalChief else { return nil }
-        if let followed = chiefFollow.conversation, let chief = tabChiefs.chief(for: followed) { return chief }
-        return tabChiefs.shown(choice: hostedChief.choice)
-    }
     /// This Mac's optchat-chief held the Chief home's lock at the last Chief tab check (HomeService+ChiefDefault).
     var localChiefRunning = false
     /// How many reads of that lock have started, and the newest one that published its answer, so
     /// an older read never lands on top of a newer one (``readLocalChiefRunning``).
     @ObservationIgnored var chiefRunningReads = 0
     @ObservationIgnored var chiefRunningPublished = 0
-    /// The cloud Chiefs the Chief tab may show: without the Hosted Chief while
-    /// this Mac's history is still being copied into it (the local Chief stays).
-    var tabChiefs: HomeCloudChiefs { hostedChief.pending ? HomeCloudChiefs(hosted: nil, placed: cloudChiefs.placed) : cloudChiefs }
-    /// The one-time copy of this Mac's Chief into the Hosted Chief and its brain check (HomeService+HostedChief).
-    @ObservationIgnored let hostedChief = HostedChiefMigration()
     @ObservationIgnored private var homeObservation: Task<Void, Never>?
     /// Re-runs the Chief tab check when this Mac's Chief teleports or comes back (HomeService+ChiefRoster).
     @ObservationIgnored var chiefTeleportObservation: Task<Void, Never>?
@@ -156,7 +136,7 @@ final class HomeService {
         ?? FileManager.default.temporaryDirectory.appending(path: "cmux-home-\(UUID().uuidString)", directoryHint: .isDirectory)
     /// The last launch's Chief roster, used until the cloud Chiefs are read (`chiefRoster`).
     @ObservationIgnored var launchRoster: HomeChiefRoster?
-    /// The cloud Chiefs were read this launch (`setCloudChiefs`). Observed: the roster changes with it.
+    /// The Chief tab check ran this launch (``ensureChiefTab``). Observed: the roster changes with it.
     var cloudChiefsRead = false
     @ObservationIgnored var homeListPrimed = false
     @ObservationIgnored var launchListObservation: Task<Void, Never>?
@@ -186,7 +166,7 @@ final class HomeService {
         },
         activeTeam: { [weak self] in self?.activeWorkerTeam },
         me: { [weak self] in
-            guard let auth = self?.services.cloud.auth, let id = auth.user?.id else { return nil }
+            guard let auth = self?.services.account.auth, let id = auth.user?.id else { return nil }
             return CloudIdentity.workerUserID(stackProjectID: auth.configuration.stackProjectID, stackUserID: id)
         })
     /// New Chief's maker on this Mac's Chief owner (`chief.profile.create`), nil while the owner
@@ -200,7 +180,7 @@ final class HomeService {
     @ObservationIgnored lazy var cloudChiefCreate: @MainActor (String) async throws -> HomeChiefRecord = { [weak self] in try await (self?.directory ?? { throw CancellationError() }()).createChief(named: $0) }
     /// The active team (`ActiveTeam`, Switch Active Team) as the Worker names it: Home lists its people only.
     var activeWorkerTeam: String? {
-        let auth = services.cloud.auth
+        let auth = services.account.auth
         guard auth.isSignedIn, let team = auth.activeTeam.id else { return nil }
         return CloudIdentity.workerTeamID(stackProjectID: auth.configuration.stackProjectID, stackTeamID: team)
     }
@@ -227,7 +207,6 @@ final class HomeService {
         // MessagesLab's flight recorder (HomeTunables): DEV on, NIGHTLY opt-in, Release and RC never.
         HomeFlightRecording.install(available: DevTools.isEnabled,
                                     logFolder: Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "cmux")
-        wireHostedChief()
     }
 
     /// Observes the Chief owner: each new connection reloads the list and
@@ -250,7 +229,7 @@ final class HomeService {
         watchReplies()
         DebugTimings.markLaunch("home.chief_owner_start"); chief.start()
         let local = services.machines.local
-        let auth = services.cloud.auth
+        let auth = services.account.auth
         let chief = chief
         // task-owner: lives as long as the service; event-driven (Observation)
         homeObservation = Task { [weak self] in
@@ -306,12 +285,6 @@ final class HomeService {
 
     /// The Chief owner's connection, while it serves conversations.
     var connection: DaemonConnection? { isAvailable ? chief.connection : nil }
-
-    /// Records the cloud Chiefs the last read found (HomeService+Workspace).
-    func setCloudChiefs(_ chiefs: HomeCloudChiefs) {
-        if !cloudChiefsRead { cloudChiefsRead = true }
-        if cloudChiefs != chiefs { cloudChiefs = chiefs }
-    }
 
     /// Home opened in a window (or its owner reconnected, not `asked`): start
     /// the Chief home's brain host when none runs (ChiefBrainKeeper).

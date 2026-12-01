@@ -67,21 +67,6 @@ extension HomeService {
                                              renameFailed: { [logger] in logger.error("chief rename: \(String(describing: $0), privacy: .public)") })
     }
 
-    /// The signed-in user's cloud Chiefs (the Hosted Chief, made when this
-    /// service runs Cloud Chief brains, and the placed one), or none: signed
-    /// out, or the read failed (logged; the last read stays).
-    func readCloudChiefs() async -> HomeCloudChiefs? {
-        guard services.cloud.auth.isSignedIn, case let feed = services.feed else { return HomeCloudChiefs() }
-        do {
-            // An unknown probe keeps the last read: a Hosted Chief never drops out of the tab on one failed request.
-            guard let brains = await hostedChief.brainsAvailable() else { return nil }
-            return try await HomeCloudChiefs.read(call: { path, body in try await Self.hostedCall(feed, path, body) }, hostedBrains: brains)
-        } catch {
-            logger.error("cloud chiefs: \(String(describing: error), privacy: .public)")
-            return nil
-        }
-    }
-
     /// Re-checks the Chief tab now (a chief was just placed on a server).
     func refreshChiefTab() {
         // The Chief moved to a server: that server's session joins the sidebar too.
@@ -97,47 +82,29 @@ extension HomeService {
             chiefTabStep = .reached("no chief tab: the daemon lacks conversation tabs")
             return
         }
-        // A cloud Chief answers in its cloud main conversation: the Hosted
-        // Chief by default (the local history is copied into it), or the one
-        // placed on a paired server when the user switched to it. A placed
-        // chief without a Hosted Chief takes the tab only while the local
-        // Chief has no history to hide (G6, one history).
-        // The same sign-in also reads the Home list's Chiefs: the list hides an archived Chief's rows by them
-        // (the page's own read can come before sign-in, and a docked Home never makes the page).
-        if let read = await readCloudChiefs() { setCloudChiefs(read); await directory.refreshChiefs() }
-        guard !Task.isCancelled else { return }; DebugTimings.markLaunch("home.cloud_chiefs_read")
-        // The local Chief keeps the tab until its history is in the Hosted Chief (``HostedChiefMigration/pending``).
-        hostedChief.start(cloudChiefs.hosted)
+        // The Chief tab shows this Mac's Chief (the hosted and paired-server Chiefs left with the Cloud machines).
+        // The Home list's Chiefs are read too: the list hides an archived Chief's rows by them.
+        await directory.refreshChiefs()
+        guard !Task.isCancelled else { return }
+        if !cloudChiefsRead { cloudChiefsRead = true }
         // The default Chief is this Mac's while its optchat-chief runs (HomeService+ChiefDefault).
         await refreshLocalChiefRunning(); DebugTimings.markLaunch("home.local_chief_read")
-        let cloud = tabChiefs
-        let shown = cloudChief
-        // Local conversations live in the Chief home's owner, not this build's
-        // daemon. A cloud Chief does not wait for it: its tab shows now, and
-        // the owner's first connection runs this again (HomeService.start),
-        // when a local Chief with history takes the tab back.
-        let owner: DaemonConnection?
-        if shown == nil {
-            chiefTabStep = .waitingForOwner
-            owner = await ensureOwner.connection(of: chief, generation: generation) // its connect lets this go on (HomeService.start)
-            guard owner != nil, !Task.isCancelled else { chiefTabStep = .reached("chief owner wait ended without a connection"); return }
-            DebugTimings.markLaunch("home.chief_owner_ready")
-            chiefTabStep = .reached("chief owner \(self.chief.home.session) ready")
-        } else {
-            owner = chief.supports(DaemonCapability.localConversations.rawValue) ? chief.connection : nil
-        }
+        // Local conversations live in the Chief home's owner, not this build's daemon.
+        chiefTabStep = .waitingForOwner
+        let owner = await ensureOwner.connection(of: chief, generation: generation) // its connect lets this go on (HomeService.start)
+        guard owner != nil, !Task.isCancelled else { chiefTabStep = .reached("chief owner wait ended without a connection"); return }
+        DebugTimings.markLaunch("home.chief_owner_ready")
+        chiefTabStep = .reached("chief owner \(self.chief.home.session) ready")
         var listedAll: [ConversationSummary] = []
         if let owner { listedAll = try await ConversationClient(owner).list() }; DebugTimings.markLaunch("home.chief_listed")
         let known = Set(listedAll.map(\.id))
         let listed = HomeChiefName.select(from: listedAll)
-        // The local Chief is looked up (never created) while a cloud Chief has the tab.
-        let localChief = if shown == nil, let owner { try await chiefConversation(owner, listed: listedAll) } else { listed?.id }
-        DebugTimings.markLaunch("home.chief_conversation"); let localHasHistory = shown == nil || (listed?.lastSeq ?? 0) > 0
+        let localChief = if let owner { try await chiefConversation(owner, listed: listedAll) } else { listed?.id }
+        DebugTimings.markLaunch("home.chief_conversation")
         // A teleported Chief's tab is the conversation where it answers now (HomeService+ChiefRoster).
         let followed = chiefFollow.conversation
         if let followed { followedChiefConversations.insert(followed) }
-        let resolved = followed ?? cloud.chiefTab(local: localChief, localHasHistory: localHasHistory, choice: hostedChief.choice,
-                                                  prefersLocal: prefersLocalChief)
+        let resolved = followed ?? localChief
         homeStore.rememberChief(resolved.map { .init($0) })  // the next launch draws it first; the cached one ends (CMUX-571)
         guard let chief = resolved else { chiefTabStep = .reached("no chief conversation to show"); return }
         // A docked Home shows the Chief in its dock: no tab to make here.
@@ -167,10 +134,7 @@ extension HomeService {
         // would put the tab in the focused pane, so it waits for that pin.
         // The Chief moved to a server: one Chief tab, where the local one was.
         // After closing a dangling tab its pane may be gone: name the workspace.
-        let others = [cloudChiefs.hosted?.mainConversation, cloudChiefs.placed?.mainConversation].compactMap { $0 }
-            + followedChiefConversations.sorted()
-        let move = HomeCloudChiefs.move(from: [localChief].compactMap { $0 } + others, chief: chief, in: local.store.workspaces)
-        let pane = move.pane ?? (dangling.isEmpty ? workspace.screens.first?.panes.first?.handle : nil)
+        let pane = dangling.isEmpty ? workspace.screens.first?.panes.first?.handle : nil
         guard open || pane != nil || workspace.kind != nil else {
             chiefTabStep = .reached("no chief tab: an empty home on a daemon without Workspace.kind")
             return
@@ -182,12 +146,7 @@ extension HomeService {
                                                     origin: Self.tabOrigin, mutationID: mutationID)
             _ = try await connection.request(request)
         }
-        for surface in move.close { try await connection.closeTab(surface) }
-        // The other cloud Chief's tab (a switch, or a relaunch put it in the Chief's place) goes.
-        for surface in HomeCloudChiefs.staleChiefTabs(stale: others, chief: chief, in: local.store.workspaces) {
-            try await connection.closeTab(surface)
-        }
-        chiefTabStep = .reached(created ? (move.close.isEmpty ? "chief tab requested" : "chief tab moved to its server") : "chief tab present")
+        chiefTabStep = .reached(created ? "chief tab requested" : "chief tab present")
     }
 
     // MARK: Tab content
@@ -199,8 +158,7 @@ extension HomeService {
         if let view = tabViews[tab.id] { return view }
         let view = HomeHostView(services: services, conversation: conversation)
         tabViews[tab.id] = view
-        // A cloud Chief's brain runs in the cloud or on its server: no local brain host for its tab.
-        if cloudChiefs.chief(for: conversation) == nil { homeDidOpen(asked: true) }
+        homeDidOpen(asked: true)
         return view
     }
 
@@ -211,9 +169,6 @@ extension HomeService {
         let id = tab.snapshot.conversation?.conversation
         // A Chief's one name (its record, or a rename being saved), as its tile and header show it.
         if let id, let name = chiefName(of: .init(id)) { return name }
-        if let id, let chief = cloudChiefs.chief(for: id) {
-            return chief.displayName.isEmpty ? HomeStrings.chiefName : chief.displayName
-        }
         let title = conversations.first { $0.id == id }?.title ?? ""
         return title.isEmpty ? HomeStrings.title : title
     }

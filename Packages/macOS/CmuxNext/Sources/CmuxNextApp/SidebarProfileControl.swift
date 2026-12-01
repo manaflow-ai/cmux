@@ -53,14 +53,14 @@ import Observation
 
     /// The signed-in user, starting their picture's fetch.
     private var account: SidebarAccount? {
-        AccountAvatarImages.shared.load(services.cloud.auth.user?.profileImageURL)
-        return SidebarAccount(services.cloud.auth)
+        AccountAvatarImages.shared.load(services.account.auth.user?.profileImageURL)
+        return SidebarAccount(services.account.auth)
     }
 
     func menu(workspace: String?) -> NSMenu {
         let avatar = avatar(workspace: workspace)
         let menu = ProfileMenuBuilder(registry: services.registry).make(profile: ProfileMenuProfile(name: avatar.name), avatar: avatar.image(diameter: Double(Metrics.smallIconSize)))
-        SidebarAccount.addRows(to: menu, account: account, registry: services.registry, backend: services.cloud.configuration.backendLabel, accountFirst: services.settings?.snapshot.sidebarSections.profileMenuStyle == .account)
+        SidebarAccount.addRows(to: menu, account: account, registry: services.registry, backend: services.account.configuration.backendLabel, accountFirst: services.settings?.snapshot.sidebarSections.profileMenuStyle == .account)
         return menu
     }
 }

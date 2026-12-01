@@ -1,5 +1,7 @@
 import AppKit
 import CmuxNextActions
+import CmuxNextAgentPane
+import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextPages
 import CmuxNextPalette
@@ -18,10 +20,10 @@ enum FilePageHandlers {
         services.pages.register(services.viewers.markdownPages)
         services.pages.register(services.viewers.editorPages)
         services.pages.register(services.viewers.fileTrees)
-        // The chat header's Files (cx-p4rt): a chat of this Mac's folder here; a Cloud or SSH chat's folder on its
-        // machine, read through that machine's daemon (CloudFrontedChats.filesPlace, cmux#55413).
+        // The chat header's Files (cx-p4rt): a chat of this Mac's folder here; an SSH chat's folder on its machine,
+        // read through that machine's daemon (cmux#55413).
         services.agentTabs.openFiles = { [weak services] chat, folder, target in
-            guard let services, let place = CloudFrontedChats.filesPlace(chat, services: services) else { return }
+            guard let services, let place = Self.filesPlace(chat, services: services) else { return }
             services.viewers.fileTrees.openBeside(folder: URL(fileURLWithPath: folder, isDirectory: true), chat: place.beside, target: target,
                                                   link: place.link, machine: place.machine)
         }
@@ -136,5 +138,23 @@ enum FilePageHandlers {
         guard let command = EditorPageCommand.forAction[action], let kind = FilePageKind.allCases.first(where: { LocalPageTab.page(of: key) == $0.page }),
               let page = service(kind, services).pageView(key) else { return false }
         return page.send(command: command, arguments: text.map { ["text": .string($0)] } ?? [:])
+    }
+}
+
+extension FilePageHandlers {
+    /// Where chat tab `chat`'s header Files opens: this Mac's tree for a chat here; for an SSH chat, its machine's
+    /// tree, read through that machine's daemon (never this Mac's folder). Nil when the chat names no machine this
+    /// Mac reaches. (Moved from the Cloud fronted chats, which left with the Cloud machines.)
+    @MainActor
+    static func filesPlace(_ chat: AgentTabKey, services: AppServices) -> (link: AgentPaneGitLink, machine: DaemonService?, beside: String)? {
+        guard let link = services.agentTabs.gitLinkScoped?(chat),
+              let (tab, _) = chat.machine.isEmpty ? services.locateTab(chat.key) : services.locateTab(chat.key, onMachine: chat.machine) else { return nil }
+        // This Mac's tree only for a chat this Mac's host runs, listed here: never a chat whose folder is another host's path.
+        if link === services.agentGit.local {
+            guard services.machines.daemon(forTab: tab).isLocal, let record = tab.agentSession, services.agentTabs.hostKind(record, listedHere: true) == .local else { return nil }
+            return (link, nil, chat.key)
+        }
+        guard let daemon = try? services.machines.agentDaemon(forTab: tab) else { return nil }
+        return (link, daemon, chat.key)
     }
 }

@@ -95,8 +95,6 @@ enum AgentHandlers {
         AgentSessionWorkspace.bind(into: registry, context: context)
         AgentSessionTab.bind(into: registry, context: context)
         ChiefInspectorHandlers.bind(into: registry, context: context)
-        AddHarnessHandler.bind(into: registry, context: context)
-        AgentHarnessHandlers.bind(into: registry, context: context)
         GitRepositoryActions(place: { gitPlace(context, $0) }, announce: { BrowserFileImport.toast(context.services, id: "git-repository-action", $0) }).bind(into: registry)
         // The front window's Home, else the Chief directly (HomeChiefActions).
         HomeChiefActions.bind(into: registry, context: context)
@@ -168,10 +166,6 @@ enum AgentHandlers {
             _ = registry.perform("palette.newAgentChat", invocation: invocation)
             return .done
         })
-        registry.bindEffect("palette.newCloudChat", effect: { invocation in  // New Agent Chat's tab; its seed picks Cloud, carrying a page's `handoff` token
-            let handoff = invocation["handoff"]?.stringValue; if invocation.target == nil, invocation.allowsViewChange, openChatWorkspace(invocation, context: context, seed: .picksCloud(after: context.scope(invocation).pane?.agentSeedFromSelectedTab(), handoff: handoff), cloud: true) { return .done } // a person's own: a workspace of its own (cmux#45947)
-            withAgentPane(invocation, context: context, seed: .picksCloud(handoff: handoff)) { $0.openAgentTab(seed: .picksCloud(after: $0.agentSeedFromSelectedTab(), handoff: handoff)) }
-            return .done })
         registry.bindAgentPaneSessionInfo { invocation in
             focusedAgentView(.toggleSessionInfo, context, invocation)?.toggleSessionInfo()
         }
@@ -252,14 +246,6 @@ enum AgentHandlers {
         // Stop Reading Aloud: the app's one voice (AgentPaneReadAloud), from any window, chat or none.
         registry.bindEffect("agentPane.stopReadingAloud", requires: nil, effect: { _ in
             context.services.agentTabs.readAloud.stop() ? .done : .refused(MiscHandlerStrings.nothingReadAloud)
-        })
-        // Search Agent Chats (decision K1): the command palette's chats page, from anywhere.
-        context.services.palette.sources.actionPages["agentPane.searchChats"] = { [weak services = context.services] in
-            services.map { AgentChatsPalettePage(services: $0).page() }
-        }
-        registry.bind("agentPane.searchChats", run: { _ in
-            context.services.palette.show(page: AgentChatsPalettePage(services: context.services).page(),
-                                          relativeTo: context.activeWindow?.window)
         })
         // The permission rows and their page commands (cmux-window-rules `chat::agent::tables`).
         for row in WindowRules.chatAgentTables?.permissionCommands ?? [] {
@@ -450,21 +436,17 @@ enum AgentHandlers {
             return
         }
         guard tab.kind == .pty else { throw ActionFailure(message: MiscHandlerStrings.noForkTarget) }
-        // The terminal's agent forks by its own CLI, or through acpmux when its CLI has none (Muse).
+        // The terminal's agent forks by its own CLI. A fork through the agent engine (an agent whose CLI
+        // has none) waits for the engine port.
         let route = terminalFork(tab.agent)
-        let environment: AcpmuxEnvironment?
         switch route {
         case .noSession: throw ActionFailure(message: MiscHandlerStrings.noAgentSession)
-        case .unsupported: throw ActionFailure(message: MiscHandlerStrings.forkTerminalAgents)
-        case .command: environment = nil
-        case .acp:
-            guard let own = QuitAgents.environment(context.services) else { throw ActionFailure(message: MiscHandlerStrings.forkTerminalAgents) }
-            environment = own
+        case .unsupported, .acp: throw ActionFailure(message: MiscHandlerStrings.forkTerminalAgents)
+        case .command: break
         }
         let connection = try context.requireConnection()
         let handle = pane.pane.handle
         let options = SpawnOptions(cwd: tab.cwd, workspace: context.services.workspaceKey(of: pane.pane))
-        let cwd = tab.cwd
         // A new row is as tall as the agent's row (New Row's G3 rule).
         let rowHeight = pane.workspace?.layoutModel.newRowHeight(below: pane.layoutPaneID) ?? 1000
         let logger = context.daemon.logger
@@ -474,16 +456,10 @@ enum AgentHandlers {
         let key = destination == .workspace || destination == .window ? NewWorkspacePlacements.placedKey(in: windows) : WorkspaceKey.generate()
         Task {
             do {
-                // The shell line first: an acpmux fork that fails opens no empty terminal.
                 let line: String
                 switch route {
                 case let .command(command): line = command + "\n"
-                case let .acp(harness, session):
-                    guard let environment else { return }
-                    let forked = try await environment.forkChat(harness: harness, agentSessionId: session, cwd: cwd)
-                    guard let resume = TerminalAgentFork.resumeLine(harness: harness, session: forked) else { return }
-                    line = resume + "\n"
-                case .noSession, .unsupported: return
+                case .acp, .noSession, .unsupported: return
                 }
                 let surface: SurfaceID?
                 var workspace: WorkspaceKey?

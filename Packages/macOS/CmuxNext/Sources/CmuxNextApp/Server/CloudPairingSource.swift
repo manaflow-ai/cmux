@@ -185,27 +185,15 @@ final class CloudPairingSource: ServerSource {
     /// Places the user's Chief on the server just approved (G8); a refusal
     /// text, or nil when the Chief now runs there.
     private func placeChief(host: String, install: String?, key: String) async -> String? {
-        defer { refreshChief() }
-        guard let install else { return Self.chiefNotMoved("the server has no install") }
-        do {
-            _ = try await CloudChiefs.place(CloudChief.BrainPlace(host: host, install: install), key: key, call: call)
-            chiefPlaced()
-            return nil
-        } catch let FeedServiceError.owner(_, message) {
-            return Self.chiefNotMoved(message)
-        } catch {
-            return Self.chiefNotMoved(Self.reject(for: error))
-        }
+        // Placing a Chief on a server was the hosted Chief's (it left with the Cloud machines).
+        Self.chiefNotMoved(Self.text("refusal.server.chiefPlacementGone", "Chiefs no longer move to servers."))
     }
 
     /// Reads where the user's Chief runs for the panel (once per open, after an approve).
     private func refreshChief() {
+        // Where the hosted Chief ran: none (the hosted Chief left with the Cloud machines).
         guard account() != nil else { return }
-        run("chief-status") { [weak self] in
-            guard let self else { return }
-            let status = try? await CloudChiefStatus.read(call: call)
-            emit(.chief(status ?? nil))
-        }
+        emit(.chief(nil))
     }
 
     private static func chiefNotMoved(_ reason: String) -> String {

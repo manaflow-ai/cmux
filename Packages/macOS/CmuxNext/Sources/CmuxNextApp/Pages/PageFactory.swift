@@ -73,7 +73,7 @@ struct PageFactory {
         return page
     }
 
-    var integrationsHub: SettingsIntegrationsHub { SettingsIntegrationsHub(cli: { [bundled = services.bundledCLI] in await bundled.resolve() }, answerApproval: HubApprovalAnswer.poster(auth: services.cloud.auth) { [weak services] in services.map { !$0.registry.disabledFeatures.contains(.cloud) && $0.cloud.mayCallCloud } ?? false }) } // Settings > Integrations and Chief's cards; answers carry the Cloud bearer
+    var integrationsHub: SettingsIntegrationsHub { SettingsIntegrationsHub(cli: { [bundled = services.bundledCLI] in await bundled.resolve() }, answerApproval: HubApprovalAnswer.poster(auth: services.account.auth) { [weak services] in services.map { !$0.registry.disabledFeatures.contains(.cloud) && $0.account.mayCallCloud } ?? false }) } // Settings > Integrations and Chief's cards; answers carry the Cloud bearer
     /// The App Store page (react-pages.md 3, apps-web-DESIGN.md) on `route` (`#/discover?app=<id>`,
     /// `#/installed`); nil only when the page resources are missing.
     /// `cmux.apps.` goes to the daemon relay behind the native sheet of ``AppsPageConfirmations``
@@ -107,35 +107,6 @@ struct PageFactory {
         }
     }
 
-    /// The Cloud app page (cmux.cloud) with the machine list layout from Debug Settings. Its
-    /// namespace runs on the Cloud app server through the local daemon (``CloudPageProvider``);
-    /// sign-in and sign-out run the app's own account flow after the native sheet.
-    func cloudWebPage() -> PageWebView? {
-        let native = AppPageNativeProvider(services: services, page: .cloud)
-        let cloud = Self.cloudProvider(cloud: services.cloud)
-        native.forward = { op, params, context in try await cloud.call(op, params: params, context: context) }
-        let routes = [PageRoute(prefix: "cmux.cloud.", provider: cloud), PageRoute(prefix: "cmux.app.", provider: native), PageRoute(prefix: BillingStatusPageProvider.op, provider: BillingStatusPageProvider { [weak services] in services?.cloud.isSignedIn == true ? services?.accounts.billingClient : nil })]
-        let attributes = ["cloud-machines-layout": PageTunables.cloudMachinesLayout.value.rawValue]
-        let page = services.pageHostPool.claim(.cloud, routes: routes,
-                                               documentAttributes: attributes,
-                                               window: services.windows.active?.window, focus: false)
-            ?? PageWebView(descriptor: .cloud, routes: routes, documentAttributes: attributes)
-        native.anchor = { [weak page] in page }
-        if let page { PageConnectionWatch(page: page, store: services.machines.local.store).start() }
-        return page
-    }
-
-    /// The Cloud page's provider for `cloud`: the Cloud app server's ops through the credential relay.
-    static func cloudProvider(cloud account: CloudService) -> CloudPageProvider {
-        CloudPageProvider(op: account.appOps,
-                          signIn: { [weak account] in await account?.auth.signIn() ?? false },
-                          signOut: { [weak account] in await account?.signOut() },
-                          account: { [weak account] in
-                              CloudPageProvider.accountValue(signedIn: account?.isSignedIn ?? false, user: account?.auth.user?.id,
-                                                             team: account?.auth.teamID, signInBackend: account?.configuration.signInBackendLine)
-                          })
-    }
-
     /// Settings' engine options: WebKit, so an open claims the pool's painted spare (``PageWebKitReason/pooledInstantOpen``).
     static let settingsEngineOptions = PageEngineOptions(requiresWebKit: .pooledInstantOpen)
 
@@ -157,93 +128,9 @@ struct PageFactory {
         provider.sounds = NotificationSoundImport(host: services, gate: services.notifications.soundGate) // AppServices lives as long as the app
         // Touch ID or the password, which every turn-on of Full access or Dedicated agent machine needs.
         provider.ownerConfirm = LocalDeviceOwnerAuthenticator()
-        provider.setMachineVmHost = { [weak services] id, on in
-            guard let services else { return nil }
-            return await services.cloudVmHost.set(id, on: on, reachable: services.settingsWindow.vmHostReach(id) == true)
-        }
-        provider.agents = services.agentHarnesses
         let native = AppPageNativeProvider(services: services, page: .settings)
-        let harnesses = SettingsHarnesses(
-            environment: { [weak services] in services.flatMap(QuitAgents.environment) },
-            openTerminal: { [weak services] line in services?.inFrontPane { $0.newTerminalTab(typing: line + "\r") } ?? false },
-            runUpdate: { [weak services] params, context in
-                guard let services, let updates = services.agentHarnesses.updates else { throw PageError.closed }
-                return try await updates.runPage(params, context: context, registry: services.registry)
-            },
-            updateState: { [weak services] in services?.agentHarnesses.updates?.state ?? .array([]) },
-            refreshUpdates: { [weak services] in await services?.agentHarnesses.updates?.refresh() },
-            unsupported: { AgentHarnessStrings.unsupported },
-            openSignInPage: { [weak services, weak native] url, hosts in services?.linkOpener.openSignInPage(url, beside: native?.anchor(), stillOn: hosts) })
-        (provider.accountsState, provider.accountsRun) = services.accounts.github.accountsPage(services.accounts.model, agentKeys: services.accounts.agentKeys, signIn: harnesses)
-        provider.harnessesState = { harnesses.state }
-        provider.harnessesRun = { params, context in try await harnesses.run(params, context: context) }
-        var returnFromModelSignIn: [String: @MainActor () -> Void] = [:]
-        let opened: AppServices.ModelSignInOpened = { owner, back in returnFromModelSignIn.updateValue(back, forKey: owner)?() }
-        let anchor: @MainActor () -> NSView? = { [weak native] in native?.anchor() }
-        let modelEnvironment: @MainActor () async -> AcpmuxEnvironment? = { [weak services] in
-            guard let host = services?.agentTabs.host as? AcpmuxHost else { return nil }
-            return try? await host.readyEnvironment()
-        }
-        provider.loadSignInAccounts = { await harnesses.loadSignInAccounts(ready: modelEnvironment) }
-        let models = SettingsModels.live(environment: modelEnvironment,
-            settings: settings, activeTeam: { [weak services] in services?.accounts.activeTeam },
-            agentKeys: services.accounts.agentKeys, policy: services.accounts.modelsPolicy, cloudClaudeApproval: services.accounts.cloudClaudeApproval,
-            openSignInPage: { [weak services] url, owner in
-                guard let services else { return false }
-                opened(owner, services.linkOpener.openSignInPage(url, beside: anchor()))
-                return true
-            },
-            openClaudeCallback: { [weak services] url, owner, scope in
-                await services?.chatSignIn.openSettings(url, daemon: nil, from: anchor().flatMap { services?.linkOpener.source(containing: $0) } ?? services?.windows.active?.focusedPane,
-                                                        callbackPort: AgentPaneSignInPage.callbackPort(url), owner: owner, checking: scope, onOpened: opened) == true
-            },
-            closeSignInPage: { owner in returnFromModelSignIn.removeValue(forKey: owner)?() }
-        )
-        models.harnesses = harnesses
-        services.settingsClaudeLogin(beside: anchor, onOpened: opened).install(on: models, setup: services.cloud.setup)
-        models.onConnections = { [weak services] in
-            services?.cloud.setup.connectionsChanged()
-            services?.cloud.agentCredentials.credentialConnectionsChanged()
-        }
-        models.cloudRunnerConnectWait = CloudStartSession.connectWait
-        models.cloudUnlinkedMachines = { [weak services] in
-            guard let services else { return [] }
-            return Set(services.cloud.listedMachineIDs.filter { services.machines.session($0)?.daemon.isLive != true })
-        }
-        models.cloudHarnesses = { [weak services] subscription, offline in
-            guard let services else { return ([], false) }
-            let candidates = services.cloud.listedMachineIDs.subtracting(offline)
-            let confirmed = candidates.compactMap { services.machines.session($0)?.credentialHarnesses(subscription: subscription) }
-            return (Set(confirmed.flatMap { $0 }), confirmed.count < candidates.count)
-        }
-        provider.models = models
-        let cloud = services.cloud
-        let environments = CloudEnvironmentsSettings(
-            available: { [weak cloud] in cloud?.auth.isSignedIn ?? false },
-            list: { [weak cloud] in
-                guard let cloud else { throw PageError.closed }
-                return try JSONEncoder().encode(await cloud.appOps("cloud.environment.list", .object([:]), nil, .script))
-            },
-            save: { [weak cloud] args in
-                guard let cloud else { throw PageError.closed }
-                _ = try await cloud.appOps("cloud.environment.set", try JSONDecoder().decode(CmuxNextDaemon.JSONValue.self, from: args), UUID().uuidString, .user)
-            },
-            approvedCall: { [weak cloud] op, id, confirm in
-                guard let cloud else { throw PageError.closed }
-                do { _ = try await cloud.appServerApprovedCall(op, args: .object(["environment": .string(id)]), confirm: confirm) }
-                catch CloudMachineCreateFlow.Failure.declined { return false }
-                return true
-            },
-            confirm: { [weak services] title, body, button in
-                await withCheckedContinuation { continuation in
-                    CloudPresenter.confirm(title, body, button: button, identifier: CloudPresenter.environmentConfirmIdentifier,
-                                           in: services?.windows.active?.window) { continuation.resume(returning: $0) }
-                }
-            }, defaultImage: { [weak services] in services?.settings.map { CloudNewWorkspaceSetting().defaultImage(in: $0.snapshot.root) } }) // rebuilt when stale
-        provider.environments = environments
-        provider.allotment = CloudAllotmentPage(
-            available: { [weak cloud, weak settings] in settings?.snapshot.teamCompute == true && cloud?.auth.isSignedIn == true },
-            get: { [weak cloud] in try JSONEncoder().encode(await cloud?.appOps("cloud.allotment.get", .object([:]), nil, .script)) })
+        // Settings > Agents > Harnesses, Models, Cloud Environments and Compute left with acpmux and the Cloud machines.
+        (provider.accountsState, provider.accountsRun) = services.accounts.github.accountsPage(services.accounts.model, agentKeys: services.accounts.agentKeys)
         let devices = services.deviceHub.settingsModel
         devices.openScreen = { [weak services] id in services?.openMacScreen(for: id, in: nil) }
         devices.shareThisMac = { [weak services] in _ = services?.registry.perform("macScreen.shareThisMac", invocation: ActionInvocation(origin: .page)) }
@@ -264,7 +151,7 @@ struct PageFactory {
         provider.keys = SettingsKeys(requests: services.keyRequests, binary: { [bundled = services.bundledCLI] in await bundled.resolve() })
         provider.devicesWatching = { on in if on { devices.beginWatching() } else { devices.endWatching() } }
         let cli: @MainActor () async -> URL? = { [bundled = services.bundledCLI] in await bundled.resolve() }
-        let integrations = SettingsAgentIntegrations(cli: cli, agentTools: services.onboarding.agentTools), tokens = SettingsDeveloperTokens(cli: cli), archived = SettingsArchivedWorkspaces(host: .host(services), personOnly: RefusalStrings.personOnlyFromPage), mcpServers = SettingsMcpServers(cli: cli, home: { [weak services] in await services?.catalogAcpmux()?.home }, openPage: { [weak services] url in _ = services?.linkOpener.openWeb(url, from: services?.windows.active?.focusedPane, background: false) }), agentMcp = SettingsAgentMcpServers(cli: cli, enabled: { [weak settings] in settings?.snapshot.agentCustomization == true }, pickFolder: { [weak services] in await services?.viewers.picker.open(.init(choose: .folders))?.first }), agentHooks = SettingsAgentHooks(cli: cli, enabled: { [weak settings] in settings?.snapshot.agentCustomization == true }), hub = integrationsHub, autocloud = SettingsAutomationsCloud(cli: cli), connections = SettingsConnections(cli: cli, linkScheme: { [weak services] in services?.linkScheme ?? "cmux" }, openInBrowser: { [weak services] url in if services?.cloud.auth.openSignInInApp?(url) != true { LinkRouter.shared.open(url, in: .system) } }), agentSkills = SettingsAgentSkills(cli: cli, enabled: { [weak services] in services?.settings?.snapshot.agentCustomization == true }, workingFolder: { [weak services] in services.flatMap { s in s.windows.active.flatMap { s.fileExplorers.folder(focusedIn: $0) } } }, openFile: { [weak services] url in _ = services?.linkOpener.openFile(url, from: services?.windows.active?.focusedPane, asText: true) })
+        let integrations = SettingsAgentIntegrations(cli: cli, agentTools: services.onboarding.agentTools), tokens = SettingsDeveloperTokens(cli: cli), archived = SettingsArchivedWorkspaces(host: .host(services), personOnly: RefusalStrings.personOnlyFromPage), mcpServers = SettingsMcpServers(cli: cli, home: { nil }, openPage: { [weak services] url in _ = services?.linkOpener.openWeb(url, from: services?.windows.active?.focusedPane, background: false) }), agentMcp = SettingsAgentMcpServers(cli: cli, enabled: { [weak settings] in settings?.snapshot.agentCustomization == true }, pickFolder: { [weak services] in await services?.viewers.picker.open(.init(choose: .folders))?.first }), agentHooks = SettingsAgentHooks(cli: cli, enabled: { [weak settings] in settings?.snapshot.agentCustomization == true }), hub = integrationsHub, autocloud = SettingsAutomationsCloud(cli: cli), connections = SettingsConnections(cli: cli, linkScheme: { [weak services] in services?.linkScheme ?? "cmux" }, openInBrowser: { [weak services] url in if services?.account.auth.openSignInInApp?(url) != true { LinkRouter.shared.open(url, in: .system) } }), agentSkills = SettingsAgentSkills(cli: cli, enabled: { [weak services] in services?.settings?.snapshot.agentCustomization == true }, workingFolder: { [weak services] in services.flatMap { s in s.windows.active.flatMap { s.fileExplorers.folder(focusedIn: $0) } } }, openFile: { [weak services] url in _ = services?.linkOpener.openFile(url, from: services?.windows.active?.focusedPane, asText: true) })
         provider.parts = [SettingsArchivedWorkspaces.listOp: archived, SettingsArchivedWorkspaces.runOp: archived, SettingsIntegrationsHub.stateOp: hub, SettingsIntegrationsHub.runOp: hub, SettingsDeveloperTokens.stateOp: tokens, SettingsDeveloperTokens.runOp: tokens, SettingsConnections.stateOp: connections, SettingsConnections.runOp: connections, SettingsAutomationsCloud.stateOp: autocloud, SettingsAutomationsCloud.runOp: autocloud, "cmux.settings.integrations.state": integrations, "cmux.settings.integrations.run": integrations, "cmux.settings.agentTools.state": integrations, "cmux.settings.agentTools.run": integrations, SettingsMcpServers.stateOp: mcpServers, SettingsMcpServers.runOp: mcpServers, SettingsAgentMcpServers.stateOp: agentMcp, SettingsAgentMcpServers.runOp: agentMcp, SettingsAgentHooks.stateOp: agentHooks, SettingsAgentHooks.runOp: agentHooks, SettingsAgentSkills.stateOp: agentSkills, SettingsAgentSkills.runOp: agentSkills, CustomizeTryOnPage.op: CustomizeTryOnPage(cli: cli), SettingsCustomizeLibrary.op: SettingsCustomizeLibrary(cli: cli, settingsFile: { settings.file.url }), SettingsCustomizeLibrary.checklistOp: SettingsCustomizeLibrary(cli: cli, settingsFile: { settings.file.url }), SettingsAgentConfig.op: SettingsAgentConfig(cli: cli, enabled: { settings.snapshot.agentCustomization }, openFile: { [weak services] url in _ = services?.linkOpener.openFile(url, from: services?.windows.active?.focusedPane, asText: true) }), SettingsLooks.op: SettingsLooks(cli: cli, settingsFile: { settings.file.url })]
         provider.setTheme = { [weak services] level, spec in try services?.settingsWindow.setPageTheme(level: level, spec: spec) }
         provider.acceptsTheme = { [weak services] text in services?.settingsWindow.acceptsTheme(text) ?? false }
@@ -324,32 +211,19 @@ struct PageFactory {
                                        inUse: { [weak services] in services?.settings?.snapshot.backdropSelection }, settings: services.settings,
                                        pickFolder: { [weak services] in await services?.viewers.picker.open(.init(choose: .folders))?.first })
         }
-        let routes = [PageRoute(prefix: "cmux.settings.slack.", provider: SlackPageProvider.live(configuration: services.cloud.configuration, auth: services.cloud.auth, identity: services.cloud.installIdentity, chief: { [weak services] in services?.home.cloudChiefs.slackChief?.id })), PageRoute(prefix: "cmux.settings.", provider: provider), PageRoute(prefix: "cmux.app.", provider: PageGestureActionProvider(page: .settings, wrapping: native, backs: provider.personBacksGesture, refusal: JoinConsentStrings.personOnly)),
-                      // Agents > Chiefs: the same Chief editor routes as Home (ChiefProfilePageRelay, AgentHarnessCenter).
+        let routes = [PageRoute(prefix: "cmux.settings.slack.", provider: SlackPageProvider.live(configuration: services.account.configuration, auth: services.account.auth, identity: services.account.installIdentity, chief: { nil })), PageRoute(prefix: "cmux.settings.", provider: provider), PageRoute(prefix: "cmux.app.", provider: PageGestureActionProvider(page: .settings, wrapping: native, backs: provider.personBacksGesture, refusal: JoinConsentStrings.personOnly)),
+                      // Agents > Chiefs: the same Chief editor routes as Home (ChiefProfilePageRelay).
                       PageRoute(prefix: ChiefProfilePageRoute.prefix, provider: ChiefProfilePageRoute(owner: services.home.chief)),
-                      PageRoute(prefix: ChiefBackendPageRoute.prefix, provider: services.agentHarnesses.chiefBackendPage),
                       PageRoute(prefix: WorktreeSetupPageRoute.prefix, provider: WorktreeSetupPageRoute { [weak services] in services?.machines.local.connection }),
                       PageRoute(prefix: ExtensionSettingsPageRoute.prefix, provider: ExtensionSettingsPageRoute(apps: services.apps.client) { [weak services] in services?.machines.local.connection }),
                       PageRoute(prefix: "cmux.settings.mobile.", provider: MobilePageProvider(host: services.iphone)),
-                      PageRoute(prefix: ChannelsPageProvider.prefix,
-                                provider: ChannelsPageProvider(updater: services.updater, daemon: { @MainActor [weak services, daemons = services.acpmuxDaemons] in
-                                    // The acpmux this app starts; none in a showcase or with the mock agent host.
-                                    guard let environment = services.flatMap(QuitAgents.environment) else { return nil }
-                                    return (AcpmuxDaemonSummary.title, await AcpmuxDaemonSummary.current(environment, daemons: daemons).text)
-                                }, machines: { [updates = services.daemonUpdates] in PageFactory.otherMachines(updates.board) },
-                                // The person's Update on a machine of that row: the app's policy asks it again.
-                                updateMachine: { [updates = services.daemonUpdates] id in
-                                    await updates.board.update(id) { await updates.policy.retry($0) }
-                                        ? nil : DaemonUpdateBoard.updateRefused
-                                })),
+                      PageRoute(prefix: ChannelsPageProvider.prefix, provider: ChannelsPageProvider(updater: services.updater)),
                       PageRoute(prefix: WebUpdatesPageProvider.prefix, provider: WebUpdatesPageProvider()),
                       PageRoute(prefix: AppUpdatePageProvider.prefix, provider: AppUpdatePageProvider(updater: services.updater)), PageRoute(prefix: AppLanguageRelaunchRoute.prefix, provider: AppLanguageRelaunchRoute(updater: services.updater, app: Bundle.main.bundleURL)),
                       // Chief > Voice input: the home.voiceInput tunable (DEV and NIGHTLY).
                       PageRoute(prefix: ChiefVoiceInputPageRoute.prefix, provider: ChiefVoiceInputPageRoute()),
                       // Settings > Menus: right-click menu arrangements (cmux.json contextMenus).
                       PageRoute(prefix: ContextMenusPageProvider.prefix, provider: services.settingsWindow.contextMenusRoute),
-                      // Settings > Server > This Mac on Your Tailnet: sign in and out on the app's person connection to acpmux.
-                      PageRoute(prefix: SettingsTailnet.prefix, provider: SettingsTailnet(environment: { [weak services] in services.flatMap(QuitAgents.environment) }, cli: { [bundled = services.bundledCLI] in await bundled.resolve() })),
                       // Settings > Server: Restart… (the toast's confirm) and Pair (the Server panel).
                       PageRoute(prefix: ServerSettingsPageRoute.prefix, provider: ServerSettingsPageRoute(
                           confirmRestart: { [weak services] in services?.serverUpdates.confirmRestart(kind: $0, host: $1) },
@@ -393,14 +267,6 @@ struct PageFactory {
         let native = AppPageNativeProvider(services: services, page: page)
         native.forward = { op, params, context in try await relay.call(op, params: params, context: context) }
         return page.namespaces.map { PageRoute(prefix: $0, provider: relay) } + [PageRoute(prefix: "cmux.app.", provider: native)]
-    }
-
-    /// Settings > Updates' row of other machines from the daemon update board: a machine that
-    /// cannot update in place gets the Update button.
-    static func otherMachines(_ board: DaemonUpdateBoard) -> ChannelsPageProvider.Machines? {
-        guard let row = board.otherMachines else { return nil }
-        return ChannelsPageProvider.Machines(title: row.title, lines: row.lines, updates: row.machines.map { $0.canUpdate ? $0.id : nil },
-                                             updateLabel: DaemonUpdateBoard.updateLabel)
     }
 }
 

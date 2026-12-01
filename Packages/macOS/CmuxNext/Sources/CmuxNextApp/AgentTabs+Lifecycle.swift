@@ -47,12 +47,8 @@ extension AgentTabStore {
         // that machine's own chat, filed under its store, which checks it against its own list. Its
         // lineage is read under that store's `registry:<id>` (the wire notes it there too); with no
         // store id yet the tab could not be filed under it either, so the open is refused below.
-        let remoteHost = !daemon.isLocal ? Self.registryHost(of: daemon) : nil
-        let remoteChild = !daemon.isLocal && host == nil && adopt == nil
-            && session.map { id in
-                guard let remoteHost else { return false }
-                return RemoteAgentSessionLinks.shared.parent(of: id, host: remoteHost) != nil
-            } == true
+        // No sub-session links of another machine are read now: no such chat counts as one.
+        let remoteChild = false
         // A session never leaves its machine (cx-k21v): a pane of another machine never gets a
         // chat of this Mac (its session, an outside chat it resumes, a past chat of this Mac's list;
         // the New Tab page's open-here included). The store binds a `registry:` tab's session only
@@ -290,7 +286,7 @@ extension AgentTabStore {
             return
         }
         // The record holds every pending bind: the next expects it. A new harness (acpmux's, cx-w4bbw) alone binds too.
-        let (expected, harness) = (record.session, views[scoped]?.model.transport.sessions.harness(of: session))
+        let (expected, harness): (String?, String?) = (record.session, nil) // the session's harness came from the acpmux transport
         guard expected != session || (harness != nil && harness != record.harness), let store = self.record(for: scoped)?.store, let surface = store.tab(id: key)?.surface else { return }
         let transaction = ClientTransactionID.generate()
         store.intend(.bindAgentSession(surface: surface, session: session, harness: harness), transaction: transaction)
@@ -315,7 +311,7 @@ extension AgentTabStore {
     func bindsHere(_ key: String, machine: String? = nil) -> Bool {
         let scoped = tabKey(key, machine: machine)
         return remoteSeeds[scoped] == nil && remoteCreations[scoped] == nil
-            && record(for: scoped)?.record.host.hasPrefix(AgentTabRemoteStart.registryPrefix) != true
+            && record(for: scoped)?.record.host.hasPrefix(MachineRegistry.registryHostPrefix) != true
     }
 
     /// The tab already resuming the outside chat `adopt` while a tree lists it.
@@ -371,8 +367,6 @@ extension AgentTabStore {
         let scoped = tabKey(key, machine: machine)
         let key = scoped.key
         if let view = views.removeValue(forKey: scoped) {
-            // Its machine link is no longer pushed; the last page gone ends that observation.
-            machineLink.forget(view)
             // An untouched new tab page goes back to the pool (no teardown, no rebuild, R81); a
             // page of another machine's chat never does (NewTabSparePool.recycle, cx-k21v).
             if newTabPages[scoped] != nil, recycle?(view) == true {
@@ -399,7 +393,7 @@ extension AgentTabStore {
         launchImages.drop(launchImages.slot(key, machine: scoped.machine))
         seenLive.remove(scoped)
         forgetUnusedStores()
-        stopCustomizationWhenUnused(); if !frontedChats.isEmpty, record(for: scoped) == nil { frontedChats.gone(scoped) } // a gone tab ends its Cloud chat shown in place, or its Mac tab shows its own page (CloudFrontedChats)
+        stopCustomizationWhenUnused();
         // A page this release left with no owner (the pool's wait ended, a view a rekey replaced) closes now.
         scheduleOrphanSweep()
     }
@@ -496,5 +490,13 @@ extension AgentTabStore {
     func scheduleOrphanSweep() {
         // wakeup-allow: one sweep per burst of tab releases; none while no tab closes.
         orphanSweep.schedule(after: Self.orphanSweepDelay) { @MainActor [weak self] in self?.sweepOrphans() }
+    }
+}
+
+extension AgentTabStore {
+    /// `registry:<id>` of `daemon`'s store (a new chat's host there); nil for this Mac or no id yet.
+    static func registryHost(of daemon: DaemonService) -> String? {
+        guard !daemon.isLocal, let id = daemon.store.registryID ?? daemon.identity?.sessionID, !id.isEmpty else { return nil }
+        return MachineRegistry.registryHostPrefix + id.lowercased()
     }
 }

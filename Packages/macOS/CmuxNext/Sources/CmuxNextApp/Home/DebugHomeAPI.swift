@@ -29,8 +29,7 @@ enum DebugHomeAPI {
                 return .object(["ok": .bool(true), "rev": JSONValue(Int(result.rev)), "replayed": .bool(result.replayed),
                                 "conversation": result.conversation.map { .string($0.rawValue) } ?? .null])
             case "chief_switch":
-                guard let choice = params["choice"]?.stringValue.flatMap(HomeChiefChoice.init(rawValue:)) else { return failure("choice must be hosted or placed") }
-                return await MainActor.run { services.home.hostedChief.pick(choice); return DebugHome.hosted(services.home) }
+                return failure("no hosted or placed Chief")
             case "rename_chief":
                 // The header card's rename (HomeService.renameChief) of `conversation`, else of the default Chief's.
                 guard let name = params["name"]?.stringValue else { return failure("name required") }

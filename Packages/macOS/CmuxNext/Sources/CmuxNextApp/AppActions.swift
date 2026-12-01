@@ -21,9 +21,6 @@ enum AppActions {
         bindBrowser(services); laps.lap("bindBrowser")
         let registry = services.registry, context = AppActionContext(services: services)
         WindowHandlers.bind(into: registry, context: context); laps.lap("WindowHandlers.bind")
-        // Pin/Unpin Chat on a history row: bound with the app's actions, with or without a local acpmux (the
-        // Chats feed only fills the history; a launch without one used to leave the action unbound).
-        SidebarChatHistoryFeed.bind(into: registry); laps.lap("SidebarChatHistoryFeed.bind")
         FilesPaneHandlers.bind(into: registry, context: context); laps.lap("FilesPaneHandlers.bind")
         TabSearchHandlers.bind(into: registry, context: context); laps.lap("TabSearchHandlers.bind")
         PaletteScopeHandlers.bind(into: registry, context: context); laps.lap("PaletteScopeHandlers.bind")
@@ -35,7 +32,6 @@ enum AppActions {
         PageCommandHandlers.bind(into: registry, context: context); laps.lap("PageCommandHandlers.bind")
         ListHandlers.bind(into: registry, context: context); laps.lap("ListHandlers.bind")
         PasswordHandlers.bind(into: registry, context: context); laps.lap("PasswordHandlers.bind")
-        CloudPageHandlers.bind(into: registry, context: context); laps.lap("CloudPageHandlers.bind")
         WorkspaceHandlers.bind(into: registry, context: context); laps.lap("WorkspaceHandlers.bind")
         WorkspaceVerbHandlers.bind(into: registry, context: context); laps.lap("WorkspaceVerbHandlers.bind")
         WorkspaceStructureHandlers.bind(into: registry, context: context); laps.lap("WorkspaceStructureHandlers.bind")
@@ -105,7 +101,7 @@ enum AppActions {
         AgentChatMenuHandlers.bindEditors(into: registry, context: context); laps.lap("AgentChatMenuHandlers.bindEditors")
         AgentConfigurationHandlers.bind(into: registry, context: context); laps.lap("AgentConfigurationHandlers.bind")
         AgentChatKeyHandlers.bind(into: registry, context: context); laps.lap("AgentChatKeyHandlers.bind")
-        CloudHandlers.bind(into: registry, context: context); laps.lap("CloudHandlers.bind")
+        AccountHandlers.bind(into: registry, context: context); laps.lap("AccountHandlers.bind")
         DaemonStartupWait(daemon: services.daemon).bind(into: registry); laps.lap("DaemonStartupWait")
         RemoteHandlers.bind(into: registry, context: context); laps.lap("RemoteHandlers.bind")
         SSHTargetHandlers.bind(into: registry, context: context); laps.lap("SSHTargetHandlers.bind")
@@ -141,7 +137,7 @@ enum AppActions {
         FindInDirectoryHandlers.bind(into: registry, context: context); laps.lap("post_frame.FindInDirectoryHandlers"); GlobalSearchHandlers.bind(into: registry, context: context); laps.lap("post_frame.GlobalSearchHandlers")
         HintHandlers.bind(into: registry, context: context); laps.lap("post_frame.HintHandlers"); MusicHandlers.bind(into: registry, context: context); laps.lap("post_frame.MusicHandlers")
         VoiceRoomHandlers.bind(into: registry, context: context); laps.lap("post_frame.VoiceRoomHandlers"); NowPlayingCardHandlers.bind(into: registry, context: context); laps.lap("post_frame.NowPlayingCardHandlers")
-        PictureInPictureHandlers.bind(into: registry, context: context); laps.lap("post_frame.PictureInPictureHandlers"); StatsPageTab.bind(into: registry, context: context); laps.lap("post_frame.StatsPageTab")
+        PictureInPictureHandlers.bind(into: registry, context: context); laps.lap("post_frame.PictureInPictureHandlers");
         AccountsHandlers.bind(into: registry, context: context); laps.lap("post_frame.AccountsHandlers"); ProfileMenuHandlers.bind(into: registry, context: context); laps.lap("post_frame.ProfileMenuHandlers")
         TerminalHandlers.bind(into: registry, context: context); laps.lap("post_frame.TerminalHandlers") // read only by keys, menus and palette rows opened after the frame; the gate runs this before any input
     }

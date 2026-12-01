@@ -60,7 +60,7 @@ final class HomeNewMessageView: NSView {
         field.onInvite = { [weak services] in _ = services?.registry.perform("home.invite", invocation: ActionInvocation(origin: .user)) }
         // A typed email address offers Invite to Team under it: the action's confirmation dialog, prefilled.
         field.inviteTeam = { [weak services] in
-            guard let cloud = services?.cloud, cloud.isSignedIn else { return nil }
+            guard let cloud = services?.account, cloud.isSignedIn else { return nil }
             return cloud.auth.activeTeam.team?.displayName
         }
         field.onInviteToTeam = { [weak services] address in

@@ -30,9 +30,6 @@ final class SettingsPageProvider: PageProvider {
     var accountsState: (@MainActor () -> JSONValue)?
     var loadSignInAccounts: (@MainActor () async -> Void)?
     var accountsRun: (@MainActor (JSONValue) async throws -> JSONValue)?
-    /// Settings > Agents (BRING-YOUR-OWN-HARNESS): the harness list and its gestures; nil in tests
-    /// without an app.
-    var agents: AgentHarnessCenter?
     /// Settings > Agents > Harnesses (cx-mg91, `SettingsHarnesses`): its state, and one gesture;
     /// nil in tests without an app.
     var harnessesState: (@MainActor () -> JSONValue)?
@@ -41,10 +38,6 @@ final class SettingsPageProvider: PageProvider {
     /// watch that keeps its history current while a page shows it; nil in
     /// tests without an app.
     var devicesState: (@MainActor () -> JSONValue)?
-    /// Settings > Accounts > Cloud Environments (``CloudEnvironmentsSettings``).
-    var environments: CloudEnvironmentsSettings?
-    /// Settings > Cloud > Compute (``CloudAllotmentPage``): only the read; `cmux.settings.cloud.allotment.set` stays unknown here.
-    var allotment: CloudAllotmentPage?
     var devicesRun: (@MainActor (JSONValue) async throws -> JSONValue)?
     /// Settings > Privacy > Shared Links (``SettingsSharedLinks``): this Mac's chat shares, and Revoke.
     var sharesList: (@MainActor () async throws -> JSONValue)?
@@ -221,14 +214,9 @@ final class SettingsPageProvider: PageProvider {
             return try await widen("vmHost", id, reason: reason, on: on, context, Self.host(setMachineVmHost, "machines")).map { ["error": .string($0)] } ?? .object([:])
         case "cmux.settings.accounts.state": await loadSignInAccounts?(); return try Self.host(accountsState, "accounts")()
         case "cmux.settings.accounts.run": return try await Self.host(accountsRun, "accounts")(params)
-        case "cmux.settings.agents.state": return try Self.host(agents, "agents").pageState
-        case "cmux.settings.agents.run": return try await Self.host(agents, "agents").runPage(params)
         case "cmux.settings.harnesses.state": return try Self.host(harnessesState, "harnesses")()
         case "cmux.settings.harnesses.run": return try await Self.host(harnessesRun, "harnesses")(params, context)
         case "cmux.settings.models.state", "cmux.settings.models.run": return try await Self.host(models, "models").call(op, params: params, context: context)
-        case "cmux.settings.environments.state": return try await Self.host(environments, "environments").pageState()
-        case "cmux.settings.environments.run": return try await Self.host(environments, "environments").runPage(params)
-        case "cmux.settings.cloud.allotment.get": return try await Self.host(allotment, "allotment").read()
         case "cmux.settings.devices.state": return try Self.host(devicesState, "devices")()
         case "cmux.settings.shares.list": return try await Self.host(sharesList, "shares")()
         case "cmux.settings.shares.revoke":
@@ -360,15 +348,6 @@ final class SettingsPageProvider: PageProvider {
                    onEvent: @escaping @MainActor (JSONValue) -> Void) async throws -> PageSubscription {
         if stream == "cmux.settings.accounts.changed", let accountsState {
             return Self.watch(accountsState, onEvent: onEvent)
-        }
-        if stream == "cmux.settings.agents.changed", let agents {
-            // The daemon's harness events reach the list only while a page shows it.
-            agents.beginWatching()
-            let watch = Self.watch({ agents.pageState }, onEvent: onEvent)
-            return PageSubscription {
-                watch.cancel()
-                Task { @MainActor in agents.endWatching() }
-            }
         }
         if stream == "cmux.settings.devices.changed", let devicesState {
             // The history follows the hub's pushes only while a page shows the card.

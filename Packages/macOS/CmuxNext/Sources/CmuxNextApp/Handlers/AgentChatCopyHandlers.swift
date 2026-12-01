@@ -77,8 +77,8 @@ enum AgentChatCopyHandlers {
             registry.bindEffect(action) { invocation in
                 guard let target = focusedChat(context, invocation) else { return .done }
                 let files = filesReader(target)
-                // action-wait-allow: the copied text exists only after the acpmux daemon names the file and the disk read returns
-                return .waiting(.fileSystem) { await finish(AgentChatCopyOperations.fileContents(files: files, kinds: kinds, read: { await AgentPaneModel.sessionCopyFileText(path: $0) }, isCurrent: { isCurrent(target, context: context) }), missing: AgentChatCopyStrings.noFile, failure: AgentChatCopyStrings.fileUnreadable, copy: { copy($0, context: context) }) }
+                // action-wait-allow: the copied text exists only after the engine names the file and the disk read returns
+                return .waiting(.fileSystem) { await finish(AgentChatCopyOperations.fileContents(files: files, kinds: kinds, read: { path in try? String(contentsOfFile: path, encoding: .utf8) }, isCurrent: { isCurrent(target, context: context) }), missing: AgentChatCopyStrings.noFile, failure: AgentChatCopyStrings.fileUnreadable, copy: { copy($0, context: context) }) }
             }
         }
     }
@@ -91,7 +91,6 @@ enum AgentChatCopyHandlers {
         let fallbackCWD: String?
         let host: String?
         let fallbackHarnessSessionID: String?
-        let socket: String?
     }
 
     @MainActor
@@ -119,25 +118,16 @@ enum AgentChatCopyHandlers {
             return nil
         }
         return Target(view: view, tabKey: key, paneKey: pane.paneKey, sessionID: session,
-                      fallbackCWD: view.model.transport.sessions.folder(of: session) ?? tab.cwd,
+                      fallbackCWD: tab.cwd,
                       host: tab.agentSession?.hostName ?? tab.agentSession?.host,
-                      fallbackHarnessSessionID: tab.agent?.harnessSessionID,
-                      socket: view.model.sessionCopySocketPath)
+                      fallbackHarnessSessionID: tab.agent?.harnessSessionID)
     }
 
-    private static func infoReader(_ target: Target) -> () async -> [String: Any]? {
-        guard let socket = target.socket else { return { nil } }
-        let session = target.sessionID
-        return { await AgentPaneModel.sessionCopyInfo(socketPath: socket, sessionID: session) }
-    }
+    /// The session's info and files came from acpmux's session socket: none until the engine port, so the
+    /// copies use the tab's own facts (its folder, host and harness session id).
+    private static func infoReader(_ target: Target) -> () async -> [String: Any]? { { nil } }
 
-    /// Session files exist only for a chat on this Mac: a remote chat has no local socket, and the
-    /// daemon refuses `_acpmux/session_files` over any other origin.
-    private static func filesReader(_ target: Target) -> () async -> [String: Any]? {
-        guard let socket = target.socket else { return { nil } }
-        let session = target.sessionID
-        return { await AgentPaneModel.sessionCopyFiles(socketPath: socket, sessionID: session) }
-    }
+    private static func filesReader(_ target: Target) -> () async -> [String: Any]? { { nil } }
 
     @MainActor
     private static func isCurrent(_ target: Target, context: AppActionContext) -> Bool {
@@ -145,8 +135,7 @@ enum AgentChatCopyHandlers {
               context.services.paneController(for: located.1)?.currentTabKey == target.tabKey,
               context.services.windows.active?.focusedPane?.paneKey == target.paneKey,
               context.services.agentTabs.existingView(target.tabKey) === target.view,
-              target.view.model.sessionId == target.sessionID,
-              target.view.model.sessionCopySocketPath == target.socket else { return false }
+              target.view.model.sessionId == target.sessionID else { return false }
         return true
     }
 

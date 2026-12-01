@@ -62,7 +62,6 @@ enum FirstPartyPageSchemes {
         .chiefInspector,
         .chiefUsage,
         .cloud,
-        .cloudProgress,
         .debugSettings,
         .diff,
         .editor,
@@ -80,10 +79,8 @@ enum FirstPartyPageSchemes {
         .serverCards,
         .settings,
         .setupCard,
-        .stats,
         .taskManager,
         .tasks,
-        .terminalHistory,
     ]
 
     /// The accepted entries of `roots`, each with its page's own CSP.

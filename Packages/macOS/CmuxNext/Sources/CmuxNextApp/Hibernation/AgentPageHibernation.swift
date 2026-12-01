@@ -169,7 +169,7 @@ final class AgentPageHibernation: HiddenChatPagesHost {
     func pageArchived(_ key: String) -> Bool { chat(key).flatMap(turns.detail(for:))?.archived == true }
     func freezeControl(of page: AgentPaneView) -> (any BrowserFreezing)? { freezer(page) }
     func setFrozen(_ control: any BrowserFreezing, _ frozen: Bool) -> Bool { control.setFrozen(frozen) }
-    func setPageWork(_ page: AgentPaneView, _ work: (@MainActor () -> Void)?) { page.model.transport.beforePageWork = work }
+    func setPageWork(_ page: AgentPaneView, _ work: (@MainActor () -> Void)?) { page.model.beforePageWork = work }
     func dropReleasedFrame(_ key: String) { if let tabs = store() { let scoped = scopedKey(key, in: tabs); tabs.launchImages.drop(tabs.launchImages.slot(scoped.key, machine: scoped.machine)) } }
 
     func pageIsUntouchedNewTab(_ key: String) -> Bool {

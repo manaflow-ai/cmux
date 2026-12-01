@@ -23,43 +23,18 @@ extension HomeService {
     }
 
     private var liveChiefRoster: HomeChiefRoster {
-        let tab = tabChiefs
         let rows: [InboxRow] = homeStore.rows
         let chiefRows = rows.filter { $0.kind == .chief }
         let cloud = Set(chiefRows.filter { homeStore.summary($0.id)?.owner == .cloud }.map(\.id))
         let localID: String? = HomeChiefName.select(from: conversations)?.id
         let local = localID.map { CmuxHomeCore.ConversationID($0) }
-        let hosted = tab.hosted?.mainConversation.map { CmuxHomeCore.ConversationID($0) }
-        let placed = tab.placed?.mainConversation.map { CmuxHomeCore.ConversationID($0) }
-        return HomeChiefRoster.make(rows: rows, local: local, hosted: hosted, placed: placed, server: serverName(of: tab.placed),
-                                    showsPlaced: hostedChief.choice == .placed, cloud: cloud, prefersLocal: prefersLocalChief)
+        return HomeChiefRoster.make(rows: rows, local: local, hosted: nil, placed: nil, server: nil,
+                                    showsPlaced: false, cloud: cloud, prefersLocal: prefersLocalChief)
     }
 
-    /// Where `conversation`'s cloud Chief runs and its other host, for the Chief's card.
-    func chiefHost(of conversation: String) -> HomeChiefHostLine {
-        let tab = tabChiefs
-        let server = HomeChiefPlace.server(serverName(of: tab.placed) ?? HomeChiefPlace.cloud.label).label
-        var line = HomeChiefHostLine()
-        if conversation == tab.hosted?.mainConversation { line.place = HomeEngineStrings.runsInCloud }
-        if conversation == tab.placed?.mainConversation { line.place = String(format: HomeEngineStrings.runsOnFormat, server) }
-        switch tab.otherHost(of: conversation) {
-        case .placed: line.switchTo = server
-        case .hosted: line.switchTo = HomeChiefPlace.cloud.label
-        case nil: break
-        }
-        return line
-    }
-
-    /// The cloud Chief whose main conversation is `conversation` (``HomeCloudChiefs/placement(of:records:)``).
-    func cloudChiefPlacement(of conversation: String) -> (id: String, placed: Bool)? {
-        cloudChiefs.placement(of: conversation, records: directory.chiefs)
-    }
-
-    /// The paired server's name for a placed Chief (its host id while the server is not paired here).
-    func serverName(of chief: CloudChief?) -> String? {
-        guard let host = chief?.brainPlace?.host else { return nil }
-        return services.machines.servers.first { $0.reach.hostID == host }?.name ?? host
-    }
+    /// Where `conversation`'s Chief runs and its other host, for the Chief's card: no line, since the
+    /// hosted and paired-server Chiefs left with the Cloud machines.
+    func chiefHost(of conversation: String) -> HomeChiefHostLine { HomeChiefHostLine() }
 
     // MARK: The default Chief
     //
@@ -74,14 +49,13 @@ extension HomeService {
     }
 
     /// The Chief's conversation the Chief tab and Home's page show first: the default Chief's
-    /// (``HomeCloudChiefs/chiefTab(local:localHasHistory:choice:prefersLocal:)``).
+    /// (this Mac's Chief).
     var defaultChiefConversation: String? {
         // A teleported Chief: the conversation where it answers now (HomeService+ChiefRoster).
         if let followed = chiefFollow.conversation { return followed }
         if let cached = homeStore.launchChief { DebugTimings.markLaunch("home.chief_cached"); return cached.rawValue }  // until this launch names its Chief (CMUX-571)
         let local = HomeChiefName.select(from: conversations)
-        return tabChiefs.chiefTab(local: local?.id, localHasHistory: (local?.lastSeq ?? 0) > 0, choice: hostedChief.choice,
-                                  prefersLocal: prefersLocalChief)
+        return local?.id // the hosted and paired-server Chiefs left with the Cloud machines
     }
 
     /// A change of the Engine row re-runs the Chief tab check. The stream emits only the engine id
@@ -151,8 +125,7 @@ extension HomeService {
         let cloudRows = homeStore.rows
             .filter { $0.kind == .chief && homeStore.summary($0.id)?.owner == .cloud }
             .map(\.id.rawValue)
-        let read = [cloudChiefs.hosted?.mainConversation, cloudChiefs.placed?.mainConversation].compactMap { $0 }
-        return Set(cloudRows).union(read)
+        return Set(cloudRows)
     }
 
     /// This Mac's brain host started or died (``ChiefBrainKeeper``): Auto follows it, so the Chief

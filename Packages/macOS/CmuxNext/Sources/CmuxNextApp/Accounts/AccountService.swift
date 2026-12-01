@@ -17,6 +17,9 @@ final class AccountService {
     /// This Mac's install principal: install tokens for the GitHub App lease and the feed.
     @ObservationIgnored let installIdentity: MacInstallIdentity
     @ObservationIgnored let installIDs: CloudInstallIDs
+    /// The installs guest links' owner tokens come from, one per API the daemon's share room names (``shareOwnerToken(api:)``):
+    /// ``installIdentity`` for its own, the others registered at their first share and revoked with it.
+    @ObservationIgnored let shareInstalls: ShareInstalls
     @ObservationIgnored let paths: CloudPaths
     @ObservationIgnored private let work: BackgroundWork
     @ObservationIgnored private var observers: [Task<Void, Never>] = []
@@ -46,13 +49,21 @@ final class AccountService {
         let clientVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
         let machineIO = auth.runningPersonCalls(on: CloudMachineIO(bundleResources: Bundle.main.resourceURL, cloudRoot: paths.root,
                                                                    work: work, daemonLink: daemonLink))
-        let api = configuration.ownerAPIBaseURL()
-        installIdentity = MacInstallIdentity(
-            store: .forApp(directory: paths.root.appendingPathComponent("install", isDirectory: true),
-                           service: "\(configuration.bundleID ?? "cmux").install-key\(configuration.runtimeSelection?.storageNamespace.map { "." + $0 } ?? "").\(api.host ?? "unknown")",
-                           team: CodeSigningTeam.current(), isDebugBuild: configuration.isDebugBuild, loginKeychain: loginKeychain),
-            transport: InstallHTTPTransport(baseURL: api, buildSpace: configuration.buildSpace, machineIO: machineIO),
-            deviceName: MacName().linkDeviceName(), clientVersion: clientVersion, buildSpace: configuration.buildSpace)
+        let deviceName = MacName().linkDeviceName()
+        let install = { @Sendable (api: URL, folder: String) in
+            MacInstallIdentity(
+                store: .forApp(directory: paths.root.appendingPathComponent(folder, isDirectory: true),
+                               service: "\(configuration.bundleID ?? "cmux").install-key\(configuration.runtimeSelection?.storageNamespace.map { "." + $0 } ?? "").\(api.host ?? "unknown")",
+                               team: CodeSigningTeam.current(), isDebugBuild: configuration.isDebugBuild, loginKeychain: loginKeychain),
+                transport: InstallHTTPTransport(baseURL: api, buildSpace: configuration.buildSpace, machineIO: machineIO),
+                deviceName: deviceName, clientVersion: clientVersion, buildSpace: configuration.buildSpace)
+        }
+        let ownerAPI = configuration.ownerAPIBaseURL(), shareAPI = configuration.shareAPIBaseURL()
+        let identity = install(ownerAPI, "install")
+        installIdentity = identity
+        let shareDefault = shareAPI == ownerAPI ? identity : install(shareAPI, "install-share")
+        shareInstalls = ShareInstalls(root: paths.root, given: [(ownerAPI, identity), (shareAPI, shareDefault)], fallback: shareDefault,
+                                      accepts: { [configuration] in configuration.acceptsShareAPI($0) }, make: install)
     }
 
     var isSignedIn: Bool { auth.isSignedIn }
@@ -75,8 +86,17 @@ final class AccountService {
         observers.append(Task { [weak self] in
             guard let self else { return }
             await auth.awaitRestored()
+            var last: String?
             for await user in ObservationStream({ self.auth.isSignedIn ? self.auth.user?.id : nil }) {
-                if user != nil { await self.installSignedIn() } else { await self.installIdentity.unbind() }
+                if let user {
+                    // Another account's share installs end first (its next share binds this one).
+                    await self.shareInstalls.began(switched: last != nil && last != user, except: self.installIdentity)
+                    last = user
+                    await self.installSignedIn()
+                } else {
+                    await self.installIdentity.unbind()
+                    for share in await self.shareInstalls.ended(except: self.installIdentity) { await share.unbind() }
+                }
             }
         })
     }
@@ -97,8 +117,23 @@ final class AccountService {
         if let stackUser = auth.user?.id {
             let auth = auth
             await installIdentity.signOut(stackUser: stackUser, session: { try await auth.tokens().access })
+            for share in await shareInstalls.ended(except: installIdentity) { await share.signOut(stackUser: stackUser, session: { try await auth.tokens().access }) }
         }
         await auth.signOut()
+    }
+
+    /// A fresh install token of the signed-in owner from `api` (the share room's API; nil: the build's default); nil signed out.
+    func shareOwnerToken(api: URL?) async -> String? {
+        guard let stackUser = await auth.restoredUserID(), !policyDisabled, auth.managedTeamID == nil || auth.teamID != nil else { return nil }
+        let auth = auth, share = await shareInstalls.identity(for: api)
+        do {
+            try await share.signedIn(stackUser: stackUser, session: { try await auth.tokens().access })
+            let token = try await share.installToken()
+            return auth.user?.id == stackUser ? token : nil // an account switch meanwhile: not the old account's token
+        } catch {
+            logger.error("share owner token failed: \(String(describing: error), privacy: .public)")
+            return nil
+        }
     }
 
     /// This Mac's install id (the build's own) for a synchronous caller.

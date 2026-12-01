@@ -24,7 +24,7 @@ import CmuxNextTabs
 /// - `folders: ["More", "Copy"]`: with a menu open, opens each folder in turn with keys posted to the app's event
 ///   queue, which the open menu reads. A tab or pane menu (which this holds) gets Down to the folder's row, then
 ///   Right. The workspace menu gets a Down arrow (out of its name field), then each title typed (type-select)
-///   and Right (`DebugCloudMachineFixture.folderKeys`).
+///   and Right (`folderKeys`).
 /// - `choose: "Share with Guest…"` (with `folders` in the same call, or none for a top-level row): in a tab or
 ///   pane menu this holds, Down to that enabled row of the last folder opened, then Return, so the row runs as a
 ///   person's pick of it does (a run that only a person may start, such as Share with Guest's link to the
@@ -118,7 +118,7 @@ enum DebugObjectMenu {
                 // A Down arrow first: the workspace menu opens with its name field (MenuIdentityHeaderView) as first
                 // responder, and Down hands the keys back to the menu, so the titles below type-select rows instead
                 // of renaming the workspace.
-                events = arrow(125, window: window) + folders.flatMap { DebugCloudMachineFixture.folderKeys($0, window: window) }
+                events = arrow(125, window: window) + folders.flatMap { folderKeys($0, window: window) }
             }
             events.forEach { NSApp.postEvent($0, atStart: false) }
             answer["folderKeys"] = .number(Double(events.count))
@@ -138,6 +138,21 @@ enum DebugObjectMenu {
     }
 
     /// Down (125), Right (124) or Return (36), pressed and released.
+    /// An open menu's keys for `title`: each letter (type-select), then the right arrow.
+    private static func folderKeys(_ title: String, window: NSWindow) -> [NSEvent] {
+        // ANSI key codes 0 to 47 by character (10 and 36 have none here).
+        let codes = Array("asdfhgzxcv\0bqweryt123465=97-80]ou[ip\0lj'k;\\,/nm.")
+        var keys = title.lowercased().map { (String($0), UInt16(codes.firstIndex(of: $0) ?? 49), NSEvent.ModifierFlags()) }
+        keys.append((FunctionKeyCharacter.string(NSRightArrowFunctionKey), 124, [.numericPad, .function]))
+        return keys.flatMap { characters, code, flags in
+            [NSEvent.EventType.keyDown, .keyUp].compactMap { type in
+                NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+                                 windowNumber: window.windowNumber, context: nil, characters: characters,
+                                 charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)
+            }
+        }
+    }
+
     private static func arrow(_ code: UInt16, window: NSWindow) -> [NSEvent] {
         let character = code == 36 ? "\r" : FunctionKeyCharacter.string(code == 125 ? NSDownArrowFunctionKey : NSRightArrowFunctionKey)
         let flags: NSEvent.ModifierFlags = code == 36 ? [] : [.numericPad, .function]

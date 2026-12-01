@@ -67,26 +67,7 @@ enum AgentConfigurationHandlers {
             default: return previous?(source) ?? []
             }
         }
-        let center = context.services.agentHarnesses
-        Task { @MainActor in
-            guard let answer = try? await center.models(), let harnesses = answer["harnesses"]?.arrayValue else { return }
-            var listed: [WindowRules.HarnessModels] = []
-            for harness in harnesses {
-                guard let harnessID = harness["harness"]?.stringValue,
-                      let models = harness["models"]?.arrayValue else { continue }
-                listed.append(WindowRules.HarnessModels(harness: harnessID, models: models.compactMap { model -> WindowRules.HarnessModels.Model? in
-                    if let id = model.stringValue { return WindowRules.HarnessModels.Model(id: id, name: nil) }
-                    return model["id"]?.stringValue.map { WindowRules.HarnessModels.Model(id: $0, name: model["name"]?.stringValue) }
-                }))
-            }
-            // By harness and by its id's last component, which the pane records; a component two harnesses share
-            // (a peer and a local profile) fails closed (cmux-window-rules `chat::agent::model_catalog`).
-            guard let catalog = WindowRules().modelCatalog(listed) else { return }
-            store.modelsByHarness = Dictionary(catalog.map { choices in
-                (choices.harness, choices.models.map { ActionEnumCase(value: $0.value, title: $0.title) }
-                    .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending })
-            }, uniquingKeysWith: { first, _ in first })
-        }
+        // The model catalog was the harness center's (acpmux): the engine port fills it.
     }
 
     private static func focusedHarness(_ context: AppActionContext) -> String? {

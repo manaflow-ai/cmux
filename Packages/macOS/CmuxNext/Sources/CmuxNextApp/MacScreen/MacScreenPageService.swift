@@ -257,9 +257,8 @@ extension AppServices {
 
     /// The device hub follows the hub address (`deviceHub.url` in DEV builds) and the cmux account.
     func startDeviceHub(_ settings: SettingsController) {
-        // cmux Remote (its hub is made with its device identity), then the share host, which owns this Mac's device.
+        // cmux Remote (its hub is made with its device identity).
         startCmuxRemote(settings)
-        ShareHostDevice.prefer(in: deviceHub, build: environment.build, bundleID: environment.launch.bundleID, loginKeychain: loginKeychain) { [auth = account.auth] in try await auth.tokens().access }
         deviceHub.start(settings: settings, deviceKind: { [weak daemon = self.daemon] in daemon?.identity?.machineDevice })
         account.willSignOut.append { [weak self] in self?.deviceHub.willSignOut() }
     }

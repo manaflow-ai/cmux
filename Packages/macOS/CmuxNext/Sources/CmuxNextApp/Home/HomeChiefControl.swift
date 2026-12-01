@@ -34,20 +34,11 @@ struct HomeChiefControl {
 
     var isCloud: Bool { services.home.isCloudConversation(conversation) }
 
-    /// A cloud Chief no paired server runs: the Cloud service's brain answers. A cloud Chief
-    /// not listed yet counts as hosted (a new Chief); the list's answer picks again.
-    var isHosted: Bool { isCloud && services.home.cloudChiefPlacement(of: conversation.rawValue)?.placed != true }
+    /// The hosted and paired-server Chiefs left with the Cloud machines: no conversation is hosted.
+    var isHosted: Bool { false }
 
-    /// The hosted Chief's agent id; nil while it is not listed (or a server runs it).
-    var hostedChiefID: String? {
-        isCloud ? services.home.cloudChiefPlacement(of: conversation.rawValue).flatMap { $0.placed ? nil : $0.id } : nil
-    }
-
-    /// The paired server that runs this cloud Chief's brain (`brain_place`).
-    var server: ServerMachineSession? {
-        guard isCloud, let host = services.home.cloudChiefs.chief(for: conversation.rawValue)?.brainPlace?.host else { return nil }
-        return services.machines.servers.first { $0.reach.hostID == host }
-    }
+    /// No paired server runs a Chief's brain here (the hosted Chief's placement is gone).
+    var server: ServerMachineSession? { nil }
 
     /// The daemon in front of the brain; nil while it is not connected.
     var connection: DaemonConnection? {
@@ -76,15 +67,9 @@ struct HomeChiefControl {
         }
         let conversation = conversation
         let muxHome = muxHome
-        if isHosted {
-            return HomeChiefHostedEngine(
-                chief: { HomeChiefControl(services: services, conversation: conversation, muxHome: muxHome).hostedChiefID },
-                send: services.home.hostedChief.brainRoute, files: files)
-        }
         return HomeChiefRemoteEngine(
             connection: { HomeChiefControl(services: services, conversation: conversation, muxHome: muxHome).connection },
-            place: server?.name ?? services.home.cloudChiefs.chief(for: conversation.rawValue)?.brainPlace?.host,
-            files: files)
+            place: nil, files: files)
     }
 
     var turnControl: HomeChiefTurnControl {

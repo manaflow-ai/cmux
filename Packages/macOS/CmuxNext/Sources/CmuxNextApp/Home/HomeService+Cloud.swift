@@ -14,7 +14,7 @@ extension HomeService {
     /// no token for a self-hosted server) and reconfigures the cloud source.
     func startCloud() {
         let local = services.machines.local
-        let auth = services.cloud.auth
+        let auth = services.account.auth
         let info = Bundle.main.infoDictionary ?? [:]
         let version = info["CFBundleShortVersionString"] as? String
         let lease = HomeCloudLease(tokens: auth, apiBaseURL: services.feed.apiBaseURL, clientVersion: version, logger: logger)
@@ -52,7 +52,7 @@ extension HomeService {
             cloudLinker?.sessionNeeded(reason: needed.reason, expiresAt: needed.expiresAt)
             return
         }
-        if case .hostReplicaNeeded(let needed) = event { return services.cloud.hostReplica.needed(needed) }
+        if case .hostReplicaNeeded = event { return } // the host replica served Cloud machines
         cloudSource.handle(event)
     }
 }

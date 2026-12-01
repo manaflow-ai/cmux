@@ -88,7 +88,7 @@ enum DebugAgentPane {
         }
         let action = params["action"]?.stringValue ?? ""
         keepRenderingWhenCovered(view.webView)
-        actAsUser(action, gestures: view.model.transport.gestures)
+        actAsUser(action, gestures: view.model.gestures)
         if action == "pid" {
             guard let pid = WebContentProcess.identifier(of: view.webView) else {
                 return .object(["pane": .string(pane), "error": .string("no WebContent process")])
@@ -115,28 +115,20 @@ enum DebugAgentPane {
         }
         if action == "gesture_state" {
             // The relay's gesture record (no ticket value), for a live repro of a gesture refusal.
-            let state = view.model.transport.gestures.debugState
+            let state = view.model.gestures.debugState
             var fields: [String: JSONValue] = ["pane": .string(pane), "available": .bool(state.available), "scope_available": .bool(state.scopeAvailable), "tickets": .number(Double(state.tickets))]
             fields["age_seconds"] = state.ageSeconds.map { .number($0) } ?? .null
             // A seeded prompt's ticket (cx-k21v gap 4): outstanding, and whether its one remote start was used.
-            let seed = view.model.transport.gestures.seedTicketState
+            let seed = view.model.gestures.seedTicketState
             fields["seed_ticket"] = .bool(seed.outstanding)
             fields["seed_started"] = .bool(seed.started)
             // `replay_seed: true` redeems the last seed ticket again for its own prompt (a replay): false once spent.
             if params["replay_seed"]?.boolValue == true {
-                let replay = view.model.transport.gestures.replayLastSeedTicket(connection: view.model.transport.connection ?? -1)
+                let replay = view.model.gestures.replayLastSeedTicket(connection: -1)
                 fields["seed_replay_allowed"] = replay.map { .bool($0) } ?? .null
             }
             return .object(fields)
         }
-        #if DEBUG || CMUX_BENCH_HOOKS
-        if action == "remote_approvals" {
-            // cx-kvmz T2: the "Remote approvals are off" notice as a person sees it; `press` clicks its restart.
-            let pressed = params["press"]?.boolValue == true ? view.pressRemoteApprovalsRestart() : false
-            guard let notice = view.remoteApprovalsNoticeLines else { return .object(["pane": .string(pane), "notice": .null, "pressed": .bool(pressed)]) }
-            return .object(["pane": .string(pane), "notice": .array(notice.lines.map(JSONValue.string)), "restart": .bool(notice.restart), "pressed": .bool(pressed)])
-        }
-        #endif
         if action == "query" { return await PageDebugQuery.read(params["selector"]?.stringValue, extra: ["pane": .string(pane)]) { try await view.callPageScript($0, arguments: $1) } }
         if action == "full_rate" {
             if let enabled = params["enabled"]?.boolValue { view.rendersAtFullRate = enabled }

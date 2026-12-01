@@ -17,11 +17,7 @@ enum PaletteSourcesBridge {
         // Search (Cmd-Shift-A and the sidebar's Search button, plans/cmux-next/sidebar-search.md): history by
         // kind and the agent chats join the palette's own sources. Cmd-P lists only the open items. Agent chats
         // and agent sessions also make up the Chats & agents scope.
-        sources.searchContributions = HistoryPalettePages.searchContributions(services) + [
-            PaletteSearchContribution(id: "agentChats", title: AgentChatsPalettePage.title, order: 30, searchesChats: true) { [weak services] in
-                services.map { AgentChatsPalettePage(services: $0).page() }
-            },
-        ]
+        sources.searchContributions = HistoryPalettePages.searchContributions(services)
         // A typed path or web address: Open it, or Ask Agent about it (Cmd-P, Cmd-Shift-P and Search).
         sources.goTo = AppPaletteGoToSource(services: services)
         // A browser profile argument typed with a name no profile has: Create Browser Profile “name”,
@@ -110,12 +106,12 @@ enum PaletteSourcesBridge {
         let hosts = RefreshingPaletteTargetSource(kind: .machine, actions: Set(descriptors.filter { $0.paletteTargetSource == "hosts" }.map(\.id)), next: ssh) { [weak services] in
             (services?.hostsSidebar.rows() ?? []).map { PaletteTargetOption(id: $0.id, title: $0.name, symbol: $0.symbol ?? "server.rack") }
         }
-        let cloud = CloudPaletteTargetSource(
-            actions: Set(descriptors.filter { $0.paletteTargetSource == "cloud" }.map(\.id)), next: hosts,
-            machines: { [weak services] in services?.machines.cloud.map(\.machine) ?? [] },
-            refresh: { [weak services] in _ = await services?.cloud.refresh() },
-            ask: { CloudHandlerRules().ask("cloud_handler_palette_targets", $0) })
-        return AgentChatDestinations(services: services).paletteTargets(next: services.joinedMachines.paletteTargets(descriptors, next: cloud))
+        // New Agent Chat's host list: this Mac only (other Macs and Cloud machines left with the acpmux engine).
+        let thisMac = RefreshingPaletteTargetSource(kind: .machine, actions: ["palette.newAgentChat", "palette.newAgentChatOn"],
+                                                    next: services.joinedMachines.paletteTargets(descriptors, next: hosts)) {
+            [PaletteTargetOption(id: "local", title: WorkspaceVerbStrings.thisMac, symbol: "laptopcomputer")]
+        }
+        return thisMac
     }
 
     /// The active window's focused objects when the palette opens: the
@@ -245,14 +241,5 @@ enum PaletteSourcesBridge {
             guard let (_, pane) = services.locateTabOnAnyMachine(id), let controller = services.paneController(for: pane) else { return }
             controller.close([StripTabID(id)])
         }
-    }
-}
-
-extension AgentChatDestinations {
-    init(services: AppServices) {
-        let (host, machines) = (services.agentTabs.host, services.agentTabs.cloudMachines)
-        self.init(localTitle: WorkspaceVerbStrings.thisMac, peers: { try await host.chatPeers() }, cloud: {
-            await machines.list?() ?? .init(signedIn: false, loaded: false, machines: [])
-        })
     }
 }

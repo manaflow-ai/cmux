@@ -34,7 +34,7 @@ extension AddDeviceServices {
             newCloudMachine: { [weak services] in
                 _ = services?.registry.perform("newCloudMachine")
             },
-            copy: { CloudPresenter.copy($0) },
+            copy: { ActionPresenter.copy($0) },
             installTailscale: { if let url = URL(string: "https://tailscale.com/download/mac") { NSWorkspace.shared.openInBackground(url) } },
             // The default way (the pair code signed in, the line signed out), with no Labs switch.
             machineJoin: { [weak services] in
@@ -53,7 +53,7 @@ extension AddDeviceServices {
             // Signed in, the "Any machine" way hands off to Pair Another Machine (the invite code);
             // signed out it keeps the ticket line.
             pairAnotherMachine: { [weak services] in
-                guard let services, services.cloud.auth.isSignedIn else { return nil }
+                guard let services, services.account.auth.isSignedIn else { return nil }
                 return { [weak services] in _ = services?.registry.perform("server.pairAnotherMachine") }
             })
     }
@@ -64,14 +64,8 @@ extension DeviceDirectory {
         let cli = SSHService.bundledCLI?.onPlatform(of: services.environment.terminalEnvironment)
         return DeviceDirectory(run: { await cli?.json($0, label: "device") },
                                removePhone: { [weak services] in await services?.iphone.removePhone(id: $0) },
-                               setFullAccess: { [weak services] id, on in
-                                   guard let services, let environment = QuitAgents.environment(services),
-                                         let line = await AcpmuxPersonLine.open(environment) else { return false }
-                                   defer { line.close() }
-                                   // acpmux refuses an on from a connection that is not the person.
-                                   if on, !line.isPerson { return false }
-                                   return await line.call("_acpmux/pair_set", ["id": id, "fullAccess": on]) != nil
-                               },
+                               // Full access went through acpmux's person line: it waits for the agent engine port.
+                               setFullAccess: { _, _ in false },
                                // A removed peer's SSH machine leaves the sidebar too (HQ #4877 break 8).
                                peerRemoved: { [weak services] peer in await services?.ssh.forgetMachines(reachingPeer: peer) })
     }
@@ -84,8 +78,8 @@ extension DeviceDirectory {
 extension MachineJoinService {
     static func app(_ services: AppServices) -> MachineJoinService {
         let cli = SSHService.bundledCLI?.onPlatform(of: services.environment.terminalEnvironment)
-        let auth = services.cloud.auth
-        let identity = services.cloud.installIdentity
+        let auth = services.account.auth
+        let identity = services.account.installIdentity
         // A cmux access token for the active team: the platform's machine routes refuse the session's.
         let token: @Sendable () async -> String? = { @MainActor in await auth.machineRoutesToken(identity: identity) }
         // A signed-in hub command whose exit status is the whole answer (revoke, rotate, remove).

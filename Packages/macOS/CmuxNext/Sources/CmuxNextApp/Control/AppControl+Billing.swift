@@ -22,7 +22,7 @@ extension AppControl {
                 let params = call.params
                 let request: BillingCheckoutRequest
                 // The success page's "Open cmux" returns to this build, not classic `cmux://`.
-                let scheme = await MainActor.run { services.cloud.configuration.callbackScheme }
+                let scheme = await MainActor.run { services.account.configuration.callbackScheme }
                 do {
                     request = try BillingCheckoutRequest(plan: params["plan"]?.stringValue ?? "pro",
                                                          team: (params["teamId"] ?? params["team_id"])?.stringValue, scheme: scheme)
@@ -44,7 +44,7 @@ extension AppControl {
             ControlMethod.async("billing.portal") { call in
                 let params = call.params
                 let open = try Self.openRequest(params)
-                let base = await MainActor.run { services.cloud.configuration.authWebOrigin }
+                let base = await MainActor.run { services.account.configuration.authWebOrigin }
                 let team = (params["teamId"] ?? params["team_id"])?.stringValue
                 guard let url = base.billingPortal(team: team) else { throw ControlError(code: "bad_response", message: BillingStrings.badResponse) }
                 return .object(["url": .string(url.absoluteString)].merging(try await Self.openBillingPage(url, open, services)) { _, opened in opened })
@@ -72,7 +72,7 @@ extension AppControl {
         try await MainActor.run {
             if let refusal = ControlError.policyRefusal("billing.checkout", disabled: services.registry.disabledFeatures) { throw refusal }
             guard let client = services.accounts.billingClient else { throw ControlError(code: "unavailable", message: BillingStrings.unavailable) }
-            guard services.cloud.isSignedIn else { throw ControlError(code: "not_signed_in", message: BillingStrings.notSignedIn) }
+            guard services.account.isSignedIn else { throw ControlError(code: "not_signed_in", message: BillingStrings.notSignedIn) }
             return client
         }
     }

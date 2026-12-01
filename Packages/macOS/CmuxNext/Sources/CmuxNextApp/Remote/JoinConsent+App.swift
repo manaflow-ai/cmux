@@ -42,53 +42,13 @@ extension JoinConsentServices {
             },
             askShown: { UserDefaults.standard.bool(forKey: askShownKey) },
             markAskShown: { UserDefaults.standard.set(true, forKey: askShownKey) },
-            open: { [weak services] in
+            open: {
                 #if DEBUG
                 if fixtures.joinStatus != nil { return .line(fixtures.joinLine) }
                 #endif
-                return await JoinConsentPersonLine.open(services.flatMap(QuitAgents.environment))
+                return .failed(.notRunning(path: nil)) // the person line was acpmux's: it waits for the agent engine port
             })
     }
-}
-
-/// ``JoinConsentLine`` over the app's ``AcpmuxPersonLine``.
-@MainActor
-final class JoinConsentPersonLine: JoinConsentLine {
-    static let capability = "machine-consent-v1"
-    private let line: AcpmuxPersonLine
-
-    init(_ line: AcpmuxPersonLine) {
-        self.line = line
-    }
-
-    static func open(_ environment: AcpmuxEnvironment?) async -> JoinConsentOpen {
-        guard let environment else { return .failed(.notRunning(path: nil)) }
-        return switch await AcpmuxPersonLine.connectEnrolling(environment) {
-        case .success(let line): .line(JoinConsentPersonLine(line))
-        case .failure(.noSocket(let path)): .failed(.notRunning(path: path))
-        case .failure(.refused(let why)): .failed(.refused(why))
-        case .failure(.noAnswer): .failed(.noAnswer)
-        case .failure(.olderDaemon(let path)): .failed(.olderDaemon(path: path))
-        }
-    }
-    var isPerson: Bool { line.isPerson }
-    var supportsConsent: Bool { line.capabilities.contains(Self.capability) }
-    var notProven: JoinConsentUnread? { line.notPersonReason.map { .notProven(foreignPath: line.foreignPeerPath, why: $0.description) } }
-    var readError: String? { line.lastError }
-
-    func read() async -> JoinConsentRecord? {
-        (await line.call("_acpmux/machine_consent_get", [:])).flatMap(JoinConsentRecord.parse)
-    }
-
-    func set(_ surface: JoinConsentSurface, granted: Bool, ticket: JoinConsentGrantTicket?) async -> JoinConsentRecord? {
-        // SECURITY: a grant's ticket is checked on the line's queue, under the gate's lock, as it writes.
-        var gate: (@Sendable (() -> Void) -> Bool)?
-        if let ticket { gate = { @Sendable bytes in ticket.write(bytes) } }
-        return (await line.call("_acpmux/machine_consent_set", ["surface": surface.rawValue, "granted": granted], through: gate))
-            .flatMap(JoinConsentRecord.parse)
-    }
-
-    func close() { line.close() }
 }
 
 extension JoinConsentModel {

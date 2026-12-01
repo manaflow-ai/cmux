@@ -13,16 +13,11 @@ import CmuxNextWakeups
 // Launch work no first frame needs: AppDelegate starts it once the first window's
 // frame is committed (FirstFrameGate), so it never delays that frame (perf-launch-memory).
 extension AppServices {
-    /// Starts acpmux-backed feeds after the restored window's first frame. These observers do not
-    /// affect the initial layout, but constructing and priming them opens sockets and reads the
-    /// chat index on the launch path.
+    /// Starts the feeds after the restored window's first frame. These observers do not affect the
+    /// initial layout, but constructing and priming them reads files on the launch path.
     func startPostFrameFeeds() {
         guard let settings else { return }
-        // An attached daemon (`CMUX_NEXT_ACPMUX_ATTACH`) keeps its owner's chat settings.
-        let acpmux = QuitAgents.environment(self)
-        ChatSettingsPush.start(settings: settings, socketPath: acpmux?.isAttached == true ? nil : acpmux?.socketPath)
-        chatsFeed?.keepCurrent()
-        if let feed = chatsFeed { AgentPageChats.wire(agentTabs, to: feed, opener: chatsOpener) }
+        AgentPageChats.wire(agentTabs, services: self, opener: chatsOpener)
         NewTabPlacesFeed.wire(agentTabs, services: self)
         // The GitHub connection is deliberately off by default. Changes in
         // Settings apply to the one feed owner and never create a second
@@ -46,8 +41,6 @@ extension AppServices {
             BrowserDesignModeController.tempFiles.removeLeftovers(before: LaunchTimesRecorder.processStart)
         }
         DaemonClosedHistory.emptyAgentHomeTrash()
-        CloudMachineUpdates.start(self)
-        cloud.agentCredentials.resendOnNewLinks { [machines = self.machines] in machines.cloud.map { .init(machine: $0.machineID, handshake: CloudMachineUpdates.handshake($0, machines: machines)) } }
         autoArchive.start()
         workspaceHibernation.start()
         ssh.start()

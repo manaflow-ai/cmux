@@ -130,15 +130,16 @@ final class AppServices {
     /// Hibernates idle workspaces (plans/cmux-next/workspace-hibernation-DESIGN.md).
     private(set) lazy var workspaceHibernation = WorkspaceHibernation(host: self, keepAwake: WorkspaceKeepAwakeStore(defaults: .standard),
                                                                   deadline: DemandTimer(owner: "workspace-hibernation"), memoryPressure: memoryPressure, terminals: LocalTerminalFreeing(DaemonParkableTerminals(store: machines.local.store, connection: { [machines] in machines.local.connection })))
-    private(set) lazy var cloud: CloudService = CloudService(machines: machines, isDebugBuild: ControlService.isDebugBuild, mainWork: mainWork, work: work, loginKeychain: loginKeychain, authCaptureFixture: environment.authCaptureFixture, configuration: environment.cloudConfiguration)  // first read in init (no IUO)
+    /// The cmux account: sign-in and teams, the backend configuration, this Mac's install identity.
+    private(set) lazy var account = AccountService(work: work, loginKeychain: loginKeychain, isDebugBuild: ControlService.isDebugBuild,
+                                                   authCaptureFixture: environment.authCaptureFixture, configuration: environment.cloudConfiguration,
+                                                   daemonLink: machines.local.cloudAPILink)  // first read in init (no IUO)
     /// The feed: the daemon's feed client (`feed.*`) and the app's presence, GitHub setting and API calls.
     private(set) lazy var feed: FeedService = FeedService(
-        auth: cloud.auth, local: daemon, approvalHolds: cloud.approvalHolds,
+        auth: account.auth, local: daemon,
         appActive: { [weak self] in self?.appActiveSource() ?? false }
     )  // first read in init (no IUO)
-    /// The team's Cloud workspaces and chats (lane D): the Team section, `cmux cloud team-*`, links and the publisher.
-    private(set) lazy var cloudTeam = CloudTeamFeature(host: self)
-    private(set) lazy var wallpaperBadge = AccountWallpaperBadge(auth: cloud.auth, avatars: .shared) // a live wallpaper's badge: the signed-in account, on every window's and pane's backdrop
+    private(set) lazy var wallpaperBadge = AccountWallpaperBadge(auth: account.auth, avatars: .shared) // a live wallpaper's badge: the signed-in account, on every window's and pane's backdrop
     var showcase = ShowcaseState()
     /// SSH machines (Connect to Machine…); `serverReach`: paired servers' Chief sessions in the sidebar.
     private(set) lazy var ssh: SSHService = SSHService(machines: machines, bundleID: environment.launch.bundleID, mainWork: mainWork)  // first read in init (no IUO)
@@ -153,8 +154,6 @@ final class AppServices {
     let debugFixtures = DebugFixtures()
     /// One app's DEBUG capture fixtures: each set by its debug call, read where a Release build reads the live state.
     final class DebugFixtures {
-        /// `debug.cloud_machine_fixture`: the registry context holds `cloudWorkspace` (AppServices+Cloud).
-        var holdsCloudWorkspace = false
         /// `debug.add_device`: what Add Device shows (``AddDeviceServices/app(_:)``).
         var addDevice: DebugAddDevice.Listing?
         /// `debug.joined_machines`: the joined machines' calls in place of the CLI.
@@ -174,10 +173,8 @@ final class AppServices {
         #if DEBUG
         if let fixture = self.debugFixtures.joinedMachines { return fixture }
         #endif
-        return self.cloud.auth.isSignedIn ? MachineJoinService.app(self) : nil
-    }).following(account: { [weak self] in self?.cloud.auth.accountKey })
-    /// Signing in enrolls this Mac on the hub; signing out leaves only that join (acpmux does both).
-    private(set) lazy var signInEnroll = CloudSignInEnroll.overAcpmux(auth: cloud.auth, identity: cloud.installIdentity, buildTag: environment.tag, windows: chatsFeed?.windows) { [weak self] in self.flatMap(QuitAgents.environment) }
+        return self.account.auth.isSignedIn ? MachineJoinService.app(self) : nil
+    }).following(account: { [weak self] in self?.account.auth.accountKey })
     /// This Mac's join consent (Settings > Devices' switches, the one-time sheet): all labs.machineJoin still gates.
     private(set) lazy var joinConsent = JoinConsentModel.app(self)
     /// The app's latest key or mouse input and whether it was the person's (HID system), over the app's one
@@ -185,9 +182,7 @@ final class AppServices {
     let personInput = PersonInputLedger(sources: EventSourceProcesses())
     /// Process-wide widening-switch gate shared by every Settings window.
     let wideningGate = PageWideningGate()
-    /// Settings > Machines' "Dedicated agent machine" switch on each Cloud machine (acpmux vmHost).
-    private(set) lazy var cloudVmHost = CloudVmHostStore(api: cloud.machineAPI)
-    let machineHealth = MachineHealthStore(); let peerAutoCloud = PeerAutoCloudStore(); var hostsSidebar: HostsSidebar.Host { .init(rows: { [weak self] in self.map { MachineSectionRow.rows($0.machines, health: $0.machineHealth, joined: $0.joinedMachines, signedIn: $0.serverReach.signedIn.joinedByMachine) } ?? [] }, add: { [weak self] in _ = self?.registry.perform("device.add") }, openConnected: { [weak self] machine in _ = self?.registry.perform("workspace.newOnMachine", invocation: ActionInvocation(arguments: ["machine": .string(machine)])) }, openJoined: { [weak self] machine in guard let self else { return }; Task { await MachineRowActions.signedInDial(self).open(machine) } }, openOffline: { [weak self] machine in guard let self, let session = self.machines.sshSession(machine.id) else { return }; let context = AppActionContext(services: self); if machine.isConnecting { RemoteHandlers.showWhenConnected(session, context) } else { _ = self.registry.perform("remote.connect", invocation: ActionInvocation(target: ActionTargetRef(kind: .machine, id: session.machineID), arguments: ["destination": .string(session.host.destination.description)], origin: .user)) } }, joined: joinedMachines, enabled: { [weak self] in self?.settings?.snapshot.hostsSidebar == true }) }
+    let machineHealth = MachineHealthStore(); var hostsSidebar: HostsSidebar.Host { .init(rows: { [weak self] in self.map { MachineSectionRow.rows($0.machines, health: $0.machineHealth, joined: $0.joinedMachines, signedIn: $0.serverReach.signedIn.joinedByMachine) } ?? [] }, add: { [weak self] in _ = self?.registry.perform("device.add") }, openConnected: { [weak self] machine in _ = self?.registry.perform("workspace.newOnMachine", invocation: ActionInvocation(arguments: ["machine": .string(machine)])) }, openJoined: { [weak self] machine in guard let self else { return }; Task { await MachineRowActions.signedInDial(self).open(machine) } }, openOffline: { [weak self] machine in guard let self, let session = self.machines.sshSession(machine.id) else { return }; let context = AppActionContext(services: self); if machine.isConnecting { RemoteHandlers.showWhenConnected(session, context) } else { _ = self.registry.perform("remote.connect", invocation: ActionInvocation(target: ActionTargetRef(kind: .machine, id: session.machineID), arguments: ["destination": .string(session.host.destination.description)], origin: .user)) } }, joined: joinedMachines, enabled: { [weak self] in self?.settings?.snapshot.hostsSidebar == true }) }
     /// The process's one guard of the Keychain UI switch: every store of cmux's own Keychain items gets this one.
     let loginKeychain = LoginKeychain()
     /// iPhone connections for the cmux-next iPhone app (cmux-next-ios, Settings > Mobile).
@@ -210,7 +205,7 @@ final class AppServices {
                                                                  activeWindow: { [weak self] in self?.windows.active?.window })
     private(set) lazy var updateSheet: UpdateSheetController = UpdateSheetController(source: UpdateSheetModel(service: updater, openLink: { LinkRouter.shared.open($0) }))  // first read in init (no IUO)
     /// cmux.json controller; set by `AppDelegate` once it starts. Agent tabs made before it (by launch's action bindings) follow it from here.
-    var settings: SettingsController? { didSet { if let settings, settings !== oldValue { onboarding.followImportSetting(settings); madeAgentTabs?.follow(settings); browserHost?.follow(settings); AppLanguageApplier(defaults: .standard, language: machines.local.languagePacks.appLanguage).follow(settings); cloud.hostReplica.follow(settings, local: machines.local, account: { [cloud] in cloud.auth.isSignedIn && cloud.mayCallCloud && !cloud.policyDisabled ? cloud.auth.user?.id : nil }) } } }
+    var settings: SettingsController? { didSet { if let settings, settings !== oldValue { onboarding.followImportSetting(settings); madeAgentTabs?.follow(settings); browserHost?.follow(settings); AppLanguageApplier(defaults: .standard, language: machines.local.languagePacks.appLanguage).follow(settings) } } }
     /// Writes the palette shortcut recorder's edits (the recorder holds it weakly).
     var paletteShortcutEditor: PaletteShortcutEditor?
     /// Where Chromium comes from: embedded, or downloaded on first use (bundle-size-DESIGN.md section 6).
@@ -278,10 +273,6 @@ final class AppServices {
     private(set) lazy var history = HistoryService(services: self)
     /// `cmux://history`: opens the page and serves its data.
     private(set) lazy var historyPage = HistoryPageService(services: self)
-    /// The cmux sign-in lent to acpmux for GitHub App tokens (CmuxNextHomeEngine GitHubAppLease).
-    private(set) lazy var githubAppLease = GitHubAppLease(identity: cloud.installIdentity,
-                                                          apiBaseURL: cloud.configuration.ownerAPIBaseURL(),
-                                                          environment: { [weak self] in self.flatMap(QuitAgents.environment) })
     /// Where agent cursors draw (plans/cmux-next/agent-cursor.md section 3).
     private(set) lazy var agentCursorVisibility = AgentCursorWiring.makeVisibility(services: self)
     /// What agent cursor tags say and where a click on one goes.
@@ -468,8 +459,7 @@ final class AppServices {
     let chiefSidebarPictures = ChiefSidebarPictures(), chiefSidePanel = ChiefSidePanel()  // the sidebar Chief item's picture, one per upload; Chief in Side Panel
     /// The chat the Chief pet (the floating mini) stands for: the Chief, or one Show in Mini picked.
     private(set) lazy var chiefPetMini = ChiefPetMini(uploads: chiefAvatarUploads, localHost: { [weak self] in self?.agentTabs.localHost },
-                                                      settings: { [weak self] in self?.settings }, pet: { [weak self] in self?.notifications.chiefPet },
-                                                      acpmux: QuitAgents.environment(self))
+                                                      settings: { [weak self] in self?.settings }, pet: { [weak self] in self?.notifications.chiefPet })
 
     /// The picture Chief `chief` (a participant id; nil: the default Chief) wears where it has no avatar
     /// of its own: its worn upload's first frame, else the character it picked, else nil (its monogram).
@@ -504,13 +494,10 @@ final class AppServices {
     private(set) lazy var imessage = AgentPaneIMessageConnector(host: self)
     /// Provider sign-ins and CodeRouter accounts (Settings > Accounts, onboarding).
     private(set) lazy var accounts = AccountsService(services: self)
-    /// Agent harness profiles (Settings > Agents, `agent.harness.*`), through acpmux.
-    private(set) lazy var agentHarnesses = AgentHarnessCenter(services: self)
-    /// Every harness's icon (user 12922) for the tab strip and sidebar, and their drawings.
-    let harnessIcons: HarnessIconBook
+    /// The harness icons' drawings (user 12922) for the tab strip and sidebar.
     let harnessIconArtwork = HarnessIconArtwork()
     /// The drawn harness icons the tab strip and sidebar mappings take.
-    var harnessIconLookup: HarnessIconLookup { harnessIconArtwork.lookup(for: harnessIcons.icons) }
+    var harnessIconLookup: HarnessIconLookup { harnessIconArtwork.lookup(for: .none) }
     /// Links, files and services macOS hands cmux (default browser, ssh:, scripts).
     private(set) lazy var externalOpen = ExternalOpenController(services: self)
     /// The `cmux://session/<id>` question before a link opens a new agent tab.
@@ -545,14 +532,8 @@ final class AppServices {
     var borderObservation: Task<Void, Never>?
     /// Repaints when the glass mode pages draw changes (`observeGlass`).
     var glassWatch: GlassModeWatch?
-    /// `appearance.agentSignature`: every window's sidebar dot glyphs, asked of this app's acpmux only while on.
-    private(set) lazy var agentSignatures = SidebarAgentSignatures(
-        socket: { [weak self] in self.flatMap(QuitAgents.environment)?.socketPath }
-    ) { try await AgentActivityLineConnection.oneShot(path: $0, send: $1, deadline: .seconds(10)) }  // timeout: a miss only keeps the old dot glyphs
     /// Posts this launch's installed-update Feed card once (`UpdateFeedPosting.follow`).
     var updateFeedObservation: Task<Void, Never>?
-    /// Reads the plan again a few times after a return from the payment page (`paidPlanReturned`).
-    let paidPlanReread = DemandTimer(owner: "AppServices.paidPlanReread")
     /// One marked-tab list for the palette and every agent page.
     let attentionTabs = AgentPaneAttentionTabs()
     /// Keeps Needs you's marked tabs and Go to What Needs Me current (`AttentionTabsWatch`).
@@ -570,19 +551,15 @@ final class AppServices {
     let windowHints = WindowHintController()
     /// Browser profiles: records, the new-tab cascade, each tab's store.
     private(set) lazy var browserProfiles = BrowserProfileService(services: self)
-    /// The app's daemon update (its one queue and board) and what it knows of its local acpmux daemons.
-    let daemonUpdates = DaemonUpdates(), acpmuxDaemons = AcpmuxLocalDaemons()
-    /// Agent chat tabs and their shared acpmux host (New Agent Chat).
+    /// Agent chat tabs and their shared agent host (New Agent Chat).
     private(set) lazy var agentTabs = AgentTabStore.wired(to: self)
     /// Which agent chat opened each file, for viewer quotes (viewer-comments-DESIGN.md).
     private(set) lazy var chatQuoteOpeners = ChatQuoteOpeners()
     /// This Mac's acpmux session lanes: the turn-state watch writes them, readers look a session up by id.
     let agentLanes = AgentLaneStore.shared
-    /// The device-wide Chats index (nil without acpmux), watched once for every window.
-    private(set) lazy var chatsFeed: ChatsFeed? = ChatsFeed.started(for: self)
     /// Shared Open Chat path for sidebar clicks and palette Return.
     private(set) lazy var chatsOpener = ChatsOpenCoordinator(services: self)
-    /// `agentTabs` once made: a tab close releases its view without starting acpmux.
+    /// `agentTabs` once made: a tab close releases its view without starting the agent host.
     var madeAgentTabs: AgentTabStore?
     let paneOwedWork = AgentPaneOwedWork()  // work a chat owes until someone sees a pane of it (the diff warm of a turn's end)
     /// Quick Agent Chat's floating composer (`palette.quickAgentChat`).
@@ -606,9 +583,8 @@ final class AppServices {
     let work: BackgroundWork
     /// The bundled `cmux` (`<Resources>/bin/cmux`): asking for it makes no file call on the main thread.
     let bundledCLI: BundledExecutable
-    /// The last quit's agent pages and chat composers, read off the main thread since the launch began, and
-    /// this app's peer-route approver key (``PeerApprovalsApp/approver()``, made at launch; nil in tests).
-    let launchImages: AgentPaneLaunchImages, relaunchWake: AgentPaneRelaunchWake, peerApprover: AgentPanePeerApprover?
+    /// The last quit's agent pages and chat composers, read off the main thread since the launch began.
+    let launchImages: AgentPaneLaunchImages, relaunchWake: AgentPaneRelaunchWake
     /// The agent panes' state files (unsent drafts, scroll places): one writer per file; quit waits for them.
     let agentPaneStateFiles: AgentPaneStateFiles
     /// The state files a quit's deadline ended before they saved, told at the next launch.
@@ -625,8 +601,6 @@ final class AppServices {
     private(set) var browserHost: AppBrowserHost?
     /// Remote-terminal tabs: mount, placeholder, snapshot, moves.
     private(set) lazy var remoteTerminals: RemoteTerminalService = RemoteTerminalService(services: self)  // first read in init (no IUO)
-    /// Cross-build session discovery and acknowledge-then-close handoff.
-    private(set) lazy var sessionTransfer = SessionTransferService(services: self)
     /// - Parameter launchReveal: The launch load-in the windows' sidebars
     ///   hold for; the app-wide one by default.
     /// - Parameter work: the app's one set of blocking-work lanes (task traits, PATTERNS P14); a default
@@ -636,12 +610,12 @@ final class AppServices {
     init(environment: AppEnvironment, keyWindowSource: @escaping @MainActor () -> NSWindow?, appActiveSource: @escaping @MainActor () -> Bool, heldKeyReplay: @escaping HeldKeyReplay,
          launchReveal: LaunchReveal = .shared, agentPaneEnvironment: [String: String]? = nil,
          work: BackgroundWork = BackgroundWork(), mainWork: MainWorkScheduler = MainWorkScheduler(budget: MainFrameBudget()),
-         launchImages: AgentPaneLaunchImages = AgentPaneLaunchImages(directory: nil), relaunchWake: AgentPaneRelaunchWake = AgentPaneRelaunchWake(file: nil), peerApprover: AgentPanePeerApprover? = nil,
+         launchImages: AgentPaneLaunchImages = AgentPaneLaunchImages(directory: nil), relaunchWake: AgentPaneRelaunchWake = AgentPaneRelaunchWake(file: nil),
          agentPaneStateFiles: AgentPaneStateFiles = AgentPaneStateFiles(), newTabPlaceSource: @escaping @MainActor (WorkspaceModel) -> NewTabPlaces.Source = { NewTabPlaces.Source($0) }) {
         self.work = work
         bundledCLI = BundledExecutable.cli(resources: Bundle.main.resourceURL, work: work)
         (iphone, browserStores) = (IPhoneHostService(loginKeychain: loginKeychain, appearance: ThemeScope.app), .application(loginKeychain: loginKeychain))
-        (self.launchImages, self.relaunchWake, self.keyWindowSource, self.appActiveSource, self.peerApprover, self.heldKeyReplay) = (launchImages, relaunchWake, keyWindowSource, appActiveSource, peerApprover, heldKeyReplay)
+        (self.launchImages, self.relaunchWake, self.keyWindowSource, self.appActiveSource, self.heldKeyReplay) = (launchImages, relaunchWake, keyWindowSource, appActiveSource, heldKeyReplay)
         (self.agentPaneStateFiles, self.newTabPlaces) = (agentPaneStateFiles, NewTabPlacesKept(home: NSHomeDirectory(), source: newTabPlaceSource))
         agentPaneStateLoss = AgentPaneStateLoss(directory: environment.sidebarSnapshotFile?.url.deletingLastPathComponent())
         actionBudget = ActionBudgetMonitor(board: mainWork.budget.board)
@@ -658,8 +632,6 @@ final class AppServices {
         daemon.installRecovery()
         self.launchReveal = launchReveal
         sidebarSnapshots = SidebarSnapshotStore(file: environment.sidebarSnapshotFile)
-        // The last quit's chat tab titles and icons (KeptChatFaces), laid in before the first window; the book draws the icons until acpmux answers.
-        harnessIcons = HarnessIconBook(work: work, build: environment.build, mock: environment.showcase, kept: KeptChatFacesFile.launch(beside: environment.sidebarSnapshotFile?.url).icons)
         let contextMenus = BrowserContextMenuBuilder.shared
         self.contextMenus = contextMenus
         popups = BrowserPopupWindows(contextMenus: contextMenus, activeLook: activeLook)
@@ -667,9 +639,9 @@ final class AppServices {
         // After the run marker's handlers: Sentry calls them after its report.
         crashReporting = AppCrashReporting(environment: environment)
         DebugTimings.markLaunch("services.crash_reporting")
-        machines = MachineRegistry(local: daemon, updates: daemonUpdates.board)
+        machines = MachineRegistry(local: daemon)
         machines.isFeatureDisabled = { [registry] in registry.disabledFeatures.contains($0) }
-        _ = cloud  // built here, as before
+        _ = account  // built here, as before
         _ = feed  // built here, as before
         _ = ssh  // built here, as before
         BrowserLifecycleTrace.shared.configure { tab, event in  // the first page painted: the relaunch bench's (b)
@@ -976,36 +948,8 @@ final class AppServices {
 extension AppServices {
     /// The upgrade path every paywall takes: cmux.com Checkout as the signed-in account, returning to this build.
     func paidPlanUpgrade() -> PaidPlanUpgrade {
-        let client = cloud.isSignedIn ? accounts.billingClient : nil
+        let client = account.isSignedIn ? accounts.billingClient : nil
         return PaidPlanUpgrade(checkout: client.map(PaidPlanUpgrade.cmuxComCheckout), open: { LinkRouter.shared.open($0) },
-                               scheme: cloud.configuration.callbackScheme, onboarding: PaidPlanOnboarding(defaults: .standard), pricing: StaticURL.pricing.url, web: cloud.configuration.authWebOrigin)
-    }
-
-    /// The welcome card for a plan the Cloud list read (shown once, after an upgrade).
-    func paidPlanObserved(_ planID: String?) {
-        PaidPlanWelcome(onboarding: PaidPlanOnboarding(defaults: .standard), account: { [weak self] in self?.cloud.auth.user?.id },
-                        ask: { [weak self] in await self?.machineAsks.ask($0, detail: $1, symbol: "sparkles", yes: $2, no: $3) ?? false },
-                        startCloudWorkspace: { [weak self] in _ = self?.registry.perform("newCloudWorkspace") }).planObserved(planID)
-    }
-
-    /// Back in the app while an upgrade waits for its payment: read the plan again (AppDelegate's activation loop).
-    ///
-    /// The payment can land after the person is back, and nothing else reads the plan until the next activation: so
-    /// the plan is read again on ``PaidPlanOnboarding/rereadAfter``, until it turns paid (which ends the wait) or
-    /// the list runs out.
-    func paidPlanReturned() async {
-        guard PaidPlanOnboarding(defaults: .standard).hasPending else { return }
-        await cloud.refresh()
-        paidPlanRereadNext(PaidPlanOnboarding.rereadAfter[...])
-    }
-
-    /// One plan read per wait left, each on the timer (a newer return to the app replaces the run).
-    private func paidPlanRereadNext(_ waits: ArraySlice<Duration>) {
-        guard let wait = waits.first else { return paidPlanReread.cancel() }
-        paidPlanReread.schedule(after: wait) { @MainActor [weak self] in
-            guard let self, PaidPlanOnboarding(defaults: .standard).hasPending else { return }
-            await self.cloud.refresh()
-            self.paidPlanRereadNext(waits.dropFirst())
-        }
+                               scheme: account.configuration.callbackScheme, onboarding: PaidPlanOnboarding(defaults: .standard), pricing: StaticURL.pricing.url, web: account.configuration.authWebOrigin)
     }
 }

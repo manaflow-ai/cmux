@@ -57,85 +57,22 @@ extension AgentHandlers {
         })
     }
 
-    /// Resolve the host from the composer's inventory before creating any tab. This is one
-    /// action path for CLI, MCP and the palette, including unknown/offline rejection.
+    /// New Agent Chat on a host (`host`): this Mac is the only host a chat opens on; other Macs and
+    /// Cloud machines left with the acpmux engine. One action path for CLI, MCP and the palette.
     static func openOnHost(_ invocation: ActionInvocation, context: AppActionContext) -> Bool {
         guard let raw = invocation["host"] else { return false }
         guard let wanted = raw.targetValue?.id ?? raw.stringValue, !wanted.isEmpty else {
             context.refuse(WorkspaceVerbStrings.noMachine)
             return true
         }
-        let destinations = AgentChatDestinations(services: context.services)
-        let capturedByCaller = context.registry.isCapturingWork
-        let task = Task { @MainActor () -> Result<[String: ActionResultValue], ActionWorkFailure> in
-            let result = await createOnHost(wanted, invocation: invocation, destinations: destinations, context: context)
-            if !capturedByCaller, case .failure(let failure) = result { context.registry.refuse(failure: failure) }
-            return result
-        }
-        context.registry.track(result: task)
-        return true
-    }
-
-    static func createOnHost(_ wanted: String, invocation: ActionInvocation, destinations: AgentChatDestinations,
-                             context: AppActionContext) async -> Result<[String: ActionResultValue], ActionWorkFailure> {
-        // Only the canonical local id is unambiguous without inventory. A peer id can equal
-        // this Mac's display title, so title aliases still use the full catalog's precedence.
-        let destination: AgentChatDestinations.Destination
-        if wanted == destinations.local.id {
-            destination = destinations.local
-        } else {
-            let rows = await destinations.load(for: wanted)
-            guard let remote = AgentChatDestinations.resolve(wanted, in: rows) else {
-                return .failure(ActionWorkFailure(refusal: .notFound, reason: WorkspaceVerbStrings.noMachine))
-            }
-            destination = remote
-        }
-        // The plan is cmux-window-rules `chat::agent::host_plan`: a peer needs no cmux workspace daemon, so its tab stays
-        // in the requested local pane while the Environment picker's chat.new path starts it on the peer.
-        let route: WindowRules.ChatHostRoute = switch destination.route {
-        case .local: .local
-        case .peer(let peer): .peer(peer)
-        case .cloud(let id): .cloud(id)
-        case .pending: .pending
-        }
-        let targetLocal = invocation.target.map { AgentChatPlacement.resolve($0, services: context.services)?.daemon.isLocal == true } ?? false
-        let facts = WindowRules.ChatHostFacts(route: route, ready: destination.opens, cancelled: Task.isCancelled,
-                                              targeted: invocation.target != nil, targetLocal: targetLocal,
-                                              activeLocal: context.services.activeDaemon.isLocal)
-        guard let plan = WindowRules().chatHostPlan(facts) else {
-            return .failure(ActionWorkFailure(refusal: .unavailable, reason: WorkspaceVerbStrings.noMachine))
+        guard wanted == "local" || wanted == MachineRegistry.localID else {
+            context.registry.refuse(failure: ActionWorkFailure(refusal: .notFound, reason: WorkspaceVerbStrings.noMachine))
+            return true
         }
         var routed = invocation
-        if let host = plan.host { routed.arguments["host"] = .string(host) }
-        switch plan.open {
-        case .refuse("cancelled"): return .failure(ActionWorkFailure(WorkspaceVerbStrings.machineNotConnected))
-        case .refuse("notReady"): return .failure(ActionWorkFailure(refusal: .unavailable, reason: WorkspaceVerbStrings.machineNotConnected))
-        case .refuse: return .failure(ActionWorkFailure(refusal: .unavailable, reason: WorkspaceVerbStrings.noMachine))
-        case .localPlacement: return await AgentChatPlacement.openLocalChat(routed, context: context)
-        case .cloud, .local: break
-        }
-        // Capture child work synchronously inside this task, then await it here. The outer
-        // CLI/MCP run must not answer before tab creation or lose the new tab's result fields.
-        var failure: ActionWorkFailure?
-        let captured = context.registry.capturingRun {
-            let refused = context.registry.capturingRefusal {
-                if case .cloud(let id) = plan.open { openCloudChat(routed, machine: id, context: context) }
-                else { openLocalChat(routed, context: context) }
-            }
-            if let refused { failure = ActionWorkFailure(refusal: .unavailable, reason: refused) }
-        }
-        if let failure { return .failure(failure) }
-        for work in captured.work {
-            if let failure = await work.value { return .failure(failure) }
-        }
-        var fields: [String: ActionResultValue] = [:]
-        for result in captured.results {
-            switch await result.value {
-            case .success(let value): fields.merge(value, uniquingKeysWith: { _, new in new })
-            case .failure(let error): return .failure(error)
-            }
-        }
-        return .success(fields)
+        routed.arguments["host"] = nil
+        openLocalChat(routed, context: context)
+        return true
     }
 
     static func openLocalChat(_ invocation: ActionInvocation, context: AppActionContext) {
@@ -145,54 +82,6 @@ extension AgentHandlers {
         withAgentPane(invocation, context: context, seed: seed(for: invocation)) { pane in
             openNewAgentChat(in: pane, invocation: invocation, context: context)
         }
-    }
-
-    private static func openCloudChat(_ invocation: ActionInvocation, machine: String,
-                                      context: AppActionContext) {
-        let services = context.services
-        let task: ActionResultWork = Task { @MainActor in
-            do {
-                guard services.cloud.isSignedIn, services.cloud.hasLoadedCurrentMachines,
-                      let session = services.machines.session(machine) else {
-                    return .failure(ActionWorkFailure(WorkspaceVerbStrings.machineNotConnected))
-                }
-                let account = services.cloud.account
-                await session.refreshIfMaybePaused() // the idle auto-pause may have parked it behind the app's record
-                if session.daemon.connection == nil { session.machine.status == .paused ? session.attach(origin: CloudHandlers.connectOrigin(for: invocation)) : session.connect(origin: CloudHandlers.connectOrigin(for: invocation)) }
-                let connected = await session.linkUp(within: CloudStartSession.connectWait) // ends on a refused link, which says why below
-                guard connected, session.resumeFailure == nil, services.cloud.account == account,
-                      services.cloud.isSignedIn, services.cloud.hasLoadedCurrentMachines,
-                      services.machines.session(machine) === session else {
-                    return .failure(ActionWorkFailure(WorkspaceVerbStrings.machineNotConnected))
-                }
-                if session.linkRefusal.refused, let ended = session.linkEnded { return .failure(ActionWorkFailure(ended)) }
-                let anchor: (id: String, pane: PaneModel)
-                if let target = invocation.target {
-                    guard let placement = AgentChatPlacement.resolve(target, services: services),
-                          placement.daemon.machineID == session.daemon.machineID else {
-                        return .failure(ActionWorkFailure(WorkspaceVerbStrings.noMachine))
-                    }
-                    anchor = (placement.workspace.id, placement.pane)
-                } else if let placement = AgentChatPlacement.destination(on: session.daemon, services: services) {
-                    anchor = (placement.workspace.id, placement.pane)
-                } else {
-                    let first = try await CloudHandlers.terminalAnchor(on: session, context)
-                    anchor = (first.id, first.pane)
-                }
-                guard let workspace = session.daemon.store.workspace(id: anchor.id) else {
-                    return .failure(ActionWorkFailure(WorkspaceVerbStrings.machineNotConnected))
-                }
-                let placement = AgentChatPlacement(pane: anchor.pane, workspace: workspace, daemon: session.daemon)
-                return await placement.openChat(invocation, peer: nil, context: context)
-            } catch let failure as ActionFailure {
-                return .failure(ActionWorkFailure(failure.message))
-            } catch let failure as AgentTabRefusal {
-                return .failure(ActionWorkFailure(failure.message))
-            } catch is CancellationError {
-                return .failure(ActionWorkFailure(WorkspaceVerbStrings.machineNotConnected))
-            } catch { services.daemon.logger.error("new-conversation-tab (agent, cloud) failed: \(String(describing: error), privacy: .public)"); return .failure(ActionWorkFailure(RefusalStrings.agentTabCreateFailed)) }
-        }
-        context.registry.track(result: task)
     }
 
     /// New Agent Chat that a script or agent aims at a pane or a workspace (the CLI, MCP; #23016),
@@ -242,17 +131,17 @@ extension AgentHandlers {
     }
 
     /// A new workspace in the active window with the chat as its only tab, when that window shows a top page (its panes never mount for a
-    /// chat), or for a person's New Cloud Chat (`cloud`, cmux#45947): this Mac's, its row the Cloud chat's from the click, taken on its machine.
-    static func openChatWorkspace(_ invocation: ActionInvocation, context: AppActionContext, seed source: AgentPaneSeedSource, cloud: Bool = false) -> Bool {
+    /// chat).
+    static func openChatWorkspace(_ invocation: ActionInvocation, context: AppActionContext, seed source: AgentPaneSeedSource) -> Bool {
         let services = context.services
-        let daemon = cloud ? services.machines.local : services.activeDaemon
+        let daemon = services.activeDaemon
         guard let windowID = context.activeWindow?.state.id, services.agentTabs.canHost(on: daemon) else { return false }
         context.registry.track(Task { @MainActor in
             let seed = await source.peek() ?? AgentPaneSeed()
             var spawn = WorkspaceSpawn(cwd: seed.cwd)
             spawn.firstChat = seed
             do {
-                let id = try await services.windows.createWorkspace(spawn, on: daemon, into: windowID); if cloud { services.cloudStartTitles.beginWorkspace(id) }
+                _ = try await services.windows.createWorkspace(spawn, on: daemon, into: windowID)
                 return nil
             } catch {
                 daemon.logger.error("agent chat workspace over a top page failed: \(String(describing: error), privacy: .public)")

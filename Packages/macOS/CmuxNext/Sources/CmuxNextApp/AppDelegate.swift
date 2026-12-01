@@ -160,7 +160,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DebugTimings.markLaunch("dfl.theme")
         let services = AppServices(environment: environment, keyWindowSource: { NSApp.keyWindow }, appActiveSource: { NSApp.isActive },
                                    heldKeyReplay: { event, _, _ in NSApp.sendEvent(event) }, work: launchReads.work, mainWork: mainWork,
-                                   launchImages: launchReads.images, relaunchWake: launchReads.wake, peerApprover: PeerApprovalsApp.approver())
+                                   launchImages: launchReads.images, relaunchWake: launchReads.wake)
         AppProcessRoot.shared.adopt(services)
         self.services = services; services.launchReveal.pages.bind(firstFrame) { DebugTimings.markLaunch($0) } // no page view before the first frame (startup-tti)
         services.home.ensure.ensuresAtLaunch = true // before the restore asks: the launch waits for Home, which may start after the first frame
@@ -292,11 +292,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                                    profiles: services.browserStores.offTheRecord, signInCallbacks: services.signInCallbacks,
                                                    contextMenus: services.contextMenus, activeLook: services.activeLook)
         // The same panel opens Connect GitHub's pages over the app's window; the app finishes GitHub's return itself, and Add project's palette steps back when it ends (cmux#55104).
-        webAuthHandler = GitHubInstallSheet.install(opener: webAuthWindows, auth: services.cloud.auth); webAuthWindows.onSessionEnded = { [weak palette = services.palette] in palette?.stepBackIfAside() }; DebugTimings.markLaunch("dfl.web_auth")
+        webAuthHandler = GitHubInstallSheet.install(opener: webAuthWindows, auth: services.account.auth); webAuthWindows.onSessionEnded = { [weak palette = services.palette] in palette?.stepBackIfAside() }; DebugTimings.markLaunch("dfl.web_auth")
         NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleURLEvent(_:reply:)),
                                                      forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
         // A cmux tab's return to this app (GitHub's completion, the sign-in callback): same route, no prompt, its tab closes.
-        let ownLinks = BrowserExternalApps.shared, auth = services.cloud.auth
+        let ownLinks = BrowserExternalApps.shared, auth = services.account.auth
         ownLinks.openOwnURL = { [weak self] in self?.routeOpenedURL($0) }
         ownLinks.isOwnHandoff = { auth.isAppHandoff($0) }
         ownLinks.closesHandoffTab = SignInPage.startedFlow
@@ -312,7 +312,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Work the launch window does not draw: one step per main turn after the first frame (Chromium's crash-loop border and
         // the glass look too). Cloud then Home in one turn (the front may be Home's Chief; apart, Home waited ~180 ms behind Chromium's start); the rest after the front chat drew.
         let stop: @MainActor () -> Bool = { [weak services] in services?.windows.isTerminating ?? true }, mark: @MainActor @Sendable (String) -> Void = { DebugTimings.markLaunch($0) }
-        firstFrame.afterOpen(stop: stop, [{ [weak self, weak services] in mark("after_open.cloud_start"); self?.cloudContext = services?.startCloud(); mark("after_open.cloud_done"); mark("after_open.home_start"); services?.home.start(); mark("after_open.home_done") }])
+        firstFrame.afterOpen(stop: stop, [{ [weak self, weak services] in mark("after_open.cloud_start"); self?.cloudContext = services?.startAccount(); mark("after_open.cloud_done"); mark("after_open.home_start"); services?.home.start(); mark("after_open.home_done") }])
         // The menu bar is built after the first frame (next-launch-instant); its readers are nil-safe (TerminalKeyEquivalent, DebugKey).
         firstFrame.afterOpen(stop: stop, mark: mark, ["menu": { [weak services] in if let services { NSApp.mainMenu = MainMenu.make(registry: services.registry, customizations: CustomizationsMenu.item(registry: services.registry,
             settings: { [weak services] in services?.settings }, openAll: { [weak services] in try? services?.settingsWindow.show(section: nil, route: SettingsDeepLink.customizeRoute) })) } },
@@ -322,7 +322,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             "binding_checks": { [weak services, logger] in if let services { HandlerCoverage.verify(services.registry); services.registry.logBindingProblems()
                 logger.info("unbound catalog actions: \(services.registry.unboundActionIDs().count)") } }])
         FrontChatPaintGate.make(after: firstFrame).afterOpen(stop: stop, mark: mark, [
-            "harness_icons": { [weak services] in services?.harnessIcons.start() },
             "bookmarks": { [weak services] in if let services { services.bookmarks.start(directory: profilesDirectory, importStore: services.onboarding.importStore) } },
             "history": { [weak services] in services?.history.start(supportDirectory: profilesDirectory.deletingLastPathComponent()) },
             "borders_glass": { [weak services] in services?.observeBorders(); services?.observeGlass() },
@@ -354,7 +353,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let registry = services.registry
         let settings = SettingsController(writer: SettingsEditSender(services.daemon.settingsFile.edit(json:file:)), registry: registry, fileURL: launch.fileURL, launch: launch, resolveThemeSlots: { [daemon = services.daemon] in await daemon.resolveThemeSlots(name: $0, text: $1) }) // the home daemon writes the file and resolves theme slots
         settings.applyManagedFeaturesNow()
-        ManagedPolicyBridge(settings: settings, updater: services.updater, auth: services.cloud.auth).start()
+        ManagedPolicyBridge(settings: settings, updater: services.updater, auth: services.account.auth).start()
         self.settings = settings
         services.settings = settings
         services.onboarding.classicFolderDefaults = .standard
@@ -397,9 +396,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppProcessRoot.shared.hangReports?.start(settings: settings, asks: services.machineAsks, isFirstLaunch: OnboardingWindowPresenter.isFirstLaunch(), firstWindow: { [firstFrame] in await firstFrame.opened() })
         AnonymousTelemetryConsent.install(on: settings) // after hang reports: `app.sendAnonymousTelemetry` writes reach the app's preference
         firstFrame.whenOpen { [weak services] in services.map { KeepAwakeService.shared.start(settings: settings, store: $0.daemon.store, menuBar: $0.menuBarExtra) } } // its per-workspace feed: after the first frame
-        let acpmux = QuitAgents.environment(services)
-        AgentPageChats.wirePager(services.agentTabs, environment: acpmux, opener: services.chatsOpener)
-        AgentPageChats.wireSandbox(services.agentTabs, services: services)
         NewTabClosed.wire(services.agentTabs, services: services)
         // An untagged toast in an agent's, a script's or the CLI's run is a background notice: the log, not a toast.
         CmuxToastCenter.shared.causeOfUntagged = { ActionRunScope.isPersonsAction() ? .person : .background }
@@ -415,16 +411,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             for await _ in NotificationCenter.default.notifications(named: NSApplication.didBecomeActiveNotification) {
                 settings?.managedPreferencesMayHaveChanged()
                 services?.windows.enterRestoredFullScreens()
-                await services?.paidPlanReturned() // an upgrade's payment page sends the person back here
-                await services?.joinConsent.refresh() // a consent refusal acpmux recorded meanwhile; reads nothing with Labs off
-                if let services { CloudStartChat.warmSpare(services) } // intent, never awaited: the next activation runs at once
+                await services?.joinConsent.refresh() // a consent refusal recorded meanwhile; reads nothing with Labs off
             }
         }
         services.configActions.start(settings: settings)
         services.projectActions.start()
         services.personInput.start(); services.cache.cef.personInput = { [ledger = services.personInput] in ledger.isPerson($0) }
         services.joinConsent.follow(settings: settings)
-        if !environment.noActivate { services.signInEnroll.follow() } // an agent-launched build enrolls no machine
         // Agent-launched builds never take system-wide keys from the person's app, nor a menu bar item.
         if !environment.noActivate { services.globalHotKeys.start(); services.menuBarExtra.follow(settings, background: services.background) }
         services.cache.browserTabs.preference.follow(settings)
@@ -484,7 +477,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 ])
                 #endif
                 DebugBrowserExternal.register(on: control.service?.router, services: services)
-                DebugCloudMove.register(on: control.service?.router, services: services)
                 DebugTerminalLinks.register(on: control.service?.router, services: services)
                 if let router = control.service?.router {
                     // The passkey hand-off: an agent's request waits for the person's banner click.
@@ -561,7 +553,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let services else { return }
         // Something the user opened with cmux: an update relaunch's startup ends, so it can come forward.
         services.input.endRelaunchBehind("external open")
-        let auth = services.cloud.auth // GitHub's install redirect handed back here: the app finishes it itself (#46018)
+        let auth = services.account.auth // GitHub's install redirect handed back here: the app finishes it itself (#46018)
         guard !SlackConnectedLink.handle(url, scheme: services.linkScheme, show: { try? services.settingsWindow.show(section: .accounts, route: $0) }), !services.accounts.github.finishCompletion(url, auth: auth), OpenedURLRouting(isAuthCallback: { auth.isCallback($0) }, open: { services.externalOpen.open($0) }).route(url) == .auth else { return }
         Task { if await auth.callbackFailed(url) { try? services.settingsWindow.show(section: .accounts) } }
     }
@@ -575,6 +567,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // The release push's socket closes and nothing reconnects (ReleasePushListener).
         services?.updater.stopReleasePush()
         services?.agentTabs.pageChats.stopNotices()
+        AgentTabPaneSource.terminateForAppExit() // the engine sidecar: SIGTERM now; it also ends when its parent does
         AppProcessRoot.shared.hangReports?.applicationWillTerminate()
         services?.viewers.diffPages.terminate()
         services?.viewers.markdownPages.terminate()
@@ -584,8 +577,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         services?.home.applicationWillTerminate()
         services?.vscodeServeWeb.terminateForAppExit()
         cloudContext?.cancel()
-        services?.cloud.stop()
-        for session in services.map({ Array($0.machines.cloud) }) ?? [] { session.disconnect() }
+        services?.account.stop()
         services?.ssh.stop()
         services?.serverReach.stop()
         control.stop()

@@ -68,7 +68,7 @@ enum DaemonClosedHistory {
     /// This install's window record id (`install/window`) of window
     /// `windowID` (`window-records-v1`), nil without an install id.
     static func recordID(window windowID: String, in services: AppServices) -> String? {
-        guard let install = try? services.cloud.localDeviceID() else { return nil }
+        guard let install = try? services.account.localDeviceID() else { return nil }
         return install + "/" + windowID
     }
 
@@ -88,7 +88,7 @@ enum DaemonClosedHistory {
     /// workspace, window) that left this window, else the newest one no live window owns (a closed
     /// window among them); never a group of another live window (`closed::newest`).
     static func newest(for window: String?, in services: AppServices) -> Entry? {
-        let all = entries(allKinds, in: services), installs = services.cloud.installIDs.all()
+        let all = entries(allKinds, in: services), installs = services.account.installIDs.all()
         let index = WindowRules().newestClosed(all.map { ownerFacts($0, installs: installs, in: services) }, window: window)
         return index.flatMap { all.indices.contains($0) ? all[$0] : nil }
     }
@@ -183,7 +183,7 @@ enum DaemonClosedHistory {
     /// workspaces go (nothing could reopen them otherwise).
     private static func releaseWindow(of item: ClosedItem, daemon: DaemonService, services: AppServices) {
         guard item.kind == .window, daemon.isLocal, let recorded = item.window,
-              let windowID = CloudInstallIDs.windowID(recorded, installs: services.cloud.installIDs.all()) else { return }
+              let windowID = CloudInstallIDs.windowID(recorded, installs: services.account.installIDs.all()) else { return }
         services.windows.releaseClosedWindow(id: windowID)
     }
 

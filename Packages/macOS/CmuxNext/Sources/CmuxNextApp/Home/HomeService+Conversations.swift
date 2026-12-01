@@ -80,7 +80,6 @@ extension HomeService {
         }
         do {
             let record = try await cloudChiefCreate(name)
-            if !record.placed { turnOnBrain(of: record.id) }
             pendingSelection = record.mainConversation.map { ConversationID($0) }
             return .success(record)
         } catch {
@@ -88,13 +87,6 @@ extension HomeService {
         }
     }
 
-    /// A new Chief's brain starts off: turn it on, or it never answers. Not awaited by the create:
-    /// the Chief exists once `chief.create` answers, and the brain's two requests (up to 60 s each)
-    /// held New Chief's Create greyed with nothing said.
-    private func turnOnBrain(of chief: String) {
-        // task-owner: two bounded HTTP requests; enableBrain logs a failure and ends
-        Task { [hostedChief] in _ = await hostedChief.enableBrain(of: chief) }
-    }
 
     /// The Chief record behind a conversation row, when the row is a DM
     /// with one of my cloud Chiefs (this Mac's Chiefs are not archived here).
@@ -148,7 +140,7 @@ extension HomeService {
 
     /// The account this Mac's Home pins and marks are kept under: the signed-in Cloud user, else "local".
     var pinAccount: String {
-        let auth = services.cloud.auth
+        let auth = services.account.auth
         return auth.user.map { CloudIdentity.workerUserID(stackProjectID: auth.configuration.stackProjectID, stackUserID: $0.id) } ?? "local"
     }
 

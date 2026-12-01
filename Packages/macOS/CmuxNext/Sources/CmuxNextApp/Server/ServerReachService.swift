@@ -7,75 +7,43 @@ import CmuxNextServer
 import Foundation
 import Observation
 import os
-import SystemConfiguration
 import CmuxNextWakeups
 
-/// Paired servers in the sidebar (plans/cmux-next/server-reach.md): when the
-/// signed-in user has a chief placed on a paired server, that server's
-/// Chief brain session joins `MachineRegistry` as a `server` machine, so the
-/// workspaces the brain opens for subagents show under the server's name.
-///
-/// Sources: `chief.list` (which servers run a chief) and `team.hosts.list`
-/// (which servers are still paired), read as the signed-in user. They are
-/// read at sign-in, when the app becomes active, after Add Server places a
-/// chief, and on `refresh()`; never on a timer. A server whose host left
-/// the directory (`server.revoke`) or no longer runs a chief is closed and
-/// forgotten in the session registry. A failed read changes nothing.
+/// Paired servers in the sidebar (plans/cmux-next/server-reach.md): a joined Mac opened on its route
+/// (``openSignedIn(_:joined:)``) joins `MachineRegistry` as a `server` machine. The read of placed
+/// Chiefs (`chief.list`, `team.hosts.list`) left with the hosted Chief: no server is added from it.
 ///
 /// Sessions the registry holds (recorded by `SessionRegistrar` after the
 /// first connect) come back at launch before the first read, so an offline
 /// server shows as unreachable at once; connecting never blocks the UI.
 @MainActor
 final class ServerReachService {
-    typealias Call = CloudChiefs.Call
-
     private let machines: MachineRegistry
     /// The app's main-thread scheduler (from the composition root): every server's event batches run on it.
     private let mainWork: MainWorkScheduler
-    private let call: Call
     /// The signed-in user's id, or nil when signed out (observed).
     private let signedInUser: @MainActor () -> String?
     private let paths: SSHPaths
     private let binary: URL?
     /// The app's own bundled `cmux` (overlay bridge and link reads).
     private let cli: URL?
-    private let local: @MainActor () -> ServerReachPlan.LocalServer?
-    /// This Mac's link (running or not) and its paired installs, or nil (no link).
-    private let linkPeers: @MainActor () async -> ServerReachPlan.LinkPeers?
-    /// Where `cmux link init` writes the link (watched while `link show`
-    /// fails, so a later init re-reads by event); nil watches nothing.
-    private let linkSetupFile: String?
-    private let makeWatcher: LocalServerSource.MakeWatcher
-    private var linkWatchers: [any ServerFileWatching] = []
-    private var watchedLinkFiles: [String] = []
     private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "app.server-reach")
     private var observers: [Task<Void, Never>] = []
-    private var reading: Task<Void, Never>?
-    /// Another read was asked for while one ran: run once more after it.
-    private var readAgain = false
     /// Hosts removed in this run, so a stale registry echo does not bring them back.
     private var removed: Set<String> = []
-    private(set) var lastPlan: ServerReachPlan?
     /// Set while an administrator turned remote hosts off: no server connects.
     private(set) var policyDisabled = false
     /// Joined Macs opened on their acpmux route (``openSignedIn(_:joined:)``), kept across reads.
     let signedIn = SignedInMachineRoutes()
 
-    init(machines: MachineRegistry, mainWork: MainWorkScheduler, call: @escaping Call, signedInUser: @escaping @MainActor () -> String?, paths: SSHPaths,
-         binary: URL?, local: @escaping @MainActor () -> ServerReachPlan.LocalServer? = { nil },
-         linkPeers: @escaping @MainActor () async -> ServerReachPlan.LinkPeers? = { nil }, cli: URL? = nil,
-         linkSetupFile: String? = nil, makeWatcher: @escaping LocalServerSource.MakeWatcher = LocalServerSource.fileWatcher) {
-        self.linkSetupFile = linkSetupFile
-        self.makeWatcher = makeWatcher
+    init(machines: MachineRegistry, mainWork: MainWorkScheduler, signedInUser: @escaping @MainActor () -> String?, paths: SSHPaths,
+         binary: URL?, cli: URL? = nil) {
         self.cli = cli
         self.machines = machines
         self.mainWork = mainWork
-        self.call = call
         self.signedInUser = signedInUser
         self.paths = paths
         self.binary = binary
-        self.local = local
-        self.linkPeers = linkPeers
     }
 
     func start() {
@@ -89,15 +57,11 @@ final class ServerReachService {
                     self.closeAll()
                 }
                 previous = user
-                if user != nil {
-                    self.restore(self.currentRecords())
-                    self.refresh()
-                }
+                if user != nil { self.restore(self.currentRecords()) }
             }
         })
         observers.append(Task { [weak self] in
             for await _ in NotificationCenter.default.notifications(named: NSApplication.didBecomeActiveNotification) {
-                self?.refresh()
                 guard let self, !self.policyDisabled else { continue }
                 for server in self.machines.servers where server.autoConnect { server.wake() }
             }
@@ -137,79 +101,13 @@ final class ServerReachService {
     }
 
     func stop() {
-        watchLink([])
         for observer in observers { observer.cancel() }
         observers.removeAll()
-        reading?.cancel()
         for server in machines.servers { server.close() }
     }
 
-    /// Reads the user's placed chiefs and paired hosts once and applies them;
-    /// a call during a read runs one more read after it.
-    func refresh() {
-        guard signedInUser() != nil else { return }
-        guard reading == nil else {
-            readAgain = true
-            return
-        }
-        reading = Task { [weak self] in
-            await self?.read()
-            guard let self else { return }
-            reading = nil
-            if readAgain {
-                readAgain = false
-                refresh()
-            }
-        }
-    }
-
-    /// One read and apply (`refresh` serializes these). A failed read changes nothing.
-    func read() async {
-        guard let user = signedInUser() else { return }
-        do {
-            let chiefs = try ServerReachPlan.parseChiefs(
-                try CloudPairingSource.okValue(try await call("v1/read", ["op": "chief.list", "params": [String: Any]()])))
-            let hosts = try await readHosts()
-            // A read that a sign-out or an account switch overtook applies nothing.
-            guard !Task.isCancelled, signedInUser() == user else { return }
-            let link = await linkPeers()
-            watchLink(link?.watchedFiles ?? [linkSetupFile].compactMap { $0 })
-            guard !Task.isCancelled, signedInUser() == user else { return }
-            let plan = ServerReachPlan.make(chiefs: chiefs, hosts: hosts, local: local(), link: link)
-            lastPlan = plan
-            for name in plan.unroutable { logger.error("server \(name, privacy: .public): no route to its chief session") }
-            await apply(plan.desired)
-        } catch {
-            logger.error("server reach read failed: \(String(describing: error), privacy: .public)")
-        }
-    }
-
-    /// Every page of `team.hosts.list` (bounded).
-    private func readHosts() async throws -> [PairedServer] {
-        var hosts: [PairedServer] = []
-        var cursor: String?
-        for _ in 0..<20 {
-            var params: [String: Any] = ["limit": 100]
-            if let cursor { params["cursor"] = cursor }
-            let page = try ServerReachPlan.parseHosts(try CloudPairingSource.okValue(try await call("v1/read", ["op": "team.hosts.list", "params": params])))
-            hosts += page.hosts
-            guard let next = page.next, !next.isEmpty else { return hosts }
-            cursor = next
-        }
-        // A directory larger than the cap is a partial read: never act on it.
-        throw ServerReachPlan.ReadError.tooManyHosts
-    }
-
-    /// Adds the servers that should show and removes (and forgets) the rest.
-    func apply(_ desired: [ServerReach]) async {
-        let change = ServerReachPlan.diff(shown: machines.servers.map(\.reach), desired: desired + signedIn.kept(beyond: desired))
-        for reach in change.add {
-            removed.remove(reach.hostID)
-            add(reach, connect: true)
-        }
-        for machineID in change.remove { await remove(machineID) }
-        for reach in change.reroute { reroute(reach) }
-    }
+    /// The read of placed Chiefs and paired hosts left with the hosted Chief: nothing to re-read.
+    func refresh() {}
 
     /// Replaces a shown server's session with one on its new route; the
     /// registry record (same session) stays.
@@ -219,24 +117,6 @@ final class ServerReachService {
         old.close()
         logger.info("server \(reach.name, privacy: .public) re-routed")
         add(reach, connect: connect)
-    }
-
-    /// Watches the link's pairing file and its registration (kernel vnode
-    /// events, no polling): a peer added or removed, or the link starting or
-    /// stopping, re-reads, so a server gets the overlay route (or loses it)
-    /// without a relaunch. A missing file is watched until it appears.
-    private func watchLink(_ files: [String]) {
-        guard files != watchedLinkFiles else { return }
-        for watcher in linkWatchers { watcher.stop() }
-        watchedLinkFiles = files
-        linkWatchers = files.map { file in
-            let watcher = makeWatcher(URL(fileURLWithPath: file)) { [weak self] in
-                // task-owner: one main-actor hop per file event; refresh coalesces reads
-                Task { @MainActor in self?.refresh() }
-            }
-            watcher.start()
-            return watcher
-        }
     }
 
     /// A joined Mac whose person allowed this account's other Macs, on its acpmux route
@@ -259,8 +139,8 @@ final class ServerReachService {
         for record in records {
             guard let fields = record.transport.flatMap(SSHService.fields), let reach = ServerReach(transportFields: fields),
                   !removed.contains(reach.hostID), machines.server(reach.machineID) == nil else { continue }
-            // A `unix` record restores only this Mac's own brain socket.
-            if case .unix(let path) = reach.route, path != local()?.brainSocket { continue }
+            // A `unix` record was this Mac's own placed Chief brain (the hosted Chief's): none restores.
+            if case .unix = reach.route { continue }
             add(reach, connect: fields["connect"] != "false")
         }
     }
@@ -273,9 +153,6 @@ final class ServerReachService {
         session.daemon.workTracker = machines.local.workTracker
         session.daemon.onPaneNotReady = machines.local.onPaneNotReady
         session.daemon.paneNotReadyText = machines.local.paneNotReadyText
-        // The overlay ended: re-read the link (`link show` checks its pid
-        // and socket), so a crashed link with a stale link.json falls back.
-        session.onOverlayEnded = { [weak self] in self?.refresh() }
         machines.add(session)
         logger.info("server \(reach.name, privacy: .public) (\(reach.hostID, privacy: .public)) added")
         session.autoConnect = connect
@@ -321,41 +198,6 @@ final class ServerReachService {
         machines.local.store.personal.sessions.first { record in
             record.transport.flatMap(SSHService.fields).flatMap(ServerReach.init(transportFields:))?.hostID == reach.hostID
         }?.id
-    }
-
-    /// This Mac as a possible placed server: every name it answers to
-    /// (gethostname, LocalHostName, computer name) and the brain's daemon
-    /// socket, when one exists (a stat; nothing is read). A run under PR capture
-    /// (`MacName.captureOverride`) is never the placed server and reads none of
-    /// this Mac's names: its slot is not the server a pairing named.
-    static func thisMac(captureOverride: String? = MacName.captureOverride) -> ServerReachPlan.LocalServer? {
-        guard captureOverride == nil else { return nil }
-        let socket = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".cmux/brains/chief/daemon/cmux.sock").path
-        guard FileManager.default.fileExists(atPath: socket) else { return nil }
-        var names: [String] = []
-        var buffer = [CChar](repeating: 0, count: 256)
-        if gethostname(&buffer, buffer.count) == 0 {
-            names.append(String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self))
-        }
-        if let local = SCDynamicStoreCopyLocalHostName(nil) as String? { names.append(local) }
-        if let computer = SCDynamicStoreCopyComputerName(nil, nil) as String? { names.append(computer) }
-        let short = names.compactMap { $0.split(separator: ".").first.map(String.init) }.filter { !$0.isEmpty }
-        return short.isEmpty ? nil : ServerReachPlan.LocalServer(hostNames: short, brainSocket: socket)
-    }
-
-    /// This Mac's link through the bundled CLI (`cmux link show`, `cmux link
-    /// peer list`), running or not: nil when the CLI is missing or `show`
-    /// fails (no link set up here).
-    nonisolated static func readLinkPeers(binary: URL?) async -> ServerReachPlan.LinkPeers? {
-        guard let binary else { return nil }
-        func run(_ arguments: [String]) async -> Data? {
-            guard let result = try? await ProcessRunner.run(executable: binary, arguments: arguments, environment: nil,
-                                                            timeout: .seconds(10), clock: ContinuousClock()),
-                  result.status == 0 else { return nil }
-            return result.stdout
-        }
-        guard let show = await run(["link", "show"]) else { return nil }
-        return ServerReachPlan.linkPeers(show: show, peers: await run(["link", "peer", "list"]))
     }
 
     /// The registry transport for `session`: the reach plus whether it connects at launch.

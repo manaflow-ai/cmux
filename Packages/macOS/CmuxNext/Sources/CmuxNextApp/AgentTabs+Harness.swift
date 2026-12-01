@@ -6,7 +6,6 @@ extension AgentTabStore {
     /// starts on the harness of the chat the person focused last).
     func harness(ofTab key: String, machine: String? = nil) -> String? {
         let key = resolvedKey(tabKey(key, machine: machine))
-        if let session = session(of: key.key, machine: key.machine), let reported = views[key]?.model.transport.sessions.harness(of: session) { return reported }
         return record(for: key)?.record.harness
     }
 }

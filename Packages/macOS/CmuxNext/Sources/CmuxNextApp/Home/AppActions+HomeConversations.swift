@@ -47,7 +47,7 @@ extension AppActions {
             runHome(services) { await services.home.invite(address) }
         })
         // Invite to Team: its dialog shows over the active window now (HomeTeamInviteRun).
-        let cloud = services.cloud
+        let cloud = services.account
         registry.bindEffect("home.inviteToTeam", unavailable: {
             !cloud.isSignedIn ? CloudStrings.signInFirst : cloud.auth.activeTeam.team == nil ? CloudStrings.noTeams : nil
         }, effect: { invocation in

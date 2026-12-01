@@ -81,7 +81,7 @@ final class AppControl {
 
     func start(registry: ActionRegistry, settings: SettingsController, launch: LaunchIdentity, services: AppServices, afterFirstFrame: @escaping @MainActor () async -> Void) async throws {
         await settings.waitForLoad(atLeast: 1)
-        let service = try await ControlService.startAfterFirstFrame(firstFrame: { await afterFirstFrame(); DebugTimings.markLaunch("control.first_frame_seen") }, registry: registry, settings: settings, launch: launch, frameSource: frames, watchdog: watchdog, sessionConsent: .forNightly(launch: launch, auth: services.cloud.auth) { await CmuxDialogCenter.shared.askConsent(title: $0, lines: $1, allow: $2, deny: $3, identifier: "session-consent") }); DebugTimings.markLaunch("control.socket_bound")
+        let service = try await ControlService.startAfterFirstFrame(firstFrame: { await afterFirstFrame(); DebugTimings.markLaunch("control.first_frame_seen") }, registry: registry, settings: settings, launch: launch, frameSource: frames, watchdog: watchdog, sessionConsent: .forNightly(launch: launch, auth: services.account.auth) { await CmuxDialogCenter.shared.askConsent(title: $0, lines: $1, allow: $2, deny: $3, identifier: "session-consent") }); DebugTimings.markLaunch("control.socket_bound")
         self.service = service; DebugTimings.markLaunch("control.socket_bound")
         let budget = ActionBudgetReporter(monitor: services.actionBudget, naming: ActionReportNaming(catalog: Set(registry.descriptors.map(\.id.rawValue))),
                                           overBudget: watchdog.overBudget, sampling: recordsTaskBudgets,
@@ -98,13 +98,6 @@ final class AppControl {
         service.router.register(KeybindingControl.methods(services: services))
         // `video.frames`: a video's numbers and frames for the agent tools `video_info` and `video_frames`.
         service.router.register(VideoControl().methods())
-        // `agent.acpmux`: the acpmux this app's chat tabs use (`cmux agents chat new`, #23026).
-        let build = services.environment.build
-        service.router.register([.agentAcpmux {
-            let bin = Bundle.main.resourceURL?.appendingPathComponent("bin", isDirectory: true)
-            return AcpmuxEnvironment.resolve(build: build, bundledBinDirectory: bin, environment: ProcessInfo.processInfo.environment)
-                .map { ($0.socketPath, $0.home.path) }
-        }])
         service.router.register(SettingsControl.methods(services: services))
         service.router.register(services.cmuxRemoteActions.controlMethods())
         service.router.register(TerminalLinkOpenControl.methods(services: services))
@@ -114,9 +107,7 @@ final class AppControl {
         service.router.register([services.externalOpen.captureToChat.controlMethod()])
         service.router.register(PermissionsControl.methods(services: services))
         service.router.register(ControlMethod.notifications(services: services))
-        service.router.register(SessionTransferControl.methods(services: services))
-        service.router.register([CloudMachineStreamControl.method { [weak services] machine in try? await (await MainActor.run { services?.machines.session(machine)?.daemon.remoteEndpoint })?().socketPath }, CloudPlaceControl.method { [weak services] in services?.cloud.place.moveView(of: $0) }])
-        // The error journal (`cmux errors`): app log, page consoles, acpmux, Chief, crash reports.
+        // The error journal (`cmux errors`): app log, page consoles, Chief, crash reports.
         let errors = ErrorJournalService.make(environment: services.environment)
         errorJournal = errors
         services.errorJournal = errors; DebugTimings.markLaunch("control.errors_made")
@@ -255,11 +246,6 @@ final class AppControl {
             .mainActor("debug.omnibar") { [weak services] call in
                 guard let services else { return .value(.null) }
                 return .value(DebugOmnibar.report(call.params, services: services))
-            },
-            // Chief hands (cx-om025): levels, presence key, waiting requests; answers HandsService.debug JSON text.
-            .mainActor("debug.hands") { [weak services] call in
-                guard let hands = services?.cloud.hands else { return .value(.null) }
-                return .followUp { [params = call.params.compactMapValues(\.stringValue)] in .string(await hands.debug(params)) }
             },
             // Unread tabs, attention marks, banners and the dismissal log
             // (plans/cmux-next/notifications.md); "click" runs a banner click.
@@ -658,11 +644,6 @@ final class AppControl {
                 guard let services else { return .value(.null) }
                 return .value(DebugJoinConsent.show(call.params, services: services))
             },
-            // Captures of the daemon update: a board state, an ssh machine fixture and its header's tooltip.
-            .mainActor("debug.daemon_update") { [weak services] call in
-                guard let services else { return .value(.null) }
-                return .value(DebugSidebarNestedFixture.daemonUpdate(call.params, services: services))
-            },
             // Captures of an update handoff: `debug.terminal_state {state, surface?}` sets live terminal tabs'
             // `terminal_state` (adopting, reconnecting, running, ...) as the daemon's push does; no daemon restart.
             .mainActor("debug.terminal_state") { [weak services] call in
@@ -674,11 +655,6 @@ final class AppControl {
                 let surface = call.params["surface"]?.intValue.map { SurfaceID(rawValue: UInt64($0)) }
                 let set = services.daemon.store.debugSetTerminalState(state, surface: surface)
                 return .value(["state": .string(name), "surfaces": .array(set.map { .number(Double($0.rawValue)) })])
-            },
-            // Captures of a Cloud machine's menu: a fixture header and `cloudWorkspace`, with no machine, sign-in or network.
-            .mainActor("debug.cloud_machine_fixture") { [weak services] call in
-                guard let services else { return .value(.null) }
-                return .value(DebugCloudMachineFixture.show(call.params, services: services))
             },
             .mainActor("debug.native_row_tools_fixture") { [weak services] call in
                 guard let services else { return .value(.null) }

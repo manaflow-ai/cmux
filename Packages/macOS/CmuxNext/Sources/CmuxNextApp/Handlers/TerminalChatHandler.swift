@@ -127,8 +127,7 @@ enum TerminalChatHandler {
         var facts = WindowRules.ToggleFacts(terminal: terminal, chat: !terminal && tabs.isAgentTab(tab.id),
                                             agent: terminal ? tab.agent?.agent : adopted?.harness,
                                             session: terminal ? tab.agent?.harnessSessionID : adopted?.agentSessionId, // a terminal's: its agent's report
-                                            cannotStartTerminal: !terminal && (tabs.session(of: tab.id) == nil // a remote chat's run: not ours
-                                                || tabs.remoteMachineID(of: tab.id) != nil || QuitAgents.environment(services) == nil)) // searches paths: last
+                                            cannotStartTerminal: !terminal) // resuming a chat in a terminal waits for the agent engine port
         guard !membership, let adopted else { return (facts, key, []) }
         let terminals = DeepLink.agentTabs(harness: adopted.harness, session: adopted.agentSessionId, adopted: nil,
                                            harnessSessions: services.machines.daemons.flatMap(\.store.reachableAgentHarnessSessions).filter { $0.tab != tab.id })
@@ -193,42 +192,11 @@ enum TerminalChatHandler {
         return store.state(for: ref) == .needsInput || store.isWorking(ref, isChatMachine: { _ in false })
     }
 
-    /// A chat no terminal runs, mid-turn or not: a new terminal beside it shows at once and runs
-    /// `acpmux resume-here <run>` (cmux-tui `acpmux/src/cli/resume_here.rs`). That command shows the
-    /// running turn, waits for it to end (never cut off), then acpmux turns this same chat into a View
-    /// Only watch of the conversation (`_acpmux/release_to_watch`) and the terminal runs the harness's
-    /// resume command. The chat tab stays where it is, with its history and scroll: no tab is replaced
-    /// and nothing reloads (Leo, 2026-11-12: two live views of one session, instant both ways, mid-turn).
+    /// A chat no terminal runs: resuming it in a terminal went through acpmux's `resume-here`; it waits for the
+    /// agent engine port (the route never answers it while ``facts(_:services:membership:)`` says it cannot start one).
     private static func resume(harness: String, session: String, chat: (pane: PaneController, id: StripTabID), tab: TabModel,
                                services: AppServices) throws -> ActionEffect {
-        let tabs = services.agentTabs, key = "\(harness):\(session)"
-        guard let acpmux = QuitAgents.environment(services), let run = tabs.session(of: tab.id) else {
-            throw ActionFailure(message: MiscHandlerStrings.terminalChatStopFailed)
-        }
-        let cwd = tabs.existingView(tab.id)?.model.transport.sessions.folder(of: run) ?? tab.cwd
-        let target = chat.pane
-        // Until the terminal's hooks report the session, a second Toggle shows it instead of resuming again.
-        tabs.terminalHandOffs[key] = WindowRules.HandOff(deadline: Date().timeIntervalSince1970 + 60)
-        let work = services.registry.capturingWork {
-            // A `then` replaces Home's dock placement, so it places the tab too.
-            target.newTerminalTab(cwd: cwd, typing: resumeHere(acpmux, run: run) + "\r",
-                                  placementOwner: HomeDockOpens.opensBeside(target.pane, services: services),
-                                  then: HomeDockOpens.placing(target.pane, services: services, focus: true, then: { surface in
-                if let made = target.daemon.store.tab(surface: surface) { tabs.terminalHandOffs[key]?.tab = made.id; tabs.terminalHandOffs[key]?.machine = target.daemon.machineID }
-            }))
-        }
-        if work.isEmpty { tabs.terminalHandOffs[key] = nil; throw ActionFailure(message: MiscHandlerStrings.terminalChatNoPane) }
-        return .applied(result: {
-            for task in work { if let failure = await task.value { tabs.terminalHandOffs[key] = nil; return .failure(failure) } }
-            return .success([:])
-        })
-    }
-
-    /// The line the hand-off's terminal runs: this app's acpmux, on this app's daemon, resuming chat `run` here.
-    static func resumeHere(_ acpmux: AcpmuxEnvironment, run: String) -> String {
-        let quote = AgentResume.shellQuoted
-        let env = ["ACPMUX_HOME": acpmux.home.path, "ACPMUX_SOCKET": acpmux.socketPath].map { "\($0.key)=\(quote($0.value))" }.sorted()
-        return (env + [quote(acpmux.executable.path), "resume-here", quote(run)]).joined(separator: " ")
+        throw ActionFailure(message: MiscHandlerStrings.terminalChatStopFailed)
     }
 }
 

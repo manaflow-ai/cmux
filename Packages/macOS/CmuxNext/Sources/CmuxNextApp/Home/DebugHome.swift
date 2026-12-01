@@ -95,7 +95,6 @@ enum DebugHome {
         return .object(names)
     }
 
-    static func hosted(_ home: HomeService) -> CmuxNextSettings.JSONValue {
-        .init(foundation: home.hostedChief.debugState(cloud: home.cloudChiefs, tab: home.tabChiefs, shown: home.cloudChief?.mainConversation)) ?? .null
-    }
+    /// The hosted Chief left with the Cloud machines: nothing to report.
+    static func hosted(_ home: HomeService) -> CmuxNextSettings.JSONValue { .null }
 }

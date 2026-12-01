@@ -24,7 +24,7 @@ extension AppActionContext {
         let registry = registry
         let services = services
         // A refusal that says to sign in to cmux offers Sign In on its toast (msg 3790).
-        let signIn = CmuxSignInOffer(registry: registry, isSignedIn: { services.cloud.isSignedIn })
+        let signIn = CmuxSignInOffer(registry: registry, isSignedIn: { services.account.isSignedIn })
         services.refusalHUD.signInOffer = { signIn.offer(for: $0) }
         registry.refusalObserver = { reason, quiet in
             Self.logger.notice("action refused: \(reason, privacy: .public)")

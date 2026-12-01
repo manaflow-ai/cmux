@@ -12,21 +12,23 @@ import os
 /// One per app (``AppServices/incognitoChats``).
 @MainActor
 final class IncognitoChats {
+    /// Deletes the chats of an incognito workspace key. The agent engine owned them (acpmux): nil until
+    /// the engine port lands, so an incognito chat is not purged on close yet.
+    static let purge: (@MainActor @Sendable (String) async throws -> Void)? = nil
     /// Purges not answered yet; the quit waits for them before acpmux's agents end.
     private var pending: [UUID: Task<Void, Never>] = [:]
 
     /// `WorkspaceClose.willClose`: every close path tells it before it closes `workspace`.
     func closing(_ workspace: WorkspaceModel, _ services: AppServices) {
         guard let key = Self.key(of: workspace.id, key: workspace.key?.rawValue, incognito: services.windows.isIncognito(workspace:)),
-              // An attached daemon (`CMUX_NEXT_ACPMUX_ATTACH`) is another app's: its chats are not this app's to delete.
-              let acpmux = QuitAgents.environment(services), !acpmux.isAttached else { return }
+              let purge = Self.purge else { return }
         let id = UUID()
         // task-owner: this object until acpmux answers (or its deadline); the quit drains it.
         pending[id] = Task { @MainActor in
             defer { self.pending[id] = nil }
             do {
                 // Within a Keep quit's 4 s deadline (QuitSteps).
-                try await acpmux.purgeWorkspace(key: key, deadline: .seconds(3))
+                try await purge(key)
             } catch {
                 Logger(subsystem: "com.cmuxterm.app.next", category: "incognito")
                     .error("incognito chats purge failed: \(String(describing: error), privacy: .public)")

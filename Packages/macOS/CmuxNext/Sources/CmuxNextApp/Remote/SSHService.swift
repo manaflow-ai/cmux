@@ -373,14 +373,6 @@ final class SSHService {
         let (probe, answer) = checked
         logger.info("update check for \(session.host.destination.description, privacy: .public): \(answer.need, privacy: .public) (\(answer.reason, privacy: .public))")
         guard answer.need == "older" else { session.updateOffered = false; return }
-        // By itself also while agents run (the daemon update never waits for idle); a machine whose
-        // agent daemon holds another client's person key is left to the person (Update available).
-        guard await agentDaemonAllowsAutomaticUpdate(session) else {
-            logger.info("update of \(session.host.destination.description, privacy: .public) offered: another client holds its person key, or its agent daemon status is unreadable")
-            session.updateOffered = true
-            autoUpdated.done(tried)
-            return
-        }
         autoUpdated.done(tried)
         do { try await install(session, automatic: probe.buildIdentity ?? "") } catch {
             autoUpdated.retry(tried, after: .seconds(120))
@@ -436,9 +428,6 @@ final class SSHService {
             logger.info("installed cmux-tui \(plan.commit, privacy: .public) on \(host.destination.description, privacy: .public)")
             session.updateOffered = false
             if automatic == nil { await link.handle(.installFinished(.success)) }
-            // The machine's agent daemon still runs the replaced binary (cx-brq9m): hand it over to
-            // the new one, keeping its agents, before the next chat needs it.
-            await handOffAgentDaemonAfterInstall(session)
             await installer.releaseLock(plan, on: host, environment: environment)
             reconnect(session)
         } catch {

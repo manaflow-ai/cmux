@@ -69,7 +69,6 @@ enum SettingsHandlers {
             }
         })
         OnboardingHandlers.bind(into: registry, context: context)
-        SessionMoveFromBuild.bind(into: registry, context: context)
         CLIInstallHandlers.bind(into: registry, context: context)
         LiveWebHandlers.bind(into: registry, context: context)
         AppTryActions.bind(into: registry, bundled: context.services.bundledCLI, window: { context.activeWindow?.window })

@@ -61,7 +61,7 @@ enum DebugAgentPaneClick {
             return .object([
                 "pane": .string(pane), "clicked": .bool(pressed), "tag": (found["tag"] as? String).map(JSONValue.string) ?? .null,
                 "x": .number(x), "y": .number(y), "delivered": .string("devtools"),
-                "gesture_available": .bool(view.model.transport.gestures.debugState.available),
+                "gesture_available": .bool(view.model.gestures.debugState.available),
                 "page_events": .array(((pageObject?["events"] as? [String]) ?? []).map(JSONValue.string)),
             ])
         }
@@ -111,7 +111,7 @@ enum DebugAgentPaneClick {
         return .object([
             "pane": .string(pane), "clicked": .bool(true), "tag": (found["tag"] as? String).map(JSONValue.string) ?? .null,
             "window_x": .number(Double(point.x)), "window_y": .number(Double(point.y)), "delivered": .string(delivered),
-            "gesture_available": .bool(view.model.transport.gestures.debugState.available),
+            "gesture_available": .bool(view.model.gestures.debugState.available),
             "hit": hit.map { .string(String(describing: type(of: $0))) } ?? .null,
             "hit_in_page": .bool(hit?.isDescendant(of: webView) == true),
             "page_events": .array(((pageObject?["events"] as? [String]) ?? []).map(JSONValue.string)),

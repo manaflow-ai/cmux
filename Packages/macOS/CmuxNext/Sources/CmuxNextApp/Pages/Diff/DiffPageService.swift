@@ -75,8 +75,6 @@ final class DiffPageService: InternalPageProvider {
     /// The folder picker of `cmux.diff.chooseFolder`.
     var chooser: any DiffFolderChoosing = OpenPanelFolderChooser()
     private var tabs: [String: Tab] = [:]
-    /// Send to agent's prompts (``DiffTabChat``) for a host without `diff.comments.send`.
-    private let replies = AcpmuxReplySender()
     /// The diff tabs' open timeline (the instant-surfaces bench's `diff_right`).
     let timeline = DiffOpenTimeline()
 
@@ -144,12 +142,12 @@ final class DiffPageService: InternalPageProvider {
             }
             guard let repository else { throw .notRepository }
             return open(repository: repository, source: source, turn: turn, gitLink: link, runtime: runtime(for: link),
-                        in: pane, focus: focus, on: machine, chat: DiffTabChat.of(session: session, on: link, replies: replies, environment: QuitAgents.environment(services)), created: created, failed: failed)
+                        in: pane, focus: focus, on: machine, chat: DiffTabChat.of(session: session, on: link), created: created, failed: failed)
         }
         guard let link = gitLink(for: pane.selectedTab) else { throw .notRepository }
         let tabRuntime = runtime(for: link)
         guard let repository = await tabRuntime.repository(at: folder) else { throw .notRepository }
-        let chat = DiffTabChat.of(session: session, on: link, replies: replies, environment: QuitAgents.environment(services))
+        let chat = DiffTabChat.of(session: session, on: link)
         return open(repository: repository, source: source, turn: turn, gitLink: link, runtime: tabRuntime,
                     in: pane, focus: focus, chat: chat, created: created, failed: failed)
     }
@@ -431,7 +429,7 @@ final class DiffPageService: InternalPageProvider {
         provider.confirmRevert = { [weak page] prompt in await DiffPageService.confirmRevert(prompt, over: page) }
         page.fileDrop = provider.folderDrop(page: page)
         provider.timeline = timeline
-        provider.connect(chat: { [weak self] in self?.tabs[key]?.chat }, acpmux: { [weak self] in self.flatMap { QuitAgents.environment($0.services) } })
+        provider.connect(chat: { [weak self] in self?.tabs[key]?.chat })
         provider.startPreopen()
         tab.page = page
         tab.provider = provider

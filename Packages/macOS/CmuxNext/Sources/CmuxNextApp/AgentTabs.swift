@@ -130,8 +130,6 @@ final class AgentTabStore {
     /// page opens only sessions of its own family (``AgentPaneHeaderHooks/isFamily``).
     var turns: AgentTurnStateStore = .shared
     var chiefHost: String?, chiefPaneHost: (any AgentPaneHostProviding)?, localSessionHost: (any AgentPaneHostProviding)? // ChiefHomeAcpmux
-    /// This Mac's other Chief homes, for tabs made under one of them (#25262); nil in tests.
-    var chiefHomes: ChiefHomeDirectory?
     /// Whether `daemon` holds agent session tabs (`agent-session-tabs-v1`).
     var holdsTabs: @MainActor (DaemonService) -> Bool = { $0.supports(DaemonCapability.agentSessionTabs.rawValue) }
     /// Sets tab `surface`'s session (and harness) by compare-and-swap from `expected` (AppServices: `bind-conversation-tab-session`
@@ -146,10 +144,6 @@ final class AgentTabStore {
     /// where its new chats start (cx-9aps). Nil while the tab is not found.
     var daemonForTab: @MainActor (_ key: String) -> DaemonService? = { _ in nil }
     var daemonForTabScoped: @MainActor (_ key: AgentTabKey) -> DaemonService? = { _ in nil }
-    /// Reads the Mac-local repository catalog through the local cmux daemon frame protocol.
-    var cloudRepositoryLocal: @MainActor () async throws -> Data = {
-        throw DaemonError.notConnected
-    }
     var imessage: (@MainActor (AgentPaneIMessageAction, AgentPaneView) async -> [String: Any])?
     /// The daemon whose tree lists `tab`, by the record's identity (MachineRegistry.daemon(forTab:)):
     /// it reads no tab list, so a pane snapshot that asks hears no other pane's tabs. Nil in tests.
@@ -173,8 +167,6 @@ final class AgentTabStore {
         set { resolvedLocalHost = newValue }
     }
     var views: AgentTabMap<AgentPaneView> = .init(marking: { $0.model.newTab != nil }) // `marked`: the New Tab page views (`idlePage`)
-    /// The machine link each pane's composer strip shows, and the reconnect a chat's use of a down machine runs.
-    let machineLink = AgentPaneMachineLink()
     /// Agent tabs whose view waits for the launch's first pane content (`deferAtLaunch`).
     var launchDeferred: Set<AgentTabKey> = []
     /// Tabs whose shown page was let go to be built again in an older renderer (``AgentPageRendererPacking``): the
@@ -187,7 +179,7 @@ final class AgentTabStore {
     /// "This chat runs on <machine>" for tabs whose session another Mac's acpmux runs.
     var notices: AgentTabMap<AgentTabElsewhereView> = .init()
     /// A provisional tab's id -> the store's id once the creation answered (``AgentTabStore/rekey(_:to:)``): one page.
-    var aliases: AgentTabMap<String> = .init(); let frontedChats = CloudFrontedChats() // and the Cloud chats Mac tabs show in place (cmux#47677)
+    var aliases: AgentTabMap<String> = .init(); let frontedChats = CloudFrontedChats() // empty now: no Cloud chat shows in a Mac tab
     /// Tabs a live tree has listed: only those can be gone from it.
     var seenLive: Set<AgentTabKey> = []
     /// The tree each opened or shown tab belongs to, so a tab closed out of sight (by the CLI,
@@ -214,8 +206,7 @@ final class AgentTabStore {
     /// this Mac (``AgentPaneSpareAdoption``); nil leaves the spare in the pool.
     var takeConnectedSpare: (() -> AgentPaneView?)?
     /// Whether this Mac's Chief home keeps session `session` (an older subagent tab recorded with
-    /// this Mac's host attaches there, ``AcpmuxChiefSessionRouter``): the spare is connected to
-    /// this Mac's acpmux, so such a chat gets its own page.
+    /// this Mac's host attaches there): such a chat gets its own page.
     var chiefKeepsSession: @MainActor (String) -> Bool = { _ in false }
     /// Tab `key` got a page (built or adopted from the spare), drawn or not: a page built while its
     /// tab does not draw starts its hidden clock (`HiddenChatPages.pageBuilt`).
@@ -233,8 +224,6 @@ final class AgentTabStore {
     var firstSessionWaits: [String: @MainActor (String) -> Void] = [:] // by tab id: a hybrid Cloud send begins its move at the first session (``CloudHybridGUIStart``)
     /// The daemon created a remote chat, including its effective seed folder and harness.
     var onRemoteChatStarted: (@MainActor (String, String, String?, String?) -> Void)?
-    /// The owner's model credentials: a Cloud chat's start sends the one its Cloud start chose (``CloudAgentCredentials``).
-    var cloudCredentials: CloudAgentCredentials?
     /// A new chat's seed on another machine (its folder and harness start it there, its draft and
     /// prompt reach the page), by tab (``startRemoteChat(_:machine:endpoint:)``).
     var remoteSeeds: AgentTabMap<AgentPaneSeedSource> = .init()
@@ -243,7 +232,7 @@ final class AgentTabStore {
     /// Provisional id -> store id of new chats on another machine, kept while the tab lives.
     var remoteAliases: AgentTabMap<String> = .init()
     /// Starts in flight on another machine, so a reconnecting page waits for the same one.
-    var remoteStarts: AgentTabMap<Task<AgentTabRemoteStart.Started, any Error>> = .init()
+    var remoteStarts: AgentTabMap<Task<Void, any Error>> = .init()
     /// The folder a new chat on another machine starts in when its seed names none: a folder of
     /// its workspace on that machine (AppServices).
     var remoteFolder: (@MainActor (String) -> String?)?
@@ -254,9 +243,6 @@ final class AgentTabStore {
     /// The folders the machine of tab `key` lists itself (`agent-session-folders`: its work folder,
     /// then the folders under it), for the same project list; none from an older daemon.
     var remoteMachineFoldersScoped: (@MainActor (AgentTabKey) async -> [String])?
-    /// Share with Me on the refused start of tab `key`'s chat: grants the signed-in person chats on
-    /// its Cloud machine (``CloudCLICall/shareChatWithMe(machine:signedIn:socket:)``).
-    var shareMachineWithMeScoped: (@MainActor (AgentTabKey) async -> AgentPaneMachineShare)?
     /// The Share dialog's op on tab `key`'s own chat (``AgentShareActions/pane(_:tab:host:)``).
     var shareOp: (@MainActor (String, AgentPaneShareOp, String?) async -> AgentPaneShareReply?)?
     /// The display name of a remote daemon's machine, recorded on the tabs of its new chats.
@@ -320,11 +306,8 @@ final class AgentTabStore {
     private let pageSettings = AgentPanePageSettings()
     /// The one Read aloud voice every chat page speaks through, and Stop Reading Aloud stops.
     let readAloud = AgentPaneReadAloud()
-    /// The Cloud machines each page's environment picker lists (`cloudMachine.*`); the app's peer approver for every host and page.
-    let cloudMachines = AgentPaneCloudMachines()
     /// The iPhone host's Remote Control switch, which every page's Session Info shows (set by the wiring).
     var remoteControl: AgentPaneRemoteControl?
-    let peerApprover: AgentPanePeerApprover?
     /// The device chats every page's New Tab cards show (``AgentPageChats``).
     let pageChats = AgentPageChats()
     weak var actionRegistry: ActionRegistry?
@@ -357,14 +340,6 @@ final class AgentTabStore {
     /// Whether a chat tab's (or its New Tab page's) dropped or pasted files go as their paths on this
     /// Mac (``AgentPaneModel/onLocalPaths``); nil: never.
     var localPaths: (@MainActor (_ tab: String) -> Bool)?
-    /// A background task's terminal beside chat tab `chat` (``AgentProcessTerminal``); false when none opened.
-    var openProcess: (@MainActor (_ chat: String, _ viewer: AgentPaneProcessViewer) -> Bool)?
-    /// Cloud's latest-turn machine + transcript fork. Tests inject a mocked platform here.
-    var tryAnotherApproach: (@MainActor (_ chat: String, _ session: String, _ throughSeq: Int) async throws -> [String: Any])?
-    /// A Cloud chat's turn checkpoints and rewinds (``AppServices/cloudTurnRewindHost``).
-    var cloudTurnRewind: AgentPaneCloudTurnRewindHost?
-    /// Sources > Add Folder on a Cloud chat (``CloudUploads/addFolder(tab:session:services:)``); nil: never.
-    var cloudFolderAdd: (@MainActor (_ chat: String, _ session: String) async throws -> [String: Any])?
     /// Session `session` (of acpmux `host`, nil: this Mac's) on tab `chat`'s right as a link opens (``LinkOpener``,
     /// `layout.linkPlacement`): a tab in the pane there, else a new split, focused; false when nothing opened.
     var openRight: (@MainActor (_ chat: String, _ session: String, _ host: String?) -> Bool)?
@@ -377,24 +352,17 @@ final class AgentTabStore {
     var gitLink: (@MainActor (String) -> AgentPaneGitLink?)?
     var gitLinkScoped: (@MainActor (AgentTabKey) -> AgentPaneGitLink?)?
     var openFiles: (@MainActor (_ chat: AgentTabKey, _ folder: String, _ target: String?) -> Void)?, moveToFloatingChat: (@MainActor (String) -> Bool)?
-    /// Where a started chat's tab can move (the composer's and the title menu's Move to…). The page
-    /// receives only the current live list; it never invents or persists machine ids.
     /// The chat's place for the header (`place`), as JSON bytes (``CloudPlaceFlows/placeJSON(session:onCloud:cloudName:)``); set by the app.
     /// Nil for a chat the place actions cannot move (``AppServices/placeEligible(_:session:on:)``), so no control offers what does nothing.
     var placeState: @MainActor (_ tab: AgentTabKey) -> Data? = { _ in nil }
     /// The running Evacuate or Bring Back All, for the header's `evacuate`.
     var evacuateState: @MainActor () -> Data? = { nil }
-    var machineTargets: @MainActor (_ tab: AgentTabKey) -> [AgentPaneMoveTarget] = { _ in [] }
-    /// Runs the existing CloudMove action for a validated target machine.
-    var moveAgentToMachine: @MainActor (_ tab: AgentTabKey, _ machine: String) -> Bool = { _, _ in false }
 
     /// `settings`, when given, is followed for the page settings (``AgentPanePageSettings``); else from `AppServices.settings`.
-    /// `daemons` and `updates` are the app's (`AppServices`); a test's store has its own and updates no other machine.
     init(build: BuildIdentity?, registry: ActionRegistry, environment: [String: String] = ProcessInfo.processInfo.environment,
          showcase: Bool = false, linkScheme: String? = nil, settings: SettingsController? = nil, paneShared: AgentPaneShared = AgentPaneShared(),
-         attentionTabs: AgentPaneAttentionTabs? = nil, defaults: UserDefaults = .standard,
-         daemons: AcpmuxLocalDaemons = AcpmuxLocalDaemons(), updates: DaemonUpdates? = nil, peerApprover: AgentPanePeerApprover? = nil) {
-        (self.defaults, self.peerApprover) = (defaults, peerApprover)
+         attentionTabs: AgentPaneAttentionTabs? = nil, defaults: UserDefaults = .standard) {
+        self.defaults = defaults
         if let data = defaults.data(forKey: Self.adoptionsDefaultsKey),
            let saved = try? JSONDecoder().decode([String: String].self, from: data) {
             adoptions = saved
@@ -403,17 +371,11 @@ final class AgentTabStore {
         self.attentionTabs = attentionTabs
         actionRegistry = registry
         self.linkScheme = linkScheme
-        let (resolvedSource, resolvedHost) = AgentTabPaneSource.resolvePane(build: build, environment: environment, showcase: showcase, daemons: daemons, peerApprover: peerApprover)
+        let (resolvedSource, resolvedHost) = AgentTabPaneSource.resolvePane(build: build, environment: environment, showcase: showcase)
         host = resolvedHost
-        // Start acpmux while the first pane is loading. The page still owns
-        // the authenticated WebSocket handshake and session selection. Then
-        // other machines' daemons get this build, in the background (DaemonUpdates).
-        Task {
-            try? await resolvedHost.prewarmForRestoredChats()
-            guard resolvedHost is AcpmuxHost, let updates else { return }
-            let installer = RemoteInstaller(paths: .standard(bundleID: Bundle.main.bundleIdentifier))
-            updates.startOnce(build: build, environment: environment) { try await installer.download(artifact: $0, nextTo: $1) }
-        }
+        // Start the agent host while the first pane is loading. The page still owns
+        // the handshake and session selection.
+        Task { try? await resolvedHost.prewarmForRestoredChats() }
         #if DEBUG
         switch environment["CMUX_NEXT_AGENT_PANE_FULL_RATE"] {
         case "1": renderRate = .full
@@ -531,7 +493,7 @@ final class AgentTabStore {
     /// pane then shows the "runs on" notice).
     func view(for key: String, machine: String? = nil, known: (record: AgentSessionRef, store: DaemonStore)? = nil, leaving: PaneController? = nil) -> AgentPaneView? { // known: a tab no store lists (a reserved Cmd-N page); leaving: the pane that shows the tab now, and leaves another tab for it (`idlePage`)
         let tabKey = tabKey(key, machine: machine)
-        if let view = views[tabKey] { return view }; if let front = frontedChats.front(of: tabKey) { return CloudFrontedChats.view(of: tabKey, front, in: self) } // a Mac tab that shows a Cloud chat draws its page (CloudFrontedChats)
+        if let view = views[tabKey] { return view }
         pageStampBook.mark("view_requested", "\(tabKey)", page: nil); defer { views[tabKey].map { pageStampBook.made("\(tabKey)", page: $0.model) } }
         let key = tabKey.key
         guard let (record, store) = known ?? record(for: tabKey) else { return nil }
@@ -553,7 +515,7 @@ final class AgentTabStore {
         }
         // A new chat on another machine starts there from its seed (``startRemoteChat``): the
         // folder and harness start it, the draft and prompt reach its page.
-        let seed = local || record.host.hasPrefix(AgentTabRemoteStart.registryPrefix)
+        let seed = local
             ? (seeds.removeValue(forKey: tabKey) ?? firstChatSeed(of: key, in: store) ?? unsentDrafts.seed(for: key, session: sessions[tabKey] ?? record.session, local: local)) : nil
         if !local, let seed { remoteSeeds[tabKey] = seed }
         guard let paneHost = kind == .local ? (localSessionHost ?? host) : kind == .chief ? chiefTabHost(record.host) : host(for: tabKey) else {
@@ -610,13 +572,13 @@ final class AgentTabStore {
             sessionId: sessions[tabKey] ?? record.session,
             seed: seed,
             // A new chat this app opened on another machine shows the same New Tab page (cx-k21v).
-            newTab: local || record.host.hasPrefix(AgentTabRemoteStart.registryPrefix) ? newTabPages[tabKey].map { $0.page.listing($0.handler.listsAtViewMake(tabKey.key)) } : nil,
+            newTab: local ? newTabPages[tabKey].map { $0.page.listing($0.handler.listsAtViewMake(tabKey.key)) } : nil,
             allowsTabConversion: local
         )
         model.pendingRevealTurn = pendingTurns.removeValue(forKey: tabKey) ?? seed?.revealTurn
         model.pendingWake = wakeStates.removeValue(forKey: tabKey)
         relaunchWake.hand(tabKey.relaunchKeyCandidates, to: model)
-        (model.onCloudRepositoryLocal, model.miniUnreachable) = (cloudRepositoryLocal, kind != .local) // the mini sends through this Mac's acpmux
+        model.miniUnreachable = kind != .local // the mini sends through this Mac's host
         wire(model, key: key, machine: tabKey.machine)
         if !local { wireRemote(model, tabKey: tabKey) }
         guard let view = makeView(model) else {
@@ -630,20 +592,13 @@ final class AgentTabStore {
         return view
     }
 
-    /// Cloud start in place (Leo: "the pane itself switches over when you're in cloud"): Mac tab `mac`'s live page becomes Cloud tab `cloud`'s, re-homed (``AgentPaneView/rehome(onto:seed:)``): one page from Enter to the end, `mac`'s release retires nothing. False: nothing changed.
-    func rehomePage(from mac: AgentTabKey, to cloud: AgentTabKey) -> Bool {
-        guard views[cloud] == nil, let view = views[mac], !view.model.pageClosed, let (_, store) = record(for: cloud), let host = host(for: cloud) else { return false }
-        let seed = seeds.removeValue(forKey: cloud) ?? firstChatSeed(of: cloud.key, in: store); remoteSeeds[cloud] = seed; (views[mac], views[cloud]) = (nil, view); machineLink.forget(view); view.rehome(onto: host, seed: seed) // the remote start reads the seed
-        wire(view.model, key: cloud.key, machine: cloud.machine); wireRemote(view.model, tabKey: cloud); track(cloud.key, in: store, machine: cloud.machine); onPageBuilt?(cloud.key); return true
-    }
-    /// A page of another machine's chat (tab `tabKey`): never pooled as this Mac's spare (its host is that machine's); its folder list and machine share ask that machine.
+    /// A page of another machine's chat (tab `tabKey`): never pooled as this Mac's spare (its host is that machine's); its folder list asks that machine.
     func wireRemote(_ model: AgentPaneModel, tabKey: AgentTabKey) {
         (model.neverPooled, model.remoteChat) = (true, true)
         model.onListRemoteProjects = { [weak self] query in
             guard let self else { return [] }; let listed = remoteFoldersScoped?(resolvedRemoteKey(tabKey)) ?? [], machine = await remoteMachineFoldersScoped?(resolvedRemoteKey(tabKey)) ?? []; let folders = AgentRemoteStartFolders(listed: listed, machine: machine).merged
             guard let query = query?.lowercased(), !query.isEmpty else { return folders }; return folders.filter { $0.lowercased().contains(query) }
         }
-        model.onShareMachineWithMe = { [weak self] in guard let self, let shareMachineWithMeScoped else { return .refused(code: "unavailable", message: CloudShareStrings.notCloudMachine) }; return await shareMachineWithMeScoped(resolvedRemoteKey(tabKey)) }
     }
 
     /// A prewarmed new tab page (NewTabSparePool): loaded, rendered and
@@ -675,19 +630,6 @@ final class AgentTabStore {
             // the start, so no bind goes from here (cx-k21v). Its git reads go there (``gitLink``).
             if bindsHere(key, machine: scoped.machine) { sendSession(session, for: key, machine: scoped.machine) }
         }
-        model.onSessionHarness = { [weak self] session in self.map { $0.sendSession(session, for: $0.resolve(provisional, machine: scoped.machine), machine: scoped.machine) } }
-        model.onTryAnotherApproach = { [weak self] throughSeq, session in
-            guard let self, let operation = self.tryAnotherApproach else { throw AgentPaneHostError.timedOut }
-            return try await operation(self.resolve(provisional, machine: scoped.machine), session, throughSeq)
-        }
-        model.onCloudTurnRewind = { [weak self] request, session in
-            guard let self, let host = self.cloudTurnRewind else { throw AgentPaneHostError.timedOut }
-            return try await host.run(chat: self.resolve(provisional, machine: scoped.machine), session: session, request: request)
-        }
-        model.onCloudFolderAdd = { [weak self] session in
-            guard let self, let add = self.cloudFolderAdd else { throw AgentPaneHostError.timedOut }
-            return try await add(self.resolve(provisional, machine: scoped.machine), session)
-        }
         unsentDrafts.wire(model, machine: { scoped.machine }) { [weak self] in self?.resolve(provisional, machine: scoped.machine) ?? provisional }
         model.onOpenTab = { [weak self] request in
             BenchSpans.mark("bridge.tab.open")
@@ -705,7 +647,6 @@ final class AgentTabStore {
         model.onEditNewTab = { [weak self] edit in self?.pageHandler(self?.resolve(provisional, machine: scoped.machine) ?? provisional, machine: scoped.machine)?.edit(edit) }
         model.onJump = { [weak self] target, id in self?.newTabPage(self?.resolve(provisional, machine: scoped.machine) ?? provisional, machine: scoped.machine)?.handler.jump(target, id) }
         model.onEditShortcut = { [weak self] kind in self?.newTabPage(self?.resolve(provisional, machine: scoped.machine) ?? provisional, machine: scoped.machine)?.handler.editShortcut(kind) }
-        model.machineLink = machineLink
         model.onRunAction = { [weak self] id, arguments in
             guard let self, let registry = actionRegistry else { return .notRun }
             return ScreenShareAction(localMachineID: MachineRegistry.localID, showsInApp: CmuxSignInOffer.signInReasons.contains).runPageAction(registry: registry, id: id, arguments: arguments, machine: scoped.machine, target: { if id == "machine.reconnect" { return self.remoteMachineID(of: provisional, machine: scoped.machine).map { ActionTargetRef(kind: .machine, id: $0) } }; return ActionTargetRef(kind: .tab, id: self.resolve(provisional, machine: scoped.machine)) }, screenShare: { self.shareScreen(of: self.resolvedKey(scoped), session: arguments["session"]) })
@@ -728,12 +669,6 @@ final class AgentTabStore {
         }
         model.onOpenChatInTerminal = { [weak self] key in self?.pageChats.openInTerminal?(key) }
         model.onWatchChat = { [weak self] key in self?.pageChats.watch?(key) }
-        model.onChatsPage = { [weak self] query in
-            let answer = await self?.pageChats.page?(query)
-            // A New Tab page on screen gives the frame of the list it draws now.
-            if let self, let view = views[self.resolvedKey(scoped)], view.model.newTab != nil, let host = view.superview { AgentPaneNewTabFrame.shared.capture(view, in: host) }
-            return answer
-        }
         model.onAppAction = { [weak self] id, shown in
             guard let self else { return }
             newTabPages[resolvedKey(scoped)]?.handler.action(id, shown)
@@ -749,7 +684,6 @@ final class AgentTabStore {
             return try await link.write(request, in: cwd)
         }
         wireAgentFolder(model, key: provisional, machine: scoped.machine)
-        wireAgentReply(model, key: provisional, machine: scoped.machine)
         model.onUpload = { [weak self] in
             guard let self else { return nil }
             return uploader?(resolve(provisional, machine: scoped.machine))
@@ -768,7 +702,7 @@ final class AgentTabStore {
     private func makeView(_ model: AgentPaneModel) -> AgentPaneView? {
         AgentPaneNewTabFrame.shared.pageMade(model)
         model.linkScheme = linkScheme
-        (model.readAloud, model.cloudMachines, model.remoteControl, model.transport.peerApprover) = (readAloud, cloudMachines, remoteControl, peerApprover)
+        (model.readAloud, model.remoteControl) = (readAloud, remoteControl)
         guard let source, let view = AgentPaneView(model: model, source: source, renderRate: renderRate, pageHost: AgentPaneTunables.pageHost.value || AgentPaneTunables.chromium.value, shared: paneShared) else { return nil }
         DebugTimings.markLaunch("agent_pane.view_created")
         livePages.made(view)

@@ -134,27 +134,3 @@ extension WebPageTab {
         }
     }
 }
-
-extension WebPageTab {
-    /// The grant to read this terminal's transcript stays in the app. The page cannot supply a
-    /// path or grant itself another session by restoring a route sent from a daemon.
-    static func openTerminalHistory(_ source: TerminalHistorySource, in pane: PaneController) {
-        let id = InternalPageID(rawValue: "terminal-history"), pages = pane.services.pages
-        let tab: WebPageTab
-        if let registered = pages.provider(id) as? WebPageTab { tab = registered }
-        else {
-            tab = WebPageTab(id, symbol: "clock.arrow.circlepath", title: String(localized: "terminalHistory.tab", defaultValue: "Earlier history", bundle: .module.inAppLanguage)) { nil }
-            pages.register(tab)
-        }
-        if let existing = pages.tabIDs(in: pane.paneKey).first(where: { tab.route(for: $0) == source.key }) {
-            pages.reveal(existing, in: pane)
-            return
-        }
-        let key = LocalPageTab.makeKey(id), services = pane.services
-        guard tab.views.bind(source.page(environment: QuitAgents.environment(services), host: services.agentTabs.localSessionHost ?? services.agentTabs.host), to: key, route: source.key) else { return }
-        pages.open(id, in: pane.paneKey, of: pane.daemon.store, after: pane.stripModel.selectedID?.rawValue,
-                   window: services.windowController(showing: pane), key: key)
-        pane.apply(pane.snapshot())
-        pages.reveal(key, in: pane)
-    }
-}

@@ -117,3 +117,26 @@ final class ServerMachineSession {
         started = false
     }
 }
+
+/// A server's daemon that is this Mac's own home daemon is refused after the handshake (moved here from the
+/// Cloud link module when Cloud machines left the app).
+enum ServerAdmitError: Error, CustomStringConvertible {
+    case localDaemon, noLocalIdentity
+
+    var description: String {
+        switch self {
+        case .localDaemon: "the server socket is this Mac's own daemon"
+        case .noLocalIdentity: "this Mac's daemon identity is unknown"
+        }
+    }
+}
+
+extension DaemonIdentity {
+    /// It must not be this Mac's own daemon (`local`): not the same boot (`generation`) nor the same session
+    /// (`sessionID`). Without a local identity there is nothing to compare, so it is refused (fail closed).
+    func checkNotLocal(local: DaemonIdentity?) throws {
+        guard let local else { throw ServerAdmitError.noLocalIdentity }
+        let sameSession = sessionID != nil && sessionID == local.sessionID
+        if generation == local.generation || sameSession { throw ServerAdmitError.localDaemon }
+    }
+}
