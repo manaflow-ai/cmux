@@ -1530,11 +1530,20 @@ export interface components {
             creationKey?: components["schemas"]["VmCreationKey"];
             /** @description a string matching the pattern ^snap_[0123456789abcdefghjkmnpqrstvwxyz]{26}$ */
             pendingSnapshotId?: string;
+            /** @description Only when a create waited for the service's provider create queue and got no slot: the estimated wait for one, in ms. The same Idempotency-Key may be retried. */
+            retryAfterMs?: components["schemas"]["NonNegativeInt"];
+            /** @description With retryAfterMs: how many creates are ahead of this one in that queue. */
+            queueAhead?: components["schemas"]["NonNegativeInt"];
             /** @enum {string} */
             _tag: "ServiceUnavailable";
         };
         /** @description Server-issued recovery handle; use as Idempotency-Key. Not an authentication credential. */
         VmCreationKey: string;
+        /**
+         * int
+         * @description an integer
+         */
+        NonNegativeInt: number;
         NotFound: {
             message: string;
             creationKey?: components["schemas"]["VmCreationKey"];
