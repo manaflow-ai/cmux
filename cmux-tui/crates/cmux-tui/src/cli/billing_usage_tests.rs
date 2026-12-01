@@ -25,7 +25,7 @@ fn usage_answer() -> Value {
         "usd": {"vcpu": 0, "memory": 0, "stored": 0, "total": 0}, "gaps": [],
         "payment_method": {"attached": true, "brand": "visa", "last4": "4242"},
         "stripe_mode": "test",
-        "plan": {"included_minutes": 6000, "used_minutes": 5100, "remaining_minutes": 900, "overage_usd": 0}
+        "plan": {"included_minutes": 24_000, "used_minutes": 20_400, "remaining_minutes": 3_600, "overage_usd": 0}
     })
 }
 
@@ -49,7 +49,7 @@ fn a_stub_account_reads_as_five_meters() {
         ids,
         ["machine_hours", "machines_running", "memory", "saved_machines", "spend_past_plan"]
     );
-    // The plan's minutes win over plan.get's hours: 5100 of 6000 minutes, 85%: near.
+    // The plan's vCPU-minutes win over plan.get's hours: 20,400 of 24,000 vCPU-min = 85 of 100 standard (4 vCPU) hours, 85%: near.
     let hours = find(&summary, "machine_hours");
     assert_eq!((hours.used, hours.limit, hours.left), (85.0, Some(100.0), Some(15.0)));
     assert_eq!(hours.state, MeterState::Near);
@@ -123,4 +123,50 @@ fn render_names_each_meter_and_what_is_missing() {
     assert!(text.contains("Machines running  3 of 5 (2 left)"));
     assert!(text.contains("Memory in use     48 GiB (no limit)"));
     assert!(text.contains("(usage: not read, so its meters are left out)"));
+}
+
+#[test]
+fn next_pro_pool_converts_vcpu_minutes_to_standard_hours_and_hides_overage_meter() {
+    let plan = json!({
+        "plan_id": "next_pro",
+        "upgrade_plan": "next_max",
+        "limits": {"max_active": 32, "max_saved": 100, "max_concurrent_memory_gib": 512},
+        "usage": {"active": 6, "saved": 14, "period_end": 1_798_761_600_000_i64},
+        "pool": {
+            "included_minutes": 225_000,
+            "used_minutes": 75_000,
+            "overage_usd": 0.0,
+            "spend_limit_usd": 0.0,
+            "period_end": 1_798_761_600_000_i64
+        }
+    });
+    let summary = summarize(&plan, None, Some(&awake()));
+    let hours = find(&summary, "machine_hours");
+    assert_eq!((hours.used, hours.limit, hours.left), (312.5, Some(937.5), Some(625.0)));
+    let memory = find(&summary, "memory");
+    assert_eq!((memory.used, memory.limit, memory.state), (48.0, Some(512.0), MeterState::Ok));
+    assert!(summary.meters.iter().all(|m| m.id != "spend_past_plan"));
+}
+
+#[test]
+fn next_max_pool_reports_spend_past_plan_against_spend_limit() {
+    let plan = json!({
+        "plan_id": "next_max",
+        "upgrade_plan": null,
+        "limits": {"max_active": 64, "max_saved": 300},
+        "usage": {"active": 10, "saved": 40},
+        "pool": {
+            "included_minutes": 900_000,
+            "used_minutes": 924_000,
+            "overage_usd": 82.4,
+            "spend_limit_usd": 100.0,
+            "period_end": 1_798_761_600_000_i64
+        }
+    });
+    let summary = summarize(&plan, None, None);
+    assert_eq!(summary.period_end_ms, Some(1_798_761_600_000));
+    let hours = find(&summary, "machine_hours");
+    assert_eq!((hours.used, hours.limit, hours.state), (3850.0, Some(3750.0), MeterState::Over));
+    let past = find(&summary, "spend_past_plan");
+    assert_eq!((past.used, past.limit, past.state), (82.4, Some(100.0), MeterState::Near));
 }

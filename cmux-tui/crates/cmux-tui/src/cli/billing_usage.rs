@@ -35,6 +35,8 @@ Options:
 const NO_LIMIT: f64 = (1_u64 << 50) as f64;
 /// A meter this full is near its limit.
 const NEAR: f64 = 0.8;
+/// vCPUs of the standard machine hours are counted in (cmux-platform Plan.ts NEXT_STANDARD_MACHINE_VCPUS).
+const DEFAULT_STANDARD_VCPUS: f64 = 4.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -145,19 +147,29 @@ pub(super) fn summarize(plan: &Value, usage: Option<&Value>, awake: Option<&Awak
     let plan = plan_body(plan);
     let limits = plan.get("limits").unwrap_or(&Value::Null);
     let used = plan.get("usage").unwrap_or(&Value::Null);
+    let pool = plan.get("pool").filter(|pool| pool.is_object());
     let cap = plan.get("spend_cap").filter(|cap| cap.is_object());
     let minutes = usage.and_then(|usage| usage.get("plan")).filter(|plan| plan.is_object());
     let plan_id = text(plan.get("plan_id")).unwrap_or_else(|| "free".to_owned());
     let mut meters = Vec::new();
 
-    // Machine hours: the plan's minutes (cloud.usage.current) when it sends them, else plan.get's hours.
+    // Machine hours: `pool` (cloud.plan.get) and `plan` (cloud.usage.current) report awake
+    // vCPU-minutes (90,000 / 225,000 / 900,000), converted to standard-machine hours (4 vCPU = 240
+    // vCPU-minutes/hr, matching PoolPanel.tsx); else plan.get's own hours.
+    let pool_num = |key: &str| number(pool.and_then(|pool| pool.get(key)));
     let minute = |key: &str| number(minutes.and_then(|plan| plan.get(key)));
-    match (minute("used_minutes"), minute("included_minutes")) {
+    let standard_vcpus =
+        pool_num("machine_vcpus").filter(|v| *v > 0.0).unwrap_or(DEFAULT_STANDARD_VCPUS);
+    let minutes_per_hour = standard_vcpus * 60.0;
+    match (
+        pool_num("used_minutes").or_else(|| minute("used_minutes")),
+        pool_num("included_minutes").or_else(|| minute("included_minutes")),
+    ) {
         (Some(used_minutes), included) => meters.push(meter(
             "machine_hours",
             "hours",
-            used_minutes / 60.0,
-            included.map(|m| m / 60.0),
+            used_minutes / minutes_per_hour,
+            included.map(|m| m / minutes_per_hour),
         )),
         (None, _) => {
             if let Some(hours) = number(used.get("vm_hours_used")) {
@@ -178,21 +190,24 @@ pub(super) fn summarize(plan: &Value, usage: Option<&Value>, awake: Option<&Awak
             number(limits.get("max_active")),
         ));
     }
-    // Memory in use: what the awake machines hold. plan.get sends no concurrent memory limit yet.
+    // Memory in use: what the awake machines hold, against the plan's concurrent memory cap when reported.
     if let Some(awake) = awake {
-        meters.push(meter("memory", "gib", awake.memory_gib, None));
+        meters.push(meter(
+            "memory",
+            "gib",
+            awake.memory_gib,
+            number(limits.get("max_concurrent_memory_gib")),
+        ));
     }
     if let Some(saved) = number(used.get("saved")) {
         meters.push(meter("saved_machines", "machines", saved, number(limits.get("max_saved"))));
     }
-    // Spend past the plan: the spending cap's spend over the plan's pool, against the overage the
-    // admin allows (null overage: overage is off, so the limit is zero); else the minutes' own overage.
+    // Spend past the plan: legacy spend_cap when present; else NEXT pool overage vs spend_limit_usd
+    // (shown on NEXT Max, or whenever overage / a non-zero limit is active; Plus & Pro stop at their
+    // included pool rather than billing overage); else cloud.usage.current's own overage_usd.
     let cap_field = |key: &str| number(cap.and_then(|cap| cap.get(key)));
-    let past = match (cap_field("spent_usd"), cap_field("included_usd")) {
-        (Some(spent), Some(included)) => Some((spent - included).max(0.0)),
-        _ => minute("overage_usd"),
-    };
-    if let Some(past) = past {
+    if let (Some(spent), Some(included)) = (cap_field("spent_usd"), cap_field("included_usd")) {
+        let past = (spent - included).max(0.0);
         let limit = match cap.and_then(|cap| cap.get("overage_usd")) {
             Some(Value::Null) => Some(0.0),
             Some(overage) => number(Some(overage)),
@@ -202,6 +217,17 @@ pub(super) fn summarize(plan: &Value, usage: Option<&Value>, awake: Option<&Awak
             },
         };
         meters.push(meter("spend_past_plan", "usd", past, limit));
+    } else if let Some(overage_usd) = pool_num("overage_usd") {
+        let spend_limit = pool_num("spend_limit_usd");
+        let show =
+            plan_id == "next_max" || overage_usd > 0.0 || spend_limit.is_some_and(|l| l > 0.0);
+        if show {
+            meters.push(meter("spend_past_plan", "usd", overage_usd, spend_limit));
+        }
+    } else if let Some(overage_usd) = minute("overage_usd")
+        && (plan_id == "next_max" || overage_usd > 0.0)
+    {
+        meters.push(meter("spend_past_plan", "usd", overage_usd, None));
     }
 
     let payment = usage.and_then(|usage| usage.get("payment_method")).map(|card| Payment {
@@ -224,6 +250,7 @@ pub(super) fn summarize(plan: &Value, usage: Option<&Value>, awake: Option<&Awak
         plan_id,
         upgrade_plan: text(plan.get("upgrade_plan")),
         period_end_ms: millis(used.get("period_end"))
+            .or_else(|| millis(pool.and_then(|pool| pool.get("period_end"))))
             .or_else(|| millis(cap.and_then(|cap| cap.get("period_end")))),
         meters,
         payment,

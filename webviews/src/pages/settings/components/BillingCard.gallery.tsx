@@ -19,6 +19,8 @@ async function load() {
           signedOut={state === "signedOut"}
           loading={state === "loading"}
           onRetry={noop}
+          onUpgrade={noop}
+          onManageBilling={noop}
         />
       </section>
     );
@@ -36,21 +38,21 @@ export default componentEntry<Props>({
   load,
   styles: () => Promise.all([import("../page.css"), import("../tailwind.css")]),
   variants: {
-    "no-plan": { note: "No plan: no meters.", props: { state: "noPlan" } },
+    "no-plan": { note: "No plan: Choose Plan button, no meters.", props: { state: "noPlan" } },
     "plan-no-card": {
-      note: "A plan the server reports with no card on file: usage shows.",
+      note: "A plan the server reports with no card on file: usage shows with Manage Billing.",
       props: { state: "planNoCard" },
     },
     "mid-usage": {
-      note: "Pro mid-period: hours near 40%, memory with no limit, a card on file.",
+      note: "NEXT Pro mid-period: standard hours, active machines, memory, snapshots, Upgrade and Manage Billing.",
       props: { state: "midUsage" },
     },
-    "zero-usage": { note: "A new period: every meter at zero of its limit.", props: { state: "zeroUsage" } },
+    "zero-usage": { note: "NEXT Plus new period: every meter at zero of its limit.", props: { state: "zeroUsage" } },
     "at-cap": {
-      note: "Hours and machines at their limit, spend past the plan near its cap, one read missing.",
+      note: "NEXT Max at capacity: hours and machines at their limit, spend past plan near cap, one read missing.",
       props: { state: "overLimit" },
     },
-    "signed-out": { note: "No one is signed in: one plain line, no Retry.", props: { state: "signedOut" } },
+    "signed-out": { note: "No one is signed in: one plain line, no buttons.", props: { state: "signedOut" } },
     loading: { note: "The first read in flight.", props: { state: "loading" } },
     failed: { note: "The read failed: one line with Try Again.", props: { state: "failed" } },
   },

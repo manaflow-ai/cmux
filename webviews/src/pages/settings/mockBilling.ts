@@ -1,7 +1,8 @@
 // Settings > Accounts > Billing as `cmux billing usage --json` answers it (cmux-tui
 // cli/billing_usage.rs, whose tests build the same shapes): the gallery's states and the
-// mock host's default. The numbers are made up (the page never has a plan's numbers of its own: every
-// limit is the server's); plan names are the app's (`BillingStrings.planName`); no price comes from here.
+// mock host's default. The numbers are fixture values matching the NEXT plan tiers (the page never
+// has a plan's numbers of its own: every limit is the server's); plan names are the app's
+// (`BillingStrings.planName`); no price comes from here.
 import type { BillingMeter, BillingSummary } from "./ops";
 
 const END = Date.UTC(2027, 0, 1);
@@ -45,7 +46,7 @@ export const mockBilling: Record<MockBillingState, BillingSummary> = {
     test_mode: false,
     missing: [],
   },
-  // A new period on a paid plan: nothing used yet.
+  // A new period on NEXT Plus: nothing used yet.
   zeroUsage: {
     plan_id: "next_plus",
     plan_name: "cmux NEXT Plus",
@@ -53,16 +54,16 @@ export const mockBilling: Record<MockBillingState, BillingSummary> = {
     upgrade_plan: "next_pro",
     period_end_ms: END,
     meters: [
-      meter("machine_hours", "hours", 0, 40),
-      meter("machines_running", "machines", 0, 2),
-      meter("memory", "gib", 0, null),
-      meter("saved_machines", "machines", 0, 4),
-      meter("spend_past_plan", "usd", 0, 20),
+      meter("machine_hours", "hours", 0, 375),
+      meter("machines_running", "machines", 0, 8),
+      meter("memory", "gib", 0, 128),
+      meter("saved_machines", "machines", 0, 32),
     ],
     payment: { attached: true, brand: "visa", last4: "4242" },
     test_mode: false,
     missing: [],
   },
+  // NEXT Pro mid-period: standard 4-vCPU machine hours, active machines, concurrent memory, saved snapshots.
   midUsage: {
     plan_id: "next_pro",
     plan_name: "cmux NEXT Pro",
@@ -70,28 +71,28 @@ export const mockBilling: Record<MockBillingState, BillingSummary> = {
     upgrade_plan: "next_max",
     period_end_ms: END,
     meters: [
-      meter("machine_hours", "hours", 42.5, 100),
-      meter("machines_running", "machines", 2, 5),
-      meter("memory", "gib", 24, null),
-      meter("saved_machines", "machines", 3, 10),
-      meter("spend_past_plan", "usd", 0, 40),
+      meter("machine_hours", "hours", 312.5, 937.5),
+      meter("machines_running", "machines", 6, 32),
+      meter("memory", "gib", 48, 512),
+      meter("saved_machines", "machines", 14, 100),
     ],
     payment: { attached: true, brand: "visa", last4: "4242" },
     test_mode: false,
     missing: [],
   },
+  // NEXT Max at capacity with monthly overage spend approaching its spend limit and one read missing.
   overLimit: {
-    plan_id: "next_pro",
-    plan_name: "cmux NEXT Pro",
+    plan_id: "next_max",
+    plan_name: "cmux NEXT Max",
     has_plan: true,
-    upgrade_plan: "next_max",
+    upgrade_plan: null,
     period_end_ms: END,
     meters: [
-      meter("machine_hours", "hours", 100, 100),
-      meter("machines_running", "machines", 5, 5),
-      meter("memory", "gib", 80, null),
-      meter("saved_machines", "machines", 9, 10),
-      meter("spend_past_plan", "usd", 38.4, 40),
+      meter("machine_hours", "hours", 3750, 3750),
+      meter("machines_running", "machines", 64, 64),
+      meter("memory", "gib", 256, 1024),
+      meter("saved_machines", "machines", 270, 300),
+      meter("spend_past_plan", "usd", 82.4, 100),
     ],
     payment: { attached: true, brand: "mastercard", last4: "5100" },
     test_mode: false,

@@ -1,7 +1,7 @@
-// Settings > Accounts > Billing, on for everyone and read-only: it reads `cmux.settings.billing.summary`
-// once and draws the plan as the server reports it, each meter as the CLI worked it out (used of limit,
-// what is left, the bar) and the card on file, with no billing buttons; a failed read draws one line
-// with Retry, and Retry reads again.
+// Settings > Accounts > Billing, on for everyone: it reads `cmux.settings.billing.summary`, draws
+// the plan as the server reports it, each meter as the CLI worked it out (used of limit, what is
+// left, the bar), the card on file, and quick actions to choose/upgrade a plan or open the billing
+// portal. A failed read draws one line with Retry, and Retry reads again.
 import { afterAll, expect, test } from "bun:test";
 import { act } from "react";
 import { mockBilling } from "./mockBilling";
@@ -16,19 +16,23 @@ const card = (container: HTMLElement) => container.querySelector<HTMLElement>('[
 const reads = (log: Array<{ op: string }>) =>
   log.filter((call) => call.op === "cmux.settings.billing.summary").map((call) => call.op);
 
-test("a plan with no card on file shows its usage", async () => {
+test("a plan with no card on file shows its usage and Manage Billing", async () => {
   const page = await renderCard(<BillingCard />, {
     setup: (provider) => void (provider.billing = structuredClone(mockBilling.planNoCard)),
   });
   const element = card(page.container)!;
   expect(element.querySelector("[data-billing-plan-name]")!.textContent).toBe("cmux Team");
   expect(element.querySelectorAll("[data-billing-meter]").length).toBe(4);
-  expect(element.querySelector("[data-billing-action]")).toBeNull();
+  const memory = element.querySelector('[data-billing-meter="memory"]')!;
+  expect(memory.querySelector('[role="meter"]')).toBeNull();
+  expect(memory.querySelector("[data-billing-note]")!.textContent).toBe("No limit on this plan");
+  expect(element.querySelector('[data-billing-action="manage"]')!.textContent).toBe("Manage Billing");
+  expect(element.querySelector('[data-billing-action="upgrade"]')).toBeNull();
   expect(element.querySelector("[data-billing-payment]")!.textContent).toBe("None on file");
   page.unmount();
 });
 
-test("on, mid-period: the plan, every meter as the CLI sent it, and the card on file", async () => {
+test("on, mid-period NEXT Pro: accurate meters, Upgrade and Manage Billing actions, and card on file", async () => {
   const page = await renderCard(<BillingCard />);
   const element = card(page.container)!;
   expect(reads(page.provider.log)).toEqual(["cmux.settings.billing.summary"]);
@@ -38,21 +42,31 @@ test("on, mid-period: the plan, every meter as the CLI sent it, and the card on 
   const meters = [...element.querySelectorAll<HTMLElement>("[data-billing-meter]")].map(
     (row) => row.dataset.billingMeter,
   );
-  expect(meters).toEqual(["machine_hours", "machines_running", "memory", "saved_machines", "spend_past_plan"]);
+  expect(meters).toEqual(["machine_hours", "machines_running", "memory", "saved_machines"]);
   const hours = element.querySelector('[data-billing-meter="machine_hours"]')!;
-  expect(hours.querySelector("[data-billing-figure]")!.textContent).toBe("42.5 hr of 100 hr");
-  expect(hours.querySelector("[data-billing-note]")!.textContent).toBe("57.5 hr left");
-  expect(hours.querySelector<HTMLElement>('[role="meter"] div')!.style.width).toBe("42.5%");
-  // Memory has no limit on the plan: the figure alone, no bar.
-  const memory = element.querySelector('[data-billing-meter="memory"]')!;
-  expect(memory.querySelector('[role="meter"]')).toBeNull();
-  expect(memory.querySelector("[data-billing-note]")!.textContent).toBe("No limit on this plan");
+  expect(hours.querySelector("[data-billing-figure]")!.textContent).toBe("312.5 hr of 937.5 hr");
+  expect(hours.querySelector("[data-billing-note]")!.textContent).toBe("625 hr left");
   expect(element.querySelector("[data-billing-payment]")!.textContent).toBe("Visa ending in 4242");
-  expect(element.querySelector("[data-billing-action]")).toBeNull();
+
+  // Upgrade starts checkout for the next tier (`next_max`).
+  await act(async () => element.querySelector<HTMLElement>('[data-billing-action="upgrade"]')!.click());
+  await act(async () => await new Promise((resolve) => setTimeout(resolve, 0)));
+  expect(page.provider.actionsRun[0]).toEqual({
+    action: "palette.pro.upgrade",
+    args: { plan: "next_max", source: "settings" },
+  });
+
+  // Manage Billing opens the billing portal.
+  await act(async () => element.querySelector<HTMLElement>('[data-billing-action="manage"]')!.click());
+  await act(async () => await new Promise((resolve) => setTimeout(resolve, 0)));
+  expect(page.provider.actionsRun[1]).toEqual({
+    action: "billing.openPortal",
+    args: {},
+  });
   page.unmount();
 });
 
-test("no plan: no meters and no billing buttons", async () => {
+test("no plan: no meters and Choose Plan starts NEXT Plus checkout", async () => {
   const free = await renderCard(<BillingCard />, {
     setup: (provider) => void (provider.billing = structuredClone(mockBilling.noPlan)),
   });
@@ -60,11 +74,18 @@ test("no plan: no meters and no billing buttons", async () => {
   expect(element.dataset.billingPlan).toBe("none");
   expect(element.textContent).toContain("No plan");
   expect(element.querySelectorAll("[data-billing-meter]").length).toBe(0);
-  expect(element.querySelector("[data-billing-action]")).toBeNull();
+  expect(element.querySelector('[data-billing-action="manage"]')).toBeNull();
+  const choose = element.querySelector<HTMLElement>('[data-billing-action="choose-plan"]')!;
+  expect(choose.textContent).toBe("Choose Plan");
+  await act(async () => choose.click());
+  await act(async () => await new Promise((resolve) => setTimeout(resolve, 0)));
+  expect(free.provider.actionsRun).toEqual([
+    { action: "palette.pro.upgrade", args: { plan: "next_plus", source: "settings" } },
+  ]);
   free.unmount();
 });
 
-test("over a limit: the meter says so, and a missing read offers Retry", async () => {
+test("NEXT Max over a limit: shows spend past plan, Limit reached, and partial-read Retry", async () => {
   const page = await renderCard(<BillingCard />, {
     setup: (provider) => void (provider.billing = structuredClone(mockBilling.overLimit)),
   });
@@ -72,7 +93,23 @@ test("over a limit: the meter says so, and a missing read offers Retry", async (
   const hours = element.querySelector<HTMLElement>('[data-billing-meter="machine_hours"]')!;
   expect(hours.dataset.billingState).toBe("over");
   expect(hours.querySelector("[data-billing-note]")!.textContent).toBe("Limit reached");
+  const spend = element.querySelector<HTMLElement>('[data-billing-meter="spend_past_plan"]')!;
+  expect(spend.dataset.billingState).toBe("near");
+  expect(spend.querySelector("[data-billing-figure]")!.textContent).toBe("$82.40 of $100.00");
+  expect(element.querySelector('[data-billing-action="upgrade"]')).toBeNull();
+  expect(element.querySelector('[data-billing-action="manage"]')).not.toBeNull();
   expect(element.querySelector("[data-billing-partial]")!.textContent).toContain("Some usage couldn't be read.");
+  page.unmount();
+});
+
+test("a failed billing action shows an inline error", async () => {
+  const page = await renderCard(<BillingCard />, {
+    mock: { failing: { "cmux.app.action.run": "cmux.page.unavailable" } },
+  });
+  const element = card(page.container)!;
+  await act(async () => element.querySelector<HTMLElement>('[data-billing-action="manage"]')!.click());
+  await act(async () => await new Promise((resolve) => setTimeout(resolve, 0)));
+  expect(element.querySelector("[data-billing-action-error]")!.textContent).toContain("Couldn’t open billing.");
   page.unmount();
 });
 
@@ -88,7 +125,7 @@ test("a failed read draws one line with Try Again, which reads again", async () 
   page.unmount();
 });
 
-test("signed out: one plain line asks to sign in, with no Retry", async () => {
+test("signed out: one plain line asks to sign in, with no buttons", async () => {
   const page = await renderCard(<BillingCard />, {
     mock: { failing: { "cmux.settings.billing.summary": "cloud.signed_out" } },
   });

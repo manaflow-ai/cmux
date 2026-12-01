@@ -1,11 +1,10 @@
 // Settings > Accounts > Billing, on for everyone: the Cloud plan as the server reports it, when this
-// period ends, this period's usage as meters, and the card on file. Read-only: plans, checkout and the
-// billing portal are Austin's billing work, so this card has no billing buttons.
+// period ends, this period's usage as meters, the card on file, and quick actions to choose/upgrade
+// a plan (`palette.pro.upgrade`) or open the billing portal (`billing.openPortal`).
 // The numbers are `cmux billing usage --json` (cmux-tui cli/billing_usage.rs) passed through by the
 // app as `cmux.settings.billing.summary`: used, limit, left, the bar's fraction and its state all come
 // from there, so this card only formats and draws them. A failed read says so plainly, with Retry.
-// Leo, 2026-12-01: "and billing in teh settings page. and usage meters. [...] we need to at least put
-// that first pass in"; on the flag: "stop doing all these as off by default".
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "../../../ui/Button";
 import { intl } from "../../../ui/intl";
@@ -16,9 +15,11 @@ import { locale, t } from "../strings";
 
 const BILLING_KEY = [...settingsKeys.all, "billing"] as const;
 
-/** One read when it mounts and on Retry; it never polls. */
+/** Reads on mount, on Refresh/Retry, and when the window regains focus after checkout/portal; never polls. */
 export function BillingCard() {
   const store = useStore();
+  const [busy, setBusy] = useState(false);
+  const [actionFailed, setActionFailed] = useState(false);
   const query = useQuery(
     {
       queryKey: BILLING_KEY,
@@ -32,13 +33,48 @@ export function BillingCard() {
     },
     store.queryClient,
   );
+  const refetch = query.refetch;
+  // Refresh after returning from Stripe Checkout or the Billing Portal in the browser.
+  useEffect(() => {
+    const focused = () => {
+      if (document.visibilityState === "visible") void refetch();
+    };
+    window.addEventListener("focus", focused);
+    document.addEventListener("visibilitychange", focused);
+    return () => {
+      window.removeEventListener("focus", focused);
+      document.removeEventListener("visibilitychange", focused);
+    };
+  }, [refetch]);
+
+  const runBillingAction = async (
+    action: "billing.openPortal" | "palette.pro.upgrade",
+    args: Record<string, unknown>,
+  ) => {
+    setBusy(true);
+    setActionFailed(false);
+    try {
+      const reply = await store.runAction(action, args);
+      if (!reply.ok) setActionFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <BillingCardView
       summary={query.data ?? null}
       failed={query.isError}
       signedOut={query.isError && SIGNED_OUT.test(query.error.message)}
       loading={query.isFetching}
-      onRetry={() => void query.refetch()}
+      busy={busy}
+      actionFailed={actionFailed}
+      onRetry={() => {
+        setActionFailed(false);
+        void query.refetch();
+      }}
+      onUpgrade={(plan) => void runBillingAction("palette.pro.upgrade", { plan, source: "settings" })}
+      onManageBilling={() => void runBillingAction("billing.openPortal", {})}
     />
   );
 }
@@ -52,7 +88,11 @@ export type BillingCardViewProps = {
   /** The read failed because no one is signed in: say so, with no Retry. */
   signedOut?: boolean;
   loading?: boolean;
+  busy?: boolean;
+  actionFailed?: boolean;
   onRetry(): void;
+  onUpgrade?(plan: string): void;
+  onManageBilling?(): void;
 };
 
 const METER_TITLE: Record<BillingMeter["id"], string> = {
@@ -139,7 +179,11 @@ export function BillingCardView({
   failed = false,
   signedOut = false,
   loading = false,
+  busy = false,
+  actionFailed = false,
   onRetry,
+  onUpgrade,
+  onManageBilling,
 }: BillingCardViewProps) {
   const title = (
     <h3 className="group-title" id="billing-card-title">
@@ -180,15 +224,29 @@ export function BillingCardView({
           "settingsPage.billing.periodEnds",
           intl.DateTimeFormat(locale(), { dateStyle: "medium" }).format(new Date(summary.period_end_ms)),
         );
+  const anyOver = summary.meters.some((meter) => meter.state === "over");
   return (
     <section
       className="group"
       data-card="billing"
       data-billing-plan={summary.has_plan ? summary.plan_id : "none"}
       aria-labelledby="billing-card-title"
-      aria-busy={loading}
+      aria-busy={loading || busy}
     >
-      {title}
+      <div className="accounts-sec-head">
+        {title}
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="accounts-sec-action"
+          data-billing-refresh=""
+          disabled={loading || busy}
+          onClick={onRetry}
+        >
+          {t("settingsPage.billing.refresh")}
+        </Button>
+      </div>
       <div className="rows">
         <div className="row flex flex-col gap-1.5">
           <div className="flex flex-wrap items-center justify-between gap-4">
@@ -198,7 +256,47 @@ export function BillingCardView({
               </span>
               <p className="row-help m-0">{summary.has_plan ? ends : t("settingsPage.billing.noPlanHelp")}</p>
             </div>
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              {!summary.has_plan && onUpgrade && (
+                <Button
+                  size="sm"
+                  variant="solid"
+                  data-billing-action="choose-plan"
+                  disabled={busy}
+                  onClick={() => onUpgrade(summary.upgrade_plan ?? "next_plus")}
+                >
+                  {t("settingsPage.billing.choosePlan")}
+                </Button>
+              )}
+              {summary.has_plan && summary.upgrade_plan && onUpgrade && (
+                <Button
+                  size="sm"
+                  variant={anyOver ? "solid" : "subtle"}
+                  data-billing-action="upgrade"
+                  disabled={busy}
+                  onClick={() => onUpgrade(summary.upgrade_plan!)}
+                >
+                  {t("settingsPage.billing.upgrade")}
+                </Button>
+              )}
+              {summary.has_plan && onManageBilling && (
+                <Button
+                  size="sm"
+                  variant="subtle"
+                  data-billing-action="manage"
+                  disabled={busy}
+                  onClick={onManageBilling}
+                >
+                  {t("settingsPage.billing.manageBilling")}
+                </Button>
+              )}
+            </div>
           </div>
+          {actionFailed && (
+            <p className="row-error m-0" role="alert" data-billing-action-error="">
+              {t("settingsPage.billing.actionFailed")}
+            </p>
+          )}
         </div>
         {summary.meters.map((meter) => (
           <MeterRow key={meter.id} meter={meter} />

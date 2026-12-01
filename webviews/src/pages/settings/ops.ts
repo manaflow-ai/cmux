@@ -3085,6 +3085,9 @@ export const settingsPageActions = [
   "importFromBrowser",
   // Settings > Mobile Sign In, from the iPhone card (msg 3790).
   "palette.auth.signIn",
+  // Settings > Accounts > Billing: Manage Billing (portal) and Choose Plan / Upgrade (checkout).
+  "billing.openPortal",
+  "palette.pro.upgrade",
   // A search no setting matches: opens the Customize chat with the words.
   "customize.open",
 ] as const;
