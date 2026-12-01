@@ -11,9 +11,7 @@
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { TRANSCRIPT_ROW } from "../src/agent-session/acpmux/transcriptSelectors";
 import { teardownDom } from "./support/domTeardown";
-import { installTranscriptScrollHeight } from "./support/transcriptScrollHeight";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
@@ -56,6 +54,9 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
+// Loaded after the DOM install, so a module that checks for a document when it loads sees one (import-order-lint).
+const { TRANSCRIPT_ROW } = await import("../src/agent-session/acpmux/transcriptSelectors");
+const { installTranscriptScrollHeight } = await import("./support/transcriptScrollHeight");
 const VIEWPORT = 600;
 Object.defineProperty(dom.window.HTMLElement.prototype, "clientHeight", { configurable: true, get: () => VIEWPORT });
 installTranscriptScrollHeight(dom.window);
