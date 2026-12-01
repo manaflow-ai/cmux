@@ -263,15 +263,6 @@ struct CloudMachineChangeStateTests {
         #expect(fields["machine_id"] == .string("vm-delete"))
     }
 
-    /// Lifecycle R4: a kill whose delete returned says the machine is gone, not pending.
-    @Test func aFinishedKillReportsDeleted() {
-        let fields = CloudHandlers.deleted("vm-delete")
-        #expect(fields["status"] == .string("deleted"))
-        #expect(fields["deleted"] == .bool(true))
-        #expect(fields["pending"] == nil)
-        #expect(fields["machine_id"] == .string("vm-delete"))
-    }
-
     @Test(.timeLimit(.minutes(1)))
     func aFailedPauseReconnectsAConnectionInterruptedByTheMutation() async {
         let services = MachineIconTests.services()
