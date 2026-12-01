@@ -155,9 +155,7 @@ extension UpdaterService {
     }
 
     /// acpmux's `machine update-caller` records who swaps it (update_caller.rs); one spawn, not waited on.
-    nonisolated static func stampCaller(cli: URL, from: String, to: String) {
-        _ = try? Process.run(cli, arguments: ["acp", "machine", "update-caller", "--tool", "app updater", "--from", from, "--to", to])
-    }
+    nonisolated static func stampCaller(cli: URL, from: String, to: String) { _ = try? Process.run(cli, arguments: ["acp", "machine", "update-caller", "--tool", "app updater", "--from", from, "--to", to]) }
 
     /// Sparkle is about to replace the running bundle. The bundle was kept
     /// when the update staged; only a keep that never ran or failed runs
