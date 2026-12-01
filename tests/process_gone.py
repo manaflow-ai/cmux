@@ -67,7 +67,9 @@ def died(pid, within=WITHIN):
         fd = None
     if fd is not None:
         try:
-            return bool(select.select([fd], [], [], within)[0])
+            poller = select.poll()  # no fd limit: select.select() refuses an fd at or above FD_SETSIZE (1024)
+            poller.register(fd, select.POLLIN)
+            return bool(poller.poll(max(within, 0) * 1000))
         finally:
             os.close(fd)
     deadline = time.monotonic() + within
@@ -108,7 +110,9 @@ def group_died(pgid, within=WITHIN):
         except ProcessLookupError:
             return True
         except PermissionError:
-            return False
+            # macOS answers EPERM for a group that holds only zombies (and for another user's group): its members'
+            # states say which, as below. A ps that cannot answer keeps the group alive.
+            pass
         if _live_group_members(pgid) is False:
             return True
         if time.monotonic() >= deadline:
