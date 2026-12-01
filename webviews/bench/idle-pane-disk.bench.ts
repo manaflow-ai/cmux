@@ -77,7 +77,8 @@ function readIo(pids: number[]): Map<number, ProcIo> {
       const io = Object.fromEntries(
         fs.readFileSync(`/proc/${pid}/io`, "utf8").trim().split("\n").map((l) => l.split(": ")).map(([k, v]) => [k, Number(v)]),
       );
-      const comm = fs.readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").find((a) => a.startsWith("--type=")) ?? "browser";
+      const cmd = fs.readFileSync(`/proc/${pid}/cmdline`, "utf8");
+      const comm = (/--type=(\S+)/.exec(cmd)?.[1] ?? "browser") + (/--utility-sub-type=(\S+)/.exec(cmd)?.[1] ? `:${/--utility-sub-type=(\S+)/.exec(cmd)?.[1]}` : "");
       m.set(pid, { write_bytes: io.write_bytes, wchar: io.wchar, comm });
     } catch {}
   }
@@ -98,7 +99,10 @@ function sizes(dir: string): Map<string, number> {
   return m;
 }
 
-const context = await chromium.launchPersistentContext(profile, { headless: true, executablePath: wrapper, viewport: { width: 1000, height: 800 } });
+// A short TMPDIR: Chromium's singleton socket path must fit a sockaddr_un.
+const tmp = path.join(OUT, "tmp");
+fs.mkdirSync(tmp, { recursive: true });
+const context = await chromium.launchPersistentContext(profile, { headless: true, executablePath: wrapper, env: { ...process.env, TMPDIR: tmp }, viewport: { width: 1000, height: 800 } });
 await context.addInitScript(initScript);
 const frames: Record<string, number>[] = [];
 const pages = [];
@@ -124,24 +128,38 @@ for (const [i, url] of urls.entries()) {
   console.error(`page ${i} loaded`);
 }
 const straceLines = () => fs.readFileSync(straceOut, "utf8").split("\n");
-const rootPid = Number(straceLines()[0]?.split(" ")[0]);
+// The strace wrapper (its argv names this profile); the Chromium tree is its children. Chromium rewrites its own argv into one
+// string, so match the wrapper, not the browser. The strace process itself is left out of the sums (it writes strace.txt).
+const stracePid = Number(
+  fs.readdirSync("/proc").find((d) => {
+    if (!/^\d+$/.test(d)) return false;
+    try {
+      const args = fs.readFileSync(`/proc/${d}/cmdline`, "utf8").split("\0");
+      return args[0] === "strace" && args.includes(`--user-data-dir=${profile}`);
+    } catch {
+      return false;
+    }
+  }),
+);
+const chromeTree = () => procTree(stracePid).filter((p) => p !== stracePid);
+const rootPid = stracePid;
 console.error(`strace root pid ${rootPid}; settling ${SETTLE_S}s`);
 await Bun.sleep(SETTLE_S * 1000);
 
 const snap = async () => Promise.all(pages.map((p) => p.evaluate(() => JSON.parse(JSON.stringify((window as any).__setItemStats ?? {})))));
 const frames0 = frames.map((f) => ({ ...f }));
 const st0 = await snap();
-const io0 = readIo(procTree(rootPid));
+const io0 = readIo(chromeTree());
 const sz0 = sizes(profile);
 const t0 = Date.now() / 1000;
 console.error(`measuring ${MEASURE_S}s from ${t0}`);
 await Bun.sleep(MEASURE_S * 1000);
 const t1 = Date.now() / 1000;
-const io1 = readIo(procTree(rootPid));
+const io1 = readIo(chromeTree());
 const st1 = await snap();
 const sz1 = sizes(profile);
 const idb = await Promise.all(pages.map((p) => p.evaluate(() => (window as any).__idbOpens)));
-const cacheKeys = await pages[0]?.evaluate(() => caches.keys().catch(() => []));
+const cacheKeys = await pages[0]?.evaluate(() => (typeof caches === "undefined" ? "n/a" : caches.keys().catch(() => [])));
 await context.close();
 
 const hours = (t1 - t0) / 3600;
