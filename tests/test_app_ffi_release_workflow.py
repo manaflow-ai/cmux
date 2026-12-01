@@ -1120,6 +1120,15 @@ class RePinPublication(unittest.TestCase):
                 self.assertEqual(state["refs"], {"app-ffi-repin": "c" * 40})
                 self.assertEqual(state["writes"], 0)
 
+    def test_a_head_past_the_hold_with_checks_still_running_and_none_failed_is_kept(self):
+        # 2026-11-30: #68891 was force-pushed 12 times in 20 hours; each move cancelled checks that had not failed.
+        # Past the 90 min hold a head whose checks are still running keeps its head up to REPIN_HOLD_MAX_MIN (240).
+        result, state = self.run_repin(head_age_min=95, checks=("success", None))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("kept #1 at cccccccccccc", result.stdout)
+        self.assertEqual(state["refs"], {"app-ffi-repin": "c" * 40})
+        self.assertEqual(state["writes"], 0)
+
     def test_an_old_head_far_behind_the_tip_with_no_failed_check_is_kept(self):
         # 2026-11-29: re-pin run 46239943328 moved #66334 off 12ade50a for "86 commits behind ... and 67 min old"
         # while 249 of its 250 checks were green and its land was queued at that head: the land stopped head_moved.
@@ -1138,6 +1147,7 @@ class RePinPublication(unittest.TestCase):
     def test_a_head_past_the_hold_or_with_a_failed_check_is_moved(self):
         cases = {
             "past the hold": {"head_age_min": 95},
+            "past the hold bound with checks still running": {"head_age_min": 245, "checks": ("success", None)},
             "a failed check run": {"head_age_min": 20, "checks": ("success", "failure")},
             "a failed check run, and only an advisory one still running": {
                 "head_age_min": 20, "checks": ("failure", ["nightly app compile arm64 fleet job (advisory)", None])},

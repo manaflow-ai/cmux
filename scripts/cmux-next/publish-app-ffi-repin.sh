@@ -460,10 +460,17 @@ held_pr() {
   fi
   age="$(read_api "repos/$GITHUB_REPOSITORY/commits/$previous" --jq '(now - (.commit.committer.date | fromdateiso8601)) / 60 | floor')" || return 2
   [[ "$age" =~ ^[0-9]+$ ]] || return 2
-  if (( age >= hold_min )); then
-    echo "#$number's head ${previous:0:12} is $age min old (hold $hold_min min): moving it" >&2
+  # The hold is a floor, not a verdict: a head past it with no failed check and checks still running keeps its head up
+  # to hold_max_min, since a move throws away every running check and restarts the CI the PR is waiting on. 2026-11-30:
+  # #68891 was force-pushed 12 times in 20 hours, each move cancelling the checks of a head that had no failed check;
+  # its checks never all finished, and the pin sat behind #68973. Past the hold, a failed check, or nothing running,
+  # still moves it (the expired test below, once the checks are read).
+  local expired=0 hold_max_min="${REPIN_HOLD_MAX_MIN:-240}"
+  if (( age >= hold_max_min )); then
+    echo "#$number's head ${previous:0:12} is $age min old (hold bound $hold_max_min min): moving it" >&2
     return 1
   fi
+  (( age >= hold_min )) && expired=1
   # Every page of check runs, at the head and at the base commit it was staged on: a check that fails the same way
   # on the base is not the head's own, so it does not move the head. One page, any failure counted: #44074
   # (2026-11-16) had about 200 check runs and the cmux-next checks job red on base reds, so every publish moved it
@@ -525,6 +532,16 @@ held_pr() {
   running="$(jq '[.[] | select(.status != "completed" and .conclusion == null)
     | select(.name | test("\\(advisory\\)$") | not)] | length' <<<"$head_runs")" || return 2
   [[ "$running" =~ ^[0-9]+$ ]] || return 2
+  if (( expired )); then
+    if (( failed == 0 && running > 0 )); then
+      echo "kept #$number at ${previous:0:12}: $age min old (hold $hold_min min passed), no check failed and $running still running; it moves at $hold_max_min min or when they finish"
+      ask_compile "$number"
+      pulse_if_cheap_tier "$number"
+      return 0
+    fi
+    echo "#$number's head ${previous:0:12} is $age min old (hold $hold_min min): $failed failed, $running running: moving it" >&2
+    return 1
+  fi
   # A head far behind the tip is rebuilt at the tip on the newest release when the drift broke it: a failed check of
   # its own while others still run would otherwise keep it. 2026-11-28: cmux#65686 sat at c55f0e5b, 53 commits behind
   # feat-cmux-next, its fleet compile red on the drift, and the hold kept it while the app FFI pin fell 251 min behind
