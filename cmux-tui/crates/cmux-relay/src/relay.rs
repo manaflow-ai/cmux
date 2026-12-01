@@ -101,11 +101,11 @@ struct RelayState {
     lapsed: HashMap<String, Instant>,
 }
 
-/// How long a slot's lapsed registration is remembered (see [`RelayState::lapsed`]).
 /// How long a daemon control socket stays open after a Ping that says its VM pauses
 /// (`RelayControl::Ping::pausing`): its daemon sends nothing until the resume, and an idle
 /// close is a packet that resumes the VM.
 pub(crate) const PAUSED_CONTROL_IDLE_TIMEOUT: Duration = Duration::from_secs(60 * 60);
+/// How long a slot's lapsed registration is remembered (see [`RelayState::lapsed`]).
 const LAPSE_REMEMBERED: Duration = Duration::from_secs(60 * 60);
 
 /// The Connect refusal for a slot whose daemon's ticket ran out with no renewal. Retryable: the
@@ -744,7 +744,7 @@ impl Relay {
 
     async fn read_authenticated_control_within(
         &self,
-        reader: &mut SplitStream<WebSocket>,
+        reader: &mut impl SocketReader,
         peer: &Peer,
         idle: Duration,
     ) -> ConnectionResult<RelayControl> {

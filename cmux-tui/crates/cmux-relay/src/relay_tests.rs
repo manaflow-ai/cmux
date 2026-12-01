@@ -1165,7 +1165,7 @@ async fn mux_socket_carries_a_client_control_and_its_circuit_as_two_streams() {
     assert!(ended.is_ok(), "the daemon's circuit socket did not close");
 
     // An id at or below the newest opened one is never opened again.
-    mux_send(&mut mux_socket, 2, RelayControl::Ping { nonce: 1 }).await;
+    mux_send(&mut mux_socket, 2, RelayControl::Ping { nonce: 1, pausing: false }).await;
     mux_send(&mut mux_socket, 5, RelayControl::Ping { nonce: 2 }).await;
     loop {
         let (kind, stream, _) = mux_receive(&mut mux_socket).await;
