@@ -112,8 +112,9 @@ export const AccountOps = {
 } as const;
 
 /**
- * The public plans page. "See plans" links it while billing is not built (`cloud.billing.checkout`
- * answers owner.unreachable); switch "See plans" back to the checkout when billing lands.
+ * The public plans page. "See plans" runs the plan's checkout (`cloud.billing.checkout {plan}`, the classic
+ * cmux.com checkout behind the platform's CLOUD_BILLING_CLASSIC_CHECKOUT); it links this page when no plan is
+ * named or the deployment answers `cloud.billing.off` (payments not open).
  */
 export const PLANS_URL = "https://cmux.com/pricing";
 
