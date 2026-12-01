@@ -161,6 +161,9 @@ import {
   modelFamily,
   reasoningChoices,
   effortTakes,
+  nearestLevel,
+  carriedEffortForModel,
+  sessionDroppedModel,
   hintIsKey,
 } from "./composerPickerModel";
 /// A permission mode row: a choice with the harness's own badge and icon (harnessModes.ts).
@@ -522,10 +525,12 @@ export function ComposerPickers({
       return;
     }
     if (current === wanted.model) wanted.reached = true;
-    const takes = effortTakes(wanted.effort, effortValues.split("\u0000"), hasUltracode);
-    if (current !== wanted.model || !effortId || !takes) return;
+    const offered = effortValues ? effortValues.split("\u0000") : [];
+    const takes = effortTakes(wanted.effort, offered, hasUltracode);
+    const resolvedEffort = takes ? wanted.effort : nearestLevel(wanted.effort, efforts);
+    if (current !== wanted.model || !effortId || !resolvedEffort) return;
     pending.current = undefined;
-    if (wanted.effort !== currentEffort) onEffort(effortId, wanted.effort);
+    if (resolvedEffort !== currentEffort) onEffort(effortId, resolvedEffort);
   }, [
     summary?.sessionId,
     summary?.model,
@@ -534,6 +539,7 @@ export function ComposerPickers({
     currentEffort,
     effortId,
     effortValues,
+    efforts,
     hasUltracode,
     onEffort,
   ]);
@@ -568,9 +574,13 @@ export function ComposerPickers({
     if (!forks || !sessionId) return;
     return () => clearHeldFork(sessionId);
   }, [forks, sessionId]);
-  // A harness that can't run here is never held.
+  // A harness that can't run here is never held. A same-harness pick is held only when the live
+  // session's model option dropped that model (e.g. `agy acp` dropping a model mid-session), so
+  // the next message forks onto a fresh process that runs it.
   const hold = (picked: { harness: string; model?: string; effort?: string; fast?: boolean; name?: string }) => {
-    if (!forks || !sessionId || !forkTargets.some((target) => target.id === picked.harness)) return;
+    const canHoldSameHarness = picked.harness === harness && sessionDroppedModel(picked.model, summary?.configOptions);
+    if (!forks || !sessionId || (!canHoldSameHarness && !forkTargets.some((target) => target.id === picked.harness)))
+      return;
     holdFork({
       sessionId,
       harness: picked.harness,
@@ -580,7 +590,23 @@ export function ComposerPickers({
       ...(picked.name ? { name: picked.name } : {}),
     });
   };
+  const resolvedEffortFor = (pickedModel: string, pickedEffort?: string) => {
+    if (pickedEffort) return pickedEffort;
+    const targetRow = catalogRow(
+      pickerCatalog?.harnesses.find((entry) => (entry.acpmuxHarness ?? entry.id) === harness)?.models,
+      pickedModel,
+    );
+    return carriedEffortForModel(currentEffort, targetRow);
+  };
   const land = (pickedModel: string, pickedEffort?: string) => {
+    const targetEffort = pickedModel !== shown ? resolvedEffortFor(pickedModel, pickedEffort) : pickedEffort;
+    // If the live session dropped this model from its advertised model configOption (e.g. `agy acp`
+    // dropping `gemini-4-neon` mid-session), an in-place `set_config_option` would fail with
+    // `Unknown model ID`; hold a same-harness fork so the next message starts a fresh process on it.
+    if (forks && harness && sessionDroppedModel(pickedModel, summary?.configOptions)) {
+      hold({ harness, model: pickedModel, ...(targetEffort ? { effort: targetEffort } : {}) });
+      return;
+    }
     // Picking the chat's own harness drops another harness's held pick.
     if (forks) clearHeldFork(sessionId);
     // A new pick replaces a combo waiting on its effort, except a second pick of the model that combo
@@ -600,19 +626,19 @@ export function ComposerPickers({
       rememberChatChips(summary.sessionId, { harness, model: pickedModel });
     if (pickedModel !== shown) {
       pending.current =
-        pickedEffort && !presession
-          ? { sessionId: summary?.sessionId, from: current, model: pickedModel, effort: pickedEffort }
+        targetEffort && !presession
+          ? { sessionId: summary?.sessionId, from: current, model: pickedModel, effort: targetEffort }
           : undefined;
       onModel(pickedModel);
-      if (pickedEffort && presession) pickEffort(pickedEffort);
+      if (targetEffort && presession) pickEffort(targetEffort);
     } else if (waiting && current !== pickedModel) {
-      pending.current = pickedEffort ? { ...waiting, effort: pickedEffort } : waiting;
+      pending.current = targetEffort ? { ...waiting, effort: targetEffort } : waiting;
     } else if (
-      pickedEffort &&
-      pickedEffort !== currentEffort &&
-      (effort ? efforts.some((choice) => choice.id === pickedEffort) : presession)
+      targetEffort &&
+      targetEffort !== currentEffort &&
+      (effort ? efforts.some((choice) => choice.id === targetEffort) : presession)
     )
-      pickEffort(pickedEffort);
+      pickEffort(targetEffort);
   };
   // A typed combo ("gpt medium fast", ModelPicker): model and effort land as a pick does; fast mode
   // turns on once the agent reports the model and offers it. A combo for another harness starts it
@@ -651,6 +677,11 @@ export function ComposerPickers({
         ...(picked.fast ? { [HELD_FAST_ID]: HELD_FAST_ON } : {}),
       };
       switchHarness(picked.harness, picked.model, Object.keys(held).length > 0 ? held : undefined);
+      return;
+    }
+    if (picked.harness === harness && forks && sessionDroppedModel(picked.model, summary?.configOptions)) {
+      const targetEffort = resolvedEffortFor(picked.model, picked.effort);
+      hold({ ...picked, ...(targetEffort ? { effort: targetEffort } : {}) });
       return;
     }
     land(picked.model, picked.effort);
