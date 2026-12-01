@@ -427,6 +427,6 @@ pub(super) fn route_refusal(session_id: &str, message: &str) -> bool {
         && !crate::turn_errors::says_unreachable(message)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "turn_retry_tests.rs"]
 mod tests;
