@@ -5715,6 +5715,41 @@ class UnreadPartFirstTests(unittest.TestCase):
         d = cron.decide(state, at(t + cron.PART_STALE_HOURS + 1), None, None, self.supported, None)
         self.assertEqual(d["linux_parts"], ["coord-sim"])
 
+    def test_a_goal_linux_part_is_left_to_the_side_ask_at_a_newer_tip(self):
+        # 2026-11-30: tip 1b98b229 (from 11-29) put its Linux parts back at 22:29Z; web-ui-god stored 20 idle wakeups at
+        # that old commit again, web-ui-ladder-500 waited on an unanswered request, and no side ask ran after 18:53Z,
+        # so the merged fix cmux#69724 (goal idle-cpu-wakeups) went unread at the newer tip.
+        self.assertTrue(cron.side_servable("coord-sim"))
+        state = self.mid_tip(stored=[])
+        cur = state["current"]
+        cur["yield_hours"] = 3 * cron.PART_STALE_HOURS
+        cron.record_part(cur, "coord-sim", {"state": "done", "worker": cron.LEGACY_LINUX_CLASS}, "u", T0)
+        t = cron.PART_STALE_HOURS + 1
+        for name, e in state["part_stored"].items():
+            if name != "coord-sim":
+                e["at"] = cron.iso(at(t - 1))
+        cur.pop("host_asked_since", None)
+        d = cron.decide(state, at(t), None, None, self.supported, None, side_tip=self.NEW)
+        self.assertNotIn("coord-sim", d["linux_parts"], "the side ask measures it at the newer tip, not the old one")
+        self.assertNotIn("coord-sim", cur["parts_todo"])
+        # One put back before the side tip was known leaves the to-do list, so side_linux_pick may ask again.
+        cur["parts_todo"].append("coord-sim")
+        cur["linux_reruns"] = {"coord-sim": cron.iso(at(t))}
+        cur.pop("host_asked_since", None)
+        cron.decide(state, at(t + 0.1), None, None, self.supported, None, side_tip=self.NEW)
+        self.assertNotIn("coord-sim", cur["parts_todo"])
+        self.assertIn("wake", cur["parts_todo"], "the Mac pass keeps its parts")
+        self.assertNotEqual(cron.side_linux_pick(state, self.NEW, at(t + 0.1), True, True), "",
+                            "with no Linux part to do, a goal Linux part is asked at the newer tip")
+        # Another Linux part's rerun at the old commit holds no ask back; a Linux part never run there does.
+        self.assertFalse(cron.side_servable("diff-viewer"))
+        cur["parts"]["diff-viewer"] = {"state": "done"}
+        cur["parts_todo"].append("diff-viewer")
+        cur["linux_reruns"]["diff-viewer"] = cron.iso(at(t))
+        self.assertNotEqual(cron.side_linux_pick(state, self.NEW, at(t + 0.1), True, True), "")
+        cur["parts"]["diff-viewer"] = {"state": "yielded"}
+        self.assertEqual(cron.side_linux_pick(state, self.NEW, at(t + 0.1), True, True), "")
+
     def test_no_linux_part_runs_again_once_the_mac_parts_are_done(self):
         state = self.mid_tip(stored=[])
         cur = state["current"]
