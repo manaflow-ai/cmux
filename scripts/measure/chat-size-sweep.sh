@@ -11,6 +11,8 @@
 # SIZES: comma separated, binary units (default 1M,100M,1G,4G). The chats come from coord-sim
 # (cmux-tui/crates/coord-sim) when this tree has it, else from acpmux's chat_size_fixture.rs; each line
 # names its "source". Every chat is generated in the run, into the test's scratch, and removed after its size.
+# The 1M baseline runs ACPMUX_CHAT_BASE_RUNS times (default 3) and every ratio divides by each metric's median:
+# one 1M run's RSS moves by about 10% between runs, which alone moved the max across the 1.2x bar.
 #
 # Any runner is a producer of NOW's infinite_chat_size_ratio_max (cmuxterm-hq now_benches.py), beside the perf
 # cron's fleet Mac part (scripts/cmux-next/chat-size-ratio.py, which stays authoritative while fresh): the run also
@@ -30,6 +32,11 @@ features=()
 if [ "${CHAT_SIZE_DHAT:-}" = 1 ]; then
   features=(--features dhat-heap)
   export ACPMUX_GOD_DHAT=1 CARGO_PROFILE_RELEASE_DEBUG=line-tables-only
+fi
+# The allocator behind a number: CHAT_SIZE_ALLOC=mimalloc builds a gnu daemon with mimalloc (the shipped
+# musl packages' allocator) in place of glibc's, so a gap glibc keeps and mimalloc returns shows as such.
+if [ "${CHAT_SIZE_ALLOC:-}" = mimalloc ]; then
+  features+=(--features mimalloc-gnu)
 fi
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 out_dir="${FAST_CHECKS_OUT:-${TMPDIR:-/tmp}}"

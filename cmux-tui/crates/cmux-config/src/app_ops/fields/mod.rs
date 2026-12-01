@@ -56,6 +56,10 @@ pub fn call(op: &str, request: &Value) -> Option<Result<Value, OpError>> {
     })
 }
 
+#[allow(
+    clippy::indexing_slicing,
+    reason = "positions come from the value's own length or search, so they are in range"
+)]
 pub(crate) fn with_root(
     request: &Value,
     read: fn(&Value) -> (Value, Vec<Value>),
@@ -81,6 +85,10 @@ fn finish(
 
 const FOCUS_STYLE: &[&str] = &["ring", "glow", "none"];
 
+#[allow(
+    clippy::indexing_slicing,
+    reason = "positions come from the value's own length or search, so they are in range"
+)]
 fn focus_ring(root: &Value) -> (Value, Vec<Value>) {
     let mut direct = Vec::new();
     let mut reader = Reader::open(root, "focusRing", &mut direct);
@@ -160,6 +168,10 @@ pub(crate) const SOURCES: [&str; 7] =
     ["explicit", "run", "agent", "program", "terminalProgress", "browser", "command"];
 
 /// Every source for `true`, none for `false`, else the listed names; `None` for anything else.
+#[allow(
+    clippy::indexing_slicing,
+    reason = "positions come from the value's own length or search, so they are in range"
+)]
 fn honored_sources(value: &Value) -> Option<Value> {
     match value {
         Value::Bool(true) => Some(json!(SOURCES)),
@@ -178,9 +190,10 @@ fn honored_sources(value: &Value) -> Option<Value> {
     }
 }
 
-const STATUS_KEYS: [&str; 9] = [
+const STATUS_KEYS: [&str; 10] = [
     "style",
     "animation",
+    "pulse",
     "iconSet",
     "size",
     "thickness",
@@ -190,12 +203,17 @@ const STATUS_KEYS: [&str; 9] = [
     "honorStatusStyle",
 ];
 
+#[allow(
+    clippy::indexing_slicing,
+    reason = "positions come from the value's own length or search, so they are in range"
+)]
 fn status_indicator(root: &Value) -> (Value, Vec<Value>) {
     let mut direct = Vec::new();
     let mut reader = Reader::open(root, "appearance.statusIndicator", &mut direct);
     if let Some(r) = reader.as_mut() {
         r.choice("style", &["arc", "native", "dot", "braille", "none"]);
         r.choice("animation", &["animated", "static"]);
+        r.choice("pulse", &["smooth", "stepped"]);
         // The Debug-only sets are the Debug switch's, not the setting's.
         let sets = [
             "current",
@@ -241,7 +259,7 @@ fn status_indicator(root: &Value) -> (Value, Vec<Value>) {
             }
         }
     }
-    let (mut out, diags) = finish(reader, direct, &STATUS_KEYS[..8], "appearance.statusIndicator");
+    let (mut out, diags) = finish(reader, direct, &STATUS_KEYS[..9], "appearance.statusIndicator");
     if let Some(all) =
         honored_sources(&reader::default_of("appearance.statusIndicator.honorStatusStyle"))
     {

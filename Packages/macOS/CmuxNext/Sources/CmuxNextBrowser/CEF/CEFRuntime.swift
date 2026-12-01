@@ -95,7 +95,7 @@ final class CEFRuntime {
             self?.tabsByBrowser.values.filter { !$0.isClosed && $0.isContentHidden && CEFPageRendererGC.isCmuxPage($0.state.url) } ?? []
         },
         notify: { await CEFHiddenPageTrim.notice($0) })
-    /// The focused agent chat's own renderer (`CEFOwnChatRenderer`).
+    /// The focused agent chat's own renderer while a chat streams (`CEFOwnChatRenderer`).
     private(set) lazy var ownChatRenderer = CEFOwnChatRenderer(name: { [weak self] browser in
         self?.shim?.pageOwnRenderer?(browser)
     })
@@ -281,7 +281,7 @@ final class CEFRuntime {
         let gate = initializeAfter
         let resources = Bundle.main.resourceURL
         let task = Task.detached(priority: .userInitiated) { () -> CEFLaunchPrep in
-            _ = await CEFRuntime.waitForInitializeGate(gate)
+            _ = await CEFRuntime.waitOffMain(for: gate)
             return CEFLaunchPrep(preparing: storage, resources: resources)
         }
         launchPrepTask = task
@@ -324,7 +324,8 @@ final class CEFRuntime {
         let gate = initializeAfter
         return Task.detached(priority: priority) { [libraryLoader] in
             if let candidate { CEFFrameworkPrefetch.readBinary(candidate) }
-            if await CEFRuntime.waitForInitializeGate(gate) { await CEFStartSteps.shared.point("map_waited_first_frame") }
+            // Posted, not awaited: a main-thread turn here held the map behind the first frame's open (CEFRuntime+OffMainGate).
+            if let waited = await CEFRuntime.waitOffMain(for: gate) { CEFRuntime.markOffMain("map_waited_first_frame", at: waited) }
             return libraryLoader(candidate)
         }
     }
@@ -440,13 +441,6 @@ final class CEFRuntime {
         if let error = startError() { throw error }
         if state == .ready { return }
         try finishStart(loaded, prep: read, environment: environment, trigger: trigger)
-    }
-
-    /// Returns once `gate` is open (at once when it is nil or already open); true when it waited.
-    static func waitForInitializeGate(_ gate: FirstFrameGate?) async -> Bool {
-        guard let gate, !gate.isOpen else { return false }
-        await gate.opened()
-        return true
     }
 
     /// Starts mapping the shim and the framework in the background without

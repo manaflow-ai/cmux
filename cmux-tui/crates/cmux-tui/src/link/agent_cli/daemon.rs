@@ -67,8 +67,19 @@ impl Daemon {
     pub(super) fn call(
         &mut self,
         cmd: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, CallError> {
+        self.call_with_send_guard(cmd, params, timeout, ())
+    }
+
+    /// Hold a local guard through the write and release it before waiting for the reply.
+    pub(super) fn call_with_send_guard(
+        &mut self,
+        cmd: &str,
         mut params: Value,
         timeout: Duration,
+        send_guard: impl Sized,
     ) -> Result<Value, CallError> {
         let lost = |e: std::io::Error| lost_to(cmd, &e, timeout);
         let id = self.next_id;
@@ -81,6 +92,7 @@ impl Daemon {
         stream.set_read_timeout(Some(timeout)).map_err(lost)?;
         stream.set_write_timeout(Some(timeout)).map_err(lost)?;
         stream.write_all(line.as_bytes()).map_err(lost)?;
+        drop(send_guard);
         loop {
             let mut answer = String::new();
             if self.reader.read_line(&mut answer).map_err(lost)? == 0 {
@@ -126,33 +138,5 @@ pub(super) fn call_once(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_silent_daemon_reads_as_no_answer_in_its_bound() {
-        let dir = tempfile::tempdir().unwrap();
-        let socket = dir.path().join("d.sock");
-        // Accepts and never answers, as a powered-off target behind a carrier does.
-        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
-        let _held = std::thread::spawn(move || {
-            listener.accept().map(|(stream, _)| {
-                std::thread::sleep(Duration::from_secs(5));
-                drop(stream);
-            })
-        });
-        let error =
-            call_once(&socket, "agent-transfer-write", json!({}), Duration::from_millis(200))
-                .unwrap_err();
-        let message = error.message();
-        assert!(!message.contains("os error"), "{message}");
-        assert_eq!(message, "agent-transfer-write: no answer in 200ms");
-    }
-
-    #[test]
-    fn another_socket_error_keeps_its_words() {
-        let error = std::io::Error::from(std::io::ErrorKind::BrokenPipe);
-        let lost = lost_to("agent-transfer-read", &error, Duration::from_secs(45));
-        assert_eq!(lost.message(), format!("agent-transfer-read: {error}"));
-    }
-}
+#[path = "daemon_tests.rs"]
+mod tests;
