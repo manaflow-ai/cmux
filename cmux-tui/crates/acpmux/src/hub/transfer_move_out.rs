@@ -19,7 +19,7 @@
 //! before. A request sent and never answered is never asked again over the hub: the holder may
 //! have started the move, and a second ask would race it.
 
-use super::transfer_pull::{PageSource, TransferDial};
+use super::transfer_pull::TransferDial;
 use super::*;
 
 /// The circuit method of the ask.
