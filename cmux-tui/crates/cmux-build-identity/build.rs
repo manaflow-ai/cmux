@@ -14,6 +14,14 @@ const BUILD_IDENTITY_ENV: &str = "CMUX_TUI_BUILD_IDENTITY";
 /// setting it recompiles nothing else (`CMUX_TUI_BUILD_COMMIT` would: other
 /// crates read that one with `option_env!`).
 const LIVE_IDENTITY_ENV: &str = "CMUX_TUI_BUILD_IDENTITY_LIVE";
+/// The HEAD commit of a `cmux live start --rust` session. When it is set, the
+/// fresh per-build identity goes to the cmux-tui binary alone (its
+/// `option_env!`), and this script neither reads nor watches it: the script
+/// reran and this crate recompiled on every live build otherwise, 0.3 s
+/// before the binary's own rustc could start (dev-loop-ceiling
+/// daemon_restart, cmux_build_identity:lib). This crate then stamps
+/// `<HEAD>-dirty.live` and HEAD's time, and reruns only when HEAD moves.
+const LIVE_HEAD_ENV: &str = "CMUX_TUI_BUILD_IDENTITY_LIVE_HEAD";
 /// Unix seconds of the source commit's committer time (cx-3r9mt): set by a
 /// build outside Git, else read from Git; 0 when unknown.
 const BUILD_TIME_ENV: &str = "CMUX_TUI_BUILD_TIME";
@@ -23,12 +31,17 @@ const _: () = cmux_tui_source_watch::ACTIVE;
 
 fn main() {
     println!("cargo:rerun-if-env-changed={BUILD_COMMIT_ENV}");
-    println!("cargo:rerun-if-env-changed={LIVE_IDENTITY_ENV}");
+    println!("cargo:rerun-if-env-changed={LIVE_HEAD_ENV}");
 
     let manifest_dir =
         PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR is unset"));
     let set = |name: &str| env::var(name).ok().filter(|value| !value.is_empty());
+    let live_head = set(LIVE_HEAD_ENV);
+    if live_head.is_none() {
+        println!("cargo:rerun-if-env-changed={LIVE_IDENTITY_ENV}");
+    }
     let identity = set(BUILD_COMMIT_ENV)
+        .or_else(|| live_head.map(|head| format!("{head}-dirty.live")))
         .or_else(|| set(LIVE_IDENTITY_ENV))
         .unwrap_or_else(|| source_revision(&manifest_dir));
     if identity.bytes().any(|byte| byte.is_ascii_control()) {
