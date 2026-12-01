@@ -2,6 +2,7 @@
 // tab with no device signs in with the person's email code, then enrolls (browserDevice.ts). Until it
 // has, a chat the hub lists opens here, never a "device required" dead end.
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
+import { Button } from "../../../ui/Button";
 import { useT } from "../i18n";
 import {
   browserSignInNeeded,
@@ -45,12 +46,7 @@ export function BrowserSignIn({
   };
   const signedOut = reason === "device.revoked" || reason === "device.unauthorized";
   return (
-    <div
-      className="acpmux-browser-sign-in"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="acpmux-browser-sign-in-title"
-    >
+    <section className="acpmux-browser-sign-in" aria-labelledby="acpmux-browser-sign-in-title">
       <form className="acpmux-browser-sign-in-card" onSubmit={submit}>
         <h1 id="acpmux-browser-sign-in-title">{t("browserSignIn.title")}</h1>
         <p>
@@ -92,17 +88,36 @@ export function BrowserSignIn({
         )}
         <div className="acpmux-browser-sign-in-actions">
           {step === "code" && (
-            <button type="button" disabled={busy} onClick={onBack}>
+            <Button variant="ghost" disabled={busy} onClick={onBack}>
               {t("browserSignIn.otherEmail")}
-            </button>
+            </Button>
           )}
-          <button type="submit" className="acpmux-browser-sign-in-primary" disabled={busy}>
+          <Button type="submit" variant="solid" disabled={busy}>
             {step === "email" ? t("browserSignIn.sendCode") : t("browserSignIn.signIn")}
-          </button>
+          </Button>
         </div>
       </form>
-    </div>
+    </section>
   );
+}
+
+/** One sign-in step: busy while it runs, its refusal reason shown if it fails. A plain function, so
+ * the React Compiler compiles the gate (it skips a component holding `try`/`finally`). */
+async function runSignInStep(
+  work: () => Promise<void>,
+  setBusy: (busy: boolean) => void,
+  setError: (error: string | undefined) => void,
+): Promise<void> {
+  setBusy(true);
+  setError(undefined);
+  try {
+    await work();
+  } catch (failure) {
+    const why = (failure as { reason?: unknown } | null)?.reason;
+    setError(typeof why === "string" ? why : "signin.failed");
+  } finally {
+    setBusy(false);
+  }
 }
 
 /** Over the pane while this browser must sign in; gone once it has (the pane then connects at once). */
@@ -129,18 +144,7 @@ export function BrowserSignInGate() {
     setError(undefined);
   }, [reason]);
   if (reason === undefined) return null;
-  const run = async (work: () => Promise<void>) => {
-    setBusy(true);
-    setError(undefined);
-    try {
-      await work();
-    } catch (failure) {
-      const why = (failure as { reason?: unknown } | null)?.reason;
-      setError(typeof why === "string" ? why : "signin.failed");
-    } finally {
-      setBusy(false);
-    }
-  };
+  const run = (work: () => Promise<void>) => runSignInStep(work, setBusy, setError);
   const onSubmit = () =>
     void run(async () => {
       if (step === "email") {

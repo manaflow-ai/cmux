@@ -36,7 +36,7 @@ const signInListeners = new Set<() => void>();
 function setSignInNeeded(next: BrowserSignInReason | undefined): void {
   if (signInNeeded === next) return;
   signInNeeded = next;
-  for (const listener of [...signInListeners]) listener();
+  for (const listener of signInListeners) listener();
 }
 
 /** The pane's sign-in gate reads this; undefined once the browser holds an enrollment. */
