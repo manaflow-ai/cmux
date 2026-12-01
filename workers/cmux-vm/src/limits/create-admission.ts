@@ -405,9 +405,7 @@ export class CreateAdmissionQueue {
   private pump(slots: Map<string, Slot>, now: number) {
     this.expire(slots, now);
     for (;;) {
-      const index = this.waiters.findIndex((next) => next.resume && startLane(next.settings)
-        ? startsHeld(slots) < (next.settings.startSlots ?? 0)
-        : this.canTake(slots, next.settings, next.background, next.tenant));
+      const index = this.nextFair(slots);
       if (index < 0) break;
       const [waiter] = this.waiters.splice(index, 1);
       if (waiter === undefined) break;
@@ -416,6 +414,38 @@ export class CreateAdmissionQueue {
       waiter.answer({ admitted: true, waitedMs: now - waiter.arrivedMs, inFlight: slots.size, queued: this.waiters.length });
     }
     this.armLeaseTimer(slots);
+  }
+
+  /**
+   * The waiter a free slot goes to: the first one that may take it, in queue order (people's starts, then people's
+   * creates, then background creates), except that within that waiter's class the slot goes to the tenant holding the
+   * fewest slots now (its oldest waiter), so one team's queue of many never makes another team's one create wait behind
+   * all of it. Leo, 2026-12-01: "normal cloud working is the gate to launch"; production 2026-12-01 06:50Z: a person's
+   * single create failed after 241-261 s waiting for this queue (createPastDeadline) while other teams' creates filled it.
+   */
+  private nextFair(slots: Map<string, Slot>): number {
+    const may = (next: Waiter) => next.resume && startLane(next.settings)
+      ? startsHeld(slots) < (next.settings.startSlots ?? 0)
+      : this.canTake(slots, next.settings, next.background, next.tenant);
+    const first = this.waiters.findIndex(may);
+    if (first < 0) return first;
+    const lead = this.waiters[first]!;
+    const sameClass = (w: Waiter) => w.background === lead.background && w.resume === lead.resume;
+    const held = (tenant: string | undefined) => [...slots.values()].filter((slot) => slot.tenant === tenant).length;
+    let best = first;
+    let bestHeld = held(lead.tenant);
+    for (let i = first + 1; i < this.waiters.length && bestHeld > 0; i++) {
+      const w = this.waiters[i]!;
+      if (!sameClass(w) || w.tenant === lead.tenant || !may(w)) continue;
+      const h = held(w.tenant);
+      if (h < bestHeld) [best, bestHeld] = [i, h];
+    }
+    return best;
+  }
+
+  /** Where `holder` waits now (1 = next), or 0 when it is not queued. */
+  position(holder: string): number {
+    return this.waiters.findIndex((w) => w.holder === holder) + 1;
   }
 
   /** While anyone waits, the earliest lease end frees a slot (a Worker that died mid-create). */
