@@ -129,6 +129,9 @@ echo "cueval exited $status after $(( $(date +%s) - started )) s"
 cp "$work/out/results.jsonl" "$work/out/calls.jsonl" "$out/cueval/" 2>/dev/null
 touch "$out/cueval/results.jsonl" "$out/cueval/calls.jsonl"
 cp "$work/out/prewarm.json" "$out/cueval/" 2>/dev/null  # the apps launched once before the first trial
+cp "$work/out/api-errors.jsonl" "$out/cueval/" 2>/dev/null  # trials the model API ended, set aside and rerun
+# each trial's agent stream (images already stripped to their sizes), so a failed trial's cause is readable
+[[ -d "$work/out/logs" ]] && cp -R "$work/out/logs" "$out/cueval/logs" 2>/dev/null
 echo "$(wc -l <"$out/cueval/results.jsonl" | tr -d ' ') results"
 finish
 exit $status
