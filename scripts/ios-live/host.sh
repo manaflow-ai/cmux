@@ -111,6 +111,14 @@ signin_file="$base_root/signin/agent.json"
 # lacks: on aws-m4pro-7 (2026-12-01) the tagged Mac build stopped at "need bun 1.4.4 or newer" with 1.4.4 there.
 if [[ -x "$HOME/.bun/bin/bun" ]]; then export PATH="$HOME/.bun/bin:$PATH"; fi
 
+# own_home DIR: a run's own HOME, as build-fleet gives each step one (HOME=<job>/home): pair-e2e's keychain refuses the
+# account's ("the rig's keychain needs the step's own HOME"), so a held pair and an ios-live pair-e2e run use DIR. The
+# toolchains stay the account's (CARGO_HOME, RUSTUP_HOME; bun is on PATH above).
+own_home() {
+  export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
+  mkdir -p "$1/Library/Preferences" && chmod 700 "$1" && export HOME="$1"
+}
+
 # tui_client_env: in a cmux checkout (cwd), CMUX_TUI_CLIENT_LOCAL for reload.sh when no cmux-tui is published for this
 # tree, built here as cmux-next-pair-e2e-vm.yml does (a lane branch's tree never has a published client).
 tui_client_env() {
@@ -900,6 +908,7 @@ os.execvp("bash", ["bash"] + sys.argv[2:])' "$tdir/run.log" "$self" _test-run "$
     [[ "${1:-}" != pair-e2e || ! -f "$signin_file" ]] || signin_env=("CMUX_CI_SIGNIN_FILE=$signin_file")
     [[ "${1:-}" != pair-e2e ]] || (cd "$src" && tui_client_env && echo "${CMUX_TUI_CLIENT_LOCAL:-}" >"$tdir/tui-client")
     [[ ! -s "$tdir/tui-client" ]] || signin_env+=("CMUX_TUI_CLIENT_LOCAL=$(cat "$tdir/tui-client")")
+    [[ "${1:-}" != pair-e2e ]] || own_home "$tdir/home"
     (cd "$src" && env ${signin_env[@]+"${signin_env[@]}"} CMUX_DERIVED_DATA_SLOT="$root/test-dd" \
       CMUX_CI_STEP_KEY="ios-live-${slot:-$person}" bash scripts/ci/cmux-next-ios-sim.sh "$@") >"$tdir/step.log" 2>&1 || rc=$?
     for f in SUMMARY.md evidence.zip; do cp "$src/artifacts/ios-sim/$f" "$tdir/" 2>/dev/null || true; done
@@ -1135,6 +1144,7 @@ PLIST
     find "$root" -maxdepth 1 -name '.gone.*' -exec rm -rf {} + 2>/dev/null || true
     mkdir -p "$root/rig-work" "$root/rig-out"
     cd "$src"
+    own_home "$root/home"
     exec env CMUX_CI_SIGNIN_FILE="$signin_file" CMUX_PAIR_E2E_DISCOVERY=0 python3 -I scripts/ci/cmux_next_pair_e2e.py \
       --hold "$root/pair.json" --mac-app "$mac_app" --ios-app "$app" --sims "$sims" --udid "$udid" --bundle-id "$bundle_id" \
       --work "$root/rig-work" --out "$root/rig-out" --summary "$root/rig-out/SUMMARY.md" ;;
