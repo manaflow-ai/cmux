@@ -65,6 +65,22 @@ fn secret(args: &[String]) -> anyhow::Result<Vec<u8>> {
     Ok(text.trim().as_bytes().to_vec())
 }
 
+/// Binds the health listener, retrying `AddrInUse` for up to `patience`.
+async fn bind_health(addr: &str, patience: Duration) -> std::io::Result<tokio::net::TcpListener> {
+    let deadline = std::time::Instant::now() + patience;
+    loop {
+        match tokio::net::TcpListener::bind(addr).await {
+            Err(e)
+                if e.kind() == std::io::ErrorKind::AddrInUse
+                    && std::time::Instant::now() < deadline =>
+            {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            other => return other,
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let args = args();
@@ -103,7 +119,14 @@ async fn main() -> anyhow::Result<()> {
             let pop = Pop::bind(config.clone()).await.with_context(|| format!("bind {bind}"))?;
             let health_scope = cmux_scope::Scope::new("cmux-hop-relay main");
             if let Some(health) = flag(&args, "--health") {
-                let listener = tokio::net::TcpListener::bind(health)
+                // After a take-over the predecessor holds this port until it
+                // has sent everything and exited: wait for it, briefly.
+                let patience = if flag(&args, "--take-over").is_some() {
+                    Duration::from_secs(5)
+                } else {
+                    Duration::ZERO
+                };
+                let listener = bind_health(health, patience)
                     .await
                     .with_context(|| format!("bind {health}"))?;
                 health_scope.spawn_until_cancelled(

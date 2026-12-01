@@ -7,6 +7,7 @@
 //! headless) session over that socket, which is how detach/reattach works.
 
 use cmux_json::JsonSet as _;
+use cmux_tui_core::server::agent_session_attach::MuxAgentSessionAttachExt;
 
 #[cfg(unix)]
 mod acp;
@@ -2049,8 +2050,7 @@ fn run_main() {
     if let Some(code) = private_mode::run(&raw_args) {
         client_log::exit(code);
     }
-    cli::rewrite_help_word(&mut raw_args);
-    cli::hoist_leading_json(&mut raw_args);
+    cli::normalize_args(&mut raw_args);
     // Private process mode used by the daemon when it launches one durable
     // terminal host per PTY. Keep this out of public help and dispatch it
     // before installing the interactive daemon's signal handlers: the host
@@ -3207,9 +3207,8 @@ fn start_local_owner_event_loop_with_completion(
 /// trusted listener on for a daemon whose baked launch line predates the flag
 /// (cmux Cloud machines healed in place). Only an exact truthy value counts.
 #[cfg(unix)]
-/// A Cloud machine's default chat folder (`~/work`, what `cmux cloud start-chat --cwd` and the move
-/// use), made at daemon start when the image did not: a machine from an older image had none, and
-/// every chat there was refused for want of a folder. Best effort; a failure leaves it to the caller.
+/// A Cloud machine's default chat folder (`~/work`), made at daemon start if an older image lacked
+/// it (chats there were refused for want of a folder). Best effort; a failure leaves it to the caller.
 #[cfg(unix)]
 fn ensure_cloud_work_folder() {
     let Some(home) = std::env::var_os("HOME").filter(|home| !home.is_empty()) else { return };

@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { transcriptColumn, transcriptRowWidth, transcriptLead } from "../model";
 import {
   closeComputerUsePreview,
-  COMPUTER_USE_PREVIEW_RESERVE,
+  computerUsePreviewReserve,
+  computerUsePreviewWidth,
   computerUsePreviewTitle,
   computerUsePreviewDocked,
   computerUsePreviewPlace,
@@ -13,16 +14,15 @@ import {
   readComputerUsePreview,
   setComputerUsePreview,
   setComputerUsePreviewControls,
-  showComputerUsePreview,
 } from "./computerUsePreview";
 
-/// Runs `body` with the card's moving, full size and chip on (Labs > Show Preview Features).
+/// Runs `body` with the card's moving and full size on.
 const withControls = (body: () => void) => () => {
   setComputerUsePreviewControls(true);
   try {
     body();
   } finally {
-    setComputerUsePreviewControls(false);
+    setComputerUsePreviewControls(true);
   }
 };
 
@@ -179,28 +179,20 @@ describe("computerUsePreview", () => {
   });
 
   test(
-    "a close hides that session's card at once behind its chip, and a newer session still shows",
+    "a close dismisses that session's card at once, and a newer session still shows",
     withControls(() => {
       setComputerUsePreview({ session: "cua_2", app: "Calculator", done: false, frame });
       closeComputerUsePreview("cua_2");
-      expect(currentComputerUsePreview()?.hidden).toBe(true);
-      // A host that keeps no place still sends the card: it stays hidden until the host takes it away.
+      expect(currentComputerUsePreview()).toBe(null);
+      // A host that keeps no place still sends the card: it stays dismissed until the host takes it away.
       setComputerUsePreview({ session: "cua_2", app: "Calculator", done: true, frame });
-      expect(currentComputerUsePreview()?.hidden).toBe(true);
+      expect(currentComputerUsePreview()).toBe(null);
+      // The host echoing the hide keeps it dismissed too.
+      setComputerUsePreview({ session: "cua_2", app: "Calculator", done: true, frame, hidden: true });
+      expect(currentComputerUsePreview()).toBe(null);
       setComputerUsePreview({ session: "cua_3", app: "Notes", done: false, frame });
       expect(currentComputerUsePreview()?.session).toBe("cua_3");
       expect(currentComputerUsePreview()?.hidden).toBeUndefined();
-      setComputerUsePreview(null);
-    }),
-  );
-
-  test(
-    "the chip brings a hidden card back",
-    withControls(() => {
-      setComputerUsePreview({ session: "cua_4", app: "Calculator", done: false, frame });
-      closeComputerUsePreview("cua_4");
-      showComputerUsePreview("cua_4");
-      expect(currentComputerUsePreview()?.hidden).toBe(false);
       setComputerUsePreview(null);
     }),
   );
@@ -211,9 +203,9 @@ describe("computerUsePreview", () => {
       const place = { x: 1, y: 0, size: "small" };
       setComputerUsePreview({ session: "cua_9", app: "Notes", done: false, frame, place });
       closeComputerUsePreview("cua_9");
-      // The host echoes the hide: the page's move is done, the card stays behind its chip.
+      // The host echoes the hide: the page's move is done, the card stays dismissed.
       setComputerUsePreview({ session: "cua_9", app: "Notes", done: false, frame, place, hidden: true });
-      expect(currentComputerUsePreview()?.hidden).toBe(true);
+      expect(currentComputerUsePreview()).toBe(null);
       // Another surface shows it: the host's push says shown, and this page draws it.
       setComputerUsePreview({ session: "cua_9", app: "Notes", done: false, frame, place });
       expect(currentComputerUsePreview()?.session).toBe("cua_9");
@@ -303,24 +295,29 @@ describe("computerUsePreview", () => {
   });
 
   test("with the Labs controls off, a close takes the card away and a place is not drawn", () => {
-    setComputerUsePreview({
-      session: "cua_7",
-      app: "Calculator",
-      done: false,
-      frame,
-      place: { x: 0, y: 1, size: "full" },
-    });
-    expect(computerUsePreviewPlace(currentComputerUsePreview()!)).toEqual({ x: 1, y: 0, size: "small" });
-    moveComputerUsePreview("cua_7", { size: "large" });
-    expect(computerUsePreviewPlace(currentComputerUsePreview()!)).toEqual({ x: 1, y: 0, size: "large" });
-    closeComputerUsePreview("cua_7");
-    expect(currentComputerUsePreview()).toBe(null);
-    // The daemon keeps the closed card hidden: nothing draws.
-    setComputerUsePreview({ session: "cua_7", app: "Calculator", done: false, frame, hidden: true });
-    expect(currentComputerUsePreview()).toBe(null);
-    setComputerUsePreview({ session: "cua_8", app: "Notes", done: false, frame, hidden: true });
-    expect(currentComputerUsePreview()).toBe(null);
-    setComputerUsePreview(null);
+    setComputerUsePreviewControls(false);
+    try {
+      setComputerUsePreview({
+        session: "cua_7",
+        app: "Calculator",
+        done: false,
+        frame,
+        place: { x: 0, y: 1, size: "full" },
+      });
+      expect(computerUsePreviewPlace(currentComputerUsePreview()!)).toEqual({ x: 1, y: 0, size: "small" });
+      moveComputerUsePreview("cua_7", { size: "large" });
+      expect(computerUsePreviewPlace(currentComputerUsePreview()!)).toEqual({ x: 1, y: 0, size: "large" });
+      closeComputerUsePreview("cua_7");
+      expect(currentComputerUsePreview()).toBe(null);
+      // The daemon keeps the closed card hidden: nothing draws.
+      setComputerUsePreview({ session: "cua_7", app: "Calculator", done: false, frame, hidden: true });
+      expect(currentComputerUsePreview()).toBe(null);
+      setComputerUsePreview({ session: "cua_8", app: "Notes", done: false, frame, hidden: true });
+      expect(currentComputerUsePreview()).toBe(null);
+      setComputerUsePreview(null);
+    } finally {
+      setComputerUsePreviewControls(true);
+    }
   });
 
   test("a drag moves by the pointer's share of the room and stays inside it", () => {
@@ -342,18 +339,34 @@ describe("computerUsePreview", () => {
   });
 });
 
+describe("the card's size follows the pane", () => {
+  test("small is 28% of the pane's width, between 180px and 320px", () => {
+    expect(computerUsePreviewWidth(600)).toBe(180);
+    expect(computerUsePreviewWidth(900)).toBe(252);
+    expect(computerUsePreviewWidth(1000)).toBe(280);
+    expect(computerUsePreviewWidth(2000)).toBe(320);
+  });
+
+  test("the column's reserve is the card's width plus its 12px margin and 12px gap", () => {
+    expect(computerUsePreviewReserve(600)).toBe(204);
+    expect(computerUsePreviewReserve(900)).toBe(276);
+    expect(computerUsePreviewReserve(2000)).toBe(344);
+  });
+});
+
 describe("the column keeps the card's room", () => {
   test("a pane whose gutter is too narrow moves the column's end in, and keeps its start", () => {
     const plain = transcriptColumn(900, column);
     expect(plain).toEqual({ inset: 50, insetEnd: 50, width: 800 });
-    const beside = transcriptColumn(900, column, COMPUTER_USE_PREVIEW_RESERVE);
-    expect(beside).toEqual({ inset: 50, insetEnd: 204, width: 646 });
+    const reserve = computerUsePreviewReserve(900);
+    const beside = transcriptColumn(900, column, reserve);
+    expect(beside).toEqual({ inset: 50, insetEnd: 276, width: 574 });
     // Rows start at the composer's + (`transcriptLead`), so they are that much narrower than the column.
-    expect(transcriptRowWidth(900, column, COMPUTER_USE_PREVIEW_RESERVE)).toBe(646 - transcriptLead(646));
+    expect(transcriptRowWidth(900, column, reserve)).toBe(574 - transcriptLead(574));
   });
 
   test("a wide pane's gutter already holds the card: nothing moves", () => {
-    expect(transcriptColumn(1600, column, COMPUTER_USE_PREVIEW_RESERVE)).toEqual({
+    expect(transcriptColumn(1600, column, computerUsePreviewReserve(1600))).toEqual({
       inset: 400,
       insetEnd: 400,
       width: 800,

@@ -288,9 +288,9 @@ def seed_chats(root, copies):
             sent = peer.acpmux("send", session, f"turn: {i}", timeout=180)
             if sent.returncode != 0:
                 raise SystemExit(f"split-scale: seed turn {i}: {(sent.stdout + sent.stderr).strip()[-1000:]}")
+        template = peer.read_chat(session)  # before the stop: a stopped daemon writes no session.json
     finally:
         peer.stop()
-    template = icl.read_chat(peer.home, session)
     home = os.path.join(root, "acpmux")
     icl.private_dir(home)
     icl.private_dir(os.path.join(home, "sessions"))
@@ -527,6 +527,12 @@ def background(run, count, measured):
     cell is measured. Home can't be closed and the topology carries no home flag, so a workspace whose close is
     refused is remembered as Home and left out of the count (it stays idle, as a user's Home does)."""
     stress = run.stress
+    if count > 1 and not hasattr(run, "home_workspaces"):
+        # This app's first cell: Home is learnt only from a refused close, and a cell that only adds workspaces never
+        # closes one, so Home would count as a background workspace with no pane (pane None; newSurface on `pane:None`
+        # is refused). The matrix's first cells are w1 and close down first; a diagnostic arm's fresh app starts at its
+        # own cell (s9-browser-w10's three arms in nightly a4a8e83e, step 15520823). Close down to one first, the same.
+        background(run, 1, measured)
     busy = getattr(run, "busy_workspaces", set())
     home = getattr(run, "home_workspaces", set())
     run.home_workspaces = home

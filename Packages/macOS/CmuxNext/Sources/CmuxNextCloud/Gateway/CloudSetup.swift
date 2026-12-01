@@ -331,11 +331,17 @@ public final class CloudSetup {
                 && (name == nil || $0.title == name)
                 && [.running, .provisioning, .starting, .unknown].contains($0.shownStatus)
         }.map(\.id).sorted()
+        // Every candidate at once: one read is a round trip to that machine's daemon, and read one after another a
+        // person with several machines waited seconds per machine before a start that no login serves showed Set up
+        // Cloud (cmux#69377).
+        let reads = candidates.map { id in (id, Task { @MainActor in await reader(id) }) } // task-owner: awaited below, cancelled with this read
         var ready: [String] = []
-        for id in candidates {
-            if await reader(id) { ready.append(id) }
-            guard !Task.isCancelled, scope == accountScope?() else { return [] }
+        await withTaskCancellationHandler {
+            for (id, read) in reads where await read.value { ready.append(id) }
+        } onCancel: {
+            for (_, read) in reads { read.cancel() }
         }
+        guard !Task.isCancelled, scope == accountScope?() else { return [] }
         return ready
     }
     /// Retains environment provenance when the platform's ordinary machine list omits it.
@@ -566,10 +572,10 @@ public final class CloudSetup {
         }
         guard let read else { return initial }
         let snapshot = routed(await read())
-        let nativeClaude = snapshot.serves("claude") != true
+        let nativeClaude = machine != nil && snapshot.serves("claude") != true
             ? !(await readyClaudeMachines(machine: machine, environment: environment)).isEmpty : false
         var nativeGoogleLogins: Set<String> = []
-        for agent in ["gemini", "antigravity"] where snapshot.serves(agent) != true {
+        for agent in ["gemini", "antigravity"] where machine != nil && snapshot.serves(agent) != true {
             if !(await readyMachineLogins(agent: agent, machine: machine, environment: environment)).isEmpty {
                 nativeGoogleLogins.insert(agent)
             }
@@ -667,14 +673,11 @@ public final class CloudSetup {
     /// Which families a Cloud chat can run now, for the composer's model picker with Cloud picked (`cloud.setupState`):
     /// true when a start would go on (``refusal(harness:model:)`` is nil), false when it would show Set up Cloud. Nil when
     /// nothing can be read, so the picker holds nothing back.
+    /// The same readiness as ``served(machine:environment:)`` (one check for the picker, the start and the CLI, cmux#69377):
+    /// a Claude login on one of the person's machines or the team's gateway counts here as it does there.
     public func serving() async -> [String: Bool]? {
-        guard let read else { return nil }
-        let snapshot = routed(await read()) // one read for both families
-        var families: [String: Bool] = [:]
-        for family in Self.families {
-            if case .setup = snapshot.choice(family: family, model: nil, account: nil) { families[family] = await gatewayServes(family) } else { families[family] = true }
-        }
-        return families
+        guard read != nil else { return nil }
+        return await served().families.filter { Self.families.contains($0.key) }
     }
 
     /// The connections changed: every wait checks again.
