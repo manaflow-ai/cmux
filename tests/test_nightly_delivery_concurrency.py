@@ -95,12 +95,11 @@ def test_nightly_builds_and_signers_never_share_an_evicting_group() -> None:
     # newest head builds and signs (Leo, 2026-11-05: "why do multiple merges even build the f***ing
     # nightlies anyway?"); the loop's own retry (nightly_next_loop_retry) joins it, and every other
     # nightly-next run stays run-scoped, among them the tail a loop run dispatches after its GitHub release
-    # (nightly_next_post_publish), so nothing replaces that tail and it never holds the push group. A push run's
-    # sign stage (nightly_next_sign_stage) takes the sign group, which works like the push group.
+    # (nightly_next_post_publish), so nothing replaces that tail and it never holds the push group.
     assert re.match(r"nightly-build-\$\{\{[^}]*\}\}-\$\{\{ github\.ref == 'refs/heads/nightly-next' && "
                     r"\(\(github\.event_name == 'push' \|\| github\.event_name == 'workflow_dispatch' && "
-                    r"inputs\.nightly_next_loop_retry != ''\) && \(vars\.NIGHTLY_NEXT_ONE_JOB != 'on' [^)]*\) && 'push' \|\| github\.event_name == 'workflow_dispatch' && "
-                    r"inputs\.nightly_next_sign_stage != '' && 'sign' \|\| format\('run-\{0\}', github\.run_id\)\) \|\|",
+                    r"inputs\.nightly_next_loop_retry != ''\) && \(vars\.NIGHTLY_NEXT_ONE_JOB != 'on' [^)]*\) && 'push' \|\| "
+                    r"format\('run-\{0\}', github\.run_id\)\) \|\|",
                     top), top
     assert "nightly_next_post_publish" not in top, top
     assert document["concurrency"]["cancel-in-progress"] is False
@@ -251,10 +250,15 @@ def test_next_feed_writers_take_the_r2_lease() -> None:
     assert lock["if"] in ("needs.decide.outputs.track == 'nightly-next'",
                           "needs.decide.outputs.track == 'nightly-next' && !env.LEFT_SLOT"), lock.get("if")
     # The notes job's sparse tooling checkout carries the lease's scripts.
-    notes_checkout = next(s for s in jobs["publish-release-notes"]["steps"] if s.get("with", {}).get("path") == ".publish-tooling")
-    for path in ("scripts/ci/nightly-steps/publish-lease.sh", "scripts/ci/r2_cas.py", "scripts/ci/upload-r2-object.py",
-                 "scripts/ci/nightly-next-guard.py"):
-        assert path in notes_checkout["with"]["sparse-checkout"], path
+    # Mirror-first: the host-mirror step (`sparse`) and its actions/checkout fallback (`sparse-checkout`)
+    # each carry them, so whichever one serves the checkout has the lease.
+    notes_checkouts = [s for s in jobs["publish-release-notes"]["steps"] if s.get("with", {}).get("path") == ".publish-tooling"]
+    assert notes_checkouts
+    for notes_checkout in notes_checkouts:
+        listed = notes_checkout["with"].get("sparse-checkout") or notes_checkout["with"].get("sparse") or ""
+        for path in ("scripts/ci/nightly-steps/publish-lease.sh", "scripts/ci/r2_cas.py", "scripts/ci/upload-r2-object.py",
+                     "scripts/ci/nightly-next-guard.py"):
+            assert path in listed, (notes_checkout.get("name"), path)
 
 
 def test_delivery_coalescers_have_fixed_backstops_and_non_cancelling_groups() -> None:
@@ -271,7 +275,7 @@ def test_delivery_coalescers_have_fixed_backstops_and_non_cancelling_groups() ->
     assert "cancel-in-progress: false" in dev
     cmux_next = (WORKFLOWS / "cmux-next.yml").read_text(encoding="utf-8")
     assert "format('cmux-next-release-compile-{0}', github.run_id) }}" in cmux_next
-    assert "needs.push-head-preflight.outputs.current == 'true'" in cmux_next
+    assert "(github.event_name == 'pull_request' || needs.push-head-preflight.outputs.current == 'true')" in cmux_next
 
 
 # A job that tolerates a need (continue-on-error) can still end `cancelled` when it hits its
