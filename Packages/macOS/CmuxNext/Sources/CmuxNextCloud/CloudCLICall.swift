@@ -489,7 +489,7 @@ public struct CloudDaemon: Sendable {
               let object = (try? JSONSerialization.jsonObject(with: Data(line))) as? [String: Any] else {
             throw CloudAPIError.transport("cmux did not answer cloud.\(call)")
         }
-        guard object["ok"] as? Bool == true else { throw Self.daemonFailure(object["error"] as? [String: Any] ?? [:], call: call, baseURL: baseURL) }
+        guard object["ok"] as? Bool == true else { throw machineIO.noting(Self.daemonFailure(object["error"] as? [String: Any] ?? [:], call: call, baseURL: baseURL), of: call, object["error"]) }
         return try JSONSerialization.data(withJSONObject: object["body"] ?? NSNull(), options: .fragmentsAllowed)
     }
 }
