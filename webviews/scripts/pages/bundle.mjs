@@ -35,7 +35,7 @@ const result = await build({
   minify: true,
   legalComments: "none",
   loader: { ".png": "dataurl", ".woff2": "dataurl" },
-  alias: { shiki: path.join(srcRoot, "agent-session/acpmux/shiki") },
+  alias: { shiki: path.join(srcRoot, "shared-pane/acpmux/shiki") },
   chunkNames: "__shared/[name]-[hash]",
   logLevel: "warning",
   metafile: true,
@@ -80,7 +80,7 @@ for (const page of pages) {
     minify: true,
     legalComments: "none",
     loader: { ".png": "dataurl", ".woff2": "dataurl" },
-    alias: { shiki: path.join(srcRoot, page === "github" ? "pages/github/shiki" : "agent-session/acpmux/shiki") },
+    alias: { shiki: path.join(srcRoot, page === "github" ? "pages/github/shiki" : "shared-pane/acpmux/shiki") },
     logLevel: "warning",
     plugins: [artifactRuntimePlugin(), tailwindPlugin, jsonParseSettingsPagePlugin, katexStylePlugin({ split: false })],
   });
