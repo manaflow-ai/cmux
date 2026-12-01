@@ -15,10 +15,11 @@ use serde_json::Value;
 
 /// The newest acpmux wire ABI the phone reads: the newest revision in acpmux's
 /// `spec/acpmux-abi.compat.json` that this app was checked against (`link_abi::tests`).
-pub const PHONE_ABI: u32 = 2;
+pub const PHONE_ABI: u32 = 3;
 
 /// The oldest acpmux wire ABI the phone still reads. Revision 2 only took away the agent to-do
-/// list, which the phone never read, so every revision back to the first is still read.
+/// list and revision 3 only took away `_acpmux/host_overload`, neither of which the phone ever
+/// read, so every revision back to the first is still read.
 pub const PHONE_ABI_MIN: u32 = 0;
 
 /// The `errorKind` acpmux's refusal carries (acpmux `recovery::kind::VERSION_INCOMPATIBLE`).
