@@ -658,27 +658,13 @@ function relayedSnapshot(snapshot: AcpmuxSnapshot): AcpmuxSnapshot {
       summary: {
         sessionId: snapshot.summary.sessionId,
         turnCount: 0,
-        ...(snapshot.summary.cwd !== undefined && {
-          cwd: snapshot.summary.cwd,
-        }),
-        ...(snapshot.summary.host !== undefined && {
-          host: snapshot.summary.host,
-        }),
-        ...(snapshot.summary.machine !== undefined && {
-          machine: snapshot.summary.machine,
-        }),
-        ...(snapshot.summary.peer !== undefined && {
-          peer: snapshot.summary.peer,
-        }),
-        ...(snapshot.summary.hostKind !== undefined && {
-          hostKind: snapshot.summary.hostKind,
-        }),
-        ...(snapshot.summary.harness !== undefined && {
-          harness: snapshot.summary.harness,
-        }),
-        ...(snapshot.summary.family !== undefined && {
-          family: snapshot.summary.family,
-        }),
+        ...(snapshot.summary.cwd !== undefined && { cwd: snapshot.summary.cwd }),
+        ...(snapshot.summary.host !== undefined && { host: snapshot.summary.host }),
+        ...(snapshot.summary.machine !== undefined && { machine: snapshot.summary.machine }),
+        ...(snapshot.summary.peer !== undefined && { peer: snapshot.summary.peer }),
+        ...(snapshot.summary.hostKind !== undefined && { hostKind: snapshot.summary.hostKind }),
+        ...(snapshot.summary.harness !== undefined && { harness: snapshot.summary.harness }),
+        ...(snapshot.summary.family !== undefined && { family: snapshot.summary.family }),
         promptCapabilities: { image: false, audio: false },
       },
     }),
@@ -965,11 +951,7 @@ function ComposerFrame({
   const holdTyped = (part: "text" | "signal") => {
     let pending = typedFlush.current;
     if (pending == null) {
-      pending = {
-        timer: setTimeout(() => flushTyped(), TYPED_FLUSH_MS),
-        text: false,
-        signal: false,
-      };
+      pending = { timer: setTimeout(() => flushTyped(), TYPED_FLUSH_MS), text: false, signal: false };
       typedFlush.current = pending;
     }
     pending[part] = true;
@@ -1657,21 +1639,9 @@ function ComposerFrame({
   // WEB-SWAP: a web update reloads the page only when the prompt returns intact: text and chips
   // kept with the chat (composerDraft.ts, keptAttachments.ts), nothing sending, reading or
   // dictating, no shell mode (pages/shared/webSwap.ts).
-  const swapState = useRef({
-    dictating,
-    reading: 0,
-    sessionId,
-    chips: 0,
-    relayed,
-  });
+  const swapState = useRef({ dictating, reading: 0, sessionId, chips: 0, relayed });
   useInsertionEffect(() => {
-    swapState.current = {
-      dictating,
-      reading: pending.length,
-      sessionId,
-      chips: attachments.length,
-      relayed,
-    };
+    swapState.current = { dictating, reading: pending.length, sessionId, chips: attachments.length, relayed };
   });
   useEffect(
     () =>
@@ -1920,10 +1890,7 @@ function ComposerFrame({
   useEffect(() => setMentionActive(undefined), [mentionWord]);
   // The `:` emoji list (composer/useEmojiCompletion.tsx), shared with New Tab; off while the `/`
   // or `@` list, a recalled prompt or shell mode has the keys.
-  const emoji = useEmojiCompletion({
-    field,
-    off: open || Boolean(mentionTyped) || recalling || shell,
-  });
+  const emoji = useEmojiCompletion({ field, off: open || Boolean(mentionTyped) || recalling || shell });
   useInsertionEffect(() => {
     emojiNow.current = emoji;
   });
@@ -1991,10 +1958,7 @@ function ComposerFrame({
   /// fillPrompt); the first remaining variable is selected.
   const pickSaved = (command: SlashCommand) => {
     const body = command.body ?? "";
-    const filled = fillPrompt(body, {
-      cwd: snapshot.summary?.cwd,
-      branch: snapshot.summary?.branch,
-    });
+    const filled = fillPrompt(body, { cwd: snapshot.summary?.cwd, branch: snapshot.summary?.branch });
     const plain = field.current?.text();
     if (plain && typedSlash) {
       const start = Math.max(0, plain.selectionStart - typedSlash.length);
@@ -2122,10 +2086,7 @@ function ComposerFrame({
         // A row that writes its own text (a tool's `@` word, an extension's) is never sent as `/name`.
         (commands ?? []).some((command) => command.name === slash && !insertsText(command)));
     let placed = isCommand
-      ? {
-          text: words,
-          attachments: attachments.map(({ inline: _, ...attachment }) => attachment),
-        }
+      ? { text: words, attachments: attachments.map(({ inline: _, ...attachment }) => attachment) }
       : inText;
     let prompt = placed.text;
     const command = composerCommand(prompt, snapshot.summary?.harness, attachments.length);
@@ -2698,10 +2659,7 @@ function ComposerFrame({
   };
   // Prompt context menu, as a text field's (POLISH.md): edit items, Select All, Attach Files…, Insert Mention. Cut/Copy need a selection, Undo/Redo a history, read on open.
   const [fieldSelected, setFieldSelected] = useState(false);
-  const [fieldHistory, setFieldHistory] = useState({
-    undo: false,
-    redo: false,
-  });
+  const [fieldHistory, setFieldHistory] = useState({ undo: false, redo: false });
   const noteSelection = () => {
     const shellInput = shellField.current;
     if (shell && shellInput) {
@@ -2771,11 +2729,7 @@ function ComposerFrame({
       disabled: !onEdit,
       onSelect: () => runEdit("pasteAsPlainText"),
     },
-    {
-      id: "selectAll",
-      label: t(COMPOSER_LABELS.selectAll),
-      onSelect: () => runField("selectAll"),
-    },
+    { id: "selectAll", label: t(COMPOSER_LABELS.selectAll), onSelect: () => runField("selectAll") },
     {
       id: "attach",
       label: t(COMPOSER_LABELS.attachFiles),
@@ -3332,13 +3286,7 @@ function ComposerFrame({
         canRecord: plusCanRecord,
         canChooseProject: plusCanChooseProject,
         ...(plusPlanId !== undefined && plusPlanName !== undefined
-          ? {
-              planMode: {
-                id: plusPlanId,
-                name: plusPlanName,
-                description: t("picker.planHint"),
-              },
-            }
+          ? { planMode: { id: plusPlanId, name: plusPlanName, description: t("picker.planHint") } }
           : {}),
       }).filter((entry) => {
         if (entry.id === "files.search") return plusSearchesFiles;
