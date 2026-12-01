@@ -1,0 +1,42 @@
+wt push: format: 25 changed Rust/web file(s) (warning: vp is unavailable; edited webviews files are unformatted (install its packages))
+wt push: cmux-tui SDK bindings regenerated
+wt push: lane receipt: running the fast gates on dbf63a676a11 merged with feat-cmux-next here, before the push (up to 1800 s; log /home/cmux/.cache/wt-push/receipts/dbf63a676a119b5f66b9536d60cb8176f9a0293f.log). Green records a receipt the PR's gates take instead of re-running; WT_PUSH_RECEIPT=0 skips it
+wt push: lane receipt: no verdict on the gates: a gate cannot run here; pushing without a receipt, the PR's gates run (this change needs web lint and there is no bun here: cmux-ci test --setup webviews -- python3 scripts/ci/ci_receipt.py produce fast-gates)
+SEAM: Packages/macOS/CmuxNext/Package.swift is derived; add a crate under cmux-tui/crates/* (members glob) or a target under Sources/* (scanned); the lock is regenerated, not merged by hand (migrating: the target design; that place may not exist yet); owner ci-fleet (fleet-state who "manifests")
+SEAM: Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/Resources/Localizable.xcstrings is registration; author English in your module's own catalog; other locales are filled by the translate job, not by each PR (migrating: the target design; that place may not exist yet); owner ux (fleet-state who "string catalogs")
+pr-overlap: 2 open PR(s) on feat-cmux-next change what this change changes (most first):
+  #71655 Composer: machine chip where the status dot was, with moves, Resize an (score 2.5)
+     owner: author yap-goblin-9001[bot] (live owner: pr-owner who 71655)
+     files: webviews/src/agent-session/acpmux/Composer.tsx
+     functions and tests: ComposerFrame
+  #71602 bench: name the hooks inside Cmd-T's install.add (spare page reparent, (score 0.5)
+     owner: ovh-3/goal-tabs-keep-speed-010741 ALIVE (acpmux session; 01a2308d-97bb-7363-b855-a2530464637c via provenance (head commit, on ovh-3))
+     files: Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneView.swift
+  If one already fixes this, message its owner (pr-owner who N) instead of opening a duplicate.
+{"started_at": "2026-12-01T08:31:32.815869+00:00", "checks": [], "head": "dbf63a676a119b5f66b9536d60cb8176f9a0293f", "heads": ["dbf63a676a119b5f66b9536d60cb8176f9a0293f"], "ranges": ["dbf63a676a1 over 6db84f61305: 85 own commit(s)"], "elapsed_ms": 1007.68, "status": "passed"}
+pre-push: linting dbf63a676a1 over 6db84f61305: 85 own commit(s)
+pre-push: 19.2 GiB free (floor 16): running the type check and Oxlint here.
+pre-push: webviews: not linted here: this push changes, or reaches through a symlink, code the lint runs (.coderabbit.yaml, .git-pr-body.md, .gitattributes, .gitignore, .gitkeep …), and the hook never runs code a push changes. The `web lint` CI job checks it; run `scripts/web-lint.sh --fix` yourself if you trust this branch.
+prepush-gate: judging dbf63a676a1 over 6db84f61305: 85 own commit(s)
+prepush-gate: these ratchet rows read the push's own lower values (or moved with a renamed file):
+  concentric-containers-baseline.txt: webviews/src/agent-session/acpmux/backgroundTasks/backgroundTaskCard.css: .acpmux-bg-card { border-radius: var(--grid-cards-radius) } (line removed)
+prepush-gate: these ratchet rows read the push's own lower values (or moved with a renamed file):
+  concentric-containers-baseline.txt: webviews/src/agent-session/acpmux/backgroundTasks/backgroundTaskCard.css: .acpmux-bg-card { border-radius: var(--grid-cards-radius) } (line removed)
+prepush-gate: these ratchet rows read the push's own lower values (or moved with a renamed file):
+  concentric-containers-baseline.txt: webviews/src/agent-session/acpmux/backgroundTasks/backgroundTaskCard.css: .acpmux-bg-card { border-radius: var(--grid-cards-radius) } (line removed)
+prepush-gate: WARNING (never refuses): dbf63a676a11 grows 3 file(s) past the god-file line budget; the full-ci `cmux-next checks` job flags them (check-no-godfiles.sh), and moving code out after that costs another CI round. Split now, before the PR's tests run:
+  Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneView.swift: 814 lines (807 -> 814; allowance 400, past CI's hard ceiling 480)
+  cmux-tui/crates/cmux-tui/src/cli/app.rs: 1947 lines (1934 -> 1947; allowance 1000, past CI's hard ceiling 1200)
+  cmux-tui/crates/cmux-tui/src/cli/app/tests.rs: 2514 lines (2513 -> 2514; allowance 1500, past CI's hard ceiling 1800)
+  Check a change by hand: bash scripts/cmux-next/check-no-godfiles.sh --base origin/feat-cmux-next --file PATH
+arch-ratchet: read 1089 Swift file(s): 0 analyzed, 1089 from the facts cache
+arch-ratchet: no architecture count rises (3.57s)
+prepush-gate: no new violations (36.3s)
+pre-push: hook times: queue 0s, setup 0s, extras 0s, checks-refresh 0s, fast-tier 1s, web-lint 6s, cmux-next-gate 37s, base-merge-warning 0s; total 44s
+pre-push: passed. git now packs and uploads: a failure after this line is git or GitHub, not a check. Retry it as AGENTS.md says ("Retry a failed push": git push -q, at most 3 retries, 30, 60, then 120 s apart).
+To https://github.com/manaflow-ai/cmux.git (through lane-gh push)
+   dbf63a676a11  HEAD -> lane/chat-drive-release-settled-v3
+branch 'lane/chat-drive-release-settled-v2' set up to track 'origin/lane/chat-drive-release-settled-v3'.
+session-footer: added this session's agent link to the pr_create body (tools/lane-gh session_footer)
+note: opened draft https://github.com/manaflow-ai/cmux/pull/71664 for lane/chat-drive-release-settled-v3 (pr-in-an-hour counts from the first commit). gh pr create --title T --body-file F still works: it fills this draft in and marks it ready (PR_AUTO_DRAFT=0 turns this off)
+wt push: pushed: origin/lane/chat-drive-release-settled-v3 is now dbf63a676a11 (manaflow-ai/cmux)
