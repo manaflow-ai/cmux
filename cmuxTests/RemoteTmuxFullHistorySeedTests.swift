@@ -174,6 +174,9 @@ import Testing
         // 64 bytes holds the clears and the screen but not this history chunk.
         let fixture = attachedConnection(pendingPaneSeedByteLimit: 64)
         defer { fixture.close() }
+        // Painting every seed, so a load that kept the chunk anyway would end loaded.
+        let token = paintingEverySeed(fixture)
+        defer { fixture.connection.removeObserver(token) }
 
         let reseed = Task { await fixture.connection.reseedPaneWithFullHistory(paneId: 7) }
         _ = try await answerQueriesUntilTheSeedQueue(fixture, shape: "20 80 0", sampleRow: "sample")
@@ -369,6 +372,30 @@ import Testing
     }
 
     // MARK: - A seed that waits for the surface's grid
+
+    @Test(.timeLimit(.minutes(1))) func aLoadWhoseRowsOverflowAnUnstartedSurfacesBufferFails() async throws {
+        let fixture = attachedConnection()
+        defer { fixture.close() }
+        let held = mirrorHoldingPane7(fixture)
+        let sessionMirror = held.mirror
+        defer { held.close() }
+        // Pane 7's terminal runtime isn't live, so its surface buffers output and keeps
+        // only the newest 4 MiB.
+        let surface = try #require(sessionMirror.windowMirrorByWindowId[1]?.surface(forPane: 7))
+        surface.releaseSurfaceForTesting()
+        // With no grid from tmux for the pane, the mirror paints the seed at once.
+        fixture.connection.windowsByID[1] = nil
+
+        let search = sessionMirror.fullHistorySearch(forPane: 7)
+        let load = Task { await search.load() }
+        // 40 chunks of 1,638 rows at 80 columns: about 5.4 MB of history.
+        _ = try await answerQueriesUntilTheSeedQueue(fixture, shape: "65520 80 0", sampleRow: "sample")
+        let chunk = Array(repeating: String(repeating: "x", count: 80), count: 1_638)
+        replyToSeedQueue(fixture, history: Array(repeating: chunk, count: 40))
+
+        #expect(await load.value == false)
+        #expect(search.state == .failed)
+    }
 
     @Test(.timeLimit(.minutes(1))) func aLoadWhoseSeedIsDroppedBeforeItPaintsFails() async throws {
         let fixture = attachedConnection()

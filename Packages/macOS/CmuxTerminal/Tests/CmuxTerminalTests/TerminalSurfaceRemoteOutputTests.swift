@@ -81,6 +81,23 @@ struct TerminalSurfaceRemoteOutputTests {
     }
 
     @Test
+    @MainActor
+    func bufferedOutputReportsWhenItDropsBytes() {
+        let runtimeSurface = UnsafeMutableRawPointer.allocate(byteCount: 8, alignment: 8)
+        defer { runtimeSurface.deallocate() }
+        let surface = makeSurface(runtimeSurfaceBits: UInt(bitPattern: runtimeSurface))
+        surface.releaseSurfaceForTesting()
+        let limit = surface.maxPendingRemoteOutputBytes
+
+        // Until the runtime is live, output waits in a buffer that keeps only the newest
+        // bytes. A full-history seed counts as painted only if none were dropped.
+        #expect(surface.processRemoteOutput(Data(repeating: 0x41, count: limit - 1)))
+        #expect(surface.processRemoteOutput(Data([0x42])))
+        #expect(!surface.processRemoteOutput(Data([0x43])))
+        #expect(!surface.processRemoteOutput(Data(repeating: 0x44, count: limit + 1)))
+    }
+
+    @Test
     func bufferedReplayCompletionWaitsForRuntimeFlush() async {
         let initialRuntime = UnsafeMutableRawPointer.allocate(byteCount: 8, alignment: 8)
         let replacementRuntime = UnsafeMutableRawPointer.allocate(byteCount: 8, alignment: 8)
