@@ -90,7 +90,9 @@ use tokio::sync::Notify;
 use tokio::time::Instant;
 use zeroize::Zeroizing;
 
+mod credential_files;
 mod cursor_keychain;
+pub use credential_files::credential_files;
 pub mod github;
 mod hot;
 pub mod machine_sign_out;
@@ -765,29 +767,6 @@ pub fn merge_opencode_api_key(store: &Path, key: &str) -> Result<(), String> {
 /// `.credentials.json` with `claudeAiOauth`; Codex's `auth.json` with tokens
 /// or an API key; Gemini's `oauth_creds.json`, or a `.env` with a non-empty
 /// `GEMINI_API_KEY`; Grok's OAuth entry with a refresh token.
-/// The files under `store` a sign-in of `agent` writes (its own login or a key), as
-/// [`signed_in_at`] reads them: a newer one than a failed turn is a sign-in since that turn
-/// (`hub/session_auth.rs`), whether cmux or the harness's own login in a terminal wrote it.
-pub fn credential_files(agent: Agent) -> &'static [&'static str] {
-    match agent {
-        Agent::Claude => &[".credentials.json"],
-        Agent::Codex => &["auth.json"],
-        // An Antigravity chat signs in as the `gemini` family (one `.gemini` folder): `agy`'s
-        // own login writes its token files there.
-        Agent::Gemini => &[
-            "oauth_creds.json",
-            ".env",
-            "antigravity-acp/acp_token.json",
-            "antigravity-cli/antigravity-oauth-token",
-        ],
-        Agent::Antigravity => {
-            &["antigravity-acp/acp_token.json", "antigravity-cli/antigravity-oauth-token", ".env"]
-        }
-        Agent::Grok | Agent::Cursor | Agent::OpenCode => &["auth.json"],
-        Agent::Github => &["hosts.yml"],
-    }
-}
-
 pub fn signed_in_at(agent: Agent, store: &Path) -> bool {
     let read = |name: &str| {
         std::fs::read(store.join(name)).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok())
