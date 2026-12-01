@@ -15,7 +15,7 @@
 set -uo pipefail
 out="${1:?usage: daemon_ab.sh OUT [N] [ARMS]}"
 n="${2:-5}"
-arms="${3:-base=|units-profile=CMUX_RUST_LIVE_CODEGEN_UNITS=|deps-s=CMUX_RUST_LIVE_CARGO_CONFIG=profile.dev.package.\"*\".opt-level=\"s\"|strip=CMUX_RUST_LIVE_CARGO_CONFIG=profile.dev.strip=\"debuginfo\"}"
+arms="${3:-base=|units-profile=CMUX_RUST_LIVE_CODEGEN_UNITS=|deps-s=CMUX_RUST_LIVE_CARGO_CONFIG=profile.dev.package.\"*\".opt-level=\"s\"|strip=CMUX_RUST_LIVE_CARGO_CONFIG=profile.dev.strip=\"debuginfo\"|strip-symbols=CMUX_RUST_LIVE_CARGO_CONFIG=profile.dev.strip=\"symbols\"}"
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 mkdir -p "$out"
 out="$(cd "$out" && pwd)"
@@ -46,19 +46,26 @@ for arm in "${list[@]}"; do
   fi
   echo "daemon_ab: arm $name exited $?; last: $(tail -1 "$out/$name/log")"
 done
-python3 - "$out" "${names[@]}" <<'EOF'
+python3 - "$out" "$root/scripts/measure/dev-loop" "${names[@]}" <<'EOF'
 import json, pathlib, sys
-out, names = pathlib.Path(sys.argv[1]), sys.argv[2:]
+out, here, names = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3:]
+sys.path.insert(0, here)
+import bound
 report = {}
 for name in names:
     try:
-        d = json.loads((out / name / "daemon_restart.json").read_text())
+        # daemon_restart.json is the raw loop (rounds, floors_ms, graph); the p50, ratio and stages are bound.judge's
+        # row. Read as-is, every arm printed p50 None, stages {} (step e110259e089b4abffce4fab5, 2026-11-29).
+        raw = json.loads((out / name / "daemon_restart.json").read_text())
+        d = bound.judge(raw)
     except Exception as error:
         report[name] = {"error": str(error)}
         continue
+    d["error"] = raw.get("error") or (None if d.get("measured") else d.get("why"))
+    d.setdefault("first_exec", raw.get("first_exec"))
     report[name] = {k: d.get(k) for k in ("measured", "error", "end_to_end_p50_ms", "simulated_bound_p50_ms",
                                            "ratio", "first_exec", "swap_parts_p50_ms", "crates_p50_s")}
-    report[name]["stages"] = {k: v.get("p50_ms") for k, v in (d.get("stages") or {}).items()}
+    report[name]["stages"] = {k: [v.get("p50_ms"), v.get("floor_p50_ms")] for k, v in (d.get("stages") or {}).items()}
 (out / "report.json").write_text(json.dumps(report, indent=1) + "\n")
 for name, r in report.items():
     print(f"DLC-AB {name}: p50 {r.get('end_to_end_p50_ms')} ms, ratio {r.get('ratio')}, "

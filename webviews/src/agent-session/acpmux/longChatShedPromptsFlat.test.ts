@@ -120,7 +120,9 @@ async function grownLive(count: number, window: number) {
     undefined,
     () => new Chat() as unknown as WebSocket,
   );
-  const inner = client as unknown as { shownEarlierPrompts: () => unknown; shedPrompts: Map<number, unknown> };
+  const inner = client as unknown as {
+    shownEarlierPrompts: () => unknown; shedPrompts: import("./promptHeads").PromptHeads;
+  };
   // The time the earlier prompts list takes, per span of `window` records.
   let spent = 0;
   const shown = inner.shownEarlierPrompts.bind(client);
@@ -171,15 +173,15 @@ test("a chat grown live sheds its prompts to the rail at the same cost per recor
       .join(" ");
     // The newest turn is drawn.
     expect(text).toContain(`Grown answer ${COUNT / 4}:`);
-    // The earlier prompts are every prompt shed, oldest first, as a merge of all of them gives.
+    // The earlier prompts are every prompt shed, oldest first: the held shed list itself.
     const { PromptHeads } = await import("./promptHeads");
     const earlier = chat.snapshot().earlierPrompts!;
-    const merged = PromptHeads.merged(PromptHeads.EMPTY, chat.shed().values() as Iterable<never>);
-    expect(earlier.length).toBe(merged.length);
+    const shed = chat.shed();
+    expect(earlier.length).toBe(shed.length);
     expect(earlier.length).toBeGreaterThan(COUNT / 4 - 1_000);
     for (const index of [0, 1, earlier.length >> 1, earlier.length - 1]) {
-      expect(PromptHeads.seq(earlier, index)).toBe(PromptHeads.seq(merged, index));
-      expect(PromptHeads.text(earlier, index)).toBe(PromptHeads.text(merged, index));
+      expect(PromptHeads.seq(earlier, index)).toBe(PromptHeads.seq(shed, index));
+      expect(PromptHeads.text(earlier, index)).toBe(`Grown question ${(PromptHeads.seq(earlier, index) - 1) / 4 + 1}`);
     }
     for (let index = 1; index < earlier.length; index += 1)
       if (PromptHeads.seq(earlier, index) <= PromptHeads.seq(earlier, index - 1))

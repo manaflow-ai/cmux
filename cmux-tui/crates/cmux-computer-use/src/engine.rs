@@ -208,7 +208,13 @@ pub struct EngineParts {
     pub stops: Arc<Stops>,
     /// The platform's window streams for the live preview ([`crate::preview`]).
     pub preview: Arc<dyn crate::preview::PreviewSource>,
+    /// Told of every call that passed the policy on a window (its session,
+    /// label, window and app), for the host's activity ([`crate::activity`]).
+    pub targets: Option<TargetObserver>,
 }
+
+/// See [`EngineParts::targets`].
+pub type TargetObserver = Arc<dyn Fn(&CallContext, &Window, &TargetApp) + Send + Sync>;
 
 /// Time since the first call, from the monotonic clock.
 fn monotonic() -> Duration {
@@ -231,6 +237,7 @@ impl EngineParts {
             clock: Arc::new(monotonic),
             stops: Arc::new(Stops::default()),
             preview: Arc::new(crate::preview::NoPreview),
+            targets: None,
         }
     }
 }
@@ -262,6 +269,7 @@ pub struct Engine {
     stops: Arc<Stops>,
     /// The display recordings ([`crate::record`], the `record` tool).
     recorder: Arc<crate::record::Recorder>,
+    targets: Option<TargetObserver>,
 }
 
 /// What a capture checks before it reads a window.
@@ -339,6 +347,7 @@ impl Engine {
             sleep: parts.sleep,
             clock: parts.clock,
             stops: parts.stops,
+            targets: parts.targets,
         }
     }
 
@@ -392,18 +401,6 @@ impl Engine {
 
     pub fn sessions(&self) -> &Sessions {
         &self.sessions
-    }
-
-    /// The window of a call that passed the policy, for its session's
-    /// preview card (also before anyone watches: the daemon's watch starts
-    /// with the session's first action); nothing while the preview is off.
-    fn note_preview_window(&self, ctx: &CallContext, window_id: &str, app: Option<&TargetApp>) {
-        if !self.preview.enabled() {
-            return;
-        }
-        let Ok(Some(window)) = self.desktop.window(window_id) else { return };
-        let name = app.map(|a| a.name.as_str()).unwrap_or_default();
-        self.preview.note_window(&ctx.session, &ctx.label, &window.id, window.frame, name);
     }
 
     /// The agent session ended: hide its cursor and forget what it saw.
@@ -502,6 +499,11 @@ impl Engine {
         let watch = watched.and_then(|id| self.desktop.watch(id)).filter(|w| w.listening());
         let raising = self.foreground_begin(tool, &args);
         let mut guard = self.focus_begin(&ctx.session, tool, &args);
+        if let Some(window_id) = args_str(&args, "window_id") {
+            self.cursor.set_target_window(&ctx.session, Some(window_id));
+        } else if tool.acts() {
+            self.cursor.set_target_window(&ctx.session, None);
+        }
         let (mut out, app) = match self.dispatch(tool, ctx, &args) {
             Ok((out, app)) => (out, app),
             Err(out) => (out, None),
@@ -818,7 +820,7 @@ impl Engine {
                 self.cursor.show(CursorEvent::Typing {
                     session: ctx.session.clone(),
                     label: ctx.label.clone(),
-                    at: None,
+                    at: Some(center(&window.frame)),
                     text: caption(text),
                 });
                 let element = guarded.element.as_deref();
@@ -840,7 +842,7 @@ impl Engine {
                 self.cursor.show(CursorEvent::Keys {
                     session: ctx.session.clone(),
                     label: ctx.label.clone(),
-                    at: None,
+                    at: Some(center(&window.frame)),
                     keys: need(args, "keys")?.to_string(),
                 });
                 let out = self
@@ -1200,12 +1202,13 @@ impl Engine {
         // foreground input is system-wide; keys posted to an app reach its key
         // window (a sheet the person types in, too), so any window of the
         // frontmost app collides; pointer input goes to the window under the
-        // person's pointer.
-        let pointer_in = |w: &Window| self.desktop.pointer().is_some_and(|p| contains(&w.frame, p));
+        // person's pointer: the one they see there, not every window whose
+        // frame holds it (a browser behind the app they work in covers most
+        // of the screen, so its frame almost always holds their pointer).
         let could_collide = delivery == Delivery::Foreground
             || window.focused
             || self.desktop.is_frontmost_app(window)
-            || (pointer && pointer_in(window));
+            || (pointer && self.desktop.pointer_over(window));
         if could_collide {
             self.wait_for_person(config, ctx, Some(center(&window.frame)))?;
         }
@@ -2181,6 +2184,9 @@ mod window_name;
 
 #[path = "engine_pointer.rs"]
 mod pointer_glue;
+
+#[path = "engine_person_view.rs"]
+mod person_view;
 
 #[cfg(test)]
 #[path = "engine_tests.rs"]

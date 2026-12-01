@@ -453,7 +453,7 @@ try {
       console.log(`  ${rows}: daemon asks ${asks}`);
     } finally {
       await browser.close();
-      daemon.stop();
+      await daemon.stop();
     }
   }
   console.log(`CHAT-FELT-SCROLL ${JSON.stringify(results)}`);

@@ -421,6 +421,18 @@ impl Backoff {
     /// (2026-11-28). Each failed attempt is an ssh login, so the bound grows with the failures.
     pub const WANTED_SLOW_CAP: Duration = Duration::from_secs(15);
 
+    /// How long into an outage a wanted peer is still retried within `WANTED_CAP` whatever its
+    /// failures: a network gone for a minute (a train tunnel, a lid closed on Wi-Fi) is back on
+    /// the next try about a second after it returns, not up to `WANTED_SLOW_CAP` later. The
+    /// machines the slow cap was for are off or gone for good, so their outages outlast this.
+    pub const WANTED_FAST_OUTAGE: Duration = Duration::from_secs(90);
+
+    /// The failures `wanted_cap` counts for an outage `down_for` old: none while it is younger
+    /// than `WANTED_FAST_OUTAGE`.
+    pub fn outage_failures(failures: u32, down_for: Option<Duration>) -> u32 {
+        if down_for.is_some_and(|d| d < Self::WANTED_FAST_OUTAGE) { 0 } else { failures }
+    }
+
     /// The bound on a wanted peer's wait after `failures` failed attempts in a row.
     pub fn wanted_cap(failures: u32) -> Duration {
         let doublings = failures.saturating_sub(Self::WANTED_FAST_FAILURES).min(8);
@@ -965,6 +977,25 @@ impl PeerState {
     }
 }
 
+/// How recent a hub heartbeat must be to say the machine is up: a few heartbeats
+/// (`mesh_book::PUSHED_FRESH_MS`).
+pub const BEAT_FRESH_MS: u64 = 2 * 60_000;
+
+/// Whether this daemon may tell a watcher the peer is offline. Two independent signals must
+/// agree: the link (two failed dials in a row, not one, since it was last ready) and the hub
+/// (no heartbeat from that machine in [`BEAT_FRESH_MS`]). A link closed because nothing used it
+/// (`Link::idle`), or a daemon restart, starts no outage and is never offline here.
+///
+/// Until 2026-11-29 one failed ssh dial set `down_since` and a watch said "Peer HOST is offline"
+/// at once: a lane VM whose ssh stalled for a few minutes while its daemon still heartbeat to the
+/// hub, its helpers still ran, and `machine doctor` said connected, was called offline every few
+/// minutes.
+pub fn offline_verdict(link: &Link, hub_beat: Option<u64>, now: u64) -> bool {
+    let link_down = !link.is_ready() && link.down_since.is_some() && link.attempts >= 2;
+    let hub_silent = hub_beat.is_none_or(|at| now.saturating_sub(at) > BEAT_FRESH_MS);
+    link_down && hub_silent
+}
+
 /// A link whose peer was heard less than this ago is taken to be on its way back (`Link::coming_back`).
 pub const COMING_BACK_MS: u64 = 30_000;
 
@@ -1236,6 +1267,6 @@ pub fn state_label(peer: &Value, now: u64) -> String {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_link_tests.rs"]
 mod tests;

@@ -1,15 +1,14 @@
 // HIDDEN-REBUILD: a hidden chat page that grew live hands its state over and reloads (hiddenRebuild.ts).
 import { afterEach, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { SWAP_HANDOFF_KEY } from "../../pages/shared/swapHandoff";
-import { drawnAwayScript } from "../../../test/support/drawnAwayScript";
-import {
-  type HiddenRebuildTimers,
-  installHiddenRebuild,
-  LAST_REBUILD_KEY,
-  noteWireFrame,
-  resetHiddenRebuild,
-} from "./hiddenRebuild";
+import type { HiddenRebuildTimers } from "./hiddenRebuild";
+import { importWithDom } from "../../../test/support/importWithDom";
+
+const { SWAP_HANDOFF_KEY } = await importWithDom(() => import("../../pages/shared/swapHandoff"));
+const { drawnAwayScript } = await importWithDom(() => import("../../../test/support/drawnAwayScript"));
+const { installHiddenRebuild, LAST_REBUILD_KEY, noteWireFrame, resetHiddenRebuild } = await importWithDom(
+  () => import("./hiddenRebuild"),
+);
 
 const page = (body = "") => {
   const view = new JSDOM(`<!doctype html><head></head><body>${body}</body>`, {
@@ -125,6 +124,45 @@ test("a small page, a shown page, and one that holds an edit keep their document
   await clock.run();
   expect(reloads).toBe(1);
   stopEdited();
+});
+
+test("a scroller the page puts back itself does not hold it; one it would lose holds it, said once", async () => {
+  // The prompt rail's list scrolls itself to follow the transcript (threadMinimap/ThreadMinimap.tsx): it is marked
+  // kept, so a grown hidden chat with an overflowing rail rebuilds. An unmarked scrolled element still holds it.
+  const { view, hide } = page(
+    `<ol class="rail" data-cmux-swap-scroll="kept" style="height:10px;overflow:auto"></ol><div class="free"></div>`,
+  );
+  const clock = manual();
+  let reloads = 0;
+  const said: string[] = [];
+  const info = console.info;
+  console.info = (line: string) => void said.push(line);
+  try {
+    const free = view.document.querySelector(".free") as HTMLElement;
+    let freeTop = 40;
+    Object.defineProperty(free, "scrollTop", { configurable: true, get: () => freeTop });
+    const rail = view.document.querySelector(".rail") as HTMLElement;
+    Object.defineProperty(rail, "scrollTop", { configurable: true, get: () => 300 });
+    const stop = installHiddenRebuild(view.document, {
+      grownFrames: 1,
+      hiddenMs: 5,
+      recheckMs: 5,
+      reload: () => reloads++,
+      timers: clock.timers,
+    });
+    grow(1);
+    hide(true);
+    await clock.run();
+    await clock.run();
+    expect(reloads).toBe(0);
+    expect(said.filter((line) => line.startsWith("cmux.hiddenRebuildHeld scroll"))).toHaveLength(1);
+    freeTop = 0;
+    await clock.run();
+    expect(reloads).toBe(1);
+    stop();
+  } finally {
+    console.info = info;
+  }
 });
 
 test("a page parked drawn keeps its document until the engine stops drawing it", async () => {
