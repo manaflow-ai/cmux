@@ -186,7 +186,9 @@ extension SidebarListView {
                 }
                 continue
             }
-            let o = options ?? self.options(includeGap: true)
+            // A row's content reads no block's height: `measuresBlocks: false` leaves `blockHeights` empty, so the patch lays
+            // no pinned block out in Rust (`blockHeights`, one region layout per block; a136).
+            let o = options ?? self.options(includeGap: true, measuresBlocks: false)
             options = o
             var content = o.rowContent(ws, machine: SidebarLayout.machineLabel(section, options: o))
             content.treeDepth = row.content?.treeDepth ?? 0 // a patch moves no row: it stays where the tree put it
