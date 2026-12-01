@@ -83,8 +83,8 @@ import Testing
     @Test func aRunningTurnFoldsItsWorkUnderALiveLine() throws {
         let rows = Self.rows(ended: nil)
         let fold = try #require(Self.fold(rows), "the running turn's work folds")
-        #expect(fold.since == at, "the live line counts from the turn's start")
-        #expect(WorkedFold.workingLabel(since: at, now: at.addingTimeInterval(12)) == "Working for 12s")
+        #expect(fold.since == Self.at, "the live line counts from the turn's start")
+        #expect(WorkedFold.workingLabel(since: Self.at, now: Self.at.addingTimeInterval(12)) == "Working for 12s")
         #expect(fold.rows.contains(where: Self.isWork))
         #expect(!rows.contains(where: Self.isWork), "no call or thought shows outside the fold")
         #expect(Self.shows(rows, "I'll read the helper first."), "a reply stays in sight while it runs")
