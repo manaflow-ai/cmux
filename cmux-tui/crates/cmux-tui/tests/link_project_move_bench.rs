@@ -440,16 +440,53 @@ impl World {
 
     /// Move to Cloud's push of the folder: its answer. The clock starts here.
     fn push(&mut self, projected: bool) -> Value {
+        self.push_within(projected, None).expect("a push with no cap ends")
+    }
+
+    /// [`World::push`], given up on after `cap` (the push is killed): none then.
+    fn push_within(&mut self, projected: bool, cap: Option<Duration>) -> Option<Value> {
         self.asked = Instant::now();
-        let output = self
+        let mut child = self
             .cli()
             .env("CMUX_PROJECTED_MOVES", if projected { "1" } else { "0" })
             .args(["link", "seed", "push", "--allow-large", "--socket"])
             .arg(&self.socket)
             .arg(&self.local)
             .arg(&self.remote)
-            .output()
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
             .unwrap();
+        // Its pipes are read while it runs, so a long push never blocks on a full one.
+        let mut out = child.stdout.take().unwrap();
+        let mut err = child.stderr.take().unwrap();
+        let read_out = std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = out.read_to_end(&mut bytes);
+            bytes
+        });
+        let read_err = std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = err.read_to_end(&mut bytes);
+            bytes
+        });
+        loop {
+            if child.try_wait().unwrap().is_some() {
+                break;
+            }
+            if cap.is_some_and(|cap| self.asked.elapsed() >= cap) {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let output = (read_out.join().unwrap(), read_err.join().unwrap());
+        let output = std::process::Output {
+            status: child.wait().unwrap(),
+            stdout: output.0,
+            stderr: output.1,
+        };
         let stdout = String::from_utf8_lossy(&output.stdout);
         let answer = last_json(&stdout);
         assert_eq!(
@@ -458,7 +495,7 @@ impl World {
             "seed push: {stdout}{}",
             String::from_utf8_lossy(&output.stderr)
         );
-        answer
+        Some(answer)
     }
 
     fn since_ask(&self) -> u64 {
@@ -567,12 +604,25 @@ fn folder_size(root: &Path) -> (usize, u64) {
     (files.len(), bytes)
 }
 
-/// Both arms of one folder: the copy, then the projection.
+/// Both arms of one folder: the projection, then the copy. `MOVE_BENCH_COPY_CAP_S` gives up on a
+/// copy that takes longer (its row then says `copy_unfinished_after_ms` and nothing else).
 fn timed(scenario: &str, fill: &dyn Fn(&Path), wait: Duration) {
-    for projected in [false, true] {
+    let cap = std::env::var("MOVE_BENCH_COPY_CAP_S")
+        .ok()
+        .and_then(|cap| cap.parse().ok())
+        .map(Duration::from_secs);
+    for projected in [true, false] {
         let mut world = World::new(fill);
         let (files, bytes) = folder_size(&world.local);
-        let answer = world.push(projected);
+        let Some(answer) = world.push_within(projected, cap.filter(|_| !projected)) else {
+            let arrived = folder_size(&world.remote);
+            row(json!({
+                "scenario": scenario, "arm": "copy", "files": files, "bytes": bytes,
+                "copy_unfinished_after_ms": world.since_ask(),
+                "files_arrived": arrived.0, "bytes_arrived": arrived.1,
+            }));
+            continue;
+        };
         let pushed_ms = world.since_ask();
         let usable_ms = world.first_read();
         let synced_ms = if projected {

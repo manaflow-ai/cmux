@@ -160,6 +160,14 @@ pub const WARM_MAX_BYTES: u64 = 32 * 1024 * 1024;
 pub const UNSYNCED: &str = "projection.unsynced";
 /// How much of the folder this machine holds (module docs).
 pub const SYNC_STATUS: &str = "projection.sync_status";
+#[path = "projection_bulk.rs"]
+mod bulk;
+#[cfg_attr(not(target_os = "linux"), allow(unused_imports))]
+use bulk::bulk_copy_enabled;
+#[cfg(test)]
+use bulk::bulk_copy_line;
+#[cfg(target_os = "linux")]
+use bulk::spawn_bulk_copy;
 #[path = "projection_sync_status.rs"]
 mod sync_status;
 /// How long after the daemon starts the first reaper pass runs (acpmux starts beside it).
@@ -1982,59 +1990,6 @@ fn fnv(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
         (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
     })
-}
-
-/// Runs projection `named`'s background bulk copy on a thread of its own, at low priority, and
-/// logs how it ended. Started at the mount, and again when the Mac dials back after the copy
-/// stopped for its absence ([`cmux_projection::overlay::Overlay::bulk_resume_after_away`]).
-#[cfg(target_os = "linux")]
-fn spawn_bulk_copy(copying: Arc<cmux_projection::overlay::Overlay>, named: String) {
-    let _ = std::thread::Builder::new().name("projection-bulk-copy".into()).spawn(move || {
-        cmux_projection::overlay::bulk::lower_priority();
-        let started = std::time::Instant::now();
-        let report = copying.bulk_copy(
-            &cmux_projection::overlay::bulk::BulkOptions::default(),
-            &std::sync::atomic::AtomicBool::new(false),
-        );
-        eprintln!(
-            "cmux projection: bulk copy of {named}: {}",
-            bulk_copy_line(&report, started.elapsed())
-        );
-    });
-}
-
-/// Whether a projected start copies the rest of its tree behind the mount: on unless
-/// `CMUX_PROJECTION_BULK_COPY` is `0`, `false` or `off`.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-fn bulk_copy_enabled(value: Option<&std::ffi::OsStr>) -> bool {
-    !value.is_some_and(|value| {
-        let value = value.to_string_lossy();
-        ["0", "false", "off"].iter().any(|off| value.eq_ignore_ascii_case(off))
-    })
-}
-
-/// The log line of a finished bulk copy: what it moved, how long it took, and why it ended.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-fn bulk_copy_line(
-    report: &cmux_projection::overlay::bulk::BulkReport,
-    took: std::time::Duration,
-) -> String {
-    let ended = if report.complete {
-        "complete"
-    } else if report.away {
-        "stopped: the Mac went away"
-    } else if report.full {
-        "stopped: the rest does not fit the cache"
-    } else {
-        "stopped: no disk cache, or a fetch failed"
-    };
-    format!(
-        "{ended}; {} files, {} bytes in {} requests, {} ms",
-        report.files,
-        report.bytes,
-        report.requests,
-        took.as_millis()
-    )
 }
 
 #[cfg(test)]
