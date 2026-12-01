@@ -31,13 +31,15 @@ export function upgradePlanFor(size: CloudSize): CloudPlanId | undefined {
 }
 
 /// One size row: locked when the plan's largest is smaller (the server's `max_size`; a plan that names none
-/// locks nothing, the server decides), with the plan that would include it.
+/// locks nothing, the server decides) or there is no Cloud plan at all, with the plan that would include it.
 export type CloudSizeRow = { size: CloudSize; locked: boolean; upgradePlan?: CloudPlanId };
 
 export function cloudSizeRows(plan: CloudPlanView): CloudSizeRow[] {
   const maxSize = plan.state === "active" ? plan.maxSize : null;
+  // No Cloud plan (an explicit `none`): every size is locked and names the smallest plan that includes it.
+  const none = plan.state === "none";
   return CLOUD_SIZES.map((size) => {
-    if (sizeFits(size, maxSize)) return { size, locked: false };
+    if (!none && sizeFits(size, maxSize)) return { size, locked: false };
     const upgradePlan = upgradePlanFor(size);
     return { size, locked: true, ...(upgradePlan ? { upgradePlan } : {}) };
   });
