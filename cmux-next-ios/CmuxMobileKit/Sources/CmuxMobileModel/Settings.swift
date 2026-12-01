@@ -363,7 +363,8 @@ public final class SettingsStore {
         predictiveEcho = bool("predictiveEcho", true)
         predictiveEchoFullScreen = defaults.object(forKey: "cmuxMobile.settings.predictiveEchoFullScreen") == nil
             ? false : defaults.bool(forKey: "cmuxMobile.settings.predictiveEchoFullScreen")
-        terminalFitToPhone = bool("terminalFitToPhone", false)
+        // The terminal's own default (`TerminalFitDefault`): the toggle shows what a page opening now does.
+        terminalFitToPhone = bool("terminalFitToPhone", TerminalFitDefault.fitToPhone)
         browserOpenDefault = string("browserOpenDefault").flatMap(BrowserOpenDefault.init(rawValue:)) ?? BrowserOpenDefault.fallback
         cloudAutoMode = bool("cloudAutoMode", false)
         // The earlier "Ultra mode on cellular" switch: on reads as Always.
