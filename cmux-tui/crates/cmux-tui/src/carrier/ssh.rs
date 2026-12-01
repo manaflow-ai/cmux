@@ -21,9 +21,9 @@
 //! The platform authorizes the key for 15 minutes
 //! (`ssh-endpoint`, `purpose: "carrier"`): a link authorizes it before it
 //! opens when the last authorization is near its end, and writes the pin
-//! from that answer's host key. One authorization is made ahead
-//! ([`SshRoute::prewarm`]) once the session is up, so a failover onto ssh
-//! inside those minutes costs no guest exec.
+//! from that answer's host key. An authorization is made ahead
+//! ([`SshRoute::prewarm`]) once the session is up, asked again until it
+//! holds, so a failover onto ssh inside those minutes costs no guest exec.
 //!
 //! The private state lives under `<workspace state dir>/carrier/ssh` (0700):
 //! the device's carrier key `id_ed25519` (0600, OpenSSH format) and one pin
@@ -75,6 +75,17 @@ const MESH_PENDING_FIRST_WAIT: Duration = Duration::from_millis(250);
 /// failover's asks alone spent it, and every later ask was a 429
 /// (`ssh_key_429_cloud_rate_limited`, cloud-carrier-ssh-failover 2026-11-30).
 const MESH_PENDING_MAX_WAIT: Duration = Duration::from_secs(4);
+/// How long a pre-warm keeps asking for a carrier key the platform does not
+/// grant yet ([`SshRoute::prewarm`]): past a fresh VM's mesh admission.
+pub(super) const PREWARM_FOR: Duration = Duration::from_secs(180);
+/// The first pause between two of a pre-warm's authorizations; each later
+/// one doubles up to [`PREWARM_MAX_PAUSE`]. Each authorization already asks
+/// a pending mesh again inside its own bound, so this pause paces the asks
+/// after the other retryable answers, a 429 above all: about 9 in
+/// [`PREWARM_FOR`], so a rate-limited platform is not asked harder.
+const PREWARM_PAUSE: Duration = Duration::from_secs(2);
+/// The longest pause between two of a pre-warm's authorizations.
+const PREWARM_MAX_PAUSE: Duration = Duration::from_secs(30);
 /// The remote command the provider names. sshd runs the key's forced
 /// command instead (cmux-platform `SSH_CARRIER_COMMAND`, the same words), so
 /// these only say what runs there.
@@ -757,12 +768,36 @@ impl SshRoute {
         Ok(())
     }
 
-    /// One authorization ahead of any failover, in the background: a single
-    /// try, bounded as every authorization is.
+    /// Whether the carrier key is authorized now: a failover onto this route
+    /// asks the platform nothing.
+    pub(super) fn is_authorized(&self) -> bool {
+        self.authorized_at(now_unix())
+    }
+
+    /// The carrier key authorized ahead of any failover, in the background:
+    /// asked again after every retryable failure (a mesh that does not admit
+    /// the VM yet, a busy platform) until it holds, the platform refuses it
+    /// for good, [`PREWARM_FOR`] passes, or the route is dropped. A single
+    /// bounded try gave up while a fresh VM's mesh was still pending, so the
+    /// failover asked from zero after the relay died and its first event
+    /// came 25978 ms after the kill (cloud-carrier-ssh-failover, Nightly b38d70c9).
     pub(super) fn prewarm(self: &Arc<Self>) {
-        let route = self.clone();
+        let route = Arc::downgrade(self);
         tokio::spawn(async move {
-            let _ = route.authorize().await;
+            let until = Instant::now() + PREWARM_FOR;
+            let mut pause = PREWARM_PAUSE;
+            loop {
+                let Some(live) = route.upgrade() else { return };
+                if live.authorize().await.is_ok() || live.refused().is_some() {
+                    return;
+                }
+                drop(live);
+                if Instant::now() + pause >= until {
+                    return;
+                }
+                tokio::time::sleep(pause).await;
+                pause = (pause * 2).min(PREWARM_MAX_PAUSE);
+            }
         });
     }
 
