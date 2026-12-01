@@ -1054,6 +1054,13 @@ jobs:
               # No verdict is not a pass where it lands: the dispatch (the landing verdict) fails, and post's
               # cmux-next/fast-gates with it, so the merge waits for a verdict; a push's run warns.
               if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+                if [[ "$word" == down ]]; then
+                  # infra, not a compile red: the controller never answered (base-red-watch and land-judge read the
+                  # "infra: build fleet down" text as a flake, never a deterministic compile red); still no pass.
+                  echo "::error title=Swift compile (infra)::infra: build fleet down, no compile verdict at $HEAD_SHA (the controller did not answer; this is not a compile error). Re-dispatch the fast gates once it is back, or \`cmux-ci compile-check --ref $HEAD_SHA --app\`"
+                  echo "- infra: build fleet down at \`$HEAD_SHA\`; no compile verdict (not a compile error)" >> "$GITHUB_STEP_SUMMARY"
+                  exit 1
+                fi
                 echo "::error title=Swift compile::no fleet verdict ($word) at $HEAD_SHA; the landing verdict needs one. Dispatch again, or \`cmux-ci compile-check --ref $HEAD_SHA --app\`"
                 exit 1
               fi
@@ -1163,6 +1170,11 @@ jobs:
               # No verdict is not a pass where it lands: the dispatch (the landing verdict) fails, and post's
               # cmux-next/fast-gates with it, so the merge waits for a verdict; a push's run warns, as before.
               if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+                if [[ "$word" == down ]]; then
+                  echo "::error title=Swift test compile (infra)::infra: build fleet down, no compile verdict at $HEAD_SHA (the controller did not answer; this is not a compile error). Re-dispatch the fast gates once it is back, or \`cmux-ci compile-check --ref $HEAD_SHA --package ${PACKAGES%%,*}\`"
+                  echo "- infra: build fleet down at \`$HEAD_SHA\`; no compile verdict (not a compile error)" >> "$GITHUB_STEP_SUMMARY"
+                  exit 1
+                fi
                 echo "::error title=Swift test compile::no fleet verdict ($word${why:+: $why}) at $HEAD_SHA; the landing verdict needs one. Dispatch again, or \`cmux-ci compile-check --ref $HEAD_SHA --package ${PACKAGES%%,*}\`"
                 exit 1
               fi

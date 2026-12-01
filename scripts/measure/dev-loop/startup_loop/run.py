@@ -214,6 +214,55 @@ def frontend_command(text, suffix):
     return None, None
 
 
+def driver_command(text, suffix):
+    """The builtin-SwiftDriver command (argv, cwd) of the module whose .SwiftFileList names a file ending with suffix.
+
+    Xcode 26.6's Swift Build logs each module as builtin-SwiftDriver, builtin-Swift-Compilation-Requirements and
+    builtin-Swift-Compilation lines, with no swift-frontend command (step 3bd98c55e8484ff07f320a1e: 17880 lines,
+    0 swift-frontend). A module with no readable file list matches on -module-name, the folder before suffix's file."""
+    cwd, module = None, suffix.strip("/").split("/")[0]
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith("cd "):
+            cwd = shlex.split(s)[1]
+        if not s.startswith("builtin-SwiftDriver "):
+            continue
+        try:
+            words = shlex.split(s.split(" -- ", 1)[1] if " -- " in s else s[len("builtin-SwiftDriver "):])
+        except ValueError:
+            continue
+        filelist = next((w[1:] for w in words if w.startswith("@") and w.endswith(".SwiftFileList")), None)
+        if filelist and os.path.exists(filelist):
+            if any(f.strip().strip("'\"").endswith(suffix) for f in open(filelist, errors="replace")):
+                return words, cwd
+        elif "-module-name" in words[:-1] and words[words.index("-module-name") + 1] == module:
+            return words, cwd
+    return None, None
+
+
+# Driver options that change what -driver-print-jobs prints: an incremental driver prints only the jobs its last build
+# left out of date (none, after the round), batch mode puts many primaries in one job, parseable output prints JSON.
+DRIVER_DROP = {"-incremental", "-enable-incremental-file-hashing", "-enable-batch-mode", "-parseable-output",
+               "-use-frontend-parseable-output"}
+
+
+def driver_replay(argv, cwd, suffix, tmp, run=subprocess.run):
+    """The swift-frontend command for suffix that the module's own driver command plans: the driver line rerun with
+    -driver-print-jobs, one file per job, every file inline (no -filelist), and -save-temps so the output file maps and
+    module maps the printed job names outlive the driver."""
+    swiftc = argv[0] if os.path.isabs(argv[0]) else run(["xcrun", "--find", "swiftc"], capture_output=True,
+                                                        text=True).stdout.strip() or argv[0]
+    cmd = [swiftc] + [a for a in argv[1:] if a not in DRIVER_DROP] + [
+        "-disable-batch-mode", "-driver-filelist-threshold", "1000000", "-save-temps", "-driver-print-jobs"]
+    p = run(cmd, cwd=cwd, capture_output=True, text=True, timeout=600, env=dict(os.environ, TMPDIR=tmp + "/"))
+    jobs, _ = frontend_command(p.stdout, suffix)
+    if not jobs:
+        raise RuntimeError("compile floor: %s -driver-print-jobs (exit %d) printed no swift-frontend job for %s: %s" % (
+            os.path.basename(swiftc), p.returncode, os.path.basename(suffix),
+            ((p.stderr or "") + (p.stdout or ""))[-600:].strip()))
+    return jobs, cwd
+
+
 def log_census(paths, suffix):
     """What the build logs held, for an error when no compile command matched: size, swift-frontend lines, lines naming
     the edited file, and the first of those."""
@@ -791,15 +840,25 @@ class Loop:
         text = next((open(p, errors="replace").read() for p in logs if os.path.exists(p)
                      and frontend_command(open(p, errors="replace").read(), suffix)[0]), "")
         argv, cwd = frontend_command(text, suffix)
+        source = "the build log's swift-frontend command"
         if not argv:
-            raise RuntimeError("compile floor: no swift-frontend command for AppDelegate.swift in the round build logs (%s)"
-                               % log_census(logs, suffix))
+            # Xcode 26.6 logs no frontend command; its driver line plans the same compile.
+            text = next((open(p, errors="replace").read() for p in logs if os.path.exists(p)
+                         and driver_command(open(p, errors="replace").read(), suffix)[0]), "")
+            dargv, dcwd = driver_command(text, suffix)
+            if not dargv:
+                raise RuntimeError("compile floor: no swift-frontend or builtin-SwiftDriver command for AppDelegate.swift "
+                                   "in the round build logs (%s)" % log_census(logs, suffix))
+            argv, cwd = driver_replay(dargv, dcwd, suffix, tmp)
+            source = "its module's builtin-SwiftDriver command replayed with -driver-print-jobs"
+        self.notes.append("compile floor: AppDelegate.swift's swift-frontend job from %s" % source)
         cmd = remap_frontend(argv, suffix, tmp)
         for _ in range(n):
             self.floors["compile"].append(round(timed(cmd, cwd), 1))
         links = link_commands(text)
         if not links:
-            raise RuntimeError("link floor: no Ld command in the round build log")
+            raise RuntimeError("link floor: no Ld command in the round build log (%d lines starting Ld)"
+                               % sum(l.startswith("Ld") for l in text.splitlines()))
         for _ in range(n):
             self.floors["link"].append(round(sum(timed(remap_link(a, tmp, k), c) for k, (a, c) in enumerate(links)), 1))
         self.notes.append("link floor: %d Ld command(s) from round 1's build log rerun unchanged, outputs in a temp dir: %s"
@@ -917,7 +976,8 @@ def notes(n):
         "terminal_echo, both from launch-ready's LR-RUN. LaunchServices' open request to process start, xcodebuild's "
         "own planning, reload.sh's script work (bundle clone, plist, xattr, bundle checks, mv) are unattributed; each "
         "round's detail keeps reload_sh_ms, reload_end_to_open_request_ms and open_request_to_process_start_ms.",
-        "Floors: compile = round 1's swift-frontend command for AppDelegate.swift from the xcodebuild log, its one "
+        "Floors: compile = round 1's swift-frontend command for AppDelegate.swift from the xcodebuild log (Xcode 26.6 "
+        "logs none: its module's builtin-SwiftDriver line rerun with -driver-print-jobs, one file per job), its one "
         "primary file kept, outputs in a temp dir, rerun %d times against the built module; link = the round's Ld "
         "command(s) rerun with no change, outputs in a temp dir; sign = codesign of an APFS clone of the unchanged "
         "tagged bundle with reload.sh's flags; quit = SIGTERM to an idle instance (%d s after launch) to its exit; "
@@ -955,6 +1015,47 @@ def self_test():
     cmd = remap_frontend(argv, "/CmuxNextApp/AppDelegate.swift", "/t")
     assert cmd.count("-primary-file") == 1 and cmd[cmd.index("-o") + 1] == "/t/floor.o" and cmd.count("-o") == 1, cmd
     assert cmd[cmd.index("-index-store-path") + 1] == "/t/Index", cmd
+    with tempfile.TemporaryDirectory() as d:
+        fl = os.path.join(d, "CmuxNextApp.SwiftFileList")
+        open(fl, "w").write("/r/Sources/CmuxNextApp/A.swift\n/r/Sources/CmuxNextApp/AppDelegate.swift\n")
+        swb = "\n".join([
+            "SwiftDriver CmuxNextCore normal arm64 com.apple.xcode.tools.swift.compiler (in target 'CmuxNextCore')",
+            "    cd /r/Packages",
+            "    builtin-SwiftDriver -- /X/swiftc -module-name CmuxNextCore @/nowhere/CmuxNextCore.SwiftFileList",
+            "SwiftDriver CmuxNextApp normal arm64 com.apple.xcode.tools.swift.compiler (in target 'CmuxNextApp')",
+            "    cd /r/Packages/macOS/CmuxNext",
+            "    builtin-SwiftDriver -- /X/swiftc -module-name CmuxNextApp -incremental -enable-batch-mode "
+            "-parseable-output -Onone @%s -output-file-map /d/ofm.json" % fl,
+            "    builtin-Swift-Compilation -- /X/swiftc -module-name CmuxNextApp @%s" % fl,
+            "SwiftCompile normal arm64 Compiling\\ AppDelegate.swift /r/Sources/CmuxNextApp/AppDelegate.swift (in target 'CmuxNextApp')",
+        ])
+        assert frontend_command(swb, "/CmuxNextApp/AppDelegate.swift") == (None, None)
+        dargv, dcwd = driver_command(swb, "/CmuxNextApp/AppDelegate.swift")
+        assert dcwd == "/r/Packages/macOS/CmuxNext" and dargv[:3] == ["/X/swiftc", "-module-name", "CmuxNextApp"], dargv
+        assert driver_command(swb.replace(fl, "/gone/CmuxNextApp.SwiftFileList"), "/CmuxNextApp/AppDelegate.swift")[0]
+        assert driver_command(swb, "/CmuxNextApp/Nope.swift") == (None, None)
+        seen = {}
+
+        class P:
+            returncode = 0
+            stderr = ""
+            stdout = ("/X/swift-frontend -frontend -c -primary-file /r/Sources/CmuxNextApp/A.swift /r/Sources/CmuxNextApp/AppDelegate.swift -o /d/A.o\n"
+                      "/X/swift-frontend -frontend -c /r/Sources/CmuxNextApp/A.swift -primary-file /r/Sources/CmuxNextApp/AppDelegate.swift -o /d/AppDelegate.o\n")
+
+        def fake(cmd, **kw):
+            seen["cmd"], seen["kw"] = cmd, kw
+            return P()
+        jobs, jcwd = driver_replay(dargv, dcwd, "/CmuxNextApp/AppDelegate.swift", "/t", run=fake)
+        assert jobs[-1] == "/d/AppDelegate.o" and jcwd == dcwd, jobs
+        c = seen["cmd"]
+        assert c[0] == "/X/swiftc" and "-incremental" not in c and "-enable-batch-mode" not in c and "-parseable-output" not in c \
+            and c[-1] == "-driver-print-jobs" and "-disable-batch-mode" in c and "-save-temps" in c and "-Onone" in c, c
+        P.stdout = ""
+        try:
+            driver_replay(dargv, dcwd, "/CmuxNextApp/AppDelegate.swift", "/t", run=fake)
+            raise AssertionError("no job must raise")
+        except RuntimeError as e:
+            assert "printed no swift-frontend job" in str(e), e
     links = link_commands(log_text)
     assert len(links) == 1 and links[0][1] == "/r", links
     l = remap_link(links[0][0], "/t", 0)
