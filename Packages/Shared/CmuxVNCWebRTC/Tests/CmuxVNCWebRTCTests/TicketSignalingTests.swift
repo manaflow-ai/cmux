@@ -235,9 +235,9 @@ struct TicketSignalingTests {
     }
 
     /// A viewer that leaves says bye on the data channel: the host ends at once (view-only too).
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_RD_SCREEN_DYLIB"] != nil)) func aByeEndsTheHostsSession() {
-        #expect(StreamRules.reading(ScreenInput(t: "bye"))?.endsSession == true)
-        #expect(StreamRules.reading(ScreenInput(t: "move", x: 0, y: 0))?.endsSession == false)
+    @Test func aByeEndsTheHostsSession() {
+        #expect(ScreenStreamHost.endsSession(ScreenInput(t: "bye")))
+        #expect(!ScreenStreamHost.endsSession(ScreenInput(t: "move", x: 0, y: 0)))
         #expect(ScreenStreamViewer.byeMessage == #"{"t":"bye"}"#)
     }
 
@@ -275,17 +275,19 @@ struct ViewOnlyHostTests {
         ScreenInput(t: "display", i: 1),
     ]
 
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_RD_SCREEN_DYLIB"] != nil)) func aViewOnlyHostIgnoresAllInput() {
+    @Test func aViewOnlyHostIgnoresAllInput() {
         let backend = RecordingBackend()
-        for input in Self.inputs { StreamRules.deliver(input, to: backend, viewOnly: true) }
+        let host = ScreenStreamHost(name: "Studio", viewOnly: true, backend: { backend }, log: { _ in })
+        for input in Self.inputs { host.deliver(input, to: backend) }
         #expect(backend.handled == ["refresh"])
         // Choosing which display to watch is not input to the Mac.
         #expect(backend.selected == [1])
     }
 
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_RD_SCREEN_DYLIB"] != nil)) func aFullHostPassesInputThrough() {
+    @Test func aFullHostPassesInputThrough() {
         let backend = RecordingBackend()
-        for input in Self.inputs { StreamRules.deliver(input, to: backend, viewOnly: false) }
+        let host = ScreenStreamHost(name: "Studio", backend: { backend }, log: { _ in })
+        for input in Self.inputs { host.deliver(input, to: backend) }
         #expect(backend.handled == ["move", "scroll", "key", "chord", "text", "refresh"])
         #expect(backend.selected == [1])
     }

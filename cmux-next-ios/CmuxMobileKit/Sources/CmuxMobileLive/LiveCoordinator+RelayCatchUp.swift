@@ -84,7 +84,7 @@ extension LiveCoordinator {
             if delta.tree == .whole || delta.tree == .unchanged, let start = await session.workspaces.catchUpStart() {
                 _ = await session.workspaces.applyCatchUp(
                     Data((delta.workspacesJson ?? "{}").utf8), unchanged: delta.tree == .unchanged,
-                    coveredThrough: start.coveredThrough, line: start.line)
+                    coveredThrough: start.coveredThrough)
             }
         }
         // The relay drains its log through what every viewer acknowledged.

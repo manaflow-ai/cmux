@@ -1,4 +1,4 @@
-public import CmuxNextCloud
+import CmuxNextCloud
 import CmuxNextCompat
 import Foundation
 

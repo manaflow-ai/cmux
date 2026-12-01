@@ -224,13 +224,11 @@ public final class AgentPaneModel {
     @ObservationIgnored public var mayRecoverCloudConnection: (@MainActor (String) async -> String?)?
     /// Which families an unscoped Cloud start can run now, or nil when there was no read.
     @ObservationIgnored public var onCloudSetupState: (@MainActor () async -> [String: Bool]?)?
-    /// A start card's Use my GitHub login (``CloudSetup/useMyGitHubLogin``); nil when Cloud is unavailable.
-    @ObservationIgnored public var onUseMyGitHubLogin: (@MainActor () async -> Bool)?
 
     /// Wires Cloud setup, scoped readiness, the unscoped picker read and the Settings action.
     public func useCloudSetup(_ setup: CloudSetup?) {
         guard let setup else {
-            (onCloudSetUp, onCloudServed, onCloudConnect, onCloudSetupState, onUseMyGitHubLogin) = (nil, nil, nil, nil, nil)
+            (onCloudSetUp, onCloudServed, onCloudConnect, onCloudSetupState) = (nil, nil, nil, nil)
             ownsCloudConnectionMachine = nil
             return
         }
@@ -239,7 +237,6 @@ public final class AgentPaneModel {
         onCloudServed = { await setup.served(machine: $0, environment: $1) }
         onCloudSetupState = { await setup.serving() }
         onCloudConnect = { setup.connect(family: $0, machine: $1, environment: $2, recoverySession: $3) }
-        onUseMyGitHubLogin = { await setup.useMyGitHubLogin?() ?? false }
     }
     /// Whether the app's Cloud account is signed in now (in another pane, window or Settings, say):
     /// a `cloud.signIn` then resumes without opening the browser. nil reads as not signed in.
@@ -379,12 +376,6 @@ public final class AgentPaneModel {
     /// of the tab gets it (`subagentPane`), so a page built again while it shows (a crash, a reload)
     /// never comes back as the chat. ``pendingRevealTurn`` is one page's.
     @ObservationIgnored public var shownSubagent: AgentPaneShownSubagent?
-    /// Whether this tab's next page opens on a subagent: the tab was opened on one (``pendingRevealTurn``),
-    /// its last page showed one (``shownSubagent``), or the page it wakes from did (``pendingWake``).
-    public var opensOnSubagent: Bool {
-        AgentPaneShownSubagent(reveal: pendingRevealTurn, session: sessionId) != nil || shownSubagent?.subagent(of: sessionId) != nil
-            || AgentPaneShownSubagent(subagent: pendingWake?.subagentPane, session: sessionId) != nil
-    }
     /// What this chat's last page held when it let go (hibernation); the next handshake
     /// carries it (`wake`) and clears it.
     @ObservationIgnored public var pendingWake: AgentPaneWakeState?
@@ -907,7 +898,6 @@ public final class AgentPaneModel {
         case .cloudSetupState(let machine, let environment): return await cloudSetupState(machine: machine, environment: environment)
         case .cloudConnect(let family, let machine, let environment): return await connectCloud(family: family, machine: machine, environment: environment)
         case .cloudPickerSetupState: return await cloudPickerSetupState()
-        case .cloudUseMyGitHubLogin: return await useMyGitHubLogin()
         // Starts nothing and needs no gesture: it only withdraws a pending sign-in's kept click.
         case .cloudSignInCancel(let expired): return cancelCloudSignIn(expired: expired)
         // Opens the plan's checkout in the browser on the person's click (one gesture).

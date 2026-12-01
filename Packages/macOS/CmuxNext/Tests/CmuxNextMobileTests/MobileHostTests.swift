@@ -137,12 +137,8 @@ import Testing
         try """
         #!/bin/sh
         echo '{"type":"connecting"}'
-        # Hostd takes control lines in any order: the supervisor's handover sends initial
-        # state (site-data handoff, identity, ...) before the token, so skip until it arrives.
-        while read line; do
-          case "$line" in *'"type":"token"'*) break ;; esac
-        done
-        case "$line" in *'"type":"token"'*) ;; *) exit 3 ;; esac
+        read token
+        case "$token" in *'"type":"token"'*) ;; *) exit 3 ;; esac
         echo '{"type":"online","device_id":"d","team_id":"personal-u"}'
         echo '{"type":"phone_up","session_id":"s","phone_device_id":"phone","transport":"wireguard","path":"relay"}'
         while read line; do :; done

@@ -42,13 +42,6 @@ public nonisolated struct CloudNewWorkspaceSetting: Sendable {
         return Self().useMyGitHubLogin(personal: settings.fileRoot, effective: settings.snapshot.root)
     }
 
-    /// A Cloud start card's Use my GitHub login, on the person's own click: turns the opt-in on in their
-    /// settings file, then answers whether it counts now (a team or device policy that turns it off still wins).
-    @MainActor public static func turnOnUseMyGitHubLogin(_ settings: SettingsController) async -> Bool {
-        do { try await settings.set(.bool(true), at: useMyGitHubLoginPath) } catch { return false }
-        return useMyGitHubLogin(settings)
-    }
-
     /// Whether a running Cloud chat takes Mac folders live (`cloud.addFolderLive`): Sources' Add
     /// Folder and an agent's access-request cards in every Cloud chat. A missing or non-boolean
     /// value is on (Leo, 2026-11-25: "it doesnt work if it's not \"on by default\"").

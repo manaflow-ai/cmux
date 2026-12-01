@@ -330,7 +330,7 @@ async fn run_with_changes(
     let _relay_feed = (crate::relay_feed::enabled() && services.pairing.is_some()).then(|| {
         AbortTask(tokio::spawn(crate::relay_feed::run(
             Arc::clone(&services),
-            crate::relay_feed::cache_base_url(&config.base_url),
+            config.base_url.clone(),
             config.build_space.clone(),
             config.device_id.clone(),
             Arc::clone(&tokens),

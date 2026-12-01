@@ -1252,14 +1252,6 @@ def gallop_on() -> bool:
     return os.environ.get("POST_MERGE_GALLOP", "").strip() != "0"
 
 
-def gallop_legs_one() -> bool:
-    """POST_MERGE_GALLOP_LEGS_ONE (vars, default on; "0" turns it off): the matrix legs of one suite job red since the
-    same first red gallop as one, the first leg for all. Each leg galloped on its own before: on 11-30 the six
-    pr-pipeline-linux legs, all red since 8d6cb478ee5, started six 40-108 min gallop probes per batch run (37 probe runs,
-    2,134 runner-min that day) to find the same green."""
-    return os.environ.get("POST_MERGE_GALLOP_LEGS_ONE", "").strip() != "0"
-
-
 def first_parent_back(sha: str, n: int) -> str:
     """The commit n first parents before sha, or "" when the history ends first (or git cannot say)."""
     try:
@@ -1322,7 +1314,6 @@ def stuck_reds(sha: str, verdicts: dict[str, tuple[str, str]], runs: list[dict],
     cache: dict[int, object] = {}
     out: list[tuple[str, str, str, str]] = []
     seen: set[tuple[str, str, str, str]] = set()
-    galloping: dict[tuple[str, str, str], str] = {}  # (suite, job base, first red sha) -> the leg galloping for all
     for name in reds:
         suite = verdicts[name][0]
         first = green = None
@@ -1358,10 +1349,6 @@ def stuck_reds(sha: str, verdicts: dict[str, tuple[str, str]], runs: list[dict],
             if gallops is None or back is None or not gallop_on():
                 skip[name] = reach
                 continue
-            leg_key = (suite, job_base(name), first["head_sha"])
-            if leg_key in galloping and gallop_legs_one():
-                skip[name] = f"{reach}; galloping with its leg `{galloping[leg_key]}`"
-                continue
 
             def verdict_of(p: dict, at: str, suite=suite, name=name, only=only) -> str:
                 if p["id"] not in cache:
@@ -1376,7 +1363,6 @@ def stuck_reds(sha: str, verdicts: dict[str, tuple[str, str]], runs: list[dict],
                 skip[name] = f"{reach}; no green galloping back {n} commits"
                 continue
             if kind == "probe":
-                galloping[leg_key] = name  # only while its gallop probes: a leg that found its green holds no other
                 key = (suite, only, at, first["head_sha"])
                 if key not in seen and not any(p.get("status") != "completed" and (p.get("display_title") or "").startswith(f"{PROBE} {suite} {only or 'all'} at ")
                                                for p in probes):

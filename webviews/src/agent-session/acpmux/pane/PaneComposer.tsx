@@ -258,8 +258,6 @@ export type PaneComposerDeps = {
   hatQuestionActions: HatQuestionActions;
   trayPlacement: SubagentTrayPlacement;
   trayTucked: boolean;
-  /// Tucked in a chat that can have a hat: its band is kept with nothing running (App.tsx `hatBandKept`).
-  hatBandKept: boolean;
   trayNode: React.JSX.Element | null;
   trayList: TrayItem[];
   waitingAgents: Set<string>;
@@ -525,7 +523,6 @@ export function drawPaneComposer({
   hatQuestionActions,
   trayPlacement,
   trayTucked,
-  hatBandKept,
   trayNode,
   trayList,
   waitingAgents,
@@ -1001,9 +998,6 @@ export function drawPaneComposer({
               side={hatHandle}
               quiet={hatPillQuiet(hatPillArm) && (hatHandle !== trayHandle || hatPillInMiddle(hatPillArm))}
             />
-          ) : trayTucked && hatBandKept ? (
-            // Nothing runs: the band stays, with no pill, so the pill's return moves nothing.
-            <div className="acpmux-tray-pull" data-empty="" aria-hidden="true" />
           ) : (
             trayNode
           ))}
@@ -1034,7 +1028,7 @@ export function drawPaneComposer({
             // folder and environment strip.
             chatKnown={paneKnowsNewChat({ handshaken, newSession }, composerSnapshot)}
             stackAbove={
-              (trayPlacement === "tray" && (trayNode !== null || (trayTucked && hatBandKept))) ||
+              (trayPlacement === "tray" && trayNode !== null) ||
               goalNode !== null ||
               approvedPlanNode !== null ||
               customizeBarNode !== null ||
@@ -1147,22 +1141,18 @@ export function drawPaneComposer({
                 startingSends.add(
                   text,
                   shellContextAttachments(chips ?? [], (id) => shellRuns.get(id)),
-                  async (words, attachments, held, steered, id) => {
+                  async (words, attachments, held) => {
                     await before;
                     await untilAcpmuxTakesSends();
                     return sendWhenTaken(steer === true, sentIn)(
                       words,
                       shellContextAttachments(attachments, (id) => shellRuns.get(id)),
                       held,
-                      steered,
-                      id,
                     );
                   },
                   gesture,
                   gesture?.promptId,
-                  // A steer behind a send acpmux has not taken yet is its sent row from the send, never a
-                  // queued row that steers later (Leo, 2026-11-30).
-                  { asSent: !snapshot.isWorking, steer: steer === true },
+                  { asSent: !snapshot.isWorking },
                 );
                 return true;
               };
@@ -1554,7 +1544,7 @@ export function drawPaneComposer({
                 throw error;
               });
               if (queues) {
-                startingSends.add(text, attachments, () => held, undefined, promptId, { sent: true });
+                startingSends.add(text, attachments, () => held, undefined, promptId);
                 return true;
               }
               held.catch(() => {
@@ -1616,19 +1606,9 @@ export function drawPaneComposer({
                 trustHeld.edit(promptId, edit);
                 return Promise.resolve(edit.op === "update");
               }
-              // A row still waiting in the pane (startingSends.ts): Steer and Send now make it a steer in one
-              // step, its row the transcript's sent row from the press (Leo, 2026-11-30: "there are these weird
-              // two step processes like it sends a queued message then steers afterwards instead of just
-              // sending the steered thing from the satart"). Before, the pane answered false and the row
-              // waited as a queued prompt, then went as a steer once the prompts before it were taken.
-              if (startingSends.owns(promptId)) {
-                if (edit.op === "update") return Promise.resolve(startingSends.edit(promptId, edit.text));
-                // One whose send already went is acpmux's to steer, under the same prompt id.
-                if (edit.op === "send_now" || edit.op === "steer")
-                  return startingSends.steer(promptId) ? Promise.resolve(true) : editQueued(promptId, edit);
-                return Promise.resolve(false);
-              }
-              return editQueued(promptId, edit);
+              return startingSends.owns(promptId)
+                ? Promise.resolve(edit.op === "update" && startingSends.edit(promptId, edit.text))
+                : editQueued(promptId, edit);
             }}
             // A prompt that started during its edit returns to the prompt, keeping the edit. A row still
             // waiting for a new chat gives its edit back only once it went: a refusal returned the prompt

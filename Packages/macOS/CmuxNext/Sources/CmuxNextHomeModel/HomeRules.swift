@@ -45,7 +45,7 @@ public nonisolated struct HomeRules {
 
     static func callData(_ op: String, _ request: Data) throws -> Data {
         var out = CmuxHomeBytes(ptr: nil, len: 0)
-        let status: Int32 = bridgeCall("home." + op) { op.withCString { opPointer in
+        let status: Int32 = op.withCString { opPointer in
             request.withUnsafeBytes { raw in
                 cmux_home_call(
                     opPointer,
@@ -54,7 +54,7 @@ public nonisolated struct HomeRules {
                     &out
                 )
             }
-        } }
+        }
         BridgeByteMeter.record(op, sent: request.count, received: out.len)
         guard status == CMUX_HOME_OK else {
             throw HomeRulesError(op: op, code: HomeRulesError.Code(status: status), detail: nil)

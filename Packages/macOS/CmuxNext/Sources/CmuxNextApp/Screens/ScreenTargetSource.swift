@@ -19,7 +19,7 @@ final class ScreenTargetSource: PaletteTargetSource {
         case .screenGroup:
             guard let workspace = services.windows.active?.content?.workspace else { return [] }
             return workspace.screenGroups.map { group in
-                PaletteTargetOption(id: group.id.rawValue, title: ScreenStrings.groupName(group.name),
+                PaletteTargetOption(id: group.id.rawValue, title: group.name.isEmpty ? ScreenStrings.untitledGroup : group.name,
                                     subtitle: workspace.displayName, symbol: "circle.fill")
             }
         case .workspace:
