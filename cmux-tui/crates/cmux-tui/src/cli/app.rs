@@ -295,6 +295,9 @@ pub(super) fn parse(args: &[String]) -> Result<Option<AppCommand>, UsageError> {
     match scope.as_str() {
         "nightly" => return nightly::parse(tail).map(|command| Some(AppCommand::Nightly(command))),
         "live" => return live::parse(tail).map(|command| Some(AppCommand::Live(command))),
+        // `cmux try` is `cmux app try`, the one word to remember (Leo, 2026-12-01: "this could all
+        // probably made more ergonomic"); `cmux try` alone lists the copies.
+        "try" => return try_cmd::parse(tail).map(|command| Some(AppCommand::Try(command))),
         _ => {}
     }
     if let Some(command) = machine_ports::parse(args) {

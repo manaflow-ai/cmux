@@ -3829,6 +3829,15 @@ async fn dispatch_method(
             }
             crate::customize_run::run(&params).await.map_err(RpcError::invalid_params)
         }
+        // The composer's `/try` and the palette's Try actions (`app_try_run.rs`): an allowlisted
+        // `cmux try` argv, no shell, as person-only as customize_run. The host admits it with the
+        // person's gesture ticket (a click, or Enter on the typed command).
+        method::MUX_APP_TRY_RUN => {
+            if !person_asks(conn) {
+                return Err(conn.person_only("running cmux try"));
+            }
+            crate::app_try_run::run(&params).await.map_err(RpcError::invalid_params)
+        }
         // `acpmux last`'s pages in one reply, or the chat's reply slot (`requests/last.rs`).
         method::MUX_LAST | method::MUX_LAST_REPLIES => last::handle(hub, m, &params, conn.caller()),
         // A read, for whoever may read the log, as `_acpmux/events` (`hub/queue_text.rs`).

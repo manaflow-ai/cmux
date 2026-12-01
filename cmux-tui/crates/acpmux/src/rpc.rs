@@ -688,6 +688,9 @@ pub mod method {
     /// A wrap-up card's Try it on, Keep or Revert: `cmux customize` run from a typed, allowlisted
     /// request (`customize_run.rs`).
     pub const MUX_CUSTOMIZE_RUN: &str = "_acpmux/customize_run";
+    /// The composer's `/try` and the palette's Try actions: one typed `cmux try` request
+    /// (`app_try_run.rs`).
+    pub const MUX_APP_TRY_RUN: &str = "_acpmux/app_try_run";
     pub const MUX_PERMISSION_RESPOND: &str = "_acpmux/permission_respond";
     /// The signed app gives this launch's person key (`hub/person.rs`).
     pub const MUX_PERSON_ENROLL: &str = "_acpmux/person_enroll";

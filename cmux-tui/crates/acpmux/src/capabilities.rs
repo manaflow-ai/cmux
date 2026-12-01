@@ -728,6 +728,8 @@ pub const CAPABILITIES: &[Capability] = &[
     Capability { id: "turn-frames-v1", wire: &[method::MUX_TURN_FRAMES] },
     // A wrap-up card's Try it on, Keep and Revert (`customize_run.rs`).
     Capability { id: "customize-run-v1", wire: &[method::MUX_CUSTOMIZE_RUN] },
+    // The composer's `/try` and the palette's Try actions: `cmux try` (`app_try_run.rs`).
+    Capability { id: "app-try-run-v1", wire: &[method::MUX_APP_TRY_RUN] },
     // `acp.session.fork` with `subagentId` (a subagent's own conversation as a chat of its own),
     // `mode`, and `model` without `harness` (`hub/fork_subagent.rs`).
     Capability { id: crate::hub::fork_subagent::CAPABILITY, wire: &[method::ACP_SESSION_FORK] },

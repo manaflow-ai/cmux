@@ -1,6 +1,10 @@
 //! What `cmux app try <PR|branch|sha>` names, as one full commit: a full sha
-//! as it is; a PR, a branch or a short sha through GitHub's public API
-//! (unauthenticated, 60 reads an hour per address).
+//! as it is; a PR, a branch or a short sha through GitHub's API, signed in with
+//! the person's own `gh` login (or GH_TOKEN / GITHUB_TOKEN) when there is one.
+//! When the API cannot answer (the anonymous limit is 60 reads an hour per
+//! address), a PR or branch is read from git itself (`git ls-remote`, which
+//! no API limit covers). Leo hit the limit on 2026-12-01: "this could all
+//! probably made more ergonomic".
 
 use serde_json::Value;
 
@@ -93,23 +97,63 @@ pub(super) fn commit_in(spec: &Spec, status: u16, body: &[u8]) -> Result<String,
     Ok(sha.to_owned())
 }
 
-/// `spec`'s full commit.
+/// `spec`'s full commit: the API first (signed in when the person is), then git's own transport for a
+/// PR or branch when the API could not answer.
 pub(super) fn resolve(spec: &Spec) -> Result<String, Unresolved> {
+    resolve_with(spec, api_get, |name| crate::cli::github_read::ls_remote(REPO, name))
+}
+
+/// [`resolve`] with its two readers named, so a test can stub GitHub's API (a 403) and git.
+pub(super) fn resolve_with(
+    spec: &Spec,
+    api: impl Fn(&str) -> Result<(u16, Vec<u8>), String>,
+    ls_remote: impl Fn(&str) -> Result<Option<String>, String>,
+) -> Result<String, Unresolved> {
     let Some(path) = api_path(spec) else {
         return match spec {
             Spec::Commit(sha) => Ok(sha.clone()),
             Spec::Pull(_) | Spec::Branch(_) => Err(Unresolved::NotFound),
         };
     };
-    let base = std::env::var(API_ENV)
-        .ok()
-        .filter(|value| !value.trim().is_empty())
-        .unwrap_or_else(|| API.to_owned());
+    let answer = api(&path)
+        .map_err(Unresolved::Other)
+        .and_then(|(status, body)| commit_in(spec, status, &body));
+    let Some(git_ref) = git_ref(spec) else { return answer };
+    match answer {
+        Ok(commit) => Ok(commit),
+        // The API names it gone; git would say the same (or name a ref the API refused for cause).
+        Err(Unresolved::NotFound) => Err(Unresolved::NotFound),
+        Err(refused) => match ls_remote(&git_ref) {
+            Ok(Some(commit)) => Ok(commit),
+            Ok(None) => Err(Unresolved::NotFound),
+            Err(_) => Err(refused),
+        },
+    }
+}
+
+/// The ref git names `spec` by (`refs/pull/N/head`, `refs/heads/BRANCH`); `None` for a commit, which git
+/// cannot look up by a short id without fetching.
+pub(super) fn git_ref(spec: &Spec) -> Option<String> {
+    match spec {
+        Spec::Pull(number) => Some(format!("refs/pull/{number}/head")),
+        Spec::Branch(branch) => Some(format!("refs/heads/{branch}")),
+        Spec::Commit(_) => None,
+    }
+}
+
+/// One GitHub API GET of `path` under the API base, signed in when the person is (never toward a base
+/// someone else named: the token goes to api.github.com alone).
+fn api_get(path: &str) -> Result<(u16, Vec<u8>), String> {
+    api_get_max(path, 4 << 20)
+}
+
+fn api_get_max(path: &str, max: u64) -> Result<(u16, Vec<u8>), String> {
+    let named = std::env::var(API_ENV).ok().filter(|value| !value.trim().is_empty());
+    let base = named.clone().unwrap_or_else(|| API.to_owned());
     let url = format!("{}{path}", base.trim_end_matches('/'));
     let headers = ["Accept: application/vnd.github+json", "X-GitHub-Api-Version: 2022-11-28"];
-    let (status, body) =
-        super::live::curl_get(&url, &headers, 4 << 20).map_err(Unresolved::Other)?;
-    commit_in(spec, status, &body)
+    let token = if named.is_none() { crate::cli::github_read::token() } else { None };
+    super::live::curl_get_authorized(&url, &headers, token.as_deref(), max)
 }
 
 /// Which commits contain `commit`, as far as one GitHub compare of `commit...head` tells:
@@ -203,16 +247,11 @@ pub(super) fn descent_in(commit: &str, status: u16, body: &[u8]) -> Result<Desce
     Ok(Descent { status: relation, contains, complete })
 }
 
-/// What GitHub says about which commits up to `head` contain `commit` (one public API read).
+/// What GitHub says about which commits up to `head` contain `commit` (one API read, signed in when
+/// the person is).
 pub(super) fn descent(commit: &str, head: &str) -> Result<Descent, Unresolved> {
-    let base = std::env::var(API_ENV)
-        .ok()
-        .filter(|value| !value.trim().is_empty())
-        .unwrap_or_else(|| API.to_owned());
-    let url = format!("{}{}", base.trim_end_matches('/'), descent_path(commit, head));
-    let headers = ["Accept: application/vnd.github+json", "X-GitHub-Api-Version: 2022-11-28"];
     let (status, body) =
-        super::live::curl_get(&url, &headers, 16 << 20).map_err(Unresolved::Other)?;
+        api_get_max(&descent_path(commit, head), 16 << 20).map_err(Unresolved::Other)?;
     descent_in(commit, status, body.as_slice())
 }
 
