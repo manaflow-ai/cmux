@@ -844,6 +844,13 @@ pub(super) trait Runner {
     fn cmux(&mut self, args: &[String]) -> Ran;
     fn pause(&mut self, duration: Duration);
     fn now(&mut self) -> Instant;
+    /// Up to `max` for `id`'s pushed state to settle (vm_ready/state_push.rs): its status, else None. A runner
+    /// that hears no pushes pauses `max`.
+    fn wait_state(&mut self, id: &str, team: Option<&str>, max: Duration) -> Option<String> {
+        let _ = (id, team);
+        self.pause(max);
+        None
+    }
     /// A new machine's name: the run's prefix and 16 hex characters from the OS's random source, so it is another
     /// machine's only by a negligible chance ([`unused_name`] still refuses one that is).
     fn fresh_name(&mut self) -> String;
@@ -1052,6 +1059,11 @@ impl Runner for SelfRunner {
         std::thread::sleep(duration);
     }
 
+    #[cfg(unix)]
+    fn wait_state(&mut self, id: &str, team: Option<&str>, max: Duration) -> Option<String> {
+        super::vm_ready::state_push::wait(&self.global, id, team, max)
+    }
+
     fn now(&mut self) -> Instant {
         Instant::now()
     }
@@ -1092,24 +1104,6 @@ impl Runner for SelfRunner {
         let mut stream = super::app::connect_command(&self.global).ok()?;
         super::app::request_by(&mut stream, method, params, timeout, self.until).ok()
     }
-}
-
-/// A new machine's name for [`Runner::fresh_name`] (also the Chief's `cloud_chat_start`, mcp/cloud_tools.rs).
-pub(super) fn fresh_machine_name() -> String {
-    // The app reads this shape as generated (`record::is_generated_name`), never as a title.
-    cmux_cloud_machine::record::chat_machine_name(&uuid::Uuid::new_v4().simple().to_string())
-}
-
-/// The globals a step needs to reach the same app.
-pub(super) fn forwarded_globals(global: &GlobalArgs) -> Vec<String> {
-    let mut words = Vec::new();
-    if let Some(socket) = &global.app_socket {
-        words.extend(["--app-socket".to_owned(), socket.display().to_string()]);
-    }
-    if let Some(socket) = &global.socket {
-        words.extend(["--socket".to_owned(), socket.display().to_string()]);
-    }
-    words
 }
 
 /// What the command answers: the result object, or an error object and its exit code.
@@ -3498,6 +3492,8 @@ pub(in crate::cli) mod direct;
 mod fault;
 mod folder;
 mod fresh;
+mod globals;
+pub(super) use globals::{forwarded_globals, fresh_machine_name};
 mod internal;
 mod link_send;
 mod make_room;

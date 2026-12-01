@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_hub)]
 //! A fork onto another harness (`fork.rs` `Retarget`; Leo 2026-11-11: "if i switch to a
 //! different model in a chat, it should just be able to seamlesly within the same pane do
 //! stuff"): the fork runs the picked harness, shows the chat's history, and its first prompt
