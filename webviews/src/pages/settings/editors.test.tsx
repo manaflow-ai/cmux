@@ -41,6 +41,9 @@ function editorProblem(row: SchemaRow, control: Element): string | null {
       if (row.key === "app.uiScale") return has("select") && !has("input") ? null : "no zoom menu";
       // A time row with a wide range is a menu of durations (DurationEditor), not a slider.
       if (isDuration(row)) return has("select") && !has('input[type="range"]') ? null : "no duration menu";
+      // AutoCloud's share is the shared LocalShareSlider (session info draws it too): slider + percent.
+      if (row.key === "autocloud.localShare")
+        return has('input[type="range"]') && has(".local-share-value") ? null : "no share slider";
       return has('input[type="range"]') && has("input.number") ? null : "no slider + field";
     case "color":
       return has('input[type="color"]') && has("input.hex") ? null : "no swatch + hex field";

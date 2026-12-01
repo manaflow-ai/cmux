@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "hybrid.localShare.help" : {
+      "comment" : "Agent pane, the share slider's tooltip",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "مقدار ما يمكن لـ AutoCloud استخدامه من هذا الـ Mac لوكلائك. ما يتجاوزه يذهب إلى السحابة."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Koliko ovog Maca AutoCloud smije koristiti za vaše agente. Preko toga, posao ide u Cloud."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Hvor meget af denne Mac AutoCloud må bruge til dine agenter. Ud over det går arbejdet til Cloud."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Wie viel dieses Mac AutoCloud für deine Agenten nutzen darf. Darüber hinaus geht die Arbeit in die Cloud."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "How much of this Mac AutoCloud may use for your agents. Past it, work goes to Cloud."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Cuánto de este Mac puede usar AutoCloud para tus agentes. Por encima, el trabajo va a Cloud."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "La part de ce Mac qu’AutoCloud peut utiliser pour vos agents. Au-delà, le travail part dans Cloud."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Quanto di questo Mac AutoCloud può usare per i tuoi agenti. Oltre, il lavoro va in Cloud."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "AutoCloudがエージェントのためにこのMacを使える割合。超えた分はCloudで動きます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ចំនួន Mac នេះដែល AutoCloud អាចប្រើសម្រាប់ភ្នាក់ងាររបស់អ្នក។ លើសពីនេះ ការងារទៅ Cloud។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "AutoCloud가 에이전트에 사용할 수 있는 이 Mac의 비율입니다. 넘으면 작업이 Cloud로 갑니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Hvor mye av denne Macen AutoCloud kan bruke til agentene dine. Utover det går arbeidet til Cloud."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ile tego Maca AutoCloud może używać dla twoich agentów. Ponad to praca trafia do Cloud."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Quanto deste Mac o AutoCloud pode usar para seus agentes. Além disso, o trabalho vai para o Cloud."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Сколько ресурсов этого Mac AutoCloud может отдавать агентам. Сверх этого работа уходит в Cloud."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "สัดส่วนของ Mac นี้ที่ AutoCloud ใช้กับเอเจนต์ของคุณได้ ส่วนที่เกินจะไปทำงานบน Cloud"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "AutoCloud'un ajanlarınız için bu Mac'in ne kadarını kullanabileceği. Ötesinde iş Cloud'a gider."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Скільки ресурсів цього Mac AutoCloud може віддавати агентам. Понад це робота йде в Cloud."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Lượng máy Mac này mà AutoCloud được dùng cho các tác nhân của bạn. Vượt quá, công việc chuyển sang Cloud."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "AutoCloud 可为你的代理使用此 Mac 的多少资源。超出部分在 Cloud 中运行。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "AutoCloud 可為你的代理使用此 Mac 的多少資源。超出部分在 Cloud 中執行。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

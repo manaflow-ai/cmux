@@ -29,10 +29,10 @@ import { type Summary, REMOTE_CONTROL_ICON, MACHINE_KIND_LABELS } from "./enviro
 import { SCREEN_SHARING_LABELS, screenSharingKind, useScreenSharing } from "./screenSharing";
 import { WithFacts } from "../chips/FactsHoverCard";
 import {
-  MachinePlace,
   SessionInfoCloudRows,
   type SessionInfoCloudControl,
   type SessionInfoCloudLook,
+  MachinePlace,
 } from "../hybrid/SessionInfoCloud";
 import type { MachinePlaceLook } from "../hybrid/machinePlace";
 import type { HybridLook } from "../hybrid/hybridModel";
@@ -121,6 +121,7 @@ export function EnvironmentSection({
   projectLook = "name",
   remoteControlIcon = REMOTE_CONTROL_ICON,
   screenSharingLook = "row",
+  inRemoteControl,
 }: {
   summary?: Summary;
   machineName?: string;
@@ -155,6 +156,9 @@ export function EnvironmentSection({
    *  Gallery alternatives: `trailing`, a text link at the machine row's end after its kind word;
    *  `grouped`, its own row beside Remote Control, after the folder, branch and Changes. */
   screenSharingLook?: "row" | "trailing" | "grouped";
+  /// AutoCloud (`cloud.autoCloud`, Leo 2026-11-29): what stands where Remote Control's row was,
+  /// this Mac's share (hybrid/LocalShareSlider.tsx).
+  inRemoteControl?: ReactNode;
 }) {
   const t = useT();
   const machine = chatMachine(summary, machineName, peerKinds, place);
@@ -373,8 +377,11 @@ export function EnvironmentSection({
         </Row>
       )}
       {screenSharingLook === "grouped" && screenSharingRows}
-      {cloud && <SessionInfoCloudRows control={cloud} look={cloudLook} toggleLook={cloudToggleLook} />}
-      {!cloud && remoteControl && (
+      {!inRemoteControl && cloud && (
+        <SessionInfoCloudRows control={cloud} look={cloudLook} toggleLook={cloudToggleLook} />
+      )}
+      {inRemoteControl}
+      {!inRemoteControl && !cloud && remoteControl && (
         <li className="acpmux-session-info-row">
           <Icon name={remoteControlIcon} size={ROW_ICON} row fit />
           <WithFacts facts={[{ value: t("sessionInfo.environment.remoteControl.help") }]}>
