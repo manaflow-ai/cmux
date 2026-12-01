@@ -10,7 +10,8 @@ import type { Rendered } from "./testing";
 
 const restore = installDom();
 afterAll(() => restore());
-const { renderPage } = await import("./testing");
+const { renderCard } = await import("./testing");
+const { ThemeStudio } = await import("./components/ThemeStudio");
 
 let page: Rendered | null = null;
 afterEach(() => {
@@ -23,8 +24,7 @@ const fills = (page: Rendered) =>
   [...page.container.querySelectorAll("[data-theme-preview] [fill]")].map((node) => node.getAttribute("fill"));
 
 test("an accent edit is the theme's swatch and its preview's accent", async () => {
-  page = await renderPage({
-    path: "/settings/theme",
+  page = await renderCard(<ThemeStudio />, {
     mock: { values: { "appearance.theme": "Dracula", "appearance.themeEdits": { "Dracula/accent": "#FF5555" } } },
   });
   const swatch = page.container.querySelector<HTMLElement>('[data-token="accent"]')!;
@@ -36,7 +36,7 @@ test("an accent edit is the theme's swatch and its preview's accent", async () =
 });
 
 test("without an edit the swatch shows the accent the app derives, and a file's cmux-accent is the theme's", async () => {
-  page = await renderPage({ path: "/settings/theme", mock: { values: { "appearance.theme": "Dracula" } } });
+  page = await renderCard(<ThemeStudio />, { mock: { values: { "appearance.theme": "Dracula" } } });
   const swatch = page.container.querySelector<HTMLElement>('[data-token="accent"]')!;
   expect(swatch.getAttribute("aria-label")).toContain(deriveAppTheme(dracula).tokens.accent);
   expect(swatch.hasAttribute("data-edited")).toBe(false);
