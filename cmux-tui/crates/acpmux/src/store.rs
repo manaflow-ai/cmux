@@ -841,7 +841,10 @@ pub(crate) fn newest_window_by_scan<S: Store + ?Sized>(
     Ok(window)
 }
 
+mod forward_seek;
 mod log_line;
+#[cfg(test)]
+pub(crate) use forward_seek::COLD_SEEK_OFF;
 pub use log_line::{RecordHead, line_head};
 
 /// Where a log line is: its segment's number and the byte offset its line starts at
@@ -2319,13 +2322,10 @@ impl LocalStore {
         let start = self.segment_starts.start(id, &segments, after)?;
         for (n, (_, path)) in segments.get(start..).unwrap_or_default().iter().enumerate() {
             let mut file = cold_segments::open_segment(path)?;
-            // The segment that holds `after + 1` is read from a line at or before it, found by a
-            // search, not from its start: a read near the log's end (a settled attach's records
-            // since its view) cost the whole segment being written (`log_line::start_of_seq`).
-            // A cold segment is read from its start, as before.
-            if n == 0 && after > 0 && file.local().is_some() {
-                let from = start_of_seq(&mut file, after.saturating_add(1))?;
-                std::io::Seek::seek(&mut file, std::io::SeekFrom::Start(from))?;
+            // The segment that holds `after + 1` is read from a line at or before it, not from
+            // its start (`forward_seek::seek_to_seq`).
+            if n == 0 && after > 0 {
+                forward_seek::seek_to_seq(&mut file, after.saturating_add(1))?;
             }
             let mut reader = BufReader::with_capacity(256 * 1024, file);
             loop {

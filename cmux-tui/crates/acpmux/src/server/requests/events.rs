@@ -87,6 +87,13 @@ pub(super) fn handle(
             "cursor_future: afterSeq {after} is beyond the last event {last}"
         )));
     }
+    // A reader at the log's end (a peer's cursor, a watch, a follower) asks past its last record:
+    // nothing is past it, so the log is not opened. Before, an empty delta still found its
+    // segment, searched it for the cursor and read to its end.
+    if let Some(reply) = caught_up(explicit_after, before, last, created, since_seen, prompt_index)
+    {
+        return Ok(reply);
+    }
     // The same ask of an unchanged log is answered as it was (`hub/page_replies.rs`): an app
     // asks for a chat's newest page again and again while nothing is appended.
     let kept = (!since_seen
@@ -183,6 +190,29 @@ pub(super) fn handle(
     Ok(reply)
 }
 
+/// The page a forward read from the log's last record answers, read from no file: no records,
+/// none left, and the log held through `last` (as the read would say). None for any other read:
+/// a page back (`beforeSeq`), the prompt index, a recap from the reader's own mark, or a cursor
+/// short of the end.
+pub(super) fn caught_up(
+    after: Option<u64>,
+    before: Option<u64>,
+    last: u64,
+    created: u64,
+    since_seen: bool,
+    prompt_index: bool,
+) -> Option<Value> {
+    (after == Some(last) && before.is_none() && !since_seen && !prompt_index).then(|| {
+        json!({
+            "events": [],
+            "hasMore": false,
+            "lastSeq": last,
+            "pageThrough": last,
+            "createdAt": created,
+        })
+    })
+}
+
 /// `toolOutputMaxBytes`: the most bytes a tool call record goes whole with (none: every one).
 pub(super) fn tool_output_max(params: &Value) -> Option<usize> {
     params
@@ -218,3 +248,7 @@ pub(super) fn values(session_id: &str, records: Vec<crate::store::EventRecord>) 
 #[cfg(all(test, acpmux_tests_server))]
 #[path = "events_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "events_peer_bench_tests.rs"]
+mod peer_bench;
