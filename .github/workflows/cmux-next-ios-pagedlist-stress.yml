@@ -138,6 +138,7 @@ jobs:
       # or without the phone, fails here as a missing runtime, before anything is built, not later as
       # a stress run that measured nothing.
       - name: Pick the simulator
+        id: pick
         env:
           CMUX_CI_IOS_SIM_RUNTIME: ${{ inputs.runtimes }}
           STRESS_DEVICE: ${{ inputs.device || 'iPhone,17,Pro' }}
@@ -169,8 +170,10 @@ jobs:
           echo "xcodebuild and the step exited $code (hitch assertions included; the gate decides)" | tee -a "$GITHUB_STEP_SUMMARY"
           grep -E '^- (host|simulator|device|UI tests|exit status)' artifacts/ios-sim/SUMMARY.md 2>/dev/null | tee -a "$GITHUB_STEP_SUMMARY" || true
           exit 0
+      # Only after a run: a checkout that failed or a host without the runtime already failed the job
+      # with its own reason, which "0 of 22 cases measured" would only bury.
       - name: Judge layout shift (hitches reported only)
-        if: always()
+        if: ${{ !cancelled() && steps.pick.outcome == 'success' }}
         run: python3 -I cmux-next-ios/scripts/pagedlist_stress_gate.py artifacts/ios-sim
       - name: Upload the stress evidence
         if: always()

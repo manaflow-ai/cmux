@@ -271,9 +271,10 @@ import UIKit
     /// #71347, L5).
     @Test func theReadingRowIsTheRowTheRestoreKeepsFirst() throws {
         let host = Host()
-        try host.rest(at: 10, cut: 20)
+        // The place is taken where a scroll ends: row 10 cut 20 pt by the top edge, then right at it.
+        try host.endScroll(at: 10, inView: -20, step: 0)
         #expect(host.probe.readingID == AnyHashable(11), "the probe reads row \(String(describing: host.probe.readingID))")
-        try host.rest(at: 10, cut: 0)
+        try host.endScroll(at: 10, inView: 0, step: 0)
         #expect(host.probe.readingID == AnyHashable(10), "the probe reads row \(String(describing: host.probe.readingID))")
     }
 }
