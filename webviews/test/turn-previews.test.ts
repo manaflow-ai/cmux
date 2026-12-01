@@ -51,12 +51,18 @@ test("the 257th preview evicts the least recently used", async () => {
 
 test("concurrent loads of one seq make one read", async () => {
   let reads = 0;
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
   const previews = new TurnPreviews(async (seq) => {
     reads += 1;
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    await gate; // held open until every load below has joined the one read in flight
     return `reply ${seq}`;
   });
-  const all = await Promise.all(Array.from({ length: 20 }, () => previews.load(7)));
+  const pending = Array.from({ length: 20 }, () => previews.load(7));
+  release();
+  const all = await Promise.all(pending);
   expect(new Set(all)).toEqual(new Set(["reply 7"]));
   expect(reads).toBe(1);
   await previews.load(7);
