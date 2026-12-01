@@ -16,6 +16,7 @@
 use serde_json::Map;
 
 use super::*;
+use crate::server::phone_carrier::MuxPhoneCarrierExt;
 
 /// The stamp's reply, or `None` for any other line.
 pub(super) fn try_handle(
@@ -39,7 +40,7 @@ pub(super) fn try_handle(
 
 fn stamp(mux: &Mux, client: u64, fields: &Map<String, Value>) -> Result<(), &'static str> {
     let device = cmux_link::owner_phone::parse(fields).ok_or("owner_phone.malformed")?;
-    let mut state = mux.control_clients.state.lock().map_err(|_| "owner_phone.unavailable")?;
+    let mut state = mux.control_clients().state.lock().map_err(|_| "owner_phone.unavailable")?;
     let record = state.clients.get_mut(&client).ok_or("owner_phone.unavailable")?;
     if !matches!(record.transport, ClientTransport::Unix) {
         return Err("owner_phone.not_unix");
@@ -54,13 +55,18 @@ fn stamp(mux: &Mux, client: u64, fields: &Map<String, Value>) -> Result<(), &'st
     Ok(())
 }
 
-impl Mux {
+/// A trait, not `impl Mux`, so it can leave `Mux`'s crate (RFD 0174 step 5c).
+pub(crate) trait MuxOwnerPhoneExt {
     /// The owner-checked phone stamped on `client`, while it is a phone carrier.
-    pub(super) fn owner_phone(&self, client: u64) -> Option<String> {
+    fn owner_phone(&self, client: u64) -> Option<String>;
+}
+
+impl MuxOwnerPhoneExt for Mux {
+    fn owner_phone(&self, client: u64) -> Option<String> {
         if !self.phone_carrier_client(client) {
             return None;
         }
-        let state = self.control_clients.state.lock().ok()?;
+        let state = self.control_clients().state.lock().ok()?;
         state.clients.get(&client)?.owner_phone.clone()
     }
 }

@@ -54,11 +54,22 @@ class MachineJoinE2EWorkflow(unittest.TestCase):
     def test_manual_dispatch_only(self) -> None:
         self.assertEqual(list(load()["on"].keys()), ["workflow_dispatch"])
         inputs = load()["on"]["workflow_dispatch"]["inputs"]
-        self.assertEqual(sorted(inputs), ["acpmux_ref", "bench", "calls", "join_channel", "model", "name", "share", "share_install", "suite"])
+        self.assertEqual(sorted(inputs), ["acpmux_ref", "bench", "build_space", "calls", "join_channel", "name", "share", "share_install", "suite"])
         self.assertEqual((inputs["suite"]["default"], inputs["suite"]["options"]), ("machine-vault", ["billing", "machine-join", "machine-vault"]))
         bench = load()["on"]["workflow_dispatch"]["inputs"]["bench"]
         self.assertEqual(bench["default"], "none")
-        self.assertEqual(bench["options"], ["none", "deps", "deps-slow"])
+        self.assertEqual(bench["options"], ["none", "deps", "deps-slow", "remote-commands-hold"])
+
+    def test_a_dev_build_space_reaches_the_join(self) -> None:
+        # The timing run's tagged app sees only its dev:<tag> hub space, so its target joins in it
+        # (run 46546421017: "device hub 404 not_found: device not found").
+        self.assertEqual(load()["on"]["workflow_dispatch"]["inputs"]["build_space"]["default"], "")
+        run = [s for s in steps() if "machine-join-e2e.ts" in s.get("run", "")][0]
+        self.assertEqual(run["env"]["BUILD_SPACE"], "${{ inputs.build_space }}")
+        self.assertIn('space=(--build-space "$BUILD_SPACE")', run["run"])
+        self.assertIn('"${space[@]}"', run["run"])
+        rct = (ROOT / ".github/workflows/screen-share-remote-commands-timing.yml").read_text(encoding="utf-8")
+        self.assertIn('-f "inputs[build_space]=dev:$RCT_TAG"', rct)
 
     def test_feat_cmux_next_only(self) -> None:
         job = load()["jobs"][JOB]
@@ -198,6 +209,12 @@ class MachineJoinE2EWorkflow(unittest.TestCase):
         self.assertEqual(mint["env"]["BENCH"], "${{ inputs.bench }}")
         self.assertIn('bench=(--bench "$JOIN_BASE/bin/deps-bench.sh")', mint["run"])
         self.assertIn("deps | deps-slow)", mint["run"])
+        # The remote commands hold: its script root-owned, prepared before the secret step, run as the bench.
+        hold = step("Prepare the remote commands hold")
+        self.assertEqual(hold["if"], "inputs.bench == 'remote-commands-hold'")
+        self.assertNotIn("secrets.", str(hold))
+        self.assertLess(names.index("Prepare the remote commands hold"), names.index("Mint, join, verify and revoke"))
+        self.assertIn('remote-commands-hold) bench=(--bench "$JOIN_BASE/bin/remote-commands-timing-hold.sh")', mint["run"])
         # Every cache the bench fills is under the base, never in the home the harness scans.
         script = (ROOT / "scripts/cmux-next/deps-bench.sh").read_text(encoding="utf-8")
         for var in ("CARGO_HOME", "BUN_INSTALL", "BUN_INSTALL_CACHE_DIR", "XDG_CACHE_HOME", "TMPDIR"):

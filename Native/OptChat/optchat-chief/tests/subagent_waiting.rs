@@ -361,3 +361,213 @@ fn a_subagent_waiting_past_the_limit_reaches_the_chief_once() {
         h.log()
     );
 }
+
+/// acpmux's record of a task end it holds in the chat's inbox (`bg_notify.rs` `end_hold`): an
+/// exit-0 end into an idle chat waits there up to `within` ms, then wakes the chat.
+fn held_end(task: &str, at: u64, within: u64) -> Value {
+    json!({"dir": "mux", "kind": "inbox", "at": at, "msg": {
+        "_meta": {"provenance": {"bgTaskId": task, "from": "fromAgent", "fromName": "acpmux",
+            "kind": "notice", "within": within,
+            "notice": {"sender": "acpmux", "severity": "info", "title": "Background command finished (exit 0)"}}},
+        "class": "result", "client": "acpmux", "from": "acpmux", "kind": "action",
+        "promptId": format!("bg-done-{task}"), "threadId": "declared:acpmux"}})
+}
+
+/// The run the inbox's wake starts for that held end (`inbox_notice`), and its report.
+fn inbox_wake_run(task: &str, words: &str) -> Vec<Value> {
+    let prompt = format!("bg-done-{task}");
+    vec![
+        json!({"dir": "mux", "kind": "user_message", "msg": {
+            "_meta": {"provenance": {"kind": "inbox_notice", "noticeId": "inbox-notice-1",
+                "threads": [{"from": ["acpmux"], "label": "messages", "promptIds": [prompt],
+                    "messages": [{"from": "acpmux", "promptId": prompt,
+                        "notice": {"sender": "acpmux", "severity": "info", "title": "Background command finished (exit 0)"}}]}]}},
+            "client": "acpmux", "promptId": "inbox-notice-1",
+            "text": "[inbox] New messages from other agents in 1 thread."}}),
+        json!({"dir": "mux", "kind": "turn_started", "msg": {"client": "acpmux", "promptId": "inbox-notice-1"}}),
+        json!({"dir": "mux", "kind": "inbox_noticed", "msg": {"noticePromptId": "inbox-notice-1", "promptIds": [prompt]}}),
+        said(words),
+        json!({"dir": "mux", "kind": "turn_end", "msg": {"stopReason": "end_turn"}}),
+    ]
+}
+
+/// a1193, 2026-11-28: its wait ended at 19:30:04 and acpmux held the exit-0 end in its inbox
+/// for 300 s. The tick between read "ended, nothing woke it", the Chief told it to go on, and
+/// that tell cancelled the turn the inbox started at 19:35:04: two wakes for one end. A held
+/// end is a wake on its way: the tick waits for it, and the one run it starts reports.
+#[test]
+fn a_task_end_held_in_the_inbox_wakes_the_subagent_once_and_the_tick_waits_for_it() {
+    let mut h = Harness::new(script(waiting_run(
+        "Red and green are still running on the fleet; I report when they end.",
+    )));
+    h.connect();
+    let clock = Arc::new(Mutex::new(1_800_000_000_000u64));
+    let c = clock.clone();
+    h.brain.set_clock(Arc::new(move || *c.lock().unwrap()));
+    let sid = spawn(&mut h);
+    let before = chief_turns(&h, &sid);
+    changed(&mut h, &sid, "idle");
+    assert_eq!(chief_turns(&h, &sid), before, "held: {:?}", h.log());
+
+    // Its turn ended; 8 minutes on, the work ends and acpmux holds the end for 5 minutes.
+    let start = *clock.lock().unwrap();
+    h.agents.append_events(
+        &sid,
+        vec![
+            process("bwait1", "exited"),
+            held_end("bwait1", start + 8 * MIN, 5 * MIN),
+        ],
+    );
+    *clock.lock().unwrap() = start + 10 * MIN;
+    h.brain.step(Input::SubTick);
+    drain(&mut h);
+    assert_eq!(
+        chief_turns(&h, &sid),
+        before,
+        "the inbox still owes the wake, so the tick says nothing: {:?}",
+        h.log()
+    );
+    assert!(
+        reports(&h).iter().all(|r| !r.contains("nothing woke it")),
+        "{:?}",
+        reports(&h)
+    );
+
+    // The inbox wakes it; that one run lands and reports.
+    *clock.lock().unwrap() = start + 13 * MIN;
+    h.agents.append_events(
+        &sid,
+        inbox_wake_run(
+            "bwait1",
+            "Red failed and green passed. Landed 1a2b3c4d..5e6f7a8b.",
+        ),
+    );
+    changed(&mut h, &sid, "running");
+    changed(&mut h, &sid, "idle");
+    *clock.lock().unwrap() = start + 30 * MIN;
+    h.brain.step(Input::SubTick);
+    drain(&mut h);
+    assert_eq!(
+        chief_turns(&h, &sid),
+        before + 1,
+        "one Chief turn, for the run the wake started: {:?}",
+        h.log()
+    );
+    let got = reports(&h);
+    assert!(
+        got.last()
+            .is_some_and(|r| r.contains("Landed 1a2b3c4d..5e6f7a8b")),
+        "{got:?}"
+    );
+    assert!(
+        got.iter().all(|r| !r.contains("nothing woke it")),
+        "{got:?}"
+    );
+}
+
+/// A held end whose wake never came (past its deadline) reaches the Chief once.
+#[test]
+fn a_held_task_end_whose_wake_never_comes_reaches_the_chief_once() {
+    let mut h = Harness::new(script(waiting_run(
+        "Red and green are still running on the fleet; I report when they end.",
+    )));
+    h.connect();
+    let clock = Arc::new(Mutex::new(1_800_000_000_000u64));
+    let c = clock.clone();
+    h.brain.set_clock(Arc::new(move || *c.lock().unwrap()));
+    let sid = spawn(&mut h);
+    let before = chief_turns(&h, &sid);
+    changed(&mut h, &sid, "idle");
+    let start = *clock.lock().unwrap();
+    h.agents.append_events(
+        &sid,
+        vec![
+            process("bwait1", "exited"),
+            held_end("bwait1", start + MIN, 2_000),
+        ],
+    );
+    for _ in 0..6 {
+        *clock.lock().unwrap() += 10 * MIN;
+        h.brain.step(Input::SubTick);
+        drain(&mut h);
+    }
+    assert_eq!(
+        chief_turns(&h, &sid),
+        before + 1,
+        "past its deadline the Chief hears once: {:?}",
+        h.log()
+    );
+    assert!(
+        reports(&h)
+            .last()
+            .is_some_and(|r| r.contains("nothing woke it")),
+        "{:?}",
+        reports(&h)
+    );
+}
+
+/// A daemon task's end that came through the inbox (`inbox_notice`) clears it, as a notice does.
+#[test]
+fn a_daemon_task_end_that_came_through_the_inbox_is_no_longer_pending() {
+    let mut h = Harness::new(script(|| {
+        vec![
+            json!({"dir": "mux", "kind": "turn_started", "msg": {}}),
+            update(
+                "tool_call_update",
+                json!({"toolCallId": "t1", "status": "completed", "content": [{"type": "content", "content": {"type": "text",
+                    "text": "{\"call_log\":[{\"name\":\"acpmux_bg_start\",\"ok\":true}],\"result\":\"bg-0123456789ab\"}"}}]}),
+            ),
+            said("The CI loop is still following the queued runs. I report once all of them pass."),
+            json!({"dir": "mux", "kind": "turn_end", "msg": {"stopReason": "end_turn"}}),
+        ]
+    }));
+    h.connect();
+    let sid = spawn(&mut h);
+    let before = chief_turns(&h, &sid);
+    changed(&mut h, &sid, "idle");
+    assert_eq!(chief_turns(&h, &sid), before, "held: {:?}", h.log());
+
+    // The end came through the inbox; the run it started waits again without new work.
+    h.agents.append_events(
+        &sid,
+        inbox_wake_run(
+            "bg-0123456789ab",
+            "The runs are still going; I report when they end.",
+        ),
+    );
+    changed(&mut h, &sid, "running");
+    changed(&mut h, &sid, "idle");
+    assert_eq!(
+        chief_turns(&h, &sid),
+        before + 1,
+        "its task ended, so nothing will wake it: the Chief hears now: {:?}",
+        h.log()
+    );
+}
+
+/// An end the inbox held and then gave its running turn (`inbox_noticed`) wakes nothing later:
+/// a run that ends saying it waits, with nothing else pending, reaches the Chief now.
+#[test]
+fn a_held_task_end_its_running_turn_already_took_is_not_pending() {
+    let mut h = Harness::new(script(|| {
+        vec![
+            json!({"dir": "mux", "kind": "turn_started", "msg": {}}),
+            process("bwait1", "running"),
+            process("bwait1", "exited"),
+            held_end("bwait1", 1_800_000_000_000, 15 * MIN),
+            json!({"dir": "mux", "kind": "inbox_noticed", "msg": {"noticePromptId": "inbox-notice-2", "promptIds": ["bg-done-bwait1"]}}),
+            said("The steps are still running; I report when they end."),
+            json!({"dir": "mux", "kind": "turn_end", "msg": {"stopReason": "end_turn"}}),
+        ]
+    }));
+    h.connect();
+    let sid = spawn(&mut h);
+    let before = chief_turns(&h, &sid);
+    changed(&mut h, &sid, "idle");
+    assert_eq!(
+        chief_turns(&h, &sid),
+        before + 1,
+        "its turn took the end, so nothing will wake it: the Chief hears now: {:?}",
+        h.log()
+    );
+}
