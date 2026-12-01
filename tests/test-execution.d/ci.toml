@@ -6,6 +6,11 @@ path = "tests/test_ci_acpmux_job_home.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_acpmux_test_shards.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_acpmux_test_shards.py"
+
+[[test]]
 path = "tests/test_ci_acpmux_tests_full_ci_own_paths.py"
 lane = "linux-guard"
 
@@ -108,11 +113,6 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ci_canonical_build_root.py"
 lane = "linux-guard"
-
-[[test]]
-path = "tests/test_ci_acpmux_test_shards.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_acpmux_test_shards.py"
 
 [[test]]
 path = "tests/test_ci_cargo_affected.py"
@@ -550,10 +550,6 @@ path = "tests/test_ci_ios_fast_dispatch.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_ios_sim_udid.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_ci_ios_fast_verdict.py"
 lane = "linux-guard"
 
@@ -579,6 +575,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_ios_sim_public_user_agent.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_ios_sim_udid.py"
 lane = "linux-guard"
 
 [[test]]
@@ -688,6 +688,10 @@ lane = "linux-guard"
 path = "tests/test_ci_linux_pool_spill.py"
 lane = "manual"
 reason = "Cross-branch integration: the end-to-end cases need RUNNER_POOL_POLICY_ROOT pointing at the trusted main policy checkout; the spill rules run without it. Run python3 -m unittest tests.test_ci_linux_pool_spill with that variable set. Kept out of CI under the 2026-10-23 no-new-CI rule, since lifted."
+
+[[test]]
+path = "tests/test_ci_linux_runs_on_no_variable.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_linux_single_size.py"
