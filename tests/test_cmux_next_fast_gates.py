@@ -2117,7 +2117,17 @@ class PrTier(unittest.TestCase):
         self.assertIn("CI_FAST_GATES_PR_TIER", text)
         self.assertIn("full-ci", text)
         self.assertIn('--tier "$TIER"', text)
-        self.assertEqual(text.count("--tier"), 3)
+        self.assertEqual(text.count('--tier "$TIER"'), 3)
+
+    def test_the_swift_compiles_read_the_land_tier_and_hand_off_on_a_push(self):
+        # #60244 / #66740 words: an unlabeled push defers the app compile to the landing dispatch and hands the
+        # test-target compile's status to the controller, instead of holding a runner up to 21-25 min per head
+        text = WORKFLOW.read_text(encoding="utf-8")
+        self.assertGreaterEqual(text.count("vars.CI_FAST_SWIFT_LAND_TIER"), 2)
+        self.assertIn('then tier=--tier; fi', text)
+        self.assertIn('then handoff=--handoff; fi', text)
+        self.assertIn("awaiting_land)", text)
+        self.assertIn("handed_off)", text)
 
 
 class GateBudget(unittest.TestCase):
