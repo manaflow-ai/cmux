@@ -223,9 +223,9 @@ use resource_trust::{
     trusted_local_resource_client,
 };
 mod api_revision_wire;
-mod conversation_question_decision;
 #[cfg(unix)]
 mod carrier_role;
+mod conversation_question_decision;
 mod conversation_tabs_wire;
 mod conversations;
 mod detached_terminals;
