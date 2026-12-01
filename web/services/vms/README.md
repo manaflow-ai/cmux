@@ -368,7 +368,8 @@ bun run cloud-vm:stress -- production --count 12 --concurrency 4 --provider defa
 
 ## Startup benchmarks
 
-Issue #12905 tracks Cloud machine startup time. Its three benchmarks live beside the smoke
+`docs/cloud-startup-latency.md` records where Cloud machine startup time goes and the
+lower-bound budget (issue #12905). The three benchmarks it is built on live beside the smoke
 scripts and only ever create, measure and delete their own resources:
 
 ```bash
