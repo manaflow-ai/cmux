@@ -246,6 +246,47 @@
     "chief_settings::chief_names::ConversationsRequest": {
       "swift": "HomeRules.ChiefNameConversationsRequest",
       "access": "internal"
+    },
+    "chief_settings::files::ReadRequest": {
+      "swift": "HomeRules.ChiefFilesReadRequest",
+      "access": "internal"
+    },
+    "chief_settings::files::Read": {
+      "swift": "HomeRules.ChiefFilesRead",
+      "access": "internal",
+      "fields": {
+        "snapshot": {
+          "type": "HomeChiefSnapshotWire"
+        }
+      }
+    },
+    "chief_settings::picture::AvatarShown": {
+      "swift": "HomeRules.ChiefAvatarShown",
+      "access": "internal"
+    },
+    "chief_settings::picture::BytesRequest": {
+      "swift": "HomeRules.ChiefPictureBytesRequest",
+      "access": "internal"
+    },
+    "chief_settings::picture::MediaRequest": {
+      "swift": "HomeRules.ChiefPictureMediaRequest",
+      "access": "internal"
+    },
+    "chief_settings::picture::AvatarRequest": {
+      "swift": "HomeRules.ChiefPictureAvatarRequest",
+      "access": "internal"
+    },
+    "chief_settings::picture::PathRequest": {
+      "swift": "HomeRules.ChiefPicturePathRequest",
+      "access": "internal"
+    },
+    "chief_settings::picture::SizeRequest": {
+      "swift": "HomeRules.ChiefPictureSizeRequest",
+      "access": "internal"
+    },
+    "chief_settings::picture::Rect": {
+      "swift": "HomeRules.ChiefPictureRect",
+      "access": "internal"
     }
   },
   "names": {
