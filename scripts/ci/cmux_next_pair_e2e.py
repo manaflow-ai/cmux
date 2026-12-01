@@ -551,9 +551,6 @@ def main():
     # The screens leg (the commit's Pair-E2E-Screens: 1 trailer, ask-02dd2cc9ee): with the Mac linked, Home, Workspaces,
     # the terminal, Chief and Chief's settings, each screenshotted, and none may say the Mac is offline.
     ap.add_argument("--screens", action="store_true")
-    ap.add_argument("--flaps", type=flap_spec, default=None,
-                    help="flip the link through a pf anchor (ask-7a463b923d): N flips, or "
-                         "duration:S,every:A-B (flips for S s, each block and each gap A..B s, jittered)")
     # The web pane leg (cmux-next-ios-sim.sh pair-e2e's webpane word): only that leg after pairing.
     ap.add_argument("--web-pane", action="store_true")
     # The grid parity leg (the commit's Pair-E2E-Grid-Parity: 1 trailer, since cmux-next-ios-sim.sh and the controller's
@@ -731,7 +728,6 @@ def main():
     a.grid_parity = not a.hold and (a.grid_parity or commit_trailer("Pair-E2E-Grid-Parity") == "1")
     grid_ok = not a.grid_parity
     home_session = None
-    flaps_ok = not a.flaps
     keychain = RigKeychain(a.mac_app)
     try:
         note(f"- Keychain: {keychain.start()}")
@@ -2049,13 +2045,18 @@ def upload_leg(simctl, udid, bundle_id, phone_env, root, mac_name, size=UPLOAD_B
                         f"{result.get('footprintBefore', 0) >> 20} MiB before, +{grew >> 20} MiB at its peak")
 
 
+# A run's own tag: cmux-next-ios-sim.sh's step (`iospair-<sha8>-<pid>`, its PID in it) or an always-on pair's
+# (scripts/ios-live host.sh pair_tag, `livepair-<host>-<n>`: one per pair, built and held under that pair's drive lock).
+OWN_TAG = re.compile(r"iospair-[0-9a-f]+-\d+|livepair-[a-z0-9-]+-\d+")
+
+
 def step_tag(app):
-    """(bundle id, tag, LSEnvironment) of cmux-next-ios-sim.sh's own tagged Mac app. Its tag holds the
-    step's PID (`iospair-<sha8>-<pid>`), so every path named by the tag or bundle id is this run's."""
+    """(bundle id, tag, LSEnvironment) of the run's own tagged Mac app (OWN_TAG), so every path named by the tag or
+    bundle id is this run's."""
     info = plistlib.load(open(os.path.join(app, "Contents/Info.plist"), "rb"))
     ls_env = {k: str(v) for k, v in (info.get("LSEnvironment") or {}).items()}
     bundle, tag = info.get("CFBundleIdentifier", ""), ls_env.get("CMUX_TAG", "")
-    if not re.fullmatch(r"iospair-[0-9a-f]+-\d+", tag) or not bundle.startswith("com.cmuxterm.app.debug."):
+    if not OWN_TAG.fullmatch(tag) or not bundle.startswith("com.cmuxterm.app.debug."):
         raise SystemExit(f"the Mac app is not this step's tagged build ({bundle!r}, CMUX_TAG {tag!r})")
     return bundle, tag, ls_env
 

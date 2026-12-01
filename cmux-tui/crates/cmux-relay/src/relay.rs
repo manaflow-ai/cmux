@@ -29,6 +29,8 @@ use crate::ticket::{TicketAuthority, TicketExpectation, tickets_equal};
 
 #[path = "relay_inline.rs"]
 mod inline;
+#[path = "relay_wake.rs"]
+mod wake;
 
 #[path = "relay_mux.rs"]
 mod mux;
@@ -70,6 +72,10 @@ struct RelayInner {
     state: Mutex<RelayState>,
     next_connection_id: AtomicU64,
     active_connections: AtomicUsize,
+    /// Asks the platform to resume a paused machine (`CMUX_RELAY_WAKE_URL`); None: never.
+    waker: Option<Arc<dyn wake::Waker>>,
+    /// Woken each time a daemon registers, for Connects waiting on a wake.
+    registered: tokio::sync::Notify,
     /// Mux sockets open now, and the streams they carry (`relay_mux.rs`), for `/healthz`.
     mux_sockets: AtomicUsize,
     mux_streams: AtomicUsize,
@@ -99,6 +105,11 @@ struct RelayState {
     /// registers again or [`LAPSE_REMEMBERED`] passes, so a Connect to the slot says why it is
     /// offline instead of a bare `slot-offline` (design `remote-cloud-durability.md`, F2).
     lapsed: HashMap<String, Instant>,
+    /// Slots whose registration ended while not lapsed (the machine may be paused), and when.
+    /// Recorded only when wake is on; a Connect with `wake` may ask the platform to resume them.
+    gone: HashMap<String, Instant>,
+    /// When the relay last asked to wake each slot, so concurrent Connects send one request.
+    wake_sent: HashMap<String, Instant>,
 }
 
 /// How long a slot's lapsed registration is remembered (see [`RelayState::lapsed`]).
@@ -316,6 +327,14 @@ pub struct HealthSnapshot {
 impl Relay {
     pub fn new(config: RelayConfig) -> anyhow::Result<Self> {
         config.validate()?;
+        let waker = wake::build(&config)?;
+        Self::with_waker(config, waker)
+    }
+
+    fn with_waker(
+        config: RelayConfig,
+        waker: Option<Arc<dyn wake::Waker>>,
+    ) -> anyhow::Result<Self> {
         let tickets = TicketAuthority::from_optional_secret(
             config.ticket_secret.clone(),
             config.ticket_issuer.clone(),
@@ -327,6 +346,8 @@ impl Relay {
                 state: Mutex::new(RelayState::default()),
                 next_connection_id: AtomicU64::new(1),
                 active_connections: AtomicUsize::new(0),
+                waker,
+                registered: tokio::sync::Notify::new(),
                 mux_sockets: AtomicUsize::new(0),
                 mux_streams: AtomicUsize::new(0),
             }),
@@ -493,9 +514,18 @@ impl Relay {
             RelayControl::Standby { protocol, slot, ticket } => {
                 self.hold_standby(reader, peer, protocol, slot, ticket).await
             }
-            RelayControl::Connect { protocol, slot, ticket, lane, generation, inline, .. } => {
+            RelayControl::Connect {
+                protocol,
+                slot,
+                ticket,
+                lane,
+                generation,
+                inline,
+                wake,
+                ..
+            } => {
                 let allocation = self
-                    .allocate(peer, protocol, slot.clone(), ticket, lane, generation, inline)
+                    .allocate(peer, protocol, slot.clone(), ticket, lane, generation, inline, wake)
                     .await
                     .map_err(ConnectionEnd::Failed)?;
                 match allocation {
@@ -570,10 +600,18 @@ impl Relay {
         loop {
             match self.read_authenticated_control(reader, peer).await? {
                 RelayControl::Connect {
-                    protocol, slot, ticket, lane, generation, inline, ..
+                    protocol,
+                    slot,
+                    ticket,
+                    lane,
+                    generation,
+                    inline,
+                    wake,
+                    ..
                 } => {
                     let allocation = if slot == attached_slot {
-                        self.allocate(peer, protocol, slot, ticket, lane, generation, inline).await
+                        self.allocate(peer, protocol, slot, ticket, lane, generation, inline, wake)
+                            .await
                     } else {
                         Err(RelayError::policy(
                             "control-slot-mismatch",
@@ -861,6 +899,8 @@ impl Relay {
                 usage.control_sockets += 1;
             }
             state.lapsed.remove(&slot);
+            state.gone.remove(&slot);
+            state.wake_sent.remove(&slot);
             state.controls.insert(
                 slot.clone(),
                 ControlRegistration {
@@ -874,6 +914,9 @@ impl Relay {
             state.attachments.insert(peer.id, Attachment::Control { slot: slot.clone() });
         }
 
+        if self.inner.waker.is_some() {
+            self.inner.registered.notify_waiters();
+        }
         if let Some(replaced) = replaced {
             replaced.shutdown(CloseNotice::normal("daemon registration replaced"));
         }
@@ -885,6 +928,43 @@ impl Relay {
             return Err(error);
         }
         Ok(())
+    }
+
+    /// For a Connect that asked for a wake: when its slot is gone (registered here before, now
+    /// not), ask the platform to resume the machine (once per `wake_wait` across Connects) and
+    /// wait up to `wake_wait` for the slot to register again. Returns at once when wake is off,
+    /// the slot is online, or it never registered here; the allocation that follows refuses an
+    /// offline slot as before.
+    async fn wake_and_wait(&self, slot: &str, ticket: &str) {
+        let Some(waker) = self.inner.waker.as_ref() else {
+            return;
+        };
+        let wait = self.inner.config.wake_wait;
+        let deadline = tokio::time::Instant::now() + wait;
+        let decision = {
+            let mut state = self.inner.state.lock().await;
+            wake::claim_wake(&mut state, slot, Instant::now(), wait)
+        };
+        match decision {
+            wake::WakeDecision::Online | wake::WakeDecision::NotWakeable => return,
+            wake::WakeDecision::Send => waker.wake(slot, ticket),
+            wake::WakeDecision::Waiting => {}
+        }
+        loop {
+            let notified = self.inner.registered.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            {
+                let state = self.inner.state.lock().await;
+                let now = Instant::now();
+                if state.controls.get(slot).is_some_and(|control| control.deadline > now) {
+                    return;
+                }
+            }
+            if tokio::time::timeout_at(deadline, notified).await.is_err() {
+                return;
+            }
+        }
     }
 
     async fn touch_control(&self, peer_id: ConnectionId, slot: &str) -> ConnectionResult {
@@ -911,6 +991,7 @@ impl Relay {
         lane: LaneToken,
         generation: u64,
         inline: bool,
+        wake: bool,
     ) -> Result<Allocation, RelayError> {
         validate_protocol(protocol)?;
         validate_slot(&slot)?;
@@ -940,6 +1021,9 @@ impl Relay {
                 || RelayError::internal("ticket-expiry", "relay join ticket expiry overflowed"),
             )?;
         let client_expires_at_unix = provider_claims.as_ref().map(|claims| claims.expires_at_unix);
+        if wake {
+            self.wake_and_wait(&slot, &ticket).await;
+        }
 
         let (circuit, daemon, client_join_ticket, daemon_join_ticket) = {
             let mut state = self.inner.state.lock().await;
@@ -1380,9 +1464,16 @@ impl Relay {
                             control.ends_with_its_ticket() && control.deadline <= Instant::now()
                         });
                         release_control_socket(&mut state, &slot);
+                        let max_slots = self.inner.config.max_slots;
                         if lapsed {
-                            let max_slots = self.inner.config.max_slots;
                             remember_lapse(&mut state, slot.clone(), Instant::now(), max_slots);
+                        } else if self.inner.waker.is_some() {
+                            wake::remember_gone(
+                                &mut state,
+                                slot.clone(),
+                                Instant::now(),
+                                max_slots,
+                            );
                         }
                     }
                     let pending = state
@@ -1444,11 +1535,14 @@ impl Relay {
                     release_control_socket(&mut state, &slot);
                     if control.ends_with_its_ticket() {
                         remember_lapse(&mut state, slot, now, self.inner.config.max_slots);
+                    } else if self.inner.waker.is_some() {
+                        wake::remember_gone(&mut state, slot, now, self.inner.config.max_slots);
                     }
                     expired_controls.push(control.peer);
                 }
             }
             state.lapsed.retain(|_, at| now.saturating_duration_since(*at) < LAPSE_REMEMBERED);
+            wake::expire(&mut state, now, self.inner.config.wake_wait);
 
             let circuit_ids = state
                 .circuits
