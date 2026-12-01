@@ -90,3 +90,10 @@ pub(crate) fn pending(agent: Agent, store: &std::path::Path) -> bool {
         .get(&(agent, store.to_path_buf()))
         .is_some_and(|e| tokio::time::Instant::now() < e.expires)
 }
+
+/// The agent sign-in `login_id` is for, while it is in the table. The phone's device step
+/// (`server/agent_login.rs` `phone_device_step`) reads it so a phone waits on or stops only a
+/// Codex sign-in, whatever id it names.
+pub(crate) fn agent_of_login(login_id: &str) -> Option<Agent> {
+    super::lock_table().values().find(|e| e.id == login_id).map(|e| e.agent)
+}
