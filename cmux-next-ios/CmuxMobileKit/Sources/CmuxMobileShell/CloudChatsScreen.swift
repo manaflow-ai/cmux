@@ -479,6 +479,7 @@ private struct CloudMachineChatsScreen: View {
         switch line {
         case let .listFailed(cause):
             Text(cause).foregroundStyle(.secondary)
+            // retry-prompt-ok: a list read that failed on a live link has no automatic redo; reading it is the person's call
             Button("Retry") { listRetry += 1 }
         case let .connectFailed(cause):
             Text(cause).foregroundStyle(.secondary)
