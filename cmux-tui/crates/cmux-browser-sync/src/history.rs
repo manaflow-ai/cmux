@@ -15,9 +15,10 @@ use crate::keys::ProfileKey;
 use crate::sealed::{self, HISTORY, SealedRecord, SealedSyncState, SealedTransport};
 
 /// Who drove a visit (RFD 0125 D5): the person, or an agent and, when known, its session.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum HistoryActor {
+    #[default]
     Person,
     Agent {
         #[serde(default, rename = "sessionId", skip_serializing_if = "Option::is_none")]
@@ -28,7 +29,7 @@ pub enum HistoryActor {
 /// One visit as it is sealed. The actor travels with it, so a device that pulls an agent's visit files it under
 /// Agents (the Mine / Agents / All filter) and keeps it out of visited-link colour and the omnibox, the same as the
 /// device that recorded it. The tab is left out: a local tab handle means nothing on another device.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryVisit {
     pub uid: String,

@@ -7,7 +7,7 @@ use cmux_history::{
 };
 
 fn visit(url: &str, at_ms: i64, actor: Option<VisitActor>) -> NewVisit {
-    NewVisit { url: url.to_owned(), title: None, tab: Some("mac/t1".into()), actor, at_ms }
+    NewVisit { url: url.to_owned(), tab: Some("mac/t1".into()), actor, at_ms, ..Default::default() }
 }
 
 fn all(store: &VisitStore) -> Vec<cmux_history::Visit> {
@@ -60,7 +60,8 @@ fn recorded_retitled_and_removed_visits_feed_one_change_per_uid() {
 fn applied_changes_never_echo_and_apply_twice_is_a_no_op() {
     let store = VisitStore::open_in_memory().unwrap();
     let uid = "0123456789abcdef0123456789abcdef".to_owned();
-    let put = RemoteVisitChange::Put(SyncedVisit {
+    #[rustfmt::skip] // keeps the struct-literal-ok note on the literal's first line, where the check reads it
+    let put = RemoteVisitChange::Put(SyncedVisit { // struct-literal-ok: checks every synced field lands
         uid: uid.clone(),
         url: "https://remote.example/".into(),
         title: Some("Remote".into()),
@@ -90,9 +91,8 @@ fn apply_refuses_bad_uids_and_urls() {
         RemoteVisitChange::Put(SyncedVisit {
             uid: uid.into(),
             url: url.into(),
-            title: None,
             at_ms: 1,
-            actor: VisitActor::Person,
+            ..Default::default()
         })
     };
     let applied = store

@@ -3,7 +3,7 @@
 //! sealed under the profile key, appear in no request at all.
 
 use super::*;
-use crate::history::{HistoryActor, HistoryVisit};
+use crate::history::HistoryVisit;
 
 #[tokio::test]
 async fn seeded_secrets_ride_only_in_authorization_and_history_stays_sealed() {
@@ -18,7 +18,7 @@ async fn seeded_secrets_ride_only_in_authorization_and_history_stays_sealed() {
         url: url.into(),
         title: Some(title.into()),
         visited_at_ms: 1,
-        actor: HistoryActor::Person,
+        ..Default::default()
     };
     let record = visit.seal(&key, "default", 1, "seeded-device", 1).unwrap();
     let transport =

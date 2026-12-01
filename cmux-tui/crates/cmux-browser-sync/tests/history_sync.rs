@@ -58,8 +58,9 @@ struct Device {
     state: SealedSyncState,
 }
 
+#[rustfmt::skip] // keeps the struct-literal-ok note on the literal's first line, where the check reads it
 fn to_wire(visit: &SyncedVisit) -> HistoryVisit {
-    HistoryVisit {
+    HistoryVisit { // struct-literal-ok: the wire conversion carries every field, so a new one must be mapped here
         uid: visit.uid.clone(),
         url: visit.url.clone(),
         title: visit.title.clone(),
@@ -73,8 +74,9 @@ fn to_wire(visit: &SyncedVisit) -> HistoryVisit {
     }
 }
 
+#[rustfmt::skip] // keeps the struct-literal-ok note on the literal's first line, where the check reads it
 fn from_wire(visit: HistoryVisit) -> SyncedVisit {
-    SyncedVisit {
+    SyncedVisit { // struct-literal-ok: the wire conversion carries every field, so a new one must be mapped here
         uid: visit.uid,
         url: visit.url,
         title: visit.title,
@@ -96,12 +98,13 @@ impl Device {
         }
     }
 
+    #[rustfmt::skip] // keeps the struct-literal-ok note on the literal's first line, where the check reads it
     fn local(&self) -> Vec<LocalHistoryChange> {
         self.store
             .sync_changes(self.mark, 10_000)
             .unwrap()
             .iter()
-            .map(|change| LocalHistoryChange {
+            .map(|change| LocalHistoryChange { // struct-literal-ok: maps every field of the store's change
                 profile: "default".into(),
                 uid: change.uid.clone(),
                 updated_at_ms: u64::try_from(change.at_ms).unwrap(),
@@ -140,8 +143,9 @@ fn keys() -> ProfileKeys {
     keys
 }
 
+#[rustfmt::skip] // keeps the struct-literal-ok note on the literal's first line, where the check reads it
 fn visit(url: &str, at_ms: i64, actor: Option<VisitActor>) -> NewVisit {
-    NewVisit {
+    NewVisit { // struct-literal-ok: the fixture sets every field sync carries, so a new one is set on purpose
         url: url.into(),
         title: Some(format!("T {url}")),
         tab: Some("mac/1".into()),
@@ -209,9 +213,8 @@ async fn a_tombstone_beats_a_stale_add() {
     let wire = HistoryVisit {
         uid: uid.into(),
         url: "https://stale.example/".into(),
-        title: None,
         visited_at_ms: 1,
-        actor: HistoryActor::Person,
+        ..Default::default()
     };
     let tomb = SealedRecord::tombstone("default", HISTORY, uid, key_version, "phone", 200);
     let stale = wire.seal(key, "default", key_version, "zeta", 100).unwrap();
@@ -240,9 +243,8 @@ fn a_moved_or_altered_body_does_not_open() {
     let wire = HistoryVisit {
         uid: "00112233445566778899aabbccddeeff".into(),
         url: "https://secret.example/".into(),
-        title: None,
         visited_at_ms: 1,
-        actor: HistoryActor::Person,
+        ..Default::default()
     };
     let sealed = wire.seal(key, "default", key_version, "mac", 1).unwrap();
     assert_eq!(HistoryVisit::open(&sealed, key).unwrap(), wire);
@@ -272,9 +274,8 @@ async fn unreadable_records_are_skipped_and_other_collections_handed_back() {
     let mut good = HistoryVisit {
         uid: "00112233445566778899aabbccddeeff".into(),
         url: "https://ok.example/".into(),
-        title: None,
         visited_at_ms: 1,
-        actor: HistoryActor::Person,
+        ..Default::default()
     }
     .seal(key, "default", key_version, "mac", 1)
     .unwrap();
@@ -284,7 +285,7 @@ async fn unreadable_records_are_skipped_and_other_collections_handed_back() {
     let tabs = cmux_browser_sync::envelope::OpenTabs {
         device: "mac".into(),
         captured_at_ms: 5,
-        tabs: Vec::new(),
+        ..Default::default()
     }
     .seal_record(key, "default", key_version)
     .unwrap();
@@ -402,9 +403,8 @@ fn a_body_over_16_kib_is_refused_before_it_is_sent() {
     let big = HistoryVisit {
         uid: "00112233445566778899aabbccddeeff".into(),
         url: format!("https://big.example/{}", "a".repeat(17 * 1024)),
-        title: None,
         visited_at_ms: 1,
-        actor: HistoryActor::Person,
+        ..Default::default()
     };
     assert!(big.seal(key, "default", key_version, "mac", 1).is_err());
     let mut forged = SealedRecord::tombstone("default", HISTORY, &big.uid, key_version, "mac", 1);

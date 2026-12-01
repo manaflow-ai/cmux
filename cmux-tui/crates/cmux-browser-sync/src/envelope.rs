@@ -83,7 +83,7 @@ pub struct OpenTab {
 }
 
 /// A device's open tabs in one profile: the whole snapshot, replaced on each change (last writer wins per device).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OpenTabs {
     pub device: String,

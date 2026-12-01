@@ -32,7 +32,7 @@ const SCHEMA_VERSION: i64 = 8;
 const NEW_UID_SQL: &str = "lower(hex(randomblob(16)))";
 
 /// A finished main-frame navigation to record.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct NewVisit {
     pub url: String,
     pub title: Option<String>,
@@ -63,10 +63,13 @@ pub struct Visit {
 
 /// Provenance of a page visit. Agent session ids may be unavailable for
 /// restored or older agent tabs, so the session is nullable by design.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum VisitActor {
+    #[default]
     Person,
-    Agent { session_id: Option<String> },
+    Agent {
+        session_id: Option<String>,
+    },
 }
 
 impl VisitActor {

@@ -70,7 +70,7 @@ pub(super) fn prune(
 
 /// A visit as sync carries it between devices: everything but the local row id and the tab (a local tab handle
 /// means nothing on another device).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SyncedVisit {
     pub uid: String,
     pub url: String,
