@@ -1,0 +1,9 @@
+=== AFTER-SERVER 09:09:28
+=== BEFORE-SERVER 09:11:24
+test server::ephemeral_restart_tests::a_client_that_leaves_still_purges_its_ephemeral_session ... ok
+test server::ephemeral_restart_tests::a_restart_that_closes_its_connection_leaves_an_ephemeral_turn_running ... ok
+test server::ephemeral_restart_tests::a_shutdown_that_ends_agents_still_purges_its_ephemeral_session ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 994 filtered out; finished in 2.02s
+
+=== DONE 09:14:52

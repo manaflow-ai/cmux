@@ -1,0 +1,6 @@
+cargo-target: CARGO_TARGET_DIR=/cache/cmux-offload/cmux/.cache/cargo-target/cmux
+warning: /mnt/lane-data/checkouts/cmux/lane--daemon-restart-keeps-turns-duress/cmux-tui/crates/cmux-tui-lib/Cargo.toml: file `/mnt/lane-data/checkouts/cmux/lane--daemon-restart-keeps-turns-duress/cmux-tui/crates/cmux-tui-lib/../cmux-tui/src/main.rs` found to be present in multiple build targets:
+  * `lib` target `cmux_tui`
+  * `bin` target `cmux-tui-hotpatch`
+   Compiling acpmux-build-id v1.0.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-keeps-turns-duress/cmux-tui/crates/acpmux-build-id)
+   Compiling acpmux v1.0.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-keeps-turns-duress/cmux-tui/crates/acpmux)

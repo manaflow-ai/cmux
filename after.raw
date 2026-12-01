@@ -1,0 +1,14 @@
+cargo-target: CARGO_TARGET_DIR=/cache/cmux-offload/cmux/.cache/cargo-target/cmux
+warning: /mnt/lane-data/checkouts/cmux/lane--daemon-restart-keeps-turns-duress/cmux-tui/crates/cmux-tui-lib/Cargo.toml: file `/mnt/lane-data/checkouts/cmux/lane--daemon-restart-keeps-turns-duress/cmux-tui/crates/cmux-tui-lib/../cmux-tui/src/main.rs` found to be present in multiple build targets:
+  * `lib` target `cmux_tui`
+  * `bin` target `cmux-tui-hotpatch`
+    Finished `test` profile [optimized] target(s) in 0.91s
+     Running unittests src/lib.rs (/cache/cmux-offload/cmux/.cache/cargo-target/cmux/debug/deps/acpmux-6d08f4add64e3f89)
+
+running 3 tests
+test server::ephemeral_restart_tests::a_client_that_leaves_still_purges_its_ephemeral_session ... ok
+test server::ephemeral_restart_tests::a_restart_that_closes_its_connection_leaves_an_ephemeral_turn_running ... ok
+test server::ephemeral_restart_tests::a_shutdown_that_ends_agents_still_purges_its_ephemeral_session ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 994 filtered out; finished in 1.57s
+

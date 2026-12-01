@@ -1,0 +1,19 @@
+=== AFTER-SERVER 09:15:40
+test server::ephemeral_restart_tests::a_client_that_leaves_still_purges_its_ephemeral_session ... ok
+test server::ephemeral_restart_tests::a_restart_that_closes_its_connection_leaves_an_ephemeral_turn_running ... ok
+test server::ephemeral_restart_tests::a_shutdown_that_ends_agents_still_purges_its_ephemeral_session ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 994 filtered out; finished in 1.68s
+=== AFTER 09:15:46
+test an_ephemeral_run_mid_turn_gets_its_reply_across_a_daemon_restart ... ok
+test cli_daemon_restart_reattaches_an_active_turn ... ok
+test restarts_under_live_ephemeral_runs_cut_no_turn ... duress: 20 restarts, 60 turns in flight, 0 cut, 0 sessions left behind
+test streaming_send_and_active_wait_return_one_reply_across_restart ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 28 filtered out; finished in 57.32s
+=== BEFORE-SERVER 09:20:52
+test server::ephemeral_restart_tests::a_client_that_leaves_still_purges_its_ephemeral_session ... ok
+test server::ephemeral_restart_tests::a_restart_that_closes_its_connection_leaves_an_ephemeral_turn_running ... FAILED
+test server::ephemeral_restart_tests::a_shutdown_that_ends_agents_still_purges_its_ephemeral_session ... ok
+thread 'server::ephemeral_restart_tests::a_restart_that_closes_its_connection_leaves_an_ephemeral_turn_running' (860272) panicked at crates/acpmux/src/server/ephemeral_restart_tests.rs:120:5:
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 994 filtered out; finished in 1.61s
+=== BEFORE 09:26:04
+=== DONE 09:29:03

@@ -1,0 +1,32 @@
+test server::ephemeral_restart_tests::a_client_that_leaves_still_purges_its_ephemeral_session ... FAILED
+test server::ephemeral_restart_tests::a_restart_that_closes_its_connection_leaves_an_ephemeral_turn_running ... FAILED
+test server::ephemeral_restart_tests::a_shutdown_that_ends_agents_still_purges_its_ephemeral_session ... FAILED
+test server::latency_gauges_tests::an_attach_is_a_sample_and_a_record_is_timed_to_its_last_connection ... FAILED
+
+failures:
+
+--
+thread 'server::ephemeral_restart_tests::a_client_that_leaves_still_purges_its_ephemeral_session' (792223) panicked at crates/acpmux/src/server/ephemeral_restart_tests.rs:22:73:
+create private store /tmp/.tmpSiQD6i/sessions: /tmp/.tmpSiQD6i is a non-sticky writable ancestor of the state directory
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+--
+thread 'server::ephemeral_restart_tests::a_restart_that_closes_its_connection_leaves_an_ephemeral_turn_running' (792229) panicked at crates/acpmux/src/server/ephemeral_restart_tests.rs:22:73:
+create private store /tmp/.tmpvgNkFH/sessions: /tmp/.tmpvgNkFH is a non-sticky writable ancestor of the state directory
+
+---- server::ephemeral_restart_tests::a_shutdown_that_ends_agents_still_purges_its_ephemeral_session stdout ----
+--
+thread 'server::ephemeral_restart_tests::a_shutdown_that_ends_agents_still_purges_its_ephemeral_session' (792232) panicked at crates/acpmux/src/server/ephemeral_restart_tests.rs:22:73:
+create private store /tmp/.tmpKPqXnR/sessions: /tmp/.tmpKPqXnR is a non-sticky writable ancestor of the state directory
+
+---- server::latency_gauges_tests::an_attach_is_a_sample_and_a_record_is_timed_to_its_last_connection stdout ----
+--
+thread 'server::latency_gauges_tests::an_attach_is_a_sample_and_a_record_is_timed_to_its_last_connection' (792235) panicked at crates/acpmux/src/server/latency_gauges_tests.rs:19:54:
+called `Result::unwrap()` on an `Err` value: create private store /tmp/.tmpIg0ELx/sessions
+
+Caused by:
+--
+test result: FAILED. 0 passed; 4 failed; 0 ignored; 0 measured; 993 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p acpmux --lib`
+=== DONE
