@@ -298,6 +298,9 @@ jobs:
       CI_CACHE_R2_ACCESS_KEY_ID: ${{ github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_ACCESS_KEY_ID || '' }}
       CI_CACHE_R2_SECRET_ACCESS_KEY: ${{ github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_SECRET_ACCESS_KEY || '' }}
       CI_CACHE_R2_ACCOUNT_ID: ${{ github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_ACCOUNT_ID || '' }}
+      CI_READ_POOL_TOKEN_1: ${{ secrets.CI_READ_POOL_TOKEN_1 }}
+      CI_READ_POOL_TOKEN_2: ${{ secrets.CI_READ_POOL_TOKEN_2 }}
+      CI_READ_POOL_TOKEN_3: ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     with:
       version: 0.0.0-r2.sha-${{ github.event.pull_request.head.sha || github.sha }}
       # A pull request head builds the head itself, never the merge ref (PR_HEAD_FAST_LANE).
@@ -346,6 +349,9 @@ jobs:
       CI_CACHE_R2_ACCESS_KEY_ID: ${{ github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_ACCESS_KEY_ID || '' }}
       CI_CACHE_R2_SECRET_ACCESS_KEY: ${{ github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_SECRET_ACCESS_KEY || '' }}
       CI_CACHE_R2_ACCOUNT_ID: ${{ github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_ACCOUNT_ID || '' }}
+      CI_READ_POOL_TOKEN_1: ${{ secrets.CI_READ_POOL_TOKEN_1 }}
+      CI_READ_POOL_TOKEN_2: ${{ secrets.CI_READ_POOL_TOKEN_2 }}
+      CI_READ_POOL_TOKEN_3: ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     with:
       version: 0.0.0-r2.sha-${{ github.event.pull_request.head.sha || github.sha }}
       # A pull request head builds the head itself, never the merge ref (PR_HEAD_FAST_LANE).

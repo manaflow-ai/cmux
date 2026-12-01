@@ -115,6 +115,8 @@ env:
   CI_OWNED_HEAD_REPOS: '["manaflow-ai/cmux", "teamleaderleo/cmux"]'
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # The gh shim's read spill off the 5,000/h GITHUB_TOKEN hour (scripts/ci/api_call_log/gh). Never on pull_request_target.
+  CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
 
 concurrency:
   # Adding dev-build gets its own group, so a later label event cannot replace
@@ -1451,6 +1453,10 @@ jobs:
       web: ${{ needs.changes.outputs.web }}
       macos: ${{ needs.changes.outputs.macos }}
       agent_session_web: ${{ needs.changes.outputs.agent_session_web }}
+    secrets:
+      CI_READ_POOL_TOKEN_1: ${{ secrets.CI_READ_POOL_TOKEN_1 }}
+      CI_READ_POOL_TOKEN_2: ${{ secrets.CI_READ_POOL_TOKEN_2 }}
+      CI_READ_POOL_TOKEN_3: ${{ secrets.CI_READ_POOL_TOKEN_3 }}
 
   # macOS compile admission starts as soon as `changes` and the static stage
   # pass, beside the fast Linux-only jobs instead of behind them. Over 75 gated
@@ -1544,6 +1550,10 @@ jobs:
       owned_head_repos: ${{ needs.changes.outputs.owned_head_repos }}
       pr_side_runner: ${{ contains(needs.changes.outputs.macos_pr_light_side_jobs, ' swift-package ') && needs.changes.outputs.macos_pr_light_side_runner || needs.changes.outputs.macos_pr_side_runner }}
       pr_gui_runner: ${{ needs.changes.outputs.macos_pr_gui_runner }}
+    secrets:
+      CI_READ_POOL_TOKEN_1: ${{ secrets.CI_READ_POOL_TOKEN_1 }}
+      CI_READ_POOL_TOKEN_2: ${{ secrets.CI_READ_POOL_TOKEN_2 }}
+      CI_READ_POOL_TOKEN_3: ${{ secrets.CI_READ_POOL_TOKEN_3 }}
   linux-preflight:
     name: linux-preflight
     # Retain the Linux verdict in the required final statuses. It no longer

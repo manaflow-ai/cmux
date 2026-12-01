@@ -41,6 +41,10 @@ jobs:
       include_windows: false
       target_set: macos
       darwin_builder: mac
+    secrets:
+      CI_READ_POOL_TOKEN_1: ${{ secrets.CI_READ_POOL_TOKEN_1 }}
+      CI_READ_POOL_TOKEN_2: ${{ secrets.CI_READ_POOL_TOKEN_2 }}
+      CI_READ_POOL_TOKEN_3: ${{ secrets.CI_READ_POOL_TOKEN_3 }}
 
   linux-build:
     name: build on Linux and compare (no Apple SDK)
