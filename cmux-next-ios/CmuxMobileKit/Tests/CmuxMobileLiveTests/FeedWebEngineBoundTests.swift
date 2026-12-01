@@ -241,7 +241,10 @@ import UIKit
     @Test func anAccessibilityWalkOfEveryRowMakesNoWebViews() async {
         let n = 48
         await Self.withRig(rows: n, "ax-walk") { rig in
-            // From a Feed whose rows on screen all hold theirs: a row still taking one is not the walk making one.
+            // The rows on screen have painted and taken their own heights (the measured ones too, which this PR
+            // applies at rest), then the Feed rests with every row on screen holding its own: no row comes on screen
+            // during the walk because a row above it changed height (that row would rightly take a web view).
+            await Self.idle(rig.window, seconds: 0.3)
             let rested = await Self.restingWithRowsShown(rig)
             Self.renderer.resetPeak()
             let before = Self.renderer.census
