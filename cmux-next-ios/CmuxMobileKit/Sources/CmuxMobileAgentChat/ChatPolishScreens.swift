@@ -165,8 +165,6 @@ struct SessionInfoScreen: View {
                 Text(actionError).foregroundStyle(Color.cmuxMobileDanger)
             } else if case .failed(let message) = permissions {
                 Text(message)
-            } else {
-                Text("Allow for This Chat is given on the Mac. Revoke it here and the agent asks again before each change.")
             }
         }
         .tint(.primary)
@@ -254,8 +252,7 @@ struct EventInspectorScreen: View {
                 EventInspectorList(memo: memo, journal: journal, copied: $copied)
                     .onChange(of: filter, initial: true) { memo.setQuery(filter, journal: journal) }
             } else {
-                ContentUnavailableView("No events for this chat", systemImage: "list.bullet.rectangle",
-                                       description: Text("This chat's records don't come from a Mac."))
+                ContentUnavailableView("No events for this chat", systemImage: "list.bullet.rectangle")
             }
         }
         .searchable(text: $filter, prompt: "Filter")
@@ -320,8 +317,7 @@ struct EventInspectorList: View {
             }
             .overlay {
                 if total == 0 {
-                    ContentUnavailableView("No events yet", systemImage: "list.bullet.rectangle",
-                                           description: Text("Records from the Mac show here as they arrive."))
+                    ContentUnavailableView("No events yet", systemImage: "list.bullet.rectangle")
                 }
             }
             // Away from the top the list holds still: new records wait behind the pill (a

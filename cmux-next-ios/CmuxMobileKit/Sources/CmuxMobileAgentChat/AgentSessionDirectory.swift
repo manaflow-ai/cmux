@@ -215,7 +215,7 @@ public struct AgentChatDestinationView: View {
             .onAppear { loadingWords.update(down: true) }
             .onDisappear { loadingWords.update(down: false) }
         } else {
-            ContentUnavailableView("Tab closed", systemImage: "sparkle", description: Text("This agent tab is no longer open."))
+            ContentUnavailableView("Tab closed", systemImage: "sparkle")
         }
     }
 

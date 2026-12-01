@@ -210,8 +210,6 @@ struct CloudChatsConnectMac: View {
     var body: some View {
         ContentUnavailableView {
             Label("Connect your Mac", systemImage: "desktopcomputer")
-        } description: {
-            Text("Cloud chats open through a Mac signed in to this account.")
         } actions: {
             PrimaryCapsule("Connect a Mac", size: .inline, action: connect)
                 .accessibilityIdentifier("cloudChats.connectMac")
@@ -395,8 +393,7 @@ private struct CloudMachineChatsScreen: View {
             } else if let relay, relay.hub.isReady,
                       CloudChatList.preferredUnavailable(preferredSession, sessions: relay.hub.sessions,
                                                          listWhole: relay.hub.listWhole, opened: openedPreferred) {
-                ContentUnavailableView("Chat unavailable", systemImage: "bubble.left",
-                                       description: Text("This chat is no longer listed on this Cloud machine."))
+                ContentUnavailableView("Chat unavailable", systemImage: "bubble.left")
             } else if page == nil, relay?.hub.isReady != true, let cause = failure ?? retryingCause {
                 if autoRetry.isQuietLineShown || timedOut {
                     // A short failure keeps the wait (`autoRetry` connects again); a full
@@ -723,8 +720,7 @@ struct CloudMachineChatsList: View {
             .disabled(!item.openable)
             .accessibilityIdentifier("cloudChats.row.\(item.id)")
         } empty: {
-            ContentUnavailableView("No chats", systemImage: "bubble.left",
-                                   description: Text("Tap New Chat to start one on this Cloud machine."))
+            ContentUnavailableView("No chats", systemImage: "bubble.left")
         }
         .pagedIdentifier("cloudChats.list")
         .pagedProbe(probe)

@@ -24,7 +24,6 @@ struct GitHubSignInGallery: View {
                         .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
                         .listRowBackground(Color.clear)
                 }
-                Text(verbatim: "Tap New Chat to start one on this Cloud machine.").foregroundStyle(.secondary)
             }
             .navigationTitle(Text(verbatim: "cloud-dev-1"))
             .navigationBarTitleDisplayMode(.inline)
