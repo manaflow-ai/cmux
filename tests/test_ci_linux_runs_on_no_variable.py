@@ -50,8 +50,6 @@ REMAINING: dict[str, int] = {
     # A pull_request_target control-plane job that needs a VM destroyed after one job: main's literal Blacksmith
     # label fails tests/test_ci_same_repo_linux_owned_first.py here, and cmux-linux is persistent.
     "language-boundaries.yml": 1,
-    # mac-fallback: CI_SWIFT_MAC_FALLBACK_STEP puts it on cmux-linux, else the macOS 15 pool.
-    "swift-linux-packages.yml": 1,
 }
 
 

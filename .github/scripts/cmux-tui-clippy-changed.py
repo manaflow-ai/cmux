@@ -1247,8 +1247,8 @@ def base_red_outside(selected: list[str], changed: set[str], reds: dict[str, dic
                      dependents: dict[str, set[str]]) -> list[str]:
     """The base reds this change neither touches nor selects. A `-p` run never builds them; a seeded `--workspace`
     run (seeded_scope) does, since the base moved them after the seed, and cargo caches no failed unit, so it
-    rechecks each and fails on the base's red: the cmux-vmd red of 16:16-18:18Z 2026-11-30 (#68156) failed
-    cmux-next-fast-gates.yml compile jobs on changes that never reached cmux-vmd (job 142022365354, 838 s). They are
+    rechecks each and fails on the base's red: the base red of 16:16-18:18Z 2026-11-30 (#68156) failed
+    cmux-next-fast-gates.yml compile jobs on changes that never reached that crate (job 142022365354, 838 s). They are
     left out with `--exclude` like a selected base red."""
     return sorted(base_red_reach(changed, reds, dependents) - set(selected))
 
