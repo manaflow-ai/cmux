@@ -255,6 +255,32 @@ function publishTeam(next: ActiveTeamTag | undefined): void {
   for (const listener of listeners) listener();
 }
 
+/// The account's teams as the team menu lists them (the reply's `teams`), the active one marked (the reply's `team`,
+/// by id where it names one, else by name): the composer's Cloud options pick a team from these. Kept only in memory.
+export type CloudTeamRow = { id: string; name: string; personal: boolean; active: boolean };
+let accountTeams: readonly CloudTeamRow[] = [];
+
+/// The reply's `teams` as rows, the active one marked; none for a reply without a list.
+export function cloudTeamsFromReply(team: unknown, teams: unknown): CloudTeamRow[] {
+  if (!Array.isArray(teams)) return [];
+  const active = (team ?? {}) as { id?: unknown; name?: unknown };
+  const activeId = typeof active.id === "string" && active.id ? active.id : undefined;
+  const activeName = typeof active.name === "string" ? active.name.trim() : undefined;
+  return teams.flatMap((row) => {
+    const { id, name, personal } = (row ?? {}) as { id?: unknown; name?: unknown; personal?: unknown };
+    if (typeof id !== "string" || !id || typeof name !== "string" || !name.trim()) return [];
+    const trimmed = name.trim();
+    const isActive = activeId ? id === activeId : activeName !== undefined && trimmed === activeName;
+    return [{ id, name: trimmed, personal: personal === true, active: isActive }];
+  });
+}
+
+function publishTeams(next: readonly CloudTeamRow[]): void {
+  if (JSON.stringify(next) === JSON.stringify(accountTeams)) return;
+  accountTeams = next;
+  for (const listener of listeners) listener();
+}
+
 /// The account's Cloud plan as the reply's `plan` says it (cloudPlans.ts): `unknown` until a reply names one, after
 /// a refused read, and for an older app's reply. Kept only in memory, from this page's own reply.
 const UNKNOWN_PLAN: CloudPlanView = { state: "unknown", id: null, maxSize: null };
@@ -319,6 +345,7 @@ function readList(call: Call, fresh: boolean): Promise<CloudPlanView> {
         publishAccount(signedIn);
         const answer = reply as { team?: unknown; teams?: unknown } | null | undefined;
         publishTeam(signedIn ? activeTeamFromReply(answer?.team, answer?.teams) : undefined);
+        publishTeams(signedIn ? cloudTeamsFromReply(answer?.team, answer?.teams) : []);
         publishPlan(plan);
         publishLastSeen(cloudLastSeenFromReply(reply));
         publish(list);
@@ -333,6 +360,7 @@ function readList(call: Call, fresh: boolean): Promise<CloudPlanView> {
         keepSignedIn(undefined);
         publishAccount(undefined);
         publishTeam(undefined);
+        publishTeams([]);
         publishPlan(UNKNOWN_PLAN);
         publishLastSeen(undefined);
         publish([]);
@@ -566,6 +594,17 @@ export function resetPlanRereadForTest(schedule: PlanRereadSchedule = timerSched
   planRereadDelays = PLAN_REREAD_MS;
   planRereadSteady = PLAN_REREAD_STEADY_MS;
   planRereadSchedule = schedule;
+}
+
+const teamsSnapshot = () => accountTeams;
+/// The account's teams as last read, the active one marked (the composer's Cloud options).
+export function useCloudTeams(): readonly CloudTeamRow[] {
+  return useSyncExternalStore(subscribe, teamsSnapshot, teamsSnapshot);
+}
+
+/// Tests: the team list as if the app's reply named it.
+export function setCloudTeamsForTest(next: readonly CloudTeamRow[]): void {
+  publishTeams(next);
 }
 
 /// Tests: the team as if the app's reply named it.
