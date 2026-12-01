@@ -24,6 +24,8 @@ enum StepViewCensus {
         var stills: [ObjectIdentifier: Int] = [:]
         /// Each layer display of a megapixel or more: who it is, where, and the time inside it.
         var big: [String] = []
+        /// Layouts at an unchanged size of SwiftUI hosting and glass views, by the classes of the two views above them.
+        var stillChains: [String: Int] = [:]
         var classes: [ObjectIdentifier: AnyClass] = [:]
     }
 
@@ -63,9 +65,23 @@ enum StepViewCensus {
         logger.debug("\(kind, privacy: .public) step=\(step, privacy: .public) census_layout ms=0.000 n=\(layouts, privacy: .public) top=\(layoutTop, privacy: .public)")
         logger.debug("\(kind, privacy: .public) step=\(step, privacy: .public) census_resize ms=0.000 n=\(resizes, privacy: .public) top=\(resizeTop, privacy: .public)")
         let big = t.big.prefix(6).joined(separator: "|")
+        let chains = t.stillChains.sorted { $0.value > $1.value }.prefix(14).map { "\($0.key):\($0.value)" }.joined(separator: ",")
+        if !chains.isEmpty { logger.debug("\(kind, privacy: .public) step=\(step, privacy: .public) census_still_chain ms=0.000 top=\(chains, privacy: .public)") }
         if !big.isEmpty { logger.debug("\(kind, privacy: .public) step=\(step, privacy: .public) census_bigdraw ms=0.000 n=\(t.big.count, privacy: .public) draws=\(big, privacy: .public)") }
         logger.debug("\(kind, privacy: .public) step=\(step, privacy: .public) census_still ms=0.000 n=\(stills, privacy: .public) top=\(stillTop, privacy: .public)")
         logger.debug("\(kind, privacy: .public) step=\(step, privacy: .public) census_display ms=0.000 n=\(displays, privacy: .public) kpx=\(kpx, privacy: .public) us=\(displayUs, privacy: .public) top=\(shown, privacy: .public)")
+    }
+
+    /// A view's class and the classes of the two views above it, `Class<Super<Super`.
+    @MainActor private static func chain(of view: NSView) -> String {
+        func bare(_ object: AnyObject) -> String {
+            let full = NSStringFromClass(object_getClass(object) ?? NSObject.self)
+            return String((full.split(separator: ".").last.map(String.init) ?? full).prefix(40))
+        }
+        var names = [bare(view)]
+        var up = view.superview
+        while let next = up, names.count < 3 { names.append(bare(next)); up = next.superview }
+        return names.joined(separator: "<")
     }
 
     /// A big draw's owner: its class, the classes of three views above it, its frame in the window, hidden, alpha.
@@ -110,7 +126,13 @@ enum StepViewCensus {
                     if let v = view as? NSView {
                         let size = MainActor.assumeIsolated { v.bounds.size } // main-proof: checked above
                         let instance = ObjectIdentifier(v)
-                        if lastLaidOut[instance] == size { tally.stills[id, default: 0] += 1 }
+                        if lastLaidOut[instance] == size {
+                            tally.stills[id, default: 0] += 1
+                            let name = NSStringFromClass(object_getClass(v) ?? NSView.self)
+                            if name.contains("Hosting") || name.contains("Glass") {
+                                tally.stillChains[MainActor.assumeIsolated { chain(of: v) }, default: 0] += 1 // main-proof: checked above
+                            }
+                        }
                         lastLaidOut[instance] = size
                     }
                 }
