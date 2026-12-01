@@ -238,7 +238,6 @@ pub fn brain_environment(
     // socket from the home); shared: the brain never shuts it down.
     put("ACPMUX_HOME", config.home.join("acpmux").display().to_string());
     put("OPTCHAT_ACPMUX_SHARED", "1".into());
-    put("ACPMUX_LOCAL_ROUTER", "1".into());
     put("ACPMUX_SECRET_TOOLS", "1".into());
     put("OPTCHAT_CHIEF_PARTICIPANT", chief.to_owned());
     // Lawrence 2026-10-13: Chiefs act on their own; the loop guard stops loops.
@@ -800,7 +799,7 @@ impl Supervisor {
             slot.handled();
         }
         if slot.kept() != before {
-            mux.control_clients.notify_client_presence();
+            mux.clients.notify_client_presence();
         }
     }
 
@@ -1526,37 +1525,5 @@ mod lock_probe_tests {
 }
 
 #[cfg(test)]
-mod brain_environment_tests {
-    use super::*;
-
-    fn config() -> BrainsConfig {
-        BrainsConfig {
-            executable: PathBuf::new(),
-            home: PathBuf::from("/tmp/chief-home"),
-            app: AppValues::default(),
-        }
-    }
-
-    /// A named Chief's brain (and the Chief acpmux it shares) starts from an empty environment:
-    /// the owner's build space must reach it, or a dev build's Chief talks to nightly's backend.
-    #[test]
-    fn a_named_chief_brain_keeps_the_owners_build_space() {
-        let inherited = |key: &str| (key == "CMUX_BUILD_SPACE").then(|| "dev:my-tag".to_owned());
-        let env = brain_environment(&config(), "c1", None, &inherited);
-        assert_eq!(env.get("CMUX_BUILD_SPACE").map(String::as_str), Some("dev:my-tag"));
-    }
-
-    /// An owner refused a space (`unusable`): the brain keeps the refusal, never drops to nightly.
-    #[test]
-    fn an_unusable_build_space_reaches_the_brain_as_is() {
-        let inherited = |key: &str| (key == "CMUX_BUILD_SPACE").then(|| "unusable".to_owned());
-        let env = brain_environment(&config(), "c1", None, &inherited);
-        assert_eq!(env.get("CMUX_BUILD_SPACE").map(String::as_str), Some("unusable"));
-    }
-
-    #[test]
-    fn a_nightly_owners_brain_gets_no_build_space() {
-        let env = brain_environment(&config(), "c1", None, &|_| None);
-        assert!(!env.contains_key("CMUX_BUILD_SPACE"));
-    }
-}
+#[path = "chief_brains_brain_environment_tests.rs"]
+mod brain_environment_tests;
