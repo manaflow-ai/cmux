@@ -8,7 +8,7 @@ const MIN: u64 = 60_000;
 const DAY: u64 = 1_794_096_000_000;
 
 fn rec(seq: u64, at: u64, kind: &str, msg: Value) -> EventRecord {
-    EventRecord { seq, at, dir: "mux".into(), kind: kind.into(), msg, host_seq: None }
+    EventRecord { seq, at, dir: "mux".into(), kind: kind.into(), msg, ..Default::default() }
 }
 
 fn status(seq: u64, at: u64, s: &str) -> EventRecord {
