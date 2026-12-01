@@ -113,8 +113,15 @@ jobs:
           ROUTE_TOKEN: ${{ steps.route-token.outputs.token }}
         run: |
           set -euo pipefail
-          newest="$(gh api "repos/$GH_REPO/actions/artifacts?name=macos-pool-load&per_page=20" \
-            --jq '[.artifacts[] | select(.expired | not) | select(.workflow_run.head_branch == "main") | .created_at] | max // ""')"
+          # An unread snapshot age is not a stale sweep. When the workflow token's hour is spent the read fails past
+          # GH_BUDGET_WAIT_MAX_SECONDS; failing here marked 36 of 69 runs red in a day, each green on the rerun after
+          # the reset. Warn and let the next tick (15 min) read it.
+          if ! newest="$(gh api "repos/$GH_REPO/actions/artifacts?name=macos-pool-load&per_page=20" \
+            --jq '[.artifacts[] | select(.expired | not) | select(.workflow_run.head_branch == "main") | .created_at] | max // ""')"; then
+            echo "::warning::Janitor snapshot unread: the artifact listing failed (most often the workflow token's hourly API budget); the next tick reads it again"
+            echo "- Janitor snapshot unread: the artifact listing failed; the next tick reads it again" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           age=999999
           if [ -n "$newest" ]; then
             age=$(( $(date -u +%s) - $(date -u -d "$newest" +%s) ))
