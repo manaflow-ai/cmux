@@ -555,6 +555,67 @@ fn a_freestyle_vm_with_room_beats_a_less_loaded_gcp_vm() {
     assert_eq!((&v["pick"], &v["tier"]["index"]), (&json!("owned"), &json!(3)), "{v:#}");
 }
 
+/// The registry's list as it reads on 2026-12-01: dedicated providers first (cherry, scaleway,
+/// ovh, hetzner-robot, each declared by a machine's `provider`), then freestyle, gcp, named hosts.
+fn owned_first() -> Value {
+    let lanes = json!({"rank": 1, "build": false, "free_gb_floor": 20, "reserved_gb": 4,
+        "per_lane_gb": 4, "disk_per_lane_gb": 5, "max_lanes": 8});
+    json!({
+        "lane_place": {"placement_preference":
+            ["cherry", "scaleway", "ovh", "hetzner-robot", "freestyle", "gcp", "named"]},
+        "machines": {
+            "gcp-lane-9": {"agent_vm": true, "lanes": lanes},
+            "ovh-a": {"provider": "ovh", "lanes": lanes},
+            "hetzner-a": {"provider": "hetzner-robot", "lanes": lanes},
+            "cherry-a": {"provider": "cherry", "lanes": lanes},
+            "named": {"lanes": lanes}
+        }
+    })
+}
+
+/// Leo, 2026-12-01: "use our other servers". Before, the dedicated providers were unknown to
+/// `tier`, so the whole list read as malformed and an idle GCP VM won on room over an owned host
+/// with room (lane-place's router step and `--machine auto` both take this order).
+#[test]
+fn an_owned_host_with_room_beats_an_idle_gcp_vm() {
+    let cands = [
+        c("gcp-lane-9", health(60.0, 32, 0.0, 400.0, 0)),
+        c("ovh-a", health(12.0, 8, 4.0, 200.0, 3)),
+    ];
+    let v = place(&cands, Some(&owned_first()), Work::Agent);
+    assert_eq!(v["pick"], "ovh-a", "{v:#}");
+    assert_eq!(v["tier"], json!({"index": 1, "of": "cherry"}), "{v:#}");
+    assert_eq!(host(&v, "gcp-lane-9")["tier"], json!({"index": 6, "of": "gcp"}), "{v:#}");
+    // Every dedicated host shares the best dedicated tier: room decides among them, not the
+    // list's order (lane-place's placement_tiers).
+    let cands = [
+        c("cherry-a", health(12.0, 8, 4.0, 200.0, 3)),
+        c("hetzner-a", health(60.0, 32, 0.0, 400.0, 0)),
+        c("gcp-lane-9", health(60.0, 32, 0.0, 400.0, 0)),
+    ];
+    let v = place(&cands, Some(&owned_first()), Work::Agent);
+    assert_eq!(v["pick"], "hetzner-a", "{v:#}");
+    assert_eq!(host(&v, "cherry-a")["tier"]["index"], 1, "{v:#}");
+    // A named host keeps its own place in the list.
+    let v = place(&[c("named", health(12.0, 8, 4.0, 200.0, 3))], Some(&owned_first()), Work::Agent);
+    assert_eq!(v["tier"], json!({"index": 7, "of": "named"}), "{v:#}");
+    // A full owned host has no tier, so the GCP VM with room takes the lane.
+    let cands = [
+        c("gcp-lane-9", health(12.0, 8, 4.0, 200.0, 3)),
+        c("ovh-a", health(60.0, 32, 0.0, 400.0, 8)),
+    ];
+    let v = place(&cands, Some(&owned_first()), Work::Agent);
+    assert_eq!((&v["pick"], &v["overloaded"]), (&json!("gcp-lane-9"), &json!(false)), "{v:#}");
+    // An entry that is neither a provider nor a machine still voids the list, as lane-place refuses it.
+    let mut bad = owned_first();
+    bad["lane_place"]["placement_preference"] = json!(["ovh", "nowhere"]);
+    let cands = [
+        c("gcp-lane-9", health(60.0, 32, 0.0, 400.0, 0)),
+        c("ovh-a", health(12.0, 8, 4.0, 200.0, 3)),
+    ];
+    assert_eq!(place(&cands, Some(&bad), Work::Agent)["pick"], "gcp-lane-9");
+}
+
 #[test]
 fn a_full_freestyle_vm_loses_to_a_gcp_vm_with_room() {
     // fs-vm is at its lane cap: no room, so no tier, and the gcp VM with room takes it.

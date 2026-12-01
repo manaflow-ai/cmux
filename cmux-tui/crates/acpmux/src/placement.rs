@@ -776,14 +776,36 @@ fn tier(registry: Option<&Value>, name: &str) -> Option<(usize, String)> {
     let order = registry.pointer("/lane_place/placement_preference")?.as_array()?;
     let order: Vec<&str> = order.iter().map(Value::as_str).collect::<Option<_>>()?;
     let distinct = order.iter().enumerate().all(|(i, p)| order.iter().take(i).all(|q| q != p));
-    let known = order.iter().all(|p| PROVIDERS.contains(p) || machines.contains_key(*p));
+    // Any provider a machine declares names a tier too, as lane-place's `placement_tiers` reads
+    // it: the list leads with cherry, scaleway, ovh and hetzner-robot, and before this only
+    // freestyle and gcp counted, so the whole list read as malformed, no host got a tier, and
+    // the most room won: a GCP lane VM ahead of owned hosts with room (2026-12-01).
+    let declared =
+        |p: &str| machines.values().any(|m| m.get("provider").and_then(Value::as_str) == Some(p));
+    let known =
+        order.iter().all(|p| PROVIDERS.contains(p) || machines.contains_key(*p) || declared(p));
     if !distinct || !known {
         return None;
     }
     let want = canonical(name);
     let (key, m) = machines.iter().find(|(n, m)| machine_names(n, m).contains(&want))?;
     let place = |want: &str| order.iter().enumerate().find(|(_, o)| **o == want);
-    let (at, of) = place(key).or_else(|| place(provider(key, m)?))?;
+    if let Some((at, of)) = place(key) {
+        return Some((at, (*of).to_owned()));
+    }
+    let own = provider(key, m)?;
+    // Dedicated, flat-paid hardware (a declared provider that is not an hourly cloud nor a
+    // machine's name) shares the best tier listed for any of them, as lane-place does: room
+    // and load pick among cherry, scaleway, ovh and hetzner-robot, not the list's order.
+    let dedicated = |p: &str| !PROVIDERS.contains(&p) && !machines.contains_key(p) && declared(p);
+    if dedicated(own) {
+        return order
+            .iter()
+            .enumerate()
+            .find(|(_, p)| dedicated(p))
+            .map(|(at, of)| (at, (*of).to_owned()));
+    }
+    let (at, of) = place(own)?;
     Some((at, (*of).to_owned()))
 }
 
