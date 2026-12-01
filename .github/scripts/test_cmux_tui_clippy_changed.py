@@ -1465,5 +1465,24 @@ class SeedSelectionTest(unittest.TestCase):
         self.assertEqual(seen, [["cargo", "clippy", "--locked", "--keep-going", "-p", "app", "-p", "core",
                                  "--all-targets"]])
 
+    def test_names_the_workspace_hack_as_a_seeded_pull_request_does(self) -> None:
+        seen: list[list[str]] = []
+        original = MODULE.run_clippy
+
+        def fake(command, cwd, repo, text=None, hidden=frozenset()):
+            seen.append(command)
+            return MODULE.ClippyRun(0, [], None, [], 0, 0)
+
+        MODULE.run_clippy = fake
+        try:
+            MODULE.seed_selection(Path("/r"), "core", {"crates/core": "core", "crates/app": "app",
+                                                       "crates/hack": MODULE.HACK}, {"core": {"app"}},
+                                  ["--all-targets"], frozenset())
+        finally:
+            MODULE.run_clippy = original
+        self.assertEqual(seen, [["cargo", "clippy", "--locked", "--keep-going", "-p", "app", "-p", "core",
+                                 "-p", MODULE.HACK, "--all-targets"]])
+
+
 if __name__ == "__main__":
     unittest.main()
