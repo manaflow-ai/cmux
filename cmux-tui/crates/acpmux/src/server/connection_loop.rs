@@ -131,6 +131,8 @@ pub(super) async fn serve_connection_from(
     // A peer daemon's link mirrors the list and reads it again only when it links again: its
     // list notices are never left out (`outbound.rs`). Named again at its `initialize`.
     conn.out.describe(format!("{} {}", origin_usage_key(origin), conn.id), origin != Origin::Peer);
+    // A phone or browser reads over the network: a slow link is never cut as a stalled reader.
+    conn.out.set_network(origin.web_class());
     tracing::debug!(conn = %conn.id, "client connected");
 
     let mut fan = fanout::start(hub.clone(), conn.clone(), flushes);

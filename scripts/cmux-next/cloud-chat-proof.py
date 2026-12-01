@@ -121,8 +121,6 @@ CACHE_CLAUDE_LOGIN = args.cache_claude_login and claude_chat(args.agent)
 # --model-stub: a made-up login (no real credential exists); the stub checks it reached the agent process.
 CLAUDE_TOKEN = ((proof_model_stub.claude_login() if args.model_stub else claude_login_cache.token_from(os.environ))
                 if CACHE_CLAUDE_LOGIN else "")
-if args.model_stub and args.empty_folder:
-    parser.error("--model-stub plays the browser and folder-read turn; --empty-folder's this_folder turn is not scripted")
 if CACHE_CLAUDE_LOGIN and not claude_login_cache.valid(CLAUDE_TOKEN):
     parser.error(f"--cache-claude-login needs {claude_login_cache.TOKEN_ENV} set to a `claude setup-token` login")
 if args.empty_folder and args.from_folder:
@@ -173,6 +171,8 @@ ENV.pop("CODEX_AUTH_JSON", None)
 CODEX_IMPORT = None
 # A Claude chat's own fresh acpmux home (the app's and this proof's CLI calls), removed in finish() after the quit.
 CLAUDE_ACP_HOME = None
+# --model-stub: the runner's stub the app's daemon checks the made-up Claude login against; stopped in finish().
+CHECK_STUB = None
 # The cached login entries this run stored, removed in finish().
 CACHED_LOGINS: list[str] = []
 # The Claude connections this run added (claude_login_cache.connect), removed in finish().
@@ -429,6 +429,8 @@ def finish(result: str) -> None:
         record("clear codex import", 1 if left else 0, "", ", ".join(left))
         if left and result == "pass":
             result = "fail: codex import left on the runner"
+    if CHECK_STUB is not None and CHECK_STUB.poll() is None:
+        CHECK_STUB.kill()
     if CLAUDE_ACP_HOME:
         # After the quit, as the Codex import's home: the run's acpmux home leaves the runner.
         shutil.rmtree(CLAUDE_ACP_HOME, ignore_errors=True)
@@ -959,6 +961,13 @@ elif not args.cleanup_machine and not args.cleanup_tag and not args.paused_captu
     os.chmod(CLAUDE_ACP_HOME, 0o700)
     ENV["ACPMUX_HOME"] = CLAUDE_ACP_HOME
     launch.extend(["--env", f"ACPMUX_HOME={CLAUDE_ACP_HOME}"])
+    if args.model_stub and CACHE_CLAUDE_LOGIN:
+        # The made-up login's connect check goes to this runner's own stub, not Anthropic (proof_model_stub.py).
+        CHECK_STUB, check_base, why = proof_model_stub.start_check_stub(CLAUDE_ACP_HOME)
+        record("claude token check stub", 0 if CHECK_STUB else 1, check_base, why)
+        if not CHECK_STUB:
+            finish("fail: claude token check stub")
+        launch.extend(["--env", f"{proof_model_stub.CHECK_BASE_ENV}={check_base}"])
 if CONFIG_FILE:
     # Its own cmux.json, as the socket: LaunchServices passes the app only what --env names.
     launch.extend(["--env", f"CMUX_NEXT_CONFIG_FILE={CONFIG_FILE}"])
@@ -1343,8 +1352,10 @@ if args.model_stub:
     if not running:
         kill_titled(stub_machine, args.tag)
         finish("fail: the model stub's machine never reached running")
-    turn_script = proof_model_stub.script(BROWSER_PROOF_URL, BROWSER_PROOF_MARKER,
-                                          FOLDER_PROOF_FILE if FOLDER_PROOF_DIR else None)
+    turn_script = proof_model_stub.script(
+        BROWSER_PROOF_URL, BROWSER_PROOF_MARKER,
+        FOLDER_PROOF_FILE if FOLDER_PROOF_DIR and not args.empty_folder else None,
+        EMPTY_PROOF_FILE if args.empty_folder and FOLDER_PROOF_DIR else None, EMPTY_PROOF_WORD)
     install = proof_model_stub.install_command(claude_chat(args.agent), STUB_NONCE, turn_script)
     code, out_text, err = poll(120, 10, lambda: (lambda r: r if r[0] == 0 and "stub-ready" in parsed(r[1]).get("stdout", "") else None)(
         cmux("cloud", "exec", "--target", f"machine:{stub_machine}", "--command", install, "--json", timeout=120))) \

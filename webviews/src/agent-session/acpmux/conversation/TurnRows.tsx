@@ -163,7 +163,7 @@ function WorkedLabel({ row }: { row: AcpmuxRow }) {
   );
   // workedLine.experiment.ts: a line that says what the turn did and how it came out.
   const outcome = workedOutcomeLabel(t, row, experimentArm(workedLine));
-  if (outcome !== undefined) return outcome;
+  if (outcome) return outcome;
   let label: ReactNode;
   if (row.previous !== undefined || row.durationMs === undefined) label = workedLabel(t, row);
   else {
@@ -172,6 +172,9 @@ function WorkedLabel({ row }: { row: AcpmuxRow }) {
     const after = (work || counts ? "" : workedCallsText(t, row)) + workedMessagesText(t, row);
     label = <TimedLabel text={(time) => t(key, { time }) + after} time={row.durationMs} />;
   }
+  // No time, no call count, nothing named (history paged in mid-turn): never an empty line over a
+  // bare chevron (asks c-f3b471c5d1, c-3868c53401).
+  if (label === "" && !work && !counts) label = t("turn.workedUntimed");
   if (counts && row.previous === undefined)
     return (
       <>
@@ -218,8 +221,12 @@ export function WorkedFor({
       </div>
     );
   return (
+    // The themed button (ui/Button.tsx ghost), not a bare one: the theme's hover and press fill,
+    // radius, border and shadow draw it, as every other control (Leo, 2026-11-29: "well like it just
+    // needs to be the themed interactable thing"). conversation.css keeps the line's type and height.
     <Button
-      bare
+      variant="ghost"
+      size="sm"
       type="button"
       className="cv-worked has-divider is-toggle"
       data-alone={row.workedAlone ? "" : undefined}
@@ -464,7 +471,6 @@ export function TurnFooter({ row }: { row: AcpmuxRow }) {
     fork,
     forkSeq,
     forkAny,
-    tryAnotherApproach,
     retry,
     retryFailed,
     canSendPromptAgain,
@@ -599,6 +605,21 @@ export function TurnFooter({ row }: { row: AcpmuxRow }) {
   const showsCard = failed && !waiting && !row.recovered && !dismissed;
   const promptOnly = row.toolCount === 0 && !text && !copy && !row.turnWork?.length && !row.changedFiles;
   if (!failed && promptOnly && !stoppedWord) return null;
+  // A failed turn that said nothing, whose card went (the chat went on, or its × closed it) and that
+  // offers no Retry, is that turn ended without an answer: no row, not a lone Fork glyph held open in
+  // its own line (Leo, 2026-11-30, ask-8789813421: "EITHER KEEP THE RENDER OR REMOVE THE SPACE IT AND
+  // ITS ICONS WOULDVE TAKEN UP").
+  if (
+    failed &&
+    promptOnly &&
+    !stoppedWord &&
+    !showsCard &&
+    !waiting &&
+    !footerRetry &&
+    !retryModels &&
+    !row.githubConnect
+  )
+    return null;
   // A failure reads as the turn's answer does: its own block above the footer row, never squeezed
   // into it (Codex, Claude desktop). The row is one quiet line under the answer's left edge; it
   // shows on hover or keyboard focus, and always for a failed turn (VirtualTranscript marks the
@@ -681,9 +702,6 @@ export function TurnFooter({ row }: { row: AcpmuxRow }) {
               ) : (
                 <ForkButton onFork={() => undefined} unavailable={t("turn.forkLatestOnly")} />
               ))}
-            {tryAnotherApproach && seq !== undefined && seq === forkSeq && (
-              <TryAnotherApproachButton onTry={() => tryAnotherApproach(seq)} />
-            )}
             {!messages && <PinButton rowId={row.id} />}
             {!messages && timeline.toggle}
             {!messages && text && <ReadAloudButton id={row.id} text={text} />}
@@ -972,40 +990,5 @@ function TurnFailure({
         </Button>
       )}
     </div>
-  );
-}
-
-/// Cloud's Try another approach, labelled. A machine snapshot takes a while, so the button says it
-/// is working; a refused click or a Cloud error says the fork failed (the Fork button's copy) and a
-/// second click tries again.
-function TryAnotherApproachButton({ onTry }: { onTry(): Promise<unknown> }) {
-  const t = useT();
-  const [state, setState] = useState<"idle" | "pending" | "failed">("idle");
-  const label =
-    state === "pending"
-      ? `${t("turn.tryAnotherApproach")}…`
-      : state === "failed"
-        ? t("notice.forkFailed")
-        : t("turn.tryAnotherApproach");
-  return (
-    <Button
-      bare
-      type="button"
-      className="cv-iconbtn cv-iconbtn--compact cv-turn-try-another"
-      aria-label={label}
-      aria-busy={state === "pending"}
-      data-try-state={state}
-      disabled={state === "pending"}
-      onClick={() => {
-        setState("pending");
-        onTry().then(
-          () => setState("idle"),
-          () => setState("failed"),
-        );
-      }}
-    >
-      {state === "failed" && <AlertCircle size={ROW_ICON} />}
-      {label}
-    </Button>
   );
 }

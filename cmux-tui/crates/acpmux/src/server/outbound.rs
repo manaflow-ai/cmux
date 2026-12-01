@@ -311,6 +311,8 @@ struct State {
     ended: bool,
     /// Its list notices may be left out past the bound ([module docs](self)).
     sheds: bool,
+    /// It reads over the network ([`Outbound::set_network`]): never cut by the stall rule.
+    network: bool,
     /// Who reads it, for the log: origin, client name, connection id.
     who: String,
     /// The bulk lane's bytes the transport's channel may hold: [`BULK_WINDOW`], or a peer
@@ -563,7 +565,7 @@ impl Shared {
     /// Whether a reader that would hold `held` is stalled past what it may hold: over its fair
     /// share, or over [`STALLED_SHARE`] while every queue together is past the total bound.
     fn stalled_over(&self, state: &State, held: usize) -> bool {
-        if state.progress_at.elapsed() < self.reader_stall {
+        if state.network || state.progress_at.elapsed() < self.reader_stall {
             return false;
         }
         held > self.fair_share
@@ -717,6 +719,18 @@ impl Outbound {
         let mut state = self.shared.lock();
         state.who = who;
         state.sheds = sheds;
+    }
+
+    /// Marks a queue whose reader is over the network (a phone, a browser, a peer daemon, over the
+    /// WebSocket listener or a relay circuit): the stall rule ([`READER_STALL`]) never cuts it, and
+    /// only its own bound and its list notices' shedding bound what it holds. Its "took nothing
+    /// for 10 s" is a slow link, not a reader that never reads: Leo's iPhone, on its first load of
+    /// the chat list over a relay, was cut at 18 MB and again at 4 MB and never connected
+    /// (cosmic-gray, 2026-11-30 19:40Z and 19:53Z, "ios not connceting right now"). The stall rule
+    /// is for the hundreds of local readers that never read (duress bigchat leg); network readers
+    /// are few.
+    pub(super) fn set_network(&self, network: bool) {
+        self.shared.lock().network = network;
     }
 
     /// Bounds the bulk lane's bytes in the transport's channel at `bytes` (at least one line)
@@ -1020,6 +1034,7 @@ fn start_with(
             overrun: None,
             ended: false,
             sheds: false,
+            network: false,
             who: String::new(),
             window: BULK_WINDOW,
         }),

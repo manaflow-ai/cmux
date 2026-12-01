@@ -377,6 +377,39 @@ async fn a_stalled_reader_over_its_share_ends_with_no_next_line() {
     assert!(pool.load(Ordering::Relaxed) < 2 * FAIR, "the stalled reader's bytes left the total");
 }
 
+/// Leo's iPhone, cosmic-gray 2026-11-30 19:40Z and 19:53Z ("ios not connceting right now"): its
+/// first load of the chat list over a relay held 18 MB, then 4 MB, took nothing for the stall
+/// bound, and was cut both times. A reader over the network is slow, not stuck: past its fair
+/// share and the stall bound, and past the total bound too, it is kept, up to its own bound.
+#[tokio::test]
+async fn a_network_reader_past_its_share_and_the_stall_bound_is_kept() {
+    const FAIR: usize = 8 << 10;
+    const OWN: usize = 1 << 20;
+    const STALL: Duration = Duration::from_millis(200);
+    let scope = cmux_scope::Scope::new("outbound-test");
+    let pool = own_pool();
+    let limits = || Limits { pool, total_bound: FAIR, fair_share: FAIR, reader_stall: STALL };
+    let (t1, _phone_rx) = mpsc::channel(1);
+    let (t2, _local_rx) = mpsc::channel(1);
+    let (phone, _) = start_limited(&scope, None, t1, OWN, limits());
+    let (local, _) = start_limited(&scope, None, t2, OWN, limits());
+    phone.describe("web cmux-ios test".into(), true);
+    phone.set_network(true);
+    for n in 0..(4 * FAIR / 200) {
+        assert!(phone.push(note(n)));
+        assert!(local.push(note(n)));
+    }
+    tokio::time::timeout(STALL * 10, local.closed())
+        .await
+        .expect("a local reader stalled over its share still ends");
+    tokio::time::sleep(STALL * 2).await;
+    for n in 0..10 {
+        assert!(phone.push(note(n)), "a network reader past the stall bound takes more lines");
+    }
+    assert!(!phone.is_closed(), "a network reader is never cut as stalled");
+    assert!(phone.held() > FAIR);
+}
+
 fn list_row(n: usize) -> String {
     row_of(n, 400)
 }

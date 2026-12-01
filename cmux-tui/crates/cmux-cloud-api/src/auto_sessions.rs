@@ -203,10 +203,15 @@ fn failed(failure: &Failure) -> AutoCloudError {
             code.as_deref().unwrap_or_default(),
             message.clone().unwrap_or_default(),
         ),
-        Failure::TimedOut(_)
-        | Failure::Transport(_)
-        | Failure::NoBackend
-        | Failure::PlanRequired { .. } => AutoCloudError::transport(failure.to_string()),
+        // The store answered: a paid plan lifts it, and asking again as it is changes nothing.
+        Failure::PlanRequired { message, .. } => AutoCloudError::http(
+            402,
+            "plan_required",
+            message.clone().unwrap_or_else(|| failure.to_string()),
+        ),
+        Failure::TimedOut(_) | Failure::Transport(_) | Failure::NoBackend => {
+            AutoCloudError::transport(failure.to_string())
+        }
     }
 }
 
@@ -217,5 +222,21 @@ fn chat(id: &str) -> CloudResult<&str> {
         Ok(id)
     } else {
         Err(AutoCloudError::http(400, "invalid_request", "not a chat id"))
+    }
+}
+
+#[cfg(test)]
+mod failure_tests {
+    use super::*;
+
+    #[test]
+    fn a_plan_refusal_is_the_stores_answer_not_a_silent_cloud() {
+        let plan = Failure::PlanRequired { message: None, upgrade_url: None, plan: "pro".into() };
+        let error = failed(&plan);
+        assert_eq!(error.status(), Some(402));
+        assert!(!error.is_transport() && !error.retryable(), "{error}");
+        assert!(error.to_string().contains("pro plan"), "{error}");
+        let silent = failed(&Failure::NoBackend);
+        assert!(silent.is_transport() && silent.to_string().contains("not running"), "{silent}");
     }
 }

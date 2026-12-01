@@ -1192,6 +1192,15 @@ fn env_u64(name: &str, default: u64) -> u64 {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "transport pair matrix bench: timed, run alone in release with --ignored"]
 async fn pair_matrix_ios_mac() {
+    // PAIRMATRIX_TRACE=<filter> (e.g. `cmux_mobile_link=debug`): the link's log on stderr, to see what a slow cell
+    // waited on.
+    if let Ok(filter) = std::env::var("PAIRMATRIX_TRACE") {
+        let _ = tracing_subscriber::fmt()
+            .with_env_filter(tracing_subscriber::EnvFilter::new(filter))
+            .with_writer(std::io::stderr)
+            .with_ansi(false)
+            .try_init();
+    }
     let runs = env_u64("PAIRMATRIX_N", 5);
     let seed_base = env_u64("PAIRMATRIX_SEED_BASE", 0);
     let conditions = env_list("PAIRMATRIX_CONDITIONS", "loss,latency,handoff,sleep,failover,long");
