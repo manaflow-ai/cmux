@@ -2140,8 +2140,6 @@ jobs:
     timeout-minutes: 5
     env:
       GH_HTTP_DEADLINE_S: "240"  # timeout-minutes less 60 s: gh_http never waits past the job (scripts/ci/gh_http.py)
-      # no wait in any step: a reset is up to an hour away and this job has 5 minutes (the cleanup step too)
-      GH_BUDGET_WAIT_MAX_SECONDS: '0'
     permissions:
       actions: read # this run's artifacts and its legs' conclusions
       contents: read # a branch push's current head (BRANCH_BUILD_SUPERSEDED)

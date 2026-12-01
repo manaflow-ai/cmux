@@ -351,7 +351,7 @@ describe("chat perf capture: the window", () => {
     expect(report.frames.first_ms).toBe(16);
     expect(report.long_tasks.count).toBe(1);
     expect(report.long_tasks.source).toBe("long-animation-frame");
-    expect(report.layout_shift).toEqual({ source: "observer", count: 1, sum: 0.2 });
+    expect(report.layout_shift).toEqual({ count: 1, sum: 0.2 });
     expect(report.visibility.changes).toBe(0);
     expect(report.measured).toBe(true);
     // After the window, records cost one check and are not kept.

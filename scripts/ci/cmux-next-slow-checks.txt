@@ -4,6 +4,10 @@
 # It lives here so the workflow stays under GitHub's 512,000-byte workflow file limit
 # (tests/test_ci_workflow_file_size.py).
 
+# Why: hosted#1860: test_base_red_excuse.py runs about 5 min (1218 tests); listed with its group at the
+# end it started a minute before the pool deadline and timed out, so it starts first.
+[base-red-classifier]
+python3 tests/test_base_red_excuse.py
 # Why: note-474
 [script-tests]
 # Why: 2026-11-24-checks-6.md
@@ -20,11 +24,6 @@ python3 scripts/cmux-next/tests/test_hot_apply.py --shard 3/4
 python3 scripts/cmux-next/tests/test_hot_apply.py --shard 4/4
 bash scripts/cmux-next/tests/pin-cmux-tui-run-check.test.sh
 bash scripts/cmux-next/tests/pin-cmux-tui-probe.test.sh
-# Why: hosted#1860: test_base_red_excuse.py runs about 5 min (1218 tests); listed with its group at the
-# end it started a minute before the pool deadline and timed out, so it starts with the first
-# script-test group (they stay first: test_run_checks_concurrently.py; 2026-11-27-checks-timeout-20.md).
-[base-red-classifier]
-python3 tests/test_base_red_excuse.py
 [no-process-scan]
 python3 -I scripts/cmux-next/check-no-process-scan.py "$GITHUB_WORKSPACE"
 [state-roots]

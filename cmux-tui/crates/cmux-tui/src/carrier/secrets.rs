@@ -118,14 +118,6 @@ enum Op {
         token: Option<Zeroizing<String>>,
     },
     UseGithubLogin {},
-    /// The lifecycle's carry, forget or nothing (`github_login_carry`).
-    SyncGithubLogin {
-        setting: super::github_login_sync::Setting,
-        #[serde(default)]
-        pinned_login: Option<String>,
-        #[serde(default)]
-        shared: bool,
-    },
 }
 
 /// The host `use-github-login` writes.
@@ -365,30 +357,7 @@ fn ready(
             let (token, login) = own_login().ok_or_else(|| failure("no_gh_login", None, false))?;
             Ok(Ready::GitHost { host: GITHUB_HOST.to_owned(), token: Some(token), login })
         }
-        // Resolved in `run` with the machine id (`github_login_carry`).
-        Op::SyncGithubLogin { .. } => Err(failure("bad_request", None, false)),
     }
-}
-
-/// What `sync-github-login` records once the machine answers.
-struct Sync {
-    step: super::github_login_sync::Step,
-    carried: Option<super::github_login_sync::Record>,
-}
-
-/// `op` ready to seal for `machine`, with the lifecycle's step for
-/// `sync-github-login`, or the line to print with no dial.
-fn ready_for(machine: &str, op: Op) -> Result<(Ready, Option<Sync>), Value> {
-    let Op::SyncGithubLogin { setting, pinned_login, shared } = op else {
-        return ready(op, own_github_login).map(|ready| (ready, None));
-    };
-    let prepared = super::github_login_carry::prepare_here(machine, setting, pinned_login, shared)?;
-    let ready = Ready::GitHost {
-        host: GITHUB_HOST.to_owned(),
-        token: prepared.token,
-        login: prepared.login,
-    };
-    Ok((ready, Some(Sync { step: prepared.step, carried: prepared.carried })))
 }
 
 /// Seal `op` to `daemon_key` for `machine`.
@@ -440,8 +409,8 @@ pub(super) fn run(args: &[String]) -> i32 {
         Ok(request) => request,
         Err(line) => return print(&line),
     };
-    let (op, sync) = match ready_for(&args.machine, request.op) {
-        Ok(ready) => ready,
+    let op = match ready(request.op, own_github_login) {
+        Ok(op) => op,
         Err(line) => return print(&line),
     };
     let dial_failed = |failure: &Failure| {
@@ -471,7 +440,6 @@ pub(super) fn run(args: &[String]) -> i32 {
         return print(&failure("transport", None, true));
     };
     let machine = args.machine.clone();
-    let sync_machine = args.machine.clone();
     let line = runtime.block_on(async move {
         let plan = client::DialPlan {
             machine: machine.clone(),
@@ -501,13 +469,6 @@ pub(super) fn run(args: &[String]) -> i32 {
         exchange(dialed, &machine, op, plan.deadline).await
     });
     runtime.shutdown_timeout(super::STDIO_SHUTDOWN_TIMEOUT);
-    let line = match sync {
-        Some(Sync { step, carried }) => {
-            let dir = super::github_login_carry::records_dir();
-            super::github_login_carry::finish(dir.as_deref(), &sync_machine, &step, carried, line)
-        }
-        None => line,
-    };
     print(&line)
 }
 

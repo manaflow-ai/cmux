@@ -104,7 +104,7 @@ test("an open popover on a page another covers disappears with it and comes back
             closes.push(next);
             setOpen(next);
           }}
-          anchor={{ getBoundingClientRect: () => doc.getElementById("chip")!.getBoundingClientRect() }}
+          anchor={() => doc.getElementById("chip")}
           label="Models"
         >
           <div id="menu-body">Antigravity not installed</div>
@@ -142,7 +142,7 @@ test("an open menu on a page another covers disappears with it and comes back cl
         <Menu open={open} onOpenChange={setOpen}>
           <MenuButton>More</MenuButton>
           <MenuPopup>
-            <MenuItem onSelect={() => {}}>
+            <MenuItem onClick={() => {}}>
               <span id="menu-row">Install…</span>
             </MenuItem>
           </MenuPopup>

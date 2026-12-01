@@ -7,7 +7,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const BUILD_COMMIT_ENV: &str = "CMUX_TUI_BUILD_COMMIT";
-const LIVE_IDENTITY_ENV: &str = "CMUX_TUI_BUILD_IDENTITY_LIVE";
 const BUILD_IDENTITY_PREFIX: &str = "cargo:rustc-env=CMUX_TUI_BUILD_IDENTITY=";
 
 static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(0);
@@ -125,10 +124,7 @@ impl BuildFixture {
 
     fn run_output(&self, override_identity: Option<&str>) -> Output {
         let mut command = Command::new(&self.executable);
-        command
-            .env("CARGO_MANIFEST_DIR", &self.manifest_dir)
-            .env_remove(BUILD_COMMIT_ENV)
-            .env_remove(LIVE_IDENTITY_ENV);
+        command.env("CARGO_MANIFEST_DIR", &self.manifest_dir).env_remove(BUILD_COMMIT_ENV);
         if let Some(identity) = override_identity {
             command.env(BUILD_COMMIT_ENV, identity);
         }
@@ -237,40 +233,6 @@ fn release_override_remains_exact_and_stable_for_dirty_sources() {
     assert_eq!(fixture.identity(Some("release-build-identity")), "release-build-identity");
     fixture.write_source("dirty state two\n");
     assert_eq!(fixture.identity(Some("release-build-identity")), "release-build-identity");
-}
-
-#[test]
-fn live_identity_skips_the_source_walk_and_yields_to_a_release_override() {
-    let fixture = BuildFixture::new();
-    fixture.write_source("dirty live edit\n");
-    let live = format!("{}-dirty.{}", fixture.head(), "ab".repeat(20));
-
-    let mut command = Command::new(&fixture.executable);
-    command
-        .env("CARGO_MANIFEST_DIR", &fixture.manifest_dir)
-        .env_remove(BUILD_COMMIT_ENV)
-        .env(LIVE_IDENTITY_ENV, &live);
-    let output = command.output().unwrap();
-    assert_success("run build.rs with a live identity", &output);
-    let stdout = String::from_utf8(output.stdout).unwrap();
-    let identity = stdout.lines().find_map(|line| line.strip_prefix(BUILD_IDENTITY_PREFIX));
-    assert_eq!(identity, Some(live.as_str()), "the live identity was not used verbatim");
-    assert!(
-        !stdout.lines().any(|line| line.starts_with("cargo:rerun-if-changed=")),
-        "a live build still walked the source tree:\n{stdout}"
-    );
-    assert!(
-        stdout.contains(&format!("cargo:rerun-if-env-changed={LIVE_IDENTITY_ENV}")),
-        "Cargo would not rerun the build script for a new live identity:\n{stdout}"
-    );
-
-    let output = command.env(BUILD_COMMIT_ENV, "release-build-identity").output().unwrap();
-    assert_success("run build.rs with both overrides", &output);
-    let stdout = String::from_utf8(output.stdout).unwrap();
-    assert!(
-        stdout.contains(&format!("{BUILD_IDENTITY_PREFIX}release-build-identity")),
-        "a release override did not win over a live identity:\n{stdout}"
-    );
 }
 
 #[test]
