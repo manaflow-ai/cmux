@@ -60,7 +60,10 @@ impl Hub {
                 let (Some(child), Some(sid)) = (child, session.read_meta(|m| m.agent_session_id.clone())) else {
                     return;
                 };
-                let ask = child.request(method::MUX_STEP_NOW, json!({"sessionId": sid}));
+                let ask = child.request(
+                    method::MUX_STEP_NOW,
+                    super::queue_edit::step_now_params(&session, &sid, &prompt_id),
+                );
                 let stopped = matches!(
                     tokio::time::timeout(STEP_NOW_WAIT, ask).await,
                     Ok(Ok(v)) if v["interrupted"] == true

@@ -42,6 +42,14 @@ pub(super) const STEP_STOPPED_NOTE: &str = "[acpmux] The interruption just befor
      was acpmux delivering it at once, not anyone stopping you: no one asked you to stop or to \
      wait for the user. Read this message, then go on with your work.";
 
+/// [`STEP_STOPPED_NOTE`] as a line of its own, for a stop of the step for a steer already written
+/// (`MUX_STEP_NOW`): it goes in before the interrupt, so Claude Code reads it with that steer.
+/// No steer waits on its echo; an echo of an unknown line is ignored (`inbound.rs`).
+pub(super) fn step_stopped_line() -> Value {
+    let uuid = uuid::Uuid::now_v7().to_string();
+    json!({"type": "user", "uuid": uuid, "message": {"role": "user", "content": [{"type": "text", "text": STEP_STOPPED_NOTE}]}})
+}
+
 /// One message of another session in a line of them.
 #[derive(Debug, Clone)]
 pub(super) struct Part {

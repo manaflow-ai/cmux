@@ -467,7 +467,22 @@ impl Translator {
                                 json!({"interrupted": false}),
                             ));
                         }
-                        Outbound::Lines(vec![self.step_interrupt(Some(id))])
+                        // An agent's or acpmux's steer (a blocker's notice unread past
+                        // `hub/urgent_steer.rs` `UNREAD_AFTER`, or Send now on another session's
+                        // message): Claude Code answers the stopped step as a person's "STOP ...
+                        // wait for the user", so a line after it says no one asked for the stop.
+                        // Only the person's own words go without it (`PERSON_STEER_NOW`). Leo,
+                        // 2026-12-01: "this is false stop attribution".
+                        let persons = p
+                            .pointer(&format!("/_meta/{}", super::PERSON_STEER_NOW))
+                            .and_then(Value::as_bool)
+                            == Some(true);
+                        let mut lines = Vec::new();
+                        if !persons {
+                            lines.push(super::steer_batch::step_stopped_line());
+                        }
+                        lines.push(self.step_interrupt(Some(id)));
+                        Outbound::Lines(lines)
                     }
                     method::SESSION_FORK => {
                         // Forking needs a new process (--fork-session); the hub does that.

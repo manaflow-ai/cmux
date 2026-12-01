@@ -327,3 +327,43 @@ async fn a_steer_that_stops_the_step_says_no_one_stopped_you() {
     assert!(written.iter().any(is_interrupt), "the person's Send now stops the step: {written:?}");
     assert_eq!(text_of(&written[0]), "Stop and answer me", "{written:?}");
 }
+
+/// A steer already written, stopped for later (`MUX_STEP_NOW`: a blocker's notice unread past
+/// `hub/urgent_steer.rs` `UNREAD_AFTER`, or Send now on another session's message), gets the
+/// same note as one sent now: Claude Code answers the stopped step "STOP ... wait for the user",
+/// and a coordinator told Leo he had stopped it (Leo, 2026-12-01: "what stop? i never told you to
+/// stop. wtf?", "this is false stop attribution"). The note goes in after the steer and before the
+/// interrupt; the person's own steer (`PERSON_STEER_NOW`) goes without it.
+#[tokio::test]
+async fn a_waiting_steer_stopped_for_later_says_no_one_stopped_you() {
+    for (params, noted) in [
+        (json!({"sessionId": "acp-1"}), true),
+        (json!({"sessionId": "acp-1", "_meta": {super::PERSON_STEER_NOW: true}}), false),
+    ] {
+        let t = Translator::new("acp-1".into(), "default", "haiku", "default");
+        turn_with(&t, shell("toolu_sh", false)).await;
+        let Outbound::Lines(written) =
+            t.outbound(&prompt(2, "[blocker] reply PINEAPPLE", json!({"steer": true}))).await
+        else {
+            panic!()
+        };
+        assert!(!written.iter().any(is_interrupt), "{written:?}");
+        let now = Message::request(9, method::MUX_STEP_NOW, params.clone());
+        let Outbound::Lines(stop) = t.outbound(&now).await else { panic!("{params}") };
+        let at = stop.iter().position(is_interrupt).expect("the step stops");
+        assert_eq!(at, stop.len() - 1, "{params}: the interrupt goes last: {stop:?}");
+        let notes: Vec<&Value> = stop
+            .iter()
+            .filter(|l| {
+                l["type"] == "user"
+                    && l["message"]["content"][0]["text"] == super::steer_batch::STEP_STOPPED_NOTE
+            })
+            .collect();
+        assert_eq!(notes.len(), usize::from(noted), "{params}: {stop:?}");
+        // The note's echo answers nothing and changes nothing.
+        if let Some(note) = notes.first() {
+            let msgs = t.inbound(&echo(note)).await;
+            assert!(msgs.is_empty(), "{params}: {msgs:?}");
+        }
+    }
+}
