@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46583041820",
+  "recorded_at": "2026-12-01T05:47:35Z",
+  "reason": "cmux-tui 03d1237b8203 changes the image's cmux-tui (pinned 1166ec140ef7)",
+  "dry_run": false,
+  "cmux_tui": "03d1237b820311707b94c62c04f30e3e1f192c48",
+  "fixes": [
+    {
+      "sha": "7c994bfd3731a197efce89c403f80fd7afa612ec",
+      "mergedAt": "2026-12-01T04:55:11Z",
+      "subject": "cloud wire client: an unknown enum value on a reply degrades to Unknown instead of failing the reply (#70373)"
+    },
+    {
+      "sha": "c3f10a87615407ccbff5dfe4318f936682212134",
+      "mergedAt": "2026-12-01T04:46:57Z",
+      "subject": "acpmux: a land-gate step runs the test shard guard (#69653)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-01T05:47:35Z",
+    "snapshot_id": "sh-d356bf1825954c8f984ba3e642516f6c",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46583041820): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "6c85b76a0f93791f5fd145bf64beb67531f2ad8b",
+    "image": "cloud-native-auto-03d1237b-46583041820-1",
+    "revision": "ci-46583041820-1",
+    "at": "2026-12-01T05:47:35Z"
+  },
+  "rolled_back": false
+}
