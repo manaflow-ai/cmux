@@ -10,7 +10,7 @@
 //! This line is the open itself, so its p50 and p95 by path can be read from the log:
 //!
 //! ```text
-//! relayed open peer=fs-agent-lane-2 via=ssh link_up=false ms=4312 ok=true records=212 bytes=88211
+//! relayed open peer=build-box via=ssh link_up=false ms=4312 ok=true records=212 bytes=88211
 //! ```
 
 use super::*;
