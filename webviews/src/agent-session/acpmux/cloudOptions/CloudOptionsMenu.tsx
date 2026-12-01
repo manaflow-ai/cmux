@@ -1,0 +1,71 @@
+import { useContext, useState } from "react";
+import { Menu, MenuButton, MenuPopup, MenuSeparator } from "../../../ui/Menu";
+import { useCloudPlan, useCloudTeams } from "../cloudMachines";
+import type { CloudPlanId } from "../cloudPlans";
+import { ChevronIcon } from "../ComposerPickers";
+import { useT } from "../i18n";
+import { postNative } from "../native";
+import { OnNewTab } from "../newTabComposer";
+import { cloudOptionsFace, type CloudSnapshotRow } from "./cloudOptionsModel";
+import { EnvVarsSection } from "./EnvVarsSection";
+import { MachineSizeSection } from "./MachineSizeSection";
+import { McpSection } from "./McpSection";
+import { SnapshotSection } from "./SnapshotSection";
+import { TeamSection } from "./TeamSection";
+import type { CloudOptionsPick } from "./types";
+
+type Call = (method: string, params: Record<string, unknown>) => Promise<unknown>;
+
+/// The composer's Cloud options chip, beside the Where picker while a new chat runs on Cloud (or Auto, which may
+/// land there): the team, machine size, snapshot, environment variables and MCP servers the Cloud start names
+/// (`cloud.startChat`). The chip reads Cloud options until something is picked, then what was picked ("Acme · L").
+export function CloudOptionsMenu({
+  value,
+  onChange,
+  disabled = false,
+  call = postNative,
+}: CloudOptionsPick & { disabled?: boolean; call?: Call }) {
+  const t = useT();
+  const newTab = useContext(OnNewTab);
+  const [open, setOpen] = useState(false);
+  const teams = useCloudTeams();
+  const plan = useCloudPlan();
+  const [snapshots, setSnapshots] = useState<CloudSnapshotRow[]>([]);
+  const label = t("cloudOptions.label");
+  const snapshotName = snapshots.find((row) => row.id === value.snapshot)?.name;
+  const face = cloudOptionsFace(value, teams, snapshotName) ?? label;
+  const section = { value, onChange, disabled };
+  const upgrade = (planId: CloudPlanId) => {
+    setOpen(false);
+    void call("cloud.plan.subscribe", { plan: planId }).catch(() => undefined);
+  };
+  return (
+    <span className="acpmux-picker acpmux-cloud-options" data-fit-title={face} data-fit-title-unit="cloudOptions">
+      <Menu open={open} onOpenChange={setOpen}>
+        <MenuButton
+          className="acpmux-picker-button acpmux-cloud-options-trigger"
+          label={label}
+          aria-haspopup="menu"
+          data-menu="cloudOptions"
+        >
+          <span className="acpmux-options-text">{face}</span>
+          <ChevronIcon />
+        </MenuButton>
+        <MenuPopup
+          side={newTab ? "bottom" : "top"}
+          align="start"
+          label={label}
+          className="acpmux-access-menu acpmux-cloud-options-menu"
+        >
+          <TeamSection {...section} teams={teams} />
+          {teams.length > 1 ? <MenuSeparator /> : null}
+          <MachineSizeSection {...section} plan={plan} onUpgrade={upgrade} />
+          <MenuSeparator />
+          <SnapshotSection {...section} load={() => call("cloud.snapshot.list", {})} onLoaded={setSnapshots} />
+          <EnvVarsSection {...section} />
+          <McpSection {...section} />
+        </MenuPopup>
+      </Menu>
+    </span>
+  );
+}

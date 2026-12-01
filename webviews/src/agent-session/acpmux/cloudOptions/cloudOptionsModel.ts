@@ -1,0 +1,130 @@
+// What the Cloud options menu shows and what a Cloud send names from it (types.ts). Plain functions: the menu
+// (CloudOptionsMenu.tsx) draws these rows, the send (pane/useCloudSend.ts) takes `cloudOptionsForSend`.
+//   cloud.snapshot.list {}  -> { snapshots: [{ id, name?, createdAt? }] } (or the bare list)
+import type { CloudTeamRow } from "../cloudMachines";
+import {
+  CLOUD_PLAN_IDS,
+  CLOUD_PLANS,
+  CLOUD_SIZES,
+  isCloudSize,
+  sizeFits,
+  type CloudPlanId,
+  type CloudPlanView,
+  type CloudSize,
+} from "../cloudPlans";
+import type { CloudEnvVar, CloudOptionsState } from "./types";
+
+/// The ladder's short names on the chip and rows (sizes, never translated).
+const SIZE_SHORT: Record<CloudSize, string> = { sm: "S", md: "M", lg: "L", xl: "XL", "2xl": "2XL" };
+
+export function cloudSizeShort(size: CloudSize): string {
+  return SIZE_SHORT[size];
+}
+
+/// vCPUs per ladder size (cmux-platform domain/Sizes.ts), for the plan a locked size needs.
+const SIZE_CPU: Record<CloudSize, number> = { sm: 2, md: 4, lg: 8, xl: 16, "2xl": 32 };
+
+/// The smallest plan the pricing card offers whose largest machine holds `size`; none when no plan does.
+export function upgradePlanFor(size: CloudSize): CloudPlanId | undefined {
+  return CLOUD_PLAN_IDS.find((plan) => CLOUD_PLANS[plan].cpu >= SIZE_CPU[size]);
+}
+
+/// One size row: locked when the plan's largest is smaller (the server's `max_size`; a plan that names none
+/// locks nothing, the server decides), with the plan that would include it.
+export type CloudSizeRow = { size: CloudSize; locked: boolean; upgradePlan?: CloudPlanId };
+
+export function cloudSizeRows(plan: CloudPlanView): CloudSizeRow[] {
+  const maxSize = plan.state === "active" ? plan.maxSize : null;
+  return CLOUD_SIZES.map((size) => {
+    if (sizeFits(size, maxSize)) return { size, locked: false };
+    const upgradePlan = upgradePlanFor(size);
+    return { size, locked: true, ...(upgradePlan ? { upgradePlan } : {}) };
+  });
+}
+
+/// The picked size if the plan still allows it; a size the plan no longer includes (a downgrade, another team)
+/// goes as none, so the host's default applies instead of a start the platform refuses.
+export function allowedSize(size: string | undefined, plan: CloudPlanView): CloudSize | undefined {
+  if (!isCloudSize(size)) return undefined;
+  const maxSize = plan.state === "active" ? plan.maxSize : null;
+  return sizeFits(size, maxSize) ? size : undefined;
+}
+
+/// The chip's words: the picked team's name (when not the active one) and the size's short name, joined by
+/// " · "; undefined when nothing is picked (the chip then reads its label).
+export function cloudOptionsFace(
+  value: CloudOptionsState,
+  teams: readonly CloudTeamRow[],
+  snapshotName?: string,
+): string | undefined {
+  const team = value.team ? teams.find((row) => row.id === value.team && !row.active) : undefined;
+  const parts = [
+    ...(team ? [team.name] : []),
+    ...(isCloudSize(value.size) ? [cloudSizeShort(value.size)] : []),
+    ...(value.snapshot && snapshotName ? [snapshotName] : []),
+  ];
+  return parts.length > 0 ? parts.join(" · ") : undefined;
+}
+
+/// One snapshot the menu lists.
+export type CloudSnapshotRow = { id: string; name: string; createdAt?: string };
+
+/// The `cloud.snapshot.list` reply's snapshots, newest first; malformed rows are dropped.
+export function cloudSnapshotsFromReply(reply: unknown): CloudSnapshotRow[] {
+  const listed = Array.isArray(reply) ? reply : (reply as { snapshots?: unknown } | null | undefined)?.snapshots;
+  if (!Array.isArray(listed)) return [];
+  const rows = listed.flatMap((entry) => {
+    const raw = (entry ?? {}) as { id?: unknown; name?: unknown; createdAt?: unknown; created_at?: unknown };
+    if (typeof raw.id !== "string" || !raw.id) return [];
+    const name = typeof raw.name === "string" && raw.name.trim() ? raw.name.trim() : raw.id;
+    const at =
+      typeof raw.createdAt === "string"
+        ? raw.createdAt
+        : typeof raw.created_at === "string"
+          ? raw.created_at
+          : undefined;
+    return [{ id: raw.id, name, ...(at ? { createdAt: at } : {}) }];
+  });
+  return rows.sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""));
+}
+
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/// Variables that can go: a valid name, a value or a secret name, one per name and scope (the last wins).
+export function sendableEnvVars(vars: readonly CloudEnvVar[] | undefined): CloudEnvVar[] {
+  const kept = new Map<string, CloudEnvVar>();
+  for (const entry of vars ?? []) {
+    const name = entry.name.trim();
+    if (!ENV_NAME.test(name)) continue;
+    if (entry.value === undefined && !entry.secretRef) continue;
+    const scope = entry.scope === "dependency" ? "dependency" : "folder";
+    kept.set(`${scope}:${name}`, {
+      name,
+      scope,
+      ...(entry.secretRef ? { secretRef: entry.secretRef } : { value: entry.value ?? "" }),
+    });
+  }
+  return [...kept.values()];
+}
+
+/// What a Cloud send names from the options: the team only when it is not the active one (the host switches
+/// to it first), a size the plan allows, the snapshot, variables that can go, the MCP servers picked. The
+/// environment stays the environment chip's (`useChatCloudEnvironment`), which this does not replace.
+export function cloudOptionsForSend(
+  value: CloudOptionsState,
+  plan: CloudPlanView,
+  teams: readonly CloudTeamRow[],
+): { team?: string; size?: CloudSize; snapshot?: string; envVars?: CloudEnvVar[]; mcpServers?: string[] } {
+  const activeTeam = teams.find((row) => row.active)?.id;
+  const team = value.team && value.team !== activeTeam ? value.team : undefined;
+  const size = allowedSize(value.size, plan);
+  const envVars = sendableEnvVars(value.envVars);
+  const mcpServers = value.mcpServers?.filter((id) => typeof id === "string" && id.length > 0);
+  return {
+    ...(team ? { team } : {}),
+    ...(size ? { size } : {}),
+    ...(value.snapshot ? { snapshot: value.snapshot } : {}),
+    ...(envVars.length > 0 ? { envVars } : {}),
+    ...(mcpServers !== undefined ? { mcpServers } : {}),
+  };
+}
