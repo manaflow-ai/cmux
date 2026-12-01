@@ -1,14 +1,20 @@
 public import AppKit
+#if canImport(Network)
+import Network
+#endif
 
-/// The moments a person comes back to this Mac: the app became active, or
-/// the Mac woke from sleep. A Mac that sleeps with cmux frontmost wakes with
-/// no activation, so a reconnect that listens to only one misses the other.
+/// The moments a dropped link is worth trying again: the app became active,
+/// the Mac woke from sleep, or the network came back or moved to another
+/// interface. A Mac that sleeps with cmux frontmost wakes with no activation,
+/// and a Wi-Fi that returns while cmux is frontmost brings neither, so a
+/// reconnect that listens to one misses the others.
 public enum ReturnSignal: Sendable, Equatable {
     case appActivated
     case systemWake
+    case networkChanged
 }
 
-/// Both return notifications as one stream. Each caller iterates its own
+/// All return signals as one stream. Each caller iterates its own
 /// stream inside a task it owns; cancelling that task ends the observation.
 public enum ReturnSignals {
     @MainActor
@@ -24,10 +30,40 @@ public enum ReturnSignals {
                     continuation.yield(.systemWake)
                 }
             }
+            let network = Task { @MainActor in
+                #if canImport(Network)
+                // The first path is the state at subscription, not a change.
+                var last: NetworkReach?
+                for await path in NWPathMonitor() {
+                    let reach = NetworkReach(path)
+                    if let last, reach != last, reach.usable { continuation.yield(.networkChanged) }
+                    last = reach
+                }
+                #endif
+            }
             continuation.onTermination = { _ in
                 activated.cancel()
                 woke.cancel()
+                network.cancel()
             }
         }
     }
 }
+
+#if canImport(Network)
+/// What a reconnect cares about in a network path: usable or not, and over
+/// which interfaces (Wi-Fi to Ethernet, a VPN coming up).
+struct NetworkReach: Equatable {
+    let usable: Bool
+    let interfaces: [String]
+
+    init(usable: Bool, interfaces: [String]) {
+        self.usable = usable
+        self.interfaces = interfaces
+    }
+
+    init(_ path: NWPath) {
+        self.init(usable: path.status == .satisfied, interfaces: path.availableInterfaces.map(\.name).sorted())
+    }
+}
+#endif

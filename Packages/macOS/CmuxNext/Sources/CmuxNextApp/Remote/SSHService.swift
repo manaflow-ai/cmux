@@ -91,7 +91,7 @@ final class SSHService {
     func start() {
         observers.append(Task { [weak self] in
             for await signal in ReturnSignals.stream() {
-                self?.wakeAll(signal == .systemWake ? .systemWake : .appActivated)
+                self?.wakeAll(Self.wake(for: signal))
             }
         })
         let machines = machines
@@ -112,6 +112,14 @@ final class SSHService {
         for observer in observers { observer.cancel() }
         observers.removeAll()
         for session in machines.ssh { session.close() }
+    }
+
+    static func wake(for signal: ReturnSignal) -> SSHConnectionMachine.Wake {
+        switch signal {
+        case .appActivated: .appActivated
+        case .systemWake: .systemWake
+        case .networkChanged: .networkChanged
+        }
     }
 
     private func wakeAll(_ wake: SSHConnectionMachine.Wake) {
