@@ -81,12 +81,12 @@ fn tally(ring: &VecDeque<(u64, bool)>, now: u64) -> (usize, usize) {
 impl PathBook {
     /// One attempt to `host` on `path` ended: taken (`ok`) or not.
     pub fn record(&mut self, host: &str, path: MsgPath, ok: bool, now: u64) {
-        if !self.hosts.contains_key(host) && self.hosts.len() >= MAX_HOSTS {
-            if let Some(oldest) =
+        if !self.hosts.contains_key(host)
+            && self.hosts.len() >= MAX_HOSTS
+            && let Some(oldest) =
                 self.hosts.iter().min_by_key(|(_, h)| h.written).map(|(k, _)| k.clone())
-            {
-                self.hosts.remove(&oldest);
-            }
+        {
+            self.hosts.remove(&oldest);
         }
         let h = self.hosts.entry(host.to_owned()).or_default();
         h.written = now;
