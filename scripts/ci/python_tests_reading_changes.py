@@ -44,6 +44,21 @@ def render(root: Path = ROOT) -> str:
             + "".join(f"{g}\n" for g in derived_inputs(root)))
 
 
+# The lane's seconds before no more tests start (run_python_test_lane.py --budget; a running one gets 60 s more).
+# The step (900 s) holds two runs, this one and new_red_only.sh's on the base when this one is red, each also
+# selecting (about 50 s): 2 x (50 + 300 + 60) = 820 s. Without one, a wide base-tier selection (every path since the
+# last green tip) ran past the step's 900 s and showed no verdict (base linux run 46582641561, 2026-12-01).
+BUDGET_SECONDS = 300.0
+
+
+def budget() -> float:
+    try:
+        value = float(os.environ.get("PYTHON_TESTS_READING_CHANGES_BUDGET", BUDGET_SECONDS))
+    except ValueError:
+        return BUDGET_SECONDS
+    return value if 0 < value < float("inf") else BUDGET_SECONDS
+
+
 def changed(paths_file: str | None) -> list[str]:
     if paths_file and Path(paths_file).is_file():
         return sorted({line.strip() for line in Path(paths_file).read_text().splitlines() if line.strip()})
@@ -71,8 +86,9 @@ def main(argv: list[str]) -> int:
     print(f"{len(files)} changed path(s) select {len(tests)} {LANE} test(s)")
     if args.list or not tests:
         return 0
+    # A budget, so the run and new_red_only.sh's second run on the base both end inside the step's 900 s (BUDGET).
     cmd = [sys.executable, str(ROOT / "scripts/ci/run_python_test_lane.py"), "--lane", LANE,
-           "--jobs", str(max(1, min(8, os.cpu_count() or 1)))]
+           "--jobs", str(max(1, min(8, os.cpu_count() or 1))), "--budget", str(budget())]
     for t in tests:
         cmd += ["--path", t["path"]]
     return subprocess.run(cmd, cwd=ROOT).returncode

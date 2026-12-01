@@ -371,8 +371,10 @@ class WorkflowShape(unittest.TestCase):
                 self.assertTrue(step["if"].replace(" ", "").startswith("${{github.event_name=='pull_request'&&"),
                                 step.get("name"))
             if step.get("id") == "route":
+                # A dispatch for a merged or closed pull request (resolve's gone) routes nothing (#70494).
                 self.assertEqual(step["if"].replace(" ", ""),
-                                 "${{github.event_name=='pull_request'||github.event_name=='workflow_dispatch'}}")
+                                 "${{(github.event_name=='pull_request'||github.event_name=='workflow_dispatch')"
+                                 "&&steps.resolve.outputs.gone!='true'}}")
                 self.assertTrue(step["continue-on-error"])
                 body = step["run"]
                 # The pull request branch: the router's SELF blobs are compared before any python3 runs.
@@ -505,12 +507,27 @@ class WorkflowShape(unittest.TestCase):
     def test_dispatch_graphql_fallback_still_refuses_a_fork_or_a_closed_pr(self):
         limited = "gh: API rate limit exceeded for installation (HTTP 403)"
         for fields, words in (("open|fork/cmux|feat-cmux-next|" + "a" * 40 + "|topic/x|" + "c" * 40, "comes from fork/cmux"),
-                              ("merged|manaflow-ai/cmux|feat-cmux-next|" + "a" * 40 + "|topic/x|" + "c" * 40, "is merged"),
+                              ("merged|manaflow-ai/cmux|main|" + "a" * 40 + "|topic/x|" + "c" * 40, "is merged into main"),
                               ("open|manaflow-ai/cmux|feat-cmux-next|" + "a" * 40 + "|topic/x|", "incomplete")):
             result, calls, waits, output = self.resolve_dispatch(error=limited, failures=1, graphql_fields=fields)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(words, result.stdout + result.stderr)
             self.assertEqual(output, "")
+
+    def test_dispatch_for_a_merged_or_closed_pr_into_the_branch_is_a_green_no_op(self):
+        """A dispatch queued before its pull request merged or closed has nothing to gate (#70494): a notice,
+        exit 0 and gone=true, no head or base, over REST and over the GraphQL fallback alike."""
+        limited = "gh: API rate limit exceeded for installation (HTTP 403)"
+        for state in ("merged", "closed"):
+            for failures, error in ((0, None), (1, limited)):
+                result, calls, waits, output = self.resolve_dispatch(
+                    error=error, failures=failures,
+                    fields=f"{state}|manaflow-ai/cmux|feat-cmux-next|" + "a" * 40 + "|topic/x",
+                    graphql_fields=f"{state}|manaflow-ai/cmux|feat-cmux-next|" + "a" * 40 + "|topic/x|" + "c" * 40)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(f"is {state} into feat-cmux-next", result.stdout)
+                self.assertEqual(output, "gone=true\n")
+                self.assertEqual(waits, [])
 
     def test_dispatch_empty_owner_is_not_reported_as_a_fork(self):
         result, calls, waits, output = self.resolve_dispatch(fields="open||feat-cmux-next|" + "a" * 40)

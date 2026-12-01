@@ -9,7 +9,9 @@ machine could miss. Every test runs even after a failure so one red run names
 every failing file, and each test's output prints as one block when it ends.
 
 With `--shard K/N` it runs only the K-th of N parts of the lanes' tests, so N
-machines can share a lane. The parts are balanced by the seconds each test took
+machines can share a lane. With `--budget S` no test starts once S seconds have passed: the ones left are named
+as not run (a warning, not a failure), and a test still running then gets BUDGET_GRACE_SECONDS more before it is
+killed, so a wide selection ends with a verdict on what ran instead of its step's timeout (BUDGET, below). The parts are balanced by the seconds each test took
 in CI (SECONDS_FILE; a test without a record counts UNKNOWN_SECONDS), longest
 first onto the least loaded part, and each part keeps registry order.
 """
@@ -65,6 +67,23 @@ def environment_for(entry: dict[str, object]) -> dict[str, str]:
     if "fish" in requirements and shutil.which("fish", path=env.get("PATH")) is None:
         raise SystemExit(f"{entry.get('path')}: lane requires fish on PATH")
     return env
+
+
+# --budget: a running test's grace past the budget before it is killed (a failure, as any timeout). Why: on the base
+# tier python-tests-reading-changes selects by every path changed since the last green tip, so a red streak widened
+# the selection until it ran past the step's 900 s with no verdict at all (base linux run 46582641561, 2026-12-01:
+# test_app_ffi_release_workflow.py alone took 327 s, then new_red_only.sh ran the whole selection again on the base).
+BUDGET_GRACE_SECONDS = 60.0
+
+
+def bounded_run(path: str, env: dict[str, str], log_path: Path, timeout: float, deadline: float | None) -> Result | None:
+    """run_one, or None (not run) once DEADLINE (time.monotonic()) has passed; its timeout ends by the grace."""
+    if deadline is not None:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return None
+        timeout = min(timeout, left + BUDGET_GRACE_SECONDS)
+    return run_one(path, env, log_path, timeout)
 
 
 def run_one(path: str, env: dict[str, str], log_path: Path, timeout: float) -> Result:
@@ -170,6 +189,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--lane", action="append", required=True, help="lane to run; repeat to run several together")
     parser.add_argument("--jobs", type=int, default=1, help="tests to run at once (serial entries always run alone)")
     parser.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_SECONDS, help="seconds before one test is killed")
+    parser.add_argument("--budget", type=float, help="seconds after which no test starts (the rest: not run, a warning)")
     parser.add_argument("--list", action="store_true", help="print lane members without executing them")
     parser.add_argument("--shard", type=shard_argument, help="K/N: run only the K-th of N balanced parts")
     parser.add_argument("--path", action="append", default=[],
@@ -180,6 +200,8 @@ def main(argv: list[str]) -> int:
         raise SystemExit("--jobs must be at least 1")
     if not math.isfinite(args.timeout) or args.timeout <= 0:
         raise SystemExit("--timeout must be a positive finite number")
+    if args.budget is not None and (not math.isfinite(args.budget) or args.budget <= 0):
+        raise SystemExit("--budget must be a positive finite number")
 
     for lane in args.lane:
         if lane in NON_RUNNABLE_LANES:
@@ -222,7 +244,9 @@ def main(argv: list[str]) -> int:
 
     base = Path(tempfile.mkdtemp(prefix="cmux-lane-logs-"))
     started = time.monotonic()
+    deadline = None if args.budget is None else started + args.budget
     results: list[Result] = []
+    not_run: list[str] = []
     try:
         index = 0
 
@@ -232,16 +256,23 @@ def main(argv: list[str]) -> int:
             return base / f"{index:03d}.log"
 
         for path, env, _ in serial:
-            result = run_one(path, env, slot(), args.timeout)
+            result = bounded_run(path, env, slot(), args.timeout, deadline)
+            if result is None:
+                not_run.append(path)
+                continue
             report(result)
             results.append(result)
 
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-            futures = [pool.submit(run_one, path, env, slot(), args.timeout) for path, env, _ in concurrent]
+            futures = [(path, pool.submit(bounded_run, path, env, slot(), args.timeout, deadline))
+                       for path, env, _ in concurrent]
             # Print in registry order so logs stay comparable between runs;
             # a slow early test only delays printing, not the others' work.
-            for future in futures:
+            for path, future in futures:
                 result = future.result()
+                if result is None:
+                    not_run.append(path)
+                    continue
                 report(result)
                 results.append(result)
     finally:
@@ -254,6 +285,11 @@ def main(argv: list[str]) -> int:
     )
     for result in failed:
         print(f"FAILED: {result.path} (exit {result.returncode})")
+    if not_run:
+        print(f"::warning title=test budget::{len(not_run)} of {len(not_run) + len(results)} tests not run: "
+              f"past the {args.budget:.0f} s budget")
+        for path in not_run:
+            print(f"not run (past the budget): {path}")
     return 1 if failed else 0
 
 
