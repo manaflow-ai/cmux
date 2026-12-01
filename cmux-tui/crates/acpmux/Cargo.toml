@@ -67,6 +67,7 @@ hot-modules = ["dep:acpmux-hot"]
 # machines through the Cloud carrier's relay, Noise end to end (cmux-remote's relay client and
 # handshake). Opt-in because cmux-remote builds libghostty-vt with zig; the shipping build turns it
 # on (scripts/ci/acpmux-build-features.sh).
+<<<<<<< ours
 hub-carrier = [
     "dep:cmux-remote",
     "dep:cmux-remote-protocol",
@@ -75,6 +76,15 @@ hub-carrier = [
     "dep:iroh",
     "cmux-remote/iroh-transport",
 ]
+=======
+# The ratatui terminal UI (src/tui/): bare `acpmux`, `attach`, `new` without --detach, `chats open`.
+# Off by default, so acpmux is headless (Lawrence, 2026-11-17: "we want to keep acpmux
+# headless"); only the `cmux` multicall binary turns it on, through cmux-tui's own `acpmux-tui`
+# feature (on by default until CMUX-570 moves it to the separate TUI binary), and a headless
+# acpmux hands those commands to a `cmux` that has it (src/tui_entry.rs).
+tui = ["dep:ratatui", "dep:crossterm", "dep:syntect", "dep:pulldown-cmark", "dep:unicode-width"]
+hub-carrier = ["dep:cmux-remote", "dep:cmux-remote-protocol", "dep:async-trait", "dep:url"]
+>>>>>>> theirs
 # The heap by allocation site (dhat) for the god-fixture profile (`tests/god_daemon.rs`): the
 # binary's allocator records every block and writes `ACPMUX_DHAT_OUT` when the daemon stops
 # (`heap_profile.rs`). Never in a shipped build: it slows every allocation.

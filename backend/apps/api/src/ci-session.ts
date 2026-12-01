@@ -24,10 +24,7 @@ import { stackServer, type StackServer } from "./stack-server.ts"
  * workflow (a fork, a branch's copy of the file, a reusable workflow called from elsewhere) matches
  * nothing. Each token signs in once: its jti is recorded until it expires, and a second use is refused.
  * The answer is a Stack session for the row's one user that Stack ends after `ttlSeconds`
- * (at most an hour), so it dies with the run. Only the access token is returned, unless the row sets
- * `refreshable: true`: then `refresh_token` comes too, for a client that refreshes on its own (the cmux DEV app a
- * synthetic probe drives keeps its session across a run longer than one access token). Stack ends that session
- * after the same `ttlSeconds`, so the refresh token cannot outlive the row's ttl either.
+ * (at most an hour), so it dies with the run; only the access token is returned, never the refresh token.
  * Every refusal is the same 401: a caller learns nothing about the rows.
  *
  * This is not the cmux-vm `ci-product-smoke` principal (workers/cmux-vm/src/auth/ci-trust.ts): that one is
@@ -53,8 +50,6 @@ export interface CiSessionRow {
   readonly subject: string
   readonly stackUser: string
   readonly ttlSeconds: number
-  /** The answer also carries the session's refresh_token (Stack still ends the session after ttlSeconds). */
-  readonly refreshable?: boolean
 }
 
 const ID = /^ci-[a-z0-9-]{1,37}$/
@@ -69,7 +64,7 @@ const TRUSTABLE_EVENTS = new Set(["schedule", "workflow_dispatch", "push"])
 const validRow = (value: unknown): value is CiSessionRow => {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false
   const r = value as Record<string, unknown>
-  const known = new Set(["id", "audience", "repository", "repositoryId", "ref", "workflowRef", "events", "subject", "stackUser", "ttlSeconds", "refreshable"])
+  const known = new Set(["id", "audience", "repository", "repositoryId", "ref", "workflowRef", "events", "subject", "stackUser", "ttlSeconds"])
   if (Object.keys(r).some((k) => !known.has(k))) return false
   const str = (k: string, re: RegExp) => typeof r[k] === "string" && re.test(r[k] as string)
   if (!str("id", ID) || !str("audience", AUDIENCE) || !str("repository", REPOSITORY) || !str("ref", REF) || !str("stackUser", STACK_USER)) return false
@@ -80,19 +75,11 @@ const validRow = (value: unknown): value is CiSessionRow => {
   // The workflow file must live in the row's repository and run from the row's ref.
   const wf = typeof r.workflowRef === "string" ? WORKFLOW_REF.exec(r.workflowRef) : null
   if (!wf || wf[1] !== r.repository || wf[2] !== r.ref) return false
-  if (r.refreshable !== undefined && typeof r.refreshable !== "boolean") return false
   return typeof r.ttlSeconds === "number" && Number.isInteger(r.ttlSeconds) && r.ttlSeconds >= 60 && r.ttlSeconds <= MAX_TTL_SECONDS
 }
 
-/**
- * Parses CI_SESSION_TRUST. Absent or blank: no rows. Invalid (any row): none, and `ok` is false.
- * `environment` is the Worker's ENVIRONMENT: in production a `refreshable` row makes the whole list invalid, so a
- * CI job there only ever gets a short access token, never a refresh token (the staging-only probe stub sign-in).
- */
-export const parseCiSessionTrust = (
-  raw: string | undefined,
-  environment?: string
-): { readonly ok: boolean; readonly rows: ReadonlyArray<CiSessionRow> } => {
+/** Parses CI_SESSION_TRUST. Absent or blank: no rows. Invalid (any row): none, and `ok` is false. */
+export const parseCiSessionTrust = (raw: string | undefined): { readonly ok: boolean; readonly rows: ReadonlyArray<CiSessionRow> } => {
   if (raw === undefined || raw.trim().length === 0) return { ok: true, rows: [] }
   let json: unknown
   try {
@@ -101,7 +88,6 @@ export const parseCiSessionTrust = (
     return { ok: false, rows: [] }
   }
   if (!Array.isArray(json) || !json.every(validRow) || new Set(json.map((r) => r.id)).size !== json.length) return { ok: false, rows: [] }
-  if (environment === "production" && json.some((r) => r.refreshable === true)) return { ok: false, rows: [] }
   return { ok: true, rows: json }
 }
 
@@ -199,7 +185,7 @@ export const handleCiSession = async (request: Request, env: Env, deps: CiSessio
   if (request.method !== "POST") return json({ error: "method not allowed" }, 405)
   const token = request.headers.get("authorization")?.match(/^Bearer ([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/)?.[1]
   if (!token) return json({ error: "a GitHub Actions OIDC token is required" }, 401)
-  const parsed = parseCiSessionTrust(env.CI_SESSION_TRUST, env.ENVIRONMENT)
+  const parsed = parseCiSessionTrust(env.CI_SESSION_TRUST)
   if (!parsed.ok) console.error("cmux-api CI_SESSION_TRUST is invalid; no CI job is trusted")
   let match: Awaited<ReturnType<typeof matchCiSessionToken>>
   try {
@@ -228,8 +214,6 @@ export const handleCiSession = async (request: Request, env: Env, deps: CiSessio
   console.log(JSON.stringify({ event: "ci_session.opened", row: match.row.id, run_id: match.runId ?? null, ttl_s: match.row.ttlSeconds }))
   return json({
     access_token: session.access_token,
-    // Never in production, even if a row got through: belt and braces with parseCiSessionTrust's refusal.
-    ...(match.row.refreshable === true && env.ENVIRONMENT !== "production" ? { refresh_token: session.refresh_token } : {}),
     user: match.row.stackUser,
     expires_at: new Date(Math.min(sessionEnds, accessExp ? accessExp * 1000 : sessionEnds)).toISOString(),
     session_expires_at: new Date(sessionEnds).toISOString()

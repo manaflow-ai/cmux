@@ -13,12 +13,40 @@ autotests = false
 workspace = true
 
 [features]
+<<<<<<< ours
 default = []
 # The library's features (crates/cmux-tui-lib/Cargo.toml documents them).
 # `hotpatch` is the library package's: `dx serve --hot-patch -p cmux-tui-lib --bin cmux-tui-hotpatch`.
 iroh-transport = ["cmux-tui-lib/iroh-transport"]
 windows-thin-exe = ["cmux-tui-lib/windows-thin-exe"]
 dhat-heap = ["cmux-tui-lib/dhat-heap"]
+=======
+default = ["acpmux-tui"]
+iroh-transport = ["cmux-remote/iroh-transport"]
+# acpmux's ratatui terminal UI (acpmux `src/tui/`, with syntect and pulldown-cmark): `cmux acp
+# attach`, `cmux acp chats open`, bare `acpmux`. On by default for now, so the bundled `cmux`
+# (bin/cmux, bin/acpmux) still opens it. CMUX-570 (bundle size) turns it off for the bundle once
+# the separately shipped TUI binary carries it, so an attach in a NIGHTLY never falls back to a
+# plain stream. Without it those commands hand the session to a cmux that has it (ACPMUX_TUI, else
+# one on PATH), else stream it as `attach --plain` (acpmux `src/tui_entry.rs`).
+acpmux-tui = ["acpmux/tui"]
+# Windows only (cx-w0uha): build cmux-tui.exe as a thin launcher that loads
+# the whole program from cmux_tui.dll beside it. The DLL is the library
+# target built with `cargo rustc -p cmux-tui --lib --crate-type cdylib`.
+# Windows Defender scans every large image in a new shell's process lineage
+# when PowerShell 7 starts (about 470 ms per terminal for the 41 MB daemon);
+# a loaded DLL is not scanned that way. Without this feature cmux-tui.exe is
+# the whole program on every platform (dev builds, tests).
+windows-thin-exe = []
+# Debug only: patch the running daemon in place under `dx serve --hot-patch`
+# (cmux-tui-core/src/hotpatch.rs). No shipped build enables it.
+# It also builds cmux-terminal-client: dx 0.7.10 replays every workspace crate that
+# depends on an edited one, and fails on one its first build never compiled.
+hotpatch = ["cmux-tui-core/hotpatch", "dep:cmux-terminal-client"]
+# Measurement only: the daemon's heap by allocation site (dhat), written to the file
+# CMUX_TUI_DHAT_OUT names when it exits (src/heap_profile.rs). No shipped build enables it.
+dhat-heap = ["dep:dhat"]
+>>>>>>> theirs
 
 # The whole program is the `cmux_tui` library, in its own package
 # (crates/cmux-tui-lib; its sources stay in src/), so an edit to a binary or a
@@ -173,7 +201,14 @@ ring.workspace = true
 # (acpmux::tailnet). `-p acpmux` checks on Windows in the same CI job.
 # Without its `build-id` feature: this crate installs acpmux's build id at
 # start (acpmux-build-id docs), so a new stamp does not recompile acpmux.
+<<<<<<< ours
 acpmux = { path = "../acpmux", default-features = false }
+=======
+# Its `tui` feature only through this crate's `acpmux-tui` (above): `cmux acp attach` (the
+# app's chat-in-a-terminal-tab, `acp.rs` `chat_tab_command`) and the bundle's `acpmux` symlink
+# are headless otherwise and hand the TUI off (acpmux `src/tui_entry.rs`).
+acpmux = { path = "../acpmux", default-features = false }
+>>>>>>> theirs
 acpmux-build-id = { path = "../acpmux-build-id" }
 # acpmux's terminal UI, its own crate (acpmux is headless): main installs it at start, so
 # `cmux acp attach` (the app's chat-in-a-terminal-tab, `acp.rs` `chat_tab_command`) and the
