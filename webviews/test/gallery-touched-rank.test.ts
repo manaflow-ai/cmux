@@ -198,7 +198,8 @@ test("derivedTables maps catalogs to every page that lists them and highlights t
     ]),
   );
   // The real table lists the Settings catalog (one file per key under Localizable.xcstrings.d/) for the settings page.
-  const settingsKey = "Packages/macOS/CmuxNext/Sources/CmuxNextSettings/Localizable.xcstrings.d/chiefPet.hide.xcstrings";
+  const settingsKey =
+    "Packages/macOS/CmuxNext/Sources/CmuxNextSettings/Localizable.xcstrings.d/chiefPet.hide.xcstrings";
   expect(derivedTables([settingsKey]).get(settingsKey)).toContain("webviews/src/pages/settings/generated/strings.json");
 });
 
