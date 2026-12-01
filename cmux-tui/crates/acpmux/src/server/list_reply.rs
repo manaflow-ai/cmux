@@ -45,7 +45,13 @@ pub(super) async fn scope<F: Future>(
     request: impl FnOnce() -> F,
 ) -> (F::Output, Option<bool>) {
     let request = crate::heap_future::heap(request);
-    let run = async move { (request.await, REPLY.with(|r| r.borrow().sent)) };
+    // A page's status, list or attach keeps freed pages for the next page (`purge_hold.rs`).
+    let hold = crate::purge_hold::page_load(method);
+    let run = async move {
+        let out = (request.await, REPLY.with(|r| r.borrow().sent));
+        drop(hold);
+        out
+    };
     let reply = Reply { id, method: list_method(method), claim, sent: None };
     REPLY.scope(RefCell::new(reply), run).await
 }

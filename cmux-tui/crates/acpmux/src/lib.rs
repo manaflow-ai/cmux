@@ -376,6 +376,7 @@ pub mod protocol;
 pub mod provenance_keys;
 mod provider_cloud_auth;
 pub mod provider_settings;
+pub mod purge_hold;
 pub mod qos;
 pub mod question_answer;
 pub(crate) mod questions;

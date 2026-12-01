@@ -27,7 +27,8 @@ static ALLOC: acpmux::heap_sample::Sampled<std::alloc::System> =
     acpmux::heap_sample::Sampled(std::alloc::System);
 
 /// mimalloc's options for a long-lived daemon, as measured (RFD 0156): freed pages go back at
-/// once (`purge_delay` 0, its default 10 ms kept 176 MB where musl kept 79 MB on the replay), and
+/// once (`purge_delay` 0, its default 10 ms kept 176 MB where musl kept 79 MB on the replay; 10
+/// only while chat pages load, `acpmux::purge_hold`), and
 /// arenas commit only what they touch. Less is kept (goal infinite-items-flat, musl: 1000 chats,
 /// 64 resident, 248 MB of acpmux PSS against 256; streaming, 28 MB a chat against 35): a thread
 /// heap keeps no free small pages for reuse (`page_full_retain` 0, default 2 per size class),
@@ -54,6 +55,8 @@ fn tune_allocator() {
         mi_option_set(MI_OPTION_GENERIC_COLLECT, 1000);
         mi_option_set(MI_OPTION_ARENA_RESERVE, 64 * 1024);
     }
+    // While chat pages load, freed pages wait 10 ms before they go back (`purge_hold.rs`).
+    acpmux::purge_hold::arm();
 }
 
 fn main() -> anyhow::Result<()> {
