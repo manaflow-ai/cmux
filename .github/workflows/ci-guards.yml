@@ -489,6 +489,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_fast_gate_static_checks.py
 
+      - name: Validate the fast gates verify-local route and its base comparison
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_fast_gate_verify_local.py
+
       - name: Validate motion frames dispatch
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_motion_frames_dispatch.py
@@ -2203,6 +2207,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_api_call_log_blind_spots.py
 
+      - name: Validate one pace for every GITHUB_TOKEN spender
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_github_token_pace.py
+
       - name: Validate the API call log loads in a sparse checkout and switches off cleanly
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_api_call_log_bootstrap.py
@@ -2419,6 +2427,10 @@ jobs:
       - name: Validate Nightly Computer Use transport diagnostics
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_accounts_nightly_transport.py
+
+      - name: Validate cmux sign-in walk probe (accounts flow=cmux-sign-in)
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_accounts_cmux_signin_probe.py
 
       - name: Validate upload-artifact retention and large artifacts on R2
         if: ${{ !cancelled() && matrix.group == 'ci' }}
