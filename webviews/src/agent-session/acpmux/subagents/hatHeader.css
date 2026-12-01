@@ -257,7 +257,7 @@
 .acpmux-running-tray[data-line] .acpmux-hat-deck[data-look="strip"] > .acpmux-hat-command::before {
   content: "";
   position: absolute;
-  z-index: -1;
+  z-index: var(--layer-backdrop, -1);
   /* .acpmux-running-tray sets --acpmux-tray-control, so no fallback; a quarter step (1px) is its optical nudge down. */
   inset-block: calc((var(--acpmux-tray-head-height) - var(--acpmux-tray-control)) / 2 + var(--ds-space-1) / 4);
   inset-inline: 0;
@@ -308,6 +308,7 @@
 .acpmux-hat-command__stop[data-state="failed"] {
   opacity: 1;
   pointer-events: auto;
+  transition: var(--cmux-hover-reveal-in-transition);
   transition: var(--cmux-hover-reveal-in-transition);
 }
 .acpmux-hat-command__stop:hover {

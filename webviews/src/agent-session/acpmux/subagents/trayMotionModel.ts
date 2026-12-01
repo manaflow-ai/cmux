@@ -98,7 +98,7 @@ export function playTrayExit(card: HTMLElement): void {
   // jarring?"). React removes the card right after this; the copy stays where it was.
   // A crown caught mid-entrance holds its pocket (a negative bottom margin) inside its height: leave from
   // the height it shows, so a tuck then never jumps by the pocket.
-  const pocket = Math.min(0, parseFloat(getComputedStyle(card).marginBottom) || 0);
+  const pocket = Math.min(0, parseFloat(view?.getComputedStyle(card)?.marginBottom) || 0);
   ghost.style.setProperty(TRAY_LEAVE_HEIGHT, `${card.offsetHeight + pocket}px`);
   Object.assign(ghost.style, {
     height: `${card.offsetHeight}px`,

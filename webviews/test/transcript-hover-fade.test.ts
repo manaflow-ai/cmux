@@ -85,6 +85,10 @@ const OUT = "var(--cv-actions-out";
 const IN = "var(--cv-actions-in";
 const OUT_EASE = "var(--cv-actions-out-ease";
 const IN_EASE = "var(--cv-actions-in-ease";
+// Outside the transcript's own scope (the hat, the tray, chips) the --cv-actions-* aliases are not
+// set: the shared transitions they alias (pages/shared/desktop.css) are the same ramp.
+const SHARED_OUT = "var(--cmux-hover-reveal-out-transition";
+const SHARED_IN = "var(--cmux-hover-reveal-in-transition";
 const HOVER = /:hover/;
 const ZERO = /^0(\.0+)?$/;
 
@@ -135,10 +139,14 @@ function hoverControls(sheets: { file: string; source: string }[]): Control[] {
   const fadesIn = new Set<string>();
   for (const rule of sheets.flatMap(({ file, source }) => cssRules(file, source))) {
     const values = (name: string) => rule.decls.filter(([key]) => key === name).map(([, value]) => value);
-    const onOpacity = (value: string) => /\bopacity\b|\ball\b/.test(value);
+    const onOpacity = (value: string) => /\bopacity\b|\ball\b|--cmux-hover-reveal-(in|out)-transition/.test(value);
     const transitions = [...values("transition"), ...values("transition-property")].filter(onOpacity);
-    const fadeOut = transitions.some((value) => value.includes(OUT) && value.includes(OUT_EASE));
-    const fadeIn = transitions.some((value) => value.includes(IN) && value.includes(IN_EASE));
+    const fadeOut = transitions.some(
+      (value) => (value.includes(OUT) && value.includes(OUT_EASE)) || value.includes(SHARED_OUT),
+    );
+    const fadeIn = transitions.some(
+      (value) => (value.includes(IN) && value.includes(IN_EASE)) || value.includes(SHARED_IN),
+    );
     const rowOut = values("transition").some((value) => value.includes(ROW_OUT));
     for (const selector of splitTop(rule.selector, /,/)) {
       const revealing = REVEAL.test(selector);

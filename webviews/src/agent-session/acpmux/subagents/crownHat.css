@@ -438,7 +438,7 @@
   place-items: center;
   opacity: 0;
   pointer-events: none;
-  transition: opacity var(--acpmux-crown-fade);
+  transition: var(--cmux-hover-reveal-out-transition);
 }
 
 .acpmux-running-tray[data-crown]
@@ -524,6 +524,7 @@
   > .acpmux-crown__stop-wrap {
   opacity: 1;
   pointer-events: auto;
+  transition: var(--cmux-hover-reveal-in-transition);
 }
 
 /* ---------- Steady header utility icons (no shell/composer group-hover fade) ---------- */

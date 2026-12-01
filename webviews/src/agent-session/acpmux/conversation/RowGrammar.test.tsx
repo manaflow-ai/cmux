@@ -229,8 +229,8 @@ test("a send reads Sent to <recipient>, the recipient one chip, its status in th
   const line = rows["acpmux-send"]!;
   expect(line.querySelector(".cv-received__sender .cv-sent__words")!.textContent).toBe("Sent to");
   expect([...line.querySelectorAll(".cv-recipient")].map((chip) => chip.textContent)).toEqual(["fanout-infra"]);
-  expect(line.querySelector(".cv-tool__trail .cv-row-status")?.textContent).toBe("queued");
-  expect(line.querySelector(".cv-agentmsg__sentence")!.textContent).not.toContain("queued");
+  expect(line.querySelector(".cv-tool__trail .cv-row-status")?.textContent).toBe("Queued");
+  expect(line.querySelector(".cv-agentmsg__sentence")!.textContent?.toLowerCase()).not.toContain("queued");
 });
 
 test("every message preview is cut by the one rule: one muted span that ellipsizes", async () => {
