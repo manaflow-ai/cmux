@@ -1159,40 +1159,7 @@ pub struct PromptOptions {
 /// The outcome of one client prompt id, shared with a resend of it.
 pub(super) type PromptOutcome = Arc<tokio::sync::watch::Sender<Option<Result<Value, RpcError>>>>;
 
-/// What the agent's stream says about the current assistant message, used
-/// to record `message_superseded` and to attach streamed error text to
-/// `turn_result`.
-#[derive(Debug, Default)]
-pub(super) struct StreamState {
-    capacity_retries: capacity_retry::Retries,
-    /// `messageId` of the assistant message streaming now.
-    pub(super) open_message: Option<String>,
-    /// Set by a harness retry signal while `open_message` was streaming:
-    /// (abandoned messageId, the retry notice text).
-    pub(super) retry_from: Option<(String, String)>,
-    /// A terminal error the harness reported in-band during this turn.
-    pub(super) harness_error: Option<Value>,
-    /// Text and sequences of the trailing `agent_message_chunk` records of
-    /// the current message; compared with the error text when a turn fails.
-    pub(super) trailing_text: String,
-    pub(super) trailing_seqs: Vec<u64>,
-    pub(super) trailing_overflow: bool,
-    /// The reply segment streaming now (`stream.rs` `reply_segment`): the id stamped on each of
-    /// its `agent_message_chunk` records, until a new message or a prompt (a steer) ends it.
-    pub(super) reply_segment: Option<String>,
-    /// Reply segments started in this turn, which numbers the next one.
-    pub(super) reply_segments: u32,
-    /// Reply segments started outside any turn since the daemon started (`reply_segment_for`):
-    /// never reset, so text between turns never reuses an earlier id.
-    pub(super) loose_segments: u32,
-    /// The turn `reply_segments` counts in, and the `messageId` of the segment streaming now.
-    pub(super) segment_turn: Option<String>,
-    pub(super) segment_message: Option<String>,
-    /// This turn's agent thought or called a tool (`stream.rs`), and how much reply
-    /// text it streamed (`after_agent_update`): what `unstored_turn_worked` reads.
-    pub(super) agent_worked: bool,
-    pub(super) reply_chars: usize,
-}
+use stream::StreamState;
 
 /// An inline `/btw` side session's transcript owner: its family and the parent chat's env.
 pub(super) type InlineBtwOwner = (String, std::collections::BTreeMap<String, String>);
