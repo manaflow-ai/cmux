@@ -136,7 +136,7 @@ public final class LiveFeed: FeedActions {
         var reason = reason.trimmingCharacters(in: .whitespacesAndNewlines)
         while reason.hasSuffix(".") { reason.removeLast() }
         if reason.isEmpty { reason = "the Mac didn't send it" }
-        return "Couldn't load the question: \(reason). " + (retrying ? "Retrying." : "Pull to refresh to try again.")
+        return "Couldn't load the question: \(reason). " + (retrying ? "Retrying." : "It loads again when your Mac reconnects.")
     }
 
     /// A waiting chat whose open asks could not be read keeps a Needs you row that says so, in

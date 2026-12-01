@@ -232,7 +232,7 @@ public final class AcpmuxHub {
     /// cancelled when a new channel binds, which reads every waiting chat's asks again itself.
     @ObservationIgnored private var seedRetries: [String: Task<Void, Never>] = [:]
     /// The waits before each read again of a chat's open asks after a failed read: bounded, then
-    /// the Feed's row says to pull to refresh, and the next connection reads them again.
+    /// the Feed's row says the next connection reads them again, as it does.
     @ObservationIgnored var seedRetryDelays: [Duration] = [.seconds(2), .seconds(5), .seconds(15), .seconds(30), .seconds(60)]
     /// Where the hub's failures are recorded (`ConnectivityTelemetry.shared`; a test's own).
     @ObservationIgnored var telemetry: ConnectivityTelemetry = .shared

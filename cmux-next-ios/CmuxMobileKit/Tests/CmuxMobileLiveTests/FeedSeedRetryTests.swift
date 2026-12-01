@@ -139,7 +139,7 @@ import Testing
         await Self.settle { store.item(id: LiveFeed.unreadAsksID("s1"))?.markdown.hasSuffix("Retrying.") == false }
         try? await Task.sleep(for: .milliseconds(100)) // test: no read after the last retry
         #expect(failures.reads == 3)
-        #expect(store.item(id: LiveFeed.unreadAsksID("s1"))?.markdown.hasSuffix("Pull to refresh to try again.") == true)
+        #expect(store.item(id: LiveFeed.unreadAsksID("s1"))?.markdown.hasSuffix("It loads again when your Mac reconnects.") == true)
         await telemetry.flush()
         #expect(journal.records().filter { $0.name == "seed_pending_failed" }.count == 3)
     }
@@ -148,7 +148,7 @@ import Testing
     @Test func aReconnectReadsTheAsksAgain() async throws {
         let failures = Failures(1)
         let (hub, store, _, _) = try await Self.wired(failures, delays: [])
-        await Self.settle { store.item(id: LiveFeed.unreadAsksID("s1"))?.markdown.hasSuffix("Pull to refresh to try again.") == true }
+        await Self.settle { store.item(id: LiveFeed.unreadAsksID("s1"))?.markdown.hasSuffix("It loads again when your Mac reconnects.") == true }
         #expect(store.item(id: "ask-perm") == nil)
         await hub.bind(try await Self.mac(failing: failures).openChannel(service: "acpmux", args: [:]))
         await Self.settle { store.item(id: "ask-perm") != nil }
