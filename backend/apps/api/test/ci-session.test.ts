@@ -92,7 +92,9 @@ describe("CI_SESSION_TRUST rows", () => {
       { ...ROW, subject: "repo:someone/cmux:ref:refs/heads/main" },
       { ...ROW, events: [] },
       { ...ROW, events: ["pull_request_target"] },
-      { ...ROW, events: ["schedule", "pull_request"] }
+      { ...ROW, events: ["schedule", "pull_request"] },
+      { ...ROW, refreshable: "true" },
+      { ...ROW, refreshable: 1 }
     ]) {
       expect(parseCiSessionTrust(JSON.stringify([bad])).ok, JSON.stringify(bad)).toBe(false)
     }
@@ -168,6 +170,19 @@ describe(`POST ${CI_SESSION_PATH}`, () => {
     expect(decodeJwt(body.access_token!).exp).toBeGreaterThan(0)
     expect(Date.parse(body.session_expires_at!) - Date.now()).toBeLessThanOrEqual(ROW.ttlSeconds * 1000)
     expect(Date.parse(body.expires_at!)).toBeLessThanOrEqual(Date.parse(body.session_expires_at!))
+  })
+
+  it("returns the refresh token only for a refreshable row, with the same ttl", async () => {
+    expect(parseCiSessionTrust(JSON.stringify([{ ...ROW, refreshable: true }])).ok).toBe(true)
+    expect(parseCiSessionTrust(JSON.stringify([{ ...ROW, refreshable: false }])).ok).toBe(true)
+    const { stack, createSession } = fakeStack()
+    const r = await call(await token(), [{ ...ROW, refreshable: true }], stack)
+    expect(r.status).toBe(200)
+    const body = (await r.json()) as Record<string, string>
+    expect(body.refresh_token).toBe("refresh-never-returned")
+    expect(createSession).toHaveBeenCalledExactlyOnceWith(ROW.stackUser, ROW.ttlSeconds * 1000)
+    const off = (await (await call(await token(), [{ ...ROW, refreshable: false }])).json()) as Record<string, string>
+    expect(off.refresh_token).toBeUndefined()
   })
 
   it("refuses every mismatch with the same 401 and opens no session", async () => {
@@ -269,30 +284,46 @@ describe("the production Worker's CI_SESSION_TRUST", () => {
 })
 
 // cmuxterm-hq's cloud-chaos.yml carrier probe signed in with the staging capture password, which cmux run 46317135814
-// rotated (EMAIL_PASSWORD_MISMATCH on every run). Staging's own CI_SESSION_TRUST lets exactly that job sign in by OIDC.
+// rotated (EMAIL_PASSWORD_MISMATCH on every run). Staging's own CI_SESSION_TRUST lets exactly that job sign in by OIDC,
+// and hq's synthetic-probes.yml (app-chat-staging, the same account and environment) with a refreshable session.
 describe("the staging Worker's CI_SESSION_TRUST", () => {
   const HQ_WORKFLOW = "manaflow-ai/cmuxterm-hq/.github/workflows/cloud-chaos.yml@refs/heads/main"
+  const PROBES_WORKFLOW = "manaflow-ai/cmuxterm-hq/.github/workflows/synthetic-probes.yml@refs/heads/main"
   const ENV_SUB = "repo:manaflow-ai/cmuxterm-hq:environment:cloud-capture"
   const AUD = "https://cloud-api-staging.cmux.dev"
   const HQ_CLAIMS = { repository: "manaflow-ai/cmuxterm-hq", repository_id: "1162953520", workflow_ref: HQ_WORKFLOW, job_workflow_ref: HQ_WORKFLOW, sub: ENV_SUB }
   const staging = (JSON.parse(stripComments(wranglerText as string)) as { env: { staging: { name: string; vars: Record<string, string> } } }).env.staging
   const parsed = parseCiSessionTrust(staging.vars.CI_SESSION_TRUST)
 
-  it("is valid and holds the one cloud-chaos carrier row for cmux-cloud-capture@manaflow.dev", () => {
+  const CHAOS_ROW = {
+    id: "ci-cloud-chaos-carrier-staging",
+    audience: AUD,
+    repository: "manaflow-ai/cmuxterm-hq",
+    repositoryId: "1162953520",
+    ref: "refs/heads/main",
+    workflowRef: HQ_WORKFLOW,
+    events: ["schedule", "workflow_dispatch"],
+    subject: ENV_SUB,
+    stackUser: "6a6635a7-ef50-4d0c-b5af-d2292155264c",
+    ttlSeconds: 3600
+  }
+
+  it("is valid and holds the cloud-chaos carrier and app-chat-staging rows for cmux-cloud-capture@manaflow.dev", () => {
     expect(staging.name).toBe("cmux-api-staging")
     expect(parsed.ok).toBe(true)
-    expect(parsed.rows).toEqual([{
-      id: "ci-cloud-chaos-carrier-staging",
-      audience: AUD,
-      repository: "manaflow-ai/cmuxterm-hq",
-      repositoryId: "1162953520",
-      ref: "refs/heads/main",
-      workflowRef: HQ_WORKFLOW,
-      events: ["schedule", "workflow_dispatch"],
-      subject: ENV_SUB,
-      stackUser: "6a6635a7-ef50-4d0c-b5af-d2292155264c",
-      ttlSeconds: 3600
-    }])
+    expect(parsed.rows).toEqual([CHAOS_ROW, { ...CHAOS_ROW, id: "ci-app-chat-staging", workflowRef: PROBES_WORKFLOW, refreshable: true }])
+  })
+
+  it("matches each workflow to its own row only", async () => {
+    const probes = { ...HQ_CLAIMS, workflow_ref: PROBES_WORKFLOW, job_workflow_ref: PROBES_WORKFLOW }
+    expect(await matchCiSessionToken(await token(probes, { aud: AUD }), parsed.rows, getKey)).toMatchObject({ ok: true, row: { id: "ci-app-chat-staging", refreshable: true } })
+    expect(await matchCiSessionToken(await token(HQ_CLAIMS, { aud: AUD }), parsed.rows, getKey)).toMatchObject({ ok: true, row: { id: "ci-cloud-chaos-carrier-staging" } })
+    const chaosOnly = parsed.rows.filter((r) => r.id === "ci-cloud-chaos-carrier-staging")
+    const probesOnly = parsed.rows.filter((r) => r.id === "ci-app-chat-staging")
+    expect(await matchCiSessionToken(await token(probes, { aud: AUD }), chaosOnly, getKey)).toMatchObject({ ok: false })
+    expect(await matchCiSessionToken(await token(HQ_CLAIMS, { aud: AUD }), probesOnly, getKey)).toMatchObject({ ok: false })
+    // The probes file's job_workflow_ref naming another file (a reusable workflow) is not the trusted job.
+    expect(await matchCiSessionToken(await token({ ...probes, job_workflow_ref: HQ_WORKFLOW }, { aud: AUD }), probesOnly, getKey)).toMatchObject({ ok: false })
   })
 
   it("trusts hq main's scheduled and dispatched carrier runs, and refuses other runs", async () => {
