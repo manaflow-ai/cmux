@@ -712,3 +712,298 @@ async fn a_set_window_bounds_the_bulk_bytes_in_the_transport() {
     }
 }
 mod stall_check_order;
+
+/// A hidden page (`Outbound::set_list_paused(true)`) queues no other chats' list notices
+/// (`session_changed`, `session_patch`, `peer_rows_changed`), evicts any already queued, never
+/// trips `shed_list_notices`, still keeps attached-chat rows (`Row::Attached`) and stream/replies,
+/// and reports the suppressed count on resume so one catch-up notice goes out.
+#[tokio::test]
+async fn a_hidden_page_suppresses_list_notices_and_counts_catchup_on_show() {
+    let scope = cmux_scope::Scope::new("outbound-test");
+    let (transport, mut rx) = mpsc::channel(1);
+    let (out, _) = start_bounded(&scope, None, transport, BOUND);
+    out.describe("local hidden-page-test".into(), true);
+
+    // Fill the transport slot so queued lines stay in `out`'s queue.
+    assert!(out.push(note(0)));
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while rx.is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("first line reaches transport");
+
+    // Queue 2 other-chat list notices while still visible, then hide the page.
+    assert!(out.lock().push_row(list_row(1), Lane::Bulk, Row::Latest("other-1".into())));
+    assert!(out.lock().push_row(list_row(2), Lane::Bulk, Row::Latest("other-2".into())));
+    let held_before_hide = out.held();
+    assert!(held_before_hide > note(0).len());
+
+    assert_eq!(out.set_list_paused(true), 0);
+    assert!(out.is_list_paused());
+    assert!(out.held() < held_before_hide, "queued list notices evicted on hide");
+
+    let held_after_hide = out.held();
+    // Push 500 other-chat list notices (full rows, patches, peer batches): none queue, no shed.
+    for n in 0..500 {
+        let patch = Message::notification(
+            "_acpmux/session_patch",
+            json!({"sessionId": format!("o{n}"), "patch": {"title": format!("t{n}")}, "rowSeq": 2, "baseRowSeq": 1}),
+        )
+        .to_line();
+        let peer_batch =
+            Message::notification("_acpmux/peer_rows_changed", json!({"peer": "p1", "listSeq": n}))
+                .to_line();
+        assert!(out.lock().push_row(
+            row_of(n, 4 << 10),
+            Lane::Bulk,
+            Row::Latest(format!("o{n}").into())
+        ));
+        assert!(out.push(patch));
+        assert!(out.push(peer_batch));
+    }
+    assert_eq!(
+        out.held(),
+        held_after_hide,
+        "hidden page queued zero bytes of other-chat list notices"
+    );
+
+    // Attached chat's own row (`Row::Attached`) and stream updates still pass while hidden.
+    assert!(out.lock().push_row(list_row(99), Lane::Bulk, Row::Attached));
+    assert!(out.push(note(1)));
+
+    // Showing resumes list pushing and returns the total suppressed count (2 evicted + 1500 dropped).
+    let suppressed = out.set_list_paused(false);
+    assert!(!out.is_list_paused());
+    assert_eq!(suppressed, 1502);
+    assert!(out.push(Message::ok(json!("end"), json!({})).to_line()));
+
+    let mut got_methods = Vec::new();
+    loop {
+        let line = next(&mut rx).await.expect("a line");
+        if line["id"] == "end" {
+            break;
+        }
+        got_methods.push(line["method"].as_str().unwrap_or("").to_owned());
+    }
+    // Only the initial note(0), the attached row, and note(1) crossed the transport.
+    assert_eq!(got_methods, vec!["session/update", "_acpmux/session_changed", "session/update"]);
+}
+
+/// Many hidden pages (both attached-hidden with `quietHidden: true` and unattached page-hidden
+/// via `_acpmux/view` notification) receive zero other chats' list updates while hidden and
+/// receive exactly one `_acpmux/lagged` (`watch: true`, `reason: "hidden"`) catch-up on show.
+#[tokio::test]
+async fn many_hidden_pages_receive_no_list_pushes_and_one_catchup_on_show() {
+    use crate::config::{Config, StoreMode};
+    use crate::rpc::method;
+    use crate::server::{Origin, serve_connection_with};
+    use std::sync::Arc;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let cfg = json!({"harnesses": {"fake": {"argv": ["python3", fake]}}, "defaultHarness": "fake"});
+    let mut cfg: Config = serde_json::from_value(cfg).unwrap();
+    cfg.store.mode = StoreMode::Local;
+    let store = crate::store::open(&cfg.store, tmp.path()).unwrap();
+    let hub = crate::hub::Hub::new(cfg, store);
+
+    struct ConnClient {
+        input: mpsc::Sender<String>,
+        outgoing: mpsc::Receiver<String>,
+        buffered: Vec<Value>,
+        next_id: u64,
+    }
+    impl ConnClient {
+        async fn connect(hub: &Arc<crate::hub::Hub>, name: &str) -> Self {
+            let (input, incoming) = mpsc::channel(64);
+            let (output, outgoing) = mpsc::channel(1024);
+            tokio::spawn(serve_connection_with(hub.clone(), incoming, output, Origin::Local));
+            let mut c = Self { input, outgoing, buffered: Vec::new(), next_id: 1 };
+            let reply = c
+                .call(
+                    method::INITIALIZE,
+                    json!({"protocolVersion": 1, "clientCapabilities": {}, "clientInfo": {"name": name, "version": "1"}}),
+                )
+                .await;
+            assert!(reply.get("error").is_none(), "init failed: {reply}");
+            c
+        }
+        async fn call(&mut self, m: &str, params: Value) -> Value {
+            let id = self.next_id;
+            self.next_id += 1;
+            self.input.send(Message::request(id, m, params).to_line()).await.unwrap();
+            tokio::time::timeout(Duration::from_secs(10), async {
+                loop {
+                    let line = self.outgoing.recv().await.expect("conn closed");
+                    let v: Value = serde_json::from_str(&line).unwrap();
+                    if v["id"] == json!(id) {
+                        return v;
+                    }
+                    if v.get("id").is_none() {
+                        self.buffered.push(v);
+                    }
+                }
+            })
+            .await
+            .expect("reply within 10s")
+        }
+        async fn notify(&self, m: &str, params: Value) {
+            self.input.send(Message::notification(m, params).to_line()).await.unwrap();
+        }
+        fn drain_notifications(&mut self) -> Vec<Value> {
+            let mut out = std::mem::take(&mut self.buffered);
+            while let Ok(line) = self.outgoing.try_recv() {
+                if let Ok(v) = serde_json::from_str::<Value>(&line)
+                    && v.get("id").is_none()
+                {
+                    out.push(v);
+                }
+            }
+            out
+        }
+    }
+
+    // Create one chat that attached-hidden tabs watch, plus one "other" chat that mutates the list.
+    let mut driver = ConnClient::connect(&hub, "driver").await;
+    let own = driver.call(method::SESSION_NEW, json!({"cwd": tmp.path().to_str().unwrap()})).await;
+    let own_id = own["result"]["sessionId"].as_str().unwrap().to_owned();
+    let other =
+        driver.call(method::SESSION_NEW, json!({"cwd": tmp.path().to_str().unwrap()})).await;
+    let other_id = other["result"]["sessionId"].as_str().unwrap().to_owned();
+
+    // Connect 16 attached-hidden tabs (`quietHidden: true`, `visible: false`) and 16 unattached
+    // page-hidden tabs (`_acpmux/view {visible: false}` notification), all watching the list.
+    let mut attached_hidden = Vec::new();
+    for i in 0..16 {
+        let mut c = ConnClient::connect(&hub, &format!("attached-hidden-{i}")).await;
+        let _ = c.call(method::MUX_WATCH, json!({"enabled": true})).await;
+        let _ = c
+            .call(
+                method::MUX_ATTACH,
+                json!({"sessionId": own_id, "visible": false, "quietHidden": true}),
+            )
+            .await;
+        let _ = c.drain_notifications();
+        attached_hidden.push(c);
+    }
+    let mut page_hidden = Vec::new();
+    for i in 0..16 {
+        let mut c = ConnClient::connect(&hub, &format!("page-hidden-{i}")).await;
+        let _ = c.call(method::MUX_WATCH, json!({"enabled": true})).await;
+        c.notify(method::MUX_VIEW, json!({"visible": false})).await;
+        // Round-trip a cheap read so the notification has been processed in order.
+        let _ = c.call(method::MUX_STATUS, json!({})).await;
+        let _ = c.drain_notifications();
+        page_hidden.push(c);
+    }
+
+    // Generate 40 list changes on `other_id`.
+    for n in 0..40 {
+        let r = driver
+            .call(
+                method::MUX_RENAME,
+                json!({"sessionId": other_id, "newName": format!("rename-{n}")}),
+            )
+            .await;
+        assert!(r.get("error").is_none(), "rename failed: {r}");
+    }
+    tokio::time::sleep(Duration::from_millis(80)).await;
+
+    // Every hidden page must have received ZERO list updates for `other_id`.
+    for (i, c) in attached_hidden.iter_mut().enumerate() {
+        let notes = c.drain_notifications();
+        let other_rows: Vec<_> = notes
+            .iter()
+            .filter(|v| {
+                matches!(
+                    v["method"].as_str(),
+                    Some(
+                        "_acpmux/session_changed"
+                            | "_acpmux/session_patch"
+                            | "_acpmux/peer_rows_changed"
+                    )
+                ) && v["params"]["sessionId"].as_str() == Some(other_id.as_str())
+            })
+            .collect();
+        assert!(
+            other_rows.is_empty(),
+            "attached-hidden-{i} received other-chat list rows: {other_rows:?}"
+        );
+    }
+    for (i, c) in page_hidden.iter_mut().enumerate() {
+        let notes = c.drain_notifications();
+        let other_rows: Vec<_> = notes
+            .iter()
+            .filter(|v| {
+                matches!(
+                    v["method"].as_str(),
+                    Some(
+                        "_acpmux/session_changed"
+                            | "_acpmux/session_patch"
+                            | "_acpmux/peer_rows_changed"
+                    )
+                )
+            })
+            .collect();
+        assert!(
+            other_rows.is_empty(),
+            "page-hidden-{i} received list rows while hidden: {other_rows:?}"
+        );
+    }
+
+    // Show one attached-hidden page and one page-hidden page: each gets exactly ONE catch-up
+    // `_acpmux/lagged` (`watch: true`, `reason: "hidden"`), and then live list updates resume.
+    let show_a = attached_hidden[0]
+        .call(method::MUX_VIEW, json!({"sessionId": own_id, "visible": true}))
+        .await;
+    assert!(show_a.get("error").is_none(), "show failed: {show_a}");
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    let notes_a = attached_hidden[0].drain_notifications();
+    let lags_a: Vec<_> = notes_a
+        .iter()
+        .filter(|v| {
+            v["method"] == "_acpmux/lagged"
+                && v["params"]["watch"] == true
+                && v["params"]["reason"] == "hidden"
+        })
+        .collect();
+    assert_eq!(lags_a.len(), 1, "attached-hidden expected 1 catch-up lag, got: {notes_a:?}");
+
+    page_hidden[0].notify(method::MUX_VIEW, json!({"visible": true})).await;
+    let _ = page_hidden[0].call(method::MUX_STATUS, json!({})).await;
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    let notes_p = page_hidden[0].drain_notifications();
+    let lags_p: Vec<_> = notes_p
+        .iter()
+        .filter(|v| {
+            v["method"] == "_acpmux/lagged"
+                && v["params"]["watch"] == true
+                && v["params"]["reason"] == "hidden"
+        })
+        .collect();
+    assert_eq!(lags_p.len(), 1, "page-hidden expected 1 catch-up lag, got: {notes_p:?}");
+
+    // Now visible, another rename reaches both shown pages live.
+    let _ = driver
+        .call(method::MUX_RENAME, json!({"sessionId": other_id, "newName": "after-show"}))
+        .await;
+    async fn wait_live(c: &mut ConnClient, expected_id: &str) {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let line = c.outgoing.recv().await.expect("conn closed");
+                let v: Value = serde_json::from_str(&line).unwrap();
+                if v["method"] == "_acpmux/session_changed"
+                    && v["params"]["sessionId"].as_str() == Some(expected_id)
+                {
+                    return;
+                }
+            }
+        })
+        .await
+        .expect("shown page receives live list updates again");
+    }
+    wait_live(&mut attached_hidden[0], &other_id).await;
+    wait_live(&mut page_hidden[0], &other_id).await;
+}

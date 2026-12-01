@@ -655,6 +655,7 @@ async fn forward_inner(
             super::view::detach_remote(hub, conn, &id);
             return Ok(Some(json!({})));
         }
+        super::hidden_list::maybe_view_remote(hub, conn, m, &id, params);
         let shared_presence =
             m == method::MUX_TYPING || (m == method::MUX_VIEW && crate::author::present(params));
         let feature = match m {
@@ -869,10 +870,7 @@ async fn forward_inner(
                 if let Some(error) = hold_attach_peer_refusal(params) {
                     return Err(error);
                 }
-                let filter = crate::hub::EventFilter::parse(params.get("kinds"))?;
-                let event_stream =
-                    params.get("eventStream").and_then(Value::as_bool).unwrap_or(false);
-                let opts = SubOpts { event_stream, filter, ..SubOpts::default() };
+                let opts = super::hidden_list::remote_attach_opts(conn, params)?;
                 super::view::subscribe_remote(hub, conn, &id, &peer.name, Some(opts));
             } else {
                 super::view::subscribe_remote(hub, conn, &id, &peer.name, None);
