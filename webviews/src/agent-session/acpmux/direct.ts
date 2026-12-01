@@ -17164,6 +17164,7 @@ export class AcpmuxDirectClient {
   /// the first older turn start. `rising`: scrolling up (OlderAhead): big page (OLDER_PAGE_BYTES),
   /// read-ahead. `ahead`: VirtualTranscript `checkOlder`, not the reader or `chat.history`.
   loadOlder(through?: number, fill = false, rising = false, ahead = false): Promise<void> {
+    (globalThis as any).__olderWho?.push(`${Math.round(performance.now())} through=${through} fill=${fill} rising=${rising} ahead=${ahead} first=${this.firstSeq} busy=${!!this.loadingOlder} ${(new Error().stack ?? "").split("\n").slice(2, 5).map((l) => l.trim().split("/").pop()).join(" < ")}`);
     // A chat on the store pages from it.
     if (this.selectedSessionId && this.chatRows.holds(this.selectedSessionId))
       return Promise.resolve(void this.chatRows.page(this.selectedSessionId));

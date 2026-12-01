@@ -338,6 +338,7 @@ async function railClicks(page: Page, around: <T>(run: () => Promise<T>) => Prom
           "pointerdown",
           (event: PointerEvent) => {
             const start = performance.now();
+            (window as any).__olderWho?.push(`${Math.round(start)} pointerdown`);
             if (trace) {
               const hit = (event.target as Element | null)?.closest?.("[data-tick]");
               const box = document.querySelector(`[data-tick="${index}"]`)?.getBoundingClientRect();
@@ -348,6 +349,10 @@ async function railClicks(page: Page, around: <T>(run: () => Promise<T>) => Prom
             let frames = 0;
             window.cmuxAfterPaint(() => {
               frames += 1;
+              if (trace && !document.querySelector(".acpmux-scroll")) {
+                ((window as any).__frames ??= []).push(`${Math.round(performance.now() - start)}ms no scroller`);
+                return true;
+              }
               const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
               const view = scroller.getBoundingClientRect();
               const shown = [...scroller.querySelectorAll<HTMLElement>(".cv-user__bubble")].some((bubble) => {
@@ -389,7 +394,7 @@ async function railClicks(page: Page, around: <T>(run: () => Promise<T>) => Prom
     );
     // fixed-wait: the pointer rests on the tick (its preview card opens) before the press, as a person's does.
     await page.waitForTimeout(500);
-    if (TRACE) await page.evaluate(() => ((window as any).__asks.length = 0));
+    if (TRACE) await page.evaluate(() => { (window as any).__asks.length = 0; (window as any).__olderWho = []; if (!(window as any).__lt) { (window as any).__lt = 1; new PerformanceObserver((list) => { for (const e of list.getEntries()) (window as any).__olderWho?.push(`${Math.round(e.startTime)} longtask ${Math.round(e.duration)}ms`); }).observe({ type: "longtask" }); } });
     const pressedAt = TRACE ? await page.evaluate(() => performance.now()) : 0;
     await around(async () => {
       await page.mouse.down();
@@ -411,7 +416,9 @@ async function railClicks(page: Page, around: <T>(run: () => Promise<T>) => Prom
             .map((a) => `  +${Math.round(a.at - pressedAt)} ms ${a.method} ${Math.round(a.ms)} ms ${a.params}`)
             .join("\n") +
           "\n" +
-          ((await page.evaluate(() => (window as any).__frames)) as string[]).map((f) => `  frame ${f}`).join("\n"),
+          ((await page.evaluate(() => (window as any).__frames)) as string[]).map((f) => `  frame ${f}`).join("\n") +
+          "\n" +
+          ((await page.evaluate(() => (window as any).__olderWho ?? [])) as string[]).slice(0, 80).map((f) => `  older ${f}`).join("\n"),
       );
     }
     // fixed-wait: the jump's settle and any page it read finish before the next click, as a person reads.

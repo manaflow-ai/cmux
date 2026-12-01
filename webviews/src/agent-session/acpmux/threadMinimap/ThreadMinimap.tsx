@@ -1079,6 +1079,7 @@ function ThreadMinimapView({
           if (waiting.current === pending) waiting.current = undefined;
         };
         void load(seq).then((held) => {
+          (globalThis as any).__olderWho?.push(`${Math.round(performance.now())} minimap load ${seq} held=${held} waiting=${waiting.current === pending}`);
           if (!held) drop();
         }, drop);
         return undefined;
@@ -1100,6 +1101,7 @@ function ThreadMinimapView({
         return row;
       };
       const to = target();
+      (globalThis as any).__olderWho?.push(`${Math.round(performance.now())} minimap jump ${index} ${how} to=${Math.round(to)} top=${Math.round(node.scrollTop)} row=${!!row}`);
       // Layout tops are estimates for undrawn rows, so a long jump can land off its mark once rows mount and measure (297 px off for 50 turns up). Correct from the prompt's row frame by frame until it holds. Use the row's top, not the bubble's: sent images draw above the bubble, and settling on the bubble slid the landing past them (Leo, 2026-10-25: "it jumps all the way up to the attachment area ... Then it just sends me back down to the, like, only the text area"). Image growth goes below the row's top, so it doesn't move.
       const settle = () =>
         settleScroll(
@@ -1151,10 +1153,12 @@ function ThreadMinimapView({
     const index = turns.findHeld(
       (turn) => (turn.id === pending.id || turn.members?.includes(pending.id) === true) && turn.index >= 0,
     );
+    (globalThis as any).__olderWho?.push(`${Math.round(performance.now())} minimap held index=${index}`);
     if (index < 0) return;
     waiting.current = undefined;
     // Run on the next frame: the commit holding the prompt prepended rows, and the transcript's place-restore undid a jump made now, so the click stayed put. A newer jump, another chat or an unmount drops it; the row is re-found by its prompt.
     requestAnimationFrame(() => {
+      (globalThis as any).__olderWho?.push(`${Math.round(performance.now())} minimap raf waiting=${!!waiting.current}`);
       if (waiting.current || !rail.current?.isConnected || live.current.sessionId !== pending.sessionId) return;
       const at = live.current.turns.findHeld(
         (turn) => (turn.id === pending.id || turn.members?.includes(pending.id) === true) && turn.index >= 0,
