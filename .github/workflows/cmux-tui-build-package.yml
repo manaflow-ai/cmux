@@ -686,7 +686,7 @@ jobs:
 
       # Pool runners mount no sticky disk but keep HOME across jobs, so the darwin cross leg keeps
       # its warm target (the script decides which runners: GCP pool VMs and owned dedicated servers alike;
-      # gated on the name, run 46640264235's leg on hetzner-2-2 rebuilt cold for 65 min) in the runner slot's own directory (scripts/ci/machine-channel-warm-target.sh
+      # gated on the name, run 46640264235's leg on an owned server rebuilt cold for 65 min) in the runner slot's own directory (scripts/ci/machine-channel-warm-target.sh
       # pool-dir; bounded, and removed when the host runs short of disk). It built cold on every
       # push before: 1475 s for the build step (job 139565194555). A recorded tree with the current
       # toolchain stamp skips the R2 restore below; an unrecorded one is seeded from it.

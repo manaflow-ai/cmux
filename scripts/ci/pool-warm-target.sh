@@ -69,9 +69,9 @@ workspace="${CMUX_POOL_WARM_TARGET_WORKSPACE:-cmux-tui}"
 
 # A persistent runner is a pool-startup.sh slot (cmuxterm-hq build-fleet/swift-linux-builder/gha-runners): it
 # keeps HOME across jobs. GCP pool VMs name theirs cmux-runner-pool-*; owned dedicated servers run the same
-# script under their host's name (hetzner-2-2, ovh-3-6, cherry-chi-1-4) and every slot's .env sets the job-done
-# hook below. Keyed on the name alone, the aarch64-apple-darwin leg of Chip run 46640264235 (2026-12-01,
-# hetzner-2-2) found no warm target and rebuilt every workspace crate: 65 min.
+# script under their host's own name and every slot's .env sets the job-done
+# hook below. Keyed on the name alone, the aarch64-apple-darwin leg of Chip run 46640264235 (2026-12-01, on an
+# owned server) found no warm target and rebuilt every workspace crate: 65 min.
 pool_runner() {
   [[ -n "${RUNNER_NAME:-}" && -n "${HOME:-}" ]] || return 1
   [[ "$RUNNER_NAME" == cmux-runner-pool-* || "${ACTIONS_RUNNER_HOOK_JOB_COMPLETED:-}" == /usr/local/sbin/cmux-runner-job-done.sh ]]
