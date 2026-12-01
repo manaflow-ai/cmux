@@ -1116,6 +1116,9 @@ impl Hub {
         if let Some(import) = super::transfer_out::transfer_live::take_import_steps(&session.id) {
             split.set("importSteps", import);
         }
+        if let Some(fence) = crate::store::take_fence_steps(&session.id) {
+            split.set("fenceSteps", fence);
+        }
         summary.set("finishSteps", split);
         if !secrets_set.is_empty() {
             summary.set(super::transfer_secrets::SET_FIELD, json!(secrets_set));

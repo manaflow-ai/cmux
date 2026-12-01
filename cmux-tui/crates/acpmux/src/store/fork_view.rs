@@ -66,6 +66,55 @@ pub fn fence_history<'a>(store: &'a dyn Store, id: &str) -> Result<HistoryFence<
     Ok(HistoryFence { store, id: id.to_owned() })
 }
 
+/// Each chat's last [`Store::release_history`] split on a [`ForkView`], until a move's finish
+/// takes it ([`take_fence_steps`]). A return move's fence took 17503 ms and 6334 ms on a busy
+/// host (offload probe, hetzner-2, 2026-12-01 18:44Z and 22:43Z) and 0-3 ms on every other pass,
+/// and nothing said whether it waited for `dropping`, listed the store, reread unlisted metas or
+/// wrote forks' histories.
+static FENCE_STEPS: std::sync::Mutex<Option<HashMap<String, serde_json::Value>>> =
+    std::sync::Mutex::new(None);
+
+/// At most this many splits wait to be taken: a fence no move takes (a delete's) leaves its own.
+const FENCE_STEPS_KEPT: usize = 64;
+
+/// Chat `id`'s last fence split, once: `lockWaitMs` (waiting for `dropping`, retry sleeps
+/// included), `tries`, `listMs`, `unlistedMs` and `unlisted`, `forks`, `materializeMs`, `totalMs`.
+pub fn take_fence_steps(id: &str) -> Option<serde_json::Value> {
+    FENCE_STEPS.lock().unwrap_or_else(|e| e.into_inner()).as_mut()?.remove(id)
+}
+
+/// Where one fence's time went ([`take_fence_steps`]).
+#[derive(Default)]
+struct FenceSplit {
+    lock_wait: std::time::Duration,
+    tries: u64,
+    list: std::time::Duration,
+    unlisted_read: std::time::Duration,
+    unlisted: usize,
+    forks: usize,
+    materialize: std::time::Duration,
+}
+
+impl FenceSplit {
+    fn keep(&self, id: &str, total: std::time::Duration) {
+        let ms = |d: std::time::Duration| d.as_millis() as u64;
+        let split = serde_json::json!({
+            "lockWaitMs": ms(self.lock_wait), "tries": self.tries, "listMs": ms(self.list),
+            "unlistedMs": ms(self.unlisted_read), "unlisted": self.unlisted, "forks": self.forks,
+            "materializeMs": ms(self.materialize), "totalMs": ms(total),
+        });
+        if total >= std::time::Duration::from_secs(1) {
+            tracing::info!(target: "acpmux::move_steps", what = "fence", chat = %id, "{split}");
+        }
+        let mut kept = FENCE_STEPS.lock().unwrap_or_else(|e| e.into_inner());
+        let kept = kept.get_or_insert_with(HashMap::new);
+        if kept.len() >= FENCE_STEPS_KEPT && !kept.contains_key(id) {
+            kept.clear();
+        }
+        kept.insert(id.to_owned(), split);
+    }
+}
+
 /// The chat's folder, for a move that replaces it whole, under a [`HistoryFence`]: none when the
 /// chat has none on disk, and
 /// an error when it has one the store would not give (a fork whose history could not be written
@@ -374,13 +423,33 @@ impl ForkView {
 
     /// The forks that reference `id`'s history.
     fn forks_of(&self, id: &str) -> Result<Vec<String>> {
+        self.forks_of_timed(id, &mut FenceSplit::default())
+    }
+
+    /// [`Self::forks_of`], adding its list and unlisted reads to `split`.
+    fn forks_of_timed(&self, id: &str, split: &mut FenceSplit) -> Result<Vec<String>> {
         if !self.refs.read().unwrap_or_else(|e| e.into_inner()).listed {
-            self.list()?;
+            let listing = std::time::Instant::now();
+            let listed = self.list();
+            split.list += listing.elapsed();
+            listed?;
         }
         // A chat the list left out (its meta did not read) may be a fork of this one: read it
         // again, and refuse while it still does not read (review of #37020: the delete went on
         // without it, and it lost its history).
-        for other in self.inner.unlisted() {
+        let reading = std::time::Instant::now();
+        let unlisted = self.inner.unlisted();
+        split.unlisted = unlisted.len();
+        let read = self.note_unlisted(id, unlisted);
+        split.unlisted_read += reading.elapsed();
+        read?;
+        let refs = self.refs.read().unwrap_or_else(|e| e.into_inner());
+        Ok(refs.by_fork.iter().filter(|(_, r)| r.session == id).map(|(f, _)| f.clone()).collect())
+    }
+
+    /// Reads each chat the list left out ([`Self::forks_of`]).
+    fn note_unlisted(&self, id: &str, unlisted: Vec<String>) -> Result<()> {
+        for other in unlisted {
             match self.inner.load(&other) {
                 Ok(Some(meta)) => self.note(&meta),
                 Ok(None) => {}
@@ -391,8 +460,7 @@ impl ForkView {
                 }
             }
         }
-        let refs = self.refs.read().unwrap_or_else(|e| e.into_inner());
-        Ok(refs.by_fork.iter().filter(|(_, r)| r.session == id).map(|(f, _)| f.clone()).collect())
+        Ok(())
     }
 }
 
@@ -1111,10 +1179,28 @@ impl Store for ForkView {
     /// Under `dropping`, as a reservation is: one that came first is written in here (or, still
     /// being made, fails this), and one after is refused until `end_release`.
     fn release_history(&self, id: &str) -> Result<()> {
-        self.exclusive_awaiting_forks(|| {
-            for fork in self.forks_of(id)? {
-                self.materialize_locked(&fork)?;
-            }
+        let started = std::time::Instant::now();
+        let mut split = FenceSplit::default();
+        // `exclusive_awaiting_forks` takes `dropping` before each try: a try's lock wait runs from
+        // the end of the one before (`after`) to the start of its closure.
+        let mut after = started;
+        let out = self.exclusive_awaiting_forks(|| {
+            split.lock_wait += after.elapsed();
+            split.tries += 1;
+            let forks = self.forks_of_timed(id, &mut split);
+            let forks = match forks {
+                Ok(forks) => forks,
+                Err(e) => {
+                    after = std::time::Instant::now();
+                    return Err(e);
+                }
+            };
+            split.forks = forks.len();
+            let writing = std::time::Instant::now();
+            let wrote = forks.iter().try_for_each(|fork| self.materialize_locked(fork));
+            split.materialize += writing.elapsed();
+            after = std::time::Instant::now();
+            wrote?;
             // Under the same hold as the writes: no fork reserves between them and the fence.
             *self
                 .refs
@@ -1124,7 +1210,9 @@ impl Store for ForkView {
                 .entry(id.to_owned())
                 .or_default() += 1;
             Ok(())
-        })
+        });
+        split.keep(id, started.elapsed());
+        out
     }
     fn end_release(&self, id: &str) {
         let mut refs = self.refs.write().unwrap_or_else(|e| e.into_inner());

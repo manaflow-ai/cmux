@@ -42,7 +42,7 @@ use segment_table::SegmentList;
 mod fork_view;
 pub use fork_view::{
     ForkView, HISTORY_KINDS, HistoryFence, HistoryRef, HistoryWriter, fence_history,
-    folder_to_replace,
+    folder_to_replace, take_fence_steps,
 };
 mod log_bytes;
 pub use log_bytes::{
