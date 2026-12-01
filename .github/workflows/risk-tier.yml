@@ -74,6 +74,15 @@ jobs:
       issues: write
       # The `merge freeze / merge freeze` commit status (the freeze check below).
       statuses: write
+    # No hour pace in this job (scripts/ci/api_call_log/gh's job-token-pace sleep). The job makes about ten calls,
+    # and each refused one is already a warning or a named wait sized to the job's time left. With the pace on, the
+    # freeze check slept 120 s before its first call while its token still had budget left. Run 46558154067
+    # (2026-12-01 02:15Z) logged `job-token-pace: gh-shim used=3525 allowed=1726 waited=120` with 1,477 calls
+    # remaining. That step took 123 s of the job's 162 s, against a 0.3 min grade, and the pattern repeated in
+    # 3 of 6 sampled graded runs. Risk evidence spent 8,331 runner-min a day over 5,172 runs. Leo, 2026-11-21:
+    # "de facto, im asking for 99% fewer minutes of ci time, period."
+    env:
+      API_CALL_LOG_PACE: "off"
     steps:
       # Every wait below (a refused budget's reset, the freeze check's retry) is sized to the time this job has
       # left, not on its own: a 420 s wait on top of ~3 min of start, mint and first grade ran the job into its
@@ -481,7 +490,11 @@ jobs:
           # The status is a report. A refused POST (GITHUB_TOKEN's installation budget, the only token here with
           # statuses: write) is a warning, not the step's ##[error]: on cmux#55855 run 46224681913 (2026-11-29
           # 04:31:53Z) that error sat one step above the job's real red (a takeback) and was read as its cause.
-          if ! err=$(GH_TOKEN="$STATUS_TOKEN" gh api -X POST "repos/$REPO/statuses/$HEAD_SHA" \
+          # Not paced (API_CALL_LOG_PACE=off): the api_call_log gh shim slept up to 120 s before this one report
+          # POST whenever the GITHUB_TOKEN hour was ahead of pace, 122 of the job's ~150 s (job 142316003406,
+          # 2026-12-01 01:14:28Z `job-token-pace: ... waited=120`), about 2 of risk evidence's 8.3k runner-min a day
+          # per graded run. One call per graded head is a rounding error on the hour; a refusal is the warning below.
+          if ! err=$(API_CALL_LOG_PACE=off GH_TOKEN="$STATUS_TOKEN" gh api -X POST "repos/$REPO/statuses/$HEAD_SHA" \
             -f state="$state" -f context="merge freeze / merge freeze" \
             -f description="${desc:0:140}" -f target_url="$RUN_URL" 2>&1 > /dev/null); then
             echo "::warning title=merge freeze status not posted::$state was not posted (risk evidence's verdict is unaffected; mergers read the freezes again): $(printf '%s' "$err" | head -n 1 | cut -c1-200)"
