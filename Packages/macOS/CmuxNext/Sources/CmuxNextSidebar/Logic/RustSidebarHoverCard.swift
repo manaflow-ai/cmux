@@ -57,11 +57,8 @@ nonisolated enum RustSidebarHoverCard {
     static func wire(_ status: SidebarMachine.Status) -> MachineStatus? {
         MachineStatus(rawValue: status.rawValue.reduce(into: "") { out, c in out += c.isUppercase ? "_" + c.lowercased() : String(c) })
     }
-}
-
-extension RustSidebarHoverCard.Tone {
-    var ink: HoverCardTone {
-        switch self {
+    static func ink(_ tone: Tone) -> HoverCardTone {
+        switch tone {
         case .primary: .primary
         case .secondary: .secondary
         case .tertiary: .tertiary

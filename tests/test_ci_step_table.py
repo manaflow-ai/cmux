@@ -1237,8 +1237,70 @@ class StepResultsTest(unittest.TestCase):
         with mock.patch.object(ci_steps.urllib.request, "urlopen", counted):
             code, out, _ran = self.run_job(store)
         self.assertEqual(code, 0, out)
-        self.assertEqual(len(calls), 1, "an unreachable store is called once, then left alone")
+        methods = [getattr(a[0], "method", None) or a[0].get_method() for a in calls]
+        self.assertEqual(methods.count("GET"), ci_steps.RETRY_CALLS,
+                         "an unreachable store is asked once more, then left alone for lookups")
+        self.assertLessEqual(methods.count("POST"), ci_steps.RETRY_CALLS, "writes try again on their own, once")
         self.assertIn("lookup failed", out)
+
+    def test_a_lookup_that_timed_out_still_stores_the_passes(self) -> None:
+        # 2026-12-01 01:30Z: post-merge batch 46553659118's six linux legs each ended "step-results lookup failed:
+        # The read operation timed out; nothing reused or stored". The one timed-out lookup left the store down
+        # for the job's writes too, so 98 minutes of passes were never stored and the next batch reused 0 again.
+        import http.server
+        import threading
+
+        seen = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                seen.append("GET")
+                self.send_response(530)
+                self.end_headers()
+
+            def do_POST(self) -> None:
+                seen.append("POST")
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"{}")
+
+            def log_message(self, *args) -> None:
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            store = ci_steps.StepResults(f"http://127.0.0.1:{server.server_port}", True, {})
+            real = ci_steps.urllib.request.urlopen
+            first = []
+
+            def flaky(req, *args, **kwargs):
+                if getattr(req, "get_method", lambda: "GET")() == "GET" and not first:
+                    first.append(1)
+                    raise TimeoutError("The read operation timed out")
+                return real(req, *args, **kwargs)
+            with mock.patch.object(ci_steps.urllib.request, "urlopen", flaky):
+                code, out, _ran = self.run_job(store)
+        finally:
+            server.shutdown()
+            server.server_close()
+        self.assertEqual(code, 0, out)
+        self.assertIn("POST", seen, "the passes are written though a lookup timed out")
+        self.assertGreater(store.stored, 0)
+        self.assertIn("stored anyway", out)
+        self.assertNotIn("nothing reused or stored", out)
+
+    def test_a_gateway_5xx_is_asked_once_more(self) -> None:
+        store = ci_steps.StepResults("http://127.0.0.1:9", True, {})
+        answers = [ci_steps.urllib.error.HTTPError("u", 530, "origin unreachable", {}, None),
+                   ci_steps.urllib.error.HTTPError("u", 404, "miss", {}, None)]
+
+        def gateway(*args, **kwargs):
+            raise answers.pop(0)
+        with mock.patch.object(ci_steps.urllib.request, "urlopen", gateway):
+            self.assertIsNone(store.lookup("0" * 64, "a"))
+        self.assertEqual(answers, [], "the 530 was asked again")
+        self.assertEqual(store.error, "", "a 404 after a retried 530 is a plain miss")
 
     def test_a_pass_is_stored_then_reused_and_the_setup_skipped(self) -> None:
         store = FakeStore()
@@ -2499,7 +2561,10 @@ class PipelineTest(unittest.TestCase):
 
             def ran(red: str, route: str) -> str:
                 env = dict(os.environ, TOOLING_TESTS_BASE_RED=red, ROUTE=route, TIER="pr")
-                env.pop("PATHS_FILE", None)
+                # The linux job's own env leaks in on CI: a landing head's ROUTER_ONLY (the nightly gate) took the
+                # other branch of the script under test (#70923's red, run 46580508536).
+                for leaked in ("PATHS_FILE", "ROUTER_ONLY", "CI_PR_PIPELINE_LINUX_PR_SCOPE"):
+                    env.pop(leaked, None)
                 return subprocess.run(["bash", "-e", "-c", run["run"]], cwd=tmp, env=env, capture_output=True,
                                       text=True, check=True).stdout
 

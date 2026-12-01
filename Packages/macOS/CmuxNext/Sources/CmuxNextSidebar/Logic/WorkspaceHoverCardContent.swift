@@ -110,6 +110,7 @@ struct WorkspaceHoverCardContent: Equatable {
                             usage: usageFact(detail), work: WorkspaceHoverCardWork.facts(detail),
                             origin: WorkspaceHoverCardOrigin.facts(detail, style: WorkspaceHoverCardOrigin.shipped, title: workspace.title),
                             links: options.showsPorts ? workspace.ports.flatMap { $0.isEmpty ? nil : portLinks($0) } ?? [] : [])
+        // `.some(nil)`: a case the Rust enums lack, which Rust would refuse.
         let wired = (machine: machine.map(RustSidebarHoverCard.wire), layout: RustSidebarHoverCard.Layout(rawValue: options.layout.rawValue),
                      timeline: RustSidebarHoverCard.wire(timeline), pullRequests: pullRequests.map { RustSidebarHoverCard.wire($0.items) })
         var card = WorkspaceHoverCardContent(
@@ -118,8 +119,7 @@ struct WorkspaceHoverCardContent: Equatable {
             host: remote.map(source.machineFact), activity: workspace.activity, activityStyle: workspace.activityStyle,
             options: options)
         // A refused call draws the title alone (the card's callers change nothing).
-        guard let layout = wired.layout, let entries = wired.timeline, wired.machine as Any? != nil || machine == nil,
-              wired.pullRequests as Any? != nil || pullRequests == nil,
+        guard let layout = wired.layout, let entries = wired.timeline, wired.machine != .some(nil), wired.pullRequests != .some(nil),
               let answer = RustSidebarHoverCard.card(.card(.init(
                   workspace: source.wire, machine: wired.machine ?? nil, now: now.timeIntervalSince1970,
                   options: .init(layout: layout, showsTimings: options.showsTimings, showsPrompts: options.showsPrompts,
@@ -216,7 +216,7 @@ struct WorkspaceHoverCardContent: Equatable {
         /// One of the op's facts with its icon and words; nil for one this side cannot word.
         func fact(_ wire: RustSidebarHoverCard.Fact) -> Fact? {
             let text = wire.text ?? ""
-            let tone = wire.tone?.ink
+            let tone = wire.tone.map(RustSidebarHoverCard.ink)
             let index = wire.index ?? 0
             var fact: Fact
             switch wire.kind {
@@ -235,7 +235,7 @@ struct WorkspaceHoverCardContent: Equatable {
             case "presence":
                 guard workspace.presence.indices.contains(index) else { return nil }
                 fact = Fact(icon: toolIcon(workspace.presence[index].activity), text: text, kind: wire.kind)
-            case "command": fact = Fact(icon: .terminal, text: text, since: wire.timed == true ? workspace.detail.commandSince : nil, kind: wire.kind)
+            case "command": fact = Fact(icon: .terminal, text: text, since: wire.timed ? workspace.detail.commandSince : nil, kind: wire.kind)
             case "branch": fact = Fact(icon: .gitBranch, text: text, kind: wire.kind)
             case "folder": fact = Fact(icon: .folder, text: text, kind: wire.kind)
             case "pullRequest":
@@ -272,7 +272,7 @@ struct WorkspaceHoverCardContent: Equatable {
                 return origin.indices.contains(index) && origin[index].kind == wire.kind ? origin[index] : nil
             }
             fact.lines = wire.lines
-            fact.isPreview = wire.preview == true
+            fact.isPreview = wire.preview
             return fact
         }
     }
@@ -301,7 +301,7 @@ struct WorkspaceHoverCardContent: Equatable {
     /// (unless `showsGit` is off), then the last reply.
     static func preview(_ workspace: SidebarWorkspace, pullRequests: SidebarPullRequestBadge?, showsGit: Bool = true) -> Preview {
         let items = pullRequests.map { RustSidebarHoverCard.wire($0.items) }
-        guard items as Any? != nil || pullRequests == nil else { return .empty }
+        guard items != .some(nil) else { return .empty }
         let reply = RustSidebarHoverCard.call(.preview(workspace: Source(workspace: workspace, pullRequests: [], work: [], origin: [], links: []).wire,
                                                        pullRequests: items ?? nil, showsGit: showsGit))
         return switch reply?.preview {
@@ -365,13 +365,14 @@ struct WorkspaceHoverCardContent: Equatable {
     static func resourceRow(_ report: ResourceReport?, history: [Double]) -> HoverCardRowContent? {
         guard let line = resourceLine(report) else { return nil }
         guard let row = RustSidebarHoverCard.call(.resourceRow(report: true, cpu: report?.total.cpu, history: history))?.row else { return nil }
-        return HoverCardRowContent(text: line, ink: row.tone.ink, accessory: row.bars.map { HoverCardAccessory.bars($0, tone: row.tone.ink) })
+        let ink = RustSidebarHoverCard.ink(row.tone)
+        return HoverCardRowContent(text: line, ink: ink, accessory: row.bars.map { HoverCardAccessory.bars($0, tone: ink) })
     }
 
     /// A machine's link as a color: green connected, yellow on its way, red when it cannot connect,
     /// grey when paused (it resumes on attach).
     static func connectionTone(_ status: SidebarMachine.Status) -> HoverCardTone {
-        RustSidebarHoverCard.connection(status)?.tone?.ink ?? .secondary
+        RustSidebarHoverCard.connection(status)?.tone.map(RustSidebarHoverCard.ink) ?? .secondary
     }
 
     /// What a machine that is not plainly connected is doing, nil when connected.
