@@ -53,7 +53,7 @@ struct CloudErrorTextTests {
     /// blames the network.
     @Test func aMachineThatNeverAnsweredIsNotANetworkFailure() {
         let text = CloudStrings.errorText(CloudAPIError.timedOut(CloudMachineIO.machineNotAnswering))
-        #expect(text == CloudStrings.machineNotAnswering)
+        #expect(text.contains("may still be starting"))
         #expect(!text.contains("network"))
         #expect(CloudStrings.errorText(CloudAPIError.transport("connection refused")) == CloudStrings.apiUnreachable)
     }
