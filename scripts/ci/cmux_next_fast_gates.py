@@ -622,6 +622,20 @@ def child_cpu_seconds(output: str) -> float | None:
     return sum(values)
 
 
+def read_gate_log(handle) -> str:
+    """Read a gate's whole log from its own open handle, then close it. Reopening by path fails when the file is
+    gone (run 46535905824: a sweep removed gate-logs/ while the gate ran, and FileNotFoundError ended the batch);
+    the open handle still reads the unlinked file."""
+    try:
+        handle.flush()
+        handle.seek(0)
+        return handle.read()
+    except (OSError, ValueError) as error:
+        return f"(gate log unreadable: {error})\n"
+    finally:
+        handle.close()
+
+
 def run_gate_batch(lanes: list[list[tuple[str, list[str]]]], repo: Path, deadline: float | None,
                    log_dir: Path) -> dict[str, tuple[int | None, float, str, float | None]]:
     """Run gate lanes side by side, each lane's gates in order, stopping all remaining groups at the shared deadline.
@@ -641,7 +655,7 @@ def run_gate_batch(lanes: list[list[tuple[str, list[str]]]], repo: Path, deadlin
         name, argv = lane.pop(0)
         slug = re.sub(r"[^A-Za-z0-9._-]+", "-", name).strip("-").lower() or "gate"
         path = log_dir / f"{slug}.log"
-        handle = path.open("w+", encoding="utf-8")
+        handle = path.open("w+", encoding="utf-8", errors="replace")
         process = subprocess.Popen(timed_gate_argv(niced_gate_argv(name, argv)), cwd=repo, start_new_session=True, stdout=handle,
                                    stderr=subprocess.STDOUT, text=True)
         active[name] = (process, handle, time.monotonic(), path, lane)
@@ -655,8 +669,7 @@ def run_gate_batch(lanes: list[list[tuple[str, list[str]]]], repo: Path, deadlin
             code = process.poll()
             if code is None:
                 continue
-            handle.close()
-            output = path.read_text(encoding="utf-8", errors="replace")
+            output = read_gate_log(handle)
             results[name] = (code, now - started, output, child_cpu_seconds(output))
             del active[name]
             if lane and (deadline is None or deadline - time.monotonic() >= 1):
@@ -667,8 +680,7 @@ def run_gate_batch(lanes: list[list[tuple[str, list[str]]]], repo: Path, deadlin
             stopped = time.monotonic()
             for name, (process, handle, started, path, _lane) in list(active.items()):
                 stop_gate(process)
-                handle.close()
-                output = path.read_text(encoding="utf-8", errors="replace")
+                output = read_gate_log(handle)
                 results[name] = (None, stopped - started, output, None)
                 del active[name]
             break

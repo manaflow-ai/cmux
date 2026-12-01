@@ -374,6 +374,22 @@ class SwiftPMBuildMetricsTests(unittest.TestCase):
         self.assertEqual(receipt["attempts"], 1)
 
 
+    def test_a_missing_symbol_of_a_declared_module_with_no_build_directory_clears_the_whole_build(self):
+        debug = self.stale_build()
+        (self.root / "Packages/Shared").mkdir(parents=True)
+        (self.root / "Packages/Shared/Package.swift").write_text('.target(name: "CmuxVisibleRowsTesting")\n')
+        output = ('Undefined symbols for architecture arm64:\n'
+                  '  "protocol descriptor for CmuxVisibleRowsTesting.VisibleRowsFixture", referenced from:\n'
+                  '      l_x in AcpmuxHarnessList.swift.o\n'
+                  'ld: symbol(s) not found for architecture arm64\n')
+        (self.package / ".build/build.db").write_text("warm")
+        result, receipt = self.run_build(**self.link_env(debug, FAKE_LINK_OUTPUT=output))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(receipt["attempts"], 2)
+        self.assertIn("build.db", receipt["stale_link_retry"]["cleared"])
+        self.assertFalse((debug / "CmuxNextSidebar.build/Sidebar.swift.o").exists())
+        self.assertFalse((debug.parent.parent / "build.db").exists())
+
     def test_a_c_symbol_referenced_from_an_object_of_the_build_is_not_a_stale_object(self):
         debug = self.stale_build()
         c_symbol = ('Undefined symbols for architecture arm64:\n  "_inflateEnd", referenced from:\n'
