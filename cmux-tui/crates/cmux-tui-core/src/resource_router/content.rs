@@ -180,7 +180,10 @@ fn terminal_history_read(
         )
     })?;
     let styled = request.fields.get("styled").and_then(Value::as_bool).unwrap_or(true);
-    let (start, next, rows) = surface
+    // Only the copy of the rows holds the terminal lock; the JSON is built
+    // after it is released, so a long page never stalls the terminal's
+    // writer behind a serializer (RFD 0199, section 10).
+    let (start, next, cells) = surface
         .try_with_terminal(|terminal| {
             let total = u64::from(terminal.history_rows());
             let end = before.unwrap_or(total).min(total);
@@ -188,14 +191,11 @@ fn terminal_history_read(
             // start is at most `limit` rows before end, so the page fits in a u16.
             let count = u16::try_from(end.saturating_sub(start)).unwrap_or(limit);
             let cells = terminal.styled_history_rows(start as u32, count)?;
-            Ok::<_, ghostty_vt::Error>((
-                start,
-                (start > 0).then_some(start),
-                history_rows_json(&cells, styled),
-            ))
+            Ok::<_, ghostty_vt::Error>((start, (start > 0).then_some(start), cells))
         })
         .map_err(resource_operation_error)?
         .map_err(|error| resource_operation_error(error.into()))?;
+    let rows = history_rows_json(&cells, styled);
     Ok(json!({
         "start":start.to_string(),
         "next":next.map(|value| value.to_string()),
