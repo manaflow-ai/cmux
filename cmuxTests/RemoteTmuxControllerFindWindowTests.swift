@@ -65,8 +65,6 @@ import Testing
         if case .rawQuery = kind { return true } else { return false }
     }
 
-    /// A connection to `host` with window 3 holding pane 7, mirrored into `manager`, with
-    /// every command its attach sent answered.
     @Test(.timeLimit(.minutes(1))) func waitingOnAPipeWhoseWriterClosedFailsAtOnce() async throws {
         // With no writer left, poll reports the pipe ready on every pass and read returns 0.
         let pipe = Pipe()
@@ -93,6 +91,8 @@ import Testing
         }
     }
 
+    /// A connection to `host` with window 3 holding pane 7, mirrored into `manager`, with
+    /// every command its attach sent answered.
     private func attach(
         _ host: RemoteTmuxHost,
         sessionName: String,
