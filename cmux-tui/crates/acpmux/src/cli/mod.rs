@@ -36,6 +36,7 @@ pub mod detach;
 pub mod entry;
 pub mod errors;
 pub mod fetch;
+pub mod disk_move;
 pub mod forum;
 pub mod gh_shim;
 pub mod group;
