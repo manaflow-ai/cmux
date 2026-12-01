@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextCompat
 import CoreText
 import CmuxNextDesign
 import CmuxNextPages
@@ -71,14 +72,13 @@ final class IconPickerSymbols: PageDynamicResourceSource {
 
     func resource(for request: PageResourceRequest) async -> PageResource? {
         guard let symbol = Self.symbol(for: request) else { return nil }
-        let draw = { Self.png(symbol.name, mode: symbol.mode) }
-        let data = appearanceView.map { view in view.performWithTheme(draw) } ?? draw()
-        return data.map { PageResource(data: $0, mimeType: "image/png") }
+        let draw = { Self.image(symbol.name, mode: symbol.mode) }
+        return await (appearanceView.map { view in view.performWithTheme(draw) } ?? draw())?.pngDataOffMain().map { PageResource(data: $0, mimeType: "image/png") }
     }
 
-    /// The symbol drawn on clear in `mode`, as PNG; nil when the system has no such symbol.
+    /// The symbol drawn on clear in `mode` (encoded off the main actor, hang-watch 3cbda935f7); nil when the system has no such symbol.
     /// Monochrome and hierarchical are black (templates the page tints).
-    static func png(_ name: String, mode: Mode = .monochrome) -> Data? {
+    static func image(_ name: String, mode: Mode = .monochrome) -> CGImage? {
         var config = NSImage.SymbolConfiguration(pointSize: pointSize, weight: .regular)
         switch mode {
         case .monochrome: break
@@ -100,6 +100,6 @@ final class IconPickerSymbols: PageDynamicResourceSource {
         let rect = NSRect(x: (CGFloat(side) - size.width * scale) / 2, y: (CGFloat(side) - size.height * scale) / 2,
                           width: size.width * scale, height: size.height * scale)
         symbol.draw(in: rect)
-        return bitmap.representation(using: .png, properties: [:])
+        return bitmap.cgImage
     }
 }

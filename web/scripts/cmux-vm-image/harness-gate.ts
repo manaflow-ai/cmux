@@ -52,12 +52,25 @@ export function harnessEnsureScript(o: { cmux: string; cwd: string; outDir: stri
     if (!/^[a-z0-9][a-z0-9-]*$/.test(h)) throw new Error(`harness gate: not a harness id: ${JSON.stringify(h)}`);
     const s = sessionName(h);
     lines.push(
-      `{ timeout ${ENSURE_SECONDS} ${sq(o.cmux)} acp ensure ${sq(s)} -m ${sq(h)} --cwd ${sq(o.cwd)} --json; echo "@@exit $?"; } > ${sq(ensureOutputFile(o.outDir, h))} 2>&1`,
+      `{ timeout ${ENSURE_SECONDS} ${sq(o.cmux)} acp ensure ${sq(s)} -m ${sq(h)} --cwd ${sq(o.cwd)} --json; e=$?; if [ "$e" = 124 ]; then ${ensureStallCommand(h)}; fi; echo "@@exit $e"; } > ${sq(ensureOutputFile(o.outDir, h))} 2>&1`,
       `timeout 30 ${sq(o.cmux)} acp session stop ${sq(s)} > /dev/null 2>&1 || true`,
     );
   }
   lines.push("true", "");
   return lines.join("\n");
+}
+
+/**
+ * What a timed-out ensure was waiting on, read once on the guest right after `timeout` cut it off. Roll 46234670709
+ * failed `gemini: acp ensure did not finish within 120 s:` with nothing after the colon: ensure printed nothing, so
+ * no roll could say whether the harness's process was starting, blocked or gone. This prints the harness's processes
+ * (age, state, wait channel, CPU, memory), the load and free memory; bounded, and it never changes the verdict.
+ */
+export function ensureStallCommand(harness: string): string {
+  return [
+    `echo "@@stall ${harness}: load $(cut -d' ' -f1-3 /proc/loadavg) mem-available-mb $(awk '/MemAvailable/{print int($2/1024)}' /proc/meminfo)"`,
+    `{ timeout 5 ps -eo pid,ppid,etimes,stat,wchan:24,pcpu,rss,args --sort=start_time | grep -i -- ${sq(harness)} | grep -v -e 'grep -i' -e ' ps -eo ' | cut -c1-240 | head -12 || true; }`,
+  ].join("; ");
 }
 
 const MISSING = /unknown harness|not installed here|not set up here|harness profile this host does not have/i;
@@ -106,6 +119,43 @@ export function regressionGate(harnesses: readonly string[], candidate: Record<s
     else warnings.push({ harness: f.harness, detail: `${f.detail} (already failing on the live image: ${was.detail})` });
   }
   return { passed: harnesses.length > 0 && blocking.length === 0, blocking, warnings, results: cand.results };
+}
+
+/** The agent tools probe's browser checks: the cmux MCP's browser call, its page title and its screenshot. */
+export const BROWSER_CHECKS = ["mcp-cmux-calls", "browser-page-title", "browser-screenshot"] as const;
+
+export type CheckResult = { ok: boolean; detail: string };
+export type CheckNote = { check: string; detail: string };
+
+/**
+ * The same rule as regressionGate for probe checks judged on both images: a candidate failure blocks only when the
+ * live image passed that check; one already failing there is a warning naming it. With no live result for it (`null`,
+ * or the check absent), the failure blocks.
+ */
+export function checkRegressionGate(names: readonly string[], candidate: Record<string, CheckResult | undefined>, live: Record<string, CheckResult | undefined> | null) {
+  const blocking: CheckNote[] = [];
+  const warnings: CheckNote[] = [];
+  for (const name of names) {
+    const c = candidate[name];
+    if (!c || c.ok) continue;
+    const was = live?.[name];
+    if (!was) blocking.push({ check: name, detail: `${c.detail} (no live image result to compare: blocks)` });
+    else if (was.ok) blocking.push({ check: name, detail: `${c.detail} (passes on the live image: a regression)` });
+    else warnings.push({ check: name, detail: `${c.detail} (already failing on the live image: ${was.detail})` });
+  }
+  return { blocking, warnings };
+}
+
+/**
+ * A warning of either gate (already failing on the live image) is also filed: the agent tools probe appends one line per
+ * warning to this file in its out dir, the bake hands the lines on as its `live_failing` output, and the roll's report
+ * job comments them on the one open cloud-image-live-failing issue (or opens it), whether or not the roll promoted.
+ */
+export const LIVE_FAILING_FILE = "live-failing.md";
+
+/** The lines for LIVE_FAILING_FILE: one Markdown bullet per warning, naming its gate and check, on one line. */
+export function liveFailingLines(gate: string, notes: readonly { name: string; detail: string }[]): string[] {
+  return notes.map((n) => `- ${gate} **${n.name}**: ${n.detail.replace(/[\r\n]+/g, " ").slice(0, 400)}`);
 }
 
 const AUTO_ROLL = fileURLToPath(new URL("../../../images/cmux-vm/auto-roll.ts", import.meta.url));
