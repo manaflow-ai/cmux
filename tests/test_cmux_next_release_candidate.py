@@ -3,11 +3,17 @@
 from __future__ import annotations
 
 import importlib.util
+import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
+import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/cmux-next/release_candidate.py"
+TEST_FEED_SCRIPT = ROOT / "scripts/cmux-next/classic-handoff-test-feed.py"
 spec = importlib.util.spec_from_file_location("release_candidate", SCRIPT)
 rc = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(rc)
@@ -98,6 +104,117 @@ class Message(unittest.TestCase):
     def test_refuses_a_hand_made_commit(self):
         with self.assertRaises(rc.Refused):
             rc.parse_message("RC: build 115 for the classic handoff dry run [skip ci]")
+
+
+class RemoteAndTuiGate(unittest.TestCase):
+    def test_matches_repo_remote(self):
+        for url in (
+            "https://github.com/manaflow-ai/cmux.git",
+            "https://github.com/manaflow-ai/cmux",
+            "git@github.com:manaflow-ai/cmux.git",
+            "git@github.com:manaflow-ai/cmux",
+            "ssh://git@github.com/manaflow-ai/cmux.git",
+        ):
+            self.assertTrue(rc.matches_repo_remote(url), url)
+        for url in (
+            "https://github.com/other/cmux.git",
+            "git@github.com:manaflow-ai/cmux-next-handoff-test.git",
+            "",
+        ):
+            self.assertFalse(rc.matches_repo_remote(url), url)
+
+    def test_cut_refuses_unpublished_cmux_tui_tree_by_default(self):
+        fake_plan = {
+            "rc": 10, "build": 117, "version": "1.0.0", "source": SHA,
+            "branch": "rc/cmux-next-rc-10", "tag": "rc10-b117",
+            "last_rc_build": 116, "classic_build": 113, "project_version": 108,
+            "tui": {"key": "b" * 40, "status": "missing", "commit": None, "detail": ""},
+        }
+        args = type("Args", (), {
+            "sha": None, "build": None, "version": None, "yes": True, "allow_unpublished_tui": False,
+        })()
+        with mock.patch.object(rc, "make_plan", return_value=fake_plan):
+            with self.assertRaisesRegex(rc.Refused, "not published yet"):
+                rc.cmd_cut(args)
+
+
+class TestFeedRewriter(unittest.TestCase):
+    DRY_RUN_APPCAST = """<?xml version="1.0" standalone="yes"?>
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+  <channel>
+    <title>cmux</title>
+    <item>
+      <title>1.0.0</title>
+      <pubDate>Tue, 01 Dec 2026 00:00:00 +0000</pubDate>
+      <sparkle:fullReleaseNotesLink>https://github.com/manaflow-ai/cmux/releases/tag/rc/cmux-next-rc-10</sparkle:fullReleaseNotesLink>
+      <sparkle:version>117</sparkle:version>
+      <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <enclosure url="https://github.com/manaflow-ai/cmux/releases/download/rc/cmux-next-rc-10/cmux-macos.dmg" length="300000000" type="application/octet-stream" sparkle:edSignature="SIGFULL=="/>
+      <sparkle:deltas>
+        <enclosure url="https://github.com/manaflow-ai/cmux/releases/download/rc/cmux-next-rc-10/cmux-macos-117-113.delta" sparkle:deltaFrom="113" length="50000000" type="application/octet-stream" sparkle:edSignature="SIGDELTA=="/>
+      </sparkle:deltas>
+    </item>
+  </channel>
+</rss>
+"""
+
+    def _run_feed(self, xml_text: str, extra_args: list[str] | None = None) -> tuple[subprocess.CompletedProcess, str]:
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "dry.xml"
+            out = Path(tmp) / "out.xml"
+            src.write_text(xml_text, encoding="utf-8")
+            cmd = [
+                sys.executable, "-I", str(TEST_FEED_SCRIPT),
+                "--appcast", str(src),
+                "--dmg-url", "https://github.com/manaflow-ai/cmux-next-handoff-test/releases/download/rc10-b117/cmux-macos.dmg",
+                "--out", str(out),
+                *(extra_args or []),
+            ]
+            done = subprocess.run(cmd, capture_output=True, text=True, check=False)
+            return done, out.read_text(encoding="utf-8") if out.exists() else ""
+
+    def test_strips_deltas_and_rewrites_release_notes_link(self):
+        notes_url = "https://github.com/manaflow-ai/cmux-next-handoff-test/releases/tag/rc10-b117"
+        done, written = self._run_feed(self.DRY_RUN_APPCAST, ["--release-notes-url", notes_url])
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertNotIn("manaflow-ai/cmux/releases/", written)
+        self.assertNotIn("deltas", written)
+        root = ET.fromstring(written)
+        ns = {"sparkle": "http://www.andymatuschak.org/xml-namespaces/sparkle"}
+        item = root.find("./channel/item")
+        self.assertIsNotNone(item)
+        self.assertEqual(item.findtext("sparkle:fullReleaseNotesLink", namespaces=ns), notes_url)
+        self.assertEqual(item.findtext("sparkle:hardwareRequirements", namespaces=ns), "arm64")
+        self.assertEqual(item.find("enclosure").get(f"{{{ns['sparkle']}}}edSignature"), "SIGFULL==")
+
+    def test_drops_production_release_notes_link_when_not_overridden(self):
+        done, written = self._run_feed(self.DRY_RUN_APPCAST)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertNotIn("manaflow-ai/cmux/releases/", written)
+        self.assertNotIn("fullReleaseNotesLink", written)
+
+    def test_refuses_production_url_in_other_element(self):
+        leaked = self.DRY_RUN_APPCAST.replace(
+            "<title>1.0.0</title>",
+            "<title>1.0.0</title><link>https://files.cmux.com/stable/appcast.xml</link>",
+        )
+        done, _ = self._run_feed(leaked)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("production URL", done.stderr)
+
+
+class WorkflowContracts(unittest.TestCase):
+    def test_release_workflow_stamps_cmux_commit_and_skips_ios_screenshots_on_rc_dry_run(self):
+        text = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        self.assertIn('Add :CMUXCommit string ${GITHUB_SHA}', text)
+        self.assertIn("startsWith(github.ref, 'refs/heads/rc/cmux-next-')", text)
+
+    def test_nightly_workflow_excludes_cmux_next_rc_branches(self):
+        text = (ROOT / ".github/workflows/nightly.yml").read_text(encoding="utf-8")
+        self.assertIn('"!rc/cmux-next-**"', text)
+        self.assertIn("!requestedRef.startsWith('rc/cmux-next-')", text)
 
 
 if __name__ == "__main__":

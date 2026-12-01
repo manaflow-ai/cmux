@@ -36,33 +36,40 @@ What `cut` does:
 2. Picks the build number, the largest of three: the last RC's build + 1, classic stable's build + 1
    (read from `files.cmux.com/stable/appcast.xml`), and the commit's `CURRENT_PROJECT_VERSION`. That
    makes every RC an update for classic and for every earlier RC. Sparkle compares only the build number.
-3. Writes one commit on top of the source commit, made with git plumbing (no working tree is
+3. Verifies that the commit's `cmux-tui` tree is already published on `files.cmux.com` (`pin-cmux-tui.sh verify-key`), so `cut` fails immediately instead of burning an RC branch and waiting 45 minutes in `release.yml`. Pass `--allow-unpublished-tui` to let `release.yml` wait for an in-flight `cmux-tui-artifacts.yml` run.
+4. Writes one commit on top of the source commit, made with git plumbing (no working tree is
    touched). It sets `CFBundleShortVersionString` and `CFBundleVersion` in `Resources/Info.plist` to
    the version and build number. The pbxproj is left alone, so its freeze doesn't apply, and neither
    does classic's frozen list. `tests/test_ci_sparkle_build_monotonic.sh` reads the pinned build, so the
    RC commit passes the tag push's guard as is (this closes runbook blocker B1 for promoted RCs). The commit message
-   carries `[skip ci]`, so the push starts neither nightly.yml's classic `rc/**` channel nor any other
-   push CI.
-4. Pushes it as `rc/cmux-next-rc-<N>`, refusing a branch that already exists. Then it dispatches
+   carries `[skip ci]`, and `nightly.yml` also explicitly excludes `rc/cmux-next-**` in both its push
+   filter and `decide` job, so `rc/cmux-next-*` branches can never publish to the classic `files.cmux.com/rc` channel.
+5. Pushes it as `rc/cmux-next-rc-<N>`, refusing a branch that already exists. Then it dispatches
    `release.yml` on that branch. Off a tag, `release.yml` is a dry run: it builds, signs, notarizes
-   and staples the DMG, signs the appcast, and uploads the artifact `cmux-release-dry-run` (kept 7
+   and staples the DMG, stamps `CMUXCommit` into `Info.plist`, signs the appcast, skips
+   `generate-ios-screenshots`, and uploads the artifact `cmux-release-dry-run` (kept 7
    days). It publishes nothing. The `release` environment admits `rc/**`.
 
 What `publish` does:
 
-1. Waits for nothing. It refuses until the run's `build-sign-notarize` job is green. The iOS
-   screenshot job may fail a release run without touching the DMG, so it does not count.
+1. Waits for nothing. It refuses until the run's `build-sign-notarize` (or Blacksmith fallback) job is green.
 2. Reads the RC number, build and source commit back from the run's head commit. It refuses any
    run whose head commit `cut` did not make.
 3. Downloads the artifact and checks the DMG's `cmux.app`: bundle id, `CFBundleVersion`, a
    `CMUXCommit` that matches the run's head, the Developer ID team, `codesign --verify --deep --strict`
    and Gatekeeper.
-4. Points the appcast's enclosure at the test release (`classic-handoff-test-feed.py`, which refuses
-   production URLs and channel-tagged items). The EdDSA signature covers the bytes, not the URL,
+4. Points the appcast's enclosure and `sparkle:fullReleaseNotesLink` at the test release
+   (`classic-handoff-test-feed.py`, which strips `sparkle:deltas` and refuses any remaining
+   production URLs or channel-tagged items). The EdDSA signature covers the DMG bytes, not the URL,
    so it stays valid.
 5. Creates release `rc<N>-b<B>` in `manaflow-ai/cmux-next-handoff-test` as Latest, with
    `cmux-macos.dmg` and `appcast.xml`. From that moment, every classic install switched to the test
    feed is offered the RC.
+
+Note on installed RCs: the app inside the RC DMG embeds the production `SUFeedURL` (so it tests the
+real production bundle and will automatically update once a higher-build official stable release ships).
+Installed RCs therefore do **not** auto-update to newer RCs; download the newer RC's DMG directly to move
+from RC N to RC N+1.
 
 ## Promote one to production
 
