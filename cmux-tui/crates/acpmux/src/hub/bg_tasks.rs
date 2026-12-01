@@ -22,6 +22,9 @@ use cmux_json::JsonSet as _;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+#[path = "bg_key.rs"]
+mod bg_key;
+
 fn internal(e: impl std::fmt::Display) -> RpcError {
     RpcError::internal(e.to_string())
 }
@@ -164,9 +167,9 @@ impl Hub {
         if command.trim().is_empty() {
             return Err(RpcError::invalid_params("command is empty"));
         }
-        super::bg_key::check(key)?;
+        bg_key::check(key)?;
         // As a spawn, it waits for the login PATH, bounded (exit 127s, 2026-11-11: `bg_key.rs`).
-        self.wait_spawn_ready_within(super::bg_key::BG_STARTUP_WAIT, super::bg_key::UNDONE).await?;
+        self.wait_spawn_ready_within(bg_key::BG_STARTUP_WAIT, bg_key::UNDONE).await?;
         // One start at a time: a purge's stop sees every task.
         let _one = self.bg_starts.lock().await;
         // A chat stopped before a restart is Closed with no closing flag: both count.
@@ -188,8 +191,8 @@ impl Hub {
         }
         let dir = self.bg_dir(session);
         // A retry of a start that went through (its caller timed out first) is that task.
-        let keyed = key.map(super::bg_key::keyed_id);
-        if let Some(answer) = super::bg_key::retried(&dir, keyed.as_deref(), command, &cwd) {
+        let keyed = key.map(bg_key::keyed_id);
+        if let Some(answer) = bg_key::retried(&dir, keyed.as_deref(), command, &cwd) {
             return answer;
         }
         if let Some(id) = fixed_id {
@@ -919,6 +922,9 @@ pub(super) fn bg_view_with(
         let last = text.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or_default();
         view.set("lastLine", json!(last));
     }
+    if let Some(why) = bg_run::exit_warning(&view) {
+        view.set("exitWarning", json!(why));
+    }
     let (summary, status) = bg_run::outcome(&view);
     view.set("summary", json!(summary));
     view.set("status", json!(status));
@@ -1003,91 +1009,8 @@ async fn bg_spawn(
 }
 
 #[cfg(all(test, acpmux_tests_hub))]
-mod workflow_output_tests {
-    use super::*;
-    use base64::Engine;
-
-    #[cfg(unix)]
-    #[test]
-    fn workflow_lock_wait_does_not_delay_runtime_shutdown() {
-        use std::future::Future as _;
-        use std::os::fd::AsRawFd;
-
-        let dir = cmux_unix_socket::short_test_dir("workflow-bg-shutdown");
-        let path = dir.path().join("task.lock");
-        let runner = std::fs::File::create(&path).unwrap();
-        // SAFETY: the test owns this descriptor and holds it until after the shutdown check.
-        assert_eq!(unsafe { libc::flock(runner.as_raw_fd(), libc::LOCK_EX) }, 0);
-        let (shutdown, stopped) = std::sync::mpsc::channel();
-        let daemon = std::thread::spawn(move || {
-            let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
-            runtime.block_on(async {
-                let mut wait = std::pin::pin!(workflow_bg_wait_lock(path));
-                // Start the actual lock wait before dropping its future and the runtime.
-                std::future::poll_fn(|cx| {
-                    assert!(wait.as_mut().poll(cx).is_pending());
-                    std::task::Poll::Ready(())
-                })
-                .await;
-            });
-            drop(runtime);
-            let _ = shutdown.send(());
-        });
-        let shutdown_before_exit = stopped.recv_timeout(std::time::Duration::from_secs(5));
-        // Release before joining or asserting: the old blocking-pool implementation must also
-        // be able to clean up after its bounded failure, rather than hanging the test process.
-        drop(runner);
-        daemon.join().unwrap();
-        assert!(shutdown_before_exit.is_ok(), "daemon shutdown waited for the machine task");
-    }
-
-    fn result(data: &[u8]) -> Value {
-        let dir = cmux_unix_socket::short_test_dir("workflow-bg-result");
-        let mut spool =
-            bg_run::Spool::create_with_retention(dir.path(), "task", 1024, true).unwrap();
-        spool.write(data).unwrap();
-        drop(spool);
-        let record = Record {
-            id: "task".into(),
-            ended_at: Some(1),
-            exit_code: Some(0),
-            ..Record::default()
-        };
-        workflow_bg_output(dir.path(), &record).unwrap()
-    }
-
-    #[test]
-    fn workflow_output_decodes_utf8_once_across_read_boundaries() {
-        let text = format!("{}🦀tail", "x".repeat((OUTPUT_DEFAULT - 1) as usize));
-        let view = result(text.as_bytes());
-        assert_eq!(view["text"], text);
-        assert_eq!(
-            base64::engine::general_purpose::STANDARD
-                .decode(view["data"].as_str().unwrap())
-                .unwrap(),
-            text.as_bytes()
-        );
-        assert_eq!(view["fromByte"], 0);
-        assert_eq!(view["nextByte"], text.len());
-    }
-
-    #[test]
-    fn workflow_output_keeps_complete_binary_data() {
-        let bytes: Vec<u8> =
-            (0..(OUTPUT_DEFAULT as usize * 3 + 5)).map(|i| (i % 256) as u8).collect();
-        let view = result(&bytes);
-        assert_eq!(
-            base64::engine::general_purpose::STANDARD
-                .decode(view["data"].as_str().unwrap())
-                .unwrap(),
-            bytes
-        );
-        assert_eq!(view["text"], String::from_utf8_lossy(&bytes).as_ref());
-        assert_eq!(view["totalBytes"], bytes.len());
-        assert_eq!(view["nextByte"], bytes.len());
-        assert_eq!(view["skippedBytes"], 0);
-    }
-}
+#[path = "bg_tasks_workflow_output_tests.rs"]
+mod workflow_output_tests;
 
 #[cfg(all(test, acpmux_tests_hub, unix))]
 mod wait_lock_tests {

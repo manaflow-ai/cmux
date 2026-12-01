@@ -56,5 +56,5 @@ pub(super) fn retried(
             "this idempotencyKey already started another command in this chat",
         )));
     }
-    Some(Ok(super::bg_tasks::bg_view(dir, &record, super::bg_tasks::LIST_TAIL)))
+    Some(Ok(super::bg_view(dir, &record, super::LIST_TAIL)))
 }
