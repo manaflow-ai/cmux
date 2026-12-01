@@ -81,7 +81,14 @@ impl Roots {
         } else {
             default_state_dir(&env, home.as_deref()?)
         };
-        Some(Roots { config_dir, settings_file, customize_dir, automations_dir, apps_dir, state_dir })
+        Some(Roots {
+            config_dir,
+            settings_file,
+            customize_dir,
+            automations_dir,
+            apps_dir,
+            state_dir,
+        })
     }
 
     /// Roots under one folder, for tests and benches: `<root>/config` and
