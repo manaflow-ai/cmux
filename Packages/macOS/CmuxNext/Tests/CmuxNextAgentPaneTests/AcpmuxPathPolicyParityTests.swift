@@ -105,6 +105,7 @@ struct AcpmuxPathPolicyParityTests {
                 #expect(refusal.outsideIsHomeOrAbove == (want["outside_is_home_or_above"] as? Bool ?? false), "\(name)")
                 #expect(refusal.reason == want["reason"] as? String, "\(name)")
                 #expect(refusal.missingPath == want["missing_path"] as? String, "\(name)")
+                #expect(refusal.detail == want["detail"] as? String, "\(name)")
                 continue
             }
             guard case .success(let checked) = result else {
