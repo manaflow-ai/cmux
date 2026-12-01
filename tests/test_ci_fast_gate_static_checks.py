@@ -1,108 +1,85 @@
 #!/usr/bin/env python3
-"""fast_gate_static_checks.py: verify-local checks on a feat-cmux-next pull request, scoped to its changed paths
-(hosted#738), with a failure the base shares reported as a note."""
-
+"""scripts/ci/fast_gate_static_checks.py: routing by changed inputs, and only a red or a finding the base lacks fails."""
 from __future__ import annotations
 
 import importlib.util
-import os
 import subprocess
-import sys
 import tempfile
-import textwrap
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = ROOT / "scripts/ci/fast_gate_static_checks.py"
-
-RECIPE = textwrap.dedent('''
-    CHECKS = (
-        ("groups", "static_analysis", "Groups", ["python3", "scripts/check-groups.py"]),
-        ("strings", "static_analysis", "Strings", ["python3", "scripts/check-strings.py"]),
-    )
-    CHECK_INPUTS = {"groups": ("Packages/*",), "strings": ("*.xcstrings",)}
-''')
-# A check that fails when its marker file says "bad".
-CHECK = "import sys, pathlib; sys.exit(1 if pathlib.Path('{marker}').read_text().strip() == 'bad' else 0)\n"
+SPEC = importlib.util.spec_from_file_location("fgsc", ROOT / "scripts/ci/fast_gate_static_checks.py")
+mod = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(mod)
 
 
-def load():
-    spec = importlib.util.spec_from_file_location("fast_gate_static_checks", SCRIPT)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+class Test(unittest.TestCase):
+    def test_every_guard_script_exists(self):
+        for name, argv, _ in mod.GUARDS:
+            script = next(a for a in argv if a.startswith("scripts/"))
+            self.assertTrue((ROOT / script).is_file(), (name, script))
 
+    def test_routing(self):
+        names = lambda ch: [g[0] for g in mod.selected(ch)]
+        self.assertEqual(names(["README.md", "docs/x.md"]), [])
+        self.assertEqual(names(["cmux-tui/src/main.rs"]), ["No literal state roots (per-build isolation S7, cx-is1kf.8)"])
+        self.assertEqual(len(names(["Packages/macOS/CmuxNext/Sources/A.swift"])), len(mod.GUARDS))
+        self.assertIn("Reduce Motion audit", names(["webviews/src/x.tsx"]))
+        self.assertNotIn("Main-thread concurrency", names(["webviews/src/x.tsx"]))
 
-class Selection(unittest.TestCase):
-    def test_only_declared_inputs_select_and_unknown_paths_select_nothing(self):
-        module = load()
-        checks = (("groups", "", "", ["python3", "scripts/check-groups.py"]),
-                  ("strings", "", "", ["python3", "scripts/check-strings.py"]))
-        inputs = {"groups": ("Packages/*",), "strings": ("*.xcstrings",)}
-        self.assertEqual(module.select(["cmux-tui/src/main.rs", "README.md"], checks, inputs), {})
-        self.assertEqual(module.select(["Packages/A/Package.swift", "x/L.xcstrings"], checks, inputs),
-                         {"groups": ["Packages/A/Package.swift"], "strings": ["x/L.xcstrings"]})
-        self.assertEqual(module.select(["scripts/check-strings.py"], checks, inputs),
-                         {"strings": ["scripts/check-strings.py"]})
+    def test_only_a_new_red_fails(self):
+        merge = {"a": (1, "", 0.0), "b": (1, "", 0.0), "c": (0, "", 0.0)}
+        base = {"a": (0, "", 0.0), "b": (1, "", 0.0)}
+        self.assertEqual(mod.judge(merge, base), ["a"])
 
+    def test_a_finding_added_to_a_red_base_fails(self):
+        # 2026-12-01: excusing a guard whole while the base was red let pull requests add to it (checks job 0/9).
+        base_out = ("concurrency: Sources/A.swift:452: sleep\n"
+                    "check-concurrency: 1 violation(s).\n")
+        same = ("concurrency: Sources/A.swift:460: sleep\n"  # an edit above moved it: the same finding
+                "check-concurrency: 1 violation(s).\n")
+        added = base_out.replace("1 violation", "2 violation") + "concurrency: Sources/B.swift:9: sleep\n"
+        fixed_one = "check-concurrency: 0 violation(s).\n"
+        base = {"g": (1, base_out, 0.0)}
+        self.assertEqual(mod.judge({"g": (1, same, 0.0)}, base), [])
+        self.assertEqual(mod.judge({"g": (1, added, 0.0)}, base), ["g"])
+        self.assertEqual(mod.judge({"g": (1, fixed_one, 0.0)}, base), [])
+        self.assertEqual(mod.added_findings(added, base_out),
+                         ["check-concurrency: 2 violation(s).", "concurrency: Sources/B.swift:9: sleep"])
 
-class Behavior(unittest.TestCase):
-    def setUp(self):
-        self.repo = Path(tempfile.mkdtemp(prefix="static-gate-test-"))
-        self.addCleanup(subprocess.run, ["rm", "-rf", str(self.repo)])
-        self.env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
-                    "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"}
-        self.git("init", "-q", "-b", "feat-cmux-next")
-        self.write({"scripts/verify-local.py": RECIPE,
-                    "scripts/check-groups.py": CHECK.format(marker="Packages/marker"),
-                    "scripts/check-strings.py": CHECK.format(marker="L.xcstrings"),
-                    "Packages/marker": "ok\n", "L.xcstrings": "ok\n", "other.txt": "one\n"})
-        self.base = self.commit("base")
+    def test_a_raised_count_is_the_changes(self):
+        base_out = "x.rs has 12 process-scan line(s), baseline 10\n"
+        self.assertEqual(mod.added_findings("x.rs has 13 process-scan line(s), baseline 10\n", base_out),
+                         ["x.rs has 13 process-scan line(s), baseline 10"])
+        self.assertEqual(mod.added_findings("x.rs has 11 process-scan line(s), baseline 10\n", base_out), [])
 
-    def git(self, *args: str) -> str:
-        return subprocess.run(["git", "-C", str(self.repo), *args], check=True, capture_output=True, text=True,
-                              env=self.env).stdout.strip()
+    def test_roots_and_durations_are_masked(self):
+        merge = "/home/r/work/cmux/Packages/A.swift: bad (took 3.2s)\n"
+        base = "/tmp/static-checks-base-abc/Packages/A.swift: bad (took 9s)\n"
+        self.assertEqual(mod.added_findings(merge, base, ("/home/r/work/cmux", "/tmp/static-checks-base-abc")), [])
 
-    def write(self, files: dict[str, str]) -> None:
-        for name, text in files.items():
-            path = self.repo / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text)
+    def test_a_base_with_no_result_leaves_the_red_the_merges(self):
+        self.assertEqual(mod.judge({"g": (1, "x\n", 0.0)}, {}), ["g"])
 
-    def commit(self, message: str) -> str:
-        self.git("add", "-A")
-        self.git("commit", "-q", "-m", message)
-        return self.git("rev-parse", "HEAD")
-
-    def run_gate(self) -> subprocess.CompletedProcess:
-        return subprocess.run([sys.executable, str(SCRIPT), "--base", self.base, "--repo", str(self.repo)],
-                              capture_output=True, text=True, env=self.env)
-
-    def test_a_change_outside_every_check_input_runs_nothing(self):
-        self.write({"other.txt": "two\n"})
-        self.commit("unrelated")
-        done = self.run_gate()
-        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertIn("nothing to run", done.stdout)
-
-    def test_a_pull_request_that_breaks_a_check_fails_and_names_it(self):
-        self.write({"Packages/marker": "bad\n"})
-        self.commit("break groups")
-        done = self.run_gate()
-        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
-        self.assertIn("this pull request breaks groups", done.stdout)
-        self.assertNotIn("strings (selected", done.stdout)
-
-    def test_a_failure_the_base_shares_is_a_note(self):
-        self.write({"L.xcstrings": "bad\n"})
-        self.base = self.commit("base red")
-        self.write({"L.xcstrings": "bad\n\n"})
-        self.commit("touch strings")
-        done = self.run_gate()
-        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertIn("::warning::static checks: strings fails on BASE", done.stdout)
-        self.assertEqual(self.git("worktree", "list").count("\n"), 0, "the base worktree is removed")
+    def test_the_base_export_is_a_git_tree_with_a_parent(self):
+        # A guard that ratchets against HEAD^1 could not judge an export with no git: base debt read as added.
+        def git(root, *args):
+            return subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@invalid", *args],
+                                  check=True, capture_output=True, text=True).stdout.strip()
+        for commits in (2, 1):  # 1: a clone too shallow to hold the base's parent
+            with tempfile.TemporaryDirectory() as src, tempfile.TemporaryDirectory() as out:
+                git(src, "init", "-q")
+                for n in range(commits):
+                    Path(src, "list.tsv").write_text(f"row {n}\n")
+                    git(src, "add", "list.tsv")
+                    git(src, "commit", "-q", "-m", f"c{n}")
+                mod.export(Path(src), "HEAD", Path(out))
+                self.assertEqual(Path(out, "list.tsv").read_text(), f"row {commits - 1}\n")
+                self.assertEqual(git(out, "rev-parse", "HEAD^{tree}"), git(src, "rev-parse", "HEAD^{tree}"))
+                self.assertEqual(git(out, "show", "HEAD^1:list.tsv"), "row 0")
+                self.assertEqual(git(out, "ls-files"), "list.tsv")
+                self.assertEqual(git(out, "status", "--porcelain"), "")
 
 
 if __name__ == "__main__":
