@@ -8620,7 +8620,14 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         }
       }
       const stubRequests = modelStub || gatewayStub ? await stubTurns().then((t) => t.length, () => null) : undefined;
-      throw new Error(noReplyError(chatBudget, last, lastExec, stubRequests, await sessionTailFacts(exec, session)));
+      let tail = await sessionTailFacts(exec, session);
+      if (modelStub || gatewayStub) {
+        // A stub turn that never answers (2026-11-30 22:59Z: Claude retried HTTP 429 rate_limit for 300 s, which the
+        // stub never sends) reached a real upstream: name the route Claude took, as the errored-turn path does.
+        const facts = await exec(STUB_BYPASS_PROGRAM).then((r) => r.stdout.trim().replace(/\n/g, "; ").slice(0, 1400), () => "");
+        tail = [tail, stubRouteVerdict(facts, launchCredential), facts || "route facts unread"].filter(Boolean).join("; ");
+      }
+      throw new Error(noReplyError(chatBudget, last, lastExec, stubRequests, tail));
     };
     const send = async (text: string, pre = ""): Promise<number | null> => {
       const r = await exec(guestTimed(`${pre}${GUEST}printf '%s' ${shq(text)} | "$c" acp send --no-wait ${shq(session)} - 2>&1; echo "@@exit $?"`), 60_000);
