@@ -24454,6 +24454,12 @@
         "nullable": true
       }
     },
+    "request:link/surface-versions": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
     "request:link/tabs": {
       "/*untyped*": {
         "ty": "json",

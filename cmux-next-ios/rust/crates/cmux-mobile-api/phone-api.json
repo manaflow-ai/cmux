@@ -11493,6 +11493,14 @@
       "service": "surface"
     },
     {
+      "capability": "surface-versions-v1",
+      "description": "Each shown surface's store version, pushed on change and on a heartbeat.",
+      "kind": "request",
+      "name": "link/surface-versions",
+      "params": true,
+      "service": "surface-versions"
+    },
+    {
       "capability": "tab-snapshots-v1",
       "description": "Tab snapshots.",
       "kind": "request",

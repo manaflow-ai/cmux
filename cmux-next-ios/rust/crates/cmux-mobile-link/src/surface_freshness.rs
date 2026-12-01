@@ -435,6 +435,203 @@ impl VersionPush {
     }
 }
 
+/// The chats kept fresh off screen: the most recently active this many, plus pinned ones (Leo,
+/// 2026-11-30: "there may well be hundreds of chats. we need to cap a few dozen based off
+/// recency"). Every other chat keeps its list row (title, status, last activity from the list
+/// feed) and loads its content only when opened. The phone's background loading and the Mac's
+/// pushes both follow this one set, so their cost stays the same as the chat count grows.
+pub const BACKGROUND_CHATS: usize = 32;
+/// The most pinned chats kept fresh beside [`BACKGROUND_CHATS`]: a bound, so a phone that pins
+/// hundreds still costs the same.
+pub const MAX_PINNED_CHATS: usize = 32;
+/// The most on-screen surfaces the Mac takes from one phone message.
+pub const MAX_ON_SCREEN: usize = 16;
+
+/// The chats kept fresh off screen, from `recent_first` (most recently active first) and
+/// `pinned` (pinned and on-screen chats): each of those (at most [`MAX_PINNED_CHATS`] and
+/// [`MAX_ON_SCREEN`] together), then the newest others up to
+/// [`BACKGROUND_CHATS`]. In that order, each once.
+pub fn background_chats<'a>(
+    recent_first: impl IntoIterator<Item = &'a str>,
+    pinned: impl IntoIterator<Item = &'a str>,
+) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut out: Vec<String> = Vec::new();
+    // Pinned and on-screen chats: both bounded where they come in (`Focus::from_value`).
+    for id in pinned.into_iter().take(MAX_PINNED_CHATS + MAX_ON_SCREEN) {
+        if seen.insert(id) {
+            out.push(id.to_owned());
+        }
+    }
+    let mut recent = 0;
+    for id in recent_first {
+        if recent == BACKGROUND_CHATS {
+            break;
+        }
+        if seen.insert(id) {
+            out.push(id.to_owned());
+            recent += 1;
+        }
+    }
+    out
+}
+
+/// What the phone tells the Mac: the surfaces on screen and the chats it pins.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Focus {
+    pub on_screen: Vec<Surface>,
+    pub pinned: Vec<String>,
+}
+
+impl Focus {
+    /// `{"onScreen":["c:s1","l"],"pinned":["s2"]}`.
+    pub fn encode(&self) -> String {
+        serde_json::json!({
+            "onScreen": self.on_screen.iter().map(Surface::key).collect::<Vec<_>>(),
+            "pinned": self.pinned,
+        })
+        .to_string()
+    }
+
+    /// The focus in `value` (a phone message or the channel's open args), bounded
+    /// ([`MAX_ON_SCREEN`], [`MAX_PINNED_CHATS`]); unknown keys are skipped.
+    pub fn from_value(value: &Value) -> Self {
+        let on_screen = value
+            .get("onScreen")
+            .and_then(Value::as_array)
+            .map(|keys| {
+                keys.iter().filter_map(|k| Surface::from_key(k.as_str()?)).take(MAX_ON_SCREEN).collect()
+            })
+            .unwrap_or_default();
+        let pinned = value
+            .get("pinned")
+            .and_then(Value::as_array)
+            .map(|ids| {
+                ids.iter()
+                    .filter_map(|id| id.as_str().filter(|id| !id.is_empty()).map(str::to_owned))
+                    .take(MAX_PINNED_CHATS)
+                    .collect()
+            })
+            .unwrap_or_default();
+        Self { on_screen, pinned }
+    }
+}
+
+/// The Mac's side, per phone channel: where each followed surface's store is. Holds the chat
+/// list, the on-screen surfaces, the pinned chats and the [`BACKGROUND_CHATS`] most recently
+/// changed others, nothing more: its size, and so each heartbeat, is the same with 40 chats or
+/// 500.
+#[derive(Debug, Default)]
+pub struct MacVersions {
+    list: Option<Version>,
+    /// Each kept chat's version and when it last changed (a counter, newest highest).
+    chats: HashMap<String, (Version, u64)>,
+    tick: u64,
+    focus: Focus,
+}
+
+impl MacVersions {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The phone's focus changed (on-screen surfaces, pinned chats).
+    pub fn set_focus(&mut self, focus: Focus) {
+        self.focus = focus;
+        self.trim();
+    }
+
+    pub fn focus(&self) -> &Focus {
+        &self.focus
+    }
+
+    /// The chat list's store is at `version`.
+    pub fn list_changed(&mut self, version: Version) {
+        if self.list.as_ref().is_none_or(|held| held.superseded_by(&version)) {
+            self.list = Some(version);
+        }
+    }
+
+    /// `id`'s store is at `version`: it is now the most recently active chat.
+    pub fn chat_changed(&mut self, id: &str, version: Version) {
+        self.tick += 1;
+        let tick = self.tick;
+        match self.chats.get_mut(id) {
+            Some((held, at)) => {
+                if held.superseded_by(&version) {
+                    *held = version;
+                }
+                *at = tick;
+            }
+            None => {
+                self.chats.insert(id.to_owned(), (version, tick));
+            }
+        }
+        self.trim();
+    }
+
+    /// A chat that went (purged): nothing is said about it again.
+    pub fn chat_gone(&mut self, id: &str) {
+        self.chats.remove(id);
+    }
+
+    /// Every surface's version, on-screen surfaces first, then the list, the pinned chats and
+    /// the most recently active others: a heartbeat's input, in the order it is cut.
+    pub fn current(&self) -> Vec<(Surface, Version)> {
+        let mut out = Vec::new();
+        let mut seen = HashSet::new();
+        let mut take = |surface: Surface, out: &mut Vec<(Surface, Version)>| {
+            if seen.contains(&surface) {
+                return;
+            }
+            let version = match &surface {
+                Surface::List => self.list.clone(),
+                Surface::Chat(id) => self.chats.get(id).map(|(v, _)| v.clone()),
+                Surface::Terminal(_) => None,
+            };
+            if let Some(version) = version {
+                seen.insert(surface.clone());
+                out.push((surface, version));
+            }
+        };
+        for surface in &self.focus.on_screen {
+            take(surface.clone(), &mut out);
+        }
+        take(Surface::List, &mut out);
+        for id in self.kept() {
+            take(Surface::Chat(id), &mut out);
+        }
+        out
+    }
+
+    /// The chats kept: on-screen and pinned ones, and the [`BACKGROUND_CHATS`] newest others.
+    fn kept(&self) -> Vec<String> {
+        let mut recent: Vec<(&String, u64)> = self.chats.iter().map(|(id, (_, at))| (id, *at)).collect();
+        recent.sort_by_key(|&(_, at)| std::cmp::Reverse(at));
+        let on_screen: Vec<&str> = self
+            .focus
+            .on_screen
+            .iter()
+            .filter_map(|s| match s {
+                Surface::Chat(id) => Some(id.as_str()),
+                _ => None,
+            })
+            .collect();
+        let pinned = on_screen.into_iter().chain(self.focus.pinned.iter().map(String::as_str));
+        background_chats(recent.into_iter().map(|(id, _)| id.as_str()), pinned)
+    }
+
+    fn trim(&mut self) {
+        let keep: HashSet<String> = self.kept().into_iter().collect();
+        self.chats.retain(|id, _| keep.contains(id));
+    }
+
+    /// Chats held now (a bound check).
+    pub fn chat_count(&self) -> usize {
+        self.chats.len()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -574,5 +771,71 @@ mod tests {
             vec![Update { surface: Surface::List, version: v("e", 3) }]
         );
         assert!(decode("not json").is_empty());
+    }
+
+    /// Leo, 2026-11-30: "there may well be hundreds of chats. we need to cap a few dozen based off
+    /// recency". After a link, what the Mac holds and says for 500 chats is what it says for 40.
+    fn after_link(chats: usize) -> (usize, usize, usize) {
+        let mut mac = MacVersions::new();
+        mac.set_focus(Focus { on_screen: vec![Surface::List, chat("c3")], pinned: vec!["c7".to_owned()] });
+        mac.list_changed(v("epoch-0123456789", 9_000));
+        for n in 0..chats {
+            mac.chat_changed(&format!("c{n}"), v("epoch-0123456789", 1_000 + n as u64));
+        }
+        let mut push = VersionPush::new();
+        push.set_on_screen(mac.focus().on_screen.clone());
+        let beat = push.heartbeat(mac.current(), 0);
+        (mac.chat_count(), beat.len(), encode(&beat).len())
+    }
+
+    #[test]
+    fn cost_after_link_is_the_same_for_500_chats_as_for_40() {
+        let (held_40, updates_40, bytes_40) = after_link(40);
+        let (held_500, updates_500, bytes_500) = after_link(500);
+        // On screen c3, pinned c7, and the 32 most recent others: 34 chats, plus the list.
+        assert_eq!(held_40, BACKGROUND_CHATS + 2);
+        assert_eq!(held_500, held_40);
+        assert_eq!(updates_500, updates_40);
+        assert_eq!(updates_40, BACKGROUND_CHATS + 3);
+        // Ids differ in length (c39 against c499): the bytes differ only by those digits.
+        assert!(bytes_500.abs_diff(bytes_40) <= updates_40, "{bytes_40} vs {bytes_500}");
+        assert!(bytes_500 <= HEARTBEAT_MAX_BYTES);
+    }
+
+    #[test]
+    fn the_background_set_is_pinned_then_the_newest_others() {
+        let recent = ["a", "b", "p", "c"];
+        let set = background_chats(recent.iter().copied(), ["p", "p"].iter().copied());
+        assert_eq!(set, vec!["p", "a", "b", "c"]);
+        let many: Vec<String> = (0..500).map(|n| format!("c{n}")).collect();
+        let set = background_chats(many.iter().map(String::as_str), std::iter::empty());
+        assert_eq!(set.len(), BACKGROUND_CHATS);
+        assert_eq!(set[0], "c0");
+    }
+
+    #[test]
+    fn an_old_chat_comes_back_when_it_changes_and_on_screen_ones_always_stay() {
+        let mut mac = MacVersions::new();
+        mac.set_focus(Focus { on_screen: vec![chat("old")], pinned: vec![] });
+        mac.chat_changed("old", v("e", 1));
+        for n in 0..100 {
+            mac.chat_changed(&format!("c{n}"), v("e", n));
+        }
+        assert!(mac.current().iter().any(|(s, _)| s == &chat("old")));
+        assert!(!mac.current().iter().any(|(s, _)| s == &chat("c0")));
+        mac.chat_changed("c0", v("e", 500));
+        assert_eq!(mac.current()[1], (chat("c0"), v("e", 500)));
+    }
+
+    #[test]
+    fn focus_round_trips_and_is_bounded() {
+        let focus = Focus { on_screen: vec![Surface::List, chat("s1")], pinned: vec!["s2".to_owned()] };
+        let value: Value = serde_json::from_str(&focus.encode()).unwrap();
+        assert_eq!(Focus::from_value(&value), focus);
+        let keys: Vec<String> = (0..100).map(|n| format!("c:{n}")).collect();
+        let big = serde_json::json!({"onScreen": keys, "pinned": keys});
+        let focus = Focus::from_value(&big);
+        assert_eq!(focus.on_screen.len(), MAX_ON_SCREEN);
+        assert_eq!(focus.pinned.len(), MAX_PINNED_CHATS);
     }
 }
