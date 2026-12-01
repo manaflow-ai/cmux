@@ -79,3 +79,7 @@ pub fn current_model(m: &SessionMeta) -> Option<String> {
         .and_then(Value::as_str)
         .map(str::to_owned)
 }
+
+/// Reasoning levels named in model ids (Antigravity); declared here, as `hub/mod.rs` may not grow.
+#[path = "level_variants.rs"]
+pub(crate) mod level_variants;

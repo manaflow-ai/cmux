@@ -831,8 +831,13 @@ impl Hub {
                 }
             }
         }
-        let ordered: Vec<(String, Value)> =
-            opts.iter().filter(|(k, _)| legacy_model.is_none() || k != "model").cloned().collect();
+        let ordered: Vec<(String, Value)> = opts
+            .iter()
+            .filter(|(k, _)| legacy_model.is_none() || k != "model")
+            // acpmux's own level option: the carried model id holds its level.
+            .filter(|(k, _)| k != super::model_options::level_variants::LEVEL_ID)
+            .cloned()
+            .collect();
         for (id, value) in ordered {
             if value.is_null() {
                 continue;

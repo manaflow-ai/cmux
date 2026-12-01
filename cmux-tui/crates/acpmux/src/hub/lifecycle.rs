@@ -1331,13 +1331,14 @@ impl Hub {
 
     pub(super) fn absorb_session_response(&self, session: &Session, v: &Value) {
         let present = |k: &str| v.get(k).filter(|x| !x.is_null()).cloned();
+        // The models first: the level option reads them (`level_variants.rs`).
+        if let Some(models) = present("models") {
+            session.meta.lock().unwrap().models = Some(models);
+        }
         let mut writes = Vec::new();
         writes.extend(present("modes").map(ModeWrite::Modes));
         writes.extend(present("configOptions").map(ModeWrite::ConfigOptions));
         self.write_mode_state(session, writes);
-        if let Some(models) = present("models") {
-            session.meta.lock().unwrap().models = Some(models);
-        }
     }
 
     /// How many requests wait on the agent of the session `key` now; None when it has none
