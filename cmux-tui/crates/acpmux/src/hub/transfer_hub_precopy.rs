@@ -56,7 +56,7 @@ impl Hub {
         }
         let session =
             self.resolve(params.get("sessionId").and_then(Value::as_str).unwrap_or(""))?;
-        let mut steps = super::transfer_live::MoveSteps::new("stage_send");
+        let mut steps = super::transfer_out::transfer_live::MoveSteps::new("stage_send");
         let prepared = self.transfer_prepare(&session, None, None)?;
         steps.step("prepare");
         let prepare_id = field(&prepared, "prepareId").as_str().unwrap_or_default().to_owned();
@@ -162,7 +162,7 @@ impl Hub {
         if !plain_daemon(source) {
             return Err(pull_error("source", "the message names no source daemon"));
         }
-        let mut steps = super::transfer_live::MoveSteps::new("stage_pull");
+        let mut steps = super::transfer_out::transfer_live::MoveSteps::new("stage_pull");
         let dial = self.transfer_dial().ok_or_else(|| {
             pull_error("no_route", "this daemon has no hub carrier to the source")
         })?;
