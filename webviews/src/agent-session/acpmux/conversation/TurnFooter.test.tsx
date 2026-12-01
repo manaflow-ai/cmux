@@ -324,3 +324,19 @@ test("a failed turn that said nothing draws no footer once its card is gone", ()
   const spoke = renderToStaticMarkup(<TurnFooter row={{ ...failedRow, text: "Half an answer", recovered: true }} />);
   expect(spoke).toContain("cv-turn-actions");
 });
+
+// Leo, 2026-12-01 (ask-0242614a7c), on Fork buttons left showing mid-chat under turns whose errors had
+// expired: "these errant fork buttons need to go ... the space reserved for them and the fork buttons
+// shold also leav eif they expired".
+test("a failed turn that did work drops the failed footer's at-rest look once its error expired", () => {
+  const failedRow = footer({ status: "failed", error: "boom", seq: 4, toolCount: 2, text: "Half an answer" });
+  const live = renderToStaticMarkup(<TurnFooter row={failedRow} />);
+  expect(live).toContain("cv-turn-actions--failed");
+  expect(live).toContain("cv-turn-error");
+  const expired = renderToStaticMarkup(<TurnFooter row={{ ...failedRow, recovered: true }} />);
+  // An ordinary footer now: no card, no always-shown failed row (conversation.css shows
+  // .cv-turn-actions--failed at rest), its Copy still there on hover.
+  expect(expired).not.toContain("cv-turn-actions--failed");
+  expect(expired).not.toContain("cv-turn-error");
+  expect(expired).toContain('aria-label="Copy"');
+});

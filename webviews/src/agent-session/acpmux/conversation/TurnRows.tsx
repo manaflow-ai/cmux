@@ -652,7 +652,12 @@ export function TurnFooter({ row }: { row: AcpmuxRow }) {
       )}
       <div
         className={
-          failed && !waiting
+          // The failed footer shows at rest only while its error does (the card): once the error
+          // expired (the chat went on, or its × closed it) the row is an ordinary footer, shown on
+          // hover and taking only an ordinary footer's space, never a Fork held open mid-chat (Leo,
+          // 2026-12-01, ask-0242614a7c: "the space reserved for them and the fork buttons shold also
+          // leav eif they expired").
+          showsCard
             ? "cv-turn-actions cv-turn-actions--failed"
             : isEmptyFooter(row.resumable ? { ...row, resumable: undefined } : row)
               ? "cv-turn-actions cv-turn-actions--empty"
