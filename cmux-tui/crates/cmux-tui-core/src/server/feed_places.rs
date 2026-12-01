@@ -85,9 +85,17 @@ fn tab_title(surface: &Surface) -> String {
 /// workspace position, then by surface id.
 type TabHit = (Option<usize>, SurfaceId);
 
-impl Mux {
+/// A trait, not `impl Mux`, so it can leave `Mux`'s crate (RFD 0174 step 5c).
+pub(crate) trait MuxFeedPlacesExt {
     /// The feed client's per-read place lookup (module docs).
-    pub(super) fn feed_places(&self) -> Places {
+    fn feed_places(&self) -> Places;
+    /// The place lookup of a read that names only `items` (the impl's docs).
+    fn feed_places_of(&self, items: &[FeedItem]) -> Places;
+    fn place_index(&self) -> PlaceIndex;
+}
+
+impl MuxFeedPlacesExt for Mux {
+    fn feed_places(&self) -> Places {
         let index = self.place_index();
         Box::new(move |item| index.place(item))
     }
@@ -98,7 +106,7 @@ impl Mux {
     /// and never the pass over every tab (~1,600 on Leo's Mac) that
     /// [`Self::place_index`] makes. It names the same tab and workspace as
     /// the index (feed_places_tests.rs `point_lookups_name_what_the_index_names`).
-    pub(super) fn feed_places_of(&self, items: &[FeedItem]) -> Places {
+    fn feed_places_of(&self, items: &[FeedItem]) -> Places {
         let presentation = self.presentation_snapshot();
         // The agent chat tabs bound to each session an item names, from the
         // presentation snapshot (no store lock).
@@ -213,7 +221,7 @@ impl Mux {
         Box::new(move |item| places.get(&item.id).cloned())
     }
 
-    pub(crate) fn place_index(&self) -> PlaceIndex {
+    fn place_index(&self) -> PlaceIndex {
         #[cfg(test)]
         INDEX_BUILDS.with(|builds| builds.set(builds.get() + 1));
         let presentation = self.presentation_snapshot();

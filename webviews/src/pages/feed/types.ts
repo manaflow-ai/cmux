@@ -264,12 +264,6 @@ export interface FeedReportsResult {
   reports: FeedReport[];
 }
 
-export interface FeedReportReplyParams {
-  session: string;
-  text: string;
-  prompt_id: string;
-}
-
 /** Canonical op names; DaemonPageRelay forwards `cmux.feed.<op>` to the daemon as `feed.<op>`. */
 export const FeedOps = {
   viewRead: "cmux.feed.view.read",
