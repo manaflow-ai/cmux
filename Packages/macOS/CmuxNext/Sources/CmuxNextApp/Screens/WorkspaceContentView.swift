@@ -33,8 +33,34 @@ final class WorkspaceContentView: NSView {
     func setParked(_ parked: Bool) {
         guard parked != isParkedOffScreen else { return }
         isParkedOffScreen = parked
-        if !parked { alphaValue = 1 }
+        if !parked { alphaValue = 1; sizeHeldInLiveResize = false } // shown: `WindowRootView.show` sizes it
         notifyParkingChange()
+    }
+
+    /// Parked out of sight and not hidden (the next Cmd-N's view, built ahead in its window:
+    /// `WindowController.reservedContent`), it keeps its size through a person's live resize of the window and takes
+    /// the final one once at the end. Following each step laid it out in every step (0.65 ms p50) and gave its New Tab
+    /// page, which draws out of sight at each new size (`PageWebView.drawsAway`), a frame per size: Chromium showed and
+    /// hid the page mid-drag, and the hide evicted another page's kept frame (page-sync fix 2, ps-ps-chr-D-s1).
+    private var sizeHeldInLiveResize = false
+
+    override func resizeWithOldSuperviewSize(_ oldSize: NSSize) {
+        guard isParkedOffScreen, !isHidden else { return super.resizeWithOldSuperviewSize(oldSize) }
+        if window?.inLiveResize == true { sizeHeldInLiveResize = true; return }
+        // A hold whose end never came (no `viewDidEndLiveResize`): autoresizing adds only this change to the old size.
+        if sizeHeldInLiveResize { takeHeldSize() } else { super.resizeWithOldSuperviewSize(oldSize) }
+    }
+
+    override func viewDidEndLiveResize() {
+        super.viewDidEndLiveResize()
+        if sizeHeldInLiveResize { takeHeldSize() }
+    }
+
+    /// The size held through a live resize: its content host's, as `addPrewarmedSubview` gives it.
+    private func takeHeldSize() {
+        sizeHeldInLiveResize = false
+        guard isParkedOffScreen, let superview, frame.size != superview.bounds.size else { return }
+        setFrameSize(superview.bounds.size)
     }
 
     /// Showing a hidden parked view shows it (the side-by-side view unhides companions directly).
