@@ -439,7 +439,7 @@ button.acpmux-hybrid-tri__name {
   display: block;
 }
 
-/* Session Info: the plan gate line under the machine row, and the AutoCloud threshold row (SessionInfoCloud.tsx). */
+/* Session Info: the plan gate line and the move under the machine row (SessionInfoCloud.tsx). */
 .acpmux-machine-place-gate {
   display: flex;
   flex-wrap: wrap;
@@ -449,10 +449,4 @@ button.acpmux-hybrid-tri__name {
 .acpmux-machine-place-move .acpmux-move-line {
   flex: 1 1 auto;
   min-width: 0;
-}
-.acpmux-threshold-row {
-  align-items: flex-start;
-}
-.acpmux-threshold-row .acpmux-threshold {
-  flex: 1 1 auto;
 }

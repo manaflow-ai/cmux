@@ -29,7 +29,8 @@ import { loadAttachedCloudRepos, type AttachedCloudRepo, type PendingCloudRepo }
 import { type Summary, REMOTE_CONTROL_ICON, MACHINE_KIND_LABELS } from "./environmentSectionModel";
 import { SCREEN_SHARING_LABELS, screenSharingKind, useScreenSharing } from "./screenSharing";
 import { WithFacts } from "../chips/FactsHoverCard";
-import { useMachineCard } from "../useMachineCard";
+import { useMachineCard, useMachineName } from "../useMachineCard";
+import { MachineRowMenu } from "../machine/MachineRowMenu";
 import {
   MachinePlace,
   MachinePlaceStatus,
@@ -39,8 +40,6 @@ import {
 } from "../hybrid/SessionInfoCloud";
 import type { MachinePlaceLook } from "../hybrid/machinePlace";
 import type { HybridLook } from "../hybrid/hybridModel";
-import { AutoCloudThreshold } from "../hybrid/AutoCloudThreshold";
-import type { AutoCloudThresholdLook } from "../hybrid/autoCloudThresholdModel";
 /// Something the chat was granted (App.tsx `accessGrants`): its label, and how Revoke takes it back.
 export type AccessGrant = {
   id: string;
@@ -115,7 +114,6 @@ export function EnvironmentSection({
   repository,
   cloudRepositoryAvailable = false,
   remoteControl,
-  threshold,
   cloud,
   cloudLook = "where",
   cloudToggleLook = "rainbow",
@@ -139,15 +137,6 @@ export function EnvironmentSection({
   cloudRepositoryAvailable?: boolean;
   /// Remote Control's state and switch, when the App offers it for this chat.
   remoteControl?: { on: boolean; set: (on: boolean) => void };
-  /// AutoCloud's threshold, drawn in Remote Control's row in its place (AutoCloudThreshold.tsx). Gallery only until it
-  /// is wired to `cloud.autoReservePercent` and Leo picked a look.
-  threshold?: {
-    keep: number;
-    reading?: number;
-    look?: AutoCloudThresholdLook;
-    disabled?: boolean;
-    set(keep: number): void;
-  };
   /// The chat's cloud controls (RFD 0078): Keep Running and where it may run. Where the App offers
   /// them they stand in Remote Control's place, and that row is not drawn: Remote Control is one
   /// app-wide switch in Settings, not a chat's.
@@ -187,14 +176,21 @@ export function EnvironmentSection({
   // The machine row picks the chat's place (Local, AutoCloud, Cloud) when the app offers AutoCloud's
   // choices; its name stays, and the choice stands where the kind word was.
   const machinePlace = cloud?.modes?.length ? cloud : undefined;
-  const placeInline = machinePlace && machinePlaceLook !== "stacked";
+  // A started chat's machine row opens the composer machine chip's own menu (MachineRowMenu.tsx): the moves, the
+  // devices by name, a move's Cancel or Retry, and the place choices at its foot. The other looks are gallery-only.
+  const rowMenuSession = machinePlaceLook === "menu" ? summary?.sessionId : undefined;
+  const placeInline = machinePlace && machinePlaceLook !== "stacked" && !rowMenuSession;
   // A Cloud chat's machine card under its row: the composer's machine chip's own card and data (useMachineCard: size,
   // Awake or Asleep, its last readings, Wake machine). Leo, 2026-12-01: "i feel like the session info could still use
   // something like that".
+  // Never a raw id as the name (useMachineName): "chat-9e1847ba…" reads as the machine's name or its size.
+  const shownName = useMachineName(machine.kind, machine.name).name;
   const cloudComputer = useMemo(
     () =>
-      machine.kind === "cloud" && machine.name ? { id: machine.name, label: machine.name, kind: "cloud" } : undefined,
-    [machine.kind, machine.name],
+      machine.kind === "cloud" && machine.name
+        ? { id: machine.name, label: shownName ?? machine.name, kind: "cloud" }
+        : undefined,
+    [machine.kind, machine.name, shownName],
   );
   const { card: machineCardView } = useMachineCard(cloudComputer, cloudComputer !== undefined);
   // The cloud rows that stand in Remote Control's place: Keep Running, or Runs On while the machine row offers no
@@ -272,20 +268,31 @@ export function EnvironmentSection({
         data-machine={machine.kind}
         data-machine-place={machinePlace ? machinePlaceLook : undefined}
       >
-        <Icon
-          name={machine.icon}
-          size={ROW_ICON}
-          row
-          fit
-          color={machine.kind !== "local" && machine.name ? machineColor(machine.name) : undefined}
-        />
-        <span className="acpmux-session-info-row__name">{machine.name ?? "—"}</span>
-        {placeInline ? (
-          <MachinePlace control={machinePlace} look={machinePlaceLook} />
+        {rowMenuSession ? (
+          <MachineRowMenu
+            session={rowMenuSession}
+            machine={{ kind: machine.kind, ...(machine.name ? { name: machine.name } : {}) }}
+            localName={machineName}
+            control={cloud}
+          />
         ) : (
-          <span className="acpmux-session-info-row__end" data-machine-kind={machine.kind}>
-            {t(MACHINE_KIND_LABELS[machine.kind])}
-          </span>
+          <>
+            <Icon
+              name={machine.icon}
+              size={ROW_ICON}
+              row
+              fit
+              color={machine.kind !== "local" && machine.name ? machineColor(machine.name) : undefined}
+            />
+            <span className="acpmux-session-info-row__name">{shownName ?? "—"}</span>
+            {placeInline ? (
+              <MachinePlace control={machinePlace} look={machinePlaceLook} />
+            ) : (
+              <span className="acpmux-session-info-row__end" data-machine-kind={machine.kind}>
+                {t(MACHINE_KIND_LABELS[machine.kind])}
+              </span>
+            )}
+          </>
         )}
         {save && (
           <button
@@ -419,19 +426,7 @@ export function EnvironmentSection({
       )}
       {screenSharingLook === "grouped" && screenSharingRows}
       {cloud && <SessionInfoCloudRows control={cloud} look={cloudLook} toggleLook={cloudToggleLook} />}
-      {!cloudRows && threshold && (
-        <li className="acpmux-session-info-row acpmux-threshold-row" data-testid="session-info-autocloud-threshold">
-          <Icon name="cloud" size={ROW_ICON} row fit />
-          <AutoCloudThreshold
-            keep={threshold.keep}
-            {...(threshold.reading !== undefined ? { reading: threshold.reading } : {})}
-            {...(threshold.look ? { look: threshold.look } : {})}
-            {...(threshold.disabled ? { disabled: true } : {})}
-            onChange={threshold.set}
-          />
-        </li>
-      )}
-      {!cloudRows && !threshold && remoteControl && (
+      {!cloudRows && remoteControl && (
         <li className="acpmux-session-info-row">
           <Icon name={remoteControlIcon} size={ROW_ICON} row fit />
           <WithFacts facts={[{ value: t("sessionInfo.environment.remoteControl.help") }]}>

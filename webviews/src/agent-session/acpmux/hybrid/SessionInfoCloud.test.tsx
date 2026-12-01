@@ -7,8 +7,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { translate } from "../i18n";
 import { EnvironmentSection } from "../session-info/EnvironmentSection";
 import { MOVES } from "../place/fixtures";
+import { isRawMachineId, machineDisplayName } from "../machineCardText";
+import { machineMenuEntries } from "../machine/sessionMachineMoves";
 import { machinePlaceOpen } from "./machinePlace";
-import { keepOfThreshold, thresholdOfKeep } from "./autoCloudThresholdModel";
 import { SessionInfoCloudRows, type SessionInfoCloudControl } from "./SessionInfoCloud";
 import type { HybridPin } from "./hybridModel";
 
@@ -67,13 +68,15 @@ function machineRow(
   return new JSDOM(html).window.document;
 }
 
-test("AutoCloud on: the machine row keeps its name and its end is the place, with no Runs On row", () => {
+test("the machine row is the composer machine chip's menu: its name, the place at its end, and no Runs On row", () => {
   const doc = machineRow("auto");
   const row = doc.querySelector<HTMLElement>("[data-machine]");
-  expect(row?.querySelector(".acpmux-session-info-row__name")?.textContent).toBe("Studio Mac");
-  const place = row?.querySelector('[data-menu="MachinePlace"]');
-  expect(place?.textContent).toBe(translate("sessionInfo.place.autoCloud"));
-  expect(row?.querySelector("[data-machine-kind]")).toBeNull();
+  const trigger = row?.querySelector('[data-menu="Machine"]');
+  expect(trigger?.getAttribute("aria-haspopup")).toBe("menu");
+  expect(trigger?.querySelector(".acpmux-session-info-row__name")?.textContent).toBe("Studio Mac");
+  expect(trigger?.querySelector(".acpmux-session-info-row__end")?.textContent).toBe(
+    translate("sessionInfo.place.autoCloud"),
+  );
   expect(doc.querySelector('[data-testid="session-info-runs-on"]')).toBeNull();
 });
 
@@ -122,7 +125,7 @@ function machineArea(extra: Partial<SessionInfoCloudControl>, remote = true) {
 
 test("no plan: the choices still show, Local stays open, and one line under the row says what they need with Subscribe", () => {
   const doc = machineArea({ blocked: { why: "no-plan" } });
-  expect(doc.querySelector('[data-menu="MachinePlace"]')).not.toBeNull();
+  expect(doc.querySelector('[data-menu="Machine"]')).not.toBeNull();
   const gate = doc.querySelector<HTMLElement>(".acpmux-machine-place-gate");
   expect(gate?.dataset.gate).toBe("no-plan");
   expect(gate?.textContent).toContain(translate("hybrid.gate.no-plan"));
@@ -152,28 +155,64 @@ test("a move under way shows its step and Cancel", () => {
   expect(move?.querySelector('[data-testid="move-cancel"]')).not.toBeNull();
 });
 
-test("the machine row's choices alone keep Remote Control's row until the threshold replaces it", () => {
+test("the machine row's choices keep Remote Control's row: it is the Mac's iPhone switch", () => {
   const doc = machineArea({});
   expect(doc.body.textContent).toContain(translate("sessionInfo.environment.remoteControl"));
 });
 
-test("AutoCloud's threshold is the reserve setting seen from the other side, on its four stops", () => {
-  expect(thresholdOfKeep(0.25)).toBe(0.75);
-  expect(thresholdOfKeep(0)).toBe(1);
-  expect(keepOfThreshold(0.5)).toBe(0.5);
-  expect(keepOfThreshold(0.75)).toBe(0.25);
-  // Off a stop, the kept share snaps down as the Rust setting does: more room for agents, never less.
-  expect(thresholdOfKeep(0.6)).toBe(0.5);
+test("a Cloud machine whose name is a raw id reads as its record's name, else its size, else Cloud", () => {
+  expect(isRawMachineId("chat-9e1847ba4db343bc")).toBe(true);
+  expect(isRawMachineId("vm_c813daded688a74e806f")).toBe(true);
+  expect(isRawMachineId("swift-otter")).toBe(false);
+  expect(machineDisplayName("swift-otter", undefined, translate)).toBe("swift-otter");
+  expect(machineDisplayName("chat-9e1847ba4db343bc", { name: "atlas-dev", size: { cpu: 4 } }, translate)).toBe(
+    "atlas-dev",
+  );
+  expect(
+    machineDisplayName("chat-9e1847ba4db343bc", { name: "chat-9e1847ba4db343bc", size: { cpu: 4 } }, translate),
+  ).toBe(`${translate("place.cloud")} · ${translate("machineCard.specCpu", { n: "4" })}`);
+  expect(machineDisplayName("chat-9e1847ba4db343bc", undefined, translate)).toBe(translate("place.cloud"));
+});
+
+test("the row on a Cloud chat never shows the raw id: the name is Cloud, the id only in its tooltip", () => {
   const html = renderToStaticMarkup(
     <EnvironmentSection
-      summary={{ sessionId: "s", hostKind: "local", cwd: "/Users/demo/Projects/atlas" }}
+      summary={{ sessionId: "s", hostKind: "cloud", host: "chat-9e1847ba4db343bc", cwd: "/root/atlas" }}
       machineName="Studio Mac"
-      remoteControl={{ on: false, set: () => undefined }}
-      threshold={{ keep: 0.25, reading: 0.81, look: "meter", set: () => undefined }}
     />,
   );
   const doc = new JSDOM(html).window.document;
-  const row = doc.querySelector<HTMLElement>('[data-testid="session-info-autocloud-threshold"]');
-  expect(row?.querySelector(".acpmux-threshold")?.getAttribute("data-over")).toBe("true");
-  expect(doc.body.textContent).not.toContain(translate("sessionInfo.environment.remoteControl"));
+  const trigger = doc.querySelector('[data-menu="Machine"]');
+  expect(trigger?.querySelector(".acpmux-session-info-row__name")?.textContent).toBe(translate("place.cloud"));
+  expect(trigger?.getAttribute("title")).toContain("chat-9e1847ba4db343bc");
+  expect(trigger?.textContent).not.toContain("chat-9e1847ba4db343bc");
+});
+
+test("the native row's menu is the chip's: Move to Cloud, then the place choices, Cloud and AutoCloud greyed without a plan", () => {
+  const ran: string[] = [];
+  const entries = machineMenuEntries(
+    {
+      onCloud: false,
+      place: undefined,
+      offloads: ["move"],
+      offloadReasons: {},
+      actions: {
+        move: (kind) => ran.push(kind),
+        moveTo: () => undefined,
+        cancel: () => undefined,
+        retry: () => undefined,
+      },
+      choices: {
+        modes: ["local", "cloud", "auto"],
+        pin: "local",
+        blocked: { why: "no-plan" },
+        setPin: () => undefined,
+      },
+    },
+    translate,
+  );
+  expect(entries.map((entry) => entry.id)).toEqual(["move", "place:local", "place:auto", "place:cloud"]);
+  expect(entries.filter((entry) => entry.disabled).map((entry) => entry.id)).toEqual(["place:auto", "place:cloud"]);
+  entries[0]?.run();
+  expect(ran).toEqual(["move"]);
 });

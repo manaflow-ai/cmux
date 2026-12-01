@@ -7,6 +7,7 @@ import type { SessionInfoCloudControl } from "../../hybrid/SessionInfoCloud";
 import type { MachineCardModel } from "../../machineCardModel";
 import { formatNumber, machineSpecsText, machineStatusWord } from "../../machineCardText";
 import { moveActions, runsAtName, stepKey } from "../../place/placeModel";
+import type { MachineMenuEntry } from "../../machine/sessionMachineMoves";
 import type { Translate } from "../../i18n";
 import type { AcpmuxSnapshot } from "../../model";
 import { homePath } from "../../sessionList";
@@ -53,6 +54,10 @@ export type EnvironmentInput = {
   /// Share (this Mac) or View screen (a Cloud machine): the row is drawn only with one.
   screenShareKind?: ScreenSharingKind;
   screenShareNote?: string;
+  /// The machine row's menu: the composer machine chip's menu as a flat list (sessionMachineMoves.ts `machineMenuEntries`).
+  machineMenu?: readonly MachineMenuEntry[];
+  /// The machine's name on screen (useMachineName: never a raw id); the raw id goes to the row's tooltip.
+  machineTitle?: string;
   /// A Cloud chat's machine card (useMachineCard's `model` and `wake`), the composer chip's own data.
   machineCard?: { model: MachineCardModel; wake?: () => void };
 };
@@ -211,14 +216,28 @@ export function environmentSection(
           menuLabel: t("place.label"),
         }
       : undefined;
+  // The composer chip's menu on the row, when the page built it; else the place choices alone.
+  const machineMenu = input.machineMenu?.length
+    ? {
+        menu: input.machineMenu.map((entry) => ({
+          label: entry.label,
+          action: actions.add(`environment.machine:${entry.id}`, entry.run),
+          ...(entry.disabled ? { disabled: true } : {}),
+        })),
+        menuLabel: t("place.label"),
+      }
+    : undefined;
+  const title = input.machineTitle ?? machine.name;
   rows.push({
     id: "machine",
     symbol: MACHINE_SYMBOLS[machine.kind],
-    title: machine.name ?? "—",
+    title: title ?? "—",
+    ...(title && machine.name && title !== machine.name ? { help: machine.name } : {}),
     trailing: t(
       machine.kind === "local" ? "composer.envLocal" : machine.kind === "ssh" ? "composer.envSSH" : "composer.cloud",
     ),
     ...machinePlace,
+    ...machineMenu,
     ...(machine.kind !== "local" && machine.name ? { symbolColor: machineHue(machine.name) } : {}),
     // What a Cloud machine is and how long its files last, as the web panel's note says it
     // (EnvironmentSection.tsx, data-note="cloud-lifetime").

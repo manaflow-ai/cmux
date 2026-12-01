@@ -6,7 +6,7 @@ import { postNative } from "./native";
 import type { MachineResources } from "./machineResources";
 import { machineCard, machineCardDot, type MachineCardModel, type PickerCard } from "./machineCardModel";
 import { MachineCard, WakeIcon } from "./MachineCard";
-import { machineStatusWord } from "./machineCardText";
+import { isRawMachineId, machineDisplayName, machineStatusWord } from "./machineCardText";
 
 /// The chip's machine, as ComposerContext knows it (its `Computer` row).
 export type MachineCardComputer = {
@@ -73,4 +73,18 @@ export function useMachineCard(
     ...(wake[0] ? { wake: wake[0].run } : {}),
     ...(dot && model.status ? { dot: { ...dot, words: machineStatusWord(model.status, t) } } : {}),
   };
+}
+
+/// The name a machine shows (machineCardText.ts `machineDisplayName`): a Cloud machine whose name is a raw id reads as
+/// the account record's name or its size. `raw` keeps the id for lookups and the tooltip. The composer's machine chip and
+/// Session Info's machine row read it, so both say the same name.
+export function useMachineName(
+  kind: string,
+  raw: string | undefined,
+): { name: string | undefined; raw: string | undefined } {
+  const t = useT();
+  const machines = useCloudMachines();
+  if (kind !== "cloud" || !raw || !isRawMachineId(raw)) return { name: raw, raw };
+  const record = peerCloudMachine(machines, raw) ?? machines.find((machine) => machine.id === raw);
+  return { name: machineDisplayName(raw, record, t), raw };
 }
