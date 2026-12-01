@@ -121,12 +121,9 @@ fn service_authority_defaults_to_deny_and_legacy_access_is_explicit() {
         assert!(!denied.allows(service), "default authority allowed {service:?}");
         assert!(legacy.allows(service), "legacy authority denied {service:?}");
     }
-    // Only an owner's carrier grant reaches a local socket, and only a
-    // grant naming acpmux reaches acpmux.
-    for service in [Service::LocalSocket, Service::Acpmux] {
-        assert!(!denied.allows(service));
-        assert!(!legacy.allows(service));
-    }
+    // Only an owner's carrier grant reaches a local socket.
+    assert!(!denied.allows(Service::LocalSocket));
+    assert!(!legacy.allows(Service::LocalSocket));
 }
 
 #[tokio::test]
@@ -699,7 +696,7 @@ async fn blocked_process_input_does_not_delay_process_signal() {
                         let request_slots = request_slots.clone();
                         tokio::task::spawn_local(async move {
                             let _ = services
-                                .serve_stream(scope, request_slots, None, None, incoming)
+                                .serve_stream(scope, request_slots, None, incoming)
                                 .await;
                         });
                     }
@@ -843,7 +840,7 @@ async fn dropped_wait_requests_release_control_admission() {
                         let request_slots = request_slots.clone();
                         tokio::task::spawn_local(async move {
                             let _ = services
-                                .serve_stream(scope, request_slots, None, None, incoming)
+                                .serve_stream(scope, request_slots, None, incoming)
                                 .await;
                         });
                     }
@@ -968,7 +965,7 @@ async fn predeclared_process_stream_never_silently_loses_immediate_large_output(
                         let request_slots = request_slots.clone();
                         tokio::task::spawn_local(async move {
                             let _ = services
-                                .serve_stream(scope, request_slots, None, None, incoming)
+                                .serve_stream(scope, request_slots, None, incoming)
                                 .await;
                         });
                     }
@@ -1360,7 +1357,7 @@ async fn reconnect_process_stream_reports_a_structured_replay_gap() {
                         let request_slots = request_slots.clone();
                         tokio::task::spawn_local(async move {
                             let _ = services
-                                .serve_stream(scope, request_slots, None, None, incoming)
+                                .serve_stream(scope, request_slots, None, incoming)
                                 .await;
                         });
                     }
@@ -1649,7 +1646,7 @@ async fn mux_control_delivers_a_large_snapshot_before_the_output_after_it() {
         }
         events
     };
-    let events = acpmux_bridge::tests::within(read).await;
+    let events = crate::test_support::within(read).await;
     let expected = [("snapshot".to_owned(), Lane::Bulk), ("output".to_owned(), Lane::Bulk)];
     assert_eq!(events, expected);
     serve.abort();
@@ -1729,7 +1726,7 @@ async fn mux_control_compresses_large_lines_only_for_a_client_that_asks() {
         let (client_mux, stream, tasks) =
             mux_control_writing(directory.path(), line.clone(), metadata).await;
         let (features, packets) =
-            acpmux_bridge::tests::within(opened_features_and_packets(&stream)).await;
+            crate::test_support::within(opened_features_and_packets(&stream)).await;
         assert_eq!(
             features.iter().any(|feature| feature == MUX_LINE_ZLIB_V1_FEATURE),
             compressed,
@@ -1781,7 +1778,7 @@ async fn the_mux_bridge_inflates_a_compressed_line_to_the_daemons_bytes() {
     let bridge = tokio::spawn(opened.bridge(bridge_reader, bridge_writer));
     let mut app = BufReader::new(app);
     let mut received = Vec::new();
-    acpmux_bridge::tests::within(app.read_until(b'\n', &mut received)).await.unwrap();
+    crate::test_support::within(app.read_until(b'\n', &mut received)).await.unwrap();
     assert_eq!(received, line);
     for task in [fake, serve] {
         task.abort();

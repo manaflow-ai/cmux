@@ -25,136 +25,6 @@
   "panic_in_result_fn"
  ],
  "crates": {
-  "acpmux": {
-   "unwrap_used": 109,
-   "expect_used": 16,
-   "panic": 1,
-   "unreachable": 2,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 869,
-   "string_slice": 100,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 2827,
-   "cast_possible_truncation": 373
-  },
-  "acpmux-book": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 1,
-   "string_slice": 1,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 213,
-   "cast_possible_truncation": 43
-  },
-  "acpmux-build-id": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 0,
-   "cast_possible_truncation": 0
-  },
-  "acpmux-client": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 17,
-   "cast_possible_truncation": 11
-  },
-  "acpmux-core": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 198,
-   "cast_possible_truncation": 8
-  },
-  "acpmux-hot": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 0,
-   "cast_possible_truncation": 0
-  },
-  "acpmux-list-types": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 2,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 3,
-   "cast_possible_truncation": 0
-  },
-  "acpmux-standalone": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 0,
-   "cast_possible_truncation": 0
-  },
-  "acpmux-team-space": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 0,
-   "cast_possible_truncation": 0
-  },
-  "acpmux-tui": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 510,
-   "cast_possible_truncation": 83
-  },
   "bindings-rust": {
    "unwrap_used": 0,
    "expect_used": 3,
@@ -206,19 +76,6 @@
    "panic_in_result_fn": 0,
    "arithmetic_side_effects": 77,
    "cast_possible_truncation": 9
-  },
-  "cmux-acpmux-remote-wire": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 0,
-   "cast_possible_truncation": 2
   },
   "cmux-action-catalog": {
    "unwrap_used": 0,
@@ -337,32 +194,6 @@
    "arithmetic_side_effects": 4,
    "cast_possible_truncation": 1
   },
-  "cmux-auto-session": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 1,
-   "cast_possible_truncation": 0
-  },
-  "cmux-autocloud": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 1,
-   "cast_possible_truncation": 0
-  },
   "cmux-automations": {
    "unwrap_used": 0,
    "expect_used": 0,
@@ -414,19 +245,6 @@
    "panic_in_result_fn": 0,
    "arithmetic_side_effects": 29,
    "cast_possible_truncation": 1
-  },
-  "cmux-bounded": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 0,
-   "cast_possible_truncation": 0
   },
   "cmux-braid-carrier": {
    "unwrap_used": 0,
@@ -649,32 +467,6 @@
    "arithmetic_side_effects": 68,
    "cast_possible_truncation": 2
   },
-  "cmux-cloud-api": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 1,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 29,
-   "cast_possible_truncation": 1
-  },
-  "cmux-cloud-cli": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 0,
-   "cast_possible_truncation": 0
-  },
   "cmux-cloud-client": {
    "unwrap_used": 0,
    "expect_used": 0,
@@ -714,19 +506,6 @@
    "arithmetic_side_effects": 10,
    "cast_possible_truncation": 0
   },
-  "cmux-cloud-disk": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 8,
-   "string_slice": 2,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 13,
-   "cast_possible_truncation": 4
-  },
   "cmux-cloud-environment": {
    "unwrap_used": 0,
    "expect_used": 0,
@@ -740,58 +519,6 @@
    "arithmetic_side_effects": 0,
    "cast_possible_truncation": 0
   },
-  "cmux-cloud-handlers": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 1,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 1,
-   "cast_possible_truncation": 0
-  },
-  "cmux-cloud-machine": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 3,
-   "cast_possible_truncation": 0
-  },
-  "cmux-cloud-start-core": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 6,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 42,
-   "cast_possible_truncation": 7
-  },
-  "cmux-cloud-tasks": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 12,
-   "cast_possible_truncation": 1
-  },
   "cmux-cloud-wire": {
    "unwrap_used": 0,
    "expect_used": 0,
@@ -803,19 +530,6 @@
    "string_slice": 0,
    "panic_in_result_fn": 0,
    "arithmetic_side_effects": 8,
-   "cast_possible_truncation": 0
-  },
-  "cmux-command-class": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 0,
    "cast_possible_truncation": 0
   },
   "cmux-composer-send": {
@@ -1390,19 +1104,6 @@
    "arithmetic_side_effects": 3,
    "cast_possible_truncation": 1
   },
-  "cmux-journal": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 1,
-   "cast_possible_truncation": 0
-  },
   "cmux-json": {
    "unwrap_used": 0,
    "expect_used": 0,
@@ -1480,19 +1181,6 @@
    "panic_in_result_fn": 0,
    "arithmetic_side_effects": 181,
    "cast_possible_truncation": 17
-  },
-  "cmux-lifeline": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 0,
-   "cast_possible_truncation": 0
   },
   "cmux-link": {
    "unwrap_used": 0,
@@ -1752,19 +1440,6 @@
    "string_slice": 0,
    "panic_in_result_fn": 0,
    "arithmetic_side_effects": 0,
-   "cast_possible_truncation": 0
-  },
-  "cmux-pool-pod": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 2,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 2,
    "cast_possible_truncation": 0
   },
   "cmux-presence": {
@@ -2066,32 +1741,6 @@
    "arithmetic_side_effects": 30,
    "cast_possible_truncation": 5
   },
-  "cmux-session-cloud": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 5,
-   "string_slice": 3,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 23,
-   "cast_possible_truncation": 5
-  },
-  "cmux-session-pack": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 105,
-   "cast_possible_truncation": 15
-  },
   "cmux-share-approval": {
    "unwrap_used": 0,
    "expect_used": 0,
@@ -2259,19 +1908,6 @@
    "string_slice": 0,
    "panic_in_result_fn": 0,
    "arithmetic_side_effects": 0,
-   "cast_possible_truncation": 0
-  },
-  "cmux-tailnet-front": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 2,
    "cast_possible_truncation": 0
   },
   "cmux-tailnet-join": {
@@ -2703,19 +2339,6 @@
    "arithmetic_side_effects": 1,
    "cast_possible_truncation": 0
   },
-  "cmux-usage-share": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 7,
-   "cast_possible_truncation": 0
-  },
   "cmux-vault-e2e": {
    "unwrap_used": 0,
    "expect_used": 0,
@@ -2754,45 +2377,6 @@
    "panic_in_result_fn": 0,
    "arithmetic_side_effects": 0,
    "cast_possible_truncation": 0
-  },
-  "cmux-vm": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 0,
-   "cast_possible_truncation": 0
-  },
-  "cmux-vm-client": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 0,
-   "cast_possible_truncation": 0
-  },
-  "cmux-vm-pool": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 31,
-   "cast_possible_truncation": 5
   },
   "cmux-vnc": {
    "unwrap_used": 0,

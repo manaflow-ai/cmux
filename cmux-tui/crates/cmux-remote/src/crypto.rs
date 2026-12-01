@@ -251,8 +251,7 @@ pub struct AuthRequest {
 pub struct ServiceAuthority {
     services: Box<[Service]>,
     /// The carrier grant that admitted the session, if one did: the only
-    /// source of who the person is ([`Service::Acpmux`] names them to acpmux
-    /// from it).
+    /// source of who the person is.
     grant: Option<Arc<CarrierGrant>>,
     /// The session came over this machine's own user (kernel-verified unix peer or an SSH
     /// login, [`InboundAuthEvidence::Kernel`] / [`InboundAuthEvidence::Ssh`]): its

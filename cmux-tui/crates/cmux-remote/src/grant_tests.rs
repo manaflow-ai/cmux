@@ -168,28 +168,6 @@ mod file_verifier {
         assert!(admitted.is_ok(), "{admitted:?}");
     }
 
-    /// Only a grant whose `svc` names `acpmux` holds the acpmux
-    /// service, and the session's authority keeps the grant it was
-    /// admitted with (the acpmux bridge's only source of the person).
-    #[test]
-    fn acpmux_comes_only_from_svc_and_the_authority_keeps_the_grant() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("carrier-grant.json");
-        let key = signer();
-        put(&file, &config("k1", &key, MACHINE));
-        let verifier = FileGrantVerifier::load(&file).unwrap();
-        let noise_key = [6_u8; 32];
-        let without = grant_for("k1", &key, &noise_key, 20, &["mux-control"]);
-        let admitted = verifier.verify(present(&without, &noise_key)).unwrap();
-        assert!(!admitted.authority.allows(Service::Acpmux));
-        let with = grant_for("k1", &key, &noise_key, 21, &["acpmux"]);
-        let admitted = verifier.verify(present(&with, &noise_key)).unwrap();
-        assert!(admitted.authority.allows(Service::Acpmux));
-        let grant = admitted.authority.grant().expect("the admitting grant");
-        assert_eq!((grant.subject.as_str(), grant.team.as_str()), ("user_1", TEAM));
-        assert_eq!(grant.services, ["acpmux"]);
-    }
-
     #[test]
     fn the_config_has_exactly_its_four_fields() {
         let key = signer();

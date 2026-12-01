@@ -23,7 +23,6 @@ members = [
     "crates/cmux-proxy",
     "crates/cmux-agent-cli-render",
     "crates/cmux-tailnet",
-    "crates/cmux-tailnet-front",
     "crates/cmux-tailnet-local",
     "crates/cmux-history",
     "crates/cmux-forum-hosted",
@@ -64,8 +63,6 @@ members = [
     "crates/cmux-browser-grants",
     "crates/cmux-intent",
     "crates/cmux-local-url",
-    "crates/cmux-journal",
-    "crates/cmux-session-pack",
     "crates/cmux-cas",
     "crates/cmux-bundle",
     "crates/cmux-kitty-media",
@@ -112,7 +109,6 @@ members = [
     "crates/cmux-projection",
     "crates/cmux-deadline",
     "crates/cmux-tailnet-join",
-    "crates/cmux-bounded",
     "crates/cmux-tier-caps",
     "crates/cmux-no-checkout",
     "crates/cmux-remote-protocol",
@@ -217,14 +213,12 @@ members = [
     "crates/cmux-host-budget",
     "crates/cmux-device-kind",
     "crates/cmux-usage-patterns",
-    "crates/cmux-usage-share",
     "crates/cmux-vault-egress",
     "crates/cmux-vault-e2e",
     "crates/cmux-url-input",
     "crates/cmux-view-rows",
     "crates/cmux-computer-use",
     "crates/cmux-computer-use-ffi",
-    "crates/cmux-command-class",
     "crates/cmux-source-scan",
     "crates/cmux-embed",
     "crates/cmux-embed-macros",
@@ -267,7 +261,6 @@ default-members = [
     "crates/cmux-browser-grants",
     "crates/cmux-intent",
     "crates/cmux-local-url",
-    "crates/cmux-journal",
     "crates/cmux-api-compat",
     "crates/cmux-tui-remote-access",
     "crates/cmux-layout-reducer",
@@ -300,7 +293,6 @@ default-members = [
     "crates/cmux-install-check",
     "crates/cmux-deadline",
     "crates/cmux-tailnet-join",
-    "crates/cmux-bounded",
     "crates/cmux-tier-caps",
     "crates/cmux-remote-protocol",
     "crates/cmux-braid-session",
@@ -449,7 +441,6 @@ chrono-tz = "0.10"
 cmux-automations = { path = "crates/cmux-automations" }
 cmux-tailnet = { path = "crates/cmux-tailnet" }
 cmux-tailnet-local = { path = "crates/cmux-tailnet-local" }
-cmux-tailnet-front = { path = "crates/cmux-tailnet-front" }
 ghostty-vt-sys = { path = "crates/ghostty-vt-sys" }
 ghostty-vt = { path = "crates/ghostty-vt" }
 cmux-tui-core = { path = "crates/cmux-tui-core" }
@@ -471,7 +462,6 @@ cmux-bytes = { path = "crates/cmux-bytes" }
 cmux-deadline = { path = "crates/cmux-deadline" }
 cmux-interactivity = { path = "crates/cmux-interactivity" }
 cmux-tailnet-join = { path = "crates/cmux-tailnet-join" }
-cmux-bounded = { path = "crates/cmux-bounded" }
 cmux-tier-caps = { path = "crates/cmux-tier-caps" }
 cmux-no-checkout = { path = "crates/cmux-no-checkout" }
 cmux-worktree-care = { path = "crates/cmux-worktree-care" }
@@ -510,8 +500,6 @@ cmux-action-catalog = { path = "crates/cmux-action-catalog" }
 cmux-host-budget = { path = "crates/cmux-host-budget" }
 cmux-device-kind = { path = "crates/cmux-device-kind" }
 cmux-usage-patterns = { path = "crates/cmux-usage-patterns" }
-cmux-usage-share = { path = "crates/cmux-usage-share" }
-cmux-command-class = { path = "crates/cmux-command-class" }
 cmux-vault-egress = { path = "crates/cmux-vault-egress" }
 cmux-vault-e2e = { path = "crates/cmux-vault-e2e" }
 cmux-url-input = { path = "crates/cmux-url-input" }
@@ -558,7 +546,6 @@ cmux-node-key = { path = "crates/cmux-node-key" }
 cmux-secret-store = { path = "crates/cmux-secret-store" }
 cmux-share-host = { path = "crates/cmux-share-host" }
 cmux-local-url = { path = "crates/cmux-local-url" }
-cmux-journal = { path = "crates/cmux-journal" }
 cmux-kitty-media = { path = "crates/cmux-kitty-media" }
 cmux-api-compat = { path = "crates/cmux-api-compat" }
 cmux-wire-lockstep = { path = "crates/cmux-wire-lockstep" }

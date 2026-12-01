@@ -153,7 +153,7 @@ pub struct RemoteWebClient {
     outbound: VecDeque<Vec<u8>>,
     events: VecDeque<Vec<u8>>,
     next_stream: u64,
-    acpmux_stream: Option<u64>,
+    tunnel_stream: Option<u64>,
 }
 
 impl fmt::Debug for RemoteWebClient {
@@ -179,7 +179,7 @@ impl RemoteWebClient {
             outbound: VecDeque::new(),
             events: VecDeque::new(),
             next_stream: 1,
-            acpmux_stream: None,
+            tunnel_stream: None,
         })
     }
 
@@ -224,7 +224,7 @@ impl RemoteWebClient {
             .checked_add(1)
             .ok_or_else(|| RemoteWebError::Protocol("connection attempt exhausted".into()))?;
         self.state = HandshakeState::New;
-        self.acpmux_stream = None;
+        self.tunnel_stream = None;
         self.start()
     }
 
@@ -292,14 +292,16 @@ impl RemoteWebClient {
         }
     }
 
-    pub fn open_acpmux(&mut self) -> Result<(), RemoteWebError> {
+    /// Opens [`Service::LocalSocket`] to the daemon host's Unix socket `path` on the Tunnel lane
+    /// (one byte stream per client; the daemon decides whether this session may reach `path`).
+    pub fn open_local_socket(&mut self, path: &str) -> Result<(), RemoteWebError> {
         if !matches!(self.state, HandshakeState::Established(_)) {
             return Err(RemoteWebError::InvalidState {
                 state: self.state(),
-                operation: "open acpmux",
+                operation: "open local socket",
             });
         }
-        if self.acpmux_stream.is_some() {
+        if self.tunnel_stream.is_some() {
             return Ok(());
         }
         let stream = self.next_stream;
@@ -307,16 +309,17 @@ impl RemoteWebClient {
             .next_stream
             .checked_add(2)
             .ok_or_else(|| RemoteWebError::Protocol("service stream id exhausted".into()))?;
-        let control = ServiceControl::Open { service: Service::Acpmux, metadata: BTreeMap::new() };
+        let metadata = BTreeMap::from([("path".to_owned(), path.to_owned())]);
+        let control = ServiceControl::Open { service: Service::LocalSocket, metadata };
         self.send_frame(Lane::Tunnel, stream, FrameFlags::OPEN, serde_json::to_vec(&control)?)?;
-        self.acpmux_stream = Some(stream);
+        self.tunnel_stream = Some(stream);
         Ok(())
     }
 
-    pub fn send_acpmux(&mut self, payload: &[u8]) -> Result<(), RemoteWebError> {
+    pub fn send_tunnel(&mut self, payload: &[u8]) -> Result<(), RemoteWebError> {
         let stream = self
-            .acpmux_stream
-            .ok_or_else(|| RemoteWebError::Protocol("acpmux service is not open".into()))?;
+            .tunnel_stream
+            .ok_or_else(|| RemoteWebError::Protocol("no tunnel stream is open".into()))?;
         if payload.len() > cmux_remote_protocol::MAX_FRAME_PAYLOAD {
             return Err(RemoteWebError::MessageTooLarge(payload.len()));
         }
@@ -498,14 +501,14 @@ impl RemoteWebClient {
         self.receive(message).map_err(js_error)
     }
 
-    #[wasm_bindgen(js_name = openAcpmux)]
-    pub fn wasm_open_acpmux(&mut self) -> Result<(), JsValue> {
-        self.open_acpmux().map_err(js_error)
+    #[wasm_bindgen(js_name = openLocalSocket)]
+    pub fn wasm_open_local_socket(&mut self, path: &str) -> Result<(), JsValue> {
+        self.open_local_socket(path).map_err(js_error)
     }
 
-    #[wasm_bindgen(js_name = sendAcpmux)]
-    pub fn wasm_send_acpmux(&mut self, payload: &[u8]) -> Result<(), JsValue> {
-        self.send_acpmux(payload).map_err(js_error)
+    #[wasm_bindgen(js_name = sendTunnel)]
+    pub fn wasm_send_tunnel(&mut self, payload: &[u8]) -> Result<(), JsValue> {
+        self.send_tunnel(payload).map_err(js_error)
     }
 
     #[wasm_bindgen(js_name = nextOutbound)]

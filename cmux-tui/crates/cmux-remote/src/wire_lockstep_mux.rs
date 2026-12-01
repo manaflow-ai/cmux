@@ -4,7 +4,7 @@
 
 use super::wire_lockstep::{manifests, pair};
 use super::*;
-use crate::acpmux_bridge::tests::within;
+use crate::test_support::within;
 use crate::bridge::OpenedMuxControl;
 use cmux_wire_lockstep::{Dir, OldPeer};
 
@@ -86,7 +86,6 @@ async fn wire_lockstep_new_mux_daemon_compresses_only_for_a_client_that_lists_zl
             let serve = services.serve_stream(
                 ClientScope::new("old-mux-client", cmux_remote_protocol::SessionId([7; 16])),
                 RequestAdmission::new(),
-                None,
                 None,
                 incoming,
             );

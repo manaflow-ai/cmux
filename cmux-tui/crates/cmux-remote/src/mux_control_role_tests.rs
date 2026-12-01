@@ -12,7 +12,7 @@ use tokio::net::UnixListener;
 
 use super::tests::endpoint_pair;
 use super::*;
-use crate::acpmux_bridge::tests::{grant, within};
+use crate::test_support::{grant, within};
 use crate::service::{EndpointRole, ServiceMultiplexer};
 
 /// Open `mux-control` for a session held by `authority` against a fake session daemon that answers

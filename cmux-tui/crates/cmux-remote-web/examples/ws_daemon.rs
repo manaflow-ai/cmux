@@ -1,7 +1,7 @@
 //! A WebSocket front on the daemon's own handshake, for the browser test (browser/run.mjs):
 //! each binary WebSocket message is one link message into `cmux_remote::crypto::accept_secure_link`, the
 //! same accept the daemon runs, so the wasm client in a real Chromium completes the native Noise XX,
-//! hello and welcome. After it, every acpmux payload on the Tunnel lane is answered as a JSON-RPC
+//! hello and welcome. After it, every payload on the Tunnel lane is answered as a JSON-RPC
 //! result with the request's id, which the test reads back through the client.
 //!
 //!     cargo run -p cmux-remote-web --example ws_daemon -- [--refuse REASON]

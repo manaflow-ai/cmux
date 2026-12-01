@@ -156,8 +156,7 @@ pub fn is_grant_device_id(device_id: &str) -> bool {
 
 /// A service name a grant may carry: the wire name of a cmux-remote
 /// [`Service`] (`mux-control`, `workspace-rpc`, `process-stream`,
-/// `terminal-bytes-v1`, `tcp-tunnel`, `computer-use`, `local-socket`,
-/// `acpmux`).
+/// `terminal-bytes-v1`, `tcp-tunnel`, `computer-use`, `local-socket`).
 pub fn service_from_name(name: &str) -> Option<Service> {
     serde_json::from_value(Value::String(name.to_owned())).ok()
 }

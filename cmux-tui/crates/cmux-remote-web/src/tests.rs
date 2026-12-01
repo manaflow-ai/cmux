@@ -79,11 +79,11 @@ fn noise_handshake_accepts_protocol_peer_and_resumes_cursors() {
 }
 
 #[test]
-fn acpmux_open_and_payload_use_wire_frames() {
+fn local_socket_open_and_payload_use_wire_frames() {
     let mut client = client();
     let mut server = establish(&mut client);
 
-    client.open_acpmux().expect("open acpmux");
+    client.open_local_socket("/run/cmux-rd/desktop.sock").expect("open local socket");
     let encrypted_open = take(&mut client);
     let open = decrypt_server(&mut server, 0, &encrypted_open);
     let frame = WireFrame::decode(&open).expect("open is a wire frame");
@@ -93,10 +93,13 @@ fn acpmux_open_and_payload_use_wire_frames() {
     let control: ServiceControl = serde_json::from_slice(&frame.payload).expect("open control");
     assert_eq!(
         control,
-        ServiceControl::Open { service: Service::Acpmux, metadata: BTreeMap::new() }
+        ServiceControl::Open {
+            service: Service::LocalSocket,
+            metadata: BTreeMap::from([("path".to_owned(), "/run/cmux-rd/desktop.sock".to_owned())]),
+        }
     );
 
-    client.send_acpmux(b"request").expect("send acpmux payload");
+    client.send_tunnel(b"request").expect("send tunnel payload");
     let encrypted_payload = take(&mut client);
     let payload = decrypt_server(&mut server, 1, &encrypted_payload);
     let frame = WireFrame::decode(&payload).expect("payload is a wire frame");

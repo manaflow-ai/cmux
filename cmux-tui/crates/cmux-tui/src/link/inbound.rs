@@ -40,9 +40,6 @@ pub(super) enum InboundRefused {
     NotAnEntry,
     /// An owner session that the link refused (who, or which socket).
     Owner(OwnerRefused),
-    /// A service this link no longer serves (the agent stream and the phone chat went with the
-    /// old agent daemon).
-    ServiceUnavailable,
 }
 
 pub(super) use super::paired_streams::Revocations;
@@ -208,11 +205,6 @@ where
             .await,
             true,
         ),
-        Some(ServiceHello {
-            service: Service::Acpmux | Service::PhoneChat,
-            link_token: None,
-            epoch: None,
-        }) => return Err(InboundRefused::ServiceUnavailable),
         // The peer's link adopted its node key: its record moves to the key it names.
         Some(ServiceHello { service: Service::Rekey, link_token: None, epoch: None }) => (
             while_paired(

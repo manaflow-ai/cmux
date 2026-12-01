@@ -28,9 +28,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{Mutex, OwnedSemaphorePermit, Semaphore, mpsc, watch};
 use tokio::task::JoinSet;
 
-use cmux_link::carrier_grant::CarrierGrant;
 
-use crate::acpmux_bridge;
 use crate::crypto::ServiceAuthority;
 use crate::daemon::ServerConnection;
 use crate::service::{
@@ -267,8 +265,6 @@ pub struct DaemonServices {
     mux_upload_budget: MuxUploadBudget,
     /// The Unix sockets [`Service::LocalSocket`] may reach, fixed at start.
     local_sockets: Arc<[PathBuf]>,
-    /// acpmux's carrier socket, which [`Service::Acpmux`] bridges to.
-    acpmux_socket: Option<PathBuf>,
 }
 
 #[cfg(unix)]
@@ -323,18 +319,6 @@ impl DaemonServices {
         mux_socket: Option<PathBuf>,
         local_sockets: Vec<PathBuf>,
     ) -> Arc<Self> {
-        Self::with_carrier_sockets(workspace, mux_socket, local_sockets, None)
-    }
-
-    /// [`DaemonServices::with_local_sockets`], and [`Service::Acpmux`]
-    /// bridges to acpmux's carrier socket `acpmux_socket` (see
-    /// [`crate::acpmux_bridge`]); without one it refuses every open.
-    pub fn with_carrier_sockets(
-        workspace: WorkspaceService,
-        mux_socket: Option<PathBuf>,
-        local_sockets: Vec<PathBuf>,
-        acpmux_socket: Option<PathBuf>,
-    ) -> Arc<Self> {
         let local_sockets =
             local_sockets.into_iter().filter(|path| path.is_absolute()).collect::<Vec<_>>();
         Arc::new(Self {
@@ -342,7 +326,6 @@ impl DaemonServices {
             mux_socket,
             mux_upload_budget: MuxUploadBudget::new(),
             local_sockets: local_sockets.into(),
-            acpmux_socket,
         })
     }
 
@@ -430,12 +413,11 @@ impl DaemonServices {
                     let services = self.clone();
                     let scope = scope.clone();
                     let request_slots = request_slots.clone();
-                    let grant = service_authority.grant().cloned();
                     let mux_role = service_authority.mux_role();
                     handlers.spawn_local(async move {
                         let _permit = permit;
                         services
-                            .serve_stream(scope, request_slots, grant, mux_role, incoming)
+                            .serve_stream(scope, request_slots, mux_role, incoming)
                             .await
                     });
                 }
@@ -483,16 +465,8 @@ impl DaemonServices {
         if authority.allows(incoming.service) {
             return Ok(Some(incoming));
         }
-        let message = if incoming.service == Service::Acpmux {
-            // The bridge's own reason: no grant, or a grant without acpmux.
-            acpmux_bridge::header(authority.grant().map(Arc::as_ref))
-                .err()
-                .unwrap_or("acpmux.not_granted")
-                .to_owned()
-        } else {
-            let service = serde_json::to_string(&incoming.service)?;
-            format!("the client grant does not allow {}", service.trim_matches('"'))
-        };
+        let service = serde_json::to_string(&incoming.service)?;
+        let message = format!("the client grant does not allow {}", service.trim_matches('"'));
         incoming.stream.reject("permission-denied".into(), message).await?;
         Ok(None)
     }
@@ -501,7 +475,6 @@ impl DaemonServices {
         self: Arc<Self>,
         scope: ClientScope,
         request_slots: Arc<RequestAdmission>,
-        grant: Option<Arc<CarrierGrant>>,
         mux_role: Option<Option<cmux_link::token::VmKind>>,
         incoming: IncomingStream,
     ) -> Result<(), ServicesError> {
@@ -531,10 +504,6 @@ impl DaemonServices {
             }
             Service::LocalSocket => {
                 Self::serve_local_socket(&self.local_sockets, incoming.stream, incoming.metadata)
-                    .await
-            }
-            Service::Acpmux => {
-                Self::serve_acpmux(self.acpmux_socket.as_deref(), grant.as_deref(), incoming.stream)
                     .await
             }
             Service::MuxControl => {
@@ -792,61 +761,6 @@ impl DaemonServices {
         {
             let _ = target;
             stream.reject("unsupported".into(), "local sockets need a Unix host".into()).await?;
-            Ok(())
-        }
-    }
-
-    /// One acpmux connection for the person the session's carrier grant
-    /// names (`crate::acpmux_bridge`). A grant the bridge refuses is
-    /// refused before the socket is dialed.
-    async fn serve_acpmux(
-        socket: Option<&Path>,
-        grant: Option<&CarrierGrant>,
-        stream: ServiceStream,
-    ) -> Result<(), ServicesError> {
-        let header = match acpmux_bridge::header(grant) {
-            Ok(header) => header,
-            Err(reason) => {
-                stream.reject("permission-denied".into(), reason.into()).await?;
-                return Ok(());
-            }
-        };
-        let Some(socket) = socket else {
-            stream.reject("unavailable".into(), "this daemon bridges to no acpmux".into()).await?;
-            return Ok(());
-        };
-        #[cfg(unix)]
-        {
-            let ws = match acpmux_bridge::connect(socket, &header).await {
-                Ok(ws) => ws,
-                Err(error) => {
-                    stream
-                        .reject(
-                            "unavailable".into(),
-                            format!("acpmux's carrier socket did not answer: {}", error.kind()),
-                        )
-                        .await?;
-                    return Ok(());
-                }
-            };
-            let stream = Arc::new(stream);
-            send_opened(&stream, Lane::Tunnel).await?;
-            // The stream's bytes cross a pipe so the relay reads lines from
-            // it as from any reader; each side's end reaches the other.
-            let (near, far) = tokio::io::duplex(2 * COPY_CHUNK);
-            let (far_reader, far_writer) = tokio::io::split(far);
-            let (near_reader, near_writer) = tokio::io::split(near);
-            let (pumped, relayed) = tokio::join!(
-                pump_stream(stream, far_reader, far_writer),
-                acpmux_bridge::relay(ws, near_reader, near_writer),
-            );
-            relayed?;
-            pumped
-        }
-        #[cfg(not(unix))]
-        {
-            let _ = (socket, header);
-            stream.reject("unsupported".into(), "acpmux needs a Unix host".into()).await?;
             Ok(())
         }
     }
@@ -1875,10 +1789,6 @@ impl From<crate::mux_input::MuxInputError> for ServicesError {
         Self::MuxInput(error)
     }
 }
-
-#[cfg(all(test, unix))]
-#[path = "acpmux_service_tests.rs"]
-mod acpmux_service_tests;
 
 #[cfg(all(test, unix))]
 #[path = "mux_control_role_tests.rs"]

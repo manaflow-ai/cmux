@@ -1508,7 +1508,7 @@ pub(crate) fn default_lane(service: Service) -> Lane {
         // Computer use runs over workspace RPC on Control; this stream is
         // refused, and a screenshot-sized answer has no place on Interactive.
         Service::WorkspaceRpc | Service::ComputerUse => Lane::Control,
-        Service::TcpTunnel | Service::LocalSocket | Service::Acpmux => Lane::Tunnel,
+        Service::TcpTunnel | Service::LocalSocket => Lane::Tunnel,
     }
 }
 
@@ -1548,10 +1548,9 @@ fn rejected_open_tombstone_lane_mask(service: Service, open_lane: Lane) -> u8 {
 }
 
 /// A raw byte stream on the Tunnel lane, bound to its generation and never
-/// replayed: [`Service::TcpTunnel`], [`Service::LocalSocket`] and
-/// [`Service::Acpmux`].
+/// replayed: [`Service::TcpTunnel`] and [`Service::LocalSocket`].
 fn is_tunnel(service: Service) -> bool {
-    matches!(service, Service::TcpTunnel | Service::LocalSocket | Service::Acpmux)
+    matches!(service, Service::TcpTunnel | Service::LocalSocket)
 }
 
 fn open_lane(service: Service) -> Lane {

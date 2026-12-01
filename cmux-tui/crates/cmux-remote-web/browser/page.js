@@ -37,8 +37,8 @@ window.remoteWebCheck = async (url, request) => {
         if (states.at(-1) !== state) states.push(state);
         if (state === "established" && !opened) {
           opened = true;
-          client.openAcpmux();
-          client.sendAcpmux(new TextEncoder().encode(request));
+          client.openLocalSocket("/run/cmux-rd/desktop.sock");
+          client.sendTunnel(new TextEncoder().encode(request));
         }
         flush();
         const event = client.nextEvent();
