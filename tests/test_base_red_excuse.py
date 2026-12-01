@@ -19501,6 +19501,8 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             # iOS product UI on a fleet simulator: the gesture-conflict suite (#52373) and the composer and terminal
             # keyboard screenshot loop (#62182).
             "cmux-next-ios-gestures.yml", "ios-sim-screenshot-loop.yml",
+            # The shared iPhone list (PagedList) under scroll load (#45778): a product UI test on a simulator.
+            "cmux-next-ios-pagedlist-stress.yml",
             # The vault proven on staging with no Mac (cmux#56893): a product end-to-end run, not a guard.
             "vault-e2e.yml",
             # Push-only checks that also run, advisory and path-gated, on PRs into feat-cmux-next (#47445): the
