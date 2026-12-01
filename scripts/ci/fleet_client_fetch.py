@@ -17,16 +17,19 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import ipaddress
 import json
 import os
 import socket
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
 NO_ROUTE = 7
+TAILNET = ipaddress.ip_network("100.64.0.0/10")
 
 
 def _error(msg: str, quiet: bool = False) -> None:
@@ -41,8 +44,27 @@ def _no_route(exc: BaseException) -> bool:
     return isinstance(reason, (ConnectionRefusedError, socket.timeout, TimeoutError, socket.gaierror, OSError))
 
 
+def runner_on_tailnet(controller: str) -> bool:
+    """True when this runner would reach the controller from a tailnet address (100.64.0.0/10).
+
+    A UDP connect sends nothing; it only asks the kernel which source address routes to the controller. A Mac mini on the
+    tailnet gets its 100.x address back even while the controller itself is down, so the error can blame the right side:
+    on 12-01 01:35-02:14Z every fleet Mac failed "this runner is not on the tailnet" while the controller was the one gone.
+    """
+    host = urllib.parse.urlsplit(controller).hostname
+    if not host:
+        return False
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect((socket.gethostbyname(host), 9))
+            return ipaddress.ip_address(s.getsockname()[0]) in TAILNET
+    except (OSError, ValueError):
+        return False
+
+
 def _get(url: str, timeout: float) -> bytes:
-    with urllib.request.urlopen(url, timeout=timeout) as resp:
+    request = urllib.request.Request(url, headers={"User-Agent": "cmux-fleet-client-fetch/1"})
+    with urllib.request.urlopen(request, timeout=timeout) as resp:
         return resp.read()
 
 
@@ -61,7 +83,7 @@ def fetch_once(root: Path, controller: str, timeout: float) -> None:
         raise ValueError("the manifest lists no ci-client.py")
 
 
-def run(tries: int, quiet: bool, what: str, attempt, sleep: float = 5) -> int:
+def run(tries: int, quiet: bool, what: str, attempt, sleep: float = 5, controller: str = "") -> int:
     no_route = 0
     last: BaseException | None = None
     for i in range(1, tries + 1):
@@ -75,7 +97,15 @@ def run(tries: int, quiet: bool, what: str, attempt, sleep: float = 5) -> int:
                 time.sleep(i * sleep)
     kind = type(last).__name__
     if no_route == tries:
-        _error(f"{what}: no route to the controller ({tries} tries, {kind}): this runner is not on the tailnet", quiet)
+        runner = os.environ.get('RUNNER_NAME') or '?'
+        if controller and runner_on_tailnet(controller):
+            _error(f"{what}: runner {runner} is on the tailnet but the controller did not answer ({tries} tries, {kind}): "
+                   "the controller is down or off the tailnet, not this runner; rerun once `fleet_client_fetch.py probe` "
+                   "answers", quiet)
+        else:
+            _error(f"{what}: runner {runner} has no route to the controller ({tries} tries, {kind}): "
+                   "this runner is not on the tailnet, cmuxterm-hq docs/handbook/fleet-waiter-job-holds-its-mini.md"
+                   "#the-cmux-linux-pool-is-off-the-tailnet-2026-11-28", quiet)
         return NO_ROUTE
     _error(f"{what} failed after {tries} tries: {kind}: {str(last)[:200]}", quiet)
     return 1
@@ -103,9 +133,10 @@ def main(argv: list[str] | None = None) -> int:
         _error("no CMUX_FLEET_CONTROLLER variable, so no client to drive the fleet", a.quiet)
         return 1
     if a.cmd == "probe":
-        return run(a.tries, a.quiet, "controller probe", lambda: _get(f"{controller}/v1/client/manifest", a.timeout), a.sleep)
+        return run(a.tries, a.quiet, "controller probe", lambda: _get(f"{controller}/v1/client/manifest", a.timeout), a.sleep,
+                   controller)
     a.root.mkdir(parents=True, exist_ok=True)
-    return run(a.tries, a.quiet, "client fetch", lambda: fetch_once(a.root, controller, a.timeout), a.sleep)
+    return run(a.tries, a.quiet, "client fetch", lambda: fetch_once(a.root, controller, a.timeout), a.sleep, controller)
 
 
 if __name__ == "__main__":

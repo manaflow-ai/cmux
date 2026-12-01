@@ -22,6 +22,17 @@ fn dead_reads_like_lane_deaths() {
 }
 
 #[test]
+fn an_unreachable_row_does_not_say_its_machine_is_down() {
+    let row = json!({"status": "unreachable", "lastSeen": NOW - 11 * MIN});
+    let dead = dead_why(&row, NOW, GRACE_MS).expect("past the grace");
+    assert!(dead.host_down);
+    assert!(!dead.why.contains("does not answer"), "{}", dead.why);
+    assert!(dead.why.contains("route"), "{}", dead.why);
+    let step = step_line(&Route::StartHost, "vm-1/lane");
+    assert!(step.contains("repair") && step.contains("route"), "{step}");
+}
+
+#[test]
 fn parent_is_the_first_tag_then_parent_id() {
     let row = json!({"tags": {"spawnedBy": {"value": "coord"}, "lane.reportsTo": "x"}});
     assert_eq!(parent_of(&row).as_deref(), Some("coord"));
@@ -140,6 +151,31 @@ fn an_idle_closed_link_is_not_a_dead_machine() {
     assert_eq!(w.pass([("k", "vm-2", &away)], NOW, GRACE_MS, |_| true, idle).len(), 1);
 }
 
+/// 2026-11-30: cosmic-gray told lanes on three lane VMs dead ("has not heard
+/// from its machine") while `lane_failover` found them alive by another route. A row that reads
+/// `unreachable` is a dead machine only when every route is silent: the mesh hub's heartbeat
+/// (`answers_elsewhere`) and a peer daemon that still lists the machine's rows alive.
+#[test]
+fn a_machine_another_route_hears_is_not_dead() {
+    let away = |n: &str| {
+        json!({"name": n, "status": "unreachable", "lastSeen": NOW - 11 * MIN,
+               "tags": {"spawnedBy": "coord"}})
+    };
+    let (a, b) = (away("lane-a"), away("lane-b"));
+    let live = json!({"name": "lane-c", "status": "running", "tags": {"spawnedBy": "coord"}});
+    // The hub heard vm-16's heartbeat: its route is down, not the machine.
+    let hub = |h: &str| h == "vm-16";
+    let mut w = Watch::default();
+    assert!(w.pass([("k", "vm-16", &a)], NOW, GRACE_MS, |_| true, hub).is_empty());
+    // Another daemon's row of vm-63 reads alive: the machine answers.
+    let rows = [("k1", "vm-63", &b), ("k2", "vm-63", &live)];
+    assert!(w.pass(rows, NOW, GRACE_MS, |_| true, |_| false).is_empty());
+    // Every route silent: still a dead machine, told once.
+    let n = w.pass([("k", "vm-35", &a)], NOW, GRACE_MS, |_| true, hub);
+    assert_eq!(n.len(), 1);
+    assert_eq!(n[0].dead.why, UNREACHABLE_WHY);
+}
+
 /// 2026-11-28 06:18Z: a daemon whose own links dropped told four lanes on answering
 /// machines dead. Machines that fail together are one outage, said once; one machine down
 /// alone is still a dead machine.
@@ -254,12 +290,39 @@ fn a_dead_row_whose_time_moves_is_one_death() {
 
 #[test]
 fn a_machine_down_within_the_grace_asks_it_to_start() {
-    let dead =
-        Dead { why: "its machine does not answer", since_ms: NOW - 11 * MIN, host_down: true };
+    let dead = Dead { why: UNREACHABLE_WHY, since_ms: NOW - 11 * MIN, host_down: true };
     // Past the 10 min watch grace but within the 20 min host grace recovery uses.
     let r = route_of("k", "vm-1", &dead, NOW, 20 * MIN, 1, MAX_DEATHS);
     // `route_of` reads a down host as startable (#61428), so within the grace the starter
     // is told to start it, not "nothing to do"; #61325 had expected `Route::None` for the
     // code before #61428, and the two merged into a red.
     assert_eq!(r, Route::StartHost);
+}
+
+/// The watch read its rows every minute even with none to read (daemon_idle on the fleet,
+/// 2026-11-29: `lane-death-watch` ran at 60 s in a daemon with no peers). With no change, the
+/// rows can only come to read dead when a `lastSeen` or `stuckSince` grace ends: the watch sleeps
+/// until the first of those, and with none it has no deadline at all.
+#[test]
+fn idle_wake_the_watch_sleeps_until_the_first_grace_ends_and_with_none_has_no_deadline() {
+    let watch = Watch::new(MAX_DEATHS).born_at(NOW - 2 * MIN);
+    assert_eq!(watch.next_due([], NOW, GRACE_MS), None, "no rows: nothing can come to read dead");
+    let running = json!({"status": "running"});
+    let gone = json!({"status": "disconnected", "updatedAt": NOW - MIN});
+    let closed = json!({"status": "closed", "stuckSince": NOW - MIN});
+    assert_eq!(watch.next_due([&running, &gone, &closed], NOW, GRACE_MS), None);
+    // Away 1 min (seen after this daemon started): dead at its grace from then.
+    let away = json!({"status": "unreachable", "lastSeen": NOW - MIN});
+    assert_eq!(watch.next_due([&away], NOW, GRACE_MS), Some(NOW - MIN + GRACE_MS));
+    // Away since before this daemon started: its grace counts from the start.
+    let long_away = json!({"status": "unreachable", "lastSeen": NOW - 30 * MIN});
+    assert_eq!(watch.next_due([&long_away], NOW, GRACE_MS), Some(NOW - 2 * MIN + GRACE_MS));
+    // Stuck in seconds, as the rows say it; the first grace to end wins.
+    let stuck = json!({"status": "running", "stuckSince": (NOW - 9 * MIN) / 1000});
+    assert_eq!(watch.next_due([&away, &stuck], NOW, GRACE_MS), Some(NOW - 9 * MIN + GRACE_MS));
+    // Past its grace already: read dead by this pass, so no deadline of its own.
+    let stuck_long = json!({"status": "running", "stuckSince": NOW - 11 * MIN});
+    assert_eq!(watch.next_due([&stuck_long], NOW, GRACE_MS), None);
+    let away_unseen = json!({"status": "unreachable"});
+    assert_eq!(watch.next_due([&away_unseen], NOW, GRACE_MS), None, "never seen: never reads dead");
 }

@@ -32,7 +32,7 @@ public struct TrafficLightsLine {
     }
 
     /// Where the lights' container is and where the buttons sit in it.
-    public nonisolated struct Placement: Equatable, Sendable {
+    public nonisolated struct Placement: Equatable, Sendable, Codable {
         /// The container's height, from the window's top edge.
         public var containerHeight: CGFloat
         /// The buttons' center, from the window's top edge.
@@ -45,13 +45,11 @@ public struct TrafficLightsLine {
     /// container macOS made `nativeHeight` tall at the window's top. The container grows when the line
     /// puts the buttons past its bottom, so they stay inside it and keep their clicks (a view outside
     /// its superview's frame gets no hits). A nil `centerY` is macOS's own place: centered in the
-    /// native container. Pure, so `TrafficLightsLineTests` holds it with fixed numbers.
-    public nonisolated static func placement(centerY: CGFloat?, buttonHeight: CGFloat, nativeHeight: CGFloat,
-                                             scale: CGFloat) -> Placement {
-        let s = max(scale, 1)
-        let center = ((centerY ?? nativeHeight / 2) * s).rounded() / s
-        let height = max(nativeHeight, ((center + buttonHeight / 2) * s).rounded(.up) / s)
-        return Placement(containerHeight: height, centerY: center, leadingX: ((center - buttonHeight / 2) * s).rounded() / s)
+    /// native container (`window.trafficLightsPlacement`), so `TrafficLightsLineTests` holds it with fixed numbers.
+    public static func placement(centerY: CGFloat?, buttonHeight: CGFloat, nativeHeight: CGFloat, scale: CGFloat) -> Placement {
+        let request = ["centerY": centerY, "buttonHeight": buttonHeight, "nativeHeight": nativeHeight, "scale": scale]
+        return Metrics.memo.core.value("window.trafficLightsPlacement", request,
+                                       else: Placement(containerHeight: nativeHeight, centerY: nativeHeight / 2, leadingX: 0))
     }
 
     /// The line the lights take in `window`: the top row's (``WindowTitlebar/topRowLine(in:look:)``) for the
@@ -248,8 +246,7 @@ public final class TrafficLightsOwner {
 
     /// The bits of `styleMask` that decide macOS's tiling of the buttons, with every button there.
     static func tilingMask(_ styleMask: NSWindow.StyleMask) -> NSWindow.StyleMask {
-        styleMask.intersection([.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView])
-            .union([.titled, .closable, .miniaturizable, .resizable])
+        NSWindow.StyleMask(rawValue: Metrics.memo.core.value("window.trafficLightsTilingMask", ["mask": styleMask.rawValue], else: styleMask.rawValue))
     }
 
     /// How far each button's left edge sits from the close button's in macOS's own tiling for `styleMask`: read from a
@@ -268,8 +265,8 @@ public final class TrafficLightsOwner {
         }
         // AppKit always tiles close, miniaturize, zoom left to right, each past the last; anything else is no tiling, and
         // the placement keeps each button's own distance from the close button then.
-        let valid = out[.closeButton] == 0 && (out[.miniaturizeButton] ?? 0) > 0 && (out[.zoomButton] ?? 0) > (out[.miniaturizeButton] ?? 0)
-        return valid ? out : [:]
+        let request = ["close": out[.closeButton], "miniaturize": out[.miniaturizeButton], "zoom": out[.zoomButton]]
+        return DesignCore.value("window.trafficLightsOffsetsValid", request, else: false) ? out : [:]
     }
 
     /// Runs `body` as the lights' placement until a run finds every frame already in place (`body` returns true when it

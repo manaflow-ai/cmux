@@ -56,6 +56,10 @@ pub const WINDOW_MS: u64 = 60 * 60 * 1000;
 pub const OUTAGE_MIN_HOSTS: usize = 4;
 /// The provenance kind of the notice.
 pub const KIND: &str = "lane_death";
+/// Why an `unreachable` row reads dead: what this daemon saw, which cannot tell a down machine
+/// from a down route (see [`dead_why`]).
+pub const UNREACHABLE_WHY: &str =
+    "this daemon has not heard from its machine (the machine or the route to it is down)";
 
 /// The tags that name who started a session, first found wins: the coordinator's parent tag,
 /// the spawner, the lane's report target (`hub/lane_reports.rs`).
@@ -94,8 +98,12 @@ pub fn dead_why(row: &Value, now_ms: u64, grace_ms: u64) -> Option<Dead> {
         }
         "unreachable" => {
             let since = ms(&row["lastSeen"]).unwrap_or(0);
+            // An `unreachable` row is this daemon's peer link gone stale, not a reading of the
+            // machine: a lane VM (2026-11-29 06:2xZ) was up 1d1h with its mesh connected and its
+            // carrier answering other hosts while one daemon's watch told its lanes "its machine
+            // does not answer". The notice says what was read, and recovery checks which.
             return past(since).then_some(Dead {
-                why: "its machine does not answer",
+                why: UNREACHABLE_WHY,
                 since_ms: since,
                 host_down: true,
             });
@@ -171,7 +179,9 @@ pub fn step_line(route: &Route, at: &str) -> String {
             "start it again from its briefs on a healthy host.".into()
         }
         Route::Respawn { to, .. } => format!("start it again from its briefs on {to}."),
-        Route::StartHost => "start its machine again; it resumes in place.".into(),
+        Route::StartHost => "read its machine over another route: if it is down, start it again \
+(it resumes in place); if it answers, repair this daemon's route to it, not the machine."
+            .into(),
         Route::Move { to, .. } => format!("`acpmux session move {at} --host {to}`."),
         Route::MoveFromCopy { to } => {
             format!("`acpmux session move {at} --from-snapshot --host {to}`.")
@@ -299,18 +309,34 @@ impl Watch {
 
     /// One pass over `rows` (`(key, host, summary)`): a notice for each row that reads dead,
     /// names a starter `is_local` accepts and was not told for this death. A row that reads
-    /// alive or is gone is forgotten, so its next death is told again. A host `idle_closed`
-    /// names (its link closed because nothing used it) is not down: its rows read
-    /// `unreachable` until the next use dials it, so they are not a dead machine.
+    /// alive or is gone is forgotten, so its next death is told again.
+    ///
+    /// An `unreachable` row is only this daemon's direct link gone quiet, so its machine reads
+    /// down only once every other route is silent too: a host `answers_elsewhere` names (its
+    /// link closed because nothing used it, or the mesh hub heard its heartbeat lately) is not
+    /// down, nor is one another row of this pass reads alive (a peer daemon that still hears
+    /// it). 2026-11-30: cosmic-gray told lanes on three lane VMs dead ("has not
+    /// heard from its machine") that `lane_failover` then found alive by another route.
     pub fn pass<'a>(
         &mut self,
         rows: impl IntoIterator<Item = (&'a str, &'a str, &'a Value)>,
         now_ms: u64,
         grace_ms: u64,
         mut is_local: impl FnMut(&str) -> bool,
-        mut idle_closed: impl FnMut(&str) -> bool,
+        mut answers_elsewhere: impl FnMut(&str) -> bool,
     ) -> Vec<Notice> {
         let rows: Vec<(&str, &str, &Value)> = rows.into_iter().collect();
+        // The peer-daemon route: a host any row of which reads other than `unreachable` answers.
+        let heard: std::collections::HashSet<&str> = rows
+            .iter()
+            .filter(|(_, _, row)| row["status"].as_str() != Some("unreachable"))
+            .map(|(_, host, _)| *host)
+            .collect();
+        let mut elsewhere: HashMap<&str, bool> = HashMap::new();
+        let mut answers = |host: &'a str| {
+            heard.contains(host)
+                || *elsewhere.entry(host).or_insert_with(|| answers_elsewhere(host))
+        };
         // The second, independent read: machines that fail together are one daemon's links, not
         // that many dead machines. Their rows are not told as deaths; the caller says so once
         // ([`Watch::outage_began`]) and the rows read alive again when the links return.
@@ -319,7 +345,7 @@ impl Watch {
         for (key, host, row) in &rows {
             held.insert(*host);
             if self.dead_now(key, row, now_ms, grace_ms).is_some_and(|d| d.host_down)
-                && !idle_closed(host)
+                && !answers(host)
             {
                 down.insert(*host);
             }
@@ -334,7 +360,7 @@ impl Watch {
         for (key, host, row) in rows {
             let Some(dead) = self.dead_now(key, row, now_ms, grace_ms) else { continue };
             open.insert(key.to_owned(), (dead.why, dead.since_ms));
-            if dead.host_down && (outage.is_some() || idle_closed(host)) {
+            if dead.host_down && (outage.is_some() || answers(host)) {
                 continue;
             }
             let Some(parent) = parent_of(row).filter(|p| is_local(p)) else { continue };
@@ -373,12 +399,35 @@ impl Watch {
         self.outage_edge.take()
     }
 
+    /// When the next row of `rows` comes to read dead with no change of its own: the first
+    /// `lastSeen` or `stuckSince` grace still to end (ms since the epoch).
+    pub fn next_due<'a>(
+        &self,
+        rows: impl IntoIterator<Item = &'a Value>,
+        now_ms: u64,
+        grace_ms: u64,
+    ) -> Option<u64> {
+        let due = |since: Option<u64>| {
+            let at = since?.checked_add(grace_ms)?;
+            (at > now_ms).then_some(at)
+        };
+        rows.into_iter()
+            .filter_map(|row| match row["status"].as_str().unwrap_or_default() {
+                // Read dead at once (`dead_why`), or never.
+                "closed" | "disconnected" | "failed" => None,
+                // Down past the grace of this daemon's own life too (`dead_now`).
+                "unreachable" => due(ms(&row["lastSeen"]).map(|since| since.max(self.born_ms))),
+                _ => due(ms(&row["stuckSince"])),
+            })
+            .min()
+    }
+
     /// `notice` reached its starter: it is not told again for this death.
     pub fn told(&mut self, notice: &Notice) {
         self.told.insert(notice.key.clone(), notice.dead.since_ms);
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "lane_death_watch_tests.rs"]
 mod tests;
