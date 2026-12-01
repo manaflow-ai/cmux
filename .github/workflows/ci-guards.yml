@@ -148,6 +148,9 @@ jobs:
       - name: Validate build graph health tooling
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
         run: python3 tests/test_build_graph_health.py
+      - name: Validate moved crates stay private
+        if: ${{ !cancelled() && matrix.group == 'preflight' }}
+        run: python3 tests/test_algo_stays_private.py
 
       - name: Validate Zig-free fleet step lockfiles
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
@@ -256,6 +259,7 @@ jobs:
           python3 tests/test_ci_ios_verify_detach.py
           python3 tests/test_ci_ios_verify_queue_park.py
           python3 tests/test_ci_mobile_old_phones.py
+          python3 tests/test_ios_flow_manifest_suites.py
           python3 tests/test_indexnow_notification.py
 
       - name: Validate the green receipts that skip unchanged checks
@@ -1420,10 +1424,6 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_cleanup_stale_runs.py
 
-      - name: Validate dead-label reaper eligibility
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_ci_dead_label_reaper.py
-
       - name: Validate stale agent PR verdicts
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_stale_agent_prs.py
@@ -1638,6 +1638,11 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_paths_tree_key.py
 
+      # backend.yml's push.paths hold every source its push jobs build from, and its push-scope gate (hq#44000).
+      - name: Validate backend.yml push paths and push scope
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_backend_push_scope.py
+
       # A same-repository Linux job starts on the persistent pool (cmux-linux), not a Blacksmith size. No
       # workflow ran this from #49215 until 2026-11-24, and in that time five jobs went back to RUNNER_POOLS reads.
       - name: Validate that same-repository Linux jobs start on the persistent pool
@@ -1780,6 +1785,10 @@ jobs:
       - name: Validate registered ci fixit handoff
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_fixit_handoff.py
+
+      - name: Validate registered ci tip compile watch
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_tip_compile_watch.py
 
       - name: Validate registered ci fixit cargo dispatch
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -2100,6 +2109,10 @@ jobs:
       - name: Validate registered proof model stub
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_proof_model_stub.py
+
+      - name: Validate Python HTTP servers bind without a reverse lookup
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_python_http_server_no_lookup.py
 
       - name: Validate every workflow guard is wired
         if: ${{ !cancelled() && matrix.group == 'ci' }}
