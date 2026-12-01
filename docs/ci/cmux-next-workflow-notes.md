@@ -5411,3 +5411,10 @@ re-run of the pull request's run deferred to it again. When the probe could not 
 request's own run takes the tier: it waits out the rate limit (up to an hour, on Linux), then starts the
 tree jobs (published), leaves a live publisher to finish, re-runs a publisher that ended unpublished once
 (attempt 3 is its last), or reports the tiers red. `scripts/ci/cmux_next_tree_refill.py`.
+
+## note-pool-token-pick
+
+The pool tokens (quota-goblin-9008/9009, leo-workspace gh-app-roles.json push.actions_secrets) are each their own installation
+hour: the routing App (manaflow-glaeda-route) is the build controller's, and workflow mints spent it unseen (2026-11-29 20:40Z:
+932/5000 left, 192/min). A token at or under POOL_FLOOR core calls left, or expired, is passed over; none left mints the routing
+App as before (scripts/ci/pool-token-pick.sh).
