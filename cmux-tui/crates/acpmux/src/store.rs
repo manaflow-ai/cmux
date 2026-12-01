@@ -30,6 +30,7 @@ mod superseded;
 pub use superseded::{Superseded, starts_prompt};
 mod kind_heads;
 mod kind_index;
+mod kind_lines;
 mod sealed_segments;
 mod segment_starts;
 #[cfg(test)]
@@ -963,6 +964,8 @@ pub struct LocalStore {
     kind_heads: kind_heads::KindHeads,
     /// The copies of segments' indexed kinds the reads checked (`store/kind_index.rs`).
     kind_index_checks: kind_index::Checked,
+    /// Where each copy's lines are, by kind (`store/kind_lines.rs`).
+    kind_lines: kind_lines::KindLines,
     /// Each segment's first seq, once read (`store/segment_starts.rs`).
     pub(crate) segment_starts: segment_starts::SegmentStarts,
     segment_table: segment_table::SegmentTable,
@@ -1007,6 +1010,7 @@ impl LocalStore {
             parts: Default::default(),
             kind_heads: Default::default(),
             kind_index_checks: Default::default(),
+            kind_lines: Default::default(),
             segment_starts: Default::default(),
             segment_table: Default::default(),
             #[cfg(test)]
@@ -2131,6 +2135,7 @@ impl Store for LocalStore {
         }
         self.kind_heads.forget(id);
         self.kind_index_checks.forget(id);
+        self.kind_lines.forget(id);
         self.segment_starts.forget(id);
         self.segment_table.forget(id);
         let dir = self.dir(id);
