@@ -24,9 +24,11 @@ mod mux_client;
 mod mux_codec;
 mod mux_input;
 mod mux_lanes;
+mod mux_resume_order;
 pub mod observability;
 mod owner_lock;
 mod per_lane;
+pub mod phase_timing;
 mod port_holder;
 pub mod provider;
 pub mod resume_hold;
@@ -38,6 +40,7 @@ pub mod service;
 pub mod services;
 pub mod session;
 mod ssh_args;
+pub mod switch_duplicate;
 pub use ssh_artifacts::{
     LinuxPin, PinnedPayload, SSH_PAYLOAD_DOWNLOAD_CAPABILITY,
     SSH_PAYLOAD_MACOS_FROM_CLIENT_CAPABILITY, pinned_linux_payload, pinned_linux_pin,
@@ -49,7 +52,7 @@ mod ssh_payload_proxy;
 #[cfg(unix)]
 pub mod unix_socket;
 pub mod update_need;
-#[cfg(feature = "wireguard-transport")]
+#[cfg(all(feature = "wireguard-transport", unix))]
 pub mod wireguard_hub;
 #[cfg(all(feature = "wireguard-transport", unix))]
 pub mod wireguard_hub_control;

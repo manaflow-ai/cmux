@@ -27,6 +27,12 @@ const MAX_REPLY_PATCH_BYTES: usize = 8 * 1024 * 1024;
 const PATCH_BATCH: usize = 256;
 /// git's own test for a binary file: a NUL in the first 8000 bytes.
 const BINARY_PROBE_BYTES: usize = 8000;
+/// Untracked text one request reads to count lines, across its files in path
+/// order. A file past what is left is probed for binary but not read: its lines
+/// count none and it is tallied in `untracked_uncounted`. A work tree full of
+/// untracked dumps (a 70 MB JSON, a dSYM's YAML) otherwise read 445 MB on each
+/// Session Info open and showed "+5975452" as its Changes (Leo, 2026-11-29).
+const MAX_UNTRACKED_COUNT_BYTES: u64 = 16 * 1024 * 1024;
 /// Base64 keeps arbitrary UTF-8 boundaries intact across bounded replies.
 const PATCH_PAGE_BYTES: usize = 512 * 1024;
 
@@ -38,6 +44,8 @@ struct ChangedFile {
     additions: u64,
     deletions: u64,
     binary: bool,
+    /// An untracked text file past the request's line-count budget.
+    uncounted: bool,
     patch: Option<String>,
     blob_fingerprint: Option<String>,
     patch_truncated: bool,
@@ -52,6 +60,7 @@ impl ChangedFile {
             additions: 0,
             deletions: 0,
             binary: false,
+            uncounted: false,
             patch: None,
             blob_fingerprint: None,
             patch_truncated: false,
@@ -271,6 +280,7 @@ fn report(
     }
 
     let mut files = tracked(repository, comparison, operation, &paths)?;
+    let mut untracked_uncounted = 0_u64;
     // The home folder's repository lists its tracked changes only: its
     // untracked files are the whole home folder (`cmux_git::home`).
     if comparison.untracked && repository.lists_untracked() {
@@ -282,7 +292,12 @@ fn report(
         }
         // One set of open folders for the listing: its names are in order.
         let mut tree = Tree::open(&repository.root);
-        files.extend(names.into_iter().map(|name| untracked(tree.as_mut(), name)));
+        let mut budget = MAX_UNTRACKED_COUNT_BYTES;
+        for name in names {
+            let file = untracked(tree.as_mut(), name, &mut budget);
+            untracked_uncounted += u64::from(file.uncounted);
+            files.push(file);
+        }
     }
     files.sort_by(|left, right| left.path.cmp(&right.path));
     let additions = files.iter().map(|file| file.additions).sum::<u64>();
@@ -326,6 +341,9 @@ fn report(
     }
     if untracked_skipped > 0 {
         value.set("untracked_skipped", json!(clamp(untracked_skipped as u64)));
+    }
+    if untracked_uncounted > 0 {
+        value.set("untracked_uncounted", json!(clamp(untracked_uncounted)));
     }
     if files_omitted > 0
         && let Some(last) = files.last()
@@ -589,17 +607,28 @@ fn returned_paths(files: &[ChangedFile]) -> Vec<String> {
 
 /// Count every text line without retaining the file. Binary and special files
 /// count none, and so does a file that is not in the work tree `tree` any
-/// more; the binary probe has the same 8000-byte scope as git.
-fn untracked(tree: Option<&mut Tree>, path: String) -> ChangedFile {
+/// more; the binary probe has the same 8000-byte scope as git. A text file
+/// longer than what is left of `budget` is only probed: it is `uncounted`.
+fn untracked(tree: Option<&mut Tree>, path: String, budget: &mut u64) -> ChangedFile {
     let mut file = ChangedFile::new(path, "untracked");
     let opened = tree.and_then(|tree| open_regular(tree, Path::new(&file.path)));
-    let Some(mut handle) = opened else { return file };
+    let Some((mut handle, length)) = opened else { return file };
     let mut buffer = [0_u8; 32 * 1024];
     let mut probe_remaining = BINARY_PROBE_BYTES;
     let mut newlines = 0_u64;
     let mut last = None;
+    let fits = length <= *budget;
+    if fits {
+        *budget -= length;
+    }
     loop {
-        let read = match handle.read(&mut buffer) {
+        // Past the budget, read only the probe.
+        let want = if fits { buffer.len() } else { probe_remaining };
+        if want == 0 {
+            break;
+        }
+        let Some(window) = buffer.get_mut(..want) else { return file };
+        let read = match handle.read(window) {
             Ok(0) => break,
             Ok(read) => read,
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
@@ -615,6 +644,10 @@ fn untracked(tree: Option<&mut Tree>, path: String) -> ChangedFile {
         newlines += bytes.iter().filter(|byte| **byte == b'\n').count() as u64;
         last = bytes.last().copied();
     }
+    if !fits {
+        file.uncounted = true;
+        return file;
+    }
     file.additions = newlines + u64::from(last.is_some_and(|byte| byte != b'\n'));
     file
 }
@@ -622,10 +655,10 @@ fn untracked(tree: Option<&mut Tree>, path: String) -> ChangedFile {
 /// Opens a regular file of the work tree without following a link, at its
 /// name or at a folder above it, and without waiting on a FIFO. Read its
 /// initial extent so concurrent appends cannot keep this request running.
-fn open_regular(tree: &mut Tree, path: &Path) -> Option<std::io::Take<File>> {
+fn open_regular(tree: &mut Tree, path: &Path) -> Option<(std::io::Take<File>, u64)> {
     let handle = tree.entry(path).ok()?.open_file().ok()?;
     let length = handle.metadata().ok()?.len();
-    Some(handle.take(length))
+    Some((handle.take(length), length))
 }
 
 /// The request's paths, which must stay inside the repository.

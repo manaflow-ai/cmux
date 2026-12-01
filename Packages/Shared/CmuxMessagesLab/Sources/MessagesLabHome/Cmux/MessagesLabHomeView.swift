@@ -156,6 +156,10 @@ public final class MessagesLabHomeView: NSView {
 
     // MARK: Host API
 
+    /// cmux: a person's drag of this pane's divider or edge began (true) or ended and landed (false): the transcript
+    /// follows it as it follows its window's live resize.
+    public func followPaneResize(_ active: Bool) { controller.host.followPaneResize(active) }
+
     /// The host's notice, the transcript's system row under the newest message (nil: none).
     public var notice: String? {
         get { projection.notice }
@@ -237,6 +241,13 @@ public final class MessagesLabHomeView: NSView {
     public var onChiefRetry: ((MessageID) -> Void)? {
         get { projection.onChiefRetry }
         set { projection.onChiefRetry = newValue }
+    }
+
+    /// Sign in on a signed-out Chief's failed-turn card: the app runs the agent's own login in a
+    /// terminal tab (`accounts.reauthenticate`). Unset: the card has no Sign in.
+    public var onChiefSignIn: ((String) -> Void)? {
+        get { projection.onChiefSignIn }
+        set { projection.onChiefSignIn = newValue }
     }
 
     /// The stop button's tooltip while the Chief works; nil: "Stop".
