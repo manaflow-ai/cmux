@@ -74,49 +74,10 @@ def job(name):
     return TEXT[start:] if end is None else TEXT[start:start + len(name) + 4 + end.start()]
 
 
-# The resolved cmux-tui publication includes a checksum-verified acpmux
-# companion. Fetch it before the app job's acpmux start step so the existing
-# commit-addressed helper cache can reuse it instead of starting Cargo.
-app_job = job("build-nightly-app")
-try:
-    tree_fetch_at = app_job.index("      - name: Fetch the resolved cmux-tui tree companions\n")
-except ValueError:
-    tree_fetch_at = -1
-try:
-    acpmux_at = app_job.index("      - name: Start building in-tree acpmux for the compilation cache\n")
-except ValueError:
-    acpmux_at = -1
-if tree_fetch_at < 0:
-    failures.append("build-nightly-app must fetch resolved cmux-tui tree companions")
-elif acpmux_at < 0 or tree_fetch_at > acpmux_at:
-    failures.append("resolved cmux-tui tree companions must be fetched before the acpmux start step")
-else:
-    fetch_end = app_job.find("\n      - name:", tree_fetch_at + 10)
-    fetch_step = app_job[tree_fetch_at:fetch_end if fetch_end >= 0 else None]
-    if (
-        "pin-cmux-tui.sh fetch" not in fetch_step
-        or "CMUX_TUI_TREE_KEY" not in fetch_step
-        or "CMUX_TUI_TREE_TARGET: aarch64-apple-darwin" not in fetch_step
-        or "pin-cmux-tui.sh acpmux-path" not in fetch_step
-        or "CMUX_NEXT_ACPMUX_BIN=$acpmux_bin" not in fetch_step
-        or "needs.decide.outputs.fast_build != 'true'" not in fetch_step
-        or "needs.decide.outputs.build_only != 'true'" not in fetch_step
-        or "inputs.nightly_next_unsigned_run == ''" not in fetch_step
-    ):
-        failures.append("resolved tree companion fetch must hand its verified acpmux path to the app build")
-
-build_step = app_job[acpmux_at:]
-acpmux_script = (ROOT / "scripts/ci/nightly-steps/app-build-in-tree-acpmux.sh").read_text()
-if "Reusing the attested same-tree acpmux companion" not in acpmux_script or "CMUX_NEXT_ACPMUX_BIN:-" not in acpmux_script:
-    failures.append("acpmux build step must reuse a verified companion before its Cargo fallback")
-if "app-build-in-tree-acpmux.sh start" not in build_step or "app-build-in-tree-acpmux.sh join" not in app_job:
-    failures.append("acpmux must start in the background and join before the Release build")
-
-
 def build_env(body, outputs):
     values = {}
     for key, value in re.findall(r"^ +([A-Z_]+): (.+)$", body, re.M):
-        if key not in ("NIGHTLY_FAST_BUILD", "NIGHTLY_COMPILE_ARCHS", "CMUX_NEXT_ACPMUX_ARCHS"):
+        if key not in ("NIGHTLY_FAST_BUILD", "NIGHTLY_COMPILE_ARCHS"):
             continue
         value = value.strip('"')
         match = re.fullmatch(r"\$\{\{ needs\.decide\.outputs\.([a-z_]+) \}\}", value)
@@ -140,7 +101,6 @@ def compile_commands(outputs):
             "bin/rustup": 'exit 0',
             "scripts/ci/run-xcodebuild-with-diagnostics.sh": 'shift; exec "$@"',
             "scripts/ci/run-with-helper-prebuild.py": 'while [ "${1:-}" != -- ]; do shift; done; shift; exec "$@"',
-            "scripts/cmux-next/build-acpmux.sh": 'printf "%s" "$CMUX_NEXT_ACPMUX_ARCHS" > "$CAPTURE/acpmux"',
             "scripts/cmux-next/build-optchat-chief.sh": 'printf "%s" "$CMUX_NEXT_OPTCHAT_CHIEF_ARCHS" > "$CAPTURE/chief"',
             "scripts/cmux-next/build-mobile-host.sh": 'printf "%s" "$CMUX_NEXT_MOBILE_HOST_ARCHS" > "$CAPTURE/mobile"',
             "scripts/build-ghostty-cli-helper.sh": 'printf "%s\\n" "$@" > "$CAPTURE/ghostty"',
@@ -156,10 +116,6 @@ def compile_commands(outputs):
         (root / "cmux-tui/rust-toolchain.toml").write_text('[toolchain]\nchannel = "1.95.0"\n')
         (root / "cmux-next-ios/rust").mkdir(parents=True)
         (root / "scripts/ci/background_build.py").write_text((ROOT / "scripts/ci/background_build.py").read_text())
-        (root / "scripts/ci/nightly-steps").mkdir(parents=True, exist_ok=True)
-        (root / "scripts/ci/nightly-steps/app-build-in-tree-acpmux.sh").write_text(
-            (ROOT / "scripts/ci/nightly-steps/app-build-in-tree-acpmux.sh").read_text())
-        (root / "scripts/ci/nightly-steps/app-build-in-tree-acpmux.sh").chmod(0o755)
         (root / "scripts/lib").mkdir(parents=True)
         (root / "scripts/lib/rust-targets.sh").write_text((ROOT / "scripts/lib/rust-targets.sh").read_text())
         # The Release step sources the shared cache-failure classifier (#30107).
@@ -186,8 +142,6 @@ def compile_commands(outputs):
         capture.mkdir()
         steps = (
             ("build-nightly-ghostty-cli-helper", "Build Ghostty CLI helper"),
-            ("build-nightly-app", "Start building in-tree acpmux for the compilation cache"),
-            ("build-nightly-app", "Finish building in-tree acpmux for the compilation cache"),
             ("build-nightly-app", "Build the OptChat Chief (cmux-next)"),
             ("build-nightly-app", "Build the cmux-next iPhone host (cmux-mobile-host)"),
             ("build-nightly-app", "Build nightly app (Release)"),
@@ -212,7 +166,7 @@ def compile_commands(outputs):
             subprocess.run(["/bin/bash", "-c", script], cwd=root, env=env,
                            capture_output=True, text=True, check=True)
             if "background_build.py start" in script:
-                name = "acpmux" if "acpmux" in script else ("mobile-host" if "build-mobile-host.sh" in script else "optchat-chief")
+                name = "mobile-host" if "build-mobile-host.sh" in script else "optchat-chief"
                 subprocess.run(["/usr/bin/python3", "scripts/ci/background_build.py", "join", "--state",
                                 str(root / "nightly-helper-builds"),
                                 name],
@@ -232,7 +186,7 @@ for ref, fast in (("nightly-next", False), ("main", False), ("rc/v1.2.3", False)
     expected = "arm64" if arm64_only else "arm64 x86_64"
     if f"ARCHS={expected}" not in commands["app"].splitlines():
         failures.append(f"{ref} fast={fast}: Xcode compiled an architecture the publish matrix does not need")
-    for helper in ("acpmux", "chief", "mobile"):
+    for helper in ("chief", "mobile"):
         if commands[helper].replace(",", " ").split() != expected.split():
             failures.append(f"{ref} fast={fast}: {helper} built {commands[helper]!r}, expected {expected!r}")
     helper_args = commands["ghostty"].splitlines()

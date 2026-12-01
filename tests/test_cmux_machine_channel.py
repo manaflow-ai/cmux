@@ -410,7 +410,7 @@ class LinuxReleasePayload(unittest.TestCase):
         self.assertEqual(value["expires_at"] - value["published_at"], 30 * 24 * 3600)
         self.assertEqual(sorted(value["targets"]), sorted(channel.LINUX_RELEASE_TARGETS))
         for target, files in value["targets"].items():
-            names = ["cmux-tui", "cmux-tui-acpmux", "cmux-tui-app-host", "cmux-tui-hook"]
+            names = ["cmux-tui", "cmux-tui-app-host", "cmux-tui-hook"]
             if target.endswith("-musl"):
                 names.append("cmux-tui-agent-screen-detection")
             self.assertEqual(sorted(files), sorted(names))
@@ -1511,28 +1511,6 @@ class CloudMachineRolloutStep(unittest.TestCase):
         self.assertEqual(value["commit"], "d" * 40)
         self.assertNotIn("rollout", value)
         self.assertEqual((pointer.rollout_pct(value), pointer.internal_pct(value)), (100, 100))
-
-    def test_the_stepper_and_first_share_stay_off_unless_the_variable_is_set(self):
-        """Never flipped on here: the scheduled job and both first-share points run only with
-        vars.CLOUD_MACHINE_FIRST_PCT set, and the inventory stub writes no file without its URL."""
-        workflows = ROOT / ".github" / "workflows"
-        stepper = (workflows / "cloud-machine-rollout-step.yml").read_text()
-        self.assertIn("vars.CLOUD_MACHINE_FIRST_PCT != ''", stepper)
-        machine = (workflows / "cmux-machine-channel.yml").read_text()
-        self.assertEqual(machine.count('[[ -z "$CLOUD_MACHINE_FIRST_PCT" ]] || rollout=('), 2)
-        # The internal ring is off unless both variables are set.
-        self.assertEqual(machine.count('[[ -z "$CLOUD_MACHINE_FIRST_PCT" || -z "$CLOUD_MACHINE_INTERNAL_FIRST_PCT" ]]'), 2)
-        # The artifacts fallback point signs the same shares: no Cloud machine publisher skips the ring.
-        artifacts = (workflows / "cmux-tui-artifacts.yml").read_text()
-        self.assertEqual(artifacts.count('rollout=(--rollout-pct "$(scripts/ci/cmux-machine-channel-first-pct.sh "$dir")")'), 1)
-        self.assertEqual(artifacts.count('scripts/ci/cmux-machine-channel-first-pct.sh "$dir" internal)")'), 1)
-        out = self.tmp / "inv.json"
-        env = {k: v for k, v in os.environ.items() if k != "CLOUD_MACHINE_INVENTORY_URL"}
-        r = subprocess.run(["bash", str(ROOT / "scripts/ci/cmux-machine-channel-inventory.sh"), self.BUILD,
-                            str(out)], capture_output=True, text=True, env=env)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertFalse(out.exists())
-        self.assertIn("the ring gate holds", r.stderr)
 
 
 class LinuxReleaseAliases(unittest.TestCase):

@@ -80,13 +80,10 @@ class PlanWebRoutes(unittest.TestCase):
     def test_router_loads_on_a_python_with_no_tomllib(self) -> None:
         """`cmux app try` runs hot-verify.py on the Mac's own python3 (3.9 on macOS), which has no tomllib: the
         router's top-level `import tomllib` failed every try (team-dev-build-swap, hq#30355's row,
-        ModuleNotFoundError at web_subareas.py:15). The router still routes; acpmux's crates just go unread."""
+        ModuleNotFoundError at web_subareas.py:15). The router must load and route without it."""
         with mock.patch.dict(sys.modules, {"tomllib": None, "hot_verify_web_subareas": None}):
             sys.modules.pop("hot_verify_web_subareas")
             self.assertEqual(hv.webview_routed(ROOT, [SCHEMA, RUST, "docs/x.md"]), [SCHEMA])
-            router = sys.modules["hot_verify_web_subareas"]
-            self.assertIsNone(router.tomllib)
-            self.assertIsNone(router.acpmux_build_crates.__wrapped__(str(ROOT)))
 
 
 if __name__ == "__main__":

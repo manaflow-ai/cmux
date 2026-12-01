@@ -1810,8 +1810,8 @@ class ScriptBehavior(unittest.TestCase):
         # status and not on that suite, so cmux#49052's base merge would have landed its `foldsPrompt` type error
         # (cmuxterm-hq#19108) with the type check run only inside a suite nothing waited for.
         seed = self.seed
-        for path in ("Resources/Localizable.xcstrings", "cmux-tui/crates/acpmux/spec/acpmux-protocol.json",
-                     "webviews/src/agent-session/acpmux/conversation/turns.ts"):
+        for path in ("Resources/Localizable.xcstrings", "schemas/agent-pane/attach-params.json",
+                     "webviews/src/chat/transcript/conversation/turns.ts"):
             with self.subTest(path=path):
                 git(seed, "checkout", "-q", "pr")
                 head = commit(seed, {path: f"{path}\n"}, f"change {path}")

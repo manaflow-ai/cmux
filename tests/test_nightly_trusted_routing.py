@@ -989,7 +989,7 @@ class CmuxTuiClientPrefetch(unittest.TestCase):
         self.assertLess(steps.index(fetch), [step.get('name') for step in steps].index('Build nightly app (Release)'))
         prefetch = (ROOT / 'scripts/ci/nightly-steps/app-fetch-tree-companions.sh').read_text()
         install = (ROOT / 'scripts/ci/nightly-steps/app-bundle-cmux-tui-client.sh').read_text()
-        for flag in ('--require-capability wireguard-hub', '--require-acpmux',
+        for flag in ('--require-capability wireguard-hub',
                      'https://files.cmux.com/cmux-tui/${'):
             with self.subTest(flag=flag):
                 self.assertIn(flag, prefetch)

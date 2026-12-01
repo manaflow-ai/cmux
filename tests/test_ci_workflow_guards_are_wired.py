@@ -315,7 +315,7 @@ UNWIRED: set[str] = {
     "tests/test_ci_nightly_tree_wait_follows_owner.py",
     # lane = "manual" (kept manual under the 2026-10-23 no-new-CI rule, since lifted). It checks that every checkout of
     # a job that can take the owned GCP build lane repairs a reused workspace (proof run 44398113924). It reads
-    # cloud-vm-image-roll.yml and the cmux-tui workflows as data. Run it by hand after changing those checkouts. Exit:
+    # the cmux-tui workflows as data. Run it by hand after changing those checkouts. Exit:
     # as above.
     "tests/test_ci_owned_route_checkout_repair.py",
     # lane = "manual" (kept manual under the 2026-10-23 no-new-CI rule, since lifted). It checks that a required check

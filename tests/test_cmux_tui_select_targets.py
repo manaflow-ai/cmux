@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """scripts/ci/cmux_tui_select_targets.py: plan-build's target selection, and a caller's targets_matrix.
 
-cmux-machine-channel.yml computes each leg's matrix with the script and passes it as targets_matrix, so
+A caller may compute a leg's matrix with the script and pass it as targets_matrix, so
 cmux-tui-build-package.yml's plan-build is skipped. The two must pick the same matrix: the script's DEFAULTS stay the
 workflow's input defaults, and linux_runners() stays plan-build's LINUX_RUNNER and LINUX_FAT_RUNNER expressions.
 """
@@ -18,7 +18,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/cmux_tui_select_targets.py"
 BUILD = ROOT / ".github/workflows/cmux-tui-build-package.yml"
-CHANNEL = ROOT / ".github/workflows/cmux-machine-channel.yml"
 sys.path.insert(0, str(SCRIPT.parent))
 import cmux_tui_select_targets as sel  # noqa: E402
 
@@ -82,16 +81,6 @@ class SelectTargets(unittest.TestCase):
             legs = matrix(**{**CHANNEL_ENV, "TARGET_SET": f"linux-{arch}"})
             self.assertEqual([(l["target"], l["runner"]) for l in legs], [(f"{arch}-unknown-linux-musl", "cmux-gcp-build-jit-x64")])
 
-    def test_the_channel_x86_64_matrix_takes_its_linux_fat_runner(self):
-        # The channel's plan job hands the script build-x86_64's linux_fat_runner, so the prebuilt matrix picks the
-        # runner plan-build would have (the highmem VM), not the build JIT default.
-        text = CHANNEL.read_text()
-        given = re.search(r"\n      linux_fat_runner: (.*)\n", text).group(1)
-        self.assertIn(f"          CHANNEL_X86_64_FAT_RUNNER: {given}\n", text)
-        self.assertIn('LINUX_FAT_RUNNER_LABEL="$fat_label"', text)
-        legs = matrix(**CHANNEL_ENV, LINUX_FAT_RUNNER_LABEL="cmux-gcp-highmem-jit-x64")
-        self.assertEqual(legs[0]["runner"], "cmux-gcp-highmem-jit-x64")
-
     def test_given_runner_env_wins(self):
         legs = matrix(**CHANNEL_ENV, LINUX_RUNNER="cmux-linux", LINUX_FAT_RUNNER="")
         self.assertEqual(legs[0]["runner"], "cmux-linux")
@@ -111,13 +100,9 @@ class SelectTargets(unittest.TestCase):
         self.assertIn("fromJSON(inputs.targets_matrix || needs.plan-build.outputs.matrix)", text)
         self.assertIn("inputs.targets_matrix != '' && needs.plan-build.result == 'skipped'", text)
 
-    def test_the_channel_passes_each_legs_matrix(self):
-        text = CHANNEL.read_text()
-        for arch in ("x86_64", "aarch64"):
-            self.assertIn(f"      targets_matrix: ${{{{ needs.plan.outputs.{arch}_matrix }}}}\n", text)
-        self.assertIn("python3 -I scripts/ci/cmux_tui_select_targets.py", text)
-        # No other caller passes it: their plan-build is unchanged.
-        others = [p.name for p in (ROOT / ".github/workflows").glob("*.yml") if p != CHANNEL and p != BUILD
+    def test_no_caller_passes_targets_matrix(self):
+        # No workflow passes targets_matrix any more: every caller's plan-build picks its matrix.
+        others = [p.name for p in (ROOT / ".github/workflows").glob("*.yml") if p != BUILD
                   and "targets_matrix:" in p.read_text()]
         self.assertEqual(others, [])
 

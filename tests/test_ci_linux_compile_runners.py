@@ -111,7 +111,6 @@ EXPECTED: tuple[tuple[str, str, str, str], ...] = (
     ("cmux-next-web-bundles.yml", "webviews-checks", "runs-on", SMALL),
     ("cmux-actions.yml", "check", "runs-on", SMALL),
     ("cmux-vm.yml", "check", "runs-on", SMALL),
-    ("cmux-vm-cloud.yml", "check", "runs-on", SMALL),
     ("cmux-vm-clients.yml", "sdk", "runs-on", SMALL),
     ("iroh-v2.yml", "backend", "runs-on", SMALL),
     ("presence.yml", "test", "runs-on", SMALL),

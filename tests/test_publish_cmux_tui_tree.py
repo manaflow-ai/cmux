@@ -123,10 +123,9 @@ def test_tree_carries_the_linux_daemon_and_app_host() -> None:
     for name in LINUX_TREE_NAMES:
         assert name in publisher.COMPANION_NAMES, name
     # The macOS companions stay: the cmux-next gate reads them.
-    assert publisher.COMPANION_NAMES[:3] == (
+    assert publisher.COMPANION_NAMES[:2] == publisher.GATE_NAMES == (
         "cmux-tui-aarch64-apple-darwin",
         "cmux-tui-app-host-aarch64-apple-darwin",
-        "cmux-tui-cloud-server-aarch64-apple-darwin",
     )
 
 
@@ -154,7 +153,7 @@ def test_completion_json_keeps_the_pre_linux_bytes(tmp_path: Path) -> None:
     uploads = [json.loads(line) for line in (tmp_path / "contents.jsonl").read_text().splitlines()]
     by_key = {item["key"].rsplit("/", 1)[-1]: item["text"] for item in uploads}
     gate = json.loads(by_key["completion.json"])
-    assert sorted(gate["binaries"]) == sorted(publisher.COMPANION_NAMES[:3])
+    assert sorted(gate["binaries"]) == sorted(publisher.GATE_NAMES)
     linux = json.loads(by_key["completion-linux.json"])
     assert sorted(linux["binaries"]) == sorted(LINUX_TREE_NAMES)
     # completion.json is written last: it is what the gate reads as complete.
@@ -213,7 +212,7 @@ def test_windows_companion_from_a_newer_commit_gets_its_own_completion(tmp_path:
     assert windows["binaries"] == {WINDOWS_NAME: digest}
     assert "sourceSha256" not in windows
     # The macOS gate and the Linux completion keep their bytes.
-    assert sorted(json.loads(by_key["completion.json"])["binaries"]) == sorted(publisher.COMPANION_NAMES[:3])
+    assert sorted(json.loads(by_key["completion.json"])["binaries"]) == sorted(publisher.GATE_NAMES)
     assert WINDOWS_NAME not in json.loads(by_key["completion-linux.json"])["binaries"]
     assert uploads[-1]["key"].endswith("/completion.json")
 
@@ -299,10 +298,6 @@ def test_a_windows_daemon_with_another_digest_under_the_key_fails_the_publicatio
 
 
 ACPMUX_TREE_NAMES = (
-    "cmux-tui-acpmux-x86_64-unknown-linux-musl",
-    "cmux-tui-acpmux-aarch64-unknown-linux-musl",
-    "cmux-tui-acpmux-aarch64-apple-darwin",
-    "cmux-tui-acpmux-x86_64-apple-darwin",
     # cmux-rd for a joined Linux machine (glibc), and its notices: optional the same way.
     "cmux-tui-rd-x86_64-unknown-linux-gnu",
     "cmux-tui-rd-aarch64-unknown-linux-gnu",
@@ -351,7 +346,7 @@ def test_a_new_tree_lists_each_attested_acpmux_in_completion_json(tmp_path: Path
         assert gate[name] == digest == digests[name]
         assert by_key[name] == (assets / name).read_bytes().decode("latin-1")
         assert by_key[f"{name}.sha256"] == f"{digest}  {name}\n"
-    assert sorted(gate) == sorted(publisher.COMPANION_NAMES[:3] + ACPMUX_TREE_NAMES)
+    assert sorted(gate) == sorted(publisher.COMPANION_NAMES[:2] + ACPMUX_TREE_NAMES)
     # completion-linux.json keeps its names; acpmux is in completion.json only.
     assert sorted(json.loads(by_key["completion-linux.json"])["binaries"]) == sorted(LINUX_TREE_NAMES)
 
@@ -393,7 +388,7 @@ def test_a_tree_published_before_acpmux_keeps_its_completion_bytes(tmp_path: Pat
     by_key = _uploaded(again)
     assert by_key["completion.json"] == earlier
     assert not set(ACPMUX_TREE_NAMES) & set(digests)
-    assert not any(name.startswith(("cmux-tui-acpmux-", "cmux-tui-launch-preread-")) for name in by_key)
+    assert not any(name.startswith(("cmux-tui-rd-", "cmux-tui-launch-preread-")) for name in by_key)
 
 
 def test_a_tree_published_with_acpmux_republishes_the_same_completion(tmp_path: Path) -> None:

@@ -475,7 +475,6 @@ class Pr42257MatcherTests(Scratch):
 # Sites 6 to 9: (workflow, a text of the step's own failure line).
 WORKFLOW_SITES = {
     ".github/workflows/cmux-next-base-autofix.yml": "fails cmux-config's tests (the daemon would not start)",
-    ".github/workflows/cmux-tui-spec.yml": "::error title=acpmux protocol tests::a protocol test failed",
     ".github/workflows/cmux-tui-windows-check.yml": "::error title=Windows build broken::",
 }
 
@@ -568,8 +567,6 @@ EXPLAINED = {
     "scripts/ci/affected_tests_measure.sh": "a refused nextest run is outcome stale-lock",
     ".github/workflows/cmux-next-base-autofix.yml#autofix/The daemon parses the regenerated settings schema":
         "explain before the schema ::error",
-    ".github/workflows/cmux-tui-spec.yml#acpmux-protocol-ir/cargo test -p acpmux --lib -- protocol::":
-        "explain before the protocol test ::error",
     ".github/workflows/cmux-tui-windows-check.yml#windows-gnu-check/cargo check cmux-tui-core, cmux-tui and acpmux "
     "for Windows": "explain before Windows build broken",
     "scripts/ci/cmux-next-daemon-tests.sh": "explain stops the retry loop",
@@ -583,16 +580,13 @@ PASSES_THROUGH = {
     "scripts/cmux-next/cargo-locks.py": "the explainer; its left: lines are its own fix's",
     "scripts/cmux-next/prepush-gate.py": "runs cargo-locks.py check; its ::error lines are other guards'",
     ".github/scripts/test_cmux_tui_clippy_changed.py": "a test of cmux-tui-clippy-changed.py; ::error is asserted",
-    "scripts/cmux-next/cloud-devloop.ts": "FAIL build prints cargo's error lines and tail",
     "scripts/ci/car_guards.py": "a red result prints cargo's output tail",
-    "scripts/ci/chief-first-turn-cost.sh": "set -e stops at the cargo build, its stderr in the log",
     "scripts/ci/cmux-tui-focused-test.sh": "set -e stops at cargo; the ::error lines judge a listing",
     "scripts/ci/cmux-tui-rust-check.sh": "step() streams cargo; FAIL rows give its exit code",
     "scripts/ci/feat-parity-check.sh": "step() streams cargo; FAIL rows give its exit code",
     "scripts/ci/macos-cross.sh": "set -e stops at cargo; FAIL lines compare built outputs",
     "scripts/ci/tests/feat-parity-check.test.sh": "a test of feat-parity-check.sh; FAIL is its own",
     "scripts/cmux-next/tests/fast-tier.test.sh": "a test of fast-tier.py; FAIL is its own",
-    "scripts/measure/acpmux-overhead.sh": "set -e stops at cargo fetch --locked, its stderr in the log",
     "scripts/measure/new-terminal-100x.sh": "set -e stops at the cargo build, its stderr in the log",
     "scripts/measure/rust-dev-loop.py": "cargo fetch --locked prints first; DEVLOOP-FAIL names the build log",
     ".github/workflows/cmux-browser-host-chromium.yml#chromium/Run the ignored real-Chromium tests":

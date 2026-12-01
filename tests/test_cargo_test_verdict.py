@@ -2,7 +2,6 @@
 flake (it passed run again alone) or fails on the merge base too; a crash, a cut-short binary, a compile error or a
 test the base passes is the change's own red."""
 import importlib.util
-import posixpath
 import re
 import subprocess
 import sys
@@ -243,110 +242,19 @@ class TitleSequencesKeepTheLinesBetweenThem(unittest.TestCase):
         self.assertTrue(any(n.startswith("::error") and "agent_inbox::delivers" in n for n in notes), notes)
 
 
-def workflow_paths(workflow: str) -> dict[str, list[str]]:
-    """Each trigger's `paths:` globs in WORKFLOW, read without a YAML parser."""
-    found, event, inside = {}, None, False
-    for line in workflow.splitlines():
-        if match := re.match(r"^  (push|pull_request):", line):
-            event, inside = match.group(1), False
-        elif re.match(r"^\S", line):
-            event = None
-        elif event and re.match(r"^    paths:", line):
-            inside = True
-            found[event] = []
-        elif inside and (match := re.match(r'^      - "([^"]+)"', line)):
-            found[event].append(match.group(1))
-        elif inside and not re.match(r"^\s*(#.*)?$", line):
-            inside = False
-    return found
-
-
-def glob_matches(glob: str, path: str) -> bool:
-    pattern = "".join(".*" if part == "**" else "[^/]*" if part == "*" else re.escape(part)
-                      for part in re.split(r"(\*\*|\*)", glob))
-    return re.fullmatch(pattern, path) is not None
-
-
 class Scope(unittest.TestCase):
-    CRATE = "cmux-tui/crates/acpmux"
+    # acpmux, the crate these cases first read, was deleted; cmux-tui reaches the same kinds of input.
+    CRATE = "cmux-tui/crates/cmux-tui"
 
     def test_the_crate_its_path_dependencies_and_their_includes_are_inputs(self):
         dirs, files = verdict.crate_inputs(ROOT, self.CRATE)
         self.assertIn(self.CRATE, dirs)
         self.assertIn("cmux-tui/crates/cmux-server", dirs)  # a direct path dependency
         self.assertIn("cmux-tui/crates/cmux-json", dirs)  # through `workspace = true`
-        self.assertIn("skills/cmux-computer-use/SKILL.md", files)  # include_str! from outside the crates
-        changed = ["cmux-tui/crates/cmux-json/src/lib.rs", "skills/cmux-computer-use/SKILL.md", "cmux-tui/Cargo.lock",
-                   "README.md", "webviews/src/app.tsx", "cmux-tui/crates/ghostty-vt/src/lib.rs"]
+        self.assertIn("Resources/sidebar-looks/claude.json", files)  # include_str! from outside the crates
+        changed = ["cmux-tui/crates/cmux-json/src/lib.rs", "Resources/sidebar-looks/claude.json", "cmux-tui/Cargo.lock",
+                   "README.md", "webviews/src/app.tsx"]
         self.assertEqual(verdict.touches(ROOT, self.CRATE, changed), changed[:3])
-        gates = ["scripts/cmux-next/run-v2-gates.sh", "scripts/cmux-next/tests/run-v2-gates.test.sh",
-                 "scripts/cmux-next/v2-gates.d/pr03d.gates"]
-        self.assertEqual(verdict.touches(ROOT, self.CRATE, gates), gates)  # read at test time
-        self.assertEqual(verdict.touches(ROOT, "cmux-tui/crates/cmux-host", gates), [])
-
-    def test_the_workflow_runs_for_every_included_file_outside_cmux_tui(self):
-        _, files = verdict.crate_inputs(ROOT, self.CRATE)
-        outside = [path for path in files if not path.startswith("cmux-tui/")]
-        self.assertTrue(outside)
-        paths = workflow_paths((ROOT / ".github/workflows/cmux-tui-spec.yml").read_text())
-        # Pull requests carry no paths: feat-cmux-next requires the clippy job, so the workflow runs on every
-        # one and its `changes` job routes them by these `push` paths (.github/scripts/cmux-tui-spec-changed.py).
-        self.assertEqual(set(paths), {"push"})
-        for event, globs in paths.items():
-            for path in outside + [p.rstrip("/") + ("/x" if p.endswith("/") else "") for p in verdict.ALWAYS + verdict.READ_AT_TEST_TIME[self.CRATE]]:
-                with self.subTest(event=event, path=path):
-                    self.assertTrue(any(glob_matches(glob, path) for glob in globs),
-                                    f"cmux-tui-spec.yml's {event} paths miss {path}, an input of acpmux's tests")
-
-    def test_the_job_runs_the_tests_of_every_acpmux_crate_acpmux_is_built_from(self):
-        # The job ran `-p acpmux` alone and no hosted job ran the other acpmux-* crates' tests: cmux#42834 changed
-        # what acpmux-book answers and left acpmux-core's test of the old answer red on the base, and cmux#42906
-        # left two more (repaired by cmux#42943). A new acpmux-* path dependency, direct or through another crate,
-        # or a new tests/*.rs of one, joins the job's `suites`. acpmux's own tests/ are not asked for: most of them
-        # run in other jobs.
-        dirs, _ = verdict.crate_inputs(ROOT, self.CRATE)
-        crates = [d for d in dirs if posixpath.basename(d).startswith("acpmux")]
-        self.assertIn("cmux-tui/crates/acpmux-core", crates)
-        workflow = (ROOT / ".github/workflows/cmux-tui-spec.yml").read_text()
-        suites = re.search(r"^ +suites=\(([^)]*)\)$", workflow, re.M).group(1).split()
-        named = {flag: {suites[n + 1] for n, word in enumerate(suites[:-1]) if word == flag}
-                 for flag in ("-p", "--test")}
-        self.assertIn("--lib", suites)
-        with verdict.git_tree.GitTree(ROOT) as tree:
-            for crate in crates:
-                name = posixpath.basename(crate)
-                with self.subTest(crate=name):
-                    self.assertIn(name, named["-p"], f"cmux-tui-spec.yml's acpmux tests job runs no test of {name}: "
-                                                     f"add `-p {name}` to its suites")
-                    if crate == self.CRATE:
-                        continue
-                    targets = {posixpath.basename(path)[:-3] for path in tree.files(f"{crate}/tests", ".rs")
-                               if posixpath.dirname(path) == f"{crate}/tests"}
-                    self.assertEqual(targets - named["--test"], set(),
-                                     f"cmux-tui-spec.yml's acpmux tests job misses {name}'s tests/ files: add "
-                                     "`--test NAME` to its suites for each")
-            # acpmux's own tests/v2_*.rs. tests/v2_gate_home.rs is the only test build of the v2 gate registry
-            # (benches/v2/mod.rs) and no hosted job ran it: cmux#42725 made the report refuse a run that leaves a
-            # measured row out, and two of the file's tests stayed red on the base. A v2_* file joins `suites`
-            # unless every test in it is #[ignore]d (a release gate cmux-ci runs by name).
-            found = []
-            for path in tree.files(f"{self.CRATE}/tests", ".rs"):
-                name = posixpath.basename(path)[:-3]
-                if posixpath.dirname(path) != f"{self.CRATE}/tests" or not name.startswith("v2_"):
-                    continue
-                found.append(name)
-                with self.subTest(target=name):
-                    self.assertTrue(name in named["--test"] or not starts_a_test(tree.text(path)),
-                                    f"cmux-tui-spec.yml's acpmux tests job misses acpmux's tests/{name}.rs, which "
-                                    f"holds a test a plain run starts: add `--test {name}` to its suites")
-            self.assertIn("v2_gate_home", found)
-            # tests/transfer_cli is the session-move matrix (moving chats between machines, their histories, the
-            # pausing; cmuxterm-hq session-move-matrix-probe.yml runs it every 3 h) and no pull request job ran it:
-            # cmux#56653 sent a new hidden first-turn block the test agents did not strip, merged green, and every
-            # matrix cell went red on the next scheduled run (fixed by cmux#60997).
-            self.assertIn("transfer_cli", named["--test"],
-                          "cmux-tui-spec.yml's acpmux tests job misses acpmux's tests/transfer_cli.rs, the session "
-                          "move matrix: add `--test transfer_cli` to its suites")
 
     def test_a_file_of_ignored_gates_starts_no_test(self):
         gate = '#[test]\n#[ignore = "release gate"]\nfn a() {}\n'
@@ -355,58 +263,6 @@ class Scope(unittest.TestCase):
         self.assertFalse(starts_a_test("fn helper() {}\n"))
         self.assertTrue(starts_a_test(gate + "\n#[test]\nfn b() {}\n"))
         self.assertTrue(starts_a_test("    #[tokio::test]\n    async fn c() {}\n"))
-
-
-class BaseLogSave(unittest.TestCase):
-    """The base's own test log, which every red pull request run reads first (a test red there is the base's), is
-    saved by whichever event runs the job on feat-cmux-next. After #52321 that is only the post-merge batch (a
-    workflow_call from a workflow_dispatch, `inputs.sha` the tested tip); the save steps still asked for `push`, so
-    no log was saved, every red pull request retried and replayed the base's reds on a rebuilt merge parent (about
-    15 of a red run's 33 min), and a base test flaky there read as the change's own red."""
-
-    WORKFLOW = ROOT / ".github/workflows/cmux-tui-spec.yml"
-    BATCH = ROOT / ".github/workflows/cmux-next-post-merge.yml"
-
-    def steps(self, text, *names):
-        found = {}
-        for name in names:
-            match = re.search(rf"^      - name: {re.escape(name)}\n((?:        .*\n|\s*\n)+)", text, re.M)
-            self.assertIsNotNone(match, f"cmux-tui-spec.yml has no step {name!r}")
-            found[name] = match.group(1)
-        return found
-
-    def test_the_batch_that_tests_feat_cmux_next_saves_the_base_log(self):
-        text = self.WORKFLOW.read_text()
-        push_branches = re.search(r"^  push:\n    branches:\n((?:      .*\n)+?)    paths:", text, re.M).group(1)
-        batch = self.BATCH.read_text()
-        batch_calls_with_sha = re.search(r"uses: \./\.github/workflows/cmux-tui-spec\.yml\n    with:\n      sha: ", batch)
-        steps = self.steps(text, "Save this push's test log for pull requests", "Save the base's last test log")
-        for name, body in steps.items():
-            condition = re.search(r"^        if: \$\{\{(.*)\}\}$", body, re.M).group(1)
-            with self.subTest(step=name):
-                if "- feat-cmux-next" not in push_branches:
-                    self.assertTrue(batch_calls_with_sha, "the post-merge batch no longer calls cmux-tui-spec.yml with "
-                                                          "a sha: say which event tests feat-cmux-next, and save there")
-                    self.assertIn("github.event_name == 'workflow_dispatch' && inputs.sha != ''", condition,
-                                  f"{name!r} never runs on the post-merge batch, the only run of the job on "
-                                  "feat-cmux-next: pull requests find no base log")
-                # A bisect probe tests an old commit: its log, saved now, would read as the base's newest.
-                self.assertIn("inputs.only == ''", condition)
-                self.assertIn("github.ref == 'refs/heads/feat-cmux-next'", condition)
-        # The tested commit names the log, so a pull request's exact merge-parent key finds the batch's run.
-        self.assertIn("key: acpmux-tests-base-log-${{ inputs.sha || github.sha }}",
-                      steps["Save the base's last test log"])
-        self.assertIn('"${TESTED_SHA:-$GITHUB_SHA}" > "$dir/sha"', steps["Save this push's test log for pull requests"])
-        self.assertIn("TESTED_SHA: ${{ inputs.sha }}", steps["Save this push's test log for pull requests"])
-        # R2, not the GitHub cache: that store is over its 10 GB cap and evicted the log before any pull request read
-        # it (saved by job 139493249959, missed by job 139543032876), so every base red read as the change's own.
-        # The batch passes the R2 write secrets through workflow_call.
-        restore = self.steps(text, "Restore the base's last test log")["Restore the base's last test log"]
-        for body in (restore, steps["Save the base's last test log"]):
-            self.assertIn("backend: r2\n", body)
-        self.assertIn("secrets.CI_CACHE_R2_ACCESS_KEY_ID", steps["Save the base's last test log"])
-        self.assertRegex(batch, r"uses: \./\.github/workflows/cmux-tui-spec\.yml\n(?:    .*\n)*?    secrets:\n"
-                                r"      CI_CACHE_R2_ACCESS_KEY_ID: ")
 
 
 class Cli(unittest.TestCase):
@@ -432,7 +288,7 @@ class Cli(unittest.TestCase):
 
     def test_touches(self):
         run = lambda changed: subprocess.run(  # noqa: E731
-            [sys.executable, str(SCRIPT), "touches", "cmux-tui/crates/acpmux", "--repo", str(ROOT)],
+            [sys.executable, str(SCRIPT), "touches", "cmux-tui/crates/cmux-tui", "--repo", str(ROOT)],
             input=changed, capture_output=True, text=True, check=False)
         out = run("README.md\ncmux-tui/crates/cmux-server/src/lib.rs\n")
         self.assertEqual((out.returncode, out.stdout), (0, "cmux-tui/crates/cmux-server/src/lib.rs\n"), out.stderr)

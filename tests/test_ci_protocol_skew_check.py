@@ -210,7 +210,7 @@ class SkewTests(unittest.TestCase):
         try:
             for method in ("session/new", "_acpmux/sessions", "initialize", "_acpmux/status", "session", "a"):
                 grep = subprocess.run(["git", "grep", "-q", "-E", f"[\"'`]{__import__('re').escape(method)}[\"'`]",
-                                       head, "--", skew.PAGE]).returncode == 0
+                                       head, "--", *skew.PAGE]).returncode == 0
                 self.assertEqual(skew.sends(head, method), grep, method)
         finally:
             skew.git = real

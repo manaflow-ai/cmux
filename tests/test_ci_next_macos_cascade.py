@@ -2621,13 +2621,8 @@ class BlacksmithMacosOffSwitch(unittest.TestCase):
         "auto-resume-nightly-notarization.yml staple-stapled: runs-on[0]",
         "auto-resume-nightly-notarization.yml verify-stapled: runs-on[0]",
         "auto-resume-nightly-notarization.yml generate-deltas: runs-on[0]",
-        "cloud-rd-link-readback.yml readback: runs-on[0]",
-        "cloud-chat-proof.yml proof-staging: runs-on[0]",
-        "cloud-chat-proof.yml proof-prod: runs-on[0]",
         # The staging agent account signs in on an ephemeral VM (#49943), as cloud-rd-link-readback.
         "cmux-next-pair-e2e-vm.yml pair-e2e: runs-on[0]",
-        # The AX driver's Accessibility grant takes root, which the owned mac-gui hosts lack (#68684, run 46308821592).
-        "screen-share-remote-commands-timing.yml viewer: runs-on[0]",
         "cmux-next-dev-daily.yml sign: runs-on[0]",
         "cmux-next-dev-daily.yml sign-blacksmith: runs-on[0]",
         "cmux-next-dev-daily.yml verify: runs-on[0]",

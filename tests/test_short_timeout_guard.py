@@ -88,7 +88,7 @@ class ShortTimeoutGuardTests(unittest.TestCase):
             "const PAUSE_TIMEOUT: Duration = Duration::from_secs(2);\n"
         )
         self.assertEqual(
-            [hit["line"] for hit in guard.scan_source(rust, "cmux-tui/crates/acpmux/src/hub/start.rs")],
+            [hit["line"] for hit in guard.scan_source(rust, "cmux-tui/crates/cmux-tui/src/cli/hub/start.rs")],
             [5, 6, 9],
         )
 
@@ -96,13 +96,13 @@ class ShortTimeoutGuardTests(unittest.TestCase):
         # `#[cfg(test)] mod outbound_queue_tests;` keeps its cases in a folder of files (#44571's flood_bulk.rs).
         rust = "const READ_BUDGET: Duration = Duration::from_millis(200);\n"
         for rel in (
-            "cmux-tui/crates/acpmux/src/server/outbound_queue_tests/flood_bulk.rs",
+            "cmux-tui/crates/cmux-tui/src/cli/outbound_queue_tests/flood_bulk.rs",
             "cmux-tui/crates/cmux-tui/src/cli/mcp/tests/keys.rs",
-            "cmux-tui/crates/acpmux/src/hub/start_tests.rs",
+            "cmux-tui/crates/cmux-tui/src/cli/hub/start_tests.rs",
         ):
             self.assertEqual(guard.scan_source(rust, rel), [], rel)
-        self.assertEqual(len(guard.scan_source(rust, "cmux-tui/crates/acpmux/src/server/outbound_queue.rs")), 1)
-        self.assertEqual(len(guard.scan_source(rust, "cmux-tui/crates/acpmux/src/contests/x.rs")), 1)
+        self.assertEqual(len(guard.scan_source(rust, "cmux-tui/crates/cmux-tui/src/cli/outbound_queue.rs")), 1)
+        self.assertEqual(len(guard.scan_source(rust, "cmux-tui/crates/cmux-tui/src/cli/contests/x.rs")), 1)
 
     def test_other_language_patterns_and_test_module_exclusion(self) -> None:
         swift = "request.timeoutInterval = 2\nsetsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &value)\n"
@@ -118,7 +118,7 @@ class ShortTimeoutGuardTests(unittest.TestCase):
             "#[cfg(test)] mod tests { const TEST_TIMEOUT: Duration = Duration::from_secs(1); }\n"
         )
         self.assertEqual(
-            [hit["pattern"] for hit in guard.scan_source(rust, "cmux-tui/crates/acpmux/src/hub/start.rs")],
+            [hit["pattern"] for hit in guard.scan_source(rust, "cmux-tui/crates/cmux-tui/src/cli/hub/start.rs")],
             ["rust-duration", "rust-duration", "rust-duration"],
         )
 
@@ -128,7 +128,7 @@ class ShortTimeoutGuardTests(unittest.TestCase):
             "const TRUST_READ_TIMEOUT_MS = 1_500;\n"
         )
         self.assertEqual(
-            [hit["pattern"] for hit in guard.scan_source(ts, "webviews/src/agent-session/acpmux/request.ts")],
+            [hit["pattern"] for hit in guard.scan_source(ts, "webviews/src/chat/request.ts")],
             ["ts-hard-timeout", "ts-hard-timeout"],
         )
 

@@ -37,9 +37,11 @@ gate_tests = _load_gate_tests()
 # Not bound to a module name: unittest would collect PrePushGateTests here too and run its whole suite.
 _fixture = gate_tests.PrePushGateTests.__dict__
 
-WORKFLOW = ".github/workflows/cloud-journey-prod.yml"
+WORKFLOW = ".github/workflows/journey-prod.yml"
 JOURNEY = """name: Cloud journey (production)
 on:
+  schedule:
+    - cron: "17 */6 * * *"
   workflow_dispatch:
 jobs:
   journey:

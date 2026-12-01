@@ -169,10 +169,10 @@ class ScopeTests(unittest.TestCase):
                      "Packages/macOS/CmuxNext/Sources/CmuxNextTabs/Groups/Editor/X.swift",
                      "Packages/macOS/CmuxNext/Sources/CmuxNextApp/PaneContentView+Parking.swift",
                      "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneHost.swift",
-                     "webviews/src/agent-session/acpmux/App.tsx",
-                     "webviews/src/agent-session/acpmux/conversation/Rows.tsx",
-                     "webviews/src/agent-session/acpmux/composer/deep/Box.tsx",
-                     "webviews/src/agent-session/acpmux/ComposerBox.tsx",
+                     "webviews/src/chat/transcript/paneHost.ts",
+                     "webviews/src/chat/transcript/conversation/Rows.tsx",
+                     "webviews/src/chat/transcript/composer/deep/Box.tsx",
+                     "webviews/src/chat/transcript/chatSnapshot/store.ts",
                      "cmux-tui/crates/cmux-tui-core/src/state/tabs.rs",
                      ".github/workflows/cmux-next-tab-switch.yml"):
             with self.subTest(path=path):
@@ -183,9 +183,9 @@ class ScopeTests(unittest.TestCase):
                      "Packages/macOS/CmuxNext/Sources/CmuxNextSettings/Foo.swift",
                      "Packages/macOS/CmuxNext/Tests/CmuxNextTabsTests/TabStripTests.swift",
                      "Packages/macOS/CmuxNext/Sources/CmuxNextTabs/Playground/Demo.swift",
-                     "webviews/src/agent-session/acpmux/conversation/Rows.test.ts",
-                     "webviews/src/agent-session/acpmux/ComposerPickers.gallery.tsx",
-                     "webviews/src/agent-session/acpmux/aside/Aside.tsx",
+                     "webviews/src/chat/transcript/conversation/Rows.test.ts",
+                     "webviews/src/chat/transcript/ComposerPickers.gallery.tsx",
+                     "webviews/src/chat/transcript/aside/Aside.tsx",
                      "webviews/src/pages/home/Home.tsx",
                      "cmux-tui/crates/cmux-tui-core/src/state/other.rs"):
             with self.subTest(path=path):
@@ -193,7 +193,7 @@ class ScopeTests(unittest.TestCase):
 
     def test_scope_cli(self):
         with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as handle:
-            handle.write("README.md\nwebviews/src/agent-session/acpmux/App.tsx\n")
+            handle.write("README.md\nwebviews/src/chat/transcript/conversation/Rows.tsx\n")
         try:
             out, err = io.StringIO(), io.StringIO()
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):

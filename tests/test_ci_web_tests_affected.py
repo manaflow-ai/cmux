@@ -113,14 +113,6 @@ class SelectTest(unittest.TestCase):
         self.assertIn("cannot select", out.stderr)
 
 
-class RealTreeTest(unittest.TestCase):
-    def test_the_roll_workflow_picks_the_auto_roll_test(self) -> None:
-        # #53974 changed only .github/workflows; vm-image-cmux-vm-auto-roll.test.ts reads them and went red post-merge.
-        result = wta.select(wta.Tree(None), [".github/workflows/cloud-vm-image-roll.yml"])
-        self.assertIn("web/tests/vm-image-cmux-vm-auto-roll.test.ts", result["tests"])
-        self.assertLessEqual(len(result["tests"]), wta.DEFAULT_CAP)
-
-
 class StepTest(unittest.TestCase):
     def test_the_step_routes_on_every_pull_request_and_runs_only_what_it_picks(self) -> None:
         table = ci_steps.load()

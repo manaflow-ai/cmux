@@ -149,17 +149,9 @@ ALLOWED = {
         "control_dir refuses it unless it is a real 700 folder this user owns",
     ("scripts/irx-soak.py", "/tmp/cmux-irx-journal-mac-{args.tag}.jsonl"):
         "read only: the journal of the tagged app the runner launched; nothing is written there",
-    ("scripts/cmux-next/own-machine-parity.ts", 'mktemp -d "\\${TMPDIR:-/tmp}/owp-${run}-XXXXXX"'):
-        "a mktemp -d template in the command string bsh runs on machine B: mktemp makes it there, and the line after "
-        "checks it printed a path",
-    ("scripts/cmux-next/vm-hassle.ts", "const stage = `/tmp/vm-hassle-${ctx.tag}-${id}`;"):
-        "a path in the Cloud machine the run made, a single-account VM of its own, written through its fs/write API; "
-        "the name also carries a randomUUID request id",
     ("scripts/measure/cu-driver-eval/cueval-guest.sh", 'sock="${TMPDIR:-/tmp}/cmux-tui-$(id -u)/cmux-app-nightly.sock"'):
         "the Nightly daemon's own per-user socket (cmux-tui names and makes that folder), only waited on with -S, "
         "never made, inside the guest VM the run boots",
-    ("scripts/cmux-next/cloud-chaos.ts", "`/tmp/cmux-chaos-seq-${tag}.txt`"):
-        "a path in the Cloud machine's terminal the run made, a single-account VM of its own",
     ("scripts/gallery-matrix/runner.ts", "const remoteRoot = `/tmp/${runId}`;"):
         "a path in the Freestyle VMs this run created, where its account is the only one",
     ("scripts/fuzz/macos-matrix/fuzz.py", 'exit_file = f"/tmp/cmux-fuzz-exit-{os.getpid()}"'):
@@ -178,20 +170,6 @@ ALLOWED = {
         "sim_display's answer, kept once known after its mktemp probe; under macOS's per-user TMPDIR (/var/folders, 0700), so no other account can claim the name",
     ('scripts/cmux-next/bench_memory.py', 'f"/tmp/cmux-next-bm-{os.getpid()}-{uuid.uuid4().hex[:8]}.sock"'):
         "a Unix socket path, kept short (104 bytes); its uuid4 part makes it unguessable, and the app binds it fresh",
-    ('scripts/cmux-next/cloud-journey.ts', '`/tmp/cmux-exec-conformance-${process.pid}`'):
-        "a path on the throwaway cloud machine this run created (exec runs it there as its one account), never on the runner",
-    ('scripts/cmux-next/cloud-scenarios.ts', '/tmp/${name}', 1):
-        "a path on the throwaway cloud machine this run created (exec runs it there as its one account), never on the runner",
-    ('scripts/cmux-next/cloud-scenarios.ts', '/tmp/${name}', 2):
-        "a path on the throwaway cloud machine this run created (exec runs it there as its one account), never on the runner",
-    ('scripts/cmux-next/cloud-scenarios.ts', '/tmp/${name}', 3):
-        "a path on the throwaway cloud machine this run created (exec runs it there as its one account), never on the runner",
-    ('scripts/cmux-next/cloud-scenarios.ts', '/tmp/${name}', 4):
-        "a path on the throwaway cloud machine this run created (exec runs it there as its one account), never on the runner",
-    ('scripts/cmux-next/cloud-scenarios.ts', '/tmp/${name}', 5):
-        "a path on the throwaway cloud machine this run created (exec runs it there as its one account), never on the runner",
-    ('scripts/cmux-next/cloud-scenarios.ts', '/tmp/${name}', 6):
-        "a path on the throwaway cloud machine this run created (exec runs it there as its one account), never on the runner",
     ('scripts/cmux-next/restart-to-update-migration.py', 'f"/tmp/cmux-{channel}.sock"'):
         "the channel app's own socket name (the app's naming), which this check compares against; it is never written here",
     ('scripts/cmux-next/restart-to-update-migration.py', 'f"/tmp/cmux-{channel}-{sanitize(bundle_id[len(channel_id) + 1:])}.sock"'):

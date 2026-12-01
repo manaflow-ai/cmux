@@ -20,15 +20,8 @@ trap 'report_failure "$LINENO"' ERR
 APP="$TEST_DIR/Test.app"
 mkdir -p "$APP/Contents"
 CLIENT="$TEST_DIR/client"
-# One binary: invoked as acpmux (argv[0]) it answers acpmux --version, as in
-# cmux-tui's main.rs.
 cat > "$CLIENT" <<'SH'
 #!/bin/sh
-if [ "$(basename "$0")" = acpmux ]; then
-  [ "$1" = --version ] || exit 64
-  printf '%s\n' 'acpmux 0.1.0 (test)'
-  exit 0
-fi
 [ "$1" = remote-probe ] && [ "$2" = --json ] || exit 64
 if [ "${FAKE_SSH_MACOS_FROM_CLIENT:-0}" = 1 ]; then
   printf '%s\n' '{"app":"cmux-tui","capabilities":["wireguard-hub","test-capability","ssh-payload-download","ssh-payload-macos-from-client"]}'
@@ -47,12 +40,11 @@ install_client() {
     "$ROOT_DIR/scripts/install-cmux-tui-client.sh" "$APP" "$@"
 }
 
-assert_layout() { # <app>: bin/cmux is the file, cmux-tui and acpmux link to it
-  local bin="$1/Contents/Resources/bin" name
+assert_layout() { # <app>: bin/cmux is the file, cmux-tui links to it, no acpmux
+  local bin="$1/Contents/Resources/bin"
   [ -f "$bin/cmux" ] && [ ! -L "$bin/cmux" ]
-  for name in cmux-tui acpmux; do
-    [ -L "$bin/$name" ] && [ "$(readlink "$bin/$name")" = cmux ]
-  done
+  [ -L "$bin/cmux-tui" ] && [ "$(readlink "$bin/cmux-tui")" = cmux ]
+  [ ! -e "$bin/acpmux" ] && [ ! -L "$bin/acpmux" ]
 }
 
 install_client
@@ -71,13 +63,13 @@ install_client
 [ ! -e "$APP/Contents/Resources/bin/cmux-agent-screen-detection" ]
 echo "PASS: a local client brings its agent screen detector, and one without it removes a stale copy"
 # A reinstall over an earlier layout (a real bin/cmux-tui and bin/acpmux)
-# replaces both files with the symlinks.
-rm "$APP/Contents/Resources/bin/cmux-tui" "$APP/Contents/Resources/bin/acpmux"
+# replaces bin/cmux-tui with the symlink and removes bin/acpmux.
+rm "$APP/Contents/Resources/bin/cmux-tui"
 cp "$CLIENT" "$APP/Contents/Resources/bin/cmux-tui"
 cp "$CLIENT" "$APP/Contents/Resources/bin/acpmux"
 install_client
 assert_layout "$APP"
-echo "PASS: bin/cmux is the binary; cmux-tui and acpmux are relative symlinks to it"
+echo "PASS: bin/cmux is the binary; cmux-tui is a relative symlink to it; bin/acpmux is removed"
 install_client --require-capability wireguard-hub
 install_client --require-capability wireguard-hub --require-capability test-capability
 if install_client --require-capability wireguard-hub --require-capability missing > "$TEST_DIR/missing.log" 2>&1; then
@@ -592,39 +584,18 @@ grep -q 'publishes no cmux-app-host for arm64' "$TEST_DIR/require-companions.log
 [ ! -e "$TEST_DIR/RequireCompanions.app/Contents/Resources/bin/cmux-app-host" ]
 echo "PASS: --require-companions refuses a build without the app host"
 
-# The Cloud app server (cmux/cloud) installs beside the app host as bin/cmux-cloud-plugin
-# the same way, never as bin/cmux-cloud (the cmux Cloud CLI people type; CMUX-938);
-# a wrong sha256 is refused and leaves no binary; a build without it removes it.
-printf 'cloud arm\n' > "$SERVE/cmux-tui-cloud-server-aarch64-apple-darwin"
-printf 'cloud intel\n' > "$SERVE/cmux-tui-cloud-server-x86_64-apple-darwin"
-CLOUD_ARM_SHA="$(slice_sha "$SERVE/cmux-tui-cloud-server-aarch64-apple-darwin")"
-CLOUD_X64_SHA="$(slice_sha "$SERVE/cmux-tui-cloud-server-x86_64-apple-darwin")"
-cloud_manifest() {
-  cat > "$SERVE/manifest.json" <<JSON
-{"commit":"$COMMIT","binaries":{"cmux-tui-aarch64-apple-darwin":"$ARM_SHA","cmux-tui-x86_64-apple-darwin":"$X64_SHA","cmux-tui-aarch64-unknown-linux-musl":"$ARM_SHA","cmux-tui-x86_64-unknown-linux-musl":"$ARM_SHA","cmux-tui-cloud-server-aarch64-apple-darwin":"$1","cmux-tui-cloud-server-x86_64-apple-darwin":"$CLOUD_X64_SHA"}}
-JSON
-}
+# An app from before the Cloud server removal carries bin/cmux-cloud and
+# bin/cmux-cloud-plugin: the install removes both.
 CLOUD_APP="$TEST_DIR/Cloud.app"
-cloud_manifest "$CLOUD_ARM_SHA"
-# An app from before the rename carries bin/cmux-cloud: the install removes it.
+printf '%s\n' "$MANIFEST_WITHOUT_APP_HOST" > "$SERVE/manifest.json"
 mkdir -p "$CLOUD_APP/Contents/Resources/bin"
 ln -s cmux "$CLOUD_APP/Contents/Resources/bin/cmux-cloud"
-install_remote "$CLOUD_APP" --arch arm64 > "$TEST_DIR/cloud-arm.log" 2>&1
-cmp "$SERVE/cmux-tui-cloud-server-aarch64-apple-darwin" "$CLOUD_APP/Contents/Resources/bin/cmux-cloud-plugin"
-[ -x "$CLOUD_APP/Contents/Resources/bin/cmux-cloud-plugin" ]
+printf 'old cloud\n' > "$CLOUD_APP/Contents/Resources/bin/cmux-cloud-plugin"
+install_remote "$CLOUD_APP" --arch arm64 > "$TEST_DIR/cloud-gone.log" 2>&1
 [ ! -e "$CLOUD_APP/Contents/Resources/bin/cmux-cloud" ]
 [ ! -L "$CLOUD_APP/Contents/Resources/bin/cmux-cloud" ]
-[ ! -e "$CLOUD_APP/Contents/Resources/bin/cmux-app-host" ]
-cloud_manifest "$(printf '0%.0s' {1..64})"
-if install_remote "$TEST_DIR/CloudBad.app" --arch arm64 > "$TEST_DIR/cloud-bad.log" 2>&1; then
-  echo "FAIL: a wrong Cloud app server sha256 was accepted" >&2; exit 1
-fi
-[ ! -e "$TEST_DIR/CloudBad.app/Contents/Resources/bin/cmux-cloud-plugin" ]
-printf '%s\n' "$MANIFEST_WITHOUT_APP_HOST" > "$SERVE/manifest.json"
-install_remote "$CLOUD_APP" --arch arm64 > "$TEST_DIR/cloud-gone.log" 2>&1
 [ ! -e "$CLOUD_APP/Contents/Resources/bin/cmux-cloud-plugin" ]
-grep -q 'publishes no cmux-cloud-plugin' "$TEST_DIR/cloud-gone.log"
-echo "PASS: the Cloud app server installs from the same build, a wrong sha256 is refused, and a build without one removes it"
+echo "PASS: an install removes a stale bin/cmux-cloud and bin/cmux-cloud-plugin"
 
 # The agent screen detector installs beside the client as
 # bin/cmux-agent-screen-detection (the exact name the daemon runs) from the
@@ -686,38 +657,6 @@ if FAKE_HOST_ARCH=unsupported install_remote "$TEST_DIR/UnknownNative.app" --arc
 fi
 [[ ! -s "$EVENTS" ]]
 echo "PASS: unsupported native host fails before network access"
-
-# --- acpmux (linked into the binary, run through bin/acpmux) -----------------
-OLD_CLIENT="$TEST_DIR/old-client"
-cat > "$OLD_CLIENT" <<'SH'
-#!/bin/sh
-[ "$1" = remote-probe ] && [ "$2" = --json ] || exit 64
-printf '%s\n' '{"app":"cmux-tui","capabilities":["wireguard-hub"]}'
-SH
-chmod +x "$OLD_CLIENT"
-
-install_remote "$TEST_DIR/Acpmux.app" --arch arm64 --require-acpmux > "$TEST_DIR/acpmux.log" 2>&1
-assert_layout "$TEST_DIR/Acpmux.app"
-[ "$("$TEST_DIR/Acpmux.app/Contents/Resources/bin/acpmux" --version)" = 'acpmux 0.1.0 (test)' ]
-if grep -q 'acpmux-' "$EVENTS"; then
-  echo "FAIL: downloaded a separate acpmux binary" >&2; exit 1
-fi
-echo "PASS: acpmux runs from the installed binary with no separate download"
-
-# A build from before acpmux was linked in still installs, with a warning,
-# and fails with --require-acpmux.
-mkdir -p "$TEST_DIR/OldLocal.app/Contents" "$TEST_DIR/OldRequired.app/Contents"
-CMUX_TUI_CLIENT_LOCAL="$OLD_CLIENT" /bin/bash \
-  "$ROOT_DIR/scripts/install-cmux-tui-client.sh" "$TEST_DIR/OldLocal.app" > "$TEST_DIR/old-local.log" 2>&1
-assert_layout "$TEST_DIR/OldLocal.app"
-grep -q 'warning: installed binary does not run acpmux through bin/acpmux' "$TEST_DIR/old-local.log"
-if CMUX_TUI_CLIENT_LOCAL="$OLD_CLIENT" /bin/bash \
-  "$ROOT_DIR/scripts/install-cmux-tui-client.sh" "$TEST_DIR/OldRequired.app" --require-acpmux > "$TEST_DIR/old-required.log" 2>&1; then
-  echo "FAIL: --require-acpmux accepted a binary without acpmux" >&2
-  exit 1
-fi
-grep -q 'error: installed binary does not run acpmux through bin/acpmux' "$TEST_DIR/old-required.log"
-echo "PASS: a binary without acpmux warns, and fails with --require-acpmux"
 
 # --- Stalled download -----------------------------------------------------------
 # To curl, a dead HTTP/2 stream is a server that answers and then sends nothing.

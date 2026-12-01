@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""scripts/ci/cmux_tui_tree_key.py takes the `key` verb its callers pass (cmux-machine-channel.yml's plan,
-cmux_machine_channel_pr_head.py): `key --version v2 REV` prints the same key as `--version v2 REV`.
+"""scripts/ci/cmux_tui_tree_key.py takes the `key` verb: `key --version v2 REV` prints the same key as
+`--version v2 REV`, and the bare form its callers pass (cmux-tui-artifacts.yml, cmux-next-hot-verify.yml) works.
 
 Before, `key` was a usage error, every caller read an empty key, and the pull request head plan built the
 machine channel on every land-tier head whatever it changed."""
@@ -35,7 +35,7 @@ class TreeKeyVerb(unittest.TestCase):
 
     def test_every_caller_form_is_accepted(self):
         # The argument shapes the callers use, read from their source, so a new caller shape is checked too.
-        callers = [ROOT / ".github/workflows/cmux-machine-channel.yml", ROOT / "scripts/ci/cmux_machine_channel_pr_head.py"]
+        callers = [ROOT / ".github/workflows/cmux-tui-artifacts.yml", ROOT / ".github/workflows/cmux-next-hot-verify.yml"]
         for path in callers:
             text = path.read_text(encoding="utf-8")
             self.assertTrue(re.search(r'--version[\"\', ]+v2', text), f"{path} no longer passes `--version v2`")

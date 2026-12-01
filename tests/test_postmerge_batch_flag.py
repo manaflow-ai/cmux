@@ -1,9 +1,8 @@
 """CI_POSTMERGE_BATCH: the feat-cmux-next push's heavy jobs batch per window.
 
 cmuxterm-hq RFD 0200's post-merge row (hq#40428). cmux-next.yml batches unless the repo variable is 'off' (Leo,
-2026-11-22: "running fuller suites in batches every now and then"); the machine channel batches only when it is 'on'
-(its merge-to-channel latency is goal cloud-fix-to-machine's). Off, the gate job is skipped, its output is empty, and
-push-head-preflight and the machine channel's plan answer exactly as before.
+2026-11-22: "running fuller suites in batches every now and then"). Off, the gate job is skipped, its output is
+empty, and push-head-preflight answers exactly as before.
 """
 
 from __future__ import annotations
@@ -18,8 +17,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 WF = ROOT / ".github/workflows"
-FLAG_ON = {"cmux-next.yml": "vars.CI_POSTMERGE_BATCH != 'off'",
-           "cmux-machine-channel.yml": "vars.CI_POSTMERGE_BATCH == 'on'"}
+FLAG_ON = {"cmux-next.yml": "vars.CI_POSTMERGE_BATCH != 'off'"}
 
 
 def jobs(name: str) -> dict:
@@ -50,23 +48,9 @@ class Gate(unittest.TestCase):
         step = pre["steps"][0]
         self.assertEqual(step["env"]["POSTMERGE_BATCH_RUN"], "${{ needs.postmerge-batch.outputs.run }}")
 
-    def test_cmux_next_batches_unless_off_and_the_channel_only_when_on(self) -> None:
-        # Unset batches cmux-next.yml (Leo's batch ask) and leaves the machine channel per push.
+    def test_cmux_next_batches_unless_off(self) -> None:
+        # Unset batches cmux-next.yml (Leo's batch ask).
         self.assertIn("!= 'off'", jobs("cmux-next.yml")["postmerge-batch"]["if"])
-        self.assertIn("== 'on'", jobs("cmux-machine-channel.yml")["postmerge-batch"]["if"])
-
-    def test_machine_channel_gate_feeds_plan(self) -> None:
-        j = self.check_gate("cmux-machine-channel.yml", "cmux-machine-channel-postmerge-batch")
-        plan = j["plan"]
-        self.assertEqual(plan["needs"], ["postmerge-batch"])
-        self.assertTrue(plan["if"].startswith("${{ !cancelled() && needs.postmerge-batch.outputs.run != 'false' && "),
-                        plan["if"])
-        # Every other root job of the channel hangs off plan, so a skipped plan builds nothing.
-        for name, job in j.items():
-            if name in ("plan", "postmerge-batch"):
-                continue
-            with self.subTest(job=name):
-                self.assertTrue(job.get("needs"), f"{name} is a root: it would run on a batched push")
 
 
 class PreflightStep(unittest.TestCase):

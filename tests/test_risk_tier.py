@@ -49,7 +49,6 @@ class ClassifyTests(unittest.TestCase):
             NEXT + "CmuxNextErrorJournal/ErrorJournal.swift",
             NEXT + "CmuxNextDaemon/DaemonClient.swift",
             NEXT + "CmuxNextTerminal/TerminalInput.swift",
-            "cmux-tui/crates/acpmux/src/deliver.rs",
             "cmux-tui/spec/resource-operations-v2.json",
             "schemas/defaults/cmux-next.json",
             "Packages/macOS/CmuxNext/Package.resolved",
@@ -67,7 +66,6 @@ class ClassifyTests(unittest.TestCase):
         for path in (
             "Native/OptChat/optchat-chief/src/code_signature.rs",
             "Native/OptChat/optchat-chief/src/acpmux_peer.rs",
-            NEXT + "CmuxNextAgentPane/AcpmuxServerPeer.swift",
             "cmux-tui/crates/cmux-link/src/caller.rs",
             "cmux-tui/crates/cmux-link/src/caller_macos.rs",
             "cmux-tui/crates/cmux-link/src/app_caller.rs",
@@ -76,8 +74,6 @@ class ClassifyTests(unittest.TestCase):
             NEXT + "CmuxNextChromiumRuntime/SecCodeChromiumRuntimeSignatureChecker.swift",
             NEXT + "CmuxNextChromiumRuntime/ChromiumRuntimeSignatureChecking.swift",
             NEXT + "CmuxNextApp/AgentTabs+PaneSource.swift",
-            NEXT + "CmuxNextAgentPane/AcpmuxEnvironment+Resolve.swift",
-            NEXT + "CmuxNextAgentPane/AcpmuxEnvironment+DebugOverride.swift",
             NEXT + "CmuxNextServerHelper/ServerHelperListener.swift",
             NEXT + "CmuxNextServerHelper/ServerHelperProtocol.swift",
             NEXT + "CmuxNextApp/Server/ServerHelperClient.swift",
@@ -363,24 +359,14 @@ class ClassifyTests(unittest.TestCase):
         pane = NEXT + "CmuxNextAgentPane/"
         for path in (
             pane + "AgentPageProvider.swift",
-            pane + "AcpmuxPaneMethods.swift",
-            pane + "AcpmuxPaneMethods+Params.swift",
-            pane + "AcpmuxPaneMethods+Answers.swift",
             pane + "AgentPaneEnvironmentRequest.swift",
             pane + "AgentPaneReplyRequest.swift",
-            pane + "AgentPaneTransport+Check.swift",
             pane + "AcpmuxPathPolicy.swift",
-            pane + "AgentPanePendingAsks.swift",
-            pane + "AgentPaneTransport+Frames.swift",
             pane + "AgentPaneGestureIntent.swift",
             pane + "AgentPaneUserGestures.swift",
             pane + "AgentPaneModel+Actions.swift",
-            pane + "AgentPaneTransport+RelayedAllow.swift",
-            pane + "AgentPaneTransport+PickedFolder.swift",
-            pane + "AgentPaneTransport+FullAccess.swift",
             "cmux-tui/crates/cmux-agent-pane-policy/policy.json",
             "cmux-tui/crates/cmux-agent-pane-policy/src/params.rs",
-            "cmux-tui/crates/acpmux/src/server/remote_guard.rs",
         ):
             with self.subTest(path=path):
                 self.assertEqual(self.tier(path), "high")

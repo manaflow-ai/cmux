@@ -46,18 +46,10 @@ REVIEWED = {
         "a label delete that ends `|| true`, never a red",
     ("cmux-browser-host-release.yml", "publish", "Release"):
         "tag pushes only (the job's if: github.ref_type == 'tag')",
-    ("cmux-next-degenerate-lab.yml", "plan", "Look for tonight's run in this workflow's runs"):
-        "push only (the step's if); a failed runs list plans the lab and exits 0",
-    ("cmux-next-degenerate-lab.yml", "plan", "Look for tonight's run"):
-        "push only (the step's if); a failed runs list plans the lab and exits 0",
-    ("cmux-next-degenerate-lab.yml", "plan", "Carry tonight's result"):
-        "runs only after a push-only lookup hit (steps.done / steps.done-api are push-only), never on a pull request",
     ("pr-router.yml", "ios-fast-status", "Post the verdict"):
         "the red-fast-gate name read (#69558) ends `2>/dev/null || true`: a refusal names the gate 'unnamed', never a red",
     ("classic-api-guard.yml", "classic-api", "Check the changed paths against classic's auto-deploys"):
         "reads the merge ref with git first; the files API is a fallback, and into feat-cmux-next it only warns",
-    ("cloud-journey-pr.yml", "journey", "Does this pull request time a folder chat's repo seed?"):
-        "the read is a condition (2>/dev/null in an if): a refusal is 'no', never a red",
     ("cmux-next-ios-verify-auto.yml", "verify-fleet", "Check the pull request"):
         "workflow_dispatch on feat-cmux-next only (the job's if); its read already walks the CI pool tokens (TOKENS)",
     ("cmux-next-media.yml", "route", "Decide whether this pull request gets a tour"):
@@ -68,10 +60,6 @@ REVIEWED = {
         "workflow_call only (the job's if refuses pull_request)",
     ("cmux-next-split-table.yml", "report", "The table, worst row first"):
         "every call ends in a warning, never a red",
-    ("cmux-vm.yml", "check", "Image roll commit with a passed check on the same code (short check)"):
-        "push to feat-cmux-next only (the step's if)",
-    ("cmux-vm.yml", "image-roll-settle", "Record the production smoke and any rollback"):
-        "feat-cmux-next push or dispatch only (the job's if)",
     ("ios-review-gate.yml", "plan", "plan"):
         "branches resolve with git ls-remote; the API reads only a tag or a short sha a dispatch names",
     ("nightly-next-launch-smoke.yml", "crashed", "File the crash"):

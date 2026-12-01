@@ -149,75 +149,7 @@ def test_dispatchable_jobs_with_external_credentials_use_environments() -> None:
             assert "merge_group" in environment
 
 
-def test_cloud_dogfood_keeps_the_public_installer_out_of_the_secret_job() -> None:
-    dogfood = workflow("cloud-vm-dogfood.yml")
-    jobs = dogfood["jobs"]
-    smoke = jobs["public-installer-smoke"]
-    installer = jobs["installer"]
-    journey = jobs["journey"]
-
-    assert workflow_jobs.resolve(smoke).environment is None
-    assert not workflow_jobs.secret_names(smoke)
-    assert not re.search(r"vars\.(?!RUNNER_POOLS)", OVERFLOW_FAILOVER.sub("", runs_on_text(smoke)))
-    assert "https://cmux.com/tui/install.sh" in run_text(smoke)
-    assert "CMUX_TUI_INSTALL_MS" in run_text(smoke)
-    assert any("actions/upload-artifact@" in str(step.get("uses", "")) for step in smoke["steps"])
-
-    assert workflow_jobs.resolve(installer).environment is None
-    assert installer.get("needs") == "public-installer-smoke"
-    assert (installer.get("permissions") or {}).get("attestations") == "read"
-    assert not workflow_jobs.secret_names(installer)
-    assert not re.search(r"vars\.(?!RUNNER_POOLS)", OVERFLOW_FAILOVER.sub("", runs_on_text(installer)))
-    installer_script = run_text(installer)
-    # #56977 wraps gh in gh_waiting_out_rate_limit (a bounded 403 back-off); the verify itself stays required.
-    assert re.search(r"\bgh(_waiting_out_rate_limit)? attestation verify\b", installer_script)
-    assert "--source-ref refs/heads/main" in installer_script
-    assert "sourceRepositoryDigest" in installer_script
-    assert "latest/manifest.json" not in installer_script
-    assert "$RUNNER_TEMP/public-cmux/cmux" in installer_script
-    assert 'cmux-tui/$commit/$artifact' not in installer_script
-    assert any("actions/download-artifact@" in str(step.get("uses", "")) for step in installer["steps"])
-    assert any("actions/upload-artifact@" in str(step.get("uses", "")) for step in installer["steps"])
-
-    assert journey.get("needs") == "installer"
-    # NEXT Cloud: the cmux VM API's own environments, never classic cloud-vm-*. #59050 (Leo) signs paused staging
-    # reads in from cmux-next-vm-image-dev; every branch of the expression is still a named, gated environment.
-    assert workflow_jobs.resolve(journey).environment == {
-        "name": "${{ inputs.paused_reads && inputs.target == 'staging' && 'cmux-next-vm-image-dev'"
-        " || format('cmux-vm-{0}', inputs.target) }}"
-    }
-    assert "/api/vm" not in yaml.dump(journey)
-    assert "scripts/cmux-next/cloud-vm-dogfood-journey.ts" in run_text(journey)
-    assert not re.search(r"vars\.(?!RUNNER_POOLS)", OVERFLOW_FAILOVER.sub("", runs_on_text(journey)))
-    assert "STACK_SECRET_SERVER_KEY" not in yaml.dump(journey)
-    assert "CMUX_VM_SMOKE_API_KEY" not in workflow_jobs.effective_env(dogfood, journey)
-    assert any("actions/download-artifact@" in str(step.get("uses", "")) for step in journey["steps"])
-    assert "CMUX_TUI_INSTALL_MS" in run_text(journey)
-    secret_steps = [
-        step for step in journey["steps"]
-        if any(workflow_jobs.secret_names(value) and "!= ''" not in str(value) for value in (step.get("env") or {}).values())
-    ]
-    assert len(secret_steps) == 1
-    assert secret_steps[0].get("name") == "Journey"
-
-
 def test_environment_secret_rollout_keeps_untrusted_jobs_secretless() -> None:
-    image_promote = workflow("cloud-vm-image-promote.yml")
-    assert set(image_promote["on"]) == {"workflow_dispatch"}
-    assert image_promote.get("permissions") == {"contents": "read", "actions": "read"}
-    # production promotes in its own environment; dev keeps the dev one. The gate job that runs
-    # first for production names no environment (a job naming a missing one would create it).
-    assert workflow_jobs.resolve(image_promote["jobs"]["promote"]).environment == {
-        "name": "${{ inputs.channel == 'production' && 'cmux-next-vm-image-prod' || 'cmux-next-vm-image-dev' }}"
-    }
-    assert workflow_jobs.resolve(image_promote["jobs"]["prod-gate"]).environment is None
-    image_bake = workflow("cloud-vm-image-bake.yml")
-    assert image_bake.get("permissions") == {"contents": "read"}
-    assert workflow_jobs.resolve(image_bake["jobs"]["bake"]).environment == {
-        "name": "${{ inputs.mode == 'prod-copy' && 'cmux-next-vm-image-prod' || 'cmux-next-vm-image-dev' }}"
-    }
-    assert workflow_jobs.resolve(image_bake["jobs"]["prod-gate"]).environment is None
-
     backend_jobs = workflow("backend.yml")["jobs"]
     for job_name in ("migrations-development", "preview", "preview-cleanup"):
         assert "vars.CMUX_NEXT_PREVIEW_BROKER_ENABLED == '1'" in backend_jobs[job_name].get("if", ""), (

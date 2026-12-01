@@ -62,8 +62,6 @@ NOT_MERGE_GATES = {
     ("ci.yml", "macos-admission-gate"): "an admission, not a verdict: only a concluded failure declines",
     ("ci.yml", "linux-preflight"): "classic main CI only; skips feat-cmux-next",
     ("ci.yml", "ci-status"): "classic main CI only; skips feat-cmux-next",
-    ("cloud-chat-proof.yml", "verdict"): "a workflow_dispatch proof run on feat-cmux-next, not a merge gate",
-    ("cloud-vm-image-roll.yml", "report"): "a roll's record, not a merge gate",
     ("cmux-next-fast-gates.yml", "post"): "a status poster: posts pending for no verdict (#39791)",
     ("cmux-next-media.yml", "hand-off"): "media comment, not a gate",
     ("cmux-next-media.yml", "publish"): "media comment, not a gate",
@@ -79,7 +77,6 @@ NOT_MERGE_GATES = {
     ("cmux-next.yml", "release-compile-fast-admission"): "push-only promotion step, after the merge",
     ("ios-review-gate.yml", "report"): "advisory on push and pull_request (its ADVISORY env); it blocks only the App "
                                        "Store dispatch, after the merge",
-    ("cmux-vm.yml", "image-roll-settle"): "an image roll's settle, not a merge gate",
     ("nightly.yml", "prepare-nightly-variant"): "nightly, not a merge gate",
     ("nightly.yml", "publish-nightly"): "nightly, not a merge gate",
     ("nightly.yml", "report-nightly-failure"): "nightly report, not a merge gate",
@@ -90,8 +87,6 @@ NOT_MERGE_GATES = {
                                                    "merge",
     ("cmux-next-base-autofix.yml", "action-exports"): "a base autofix on push: the Linux result only says why the Mac "
                                                       "makes the exports",
-    ("cmux-next-degenerate-lab.yml", "report"): "the merged LAB-FAIL status (steps.merge) decides; the run result only "
-                                                "explains a skipped matrix",
     ("cmux-next-guards.yml", "tooling-tests-verdict"): "push-only verdict record on feat-cmux-next, after the merge",
     ("cmux-next-ios-kit.yml", "kit-sim-pool"): "push of its own file and workflow_dispatch only; the kit result only "
                                                "says whether the Mac's build is there",
@@ -113,7 +108,6 @@ NOT_MERGE_GATES = {
     ("pr-router.yml", "ios-fast-status"): "a status poster: a skipped or unfinished pipeline posts error (no verdict), "
                                           "never failure",
     ("nightly.yml", "nightly-next-hedge-verdict"): "nightly, not a merge gate",
-    ("screen-share-remote-commands-timing.yml", "comment"): "a workflow_dispatch timing comment, not a gate",
     ("screen-stream-eval.yml", "gate-fallback"): "a workflow_dispatch eval, not a merge gate",
 }
 

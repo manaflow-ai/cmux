@@ -72,7 +72,6 @@ OWN_REPOSITORY = {
     "scripts/ci/macos-cross.sh": "fetches into a directory it just ran `git init` in",
     "scripts/measure/screen-stream-eval/rate-sweep.py": "fetches into its own `git init` source directory (work/src)",
     "images/cmux-vm/image-roll-record.sh": "fetches only into its own `git init` temp directory of the record branch",
-    "scripts/cmux-next/cloud-journey-proof-record.sh": "fetches only into its own `git init` temp directory of the proof branch",
     "scripts/pr-media.py": "fetches only into its own `git init --bare` cache clone of the media branch",
     "scripts/cmux-next/base-autofix-changed.sh": "fetches into a scratch `git init --bare` repository it just made",
     "scripts/ci/cmux_next_base_merge_carry.py":

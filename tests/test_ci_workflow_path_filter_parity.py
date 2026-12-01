@@ -22,10 +22,6 @@ WORKFLOWS = ROOT / ".github/workflows"
 # error, so a synced workflow cannot keep a stale exemption.
 EXEMPTIONS: dict[str, str] = {
     "web-complexity.yml": "pull requests must not self-queue the contributor-side candidate job",
-    # Pushes run only on codex/vm-api-cloud-* work branches and take backend/**
-    # whole, which contains each backend path the pull_request list names.
-    "cmux-vm-cloud.yml": "push covers backend/** on codex/vm-api-cloud-* branches; pull requests "
-    "name the cloud-VM API files inside it",
     "cmux-next-hot-verify.yml": "push names only its own file, to register the workflow for dispatch; pull "
     "requests name the paths a no-build look can apply (web and Rust layers)",
     # #63833: same shape as cmux-next-hot-verify.yml; the pull request run only dispatches the verify run.
@@ -35,10 +31,6 @@ EXEMPTIONS: dict[str, str] = {
     "cmux-tui-spec.yml": "pull requests start every run and the `changes` job decides from the diff "
     "(cmux-tui-spec-changed.py); the push list is the same decision made by GitHub. The pull request trigger lists "
     "only `types`, because feat-cmux-next requires `clippy (changed cmux-tui packages)` and a required check must report",
-    # #55455: the push runs only the `seed` job, which fills the R2 dependency cache from its key's inputs; the
-    # journey itself runs on pull requests, on the CLI paths it dials through.
-    "cloud-journey-pr.yml": "push seeds the R2 cargo cache from its key's inputs (Cargo.lock, rust-toolchain.toml, "
-    "cloud-journey-cargo-key.sh); pull requests run the journey on the CLI paths it exercises",
     # #56329: pull requests get the before/after receipt only for the component library; the base push takes
     # webviews/** whole (which contains each pull_request path) and the gallery's build inputs.
     "gallery-advisory.yml": "push covers webviews/** and the gallery's build inputs on feat-cmux-next; pull requests "
@@ -61,10 +53,6 @@ PUSH_ONLY_PATTERNS: dict[str, tuple[str, frozenset[str], str]] = {
         "paths", frozenset({"webviews/**"}),
         "Every web merge replays the published bundles on the base.",
     ),
-    "cloudflare-relay.yml": (
-        "paths", frozenset({"scripts/cmux-next/cloud-journey*"}),
-        "A journey change on the base retries deployment of the relay it exercises.",
-    ),
     # A nightly repair must earn this commit's Release compile before promotion
     # carries it to nightly-next, so feat-cmux-next and main pushes also start
     # cmux-next.yml for the nightly release inputs (#21144).
@@ -75,13 +63,6 @@ PUSH_ONLY_PATTERNS: dict[str, tuple[str, frozenset[str], str]] = {
         frozenset({"webviews/**"}),
         "the replay's rows move with each web publish on the base; pull requests "
         "run it only for the replay's own inputs",
-    ),
-    # relay_deploy_plan.py: journey-staging gates the deploy, so a journey fix on the base retries it (#59812).
-    "cloudflare-relay.yml": (
-        "paths",
-        frozenset({"scripts/cmux-next/cloud-journey*"}),
-        "journey-staging gates the relay deploy; a push that fixes the journey retries the deploy "
-        "(#59812), which a pull request has nothing to deploy for",
     ),
     "cmux-next.yml": (
         "paths",

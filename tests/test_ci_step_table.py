@@ -63,26 +63,6 @@ class WebTestsLandGateTest(unittest.TestCase):
         self.assertFalse([n for n in routed if n.startswith("web-tests-")])
 
 
-class VmImagePinsLandGateTest(unittest.TestCase):
-    """A change a web test reads runs that test on its landing head (vm-image-pins, land_gate). 11-28: #64653,
-    #64833 and #63946 landed with every web check skipped, and vm-image-manifest / vm-image-cmux-vm-lock went red in
-    the post-merge batch (fixed forward by #65143, #65271)."""
-
-    CULPRITS = {
-        "#64653": ["web/scripts/build-devbox-freestyle.ts", "web/scripts/devbox-image-common.ts",
-                   "web/tests/vm-devbox-rebake.test.ts"],
-        "#64833": ["cmux-tui/crates/cmux-host/src/linux/mod.rs", "web/services/vms/images/devbox/cmux-devbox-boot",
-                   "web/tests/vm-devbox-identity.test.ts"],
-        "#63946": ["cmux-tui/crates/cmux-rd-host/Cargo.toml"],
-    }
-
-    def test_each_culprit_routes_it_on_its_landing_head(self) -> None:
-        t = ci_steps.load()
-        for pr, paths in self.CULPRITS.items():
-            with self.subTest(pr=pr):
-                self.assertIn("vm-image-pins", ci_steps.nightly_gate_steps(t, paths, ["linux"]))
-
-
 class GuardStepsReachedTest(unittest.TestCase):
     """A workflow or guard-script change runs the ci-guards.yml steps it reaches on its landing head
     (guard-steps-reached, land_gate). 11-28: #63625, #63940, #64168 and #64245 merged green with every
@@ -1688,7 +1668,7 @@ class SetupTest(unittest.TestCase):
     def test_the_tables_tool_steps_are_push_tier_and_the_workflow_runs_the_pr_tier(self) -> None:
         # web-tests-affected (cmux#63314) is the one pull request tier step with a tool: it runs only the web tests a
         # change reaches, so it exists for the pull request tier; a push runs every web test in the push-tier shards.
-        pr_tier_tool_steps = {"web-tests-affected", "memory-per-item", "vm-image-pins", "api-compat-surface"}  # #62594: the per-PR memory A/B; vm-image-pins: a land_gate (cmux#65143); api-compat-surface: the snapshot check on the PR that changes the schema (cmux#66085)
+        pr_tier_tool_steps = {"web-tests-affected", "api-compat-surface"}  # api-compat-surface: the snapshot check on the PR that changes the schema (cmux#66085)
         for step in ci_steps.load().steps.values():
             if step.job == "linux" and step.needs:
                 self.assertEqual(step.tier, "pr" if step.name in pr_tier_tool_steps else "push", step.name)
@@ -2348,9 +2328,8 @@ class PipelineTest(unittest.TestCase):
         # These keep their push, dispatch or post-merge runs; a pull request runs them as steps of the table.
         moved = {"labels-sync.yml": "labels-manifest",
                  "cmux-next-shim-cpp.yml": "shim-cpp", "cmux-next-chromium-currency.yml": "chromium-currency",
-                 "swift-acpmux-protocol.yml": "swift-acpmux-protocol",
                  "app-platform.yml": "app-platform", "ci-artifact-transport.yml": "ci-artifact-transport",
-                 "cloud-vm-image-lock.yml": "cloud-vm-image-lock", "mux.yml": "mux",
+                 "mux.yml": "mux",
                  "automation-bench.yml": "automation-bench",
                  "repair-nightly-appcast-content-types.yml": "repair-nightly-appcast",
                  "cmux-next-remote-daemon.yml": "remote-daemon-packaging",
@@ -2372,10 +2351,8 @@ class PipelineTest(unittest.TestCase):
         # These keep their pull requests into other bases; each moved job skips only feat-cmux-next's.
         # The land tier (tests/test_head_tier.py) wraps it: the condition, then the land condition and label guard.
         for name, job, step in (("cmux-vm-clients.yml", "sdk", "cmux-vm-sdk"),
-                                ("cmux-vm-clients.yml", "rust", "cmux-vm-clients-rust"),
                                 ("cmux-next-crash-class.yml", "crash-class", "cmux-next-crash-class"),
-                                ("cmux-cloud-cli.yml", "test", "cmux-cloud-cli"),
-                                ("cmux-vm-cloud.yml", "check", "cmux-vm-cloud")):
+                                ("cmux-cloud-cli.yml", "test", "cmux-cloud-cli")):
             with self.subTest(workflow=name, job=job):
                 wf = yaml.safe_load((ROOT / ".github/workflows" / name).read_text())
                 self.assertIn("pull_request", wf.get("on", wf.get(True)))
@@ -2390,7 +2367,7 @@ class PipelineTest(unittest.TestCase):
                 self.assertEqual(set(steps[step].inputs) - {".github/workflows/" + name},
                                  set(on["pull_request"]["paths"]) - {".github/workflows/" + name})
         # The cargo steps run alone, so their compile does not raise the shared wave bound.
-        for step in ("cmux-vm-clients-rust", "cmux-cloud-cli", "app-store-shelf"):
+        for step in ("cmux-cloud-cli", "app-store-shelf"):
             with self.subTest(step=step):
                 self.assertTrue(steps[step].alone)
                 self.assertIn("rust", steps[step].needs)
@@ -2664,11 +2641,11 @@ class PipelineTest(unittest.TestCase):
         # on the linux job's PATH, and the runner image is not assumed to hold either.
         table = ci_steps.load()
         self.assertEqual(sorted(table.tools), ["bun", "go", "node", "rust", "valgrind", "zig", "zlib"])
-        wants_bun = {"app-platform", "mux", "automation-bench", "cloud-vm-image-lock", "cmux-vm-sdk", "web-complexity",
+        wants_bun = {"app-platform", "mux", "automation-bench", "cmux-vm-sdk", "web-complexity",
                      "web-typecheck", "webviews-typecheck", "web-lint-hook-tests", "diff-sidecar-check", "web-tests-1", "web-tests-2", "web-tests-3",
-                     "web-tests-4", "web-tests-affected", "vm-image-pins", "web-production-build", "cmux-vm-cloud", "webviews-checks"}
+                     "web-tests-4", "web-tests-affected", "web-production-build", "webviews-checks"}
         wants_node = {"ci-artifact-worker", "fleet-artifact-cdn-test", "page-strings", "web-complexity",
-                      "webviews-typecheck", "web-lint-hook-tests", "cmux-vm-cloud", "webviews-checks"}
+                      "webviews-typecheck", "web-lint-hook-tests", "webviews-checks"}
         self.assertEqual(table.steps["remote-daemon-packaging"].needs, ("go",))
         for name, step in table.steps.items():
             if step.job != "linux":
@@ -3146,7 +3123,7 @@ class WebBrowserStepsTest(unittest.TestCase):
     """The web-browser job's steps: ci-web.yml's browser jobs on a feat-cmux-next pull request, routed by their
     web subarea (web_subareas.py), which their globs cover and their first line narrows."""
 
-    STEPS = {"web-instant-navigation": "instant", "agent-pane-real-acpmux": "agent_pane"}
+    STEPS = {"web-instant-navigation": "instant"}
 
     def test_their_globs_cover_the_subarea(self) -> None:
         import web_subareas
@@ -3154,14 +3131,8 @@ class WebBrowserStepsTest(unittest.TestCase):
         steps = ci_steps.load().steps
         samples = {
             "instant": sorted(web_subareas.INSTANT_EXACT) + [p + "x.ts" for p in web_subareas.INSTANT_PREFIXES],
-            "agent_pane": sorted(web_subareas.AGENT_PANE_EXACT) + sorted(web_subareas.REACT_EXACT)
-            + [p + "x.ts" for p in web_subareas.AGENT_PANE_PREFIXES + web_subareas.REACT_PREFIXES]
-            + ["schemas/settings/x.json", "release-notes/next/highlights/x.md", "web/data/model-catalog/snapshot.json"],
         }
-        # chat_flow is agent_pane less the acpmux build (web_subareas.classify_paths); the loop skips what it leaves out.
-        samples["chat_flow"] = samples["agent_pane"] + [p + "x.sh" for p in web_subareas.CHAT_FLOW_PREFIXES]
-        # chat-flow-shift-budget is not a ci-web.yml job, but its globs cover its subarea the same way.
-        for name, subarea in {**self.STEPS, "chat-flow-shift-budget": "chat_flow"}.items():
+        for name, subarea in self.STEPS.items():
             self.assertEqual(steps[name].job, "web-browser")
             for path in samples[subarea] + sorted(web_subareas.ALL_SUBAREA_INPUTS):
                 if not getattr(web_subareas.classify_paths([path], ROOT), subarea):
@@ -3187,42 +3158,9 @@ class WebBrowserStepsTest(unittest.TestCase):
 
         self.assertEqual(has("instant", ["web/app/page.tsx"]), 0)
         self.assertEqual(has("instant", ["webviews/src/a.ts"]), 1)
-        self.assertEqual(has("agent_pane", ["cmux-tui/crates/acpmux/src/lib.rs"]), 0)
-        # A standalone webview test other than the two is not the pane's input.
-        self.assertEqual(has("agent_pane", ["webviews/test/other.test.ts"]), 1)
-        self.assertEqual(has("agent_pane", None), 0)
-        self.assertEqual(has("agent_pane", []), 0)
+        self.assertEqual(has("instant", None), 0)
+        self.assertEqual(has("instant", []), 0)
         self.assertNotEqual(has("no_such", ["web/a.ts"]), 0)
-
-    def test_the_real_daemon_lane_routes_on_acpmux_build_inputs_only(self) -> None:
-        """agent-pane-real-acpmux builds acpmux: a crate outside its build skips it, and chat-flow-shift-budget (the
-        stand-in daemon, no Rust build) skips every cmux-tui/ change."""
-        import web_subareas
-
-        built = web_subareas.acpmux_build_crates(str(ROOT))
-        self.assertIsNotNone(built)
-        self.assertLessEqual({"acpmux", "acpmux-core", "cmux-browser-host"}, built)
-        crates = sorted(p.name for p in (ROOT / "cmux-tui" / "crates").iterdir() if (p / "Cargo.toml").is_file())
-        outside = [name for name in crates if name not in built]
-        self.assertTrue(outside, "some workspace crate is outside acpmux's build")
-        for path, pane in [
-            ("cmux-tui/crates/acpmux/src/lib.rs", True),
-            ("cmux-tui/crates/acpmux-core/src/lib.rs", True),
-            ("cmux-tui/crates/cmux-browser-host/js/guide.md", True),
-            ("cmux-tui/Cargo.lock", True),
-            ("cmux-tui/crates/no-such-crate-yet/src/lib.rs", True),
-            (f"cmux-tui/crates/{outside[0]}/src/lib.rs", False),
-        ]:
-            with self.subTest(path=path):
-                areas = web_subareas.classify_paths([path], ROOT)
-                self.assertEqual(areas.agent_pane, pane)
-                self.assertFalse(areas.chat_flow)
-        areas = web_subareas.classify_paths(["webviews/src/a.ts"], ROOT)
-        self.assertTrue(areas.agent_pane and areas.chat_flow)
-        steps = ci_steps.load().steps
-        self.assertTrue(steps["chat-flow-shift-budget"].run.lstrip().startswith(
-            "python3 -I scripts/ci/web_subareas.py has chat_flow || exit 0"))
-        self.assertFalse(ci_steps.routed(steps["chat-flow-shift-budget"], ["cmux-tui/crates/acpmux/src/lib.rs"]))
 
     def test_ci_web_skips_them_only_on_a_feat_cmux_next_pull_request(self) -> None:
         wf = yaml.safe_load((ROOT / ".github/workflows/ci-web.yml").read_text())
@@ -3231,8 +3169,7 @@ class WebBrowserStepsTest(unittest.TestCase):
                 self.assertTrue(wf["jobs"][name]["if"].endswith(
                     "&& (github.event_name != 'pull_request' || github.base_ref != 'feat-cmux-next') }}"))
         status = wf["jobs"]["web-status"]["steps"][0]["run"]
-        self.assertIn('may_skip.update({"web-typecheck", "web-tests", "web-production-build", "web-instant-navigation", '
-                      '"agent-pane-real-acpmux"})', status)
+        self.assertIn('may_skip.update({"web-typecheck", "web-tests", "web-production-build", "web-instant-navigation"})', status)
 
 
 class RustToolCompileCacheTest(unittest.TestCase):

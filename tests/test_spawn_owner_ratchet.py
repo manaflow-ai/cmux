@@ -358,10 +358,11 @@ class SpawnOwnerRatchet(unittest.TestCase):
         self.assertIn(f"carries {old} -> {moved}", out)
 
     def split_daemon(self, new_rows, kept_spawns=1):
-        """daemon.rs with three unowned spawns at base, split (an explicit seam) into daemon/detached_spawn.rs,
-        daemon.rs keeping KEPT_SPAWNS of them and its own row (#63597)."""
-        old = "cmux-tui/crates/acpmux/src/daemon.rs"
-        new = "cmux-tui/crates/acpmux/src/daemon/detached_spawn.rs"
+        """identity.rs with three unowned spawns at base, split (an explicit seam in baseline_renames.py) into
+        identity/auth_database.rs, identity.rs keeping KEPT_SPAWNS of them and its own row. (#63597's seam, acpmux's
+        daemon.rs into daemon/detached_spawn.rs, was deleted with acpmux.)"""
+        old = "cmux-tui/crates/cmux-remote/src/identity.rs"
+        new = "cmux-tui/crates/cmux-remote/src/identity/auth_database.rs"
         self.git("init", "-q")
         self.baseline({old: 3})
         self.write(old, "fn f() {\n" + "    tokio::spawn(a());\n" * 3 + "}\n")

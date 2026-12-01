@@ -197,9 +197,8 @@ def main():
     _check(uploads == ["write-once cmux-tui/channels/feat-cmux-next.json"], f"the first write is write-once: {uploads}")
     channel = json.loads(after or "{}")
     _check(channel.get("key") == KEY and sorted(channel.get("binaries", {})) == [
-        "cmux-tui-acpmux-aarch64-unknown-linux-musl", "cmux-tui-acpmux-x86_64-unknown-linux-musl",
         "cmux-tui-rd-x86_64-unknown-linux-gnu"],
-        f"the pointer names the tree, its acpmux and cmux-rd binaries, and no notices: {after}")
+        f"the pointer names the tree and its cmux-rd binary, and no notices or old acpmux: {after}")
 
     # The commit's committer time rides along as "committed_at", so lane hosts can
     # take the newer of this file and the controller's marker; when git cannot
@@ -305,19 +304,16 @@ def main():
     _check(result.returncode != 0 and commit_of(after) == OLD and not uploads,
            f"a failed completion.json read is an error, not a pass: {uploads} {result.stdout}{result.stderr}")
 
-    # The Windows channel: the tree's Windows acpmux, from completion-windows.json.
-    result, after, uploads = run(channel="windows-feat-cmux-next")
-    channel = json.loads(after or "{}")
-    _check(result.returncode == 0 and channel.get("commit") == SHA and channel.get("key") == KEY
-           and channel.get("binaries") == {"cmux-tui-acpmux-x86_64-pc-windows-gnu.exe": "4" * 64},
-           f"the Windows channel names only the tree's Windows acpmux: {after} {result.stdout}{result.stderr}")
-    _check(uploads == ["write-once cmux-tui/channels/windows-feat-cmux-next.json"], f"its own object: {uploads}")
+    # The Windows channel named only the tree's Windows acpmux, which was removed: it is never pointed at,
+    # even at a tree that still lists one, and the job stays green.
+    result, after, uploads = run(pointer(OLD), channel="windows-feat-cmux-next")
+    _check(result.returncode == 0 and commit_of(after) == OLD and not uploads,
+           f"the Windows channel stays where it is: {uploads} {result.stdout}{result.stderr}")
     # A tree with no Windows build leaves the Windows channel where it is.
     result, after, uploads = run(pointer(OLD), channel="windows-feat-cmux-next", FAKE_WINDOWS="0")
     _check(result.returncode == 0 and commit_of(after) == OLD and not uploads,
            f"a tree without Windows is not pointed at: {uploads} {result.stdout}{result.stderr}")
-    # The Windows acpmux is an optional companion: a tree whose Windows build has only the daemon
-    # leaves the channel where it is, and the job stays green.
+    # A tree whose Windows build has only the daemon leaves it where it is too.
     result, after, uploads = run(pointer(OLD), channel="windows-feat-cmux-next", FAKE_WINDOWS="daemon")
     _check(result.returncode == 0 and commit_of(after) == OLD and not uploads,
            f"a Windows tree without acpmux is not pointed at: {uploads} {result.stdout}{result.stderr}")

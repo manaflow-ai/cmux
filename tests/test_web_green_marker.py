@@ -72,20 +72,11 @@ class GreenKeyTests(unittest.TestCase):
         commit(self.repo, {"Sources/a.swift": "2"}, "merge")
         self.assertNotEqual(before, self.key("react"))
 
-    def test_cmux_tui_moves_agent_key_only(self):
-        self.merge_with({"Sources/a.swift": "2"})
-        react, agent = self.key("react"), self.key("agent")
-        self.merge_with({"cmux-tui/x.rs": "2"})
-        self.assertEqual(react, self.key("react"))
-        self.assertNotEqual(agent, self.key("agent"))
-
     def test_workflow_wires_markers(self):
         text = (ROOT / ".github/workflows/ci-web.yml").read_text()
         for needle in (
             "webviews-react-green-${{ steps.scope.outputs.react_key }}",
             "webviews-react-green-${{ needs.web-subarea-scope.outputs.react_key }}",
-            "webviews-agent-green-${{ steps.scope.outputs.agent_key }}",
-            "webviews-agent-green-${{ needs.web-subarea-scope.outputs.agent_key }}",
             "react_apps: ${{ steps.reuse.outputs.react_apps }}",
         ):
             self.assertIn(needle, text)
@@ -95,7 +86,7 @@ class GreenKeyTests(unittest.TestCase):
                                     "(github.event.pull_request.base.ref != 'feat-cmux-next' || "
                                     "(github.event.action == 'labeled' && github.event.label.name == 'full-ci') || "
                                     "(vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) }}\n        continue-on-error: true\n"
-                                    "        uses: actions/cache/restore"), 2)
+                                    "        uses: actions/cache/restore"), 1)
 
 
 if __name__ == "__main__":

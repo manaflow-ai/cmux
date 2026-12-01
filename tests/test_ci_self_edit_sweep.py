@@ -26,20 +26,9 @@ import self_edit_sweep as sweep  # noqa: E402
 
 WORKFLOWS = ROOT / ".github/workflows"
 GATE = "./.github/workflows/self-edit-sweep.yml"
-# Each gated journey and the root jobs that spend its minutes.
-GATED = {
-    "cmux-next-degenerate-lab.yml": ["plan"],
-    "migrate-journey-pr.yml": ["migrate"],
-    "cloud-fork-placement.yml": ["measure"],
-    "tailnet-stable-node-move.yml": ["move"],
-    "repro-capsule-journey.yml": ["replay"],
-    "cloud-chief-start.yml": ["check"],
-    "cloud-chief-turn-proof.yml": ["proof"],
-    "runnable-link.yml": ["measure"],
-    "vm-hassle.yml": ["hassle"],
-    "zero-to-going.yml": ["measure"],
-    "executor-journey.yml": ["journey"],
-}
+# Each gated journey and the root jobs that spend its minutes. Every journey that called the gate was deleted with the
+# Cloud VM and acpmux code, so none is gated now; the rule and the gate workflow below still hold.
+GATED: dict[str, list[str]] = {}
 PATHS = [".github/workflows/vm-hassle.yml", "scripts/cmux-next/**", "crates/cmux-vm/**"]
 
 

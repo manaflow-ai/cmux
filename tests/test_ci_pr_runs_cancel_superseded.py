@@ -91,14 +91,6 @@ ALLOWED = {
     # `superseded`); a cancel would read as a red run. The batch job is never
     # cancelled. See OWN_SUPERSESSION in test_ci_required_checks_are_bounded.py.
     "cmux-next-batch.yml": "debounce runs supersede themselves; the batch is never cancelled",
-    # Opt-in measurements (a marker line in the body): a new head runs beside the one running, never cancelled
-    # (cloud-resume-matrix.yml's header), so an hour of samples on staging machines is not thrown away mid-cell.
-    "cloud-resume-matrix.yml": "opt-in resume measurement; a new head runs beside the running one, never cancelled",
-    "cloud-wake-echo.yml": "opt-in wake measurement, as cloud-resume-matrix.yml: a new head runs beside the running one",
-    # One image bake and boot per pull request (#65993): a newer push queues behind the running one, which is never
-    # cancelled, so its always() cleanup deletes the staging VM and image it made.
-    "cloud-vm-image-canary.yml": "a running bake is never cancelled, so its always() cleanup removes its staging VM and image",
-
 }
 
 # Workflows whose every job's `if:` rules out a push (synchronize) run with its repository variables unset, so a
@@ -111,7 +103,8 @@ PUSH_STARTS_NO_JOB = {
 
 # These gates must finish even when a later push does not request a measurement.
 # Exempt only the named, bounded gate; every other job must cancel per PR.
-PRESERVED_GATES = {"chat-open-perf-report.yml": {"changed": 3}}
+# workflow -> {job: max timeout-minutes}. None today; self_check() covers the rule with a fixture entry.
+PRESERVED_GATES: dict[str, dict[str, int]] = {}
 
 
 def job_groups_problem(workflow: dict, name: str, event: str) -> str | None:
@@ -763,7 +756,8 @@ def self_check() -> list[str]:
         "report": {"concurrency": {"group": "w-${{ github.event.pull_request.number || github.ref }}",
                                    "cancel-in-progress": "${{ github.event_name == 'pull_request' }}"}},
     }}
-    gate_name = "chat-open-perf-report.yml"
+    gate_name = "fixture-preserved-gate.yml"
+    PRESERVED_GATES[gate_name] = {"changed": 3}
     if workflow_problem(gate_workflow, gate_name):
         failures.append("self-check: a bounded gate beside a cancellable report must pass")
     for jobs in (
@@ -775,6 +769,7 @@ def self_check() -> list[str]:
     ):
         if workflow_problem({**gate_workflow, "jobs": jobs}, gate_name) is None:
             failures.append("self-check: preserved gates must not exempt unbounded or uncancelled jobs")
+    del PRESERVED_GATES[gate_name]
     # A pull request into feat-cmux-next and a push to it both get `w-feat-cmux-next` (#47604's first fixture,
     # `number || 'deploy'`, gave w-101 and w-deploy: no shared group, so it never failed).
     shared = {"on": {"pull_request": None, "push": None},

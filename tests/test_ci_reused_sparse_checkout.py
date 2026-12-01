@@ -34,10 +34,6 @@ STEP_NAME = "Remove a reused workspace left sparse or broken (self-hosted Linux)
 WORKFLOWS = (
     ROOT / ".github/workflows/rust-workspaces.yml",
     ROOT / ".github/workflows/cmux-next-guards.yml",
-    # cloud-vm-image-roll.yml's bake job calls this one: rolls 44741017720, 44748040694 and 44750854346 failed on
-    # "not uptodate; will not remove" and then "Module not found ../images/cmux-vm/pin-cmux-tui.ts" (2026-11-20).
-    ROOT / ".github/workflows/cloud-vm-image-bake.yml",
-    ROOT / ".github/workflows/cloud-vm-image-roll.yml",
     ROOT / ".github/workflows/cmux-next-tooling-tests-batch.yml",
 )
 CHECKOUT = re.compile(r"^actions/checkout@")

@@ -420,16 +420,13 @@ def tracked(*paths: str) -> list[str]:
                           capture_output=True, text=True).stdout.split()
 
 
-# The scripts a gallery render runs: the build's entry points, the scripts build-agent-pane-web.sh runs, and
-# the checker. What they reach through relative imports, and the files beside them they name in a string
+# The scripts a gallery render runs: the build's entry points and the checker. What they reach through relative imports, and the files beside them they name in a string
 # (broken-allowlist.json), is what a render reads from those folders; the workflow lists those files by name.
 RENDER_SCRIPTS = (
     "webviews/vite.config.ts",
     "webviews/vite.config.gallery.ts",
     "webviews/scripts/pages/gen-strings.mjs",
     "webviews/scripts/pages/split-strings.mjs",
-    "webviews/scripts/agent-pane/bundle.mjs",
-    "webviews/scripts/agent-pane/tailwind-css.mjs",
     "webviews/scripts/gallery/manifest.ts",
     "webviews/scripts/gallery/touched.ts",
     "scripts/gallery-matrix/health.ts",
@@ -491,7 +488,6 @@ class GalleryHealthPathRouting(unittest.TestCase):
             "webviews/src/gallery/frame/main.ts",
             "webviews/dev-server/galleryHost.ts",
             "webviews/scripts/gallery/touched.ts",
-            "webviews/scripts/agent-pane/bundle.mjs",
             "webviews/scripts/pages/gen-strings.mjs",
             "webviews/vite.config.gallery.ts",
             "webviews/bun.lock",
@@ -564,7 +560,7 @@ class GalleryHealthPathRouting(unittest.TestCase):
         # list keeps no file nothing reads.
         paths = routed_paths()
         reached = render_script_closure()
-        folders = ("scripts/gallery-matrix/", "webviews/scripts/agent-pane/", "webviews/scripts/pages/",
+        folders = ("scripts/gallery-matrix/", "webviews/scripts/pages/",
                    "webviews/scripts/gallery/", "webviews/scripts/lint/")
         listed = [path for path in paths if path.startswith(folders) and not path.endswith("/bun.lock")]
         self.assertTrue(listed)
@@ -753,12 +749,12 @@ class GalleryHealthTime(unittest.TestCase):
         self.assertEqual(sorted(missing), [], "add these to the Checkout step's sparse-checkout")
         self.assertFalse(in_sparse("Packages/macOS/CmuxNext/Sources/CmuxNextApp/AppDelegate.swift", patterns))
 
-        # The advisory builds both sides of a PR with its own sparse list. The base gallery, the plan
-        # (it builds the gallery to count the cases) and first-user journey also bundle these imports in
+        # The advisory builds both sides of a PR with its own sparse list. The base gallery and the plan
+        # (it builds the gallery to count the cases) also bundle these imports in
         # independent sparse checkouts: each needs every one (base red 2026-11-29: the plan lacked
         # web/services/upstreamError.ts and no shard rendered).
         for name, job in (("gallery-advisory.yml", "capture"), ("gallery-health.yml", "base-gallery"),
-                          ("gallery-health.yml", "plan"), ("first-user-journey-web.yml", "journey")):
+                          ("gallery-health.yml", "plan")):
             with self.subTest(workflow=name, job=job):
                 workflow = yaml.safe_load((WORKFLOW.parent / name).read_text(encoding="utf-8"))
                 checkout = next(s for s in workflow["jobs"][job]["steps"] if s.get("uses", "").startswith("actions/checkout@"))

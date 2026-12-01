@@ -47,8 +47,6 @@ BILLING_PATHS = (
     "web/db/schema.ts",
     "web/services/billing/doubleBilling.ts",
     "web/services/billing/apple/recheck.ts",
-    "web/services/vms/entitlements.ts",
-    "web/services/vms/planUsage.ts",
     "web/tests/admin-double-billing-route.test.ts",
     "web/tests/billing-double-subscription-db-behavior.test.ts",
     "web/tests/apple-iap-renewal-recheck.test.ts",

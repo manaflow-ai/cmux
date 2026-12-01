@@ -70,14 +70,14 @@ class Wiring(unittest.TestCase):
 class Reach(unittest.TestCase):
     def test_reach_covers_the_culprits_paths_and_not_unrelated_ones(self):
         paths = reach_mod.reach(ROOT)
-        culprits = ["cmux-tui/crates/cmux-cloud-handlers/src/wake_hint.rs",       # #65536 Hint
-                    "cmux-tui/crates/cmux-braid-path/src/race.rs",                 # #59215 RacePolicy
+        # #65536's culprit (cmux-cloud-handlers/src/wake_hint.rs) was deleted with the Cloud VM code.
+        culprits = ["cmux-tui/crates/cmux-braid-path/src/race.rs",                 # #59215 RacePolicy
                     "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/Cargo.toml",   # #56625, #60612
                     "cmux-next-ios/rust/crates/cmux-mobile-link/src/dial/mod.rs",  # #54075
                     "cmux-tui/Cargo.toml", "cmux-tui/rust-toolchain.toml",
                     "cmux-next-ios/backend/src/placement.ts"]                      # include_str! by cmux-region-pick
         self.assertEqual(reach_mod.reached(paths, culprits), culprits)
-        self.assertEqual(reach_mod.reached(paths, ["webviews/src/app.ts", "cmux-tui/crates/acpmux/src/lib.rs",
+        self.assertEqual(reach_mod.reached(paths, ["webviews/src/app.ts", "cmux-tui/crates/cmux-chief/src/lib.rs",
                                                    "Packages/macOS/CmuxNext/Package.swift"]), [])
 
     def test_a_crate_reached_through_another_crates_path_dependency(self):

@@ -159,9 +159,13 @@ def left_out(patterns: list[str], cone: bool, files: list[str]) -> tuple[bool, l
 
 
 class SparseCargoPathDepsTest(unittest.TestCase):
-    def test_workspace_reaches_outside_cmux_tui(self):
-        # The closure walk itself: cmux-tui's bin crate links workers/cmux-vm/cli by path.
-        self.assertIn("workers/cmux-vm/cli/crates/cmux-vm", workspace_packages())
+    def test_workspace_closure_finds_its_packages(self):
+        # The closure walk itself. Its one package outside cmux-tui/ (workers/cmux-vm/cli, linked by cmux-tui's bin
+        # crate) was deleted with the Cloud VM code; the walk still finds the members and each has a manifest.
+        packages = workspace_packages()
+        self.assertIn("cmux-tui/crates/cmux-tui", packages)
+        for package in packages:
+            self.assertTrue((ROOT / package / "Cargo.toml").is_file(), package)
 
     def test_every_cargo_sparse_checkout_carries_the_workspace(self):
         files = needed_files(workspace_packages())

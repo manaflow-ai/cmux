@@ -138,11 +138,6 @@ path = "tests/test_ci_change_areas.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_chat_probe_args.py"
-lane = "manual"
-reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Pins that scripts/ci/chat-probe.sh passes its prompt to acpmux after -- (a prompt like --cwd=/etc stays text); run python3 tests/test_ci_chat_probe_args.py after changing that script (under 1 s, no build)."
-
-[[test]]
 path = "tests/test_ci_check_huge_files.py"
 lane = "linux-guard"
 
@@ -170,10 +165,6 @@ lane = "linux-guard"
 path = "tests/test_ci_clippy_keep_going.py"
 lane = "manual"
 reason = "A detector, not a gate, on purpose: no workflow step runs it, so a pull request that adds a seventh multi-crate clippy gate without --keep-going is not made red for it (a new guard is Leo's call, not a lane's). Run python3 tests/test_ci_clippy_keep_going.py yourself after changing a cargo clippy command in .github/workflows or scripts/ci/cmux-tui-rust-check.sh (under 1 s, no build)."
-
-[[test]]
-path = "tests/test_ci_cloud_journey_prod_preclaim_login.py"
-lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_cloud_overflow_switch.py"
@@ -245,10 +236,6 @@ reason = "Fast gates run db_expand_contract.py on every PR; this is its own unit
 
 [[test]]
 path = "tests/test_ci_dead_label_reaper.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_ci_degenerate_lab_once_a_day.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1142,10 +1129,6 @@ lane = "manual"
 reason = "No new CI tests (Lawrence 2026-10-23; lifted 2026-11-18). Pins scripts/ci/relay_deploy_plan.py (the carrier relay deploy's ordering and migration-approval rules) on a throwaway git history; run python3 tests/test_ci_relay_deploy_plan.py yourself after changing it or cloudflare-relay.yml's plan (about 1 s, no build)."
 
 [[test]]
-path = "tests/test_ci_relay_journey_build_cache.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_ci_release_caches_trusted_writers.py"
 lane = "linux-guard"
 
@@ -1430,10 +1413,6 @@ path = "tests/test_ci_spec_checks.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_staging_journey_builds_bounded.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_ci_standalone_files.py"
 lane = "linux-guard"
 
@@ -1532,11 +1511,6 @@ lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_traced_inputs.py"
 
 [[test]]
-path = "tests/test_ci_transcript_replay_report.py"
-lane = "manual"
-reason = "Unit tests of scripts/ci/transcript_replay_report.py, the per-kind summary transcript-replay-perf-report.yml writes. Run python3 tests/test_ci_transcript_replay_report.py after changing the script (seconds, no build)."
-
-[[test]]
 path = "tests/test_ci_tree_result.py"
 lane = "linux-guard"
 
@@ -1606,10 +1580,6 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_visual_baseline.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_ci_vm_image_qcow2.py"
 lane = "linux-guard"
 
 [[test]]

@@ -253,19 +253,13 @@ class DropJob(unittest.TestCase):
         self.assertIn("--delete", step["run"])
         self.assertEqual(step["env"]["GITHUB_TOKEN"], "${{ steps.cmux-bot-token.outputs.token }}")
 
-    def test_only_the_machine_channel_points_read_a_machine_channel_artifact(self):
-        # MACHINE_CHANNEL_THIN: cmux-machine-channel.yml's two thin legs upload machine-channel-* (about 230 MB
-        # a target) for its points alone (LINUX_X86_64_FIRST); no shipped download in cmux-tui-artifacts.yml
-        # reads them.
+    def test_no_shipped_download_reads_a_machine_channel_artifact(self):
+        # MACHINE_CHANNEL_THIN: machine-channel-* (about 230 MB a target) are never a shipped input; no download in
+        # cmux-tui-artifacts.yml reads them.
         def readers(jobs):
             return [name for name, job in jobs.items() if any("machine-channel-cmux-tui" in str((s.get("with") or {}).get("pattern", ""))
                     + str((s.get("with") or {}).get("name", "")) for s in job.get("steps", []))]
         self.assertEqual(readers(artifacts_jobs()), [])
-        channel = yaml.safe_load((ROOT / ".github/workflows/cmux-machine-channel.yml").read_text())["jobs"]
-        self.assertEqual(readers(channel), ["point-x86_64", "point-linux"])
-        for leg in ("build-x86_64", "build-aarch64"):
-            self.assertEqual(channel[leg]["uses"], "./.github/workflows/cmux-tui-build-package.yml")
-
 
 class Workflow(unittest.TestCase):
     def test_only_main_prunes_and_only_on_an_explicit_opt_in(self):

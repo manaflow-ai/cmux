@@ -257,18 +257,6 @@ UNRESOLVED_NAME_EXEMPT = {
 }
 # (workflow, job) names the feat-only jobs below, which main has no copy of.
 UNRESOLVED_NAME_EXEMPT.update({
-    ("cmux-next-degenerate-lab.yml", "run"): (
-        "named by matrix.name, a lab part from the plan job, never one of the required context names; the lab "
-        "is an advisory nightly/smoke lab on the owned cmux-linux pool"
-    ),
-    ("cmux-machine-channel.yml", "build-x86_64"): (
-        "named 'build-machine-channel [ARCH lane N]', never one of the required context names; builds on the owned "
-        "cmux-linux pool"
-    ),
-    ("cmux-machine-channel.yml", "build-aarch64"): (
-        "named 'build-machine-channel [ARCH lane N]', never one of the required context names; builds on the owned "
-        "cmux-linux pool"
-    ),
 })
 # (workflow, job) -> why a job outside the required contexts still takes the trusted route.
 TRUSTED_RUNNER_EXTRA_JOBS: dict[tuple[str, str], str] = {}

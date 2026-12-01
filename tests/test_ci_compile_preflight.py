@@ -85,7 +85,6 @@ class WebTouched(unittest.TestCase):
 
     def test_a_build_script_and_the_protocol_ir_reach_it(self) -> None:
         self.assertTrue(self.touched(["scripts/cmux-next/build-web-bundles.sh"]))
-        self.assertTrue(self.touched(["cmux-tui/crates/acpmux/spec/acpmux-protocol.json"]))
 
     def test_a_change_that_reaches_no_bundle_builds_nothing(self) -> None:
         self.assertEqual(self.touched(["docs/ci/notes.md", "cmux-tui/crates/acpmux/src/lib.rs",
@@ -258,7 +257,6 @@ class NeverSkipped(unittest.TestCase):
         affects = config["affects"]
         self.assertIn("webviews/**", affects)
         self.assertIn("scripts/cmux-next/*web*", affects)
-        self.assertIn("cmux-tui/crates/acpmux/spec/acpmux-protocol.json", affects)
 
         # The conservative superset must admit every input the full checkout's key currently resolves.
         key = cp.key_module(ROOT)
@@ -275,7 +273,6 @@ class NeverSkipped(unittest.TestCase):
             return router.filters.admits("paths", config["affects"], path)
         self.assertTrue(admits("webviews/src/pages/setup-card/SetupCard.tsx"))
         self.assertTrue(admits("scripts/cmux-next/build-web-bundles.sh"))
-        self.assertTrue(admits("cmux-tui/crates/acpmux/spec/acpmux-protocol.json"))
         self.assertTrue(admits("release-notes/next/highlights/example.md"))
         self.assertTrue(admits("examples/looks/quiet/cmux-setup.json"))
         self.assertFalse(admits("docs/ci/notes.md"))

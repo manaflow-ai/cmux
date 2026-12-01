@@ -54,15 +54,14 @@ GUARDED: dict[str, tuple[str, ...]] = {
     # The land tier (tests/test_head_tier.py LAND_GATED): each runs its jobs only at the head handed to land, so
     # adding ready-to-land (or full-ci) re-runs it there; no other label starts a run.
     **{name: ("full-ci", "ready-to-land") for name in (
-        "auth-refresh-tests.yml", "backend.yml", "billing.yml", "chat-open-perf-report.yml",
-        "cloud-chief-machine.yml", "cloud-journey-pr.yml", "cloud-vm-guest-install.yml",
+        "auth-refresh-tests.yml", "backend.yml", "billing.yml",
         "cloudflare-relay.yml", "cmux-cloud-cli.yml", "cmux-next-car-guards.yml",
         "cmux-next-guards.yml", "cmux-next-hot-verify.yml",
         "cmux-next-pr-autofix.yml", "cmux-next-shell-integration.yml",
-        "cmux-vm-clients.yml", "cmux-vm-cloud.yml", "cmux-vnc.yml", "ios-e2e.yml",
+        "cmux-vm-clients.yml", "cmux-vnc.yml", "ios-e2e.yml",
         "iroh-v2.yml", "measure-swift-typecheck.yml", "relay-tls.yml", "release-rails.yml",
         "signing-keychain-macos.yml", "terminal-hang-diagnostics.yml", "test-ios.yml",
-        "rust-workspaces.yml", "cmux-tui-spec.yml", "session-move-tests.yml", "migrate-journey-pr.yml",
+        "rust-workspaces.yml", "cmux-tui-spec.yml", "session-move-tests.yml",
         "cmux-next-ios-gestures.yml", "ios-sim-screenshot-loop.yml")},
     # Heavy-at-land: its request job runs only on the labeled event that adds ready-to-land or full-ci
     # (tests/test_ci_ios_verify_auto_at_land.py).
@@ -93,8 +92,6 @@ REACTS: dict[str, str] = {
     "cmux-next-motion-golden.yml": "its job already runs only when motion-golden is the label added",
     "ios-launch-tti-hosted.yml": "labeled only; its measure job runs on a label event only when launch-tti is the "
     "label added, and any other label's run takes a concurrency group of its own",
-    "cloud-resume-matrix.yml": "its plan job runs only for the resume-matrix labels (or the body marker on a "
-    "non-label event); every other job needs plan",
 }
 
 

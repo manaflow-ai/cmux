@@ -425,12 +425,12 @@ class MacReleaseInputs(unittest.TestCase):
 
 class PullRequestTiers(unittest.TestCase):
     def test_changed_swift_suite_is_prioritized(self):
-        result = tiers([f"{PACKAGE}/Tests/CmuxNextAppTests/CloudDaemonRunTests.swift"])
-        self.assertEqual(result["swift_priority_filter"], r".*(CloudDaemonRunTests)\.")
+        result = tiers([f"{PACKAGE}/Tests/CmuxNextAppTests/LaunchCleanupTests.swift"])
+        self.assertEqual(result["swift_priority_filter"], r".*(LaunchCleanupTests)\.")
 
     def test_changed_swift_source_prioritizes_its_matching_suite(self):
-        result = tiers([f"{PACKAGE}/Sources/CmuxNextApp/CloudStartSessionAsks.swift"])
-        self.assertEqual(result["swift_priority_filter"], r".*(CloudStartSessionAsksTests)\.")
+        result = tiers([f"{PACKAGE}/Sources/CmuxNextApp/MenuIdentityHeader.swift"])
+        self.assertEqual(result["swift_priority_filter"], r".*(MenuIdentityHeaderTests)\.")
 
     def test_nested_changed_swift_suite_is_prioritized(self):
         result = tiers([f"{PACKAGE}/Sources/CmuxNextPopups/WebAuth/WebAuthCallback.swift"])
@@ -447,10 +447,6 @@ class PullRequestTiers(unittest.TestCase):
         self.assertEqual(tiers(changed)["swift_priority_filter"], "")
         at_cap = tiers(changed[:MAX_PRIORITY_SUITES])["swift_priority_filter"]
         self.assertEqual(at_cap.count("|") + 1, MAX_PRIORITY_SUITES)
-
-    def test_cloud_bring_back_stays_prioritized_for_new_cases(self):
-        result = tiers([f"{PACKAGE}/Tests/CmuxNextAppTests/CloudBringBackTests.swift"])
-        self.assertEqual(result["swift_priority_filter"], r".*(CloudBringBackTests)\.")
 
     def test_ui_pr_runs_its_own_tests_without_the_daemon(self):
         result = tiers(PR_17470)
@@ -619,7 +615,7 @@ class PullRequestTiers(unittest.TestCase):
         selected = result["swift_targets"].split()
         # The targets that ship a bundle are pinned here, so dropping one from the router
         # fails this test instead of moving the expectation with it.
-        bundles = {"CmuxNextAgentPane", "CmuxNextPages", "CmuxNextAgentActivity"}
+        bundles = {"CmuxNextPages", "CmuxNextAgentActivity"}
         self.assertEqual(set(route_module.BUNDLE_TARGETS), bundles)
         self.assertLessEqual(bundles, set(GRAPH["targets"]))
         self.assertEqual(selected, sorted(graph_readers(path)))
@@ -839,10 +835,6 @@ class PullRequestTiers(unittest.TestCase):
             self.assertTrue(_runs(line, token, "x.sh"), line)
         self.assertTrue(_runs('source "$(dirname "${BASH_SOURCE[0]}")/lib/x.sh"', "lib/x.sh", "y.sh"))
         self.assertFalse(_runs('cp "${ROOT}/scripts/x.sh" out', "scripts/x.sh", "y.sh"))
-        # Two scripts deep: reload.sh runs build-acpmux.sh, which runs or sources these.
-        self.assertIn("scripts/cmux-next/build-acpmux.sh", reads)
-        self.assertIn("scripts/ci/tailnet-go.sh", reads)
-        self.assertIn("scripts/ci/acpmux-build-features.sh", reads)
         bundle = route_module.WEBVIEW + route_module.BUNDLE_INPUTS + route_module.CHECKED_WEB_BUNDLES
         in_bundle = lambda path: any(fnmatch.fnmatch(path, p) for p in bundle)  # noqa: E731
         # ci-web's bundle --check stands in for the app compile for the web bundles' own inputs, and for what
@@ -1152,7 +1144,8 @@ class BundleInputs(unittest.TestCase):
     # waits for that load to end (#30312).
     TALKS_TO_PAGE = re.compile(r"\b(?:evaluateJavaScript|callAsyncJavaScript|waitUntilLoaded|WKUserScript)\b")
     OWN_DOCUMENT = re.compile(r'loadHTMLString|registerBundledRoot|allowFixtureRoot|AgentPageTestRoot'
-                              r'|source:\s*\.bundled\(|index\.html|\.html"|AgentPaneSource\.devURLVariable')
+                              r'|source:\s*\.bundled\(|index\.html|\.html"|AgentPaneSource\.devURLVariable'
+                              r'|CMUX_NEXT_AGENT_PANE_DEV_URL')
     OPT_IN = re.compile(r"\.enabled\(if:\s*ProcessInfo\.processInfo\.environment\[")
 
     def test_the_bundle_targets_are_the_ones_the_bundle_build_writes_into(self):
@@ -1283,10 +1276,9 @@ class FastTierRoute(unittest.TestCase):
         """#28160 and #28015: acpmux Rust and the pane's protocol types. The fast tier job builds no
         bundle, and no suite reads one (BundleInputs): the daemon tier carries them, and a running app
         takes both live (HotOnlyRoute), so no app compile runs."""
-        for changed in (["cmux-tui/crates/acpmux/src/rpc.rs", "webviews/src/agent-session/acpmux/direct.ts",
-                         "webviews/src/agent-session/acpmux/protocol/generated/methods.ts"],
-                        ["cmux-tui/crates/acpmux/src/lib.rs",
-                         "webviews/src/agent-session/acpmux/protocol/generated/types.ts"]):
+        # acpmux and the pane's generated protocol types were deleted; a live daemon crate and web source stand in.
+        for changed in (["cmux-tui/crates/cmux-tui-core/src/lib.rs", "webviews/src/App.tsx"],
+                        ["cmux-tui/crates/cmux-server/src/lib.rs", "webviews/src/pages/home-channels/Avatar.tsx"]):
             with self.subTest(changed=changed):
                 result = tiers(changed)
                 self.assertEqual(result["fast_tier"], "false")

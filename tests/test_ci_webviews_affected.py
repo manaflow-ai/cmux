@@ -193,14 +193,10 @@ class SelectTest(unittest.TestCase):
                 self.assertIn("webviews/test/tools.test.ts", selected)
 
     def test_reviewed_runtime_loads_are_not_untracked_until_edited(self) -> None:
-        reader = "webviews/src/agent-session/acpmux/frameOwners.ts"
         teardown = "webviews/test/support/domTeardown.ts"
-        for path in (reader, teardown):
-            destination = self.root / path
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            destination.write_bytes((ROOT / path).read_bytes())
-        (self.root / "webviews/test/frames.test.ts").write_text(
-            'import { browserOwnersEnv } from "../src/agent-session/acpmux/frameOwners";\n')
+        destination = self.root / teardown
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes((ROOT / teardown).read_bytes())
         (self.root / "webviews/test/settle.test.ts").write_text('import { settleReact } from "./support/domTeardown";\n')
         git(self.root, "add", "-A")
         selector = wa.Selector(self.root)
@@ -208,16 +204,11 @@ class SelectTest(unittest.TestCase):
         for changed in ("webviews/test/leaf.test.ts", "webviews/src/leaf.ts", "unrelated/tool.py"):
             with self.subTest(changed=changed):
                 selected, _ = selector.select([changed])
-                self.assertNotIn("webviews/test/frames.test.ts", selected)
                 self.assertNotIn("webviews/test/settle.test.ts", selected)
-        selected, _ = selector.select([reader])
-        self.assertIn("webviews/test/frames.test.ts", selected)  # an importer of a changed file, as any
         # An unreviewed edit fails open: every test reaching it runs on every change.
-        for path, test in ((reader, "frames"), (teardown, "settle")):
-            with self.subTest(edited=path):
-                (self.root / path).write_text((self.root / path).read_text() + '\nimport(runtimePath);\n')
-                selected, _ = wa.Selector(self.root).select(["webviews/test/other.test.ts"])
-                self.assertIn(f"webviews/test/{test}.test.ts", selected)
+        (self.root / teardown).write_text((self.root / teardown).read_text() + '\nimport(runtimePath);\n')
+        selected, _ = wa.Selector(self.root).select(["webviews/test/other.test.ts"])
+        self.assertIn("webviews/test/settle.test.ts", selected)
 
     def test_a_deleted_source_selects_the_tests_reaching_what_still_names_it(self) -> None:
         self.assertEqual(self.change("webviews/src/dead.ts", delete=True), ALWAYS)

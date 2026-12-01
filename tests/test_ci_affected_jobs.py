@@ -2,7 +2,6 @@
 everything on a push, the full-ci label, a router change or a path the graph cannot place."""
 import importlib.util
 import json
-import posixpath
 import re
 import sys
 import unittest
@@ -359,44 +358,6 @@ class ResultKeys(unittest.TestCase):
         self.assertEqual(keys(files), {})
 
 
-def built_crates(tree, root: str) -> set[str]:
-    """The crate directories `cargo test -p ROOT` (default features) builds: normal and build dependencies of every
-    crate, dev-dependencies of ROOT only, an optional one only when the depending crate's defaults turn it on.
-    Walked here, not through tested_crate_inputs, so the test does not check the router against itself."""
-    import tomllib
-    shared = tomllib.loads(tree.text(f"{verdict.WORKSPACE}/Cargo.toml")).get("workspace", {}).get("dependencies", {})
-    seen, queue = set(), [root]
-    while queue:
-        crate = queue.pop()
-        if crate in seen or not tree.is_file(f"{crate}/Cargo.toml"):
-            continue
-        seen.add(crate)
-        manifest = tomllib.loads(tree.text(f"{crate}/Cargo.toml"))
-        on = verdict._default_optional(manifest)
-        kinds = [k for k in verdict.DEPENDENCY_TABLES if crate == root or k != "dev-dependencies"]
-        tables = [manifest.get(k, {}) for k in kinds]
-        tables += [target.get(k, {}) for target in manifest.get("target", {}).values() for k in kinds]
-        for table in tables:
-            for name, spec in table.items():
-                if not isinstance(spec, dict) or (spec.get("optional") and name not in on):
-                    continue
-                if "path" in spec:
-                    queue.append(posixpath.normpath(posixpath.join(crate, spec["path"])))
-                elif spec.get("workspace") and isinstance(shared.get(name), dict) and "path" in shared[name]:
-                    queue.append(posixpath.normpath(posixpath.join(verdict.WORKSPACE, shared[name]["path"])))
-    return seen
-
-
-def built_source(source: str, built: set[str], root: str) -> bool:
-    """SOURCE is compiled by `cargo test -p ROOT`: in a built crate, and outside tests/, benches/, examples/ unless
-    it is ROOT's."""
-    owners = [crate for crate in built if crate != verdict.WORKSPACE and source.startswith(crate + "/")]
-    if not owners:
-        return False
-    crate = max(owners, key=len)
-    return crate == root or source[len(crate) + 1:].split("/", 1)[0] not in verdict.UNBUILT_TARGET_DIRS
-
-
 SKIP_IF = jobs.PR_SKIP_IF
 SKIP_WORKFLOW = f"""name: s
 on:
@@ -698,61 +659,6 @@ class TheRepository(unittest.TestCase):
                       "needs.changes.outputs.remote_web_wasm != 'false')", block)
         self.assertIn("key: ${{ needs.changes.outputs.remote_web_wasm_tree }}", block)
 
-    def test_the_acpmux_job_inputs_hold_what_the_old_scope_step_held(self):
-        # The job routes by tested_crate_inputs now. The old crate_inputs walked every crate's dev-dependencies;
-        # cargo builds only the tested crate's (cmux-wg's dev-dependency cmux-rd-core never builds for acpmux's
-        # tests). So every crate directory and named file the old walk held is still an input, unless only a crate
-        # `cargo test -p acpmux` never builds reaches it (built_crates, walked here apart from the router's code).
-        root = "cmux-tui/crates/acpmux"
-        _, all_jobs = jobs.load_map((ROOT / jobs.MAP).read_text())
-        job = next(j for j in all_jobs if j.id == "acpmux-tests")
-        with git_tree.GitTree(ROOT) as tree:
-            inputs = jobs.Graph(tree, [], all_jobs).inputs(job)
-            dirs, files = verdict.crate_inputs(ROOT, root, tree)
-            built = built_crates(tree, root)
-            sources = {source: tree.text(source, errors="replace") for source in tree.files(verdict.WORKSPACE, ".rs")}
-            namers = {path: [source for source, text in sources.items() if posixpath.basename(path) in text]
-                      for path in files}
-        for path in [*dirs, *files]:
-            if path == verdict.WORKSPACE or posixpath.basename(posixpath.dirname(path)) in verdict.UNBUILT_TARGET_DIRS:
-                continue
-            if path in dirs and path not in built:
-                continue  # reached only through a crate cargo does not build for these tests
-            if path in namers and not any(built_source(source, built, root) for source in namers[path]):
-                continue  # named only by sources cargo does not build for these tests
-            with self.subTest(path=path):
-                self.assertTrue(any(jobs.under(path, entry) or jobs.under(entry, path) for entry in inputs), path)
-
-    def test_deleting_an_acpmux_runtime_fixture_runs_the_acpmux_tests(self):
-        # The reproduced false skip on #45420: a pull request that deletes a file acpmux's tests read at run time
-        # routed acpmux-tests=false, because the head's graph no longer holds the deleted path. Each file input of
-        # the job outside cmux-tui (one per top-level directory), deleted in a head tree, must still run the job.
-        _, all_jobs = jobs.load_map((ROOT / jobs.MAP).read_text())
-        job = next(j for j in all_jobs if j.id == "acpmux-tests")
-        with git_tree.GitTree(ROOT) as base:
-            entries = base.entries()
-            outside = sorted(path for path in jobs.Graph(base, [], all_jobs).inputs(job)
-                             if not path.startswith(f"{verdict.WORKSPACE}/") and path in entries
-                             and entries[path][0] in git_tree.REGULAR)
-            sample = list({path.split("/", 1)[0]: path for path in reversed(outside)}.values())
-            self.assertTrue(sample, "acpmux-tests has no file input outside cmux-tui to delete")
-            blobs: dict[str, bytes] = {}
-
-            def read_blob(path: str, oid: str) -> bytes:
-                # Each head tree reads its blobs through the base's (one cat-file process, one missing() scan, each
-                # blob once), not a GitTree of its own per sample: that made this test 168 s of the file's 180.
-                if oid not in blobs:
-                    blobs[oid] = base._blob(path, oid)
-                return blobs[oid]
-
-            for path in sample:
-                head_entries = {p: e for p, e in entries.items() if p != path}
-                with self.subTest(path=path), git_tree.GitTree(ROOT, base.ref, entries=head_entries,
-                                                                read_blob=read_blob) as head:
-                    result = jobs.route(head, [path], map_text=(ROOT / jobs.MAP).read_text(), base_tree=base)
-                    run = {key[1]: value for key, value in result.run.items()}
-                    self.assertTrue(run["acpmux-tests"], result.lines())
-
     def test_the_remote_web_wasm_build_runs_only_on_what_it_builds(self):
         """remote-web-wasm builds cmux-remote-web for wasm32 (#54014). It ran on every cmux-tui head: 378 of its 426
         runs in 11-26 15Z..22Z (89% of its minutes) touched nothing it builds. Its crate, a crate it reaches, the
@@ -766,7 +672,7 @@ class TheRepository(unittest.TestCase):
             "scripts/ci/apt-ensure.sh": True,
             ".github/workflows/cmux-tui-spec.yml": True,
             "cmux-tui/not-in-any-package.bin": True,
-            "cmux-tui/crates/acpmux/src/lib.rs": False,
+            "cmux-tui/crates/cmux-cas/src/lib.rs": False,
             "web/app/page.tsx": False,
             "docs/notes.md": False,
         }

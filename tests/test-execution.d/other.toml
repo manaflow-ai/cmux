@@ -10,10 +10,6 @@ path = "tests/test_accounts_nightly_transport.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_acpmux_soak.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_actions_artifact_prune.py"
 lane = "linux-guard"
 
@@ -56,10 +52,6 @@ reason = "No workflow step runs it (lane derived by --write). Run it yourself: p
 
 [[test]]
 path = "tests/test_attachment_caps_guard.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_auto_journal_nightly_artifact.py"
 lane = "linux-guard"
 
 [[test]]
@@ -143,11 +135,6 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_car_guards.py"
 lane = "linux-guard"
-
-[[test]]
-path = "tests/test_cargo_groups_lead_is_critical_path.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_cargo_groups_lead_is_critical_path.py"
 
 [[test]]
 path = "tests/test_cargo_lock_local_versions.py"
@@ -679,19 +666,6 @@ path = "tests/test_mac_tiers.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_machine_channel_cargo_seed_due.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_machine_join_e2e_workflow.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_machine_vault_e2e_workflow.py"
-lane = "manual"
-reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). No step runs it (machine-vault-e2e.yml only names it in a comment); run python3 tests/test_machine_vault_e2e_workflow.py yourself after changing machine-vault-e2e.yml or scripts/cmux-next/machine-vault-e2e.ts (under 1 s, reads the files only)."
-
-[[test]]
 path = "tests/test_macos_cross_builds_have_go.py"
 lane = "linux-guard"
 
@@ -726,10 +700,6 @@ path = "tests/test_media_tag_lock.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_memory_gate.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_memory_resource_diagnostics.py"
 lane = "legacy"
 
@@ -751,14 +721,6 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_merged_before_compile.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_migrate_journey_key.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_migrate_journey_verdict.py"
 lane = "linux-guard"
 
 [[test]]
@@ -896,10 +858,6 @@ lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_perf_10x_idle_args.py"
 
 [[test]]
-path = "tests/test_pinned_files_mirror.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_playwright_system_chrome.py"
 lane = "manual"
 reason = "Static check run by the author on the fleet; kept manual under the 2026-10-23 no-new-CI rule, since lifted."
@@ -958,10 +916,6 @@ reason = "No workflow step runs it (lane derived by --write). Run it yourself: p
 path = "tests/test_privacy_hosts_from_gate.py"
 lane = "manual"
 reason = "Pins that scripts/privacy_hosts_from_gate.py drops a hand row for a host the generated table lists; in CI the same rule is enforced by test_egress_gate (doc is generated) and test_outbound_hosts (listed twice). Run python3 tests/test_privacy_hosts_from_gate.py after changing the script (under a second)."
-
-[[test]]
-path = "tests/test_proof_model_stub.py"
-lane = "linux-guard"
 
 [[test]]
 path = "tests/test_prune_nightly_release_assets.py"
@@ -1098,10 +1052,6 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_review_fabric.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_rfd0135_gates.py"
 lane = "linux-guard"
 
 [[test]]

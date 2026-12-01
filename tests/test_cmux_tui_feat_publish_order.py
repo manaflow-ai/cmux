@@ -203,8 +203,7 @@ def machine_channel_follows_an_adopted_manifest(all_jobs):
     channel jobs with them. adopt-commit-manifest wrote cmux-tui/<sha>/manifest.json at 18:07:54Z, and
     the channel stayed on the previous commit until the next build at 18:22Z. The channel moves from
     the adopted manifest too, onto the fat cmux-tui/<sha>/ names that manifest serves: a run that
-    builds nothing has no machine/ copy of its commit (only cmux-machine-channel.yml uploads one,
-    from this run's build), and updater/channel.rs allowed_urls accepts both paths."""
+    builds nothing has no machine/ copy of its commit, and updater/channel.rs allowed_urls accepts both paths."""
     channel_jobs = ("point-machine-channel",)
     feat = "refs/heads/feat-cmux-next"
 
@@ -229,50 +228,22 @@ def machine_channel_follows_an_adopted_manifest(all_jobs):
     _check("adopt-commit-manifest" in needs(job), f"point-machine-channel follows adopt-commit-manifest ({needs(job)})")
     step = next((step for step in job["steps"] if step.get("name") == "Sign and upload the channel"), {})
     script, env = step.get("run", ""), step.get("env", {})
-    point = script.split("scripts/ci/cmux-machine-channel-point.sh", 1)[0]
-    _check("cmux-tui/$GITHUB_SHA/manifest.json" in point and "--manifest" in point and "--machine-path" not in point,
-           "its payload comes from this commit's manifest, onto the fat cmux-tui/<sha>/ names (no --machine-path)")
     # The signed Linux release file signs only this run's own build artifacts: a run that built
     # nothing has none, so it signs nothing (and logs no warning for it).
     _check('[[ VERIFY_PUBLISH != success ]]' in script.replace('"', "").replace("$", ""),
            "the Linux release file is signed only by a run that built and published")
     _check(env.get("VERIFY_PUBLISH") == "${{ needs.verify-publish.result }}",
            "the step reads verify-publish's result")
-    # 2026-11-15: an adopted tree moved the channel from the thin build of its tree to the fat build of
-    # the same source, and every Cloud machine updated to identical code. The Cloud machine call keeps
-    # a channel whose commit has this commit's tree key (cmux-machine-channel-point.sh --same-tree,
-    # tests/test_cmux_machine_channel.py CloudMachinePoint); the Linux release file's call does not.
-    calls = [line.strip() for line in script.splitlines()
-             if line.strip().startswith("scripts/ci/cmux-machine-channel-point.sh")]
-    _check(calls[:1] == ['scripts/ci/cmux-machine-channel-point.sh "$dir/payload.json" "$dir" --same-tree'],
-           f"point-machine-channel keeps a channel of the same tree key ({calls[:1]})")
-    # #60636 moved the Linux release file's call into scripts/ci/linux-release-sign.sh: the step calls the
-    # Cloud machine point directly, then runs that script, whose own call never takes --same-tree.
+    # The Cloud machine call (cmux-machine-channel-point.sh --same-tree) is gone with the Cloud machine channel;
+    # #60636 moved the Linux release file's call into scripts/ci/linux-release-sign.sh, which never takes --same-tree.
     sign = Path(ROOT, "scripts/ci/linux-release-sign.sh").read_text()
     sign_calls = [line.strip() for line in sign.splitlines()
                   if line.strip().startswith("scripts/ci/cmux-machine-channel-point.sh")]
-    _check(len(calls) == 1 and "scripts/ci/linux-release-sign.sh" in script
-           and len(sign_calls) == 1 and "--same-tree" not in sign_calls[0],
-           f"only the Cloud machine call takes --same-tree ({calls}, {sign_calls})")
-    channel = yaml.safe_load(Path(ROOT, ".github/workflows/cmux-machine-channel.yml").read_text())["jobs"]
-    for name in ("point-x86_64", "point-linux"):
-        _check(not any("--same-tree" in str(step.get("run", "")) for step in channel[name]["steps"]),
-               f"cmux-machine-channel.yml's {name} moves by its new build, as before")
-    # The same-tree rule computes the tree key of the commit the channel names, so the job's checkout
-    # holds history (the full checkout's fetch-depth), not a sparse or single-commit one.
-    checkout = next(step for step in job["steps"] if str(step.get("uses", "")).startswith("actions/checkout@"))
-    _check("sparse-checkout" not in checkout.get("with", {}) and int(checkout["with"].get("fetch-depth", 1)) > 1,
-           "point-machine-channel checks out the tree key inputs with history")
-
-    # The fat URL the manifest payload names is the first of the two the updater accepts.
-    rust = Path(ROOT, "cmux-tui/crates/cmux-host/src/updater/channel.rs").read_text(encoding="utf-8")
-    _check('format!("{FILES_PREFIX}{commit}/{published_name}")' in rust
-           and 'pub const FILES_PREFIX: &str = "https://files.cmux.com/cmux-tui/";' in rust,
-           "updater/channel.rs allowed_urls accepts https://files.cmux.com/cmux-tui/<commit>/<name>")
-    payload_py = Path(ROOT, "scripts/ci/cmux-machine-channel.py").read_text(encoding="utf-8")
-    _check('FILES = "https://files.cmux.com/cmux-tui"' in payload_py
-           and "url = f\"{FILES}/{args.commit}/{'machine/' if args.machine_path else ''}{published}\"" in payload_py,
-           "cmux-machine-channel.py names <FILES>/<commit>/<name> without --machine-path")
+    calls = [line.strip() for line in script.splitlines()
+             if line.strip().startswith("scripts/ci/cmux-machine-channel-point.sh")]
+    _check(not calls and "scripts/ci/linux-release-sign.sh" in script
+           and sign_calls and not any("--same-tree" in c for c in sign_calls),
+           f"the step signs through linux-release-sign.sh alone, without --same-tree ({calls}, {sign_calls})")
 
 
 def coalesce_marks_only_a_window_without_a_tree(all_jobs):

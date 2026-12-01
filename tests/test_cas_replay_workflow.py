@@ -3,8 +3,6 @@
 
 W1 still compiles and tests the Rust crate in debug mode. B1 and U2 only need the
 release executable, so they consume the producer artifact instead of rebuilding it.
-A1 deliberately checks out feat-cmux-next and keeps its own build because it replays
-published acpmux trees rather than the workflow checkout.
 """
 from __future__ import annotations
 
@@ -32,7 +30,6 @@ CAS_PATHS = [
     "tests/test_cas_web_ota_replay.py",
     "tests/test_cas_derived_data_replay.py",
     "tests/test_cas_mac_update_replay.py",
-    "tests/test_cas_acpmux_update_replay.py",
     "tests/test_cas_replay_workflow.py",
     "tests/test_verify_cas_replay_artifact.py",
     ".github/actions/r2-artifact/download/action.yml",
@@ -75,8 +72,7 @@ class CasReplayWorkflow(unittest.TestCase):
             "tests/test_cas_web_ota_replay.py",
             "tests/test_cas_derived_data_replay.py",
             "tests/test_cas_mac_update_replay.py",
-            "tests/test_cas_acpmux_update_replay.py",
-            "tests/test_cas_replay_workflow.py",
+                    "tests/test_cas_replay_workflow.py",
             "tests/test_verify_cas_replay_artifact.py",
             ".github/actions/r2-artifact/download/action.yml",
             ".github/actions/r2-artifact/upload/action.yml",
@@ -90,7 +86,7 @@ class CasReplayWorkflow(unittest.TestCase):
             name for name, job in self.jobs.items()
             if RELEASE_BUILD in "\n".join(run_steps(job))
         ]
-        self.assertEqual(builders, ["cas_replay_build", "a1"])
+        self.assertEqual(builders, ["cas_replay_build"])
         producer = self.jobs["cas_replay_build"]
         self.assertEqual(producer["outputs"]["artifact_name"], "${{ steps.artifact_name.outputs.name }}")
         self.assertEqual(producer["outputs"]["artifact_transport"], "${{ steps.artifact-transport.outputs.transport }}")
@@ -153,12 +149,8 @@ class CasReplayWorkflow(unittest.TestCase):
             }:
                 self.assertTrue(step.get("if", "").startswith("steps.seen.outputs.cache-hit != 'true'"))
 
-    def test_w1_keeps_debug_test_and_a1_keeps_distinct_checkout(self) -> None:
+    def test_w1_keeps_debug_test(self) -> None:
         self.assertIn("cargo test -p cmux-cas --locked", "\n".join(run_steps(self.jobs["w1"])))
-        a1_checkout = next(step for step in self.jobs["a1"]["steps"] if step.get("uses", "").startswith("actions/checkout@"))
-        self.assertEqual(a1_checkout["with"]["ref"], "feat-cmux-next")
-        self.assertIn(RELEASE_BUILD, "\n".join(run_steps(self.jobs["a1"])))
-        self.assertNotIn("cas_replay_build", self.jobs["a1"].get("needs", []))
 
     def test_verifier_is_called_only_after_transport_download(self) -> None:
         for name in ("w1", "b1", "u2"):
@@ -207,16 +199,6 @@ class CasReplayWorkflow(unittest.TestCase):
         self.assertIn("steps.scope.outputs.replay == 'true'", named_step(b1, "Save the B1 marker")["if"])
         # No parent to diff against: replay rather than skip.
         self.assertEqual(self._run_scope(scope["run"], "pull_request", None), "true")
-
-    def test_a1_pull_request_replays_only_when_its_inputs_change(self) -> None:
-        a1 = self.jobs["a1"]
-        scope = named_step(a1, "Decide whether this pull request needs the A1 replay")
-        self.assertEqual((scope["id"], scope["if"]), ("prscope", "github.event_name == 'pull_request'"))
-        for step in a1["steps"]:
-            if "steps.seen.outputs.cache-hit != 'true'" in step.get("if", ""):
-                self.assertIn("steps.prscope.outputs.replay != 'false'", step["if"], step["name"])
-        for path in ("scripts/cas/acpmux_update_replay.py", "cmux-tui/crates/cmux-cas", ".github/workflows/cas-replay.yml"):
-            self.assertIn(path, scope["run"])
 
     @staticmethod
     def _run_scope(script: str, event: str, files: list[str] | None, seen: str = "") -> str:

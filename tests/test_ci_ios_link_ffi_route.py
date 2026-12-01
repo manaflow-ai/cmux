@@ -27,13 +27,13 @@ NAME = "ios-link-ffi-linux.yml"
 CRATE_DOC = "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/src/pane_filter.rs"
 BINDING = "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/CmuxMobileLinkFFI.swift"
 FFI = "cmux-next-ios/rust/crates/cmux-mobile-link-ffi"
-# cmux#65536's changed files (merged 21862b8f): only the Rust one is a crate the FFI compiles.
+# cmux#65536's changed files (merged 21862b8f): only the Rust one is a crate the FFI compiles. That crate
+# (cmux-cloud-handlers) was deleted with the Cloud VM code; cmux-cloud-wire, another cmux-tui crate the FFI compiles, stands in.
 PR_65536 = [
     "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/CloudTunables.swift",
     "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Cloud/AgentPaneCloudMachines+App.swift",
     "Packages/macOS/CmuxNext/Tests/Fixtures/default-render/native.txt",
-    "cmux-tui/crates/cmux-cloud-handlers/src/wake_hint.rs",
-    "cmux-tui/crates/cmux-cloud-handlers/src/wake_hint_tests.rs",
+    "cmux-tui/crates/cmux-cloud-wire/src/lib.rs",
     "scripts/ci/cargo_affected.py",
 ]
 
@@ -160,7 +160,7 @@ class FfiClosureCovered(unittest.TestCase):
     def test_every_path_dependency_of_the_ffi_routes_it(self) -> None:
         config = pr_router.load_manifest()[NAME]
         closure = ffi_closure()
-        self.assertIn("cmux-tui/crates/cmux-cloud-handlers", closure)
+        self.assertIn("cmux-tui/crates/cmux-cloud-wire", closure)
         missing = {}
         for crate in closure:
             probe = [f"{crate}/src/lib.rs"]

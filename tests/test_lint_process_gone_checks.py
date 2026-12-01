@@ -38,9 +38,7 @@ ALLOWED: dict = {}
 # A file that cannot load tests/process_gone.py (it runs from a scratch copy) carries a copy of these helper
 # functions instead. Their probes are the helper's, and each must match the helper's own, so a change to one fails here
 # until the other follows.
-COPIES = {
-    "cmux-tui/crates/acpmux/tests/fake_claude_auto.py": ("_state", "_exited"),
-}
+COPIES: dict = {}
 HELPER = "tests/process_gone.py"
 THIS = "tests/test_lint_process_gone_checks.py"
 

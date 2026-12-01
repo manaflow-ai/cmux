@@ -307,7 +307,7 @@ class DaemonTestsDiskFloorTests(unittest.TestCase):
 FAKE_R2 = """#!/usr/bin/env bash
 [[ "$1" == restore ]] || exit 0
 [[ "$FAKE_R2" == hit ]] || exit 0
-mkdir -p "$2/debug/.fingerprint/acpmux-r2" "$2/debug/.fingerprint/hyper-r2"
+mkdir -p "$2/debug/.fingerprint/cmux-tui-core-r2" "$2/debug/.fingerprint/hyper-r2"
 """
 
 
@@ -344,7 +344,7 @@ class TestTargetRestoreTakesTheFullTarget(unittest.TestCase):
     def test_a_third_party_only_target_gives_way_to_a_hit(self) -> None:
         result, left, siblings = self.restore(["hyper-rc"], "hit")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(left, ["acpmux-r2", "hyper-r2"], result.stdout)
+        self.assertEqual(left, ["cmux-tui-core-r2", "hyper-r2"], result.stdout)
         self.assertEqual(siblings, ["rust-toolchain.toml", "target"], "the set-aside target is removed")
 
     def test_a_miss_puts_the_third_party_output_back(self) -> None:
@@ -354,15 +354,15 @@ class TestTargetRestoreTakesTheFullTarget(unittest.TestCase):
         self.assertEqual(siblings, ["rust-toolchain.toml", "target"])
 
     def test_a_workspace_build_is_kept(self) -> None:
-        result, left, _ = self.restore(["acpmux-kept", "hyper-kept"], "hit")
+        result, left, _ = self.restore(["cmux-tui-core-kept", "hyper-kept"], "hit")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(left, ["acpmux-kept", "hyper-kept"], result.stdout)
+        self.assertEqual(left, ["cmux-tui-core-kept", "hyper-kept"], result.stdout)
         self.assertIn("already holds a workspace build", result.stdout)
 
     def test_an_empty_workspace_takes_the_hit(self) -> None:
         result, left, _ = self.restore([], "hit")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(left, ["acpmux-r2", "hyper-r2"], result.stdout)
+        self.assertEqual(left, ["cmux-tui-core-r2", "hyper-r2"], result.stdout)
 
 
 if __name__ == "__main__":

@@ -168,8 +168,6 @@ ALLOWED: dict[str, str] = {
         'bounded retry: one workflow dispatch, retried after a failure on a 0/60/120/180/180 s backoff (5 tries), as app-ffi-repin.yml',
     'auto-resume-nightly-notarization.yml: Reject stale continuation before publication':
         'bounded retry: checks the continuation once per guarded attempt and stops before publication when stale',
-    'cloud-vm-dogfood.yml: Verify the public-installed cmux-tui binary':
-        'bounded retry: verifies the public-installed binary while the dogfood VM is settling, with a finite attempt cap',
     'cmux-cas-replay.yml: Replay':
         'bounded retry: replays the CAS item with a finite attempt cap while the external artifact settles',
     'cmux-next-hot-verify.yml: Dispatch one more look':

@@ -33,7 +33,6 @@ import ci_steps  # noqa: E402
 
 # step -> (package, member directory under cmux-tui/)
 STEPS = {
-    "cmux-next-acpmux": ("acpmux", "crates/acpmux"),
     "cmux-next-tui-core": ("cmux-tui-core", "crates/cmux-tui-core"),
     "cmux-next-tui": ("cmux-tui", "crates/cmux-tui"),
 }
@@ -113,7 +112,7 @@ class DaemonPrMemberSteps(unittest.TestCase):
         text = (ROOT / RUNNER).read_text(encoding="utf-8")
         self.assertIn('RUSTC_WRAPPER="$repo/scripts/ci/cargo-giant-lock.sh"', text)
         self.assertIn('CARGO_GROUPS_INNER_WRAPPER="${RUSTC_WRAPPER:-}"', text)
-        self.assertIn("acpmux cmux_tui_core cmux_tui", text)
+        self.assertIn("cmux_tui_core cmux_tui", text)
 
     def test_every_file_of_the_member_and_its_fixtures_routes_it(self) -> None:
         for name, (_, member) in STEPS.items():
@@ -128,7 +127,6 @@ class DaemonPrMemberSteps(unittest.TestCase):
                 self.assertEqual(missed, [], f"add each file's directory as `DIR/*` to [step.{name}] inputs")
 
     def test_the_fixture_scan_finds_the_known_reads(self) -> None:
-        self.assertIn("cmux-tui/persisted-formats/agent-host-record", fixtures("cmux-tui/crates/acpmux"))
         self.assertIn("cmux-tui/spec/sdk-schema.json", fixtures("cmux-tui/crates/cmux-tui-core"))
 
     def test_each_member_runs_its_part_of_the_gate(self) -> None:

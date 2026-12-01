@@ -19,9 +19,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 BUILD_LABEL = "cmux-gcp-build-jit-x64"
 SHARED = re.compile(r"cmux-fleet-linux-x64|'cmux-linux'|RUNNER_POOLS|LINUX_RUNNER")
-HEAVY = {
-    ".github/workflows/vault-e2e.yml": ("proof",),
-}
+# vault-e2e.yml (job proof) was the last entry; it was deleted with the Cloud VM code.
+HEAVY: dict[str, tuple[str, ...]] = {}
 
 
 def runs_on(text: str, job: str) -> str:
