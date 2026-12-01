@@ -523,10 +523,10 @@ fn session_new_phases_reads_known_phases_in_order() {
     let created = json!({"sessionId": "s", "_meta": {"acpmux": {"startPhasesMs":
         {"spawn": 7100, "prepare": 12, "secret": 9, "claim": "x", "rest": 3}}}});
     assert_eq!(
-        super::session_new_phases(&created),
+        session_new_phases(&created),
         vec![("prepare".to_owned(), 12), ("spawn".to_owned(), 7100), ("rest".to_owned(), 3)]
     );
-    assert!(super::session_new_phases(&json!({"sessionId": "s"})).is_empty());
+    assert!(session_new_phases(&json!({"sessionId": "s"})).is_empty());
 }
 
 /// `session_new_unshaped` names the pool rules an `unshaped` start failed, `unknown` when acpmux
