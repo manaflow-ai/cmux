@@ -431,7 +431,7 @@ launch_env_args() {  # the app's launch environment, as KEY=VALUE words
 
 # signin_export: the host's agent session as SIMCTL_CHILD_CMUX_MOBILE_STACK_REFRESH_TOKEN in this shell's environment
 # (never an argument: another user's ps can read arguments, not environments), unless the slot's launch.env names
-# its own stack (a person's production account). A pair's phone also gets its Mac to focus (pair.json).
+# a Stack project of its own (a person's production account). A pair's phone also gets its Mac to focus (pair.json).
 signin_export() {
   local tok mac
   if [[ -f "$signin_file" ]] && ! grep -q '^CMUX_MOBILE_STACK_' "$root/launch.env" 2>/dev/null; then
