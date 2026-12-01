@@ -386,10 +386,16 @@ PARTS = [
      "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "needs": "graceful-swap",
      "goal": "hot-swap-fast", "goal_rows": r"hot_swap\.mac\.[a-z_]+\.p95_ms@", "run_seconds": 2700,
      # harness: the files behind its goal rows; a fix to them gives the tip in flight's Mac to a newer tip when the
-     # part stored no goal row there (goal_harness_fixed).
+     # part stored no goal row there (goal_harness_fixed). It lists every local module the scripts import (a test
+     # checks it): tip 1b98b229 ran hot-swap 2026-11-30 21:10Z with bench_memory.py from before cmux#69079 ("the
+     # app's acpmux opened no socket within 90 s"), stored no row, and kept the Mac for 14 other parts.
      "harness": ["scripts/measure/graceful-swap-cron.py", "scripts/measure/graceful-swap-fleet.py",
                  "scripts/measure/graceful-swap-fleet.sh", "scripts/measure/graceful-swap.py",
-                 "webviews/dev-server/hotSwapTiming.ts"]},
+                 "webviews/dev-server/hotSwapTiming.ts",
+                 *[f"scripts/cmux-next/{m}" for m in (
+                     "bench_launch.py", "bench_memory.py", "chat_renderer_crash.py", "diff_tab_cells.py",
+                     "macos_libs.py", "perf-stress-session.py", "safe_log.py", "state_wait.py", "tag_teardown.py",
+                     "thread_wakes.py", "vmmap_regions.py")]]},
     # Goal infinite-tabs-flat: the app with 500 browser tabs, 200 workspaces and 100 chats, all but the front workspace
     # hibernated, over the same app empty (scripts/measure/infinite-tabs-cron.py over bench_infinite_tabs.py;
     # infinite_tabs.mac.*, report-only). NOW's infinite_tabs_memory_vs_empty_mac came only from a person's
