@@ -85,27 +85,19 @@ jobs:
           # The range a bisect walks: the first-parent merges since the last green tip.
           fetch-depth: 300
 
-      # A pool runner reuses its workspace, and a job before this one may have left core.sparseCheckout true in
-      # .git/config with its own list (the pool mirror checkout of cmux-next-fast-gates.yml). actions/checkout turns
-      # sparsity off in config.worktree and then unsets extensions.worktreeConfig, so .git/config wins again and
-      # the tree stays the other job's list: this workflow's first run (46689252883) had no ghostty-next gitlink
-      # ("pathspec 'ghostty-next' did not match any file(s) known to git").
-      - name: Make a reused workspace whole
-        timeout-minutes: 3
-        run: |
-          git config --unset-all core.sparseCheckout || true
-          git sparse-checkout disable
-          git ls-files -s -- ghostty-next | grep -q "^160000 " || { echo "::error::the checkout holds no ghostty-next gitlink"; exit 1; }
-
       - name: Read the last green tip and the culprit already named
         id: state
         timeout-minutes: 2
         continue-on-error: true
         run: |
-          good=""; culprit=""
-          if timeout 60 git fetch --no-recurse-submodules --quiet --no-tags --depth=1 origin "refs/cmux-ci/tip-compile/$GITHUB_REF_NAME" 2>/dev/null; then
-            good="$(git show FETCH_HEAD:green 2>/dev/null | head -c 40 || true)"
-            culprit="$(git show FETCH_HEAD:culprit 2>/dev/null | head -c 40 || true)"
+          # In a repository of its own, never a fetch in the workspace: the pool's git shim answers a workspace fetch
+          # that fails (the ref does not exist before the first green tip) by resetting the checkout to an empty
+          # commit, and the submodule init after it then found no ghostty-next gitlink (runs 46689252883, 46690277481).
+          good=""; culprit=""; state="$RUNNER_TEMP/tip-compile-state"
+          rm -rf "$state" && git init --quiet "$state"
+          if timeout 60 git --git-dir="$state/.git" fetch --quiet --no-tags --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "refs/cmux-ci/tip-compile/$GITHUB_REF_NAME" 2>/dev/null; then
+            good="$(git --git-dir="$state/.git" show FETCH_HEAD:green 2>/dev/null | head -c 40 || true)"
+            culprit="$(git --git-dir="$state/.git" show FETCH_HEAD:culprit 2>/dev/null | head -c 40 || true)"
           fi
           echo "last green tip: ${good:-none recorded}; culprit already named: ${culprit:-none}"
           { echo "good=$good"; echo "culprit=$culprit"; } >> "$GITHUB_OUTPUT"
