@@ -1,15 +1,11 @@
 //! A watched Claude Code chat whose conversation runs again is never left `closed`.
 //!
-//! Leo, 2026-11-22: "you can talk to the central coordinators (interim-coord, claude-sr2-coord,
-//! claude-sr2-coord-old) to know what to do. if you can't reliably communicate back and forth from
-//! the desktop app, that's a product thing we need to fix." Measured on his Mac that morning:
-//! `interim-coord` (a registered `claude --resume 6e0bad7d-...` terminal chat) listed as `closed`
-//! in `acpmux ls` for 35 hours while its process (79117) ran, its transcript grew every few
-//! seconds, and acpmux delivered into it (`bridge_delivered`, pid 79117). The chat was closed when
-//! its previous process ended (Nov 20 22:50Z); the process that resumed the conversation a day
-//! later re-registered (`register.rs`), but nothing reopened the chat, and a closed chat's watch
-//! (`watch.rs` `start_watch`) stops following the transcript. So the row said closed, `ls --live`
-//! and every tool that read it (ask-coords, `cmux agent list`) took the coordinator for gone, and
+//! A registered `claude --resume` terminal chat was listed as `closed` in `acpmux ls` for 35
+//! hours while its process ran, its transcript grew every few seconds, and acpmux delivered into
+//! it. The chat was closed when its previous process ended; the process that resumed the
+//! conversation a day later re-registered (`register.rs`), but nothing reopened the chat, and a
+//! closed chat's watch (`watch.rs` `start_watch`) stops following the transcript. So the row said
+//! closed, `ls --live` and every tool that read it (`cmux agent list`) took the chat for gone, and
 //! a delivery into it waited its full answer window for a turn the stopped watch never showed.
 //!
 //! A closed watched chat reopens (`reopened`, then `revived` in its log, and its watch starts
@@ -193,8 +189,8 @@ mod tests {
         }
     }
 
-    /// Repro (2026-11-22): interim-coord, closed when its old process ended, stayed
-    /// `closed` while `claude --resume` ran it again (pid 79117) and its transcript grew. The scan
+    /// Repro (2026-11-22): a chat closed when its old process ended stayed `closed` while
+    /// `claude --resume` ran it again and its transcript grew. The scan
     /// now reopens it; a stopped chat whose transcript did not move, or whose conversation no
     /// live process runs, stays closed.
     #[tokio::test]
@@ -234,13 +230,13 @@ mod tests {
         std::fs::write(&grown, b"{}\n{}\n").unwrap();
         let still = dir.join("still.jsonl");
         std::fs::write(&still, b"{}\n").unwrap();
-        let coord = chat("interim-coord", "6e0bad7d", &grown, 3).await;
+        let resumed = chat("resumed-chat", "6e0bad7d", &grown, 3).await;
         let stopped = chat("stopped-chat", "aaaa", &still, 3).await;
         let gone = chat("gone-chat", "bbbb", &grown, 0).await;
 
         let live = [peer(79117, "6e0bad7d"), peer(42, "aaaa")];
         assert_eq!(hub.revive_live_chats(&live), 1);
-        assert_ne!(coord.status(), SessionStatus::Closed, "its conversation went on");
+        assert_ne!(resumed.status(), SessionStatus::Closed, "its conversation went on");
         assert_eq!(stopped.status(), SessionStatus::Closed, "nothing new since its stop");
         assert_eq!(gone.status(), SessionStatus::Closed, "no live process runs it");
         assert_eq!(hub.revive_live_chats(&live), 0, "once");

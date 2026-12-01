@@ -116,7 +116,7 @@ fn a_queued_send_to_an_unreachable_registered_chat_is_not_delivered() {
     let app = errors::classify(r.as_ref().unwrap_err());
     assert_eq!(app.detail, "not_delivered");
     assert!(app.message.contains("NOT delivered") && app.message.contains("d9"), "{}", app.message);
-    let closed = json!({"status": "queued", "error": "bridge.not_running: interim-coord's app is not running it now"});
+    let closed = json!({"status": "queued", "error": "bridge.not_running: resumed-chat's app is not running it now"});
     assert!(unreached_chat("queued", &closed).is_some());
     let down = json!({"status": "queued", "error": "peer_unreachable"});
     assert_eq!(unreached_chat("queued", &down), None, "a machine that is down still queues");
