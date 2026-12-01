@@ -81,10 +81,13 @@ public struct CloudAllotmentPage {
 /// Settings → Cloud → Spending (RFD 0080 "Spend controls"), behind `cmux.cloud.spendingWrite` (default off:
 /// `defaults write … cmux.cloud.spendingWrite -bool YES`). Off or signed out, both ops refuse and the card draws
 /// nothing. The save is the person's own: the app posts `usage.cap.set` with their session; Rust words the answer.
+/// Its own Settings route (`cmux.settings.cloud.spending.`), so the app's SettingsPageProvider does not grow.
 @MainActor
-public struct CloudSpendingPage {
+public final class CloudSpendingPage: PageProvider {
     /// The defaults key of the switch; nothing sets it.
     public static let flag = "cmux.cloud.spendingWrite"
+    /// The ops this route serves: `state` and `set`.
+    public nonisolated static let prefix = "cmux.settings.cloud.spending."
     private let available: @MainActor () -> Bool
     private let save: @MainActor (_ overageUsd: Double?, _ key: String) async -> Data
 
@@ -93,6 +96,14 @@ public struct CloudSpendingPage {
     public init(available: @escaping @MainActor () -> Bool, save: @escaping @MainActor (_ overageUsd: Double?, _ key: String) async -> Data) {
         self.available = available
         self.save = save
+    }
+
+    public func call(_ op: String, params: JSONValue, context: PageCallContext) async throws -> JSONValue {
+        switch op {
+        case Self.prefix + "state": return try state()
+        case Self.prefix + "set": return try await set(params, context: context)
+        default: throw PageError.unknownOp(op)
+        }
     }
 
     /// `cmux.settings.cloud.spending.state`: `{available: true}`, or the refusal the card reads as nothing to draw.

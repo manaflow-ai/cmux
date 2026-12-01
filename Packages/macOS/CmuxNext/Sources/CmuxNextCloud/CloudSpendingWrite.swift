@@ -1,4 +1,3 @@
-import CmuxNextCloud
 public import Foundation
 
 /// Settings → Cloud → Spending's overage save (RFD 0080 "Spend controls"): cmux-api `usage.cap.set {overage_usd}` as
@@ -8,9 +7,11 @@ public import Foundation
 /// this only makes the call and hands the outcome on, as JSON: `{kind: saved, overageUsd, teamCapUsd}`,
 /// `{kind: invalid, message}` or `{kind: refused, code, message, retry}`.
 public nonisolated struct CloudSpendingWrite: Sendable {
-    let call: CloudApprovalAnswer.Call
+    /// One POST of a JSON body to the API Worker as the signed-in person; returns the reply body.
+    public typealias Call = @Sendable (_ path: String, _ body: Data) async throws -> Data
+    let call: Call
 
-    public init(call: @escaping CloudApprovalAnswer.Call) {
+    public init(call: @escaping Call) {
         self.call = call
     }
 
