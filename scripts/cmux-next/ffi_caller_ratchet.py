@@ -13,7 +13,8 @@ It fails, naming the function, when:
   - an exported function has no Swift caller and is not in the baseline (a new export, or one that lost its
     last caller);
   - a baseline entry now has a caller or is no longer exported (the list shrinks with it: rerun with
-    --update, which only removes entries).
+    --update, which only removes entries);
+  - an export the pinned app library lacks (step A, below) is not in the baseline yet: --update adds it.
 
     python3 scripts/cmux-next/ffi_caller_ratchet.py               # the working tree; exit 1 on a finding
     python3 scripts/cmux-next/ffi_caller_ratchet.py --rev HEAD    # a commit, read from git
@@ -24,9 +25,13 @@ It fails, naming the function, when:
 
 An export the app's pinned library does not have yet is not port drift: the app links the release that
 Packages/macOS/CmuxNext/app-ffi-pin.json names (cmux-app-ffi-<sha>), so no Swift can call a function that release
-lacks, and a Rust-only step A that adds a header (docs/ci/app-ffi-release.md) prints a note, not a finding. From
-the re-pin on, the pinned source exports it and it needs its Swift caller (step B) like any other. When the pin
-cannot be read (no file, no tag in its url, a source git cannot read), every export is judged as before.
+lacks, and a Rust-only step A that adds a header (docs/ci/app-ffi-release.md) is not refused for it. It records
+the debt instead: step A lists the export in the baseline (`--update` writes the line), so the re-pin that later
+brings it into the app library is never refused. A re-pin is the release bot's pull request and cannot write the
+Swift caller; when step A left no line, the re-pin went red here and the pin stayed hours behind main (#65686,
+2026-11-29: 7 exports owed step B, the app's pin 143 min behind). Step B then calls it, and the line goes with
+--update like any other. When the pin cannot be read (no file, no tag in its url, a source git cannot read), every
+export is judged as before.
 
 A Swift test target (a path under Packages with a Tests/ folder in it) is not a caller: a function only a test
 reaches is still unadopted. A name inside a string literal counts (a dlsym lookup is a real caller).
@@ -62,7 +67,8 @@ BASELINE_HEAD = (
     "# Port-drift ratchet (scripts/cmux-next/ffi_caller_ratchet.py): functions exported in\n"
     "# cmux-tui/crates/*/include/*.h with no caller in Packages/**/*.swift (test targets excluded).\n"
     "# header<TAB>function. This list only shrinks: `--update` removes entries that gained a caller.\n"
-    "# Never add a line: a new export ships with its Swift caller.\n"
+    "# Never add a line by hand: a new export ships with its Swift caller. The one exception, which --update\n"
+    "# writes: an export the pinned app library lacks yet (step A), so its re-pin is never refused.\n"
 )
 
 C_BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.S)
@@ -79,6 +85,10 @@ class Tree:
 
     def __init__(self, repo: Path, rev: str | None):
         self.repo, self.rev = repo, rev
+        # path -> blob id, from files()' listing: read() asks cat-file by id. Asked `<rev>:<path>`, git resolves each
+        # path from the root tree again, about 4 ms a file on a Linux workstation's cmux mirror (2026-11-21: this check's two
+        # passes over every Packages Swift file took 118 s of a merge push's pre-push gate).
+        self.ids: dict[str, str] = {}
 
     def git(self, *args: str) -> bytes:
         result = subprocess.run(["git", "-C", str(self.repo), *args], capture_output=True)
@@ -93,8 +103,18 @@ class Tree:
             if base.is_file():
                 return [prefix]
             return sorted(p.relative_to(self.repo).as_posix() for p in base.rglob("*") if p.is_file())
-        out = self.git("ls-tree", "-r", "-z", "--name-only", self.rev, "--", prefix)
-        return sorted(name for name in out.decode("utf-8", "surrogateescape").split("\0") if name)
+        out = self.git("ls-tree", "-r", "-z", self.rev, "--", prefix)
+        names = []
+        for entry in out.split(b"\0"):
+            meta, _, name = entry.partition(b"\t")
+            fields = meta.split()
+            if len(fields) != 3 or not name:
+                continue
+            path = name.decode("utf-8", "surrogateescape")
+            names.append(path)
+            if fields[1] == b"blob":
+                self.ids[path] = fields[2].decode()
+        return sorted(names)
 
     def read(self, paths: list[str]) -> dict[str, str]:
         """path -> text; a missing path is left out."""
@@ -109,7 +129,7 @@ class Tree:
             return {}
         # Through a file, never a pipe: a big answer over a pipe can deadlock (arch_counts.py, check-ui-font.py).
         with tempfile.TemporaryFile() as stdin:
-            stdin.write("".join(f"{self.rev}:{p}\n" for p in paths).encode())
+            stdin.write("".join(f"{self.ids.get(p) or f'{self.rev}:{p}'}\n" for p in paths).encode())
             stdin.seek(0)
             result = subprocess.run(["git", "-C", str(self.repo), "cat-file", "--batch"], stdin=stdin,
                                     capture_output=True)
@@ -122,7 +142,7 @@ class Tree:
             header = out[pos:end].split()
             pos = end + 1
             if len(header) < 3 or header[1] != b"blob":
-                continue  # "<rev>:<path> missing"
+                continue  # "<rev>:<path> missing" (or "<id> missing")
             size = int(header[2])
             texts[path] = out[pos:pos + size].decode("utf-8", errors="replace")
             pos += size + 1
@@ -267,14 +287,10 @@ def main(argv: list[str] | None = None) -> int:
     baseline = read_baseline(tree)
 
     unlisted = set(uncalled) - set(baseline)
-    tag_or_why, pinned = pinned_exports(tree) if unlisted else ("", None)
+    tag_or_why, pinned = pinned_exports(tree) if unlisted or args.report else ("", None)
     # Not yet in the app's library, so no Swift can call it yet: a note until the re-pin, then step B is owed.
     awaiting = sorted((n for n in unlisted if pinned is not None and n not in pinned), key=lambda n: (uncalled[n], n))
     new = sorted(unlisted - set(awaiting), key=lambda n: (uncalled[n], n))
-    for name in awaiting:
-        print(f"{NOTE}{name} ({uncalled[name]}) is not exported by the pinned app library ({tag_or_why}), so no"
-              f" Swift can call it yet; not port drift until the pin has it. Once it does, it needs its Swift caller"
-              f" (step B).")
     if new and pinned is None and tag_or_why:
         print(f"{NOTE}{tag_or_why}, so every new export is judged without the pin (one the app library lacks"
               f" still counts)")
@@ -289,29 +305,37 @@ def main(argv: list[str] | None = None) -> int:
         for header, (hit, total) in sorted(per.items()):
             print(f"{hit:4d} of {total:4d} called  {header}")
         print(f"ffi-caller-ratchet: {len(called)} of {len(exports)} exported functions have a Swift caller;"
-              f" {len(uncalled)} have none; {len(awaiting)} of those are not in the pinned app library yet")
+              f" {len(uncalled)} have none;"
+              f" {sum(pinned is not None and n not in pinned for n in uncalled)} of those are not in the pinned app"
+              f" library yet")
 
     if args.update:
         for name in new:
             print(f"ffi-caller-ratchet: {name} ({uncalled[name]}) has no Swift caller and is not in the baseline;"
                   f" --update never adds it: give it a Swift caller or drop it from the header", file=sys.stderr)
         kept = {name: header for name, header in baseline.items() if name in uncalled}
+        kept.update({name: uncalled[name] for name in awaiting})  # step A's debt, listed before its re-pin
         (tree.repo / BASELINE).write_text(baseline_text(kept), encoding="utf-8")
-        print(f"ffi-caller-ratchet: baseline {len(baseline)} -> {len(kept)} entries")
+        print(f"ffi-caller-ratchet: baseline {len(baseline)} -> {len(kept)} entries"
+              + (f" ({len(awaiting)} awaiting the pin added)" if awaiting else ""))
         return 1 if new else 0
 
     for name in new:
         print(f"ffi-caller-ratchet: {name} is exported in {uncalled[name]} and no Swift outside a test target calls"
               f" it (port drift). Fix: call it from the Swift that does this work and delete that Swift (the port's"
               f" step B), or drop it from the header if the app does not need it. Never add it to {BASELINE}.")
+    for name in awaiting:
+        print(f"ffi-caller-ratchet: {name} ({uncalled[name]}) is not exported by the pinned app library"
+              f" ({tag_or_why}) and not in the baseline, so the re-pin that brings it in would be refused (the bot"
+              f" cannot write step B). Fix: python3 {SCRIPT} --update (step B calls it and drops the line later)")
     for name in stale:
         why = "now has a Swift caller" if name in exports else "is no longer exported"
         print(f"ffi-caller-ratchet: {name} ({baseline[name]}) {why}, so its baseline line goes."
               f" Fix: python3 {SCRIPT} --update")
-    if not new and not stale and not args.report:
-        print(f"ffi-caller-ratchet: ok: {len(exports)} exported functions, {len(uncalled)} with no Swift caller:"
-              f" {len(uncalled) - len(awaiting)} in the baseline, {len(awaiting)} awaiting the pin")
-    return 1 if new or stale else 0
+    if not new and not stale and not awaiting and not args.report:
+        print(f"ffi-caller-ratchet: ok: {len(exports)} exported functions, {len(uncalled)} with no Swift caller,"
+              f" all in the baseline")
+    return 1 if new or stale or awaiting else 0
 
 
 if __name__ == "__main__":

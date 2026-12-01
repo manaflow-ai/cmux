@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextBrowserTabs
 @testable import CmuxNextApp
+@testable import CmuxNextCompat
 @testable import CmuxNextDaemon
 import Observation
 import Testing
@@ -19,6 +20,13 @@ import Testing
         withObservationTracking(read) { counter.value += 1 }
         mutate()
         return counter.value
+    }
+
+    private func slotCount(of counter: PageInstallCounter) -> Int {
+        guard let generations = Mirror(reflecting: counter).children.first(where: { $0.label == "generations" })?.value
+                as? ObservedMap<String, UInt64> else { return -1 }
+        guard let slots = Mirror(reflecting: generations).children.first(where: { $0.label == "slots" })?.value else { return -1 }
+        return Mirror(reflecting: slots).children.count
     }
 
     @Test func anotherTabsPageInstallDoesNotInvalidateAnIncognitoRow() {
@@ -78,5 +86,22 @@ import Testing
                                    url: "https://second.example", incognito: true, activate: false)
         #expect(otherTabRow.value == 0, "another tab's stored start URL invalidated this row")
         #expect(cache.incognitoDisplay(secondTab).title == "second.example")
+    }
+
+    @Test func releasedTabsDropTheirPageInstallSlots() {
+        let counter = PageInstallCounter()
+        let keys = (0..<1_000).map { "tab-\($0)" }
+        for key in keys { counter.bump([key]) }
+        #expect(slotCount(of: counter) == keys.count)
+
+        let observed = Counter()
+        withObservationTracking({ _ = counter.generation(of: keys[0]) }) {
+            observed.value += 1
+        }
+        counter.forget(keys[0])
+        #expect(observed.value == 1, "forget must invalidate a row that observed the released tab")
+
+        for key in keys.dropFirst() { counter.forget(key) }
+        #expect(slotCount(of: counter) == 0, "released tabs left page-install generation slots behind")
     }
 }

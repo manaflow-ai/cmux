@@ -57,6 +57,26 @@ fn paths(changes: &[cmux_customize::Change]) -> Vec<(&str, ChangeKind, bool)> {
 }
 
 #[test]
+fn editor_citation_profile_applies_and_rolls_back() {
+    let home = Home::new();
+    let prior = r#"{"appearance":{"density":"cozy"}}"#;
+    home.write("cmux-next.json", prior);
+    let customize = home.customize();
+    let file = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../examples/looks/claude-code/open-in-editor/profile.json");
+    let profile = customize.load_profile(file.to_str().unwrap()).unwrap();
+    customize.preview_profile(&profile, "cli", 1).unwrap();
+    assert!(customize.status().unwrap().problems.is_empty());
+    assert!(customize.apply(None, "cli", 2).unwrap().recorded);
+    let live: serde_json::Value =
+        serde_json::from_str(&home.read("cmux-next.json").unwrap()).unwrap();
+    assert_eq!(live["agentPane"]["links"]["openCitationsInEditor"], true);
+    assert_eq!(live["appearance"]["density"], "cozy");
+    customize.rollback(None, "cli", 3).unwrap();
+    assert_eq!(home.read("cmux-next.json").unwrap(), prior);
+}
+
+#[test]
 fn a_person_alone_edits_applies_and_rolls_back_and_forward() {
     let home = Home::new();
     home.write("cmux-next.json", COZY);
@@ -360,6 +380,23 @@ fn a_hostile_or_broken_profile_writes_nothing() {
     assert_eq!(home.read("cmux-next.json").unwrap(), COZY);
     assert_eq!(customize.generations().unwrap().generations.len(), 0);
     assert!(!home.config("themes").exists() && !home.config("customize").exists());
+}
+
+#[test]
+fn a_profile_applies_over_a_legacy_workspace_indicator_style() {
+    let home = Home::new();
+    home.write(
+        "cmux-next.json",
+        "{\n  \"appearance\": { \"density\": \"cozy\" },\n  \"workspaceColors\": { \"indicatorStyle\": \"solidFill\" }\n}\n",
+    );
+    let customize = home.customize();
+    let profile = profile_of("{\"appearance.density\":\"compact\"}", "{}");
+
+    customize.preview_profile(&profile, "cli", 1).unwrap();
+
+    let settings = home.read("cmux-next.json").unwrap();
+    assert!(settings.contains("\"density\": \"compact\""), "{settings}");
+    assert!(settings.contains("\"indicatorStyle\": \"solidFill\""), "{settings}");
 }
 
 const SECRET_SETTINGS: &str = "{\n  \"browser\": { \"newTabPage\": \"https://alice:credential@example.com\" },\n  \"appearance\": { \"density\": \"compact\" },\n  \"updates\": { \"channel\": \"nightly\" }\n}\n";
@@ -717,8 +754,10 @@ fn the_verbs_cost_no_more_than_the_files_they_read() {
     );
 }
 
-const CU_ON: &str = "{\n  \"appearance\": { \"density\": \"cozy\" },\n  \"computerUse\": { \"enabled\": true }\n}\n";
-const CU_OFF: &str = "{\n  \"appearance\": { \"density\": \"compact\" },\n  \"computerUse\": { \"enabled\": false }\n}\n";
+// Exercise the current protected key; the retired `enabled` spelling is
+// unknown to the schema and cannot test the restore permission boundary.
+const CU_ON: &str = "{\n  \"appearance\": { \"density\": \"cozy\" },\n  \"computerUse\": { \"mode\": \"fullAccess\" }\n}\n";
+const CU_OFF: &str = "{\n  \"appearance\": { \"density\": \"compact\" },\n  \"computerUse\": { \"mode\": \"off\" }\n}\n";
 
 /// An agent's rollback or discard never turns back on what the person
 /// turned off: it is held to the settings an agent may set, like
@@ -735,13 +774,13 @@ fn an_agent_cannot_restore_a_setting_only_the_person_can_change() {
     customize.apply(None, "cli", 2).unwrap();
 
     match customize.rollback(Some(1), "mcp", 3) {
-        Err(Error::Protected(keys)) => assert_eq!(keys, ["computerUse.enabled"]),
+        Err(Error::Protected(keys)) => assert_eq!(keys, ["computerUse.mode"]),
         other => panic!("the agent turned Computer Use back on: {other:?}"),
     }
     assert_eq!(home.read("cmux-next.json").unwrap(), CU_OFF);
     assert_eq!(customize.generations().unwrap().current, Some(2));
-    let said = Error::Protected(vec!["computerUse.enabled".to_owned()]).to_string();
-    assert!(said.contains("computerUse.enabled") && !said.contains("true"), "{said}");
+    let said = Error::Protected(vec!["computerUse.mode".to_owned()]).to_string();
+    assert!(said.contains("computerUse.mode") && !said.contains("fullAccess"), "{said}");
 
     // The same through a draft: the person turns it on again without
     // applying, then off is what a discard would restore. Going the other
@@ -952,5 +991,86 @@ fn a_mode_change_after_an_agents_turn_is_by_hand() {
     assert_eq!(
         paths(&customize.status().unwrap().changes),
         [("customize/run.sh", ChangeKind::Added, true)]
+    );
+}
+
+const LAYOUT: &str = "{\n  \"quickActions\": [{ \"id\": \"terminal\", \"mode\": \"open\" }, \"browser\", \"files\"]\n}\n";
+
+/// The agent pane's layout (the chat header's quick actions) travels in a
+/// profile like a stylesheet: saved, used as a draft, applied into a
+/// generation and rolled back.
+#[test]
+fn a_profile_carries_the_agent_pane_layout() {
+    let mine = Home::new();
+    mine.write("cmux-next.json", COZY);
+    mine.write("agent-pane/layout.json", LAYOUT);
+    let saved = mine.customize().save_profile("header", "", 2).unwrap();
+    assert_eq!(saved.files, ["agent-pane/layout.json".to_owned()], "{:?}", saved.left_out);
+
+    let theirs = Home::new();
+    theirs.write("cmux-next.json", COZY);
+    theirs.write("agent-pane/layout.json", "{ \"quickActions\": [] }\n");
+    let other = theirs.customize();
+    let profile = other.load_profile(saved.path.to_str().unwrap()).unwrap();
+    assert_eq!(profile.files["agent-pane/layout.json"], LAYOUT);
+    other.preview_profile(&profile, "cli", 10).unwrap();
+    assert_eq!(theirs.read("agent-pane/layout.json").unwrap(), LAYOUT);
+    let status = other.status().unwrap();
+    assert_eq!(paths(&status.changes), [("agent-pane/layout.json", ChangeKind::Modified, false)]);
+    assert_eq!(status.changes[0].part, Part::Styles);
+    let applied = other.apply(None, "cli", 11).unwrap();
+    assert_eq!(applied.generation.parts, [Part::Styles]);
+    // Saved again on their side, it round-trips byte for byte.
+    let again = other.save_profile("header-again", "", 12).unwrap();
+    assert_eq!(other.load_profile("header-again").unwrap().files, profile.files, "{again:?}");
+    other.rollback(None, "cli", 13).unwrap();
+    assert_eq!(theirs.read("agent-pane/layout.json").unwrap(), "{ \"quickActions\": [] }\n");
+}
+
+/// A layout the pane would drop (not JSON, JSON with comments, not an
+/// object, a hidden character) is refused whole: nothing is written, the
+/// profile's other files included. One with a credential in it stays out of
+/// a saved profile.
+#[test]
+fn a_malformed_agent_pane_layout_is_refused_whole() {
+    let home = Home::new();
+    home.write("cmux-next.json", COZY);
+    let customize = home.customize();
+    for layout in [
+        "{ \\\"quickActions\\\": [ }",
+        "{ // mine\\n \\\"quickActions\\\": [] }",
+        "[\\\"terminal\\\"]",
+        "{ \\\"quickActions\\\": [\\\"termi\u{202E}nal\\\"] }",
+    ] {
+        let profile = profile_of(
+            "{}",
+            &format!(
+                "{{\"themes/night.json\":\"{{}}\\n\",\"agent-pane/layout.json\":\"{layout}\"}}"
+            ),
+        );
+        match customize.preview_profile(&profile, "cli", 1) {
+            Err(Error::Invalid(problems)) => {
+                assert!(
+                    problems.iter().all(|problem| problem.path == "agent-pane/layout.json"),
+                    "{layout}: {problems:?}"
+                );
+            }
+            other => panic!("{layout}: {:?}", other.map(|begun| begun.baseline)),
+        }
+    }
+    assert_eq!(home.read("themes/night.json"), None);
+    assert_eq!(home.read("agent-pane/layout.json"), None);
+    assert_eq!(customize.generations().unwrap().generations.len(), 0);
+
+    home.write(
+        "agent-pane/layout.json",
+        "{\n  \"quickActions\": [\"terminal\"],\n  \"token\": \"ghp_abcdefghijklmnopqrstuvwxyz0123456789\"\n}\n",
+    );
+    let saved = customize.save_profile("leaky", "", 2).unwrap();
+    assert!(saved.files.is_empty(), "{:?}", saved.files);
+    assert!(
+        saved.left_out.join("\n").contains("agent-pane/layout.json: line 3 looks like a secret"),
+        "{:?}",
+        saved.left_out
     );
 }
