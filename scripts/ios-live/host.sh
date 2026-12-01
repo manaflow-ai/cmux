@@ -109,7 +109,7 @@ pair_tag() { local h; h="$(hostname -s | tr 'A-Z' 'a-z' | tr -c 'a-z0-9\n' '-' |
 signin_file="$base_root/signin/agent.json"
 # The Mac app's web bundles (pair-e2e, pair-up) need the host's own bun (~/.bun/bin), which a reach command's PATH
 # lacks: on aws-m4pro-7 (2026-12-01) the tagged Mac build stopped at "need bun 1.4.4 or newer" with 1.4.4 there.
-[[ -x "$HOME/.bun/bin/bun" ]] && export PATH="$HOME/.bun/bin:$PATH"
+if [[ -x "$HOME/.bun/bin/bun" ]]; then export PATH="$HOME/.bun/bin:$PATH"; fi
 
 # tui_client_env: in a cmux checkout (cwd), CMUX_TUI_CLIENT_LOCAL for reload.sh when no cmux-tui is published for this
 # tree, built here as cmux-next-pair-e2e-vm.yml does (a lane branch's tree never has a published client).
@@ -1189,6 +1189,8 @@ os.execvp("bash", ["bash"] + sys.argv[2:])' "$root/logs/reset.log" "$self" pair-
     [[ -n "$pair" && -f "$root/pair.json" ]] || die "pair $pair is not up"
     grep -q -- '"--dump"' "$src/scripts/ci/ios_grid_parity.py" 2>/dev/null \
       || die "this pair's base ($(state_get base | cut -c1-12)) has no grid dump (scripts/ci/ios_grid_parity.py --dump, after cmux#70827)"
+    # The phone may be relaunched on the Mac's terminal with its grid probe on: with the host's session, as launch does.
+    signin_export
     cd "$src" && python3 -I scripts/ci/ios_grid_parity.py --dump "$root/pair.json" ;;
   pair-status)  # pair-status: one JSON line, up or not, since when, the Mac app's pid and the phone (read-only)
     [[ -n "$pair" ]] || die "pair-status needs IOS_LIVE_PAIR"
