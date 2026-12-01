@@ -53,6 +53,12 @@ class Workflow(unittest.TestCase):
         web_bundles = "(needs.web-bundles.result == 'success' || needs.web-bundles.result == 'skipped') && "
         self.assertIn(web_bundles, self.mac["if"])
         mac_if = self.mac["if"][len("${{ "):-len(" }}")].replace(web_bundles, "", 1)
+        # The Mac compile also steps aside on a dev daily whose build-fleet release already judged it; the fleet
+        # job never runs on a dev daily (inputs.dev_daily != true below), so that clause has nothing to add there.
+        dev_daily_skip = (" && !(inputs.dev_daily == true && "
+                          "contains(fromJSON('[\"pass\",\"fail\"]'), needs.dev-release-fleet.outputs.verdict))")
+        if mac_if.endswith(dev_daily_skip):
+            mac_if = mac_if[:-len(dev_daily_skip)]
         self.assertTrue(self.fleet["if"].endswith(mac_if + " }}"))
         for part in ("inputs.dev_daily != true", "(vars.CI_SCHEME_COMPILE_FLEET || '1') != '0'",
                      "github.repository_owner == 'manaflow-ai'",

@@ -275,6 +275,8 @@ class ArchiveSource(unittest.TestCase):
             build_dirs = ("Packages", "vendor/stack-auth-swift-sdk-prerelease", "AppIcon.icon", "cmux-tui",
                           "schemas", "backend/catalog", "backend/packages", "plans/cmux-next", "skills", "mux", "samples")
             build_inputs = [f"{directory}/input" for directory in build_dirs]
+            # #43444's device-glyph generator (a package plugin's repo inputs) reads these two files.
+            build_inputs += ["scripts/cmux-next/gen-device-glyph-swift.py", "webviews/src/ui/deviceGlyphKinds.json"]
             for name in [input_file, catalog, media, "web/unrelated.bin", ".gitmodules", *build_inputs]:
                 path = seed / name
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -297,8 +299,17 @@ class ArchiveSource(unittest.TestCase):
             (mirror / "glaeda-repair-pending").touch()
             self.assertEqual(warm(), "")
             (mirror / "glaeda-repair-pending").unlink()
+            # #69216: a mirror that lacks the commit fetches its commit and trees from GitHub; when that fails too
+            # (no route here) the step fails without a directory, and continue-on-error hands the job to the
+            # cold "Checkout the commit" step.
             env["SHA"] = "1" * 40
-            self.assertEqual(warm(), "")
+            env["GH_TOKEN"] = "t0ken"
+            output.write_text("")
+            lacking = subprocess.run(["bash", "-c", kept], cwd=root, env=env, capture_output=True, text=True)
+            self.assertNotEqual(lacking.returncode, 0, lacking.stdout)
+            self.assertIn("The mirror lacks " + "1" * 40, lacking.stdout)
+            self.assertIn("could not fetch", lacking.stdout)
+            self.assertEqual(output.read_text().strip(), "")
             env["SHA"] = sha
             for mode in ("full", "sparse", "mirror"):
                 start = time.monotonic()
