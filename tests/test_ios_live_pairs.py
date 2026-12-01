@@ -49,7 +49,7 @@ class IosLivePairs(unittest.TestCase):
         self.env.update(PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}", FAKE_HOST_HOME=str(self.host_home),
                         FAKE_MIRROR_DIR=str(mirror.parent), IOS_LIVE_REPO_URL="file:///nonexistent",
                         XDG_CACHE_HOME=str(self.tmp / "cache"), IOS_LIVE_PAIRS="fakehost/1,fakehost/2",
-                        IOS_LIVE_PAIR_WAIT="0", IOS_LIVE_SUPERVISE="0")
+                        IOS_LIVE_PAIR_WAIT="0", IOS_LIVE_SUPERVISE="0", IOS_LIVE_PAIR_TAKE_DOWN="1")
         self.checkouts = {}
         for name in ("a", "b", "c"):
             d = self.tmp / f"checkout-{name}"
@@ -81,6 +81,16 @@ class IosLivePairs(unittest.TestCase):
         self.assertEqual([(p["pair"], p["up"], bool(p["holder"])) for p in listed], [(1, False, True), (2, False, True)])
         self.ok("a", "pair", "release", "--keep")
         self.assertEqual(self.take("c").stdout.strip().splitlines()[-1], "fakehost/1")
+
+    def test_a_pair_that_is_not_up_is_skipped_for_one_that_is(self) -> None:
+        # fakehost/2 is up: its pair.json names a live process (this test's own); fakehost/1 has none (building).
+        two = self.host_home / "ios-live" / "pairs" / "2"
+        two.mkdir(parents=True, exist_ok=True)
+        (two / "pair.json").write_text(json.dumps({"mac_pid": os.getpid(), "paired_at": int(time.time())}))
+        self.assertEqual(self.ok("a", "pair", "take", IOS_LIVE_PAIR_TAKE_DOWN="").splitlines()[-1], "fakehost/2")
+        none = self.take("b", IOS_LIVE_PAIR_TAKE_DOWN="")
+        self.assertNotEqual(none.returncode, 0)
+        self.assertIn("is not up", none.stderr)
 
     def test_reserved_pair_takes_only_its_person_until_idle(self) -> None:
         self.ok("a", "pair", "reserve", "fakehost/1", "aziz", "4")

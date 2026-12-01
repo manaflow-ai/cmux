@@ -1200,6 +1200,12 @@ PLIST
     # then anyone may, and NAME's next take still wins once that lease ends. Exit 3: held or reserved.
     [[ -n "$pair" ]] || die "pair-take needs IOS_LIVE_PAIR"
     owner="${1:?pair-take OWNER [MIN]}"
+    # A pair that is not up (building, or its hold failing) is skipped like a held one, so `ios-live pair` goes on to
+    # one that answers (2026-12-01: it took aws-m4pro-7/1 mid-build while two pairs were up); your own lease renews.
+    if [[ "${IOS_LIVE_PAIR_TAKE_DOWN:-}" != 1 && "$(lease show | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("owner",""))' 2>/dev/null)" != "$owner" ]] \
+      && ! bash "$self" pair-status 2>/dev/null | grep -q '"up": true'; then
+      echo "ios-live: pair $pair is not up (building or restarting; ios-live pair list)" >&2; exit 3
+    fi
     if [[ -f "$root/reserved.json" ]]; then
       python3 -I -c 'import json, os, sys, time
 r = json.load(open(sys.argv[1])); name, idle_h = r["for"], float(r.get("idle_h", 4))
