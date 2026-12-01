@@ -69,6 +69,9 @@ warnings only.
                  The NIGHTLY spawned one about 13 times a second at rest (2026-11-30), each a process and a
                  temp file, fseventsd at 92 % CPU. Host-independent, blocks; every other child started at
                  rest is listed (a warning).
+                 The same window's layout work (layout_root_layouts + pane_snapshots + workspace_applies +
+                 pane count flips, goal no-layout-work-when-nothing-changes) is reported in phases.idle.layout
+                 with its top callers: a warning when non-zero, a check under PERF_GATE_IDLE_LAYOUT_BLOCKS=1.
 
 The drag lag, the theme blend and the tab switch and new workspace timings (the app times them
 per frame) need a window that draws. On a console without a lit display (fleet minis, CI VMs)
@@ -123,6 +126,16 @@ BUDGET = {
 # Children an idle app starts per idle window, by children.launches key: none of these, ever (blocks).
 IDLE_FORBIDDEN_CHILDREN = {"cmux cloud api": 0}
 IDLE_SECONDS = float(os.environ.get("PERF_GATE_IDLE_SECONDS", "60"))
+# Layout work in the same idle window (goal no-layout-work-when-nothing-changes, cmuxterm-hq goals/): nothing changes,
+# so nothing is laid out. Reported (phases.idle.layout, with top callers) and warned while CI's number is unmeasured;
+# IDLE_LAYOUT_BLOCKS flips to a check once main reads 0.
+IDLE_LAYOUT_COUNTERS = ("layout_root_layouts", "pane_snapshots", "workspace_applies")
+IDLE_LAYOUT_BLOCKS = os.environ.get("PERF_GATE_IDLE_LAYOUT_BLOCKS") == "1"
+
+
+def pane_count_flips(changes):
+    """Pane counts that went back to a value they just left (1, 2, 1): a flicker, as `cmux app perf doctor` counts."""
+    return sum(1 for a, _b, c in zip(changes, changes[1:], changes[2:]) if a == c and a != _b)
 # Status ticks: rows the sidebar's row feed maps per tick (`row_maps`, SidebarRowFeed): its own row at most.
 STATUS_ROW_MAPS_PER_TICK = 1
 # Known breaches of a budget above: (scenario, counter) -> (the value measured today, the bead that
@@ -1123,10 +1136,12 @@ class Gate:
             return check(False, f"children.launches did not answer (an app without the launch count): {first}", "idle")
         app.settle()
         app.rpc("children.launches", {"reset": True})
+        app.counters()  # reset: the window's layout work is counted from here
         seen = ChildWatch(app.process.pid)
         seen.start()
         time.sleep(IDLE_SECONDS)  # sleep-ok: the measured idle window
         seen.stop()
+        self.idle_layout(app.counters())
         read = app.rpc("children.launches")
         if not isinstance(read, dict) or "error" in read:
             return check(False, f"children.launches did not answer after the idle window: {read}", "idle")
@@ -1141,6 +1156,29 @@ class Gate:
         others = {k: v for k, v in counted.items() if k not in IDLE_FORBIDDEN_CHILDREN}
         if others:
             warn(f"children started at rest in {IDLE_SECONDS:g} s: {others}", "idle")
+
+    def idle_layout(self, measured):
+        """Layout work in the idle window: the goal no-layout-work-when-nothing-changes's sum (root layouts + pane
+        snapshots + workspace applies + pane count flips), 0 when nothing changes; non-zero names its callers.
+        A warning until CI's idle window reads 0 on main; then IDLE_LAYOUT_BLOCKS turns it into a check."""
+        flips = pane_count_flips(measured.get("pane_count_changes") or [])
+        counts = {k: int(measured.get(k) or 0) for k in IDLE_LAYOUT_COUNTERS}
+        counts["pane_count_flips"] = flips
+        total = sum(counts.values())
+        sources = measured.get("sources") or {}
+        callers = sorted(((n, site) for site, n in sources.items() if isinstance(n, (int, float)) and n > 0),
+                         reverse=True)[:10]
+        report["phases"].setdefault("idle", {})["layout"] = {
+            "seconds": IDLE_SECONDS, "total": total, "counts": counts,
+            "top_callers": [{"site": site, "count": n} for n, site in callers]}
+        what = (f"{total} layout passes + flips in {IDLE_SECONDS:g} s idle {counts}"
+                + (f"; top callers {[f'{site} x{n}' for n, site in callers[:5]]}" if callers else ""))
+        if IDLE_LAYOUT_BLOCKS:
+            check(total == 0, what, "idle")
+        elif total:
+            warn(what, "idle")
+        else:
+            print(f"ok   [idle] {what}", flush=True)
 
     def status(self):
         app = self.app
