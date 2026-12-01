@@ -1,36 +1,39 @@
-// Jump up (design/transcript-overlays.md): companion of Jump to latest. It goes back to where the reader left
-// off (Leo, 2026-11-10: "you get jump
+// Jump up (design/transcript-overlays.md): the companion of Jump to latest. Jump to latest goes to
+// the newest message; Jump up goes back to where the reader left off (Leo, 2026-11-10: "you get jump
 // to bottom, but then jump to, like, the last thread"):
 //
-// - the "New" line, while unread;
-// - else where the view was when the reader went idle, once a full screen of new content came in below it
-//   (Leo, 2026-11-12: "it's more so, like, idle detection... when you have, like, at least
+// - the "New" line, while it is unread (the reader has a place to pick up from);
+// - else where the reader's view was when they went idle, once a full screen of new content came in
+//   below it (Leo, 2026-11-12: "it's more so, like, idle detection... when you have, like, at least
 //   one full screen of idleness, that's when it starts having that... instead of getting overwritten
 //   by some useless noise").
 //
-// The idle mark (`IdleMark`) is the reader's alone: only a hand scroll (the place a third down the view) or a
-// send (their prompt's row) starts an idle stretch. Restarts, reconnects, reloads, the view's own moves and
-// notice rows feed it only content height. Once a screen of new content lies below the place, the mark
-// pins there until the reader acts again.
+// The idle mark (`IdleMark`) is the reader's alone. Their own acts start an idle stretch where they
+// are: a scroll by hand (the place a third down the view, where a press puts it back), a send (their
+// prompt's row). Nothing else moves it: a restart, a reconnect, an app update or hot reload, the
+// view's own moves (follow, anchor corrections, Find, reveals) and notice rows feed it only content
+// height. Once a screen of new content lies below the place, the mark is set there and stays pinned
+// until the reader acts again by hand.
 //
-// Shown only while that place is off screen. A press remembers the view; a second press or Esc returns.
-// Pure: VirtualTranscript.tsx feeds it rows, offsets and acts.
+// It shows only while that place is off screen. Pressed, it remembers where the view was; a second
+// press or Esc goes back there. Pure: VirtualTranscript.tsx feeds it rows, offsets and acts.
 
-import { sentByPerson, type AcpmuxRow } from "./model";
+import type { AcpmuxRow } from "./model";
 import { trailingTimer } from "../../ui/trailingTimer";
 
-/// A place in the transcript: a row and the layout px into it.
+/// A place in the transcript: a row and how far into it, layout px.
 export type TranscriptPlace = { rowId: string; offset: number };
 
-/// Where the reader left off: where the idle stretch began, and when it was pinned.
+/// Where the reader left off: the place their idle stretch began, and when it was pinned.
 export type ManualMark = { place: TranscriptPlace; at: number; why: "idle" };
 
-/// The view when Jump up was pressed; a second press or Esc returns there.
+/// Where the view was when Jump up was pressed: a second press or Esc goes back there.
 export type JumpBack = { top: number; atLatest: boolean };
 
-/// The reader's idle stretch: its start (`read`), content height below the place (`below`, measured on first
-/// layout), newest own prompt seen (`prompt`: null for none, undefined before the first read), a send whose
-/// prompt row has not come (`sent`), and the pinned mark.
+/// The reader's idle stretch: where it began (`read`), the content height below that place
+/// (`below`, measured on the first layout after the stretch began), the reader's newest own prompt
+/// seen (`prompt`: null for none, undefined before the first read), a send whose prompt row has not
+/// come yet (`sent`), and the pinned mark.
 export type IdleMark = {
   read?: { place: TranscriptPlace; below?: number; base?: RowsBase };
   prompt?: string | null;
@@ -38,16 +41,19 @@ export type IdleMark = {
   mark?: ManualMark;
 };
 
-/// The rows below a stretch's place at first measure (`settleIdle` with `rows`): the newest ROWS_BASE_MAX with
-/// versions and drawn heights, the count below the place, and their newest row time. New content is a row
-/// newer than that time, or growth of a row whose version moved (a streaming reply). A reload's re-measure,
-/// a section folding and opening, and a redrawn older row never count.
+/// The rows below a stretch's place when it was first measured (`settleIdle` with `rows`): the newest
+/// ROWS_BASE_MAX of them with their versions and drawn heights, how many rows were below the place,
+/// and the newest row time among them. Against it, new content is a row newer than that time (one
+/// that came in since), and the growth of a row whose version moved (a reply streaming on). A row
+/// measuring to its drawn height (a reload), a section folding and opening (its rows come back with
+/// their old times and versions) and a redrawn older row never count.
 export type RowsBase = {
   rows: Map<string, { version: number; height: number }>;
   after: number;
   newest: number;
 };
-/// Most rows the base holds; bounds lookups per render for a reader idle far up a long chat.
+/// The most rows below the place the base holds; the measure reads at most this many past the ones
+/// that came since, so a reader idle far up a long chat costs a bounded number of lookups a render.
 export const ROWS_BASE_MAX = 200;
 type IdleRow = { id: string; version: number; at: number };
 
@@ -62,7 +68,7 @@ function rowsBase(rows: readonly IdleRow[], placeIndex: number, heightAt: (index
   return base;
 }
 
-/// New content after `placeIndex` since `base`, px (`RowsBase`).
+/// The new content after `placeIndex` since `base`, px (`RowsBase`).
 function grownSince(
   base: RowsBase,
   rows: readonly IdleRow[],
@@ -82,14 +88,16 @@ function grownSince(
   return grown;
 }
 
-/// The reader scrolled by hand to `place`: a new stretch starts there and the pinned mark goes.
+/// The reader scrolled by hand to `place`: a new idle stretch starts there, and the pinned mark goes.
 export function readerScrolled(state: IdleMark, place: TranscriptPlace | undefined): IdleMark {
   return { ...(place ? { read: { place } } : {}), ...(state.prompt !== undefined ? { prompt: state.prompt } : {}) };
 }
 
-/// The reader sent a prompt: the pinned mark goes and a stretch starts at the prompt's row once it comes.
-/// Only this counts: a prompt a reconnect draws or a rebuild renames is no act of the reader's. If the row
-/// lands in the same commit (`newest`, drawn within `SENT_ROW_MS` of `now`), it starts there at once.
+/// The reader sent a prompt: the pinned mark goes, and a stretch starts at the prompt's row once it
+/// comes. Only this makes a new own prompt a start: one a reconnect draws (a prompt an earlier
+/// connection lost) or a rebuild renames is no act of the reader's. The prompt's row can land in the
+/// same commit as the send (`newest`, already noted, drawn within `SENT_ROW_MS` of `now`): the
+/// stretch starts there at once.
 export const SENT_ROW_MS = 5_000;
 export function readerSent(state: IdleMark, newest: { id: string; at: number } | undefined, now: number): IdleMark {
   if (newest && newest.id === state.prompt && Math.abs(now - newest.at) <= SENT_ROW_MS)
@@ -97,12 +105,12 @@ export function readerSent(state: IdleMark, newest: { id: string; at: number } |
   return { ...(state.prompt !== undefined ? { prompt: state.prompt } : {}), sent: true };
 }
 
-/// What the transcript shows now: a place row's layout top (undefined if not loaded), total content height,
-/// view height, the reader's newest own prompt.
+/// What the transcript shows now: where a place's row lays out (undefined while it is not loaded),
+/// the whole content height, the view's height, the reader's newest own prompt.
 export type IdleLayout = {
   topOf: (place: TranscriptPlace) => number | undefined;
-  /// Optional rows, drawn heights and the place's row: with them new content is told from rows measuring or
-  /// folding (`RowsBase`); without, it is content height growth.
+  /// The rows, their drawn heights and the place's row, when the caller has them: new content is then
+  /// told from rows measuring or folding (`RowsBase`). Without them it is the content height's growth.
   rows?: readonly IdleRow[];
   heightAt?: (index: number) => number;
   indexOf?: (place: TranscriptPlace) => number;
@@ -112,11 +120,13 @@ export type IdleLayout = {
   now: number;
 };
 
-/// The idle stretch read against the layout. A new own prompt after a send (`readerSent`) starts it at its
-/// row; other new prompts are only noted. The first read (a load) notes the newest prompt, starting there
-/// only if nothing was kept. A full view height of new content below the place pins the mark there,
-/// measured from the place, not the last row (a running turn's live line stays last). Rows paging in above,
-/// or measuring to drawn heights, move place and total alike, so never count. Returns `state` if unchanged.
+/// The idle stretch read against the layout. A new own prompt after a send (`readerSent`) starts the
+/// stretch at its row; any other new prompt is only noted. The first read (a load) only notes the
+/// newest prompt, and starts there only when nothing was kept. A full view height of new content
+/// below the stretch's place pins the mark there. It is measured from the place, not from the last
+/// row: while a turn runs its live line stays last and every row lands above it. Rows paging in
+/// above the place, or rows above measuring to their drawn heights, move the place and the total
+/// alike, so they never count. Returns `state` itself when nothing changed.
 export function settleIdle(state: IdleMark, layout: IdleLayout): IdleMark {
   let next = state;
   const prompt = layout.lastPrompt ?? null;
@@ -140,13 +150,14 @@ export function settleIdle(state: IdleMark, layout: IdleLayout): IdleMark {
     return { ...next, mark: { place: read.place, at: layout.now, why: "idle" } };
   }
   const below = layout.totalHeight - top;
-  // First layout measures the start; content that went (fold, shorter measure, live line gone) lowers it.
+  // The first layout measures the stretch's start; content that went (a row folded, an estimate
+  // measured shorter, the live line gone at a turn's end) lowers it, so only new content counts.
   if (read.below === undefined || below < read.below) return { ...next, read: { ...read, below } };
   if (below - read.below < layout.viewHeight) return next;
   return { ...next, mark: { place: next.read.place, at: layout.now, why: "idle" } };
 }
 
-/// Where Jump up goes: the unread line (`sinceRowId`) first, else the pinned idle mark.
+/// Where Jump up goes: the unread line first (`sinceRowId`, while unread), else the pinned idle mark.
 export function jumpUpTarget(
   sinceRowId: string | undefined,
   mark: ManualMark | undefined,
@@ -155,8 +166,10 @@ export function jumpUpTarget(
   return mark?.place;
 }
 
-/// What a chat keeps across a reload: the place and pinned mark. Not the measured height (the reload's own
-/// layout is measured afresh, never pinning by itself), nor the prompt seen (prompts present on load are no send).
+/// What a chat keeps of its idle stretch across a reload (an app update, a hot reload, a restart):
+/// the place and the pinned mark, never the height measured, so the reload's own layout (estimated
+/// rows, pages landing) is measured afresh and never pins a mark by itself, nor the prompt seen, so
+/// the prompts already there on load are no send.
 export function keptIdle(state: IdleMark): IdleMark {
   return {
     ...(state.read ? { read: { place: state.read.place } } : {}),
@@ -198,7 +211,8 @@ export function loadIdle(store: IdleStore | undefined, sessionId: string | undef
   };
 }
 
-/// Keeps chat `sessionId`'s stretch (`keptIdle`) for its next load; missing or full storage keeps nothing.
+/// Keeps chat `sessionId`'s idle stretch (`keptIdle`) for its next load; storage that is missing or
+/// full keeps nothing.
 export function keepIdle(store: IdleStore | undefined, sessionId: string | undefined, state: IdleMark): void {
   if (!sessionId || !store) return;
   const kept = keptIdle(state);
@@ -212,52 +226,59 @@ export function keepIdle(store: IdleStore | undefined, sessionId: string | undef
   }
 }
 
-/// Whether a place at `top` lies outside `[viewTop, viewTop + viewHeight)`, with `margin` px at the edges
-/// counted off screen (header and dock cover them).
+/// Whether a place at `top` (layout px) lies outside the view `[viewTop, viewTop + viewHeight)`,
+/// with `margin` px of the view's edges counted as off screen (the header and the dock cover them).
 export function placeOffScreen(top: number | undefined, viewTop: number, viewHeight: number, margin = 0): boolean {
   if (top === undefined || !Number.isFinite(top)) return false;
   return top < viewTop + margin || top > viewTop + viewHeight - margin;
 }
 
-/// What the reader sees, in layout px (VirtualTranscript.tsx): `shownTop` is the layout offset at the view's
-/// top (scroll offset less `lift`); rows draw `threadTop` under their layout tops, below a floating tab row's
-/// `topInset`. The view is `height` tall; the composer dock covers its last `dockSpace`.
+/// What the reader sees of the rows, in their layout px (VirtualTranscript.tsx): `shownTop` is the
+/// layout offset at the view's top edge (the scroll offset less `lift`), and the rows draw `threadTop`
+/// under their layout tops, below a floating tab row's `topInset`. The view is `height` tall and the
+/// composer dock covers its last `dockSpace`.
 export type RowsView = { shownTop: number; height: number; threadTop: number; topInset: number; dockSpace: number };
 
-/// Whether a place at layout `top` is out of sight: above the view's top, or under the dock. Measured where
-/// the row draws, not its bare layout top, which counted a chat's first prompt scrolled a few px off while
-/// its bubble was in plain sight, so Jump up stood over the live line (gallery
-/// agent-pane.transcript#codex-turn-raw-commands).
+/// Whether a place at layout `top` is out of the reader's sight: above the view's top edge, or under the
+/// dock. Measured where the row draws, not at its bare layout top: that counted the first prompt of a chat
+/// scrolled a few px off screen while the whole bubble was in plain sight, and Jump up stood over the
+/// running turn's live line (gallery agent-pane.transcript#codex-turn-raw-commands).
 export function placeOffView(top: number | undefined, view: RowsView): boolean {
   if (top === undefined) return false;
   return placeOffScreen(top + view.threadTop, view.shownTop, view.height - view.topInset - view.dockSpace);
 }
 
-/// A press goes back to `back` when held (second press), else to the target, holding the current view.
+/// Where a press goes: back to `back` when one is held (the second press), else to the target,
+/// holding where the view is now.
 export type JumpUpPress = { kind: "back"; back: JumpBack } | { kind: "go"; back: JumpBack };
 export function pressJumpUp(held: JumpBack | undefined, now: JumpBack): JumpUpPress {
   return held ? { kind: "back", back: held } : { kind: "go", back: now };
 }
 
-/// Shown while the place is off screen or a return is `held` (so the second press is there).
+/// Whether the button shows: while the place is off screen, and while a return is `held` (so the
+/// second press is there).
 export function jumpUpShown(offScreen: boolean, held: boolean): boolean {
   return offScreen || held;
 }
 
-/// Whether a row is a prompt the reader sent by hand: one the scroll rail ticks (model.ts `sentByPerson`),
-/// and in a shared chat not another person's. `me` is this pane's author id (multiplayer/presenceClient.ts
-/// `selfId`); the owner's prompts carry no author and acpmux names the owner `owner`.
+/// Whether a row is a prompt the reader sent by hand: not another agent's message, a task's result,
+/// harness bookkeeping or the Chief's message to a subagent (`incoming`, `untyped`, `from`), and in a
+/// shared chat not another person's. `me` is the author id this pane sends as
+/// (multiplayer/presenceClient.ts `selfId`); the owner's prompts carry no author and acpmux names the
+/// owner `owner`.
 export function ownPrompt(row: AcpmuxRow, me = "owner"): boolean {
-  if (!sentByPerson(row)) return false;
+  if (row.kind !== "user" || row.incoming || row.untyped || row.from !== undefined) return false;
   return (row.author?.id ?? "owner") === me;
 }
 
-/// What `lastOwnPrompt` read last: whose prompts, row count, last row id, and the prompt found.
+/// What `lastOwnPrompt` read last: whose prompts, how many rows, the last one's id, and the prompt
+/// it found.
 export type PromptScan = { me?: string; length: number; lastId?: string; found?: { id: string; at: number } };
 
-/// The reader's newest own prompt (`ownPrompt`), where a send's stretch starts. When the rows read last are
-/// still the head of these, only the new rows are scanned (O(new rows) per render); otherwise (another chat,
-/// rebuild, another author id) one scan back from the end, stopping at the first own prompt.
+/// The reader's newest own prompt (`ownPrompt`): where a send's idle stretch starts. The transcript mostly
+/// appends: when the rows read last are still the head of these, only the rows after them are
+/// scanned, so a render costs O(new rows); otherwise (another chat, a rebuild, another author id)
+/// one scan back from the end, which stops at the first own prompt.
 export function lastOwnPrompt(
   rows: readonly AcpmuxRow[],
   scan: { current: PromptScan },
@@ -279,13 +300,15 @@ export function lastOwnPrompt(
   return found;
 }
 
-/// Wait before a changed stretch is kept (`keepIdle`); a hand scroll changes it every step.
+/// How long a changed idle stretch waits before it is kept (`keepIdle`): a hand scroll changes it on
+/// every step.
 export const IDLE_KEEP_MS = 400;
 
-/// One transcript's idle stretch across chats (VirtualTranscript.tsx): the chat, the stretch, and its keeping.
-/// A plain object held for the transcript's life: renders read it without refs, handlers change it. Keeping
-/// is debounced by IDLE_KEEP_MS; switching chats or `keepNow` writes pending changes at once, even ones no
-/// render read yet.
+/// One transcript's idle stretch across its chats (VirtualTranscript.tsx): the chat it is for, the
+/// stretch, and its keeping for the next load. A plain object the transcript holds for its life, so
+/// the render reads it without refs and the reader's acts (handlers) change it. Keeping is debounced
+/// by IDLE_KEEP_MS; a switch to another chat or `keepNow` writes what is waiting at once, a change no
+/// render read yet included.
 export class IdleTracker {
   private sessionId: string | undefined;
   private opened = false;
@@ -294,7 +317,7 @@ export class IdleTracker {
   private kept: string | undefined;
   /// One timer per quiet stretch, however many scroll frames move the place (ui/trailingTimer.ts).
   private timer = trailingTimer(() => this.keepNow());
-  /// The place row's index last found (`settle`'s lookup hint).
+  /// The place row's index where it was last found (`settle`'s lookup hint).
   readonly hint = { current: -1 };
 
   constructor(private readonly store: () => IdleStore | undefined = () => globalThis.localStorage) {}
@@ -329,21 +352,22 @@ export class IdleTracker {
     this.keepSoon();
   }
 
-  /// The stretch read against the layout (`settleIdle`, `now` its clock). Keeping is the caller's (`keepSoon`).
+  /// The stretch read against the layout (`settleIdle`, `now` its clock). Keeping is the caller's
+  /// (`keepSoon` after the render that read it).
   settle(layout: Omit<IdleLayout, "now">): IdleMark {
     if (!this.enabled) return this.current;
     this.current = settleIdle(this.current, { ...layout, now: Date.now() });
     return this.current;
   }
 
-  /// Keeps the stretch after IDLE_KEEP_MS if what is kept changed.
+  /// Keeps the stretch after IDLE_KEEP_MS when what is kept changed since the last write.
   keepSoon(): void {
     if (!this.enabled || !this.sessionId) return;
     if (JSON.stringify(keptIdle(this.current)) === this.kept) return;
     this.timer.push(IDLE_KEEP_MS);
   }
 
-  /// Keeps the stretch now if changed, dropping the pending write.
+  /// Keeps the stretch now when what is kept changed, and drops the write waiting.
   keepNow(): void {
     this.timer.cancel();
     if (!this.enabled || !this.sessionId) return;

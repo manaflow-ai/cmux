@@ -36,7 +36,7 @@ rustc --version
 
 if [ -f Native/DiffSidecar/rust-toolchain.toml ]; then
   DIFF_RUST_TOOLCHAIN="$(awk -F '"' '/^[[:space:]]*channel[[:space:]]*=/{print $2; exit}' Native/DiffSidecar/rust-toolchain.toml)"
-  ensure_rust_toolchain "$DIFF_RUST_TOOLCHAIN" --profile minimal --component clippy,rustfmt
+  rustup toolchain install "$DIFF_RUST_TOOLCHAIN" --profile minimal --component clippy,rustfmt
   ensure_rust_targets --toolchain "$DIFF_RUST_TOOLCHAIN" aarch64-apple-darwin x86_64-apple-darwin
   rustup run "$DIFF_RUST_TOOLCHAIN" cargo --version
   rustup run "$DIFF_RUST_TOOLCHAIN" rustc --version

@@ -11,15 +11,11 @@ import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup as renderMarkup } from "react-dom/server";
 import type { AcpmuxActivity, AcpmuxRow } from "../src/agent-session/acpmux/model";
+import { Thinking } from "../src/agent-session/acpmux/conversation/Thinking";
+import { SILENT_MS } from "../src/agent-session/acpmux/conversation/thinkingModel";
+import { continuationStart, liveClock, THINKING, turnView } from "../src/agent-session/acpmux/conversation/turns";
+import { StatusVerbContext } from "../src/agent-session/acpmux/statusVerbs";
 import { teardownDom } from "./support/domTeardown";
-import { importWithDom } from "./support/importWithDom";
-
-const { Thinking } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/Thinking"));
-const { SILENT_MS } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/thinkingModel"));
-const { continuationStart, liveClock, THINKING, turnView } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/turns"),
-);
-const { StatusVerbContext } = await importWithDom(() => import("../src/agent-session/acpmux/statusVerbs"));
 
 // The line's two times (liveLineTimes.experiment.ts `labelled`) on the line itself
 // (liveTurnClock.experiment.ts `line`): this file reads the thinking time and the turn's clock.
@@ -79,7 +75,6 @@ const drawn = (line: AcpmuxRow, now: number) =>
           phaseAt={line.phaseAt}
           heardAt={line.heardAt}
           heardKey={line.heardKey}
-          liveWait={line.liveWait}
           turnTotal={line.turnTotal}
           untimed={line.untimed}
           quietKey={line.quietKey}
@@ -162,12 +157,9 @@ test("after SILENT_MS with nothing heard the line says Waiting, under the same s
   expect(html).toContain('class="cv-thinking is-shimmer"');
 });
 
-// #62398 (Leo: "mango has been "thinking" for an inordinate amount of time. i think they're bugged and we need to fix
-// this bug"): before the turn's first output the line reads Thinking for SILENT_MS, then names its wait.
-test("before the turn's first output it reads Thinking, then names its wait on the model's first reply", () => {
+test("before the turn's first output it stays Thinking, however long the model takes", () => {
   const line = liveLine([prompt]);
-  expect(drawn(line, T0 + 6_000)).toBe("Thinking 6s");
-  expect(drawn(line, T0 + 40_000)).toBe("Waiting on the model's first reply 40s · turn 40s");
+  expect(drawn(line, T0 + 40_000)).toBe("Thinking 40s");
 });
 
 test("a call that runs long is never called Waiting", () => {
@@ -218,16 +210,7 @@ test("a notice that set the agent going again after its reply starts the turn's 
   expect(continuationStart([prompt, reply, followUp], T0)).toBe(T0);
   const line = liveLine([prompt, reply, notice]);
   expect(line.at).toBe(notice.at);
-  // Nothing heard since the notice: past SILENT_MS the line names its wait on the model (#62398), on the
-  // notice's clock.
-  expect(drawn(line, notice.at + 6_000)).toBe("Thinking 6s");
-  expect(drawn(line, notice.at + 24_000)).toBe("Waiting on the model's first reply 24s · turn 24s");
-  // A call after the reply: the agent was still at work, so a notice steered in then (acpmux
-  // who-else) set nothing going and the clock keeps the prompt's start. A thought is not a call.
-  const ran = activity("r", T0 + 61_000, [shell("bun run typecheck", "completed", T0 + 61_000, T0 + 70_000)]);
-  expect(continuationStart([prompt, reply, ran, notice], T0)).toBe(T0);
-  const mused = activity("t", T0 + 61_000, [thought(T0 + 61_000, T0 + 62_000)]);
-  expect(continuationStart([prompt, reply, mused, notice], T0)).toBe(notice.at);
+  expect(drawn(line, notice.at + 24_000)).toBe("Thinking 24s");
 });
 
 const scope = globalThis as Record<string, unknown>;

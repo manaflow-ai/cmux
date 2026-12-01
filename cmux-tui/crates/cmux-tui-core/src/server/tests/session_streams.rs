@@ -6,7 +6,7 @@ use super::*;
 fn session_event_stream_acknowledges_before_snapshot_and_cancel_ends_before_response() {
     let mux = test_mux();
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     let stream_id = "stream_00000000000000000000000000000001";
@@ -58,7 +58,7 @@ fn session_event_stream_acknowledges_before_snapshot_and_cancel_ends_before_resp
     assert_eq!(response["id"], "events-cancel");
     assert_eq!(response["ok"], true);
     assert!(
-        mux.control_clients()
+        mux.control_clients
             .resource_stream_admission
             .wait_until_idle(Instant::now() + Duration::from_secs(2)),
         "canceled event stream retained server worker capacity"
@@ -92,7 +92,7 @@ fn session_journal_stream_replays_filters_and_resumes_from_its_cursor() {
         .to_string();
 
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     let first_stream = "stream_00000000000000000000000000000031";
@@ -223,7 +223,7 @@ fn bounded_journal_read_includes_the_durable_exact_subject_head() {
     let mux =
         Mux::open_persistent("journal-subject-head", SurfaceOptions::default(), &root).unwrap();
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
 
@@ -318,7 +318,7 @@ fn bounded_session_journal_replay_completes_at_its_open_head() {
     .unwrap();
 
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     let stream_id = "stream_00000000000000000000000000000039";
@@ -371,7 +371,7 @@ fn bounded_filtered_replay_advances_to_head_without_matching_items() {
     let head = mux.session_journal_after(0, 1).unwrap().head_sequence;
     assert!(head > 0);
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     let stream_id = "stream_0000000000000000000000000000003a";
@@ -416,7 +416,7 @@ fn session_journal_stream_regex_matches_exact_terminal_output_bytes() {
     mux.flush_terminal_journal().unwrap();
 
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     let stream_id = "stream_00000000000000000000000000000041";
@@ -466,7 +466,7 @@ fn journal_restore_preview_satisfies_the_public_result_contract() {
     mux.create_journal_checkpoint("client_test", "checkpoint_1").unwrap();
 
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     let request = resource_request(
@@ -501,7 +501,7 @@ fn journal_hook_list_omits_absent_optional_filters() {
     ));
     let mux = Mux::open_persistent("hook-list-contract", SurfaceOptions::default(), &root).unwrap();
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     let put = resource_request(
@@ -548,7 +548,7 @@ fn journal_hook_list_omits_absent_optional_filters() {
 fn invalid_journal_manifests_do_not_echo_private_field_names() {
     let mux = test_mux();
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
 
@@ -701,7 +701,7 @@ fn persistent_journal_tail_subscribers_share_one_decoded_database_reader() {
     assert_eq!(mux.journal_database_reader_count_for_test(), 1);
 
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     for (request_id, stream_id) in [
@@ -761,7 +761,7 @@ fn persistent_journal_tail_subscribers_share_one_decoded_database_reader() {
 fn journal_producer_ingress_is_namespaced_schema_validated_and_idempotent() {
     let mux = test_mux();
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     let manifest = json!({
@@ -822,7 +822,7 @@ fn journal_producer_ingress_is_namespaced_schema_validated_and_idempotent() {
     assert_eq!(replayed["result"]["value"]["event_id"], event_id);
 
     let (retry_writer, retry_outbound) = captured_writer();
-    let retry_client = mux.control_clients().register(ClientTransport::Unix, retry_writer.clone());
+    let retry_client = mux.control_clients.register(ClientTransport::Unix, retry_writer.clone());
     assert!(handle_connection_message(&mux, retry_client, &append, &retry_writer, &scheduler,));
     let reconnected_replay = pop_json(&retry_outbound);
     assert_eq!(reconnected_replay["result"]["replayed"], true);
@@ -882,7 +882,7 @@ fn session_journal_stream_redacts_remote_clients_and_rejects_foreign_cursors() {
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
 
     let (remote_writer, remote_outbound) = captured_writer();
-    let remote = mux.control_clients().register(ClientTransport::WebSocket, remote_writer.clone());
+    let remote = mux.control_clients.register(ClientTransport::WebSocket, remote_writer.clone());
     let remote_open = resource_request(
         "journal-remote",
         "session.journal.subscribe",
@@ -966,7 +966,7 @@ fn session_journal_stream_redacts_remote_clients_and_rejects_foreign_cursors() {
     assert!(disconnect_client(&mux, remote, false));
 
     let (local_writer, local_outbound) = captured_writer();
-    let local = mux.control_clients().register(ClientTransport::Unix, local_writer.clone());
+    let local = mux.control_clients.register(ClientTransport::Unix, local_writer.clone());
     let foreign = resource_request(
         "journal-foreign",
         "session.journal.subscribe",
@@ -993,7 +993,7 @@ fn resource_shutdown_requires_local_authority_and_force_for_a_live_browser_owner
     let mux = test_mux();
     mux.mark_server_lifecycle_ready();
     let owner_writer = test_writer();
-    let owner = mux.control_clients().register(ClientTransport::Unix, owner_writer.clone());
+    let owner = mux.control_clients.register(ClientTransport::Unix, owner_writer.clone());
     handle_command(
         &mux,
         owner,
@@ -1020,7 +1020,7 @@ fn resource_shutdown_requires_local_authority_and_force_for_a_live_browser_owner
 
     let (websocket_writer, websocket_outbound) = captured_writer();
     let websocket =
-        mux.control_clients().register(ClientTransport::WebSocket, websocket_writer.clone());
+        mux.control_clients.register(ClientTransport::WebSocket, websocket_writer.clone());
     let websocket_request = resource_request(
         "websocket-shutdown",
         "session.shutdown",
@@ -1038,10 +1038,10 @@ fn resource_shutdown_requires_local_authority_and_force_for_a_live_browser_owner
     assert_eq!(rejected["ok"], false);
     assert!(rejected["error"]["message"].as_str().unwrap().contains("trusted local"));
     assert!(!mux.daemon_shutdown_requested());
-    assert!(!mux.control_clients().daemon_handoff_pending());
+    assert!(!mux.control_clients.daemon_handoff_pending());
 
     let (local_writer, local_outbound) = captured_writer();
-    let local = mux.control_clients().register(ClientTransport::Unix, local_writer.clone());
+    let local = mux.control_clients.register(ClientTransport::Unix, local_writer.clone());
     let ordinary_request = resource_request(
         "ordinary-shutdown",
         "session.shutdown",
@@ -1053,7 +1053,7 @@ fn resource_shutdown_requires_local_authority_and_force_for_a_live_browser_owner
     assert_eq!(rejected["ok"], false);
     assert!(rejected["error"]["message"].as_str().unwrap().contains("still owns"));
     assert!(!mux.daemon_shutdown_requested());
-    assert!(!mux.control_clients().daemon_handoff_pending());
+    assert!(!mux.control_clients.daemon_handoff_pending());
 
     let forced_request = resource_request(
         "forced-shutdown",
@@ -1065,8 +1065,8 @@ fn resource_shutdown_requires_local_authority_and_force_for_a_live_browser_owner
     // Observing shutdown means the durable result was returned and queued
     // before the owning loop was asked to exit.
     assert!(mux.daemon_shutdown_requested());
-    assert!(mux.control_clients().daemon_handoff_pending());
-    assert!(mux.control_clients().contains(local));
+    assert!(mux.control_clients.daemon_handoff_pending());
+    assert!(mux.control_clients.contains(local));
     let accepted = pop_json(&local_outbound);
     assert_eq!(accepted["ok"], true);
     assert_eq!(accepted["result"]["value"]["accepted"], true);
@@ -1077,7 +1077,7 @@ fn resource_shutdown_requires_local_authority_and_force_for_a_live_browser_owner
 fn paused_server_rejects_resource_shutdown_until_lifecycle_readiness() {
     let mux = test_mux();
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     let request = resource_request(
@@ -1093,7 +1093,7 @@ fn paused_server_rejects_resource_shutdown_until_lifecycle_readiness() {
     assert!(response["error"]["message"].as_str().unwrap().contains("not ready"));
     assert_eq!(response["error"]["details"]["reason"], "lifecycle_not_ready");
     assert!(!mux.daemon_shutdown_requested());
-    assert!(!mux.control_clients().daemon_handoff_pending());
+    assert!(!mux.control_clients.daemon_handoff_pending());
 }
 
 #[test]
@@ -1101,7 +1101,7 @@ fn paused_server_rejects_resource_reload_until_lifecycle_readiness() {
     let mux = test_mux();
     let events = mux.subscribe_config_reload();
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     let request = resource_request(
@@ -1136,13 +1136,13 @@ fn resource_shutdown_replay_reserves_handoff_and_retries_the_post_ack_exit() {
     let first = Mux::open_persistent("shutdown-replay", SurfaceOptions::default(), &root).unwrap();
     first.mark_server_lifecycle_ready();
     let (closed_writer, _) = captured_writer();
-    let client = first.control_clients().register(ClientTransport::Unix, closed_writer.clone());
+    let client = first.control_clients.register(ClientTransport::Unix, closed_writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(first.surface_operation_admission.clone()));
     closed_writer.close();
     assert!(!handle_connection_message(&first, client, &request, &closed_writer, &scheduler,));
     assert!(!first.daemon_shutdown_requested());
-    assert!(!first.control_clients().daemon_handoff_pending());
+    assert!(!first.control_clients.daemon_handoff_pending());
     drop(scheduler);
     drop(first);
 
@@ -1150,13 +1150,13 @@ fn resource_shutdown_replay_reserves_handoff_and_retries_the_post_ack_exit() {
         Mux::open_persistent("shutdown-replay", SurfaceOptions::default(), &root).unwrap();
     reopened.mark_server_lifecycle_ready();
     let (writer, outbound) = captured_writer();
-    let client = reopened.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = reopened.control_clients.register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(reopened.surface_operation_admission.clone()));
     assert!(handle_connection_message(&reopened, client, &request, &writer, &scheduler,));
     assert!(reopened.daemon_shutdown_requested());
-    assert!(reopened.control_clients().daemon_handoff_pending());
-    assert!(reopened.control_clients().contains(client));
+    assert!(reopened.control_clients.daemon_handoff_pending());
+    assert!(reopened.control_clients.contains(client));
     let replay = pop_json(&outbound);
     assert_eq!(replay["ok"], true);
     assert_eq!(replay["result"]["value"]["accepted"], true);
@@ -1176,7 +1176,7 @@ fn pairing_request_resources_require_a_trusted_local_connection() {
     // Registered WebSocket clients are already authenticated or paired;
     // pairing never upgrades their transport to trusted local authority.
     let websocket =
-        mux.control_clients().register(ClientTransport::WebSocket, websocket_writer.clone());
+        mux.control_clients.register(ClientTransport::WebSocket, websocket_writer.clone());
 
     let list = resource_request(
         "pairing-list-websocket",
@@ -1208,7 +1208,7 @@ fn pairing_request_resources_require_a_trusted_local_connection() {
     assert!(matches!(decision.try_recv(), Err(TryRecvError::Empty)));
 
     let (local_writer, local_outbound) = captured_writer();
-    let local = mux.control_clients().register(ClientTransport::Unix, local_writer.clone());
+    let local = mux.control_clients.register(ClientTransport::Unix, local_writer.clone());
     assert!(handle_connection_message(&mux, local, &list, &local_writer, &scheduler,));
     let listed = pop_json(&local_outbound);
     assert_eq!(listed["ok"], true);
@@ -1282,7 +1282,7 @@ fn session_journal_stream_delivers_a_record_published_while_it_moves_to_the_ring
     }));
 
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     let open = resource_request(

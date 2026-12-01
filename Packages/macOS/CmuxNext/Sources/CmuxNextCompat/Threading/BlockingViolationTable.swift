@@ -1,11 +1,7 @@
-#if (DEBUG || CMUX_BLOCKING_CHECKS) && canImport(Darwin)
+#if DEBUG || CMUX_BLOCKING_CHECKS
 internal import Atomics
 internal import CoreFoundation
-#if canImport(Darwin)
 internal import Darwin
-#else
-internal import Glibc
-#endif
 internal import Dispatch
 internal import Foundation
 #if DEBUG
@@ -46,9 +42,6 @@ final class BlockingViolationTable: Sendable {
     static let pendingLimit = 64
 
     let mode: BlockingMode
-    /// The slow main-thread bridge calls (``bridgeCall(_:_:)``, RFD 0226), kept with the blocking sites so the
-    /// process has one detector table and a test's ``scoped`` table scopes both.
-    let bridge = BridgeMainCallTable()
     let lockWaitLimitNanos: UInt64
     let uptimeNanos: @Sendable () -> UInt64
 
@@ -60,10 +53,6 @@ final class BlockingViolationTable: Sendable {
     nonisolated(unsafe) private let counts: UnsafeMutablePointer<UnsafeAtomic<Int>.Storage> // crash-allow: fixed allocation of atomics; every access is an atomic operation
     private let ring: BlockingPendingRing
     private let overflowCount = UnsafeAtomic<Int>.create(0)
-    /// The checked call open on the main thread (``BlockingOpenCall``): written by the main thread only,
-    /// read by the hang watcher. Only ``shared``'s are used.
-    let openFileID = Atomic<UInt>(0)
-    let openPacked = Atomic<UInt64>(0)
 
     private let drainQueue = DispatchQueue(label: "com.cmuxterm.app.next.blocking-drain", qos: .utility)
     nonisolated(unsafe) private let wake: any DispatchSourceUserDataAdd // crash-allow: dispatch sources are thread-safe; the main thread only adds data

@@ -6,7 +6,6 @@ import { memo, useCallback, useEffect, useId, useMemo, useState } from "react";
 import { useKeptItems } from "../keptItems";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
-import { SignInBackend } from "../../../ui/SignInButton";
 import { AgentMark } from "../../../agent-session/shared/AgentMark";
 import { useSettingsSelector, useStore } from "../context";
 import type { SettingsState } from "../store";
@@ -16,9 +15,7 @@ import { t } from "../strings";
 import { TeamsGroup } from "./AccountsTeams";
 import { AccountSignInSection } from "./AccountSignInSection";
 import { GitHubAccountsCard } from "./GitHubAccountsCard";
-import { SlackAccountsCard } from "./SlackAccountsCard";
 import { TeamAgentKeysCard } from "./TeamAgentKeysCard";
-import { useSettingsSignIn } from "./useSettingsSignIn";
 
 const accountsOf = (state: SettingsState) => state.accounts;
 
@@ -58,7 +55,6 @@ function AccountsBody() {
   const store = useStore();
   // Only the accounts part: another part of the page's state changing does not draw the section.
   const accounts = useSettingsSelector(accountsOf)!;
-  const signIn = useSettingsSignIn();
   // The host sends the whole screen on every change: a provider's row that did not change keeps
   // its object, so its memo row skips the push.
   const rows = useKeptItems(
@@ -88,18 +84,17 @@ function AccountsBody() {
           </output>
         )}
       </section>
-      <GitHubAccountsCard signIn={signIn} />
-      <AccountSignInSection signIn={signIn} />
+      <AccountSignInSection />
       {accounts.teams && <ActiveTeam teams={accounts.teams} />}
       {accounts.teamList && <TeamsGroup list={accounts.teamList} />}
       <TeamAgentKeysCard />
-      <SlackAccountsCard />
+      <GitHubAccountsCard />
       {accounts.groups.map((group) => (
         <section className="group" key={group.id} data-accounts-group={group.id}>
           <h3 className="group-title">{group.title}</h3>
           <div className="rows">
             {group.rows.map((row) => (
-              <AccountRow key={row.provider} row={kept.get(row.provider) ?? row} />
+              <AccountRow key={row.provider} row={kept.get(row.provider) ?? row} removeTitle={accounts.removeTitle} />
             ))}
           </div>
         </section>
@@ -178,7 +173,6 @@ function CmuxAccountRow({ cmux }: { cmux: AccountsCmux }) {
         <div className="accounts-buttons">
           <Buttons buttons={cmux.buttons} onRun={(id) => void store.runAccounts({ action: id })} />
         </div>
-        {cmux.signInBackend && <SignInBackend line={cmux.signInBackend} />}
         {cmux.note && <div className="row-help">{cmux.note}</div>}
         {cmux.error && (
           <div className="row-error" data-outcome="danger">
@@ -208,9 +202,10 @@ function Buttons({ buttons, onRun }: { buttons: AccountsButton[]; onRun: (id: st
 
 /** One provider's account row, a memo row: a host push that left the provider alone keeps its row
  * object (useKeptItems), so it draws only the rows it changed. */
-const AccountRow = memo(function AccountRow({ row }: { row: AccountsRow }) {
+const AccountRow = memo(function AccountRow({ row, removeTitle }: { row: AccountsRow; removeTitle: string }) {
   const store = useStore();
-  const run = (action: string) => store.runAccounts({ action, provider: row.provider });
+  const run = (action: string, extra: { account?: string; secret?: string } = {}) =>
+    store.runAccounts({ action, provider: row.provider, ...extra });
   return (
     <div className="row accounts-row" data-account={row.provider}>
       <div className="row-main">
@@ -232,10 +227,38 @@ const AccountRow = memo(function AccountRow({ row }: { row: AccountsRow }) {
             <Buttons buttons={row.buttons} onRun={(id) => void run(id)} />
           </div>
         )}
+        {row.linked.map((account) => (
+          <div className="accounts-linked" key={account.id} data-linked={account.id}>
+            <span className="row-help">{account.label}</span>
+            <span className={account.healthy ? "row-help" : "row-error"}>{account.state}</span>
+            <Button
+              danger
+              type="button"
+              className="button danger"
+              disabled={account.busy}
+              onClick={() => void run("remove", { account: account.id })}
+            >
+              {removeTitle}
+            </Button>
+          </div>
+        ))}
         {row.note && <div className="row-help">{row.note}</div>}
         {row.outcome && (
           <div className={row.outcome.kind === "danger" ? "row-error" : "row-help"} data-outcome={row.outcome.kind}>
             {row.outcome.text}
+          </div>
+        )}
+        {row.confirm && (
+          <div className="accounts-form">
+            <span>{row.confirm.text}</span>
+            <div className="accounts-buttons">
+              <Button type="button" className="button" onClick={() => void run("confirm")}>
+                {row.confirm.confirm}
+              </Button>
+              <Button type="button" className="button" onClick={() => void run("cancelConfirm")}>
+                {row.confirm.cancel}
+              </Button>
+            </div>
           </div>
         )}
         {row.paste && <PasteForm row={row} paste={row.paste} />}
@@ -249,7 +272,7 @@ function PasteForm({ row, paste }: { row: AccountsRow; paste: NonNullable<Accoun
   const [secret, setSecret] = useState("");
   const [error, setError] = useState<string | null>(null);
   const press = async (id: string) => {
-    if (id === "saveKeychain") {
+    if (id === "saveKeychain" || id === "sendCodeRouter") {
       const value = secret;
       setSecret("");
       const failure = await store.runAccounts({ action: id, provider: row.provider, secret: value });
@@ -260,7 +283,7 @@ function PasteForm({ row, paste }: { row: AccountsRow; paste: NonNullable<Accoun
     setError(null);
     await store.runAccounts({ action: id, provider: row.provider });
   };
-  const needsSecret = new Set(["saveKeychain"]);
+  const needsSecret = new Set(["saveKeychain", "sendCodeRouter"]);
   return (
     <div className="accounts-form" data-paste={row.provider}>
       <div className="row-title">{paste.title}</div>

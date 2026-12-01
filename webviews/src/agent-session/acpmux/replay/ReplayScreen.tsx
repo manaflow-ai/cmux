@@ -14,7 +14,6 @@ import {
   type ReplayTimeline,
 } from "./timeline";
 import "./replay.css";
-import { rangeDrag } from "../../../ui/rangeRelease";
 
 type Loaded = { client: AcpmuxDirectClient; timeline: ReplayTimeline };
 
@@ -205,8 +204,6 @@ export function ReplayScreen({
               <input
                 ref={scrub}
                 type="range"
-                // Ends a drag whose release the page never hears (rangeRelease.ts).
-                {...rangeDrag()}
                 className="acpmux-replay-scrub"
                 min={0}
                 max={Math.max(loaded.timeline.duration, 1)}

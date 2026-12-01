@@ -31,16 +31,12 @@ export type OnboardingGalleryProps = {
   look?: AgentsLook;
   makeItYours?: MakeItYoursFixture;
   makeLook?: MakeItYoursLook;
-  /** [taste] How a segment or chip names itself when it does not fit (gallery-only, off: cut with an ellipsis). */
-  makeLabels?: "wrap" | "tight" | "fit";
   /** An intro-walk arm (walkArms.tsx): a gallery-only screen in the same window, over the Make cmux
    * Yours fixture. Absent: the shipped page. */
   walk?: WalkArm;
   /** experiments.introWalk on: Make cmux Yours as the walk's four screens, opened on `makeScreen`. */
   introWalk?: boolean;
   makeScreen?: MakeItYoursScreen;
-  /** The walk's other settings as the host sends them (`MakeItYoursState.walk`), by dotted path. */
-  walkValues?: Record<string, string | number | boolean | null>;
   /** The host's sign-in state on the agents step (shared/signIn/galleryFixtures.ts READINESS): sent
    * as `signInReadiness` and `signInAccounts`, its sign-in started through the mock's op. */
   readiness?: ReadinessFixture;
@@ -56,11 +52,9 @@ export function OnboardingGallery({
   look,
   makeItYours,
   makeLook,
-  makeLabels,
   walk,
   introWalk,
   makeScreen,
-  walkValues,
   readiness,
   online,
 }: OnboardingGalleryProps) {
@@ -71,7 +65,7 @@ export function OnboardingGallery({
         : step === "computerUse"
           ? computerUseState(computerUse)
           : step === "makeItYours"
-            ? makeItYoursState(makeItYours, { introWalk, walk: walkValues })
+            ? makeItYoursState(makeItYours, { introWalk })
             : agentsState(agents);
     const state = readiness ? withReadiness(base, READINESS[readiness]) : base;
     return { provider: new MockOnboardingProvider(step, state), state };
@@ -103,7 +97,7 @@ export function OnboardingGallery({
       </OnboardingContext.Provider>
     );
   return (
-    <div ref={root} style={{ display: "contents" }} data-onb-labels={makeLabels}>
+    <div ref={root} style={{ display: "contents" }}>
       <OnboardingPage
         store={store}
         strings={strings}

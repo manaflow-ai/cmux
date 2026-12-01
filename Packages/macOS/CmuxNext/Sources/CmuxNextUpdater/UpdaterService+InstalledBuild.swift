@@ -22,10 +22,7 @@ extension UpdaterService {
     /// only has to quit and open again. Returns whether it took the click.
     func relaunchIntoInstalledBuild() -> Bool {
         guard installedNewerBuild != nil, !hasStagedSparkleUpdate, let relaunchInstalledBuild else { return false }
-        // A repeat click starts the relaunch again (a quit that was refused or stalled), never nothing.
-        log.append(installClickWaiting ? "restart to update: repeat click; relaunching into the installed build again"
-                                       : "restart to update: relaunching into the installed build")
-        installClickWaiting = true
+        log.append("restart to update: relaunching into the installed build")
         updaterWillRelaunchApplication()
         relaunchInstalledBuild()
         return true

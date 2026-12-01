@@ -140,7 +140,7 @@ final class TerminalSurfacePrediction {
             overlay.hide()
             return
         }
-        overlay.show(layout, cursorCell: cursor.cell, fontSize: CGFloat(view.fontSize))
+        overlay.show(layout, cursorCell: cursor.cell, fontSize: CGFloat(CmuxMobilePreferences.terminalFontSize()))
         armExpiry(now: now)
     }
 

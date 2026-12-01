@@ -157,9 +157,7 @@ async fn a_renamed_name_reaches_the_session_that_took_it_over() {
     // The session restarted under a new name on another host and recorded the old one.
     let book = live(&["near"], vec![session("near", "goal-ci-240936", &["far/goal-ci-a-2"])]);
     let (hub, stub) = setup(book, &["far"]);
-    let sent = call(&hub, send("far/goal-ci-a-2")).await.unwrap();
-    // Taken by the hub at once, the answer still says it went to another session.
-    assert_eq!(sent["redirectedFrom"], "far/goal-ci-a-2", "{sent}");
+    call(&hub, send("far/goal-ci-a-2")).await.unwrap();
     let posts = stub.posts.lock().unwrap();
     assert_eq!(posts.len(), 1, "posted to the heir through the hub");
     assert_eq!(posts[0].to.name.as_deref(), Some("goal-ci-240936"));
@@ -217,111 +215,4 @@ async fn an_unchecked_send_says_so_and_its_failure_is_a_dead_letter() {
     assert_eq!(line["target"], "far/asleep");
     assert!(line["reason"].as_str().unwrap().contains("unknown_recipient"));
     assert_eq!(line["text"], "the CI pool is yours");
-}
-
-/// A book row for `name` on `host` with mux id `id` and harness session id `agent`.
-fn with_ids(host: &str, name: &str, id: &str, agent: &str) -> BookSession {
-    BookSession {
-        session_id: id.into(),
-        agent_session_id: Some(agent.into()),
-        harness: "claude".into(),
-        ..session(host, name, &[])
-    }
-}
-
-const MUX_ID: &str = "00000000-0000-7000-8000-00000000a001";
-const AGENT_ID: &str = "00000000-0000-7000-8000-00000000b002";
-
-#[tokio::test]
-async fn an_agent_link_reaches_the_session_it_names_on_the_hubs_book() {
-    // Before: the link was split at its first `/`, posted to host `cmux:`, and refused by the
-    // hub as unknown after every attempt.
-    for id in [MUX_ID, AGENT_ID] {
-        let book = live(&["far"], vec![with_ids("far", "coord/cuts", MUX_ID, AGENT_ID)]);
-        let (hub, stub) = setup(book, &[]);
-        let link = format!("cmux://agent/claude/{id}");
-        let sent = call(&hub, send(&link)).await.unwrap();
-        assert_eq!(sent["redirectedFrom"], link, "{sent}");
-        let posts = stub.posts.lock().unwrap();
-        assert_eq!(posts.len(), 1, "posted through the hub");
-        assert_eq!(posts[0].to.host.as_deref(), Some("far"), "{:?}", posts[0].to);
-        assert_eq!(posts[0].to.session_id.as_deref(), Some(MUX_ID), "{:?}", posts[0].to);
-    }
-}
-
-#[tokio::test]
-async fn an_agent_link_reaches_a_session_here_by_its_harness_id() {
-    let (hub, stub) = setup(live(&[], vec![]), &[]);
-    let meta: crate::store::SessionMeta = serde_json::from_value(json!({
-        "schema": crate::store::META_SCHEMA, "id": "s-here", "name": "here", "harness": "claude",
-        "cwd": "/tmp", "status": "idle", "createdAt": 1, "updatedAt": 1,
-        "agentSessionId": AGENT_ID,
-    }))
-    .unwrap();
-    hub.insert_test_session(meta);
-    let sent = call(&hub, send(&format!("cmux://agent/claude/{AGENT_ID}"))).await.unwrap();
-    assert_eq!(sent["target"], "s-here", "{sent}");
-    assert!(stub.posts.lock().unwrap().is_empty(), "nothing went to the hub");
-}
-
-#[tokio::test]
-async fn an_agent_link_nothing_has_is_refused_in_the_call() {
-    let (hub, stub) = setup(live(&["far"], vec![session("far", "other", &[])]), &[]);
-    let e = call(&hub, send(&format!("cmux://agent/claude/{MUX_ID}"))).await.unwrap_err();
-    assert!(e["message"].as_str().unwrap().starts_with(&format!("no session: {MUX_ID}")), "{e}");
-    assert_eq!(e["data"]["reason"], "send.no_session");
-    assert!(stub.posts.lock().unwrap().is_empty(), "nothing posted");
-    assert!(hub.outbox.list(None, 10).0.is_empty(), "nothing kept");
-    let e = call(&hub, send("cmux://agent/claude")).await.unwrap_err();
-    assert!(e["message"].as_str().unwrap().starts_with("not a usable agent link"), "{e}");
-}
-
-#[tokio::test]
-async fn a_dead_name_on_a_host_only_the_hub_reaches_is_refused_in_the_call() {
-    // `far` is no peer of this daemon: before, the send was queued unchecked, refused by the
-    // hub as unknown on each attempt, and its sender heard minutes later from a dead letter.
-    let book = live(&["far"], vec![with_ids("far", "coord/cuts", MUX_ID, AGENT_ID)]);
-    let (hub, stub) = setup(book, &[]);
-    let e = call(&hub, send("far/cuts")).await.unwrap_err();
-    assert!(e["message"].as_str().unwrap().starts_with("no session: far/cuts"), "{e}");
-    assert!(stub.posts.lock().unwrap().is_empty(), "nothing posted");
-    assert!(hub.outbox.list(None, 10).0.is_empty(), "nothing kept");
-    // Its live name there goes through.
-    call(&hub, send("far/coord/cuts")).await.unwrap();
-    assert_eq!(stub.posts.lock().unwrap().len(), 1);
-}
-
-#[tokio::test]
-async fn a_name_that_moved_from_a_host_only_the_hub_reaches_goes_to_its_heir() {
-    let book = live(&["near"], vec![session("near", "cuts-2", &["far/cuts"])]);
-    let (hub, stub) = setup(book, &[]);
-    let sent = call(&hub, send("far/cuts")).await.unwrap();
-    assert_eq!(sent["redirectedFrom"], "far/cuts", "{sent}");
-    let posts = stub.posts.lock().unwrap();
-    assert_eq!(posts[0].to.host.as_deref(), Some("near"));
-    assert_eq!(posts[0].to.name.as_deref(), Some("cuts-2"));
-}
-
-#[tokio::test]
-async fn a_chat_that_moved_on_past_its_last_hop_here_is_found_by_its_id_on_the_book() {
-    // This machine's closed copy says the chat went to `old`; it has moved on to `far` since,
-    // under the same id. Before: the send followed the old hop and failed `no_session`.
-    let book = live(&["far"], vec![with_ids("far", "coord/cuts", MUX_ID, AGENT_ID)]);
-    let (hub, stub) = setup(book, &[]);
-    let meta: crate::store::SessionMeta = serde_json::from_value(json!({
-        "schema": crate::store::META_SCHEMA, "id": MUX_ID, "name": "coord/cuts",
-        "harness": "claude", "cwd": "/tmp", "status": "closed", "createdAt": 1, "updatedAt": 1,
-        "movedTo": {"host": "old", "sessionId": MUX_ID, "cwd": "/tmp"},
-    }))
-    .unwrap();
-    hub.insert_test_session(meta);
-    let sent = call(&hub, send("coord/cuts")).await.unwrap();
-    // The daemon reads the closed chat's name as its id before the outbox sees it: the answer
-    // names that id as where the send was asked to go, and the live address it went to.
-    assert_eq!(sent["redirectedFrom"], MUX_ID, "{sent}");
-    assert_eq!(sent["target"], format!("far/{MUX_ID}"), "{sent}");
-    let posts = stub.posts.lock().unwrap();
-    assert_eq!(posts.len(), 1, "posted through the hub");
-    assert_eq!(posts[0].to.host.as_deref(), Some("far"), "{:?}", posts[0].to);
-    assert_eq!(posts[0].to.session_id.as_deref(), Some(MUX_ID), "{:?}", posts[0].to);
 }

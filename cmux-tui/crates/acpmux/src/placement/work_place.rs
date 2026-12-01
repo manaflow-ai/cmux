@@ -96,17 +96,6 @@ pub struct Host {
     pub person_cpu_share: f64,
     /// The person runs a heavy app or their own build (Photoshop, their web app, Chromium).
     pub person_heavy: bool,
-    /// What AutoCloud's local share (`local_share.rs`, `autocloud.localShare`) leaves cmux and its
-    /// agents here now; `None` while AutoCloud is off, which changes nothing.
-    pub share_left: Option<ShareLeft>,
-}
-
-/// Cores and memory left in AutoCloud's local share (`local_share::Budget::left`).
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ShareLeft {
-    pub cores: f64,
-    pub mem_gib: f64,
 }
 
 /// The chat's machines.
@@ -186,8 +175,6 @@ pub enum Reason {
     PersonBusy,
     /// Not enough memory on the person's computer for the predicted peak.
     MemoryShort,
-    /// The work's predicted peak does not fit in what AutoCloud's local share leaves here.
-    ShareFull,
     /// Algorithm 2: the stretch lost here is more than the pool's or VM's wait.
     Stretch,
     /// The chat already works on its VM: its working folders are there (S2).
@@ -321,14 +308,6 @@ pub fn decide(work: &Work, host: &Host, m: &Machines, policy: &Policy) -> Verdic
     if need.is_some_and(|n| n.mem_gib > host.mem_available_gib - PERSON_MEM_RESERVE_GIB) {
         return Verdict::new(remote(work, m), Reason::MemoryShort);
     }
-    // AutoCloud's local share: the person said how much of this computer cmux may use; work
-    // whose peak (one core and 1 GiB when unknown) does not fit in what is left goes off it.
-    if let Some(left) = host.share_left {
-        let n = need.unwrap_or(Shape { vcpu: 1.0, mem_gib: 1.0 });
-        if n.vcpu > left.cores + f64::EPSILON || n.mem_gib > left.mem_gib + f64::EPSILON {
-            return Verdict::new(remote(work, m), Reason::ShareFull);
-        }
-    }
     // Algorithm 2: offload when the seconds lost to stretch here beat the remote wait.
     if let Some(local_s) = work.local_s {
         let s = stretch(host, need.map_or(1.0, |n| n.vcpu));
@@ -356,6 +335,6 @@ pub fn stall_dollars(seconds: f64) -> f64 {
     seconds / 3_600.0 * STALL_DOLLARS_PER_HOUR
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "work_place_tests.rs"]
 mod tests;

@@ -2,7 +2,7 @@
 // enough to read as text on the page, and a sidebar a step warmer.
 {
   "name": "Astrolabe Dawn",
-  "description": "Ivory and navy, bronze lines.",
+  "description": "Ivory parchment, navy ink, bronze hairlines.",
 
   "appearance.theme": "Builtin Light",
   "appearance.appTheme": "followTerminal",

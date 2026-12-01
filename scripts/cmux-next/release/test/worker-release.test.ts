@@ -4,7 +4,7 @@ import { afterAll, describe, expect, it } from "bun:test"
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { currentVersion, gitFetchRetrying, globRegex, main, selectRoutes, type Route } from "../worker-release.ts"
+import { currentVersion, globRegex, main, selectRoutes, type Route } from "../worker-release.ts"
 
 const dir = mkdtempSync(join(tmpdir(), "rails-worker-"))
 const calls = join(dir, "wrangler-calls.txt")
@@ -184,46 +184,15 @@ describe("advance", () => {
   })
 })
 
-describe("gitFetchRetrying (advance's fetch; run 45740936781 died on one \"Operation too slow\")", () => {
-  const repo = join(dir, "fetch-retry")
-  const gitEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_")))
-  execFileSync("git", ["init", "-q", repo], { env: gitEnv })
-  it("tries a transport failure again and names every try in the error", () => {
-    let message = ""
-    try {
-      gitFetchRetrying(repo, ["--quiet", "http://127.0.0.1:9/cmux.git", "refs/heads/feat-cmux-next"], { tries: 3, timeoutSeconds: 30, backoff: "0" })
-    } catch (error) {
-      message = (error as Error).message
-    }
-    expect(message).toContain("failed on all 3 tries")
-  })
-  it("does not try a refusal again", () => {
-    const origin = join(dir, "fetch-retry-origin.git")
-    execFileSync("git", ["init", "-q", "--bare", origin], { env: gitEnv })
-    expect(() => gitFetchRetrying(repo, ["--quiet", origin, "refs/heads/no-such-branch"], { tries: 3, timeoutSeconds: 30, backoff: "60" })).toThrow("refused on try 1 of 3")
-  })
-  it("advance fetches only through the retry layer", () => {
-    const source = readFileSync(new URL("../worker-release.ts", import.meta.url), "utf8")
-    const advance = source.slice(source.indexOf('if (command === "advance")'), source.indexOf('if (!worker)'))
-    expect(advance).toContain("gitFetchRetrying(cwd,")
-    expect(advance).not.toContain('git("fetch"')
-  })
-})
-
 describe("backend deployment lock wiring", () => {
   const workflow = Bun.YAML.parse(readFileSync(new URL("../../../../.github/workflows/backend.yml", import.meta.url), "utf8")) as any
   it("separates trusted NEXT push runs while preserving complete environment locks", () => {
-    // One group for every feat-cmux-next push (#57227 coalesced them); the deploy jobs' own queues keep order.
-    expect(workflow.concurrency.group).toContain("github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && '-push' || ''")
-    // Only a pull request run cancels (CI cut 2026-11-24); a push run never does.
-    expect(workflow.concurrency["cancel-in-progress"]).toStartWith("${{ github.event_name == 'pull_request' && ")
+    expect(workflow.concurrency.group).toContain("github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && format('-{0}', github.sha)")
+    expect(workflow.concurrency["cancel-in-progress"]).toBe(false)
     expect(workflow.jobs["vitess-development"].concurrency).toEqual({ group: "cmux-next-vitess-development", queue: "max", "cancel-in-progress": false })
     for (const environment of ["development", "staging"]) {
       const job = workflow.jobs[`deploy-${environment}`]
-      // A label that runs nothing gets its own group suffix (as the workflow's), so it never queues behind a deploy.
-      expect(job.concurrency.group).toStartWith(`cmux-next-deploy-${environment}`)
-      expect(job.concurrency.group.slice(`cmux-next-deploy-${environment}`.length)).toMatch(/^(\$\{\{.*format\('-label-\{0\}', github\.run_id\).*\}\})?$/)
-      expect({ ...job.concurrency, group: undefined }).toEqual({ group: undefined, queue: "max", "cancel-in-progress": false })
+      expect(job.concurrency).toEqual({ group: `cmux-next-deploy-${environment}`, queue: "max", "cancel-in-progress": false })
       const guard = job.steps.findIndex((s: any) => s.id === "source")
       expect(guard).toBeGreaterThan(0)
       expect(job.steps[guard].env).toBeUndefined()

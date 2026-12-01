@@ -11,7 +11,6 @@ use std::collections::{BTreeMap, VecDeque};
 use cmux_rd_core::clock::ClockEstimator;
 use cmux_rd_core::ledger::StageLedger;
 use cmux_rd_core::reassembly::CompleteFrame;
-use cmux_rd_core::session_report::SessionReport;
 use cmux_rd_proto::{
     ClockEstimate, ClockPong, DatagramHeader, DatagramKind, FrameTimes, STREAM_BULK,
     STREAM_CONTROL, STREAM_DATAGRAM, StreamDeframer, encode_stream_frame,
@@ -114,9 +113,6 @@ pub struct Session {
     /// datagrams (cap `ledger`), this viewer's from reassembly and the
     /// caller's decode and present notes. Bounded.
     ledger: StageLedger,
-    /// The whole session's first frame and display-to-glass numbers (the
-    /// ledger keeps only its newest frames), for field telemetry.
-    report: SessionReport,
     failed: bool,
 }
 
@@ -135,7 +131,6 @@ impl Session {
             clock: None,
             liveness: Liveness::default(),
             ledger: StageLedger::new(),
-            report: SessionReport::new(),
             failed: false,
         };
         let _ = s.open_stream(0);
@@ -186,7 +181,7 @@ impl Session {
             return Err(ReceiverError::Carrier.into());
         }
         self.check_alive()?;
-        self.heard(now_us);
+        self.liveness.heard(now_us);
         self.on_datagram(datagram, now_us)
     }
 
@@ -198,7 +193,7 @@ impl Session {
         }
         self.check_alive()?;
         if !bytes.is_empty() {
-            self.heard(now_us);
+            self.liveness.heard(now_us);
         }
         self.deframer.extend(bytes);
         loop {
@@ -222,11 +217,6 @@ impl Session {
     /// Drops frames past their deadline in every stream and notes a stall.
     pub fn tick(&mut self, now_us: u64) {
         self.liveness.tick(now_us);
-        if self.liveness.stalled
-            && let Some(since) = self.liveness.last_heard_us
-        {
-            self.report.on_stalled(since);
-        }
         let ids: Vec<u16> = self.streams.keys().copied().collect();
         for id in ids {
             if let Some(r) = self.streams.get_mut(&id) {
@@ -254,9 +244,6 @@ impl Session {
                     frame.last_shard_us,
                     frame.released_us,
                 );
-                if stream == 0 {
-                    self.report.on_released(frame.flags);
-                }
                 return Some((stream, frame));
             }
         }
@@ -275,15 +262,9 @@ impl Session {
         Some(m)
     }
 
-    /// Records one decode time of `stream`; `frame` is the popped frame that
-    /// decoded (its LTR token is acknowledged), `None` for the time only.
-    pub fn note_decode(
-        &mut self,
-        stream: u16,
-        frame: Option<u32>,
-        decode_us: u32,
-    ) -> Result<(), SessionError> {
-        self.receiver(stream)?.note_decode(frame, decode_us);
+    /// Records one decode time of `stream`.
+    pub fn note_decode(&mut self, stream: u16, decode_us: u32) -> Result<(), SessionError> {
+        self.receiver(stream)?.note_decode(decode_us);
         Ok(())
     }
 
@@ -297,7 +278,7 @@ impl Session {
         decode_us: u32,
         decoded_at_us: u64,
     ) -> Result<(), SessionError> {
-        self.receiver(stream)?.note_decode(Some(frame), decode_us);
+        self.receiver(stream)?.note_decode(decode_us);
         self.ledger.on_decoded(stream, frame, decoded_at_us);
         Ok(())
     }
@@ -311,29 +292,8 @@ impl Session {
         presented_at_us: u64,
     ) -> Result<(), SessionError> {
         self.receiver(stream)?;
-        let row = self.ledger.on_presented(stream, frame, presented_at_us);
-        let offset = self.clock().map(|c| c.offset_us);
-        if stream == 0 {
-            self.report.on_main_presented(row.as_ref(), offset, presented_at_us);
-        } else {
-            self.report.on_presented(row.as_ref(), offset, presented_at_us);
-        }
+        self.ledger.on_presented(stream, frame, presented_at_us);
         Ok(())
-    }
-
-    /// The viewer began connecting at `at_us` (the session's clock): where
-    /// the report's first frame counts from. The first call counts.
-    pub fn note_connect_started(&mut self, at_us: u64) {
-        self.report.note_connect_started(at_us);
-    }
-
-    /// This session's report so far, as one JSON object
-    /// (`cmux.rd-session-report/1`): connect to first frame on glass,
-    /// display-to-glass and Present p50/p95 over every presented frame, and
-    /// the main surface's freezes, the link's stalls and resumes, keyframes,
-    /// and whether it ended stalled.
-    pub fn session_report_json(&self) -> String {
-        self.report.summary().to_json()
     }
 
     /// The stage ledger of the frames kept so far, as one JSON object
@@ -406,12 +366,6 @@ impl Session {
         let stall = self.liveness.deadline_us().unwrap_or(u64::MAX);
         let streams = self.streams.values().map(Receiver::next_deadline_us).min();
         streams.unwrap_or(u64::MAX).min(ping).min(stall)
-    }
-
-    /// Bytes from the host arrived: liveness, and the report's stall end.
-    fn heard(&mut self, now_us: u64) {
-        self.liveness.heard(now_us);
-        self.report.on_heard(now_us);
     }
 
     fn receiver(&mut self, stream: u16) -> Result<&mut Receiver, SessionError> {

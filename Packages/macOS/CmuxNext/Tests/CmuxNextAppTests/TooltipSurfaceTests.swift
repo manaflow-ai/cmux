@@ -46,8 +46,8 @@ import CmuxNextWakeupsTestSupport
                 let fill = tokens.opaqueOverlayFill(lift: ChromeTunables.opaqueOverlayLift.value)
                 let lightInk = themeInk.relativeLuminance >= fill.relativeLuminance
                 let pole: ThemeRGB = lightInk ? .white : .black
-                // The ink moves off the theme's text only when no glass tint carries it: Rust's
-                // a_theme_whose_text_reads_keeps_its_text (cmux-design-core tests/hover.rs).
+                #expect(TooltipSurface.tintAlpha(fill: lightInk ? .black : .white, ink: themeInk) == nil,
+                        "\(name): the ink moved off the theme's text though a glass tint carries it")
                 #expect((1...100).contains { themeInk.mixed(toward: pole, Double($0) / 100) == surface.ink },
                         "\(name): the ink \(surface.ink) is not the theme's text walked toward its extreme")
             }

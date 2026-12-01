@@ -20,9 +20,11 @@ public nonisolated struct ThemeFileSetting: Sendable {
 
     /// Whether `name` can name a theme file: a plain file name with no `/`, no leading dot, no
     /// surrounding spaces or control characters, and no `.json` (the setting holds the bare name).
-    /// Rust answers (`theme.valid_name`).
     public static func isValidName(_ name: String) -> Bool {
-        SettingsRust.answer("theme.valid_name", .object(["name": .string(name)]))["valid"]?.boolValue ?? false
+        !name.isEmpty && name.utf8.count <= 200 && name == name.trimmingCharacters(in: .whitespaces)
+            && !name.hasPrefix(".") && !name.contains("/") && !name.contains(":")
+            && !name.lowercased().hasSuffix(".\(fileExtension)")
+            && !name.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }
     }
 
     /// `<config directory>/themes`.
@@ -44,9 +46,9 @@ public nonisolated struct ThemeFileSetting: Sendable {
     }
 
     /// The theme file `root` names, nil when unset or not a valid name (the schema check reports it).
-    /// Rust answers (`theme.name`).
     public static func name(in root: JSONValue) -> String? {
-        SettingsRust.answer("theme.name", .object(["root": root.keeping([configPath])]))["name"]?.stringValue
+        guard let name = root.value(at: configPath)?.stringValue, isValidName(name) else { return nil }
+        return name
     }
 
     /// The names of the theme files in the folder and the shipped ones, each once, sorted as Finder

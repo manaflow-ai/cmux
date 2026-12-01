@@ -375,9 +375,7 @@ await requireBrowserLane("agent-pane-update-loop-repro.test.ts", async () => {
           await page.waitForTimeout(300);
         }
       };
-      const running = page
-        .locator('.acpmux-bg__row[data-kind="agent"][data-state="running"] > .acpmux-bg__row-open:not([disabled])')
-        .first();
+      const running = page.locator('.acpmux-bg__group[data-state="running"] .acpmux-bg__name:not([disabled])').first();
       if (await running.count()) {
         await running.click();
         await page.locator(".acpmux-bg__transcript").waitFor({ timeout: 10_000 });
@@ -390,9 +388,7 @@ await requireBrowserLane("agent-pane-update-loop-repro.test.ts", async () => {
       const finishedHead = page.locator('.acpmux-bg__section[data-section="finished"] > button');
       if ((await finishedHead.count()) && (await finishedHead.getAttribute("aria-expanded")) === "false")
         await finishedHead.click();
-      const finished = page.locator(
-        '.acpmux-bg__row[data-kind="agent"]:not([data-state="running"]) > .acpmux-bg__row-open:not([disabled])',
-      );
+      const finished = page.locator('.acpmux-bg__group:not([data-state="running"]) .acpmux-bg__name:not([disabled])');
       console.log(`c) finished drillable: ${await finished.count()}`);
       if (await finished.count()) {
         await finished.nth(3).click();
@@ -456,7 +452,7 @@ await requireBrowserLane("agent-pane-update-loop-repro.test.ts", async () => {
           }, 200);
           // Drill into the streaming helper too.
           const running = page
-            .locator('.acpmux-bg__row[data-kind="agent"][data-state="running"] > .acpmux-bg__row-open:not([disabled])')
+            .locator('.acpmux-bg__group[data-state="running"] .acpmux-bg__name:not([disabled])')
             .first();
           if (await running.count()) await running.click();
         }

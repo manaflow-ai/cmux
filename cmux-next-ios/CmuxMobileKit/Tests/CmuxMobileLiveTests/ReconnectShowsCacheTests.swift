@@ -89,11 +89,9 @@ import UIKit
     func forcedDisconnect() async throws -> (Numbers, Recording, TerminalModel) {
         let daemon = FakeTerminalDaemon()
         daemon.afterAttach = nil
-        // One refused attach, with the grid beside identify or in series: an
-        // "unknown surface" is the attach's own failure (TerminalAttachPlan).
         daemon.failNextAttaches = 1
         let link = MockMacLink { service, line in daemon.respond(service, line) }
-        let inner = DaemonTerminalSession.patient(surface: 7) {
+        let inner = DaemonTerminalSession(surface: 7) {
             DaemonClient(channel: try await link.openChannel(service: "daemon", args: [:]))
         }
         inner.macName = "Mac Studio"
@@ -205,7 +203,7 @@ import UIKit
         let daemon = FakeTerminalDaemon()
         daemon.failNextAttaches = 1
         let link = MockMacLink { service, line in daemon.respond(service, line) }
-        let inner = DaemonTerminalSession.patient(surface: 7) {
+        let inner = DaemonTerminalSession(surface: 7) {
             DaemonClient(channel: try await link.openChannel(service: "daemon", args: [:]))
         }
         inner.macName = "Mac Studio"
@@ -268,7 +266,7 @@ import UIKit
         let daemon = FakeTerminalDaemon()
         let link = MockMacLink { service, line in daemon.respond(service, line) }
         let channels = ChannelLog()
-        let session = DaemonTerminalSession.patient(surface: 7) {
+        let session = DaemonTerminalSession(surface: 7) {
             let channel = try await link.openChannel(service: "daemon", args: [:])
             channels.append(channel)
             return DaemonClient(channel: channel)
@@ -302,7 +300,7 @@ import UIKit
         let daemon = FakeTerminalDaemon()
         daemon.failNextAttaches = 2
         let link = MockMacLink { service, line in daemon.respond(service, line) }
-        let session = DaemonTerminalSession.patient(surface: 7) {
+        let session = DaemonTerminalSession(surface: 7) {
             DaemonClient(channel: try await link.openChannel(service: "daemon", args: [:]))
         }
         defer { session.stop() }

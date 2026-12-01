@@ -61,7 +61,7 @@ fn head_end(read: &[u8]) -> Option<usize> {
 }
 
 /// `stream` with the bytes [`request`] read from it first, for the upgrade's parser.
-pub struct Replayed {
+pub(super) struct Replayed {
     read: Vec<u8>,
     at: usize,
     /// Where the head ends in `read`: a read never crosses it while the head replays, so the
@@ -138,6 +138,6 @@ impl AsyncWrite for Replayed {
     }
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "ws_peek_tests.rs"]
 mod tests;

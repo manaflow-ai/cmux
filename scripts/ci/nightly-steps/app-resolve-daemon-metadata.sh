@@ -3,7 +3,7 @@
 # its size budget (tests/test_workflow_file_size.py); the step's env: still sets every input.
 set -euo pipefail
 app="build-universal/Build/Products/Release/cmux.app"
-base_version="$("${PLISTBUDDY:-/usr/libexec/PlistBuddy}" -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
+base_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
 build="${RESOLVED_DAEMON_BUILD}"
 [[ "$build" =~ ^[0-9]+$ ]]
 track="${DAEMON_DECIDE_TRACK}"
@@ -17,18 +17,6 @@ if [[ "$track" == "nightly-next" && "${DECIDE_SHOULD_PUBLISH}" == "true" ]]; the
   for appcast in appcast.xml appcast-arm64.xml appcast-x86_64.xml; do
     feeds+=(--feed "${NIGHTLY_NEXT_FEED_BASE}/${appcast}" --feed "https://files.cmux.com/nightly/${appcast}")
   done
-  # A build this run minted (run id + attempt) is above every classic build that existed when this run
-  # started: run ids only grow. A classic build above it can only come from a classic run that started
-  # later and published while this one compiled (run 46312554076's 4631255407601 refused by classic run
-  # 46312973775's 4631297377501): the same race publish-recheck-recovered.sh already drops (#35436).
-  # A resumed or recovered build carries an older run's number, so it keeps the classic floor.
-  if [[ -n "${GITHUB_RUN_ID:-}" && "$build" == "${GITHUB_RUN_ID}"[0-9][0-9] ]]; then
-    next_feeds=()
-    for ((i = 0; i < ${#feeds[@]}; i += 2)); do
-      [[ "${feeds[i+1]}" == https://files.cmux.com/nightly/* ]] || next_feeds+=("${feeds[i]}" "${feeds[i+1]}")
-    done
-    feeds=("${next_feeds[@]}")
-  fi
   python3 scripts/ci/nightly_version.py check-build --build "$build" "${feeds[@]}"
 fi
 echo "build=$build" >> "$GITHUB_OUTPUT"

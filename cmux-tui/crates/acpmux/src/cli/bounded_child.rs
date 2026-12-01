@@ -141,7 +141,7 @@ fn kill(child: &mut Child, group_ours: bool) {
     let _ = child.kill();
 }
 
-#[cfg(all(test, acpmux_tests_cli, unix))]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::process::{Command, Stdio};

@@ -20,8 +20,6 @@ public final class MenuBarExtra: NSObject, NSMenuDelegate {
     private let badgedIcon: NSImage?
     private weak var host: (any MenuBarExtraHost)?
     private var item: NSStatusItem?
-    /// Dedicated Computer Use status item shown while an agent session is active.
-    private var computerUseItem: ComputerUseStatusItem?
     private var following: Task<Void, Never>?
     /// The chat rows' target (a row holds it weakly).
     private lazy var commands = MenuBarCommandTarget { [weak self] command in self?.run(command) }
@@ -33,7 +31,6 @@ public final class MenuBarExtra: NSObject, NSMenuDelegate {
         didSet {
             guard computerUseActive != oldValue else { return }
             applyIcon()
-            computerUseItem?.sync(active: computerUseActive)
         }
     }
     /// What keeps the Mac awake now, nil while nothing does: `KeepAwakeService` sets it each time its
@@ -55,9 +52,6 @@ public final class MenuBarExtra: NSObject, NSMenuDelegate {
         badgedIcon?.isTemplate = true
         badgedIcon?.accessibilityDescription = MenuBarExtraStrings.computerUseActive(NSRunningApplication.current.localizedName ?? "cmux")
         super.init()
-        computerUseItem = ComputerUseStatusItem(registry: registry, icon: MenuBarIcon().computerUseImage(), host: host) { [weak self] in
-            self?.floatingPreview
-        }
     }
 
     /// The image the item shows now: the dot while an agent acts.
@@ -68,31 +62,11 @@ public final class MenuBarExtra: NSObject, NSMenuDelegate {
     }
 
     /// The worker's sessions changed: an open menu's Computer Use row shows them in place (no row
-    /// moves); a closed menu reads them when it opens. Also updates the dedicated Computer Use item.
+    /// moves); a closed menu reads them when it opens.
     public func computerUseSessionsChanged() {
-        computerUseItem?.sync(active: computerUseActive)
         guard let menu = openMenu, let host, host.menuBarComputerUseAvailable else { return }
-        MenuBarMenuBuilder(registry: registry).updateComputerUse(in: menu, MenuBarMenuState.ComputerUse(sessions: host.menuBarComputerUseSessions,
-                                                                                                      floatingPreview: floatingPreview?.shown()),
+        MenuBarMenuBuilder(registry: registry).updateComputerUse(in: menu, MenuBarMenuState.ComputerUse(sessions: host.menuBarComputerUseSessions),
                                                                  commands: commands)
-    }
-
-    /// The floating Computer Use preview's Show/Hide row (`computerUse.floatingPreview`, prototype),
-    /// installed by the panel's owner when it starts following (`ComputerUseFloatingPreview`); nil
-    /// shows no row.
-    public var floatingPreview: FloatingPreview?
-
-    /// What the menu reads and runs for the floating Computer Use preview.
-    public struct FloatingPreview {
-        /// Nil while `computerUse.floatingPreview` is off (no row), else whether the panel shows now.
-        public var shown: @MainActor () -> Bool?
-        /// Shows or hides the panel (the row's Show or Hide Floating Preview).
-        public var setShown: @MainActor (Bool) -> Void
-
-        public init(shown: @escaping @MainActor () -> Bool?, setShown: @escaping @MainActor (Bool) -> Void) {
-            self.shown = shown
-            self.setShown = setShown
-        }
     }
 
     /// The item is in the menu bar.
@@ -162,8 +136,6 @@ public final class MenuBarExtra: NSObject, NSMenuDelegate {
             host.menuBarResumeComputerUse(session)
         case .computerUseShowCursor(let session):
             host.menuBarShowComputerUseCursor(session)
-        case .computerUseFloatingPreview(let shown):
-            floatingPreview?.setShown(shown)
         }
     }
 
@@ -173,9 +145,8 @@ public final class MenuBarExtra: NSObject, NSMenuDelegate {
         return MenuBarMenuState(account: host.menuBarAccount, agentsWorking: host.menuBarAgentsWorking,
                                 agentsNeedingInput: host.menuBarAgentsNeedingInput, updateReady: host.menuBarUpdateReady,
                                 showsGlobalKey: host.menuBarShowsGlobalKey,
-                                computerUse: host.menuBarComputerUseAvailable
-                                    ? .init(sessions: host.menuBarComputerUseSessions, floatingPreview: floatingPreview?.shown()) : nil,
+                                computerUse: host.menuBarComputerUseAvailable ? .init(sessions: host.menuBarComputerUseSessions) : nil,
                                 unread: .init(host.menuBarUnread), running: .init(host.menuBarRunning),
-                                keepingAwake: keepingAwake, signInBackend: host.menuBarSignInBackend)
+                                keepingAwake: keepingAwake)
     }
 }

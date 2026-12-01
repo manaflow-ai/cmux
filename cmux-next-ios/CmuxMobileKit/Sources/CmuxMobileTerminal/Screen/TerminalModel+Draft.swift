@@ -23,7 +23,7 @@ extension TerminalModel {
                 composerNotice = TerminalConnectionState.inputNotSentNotice
             }
         }
-        adoptAttachments(from: previous)
+        if attachments.isEmpty { attachments = previous.attachments }
     }
 
     /// A cold start (or a host built with nothing before it): the tab's draft from disk.

@@ -18,7 +18,6 @@ use std::sync::{Arc, OnceLock};
 /// A terminal UI's entry: open `session` (or the session list when None) on `client`.
 pub type Ui = fn(Arc<Client>, Option<String>) -> Pin<Box<dyn Future<Output = Result<()>>>>;
 
-// test-hook-allow: not a test hook; the binary installs its terminal UI once at start, first wins
 static UI: OnceLock<Ui> = OnceLock::new();
 
 /// Install the terminal UI this process opens sessions in (the `cmux` binary installs
@@ -132,6 +131,6 @@ fn handoff(cmux: &std::path::Path, session: Option<&str>) -> Result<()> {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "tui_entry_tests.rs"]
 mod tests;

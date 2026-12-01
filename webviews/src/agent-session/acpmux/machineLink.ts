@@ -28,7 +28,6 @@ function subscribe(listener: () => void) {
   return () => void listeners.delete(listener);
 }
 
-/// The app's link word for this pane's machine, live: the pane rests on a paused Cloud machine (cloudSleep.ts).
 export function useMachineLink(): MachineLink | null {
   return useSyncExternalStore(subscribe, machineLink, machineLink);
 }

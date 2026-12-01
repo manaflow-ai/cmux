@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_server)]
 //! What one session's change costs the daemon's watchers (Leo 2026-11-04: "never ... acceptable
 //! ... linear time growth degradation"): eight `_acpmux/watch` connections, one status record,
 //! at 100, 1,000 and 3,000 sessions. Each watcher built the session's row again. Manual:

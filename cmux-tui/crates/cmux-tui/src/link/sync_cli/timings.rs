@@ -1,11 +1,9 @@
 //! Where a push's time went, by stage, on stderr as one `{"timings":{...}}` line when
 //! `CMUX_SYNC_PUSH_TIMINGS` is set (a bench or a person reading a slow copy; off otherwise):
-//! `list` (the folder read and filtered here), `prepare` (the machine asked what it has, and its
-//! folders read and made), `hash` (every file hashed on threads of their own, beside `prepare`'s
-//! first round trips), `small` (the store's fetch and the small files' writes), `large` (the big
-//! files, one at a time), `links` (the store's last writes and the symlinks), `record` (the
-//! manifest and the first-pass note on the machine) and `finish` (this Mac's record and
-//! snapshot), each in ms.
+//! `list` (the folder read and filtered here), `prepare` (each file's hash, and the machine's
+//! folders read and made, one request at a time), `hash` (that hashing alone), `small` (the
+//! store's fetch and the small files' writes), `large` (the big files, one at a time) and
+//! `finish` (links, the manifest and this Mac's record), each in ms.
 
 use std::time::{Duration, Instant};
 
@@ -35,9 +33,12 @@ impl Stages {
         self.last = now;
     }
 
-    /// Hashing took `took` (beside the stages, on threads of its own).
-    pub(super) fn hashed(&mut self, took: Duration) {
-        self.hash += took;
+    /// Runs `hash`, counting its time as hashing.
+    pub(super) fn hashing<T>(&mut self, hash: impl FnOnce() -> T) -> T {
+        let started = Instant::now();
+        let answer = hash();
+        self.hash += started.elapsed();
+        answer
     }
 
     pub(super) fn print(mut self) {

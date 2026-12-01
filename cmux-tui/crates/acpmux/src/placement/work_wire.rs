@@ -84,7 +84,6 @@ pub fn sample(probe: &dyn Probe, os: Os) -> Host {
         battery_percent: None,
         person_cpu_share: 0.0,
         person_heavy: false,
-        share_left: None,
     };
     match os {
         Os::Linux => {
@@ -353,9 +352,9 @@ fn write_row(row: &Row<'_>) {
     }
     let path = rows_path();
     if let Some(dir) = path.parent() {
-        let _ = crate::home_fs::create_dirs(dir);
+        let _ = std::fs::create_dir_all(dir);
     }
-    if let Ok(mut f) = crate::home_fs::OpenOptions::new().create(true).append(true).open(&path) {
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
         let _ = std::io::Write::write_all(&mut f, format!("{v}\n").as_bytes());
     }
 }
@@ -391,6 +390,6 @@ pub fn hook_goes(on: bool, machine: Option<&str>, command: &str) -> Option<&'sta
     (route == Route::Fork).then_some(class)
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "work_wire_tests.rs"]
 mod tests;

@@ -568,29 +568,3 @@ test("a background task's body shows each follow-up once and no output lead", ()
     ].join("\n"),
   );
 });
-
-// Leo, on a lane's report opened: "idk what this output is supposed to be trying to do". Its card said
-// its headline three times and showed `{"commits": [], "session": "01a2…"}` behind Details.
-test("a lane report opened says each fact once, with no Details of what it already shows", async () => {
-  const text =
-    "[acpmux-drift-gate] I'll wait for both background tasks. · turn 2, idle\nI'll wait for both background tasks.\nPull requests: cmux#66366";
-  const read = incomingPrompt(text, {
-    _meta: {
-      provenance: {
-        kind: "lane_report",
-        from: "01a2294e-e8dd",
-        fromName: "acpmux-drift-gate",
-        details: { commits: [], session: "01a2294e-e8dd" },
-      },
-    },
-  });
-  if (read?.kind !== "message") throw new Error("not a message");
-  const container = await render(<IncomingMessageLine id="r-1" message={read.message} onOpen={() => undefined} />);
-  const line = container.querySelector(".cv-received.cv-lane-notice")!;
-  await act(async () => (line.querySelector(".cv-disclosure__toggle") as HTMLElement).click());
-  const all = container.textContent ?? "";
-  expect(all.split("I'll wait for both background tasks.").length - 1).toBe(1);
-  expect(all).toContain("cmux#66366");
-  expect(all).not.toMatch(/turn 2|idle|commits|\{/);
-  expect(container.querySelector(".cv-received__details, .cv-received__more")).toBeNull();
-});

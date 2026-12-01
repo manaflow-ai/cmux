@@ -48,15 +48,10 @@ public struct TerminalGridSizing: Equatable, Sendable {
         public var lift: CGFloat
         /// The grid's first rows pinned at the top of the area (0: none).
         public var headerRows: Int
-        /// Points under the header rows that the header also covers: the part
-        /// of a body row cut by the header's edge when the body cannot move to
-        /// a row boundary (Leo, 2026-11-29: "the thing clashes"). 0: none.
-        public var headerCover: CGFloat
 
-        public init(lift: CGFloat, headerRows: Int, headerCover: CGFloat = 0) {
+        public init(lift: CGFloat, headerRows: Int) {
             self.lift = lift
             self.headerRows = headerRows
-            self.headerCover = headerCover
         }
     }
 
@@ -87,34 +82,7 @@ public struct TerminalGridSizing: Equatable, Sendable {
         // The header covers the area's first rows: the body is that much shorter.
         let lift = keyboardLift(gridRows: gridRows, visibleHeight: visibleHeight - CGFloat(header) * cellHeight, cursorRow: cursorRow)
         guard lift < clipped - 0.5 else { return KeyboardPlacement(lift: clipped, headerRows: 0) }
-        return aligned(KeyboardPlacement(lift: lift, headerRows: header), clipped: clipped,
-                       visibleHeight: max(0, visibleHeight), cursorRow: cursorRow)
-    }
-
-    /// The body's rows meet the header's bottom edge (Leo, 2026-11-29: "the
-    /// thing clashes"). The area is rarely a whole number of rows, so a
-    /// whole-row lift left the clipped part's fraction as a body row half cut
-    /// under the header. The body moves up to the next row edge while the
-    /// cursor's row stays under the header, else down while it stays above the
-    /// stack; when neither fits (Claude Code's input on the last row, the grid
-    /// already at the stack) the header covers the cut row's visible part.
-    func aligned(_ placement: KeyboardPlacement, clipped: CGFloat, visibleHeight: CGFloat,
-                 cursorRow: Int?) -> KeyboardPlacement {
-        let header = CGFloat(placement.headerRows) * cellHeight
-        // How far into a row the body's first visible point is.
-        let into = (clipped - placement.lift).truncatingRemainder(dividingBy: cellHeight)
-        guard placement.headerRows > 0, into > 0.5, cellHeight - into > 0.5 else { return placement }
-        let shown = cellHeight - into
-        func cursorTop(_ lift: CGFloat) -> CGFloat? { cursorRow.map { CGFloat($0) * cellHeight - clipped + lift } }
-        let up = placement.lift - shown
-        if up >= 0, cursorTop(up).map({ $0 >= header - 0.01 }) ?? false {
-            return KeyboardPlacement(lift: up, headerRows: placement.headerRows)
-        }
-        let down = placement.lift + into
-        if down < clipped - 0.5, let top = cursorTop(down), top >= header - 0.01, top + cellHeight <= visibleHeight + 0.01 {
-            return KeyboardPlacement(lift: down, headerRows: placement.headerRows)
-        }
-        return KeyboardPlacement(lift: placement.lift, headerRows: placement.headerRows, headerCover: shown)
+        return KeyboardPlacement(lift: lift, headerRows: header)
     }
 
     /// The rows for the PTY: keyboard-down geometry only.

@@ -516,12 +516,12 @@ impl Hub {
         client: &str,
         opts: &mut PromptOptions,
     ) -> Option<Result<Value, RpcError>> {
-        let watching = session.read_meta(|m| m.watching.clone())?;
+        let watching = session.meta().watching?;
         let family = watching.family.clone();
         if family != "claude" && family != "codex" {
             return None;
         }
-        let agent_session_id = session.read_meta(|m| m.agent_session_id.clone())?;
+        let agent_session_id = session.meta().agent_session_id?;
         // A chat handed to a cmux terminal (`release_to_watch.rs`) goes into that terminal's
         // harness, bound by its process: the daemon's own record, never a tag.
         // Only while Write to a chat a terminal runs is on (`release_to_watch.rs`); off, the
@@ -535,8 +535,7 @@ impl Hub {
         }
         // Only a chat the bridge listed (`desktop_bridge.rs`) takes prompts; any other watched
         // chat stays read-only, whatever runs its conversation.
-        if terminal.is_none()
-            && session.read_meta(|m| m.tags.clone()).get("bridge").is_none_or(|t| t.value != family)
+        if terminal.is_none() && session.meta().tags.get("bridge").is_none_or(|t| t.value != family)
         {
             return None;
         }
@@ -614,7 +613,7 @@ impl Hub {
             // as a read-only chat's would. A person's own prompt still gets the read-only
             // refusal, with Take Over.
             return (registered && retried_client(client))
-                .then(|| Err(not_running(&session.read_meta(|m| m.name.clone()))));
+                .then(|| Err(not_running(&session.meta().name)));
         };
         let text_only =
             blocks.iter().all(|b| b.get("type").and_then(Value::as_str) == Some("text"))
@@ -679,7 +678,6 @@ impl Hub {
                 &prompt_id,
                 &uuid,
                 "bridge",
-                opts.provenance.as_ref(),
             )
             .await;
         if let Err(e) = checked {
@@ -789,8 +787,8 @@ impl Hub {
         self: &Arc<Self>,
         session: &Session,
     ) -> Result<Target, Option<Unreached>> {
-        let watching = session.read_meta(|m| m.watching.clone()).ok_or(None)?;
-        let agent_session_id = session.read_meta(|m| m.agent_session_id.clone()).ok_or(None)?;
+        let watching = session.meta().watching.ok_or(None)?;
+        let agent_session_id = session.meta().agent_session_id.ok_or(None)?;
         // A chat handed to a cmux terminal goes into that terminal's harness while Write to a
         // chat a terminal runs is on (`bridged_prompt`).
         if let Some(driver) = watching.terminal.clone().filter(|_| self.terminal_chat_writable()) {
@@ -1163,6 +1161,6 @@ fn forget_delivered_ids(session_id: &str) {
     delivered_ids().remove(session_id);
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "bridge_tests.rs"]
 mod tests;

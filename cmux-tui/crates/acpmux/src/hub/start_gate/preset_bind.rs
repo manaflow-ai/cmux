@@ -77,12 +77,7 @@ impl Hub {
             !kept
         };
         if dropped {
-            self.append(
-                s,
-                "mux",
-                "preset_mode_dropped",
-                json!({"preset": s.read_meta(|m| m.preset.clone())}),
-            );
+            self.append(s, "mux", "preset_mode_dropped", json!({"preset": s.meta().preset}));
             self.save_meta(s);
         }
     }

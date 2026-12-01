@@ -3,8 +3,8 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use cmux_remote_protocol::{
-    CircuitId, LaneToken, MAX_RELAY_BATCH_BYTES, RelayControl, RelayPermission, RelayRole,
-    RelaySocketAttachment, RelayTicketClaims,
+    CircuitId, LaneToken, MAX_RELAY_BATCH_BYTES, REMOTE_PROTOCOL_VERSION, RelayControl,
+    RelayPermission, RelayRole, RelaySocketAttachment, RelayTicketClaims,
 };
 use worker::{
     Date, DurableObject, Env, Method, Request, Response, Result, State, WebSocket,
@@ -12,10 +12,9 @@ use worker::{
 };
 
 use crate::abuse::{
-    CIRCUIT_IDLE_TIMEOUT_MS, CIRCUITS_STORAGE_KEY, CLIENT_CONTROL_IDLE_TIMEOUT_MS, CapacityRefusal,
-    CircuitLedger, DAEMON_CONTROL_IDLE_TIMEOUT_MS, InlineLoad, PendingRoute,
-    SLOT_HANDSHAKE_TIMEOUT_MS, SlotEndpoint, SlotSocketCounts, admit_slot_socket,
-    websocket_counts_toward_capacity,
+    CIRCUIT_IDLE_TIMEOUT_MS, CIRCUITS_STORAGE_KEY, CLIENT_CONTROL_IDLE_TIMEOUT_MS, CircuitLedger,
+    DAEMON_CONTROL_IDLE_TIMEOUT_MS, InlineLoad, PendingRoute, SLOT_HANDSHAKE_TIMEOUT_MS,
+    SlotEndpoint, SlotSocketCounts, admit_slot_socket, websocket_counts_toward_capacity,
 };
 use crate::attachment::{InlineState, SlotAttachment, SlotPhase};
 use crate::auth::{DEFAULT_TICKET_ISSUER, TicketExpectation, issue_ticket, verify_ticket};
@@ -36,22 +35,22 @@ use crate::park::{
     connect_disposition, expired_while_parked, pairing_order, parked_and_live, parked_notice,
 };
 use crate::placement::{REGION_HEADER, is_region};
-use crate::retire::{close_deadline_ms, closed_by_awake_daemon};
 use crate::wire::{
-    CLOSE_POLICY, admits_protocol, capacity, close, decode_control, fail, send_control,
-    upgrade_required, valid_circuit_id, valid_opaque_identifier, websocket_upgrade,
+    close, decode_control, send_control, upgrade_required, valid_circuit_id,
+    valid_opaque_identifier, websocket_upgrade,
 };
 
 const CONTROL_TAG: &str = "daemon-control";
 const CONNECT_TAG: &str = "client-allocation";
 /// A socket's tag naming the location hint of the caller that opened it (`crate::placement`): `region:weur`.
 /// `[vars]` switch, "1" to place far viewers' circuits near them. Off unless set (merge default-off).
-pub(crate) const VIEWER_CIRCUITS_VAR: &str = "CMUX_RELAY_VIEWER_CIRCUITS";
+const VIEWER_CIRCUITS_VAR: &str = "CMUX_RELAY_VIEWER_CIRCUITS";
 const REGION_TAG_PREFIX: &str = "region:";
 const MAX_SLOT_ID_BYTES: usize = 128;
 const MAX_LANE_TOKEN_BYTES: usize = 128;
 const JOIN_TICKET_TTL_SECONDS: u64 = 30;
 const REGISTRATION_HEARTBEAT_SECONDS: u64 = 30;
+const CLOSE_POLICY: u16 = 1008;
 
 #[durable_object]
 pub struct RelaySlot {
@@ -151,6 +150,21 @@ impl RelaySlot {
         socket
             .deserialize_attachment()?
             .ok_or_else(|| worker::Error::RustError("relay slot socket has no attachment".into()))
+    }
+
+    fn fail(socket: &WebSocket, code: &str, message: &str, close_code: u16) {
+        let _ = send_control(
+            socket,
+            &RelayControl::Error { code: code.into(), message: message.into(), retryable: false },
+        );
+        close(socket, close_code, message);
+    }
+
+    fn capacity(socket: &WebSocket, code: &str, message: &str) {
+        let _ = send_control(
+            socket,
+            &RelayControl::Error { code: code.into(), message: message.into(), retryable: true },
+        );
     }
 
     fn socket_counts(&self, now_ms: u64) -> SlotSocketCounts {
@@ -255,21 +269,6 @@ impl RelaySlot {
         }
     }
 
-    /// Closes the slot's retired standbys (`crate::retire::closed_by_awake_daemon`) but `socket`: its daemon just
-    /// sent a Register or Standby, so its machine is awake and the close frame wakes nothing.
-    fn close_retired_standbys(&self, socket: &WebSocket, slot: &str, now_ms: u64) {
-        for other in self.state.get_websockets_with_tag(CONTROL_TAG) {
-            if other == *socket {
-                continue;
-            }
-            if Self::attachment(&other).is_ok_and(|attachment| {
-                closed_by_awake_daemon(&attachment, other.as_ref().ready_state(), slot, now_ms)
-            }) {
-                close(&other, CLOSE_POLICY, "relay socket expired");
-            }
-        }
-    }
-
     /// Whether `socket`, a registered daemon, is still its slot's current
     /// registration (`crate::daemon::current_registration`).
     fn is_current_registration(&self, socket: &WebSocket, attachment: &SlotAttachment) -> bool {
@@ -287,12 +286,10 @@ impl RelaySlot {
     /// The slot's live inline circuits and their allocations in the window: read from the open sockets' attachments
     /// and memory, with no storage access (`crate::inline`).
     fn inline_load(&self, now_ms: u64) -> InlineLoad {
-        let live = live_inline_circuits(
-            self.state.get_websockets().into_iter().filter_map(|socket| {
+        let live =
+            live_inline_circuits(self.state.get_websockets().into_iter().filter_map(|socket| {
                 Some((socket.as_ref().ready_state(), Self::attachment(&socket).ok()?))
-            }),
-            now_ms,
-        );
+            }));
         self.inline_window.borrow().load(live, now_ms)
     }
 
@@ -325,17 +322,15 @@ impl RelaySlot {
         deadline_ms: u64,
         now_ms: u64,
         route: PendingRoute,
-    ) -> Result<Result<(), CapacityRefusal>> {
+    ) -> Result<bool> {
         let mut ledger = self.circuits().await?;
         let load = self.inline_load(now_ms);
-        if let Err(refusal) =
-            ledger.try_reserve_beside(circuit.0.clone(), deadline_ms, now_ms, Some(route), load)
-        {
-            return Ok(Err(refusal));
+        if !ledger.reserve_beside(circuit.0.clone(), deadline_ms, now_ms, Some(route), load) {
+            return Ok(false);
         }
         self.write_circuits(&ledger).await?;
         self.ensure_cleanup_alarm(deadline_ms).await?;
-        Ok(Ok(()))
+        Ok(true)
     }
 
     async fn activate_circuit(&self, circuit: &str, now_ms: u64) -> Result<bool> {
@@ -388,7 +383,7 @@ impl RelaySlot {
             .get_websockets()
             .into_iter()
             .filter_map(|socket| Self::attachment(&socket).ok())
-            .map(|attachment| close_deadline_ms(&attachment))
+            .map(|attachment| attachment.idle_deadline_ms)
             .filter(|deadline| *deadline > now_ms)
             .min();
         let mut ledger = self.circuits().await?;
@@ -409,11 +404,16 @@ impl RelaySlot {
         slot: String,
         ticket: String,
     ) -> Result<()> {
-        if !admits_protocol(socket, protocol) {
-            return Ok(());
-        }
-        if attachment.relay.role != RelayRole::Daemon || attachment.relay.slot != slot {
-            fail(socket, "invalid-register", "registration does not match this slot", CLOSE_POLICY);
+        if protocol != REMOTE_PROTOCOL_VERSION
+            || attachment.relay.role != RelayRole::Daemon
+            || attachment.relay.slot != slot
+        {
+            Self::fail(
+                socket,
+                "invalid-register",
+                "registration does not match this slot",
+                CLOSE_POLICY,
+            );
             return Ok(());
         }
 
@@ -437,7 +437,12 @@ impl RelaySlot {
         ) {
             Ok(claims) => claims,
             Err(_) => {
-                fail(socket, "unauthorized", "registration ticket was rejected", CLOSE_POLICY);
+                Self::fail(
+                    socket,
+                    "unauthorized",
+                    "registration ticket was rejected",
+                    CLOSE_POLICY,
+                );
                 return Ok(());
             }
         };
@@ -455,10 +460,9 @@ impl RelaySlot {
                 && Self::attachment(other)
                     .is_ok_and(|current| replaced_by_register(&current, &slot))
             {
-                fail(other, "replaced", "daemon control connection was replaced", 4001);
+                Self::fail(other, "replaced", "daemon control connection was replaced", 4001);
             }
         }
-        self.close_retired_standbys(socket, &slot, now_ms);
 
         attachment.phase = SlotPhase::Registered;
         attachment.generation = number;
@@ -503,11 +507,11 @@ impl RelaySlot {
         slot: String,
         ticket: String,
     ) -> Result<()> {
-        if !admits_protocol(socket, protocol) {
-            return Ok(());
-        }
-        if attachment.relay.role != RelayRole::Daemon || attachment.relay.slot != slot {
-            fail(socket, "invalid-standby", "standby does not match this slot", CLOSE_POLICY);
+        if protocol != REMOTE_PROTOCOL_VERSION
+            || attachment.relay.role != RelayRole::Daemon
+            || attachment.relay.slot != slot
+        {
+            Self::fail(socket, "invalid-standby", "standby does not match this slot", CLOSE_POLICY);
             return Ok(());
         }
 
@@ -531,12 +535,11 @@ impl RelaySlot {
         ) {
             Ok(claims) => claims,
             Err(_) => {
-                fail(socket, "unauthorized", "standby ticket was rejected", CLOSE_POLICY);
+                Self::fail(socket, "unauthorized", "standby ticket was rejected", CLOSE_POLICY);
                 return Ok(());
             }
         };
 
-        self.close_retired_standbys(socket, &slot, now_ms);
         // No await between this count and the attachment below: two standbys upgrading together cannot both
         // find room for the last place.
         let held = standby_count(
@@ -551,7 +554,7 @@ impl RelaySlot {
             now_ms,
         );
         if !standby_has_room(held) {
-            capacity(socket, STANDBY_CAPACITY_CODE, STANDBY_CAPACITY_MESSAGE);
+            Self::capacity(socket, STANDBY_CAPACITY_CODE, STANDBY_CAPACITY_MESSAGE);
             close(socket, CLOSE_OVERLOADED, STANDBY_CAPACITY_MESSAGE);
             return Ok(());
         }
@@ -591,9 +594,12 @@ impl RelaySlot {
         // Everything below is synchronous: the standby chosen is the one taken.
         let now_ms = self.now_ms();
         let load = self.inline_load(now_ms);
-        if let Some(refusal) = ledger.inline_refusal(now_ms, load) {
-            worker::console_warn!("slot-circuit-capacity (inline): {refusal}");
-            capacity(socket, "slot-circuit-capacity", &refusal.to_string());
+        if !ledger.admits_inline(now_ms, load) {
+            Self::capacity(
+                socket,
+                "slot-circuit-capacity",
+                "slot circuit quota or allocation rate limit was reached",
+            );
             return Ok(InlineOutcome::Refused);
         }
         let Some((standby, standby_attachment)) = self.takeable_standby(&request.slot, now_ms)
@@ -748,14 +754,12 @@ impl RelaySlot {
         mut attachment: SlotAttachment,
         request: ConnectRequest,
     ) -> Result<()> {
-        if !admits_protocol(socket, request.protocol) {
-            return Ok(());
-        }
-        if attachment.relay.role != RelayRole::Client
+        if request.protocol != REMOTE_PROTOCOL_VERSION
+            || attachment.relay.role != RelayRole::Client
             || attachment.relay.slot != request.slot
             || !valid_opaque_identifier(&request.lane.0, MAX_LANE_TOKEN_BYTES)
         {
-            fail(socket, "invalid-connect", "connection request is invalid", CLOSE_POLICY);
+            Self::fail(socket, "invalid-connect", "connection request is invalid", CLOSE_POLICY);
             return Ok(());
         }
 
@@ -779,7 +783,7 @@ impl RelaySlot {
         ) {
             Ok(claims) => claims,
             Err(_) => {
-                fail(socket, "unauthorized", "connection ticket was rejected", CLOSE_POLICY);
+                Self::fail(socket, "unauthorized", "connection ticket was rejected", CLOSE_POLICY);
                 return Ok(());
             }
         };
@@ -863,7 +867,7 @@ impl RelaySlot {
                     send_control(socket, &notice)?;
                 }
             }
-            _ => capacity(socket, DAEMON_OFFLINE_CODE, DAEMON_OFFLINE_MESSAGE),
+            _ => Self::capacity(socket, DAEMON_OFFLINE_CODE, DAEMON_OFFLINE_MESSAGE),
         }
         Ok(())
     }
@@ -934,7 +938,7 @@ impl RelaySlot {
                     break;
                 }
                 Err(error) => {
-                    capacity(&client, "internal-error", "relay could not allocate a circuit");
+                    Self::capacity(&client, "internal-error", "relay could not allocate a circuit");
                     return Err(error);
                 }
             }
@@ -1072,11 +1076,12 @@ impl RelaySlot {
         )?;
         let join_deadline_ms = join_expires_at.saturating_mul(1_000);
         let route = PendingRoute { lane: lane.clone(), generation, region: region.clone() };
-        if let Err(refusal) =
-            self.reserve_pending_circuit(&circuit, join_deadline_ms, now_ms, route).await?
-        {
-            worker::console_warn!("slot-circuit-capacity: {refusal}");
-            capacity(socket, "slot-circuit-capacity", &refusal.to_string());
+        if !self.reserve_pending_circuit(&circuit, join_deadline_ms, now_ms, route).await? {
+            Self::capacity(
+                socket,
+                "slot-circuit-capacity",
+                "slot circuit quota or allocation rate limit was reached",
+            );
             return Ok(Allocation::Sent);
         }
         // The awaits above let a Register replace the daemon, or its socket
@@ -1153,7 +1158,7 @@ impl RelaySlot {
         let control = match decode_control(message) {
             Ok(control) => control,
             Err(message) => {
-                fail(socket, "invalid-control", message, CLOSE_UNSUPPORTED);
+                Self::fail(socket, "invalid-control", message, CLOSE_UNSUPPORTED);
                 return Ok(());
             }
         };
@@ -1237,7 +1242,7 @@ impl RelaySlot {
             RelayControl::Ping { .. }
                 if matches!(attachment.phase, SlotPhase::Registered | SlotPhase::Standby) =>
             {
-                fail(
+                Self::fail(
                     socket,
                     "registration-expired",
                     "daemon registration ticket has expired",
@@ -1246,7 +1251,7 @@ impl RelaySlot {
                 Ok(())
             }
             _ => {
-                fail(
+                Self::fail(
                     socket,
                     "unexpected-control",
                     "control message is not valid in this state",
@@ -1301,10 +1306,6 @@ impl DurableObject for RelaySlot {
     }
 
     async fn fetch(&self, request: Request) -> Result<Response> {
-        // The staging far-viewer probe (`crate::diag`); `None` unless it is on.
-        if let Some(response) = crate::diag::handle_internal(&request, &self.env).await? {
-            return Ok(response);
-        }
         if let Some(response) = self.handle_internal_circuit(&request).await? {
             return Ok(response);
         }
@@ -1327,10 +1328,7 @@ impl DurableObject for RelaySlot {
             _ => return Response::error("Not found", 404),
         };
         if !admit_slot_socket(self.socket_counts(self.now_ms()), admission_endpoint) {
-            // A wait the dialer can read: without Retry-After it retried at once (hub_carrier RelayBusy).
-            let headers = worker::Headers::new();
-            headers.set("Retry-After", "1")?;
-            return Ok(Response::error("Slot connection limit reached", 429)?.with_headers(headers));
+            return Response::error("Slot connection limit reached", 429);
         }
 
         let pair = WebSocketPair::new()?;
@@ -1382,7 +1380,7 @@ impl DurableObject for RelaySlot {
             .collect::<Vec<_>>();
         for (socket, attachment) in &sockets {
             if expired_while_parked(attachment, now_ms) {
-                capacity(socket, DAEMON_OFFLINE_CODE, DAEMON_OFFLINE_MESSAGE);
+                Self::capacity(socket, DAEMON_OFFLINE_CODE, DAEMON_OFFLINE_MESSAGE);
             }
             // An inline circuit's two sockets share the later of their idle deadlines: forwarding refreshes only
             // the destination.
@@ -1392,9 +1390,7 @@ impl DurableObject for RelaySlot {
                     sockets.iter().map(|(_, other)| other),
                 )
             } else {
-                // A daemon socket past its idle deadline is retired, not closed: a close frame wakes a paused
-                // machine (`crate::retire`).
-                close_deadline_ms(attachment)
+                attachment.idle_deadline_ms
             };
             if deadline <= now_ms {
                 close(socket, CLOSE_POLICY, "relay socket expired");
@@ -1411,7 +1407,7 @@ impl DurableObject for RelaySlot {
         message: WebSocketIncomingMessage,
     ) -> Result<()> {
         if let Err(error) = self.handle_message(&socket, message).await {
-            fail(&socket, "internal-error", "relay could not process the message", 1011);
+            Self::fail(&socket, "internal-error", "relay could not process the message", 1011);
             worker::console_error!("RelaySlot message error: {error}");
         }
         Ok(())

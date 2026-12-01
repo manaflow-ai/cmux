@@ -58,13 +58,11 @@ tracked = subprocess.run(["git", "-C", str(ROOT), "ls-files", "--error-unmatch",
 if tracked.returncode != 0:
     failures.append(f"{INSPECTOR} is not committed: the Chief build would need the web bundles first")
 script = BUNDLE_SCRIPT.read_text()
-# The only write of the inspector page is the --out-root build's own copy. The builders start at once,
-# each through `spawn NAME COMMAND...`.
-LAUNCH = 'spawn optchat-inspector "$ROOT/scripts/cmux-next/build-optchat-inspector-web.sh" --out'
+# The only write of the inspector page is the --out-root build's own copy.
 writes = [line.strip() for line in script.splitlines()
           if '"$ROOT/scripts/cmux-next/build-optchat-inspector-web.sh"' in line and "--check" not in line]
-if writes != [LAUNCH + ' "$(out "$INSPECTOR")"'] \
-        or f'if [ -n "$OUT_ROOT" ]; then\n  {LAUNCH}' not in script:
+if writes != ['"$ROOT/scripts/cmux-next/build-optchat-inspector-web.sh" --out "$(out "$INSPECTOR")"'] \
+        or 'if [ -n "$OUT_ROOT" ]; then\n  "$ROOT/scripts/cmux-next/build-optchat-inspector-web.sh" --out' not in script:
     failures.append("build-web-bundles.sh may write the committed inspector page in-tree; the Chief would then read it")
 
 if failures:

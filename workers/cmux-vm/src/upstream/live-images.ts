@@ -14,9 +14,6 @@ const Entry = Schema.Struct({
   inputs_sha256: Schema.optional(Schema.Unknown),
   // Optional: a malformed value is dropped (below), and the image then boots its own snapshot and is resized.
   large: Schema.optional(Schema.Unknown),
-  // Optional: the share of teams (0-100) the listing puts this image first for (stagedOrder below). A malformed
-  // value is dropped and the image is first for every team, as with no value, so a bad value never disables an image.
-  rolloutPct: Schema.optional(Schema.Unknown),
 }).annotations({ parseOptions: { onExcessProperty: "error" } });
 const snapshotIdOk = (value: string) => value.length >= 1 && value.length <= 256 && value !== "." && value !== ".." && !/[^\x21-\x7e]/u.test(value);
 /** The sizes a create may ask for (src/api.ts RequestedResources): a large snapshot at any other size is never asked for. */
@@ -41,8 +38,6 @@ export interface ApprovedImage {
   readonly inputs_sha256?: string;
   /** This revision's large snapshot, when the entry records a well-formed one that is not the entry's own snapshot. */
   readonly large?: LargeImage;
-  /** Its staged share of teams, an integer 0-99, when the entry records one below 100 (RFD 0224 phase 4). */
-  readonly rolloutPct?: number;
 }
 export class VmImages extends Context.Tag("cmux-vm/VmImages")<VmImages, { readonly images: ReadonlyArray<ApprovedImage> }>() {}
 
@@ -52,35 +47,15 @@ export const parseVmImages = (raw: string | undefined): { readonly ok: boolean; 
     const json: unknown = JSON.parse(raw);
     const decoded = Schema.decodeUnknownOption(Entries)(json);
     if (Option.isNone(decoded)) return { ok: false, images: [] };
-    return { ok: true, images: decoded.value.map(({ inputs_sha256, large, rolloutPct, ...entry }) => {
+    return { ok: true, images: decoded.value.map(({ inputs_sha256, large, ...entry }) => {
       const sized = Schema.decodeUnknownOption(Large)(large);
       return Object.freeze({
         ...entry, services: new Set(entry.services),
         ...(typeof inputs_sha256 === "string" && /^[0-9a-f]{64}$/u.test(inputs_sha256) ? { inputs_sha256 } : {}),
         ...(Option.isSome(sized) && sized.value.snapshotId !== entry.snapshotId ? { large: Object.freeze({ ...sized.value }) } : {}),
-        ...(typeof rolloutPct === "number" && Number.isInteger(rolloutPct) && rolloutPct >= 0 && rolloutPct < 100 ? { rolloutPct } : {}),
       });
     }) };
   } catch { return { ok: false, images: [] }; }
-};
-
-/** A team's stable rollout bucket, 0-99: FNV-1a over its id, so the same team is in the same bucket on every Worker. */
-export const rolloutBucket = (key: string): number => {
-  let hash = 0x811c9dc5;
-  for (const byte of new TextEncoder().encode(key)) hash = Math.imul(hash ^ byte, 0x01000193) >>> 0;
-  return hash % 100;
-};
-
-/**
- * RFD 0224 phase 4 (staged %): the first image is the one a client boots by default. When it records a rolloutPct,
- * only teams whose bucket is below it see it first; every other team sees the image after it (the previous boot
- * image) first, and the staged one second, so an explicit pick of it still works. With no rolloutPct, or no image
- * after it, the order is the configured one.
- */
-export const stagedOrder = <I extends Pick<ApprovedImage, "rolloutPct">>(images: ReadonlyArray<I>, team: string): ReadonlyArray<I> => {
-  const [first, second, ...rest] = images;
-  if (first?.rolloutPct === undefined || second === undefined || rolloutBucket(team) < first.rolloutPct) return images;
-  return [second, first, ...rest];
 };
 
 export const vmImagesLayer = (raw: string | undefined): Layer.Layer<VmImages> => {

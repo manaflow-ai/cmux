@@ -96,8 +96,6 @@ pub fn admit(
             message: "request body is larger than 1 MiB".into(),
         });
     }
-    // The person granted this host (net:<host> on the app); a redirect off it is still checked.
-    cmux_egress::allow_named(&host);
     Ok(FetchRequest { url: url.to_string(), method, headers, body })
 }
 
@@ -181,8 +179,3 @@ impl Fetcher for HttpFetcher {
 #[cfg(test)]
 #[path = "egress_tests.rs"]
 mod tests;
-
-#[cfg(test)]
-#[cfg(unix)]
-#[path = "egress_seeded_tests.rs"]
-mod seeded_tests;

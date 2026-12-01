@@ -2,7 +2,7 @@
 // carry (docs/cmux-next/theme-recipes.md); a key it leaves out stays what you had.
 {
   "name": "Starter Dusk",
-  "description": "Dark dusk blue, amber accent.",
+  "description": "Dark: a dusk-blue page, a warm amber accent, a calm terminal palette.",
 
   "appearance.theme": "Builtin Dark",
   "appearance.appTheme": "followTerminal",
