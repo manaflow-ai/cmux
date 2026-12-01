@@ -34,7 +34,7 @@ const getAuthJson = mock(async () => {
 });
 const signOut = mock(async () => {});
 let hostedCutoverReady = true;
-const hostedSubrouterCutoverReadyForTeam = mock(async () => hostedCutoverReady);
+const hostedModelPoolCutoverReadyForTeam = mock(async () => hostedCutoverReady);
 
 mock.module("../app/lib/stack", () => ({
   getStackServerApp: () => ({ getUser, getAuthJson, getTeam, createTeam }),
@@ -42,8 +42,8 @@ mock.module("../app/lib/stack", () => ({
   isStackConfigured: () => true,
   stackServerApp: { getUser },
 }));
-mock.module("../services/subrouter/cutover", () => ({
-  hostedSubrouterCutoverReadyForTeam,
+mock.module("../services/modelPool/cutover", () => ({
+  hostedModelPoolCutoverReadyForTeam,
 }));
 const captureCoderouterEvent = mock(() => {});
 mock.module("../services/coderouter/analytics", () => ({
@@ -112,7 +112,7 @@ beforeEach(() => {
   updateUser.mockClear();
   getAuthJson.mockClear();
   signOut.mockClear();
-  hostedSubrouterCutoverReadyForTeam.mockClear();
+  hostedModelPoolCutoverReadyForTeam.mockClear();
   captureCoderouterEvent.mockClear();
   globalThis.fetch = hostedFetch as typeof fetch;
 });
@@ -171,7 +171,7 @@ describe("CodeRouter organization catalog latency", () => {
   });
 });
 
-describe("hosted Subrouter account routes", () => {
+describe("hosted model pool gateway account routes", () => {
   test("brokers native tenant exchange only after the shared cutover gate", async () => {
     hostedCutoverReady = false;
     const pending = await exchangeRoute.POST(
@@ -237,7 +237,7 @@ describe("hosted Subrouter account routes", () => {
     }
   });
 
-  test("returns 401 without a Stack user and never contacts hosted Subrouter", async () => {
+  test("returns 401 without a Stack user and never contacts hosted model pool gateway", async () => {
     currentUser = null;
 
     const response = await accountsRoute.GET(request("/api/subrouter/accounts"));

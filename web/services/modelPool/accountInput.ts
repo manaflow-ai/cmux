@@ -1,13 +1,13 @@
-import type { SubrouterAccountInput } from "./types";
+import type { ModelPoolAccountInput } from "./types";
 import { readBoundedJsonRecord } from "./boundedJson";
 
 const MAX_REQUEST_BYTES = 64 * 1024;
 const MAX_LABEL_LENGTH = 120;
 
-export async function readSubrouterAccountInput(
+export async function readModelPoolAccountInput(
   request: Request,
 ): Promise<
-  | { readonly ok: true; readonly value: SubrouterAccountInput }
+  | { readonly ok: true; readonly value: ModelPoolAccountInput }
   | { readonly ok: false; readonly status: number }
 > {
   const parsed = await readBoundedJsonRecord(request, MAX_REQUEST_BYTES);
@@ -20,7 +20,7 @@ export async function readSubrouterAccountInput(
 
 function validateAccountInput(
   body: Record<string, unknown>,
-): SubrouterAccountInput | null {
+): ModelPoolAccountInput | null {
   const provider = body.provider;
   if (typeof provider !== "string") return null;
   const label = optionalLabel(body.label);

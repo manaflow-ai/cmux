@@ -1,10 +1,10 @@
-import { hostedSubrouterBaseURL } from "./constants";
+import { hostedModelPoolBaseURL } from "./constants";
 import type {
-  SubrouterAccount,
-  SubrouterAccountInput,
-  SubrouterCredentialLease,
-  SubrouterCredentialLeaseInput,
-  SubrouterCredentialLeaseOutcome,
+  ModelPoolAccount,
+  ModelPoolAccountInput,
+  ModelPoolCredentialLease,
+  ModelPoolCredentialLeaseInput,
+  ModelPoolCredentialLeaseOutcome,
 } from "./types";
 
 export type HostedTenant = {
@@ -24,7 +24,7 @@ export type HostedTeam = {
   readonly manageAccounts: boolean;
 };
 
-export type HostedSubrouterClient = {
+export type HostedModelPoolClient = {
   readonly tenantControlConfigured: boolean;
   readonly assertTenantDeletionConfigured: () => void;
   readonly exchangeTeam: (
@@ -36,36 +36,36 @@ export type HostedSubrouterClient = {
     teamId: string,
     options?: { readonly signal?: AbortSignal },
   ) => Promise<void>;
-  readonly listAccounts: (tenantKey: string) => Promise<readonly SubrouterAccount[]>;
+  readonly listAccounts: (tenantKey: string) => Promise<readonly ModelPoolAccount[]>;
   readonly createAccount: (
     tenantKey: string,
-    input: SubrouterAccountInput,
-  ) => Promise<SubrouterAccount>;
+    input: ModelPoolAccountInput,
+  ) => Promise<ModelPoolAccount>;
   readonly repairAccount: (
     tenantKey: string,
     accountId: string,
-    input: SubrouterAccountInput,
-  ) => Promise<SubrouterAccount>;
+    input: ModelPoolAccountInput,
+  ) => Promise<ModelPoolAccount>;
   readonly deleteAccount: (tenantKey: string, accountId: string) => Promise<void>;
   readonly createCredentialLease: (
     tenantKey: string,
-    input: SubrouterCredentialLeaseInput,
-  ) => Promise<SubrouterCredentialLease>;
+    input: ModelPoolCredentialLeaseInput,
+  ) => Promise<ModelPoolCredentialLease>;
   readonly reportCredentialLease: (
     tenantKey: string,
     leaseId: string,
     input: {
-      readonly outcome: SubrouterCredentialLeaseOutcome;
+      readonly outcome: ModelPoolCredentialLeaseOutcome;
       readonly statusCode?: number;
     },
   ) => Promise<{ readonly ok: true; readonly refreshState?: "refreshed" }>;
 };
 
-export function createHostedSubrouterClient(options: {
+export function createHostedModelPoolClient(options: {
   readonly baseUrl?: string;
   readonly tenantDeleteToken?: string;
   readonly fetch?: typeof fetch;
-} = {}): HostedSubrouterClient {
+} = {}): HostedModelPoolClient {
   // Read lazily from process.env, not the validated `env` object: t3-env
   // freezes values at first import, but tenant-control configuration must be
   // observable per client construction (env.ts still validates the token on
@@ -79,7 +79,7 @@ export function createHostedSubrouterClient(options: {
     options.baseUrl ?? process.env.SUBROUTER_HOSTED_URL ?? ""
   ).trim();
   const baseUrl = configuredBaseUrl
-    ? hostedSubrouterBaseURL(configuredBaseUrl)
+    ? hostedModelPoolBaseURL(configuredBaseUrl)
     : null;
   const fetchImpl = options.fetch ?? fetch;
   const tenantDeleteToken = (
@@ -89,8 +89,8 @@ export function createHostedSubrouterClient(options: {
   ).trim();
   const requireBaseUrl = (): string => {
     if (baseUrl === null) {
-      throw new HostedSubrouterError(
-        "hosted Subrouter is not configured",
+      throw new HostedModelPoolError(
+        "hosted model pool gateway is not configured",
         503,
       );
     }
@@ -99,8 +99,8 @@ export function createHostedSubrouterClient(options: {
   const assertTenantControlConfigured = (): void => {
     requireBaseUrl();
     if (!tenantDeleteToken) {
-      throw new HostedSubrouterError(
-        "hosted Subrouter tenant control is not configured",
+      throw new HostedModelPoolError(
+        "hosted model pool gateway tenant control is not configured",
         503,
       );
     }
@@ -133,9 +133,9 @@ export function createHostedSubrouterClient(options: {
   };
   const uploadAccount = async (
     tenantKey: string,
-    input: SubrouterAccountInput,
+    input: ModelPoolAccountInput,
     targetAccountID?: string,
-  ): Promise<SubrouterAccount> => {
+  ): Promise<ModelPoolAccount> => {
     const response = await tenantRequest(
       tenantKey,
       "/_subrouter/accounts",
@@ -149,7 +149,7 @@ export function createHostedSubrouterClient(options: {
       },
     );
     if (!isRecord(response) || !isRecord(response.account)) {
-      throw new HostedSubrouterError("invalid account response", 502);
+      throw new HostedModelPoolError("invalid account response", 502);
     }
     return parseAccountEnvelope(response.account);
   };
@@ -161,8 +161,8 @@ export function createHostedSubrouterClient(options: {
       assertTenantControlConfigured();
       const capabilities = hostedTenantCapabilities(team);
       if (capabilities.length === 0) {
-        throw new HostedSubrouterError(
-          "hosted Subrouter team has no capabilities",
+        throw new HostedModelPoolError(
+          "hosted model pool gateway team has no capabilities",
           403,
           "caller",
         );
@@ -187,14 +187,14 @@ export function createHostedSubrouterClient(options: {
       );
       const tenant = parseHostedTenant(response);
       if (tenant.tenantId !== team.teamId) {
-        throw new HostedSubrouterError(
-          "hosted Subrouter returned a tenant for a different team",
+        throw new HostedModelPoolError(
+          "hosted model pool gateway returned a tenant for a different team",
           502,
         );
       }
       if (!sameCapabilities(tenant.capabilities, capabilities)) {
-        throw new HostedSubrouterError(
-          "hosted Subrouter returned mismatched capabilities",
+        throw new HostedModelPoolError(
+          "hosted model pool gateway returned mismatched capabilities",
           502,
         );
       }
@@ -218,11 +218,11 @@ export function createHostedSubrouterClient(options: {
       );
       const response = await responseJson(upstreamResponse);
       if (!isRecord(response)) {
-        throw new HostedSubrouterError("invalid tenant deletion response", 502);
+        throw new HostedModelPoolError("invalid tenant deletion response", 502);
       }
       if (response.deletionPending === true) {
-        throw new HostedSubrouterError(
-          "hosted Subrouter tenant deletion is pending",
+        throw new HostedModelPoolError(
+          "hosted model pool gateway tenant deletion is pending",
           503,
         );
       }
@@ -232,7 +232,7 @@ export function createHostedSubrouterClient(options: {
         typeof response.deleted !== "boolean" ||
         "deletionPending" in response
       ) {
-        throw new HostedSubrouterError("invalid tenant deletion response", 502);
+        throw new HostedModelPoolError("invalid tenant deletion response", 502);
       }
     },
     listAccounts: async (tenantKey) => {
@@ -241,7 +241,7 @@ export function createHostedSubrouterClient(options: {
         "/_subrouter/accounts",
         { method: "GET" },
       );
-      if (!Array.isArray(response)) throw new HostedSubrouterError("invalid account list", 502);
+      if (!Array.isArray(response)) throw new HostedModelPoolError("invalid account list", 502);
       return response.map(parseHostedAccount);
     },
     createAccount: async (tenantKey, input) =>
@@ -266,7 +266,7 @@ export function createHostedSubrouterClient(options: {
         },
       );
       if (!isRecord(response) || !isRecord(response.lease)) {
-        throw new HostedSubrouterError("invalid credential lease", 502);
+        throw new HostedModelPoolError("invalid credential lease", 502);
       }
       return parseCredentialLease(response.lease);
     },
@@ -287,7 +287,7 @@ export function createHostedSubrouterClient(options: {
         body.ok !== true ||
         (body.refreshState !== undefined && body.refreshState !== "refreshed")
       ) {
-        throw new HostedSubrouterError("invalid credential lease report", 502);
+        throw new HostedModelPoolError("invalid credential lease report", 502);
       }
       return {
         ok: true,
@@ -299,22 +299,22 @@ export function createHostedSubrouterClient(options: {
   };
 }
 
-export class HostedSubrouterError extends Error {
+export class HostedModelPoolError extends Error {
   constructor(
     message: string,
     readonly status: number,
     readonly authentication: "caller" | "internal" = "internal",
   ) {
     super(message);
-    this.name = "HostedSubrouterError";
+    this.name = "HostedModelPoolError";
   }
 }
 
 /** The hosted service could not be reached at all (DNS, connection, timeout). */
-export class HostedSubrouterUnreachableError extends HostedSubrouterError {
+export class HostedModelPoolUnreachableError extends HostedModelPoolError {
   constructor() {
-    super("hosted Subrouter unavailable", 503);
-    this.name = "HostedSubrouterUnreachableError";
+    super("hosted model pool gateway unavailable", 503);
+    this.name = "HostedModelPoolUnreachableError";
   }
 }
 
@@ -337,7 +337,7 @@ async function responseJson(response: Response): Promise<unknown> {
   try {
     return await response.json();
   } catch {
-    throw new HostedSubrouterError("hosted Subrouter returned invalid JSON", 502);
+    throw new HostedModelPoolError("hosted model pool gateway returned invalid JSON", 502);
   }
 }
 
@@ -354,11 +354,11 @@ async function requestResponse(
       signal: init.signal ?? AbortSignal.timeout(10_000),
     });
   } catch {
-    throw new HostedSubrouterUnreachableError();
+    throw new HostedModelPoolUnreachableError();
   }
   if (!response.ok) {
-    throw new HostedSubrouterError(
-      "hosted Subrouter request failed",
+    throw new HostedModelPoolError(
+      "hosted model pool gateway request failed",
       response.status,
       authentication,
     );
@@ -376,7 +376,7 @@ function parseHostedTenant(value: unknown): HostedTenant {
     !Array.isArray(value.capabilities) ||
     !value.capabilities.every(isHostedTenantCapability)
   ) {
-    throw new HostedSubrouterError("invalid hosted tenant response", 502);
+    throw new HostedModelPoolError("invalid hosted tenant response", 502);
   }
   return {
     tenantId: value.tenantId,
@@ -414,9 +414,9 @@ function sameCapabilities(
     [...leftSet].every((capability) => rightSet.has(capability));
 }
 
-function parseHostedAccount(value: unknown): SubrouterAccount {
+function parseHostedAccount(value: unknown): ModelPoolAccount {
   if (!isRecord(value) || !isString(value.id) || !isString(value.provider)) {
-    throw new HostedSubrouterError("invalid hosted account", 502);
+    throw new HostedModelPoolError("invalid hosted account", 502);
   }
   const explicitLabel = value.label;
   const createdAt = value.createdAt ?? value.created_at;
@@ -426,11 +426,11 @@ function parseHostedAccount(value: unknown): SubrouterAccount {
       typeof explicitLabel !== "string") ||
     (createdAt !== undefined && typeof createdAt !== "string")
   ) {
-    throw new HostedSubrouterError("invalid hosted account", 502);
+    throw new HostedModelPoolError("invalid hosted account", 502);
   }
   const kind = accountKindFromProvider(value.provider, value.auth_mode);
   if (!kind) {
-    throw new HostedSubrouterError("invalid hosted account", 502);
+    throw new HostedModelPoolError("invalid hosted account", 502);
   }
   const fallbackLabel = isString(value.email) ? value.email : value.id;
   const apiKeyPrefix = `apikey:${kind}:`;
@@ -451,7 +451,7 @@ function parseHostedAccount(value: unknown): SubrouterAccount {
 function accountKindFromProvider(
   provider: unknown,
   authMode: unknown,
-): SubrouterAccount["kind"] | null {
+): ModelPoolAccount["kind"] | null {
   if (provider === "codex" && authMode === "oauth") return "codex";
   if (provider === "codex" && authMode === "apikey") return "openai-apikey";
   if (provider === "claude" && authMode === "oauth") return "claude";
@@ -459,9 +459,9 @@ function accountKindFromProvider(
   return null;
 }
 
-function parseAccountEnvelope(value: Record<string, unknown>): SubrouterAccount {
+function parseAccountEnvelope(value: Record<string, unknown>): ModelPoolAccount {
   if (!isString(value.id) || !isString(value.kind)) {
-    throw new HostedSubrouterError("invalid hosted account", 502);
+    throw new HostedModelPoolError("invalid hosted account", 502);
   }
   return {
     id: value.id,
@@ -471,9 +471,9 @@ function parseAccountEnvelope(value: Record<string, unknown>): SubrouterAccount 
   };
 }
 
-function parseCredentialLease(value: unknown): SubrouterCredentialLease {
+function parseCredentialLease(value: unknown): ModelPoolCredentialLease {
   if (!isRecord(value)) {
-    throw new HostedSubrouterError("invalid credential lease", 502);
+    throw new HostedModelPoolError("invalid credential lease", 502);
   }
   const {
     leaseId,
@@ -503,7 +503,7 @@ function parseCredentialLease(value: unknown): SubrouterCredentialLease {
     (email !== undefined && typeof email !== "string") ||
     (credentialExpiresAt !== undefined && typeof credentialExpiresAt !== "string")
   ) {
-    throw new HostedSubrouterError("invalid credential lease", 502);
+    throw new HostedModelPoolError("invalid credential lease", 502);
   }
   return {
     leaseId,
@@ -523,7 +523,7 @@ function parseCredentialLease(value: unknown): SubrouterCredentialLease {
 
 function parseHealth(
   value: unknown,
-): Pick<SubrouterAccount, "health"> {
+): Pick<ModelPoolAccount, "health"> {
   if (!isRecord(value) || typeof value.ok !== "boolean") return {};
   return {
     health: {

@@ -7,9 +7,9 @@ import { StackServerApp } from "@hexclave/next";
 import { Pool } from "pg";
 
 import {
-  createLegacySubrouterRetirementClient,
-  legacySubrouterRetirementConfig,
-} from "../../services/subrouter/legacyRetirementClient";
+  createLegacyModelPoolRetirementClient,
+  legacyModelPoolRetirementConfig,
+} from "../../services/modelPool/legacyRetirementClient";
 import {
   loadTargetEnv,
   parseBoolean,
@@ -34,19 +34,19 @@ type HostedTenantExchange = {
 
 type LegacyTenantMigrationTarget = "staging" | "production";
 
-export function legacySubrouterRetirementConfigForTarget(
+export function legacyModelPoolRetirementConfigForTarget(
   target: LegacyTenantMigrationTarget,
   runtimeEnv: Record<string, string | undefined>,
 ) {
   if (target !== "production") {
-    throw new Error("the staging legacy Subrouter is retired; only production can migrate");
+    throw new Error("the staging legacy model pool gateway is retired; only production can migrate");
   }
   const targetBaseUrl = "https://subrouter.cmux.dev";
   const configuredBaseUrl = runtimeEnv.SUBROUTER_BASE_URL?.trim().replace(/\/+$/, "");
   if (configuredBaseUrl && configuredBaseUrl !== targetBaseUrl) {
-    throw new Error(`legacy Subrouter source does not match ${target} target`);
+    throw new Error(`legacy model pool gateway source does not match ${target} target`);
   }
-  return legacySubrouterRetirementConfig({
+  return legacyModelPoolRetirementConfig({
     ...runtimeEnv,
     SUBROUTER_BASE_URL: targetBaseUrl,
   });
@@ -137,7 +137,7 @@ export async function runLegacyTenantMigration(options: {
   for (const destination of destinations) {
     if (options.finalizeSource) {
       // Persist the recoverable side of the two-phase transition before the
-      // external finalization. Subrouter v0.1.54 returns its completed receipt
+      // external finalization. model pool gateway v0.1.54 returns its completed receipt
       // for an identical retry, so rerunning this command can finish the gate
       // write after a database interruption without touching Hosted again.
       await options.markFinalizationStarted(destination.mapping.teamId);
@@ -182,8 +182,8 @@ async function main(): Promise<void> {
   const store = await openLegacyTenantMigrationStore(runtimeEnv);
   try {
     const mappings = await store.loadMappings();
-    const legacyClient = createLegacySubrouterRetirementClient(
-      legacySubrouterRetirementConfigForTarget(target, runtimeEnv),
+    const legacyClient = createLegacyModelPoolRetirementClient(
+      legacyModelPoolRetirementConfigForTarget(target, runtimeEnv),
     );
     const stackApp = stackAppFromEnv(runtimeEnv);
 
