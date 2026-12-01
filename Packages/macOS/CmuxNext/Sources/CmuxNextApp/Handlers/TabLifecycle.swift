@@ -260,9 +260,7 @@ enum TabLifecycle {
             pane = invoked
         }
         if docked { return }
-        // A tab the CLI, MCP or a script opens is an agent's: no saved password fills in it (plans/cmux-next/browser.md). Whether it opens
-        // behind: Rust's (cmux-window-rules `tabs::browser_placement`); never over the person's page (agent-browser-passkey-DESIGN.md 3.1).
-        let scripted = [.cli, .mcp, .script].contains(invocation.origin)
+        let scripted = invocation.isScripted // an agent's tab (ActionInvocation.isScripted)
         let placement = WindowRules().browserPlacement(WindowRules.BrowserPlacementFacts(
             scripted: scripted, allowsViewChange: invocation.allowsViewChange,
             focusedHere: ctx.services.windows.active?.focusedPane?.pane.id == pane.id, besideCaller: invocation.besideCaller,
@@ -291,6 +289,7 @@ enum TabLifecycle {
             homePlacement = HomeDockOpens.opensBeside(pane, services: ctx.services)
             agentTab = HomeDockOpens.placing(pane, services: ctx.services, focus: !background,
                                              target: url == nil ? .addressBar : .content, then: agentTab)
+            if !homePlacement, slot == nil, let id = invocation.agentTabAnchorID, let anchor = pane.tabs.first(where: { $0.id == id }) { agentTab = NewTabSlot.placing(after: anchor, services: ctx.services, then: agentTab) } // right after its own tab (ActionInvocation.agentTabAnchorID)
         }
         switch profileRequest {
         case .cascade: break

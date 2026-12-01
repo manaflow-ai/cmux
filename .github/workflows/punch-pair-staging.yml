@@ -72,20 +72,15 @@ jobs:
           bash scripts/ci/init-submodule.sh ghostty
           bash scripts/ci/init-submodule.sh ghostty-next
 
-      - name: Resolve Ghostty Zig version
-        id: ghostty-zig-version
-        env:
-          GHOSTTY_ZIG_SOURCE: ghostty-next
+      # One Zig: "Fetch ghostty-next and its Zig" already installed ghostty-next's (with the std patch) as
+      # CMUX_VT_ZIG at $RUNNER_TEMP/zig-<arch>-<os>-<version>. A second install by mlugg/setup-zig
+      # (#69952 and #69956 each added one) unpacks to that same path and failed with EISDIR
+      # (run 46534133633). The cache steps below run a bare `zig`, so put that one on PATH.
+      - name: Put ghostty-next's Zig on PATH
         run: |
-          version="$(bash ./scripts/ghostty-zig-version.sh)"
-          [[ -n "$version" ]]
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-
-      - name: Install zig
-        uses: mlugg/setup-zig@8d6198c65fb0feaa111df26e6b467fea8345e46f # v2.0.5
-        with:
-          version: ${{ steps.ghostty-zig-version.outputs.version }}
-          use-cache: false
+          set -euo pipefail
+          test -x "$CMUX_VT_ZIG"
+          dirname "$CMUX_VT_ZIG" >> "$GITHUB_PATH"
 
       - name: Restore the Zig global cache (feat-cmux-next pushes save it)
         uses: ./.github/actions/zig-global-cache
