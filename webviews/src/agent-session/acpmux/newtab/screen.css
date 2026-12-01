@@ -1547,7 +1547,9 @@
   --uc-folder-glyph: 16px;
   --uc-strip-lead: 4px;
   --uc-model-gap: 6px;
-  --uc-name-weight: 500;
+  /* One label weight across the chips (newtab-chip-scale.test.ts "one label size"): the model name draws at 400 as
+     the folder, the computer and the mode do; 500 here made it the one heavier label. */
+  --uc-name-weight: 400;
   --uc-field-top: 15px;
   --uc-field-inline: 18px;
   --uc-field-text: calc(var(--text-content) * 14.5 / 14);

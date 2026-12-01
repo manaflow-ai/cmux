@@ -13,7 +13,7 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
-import { TRANSCRIPT_SPACING } from "../src/agent-session/acpmux/transcriptSpacing";
+import { TRANSCRIPT_SPACING, TRANSCRIPT_SPACING_KINDS } from "../src/agent-session/acpmux/transcriptSpacing";
 import { galleryFrame, warmGalleryFrame } from "./support/galleryFrame";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 
@@ -25,7 +25,9 @@ await requireBrowserLane("transcript-received-line.test.ts", async () => {
     { name: "Apple System Colors Light", file: "light" },
     { name: "Catppuccin Mocha", file: "dark" },
   ];
-  const value = (id: string) => TRANSCRIPT_SPACING.find((row) => row.id === id)!.value;
+  // footer-to-received lives in TRANSCRIPT_SPACING_KINDS (transcriptSpacing.ts), the rest in TRANSCRIPT_SPACING.
+  const value = (id: string) =>
+    [...TRANSCRIPT_SPACING, ...TRANSCRIPT_SPACING_KINDS].find((row) => row.id === id)!.value;
 
   try {
     await (await chromium.launch({ headless: true })).close();
