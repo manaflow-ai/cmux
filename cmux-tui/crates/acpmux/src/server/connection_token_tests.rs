@@ -146,7 +146,7 @@ async fn a_cloud_key_is_checked_before_the_broker_relies_on_the_guest_to_accept_
 }
 
 #[tokio::test]
-async fn new_keys_wait_for_cloud_opt_in_and_an_opted_in_openrouter_key_delivers() {
+async fn new_keys_wait_for_cloud_opt_in_and_openrouter_delivers_when_opted_in() {
     let home = tempfile::tempdir().unwrap();
     let path = home.path().join("model-key");
     let fixture = "fixture-api-key";
@@ -176,11 +176,10 @@ async fn new_keys_wait_for_cloud_opt_in_and_an_opted_in_openrouter_key_delivers(
         let model = if provider == "openrouter" { "openrouter/default" } else { "default" };
         let request = json!({"id": id, "model": model});
         if provider == "openrouter" {
-            // An OpenRouter key added with servesCloud serves Cloud (cmux#69330) and delivers
-            // OPENROUTER_API_KEY.
+            // #69330: an OpenRouter key added with Cloud opted in serves Cloud at once.
             assert_eq!(row["serves_cloud"], true);
             let credential = rpc.call(method::MUX_CONNECTIONS_CREDENTIAL, request).await;
-            assert_eq!(credential["result"]["env"]["OPENROUTER_API_KEY"], fixture, "{credential}");
+            assert_eq!(credential["result"]["env"], json!({"OPENROUTER_API_KEY": fixture}));
             continue;
         }
         assert_eq!(row["serves_cloud"], false);
@@ -438,6 +437,12 @@ async fn claude_token_add_registers_a_reference_whose_value_only_the_person_read
     config.path = Some(dir.path().join("config.json"));
     config.profile_sources = crate::config::ProfileSources::none();
     config.profile_sources.cmux_json = Some(dir.path().join("cmux.json"));
+    // Anthropic is not reached (a port nothing listens on), so the fixture token saves, as a
+    // real one does when Anthropic does not answer; a networked host's 401 refused it.
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let nowhere = format!("http://{}", closed.local_addr().unwrap());
+    drop(closed);
+    let _anthropic = crate::key_check::test_base::set(&nowhere);
     let hub = hub_with_config(config);
     let mut cli = Rpc::connect(&hub, &Who::Bare).await;
     let rejected =

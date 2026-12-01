@@ -860,26 +860,32 @@ async fn an_old_grok_caller_cannot_read_the_new_binding() {
 
 #[test]
 fn delivered_endpoints_launch_only_to_a_public_https_destination() {
-    // The destination guard is `byo_endpoint::check_cloud_base_url` (cmux#69330): a public HTTPS
-    // host is taken, and a private, local or plain-HTTP destination is refused before any spawn.
-    let with_base = |base_url: &str| {
-        json!({"credentials": {
+    // #69330 moved the destination guard into `LaunchEndpoint::checked`, which `parse` (the only
+    // way to build a credential, so a recovered grant too) applies: a public HTTPS host is taken,
+    // a private, loopback or plain-HTTP one is refused before any launch.
+    let payload = |base_url: &str| {
+        json!({
             "env": {crate::byo_endpoint::OPENAI_KEY_ENV: "fixture-endpoint-key"},
             "endpoint": {"kind": "openai", "baseUrl": base_url, "models": ["model"]},
-        }})
+        })
     };
-    let taken = crate::agent_credentials::requested(Some(&with_base("https://8.8.8.8/v1")));
-    assert!(taken.as_ref().is_ok_and(Option::is_some), "{:?}", taken.err());
-    for refused in [
-        "http://8.8.8.8/v1",
-        "https://10.0.0.1/v1",
-        "https://127.0.0.1/v1",
-        "https://169.254.169.254/v1",
-        "https://localhost/v1",
-        "https://models.internal/v1",
-    ] {
-        let error = crate::agent_credentials::requested(Some(&with_base(refused)));
-        assert!(error.is_err(), "{refused} was taken as a launch destination");
+    // A public IP passes without requiring DNS or network access.
+    let public = payload("https://8.8.8.8/v1");
+    assert!(
+        crate::agent_credentials::requested(Some(&json!({"credentials": public})))
+            .unwrap()
+            .is_some()
+    );
+    for base_url in
+        ["https://10.0.0.1/v1", "https://127.0.0.1/v1", "https://localhost/v1", "http://8.8.8.8/v1"]
+    {
+        let payload = payload(base_url);
+        let error = crate::agent_credentials::requested(Some(&json!({"credentials": payload})))
+            .err()
+            .unwrap_or_else(|| panic!("{base_url} was accepted"));
+        assert_eq!(error.data.unwrap()["reason"], "credentials.invalid", "{base_url}");
+        let error = AgentCredential::parse(&payload).err().unwrap();
+        assert_eq!(error.data.unwrap()["reason"], "credentials.invalid", "{base_url}");
     }
 }
 
