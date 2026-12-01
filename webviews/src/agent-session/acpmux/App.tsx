@@ -572,11 +572,11 @@ import {
 } from "./cloudStartOpened";
 import { folderRunLocation, newChatRunLocation, defaultFolderFor } from "./runLocationDefault";
 import {
-  lastNewChatPlace,
   pickedRunLocation,
   pickedStartMachine,
   placeOfRunMode,
   rememberNewChatPlace,
+  useLastNewChatPlace,
 } from "./lastNewChatPlace";
 import { cloudStartStalled, heldCloudSetup, watchCloudStartStall, type CloudStartProgress } from "./cloudStartProgress";
 import { createCloudPlanSubscribe } from "./cloudPlanSubscribe";
@@ -4690,13 +4690,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       cloudReservation.selected(eligible.replaces);
     } else cloudReservation.abandon();
   };
-  /// Auto (autoWhereModel.ts), this new chat's no-place pick: Send asks this Mac's daemon where it runs (`_acpmux/place_chat`), then starts it there as the explicit pick would. Remembered like other Where picks (lastNewChatPlace.ts), reread per new chat.
+  /// Auto (autoWhereModel.ts), this new chat's no-place pick: Send asks this Mac's daemon where it runs (`_acpmux/place_chat`), then starts it there as the explicit pick would. Remembered like other Where picks (lastNewChatPlace.ts), live across tabs via `storage`.
   const [autoPick, setAutoPick] = useState<{ page: number; on: boolean }>();
-  const autoRemembered = useMemo(
-    () => lastNewChatPlace()?.kind === "auto",
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- read again per new chat (spare adoption included), not per render
-    [newTabGeneration, newTabAdoptions],
-  );
+  const lastPlace = useLastNewChatPlace();
+  const autoRemembered = lastPlace?.kind === "auto";
   const autoOn = autoPick?.page === newTabAdoptions ? autoPick.on : autoRemembered;
   const autoOffered = cloudOfferable && !onOtherMachinePage;
   const autoPicked = autoOn && autoOffered && (!snapshot.sessionId || emptyLocalChat);
@@ -8135,13 +8132,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// still wins. Never in a tab on another machine (SSH, Cloud): the host refuses `cloud.startChat`
   /// there. A fresh connection has its origin before any summary.
   const onOtherMachine = remoteChat || snapshot.origin === "remote" || snapshot.origin === "peer";
-  /// The person's last pick of where a new chat starts (lastNewChatPlace.ts), re-read per new chat:
-  /// a pick on another workspace's page counts, including when a prewarmed spare is adopted without remounting.
-  const lastPlace = useMemo(
-    () => lastNewChatPlace(),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- read again per new chat (spare adoption included), not per render
-    [snapshot.sessionId, newTabGeneration, newTabAdoptions],
-  );
+  /// The person's last pick of where a new chat starts (`lastPlace` from `useLastNewChatPlace` above):
+  /// live across workspaces and prewarmed spares via `storage`.
   /// The folder the default reads: the chat's first, so a later pick never moves it between This Mac
   /// and Cloud (cmux#47677).
   const [defaultFolder, setDefaultFolder] = useState<{ chat: string; folder: string } | undefined>(undefined);

@@ -51,6 +51,7 @@ pub mod autocloud_enroll;
 /// One budget and background priority for the agent CLIs the daemon starts unasked.
 pub mod background_cli;
 pub mod beads;
+pub mod bg_exit_masking;
 pub mod bg_hook;
 pub mod bg_run;
 #[cfg(unix)]
