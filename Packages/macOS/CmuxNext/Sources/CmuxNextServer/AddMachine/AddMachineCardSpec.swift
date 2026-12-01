@@ -30,7 +30,7 @@ enum AddMachineCardSpec {
         // making space for ABSOLUTLEY NOTHING"). What a line under the title would explain shows on its info circle.
         func card(_ title: String, info: String? = nil, fields: [CmuxDialogField] = [], buttons: [CmuxDialogButton]) -> CmuxDialogSpec {
             CmuxDialogSpec(usesTransientMaterial: true, title: title, fields: fields, buttons: buttons, leadsWithIcon: false,
-                           info: info, identifier: "cmux.addMachine.card", backsText: true)
+                           info: info, identifier: "cmux.addMachine.card")
         }
         guard let run = runs.run else {
             let destination = values[ID.destination]?.text ?? ""

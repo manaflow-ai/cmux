@@ -68,7 +68,7 @@ struct CmuxDialogIconlessInfoTests {
         #expect(!panel.startsDrag(at: NSPoint(x: 1, y: 1)), "the shadow band lets clicks through")
     }
 
-    /// ask-87b0c2d6e7 polish: the card centers over its window, backs its text, and its panel is always clear.
+    /// ask-87b0c2d6e7 polish: the card centers over its window and its panel is always clear.
     @Test func aCardThatCentersSitsInTheMiddleOfItsAnchorWindow() throws {
         let anchor = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 900, height: 600), styleMask: [.titled], backing: .buffered, defer: true)
         let panel = CmuxFloatingDialogPanel(identifier: "test.centered")
@@ -89,19 +89,5 @@ struct CmuxDialogIconlessInfoTests {
         let panel = CmuxFloatingDialogPanel(identifier: "test.clear")
         panel.backgroundColor = .white
         #expect(panel.backgroundColor == .clear)
-    }
-
-    @Test func aCardThatBacksItsTextFillsTheGlassContentToTheCardsCorners() throws {
-        var spec = Self.spec
-        spec.backsText = true
-        let card = CmuxDialogView(dialog: .standalone(spec, activeLook: nil, onPress: { _ in }))
-        card.layoutSubtreeIfNeeded()
-        let surface = try #require(Self.find(CmuxDialogCardSurface.self, in: card))
-        let layer = try #require(surface.glass.contentView.layer)
-        #expect(layer.backgroundColor != nil)
-        #expect(layer.cornerRadius == surface.glass.cornerRadius)
-        let plain = CmuxDialogView(dialog: .standalone(Self.spec, activeLook: nil, onPress: { _ in }))
-        let plainSurface = try #require(Self.find(CmuxDialogCardSurface.self, in: plain))
-        #expect(plainSurface.glass.contentView.layer?.backgroundColor == nil)
     }
 }

@@ -86,7 +86,7 @@ open class CmuxFloatingDialogPanel: NSPanel {
     /// The panel is clear whatever the theme does to its windows: a backing here shows as a pale rectangle the size
     /// of the panel around the rounded card (light mode, Add Machine), and the card's own glass and shadow draw
     /// everything the person sees.
-    open override var backgroundColor: NSColor! {
+    open override var backgroundColor: NSColor? {
         get { .clear }
         set {}
     }
