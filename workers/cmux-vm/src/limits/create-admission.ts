@@ -104,8 +104,12 @@ export const PROVIDER_CREATE_BUDGET_MS = 45_000;
 /**
  * How long after its send a create the provider accepted (202) is polled for its answer (upstream/live-create.ts
  * createAnswerBy), held under the caller's deadline less CREATE_DEADLINE_MARGIN_MS. Its slot is not held for this.
+ * 225 s, not 150 s: production 2026-12-01, accepted creates were cut at 150 s (`createVm (no response)`, about 60
+ * polls answering 202) and one machine existed only 198 s after its create; the cut threw away creates the provider
+ * finished later and left their machines to the orphan sweep. 225 s is the caller's 300 s less the margin, the most
+ * the deadline allows (Leo, 2026-12-01: "normal cloud working is the gate to launch").
  */
-export const PROVIDER_CREATE_ANSWER_WAIT_MS = 150_000;
+export const PROVIDER_CREATE_ANSWER_WAIT_MS = 225_000;
 
 /**
  * A slot outlives the longest provider call it covers, then frees itself (a Worker that died mid-create). It was a
