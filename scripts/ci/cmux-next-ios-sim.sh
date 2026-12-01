@@ -1677,6 +1677,29 @@ for root in json.load(open(sys.argv[1])).get("testNodes", []):
 }
 
 # --- Tests ------------------------------------------------------------------
+# kit_xcodebuild_test: the CmuxMobileKit package tests in $dd_root/dd-test, its output in $work/test.log.
+# A kept dd-test whose precompiled modules went stale (a header changed under them: "has been modified since the
+# module file ... was built", exit 65, no test run) is cleared and tested ONE more time, as the Demo build in $dd
+# and the UI builds in dd-ui are. cmux#68081's verify at f01fabd failed sim 2 here: dd-test kept an old
+# CmuxMobileLinkFFIFFI.h after the FFI gained functions, so the kit failed to compile and its filter ran nothing.
+# scripts/ci/tests/ios-sim-kit-test-stale-pcm.test.sh fails on an `xcodebuild test` outside it.
+kit_xcodebuild_test() {
+  local s=0
+  (cd cmux-next-ios/CmuxMobileKit && env ${kit_env[@]+"${kit_env[@]}"} xcodebuild test -scheme CmuxMobileKit-Package \
+    -destination "id=$test_udid,arch=arm64" -enableCodeCoverage NO -derivedDataPath "$dd_root/dd-test" \
+    -resultBundlePath "$work/kit.xcresult" CODE_SIGNING_ALLOWED=NO -quiet ${kit_only[@]+"${kit_only[@]}"}) >"$work/test.log" 2>&1 || s=$?
+  if [[ $s -ne 0 ]] && "$root/scripts/cmux-next/stale-pcm-retry-needed.sh" "$work/test.log"; then
+    note "- stale precompiled modules in $dd_root/dd-test: cleared, tested again"
+    bash "$root/scripts/cmux-next/clear-stale-scheme-build-state.sh" "$dd_root/dd-test"
+    rm -rf "$work/kit.xcresult"
+    s=0
+    (cd cmux-next-ios/CmuxMobileKit && env ${kit_env[@]+"${kit_env[@]}"} xcodebuild test -scheme CmuxMobileKit-Package \
+      -destination "id=$test_udid,arch=arm64" -enableCodeCoverage NO -derivedDataPath "$dd_root/dd-test" \
+      -resultBundlePath "$work/kit.xcresult" CODE_SIGNING_ALLOWED=NO -quiet ${kit_only[@]+"${kit_only[@]}"}) >"$work/test.log" 2>&1 || s=$?
+  fi
+  return "$s"
+}
+
 if [[ ( "$mode" == test || "$mode" == all ) && $run_kit -eq 1 ]]; then
   t0=$SECONDS
   # xcodebuild sees only the default device set: the tests get their own new
@@ -1688,9 +1711,7 @@ if [[ ( "$mode" == test || "$mode" == all ) && $run_kit -eq 1 ]]; then
   # it; TEST_RUNNER_ carries it to the simulator's test process. Guard: tests/test_ci_kit_test_width.py.
   kit_env+=("TEST_RUNNER_SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=${SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH:-$(sysctl -n hw.physicalcpu 2>/dev/null || echo 4)}")
   set +e
-  (cd cmux-next-ios/CmuxMobileKit && env ${kit_env[@]+"${kit_env[@]}"} xcodebuild test -scheme CmuxMobileKit-Package \
-    -destination "id=$test_udid,arch=arm64" -enableCodeCoverage NO -derivedDataPath "$dd_root/dd-test" \
-    -resultBundlePath "$work/kit.xcresult" CODE_SIGNING_ALLOWED=NO -quiet ${kit_only[@]+"${kit_only[@]}"}) >"$work/test.log" 2>&1
+  kit_xcodebuild_test
   test_status=$?
   set -e
   xcrun simctl shutdown "$test_udid" >/dev/null 2>&1 || true
@@ -2248,6 +2269,20 @@ if [[ "$mode" == chief-live-perf || "$mode" == chief-live-perf-baseline ]]; then
       -resultBundlePath "$out/bench/chief-live-$run.xcresult" \
       CODE_SIGNING_ALLOWED=NO "${perf_flags[@]}") > "$out/bench/chief-live-$run.log" 2>&1
     run_status=$?
+    if [[ $run_status -ne 0 ]] && "$root/scripts/cmux-next/stale-pcm-retry-needed.sh" "$out/bench/chief-live-$run.log"; then
+      # A kept dd-chief-perf whose precompiled modules went stale: clear it and run once more (as kit_xcodebuild_test).
+      note "- stale precompiled modules in $dd_root/dd-chief-perf: cleared, run $run again"
+      bash "$root/scripts/cmux-next/clear-stale-scheme-build-state.sh" "$dd_root/dd-chief-perf"
+      rm -rf "$out/bench/chief-live-$run.xcresult"
+      (cd cmux-next-ios/CmuxMobileKit && TEST_RUNNER_CMUX_CHIEF_LIVE_PERF=1 TEST_RUNNER_SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=1 xcodebuild test \
+        -scheme CmuxMobileKit-Package -destination "id=$perf_udid,arch=arm64" \
+        -enableCodeCoverage NO -parallel-testing-enabled NO \
+        -only-testing:CmuxMobileChiefTests/ChiefLiveLayoutPerformanceTests \
+        -derivedDataPath "$dd_root/dd-chief-perf" \
+        -resultBundlePath "$out/bench/chief-live-$run.xcresult" \
+        CODE_SIGNING_ALLOWED=NO "${perf_flags[@]}") > "$out/bench/chief-live-$run.log" 2>&1
+      run_status=$?
+    fi
     set -e
     note "- run $run: xcodebuild exit $run_status"
     if [[ "$run_status" -ne 0 ]]; then
