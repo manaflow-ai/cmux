@@ -75,7 +75,8 @@ await requireBrowserLane("composer-look-dots.test.ts", async () => {
         expect(await dots(page, ".nt-style")).toEqual([]);
         expect(await page.$(".nt-composer[data-composer-look]")).toBeNull();
         expect(await page.$(".nt-composer .nt-foot .acpmux-model")).not.toBeNull();
-        expect(await page.locator(".nt-create button").count()).toBe(3);
+        // Home creation commands are found by search, not three fixed buttons (#45219).
+        expect(await page.locator(".nt-create button").count()).toBe(0);
         expect(await page.evaluate(() => localStorage.getItem("cmux.composer.look"))).toBe(saved);
         await page.reload();
         await ready(page);
@@ -98,11 +99,11 @@ await requireBrowserLane("composer-look-dots.test.ts", async () => {
       await pickDot(page, ".nt-style", "minimal");
       await page.waitForSelector('.nt-screen[data-template="minimal"]');
       expect(await page.$(".nt-style, .nt-composer[data-composer-look]")).toBeNull();
-      await open(page, "agent-pane.new-tab", "template-cards");
-      expect(await page.$(".nt-composer[data-composer-look], .nt-look-dots")).toBeNull();
+      // Minimal opened fresh (Cards no longer ships, Leo 2026-11-18): Claude's look, no dots.
+      await open(page, "agent-pane.new-tab", "minimal-default");
+      expect(await page.$(".nt-composer[data-composer-look], .nt-look-dots, .nt-style")).toBeNull();
       expect(await page.$(".nt-composer .nt-above")).not.toBeNull();
       expect(await page.$(".nt-composer .nt-foot .acpmux-model")).not.toBeNull();
-      expect(await page.$(".nt-style input[value=cards]:checked")).not.toBeNull();
       expect(await page.evaluate(() => localStorage.getItem("cmux.composer.look"))).toBe("codex");
     } finally {
       await context.close();
@@ -116,7 +117,9 @@ await requireBrowserLane("composer-look-dots.test.ts", async () => {
     try {
       await open(page, "agent-pane.composer", "idle");
       const composer = page.locator(".acpmux-composer");
-      const footer = composer.locator(":scope > .acpmux-composer-foot");
+      // Claude's quiet row sits under the box, in its own right-click area (ComposerBox.tsx quietRow,
+      // a ChromeArea since #24103); Codex's in-box row would be under .acpmux-composer-box instead.
+      const footer = composer.locator(":scope > .acpmux-chrome-area > .acpmux-composer-foot");
       await footer.hover();
       expect(await composer.getAttribute("data-composer-look")).toBeNull();
       expect(await composer.locator(".acpmux-look-dots").count()).toBe(0);
