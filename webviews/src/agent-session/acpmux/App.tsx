@@ -438,6 +438,7 @@ import {
   TurnActionsContext,
   chatLoginCommand,
   compactThrough,
+  failureRouteForTurn,
   offersCompact,
   answerThrough,
   type TurnActions,
@@ -497,7 +498,6 @@ import { callChipHost } from "./chips/host";
 import { type SaveDocument } from "./conversation/ArtifactPanel";
 import { useArtifactCoversPane } from "./conversation/artifactPanelModel";
 import { pullRequestRef } from "./chips/pullRequestCardModel";
-import { branchesFromKey, branchesKey, messageBranches } from "./conversation/branches";
 import { ArtifactContext, type Artifact } from "./conversation/artifactPreview";
 import { artifactVersionsForSession, visibleArtifact, type OpenedArtifact } from "./conversation/artifactPin";
 import { uniqueArtifacts } from "./conversation/artifactDedupe";
@@ -561,9 +561,13 @@ import {
 import { promptBeforeTyped, type CloudStartDraft } from "./cloudStartCarry";
 import {
   cloudChatNotShown,
+  cloudStartClockFor,
+  cloudStartClockKept,
   cloudStartOpenedSettled,
   cloudStartWaitsForFirstPage,
   watchCloudChatShow,
+  withCloudStartClock,
+  type CloudStartClock,
 } from "./cloudStartOpened";
 import { folderRunLocation, newChatRunLocation, defaultFolderFor } from "./runLocationDefault";
 import {
@@ -643,6 +647,7 @@ import {
 import { NewestSteerContext, SteerChatContext } from "./conversation/pendingSteerModel";
 import { CapacityWaitContext } from "./capacityWait";
 import { chatWaitsOn, WaitingOnContext } from "./conversation/waitingOn";
+import { LiveReconnectingContext, useLiveReconnectingLabel } from "./conversation/reconnectingLine";
 import { CloudAgentStartContext } from "./conversation/CloudAgentStartLine";
 import type { TranscriptView } from "./conversation/transcriptView";
 import { isWorkedFold, NO_FOLD_TOGGLES, viewFolds, type Folds } from "./conversation/viewFolds";
@@ -907,7 +912,6 @@ const HEADER_TOOLS_WAIT_MS = 250;
 // Agent links and `HOST/NAME` refs in replies resolve through the page's acpmux client.
 setSessionRefResolver((query) => callNative<unknown>("chat.session.resolve", { query }));
 const NO_STARTED: readonly StartedSession[] = [];
-const NO_SESSION_IDS: ReadonlySet<string> = new Set();
 const NO_EXPANDED: ReadonlySet<string> = new Set();
 const NO_CALLS: readonly string[] = [];
 let lastPaneClient: AcpmuxSnapshot | undefined;
@@ -1517,8 +1521,13 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- offlineVersion names when the queue changed.
     [offlineSends, offlineVersion, clientSnapshot.sessionId],
   );
+  const [cloudStart, setCloudStart] = useState<CloudStartProgress>();
+  /// A Cloud start's clock, carried into the chat it opened so its first turn's "Working for" counts from Send
+  /// (cloudStartOpened.ts `withCloudStartClock`): read on the hand-off render itself (no 0s flash), persisted as the
+  /// start's card settles, and dropped when that turn ends.
+  const [cloudStartClock, setCloudStartClock] = useState<CloudStartClock>();
   // The client's snapshot never carries the catalog: all pane views read the fetched one from here.
-  const snapshot = useMemo(
+  const baseSnapshot = useMemo(
     () =>
       liveAsk(
         withWakingPrompts(
@@ -1537,6 +1546,25 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         ),
       ),
     [clientSnapshot, switchView, catalog, shownStarting, shownOffline, wakingSends],
+  );
+  const handoffCloudStartClock = useMemo(
+    () =>
+      cloudStartClock ??
+      cloudStartClockFor(cloudStart, {
+        sessionId: baseSnapshot.sessionId,
+        rows: baseSnapshot.rows,
+        isWorking: baseSnapshot.isWorking,
+      }),
+    [cloudStartClock, cloudStart, baseSnapshot.sessionId, baseSnapshot.rows, baseSnapshot.isWorking],
+  );
+  const snapshot = useMemo(
+    () => withCloudStartClock(baseSnapshot, handoffCloudStartClock),
+    [baseSnapshot, handoffCloudStartClock],
+  );
+  useEffect(
+    () => setCloudStartClock((clock) => cloudStartClockKept(clock, snapshot)),
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- only the chat and whether it works decide the clock.
+    [snapshot.sessionId, snapshot.isWorking],
   );
   // Unsettle (settle toast Undo, home's Settled shelf): Unarchive by id (direct.ts `unsettle`); a refusal toasts in the pane's words (plainErrors.test.ts).
   const unsettleChat = useCallback(
@@ -3095,7 +3123,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // as it lands.
   else if (
     opened.cold &&
-    ((snapshot.chatRead === true && (freshView || transcriptRows.length === 0)) ||
+    ((snapshot.chatRead === true && (freshView || transcriptRows.every((row) => row.pending === true))) ||
       snapshot.drewKeptTail === true ||
       (snapshot.chatRead !== true && transcriptRows.length > 0))
   )
@@ -3736,38 +3764,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     [retryModelsKey],
   );
   // Retry sends the turn's prompt as the composer would; a failed send shows in the transcript.
-  // A prompt's versions (cx-ncc.61); the map is kept while they stay the same.
-  const versionsKey = branchesKey(
-    messageBranches(
-      snapshot.summary?.sessionId,
-      snapshot.rows,
-      snapshot.sessions,
-      snapshot.forkedAtSeq,
-      !snapshot.canLoadOlder,
-    ),
-  );
-  const stableBranches = useMemo(() => branchesFromKey(versionsKey), [versionsKey]);
-  // Only the chats a prompt's versions open that are working (UserBubble.tsx's spinner): other chats
-  // starting or ending turns would make a new set and redraw every card and bubble reading the turn actions.
-  // Same set while members are the same.
-  const lastRunningBranches = useRef<ReadonlySet<string>>(NO_SESSION_IDS);
-  const runningBranchSessions = useMemo(() => {
-    if (stableBranches.size === 0) return (lastRunningBranches.current = NO_SESSION_IDS);
-    const versions = new Set<string>();
-    for (const branch of stableBranches.values()) for (const id of branch.sessions) versions.add(id);
-    const running = new Set(
-      snapshot.sessions
-        .filter(
-          (entry) =>
-            versions.has(entry.sessionId) &&
-            (entry.lane === "working" || entry.indicator === "working" || entry.status === "running"),
-        )
-        .map((entry) => entry.sessionId),
-    );
-    const last = lastRunningBranches.current;
-    if (running.size === last.size && [...running].every((id) => last.has(id))) return last;
-    return (lastRunningBranches.current = running);
-  }, [snapshot.sessions, stableBranches]);
   const restartChatInput = {
     connected,
     sessionId: snapshot.sessionId,
@@ -4069,8 +4065,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         restartChat,
         answerBlock: answerBlocked,
         queuedMessageActionsRef,
-        stableBranches,
-        runningBranchSessions,
         turnForkable,
         forkAny,
         stablePromptSeqs,
@@ -4118,8 +4112,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       showCall,
       chatSignIns,
       snapshot.sessionId,
-      stableBranches,
-      runningBranchSessions,
       turnForkable,
       forkSeq,
       forkAny,
@@ -4974,7 +4966,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     ),
   );
   const [cloudStartKeys] = useState(() => makeCloudStartKeys());
-  const [cloudStart, setCloudStart] = useState<CloudStartProgress>();
   // The host sent `attachExternal` before a composer could take the files (composer/externalAttach.ts).
   const externalWaiting = useRef(false);
   const cloudSignInSend = useRef<() => Promise<CloudStartAnswer> | undefined>(() => undefined);
@@ -7503,15 +7494,27 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // An opened Cloud start's card goes once the Cloud chat's first page draws, or says why it did
   // not open (host error, start notice), prompt kept: never a blank or forever-loading chat.
   const cloudStartOpenedNow = cloudStart?.opened === true;
+  const readCloudStart = useEffectEvent(() => cloudStart);
   useEffect(() => {
     if (!cloudStartOpenedNow) return;
     const view = {
-      sessionId: snapshot.sessionId,
-      rows: snapshot.rows,
+      sessionId: baseSnapshot.sessionId,
+      rows: baseSnapshot.rows,
       hostError: hostErrorShown ? hostError : undefined,
+      isWorking: baseSnapshot.isWorking,
     };
+    // The card goes for the chat's first page: its clock goes on in the chat's "Working for".
+    const clock = cloudStartClockFor(readCloudStart(), view);
+    if (clock) setCloudStartClock(clock);
     setCloudStart((current) => cloudStartOpenedSettled(current, view));
-  }, [cloudStartOpenedNow, snapshot.sessionId, snapshot.rows, hostError, hostErrorShown]);
+  }, [
+    cloudStartOpenedNow,
+    baseSnapshot.sessionId,
+    baseSnapshot.rows,
+    baseSnapshot.isWorking,
+    hostError,
+    hostErrorShown,
+  ]);
   /// A user Retry waiting on the attempt in flight.
   const [retryQueued, setRetryQueued] = useState(false);
   /// Asks the host again now, after the user fixed what `hostError` says.
@@ -8825,7 +8828,13 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const continueAfterErrorRef = useRef<() => void>(() => undefined);
   continueAfterErrorRef.current = () => {
     const failed = lastFailedTurn(transcriptRows);
-    const recovery = failed && errorRecovery(failed, turnActions.route, turnActions);
+    const recovery =
+      failed &&
+      errorRecovery(
+        failed,
+        failureRouteForTurn(turnActions.route, failed.harness, turnActions.harnessName),
+        turnActions,
+      );
     // A refusal (busy, nothing failed any more) says why, like the card's note.
     const notice = (text: string) => notices.transient(text);
     if (!recovery) notice(t("turn.nothingToContinue"));
@@ -10328,6 +10337,24 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     secret: Boolean(snapshot.secret),
     cards: toolCards,
   });
+  // When the pane is not live-attached to a chat drawing a running turn (e.g. a kept mid-turn tail
+  // awaiting attach or a dropped Cloud link), show "Reconnecting…" past LINK_DOWN_SAID_MS (10 s)
+  // instead of a stale "Waiting on the model" timer.
+  const liveReconnecting = useLiveReconnectingLabel(
+    {
+      cloudAsleep,
+      linkDown,
+      connection: clientSnapshot.connection,
+      sessionId: clientSnapshot.sessionId,
+      chatAttached: clientSnapshot.chatAttached,
+      isWorking: clientSnapshot.isWorking,
+      tailMidTurn: clientSnapshot.tailMidTurn,
+      daemonWaitingSince: clientSnapshot.daemonWaitingSince,
+      machineLink: paneMachineLink,
+      machineName,
+    },
+    t,
+  );
   // A suggested task's Options list this chat's machine and its agent's choices (offer/offerChoice.ts).
   const offerDefaultsValue = useMemo(
     () => offerDefaults(snapshot.summary, snapshot.catalog),
@@ -10446,6 +10473,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                     workflowTranscript.rows
                                                                       ? workflowTranscript.canLoadOlder
                                                                       : !childRows && snapshot.canLoadOlder
+                                                                  }
+                                                                  noOlderTurns={
+                                                                    !workflowTranscript.rows &&
+                                                                    !childRows &&
+                                                                    snapshot.noOlderTurns === true
                                                                   }
                                                                   historyFrom={
                                                                     workflowTranscript.rows
@@ -10641,7 +10673,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         <SteerChatContext.Provider value={snapshot.sessionId ?? ""}>
           <CapacityWaitContext.Provider value={snapshot.capacityWait}>
             <CloudAgentStartContext.Provider value={cloudAgentStart}>
-              {transcriptContent}
+              <LiveReconnectingContext.Provider value={liveReconnecting}>
+                {transcriptContent}
+              </LiveReconnectingContext.Provider>
             </CloudAgentStartContext.Provider>
           </CapacityWaitContext.Provider>
         </SteerChatContext.Provider>
