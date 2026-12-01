@@ -66,7 +66,7 @@ fn step(stream: &mut StreamState, frame: Value) -> (usize, Vec<String>) {
         match action {
             StreamAction::Send(text) if text.contains("\"snapshot.request\"") => requests += 1,
             StreamAction::Emit(event) => {
-                events.push(event.wire_json()["event"].as_str().unwrap_or_default().to_string())
+                events.push(event.wire_json()["event"].as_str().unwrap_or_default().to_string());
             }
             _ => {}
         }
