@@ -100,27 +100,45 @@ import Testing
     /// cookies the sign-in set in Chromium, including Google's answer coming back to Spotify from another site. Once
     /// the sign-in has returned, a search result into Spotify moves again.
     @Test func everyLegOfASignInStaysAndTheNextArrivalMoves() async {
+        for first in ["https://accounts.spotify.com/authorize?client_id=x&response_type=code&redirect_uri=https%3A%2F%2Fexample.com%2Fcallback",
+                      // Signed out, Spotify answers the authorize request with a redirect to its sign-in page, which carries it.
+                      "https://accounts.spotify.com/login?continue=https%3A%2F%2Faccounts.spotify.com%2Fauthorize%3Fclient_id%3Dx"
+                          + "%26response_type%3Dcode%26redirect_uri%3Dhttps%253A%252F%252Fexample.com%252Fcallback"] {
+            let host = Host()
+            let (page, entry) = Self.page("https://example.com/")
+            host.follower.follow(entry.state, page: page)
+            await Self.settle()
+            for leg in [first,
+                        "https://accounts.spotify.com/login",
+                        "https://accounts.google.com/o/oauth2/v2/auth?client_id=g&response_type=code"
+                            + "&redirect_uri=https%3A%2F%2Faccounts.spotify.com%2Flogin%2Fgoogle%2Fredirect",
+                        "https://accounts.google.com/signin/v2/challenge/pwd",
+                        "https://accounts.spotify.com/login/google/redirect?code=c&state=s",
+                        "https://accounts.spotify.com/authorize/accept",
+                        "https://example.com/callback?code=c2&state=s2"] {
+                page.load(URL(string: leg)!)
+                await Self.settle()
+            }
+            #expect(host.reopened.isEmpty, "the sign-in's legs keep their Chromium cookies: \(host.reopened)")
+            page.load(URL(string: "https://www.google.com/search?q=spotify")!)
+            await Self.settle()
+            page.load(Self.album)
+            await Self.settle()
+            #expect(host.reopened.map(\.url) == [Self.album], "the sign-in returned: a search result into Spotify moves")
+            entry.close()
+        }
+    }
+
+    /// A sign-in that Spotify's authorize request redirected straight to its sign-in page, from another site.
+    @Test func aSignInPageCarryingTheRequestStaysInChromium() async {
         let host = Host()
         let (page, entry) = Self.page("https://example.com/")
         defer { entry.close() }
         host.follower.follow(entry.state, page: page)
         await Self.settle()
-        for leg in ["https://accounts.spotify.com/authorize?client_id=x&response_type=code&redirect_uri=https%3A%2F%2Fexample.com%2Fcallback",
-                    "https://accounts.spotify.com/login",
-                    "https://accounts.google.com/o/oauth2/v2/auth?client_id=g&response_type=code&redirect_uri=https%3A%2F%2Faccounts.spotify.com%2Flogin%2Fgoogle%2Fredirect",
-                    "https://accounts.google.com/signin/v2/challenge/pwd",
-                    "https://accounts.spotify.com/login/google/redirect?code=c&state=s",
-                    "https://accounts.spotify.com/authorize/accept",
-                    "https://example.com/callback?code=c2&state=s2"] {
-            page.load(URL(string: leg)!)
-            await Self.settle()
-        }
-        #expect(host.reopened.isEmpty, "the sign-in's legs keep their Chromium cookies: \(host.reopened)")
-        page.load(URL(string: "https://www.google.com/search?q=spotify")!)
+        page.load(URL(string: "https://accounts.spotify.com/en/login?continue=https%3A%2F%2Faccounts.spotify.com%2Fauthorize%3Fclient_id%3Dx")!)
         await Self.settle()
-        page.load(Self.album)
-        await Self.settle()
-        #expect(host.reopened.map(\.url) == [Self.album], "the sign-in returned: a search result into Spotify moves")
+        #expect(host.reopened.isEmpty, "the sign-in page carries example.com's request: \(host.reopened)")
     }
 
     @Test func aPageWithinTheSiteAChromiumTabStaysOnStays() async {
