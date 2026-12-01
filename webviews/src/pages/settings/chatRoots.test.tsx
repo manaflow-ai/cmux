@@ -4,11 +4,12 @@ import { installDom } from "./testDom";
 
 const restore = installDom();
 afterAll(() => restore());
-const { renderPage, settle, rowElement } = await import("./testing");
+const { renderCard, settle, rowElement } = await import("./testing");
+const { SettingRow } = await import("./components/SettingRow");
+const { rowsByKey } = await import("./schema");
 
 test("chat roots show locked managed rows and refusal reasons; removal writes only user roots", async () => {
-  const page = await renderPage({
-    path: "/settings/chat",
+  const page = await renderCard(<SettingRow row={rowsByKey.get("agents.chats.roots")!} />, {
     mock: {
       values: { "agents.chats.roots": ["/opt/user", "/opt/shared"] },
       chatFolders: [
