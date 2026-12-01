@@ -69,17 +69,30 @@ import UIKit
         let window: UIWindow
         var bottomY: CGFloat { scroll.contentSize.height + scroll.contentInset.bottom - scroll.bounds.height }
 
-        func settle(_ seconds: TimeInterval) {
+        /// Frames for `seconds`. Each awaits, so the main actor runs what was queued on it: the
+        /// list reloads from a main-actor task its observation queues (a nested run loop never
+        /// yields the actor, so the echo never went in).
+        func settle(_ seconds: TimeInterval) async {
             let end = Date().addingTimeInterval(seconds)
-            while Date() < end {
-                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            repeat {
+                try? await Task.sleep(for: .milliseconds(16))
                 controller.view.layoutIfNeeded()
-            }
+                CATransaction.flush()
+            } while Date() < end
+        }
+
+        /// What the glide did (`ChatSendTrace`), for a failure's message.
+        var trace: String {
+            #if DEBUG
+            ChatSendTrace.lines.joined(separator: " | ")
+            #else
+            ""
+            #endif
         }
     }
 
     /// A chat a few screens tall, resting on its newest turn.
-    func transcript() throws -> Transcript {
+    func transcript() async throws -> Transcript {
         let source = Recorder()
         let store = AgentChatStore(source: source)
         store.nextFrame = nil
@@ -96,45 +109,45 @@ import UIKit
         let scroll = try #require(controller.view.subviews.lazy.compactMap { $0 as? ChatTranscriptCollectionView }.first)
         let transcript = Transcript(store: store, source: source, controller: controller, scroll: scroll, window: window)
         for _ in 0 ..< 100 where scroll.contentSize.height < 2 * scroll.bounds.height {
-            transcript.settle(0.02)
+            await transcript.settle(0.02)
         }
         try #require(scroll.contentSize.height >= 2 * scroll.bounds.height, "content measured \(scroll.contentSize.height)")
         // The rows the open measured settle before the send.
-        transcript.settle(0.4)
+        await transcript.settle(0.4)
         #expect(abs(scroll.contentOffset.y - transcript.bottomY) < 1, "rests on the newest turn")
         return transcript
     }
 
     /// Every offset the transcript is set to from `start` until the glide is over.
-    func record(_ transcript: Transcript, during start: () throws -> Void) rethrows -> [CGFloat] {
+    func record(_ transcript: Transcript, during start: () async throws -> Void) async rethrows -> [CGFloat] {
         var offsets: [CGFloat] = []
         let observation = transcript.scroll.observe(\.contentOffset, options: [.new]) { _, change in
             MainActor.assumeIsolated { if let y = change.newValue?.y { offsets.append(y) } }
         }
         defer { observation.invalidate() }
-        try start()
-        transcript.settle(1.0)
+        try await start()
+        await transcript.settle(1.0)
         return offsets
     }
 
-    @Test func aSentMessageGlidesInOnceWithNoJump() throws {
-        let transcript = try transcript()
+    @Test func aSentMessageGlidesInOnceWithNoJump() async throws {
+        let transcript = try await transcript()
         defer { transcript.window.isHidden = true }
         let before = transcript.scroll.contentOffset.y
         var glided = false
-        let offsets = try record(transcript) {
+        let offsets = try await record(transcript) {
             transcript.store.send(prompt: "What is in the README?")
             Self.echo(transcript.store, "What is in the README?", promptID: try Self.promptID(transcript.source), turnID: "t-sent")
             // The layout pass that puts the rows in, then the glide's frames.
             for _ in 0 ..< 10 {
-                transcript.settle(0.016)
+                await transcript.settle(0.016)
                 glided = glided || transcript.controller.isSettlingSend
             }
         }
         let after = transcript.scroll.contentOffset.y
         let travel = after - before
-        try #require(travel > 30, "the sent rows went in under the newest turn: travel \(travel)")
-        #expect(glided, "the send glide ran")
+        try #require(travel > 30, "the sent rows went in under the newest turn: travel \(travel), trace: \(transcript.trace)")
+        #expect(glided, "the send glide ran: \(transcript.trace)")
         #expect(abs(after - transcript.bottomY) < 1, "ends on the newest turn")
         #expect(!transcript.controller.isSettlingSend, "the glide ended")
         // No jump: the first offset with the rows in is not already the end (it went most of
@@ -153,20 +166,23 @@ import UIKit
     }
 
     /// Reduce Motion: the rows go in at once, no glide.
-    @Test func reduceMotionDrawsTheSentRowsInPlace() throws {
-        let transcript = try transcript()
+    @Test func reduceMotionDrawsTheSentRowsInPlace() async throws {
+        let transcript = try await transcript()
         defer { transcript.window.isHidden = true }
         transcript.controller.reducesMotion = { true }
+        let before = transcript.scroll.contentOffset.y
         var glided = false
-        _ = try record(transcript) {
+        _ = try await record(transcript) {
             transcript.store.send(prompt: "Thanks")
             Self.echo(transcript.store, "Thanks", promptID: try Self.promptID(transcript.source), turnID: "t-sent")
             for _ in 0 ..< 10 {
-                transcript.settle(0.016)
+                await transcript.settle(0.016)
                 glided = glided || transcript.controller.isSettlingSend
             }
         }
         #expect(!glided)
+        // The rows went in (the offset moved up to them), at once.
+        #expect(transcript.scroll.contentOffset.y - before > 30, "the sent rows went in: \(before) -> \(transcript.scroll.contentOffset.y)")
         #expect(abs(transcript.scroll.contentOffset.y - transcript.bottomY) < 1)
     }
 }
