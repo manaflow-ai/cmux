@@ -94,3 +94,53 @@ fn seeded_secrets_go_only_where_the_rule_allows() {
         }
     }
 }
+
+#[test]
+fn worker_error_preserves_flat_and_nested_platform_refusals() {
+    let flat = json!({"_tag": "OwnerUnreachable", "code": "owner.unreachable",
+        "message": "owner reset", "retryable": true, "retryAfterSeconds": 9});
+    let nested = json!({"error": flat});
+    for body in [&flat, &nested] {
+        assert_eq!(
+            super::worker_error(503, Some(body)),
+            crate::Failure::Http {
+                status: 503,
+                code: Some("owner.unreachable".into()),
+                message: Some("owner reset".into()),
+                action: None,
+                trace_id: None,
+                retryable: Some(true),
+                retry_after_s: Some(9),
+            }
+        );
+    }
+    assert_eq!(super::worker_error(502, None), crate::Failure::http(502, None, None));
+    let legacy = json!({"error": {"code": "auth.invalid", "message": "sign in"}});
+    assert_eq!(
+        super::worker_error(401, Some(&legacy)),
+        crate::Failure::http(401, Some("auth.invalid".into()), Some("sign in".into()))
+    );
+}
+
+/// Calls share one client pair per build space, so a Cloud call reuses the last call's
+/// connection and TLS session instead of building a pool and handshaking each time.
+#[test]
+fn calls_share_one_client_per_build_space() {
+    let space = reqwest::header::HeaderMap::new();
+    super::shared_clients(space.clone()).unwrap();
+    let count =
+        || super::SHARED_CLIENTS.lock().unwrap().iter().filter(|(key, _)| *key == space).count();
+    assert_eq!(count(), 1);
+    for _ in 0..5 {
+        super::shared_clients(space.clone()).unwrap();
+    }
+    assert_eq!(count(), 1, "a call built a second client for the same build space");
+
+    let mut other = reqwest::header::HeaderMap::new();
+    other.insert("x-cmux-build-space", "dev-shared-client-test".parse().unwrap());
+    super::shared_clients(other.clone()).unwrap();
+    super::shared_clients(other.clone()).unwrap();
+    let others =
+        super::SHARED_CLIENTS.lock().unwrap().iter().filter(|(key, _)| *key == other).count();
+    assert_eq!(others, 1, "a second build space gets its own client, once");
+}

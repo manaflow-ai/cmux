@@ -47,22 +47,8 @@ final class WindowManager {
     private var loadObservation: Task<Void, Never>?
     var membershipObservation: Task<Void, Never>?
     /// Records connected sessions in the home session (rooms, data-model.md 1.1).
-    /// A refused record shows once as a toast on the front window (the machine is not saved for restore).
-    private(set) lazy var sessionRegistrar = SessionRegistrar(machines: services.machines, notice: { [weak self] session, message in
-        guard let window = self?.active?.window ?? NSApp.mainWindow else { return false }
-        // Until closed or taken back: it is the person's only sign that this machine will not be restored.
-        let older = self?.notSavedToasts[session]
-        let handle = CmuxToastCenter.shared.show(CmuxToast(id: "session-registration.not-saved.\(session)", message: message,
-                                                           duration: CmuxToast.untilClosed), in: window)
-        self?.notSavedToasts[session] = handle
-        // A toast with the same id replaces the older one only in the same window.
-        if older !== handle { older?.dismiss() }
-        return true
-    }, withdraw: { [weak self] session in
-        self?.notSavedToasts.removeValue(forKey: session)?.dismiss()
-    })
-    /// The "not saved for restore" toast shown for each session, so it can be taken back.
-    private var notSavedToasts: [String: CmuxToastHandle] = [:]
+    /// A refused record is logged and counted, not shown (the person cannot act on it).
+    private(set) lazy var sessionRegistrar = SessionRegistrar(machines: services.machines)
     /// New workspaces windows asked for before the daemon reported them (`WorkspaceClaims`).
     var claims = WorkspaceClaims()
     /// Spaces off (#48355): a workspace moved into a window on another space, selected there once its pin shows it while the
@@ -195,8 +181,6 @@ final class WindowManager {
 
     func didActivate(_ controller: WindowController) {
         lastActive = controller
-        // A "not saved for restore" notice that came while no window could show it shows now.
-        sessionRegistrar.showPendingNotices()
         if keepsOrder { return }
         registry.apply { $0.activate(controller.state.id); return WindowRegistry.Changes() }
     }
@@ -255,21 +239,20 @@ final class WindowManager {
             services.notifications.feedDriver?.run()
             restoreClosed.restoreEnded(in: registry.value, applied: services.daemon.store.appliedSequence) { self.services.workspace(id: $0) != nil }
         }
-        // A launch snapshot the daemon does not know (WindowRules+Launch): the window drops it, as a launch with nothing to restore.
+        // A stale launch snapshot (WindowRules+Launch) is dropped; on a live shown workspace only after the saved windows load (WindowRules+LaunchKeep).
+        let isLive = { (id: String) in self.services.machines.workspace(id: id) != nil }; var stale: (id: String, state: WindowState)?
         if let launch = launchWindowID, let state = controller(for: launch)?.state, WindowRules().launchSnapshotIsStale(snapshot: services.daemon.launchSnapshotRegistryID,
-            live: services.daemon.store.registryID, shown: state.workspaceID, listed: registry.provisional[launch], isLive: { self.services.machines.workspace(id: $0) != nil }) {
-            services.daemon.launchSnapshotWindows = nil; registry.provisional[launch] = nil; state.adopt(WindowRecord(id: launch)) }
-        registry.clearProvisional()
-        DebugTimings.markLaunch("daemon_snapshot_loaded")
+            live: services.daemon.store.registryID, shown: state.workspaceID, listed: registry.provisional[launch], isLive: isLive) {
+            services.daemon.launchSnapshotWindows = nil; if state.workspaceID.map(isLive) == true { stale = (launch, state) } else { state.adopt(WindowRecord(id: launch)) } }
+        registry.clearProvisional(); DebugTimings.markLaunch("daemon_snapshot_loaded")
         let saved = await readSavedWindows()
         guard !Task.isCancelled, !isTerminating else { return }
+        if let stale, launchWindowID == stale.id, !WindowRules().launchKeepsDrawn(shown: stale.state.workspaceID, page: stale.state.page?.rawValue, front: saved.flatMap { saved in
+            WindowRegistry(records: saved.windows).frontOpen(where: hasMirroredWorkspace).flatMap { id in saved.windows.first { $0.id == id } } }, isLive: isLive) { stale.state.adopt(WindowRecord(id: stale.id)) }
         // No saved session to tell a first run by: Meet Chief does not start, and Chief's welcome is not held.
         guard let document = saved else { restoreGaveUp = true; services.onboarding.chief.begin(freshInstall: false); return reconcileMembership() }
-        // Incognito workspaces a crashed run left on a daemon without state
-        // resources: the app's ledger owns them, so they close, never shown.
-        // A daemon with state resources owns its ephemeral workspaces (it closes them at its
-        // next start); until then they show in an incognito window only, so wait for its flags.
-        // Incognito spaces a crashed run left: deleted, never shown.
+        // Incognito workspaces and spaces a crashed run left on a daemon without state resources: the app's ledger owns them, so they close, never
+        // shown. A daemon with state resources closes its ephemeral workspaces at its next start; until then they show incognito only (its flags).
         if let home = services.machines.local.connection {
             for space in await incognitoLedger.loadSpaces() { _ = try? await home.deleteProfile(ProfileID(rawValue: space), moveTo: nil) }
         }
@@ -435,7 +418,7 @@ final class WindowManager {
         // No saved frame or sidebar (no record, or a window the record lost): the layout cache's, where it last drew.
         let cached = chosen == nil && (restoring || !restored) ? layoutCache?.window(opening: window.id, isLaunch: window.id == launchWindowID) : nil
         var frame = (window.frame ?? chosen ?? cached.flatMap { layoutCache?.frame(for: $0.id) }).map { WindowPlacementFallback.visible($0, display: window.display) }
-        let placement = services.environment.testWindow
+        let placement = WindowPlacement.testScreen == nil ? nil : services.environment.testWindow // nil once a parked copy is reopened
         if let placement, let placed = placement.windowFrame(ordinal: placedWindows, visibleFrames: NSScreen.screens.map(\.visibleFrame)) {
             frame = placed
             placedWindows += 1
