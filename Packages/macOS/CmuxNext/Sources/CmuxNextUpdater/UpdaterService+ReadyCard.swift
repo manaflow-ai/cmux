@@ -19,7 +19,7 @@ extension UpdaterService {
         if pill == .ready, case .ready(let version) = flow.phase,
            updateSnooze.hides(version: version, at: now()) { return nil }
         let notes = UpdateReadyNotes(version: stagedVersion, notes: stagedNotes, fullNotesURL: stagedReleaseNotesURL)
-        return UpdateReadyCard(version: stagedVersion, isInstalling: !pill.isEnabled, automaticUpdates: automaticUpdates, notes: notes,
+        return UpdateReadyCard(version: stagedVersion, isInstalling: !pill.isEnabled, waiting: installClickWaiting, automaticUpdates: automaticUpdates, notes: notes,
                                changelog: stagedChangelog, failure: UpdateInstallFailure.forStaged(stagedBuild(), failed: failedInstall),
                                heldBy: relaunchHold.flatMap { $0.surfaced ? $0.reason : nil })
     }
@@ -30,7 +30,7 @@ extension UpdaterService {
     private var installedBuildCard: UpdateReadyCard? {
         guard relaunchInstalledBuild != nil, let installed = installedNewerBuild, flow.phase != .installing,
               !updateSnooze.hides(version: installed.displayVersion, at: now()) else { return nil }
-        return UpdateReadyCard(version: installed.displayVersion, isInstalling: false, automaticUpdates: automaticUpdates,
+        return UpdateReadyCard(version: installed.displayVersion, isInstalling: false, waiting: installClickWaiting, automaticUpdates: automaticUpdates,
                                notes: UpdateReadyNotes(version: installed.displayVersion, notes: nil, fullNotesURL: nil))
     }
 

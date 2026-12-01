@@ -1,12 +1,14 @@
 //! What a desktop overlay does with the engine's cursor events, platform-free
 //! so it is tested on every host: which point the cursor glides to, when it
-//! hides ([`Track`]), the glide's easing ([`glide`]), and the person's
-//! `computerUse.showCursor` setting in front of any overlay ([`ShowCursor`]).
+//! hides ([`Track`]: a session's end, or [`LINGER`] with no event), the
+//! glide's easing ([`glide`]), and the person's `computerUse.showCursor`
+//! setting in front of any overlay ([`ShowCursor`]).
 //! The macOS worker's overlay (`platform/macos/overlay.rs`) draws from it.
 
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use crate::cursor::{CursorEvent, CursorSink};
 use crate::desktop::Point;
@@ -40,6 +42,13 @@ pub fn target(event: &CursorEvent) -> Option<Point> {
     }
 }
 
+/// How long the cursor stays up with no event from any session, classic
+/// cmux's cursor feed freshness (`ComputerUseCursorFeed`): long enough to
+/// glide one cursor across the model's thinking between actions, short
+/// enough that a cursor whose turn end never arrived (a lost `session/idle`,
+/// an agent killed mid-turn whose connection lingers) does not stay on screen.
+pub const LINGER: Duration = Duration::from_secs(20);
+
 /// The sessions whose cursor is up; one cursor is drawn while any is.
 #[derive(Default)]
 pub struct Track {
@@ -48,6 +57,18 @@ pub struct Track {
 }
 
 impl Track {
+    /// Whether the cursor is on screen.
+    pub fn shown(&self) -> bool {
+        self.shown
+    }
+
+    /// No event came for [`LINGER`]: every session's cursor is stale, so it
+    /// hides (the next event shows it again, at its point).
+    pub fn expire(&mut self) -> Draw {
+        self.active.clear();
+        if std::mem::take(&mut self.shown) { Draw::Hide } else { Draw::Nothing }
+    }
+
     pub fn apply(&mut self, event: &CursorEvent) -> Draw {
         let ends =
             matches!(event, CursorEvent::Hide { .. } | CursorEvent::Refused { ends: true, .. });
@@ -77,6 +98,32 @@ pub fn glide(from: Point, to: Point, t: f64) -> Point {
     Point { x: from.x + (to.x - from.x) * e, y: from.y + (to.y - from.y) * e }
 }
 
+/// Codex Computer Use motion (matching `CmuxAgentCursor` `GlideMotion.codexPlan`,
+/// measured frame-by-frame from Codex videos): a straight line with no overshoot
+/// and a critically damped approach `u(t) = 1 - (1 + ωt)e^(-ωt)` (`ω = 22 rad/s`),
+/// settling once remaining distance is under `CODEX_SETTLE_PT` (~0.15 s for short
+/// hops, ~0.3 s for long ones).
+pub const CODEX_OMEGA: f64 = 22.0;
+pub const CODEX_SETTLE_PT: f64 = 0.3;
+
+/// Evaluates the critically damped Codex glide at `elapsed` from `from` to `to`.
+/// Returns `(position, settled)`.
+pub fn codex_glide(from: Point, to: Point, elapsed: Duration) -> (Point, bool) {
+    let dx = to.x - from.x;
+    let dy = to.y - from.y;
+    let dist = dx.hypot(dy);
+    if dist < CODEX_SETTLE_PT {
+        return (to, true);
+    }
+    let wt = CODEX_OMEGA * elapsed.as_secs_f64().max(0.0);
+    let u = 1.0 - (1.0 + wt) * (-wt).exp();
+    if (1.0 - u) * dist < CODEX_SETTLE_PT {
+        (to, true)
+    } else {
+        (Point { x: from.x + dx * u, y: from.y + dy * u }, false)
+    }
+}
+
 /// `computerUse.showCursor` in front of the overlay: while off, no event
 /// draws; turning it off hides every cursor up now. Hides always pass.
 pub struct ShowCursor {
@@ -88,6 +135,11 @@ pub struct ShowCursor {
 impl ShowCursor {
     pub fn new(inner: Arc<dyn CursorSink>, on: bool) -> Self {
         Self { inner, on: AtomicBool::new(on), up: Mutex::new(BTreeSet::new()) }
+    }
+
+    /// Whether the person's setting lets the cursor draw now.
+    pub fn on(&self) -> bool {
+        self.on.load(Ordering::SeqCst)
     }
 
     pub fn set(&self, on: bool) {
@@ -116,6 +168,10 @@ impl CursorSink for ShowCursor {
         }
         drop(up);
         self.inner.show(event);
+    }
+
+    fn set_target_window(&self, session: &str, window_id: Option<&str>) {
+        self.inner.set_target_window(session, window_id);
     }
 }
 
