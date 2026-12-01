@@ -117,15 +117,13 @@ mod cloud_machine_auth;
 mod cloud_machine_io;
 #[cfg(unix)]
 mod cloud_machines;
-#[cfg(unix)]
-mod cloud_preview;
-#[cfg(unix)]
-mod cloud_preview_account;
 mod cloud_pair_invite_watch;
 #[cfg(unix)]
 mod cloud_pause_all;
 #[cfg(unix)]
 mod cloud_preflight;
+#[cfg(unix)]
+mod cloud_preview;
 #[cfg(unix)]
 mod cloud_provider;
 #[cfg(unix)]
@@ -1239,7 +1237,6 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| cloud_provider::run_if_requested(args))
         .or_else(|| key_broker::run_if_requested(args))
         .or_else(|| cloud_start_chat::run_if_requested(args))
-        .or_else(|| cloud_preview_account::run_if_requested(args))
         .or_else(|| cloud_preview::run_if_requested(args))
         .or_else(|| chat_start::hybrid_start::run_if_requested(args))
         .or_else(|| cloud_agent::run_if_requested(args))

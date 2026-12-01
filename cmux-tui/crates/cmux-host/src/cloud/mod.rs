@@ -99,12 +99,12 @@ pub mod page_cache;
 pub mod page_in;
 #[cfg(all(test, unix))]
 mod page_in_tests;
-pub mod preview;
 #[cfg(target_os = "linux")]
 mod poster_http;
 pub mod pressure;
 #[cfg(test)]
 mod pressure_tests;
+pub mod preview;
 #[cfg(target_os = "linux")]
 pub mod role;
 pub mod sender;

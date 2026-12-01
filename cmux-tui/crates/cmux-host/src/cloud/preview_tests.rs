@@ -207,10 +207,8 @@ fn preview_posts(state: &FakeState) -> Vec<&(String, Option<String>, Value)> {
 #[test]
 fn preview_client_uses_bound_identity_and_platform_origin_with_one_401_refresh() {
     let fresh = preview(3000, "fresh");
-    let (mut client, fake) = client([
-        (401, json!({"error":{"code":"auth.required"}})),
-        (200, inventory(vec![fresh])),
-    ]);
+    let (mut client, fake) =
+        client([(401, json!({"error":{"code":"auth.required"}})), (200, inventory(vec![fresh]))]);
     let reply = client.preview(&ask(PreviewOperation::Url, Some(3000)), NOW);
     assert_eq!(reply["ok"], true);
     assert_eq!(reply["value"]["url"], "https://p-3000.preview.cmux.dev");
