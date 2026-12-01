@@ -68,7 +68,8 @@ jobs:
           source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo test -p cmux-mobile-link --test key_glass_probe -- --nocapture --test-threads=1 2>&1 \
             | tee "$RUNNER_TEMP/probe.log"
-          grep '^KEY_GLASS ' "$RUNNER_TEMP/probe.log" | sed 's/^KEY_GLASS //' > "$RUNNER_TEMP/key-glass.jsonl"
+          # libtest prints `test NAME ... ` before the line on the same row, so match KEY_GLASS anywhere.
+          grep -o 'KEY_GLASS {.*' "$RUNNER_TEMP/probe.log" | sed 's/^KEY_GLASS //' > "$RUNNER_TEMP/key-glass.jsonl"
           test "$(wc -l < "$RUNNER_TEMP/key-glass.jsonl")" -eq 2
           { echo '### Key to glass'; echo '```json'; cat "$RUNNER_TEMP/key-glass.jsonl"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
