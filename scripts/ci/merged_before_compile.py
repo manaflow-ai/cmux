@@ -255,6 +255,31 @@ def act(pr: Mapping[str, Any], client: Any, *, wait_s: int, poll_s: int = 60, ac
     return "revert-failed"
 
 
+def gate(pr: Mapping[str, Any], client: Any, output: str | None = None) -> int:
+    """The workflow's warm-pool gate: need=false only when every compile gate was green or skipped at the merge.
+
+    The check job holds the cmux-bot App key, so it runs on a one-job secret JIT VM; on 2026-12-01 (02-08Z) it
+    started 136 of them in 6 h, a median 5.6 min queue each, and a merge whose compiles were green ends in act's
+    first read. This makes that read (the job token's checks: read) on the warm pool. need=true when a compile was
+    late; a read that fails says so and writes nothing, so the check job runs as before (fail open)."""
+    output = output if output is not None else os.environ.get("GITHUB_OUTPUT")
+    if not pr.get("merged"):
+        need, why = False, "not merged"
+    else:
+        try:
+            late = late_compiles(client.check_runs(pr["head"]["sha"]), str(pr["merged_at"]))
+        except (RuntimeError, ValueError, KeyError, OSError, subprocess.SubprocessError) as error:
+            print(f"::warning::merged-before-compile gate could not read the compiles ({error}); the check runs")
+            return 0
+        need = bool(late)
+        why = f"late at the merge: {late}" if late else "every compile gate was green or skipped at the merge"
+    if output:
+        with open(output, "a", encoding="utf-8") as handle:
+            handle.write(f"need={'true' if need else 'false'}\n")
+    print(f"need={'true' if need else 'false'}: #{pr.get('number')} {why}", flush=True)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--event", required=True, help="the pull_request event JSON ($GITHUB_EVENT_PATH)")
@@ -265,9 +290,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--ack-wait-s", type=int, default=int(os.environ.get("MERGED_COMPILE_ACK_WAIT_S", ACK_WAIT_S)))
     ap.add_argument("--poll-s", type=int, default=60)
     ap.add_argument("--base-dir", default=".", help="a full feat-cmux-next checkout the revert is made and pushed in")
+    ap.add_argument("--gate", action="store_true",
+                    help="one check-runs read; write need=true|false to GITHUB_OUTPUT: whether any compile was late")
     a = ap.parse_args(argv)
     with open(a.event, encoding="utf-8") as fh:
         pr = json.load(fh)["pull_request"]
+    if a.gate:
+        return gate(pr, GitHub(a.repo, a.bot, a.base_dir))
     if not pr.get("merged"):
         print("not merged: nothing to check")
         return 0
