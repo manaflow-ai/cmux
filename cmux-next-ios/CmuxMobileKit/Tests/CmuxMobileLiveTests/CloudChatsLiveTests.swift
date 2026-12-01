@@ -15,7 +15,7 @@ import Testing
     static let waitLimit: Duration = .seconds(60)
 
     func ready(_ hub: AcpmuxHub) async -> Bool {
-        await hub.waitUntilReady(timeout: Self.waitLimit, clock: ContinuousClock())
+        await hub.waitUntilReady(timeout: Self.waitLimit, clock: ScheduledTimeClock())
     }
 
     func until(_ condition: @escaping @MainActor () -> Bool) async -> Bool {

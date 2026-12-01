@@ -152,7 +152,7 @@ import Testing
         let events = Events(hub)
         let bound = Task { await hub.bind(mac) }
         // Ready while the later pages are still on their way.
-        #expect(await hub.waitUntilReady(timeout: Self.readyWait, clock: ContinuousClock()))
+        #expect(await hub.waitUntilReady(timeout: Self.readyWait, clock: ScheduledTimeClock()))
         #expect(mac.params("_acpmux/watch")?["limit"] as? Int == 100)
         #expect(hub.sessions.count == 100)
         #expect(hub.sessions["s0"] != nil && hub.sessions["s120"] == nil)
@@ -213,7 +213,7 @@ import Testing
         let hub = AcpmuxHub()
         let events = Events(hub)
         let bound = Task { await hub.bind(mac) }
-        #expect(await hub.waitUntilReady(timeout: Self.readyWait, clock: ContinuousClock()))
+        #expect(await hub.waitUntilReady(timeout: Self.readyWait, clock: ScheduledTimeClock()))
         mac.notify("_acpmux/session_changed", #"{"session":\#(Self.row("s150", status: "running")),"kind":"updated"}"#)
         mac.notify("_acpmux/session_changed", #"{"session":\#(Self.row("s160")),"kind":"purged"}"#)
         await events.told(2)
