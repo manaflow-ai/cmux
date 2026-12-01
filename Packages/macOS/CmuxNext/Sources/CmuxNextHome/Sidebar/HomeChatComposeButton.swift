@@ -12,10 +12,12 @@ final class HomeChatComposeButton: ClickableButton {
     static var side: CGFloat { TitlebarBandButton.side }
     /// A right-click menu (the list compose's: New Chief, Invite).
     var contextMenu: (() -> NSMenu?)?
+    /// The top row's hover and lit fill, owned by the button like `TitlebarBandButton.hover`.
+    private lazy var hover = ChromeHover(self, behindContent: true)
 
     init(label: String) {
         super.init(frame: NSRect(x: 0, y: 0, width: Self.side, height: Self.side))
-        HomeChatTopRowLook.apply(to: self, symbol: "square.and.pencil")
+        HomeChatTopRowLook.apply(to: self, hover: hover, symbol: "square.and.pencil")
         setAccessibilityLabel(label)
         setAccessibilityIdentifier("cmux.home.chat.compose")
         themedToolTip = label
@@ -31,7 +33,7 @@ final class HomeChatComposeButton: ClickableButton {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        HomeChatTopRowLook.applyInk(to: self, lit: false)
+        HomeChatTopRowLook.applyInk(to: self, hover: hover, lit: false)
     }
 
     override var mouseDownCanMoveWindow: Bool { false }
@@ -43,7 +45,7 @@ final class HomeChatComposeButton: ClickableButton {
 /// no bezel, the band's glyph size and ink, a rounded fill on hover and while lit.
 @MainActor
 enum HomeChatTopRowLook {
-    static func apply(to button: NSButton, symbol: String) {
+    static func apply(to button: NSButton, hover: ChromeHover, symbol: String) {
         button.title = ""
         button.isBordered = false
         button.bezelStyle = .regularSquare
@@ -52,14 +54,8 @@ enum HomeChatTopRowLook {
         button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: Metrics.toolbarSymbolPointSize,
                                                                  weight: Metrics.toolbarSymbolWeight))
-        let hover = ChromeHover(button, behindContent: true)
         hover.followPointer()
-        objc_setAssociatedObject(button, &hoverKey, hover, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-        applyInk(to: button, lit: false)
-    }
-
-    static func hover(of button: NSButton) -> ChromeHover? {
-        objc_getAssociatedObject(button, &hoverKey) as? ChromeHover
+        applyInk(to: button, hover: hover, lit: false)
     }
 
     static func layout(_ button: NSButton) {
@@ -67,12 +63,10 @@ enum HomeChatTopRowLook {
     }
 
     /// The band's secondary ink at rest, the accent while lit (the list shows).
-    static func applyInk(to button: NSButton, lit: Bool) {
-        hover(of: button)?.state.lit = lit
+    static func applyInk(to button: NSButton, hover: ChromeHover, lit: Bool) {
+        hover.state.lit = lit
         button.performWithTheme {
             button.contentTintColor = lit ? .controlAccentColor : Palette.textSecondary
         }
     }
-
-    nonisolated(unsafe) private static var hoverKey: UInt8 = 0
 }

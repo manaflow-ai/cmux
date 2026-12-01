@@ -11,11 +11,13 @@ final class HomeChatListButton: ClickableButton {
     var isOn = false {
         didSet { if isOn != oldValue { updateLook() } }
     }
+    /// The top row's hover and lit fill, owned by the button like `TitlebarBandButton.hover`.
+    private lazy var hover = ChromeHover(self, behindContent: true)
 
     init() {
         let side = HomeChatComposeButton.side
         super.init(frame: NSRect(x: 0, y: 0, width: side, height: side))
-        HomeChatTopRowLook.apply(to: self, symbol: "sidebar.left")
+        HomeChatTopRowLook.apply(to: self, hover: hover, symbol: "sidebar.left")
         setAccessibilityIdentifier("cmux.home.chat.chats")
         updateLook()
     }
@@ -27,7 +29,7 @@ final class HomeChatListButton: ClickableButton {
         let label = isOn ? HomeConversationStrings.hideChats : HomeConversationStrings.showChats
         setAccessibilityLabel(label)
         themedToolTip = label
-        HomeChatTopRowLook.applyInk(to: self, lit: isOn)
+        HomeChatTopRowLook.applyInk(to: self, hover: hover, lit: isOn)
     }
 
     override func layout() {
@@ -37,7 +39,7 @@ final class HomeChatListButton: ClickableButton {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        HomeChatTopRowLook.applyInk(to: self, lit: isOn)
+        HomeChatTopRowLook.applyInk(to: self, hover: hover, lit: isOn)
     }
 
     override var mouseDownCanMoveWindow: Bool { false }
