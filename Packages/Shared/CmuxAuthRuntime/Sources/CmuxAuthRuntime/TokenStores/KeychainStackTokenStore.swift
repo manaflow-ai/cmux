@@ -32,6 +32,16 @@ public actor KeychainStackTokenStore: StackAuthTokenStoreProtocol {
     /// or definitively not finding it (`errSecItemNotFound`). See
     /// ``TokenReadFailureReporting``.
     private var readFailures: UInt64 = 0
+    /// The token bytes per account this store last saw stored with
+    /// ``keychainAccessibility`` (it wrote them, or a read moved them there).
+    /// A read of the same bytes skips the accessibility update: on air-blue
+    /// (NIGHTLY 87d1cac, idle) every token read also wrote the item, about 26
+    /// reads a second, which kept secd and coreauthd near a core between them.
+    /// Other bytes (another process of this bundle rewrote the item) still
+    /// get the update once.
+    private var hardenedTokens: [String: Data] = [:]
+    /// Accessibility updates a read ran (tests: a repeat read runs none).
+    private var readAccessibilityUpdates: UInt64 = 0
 
     /// Creates a Keychain store writing under one exact signed access group.
     ///
@@ -55,6 +65,16 @@ public actor KeychainStackTokenStore: StackAuthTokenStoreProtocol {
     /// found or not found. A nil token from a read that bumped this is
     /// unknown, not absent.
     public func tokenReadFailureCount() async -> UInt64 { readFailures }
+
+    /// How many accessibility updates token reads ran in this store.
+    func readAccessibilityUpdateCount() -> UInt64 { readAccessibilityUpdates }
+
+    /// Whether a read of `data` must still move the item to
+    /// ``keychainAccessibility``: only bytes this store has not already seen
+    /// stored that way.
+    static func readNeedsAccessibilityUpdate(_ data: Data, hardened: Data?) -> Bool {
+        hardened != data
+    }
 
     /// Whether a keychain status says "not readable right now" rather than
     /// "nothing here" or a refusal that repeats on every read:
@@ -277,6 +297,10 @@ public actor KeychainStackTokenStore: StackAuthTokenStoreProtocol {
             }
             return nil
         }
+        guard Self.readNeedsAccessibilityUpdate(data, hardened: hardenedTokens[account]) else {
+            return String(data: data, encoding: .utf8)
+        }
+        readAccessibilityUpdates &+= 1
         let migrationStatus = SecItemUpdate(
             KeychainNoPromptContext.applied(to: baseQuery(account: account)) as CFDictionary,
             [kSecAttrAccessible as String: Self.keychainAccessibility] as CFDictionary
@@ -287,6 +311,7 @@ public actor KeychainStackTokenStore: StackAuthTokenStoreProtocol {
             log.log("keychain ACCESSIBILITY UPDATE status=\(migrationStatus) account=\(account)")
             return nil
         }
+        hardenedTokens[account] = data
         return String(data: data, encoding: .utf8)
     }
 
@@ -301,7 +326,10 @@ public actor KeychainStackTokenStore: StackAuthTokenStoreProtocol {
             KeychainNoPromptContext.applied(to: lookup) as CFDictionary,
             attributes as CFDictionary
         )
-        if updateStatus == errSecSuccess { return true }
+        if updateStatus == errSecSuccess {
+            hardenedTokens[account] = data
+            return true
+        }
         if updateStatus != errSecItemNotFound {
             log.log("keychain UPDATE status=\(updateStatus) account=\(account)")
         }
@@ -312,10 +340,12 @@ public actor KeychainStackTokenStore: StackAuthTokenStoreProtocol {
             log.log("keychain ADD status=\(addStatus) account=\(account)")
             return false
         }
+        hardenedTokens[account] = data
         return true
     }
 
     private func keychainDelete(account: String) {
+        hardenedTokens[account] = nil
         _ = SecItemDelete(KeychainNoPromptContext.applied(to: baseQuery(account: account)) as CFDictionary)
     }
 
