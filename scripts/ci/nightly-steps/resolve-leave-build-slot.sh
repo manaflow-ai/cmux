@@ -104,9 +104,9 @@ fi
 # marked, its two retries yielded 6 min each (one failed on another Mac) and built c3ddff at 19:03, 24 min after the
 # slot was free. Prints "marked <sha>" for the first marked one, "none" when every read came back not marked;
 # anything else (a compare or marker read failure, more than NEWER_CHECK_MAX commits, the NEWER_CHECK_SECONDS bound)
-# prints nothing, and the run leaves as before.
+# prints nothing, and the run keeps the slot and builds (unknown builds, as every read here).
 newer_marked() {
-  local marker="$here/../../cmux-next/tree-commit-marker.sh" shas sha rc deadline left
+  local marker="${TREE_COMMIT_MARKER:-$here/../../cmux-next/tree-commit-marker.sh}" shas sha rc deadline left
   [[ -f "$marker" ]] || return 0
   shas="$(gh_bounded api "repos/$REPOSITORY/compare/$TIP_SHA...$tip" \
     --jq 'select(.status == "ahead" and .ahead_by == (.commits | length)) | .commits[].sha' 2>/dev/null)" || return 0
@@ -143,8 +143,18 @@ if [[ -n "${IN_SLOT:-}" ]]; then
   else
     echo "::warning::could not ask main's nightly-next tick; wake-nightly-next-tick asks again when this job ends"
   fi
-  if [[ "$newer" == none ]]; then
-    echo "$stale, and feat-cmux-next is at $tip, but no commit after $TIP_SHA has a published tree: the tick has nothing newer to promote, so building $TIP_SHA now"
+  # It leaves only for a commit newer_marked read as marked. An unknown answer (a refused or slow read, more than
+  # NEWER_CHECK_MAX commits) builds, as the header says of every unknown read: 2026-12-01, baa7ead8 waited 25 min at
+  # the slot behind 1e406d17's build, read 80 commits to feat-cmux-next's tip (over NEWER_CHECK_MAX 60), and left the
+  # free signing Mac at 06:26 (run 46586742297); retry 1 left it again at 06:53 (46590810987) on a compare refused for
+  # the rate limit. The tick refused all 52 newer commits (no Release compile verdict, no published tree), nothing
+  # was promoted until 07:04, and retry 2 built baa7ead8 from 07:00: the NEXT feed sat 197 min behind main.
+  if [[ "$newer" != marked\ * ]]; then
+    if [[ "$newer" == none ]]; then
+      echo "$stale, and feat-cmux-next is at $tip, but no commit after $TIP_SHA has a published tree: the tick has nothing newer to promote, so building $TIP_SHA now"
+    else
+      echo "$stale, and feat-cmux-next is at $tip, but no newer commit read as buildable (a refused or slow read, or more than ${NEWER_CHECK_MAX:-60} commits): building $TIP_SHA now"
+    fi
     echo "superseded=false" >> "$GITHUB_OUTPUT"
     exit 0
   fi

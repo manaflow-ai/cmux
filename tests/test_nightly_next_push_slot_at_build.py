@@ -399,6 +399,7 @@ case "$2" in
   */heads/nightly-next) n=$(cat {tmp}/n 2>/dev/null || echo 1); sed -n "${{n}}p" {tmp}/heads | grep . || tail -n 1 {tmp}/heads
                         echo $((n + 1)) > {tmp}/n ;;
   */heads/feat-cmux-next) echo {feat} ;;
+  */compare/*) echo {feat} ;;
   */actions/runs/*/jobs*) case "$*" in *'"nightly-next-one"'*) echo "{admitted}" ;; *) echo "{asked}" ;; esac ;;
   */actions/runs/*) echo 2020-01-01T00:00:00Z ;;
 esac
@@ -413,11 +414,16 @@ echo $((n + 1)) > {tmp}/n
 [ -n "$h" ] && printf '%s\\trefs/heads/nightly-next\\n' "$h"
 """)
         git.chmod(0o755)
+        # Every newer commit has a tree-commit marker unless a case passes its own TREE_COMMIT_MARKER.
+        marker = Path(tmp) / "marker"
+        marker.write_text("#!/bin/sh\nexit 0\n")
+        marker.chmod(0o755)
         out, envfile = Path(tmp) / "out", Path(tmp) / "env"
         envfile.write_text("")
         env = {k: v for k, v in os.environ.items() if k not in ("LOOP_RETRY", "SUPERSEDE_SKIP")}
         env.update(PATH=f"{tmp}:{os.environ['PATH']}", GITHUB_OUTPUT=str(out), GITHUB_ENV=str(envfile), TIP_SHA=tip,
-                   REPOSITORY="o/r", GITHUB_RUN_ID="1", YIELD_MINUTES="1", YIELD_POLL_SECONDS="0", IN_SLOT="1")
+                   REPOSITORY="o/r", GITHUB_RUN_ID="1", YIELD_MINUTES="1", YIELD_POLL_SECONDS="0", IN_SLOT="1",
+                   TREE_COMMIT_MARKER=str(marker))
         env.update(env_extra)
         try:
             subprocess.run(["bash", str(ROOT / "scripts/ci/nightly-steps/resolve-leave-build-slot.sh")], env=env,
@@ -471,6 +477,23 @@ got = leave_in_slot([OLD_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=30, gh_pr
 if time.monotonic() - started > 30 or got != ("superseded=false", ""):
     failures.append(f"each gh call of the leave step is bounded (GH_CALL_SECONDS) and an unanswered read builds, "
                     f"got {got!r} after {time.monotonic() - started:.0f} s")
+# It leaves only for a newer commit read as marked: an unknown answer keeps the free Mac and builds. 2026-12-01:
+# baa7ead8 left the free signing Mac at 06:26 (run 46586742297) and 06:53 (46590810987) on a compare read refused
+# for the rate limit; the tick refused all 52 newer commits, retry 2 built baa7ead8 from 07:00 and the NEXT feed
+# sat 197 min behind main.
+for why, kw in (("a compare read refused for the rate limit", {"gh_prelude": 'case "$2" in */compare/*) exit 1 ;; esac'}),
+                ("more than NEWER_CHECK_MAX newer commits", {"NEWER_CHECK_MAX": "0"}),
+                ("an unreadable tree-commit marker", {"TREE_COMMIT_MARKER": "/bin/false-marker-that-is-not-there"})):
+    got = leave_in_slot([OLD_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=30, **kw)
+    if got != ("superseded=false", ""):
+        failures.append(f"a stale run at the slot with {why} (no newer commit read as buildable) builds its own "
+                        f"commit on the free Mac, got {got!r}")
+with tempfile.TemporaryDirectory() as unmarked_dir:
+    unmarked = Path(unmarked_dir) / "marker"
+    unmarked.write_text("#!/bin/sh\nexit 1\n")
+    got = leave_in_slot([OLD_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=30, TREE_COMMIT_MARKER=str(unmarked))
+if got != ("superseded=false", ""):
+    failures.append(f"a stale run at the slot with no newer marked commit builds its own commit, got {got!r}")
 # The slot wait ends when nightly-next-one starts, not at this step: retry 46215755555 of b9665b95 (2026-11-29) was
 # admitted at once on cmux15, spent 9.6 min in "Set up runner", read "waited 10 min at the slot" and left a free Mac.
 got = leave_in_slot([OLD_HEAD, NEW_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=11, admitted_min_ago=10.5)
