@@ -122,11 +122,11 @@ export interface AddressReleaseReport {
   readonly failed: ReadonlyArray<string>;
 }
 
-export interface AddressReleaseOptions {
+export interface AddressReleaseOptions<E = unknown, R = never> {
   readonly nowMs: number;
   readonly mode: AddressReleaseMode;
   /** The live mesh member row of each cmux VM id that has one (tenant, network, address); the others are absent. */
-  readonly members: (cmuxIds: ReadonlyArray<string>) => Effect.Effect<ReadonlyMap<string, MemberNetwork>, unknown>;
+  readonly members: (cmuxIds: ReadonlyArray<string>) => Effect.Effect<ReadonlyMap<string, MemberNetwork>, E, R>;
   /** List and report only. */
   readonly dryRun: boolean;
   /** Releases plus heals per pass (default 100): each is a re-read and a PUT, inside the cron's subrequest budget. */
@@ -191,7 +191,7 @@ export const attachAt = (http: UpstreamHttp, operation: string, upstreamId: stri
   );
 };
 
-export const releasePausedAddresses = (config: UpstreamConfig, options: AddressReleaseOptions) =>
+export const releasePausedAddresses = <E, R>(config: UpstreamConfig, options: AddressReleaseOptions<E, R>) =>
   Effect.gen(function* () {
     const empty: AddressReleaseReport = { listed: 0, complete: true, candidates: [], released: [], kept: [], healed: [], failed: [] };
     if (!options.mode.reattach) return empty;
