@@ -24397,6 +24397,12 @@
         "nullable": true
       }
     },
+    "request:link/link-events": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
     "request:link/live-code": {
       "/*untyped*": {
         "ty": "json",
