@@ -830,6 +830,6 @@ fn terminal_unverified() -> RpcError {
     .with_data(json!({"reason": "watch.terminal_unverified"}))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "chats_prompt_suggestions_push_tests.rs"]
 mod prompt_suggestions_push_tests;

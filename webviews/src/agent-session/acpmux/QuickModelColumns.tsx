@@ -24,7 +24,7 @@ import { useOpenSide } from "../../ui/openSide";
 import { AddAccountDialog } from "./AddAccountDialog";
 import { SearchIcon } from "./ComposerPickers";
 import { nearestLevel, reasoningChoices, type Choice } from "./composerPickerModel";
-import { isDefaultChoice } from "./defaultChoice";
+import { isDefaultChoice, modelIdName } from "./defaultChoice";
 import { useT } from "./i18n";
 import { OnNewTab } from "./newTabComposer";
 import { isModelRouterKind } from "./routerKinds";
@@ -58,6 +58,7 @@ import {
   initialOf,
   leadRoute,
   menuSizeNames,
+  otherTabRoutes,
   runsOffers,
   searchGroups,
   symbolOf,
@@ -686,7 +687,8 @@ function Columns({
     model.family === families.current && (model.id === current || runsOffers(model, current));
   // Only beside other rows: a tab listing none (a harness that picks its own model) keeps its note.
   if (!query && current && shown?.id && shown.id === families.current && rows.length > 0 && !rows.some(isRunning)) {
-    rows.unshift({ id: current, name: current, family: shown.id });
+    // Named as the chip names it ("Fable 5.2 · 1M context"), not by its id ("claude-fable-5-2[1m]").
+    rows.unshift({ id: current, name: modelIdName(current, t), family: shown.id });
   }
   // Rows listed twice under one name (two routes of one model) show their model id under the name, so
   // variants read apart (Lawrence 2026-11-05). One pass; `rows` is rebuilt each render.
@@ -753,7 +755,7 @@ function Columns({
   // A session that has not named its model yet is the same case (#48444: a level switched the model).
   const sessionRow: QuickModel | undefined =
     runningIndex < 0 && families.current && (current || effort || fast) && (!shown || shown.id === families.current)
-      ? { id: current ?? "", name: current ?? "", family: families.current }
+      ? { id: current ?? "", name: current ? modelIdName(current, t) : "", family: families.current }
       : undefined;
   // A search leads with its first match, which Enter lands.
   const hl =
@@ -1195,7 +1197,8 @@ function Columns({
     (shown && !shown.starred ? shown : undefined) ??
     (query ? byId(families.current) : undefined);
   const ownerTab = owner ? tabs.find((entry) => entry.routes.some((route) => route.id === owner.id)) : undefined;
-  const routes = ownerTab ? ownerTab.routes : [];
+  const otherRoutes = otherTabRoutes(ownerTab, owner?.id);
+  const hasOtherRoutes = otherRoutes.length > 0;
   const onChatTab = owner?.id === families.current;
   const activeAccount = onChatTab
     ? accounts.list?.accounts.find((choice) => choice.id === accounts.list?.active)
@@ -1208,7 +1211,7 @@ function Columns({
   const authNote = auth ? authText(auth.verdict, t) : undefined;
   // No harness (empty Starred tab) or one this Mac lacks: no account to open. Empty Starred draws a plain person ring, not a button; a missing harness draws nothing. The corner keeps the avatar's size so nothing moves.
   const avatarShown = !!owner && !owner.setUp;
-  const routeFace: Face | undefined = routes.length > 1 && owner ? { id: owner.id, name: owner.name } : undefined;
+  const routeFace: Face | undefined = hasOtherRoutes && owner ? { id: owner.id, name: owner.name } : undefined;
   const face: Face | undefined = signedOut
     ? undefined
     : onChatTab && activeAccount
@@ -1227,7 +1230,7 @@ function Columns({
     ? ((owner?.logInLabel ? owner.note : undefined) ?? t("picker.notSignedIn"))
     : onChatTab && activeAccount
       ? activeAccount.name
-      : (signIn ?? (routes.length > 1 && owner ? owner.name : login));
+      : (signIn ?? (hasOtherRoutes && owner ? owner.name : login));
   // The harness by its own name ("Claude Code (sr2 internal)"), not its tab's ("Claude Code"), unless the name above already is it.
   const accountHarness = owner && faceName !== owner.name ? owner.name : ownerName;
   const faceDetail = signedOut
@@ -1278,17 +1281,13 @@ function Columns({
   // The card lists only accounts the harness is not on: its other routes (transports, logins, launch setups), and on the chat's own harness the chat's other accounts, CLI login included.
   type Other = { key: string; face: Face; name: string; detail?: string; disabled?: boolean; pick(): void };
   const others: Other[] = [
-    ...(routes.length > 1
-      ? routes
-          .filter((route) => route.id !== owner?.id && !route.notInstalled && !route.setUp)
-          .map((route) => ({
-            key: `route:${route.id}`,
-            face: { id: route.id, name: route.name },
-            name: route.name,
-            ...(route.note ? { detail: route.note } : {}),
-            pick: () => showRoute(route),
-          }))
-      : []),
+    ...otherRoutes.map((route) => ({
+      key: `route:${route.id}`,
+      face: { id: route.id, name: route.name },
+      name: route.name,
+      ...(route.note ? { detail: route.note } : {}),
+      pick: () => showRoute(route),
+    })),
     // A signed-out or expired login still lists the chat's saved accounts: switching is the way out.
     ...(onChatTab && accounts.list
       ? [

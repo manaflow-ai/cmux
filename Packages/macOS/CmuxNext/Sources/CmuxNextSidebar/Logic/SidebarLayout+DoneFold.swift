@@ -4,7 +4,7 @@ import CoreGraphics
 /// A list's fold: a group's members, or a section's loose rows, that fold behind one row at the list's end.
 public nonisolated struct SidebarDoneFoldID: Hashable, Sendable {
     /// What a fold holds.
-    public enum Kind: Hashable, Sendable {
+    public enum Kind: String, Hashable, Sendable, Codable {
         /// Workspaces marked Done: the "Done (N)" row.
         case done
         /// Settled chats (`sidebar.settleFinished`, ``SidebarLayoutOptions/settled``): the "Settled (N)" row, before the
@@ -75,10 +75,36 @@ nonisolated extension SidebarLayout {
                             limits: (Int) -> Bool = { _ in true }, options o: SidebarLayoutOptions) -> [(index: Int, depth: Int)] {
         guard o.filterMatches == nil else { return drawn }
         let indices = 0..<((drawn.map { $0.index }.max() ?? -1) + 1)
+        // A sunk archived row draws past the row limit's cut, so it never counts toward it nor hides behind it.
+        let sinks = sinksArchived(o)
+        let counted = indices.map { limits($0) && !(sinks && workspace($0)?.isArchived == true) }
         let rule = ListRule(rule: "fold", drawn: entries(drawn), workspaces: indices.map { workspace($0).map(ListWorkspace.init) },
-                            limits: indices.map(limits), options: ListOptions(o, list: id))
+                            limits: counted, options: ListOptions(o, list: id))
         // A relayout asks again for every list with unchanged rows: answered by the model's cache, not a JSON call.
-        return o.listRules.reply(rule) { rules(rule) }?.drawn?.map { ($0.index, $0.depth) } ?? drawn
+        let folded = o.listRules.reply(rule) { rules(rule) }?.drawn?.map { ($0.index, $0.depth) } ?? drawn
+        return sinks ? sinkingArchived(folded, workspace: workspace) : folded
+    }
+
+    /// Whether this layout draws archived workspaces last in their list (``SidebarLayoutOptions/sinksArchived``, with
+    /// neither the Archive section nor the "Archived (N)" row on, and no filter).
+    static func sinksArchived(_ o: SidebarLayoutOptions) -> Bool {
+        o.sinksArchived && !o.archiveSection && !o.foldsArchived && o.filterMatches == nil
+    }
+
+    /// `drawn` with every run (a top-level entry and the nested entries drawn right after it) whose first entry is an
+    /// archived workspace moved to the end, in order (``SidebarLayoutOptions/sinksArchived``). Fold rows (negative
+    /// indices, whose depth is a count) and the rows they open stay where the fold put them.
+    static func sinkingArchived(_ drawn: [(index: Int, depth: Int)], workspace: (Int) -> SidebarWorkspace?) -> [(index: Int, depth: Int)] {
+        var kept: [(index: Int, depth: Int)] = [], sunk: [(index: Int, depth: Int)] = []
+        var sinking = false, afterFold = false
+        for entry in drawn {
+            if entry.index < 0 || entry.depth == 0 || afterFold {
+                sinking = entry.index >= 0 && workspace(entry.index)?.isArchived == true
+            }
+            afterFold = entry.index < 0
+            if sinking { sunk.append(entry) } else { kept.append(entry) }
+        }
+        return sunk.isEmpty ? drawn : kept + sunk
     }
 
     /// Whether a drag of `dragged` unfolds every list: Rust rule `dragUnfolds`. `workspace` looks up the session tree's
