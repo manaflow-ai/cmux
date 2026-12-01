@@ -512,3 +512,81 @@ fn no_record_or_log_of_the_daemon_holds_a_credential() {
         }
     }
 }
+
+#[test]
+fn long_wait_operations_use_a_separate_worker_pool_from_short_rpcs() {
+    let long_ops = [
+        ResourceOperation::CloudOwnerHandoffWait,
+        ResourceOperation::CloudRunsWait,
+        ResourceOperation::CloudRunsSandbox,
+    ];
+    let short_ops = [
+        ResourceOperation::CloudOwnerOp,
+        ResourceOperation::CloudOwnerHandoffOpen,
+        ResourceOperation::CloudOwnerHandoffs,
+        ResourceOperation::CloudOwnerAcpmuxPersonHolds,
+        ResourceOperation::CloudOwnerGithubCloneToken,
+        ResourceOperation::CloudMachineIo,
+    ];
+    for op in long_ops {
+        assert!(calls::is_long_wait(op), "{op:?} should use long-wait pool");
+        let (counter, limit) = calls::worker_pool(op);
+        assert!(std::ptr::eq(counter, &calls::LONG_WORKERS));
+        assert_eq!(limit, calls::MAX_LONG_WORKERS);
+    }
+    for op in short_ops {
+        assert!(!calls::is_long_wait(op), "{op:?} should use short-RPC pool");
+        let (counter, limit) = calls::worker_pool(op);
+        assert!(std::ptr::eq(counter, &calls::WORKERS));
+        assert_eq!(limit, calls::MAX_WORKERS);
+    }
+    // Filling a long-wait counter to its cap refuses further long waits without affecting a
+    // short-RPC counter.
+    let long_counter = std::sync::atomic::AtomicUsize::new(0);
+    let short_counter = std::sync::atomic::AtomicUsize::new(0);
+    for _ in 0..2 {
+        assert!(calls::try_acquire_worker(&long_counter, 2));
+    }
+    assert!(!calls::try_acquire_worker(&long_counter, 2));
+    assert!(calls::try_acquire_worker(&short_counter, 2));
+}
+
+#[test]
+fn an_in_flight_handoff_wait_uses_long_pool_and_does_not_block_short_owner_calls() {
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let release_rx = Arc::new(Mutex::new(release_rx));
+    let (wait_origin, _) = fake(move |_| {
+        let _ = entered_tx.send(());
+        let _ = release_rx.lock().unwrap().recv_timeout(Duration::from_secs(5));
+        (200, r#"{"handoff":{"id":"ho_0123456789abcdef0123","version":4}}"#.into())
+    });
+    let (short_origin, _) = fake(|_| (200, r#"{"handoffs":[{"id":"h"}],"nextCursor":null}"#.into()));
+    let daemon = Arc::new(Daemon::start("long-wait-pool"));
+
+    let wait_daemon = Arc::clone(&daemon);
+    let wait_handle = std::thread::spawn(move || {
+        wait_daemon.send(
+            "cloud.owner.handoff_wait",
+            params(
+                &wait_origin,
+                "owner",
+                json!({"id": "ho_0123456789abcdef0123", "after": 0, "timeoutMs": 5000}),
+            ),
+            None,
+        )
+    });
+
+    entered_rx.recv_timeout(Duration::from_secs(5)).expect("handoff_wait reached fake API");
+    assert!(
+        calls::LONG_WORKERS.load(Ordering::Acquire) >= 1,
+        "in-flight handoff_wait should hold a long-wait slot"
+    );
+
+    let short = daemon.send("cloud.owner.handoffs", params(&short_origin, "owner", json!({})), None);
+    assert_eq!(short, Ok(json!([{"id": "h"}])));
+
+    let _ = release_tx.send(());
+    let wait_result = wait_handle.join().unwrap().expect("handoff_wait finished");
+    assert_eq!(wait_result["handoff"]["version"], 4);
+}
