@@ -15,14 +15,16 @@ import Testing
         "workspaceGroup.ungroup", "workspaceGroup.closeWorkspaces", "workspaceGroup.duplicate", "workspaceGroup.newWorkspace",
         "workspaceGroup.sortByName", "workspaceGroup.sortByLastUsed", "workspaceGroup.sortByDirectory", "workspaceGroup.setSort",
     ]
-    /// A workspace row's verbs, as its menu shows them.
+    /// A workspace row's verbs its menu shows (#50116 left reordering to dragging; #66977 kept the group rows).
     nonisolated static let workspaceMenu: [ActionID] = [
-        "palette.moveWorkspaceToTop", "workspace.moveToBottom", "moveWorkspaceUp", "moveWorkspaceDown", "moveWorkspaceToGroup",
-        "workspace.moveToNewGroup", "removeWorkspaceFromGroup", "palette.toggleWorkspacePin", "workspace.duplicate",
-        "workspace.closeOthersInGroup",
+        "moveWorkspaceToGroup", "workspace.moveToNewGroup", "removeWorkspaceFromGroup", "palette.toggleWorkspacePin", "workspace.duplicate",
+    ]
+    /// A workspace row's verbs reached from the palette, the CLI and MCP (and dragging), not its menu.
+    nonisolated static let workspaceScripted: [ActionID] = [
+        "palette.moveWorkspaceToTop", "workspace.moveToBottom", "moveWorkspaceUp", "moveWorkspaceDown", "workspace.closeOthersInGroup",
     ]
     /// Collapse/Expand is one toggle in the menu; the CLI and MCP run its two directions.
-    nonisolated static let scripted: [ActionID] = (groupMenu + workspaceMenu).filter { $0 != "toggleFocusedWorkspaceGroupCollapsed" }
+    nonisolated static let scripted: [ActionID] = (groupMenu + workspaceMenu + workspaceScripted).filter { $0 != "toggleFocusedWorkspaceGroupCollapsed" }
         + ["workspaceGroup.collapse", "workspaceGroup.expand"]
 
     @Test(arguments: groupMenu.map { ($0, ActionMenuContext.workspaceGroup) } + workspaceMenu.map { ($0, ActionMenuContext.workspaceRow) })
@@ -48,16 +50,12 @@ import Testing
         #expect(descriptor.surfaces.contains(.keyboard), "\(id) cannot take a shortcut")
     }
 
-    /// Move ▸ (Top, Up, Down, Bottom) is a top-level row of the workspace menu, not inside More.
-    @Test func workspaceMenuShowsMoveAtTheTopLevel() throws {
+    /// The workspace menu has one Move: Move to Group ▸ (and Move to Space ▸ with a second Space); no
+    /// Move ▸ folder beside it reads as a second Move (#66977).
+    @Test func workspaceMenuHasNoSecondMoveFolder() {
         let entries = ContextMenuCatalog.shared.entries(for: .workspaceRow)
-        let move = try #require(entries.lazy.compactMap { entry -> [ContextMenuEntry]? in
-            if case .folder(.move, let children) = entry { children } else { nil }
-        }.first, "the workspace menu has no top-level Move folder")
-        let ids = ContextMenuCatalog.shared.referencedIDs(move)
-        for id: ActionID in ["palette.moveWorkspaceToTop", "moveWorkspaceUp", "moveWorkspaceDown", "workspace.moveToBottom"] {
-            #expect(ids.contains(id), "Move ▸ lacks \(id)")
-        }
+        #expect(!entries.contains { if case .folder(.move, _) = $0 { true } else { false } })
+        #expect(entries.contains(.choices("moveWorkspaceToGroup")))
     }
 
     /// Move to Top is a top-level row of the group's flat menu (Lawrence 2026-10-20); its Move ▸
