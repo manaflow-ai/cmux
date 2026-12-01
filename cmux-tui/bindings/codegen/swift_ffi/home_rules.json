@@ -152,6 +152,33 @@
     "chief_brain::notices::WatchdogReply": {
       "swift": "HomeRules.WatchdogReply",
       "access": "internal"
+    },
+    "dock::HomeReq": {
+      "swift": "HomeRules.DockRequest",
+      "access": "internal"
+    },
+    "dock::home_dock::Capabilities": {
+      "swift": "HomeRules.DockCapabilities",
+      "access": "internal"
+    },
+    "dock::home_dock::EnsurePlan": {
+      "swift": "HomeRules.EnsurePlan",
+      "access": "internal"
+    },
+    "dock::home_dock::PinPlan": {
+      "swift": "HomeRules.PinPlan",
+      "access": "internal"
+    },
+    "dock::home_dock::AllowTabsPlan": {
+      "swift": "HomeRules.AllowTabsPlan",
+      "access": "internal"
+    },
+    "dock::home_dock::PlaceholderPlan": {
+      "swift": "HomeRules.PlaceholderPlan",
+      "access": "internal"
     }
+  },
+  "names": {
+    "Workspace": "DockWorkspace"
   }
 }
