@@ -255,6 +255,34 @@ export const LIVE_EVENT_LAG_MS = 1000;
 /// How many of the newest start states `startStateTrail` keeps.
 const START_TRAIL = 8;
 
+/// One go-to-latest key (End or Cmd-Down, not in a field), timed by the page (goal jump-to-bottom-instant, p95 <= 100 ms):
+/// `to_visible` the key's `timeStamp` to after the first painted frame that shows the chat's latest row in the
+/// scroller's viewport, `to_settled` to after the frame that rests at the end. A key whose latest row never showed in
+/// JUMP_TIMEOUT_MS is `timed_out`, never a fast jump.
+export type JumpSample = { to_visible?: number; to_settled?: number; timed_out?: boolean; frames: number };
+export const JUMP_TIMEOUT_MS = 5000;
+/// The chat's view as a jump timer reads it after each painted frame (VirtualTranscript sets it while mounted).
+export type LatestProbe = () => { visible: boolean; settled: boolean };
+
+/// The go-to-latest keys, as VirtualTranscript's `toLatestKey`: End or Cmd-Down without Shift.
+export function isToLatestKey(event: Pick<KeyboardEvent, "key" | "metaKey" | "shiftKey">): boolean {
+  return !event.shiftKey && (event.key === "End" || (event.metaKey && event.key === "ArrowDown"));
+}
+
+/** Jump timings: the key to its latest row shown and to rest. Unshown keys count as timed out, not in the times. */
+export function jumpSummary(samples: readonly JumpSample[]) {
+  const stage = (values: number[]) => (values.length ? summary(values) : null);
+  const shown = samples.flatMap((sample) => (sample.to_visible === undefined ? [] : [sample.to_visible]));
+  return {
+    jumps: samples.length,
+    shown: shown.length,
+    timed_out: samples.filter((sample) => sample.timed_out).length,
+    to_visible: stage(shown),
+    to_settled: stage(samples.flatMap((sample) => (sample.to_settled === undefined ? [] : [sample.to_settled]))),
+    samples: samples.map((sample) => ({ ...sample })),
+  };
+}
+
 /** Typing latency: keydown time to the next frame and to after it paints. */
 export function typingSummary(samples: TypingSample[]) {
   const stages = (values: number[]) => ({
@@ -347,6 +375,50 @@ export class AcpmuxPerf {
   switchListener: ((sessionId: string, at: number, transport: () => PerfTransport) => void) | undefined;
   /// Last composer Enter keydown time (`event.timeStamp`), while measuring.
   private lastEnterAt: number | undefined;
+  /// Go-to-latest keys timed while measuring (`timeJump`), newest 256, and how many were pushed since load.
+  readonly jumps: JumpSample[] = [];
+  jumpsPushed = 0;
+  /// The mounted chat's view after a frame (VirtualTranscript); unset with no chat.
+  latestProbe: LatestProbe | undefined;
+
+  /** Jump samples pushed after the first `count` (`jumpsPushed`) that `jumps` still holds, oldest first. */
+  jumpsAfter(count: number): JumpSample[] {
+    const fresh = Math.min(this.jumps.length, Math.max(0, this.jumpsPushed - count));
+    return fresh ? this.jumps.slice(this.jumps.length - fresh) : [];
+  }
+
+  /**
+   * Times one go-to-latest key from `start` (its `timeStamp`): after each painted frame (`afterFrame`, the state that
+   * frame drew) it reads `latestProbe` until the latest row shows, then until the view rests at the end, or
+   * JUMP_TIMEOUT_MS. One rAF and one probe read per frame for at most that long; nothing while not measuring.
+   */
+  timeJump(start: number): void {
+    const sample: JumpSample = { frames: 0 };
+    const push = () => {
+      this.jumps.push(sample);
+      this.jumpsPushed += 1;
+      if (this.jumps.length > 256) this.jumps.shift();
+    };
+    const tick = () =>
+      requestAnimationFrame(() =>
+        afterFrame(() => {
+          const now = performance.now();
+          sample.frames += 1;
+          const view = this.latestProbe?.();
+          if (view?.visible && sample.to_visible === undefined) sample.to_visible = round2(now - start);
+          if (view?.visible && view.settled) {
+            sample.to_settled = round2(now - start);
+            return push();
+          }
+          if (now - start > JUMP_TIMEOUT_MS) {
+            if (sample.to_visible === undefined) sample.timed_out = true;
+            return push();
+          }
+          tick();
+        }),
+      );
+    tick();
+  }
 
   /** Typing samples pushed after the first `count` (`typingPushed`) that `typing` still holds, oldest first. */
   typingAfter(count: number): TypingSample[] {
@@ -368,6 +440,9 @@ export class AcpmuxPerf {
       typeof Document !== "undefined" && target instanceof Document ? new KeyPresentationMarks(target) : undefined;
     this.keyListener = (event) => {
       const element = event.target as Element | null;
+      // A go-to-latest key outside a field (the transcript's End, rowKeyDown and the page's endKey) is a jump to time.
+      if (isToLatestKey(event) && !element?.closest?.('[contenteditable="true"], textarea, input'))
+        this.timeJump(event.timeStamp);
       // Chat composer and New Tab omnibar keys (Lawrence 2026-11-13).
       if (!element?.closest?.(".acpmux-composer, .nt-composer")) return;
       const start = event.timeStamp;

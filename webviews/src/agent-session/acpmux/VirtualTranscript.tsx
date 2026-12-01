@@ -6048,6 +6048,24 @@ function TranscriptView({
   const anchorTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const latestLayout = useRef({ layout, rows });
   latestLayout.current = { layout, rows };
+  // Jump timing (perf.ts timeJump): the latest row shows once the view's bottom reaches the placed end of
+  // rows that end at the chat's latest (not a history page, canLoadNewer); it rests once no glide is in flight.
+  const endsAtLatest = useRef(!canLoadNewer);
+  endsAtLatest.current = !canLoadNewer;
+  useLayoutEffect(() => {
+    const probe = () => {
+      const node = ref.current;
+      if (!node) return { visible: false, settled: false };
+      const visible =
+        endsAtLatest.current &&
+        layoutScrollTop(node) >= latestLayout.current.layout.totalHeight - node.clientHeight - FOLLOW_BOTTOM_DEADBAND_PX;
+      return { visible, settled: visible && jumpTarget.current === undefined };
+    };
+    acpmuxPerf.latestProbe = probe;
+    return () => {
+      if (acpmuxPerf.latestProbe === probe) acpmuxPerf.latestProbe = undefined;
+    };
+  }, []);
   // The stack outside the scroller (`stackOutside`): composer growth resizes the viewport after a
   // forced layout may have clamped the offset to a shorter end. While following, the end goes back on
   // the last row here, before paint, so the bottom edge holds every frame. Scrolled up, nothing writes.
