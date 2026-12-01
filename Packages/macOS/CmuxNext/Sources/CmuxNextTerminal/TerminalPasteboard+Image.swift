@@ -28,12 +28,18 @@ extension TerminalPasteboard {
         [contents.png, contents.jpeg, contents.tiff].contains { $0?.isEmpty == false }
     }
 
+    /// The pasted image's PNG or JPEG bytes as copied, with no encode: safe on the main thread. Nil for a TIFF only.
+    nonisolated static func copiedImageData(from contents: TerminalPasteboardContents) -> (data: Data, fileExtension: String)? {
+        if let data = contents.png, !data.isEmpty { return (data, "png") }
+        if let data = contents.jpeg, !data.isEmpty { return (data, "jpg") }
+        return nil
+    }
+
     /// The pasted image's bytes: its PNG or JPEG as copied, else its TIFF encoded as a PNG. That encode can wait
     /// seconds on page-ins for a screenshot-sized TIFF (hang-watch 3cbda935f7), so a main-actor caller runs this
     /// detached (`TerminalClipboardRequests`).
     nonisolated static func imageData(from contents: TerminalPasteboardContents) -> (data: Data, fileExtension: String)? {
-        if let data = contents.png, !data.isEmpty { return (data, "png") }
-        if let data = contents.jpeg, !data.isEmpty { return (data, "jpg") }
+        if let copied = copiedImageData(from: contents) { return copied }
         guard let tiff = contents.tiff, !tiff.isEmpty,
               let source = CGImageSourceCreateWithData(tiff as CFData, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
