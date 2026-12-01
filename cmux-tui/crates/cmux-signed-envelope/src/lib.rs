@@ -11,6 +11,10 @@
 //! payload `purpose`; each kind passes only its own keys, so a file signed with one kind's
 //! key never opens as another kind.
 
+pub mod config_ring;
+pub mod linux_release;
+pub mod patch_bundle;
+
 use base64::Engine as _;
 use ring::signature::{ED25519, UnparsedPublicKey};
 use serde::Deserialize;

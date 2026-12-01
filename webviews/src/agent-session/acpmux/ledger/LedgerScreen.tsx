@@ -49,8 +49,10 @@ import {
 } from "./ledgerModel";
 import { isOlderDaemon } from "../queue/queueModel";
 import { UNKNOWN } from "../usageStats";
+import type { LedgerCache } from "./ledgerCache";
 import "./ledger.css";
 import { intl } from "../../../ui/intl";
+import { WithFacts } from "../chips/FactsHoverCard";
 
 /// How rows read (gallery `agent-pane.costs`): `bars` a label over a share bar with the cost at the
 /// end (shipped), `table` a column per measure, `stacked` the bar beneath a two-line label.
@@ -63,22 +65,6 @@ type LedgerState =
   | { phase: "failed"; reply?: LedgerReply };
 
 const ROW_HEIGHT: Record<LedgerLook, number> = { bars: 52, table: 36, stacked: 60 };
-
-/// Tokens in: uncached input plus cache writes, never cache reads.
-type LedgerView = { range: LedgerRange; group: LedgerGroup; reply?: LedgerReply };
-
-/// What Costs last showed, kept by History (newtab/HistoryScreen.tsx) while another tab shows.
-export type LedgerCache = { view(): LedgerView | undefined; keep(view: LedgerView): void };
-
-export function createLedgerCache(): LedgerCache {
-  let view: LedgerView | undefined;
-  return {
-    view: () => view,
-    keep: (next) => {
-      view = next;
-    },
-  };
-}
 
 /// What the note line says after a Save.
 type SaveWord = "saved" | "copied" | "failed";
@@ -465,15 +451,22 @@ const Line = memo(function Line({
     look === "table" ? (
       <>
         {/* The tooltip keeps the cache counts where a narrow page drops their columns. */}
-        <span
-          className="cst-label"
-          aria-description={`${label}\n${t("ledger.row.cache", {
-            read: formatCount(totals.cacheReadTokens, locale),
-            write: formatCount(totals.cacheWriteTokens, locale),
-          })} · ${fromCache}`}
+        <WithFacts
+          facts={[
+            {
+              value: `${label}\n${t("ledger.row.cache", {
+                read: formatCount(totals.cacheReadTokens, locale),
+                write: formatCount(totals.cacheWriteTokens, locale),
+              })} · ${fromCache}`,
+            },
+          ]}
         >
-          {label}
-        </span>
+          {(facts) => (
+            <span {...facts} className="cst-label">
+              {label}
+            </span>
+          )}
+        </WithFacts>
         <span className="cst-num">
           {cost}
           <SourceMark source={line.source} />

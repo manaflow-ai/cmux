@@ -17,10 +17,29 @@ public struct StatusMapping {
     let turns: AgentTurnStateStore
     /// This client's seen OSC 7501 `done` and `error` records.
     let seen: ProgramStatusSeenStore
+    /// Shared workspace-row seen state for every mapped status source.
+    let statusSeen: SidebarStatusSeenStore
 
-    public init(turns: AgentTurnStateStore = .shared, seen: ProgramStatusSeenStore = .shared) {
+    public init(turns: AgentTurnStateStore = .shared, seen: ProgramStatusSeenStore = .shared,
+                statusSeen: SidebarStatusSeenStore = .init()) {
         self.turns = turns
         self.seen = seen
+        self.statusSeen = statusSeen
+    }
+
+    /// Marks every source that contributes a workspace row as seen.
+    @discardableResult
+    public func markSeen(tabs: [TabModel], status: WorkspaceStatus?, workspaceID: String) -> Bool {
+        statusSeen.markSeen(tabs.flatMap(reports) + reports(status), workspaceID: workspaceID)
+    }
+
+    /// A look at `tab` (focus, a click, opening it; typing and the timeout do not call this) sees its
+    /// workspace row's symbols, as it reads the row's blue dot. O(1) lookup by the
+    /// store's indexes; client view state, the daemon keeps the reports.
+    @discardableResult
+    public func markSeen(workspaceOf tab: TabModel, in store: DaemonStore) -> Bool {
+        guard let pane = store.pane(holding: tab), let workspace = store.workspace(containing: pane.handle) else { return false }
+        return markSeen(tabs: workspace.screens.flatMap(\.panes).flatMap(\.tabs), status: workspace.status, workspaceID: workspace.id)
     }
 
     /// The reports one tab contributes.
@@ -34,7 +53,11 @@ public struct StatusMapping {
             // The title only: `app` is a machine name, never the only label.
             reports.append(StatusReport(id: "program:\(tab.id)", source: .program, state: state, label: record.title))
         }
-        if let ref = tab.agentSession, let turn = visibleTurn(tab) {
+        // A finished turn is no row symbol of its own (cmux#66105): the chat's daemon notification
+        // says it, as the tab's blue dot and its pane's ring, and reading that is what clears the
+        // row. acpmux's `done` alone drew a blue dot with no ring to dismiss, went when the person
+        // entered the workspace before the tab's dot did, and stayed while the next turn ran.
+        if let ref = tab.agentSession, let turn = visibleTurn(tab), turn != .done {
             reports.append(StatusReport(id: "acp:\(ref.session ?? tab.id)", source: .agent, state: state(turn), label: ref.harness))
         }
         if let report = command(tab) { reports.append(report) }
@@ -121,17 +144,17 @@ public struct StatusMapping {
     /// An unseen OSC 7501 outcome for the tab's badge: `error` is a failure,
     /// `done` a success, until the user looks at the terminal. Nil while a
     /// stronger record (blocked, working) is live or nothing is unseen.
-    /// An agent chat's failed turn, or one that completed unwatched, is the
-    /// same outcome (acpmux owns both facts).
+    /// An agent chat's failed or lost turn is the same failure (acpmux owns
+    /// it); its completed turn shows as its notification's dot (cmux#66105).
     public func outcome(_ tab: TabModel) -> TabStatus? {
         switch ProgramStatusRecord.strongest(seen.visible(tab))?.state {
         case .error?: return .failure
         case .done?: return .success
         default: break
         }
+        // A chat's finished turn is its notification's blue dot, never a badge of its own (cmux#66105).
         switch visibleTurn(tab) {
         case .failed?, .lost?: return .failure
-        case .done?: return .success
         default: return nil
         }
     }
@@ -171,9 +194,10 @@ public struct StatusMapping {
     }
 
     /// A workspace's merged status over its tabs and its `cmux status set` entries.
-    public func summary(tabs: [TabModel], status: WorkspaceStatus? = nil) -> StatusSummary {
+    public func summary(tabs: [TabModel], status: WorkspaceStatus? = nil, workspaceID: String? = nil) -> StatusSummary {
         let superseded = supersededFailures(tabs)
-        return StatusStack.resolve(tabs.flatMap(reports).filter { !superseded.contains($0.id) } + reports(status), honoring: honored)
+        let reports = tabs.flatMap(reports).filter { !superseded.contains($0.id) } + reports(status)
+        return StatusStack.resolve(statusSeen.visible(reports, workspaceID: workspaceID ?? status?.workspaceID.rawValue), honoring: honored)
     }
 
     /// The report ids (`acp:<session>`) of each failed or lost agent chat that another chat of the same
@@ -206,7 +230,7 @@ public struct StatusMapping {
     /// A workspace's merged status, each tab's own (a hover card tab row's mark) and whether any tab has
     /// agent work, from one read of each tab's reports: ``summary(tabs:status:)``, ``summary(_:)``
     /// per tab and ``isWorking(tabs:)`` at once (u9696, Lawrence's scratch/a-hover-tabs).
-    public func summaries(tabs: [TabModel], status: WorkspaceStatus? = nil)
+    public func summaries(tabs: [TabModel], status: WorkspaceStatus? = nil, workspaceID: String? = nil)
         -> (workspace: StatusSummary, tabs: [StatusIndicatorState], working: Bool) {
         let honored = honored
         let superseded = supersededFailures(tabs)
@@ -214,17 +238,20 @@ public struct StatusMapping {
         var states: [StatusIndicatorState] = []
         states.reserveCapacity(tabs.count)
         var working = false
+        let seenWorkspace = workspaceID ?? status?.workspaceID.rawValue
         for tab in tabs {
             let own = reports(tab)
-            if own.isEmpty {
+            let visible = statusSeen.visible(own, workspaceID: seenWorkspace)
+            if visible.isEmpty {
                 states.append(.idle)
                 continue
             }
-            states.append(StatusStack.resolve(own, honoring: honored).state)
-            working = working || own.contains { $0.state.isWorking }
-            all += own.filter { !superseded.contains($0.id) }
+            states.append(StatusStack.resolve(visible, honoring: honored).state)
+            working = working || visible.contains { $0.state.isWorking }
+            all += visible.filter { !superseded.contains($0.id) }
         }
-        return (StatusStack.resolve(all + reports(status), honoring: honored), states, working)
+        let workspaceReports = statusSeen.visible(all + reports(status), workspaceID: seenWorkspace)
+        return (StatusStack.resolve(workspaceReports, honoring: honored), states, working)
     }
 
     /// The reports of a workspace's status entries that carry a state (`cmux status set --state`,
