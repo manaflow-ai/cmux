@@ -32,6 +32,9 @@ from pathlib import Path
 
 PKG = "Packages/macOS/CmuxNext/"
 S = "scripts/cmux-next/"
+# An input that is any path the change adds (not a prefix: no path starts with it). A guard over every tracked path
+# (the relevance map's) is reached by a new file anywhere, which no prefix list names ahead of time.
+ADDED = "(any added path)"
 
 # (the checks job's step name, argv with {root} for the tree, the path prefixes that are its inputs). The step names
 # are cmux-next.yml's, so a red here names the same check a base tier run would.
@@ -70,6 +73,12 @@ GUARDS: list[tuple[str, list[str], tuple[str, ...]]] = [
      ("Packages/", "cmux-tui/", "webviews/", "scripts/", S + "check-state-roots", S + "classic-ids-baseline")),
     ("Main-thread concurrency (main-actor work)",
      ["python3", "-I", S + "check-main-actor-work.py", "--root", "{root}"], (PKG, S + "check-main-actor-work")),
+    # 2026-12-01: #70655 (docs/lifecycle/) and #70854 (.github/cloud-prod-test-sweep/) added folders with no
+    # relevance-map unit and merged green; tests/test_bench_relevance_map.py went red on the base. About 1 s.
+    ("Every tracked path has a relevance-map unit",
+     ["python3", "-I", "scripts/bench/check-tracked-paths-mapped.py", "{root}"],
+     (ADDED, "docs/benches/relevance-map.toml", "ci/steps.toml", "scripts/bench/benchlib/relevance.py",
+      "scripts/bench/check-tracked-paths-mapped.py")),
 ]
 
 TIMEOUT_S = 600
@@ -79,12 +88,16 @@ def git(repo: Path, *args: str) -> str:
     return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True).stdout
 
 
-def changed_files(repo: Path, base: str, head: str) -> list[str]:
-    return [p for p in git(repo, "diff", "--no-renames", "--name-only", base, head).splitlines() if p]
+def changed_files(repo: Path, base: str, head: str, only: str = "") -> list[str]:
+    flt = [f"--diff-filter={only}"] if only else []
+    return [p for p in git(repo, "diff", "--no-renames", *flt, "--name-only", base, head).splitlines() if p]
 
 
-def selected(changed: list[str]) -> list[tuple[str, list[str], tuple[str, ...]]]:
-    return [g for g in GUARDS if any(p.startswith(pre) for p in changed for pre in g[2])]
+def selected(changed: list[str], added: list[str] = ()) -> list[tuple[str, list[str], tuple[str, ...]]]:
+    """The guards whose inputs CHANGED reaches; a guard with the ADDED input also runs when the change ADDED a path
+    (a rename counts: the diff reads no renames)."""
+    return [g for g in GUARDS if any(p.startswith(pre) for p in changed for pre in g[2] if pre != ADDED)
+            or (ADDED in g[2] and bool(added))]
 
 
 def run(argv: list[str], root: Path) -> tuple[int, str, float]:
@@ -168,13 +181,16 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--base", default="HEAD^1")
     ap.add_argument("--head", default="HEAD")
     ap.add_argument("--changed", help="a file of changed paths, one a line (default: git diff BASE HEAD)")
+    ap.add_argument("--added", help="with --changed: a file of the paths the change adds, one a line")
     ap.add_argument("--list", action="store_true", help="print the guards the change selects and exit")
     ap.add_argument("--summary", help="append a markdown table here (GITHUB_STEP_SUMMARY)")
     args = ap.parse_args(argv)
     repo = Path(args.repo).resolve()
     changed = (Path(args.changed).read_text().splitlines() if args.changed
                else changed_files(repo, args.base, args.head))
-    guards = selected(changed)
+    added = ((Path(args.added).read_text().splitlines() if args.added else []) if args.changed
+             else changed_files(repo, args.base, args.head, "A"))
+    guards = selected(changed, [p for p in added if p])
     if args.list or not guards:
         for name, _, _ in guards:
             print(name)

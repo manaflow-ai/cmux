@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import sys
 import unittest
 from pathlib import Path
 
@@ -22,9 +23,47 @@ class Test(unittest.TestCase):
         names = lambda ch: [g[0] for g in mod.selected(ch)]
         self.assertEqual(names(["README.md", "docs/x.md"]), [])
         self.assertEqual(names(["cmux-tui/src/main.rs"]), ["No literal state roots (per-build isolation S7, cx-is1kf.8)"])
-        self.assertEqual(len(names(["Packages/macOS/CmuxNext/Sources/A.swift"])), len(mod.GUARDS))
+        self.assertEqual(len(names(["Packages/macOS/CmuxNext/Sources/A.swift"])),
+                         len([g for g in mod.GUARDS if mod.ADDED not in g[2]]))
         self.assertIn("Reduce Motion audit", names(["webviews/src/x.tsx"]))
         self.assertNotIn("Main-thread concurrency", names(["webviews/src/x.tsx"]))
+
+    def test_an_added_path_anywhere_runs_the_relevance_map_guard(self):
+        # #70655 added docs/lifecycle/machines.md, #70854 .github/cloud-prod-test-sweep/request: no unit, merged green.
+        guard = "Every tracked path has a relevance-map unit"
+        names = lambda ch, add=(): [g[0] for g in mod.selected(ch, list(add))]
+        self.assertIn(guard, names(["docs/lifecycle/machines.md"], ["docs/lifecycle/machines.md"]))
+        self.assertIn(guard, names(["docs/benches/relevance-map.toml"]))
+        self.assertNotIn(guard, names(["docs/x.md"]))
+
+    def test_the_relevance_map_guard_fails_a_fixture_pr_adding_an_unmapped_folder(self):
+        # Regression proof, before/after: a tree with a map whose units cover it passes; the same tree plus a file in
+        # a new top-level folder (what #70655 did) fails with that path, and only the merge's line is the change's.
+        import shutil
+        import subprocess
+        import tempfile
+        script = ROOT / "scripts/bench/check-tracked-paths-mapped.py"
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            for rel in ("scripts/bench/benchlib/__init__.py", "scripts/bench/benchlib/relevance.py"):
+                (t / rel).parent.mkdir(parents=True, exist_ok=True)
+                if (ROOT / rel).is_file():
+                    shutil.copyfile(ROOT / rel, t / rel)
+                else:
+                    (t / rel).write_text("")
+            (t / "docs/benches").mkdir(parents=True)
+            (t / "docs/benches/relevance-map.toml").write_text(
+                '[[unit]]\nname = "docs:benches"\npaths = ["docs/benches/**"]\n\n'
+                '[[unit]]\nname = "scripts:bench"\npaths = ["scripts/bench/**"]\n')
+            run = lambda: subprocess.run([sys.executable, "-I", str(script), str(t)], capture_output=True, text=True)
+            before = run()
+            self.assertEqual(before.returncode, 0, before.stdout + before.stderr)
+            (t / "lifecycle").mkdir()
+            (t / "lifecycle/machines.md").write_text("x\n")
+            after = run()
+            self.assertEqual(after.returncode, 1, after.stdout + after.stderr)
+            self.assertIn("unmapped: lifecycle/machines.md", after.stdout)
+            self.assertEqual(mod.added_findings(after.stdout, before.stdout), ["unmapped: lifecycle/machines.md"])
 
     def test_only_a_new_red_fails(self):
         merge = {"a": (1, "", 0.0), "b": (1, "", 0.0), "c": (0, "", 0.0)}
