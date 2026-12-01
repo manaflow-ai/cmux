@@ -65,6 +65,7 @@ import hashlib
 import json
 import os
 import re
+import socketserver
 import sys
 import threading
 import time
@@ -584,11 +585,21 @@ def make_handler(stub: Stub) -> type[BaseHTTPRequestHandler]:
     return Handler
 
 
+class StubServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def server_bind(self) -> None:
+        # HTTPServer.server_bind also names the bound address (socket.getfqdn), a reverse lookup that macOS counts as
+        # local network access: on an unattended Mac it waits on a permission prompt, so the stub never listened and
+        # Cloud chat proof's token check stub "wrote no port in 15 s" (run 46564607183, glaeda-11). It needs no name.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = str(self.server_address[0]), int(self.server_address[1])
+
+
 def serve(script: dict[str, Any], nonce: str, host: str = "127.0.0.1", port: int = 0, log_path: str | None = None) -> tuple[ThreadingHTTPServer, Stub]:
     """Start the stub on a thread (for tests in Python); returns the server (server_address has the port) and the stub."""
     stub = Stub(script, nonce, log_path)
-    server = ThreadingHTTPServer((host, port), make_handler(stub))
-    server.daemon_threads = True
+    server = StubServer((host, port), make_handler(stub))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server, stub
 
@@ -604,8 +615,7 @@ def main(argv: list[str]) -> int:
     a = p.parse_args(argv)
     nonce = a.nonce or uuid.uuid4().hex[:12]
     stub = Stub(load_script(a.script), nonce, a.log)
-    server = ThreadingHTTPServer((a.host, a.port), make_handler(stub))
-    server.daemon_threads = True
+    server = StubServer((a.host, a.port), make_handler(stub))
     ready = json.dumps({"port": server.server_address[1], "url": f"http://{a.host}:{server.server_address[1]}", "version": STUB_VERSION, "nonce": nonce})
     if a.ready_file:  # whole or absent: a poller never reads half a line
         tmp = f"{a.ready_file}.{os.getpid()}.tmp"

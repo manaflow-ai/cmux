@@ -158,5 +158,31 @@ class StubShape(unittest.TestCase):
         self.assertIn("did not carry the login", cause)
 
 
+class CheckStub(unittest.TestCase):
+    def test_starts_and_answers_models(self):
+        import tempfile, urllib.request
+        with tempfile.TemporaryDirectory() as home:
+            proc, base, why = proof_model_stub.start_check_stub(home)
+            self.assertIsNotNone(proc, why)
+            try:
+                with urllib.request.urlopen(base + "/v1/models", timeout=10) as r:
+                    self.assertEqual(r.status, 200)
+            finally:
+                proc.kill()
+                proc.wait()
+
+    def test_a_stub_that_does_not_listen_says_why(self):
+        import tempfile
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as home:
+            broken = Path(home, "broken.py")
+            broken.write_text("import sys\nsys.stderr.write('bind refused here')\nsys.exit(3)\n")
+            with mock.patch.object(proof_model_stub, "STUB_PY", broken):
+                proc, base, why = proof_model_stub.start_check_stub(home, wait_s=5)
+        self.assertIsNone(proc)
+        self.assertIn("exited 3", why)
+        self.assertIn("bind refused here", why)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -410,5 +410,18 @@ class FaultTest(unittest.TestCase):
             model_stub.load_script_value({"version": 1, "steps": [{"error": {"status": 200}}]})
 
 
+class NoAddressLookupTest(unittest.TestCase):
+    def test_binds_without_a_reverse_lookup(self):
+        # macOS counts socket.getfqdn as local network access; on an unattended Mac it waits on a prompt (run 46564607183).
+        with mock.patch("socket.getfqdn", side_effect=AssertionError("server_bind did a reverse lookup")):
+            server, _ = model_stub.serve(model_stub.DEFAULT_SCRIPT, "n0nce")
+        try:
+            self.assertEqual(server.server_name, "127.0.0.1")
+            self.assertGreater(server.server_port, 0)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+
 if __name__ == "__main__":
     unittest.main()

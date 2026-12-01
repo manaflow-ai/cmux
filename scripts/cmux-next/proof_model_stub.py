@@ -136,24 +136,33 @@ CHECK_BASE_ENV = "ACPMUX_CI_ANTHROPIC_CHECK_BASE"
 
 def start_check_stub(home: str, wait_s: float = 15.0) -> tuple[subprocess.Popen | None, str, str]:
     """The runner's own stub for the daemon's Claude token check: (process, base URL, why it did not start)."""
-    ready = Path(home, "check-stub.ready")
+    ready, err_path = Path(home, "check-stub.ready"), Path(home, "check-stub.err")
+
+    def said() -> str:  # its stderr, so a stub that did not listen says why (run 46564607183 read only "no port")
+        try:
+            tail = err_path.read_text(encoding="utf-8", errors="replace").strip()[-400:]
+        except OSError:
+            return ""
+        return f"; its stderr: {tail}" if tail else ""
+
     try:
-        proc = subprocess.Popen([sys.executable, "-I", str(STUB_PY), "--port", "0", "--ready-file", str(ready)],
-                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                start_new_session=True)
+        with open(err_path, "wb") as err_file:
+            proc = subprocess.Popen([sys.executable, "-I", str(STUB_PY), "--port", "0", "--ready-file", str(ready)],
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err_file,
+                                    start_new_session=True)
     except OSError as err:
         return None, "", f"the check stub did not start: {err}"
     deadline = time.monotonic() + wait_s
     while time.monotonic() < deadline:
         if proc.poll() is not None:
-            return None, "", f"the check stub exited {proc.returncode}"
+            return None, "", f"the check stub exited {proc.returncode}{said()}"
         try:
             port = int(json.loads(ready.read_text())["port"])
             return proc, f"http://127.0.0.1:{port}", ""
         except (OSError, ValueError, KeyError, TypeError):
             time.sleep(0.2)
     proc.kill()
-    return None, "", f"the check stub wrote no port in {wait_s:.0f} s"
+    return None, "", f"the check stub wrote no port in {wait_s:.0f} s{said()}"
 
 
 def install_command(claude: bool, nonce: str, turn: dict) -> str:
