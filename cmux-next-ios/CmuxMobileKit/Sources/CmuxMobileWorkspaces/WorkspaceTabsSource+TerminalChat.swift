@@ -60,6 +60,19 @@ extension WorkspaceTabsSource {
         chatPairing(tab, in: workspace)?.chat
     }
 
+    /// The face the person chose for `tab` in an earlier launch (kept per account and Mac).
+    private func keptFace(_ tab: WorkspaceTab) -> TabFace? {
+        guard let macID = workspaceSnapshot?.macID,
+              let showsChat = terminalChatBackend?.keptTerminalChatFace(tabID: tab.id, on: macID) else { return nil }
+        return showsChat ? .chat : .terminal
+    }
+
+    /// The person chose `face` for tab `tabID`: shown now, and kept for the next launch.
+    private func choose(_ face: TabFace, for tabID: String, on macID: String) {
+        chosenFaces[tabID] = face
+        terminalChatBackend?.keepTerminalChatFace(face == .chat, tabID: tabID, on: macID)
+    }
+
     /// `tab`'s facts, as Rust reads them.
     /// Off (Settings → Terminal → Terminal and Chat Toggle, the default), no tab offers the toggle
     /// and nothing below reads the Mac's chats for it.
@@ -89,9 +102,10 @@ extension WorkspaceTabsSource {
         terminalChatFaces(facts: terminalChatFacts(tab, in: workspace))
     }
 
-    /// The face `tab` shows: the person's choice while it is enabled, else Rust's default.
+    /// The face `tab` shows: the person's choice (this launch's, else the one kept from an earlier
+    /// launch) while it is enabled, else Rust's default.
     func face(of tab: WorkspaceTab, faces: TerminalChatFaces) -> TabFace {
-        guard faces.offered, let chosen = chosenFaces[tab.id] else { return faces.defaultFace }
+        guard faces.offered, let chosen = chosenFaces[tab.id] ?? keptFace(tab) else { return faces.defaultFace }
         switch chosen {
         case .chat: return faces.chatEnabled ? .chat : faces.defaultFace
         case .terminal: return faces.terminalEnabled ? .terminal : faces.defaultFace
@@ -115,12 +129,31 @@ extension WorkspaceTabsSource {
     /// tab's own id so a new chat of the tab is a new store.
     func terminalChatStore(_ tab: WorkspaceTab, in workspace: Workspace, chatSession: String, faces: TerminalChatFaces) -> AgentChatStore {
         let harness = faces.harness ?? tab.harness ?? "claude"
-        return sessions.store(for: AgentSessionSummary(
+        let store = sessions.store(for: AgentSessionSummary(
             id: "\(tab.id)#chat:\(chatSession)", name: tab.title, harness: harness,
             agentName: harness == "codex" ? "Codex" : "Claude", cwd: tab.subtitle ?? workspace.directory,
             workspaceTitle: workspace.title, macName: macName, branch: workspace.branch,
             status: tab.agentStatus.map { $0 == .waiting ? .waiting : .running } ?? .idle,
             macID: workspace.macID, acpmuxSessionID: chatSession))
+        // Its composer is the regular chat's (Leo, 2026-11-16: "it's not usable like the regular
+        // gui"); the chat is View Only, so a prompt is typed into the terminal that runs the session.
+        // Bound each time: the store (`sessions`) outlives this source when the workspace reopens.
+        let tabID = tab.id
+        store.terminalRoute = AgentChatStore.TerminalRoute(prompt: { [weak self] text in
+            guard let self, let workspace = self.workspace, let tab = self.workspaceTab(tabID) else { return false }
+            return self.terminal.sendPrompt(text, for: tab, in: workspace)
+        }, interrupt: { [weak self] in
+            guard let self, let workspace = self.workspace, let tab = self.workspaceTab(tabID) else { return false }
+            return self.terminal.interruptAgent(for: tab, in: workspace)
+        })
+        return store
+    }
+
+    /// The Chat face's store of terminal `tab`, once a chat shows its session.
+    func terminalChatStore(_ tab: WorkspaceTab, in workspace: Workspace) -> AgentChatStore? {
+        let faces = pairFaces(tab, in: workspace)
+        guard faces.offered, faces.chatEnabled, let chatSession = terminalChatSessionID(tab, in: workspace) else { return nil }
+        return terminalChatStore(tab, in: workspace, chatSession: chatSession, faces: faces)
     }
 
     /// The chat face needs a chat no chat of the Mac is: ask the Mac for its View Only chat, once
@@ -168,7 +201,10 @@ extension WorkspaceTabsSource {
                 // The terminal stays reachable: the tab falls back to it, and says why.
                 guard let self else { return }
                 terminalChatLog.error("view only chat failed: \(String(describing: error), privacy: .public)")
-                if self.chosenFaces[tabID] != .terminal { self.chosenFaces[tabID] = .terminal }
+                // Not while the Mac's link is down or coming back: the failure is the link's, and the
+                // person's own chat face stays what they chose.
+                let linkUp = self.store.macConnection[macID].map { $0 == .connected } ?? true
+                if linkUp, self.chosenFaces[tabID] != .terminal { self.chosenFaces[tabID] = .terminal }
                 self.show(Self.message(error))
             }
         }
@@ -185,7 +221,7 @@ extension WorkspaceTabsSource {
             return
         case .show(let face):
             ConnectTimeline.shared.event("terminal_chat_swap", detail: face == .chat ? "chat" : "terminal")
-            chosenFaces[tabID] = face
+            choose(face, for: tabID, on: workspace.macID)
             if face == .terminal { terminal.focusInput(for: tab, in: workspace) }
             CmuxMobileTheme.standard.haptics.selection()
         case .revealTerminal(let harness, let session):
@@ -194,7 +230,7 @@ extension WorkspaceTabsSource {
                 return
             }
             let (home, running) = found
-            chosenFaces[running.id] = .terminal
+            choose(.terminal, for: running.id, on: home.macID)
             if home.id == workspace.id {
                 activate(running.id)
             } else {
@@ -243,6 +279,7 @@ struct TerminalChatPair<Terminal: View, Chat: View>: View {
                 .opacity(showsChat ? 1 : 0)
                 .allowsHitTesting(showsChat)
                 .accessibilityHidden(!showsChat)
+                .environment(\.chatFaceHidden, !showsChat)
         }
     }
 }
@@ -280,6 +317,7 @@ struct TerminalChatPage<Terminal: View>: View {
                     CmuxSpinner(label: Text("Opening chat…"))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(Color.cmuxMobileBackground)
+                        .placeholderBound("tab.opening.chat", .milliseconds(2000))
                 }
             }
         }

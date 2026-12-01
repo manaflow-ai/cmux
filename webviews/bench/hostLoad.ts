@@ -21,14 +21,21 @@ const SPINS = 9;
 /// A factor past this says the probe itself was starved, not a measurement to scale by.
 export const MAX_FACTOR = 8;
 
-/// One spin: wall time / CPU time this process got during it (>= 1 on any host, up to rounding).
+/// This thread's CPU clock. process.cpuUsage counts every thread of the process (the GC's, the JIT's, a
+/// worker's), which can run beside the spin and drive the ratio far under 1; the spin's own thread is
+/// what a busy host takes time from.
+const threadCpuUsage = (previous?: NodeJS.CpuUsage): NodeJS.CpuUsage =>
+  (process as { threadCpuUsage?: (previous?: NodeJS.CpuUsage) => NodeJS.CpuUsage }).threadCpuUsage?.(previous) ??
+  process.cpuUsage(previous);
+
+/// One spin: wall time / CPU time its thread got during it (>= 1 on any host, up to rounding).
 export function spinRatio(spinMs = SPIN_MS): number {
-  const cpu = process.cpuUsage();
+  const cpu = threadCpuUsage();
   const start = performance.now();
   let sink = 0;
   while (performance.now() - start < spinMs) sink += Math.sqrt(sink + 1);
   const wall = performance.now() - start;
-  const used = process.cpuUsage(cpu);
+  const used = threadCpuUsage(cpu);
   const cpuMs = (used.user + used.system) / 1000;
   if (sink < 0) console.log(sink); // keep the loop from being optimized away
   return cpuMs > 0 ? wall / cpuMs : MAX_FACTOR;
@@ -62,6 +69,7 @@ export function normalizeRows(rows: readonly PerfRow[], factor: number): PerfRow
           ...row,
           p95: scale(row.p95),
           ...(row.p50 === undefined ? {} : { p50: scale(row.p50) }),
+          ...(row.samples === undefined ? {} : { samples: row.samples.map(scale) }),
           raw_p95: row.p95,
           load: factor,
         },

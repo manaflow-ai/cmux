@@ -7,7 +7,9 @@
 //! what it listed, at most [`FIRST_BYTES`] in [`FIRST_FILES`] files, the smallest first and no
 //! repository history (`.git` at any depth), so the chat starts in the folder the person chose at
 //! once. Everything else stays on this Mac, counted as `left_on_mac` in the copy's
-//! `skipped_counts`; the chat's agent asks for a file of it with `cmux link access request PATH`.
+//! `skipped_counts` and named, by folder with sizes, in a note at the copy's top that the chat's
+//! agent gets with its first message ([`super::left_note`]); it asks for a file of it with
+//! `cmux link access request PATH`.
 //!
 //! Leo, 2026-11-15, on a Cloud chat at `~/Projects` refused as too big to copy: "why are you guys
 //! still blocking on these?"
@@ -95,6 +97,20 @@ impl Cap {
         self.timed_out
     }
 
+    /// Where a walk on several threads ([`super::local`]) stops listing ahead of this cap: past
+    /// the most files it lists, or at its time bound. The cap itself still decides where the
+    /// listing ends as each file is counted ([`Cap::charge`]).
+    pub(super) fn walk_bounds(&self) -> (u64, Option<Instant>) {
+        (self.max_files.saturating_mul(HISTORY_ROOM), self.until)
+    }
+
+    /// A listing that ends before a folder the walk never reached, which stopped at the bounds
+    /// of [`Cap::walk_bounds`]: as at the file limit, and at the time bound when `timed`.
+    pub(super) fn stop(&mut self, timed: bool) -> FileLimit {
+        self.timed_out |= timed;
+        FileLimit
+    }
+
     /// The files and bytes counted so far.
     pub(super) fn listed(&self) -> (u64, u64) {
         (self.files, self.bytes)
@@ -127,6 +143,11 @@ impl Cap {
     /// Whether what was listed is more than a copy sends whole, in bytes or in files.
     pub(super) fn past(&self) -> bool {
         self.bytes > self.max_bytes || self.files > self.max_files
+    }
+
+    /// The bytes of every file counted so far.
+    pub(super) fn bytes(&self) -> u64 {
+        self.bytes
     }
 
     /// Whether what was listed is more bytes than a copy sends whole.
