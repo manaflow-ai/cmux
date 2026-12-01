@@ -4,7 +4,7 @@
  *
  * On 2026-11-16 the image roll failed four runs on it: a file write in the bake (jobs 133444252629,
  * 133446604123), the VM delete after a passing smoke (133426693737) and the agent-tools probe (133432870475).
- * The answer is HTTP 429, code TOO_MANY_REQUESTS (or, for a VM start, INFRASTRUCTURE_OVERLOADED): the provider refused the request before doing it, so
+ * The answer is HTTP 429, code TOO_MANY_REQUESTS (or, for a VM start, INFRASTRUCTURE_OVERLOADED or a 409 "placement rejected"): the provider refused the request before doing it, so
  * sending it again is safe whatever its method. Nothing else is retried here: any other status, a lost
  * response, and a stored answer of a request that ran (the background request id header) go to the caller
  * as before. The wait is bounded (CAPACITY_RETRY_DELAYS_MS, about 3 minutes), so a real outage still fails.
@@ -32,9 +32,15 @@ export type CapacityRetryDeps = {
  * ("infrastructure overloaded: VM start capacity queue wait expired"): the start was refused before any VM was
  * made. Image roll runs 45939027983..45954186557 (11-27 04:17Z..06:51Z) all failed on that one, which this matcher
  * did not know, so the bake gave up at its first create.
+ *
+ * Also a 409 "placement rejected: ..." VM start answer (memory headroom exhausted, storage start admission, an eager
+ * layer's cache free-space reserve): the provider found no host with room and made no VM. Between 2026-12-01 09:16Z
+ * and 23:08Z, it failed the 5-clone smoke in image roll runs 46672578269, 46690783036, 46708513901, 46724986208,
+ * 46758901433 and 46766938096. Each one failed at once, and production stayed on the 08:59Z image. The scaler's
+ * refusal ledger (cmuxterm-hq#42814) counts the same 409s on the product's starts.
  */
 export function isCapacityAnswer(status: number, body: string): boolean {
-  if (status !== 429) return false;
+  if (status !== 429 && status !== 409) return false;
   let message = body;
   let code = "";
   try {
@@ -44,6 +50,7 @@ export function isCapacityAnswer(status: number, body: string): boolean {
   } catch {
     // a plain-text body is its own message
   }
+  if (status === 409) return /^\s*(?:409\s+)?placement rejected:/i.test(message);
   return code === "INFRASTRUCTURE_OVERLOADED" || /\bat capacity\b|\binfrastructure overloaded\b|\bcapacity queue wait expired\b/i.test(message);
 }
 
