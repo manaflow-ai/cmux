@@ -97,4 +97,54 @@ struct NewTerminalOnChatMachineTests {
         view.show(machine: session.machine.title, state: .paused, snapshot: nil)
         #expect(view.accessibilityLabel() == RemoteTerminalPlaceholderView.statusText(.paused, machine: session.machine.title))
     }
+
+    /// `cloud terminal` on the chat's machine opens beside the chat; it used to open a separate workspace.
+    @Test func cloudTerminalOpensBesideTheChatNotInANewWorkspace() throws {
+        let services = MachineIconTests.services()
+        let session = MachineIconTests.cloudMachine(services, id: "vm-cli-\(UUID().uuidString.prefix(8))")
+        _ = try Self.cloudChatWorkspace(services, machine: session.machineID)
+        let local = services.machines.local, before = local.store.workspaces.count
+        var opened: [String: ActionResultValue]?
+        let work = services.registry.capturingWork { opened = services.remoteTerminals.besideChat(on: session) }
+        work.forEach { $0.cancel() }
+        let result = try #require(opened, "`cloud terminal` found no chat on its machine")
+        guard case .string(let machine)? = result["machine_id"] else { Issue.record("no machine_id in \(result)"); return }
+        #expect(machine == session.machineID)
+        #expect(local.store.workspaces.count == before, "no separate workspace")
+        #expect(work.count == 1, "a machine not answering yet is woken first, then the terminal opens")
+    }
+
+    /// A split from a pane beside a Cloud chat runs on its machine too; asked for this Mac, the pane's own split runs.
+    @Test func aSplitBesideACloudChatRunsOnItsMachine() throws {
+        let services = MachineIconTests.services()
+        let session = MachineIconTests.cloudMachine(services, id: "vm-split-\(UUID().uuidString.prefix(8))")
+        let (pane, _, _) = try Self.cloudChatWorkspace(services, machine: session.machineID)
+        let local = services.machines.local, shell = pane.tabs.last
+        var routed = false
+        let work = services.registry.capturingWork {
+            routed = services.remoteTerminals.openTerminal(besides: shell, in: pane, home: local, cwd: nil, splitting: .right)
+        }
+        work.forEach { $0.cancel() }
+        #expect(routed, "Split Right beside the chat opens on its machine")
+        #expect(work.count == 1)
+        #expect(!services.remoteTerminals.openTerminal(besides: shell, in: pane, home: local, cwd: nil, onThisMac: true, splitting: .down),
+                "on this Mac: the pane's own split")
+    }
+
+    /// A paused chat machine is woken for a new terminal ("Waking <machine>"), never refused at once.
+    @Test func aPausedChatMachineIsWokenForANewTerminal() throws {
+        let services = MachineIconTests.services()
+        let session = MachineIconTests.cloudMachine(services, id: "vm-wake-\(UUID().uuidString.prefix(8))")
+        session.machine.status = .paused
+        let (pane, _, _) = try Self.cloudChatWorkspace(services, machine: session.machineID)
+        let shown = services.refusalHUD.shownCount
+        var routed = false
+        let work = services.registry.capturingWork {
+            routed = services.remoteTerminals.openTerminal(besides: pane.tabs.last, in: pane, home: services.machines.local, cwd: nil)
+        }
+        work.forEach { $0.cancel() }
+        #expect(routed)
+        #expect(work.count == 1, "the wait for the machine is the terminal's work")
+        #expect(services.refusalHUD.shownCount == shown, "no refusal for a paused machine: \(services.refusalHUD.message ?? "")")
+    }
 }
