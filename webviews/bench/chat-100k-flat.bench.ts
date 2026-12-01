@@ -473,8 +473,12 @@ try {
     });
     // A hidden chat stays hidden across a reload of its document (CEF keeps a hidden browser's state; the page's
     // own rebuild, hiddenRebuild.ts, reloads it hidden): the hide below marks the tab, and its next document starts
-    // hidden before any page script runs.
-    await context.addInitScript(() => {
+    // hidden before any page script runs. It starts unfocused too, as the hide's blur below leaves the first document:
+    // headless Chromium emulates focus on every page, so a reloaded hidden chat whose composer took focus blinked its
+    // caret, a main frame per blink (~2/s a page, 0 paints), and 19 rebuilt pages drew ~38 frames/s through the
+    // renderer's main and compositor threads in the idle windows (WAKES=1: page 0 at 2.0 main frames/s after its
+    // rebuild against 0.0 before). The app's hidden browser draws no frames, focused or not. HIDDEN_FOCUS=1 keeps focus.
+    await context.addInitScript((keepFocus) => {
       try {
         if (sessionStorage.getItem("bench.hidden") !== "1") return;
       } catch {
@@ -482,7 +486,15 @@ try {
       }
       Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
       Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
-    });
+      if (keepFocus) return;
+      document.addEventListener(
+        "focusin",
+        (event) => {
+          if (document.hidden) (event.target as HTMLElement | null)?.blur?.();
+        },
+        true,
+      );
+    }, HIDDEN_FOCUS);
     // The prompt rail's list marked kept (ThreadMinimap.tsx, off by default): BENCH_RAIL_KEPT=0 measures without it.
     if (process.env.BENCH_RAIL_KEPT !== "0")
       await context.addInitScript(() => {
@@ -1161,6 +1173,20 @@ try {
           const { page, cdp } = pages[index]!;
           const traced = await paintWindow(page, cdp, IDLE_S, sources);
           console.log(describePaintWindow(`${name} page ${index} idle`, traced));
+          // A hidden chat draws nothing (the app's hidden browser makes no frames): its main frames are the bench's own
+          // leak, as a reloaded hidden page's focused caret was. Its own row, never in ratio_max.
+          if (index < count - 1) {
+            perfRow({
+              name: `${ROW}.${name}.hidden_main_frames_per_s`,
+              p50: traced.mainFramesPerS,
+              p95: traced.mainFramesPerS,
+              unit: "count",
+            });
+            if (traced.mainFramesPerS > 0.5)
+              console.log(
+                `  ${name}: WARN hidden page ${index} draws ${traced.mainFramesPerS.toFixed(1)} main frames/s`,
+              );
+          }
         }
       }
       if (TRACE) {
