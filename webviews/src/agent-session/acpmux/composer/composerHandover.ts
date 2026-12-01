@@ -23,6 +23,7 @@
 // composer dropped to the dock under it.
 import { useSyncExternalStore } from "react";
 import { MOTION_EASE_OUT, MOTION_SPRING } from "../../../motion/scale.generated";
+import { declareMove } from "../../../layout/motionContract";
 import { motionMode, springEasing } from "../../../ui/motion/motionMode";
 
 type Place = { left: number; top: number; width: number; height: number };
@@ -73,12 +74,14 @@ function first(doc: ParentNode, selectors: string[]): Element | null {
   return null;
 }
 
-function place(element: Element | null | undefined): Place | undefined {
+function place(element: Element | null | undefined, laidOut = (rect: DOMRect) => rect.height > 0): Place | undefined {
   const rect = element?.getBoundingClientRect();
-  return rect && rect.height > 0
-    ? { left: rect.left, top: rect.top, width: rect.width, height: rect.height }
-    : undefined;
+  return rect && laidOut(rect) ? { left: rect.left, top: rect.top, width: rect.width, height: rect.height } : undefined;
 }
+
+/// A field's place is where its text starts: the editor's root is laid out but still empty (no height)
+/// when the composer mounts, as its editable mounts after it, so a width alone places it.
+const fieldPlace = (element: Element | null | undefined) => place(element, (rect) => rect.width > 0);
 
 /** Called as New Tab leaves for the chat it started: remembers where its card and field drew. */
 export function holdComposerPlace(doc: Document = document): void {
@@ -118,14 +121,14 @@ function glide(form: HTMLElement, from: Held): Animation[] {
   const cardElement = form.querySelector<HTMLElement>(CHAT_CARD);
   const card = place(cardElement) ?? place(form);
   const fieldElement = first(form, CHAT_FIELD) as HTMLElement | null;
-  const field = place(fieldElement);
+  const field = fieldPlace(fieldElement);
   if (!card) return [];
-  const animations: Animation[] = [];
-  const play = (element: HTMLElement, keyframes: Keyframe[]) => animations.push(element.animate(keyframes, timing));
   const timing: KeyframeAnimationOptions = {
     duration,
     easing: mode === "full" ? springEasing(MOTION_SPRING, MOTION_EASE_OUT, form.ownerDocument) : MOTION_EASE_OUT,
   };
+  const glides: Animation[] = [];
+  const play = (element: HTMLElement, keyframes: Keyframe[]) => glides.push(element.animate(keyframes, timing));
   const dy = from.card.top - card.top;
   if (Math.abs(dy) >= 1) play(form, [{ transform: `translateY(${dy}px)` }, { transform: "none" }]);
   // The card opens from New Tab's height to its own.
@@ -144,5 +147,14 @@ function glide(form: HTMLElement, from: Held): Animation[] {
     if (Math.abs(fx) >= 1 || Math.abs(fy) >= 1)
       play(fieldElement, [{ transform: `translate(${fx}px, ${fy}px)` }, { transform: "none" }]);
   }
-  return animations;
+  // The glide is a script animation, and the layout-motion judge reads keyframe CSS animations only, so
+  // without a declaration every frame of it read as an undeclared composer move (composer-send-one-motion:
+  // the bar and its glass, 2 per state; hq#13423). It is declared as what it is, the composer entering
+  // (schemas/layout-motion/contract.json `enter` on the composer surface), on the form, for exactly as
+  // long as the glide plays: it ends when every part finishes or is cancelled. A composer move outside
+  // the glide is still judged.
+  if (glides.length === 0) return glides;
+  const undeclare = declareMove({ event: "enter", scope: "targets", targets: [form], by: "composer handover glide" });
+  void Promise.allSettled(glides.map((glide) => glide.finished)).then(undeclare);
+  return glides;
 }

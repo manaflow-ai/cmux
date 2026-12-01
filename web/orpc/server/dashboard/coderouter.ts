@@ -8,7 +8,7 @@ import * as sharingRoute from "@/app/api/coderouter/accounts/[accountId]/sharing
 import * as transferRoute from "@/app/api/coderouter/accounts/[accountId]/transfer/route";
 import * as claudeUpstreamRoute from "@/app/api/coderouter/claude-upstream/route";
 import * as claudeAccountRoute from "@/app/api/coderouter/claude-upstream/[accountId]/route";
-import * as subrouterAccountRoute from "@/app/api/subrouter/accounts/[accountId]/route";
+import * as modelPoolAccountRoute from "@/app/api/subrouter/accounts/[accountId]/route";
 import { dashboardOS, requireDashboardOrigin } from "./base";
 import { callRoute } from "./route-call";
 import { overview } from "./coderouter-overview";
@@ -177,12 +177,12 @@ const removeClaudeAccount = coderouterOS
     )
   );
 
-/** Removes an account held by the hosted subrouter. 404 is a failure: the subrouter owns the list. */
+/** Removes an account held by the hosted model pool gateway. 404 is a failure: the model pool gateway owns the list. */
 const removeSharedAccount = coderouterOS
   .input(accountInput)
   .output(z.null())
   .handler(async ({ context, input }) => {
-    await callRoute(context, subrouterAccountRoute.DELETE, {
+    await callRoute(context, modelPoolAccountRoute.DELETE, {
       method: "DELETE",
       path: `/api/subrouter/accounts/${encodeURIComponent(input.accountId)}`,
       params: { accountId: input.accountId },

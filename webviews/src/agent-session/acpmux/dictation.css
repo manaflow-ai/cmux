@@ -28,7 +28,7 @@
   align-items: center;
   height: 24px;
   padding-inline: var(--ds-space-2);
-  border-radius: 999px;
+  border-radius: var(--ds-radius-full, 999px);
   background: var(--acpmux-dictation-pill);
   color: var(--acpmux-dictation-pill-ink);
   pointer-events: none;
