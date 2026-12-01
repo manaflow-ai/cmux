@@ -20,6 +20,8 @@ cmux-app-workspace-creation = { path = "../cmux-app-workspace-creation" }
 cmux-bookmarks-core = { path = "../cmux-bookmarks-core" }
 cmux-browser-rules = { path = "../cmux-browser-rules" }
 cmux-app-closed-tabs = { path = "../cmux-app-closed-tabs" }
+# `cmux cloud api` requests as daemon operations (src/cloud_api.rs: `cloud_api_*`).
+cmux-cloud-api = { path = "../cmux-cloud-api" }
 cmux-cloud-config = { path = "../cmux-cloud-config" }
 cmux-cloud-handlers = { path = "../cmux-cloud-handlers" }
 cmux-cloud-machine = { path = "../cmux-cloud-machine" }

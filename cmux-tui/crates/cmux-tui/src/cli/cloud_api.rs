@@ -23,10 +23,10 @@ use std::io::{BufReader, Read as _, Write as _};
 use std::path::Path;
 use std::time::Duration;
 
-use base64::Engine as _;
+use cmux_cloud_api::daemon_wire::{from_error, params};
 use cmux_cloud_api::{Failure, Request, answer_line, parse, scrub};
 use cmux_tui_core::resource::ResourceOperation;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
 use super::GlobalArgs;
@@ -68,33 +68,6 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
         return Some(1);
     }
     Some(if result.is_ok() { 0 } else { 1 })
-}
-
-/// The operation's params for `request`: the route, then the call's fields (module docs of
-/// cmux-tui-core `server/cloud_api.rs`).
-pub(super) fn params(request: &Request, key: &[u8], session: Option<&str>) -> Map<String, Value> {
-    let mut params = Map::new();
-    params.insert("machine".into(), json!("current"));
-    params.insert("session".into(), json!(session.unwrap_or("current")));
-    params.insert("api".into(), json!(request.api));
-    params.insert("auth".into(), json!(request.auth));
-    params.insert("access_token".into(), json!(request.credential));
-    params.insert("local_only".into(), json!(request.local_only));
-    params.insert("args".into(), Value::Object(request.args.clone()));
-    for (name, value) in [
-        ("refresh_token", &request.refresh),
-        ("team", &request.team),
-        ("app_version", &request.app_version),
-    ] {
-        if let Some(value) = value {
-            params.insert(name.to_owned(), json!(value));
-        }
-    }
-    if !key.is_empty() {
-        let encoded = Zeroizing::new(base64::engine::general_purpose::STANDARD.encode(key));
-        params.insert("key_base64".into(), json!(encoded.as_str()));
-    }
-    params
 }
 
 /// Sends `request` to the daemon of `global`'s session and reads its answer.
@@ -157,49 +130,6 @@ pub(super) fn call_socket(
             Err(Failure::Transport(format!("cloud.{} is the app's ({action})", request.call)))
         }
     }
-}
-
-/// A daemon resource error as the call's failure: the library's own failure when the daemon
-/// ran the call (`details.extra.failure`), else a transport failure with its message.
-pub(super) fn from_error(error: &Value) -> Failure {
-    error.pointer("/details/extra/failure").cloned().and_then(failure).unwrap_or_else(|| {
-        Failure::Transport(
-            error
-                .get("message")
-                .and_then(Value::as_str)
-                .unwrap_or("the cmux daemon refused the call")
-                .to_owned(),
-        )
-    })
-}
-
-/// A `Failure::json` object read back.
-fn failure(value: Value) -> Option<Failure> {
-    let text = |name: &str| value.get(name).and_then(Value::as_str).map(str::to_owned);
-    Some(match value.get("kind")?.as_str()? {
-        "timed_out" => Failure::TimedOut(text("path").unwrap_or_default()),
-        "transport" => Failure::Transport(text("message").unwrap_or_default()),
-        "no_backend" => Failure::NoBackend,
-        "http" => Failure::Http {
-            status: value
-                .get("status")
-                .and_then(Value::as_u64)
-                .and_then(|s| u16::try_from(s).ok())?,
-            code: text("code"),
-            message: text("message"),
-            action: text("action"),
-            trace_id: text("trace_id"),
-            retryable: value.get("retryable").and_then(Value::as_bool),
-            retry_after_s: value.get("retry_after_s").and_then(Value::as_u64),
-        },
-        "plan_required" => Failure::PlanRequired {
-            message: text("message"),
-            upgrade_url: text("upgrade_url"),
-            plan: text("plan")?,
-        },
-        "decoding" => Failure::Decoding(text("message").unwrap_or_default()),
-        _ => return None,
-    })
 }
 
 #[cfg(test)]

@@ -248,3 +248,18 @@ fn a_resource_error_reads_back_every_failure_kind() {
         "retryable": false, "details": {}});
     assert_eq!(from_error(&invalid), Failure::Transport("auth is stack, owner or worker".into()));
 }
+
+/// The app sends its Cloud calls on its own connection with `cmux_cloud_api::daemon_wire`, which
+/// keys a call when it is a mutation: that must be the daemon catalog's class for every call.
+#[test]
+fn the_shared_wire_keys_exactly_the_daemons_mutations() {
+    for call in cmux_cloud_api::CALLS {
+        let operation: ResourceOperation =
+            serde_json::from_value(json!(format!("cloud.{call}"))).expect("a cloud operation");
+        assert_eq!(
+            cmux_cloud_api::daemon_wire::is_mutation(call),
+            operation.is_mutation(),
+            "{call}"
+        );
+    }
+}
