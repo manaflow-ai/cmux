@@ -47,8 +47,11 @@ async fn one(client: Option<&crate::client::Client>, agent: Agent) -> Value {
 pub fn agents(word: Option<&str>) -> Result<Vec<Agent>, String> {
     match word {
         None => Ok(PROVIDERS.to_vec()),
-        Some(word) => machine_sign_out::providers(word)
-            .ok_or_else(|| format!("--provider {word:?}: one of claude, codex, gemini, all")),
+        Some(word) => machine_sign_out::providers(word).ok_or_else(|| {
+            format!(
+                "--provider {word:?}: one of claude, codex, gemini, antigravity, opencode, pi, all"
+            )
+        }),
     }
 }
 
@@ -85,7 +88,9 @@ mod tests {
 
     #[test]
     fn provider_flag_and_lines() {
-        assert_eq!(agents(None).unwrap().len(), 3);
+        // Every provider sign-out knows (#70583 added Antigravity and OpenCode to the 3, then Pi).
+        assert_eq!(agents(None).unwrap(), PROVIDERS.to_vec());
+        assert_eq!(agents(Some("all")).unwrap().len(), 6);
         assert_eq!(agents(Some("codex")).unwrap(), vec![Agent::Codex]);
         assert!(agents(Some("grok")).is_err());
         let report = json!({"ok": false, "providers": [
