@@ -1046,3 +1046,16 @@ fn a_newer_providers_event_reads_as_unknown() {
         serde_json::from_value(serde_json::to_value(&event).unwrap()).unwrap();
     assert_eq!(back, event);
 }
+
+#[test]
+fn a_newer_providers_scope_and_field_kinds_read_as_unsupported() {
+    assert_eq!(
+        serde_json::from_value::<ScopeKind>(json!("organization")).unwrap(),
+        ScopeKind::Unsupported
+    );
+    assert_eq!(
+        serde_json::from_value::<ActionFieldKind>(json!("date")).unwrap(),
+        ActionFieldKind::Unsupported
+    );
+    assert_eq!(serde_json::from_value::<ScopeKind>(json!("team")).unwrap(), ScopeKind::Team);
+}

@@ -135,6 +135,7 @@
 .github/workflows/cmux-next-notices.yml
 .github/workflows/cmux-next-post-merge.yml
 .github/workflows/cmux-next-pr-autofix.yml
+.github/workflows/cmux-next-pr-pipeline-ios-batch.yml
 .github/workflows/cmux-next-pr-pipeline-linux-batch.yml
 .github/workflows/cmux-next-scale-fixture.yml
 .github/workflows/cmux-next-shell-integration.yml
@@ -164,7 +165,6 @@
 .github/workflows/cmux-vm-clients.yml
 .github/workflows/cmux-vm-secrets-seal.yml
 .github/workflows/cmux-vm.yml
-.github/workflows/cmux-vmd-host-artifacts.yml
 .github/workflows/docs-deploy-reusable.yml
 .github/workflows/docs-only-fallback.yml
 .github/workflows/fast-checks.yml
@@ -673,8 +673,6 @@ cmux-tui/crates/cmux-tui/src/main.rs
 cmux-tui/crates/cmux-tui/tests/idle_wakeups.rs
 cmux-tui/crates/cmux-tui/tests/terminal_host_recovery/lazy_start.rs
 cmux-tui/crates/cmux-tui/tests/terminal_throughput_stages.rs
-cmux-tui/crates/cmux-vmd/Cargo.toml
-cmux-tui/crates/cmux-vmd/src/proto.rs
 cmux-tui/crates/cmux-wg/**
 cmux-tui/crates/cmux-wg/Cargo.toml
 cmux-tui/crates/cmux-wg/src/lib.rs

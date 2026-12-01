@@ -223,8 +223,9 @@ fn route_of(session: &Session, retry: &Value) -> String {
 /// The `env.ANTHROPIC_BASE_URL` of the last inline `--settings` JSON in `argv`.
 fn settings_base_url(argv: &[String]) -> Option<String> {
     argv.windows(2).rev().find_map(|pair| {
-        let json = pair[1].trim_start();
-        if pair[0] != "--settings" || !json.starts_with('{') {
+        let [flag, value] = pair else { return None };
+        let json = value.trim_start();
+        if flag != "--settings" || !json.starts_with('{') {
             return None;
         }
         let settings: Value = serde_json::from_str(json).ok()?;
@@ -426,6 +427,6 @@ pub(super) fn route_refusal(session_id: &str, message: &str) -> bool {
         && !crate::turn_errors::says_unreachable(message)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "turn_retry_tests.rs"]
 mod tests;
