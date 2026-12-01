@@ -100,8 +100,8 @@ extension AgentPaneGitDiscard {
     /// itself may be a link: the link moves, not what it names). A file already gone is not an error.
     static func trash(_ path: String, in repository: String, using mover: Trashing) -> String? {
         let url = URL(fileURLWithPath: repository).appending(path: path)
-        guard let folder = AcpmuxPathPolicy.canonical(url.deletingLastPathComponent().path),
-              AcpmuxPathPolicy.contains(root: repository, path: folder) else { return outsideMessage }
+        guard let folder = AgentPanePathPolicy.canonical(url.deletingLastPathComponent().path),
+              AgentPanePathPolicy.contains(root: repository, path: folder) else { return outsideMessage }
         let item = URL(fileURLWithPath: folder).appending(path: url.lastPathComponent)
         var status = stat()
         guard lstat(item.path, &status) == 0 else { return nil }

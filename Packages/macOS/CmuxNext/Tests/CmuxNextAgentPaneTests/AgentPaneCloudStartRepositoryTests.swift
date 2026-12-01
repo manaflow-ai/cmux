@@ -83,7 +83,7 @@ struct AgentPaneCloudStartRepositoryTests {
     @Test func aNewChatHereInARepositoryIsRefusedWithItsReason() throws {
         let frame: [String: Any] = ["jsonrpc": "2.0", "id": 3, "method": "session/new", "params": ["cwd": "github:acme/api", "mcpServers": []]]
         let text = String(decoding: try JSONSerialization.data(withJSONObject: frame), as: UTF8.self)
-        guard case .failure(let refusal) = AcpmuxPathPolicy.checkNow(text, scope: AcpmuxPathPolicy.Scope(roots: ["/tmp"])) else {
+        guard case .failure(let refusal) = AgentPanePathPolicy.checkNow(text, scope: AgentPanePathPolicy.Scope(roots: ["/tmp"])) else {
             Issue.record("a github: folder started a chat here")
             return
         }

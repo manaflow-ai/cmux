@@ -312,7 +312,7 @@ extension AgentPageEvent {
 
 extension AgentPaneSessionInfo {
     /// The old host's script for ``AgentPageEvent/sessionInfoHost(_:)``.
-    static func hostScript(_ on: Bool) -> String { "window.cmuxAcpmuxSessionInfo?.host?.(\(on));" }
+    static func hostScript(_ on: Bool) -> String { "window.cmuxAgentSessionInfo?.host?.(\(on));" }
     /// The old host's script for ``AgentPageEvent/sessionInfoAction(_:)``.
     static func actionScript(_ id: String, rect: CGRect? = nil) -> String {
         let value: JSONValue = rect.map {
@@ -324,6 +324,6 @@ extension AgentPaneSessionInfo {
                 ]),
             ])
         } ?? .string(id)
-        return "window.cmuxAcpmuxSessionInfo?.action?.(\(value.compactText));"
+        return "window.cmuxAgentSessionInfo?.action?.(\(value.compactText));"
     }
 }

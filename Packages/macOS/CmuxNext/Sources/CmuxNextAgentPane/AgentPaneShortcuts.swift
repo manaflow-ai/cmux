@@ -39,6 +39,6 @@ public nonisolated struct AgentPaneShortcuts: Equatable, Sendable {
     func script() -> String? {
         guard let data = try? JSONSerialization.data(withJSONObject: labels, options: [.sortedKeys]),
               let json = String(data: data, encoding: .utf8) else { return nil }
-        return "window.cmuxAcpmuxBridge?.applyShortcuts?.(\(json));"
+        return "window.cmuxAgentBridge?.applyShortcuts?.(\(json));"
     }
 }

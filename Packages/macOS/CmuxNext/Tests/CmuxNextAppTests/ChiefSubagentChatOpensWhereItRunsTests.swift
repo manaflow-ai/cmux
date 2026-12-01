@@ -61,7 +61,7 @@ import CmuxNextWakeups
     }
 
     /// The tab of a Chief subagent that records this Mac's host (the spawn tool sends none) goes
-    /// through the router the app's Chief home gives this Mac's tabs (``ChiefHomeAcpmux/localRouter``).
+    /// through the router the app's Chief home gives this Mac's tabs (``ChiefTabHost/localRouter``).
     @Test func aSubagentTabRecordedOnThisMacAttachesWhereTheChiefHomesAcpmuxRunsIt() async throws {
         let daemon = try FakeChiefAcpmux(sessions: rows(homeTag: "optchat-chief:b902d10e", namedTag: "optchat-chief:69e026c6"))
         defer { daemon.stop() }
@@ -86,7 +86,7 @@ import CmuxNextWakeups
         let home = base.appendingPathComponent("default", isDirectory: true)
         let named = home.appendingPathComponent("c/dbh2607j", isDirectory: true)
         try FileManager.default.createDirectory(at: named, withIntermediateDirectories: true)
-        let homeHost = ChiefHomeAcpmux.host(muxHome: home), namedHost = ChiefHomeAcpmux.host(muxHome: named)
+        let homeHost = ChiefTabHost.host(muxHome: home), namedHost = ChiefTabHost.host(muxHome: named)
         let daemon = try FakeChiefAcpmux(socket: home.appendingPathComponent("acpmux/acpmux.sock").path,
                                          sessions: rows(homeTag: "optchat-chief:" + homeHost.dropFirst("chief:".count),
                                                         namedTag: "optchat-chief:" + namedHost.dropFirst("chief:".count)))

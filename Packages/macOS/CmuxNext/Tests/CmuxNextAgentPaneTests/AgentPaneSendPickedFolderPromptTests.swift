@@ -40,10 +40,10 @@ struct AgentPaneSendPickedFolderPromptTests {
             .appendingPathComponent("send-picked-\(UUID().uuidString)")
         let created = base.appendingPathComponent("parity-demo").path
         try FileManager.default.createDirectory(atPath: created, withIntermediateDirectories: true)
-        let folder = AcpmuxPathPolicy.canonical(created) ?? created
+        let folder = AgentPanePathPolicy.canonical(created) ?? created
         let rooted = base.appendingPathComponent("workspace").path
         try FileManager.default.createDirectory(atPath: rooted, withIntermediateDirectories: true)
-        let root = AcpmuxPathPolicy.canonical(rooted) ?? rooted
+        let root = AgentPanePathPolicy.canonical(rooted) ?? rooted
         let clock = Clock()
         let inbox = AgentPaneRelayedAllowTests.PageInbox()
         let transport = AgentPaneTransport(limits: AgentPaneTransport.Limits(), gestures: AgentPaneUserGestures(now: { clock.now }))

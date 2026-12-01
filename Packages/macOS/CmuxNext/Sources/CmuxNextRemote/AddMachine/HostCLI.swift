@@ -48,7 +48,7 @@ public struct HostCLI: Sendable {
     /// tries ssh to the user's own machines (at most 32, eight at a time, 5 s each).
     public func candidates(probe: Bool) async -> Data? {
         let argv = [binary.path, "acp", "host", "candidates", "--json"] + (probe ? ["--probe"] : [])
-        guard let result = try? await SSHProcessRunner.run(argv, environment: await Self.grouped(environment()),
+        guard let result = try? await SSHProcessRunner.run(argv, environment: await environment(),
                                                            deadline: .seconds(probe ? 30 : 15), label: "host candidates",
                                                            stop: Self.stop),
               result.status == 0 else { return nil }
@@ -58,7 +58,7 @@ public struct HostCLI: Sendable {
     /// The stdout of one short `cmux-tui <arguments>` run that prints JSON (`device list --json`,
     /// `device remove ID --yes --json`); nil when it failed or passed `deadline`.
     public func json(_ arguments: [String], deadline: Duration = .seconds(20), label: String) async -> Data? {
-        guard let result = try? await SSHProcessRunner.run([binary.path] + arguments, environment: await Self.grouped(environment()),
+        guard let result = try? await SSHProcessRunner.run([binary.path] + arguments, environment: await environment(),
                                                            deadline: deadline, label: label, stop: Self.stop),
               result.status == 0 else { return nil }
         return Data(result.stdout.utf8)
@@ -79,7 +79,7 @@ public struct HostCLI: Sendable {
                     offset += wrote
                 }
             }
-        }, environment: await Self.grouped(environment()), deadline: deadline, label: label, stop: Self.stop)
+        }, environment: await environment(), deadline: deadline, label: label, stop: Self.stop)
     }
 
     /// The stdout lines of `cmux-tui <arguments>` (an `acp host enroll|doctor --json` run). A run that
@@ -92,7 +92,7 @@ public struct HostCLI: Sendable {
             let process = Process(), gate = RunGate()
             // task-owner: ends when the process starts, or with the stream's cancel
             let start = Task {
-                let env = await Self.grouped(environment())
+                let env = await environment()
                 Self.run(process, gate: gate, binary: binary, arguments: arguments, environment: env, into: continuation)
             }
             continuation.onTermination = { _ in
@@ -101,12 +101,6 @@ public struct HostCLI: Sendable {
                 if gate.close(), process.isRunning { Self.stop(process) }
             }
         }
-    }
-
-    /// The run's environment, asking it to lead its own process group (acpmux
-    /// `lead_process_group_if_asked`), so ``stop(_:)`` reaches the ssh it starts.
-    nonisolated static func grouped(_ environment: [String: String]) -> [String: String] {
-        environment.merging(["ACPMUX_PROCESS_GROUP": "1"]) { _, new in new }
     }
 
     /// SIGTERM to the run's process group when it leads one, so the ssh and scp it started stop with

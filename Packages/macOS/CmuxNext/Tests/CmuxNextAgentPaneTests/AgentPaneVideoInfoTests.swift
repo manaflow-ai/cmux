@@ -422,7 +422,7 @@ struct AgentPaneVideoInfoTests {
         #expect(Self.errorCode(reply) == nil, "\(reply)")
         // A path relative to it starts there; the scope's paths are the ones `replyPaths()` gave before.
         #expect(Self.errorCode(await Self.ask(model, "video.info", ["src": "demo.mp4"])) == nil)
-        let canonical = try #require(AcpmuxPathPolicy.canonical(worktree.path))
+        let canonical = try #require(AgentPanePathPolicy.canonical(worktree.path))
         #expect(model.replyPaths().roots.contains(canonical))
         #expect(model.replyPaths().base == canonical)
         // Never `/` or the home folder as a root (`sessionRoots`): the workspace's root is the base then.

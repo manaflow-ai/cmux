@@ -50,8 +50,8 @@ extension TerminalProcessInfoRequest {
 
         /// What both viewers' spawn commands hold right after the program (AgentPaneProcessViewer's argv, joined).
         static let backgroundTaskViewerArguments = " process show --follow --session "
-        /// The programs a viewer runs as: acpmux, or the cmux binary that serves it (`cmux-tui` on a Cloud machine).
-        static let backgroundTaskViewerPrograms: Set<String> = ["acpmux", "cmux", "cmux-tui"]
+        /// The programs a viewer runs as: the cmux binary (`cmux-tui` on another machine).
+        static let backgroundTaskViewerPrograms: Set<String> = ["cmux", "cmux-tui"]
 
         /// Interactive shells a terminal idles in.
         static let shells: Set<String> = ["zsh", "bash", "fish", "sh", "dash", "ksh", "tcsh", "csh", "nu", "xonsh", "elvish", "pwsh", "login"]

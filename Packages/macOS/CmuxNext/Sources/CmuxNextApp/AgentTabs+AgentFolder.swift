@@ -55,7 +55,7 @@ extension AgentTabStore {
 
     /// The local folders of the workspace that holds agent tab `key`: its agent folder first, then
     /// every local tab's cwd. The pane's relay limits each `cwd` and `path` the page sends to these
-    /// (AcpmuxPathPolicy).
+    /// (AgentPanePathPolicy).
     func workspaceRoots(of key: String, machine: String? = nil) -> [String] {
         guard let workspace = workspace(holding: key, machine: machine) else { return [] }
         var roots: [String] = workspace.agentFolder.map { [$0] } ?? []

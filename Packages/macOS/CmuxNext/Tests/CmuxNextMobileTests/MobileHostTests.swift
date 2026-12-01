@@ -11,7 +11,6 @@ import Testing
         #expect(MobileHostEvent(line: #"{"type":"online","device_id":"d","team_id":"t"}"#) == .online(deviceID: "d", teamID: "t"))
         #expect(MobileHostEvent(line: #"{"type":"waiting","reason":"x","retry_in_seconds":4}"#) == .waiting(reason: "x", retryInSeconds: 4))
         #expect(MobileHostEvent(line: #"{"type":"need_token"}"#) == .needToken)
-        #expect(MobileHostEvent(line: #"{"type":"need_acpmux"}"#) == .needAcpmux)
         #expect(MobileHostEvent(line: #"{"type":"phone_up","session_id":"s","phone_device_id":"p","transport":"wireguard","path":"relay"}"#)
             == .phoneUp(MobileHostPhoneLink(sessionID: "s", phoneDeviceID: "p", transport: "wireguard", path: "relay")))
         #expect(MobileHostEvent(line: #"{"type":"phone_path","session_id":"s","path":"direct"}"#) == .phonePath(sessionID: "s", path: "direct"))
@@ -377,8 +376,8 @@ import Testing
     @Test func phoneCredentialsAreOneControlLine() {
         #expect(String(decoding: MobileHostLaunch.phoneCredentialsLine(["p1": "tok"]), as: UTF8.self)
             == #"{"credentials":{"p1":"tok"},"type":"phone_credentials"}"# + "\n")
-        #expect(MobileHostPairedDevices.acpmuxRecordName("AB/C d-1") == "phone-abcd-1")
-        #expect(MobileHostPairedDevices.acpmuxRecordName(String(repeating: "a", count: 200)).count == 80)
+        #expect(MobileHostPairedDevices.recordName("AB/C d-1") == "phone-abcd-1")
+        #expect(MobileHostPairedDevices.recordName(String(repeating: "a", count: 200)).count == 80)
     }
 
     /// The Feed's open requests reach hostd as one `needs_you` line (#33818), the whole set.

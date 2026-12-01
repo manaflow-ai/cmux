@@ -70,7 +70,7 @@ public nonisolated struct AgentPaneTurnUndo: Equatable, Sendable, CustomStringCo
     /// Runs the request against `roots` (the pane's roots), off the main actor: it touches the disk.
     @concurrent static func run(_ undo: AgentPaneTurnUndo, roots: [String],
                                 trash: @escaping @Sendable (URL) throws -> Void) async -> [(path: String, status: Status)] {
-        let canonicalRoots = roots.compactMap(AcpmuxPathPolicy.canonical).filter { $0 != "/" }
+        let canonicalRoots = roots.compactMap(AgentPanePathPolicy.canonical).filter { $0 != "/" }
         return undo.files.map { file in (file.path, Self.run(file, apply: undo.apply, roots: canonicalRoots, trash: trash)) }
     }
 
@@ -81,15 +81,15 @@ public nonisolated struct AgentPaneTurnUndo: Equatable, Sendable, CustomStringCo
         let url = URL(fileURLWithPath: file.path)
         let name = url.lastPathComponent
         guard !name.isEmpty, name != ".", name != "..", !name.contains("/"),
-              let canonicalFolder = AcpmuxPathPolicy.canonical(url.deletingLastPathComponent().path) else { return .cannotUndo }
+              let canonicalFolder = AgentPanePathPolicy.canonical(url.deletingLastPathComponent().path) else { return .cannotUndo }
         let folder = open(canonicalFolder, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard folder >= 0 else { return .cannotUndo }
         defer { close(folder) }
         // Where the descriptor really is now, not where the string pointed a moment ago.
         guard let held = Self.path(of: folder) else { return .cannotUndo }
-        let real = AcpmuxPathPolicy.canonical(held) ?? held
+        let real = AgentPanePathPolicy.canonical(held) ?? held
         let path = (real as NSString).appendingPathComponent(name)
-        guard roots.contains(where: { AcpmuxPathPolicy.contains(root: $0, path: path) }) else { return .outsideRoots }
+        guard roots.contains(where: { AgentPanePathPolicy.contains(root: $0, path: path) }) else { return .outsideRoots }
         let after = Data(file.after.utf8)
         let found = Self.check(folder, name, holds: after)
         guard case .regular(let mode) = found else { return found.status }

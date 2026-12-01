@@ -39,7 +39,7 @@ public nonisolated struct AgentCLICapabilityHandler: AppHostCapabilityHandler {
         let route = try select(await routes(), machine: wanted)
         try checkCancellation()
         guard let machine = route.machineID, let reader = route.reader else { throw unavailable() }
-        let snapshot: AcpmuxHarnessInventory
+        let snapshot: AgentHarnessInventory
         do {
             if refresh {
                 snapshot = try await reader.refreshAgentInventory(machine: machine)

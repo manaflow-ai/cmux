@@ -1,6 +1,6 @@
 public import Foundation
 
-/// Runs a process to its end (``AcpmuxReplySender``'s seam; tests pass a fake).
+/// Runs a process to its end (a seam; tests pass a fake).
 public protocol ProcessLaunching: Sendable {
     /// Runs `executable` with `arguments` and `environment` until it exits or passes the launcher's
     /// deadline (it is then killed).

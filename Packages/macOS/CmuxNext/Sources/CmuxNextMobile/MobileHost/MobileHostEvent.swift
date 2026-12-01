@@ -11,8 +11,6 @@ public enum MobileHostEvent: Sendable, Equatable {
     case waiting(reason: String, retryInSeconds: Int)
     /// The access token is missing, about to expire, or was refused.
     case needToken
-    /// acpmux is unknown or refused a connection (it restarted elsewhere).
-    case needAcpmux
     /// Fresh app-server carrier facts for one bounded Rust request.
     case needCloudLinks(request: UInt64)
     /// Read the existing browser tab for one Open on iPhone request.
@@ -66,8 +64,6 @@ public enum MobileHostEvent: Sendable, Equatable {
             self = .waiting(reason: wire.reason ?? "", retryInSeconds: wire.retryInSeconds ?? 0)
         case "need_token":
             self = .needToken
-        case "need_acpmux":
-            self = .needAcpmux
         case "need_cloud_links":
             guard let request = wire.request else { return nil }
             self = .needCloudLinks(request: request)

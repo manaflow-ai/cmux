@@ -31,6 +31,6 @@ extension AgentPaneView {
         var params: [String: Any] = ["hover": true, "lowPower": lowPower]
         if let session { params["sessionId"] = session }
         guard let data = try? JSONSerialization.data(withJSONObject: params) else { return }
-        evaluateScript("window.cmuxAcpmuxActions?.['chat.prefetch']?.(\(String(decoding: data, as: UTF8.self)));")
+        evaluateScript("window.cmuxAgentActions?.['chat.prefetch']?.(\(String(decoding: data, as: UTF8.self)));")
     }
 }

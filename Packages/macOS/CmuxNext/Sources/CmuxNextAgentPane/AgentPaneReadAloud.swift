@@ -112,7 +112,7 @@ public final class AgentPaneReadAloud {
 
     private func send(to view: AgentPaneView) {
         let event = event(for: view.model as AnyObject)
-        view.deliver([event], scripts: ["window.cmuxAcpmuxBridge?.applyReadAloud?.(\(event.value.compactText));"])
+        view.deliver([event], scripts: ["window.cmuxAgentBridge?.applyReadAloud?.(\(event.value.compactText));"])
     }
 
     private func changed() {

@@ -1,7 +1,7 @@
 import CmuxNextDesign
 import Foundation
 
-/// The page's theme (`window.cmuxAcpmuxBridge.applyTheme`, the TypeScript
+/// The page's theme (`window.cmuxAgentBridge.applyTheme`, the TypeScript
 /// `AgentSessionTheme`) derived from the Ghostty-based `ThemeTokens`, so the
 /// pane matches the terminal and chrome. No blue accent (REWRITE.md visual
 /// rules): the accent is `ThemeTokens.accent` (the foreground, or the theme's
@@ -121,7 +121,7 @@ enum AgentPaneTheme {
               let json = String(data: data, encoding: .utf8) else { return nil }
         // The shared web theme first (`--cmux-*`, the page background), then
         // the pane's own bridge.
-        return webTheme(tokens, surface: surface).applyScript + "window.cmuxAcpmuxBridge?.applyTheme(\(json));"
+        return webTheme(tokens, surface: surface).applyScript + "window.cmuxAgentBridge?.applyTheme(\(json));"
     }
 
     /// The shared web theme of `surface`. The New Tab page is transparent (the page background

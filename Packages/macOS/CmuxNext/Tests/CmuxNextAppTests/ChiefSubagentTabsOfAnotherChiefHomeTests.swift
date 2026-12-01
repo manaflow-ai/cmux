@@ -59,7 +59,7 @@ import CmuxNextWakeups
     @Test func aTabOfAnOldNightlyChiefHomeOpensItsChat() async throws {
         let (base, current, old) = try homes()
         defer { try? FileManager.default.removeItem(at: base.deletingLastPathComponent()) }
-        let chiefHost = ChiefHomeAcpmux.host(muxHome: current.muxHome), oldHost = ChiefHomeAcpmux.host(muxHome: old)
+        let chiefHost = ChiefTabHost.host(muxHome: current.muxHome), oldHost = ChiefTabHost.host(muxHome: old)
         let record = AgentSessionRef(host: oldHost, session: kept, harness: "claude")
 
         // This Mac's Chief, never another machine's: no refusal, no "belongs to another machine".
@@ -89,7 +89,7 @@ import CmuxNextWakeups
         defer { try? FileManager.default.removeItem(at: base.deletingLastPathComponent()) }
         let directory = ChiefHomeDirectory(parents: [base], work: BackgroundWork(), rescanInterval: .zero, environment: { _ in nil }) { _, _ in NamedHost(name: "later-home") }
         let later = base.appendingPathComponent("com.cmuxterm.app.debug.25262.later", isDirectory: true)
-        let laterHost = ChiefHomeAcpmux.host(muxHome: later)
+        let laterHost = ChiefTabHost.host(muxHome: later)
         let pane = ChiefHomeSessionHost(host: laterHost, homes: directory, fallback: NamedHost(name: "app"))
         #expect(await reached(pane, session: kept) == "app")
         try FileManager.default.createDirectory(at: later.appendingPathComponent("acpmux/sessions/\(kept)", isDirectory: true),
@@ -108,7 +108,7 @@ import CmuxNextWakeups
         let directory = ChiefHomeDirectory(parents: [base], work: BackgroundWork(), environment: { _ in nil }) { _, starts in
             NamedHost(name: starts ? "starts" : "attaches")
         }
-        let pane = ChiefHomeSessionHost(host: ChiefHomeAcpmux.host(muxHome: old), homes: directory, fallback: NamedHost(name: "app"))
+        let pane = ChiefHomeSessionHost(host: ChiefTabHost.host(muxHome: old), homes: directory, fallback: NamedHost(name: "app"))
         // No brain holds the home: its daemon may start for the tab.
         #expect(await reached(pane, session: kept) == "starts")
         // That build opens: the tab only attaches now.
@@ -135,7 +135,7 @@ import CmuxNextWakeups
                                            work: BackgroundWork(), environment: { _ in nil }) { _, starts in
             NamedHost(name: starts ? "home acpmux, started" : "home acpmux")
         }
-        let pane = ChiefHomeSessionHost(host: ChiefHomeAcpmux.host(muxHome: named), homes: directory,
+        let pane = ChiefHomeSessionHost(host: ChiefTabHost.host(muxHome: named), homes: directory,
                                         fallback: NamedHost(name: "app"))
         // The home's acpmux keeps the chat: the tab attaches there, never to this Mac's.
         #expect(await reached(pane, session: kept) == "home acpmux, started")
@@ -166,7 +166,7 @@ import CmuxNextWakeups
         defer { try? FileManager.default.removeItem(at: base.deletingLastPathComponent()) }
         let gone = "chief:deadbeef"
         let record = AgentSessionRef(host: gone, session: kept, harness: "claude")
-        #expect(AgentPaneHostKind(record, localHost: local, chiefHost: ChiefHomeAcpmux.host(muxHome: current.muxHome),
+        #expect(AgentPaneHostKind(record, localHost: local, chiefHost: ChiefTabHost.host(muxHome: current.muxHome),
                                   listedHere: true) == .chief)
         let directory = ChiefHomeDirectory(parents: [base], work: BackgroundWork(), environment: { _ in nil }) { _, _ in NamedHost(name: "home") }
         #expect(await reached(ChiefHomeSessionHost(host: gone, homes: directory, fallback: NamedHost(name: "app")), session: kept) == "app")

@@ -187,7 +187,7 @@ extension AgentPaneImageCopies {
         let paths = model.replyPaths()
         let resolved = AgentPaneReplyPaths.isImagePath(path) ? paths.resolveImage(path) : paths.resolve(path)
         guard let resolved, resolved.place == .root,
-              !resolved.isFolder, let canonical = AcpmuxPathPolicy.canonical(resolved.path),
+              !resolved.isFolder, let canonical = AgentPanePathPolicy.canonical(resolved.path),
               !paths.isDenied(canonical) else { return nil }
         return URL(fileURLWithPath: canonical, isDirectory: false)
     }
@@ -199,7 +199,7 @@ extension AgentPaneImageCopies {
         let paths = model.replyPaths()
         let resolved = AgentPaneReplyPaths.isImagePath(path) ? paths.resolveImage(path) : paths.resolve(path)
         guard let resolved, resolved.place == .root,
-              let canonical = AcpmuxPathPolicy.canonical(resolved.path),
+              let canonical = AgentPanePathPolicy.canonical(resolved.path),
               !paths.isDenied(canonical) else { return nil }
         return URL(fileURLWithPath: canonical, isDirectory: resolved.isFolder)
     }

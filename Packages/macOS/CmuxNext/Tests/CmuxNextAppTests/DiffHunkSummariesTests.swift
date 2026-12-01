@@ -105,6 +105,6 @@ struct DiffHunkSummariesTests {
         #expect(config["ops"]?.arrayValue?.contains("cmux.diff.summary") != true)
         let check = try await provider.call("cmux.diff.summaryCheck", params: [:], context: page)
         #expect(check["ready"]?.boolValue == false)
-        #expect(check["reason"]?.stringValue == "cmux.diff.no_acpmux")
+        #expect(check["reason"]?.stringValue == "cmux.diff.no_agent")
     }
 }

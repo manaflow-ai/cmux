@@ -57,7 +57,7 @@ struct RecentlyClosedSharedEncodeTests {
     @Test func thePayloadMatchesThePerItemEncoding() {
         let list = AgentPaneClosedList(Self.items)
         #expect(list.event == AgentPageEvent(kind: "recentlyClosed", value: .array(Self.items.map(\.json))))
-        #expect(list.script == "window.cmuxAcpmuxBridge?.applyRecentlyClosed?.(\(list.event.value.compactText));")
+        #expect(list.script == "window.cmuxAgentBridge?.applyRecentlyClosed?.(\(list.event.value.compactText));")
         #expect(AgentPaneClosedList(Self.items + Self.items).items.count == AgentPaneClosedItem.maximumPushed)
     }
 }

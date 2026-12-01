@@ -60,7 +60,7 @@ public nonisolated struct HostPressureTunables {
     /// Pressure Warning, `hostPressure.showWarning`): each seen window subscribes; one monitor reads every 15 s.
     public static let enabled = Tunable<Bool>.toggle(
         "hostPressure.enabled", section, "Show the host pressure indicator",
-        help: "Off by default; the palette's Show Host Pressure Warning turns it on. On: a still gauge after the toolbar band when this Mac is busy or overloaded, with a popover of the load, acpmux's reasons and its busiest sessions. It reads the host every 15 seconds only while a window can be seen. Off: no indicator, no timer and no reads.",
+        help: "Off by default; the palette's Show Host Pressure Warning turns it on. On: a still gauge after the toolbar band when this Mac is busy or overloaded, with a popover of the load, the reasons and the busiest sessions. It reads the host every 15 seconds only while a window can be seen. Off: no indicator, no timer and no reads.",
         default: false, code: "HostPressureTunables.enabled")
 
     public static let force = Tunable<HostPressureForce>.choice(
@@ -76,7 +76,7 @@ public nonisolated struct HostPressureTunables {
     /// The critical banner, a new dev surface: off by default (cmux#22662), and inert while off.
     public static let banner = Tunable<Bool>.toggle(
         "hostPressure.banner", section, "Critical banner",
-        help: "Off by default. With the indicator on, at critical a banner names acpmux's reasons and offers Show Details. Off: the indicator only.",
+        help: "Off by default. With the indicator on, at critical a banner names the reasons and offers Show Details. Off: the indicator only.",
         default: false, code: "HostPressureTunables.banner")
 
     /// The pressure gauges, a new dev surface: off by default, and inert while off.

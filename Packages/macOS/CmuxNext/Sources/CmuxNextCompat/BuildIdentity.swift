@@ -11,7 +11,7 @@ public import Foundation
 /// child resolve another build's roots.
 ///
 /// NIGHTLY (`com.cmuxterm.app.nightly`, Lawrence's daily build) keeps the
-/// roots every build shared before (`~/.cmux/chief/<account>`, `~/.acpmux`,
+/// roots every build shared before (`~/.cmux/chief/<account>`,
 /// App Support `cmux/`) and adopts them in place. Every other build (DEV,
 /// staging, cmux NEXT's `com.cmuxterm.app.nightly.cmux-next`, RC, release)
 /// gets roots of its own under its key.
@@ -217,17 +217,6 @@ public nonisolated struct BuildIdentity: Sendable, Equatable {
         let account = Self.component(of: account) ?? "default"
         let name = !ownsRoots ? account : account == "default" ? key : "\(key)@\(account)"
         return base.appendingPathComponent(name, isDirectory: true)
-    }
-
-    /// The acpmux home (`ACPMUX_HOME`): `~/.acpmux` for NIGHTLY and a
-    /// standalone process, else `~/.acpmux/builds/<key>`.
-    public func acpmuxHome(userHome: URL) -> URL {
-        acpmuxHome(root: userHome.appendingPathComponent(".acpmux", isDirectory: true))
-    }
-
-    /// ``acpmuxHome(userHome:)`` with `root` standing for `~/.acpmux` (a test root).
-    public func acpmuxHome(root: URL) -> URL {
-        ownsRoots ? root.appendingPathComponent("builds/\(key)", isDirectory: true) : root
     }
 
     /// This build's directory under the app's support root `appSupport`

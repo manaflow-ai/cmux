@@ -18,14 +18,14 @@ public final class AgentCLIUpdateActions {
         let machine: ResourceID
         let session: ResourceID
         let isCurrent: @MainActor () -> Bool
-        let inventory: @MainActor () async throws -> AcpmuxHarnessInventory
+        let inventory: @MainActor () async throws -> AgentHarnessInventory
         let start: @MainActor (AgentCLIFamily, String) async throws -> AgentCLIJobReceipt
         let observe: @MainActor (AgentCLIJobReceipt) async throws -> AgentCLIJobStatus
         var resolve: (@MainActor (AgentCLIFamily, String) async throws -> AgentCLIJobResolution)?
         var changes: (@MainActor () -> AsyncStream<Void>)?
 
         public init(machine: ResourceID, session: ResourceID, isCurrent: @escaping @MainActor () -> Bool,
-                    inventory: @escaping @MainActor () async throws -> AcpmuxHarnessInventory,
+                    inventory: @escaping @MainActor () async throws -> AgentHarnessInventory,
                     start: @escaping @MainActor (AgentCLIFamily, String) async throws -> AgentCLIJobReceipt,
                     observe: @escaping @MainActor (AgentCLIJobReceipt) async throws -> AgentCLIJobStatus,
                     resolve: (@MainActor (AgentCLIFamily, String) async throws -> AgentCLIJobResolution)? = nil,
@@ -351,7 +351,7 @@ public final class AgentCLIUpdateActions {
 
     /// The owner prepares only npm, Bun and native installations (acpmux `fixed_argv`),
     /// and refuses a family when any of its rows is another channel or current.
-    static func ownerCanRun(_ family: AgentCLIFamily, in rows: [AcpmuxHarnessInventory.Harness]) -> Bool {
+    static func ownerCanRun(_ family: AgentCLIFamily, in rows: [AgentHarnessInventory.Harness]) -> Bool {
         let members = rows.filter { $0.family == family }
         return !members.isEmpty && members.allSatisfy { $0.outdated && [.npm, .bun, .native].contains($0.channel) }
     }

@@ -9,7 +9,7 @@ import os
 /// what the daemon receives. Anything else is refused with a typed error. The daemon checks again
 /// (an existing canonical directory; a preset's pinned cwd wins), in its own lane. A new chat on
 /// another machine names that machine's folder: only its shape is checked (``isPeerFolder(_:)``).
-nonisolated enum AcpmuxPathPolicy {
+nonisolated enum AgentPanePathPolicy {
     /// The params a page frame may name a folder in, at any depth (C1): each value is a path or a
     /// list of paths. Every one of them must be a directory, except `path`, which may be a file.
     /// The reason of a `transport.path_invalid` whose folder is gone (``Refusal/missingPath``).
@@ -415,7 +415,7 @@ nonisolated enum AcpmuxPathPolicy {
 }
 
 
-nonisolated extension AcpmuxPathPolicy {
+nonisolated extension AgentPanePathPolicy {
     /// A frame's JSON-RPC id as its raw JSON text: a number's digits, a string's quoted form.
     static func rawID(_ value: Any) -> String? {
         if let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() { return number.stringValue }

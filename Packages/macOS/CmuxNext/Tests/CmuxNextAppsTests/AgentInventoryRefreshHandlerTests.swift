@@ -111,12 +111,12 @@ struct AgentInventoryRefreshHandlerTests {
         }
     }
 
-    private func snapshot() throws -> AcpmuxHarnessInventory {
+    private func snapshot() throws -> AgentHarnessInventory {
         let value: AppJSON = ["view": "inventory", "cached": true, "harnesses": [[
             "id": "private-profile", "family": "claude", "channel": "native", "version": "2.0.5",
             "latest": "2.0.9", "latestCheckedAt": 456, "outdated": true, "auth": "unknown", "checkedAt": 123,
         ]]]
-        return try JSONDecoder().decode(AcpmuxHarnessInventory.self, from: JSONEncoder().encode(value))
+        return try JSONDecoder().decode(AgentHarnessInventory.self, from: JSONEncoder().encode(value))
     }
 
     @MainActor private final class Routes {

@@ -525,7 +525,7 @@
         }
       }
     },
-    "agentDialogs.noAcpmux": {
+    "agentDialogs.noAgentDaemon": {
       "extractionState": "manual",
       "localizations": {
         "en": {

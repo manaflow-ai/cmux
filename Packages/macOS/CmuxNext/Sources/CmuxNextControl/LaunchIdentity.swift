@@ -161,7 +161,7 @@ public struct LaunchIdentity: Sendable, Equatable {
     /// cmux started this process.
     public static let otherCmuxMarkers = ["CMUX_SOCKET_PATH", "CMUX_BUNDLE_ID", "CMUX_TAG", "MUX_AGENT_TOKEN_FILE"]
 
-    /// The `CMUX_NEXT_*` knobs that name a state root (Chief home, acpmux
+    /// The `CMUX_NEXT_*` knobs that name a state root (Chief home, mux
     /// home, control socket, settings file). A test harness or a person sets
     /// them on purpose; inherited from another cmux they are that build's
     /// roots (per-build isolation S4, cx-is1kf.5).
@@ -169,7 +169,7 @@ public struct LaunchIdentity: Sendable, Equatable {
     /// inherited, they are that build's backend, so a DEV build opened from a NIGHTLY terminal resolved
     /// prod and its dev auto-login hit the production Stack project (EmailPasswordMismatchError).
     public static let stateRootKnobs = ["CHIEF_HOME", "CHIEF_ROOT", "CHIEF_BUILD_ID", "CHIEF_ACCOUNT",
-                                        "MUX_HOME", "ACPMUX_ROOT", "SOCKET_PATH", "CONFIG_FILE",
+                                        "MUX_HOME", "SOCKET_PATH", "CONFIG_FILE",
                                         "CLOUD_SECRETS_FILE", "CLOUD_SECRETS_SERVICE", "KEYS_AUDIT_FILE",
                                         "MCP_UPSTREAMS_DIR", "MUX_PLUGINS_DIR", "CLASSIC_IMPORT_DIR",
                                         "SETTINGS_BUILD_DEFAULTS",

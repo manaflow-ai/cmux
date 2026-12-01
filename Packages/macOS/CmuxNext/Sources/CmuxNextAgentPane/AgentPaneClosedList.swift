@@ -11,7 +11,7 @@ public nonisolated struct AgentPaneClosedList: Equatable, Sendable {
     public let items: [AgentPaneClosedItem]
     /// The `recentlyClosed` page event for the shared page host.
     public let event: AgentPageEvent
-    /// The script the old host evaluates (`cmuxAcpmuxBridge.applyRecentlyClosed`).
+    /// The script the old host evaluates (`cmuxAgentBridge.applyRecentlyClosed`).
     public let script: String
 
     /// The empty list a page starts with.
@@ -27,7 +27,7 @@ public nonisolated struct AgentPaneClosedList: Equatable, Sendable {
         let event = AgentPageEvent(kind: "recentlyClosed", value: .array(kept.map(encode)))
         self.items = kept
         self.event = event
-        self.script = "window.cmuxAcpmuxBridge?.applyRecentlyClosed?.(\(event.value.compactText));"
+        self.script = "window.cmuxAgentBridge?.applyRecentlyClosed?.(\(event.value.compactText));"
     }
 
     /// Two lists are equal when they hold the same items; the encodings follow from them.

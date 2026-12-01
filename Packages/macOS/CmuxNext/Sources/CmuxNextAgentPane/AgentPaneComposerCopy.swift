@@ -288,8 +288,8 @@ extension AgentPaneImageCopies {
     /// root is required), and an SVG goes out as its rebuilt copy (``handedOut(_:in:)``).
     @concurrent static func attachedFile(_ path: String, home: String, in folder: URL) async -> URL? {
         let paths = AgentPaneReplyPaths(roots: [], home: home, base: nil)
-        guard !paths.isDenied(path), let canonical = AcpmuxPathPolicy.canonical(path), !paths.isDenied(canonical) else { return nil }
-        let file = URL(fileURLWithPath: canonical, isDirectory: AcpmuxPathPolicy.isDirectory(canonical))
+        guard !paths.isDenied(path), let canonical = AgentPanePathPolicy.canonical(path), !paths.isDenied(canonical) else { return nil }
+        let file = URL(fileURLWithPath: canonical, isDirectory: AgentPanePathPolicy.isDirectory(canonical))
         let out = handedOut(file, in: folder)
         if out != file, await !rebuild(file, to: out) { return nil }
         return out

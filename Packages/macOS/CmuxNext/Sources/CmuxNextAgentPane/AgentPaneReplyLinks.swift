@@ -214,7 +214,7 @@ extension AgentPaneModel {
                 // asking, so whether it exists is no secret: a path that is not there is `missing`,
                 // plain text with no dead Open, never a locked chip that does nothing.
                 if resolver != nil, resolved.place == .outside, setting.outsideRoots == .open,
-                   AcpmuxPathPolicy.canonical(resolved.path) == nil {
+                   AgentPanePathPolicy.canonical(resolved.path) == nil {
                     resolved.place = .missing
                 }
                 places[path] = ["place": resolved.place.rawValue, "folder": resolved.isFolder]
@@ -296,10 +296,10 @@ extension AgentPaneModel {
         // Checked again here, after any confirmation: the chat may have turned remote while the
         // sheet was up (cx-k21v).
         guard !chatIsElsewhere else { return .failure(.pathOutsideRoots) }
-        guard let canonical = AcpmuxPathPolicy.canonical(path) else { return .failure(.pathInvalid) }
+        guard let canonical = AgentPanePathPolicy.canonical(path) else { return .failure(.pathInvalid) }
         // The link may have changed between the check and now: check the secret names again.
         guard !replyPaths().isDenied(canonical) else { return .failure(.pathDenied) }
-        if AcpmuxPathPolicy.isDirectory(canonical) {
+        if AgentPanePathPolicy.isDirectory(canonical) {
             replyLinks.revealFolder(URL(fileURLWithPath: canonical, isDirectory: true))
             return .success(())
         }
@@ -365,7 +365,7 @@ extension AgentPaneModel {
         let outsideShows = resolved.place == .outside && replyLinks.settings().outsideRoots == .open
         switch resolved.place {
         case .outside where outsideShows:
-            guard let canonical = AcpmuxPathPolicy.canonical(resolved.path), !paths.isDenied(canonical) else {
+            guard let canonical = AgentPanePathPolicy.canonical(resolved.path), !paths.isDenied(canonical) else {
                 return Self.replyFailure(.pathInvalid)
             }
             let image = await replyLinks.readLocalImage(canonical)

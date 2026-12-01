@@ -30,10 +30,10 @@ struct AgentPaneTrustOutsideRootsTests {
             try? FileManager.default.removeItem(atPath: root)
             try? FileManager.default.removeItem(atPath: outside)
         }
-        let scope = AcpmuxPathPolicy.Scope(roots: [root], fillCwd: root)
+        let scope = AgentPanePathPolicy.Scope(roots: [root], fillCwd: root)
         // A folder outside the roots, one this Mac lacks, and a link: each read goes as named.
         for cwd in [outside, "/no/such/folder-\(UUID().uuidString)", "/tmp"] {
-            guard case .success(let checked) = AcpmuxPathPolicy.checkNow(try Self.trust(id: 1, cwd: cwd), scope: scope) else {
+            guard case .success(let checked) = AgentPanePathPolicy.checkNow(try Self.trust(id: 1, cwd: cwd), scope: scope) else {
                 Issue.record("a trust read was refused: \(cwd)")
                 continue
             }
@@ -41,13 +41,13 @@ struct AgentPaneTrustOutsideRootsTests {
             #expect(checked.gestureRootsUsed.isEmpty)
         }
         // A path that is not a folder's shape is still refused.
-        guard case .failure(let refusal) = AcpmuxPathPolicy.checkNow(try Self.trust(id: 2, cwd: "relative/folder"), scope: scope) else {
+        guard case .failure(let refusal) = AgentPanePathPolicy.checkNow(try Self.trust(id: 2, cwd: "relative/folder"), scope: scope) else {
             Issue.record("a relative trust read passed")
             return
         }
         #expect(refusal.error == .pathInvalid)
         // A write is still held to the roots: only a gesture adds its folder.
-        guard case .failure(let write) = AcpmuxPathPolicy.checkNow(try Self.trust(id: 3, cwd: outside, level: "trusted"), scope: scope) else {
+        guard case .failure(let write) = AgentPanePathPolicy.checkNow(try Self.trust(id: 3, cwd: outside, level: "trusted"), scope: scope) else {
             Issue.record("a trust write outside the roots passed without a gesture")
             return
         }

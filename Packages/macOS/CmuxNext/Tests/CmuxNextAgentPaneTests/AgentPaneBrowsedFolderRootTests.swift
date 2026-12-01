@@ -24,10 +24,10 @@ struct AgentPaneBrowsedFolderRootTests {
         func check() async -> Bool {
             // The scope the relay checks a frame against (AgentPaneTransport.checkPathsInScope).
             let transport = model.transport
-            let scope = AcpmuxPathPolicy.Scope(roots: transport.roots(), gestureRoots: transport.gestureRoots(),
+            let scope = AgentPanePathPolicy.Scope(roots: transport.roots(), gestureRoots: transport.gestureRoots(),
                                                fillCwd: transport.primaryRoot(), agentHome: transport.agentHome(),
                                                home: transport.homeFolder, granted: transport.addedRoots)
-            if case .success = await AcpmuxPathPolicy.check(harnesses, scope: scope) { return true }
+            if case .success = await AgentPanePathPolicy.check(harnesses, scope: scope) { return true }
             return false
         }
         #expect(await check() == false, "before the pick the folder is no root")
@@ -52,6 +52,6 @@ struct AgentPaneBrowsedFolderRootTests {
         #expect(model.transport.addedRoots.isEmpty)
         model.onBrowseProject = { inside }
         _ = await model.respond(to: .browseProject)
-        #expect(model.transport.addedRoots == [AcpmuxPathPolicy.canonical(inside)].compactMap { $0 })
+        #expect(model.transport.addedRoots == [AgentPanePathPolicy.canonical(inside)].compactMap { $0 })
     }
 }

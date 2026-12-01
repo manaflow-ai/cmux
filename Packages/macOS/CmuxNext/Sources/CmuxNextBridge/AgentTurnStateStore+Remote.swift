@@ -3,7 +3,7 @@ import Foundation
 
 /// The names of chats whose acpmux runs on another machine (cmux#55668). This Mac's watch never lists a Cloud
 /// machine's chats, so a Cloud chat's tab read its workspace's `workspace-N` and the workspace never took the
-/// chat's title. The chat's page reads its summary over its remote wire (`RemoteAcpmuxWire`, the attach and each
+/// chat's title. The chat's page reads its summary over its remote wire (the attach and each
 /// `_acpmux/session_changed`), and the app notes it here: the same name readers (``title(for:)``,
 /// ``generatedTitle(for:)``, ``sessionName(for:)``, ``displayName(for:)``) then answer for it as for a local chat,
 /// so the tab strip and workspace auto-naming take one path for both.
@@ -28,9 +28,9 @@ extension AgentTurnStateStore {
     /// The host of a ``remoteKey(host:session:)``.
     static func remoteHost(of key: String) -> String { String(key.prefix { $0 != "\u{0}" }) }
 
-    /// The note's token of the page wire that read it (`RemoteAcpmuxWire.wireKey`): this Mac's own word, never the remote's.
+    /// The note's token of the page wire that read it (the wire's key): this Mac's own word, never the remote's.
     public static let wireKey = "cmuxWire"
-    /// A note that the wire of ``wireKey`` detached (`RemoteAcpmuxWire.detachedKey`): it carries no names.
+    /// A note that the wire of ``wireKey`` detached (the wire's detached key): it carries no names.
     public static let detachedKey = "cmuxDetached"
     /// The `indicator` values a remote summary's turn state is read from (``AgentTurnState/of(summary:)``); any other is none.
     nonisolated static let remoteIndicators: Set<String> = ["input", "working", "failed", "lost", "done"]

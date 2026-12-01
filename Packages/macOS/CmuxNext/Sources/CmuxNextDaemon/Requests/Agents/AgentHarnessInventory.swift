@@ -4,7 +4,7 @@ public import Foundation
 ///
 /// An empty snapshot means the owner has no cached observations. It does
 /// not establish that this machine has no agent CLIs installed.
-public nonisolated struct AcpmuxHarnessInventory: Decodable, Sendable, Equatable {
+public nonisolated struct AgentHarnessInventory: Decodable, Sendable, Equatable {
     /// The configured harness/profile observations, without paths or commands.
     public let harnesses: [Harness]
 

@@ -19,7 +19,7 @@ struct NewTabSeededListsTests {
     <html><body><script>
     window.received = { chats: [], closed: [] };
     setTimeout(() => {
-      window.cmuxAcpmuxBridge = {
+      window.cmuxAgentBridge = {
         applyDeviceChats(chats) { window.received.chats = chats; },
         applyRecentlyClosed(items) { window.received.closed = items; },
       };

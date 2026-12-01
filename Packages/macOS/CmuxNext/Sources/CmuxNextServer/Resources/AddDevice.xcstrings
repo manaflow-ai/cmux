@@ -16507,7 +16507,7 @@
         }
       }
     },
-    "devices.join.acpmuxRefused": {
+    "devices.join.serviceRefused": {
       "extractionState": "manual",
       "localizations": {
         "en": {

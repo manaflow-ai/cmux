@@ -23,13 +23,10 @@ public nonisolated enum AgentPaneJSONScalar: Equatable, Sendable {
 /// The pick a gesture ticket is bound to (B1, ad349; the contract agreed with the ACP UI lead):
 /// `transport.gesture {intent: {method: "session/set_mode", params: {modeId}}}` or
 /// `{intent: {method: "session/set_config_option", params: {configId, value}}}`, or a prompt the
-/// user sent that acpmux held for the folder trust answer,
+/// user sent that the agent held for the folder trust answer,
 /// `{intent: {method: "session/prompt", params: {promptId}}}`: the send's own gesture, kept for that
-/// one prompt (its `_meta.acpmux.promptId`), so the Trust click's gesture goes to the trust answer.
-/// A permission answer's intent names its session, prompt and option, and a question's `answers`
-/// and `annotations` (objects) when it has them: the ticket is then for exactly those, compared by
-/// the sha256 of their canonical JSON bytes (cmux-agent-pane-policy `canonical_digest`), never by
-/// `String` equality, which counts canonically equivalent Unicode as equal. Nothing else.
+/// one prompt (its `_meta.acpmux.promptId`, the key the policy crate still reads), so the Trust
+/// click's gesture goes to the trust answer. Nothing else.
 public nonisolated struct AgentPaneGestureIntent: Equatable, Sendable {
     /// The methods a ticket may be redeemed by, and the exact param keys of their intent.
     public static let methods: [String: Set<String>] = [
@@ -40,22 +37,11 @@ public nonisolated struct AgentPaneGestureIntent: Equatable, Sendable {
         // A Cloud send reserves its native Send gesture before waiting for the speculative
         // machine lease; the hand-off redeems the ticket once that lease settles.
         "cloud.startChat": ["key"],
-        // cx-0q7o: the person's pick of one option of one prompt; only such an allow is signed
-        // for another daemon run.
-        "_acpmux/permission_respond": ["sessionId", "permissionId", "optionId"],
-        // The person's Build pick on a plan approval: which ask, and here, worktree or compare.
-        "_acpmux/plan/build": ["permissionId", "target"],
     ]
 
     /// Optional scalar launch selections still participate in exact ticket matching.
     public static let optionalKeys: [String: Set<String>] = [
         "chat.fix_from_link": ["cwd", "harness", "model"],
-    ]
-
-    /// Intent params a method may add to its keys: objects, each held as its canonical digest. A
-    /// question's answers and annotations, so a ticket taken for one answer never redeems another.
-    public static let objectKeys: [String: Set<String>] = [
-        "_acpmux/permission_respond": ["answers", "annotations"],
     ]
 
     /// Intent params a method may add that bind the ticket without being part of its pick: a
@@ -64,7 +50,6 @@ public nonisolated struct AgentPaneGestureIntent: Equatable, Sendable {
     /// and only a prompt to that chat redeems it.
     public static let bindingKeys: [String: Set<String>] = [
         "session/prompt": ["sessionId"],
-        "_acpmux/plan/build": ["sessionId"],
     ]
 
     /// How long a ticket waits for its frame: a pick held while a harness starts, or a prompt held
@@ -120,7 +105,7 @@ public nonisolated struct AgentPaneGestureIntent: Equatable, Sendable {
         guard keys.isSubset(of: raw.keys) else {
             refuse("intent params missing \(AgentPaneRefusalLog.names(keys.subtracting(raw.keys)))"); return nil
         }
-        let allowed = keys.union(Self.objectKeys[method] ?? []).union(Self.bindingKeys[method] ?? []).union(Self.optionalKeys[method] ?? [])
+        let allowed = keys.union(Self.bindingKeys[method] ?? []).union(Self.optionalKeys[method] ?? [])
         let unknown = Set(raw.keys).subtracting(allowed)
         guard unknown.isEmpty else { refuse("intent params unknown \(AgentPaneRefusalLog.names(unknown))"); return nil }
         var params: [String: AgentPaneJSONScalar] = [:]
@@ -130,14 +115,6 @@ public nonisolated struct AgentPaneGestureIntent: Equatable, Sendable {
                     refuse("intent param \(AgentPaneRefusalLog.names([key])) not a session id"); return nil
                 }
                 sessionId = session
-                continue
-            }
-            if !keys.contains(key) && Self.optionalKeys[method]?.contains(key) != true {
-                // A question's answers or annotations: an object, by its canonical digest.
-                guard value is [String: Any], let digest = AgentPaneGesturePolicy.call("canonical_digest", ["value": value])?["digest"] as? String else {
-                    refuse("intent param \(AgentPaneRefusalLog.names([key])) not an object"); return nil
-                }
-                params[key] = .string(digest)
                 continue
             }
             guard let scalar = AgentPaneJSONScalar(value) else {
@@ -156,16 +133,12 @@ public nonisolated struct AgentPaneGestureIntent: Equatable, Sendable {
     }
 
     /// What a newer reserve on the same connection revokes: one ticket for set_mode, one per
-    /// config option, one per prompt id and one per permission ask. A rapid later Enter must not
-    /// revoke an earlier prompt's proof before its frame reaches the relay, nor an answer to a
-    /// second ask the first ask's answer (that one went out unproved and a remote acpmux refused
-    /// it, 2026-10-21).
+    /// config option and one per prompt id. A rapid later Enter must not revoke an earlier
+    /// prompt's proof before its frame reaches the relay.
     public var slot: String {
-        switch (method, params["configId"], params["promptId"], params["permissionId"]) {
-        case ("session/set_config_option", .string(let config)?, _, _): return method + "#" + config
-        case ("session/prompt", _, .string(let promptId)?, _): return method + "#" + promptId
-        case ("_acpmux/permission_respond", _, _, .string(let permissionId)?),
-             ("_acpmux/plan/build", _, _, .string(let permissionId)?): return method + "#" + permissionId
+        switch (method, params["configId"], params["promptId"]) {
+        case ("session/set_config_option", .string(let config)?, _): return method + "#" + config
+        case ("session/prompt", _, .string(let promptId)?): return method + "#" + promptId
         default: return method
         }
     }
@@ -251,7 +224,7 @@ public nonisolated struct AgentPaneGesturePick: Equatable, Sendable {
     }
 }
 
-/// One cmux-agent-pane-policy op for the gesture checks (`pick`, `canonical_digest`): its JSON reply as an
+/// One cmux-agent-pane-policy op for the gesture checks (`pick`): its JSON reply as an
 /// object; nil when the request is not JSON or the call fails, which matches nothing.
 nonisolated enum AgentPaneGesturePolicy {
     static func call(_ op: String, _ request: [String: Any]) -> [String: Any]? {

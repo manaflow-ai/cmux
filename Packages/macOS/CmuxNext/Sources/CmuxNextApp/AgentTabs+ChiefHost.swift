@@ -49,7 +49,3 @@ struct ChiefTabHost {
         ChiefHome.tabHost(muxHome: muxHome)
     }
 }
-
-/// The name this type had while the Chief ran on its own agent daemon; the call sites outside this
-/// file move to ``ChiefTabHost`` with the rest of the acpmux renames.
-typealias ChiefHomeAcpmux = ChiefTabHost

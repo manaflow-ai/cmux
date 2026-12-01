@@ -9,7 +9,7 @@ import ObjectiveC
 import WebKit
 
 /// `debug.agent_pane` (DEBUG builds): performance measurement of the React
-/// agent pane through the page's `window.cmuxAcpmuxDebug`, the counterpart
+/// agent pane through the page's `window.cmuxAgentDebug`, the counterpart
 /// of the native pane's seed and fling measurements. Targets the agent tab
 /// shown in `pane` (default: the focused pane of the first window showing
 /// one). Never changes app or window focus; `open_menu` moves focus inside

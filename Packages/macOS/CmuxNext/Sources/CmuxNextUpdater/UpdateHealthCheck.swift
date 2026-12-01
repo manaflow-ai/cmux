@@ -40,7 +40,7 @@ nonisolated public struct UpdateHealthCheck: Sendable {
                          "--since-ms", String(Int64(since.timeIntervalSince1970 * 1000)), "--open-chat", "--json"]
         // Outside any terminal's targeting: this app's socket only, never an inherited one.
         var environment = ProcessInfo.processInfo.environment
-        for key in ["CMUX_SOCKET_PATH", "CMUX_BUNDLE_ID", "CMUX_TAG", "ACPMUX_SOCKET"] { environment[key] = nil }
+        for key in ["CMUX_SOCKET_PATH", "CMUX_BUNDLE_ID", "CMUX_TAG"] { environment[key] = nil }
         let request = ProcessRequest(cli, arguments, environment: environment, timeout: timeout)
         guard let outcome = try? await AsyncProcess().run(request), outcome.exited else { return nil }
         // 0: every check passed; 1: one failed (the report says which); else nothing to judge.

@@ -29,7 +29,10 @@ import os
 public final class AppHealth: Sendable {
     /// The contract's part kinds.
     public enum Kind: String, Sendable, CaseIterable {
-        case page, renderer, sessionDaemon, acpmux, pageHost, roster
+        case page, renderer, sessionDaemon, pageHost, roster
+        /// The app's connection to the session daemon. The health core (cmux-health-core) still
+        /// names this kind and its part `acpmux`, so the raw value stays until it changes.
+        case connection = "acpmux"
     }
 
     /// The contract's states, best first (so `<` reads "better than").
@@ -111,7 +114,8 @@ public final class AppHealth: Sendable {
 
     /// The single parts' ids.
     public static let sessionDaemonID = "sessionDaemon"
-    public static let acpmuxID = "acpmux"
+    /// The connection part's id (``Kind/connection``; the health core's name for it).
+    public static let connectionID = "acpmux"
     public static let pageHostID = "pageHost"
 
     private struct Box {

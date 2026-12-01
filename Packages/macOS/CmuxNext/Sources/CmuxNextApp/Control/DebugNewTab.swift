@@ -144,7 +144,7 @@ enum DebugNewTab {
         let script = """
             \(before)
             const field = document.querySelector('.nt-field, .acpmux-newtab-field');
-            return JSON.stringify({ text: field ? (field.acpmuxMarkdownField?.plainText() ?? field.value) : null,
+            return JSON.stringify({ text: field ? (field.cmuxAgentMarkdownField?.plainText() ?? field.value) : null,
                                     focused: !!field && field.contains(document.activeElement) });
             """
         guard let text = try? await view.callPageScript(script) as? String,

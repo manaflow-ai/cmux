@@ -39,7 +39,7 @@ public nonisolated struct AgentCLIJobCarrier: Sendable {
     }
 
     /// Reads family evidence on this captured transport before an explicit update.
-    public func inventory() async throws -> AcpmuxHarnessInventory {
+    public func inventory() async throws -> AgentHarnessInventory {
         try MachineAgentInventoryRequest.requireServed(by: identity)
         return try await DaemonRequestExecutor(transport: transport).perform(
             MachineAgentInventoryRequest(expectedMachineID: machine), timeout: .seconds(15))

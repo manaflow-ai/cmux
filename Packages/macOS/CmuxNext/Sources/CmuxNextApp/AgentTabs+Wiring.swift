@@ -139,7 +139,7 @@ extension AgentTabStore {
         // The composer chips and shell commands chat pages held at the last quit (every relaunch's quit).
         tabs.relaunchWake = services.relaunchWake
         // The Chief home's tab host. The Chief engine port is pending: its tabs use this Mac's host.
-        let chief = ChiefHomeAcpmux(home: ChiefHome.resolve(tag: services.environment.tag), local: tabs.host)
+        let chief = ChiefTabHost(home: ChiefHome.resolve(tag: services.environment.tag), local: tabs.host)
         (tabs.chiefHost, tabs.chiefPaneHost) = (chief.host, chief.paneHost)
         tabs.localSessionHost = chief.localRouter(tabs.host)
         tabs.offersTerminalSwitch = { [weak services] key in

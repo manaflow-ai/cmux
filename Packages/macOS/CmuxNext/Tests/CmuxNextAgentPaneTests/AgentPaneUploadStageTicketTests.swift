@@ -48,7 +48,7 @@ struct AgentPaneUploadStageTicketTests {
             }
         }
         let temporary = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().path
-        let folder = AcpmuxPathPolicy.canonical(temporary) ?? temporary
+        let folder = AgentPanePathPolicy.canonical(temporary) ?? temporary
         transport.roots = { [folder] }
         let id = try await transport.open(AcpmuxConnection(url: server.url, dashboardToken: "t", localAppToken: nil))
         #expect(await transport.send(connection: id, frames: [#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}"#]) == nil)

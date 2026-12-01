@@ -23,6 +23,6 @@ extension AgentPaneSidebarPreviewVariant {
     @MainActor public func replay(to view: AgentPaneView) {
         let event = AgentPageEvent.sidebarPreviewVariant(self)
         let value = JSONValue.string(rawValue).compactText
-        view.deliver([event], scripts: ["window.cmuxAcpmuxBridge?.applySidebarPreviewVariant?.(\(value));"])
+        view.deliver([event], scripts: ["window.cmuxAgentBridge?.applySidebarPreviewVariant?.(\(value));"])
     }
 }

@@ -29,10 +29,9 @@ import Testing
         var signInLines: [String] = [#"{"status":"waiting","page":"https://slack.com/oauth/v2_user/authorize?x=1"}"#, #"{"status":"connected"}"#]
     }
 
-    static func model(_ recorder: Recorder, home: URL? = nil, opened: @escaping @MainActor (URL) -> Void = { _ in }) -> SettingsMcpServers {
+    static func model(_ recorder: Recorder, opened: @escaping @MainActor (URL) -> Void = { _ in }) -> SettingsMcpServers {
         SettingsMcpServers(
             chief: { SettingsMcpServersTests.chief },
-            home: { home },
             openPage: opened,
             runCLI: { _, arguments, environment in
                 recorder.calls.append(arguments)
@@ -46,24 +45,6 @@ import Testing
                 for text in recorder.signInLines { if let value = try? JSONValue.parse(Data(text.utf8)) { line(value) } }
                 return 0
             })
-    }
-
-    /// The page reads and changes the store this build's agents use: the helper runs with the
-    /// app's acpmux home (a DEV or tagged build has its own), not whatever home the app inherited.
-    @Test func theHelperRunsInTheAppsOwnHome() async throws {
-        let recorder = Recorder()
-        let home = URL(fileURLWithPath: "/Users/me/.acpmux/builds/com.cmuxterm.app.debug.x", isDirectory: true)
-        let model = Self.model(recorder, home: home)
-        _ = try await model.run(["action": "refresh"], context: Self.script)
-        _ = try await model.run(["action": "signin", "name": "slack"], context: Self.click)
-        for _ in 0..<200 where recorder.calls.count < 3 { await Task.yield() }
-        _ = try await model.run(["action": "remove", "name": "linear"], context: Self.click)
-        #expect(recorder.environments.count >= 4)
-        #expect(recorder.environments.allSatisfy { $0 == ["ACPMUX_HOME": home.path] })
-        // No home known: the helper keeps the app's environment as it is.
-        let plain = Recorder()
-        _ = try await Self.model(plain).run(["action": "refresh"], context: Self.script)
-        #expect(plain.environments == [[:]])
     }
 
     @Test func listsEachServerAndRunsNothingBeforeAsked() async throws {
@@ -135,7 +116,7 @@ import Testing
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let cli = folder.appending(path: "cmux", directoryHint: .notDirectory)
-        let model = SettingsMcpServers(cli: { cli }, home: { nil }, openPage: { _ in })
+        let model = SettingsMcpServers(cli: { cli }, openPage: { _ in })
         await model.refresh()
         #expect(model.state["problem"] == .string("unavailable"))
         #expect(model.state["servers"] == .array([]))

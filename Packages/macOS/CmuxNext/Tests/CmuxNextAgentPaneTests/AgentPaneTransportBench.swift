@@ -41,7 +41,7 @@ struct AgentPaneTransportBench {
       queueMicrotask(() => { queued = false; const frames = out; out = []; post("transport.send", { connection, frames }); });
     };
     const ack = (s) => send('{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"a' + s + '"}}');
-    window.cmuxAcpmuxTransport = { receive(event) {
+    window.cmuxAgentTransport = { receive(event) {
       for (const text of event.frames || []) {
         const m = JSON.parse(text);
         if (m.params && m.params.s !== undefined) ack(m.params.s);

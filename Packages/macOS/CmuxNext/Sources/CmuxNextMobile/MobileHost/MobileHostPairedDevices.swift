@@ -184,15 +184,14 @@ public struct MobileHostPairedDevices: Sendable, Equatable, Codable {
         devices.removeAll { $0.id == id && $0.transport == transport }
     }
 
-    /// The acpmux pairing name of phone `id`'s own credential (acpmux role `phone`): what
+    /// The pairing name of phone `id`'s own credential (role `phone`): what
     /// Settings > Devices joins the phone's row to for its Full-access setting
     /// (`DeviceDirectory.phoneRecordName`, kept equal by a test). The rule is Rust's
     /// (`cmux-mobile-host-core` `record_name`, ``MobileHostRules``).
-    public static func acpmuxRecordName(_ id: String) -> String {
+    public static func recordName(_ id: String) -> String {
         MobileHostRules.ask("record_name", ["id": id])?["name"] as? String ?? "phone-"
     }
 
-    /// The approvers acpmux gets (`_acpmux/approvers_set`).
     /// The pairing of `phone`, a phone of the account, if it is paired here (by its link id).
     public var hostdDevices: [MobileHostPairedDevice] { devices.filter { $0.transport == .hostd } }
 

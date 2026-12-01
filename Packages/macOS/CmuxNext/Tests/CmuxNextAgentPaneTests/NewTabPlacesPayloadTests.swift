@@ -36,7 +36,7 @@ struct NewTabPlacesPayloadTests {
 
     /// The event's `detail` object, parsed from the script the refresh sent.
     private static func detail(_ script: String) throws -> [String: Any] {
-        let prefix = "window.dispatchEvent(new CustomEvent('acpmux-newtab-places', {detail: "
+        let prefix = "window.dispatchEvent(new CustomEvent('cmux-agent-newtab-places', {detail: "
         #expect(script.hasPrefix(prefix))
         let json = script.dropFirst(prefix.count).dropLast("}))".count)
         return try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])

@@ -40,7 +40,7 @@ extension AgentPaneView {
             .reduce(into: [:]) { $0[$1.key] = $1.value }
         _ = try await callPageScript(
             """
-            const fn = globalThis.cmuxAcpmuxActions?.[action];
+            const fn = globalThis.cmuxAgentActions?.[action];
             if (typeof fn !== "function") throw new Error('missing action');
             const result = await fn(payload);
             if (result === false) throw new Error('refused');

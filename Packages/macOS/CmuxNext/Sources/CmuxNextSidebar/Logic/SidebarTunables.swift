@@ -117,8 +117,8 @@ public nonisolated enum SidebarTunables {
     /// Rows show their agent sessions' acpmux lane state (`SidebarLaneStatus`): working, waiting
     /// on you, failed, idle, even when no turn state reached the row. Off by default (Lawrence 2026-10-21).
     public static let laneStatus = Tunable<Bool>.toggle(
-        "sidebar.laneStatus", .sidebar, "Rows show acpmux lane status",
-        help: "A workspace row's status mark also follows the acpmux lane of each agent chat in it on this Mac: waiting on you or failed wins, then working, then the row's own status.",
+        "sidebar.laneStatus", .sidebar, "Rows show agent lane status",
+        help: "A workspace row's status mark also follows the lane of each agent chat in it on this Mac: waiting on you or failed wins, then working, then the row's own status.",
         default: false, code: "SidebarTunables.laneStatus")
 
     /// A row's accessibility label names the state of its most urgent agent chat with the Priority
@@ -183,7 +183,7 @@ public nonisolated enum SidebarTunables {
     /// How a remote machine's group shows its free RAM, cores busy and free disk (`RemoteMachinesSidebar`).
     public static let remoteMachineResources = Tunable<RemoteMachineResourcesStyle>.choice(
         "sidebar.remoteMachines.resources", .sidebar, "Remote machines' room",
-        help: "How a machine's group shows its free RAM, cores busy and free disk, from the reading acpmux takes every minute.",
+        help: "How a machine's group shows its free RAM, cores busy and free disk, from the reading the agent service takes every minute.",
         default: .row, code: "SidebarTunables.remoteMachineResources")
 
     /// Leo 2026-10-21 (item D, multi-view): a press on a workspace row selects nothing; the click

@@ -20,7 +20,7 @@ struct AgentPaneAttachmentViewReplayTests {
         try Data("<html></html>".utf8).write(to: file)
         let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .bundled(file)))
         let page = try #require(JSContext())
-        page.evaluateScript("var window = { attachmentView: 'inline', cmuxAcpmuxComposer(value) { this.attachmentView = value.attachmentView; } };")
+        page.evaluateScript("var window = { attachmentView: 'inline', cmuxAgentComposer(value) { this.attachmentView = value.attachmentView; } };")
         view.evaluateScript = { page.evaluateScript($0) }
         var persisted = AgentPaneComposerSetting.fallback
         persisted.attachmentView = .strip

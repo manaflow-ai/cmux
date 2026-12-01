@@ -9,13 +9,12 @@ public nonisolated struct ServerHandshake: Sendable, Equatable {
     public var host: ServerHost
     /// The server's build (a commit), nil when it does not say.
     public var build: String?
-    /// The wire protocol version, nil when the server does not report one (acpmux today).
+    /// The wire protocol version, nil when the server does not report one.
     public var protocolVersion: Int?
-    /// The capabilities it advertises; nil when it advertises none (acpmux today), so only a
+    /// The capabilities it advertises; nil when it advertises none, so only a
     /// build difference can tell it is older.
     public var capabilities: Set<String>?
-    /// Whether a restart keeps the server's running work: cmux-tui keeps every terminal; acpmux
-    /// keeps its agents only when it runs them under agent hosts.
+    /// Whether a restart keeps the server's running work: cmux-tui keeps every terminal.
     public var keepsWorkAcrossRestart: Bool
     /// The server's release version for display ("0.67.0"), nil when it does not say. Display
     /// only: behavior never compares versions.

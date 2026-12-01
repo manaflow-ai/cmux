@@ -208,7 +208,7 @@ extension AgentPaneWakeState {
     @MainActor static func read(_ view: AgentPaneView, limit: Duration, ask: String) async -> AgentPaneWakeState? {
         await agentPaneFirst(within: limit) { [weak view] in
             guard let view else { return nil }
-            let script = "const read = window.cmuxAcpmuxActions?.['pane.wakeState']; return read ? await read(\(ask)) : null;"
+            let script = "const read = window.cmuxAgentActions?.['pane.wakeState']; return read ? await read(\(ask)) : null;"
             let value = try? await view.callPageScript(script)
             return AgentPaneWakeState(page: value)
         }

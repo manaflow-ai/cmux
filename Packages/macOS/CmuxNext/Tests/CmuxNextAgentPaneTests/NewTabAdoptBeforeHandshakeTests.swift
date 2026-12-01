@@ -50,7 +50,7 @@ struct NewTabAdoptBeforeHandshakeTests {
         private(set) var adopts: [Adopt] = []
 
         func note(_ script: String, handshake: Bool) {
-            guard script.contains("acpmux-newtab-adopt") else { return }
+            guard script.contains("cmux-agent-newtab-adopt") else { return }
             adopts.append(Adopt(script: script, afterHandshake: handshake))
         }
     }

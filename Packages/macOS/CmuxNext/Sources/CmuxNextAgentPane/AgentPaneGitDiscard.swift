@@ -127,7 +127,7 @@ public nonisolated struct AgentPaneGitDiscard: Equatable, Sendable {
         case .refused(let message): return .refused(message)
         case .folder(let folder):
             let top = await AgentPaneGitProcess.output(["-C", folder, "rev-parse", "--show-toplevel"], timeout: timeout)
-            guard top.status == 0, let repository = AcpmuxPathPolicy.canonical(top.text.trimmingCharacters(in: .newlines)) else {
+            guard top.status == 0, let repository = AgentPanePathPolicy.canonical(top.text.trimmingCharacters(in: .newlines)) else {
                 return .refused(top.message)
             }
             return .folder(repository)

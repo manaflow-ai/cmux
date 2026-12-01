@@ -1,8 +1,8 @@
 import Foundation
 
-/// The folders a pane's frames may name (``AcpmuxPathPolicy``) and where a new chat starts.
+/// The folders a pane's frames may name (``AgentPanePathPolicy``) and where a new chat starts.
 extension AgentPaneModel {
-    /// The host's own roots for ``AcpmuxPathPolicy``: the workspace's local tab folders, the
+    /// The host's own roots for ``AgentPanePathPolicy``: the workspace's local tab folders, the
     /// handshake's cwd and the new tab page's cwd.
     func roots() -> [String] {
         var roots = (chosenFolder.map { [$0] } ?? []) + (workspaceRoots?() ?? [])
@@ -91,7 +91,7 @@ extension AgentPaneModel {
         guard let value = reply["value"] as? [String: Any], value["status"] as? String == "ok",
               let cwd = value["cwd"] as? String else { return reply }
         // The reply to the person's click waits for it.
-        let canonical = await Task.detached(priority: .userInitiated) { AcpmuxPathPolicy.canonical(cwd) }.value
+        let canonical = await Task.detached(priority: .userInitiated) { AgentPanePathPolicy.canonical(cwd) }.value
         guard pick == pickSequence else { return reply }
         let allowed = roots() + addedRoots
         // An agent-home pick replaces an earlier project: it gives no terminal folder (``folderForOtherTabs(_:)``).
@@ -112,7 +112,7 @@ extension AgentPaneModel {
             _ = beginPick()
             let homeFolder = homeFolder
             let (picked, home) = await Task.detached(priority: .userInitiated) {
-                (AcpmuxPathPolicy.canonical(folder), homeFolder.flatMap(AcpmuxPathPolicy.canonical))
+                (AgentPanePathPolicy.canonical(folder), homeFolder.flatMap(AgentPanePathPolicy.canonical))
             }.value
             if let picked, !AgentHome.isHomeOrAbove(picked, home: home) {
                 grant(picked)
@@ -174,11 +174,11 @@ extension AgentPaneModel {
     func pick(_ path: String) async -> String {
         let homeFolder = homeFolder
         let (picked, home) = await Task.detached {
-            (AcpmuxPathPolicy.canonical(path).flatMap { AcpmuxPathPolicy.isDirectory($0) ? $0 : nil },
-             homeFolder.flatMap(AcpmuxPathPolicy.canonical))
+            (AgentPanePathPolicy.canonical(path).flatMap { AgentPanePathPolicy.isDirectory($0) ? $0 : nil },
+             homeFolder.flatMap(AgentPanePathPolicy.canonical))
         }.value
         guard let picked, picked != "/" else { return path }
-        if let home, AcpmuxPathPolicy.contains(root: picked, path: home) { return path }
+        if let home, AgentPanePathPolicy.contains(root: picked, path: home) { return path }
         grant(picked)
         return path
     }

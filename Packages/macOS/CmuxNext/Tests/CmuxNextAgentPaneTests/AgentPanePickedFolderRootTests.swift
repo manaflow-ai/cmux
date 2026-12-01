@@ -20,18 +20,18 @@ struct AgentPanePickedFolderRootTests {
             .appendingPathComponent("hq2569-\(UUID().uuidString)")
         let folder = base.appendingPathComponent("parity-demo").path
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-        return (AcpmuxPathPolicy.canonical(folder) ?? folder, { try? FileManager.default.removeItem(at: base) })
+        return (AgentPanePathPolicy.canonical(folder) ?? folder, { try? FileManager.default.removeItem(at: base) })
     }
 
     /// Whether the chat's start in `folder` passes the relay's folder check now
     /// (AgentPaneTransport.checkPathsInScope), and the gesture-only roots it would spend.
     private func startPasses(_ model: AgentPaneModel, in folder: String) async -> (passes: Bool, needsGesture: Bool) {
         let transport = model.transport
-        let scope = AcpmuxPathPolicy.Scope(roots: transport.roots(), gestureRoots: transport.gestureRoots(),
+        let scope = AgentPanePathPolicy.Scope(roots: transport.roots(), gestureRoots: transport.gestureRoots(),
                                            fillCwd: transport.primaryRoot(), agentHome: transport.agentHome(),
                                            home: transport.homeFolder, granted: transport.addedRoots)
         let start = #"{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"\#(folder)","mcpServers":[]}}"#
-        if case .success(let checked) = await AcpmuxPathPolicy.check(start, scope: scope) {
+        if case .success(let checked) = await AgentPanePathPolicy.check(start, scope: scope) {
             return (true, !checked.gestureRootsUsed.isEmpty)
         }
         return (false, false)

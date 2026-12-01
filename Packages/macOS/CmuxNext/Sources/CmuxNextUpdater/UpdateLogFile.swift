@@ -38,7 +38,7 @@ nonisolated public struct UpdateLogFile: Sendable {
     }
 
     /// `swift test` runs Swift Testing in `swiftpm-testing-helper` and XCTest in `xctest`; an app
-    /// test host has the XCTest variables (as `AcpmuxEnvironment.isTestProcess`).
+    /// test host has the XCTest variables.
     static func isTestProcess(name: String, environment: [String: String]) -> Bool {
         ["swiftpm-testing-helper", "xctest"].contains(name)
             || ["XCTestConfigurationFilePath", "XCTestBundlePath", "XCTestSessionIdentifier"].contains { environment[$0] != nil }

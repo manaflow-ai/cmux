@@ -67,7 +67,7 @@ extension AgentTabStore {
                 throw AgentTabRefusal(message: RefusalStrings.agentTabsDisconnected)
             }
             // The same New Tab page shows (its terminal and browser choices act in this pane); its
-            // chat starts on that machine at the first send (``RemoteAcpmuxWire``). A prewarmed
+            // chat starts on that machine at the first send. A prewarmed
             // spare is connected to this Mac's acpmux, so it is never adopted here.
             if let spare, recycle?(spare) != true { retirer.retire(spare) }
             seed = remoteChild ? nil : (seed ?? AgentPaneSeedSource(AgentPaneSeed(cwd: newTab?.page.cwd)))
@@ -132,7 +132,7 @@ extension AgentTabStore {
     /// (`app_agent_open` with `host: "cmux16"` said only "see the app log", 2026-10-20). This
     /// Mac's host never opens in a pane of another machine (`daemonIsLocal` false) either.
     static func hostRefusal(_ host: String?, localHost: String?, chiefHost: String?, daemonIsLocal: Bool) -> String? {
-        guard let host, host != chiefHost, !(daemonIsLocal && host.hasPrefix(ChiefHomeAcpmux.hostPrefix)) else { return nil }
+        guard let host, host != chiefHost, !(daemonIsLocal && host.hasPrefix(ChiefTabHost.hostPrefix)) else { return nil }
         if host == localHost { return daemonIsLocal ? nil : RefusalStrings.agentTabMachineMismatch }
         return RefusalStrings.agentTabRunsOnHost(host)
     }

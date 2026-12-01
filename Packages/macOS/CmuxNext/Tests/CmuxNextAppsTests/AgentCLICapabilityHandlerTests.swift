@@ -172,9 +172,9 @@ struct AgentCLICapabilityHandlerTests {
          "latest": latest, "latestCheckedAt": 456, "outdated": false, "auth": .string(auth), "checkedAt": 123]
     }
 
-    private func snapshot(_ rows: [AppJSON]) throws -> AcpmuxHarnessInventory {
+    private func snapshot(_ rows: [AppJSON]) throws -> AgentHarnessInventory {
         let value: AppJSON = ["view": "inventory", "cached": true, "harnesses": .array(rows)]
-        return try JSONDecoder().decode(AcpmuxHarnessInventory.self, from: JSONEncoder().encode(value))
+        return try JSONDecoder().decode(AgentHarnessInventory.self, from: JSONEncoder().encode(value))
     }
 
     @MainActor private final class Routes {

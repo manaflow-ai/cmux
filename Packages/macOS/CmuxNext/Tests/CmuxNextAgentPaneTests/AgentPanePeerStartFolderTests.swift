@@ -43,16 +43,16 @@ struct AgentPanePeerStartFolderTests {
         let folder = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
             .appendingPathComponent("\(name)-\(UUID().uuidString)").path
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-        return try #require(AcpmuxPathPolicy.canonical(folder))
+        return try #require(AgentPanePathPolicy.canonical(folder))
     }
 
     @Test func aFolderOnlyThePeerHasGoesAsNamed() throws {
         let root = try Self.macFolder("peer-start-root")
         defer { try? FileManager.default.removeItem(atPath: root) }
-        let scope = AcpmuxPathPolicy.Scope(roots: [root], fillCwd: root, workspaceID: "0f8a2c1e-5b3d-4e6f-9a7b-1c2d3e4f5a6b")
+        let scope = AgentPanePathPolicy.Scope(roots: [root], fillCwd: root, workspaceID: "0f8a2c1e-5b3d-4e6f-9a7b-1c2d3e4f5a6b")
         // `/tmp` is a link on this Mac, and the peer's own `/tmp` is not this Mac's: no rewrite.
-        for cwd in [Self.peerOnly, "/tmp", "/srv/a b/ü", "/" + String(repeating: "x", count: AcpmuxPathPolicy.peerFolderMaxBytes - 1)] {
-            guard case .success(let checked) = AcpmuxPathPolicy.checkNow(try Self.start(cwd: cwd), scope: scope) else {
+        for cwd in [Self.peerOnly, "/tmp", "/srv/a b/ü", "/" + String(repeating: "x", count: AgentPanePathPolicy.peerFolderMaxBytes - 1)] {
+            guard case .success(let checked) = AgentPanePathPolicy.checkNow(try Self.start(cwd: cwd), scope: scope) else {
                 Issue.record("the start on another machine was refused: \(cwd.prefix(60))")
                 continue
             }
@@ -65,7 +65,7 @@ struct AgentPanePeerStartFolderTests {
         }
         // The same folder for a chat on this Mac is still refused (not on this disk).
         for peer in [nil, ""] as [String?] {
-            guard case .failure(let refusal) = AcpmuxPathPolicy.checkNow(try Self.start(cwd: Self.peerOnly, peer: peer), scope: scope) else {
+            guard case .failure(let refusal) = AgentPanePathPolicy.checkNow(try Self.start(cwd: Self.peerOnly, peer: peer), scope: scope) else {
                 Issue.record("a local start in a folder this Mac lacks passed")
                 continue
             }
@@ -80,17 +80,17 @@ struct AgentPanePeerStartFolderTests {
             try? FileManager.default.removeItem(atPath: root)
             try? FileManager.default.removeItem(atPath: outside)
         }
-        let scope = AcpmuxPathPolicy.Scope(roots: [root], gestureRoots: [outside])
+        let scope = AgentPanePathPolicy.Scope(roots: [root], gestureRoots: [outside])
         // A start on the peer: no refusal that would have a click add this Mac's folder as a root,
         // and no gesture root of this Mac's spent.
-        guard case .success(let checked) = AcpmuxPathPolicy.checkNow(try Self.start(cwd: outside), scope: scope) else {
+        guard case .success(let checked) = AgentPanePathPolicy.checkNow(try Self.start(cwd: outside), scope: scope) else {
             Issue.record("the start on another machine was refused")
             return
         }
         #expect(checked.gestureRootsUsed.isEmpty)
         #expect(Self.params(checked.text)?["cwd"] as? String == outside)
         // On this Mac it stays a folder the person picks (a gesture root).
-        guard case .success(let local) = AcpmuxPathPolicy.checkNow(try Self.start(cwd: outside, peer: nil), scope: scope) else {
+        guard case .success(let local) = AgentPanePathPolicy.checkNow(try Self.start(cwd: outside, peer: nil), scope: scope) else {
             Issue.record("refused")
             return
         }
@@ -98,12 +98,12 @@ struct AgentPanePeerStartFolderTests {
     }
 
     @Test func aPeerFolderMustBeOneAbsolutePath() throws {
-        let scope = AcpmuxPathPolicy.Scope(roots: [])
+        let scope = AgentPanePathPolicy.Scope(roots: [])
         let refused: [Any] = ["", "relative/dir", "~/src", "./x", "/a\u{0}b",
-                              "/" + String(repeating: "x", count: AcpmuxPathPolicy.peerFolderMaxBytes),
+                              "/" + String(repeating: "x", count: AgentPanePathPolicy.peerFolderMaxBytes),
                               NSNull(), 1, true, ["/a"], ["path": "/a"]]
         for cwd in refused {
-            guard case .failure(let refusal) = AcpmuxPathPolicy.checkNow(try Self.start(cwd: cwd), scope: scope) else {
+            guard case .failure(let refusal) = AgentPanePathPolicy.checkNow(try Self.start(cwd: cwd), scope: scope) else {
                 Issue.record("passed: \(String(describing: cwd).prefix(60))")
                 continue
             }
@@ -112,7 +112,7 @@ struct AgentPanePeerStartFolderTests {
         }
         // Only the start's own folder is the peer's: a folder anywhere else in it is still this Mac's.
         let server: [String: Any] = ["name": "x", "command": "/bin/echo", "args": [], "env": [], "cwd": Self.peerOnly]
-        guard case .failure(let nested) = AcpmuxPathPolicy.checkNow(try Self.start(cwd: Self.peerOnly, extra: ["mcpServers": [server]]),
+        guard case .failure(let nested) = AgentPanePathPolicy.checkNow(try Self.start(cwd: Self.peerOnly, extra: ["mcpServers": [server]]),
                                                                     scope: scope) else {
             Issue.record("a nested folder skipped this Mac's check")
             return
@@ -121,9 +121,9 @@ struct AgentPanePeerStartFolderTests {
     }
 
     @Test func peerTrustChecksOnlyShapeAndLocalTrustStillCanonicalizes() throws {
-        let scope = AcpmuxPathPolicy.Scope(roots: [])
+        let scope = AgentPanePathPolicy.Scope(roots: [])
         let peer = try Self.trust(cwd: Self.peerOnly)
-        guard case .success(let checked) = AcpmuxPathPolicy.checkNow(peer, scope: scope) else {
+        guard case .success(let checked) = AgentPanePathPolicy.checkNow(peer, scope: scope) else {
             Issue.record("a valid peer trust folder was refused")
             return
         }
@@ -131,8 +131,8 @@ struct AgentPanePeerStartFolderTests {
         #expect(Self.params(checked.text)?["peer"] as? String == "devbox")
 
         for cwd in ["", "relative/project", "~/project", "/a\u{0}b",
-                    "/" + String(repeating: "x", count: AcpmuxPathPolicy.peerFolderMaxBytes)] {
-            guard case .failure(let refusal) = AcpmuxPathPolicy.checkNow(try Self.trust(cwd: cwd), scope: scope) else {
+                    "/" + String(repeating: "x", count: AgentPanePathPolicy.peerFolderMaxBytes)] {
+            guard case .failure(let refusal) = AgentPanePathPolicy.checkNow(try Self.trust(cwd: cwd), scope: scope) else {
                 Issue.record("malformed peer trust cwd passed: \(cwd.prefix(30))")
                 continue
             }
@@ -141,8 +141,8 @@ struct AgentPanePeerStartFolderTests {
 
         let localFolder = try Self.macFolder("trust-local")
         defer { try? FileManager.default.removeItem(atPath: localFolder) }
-        guard case .success(let local) = AcpmuxPathPolicy.checkNow(try Self.trust(cwd: localFolder, peer: nil),
-                                                                    scope: AcpmuxPathPolicy.Scope(roots: [localFolder])) else {
+        guard case .success(let local) = AgentPanePathPolicy.checkNow(try Self.trust(cwd: localFolder, peer: nil),
+                                                                    scope: AgentPanePathPolicy.Scope(roots: [localFolder])) else {
             Issue.record("a local trust folder was refused")
             return
         }

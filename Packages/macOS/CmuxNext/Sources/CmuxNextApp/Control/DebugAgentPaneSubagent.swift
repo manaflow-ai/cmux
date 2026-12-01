@@ -17,7 +17,7 @@ enum DebugAgentPaneSubagent {
     static let fixtureMax = 8
 
     /// The page's session, as `chat_state` reports it.
-    static let pageSessionScript = "return window.cmuxAcpmuxDebug?.chatState?.()?.sessionId ?? null;"
+    static let pageSessionScript = "return window.cmuxAgentDebug?.chatState?.()?.sessionId ?? null;"
 
     /// The id of the fixture's subagent at `index` (from 1); nil past the fixture's.
     static func fixtureAgent(_ index: Int) -> String? {

@@ -280,8 +280,8 @@ extension AgentPaneGitPullRequest {
             let requestedTop = await AgentPaneGitProcess.output(["-C", requestedFolder, "rev-parse", "--show-toplevel"], timeout: localTimeout)
             let sessionTop = await AgentPaneGitProcess.output(["-C", sessionFolder.cwd, "rev-parse", "--show-toplevel"], timeout: localTimeout)
             guard requestedTop.status == 0, sessionTop.status == 0,
-                  let requestedRoot = AcpmuxPathPolicy.canonical(requestedTop.text.trimmingCharacters(in: .whitespacesAndNewlines)),
-                  let sessionRoot = AcpmuxPathPolicy.canonical(sessionTop.text.trimmingCharacters(in: .whitespacesAndNewlines)),
+                  let requestedRoot = AgentPanePathPolicy.canonical(requestedTop.text.trimmingCharacters(in: .whitespacesAndNewlines)),
+                  let sessionRoot = AgentPanePathPolicy.canonical(sessionTop.text.trimmingCharacters(in: .whitespacesAndNewlines)),
                   requestedRoot == sessionRoot else {
                 return AgentPaneReply.failure(code: "git.failed", message: sessionRepositoryMessage)
             }

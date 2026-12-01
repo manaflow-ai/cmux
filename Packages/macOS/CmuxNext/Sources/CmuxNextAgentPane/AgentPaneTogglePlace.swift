@@ -33,7 +33,7 @@ public final class AgentPaneTogglePlace {
     /// message); nil when the page does not answer by `deadline`.
     public func togglePlacePrompts(by deadline: ContinuousClock.Instant) async -> (prompts: [String], at: Int?)? {
         let read: TogglePlaceRead? = await Self.answer(by: deadline) { [weak pane = self.pane] in
-            let body = "return window.cmuxAcpmuxBridge?.togglePlace?.() ?? null;"
+            let body = "return window.cmuxAgentBridge?.togglePlace?.() ?? null;"
             guard let reply = try? await pane?.callPageScript(body) as? [String: Any],
                   let prompts = reply["prompts"] as? [String] else { return nil }
             return TogglePlaceRead(prompts: prompts, at: (reply["at"] as? NSNumber)?.intValue)
@@ -50,7 +50,7 @@ public final class AgentPaneTogglePlace {
         guard left > .zero else { return false }
         let until = (Date().timeIntervalSince1970 + Self.seconds(left)) * 1000
         return await Self.answer(by: deadline) { [weak pane = self.pane] in
-            let body = "return window.cmuxAcpmuxBridge?.placeToggle?.(at, until) ?? false;"
+            let body = "return window.cmuxAgentBridge?.placeToggle?.(at, until) ?? false;"
             let at: Any = index.map { NSNumber(value: $0) } ?? NSNull()
             return (try? await pane?.callPageScript(body, arguments: ["at": at, "until": until])) as? Bool
         } ?? false

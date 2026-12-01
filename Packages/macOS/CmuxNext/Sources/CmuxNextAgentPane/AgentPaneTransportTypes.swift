@@ -12,7 +12,7 @@ public nonisolated enum AgentPaneTransportError: String, Error, Equatable, Senda
     case invalidFrame = "transport.invalid_frame"
     case frameTooLarge = "transport.frame_too_large"
     case firstFrameNotInitialize = "transport.first_frame"
-    /// The method is not on ``AcpmuxPaneMethods``.
+    /// The method is not one the pane may send.
     case methodRefused = "transport.method_refused"
     /// `transport.gesture` params break the intent contract (``AgentPaneGestureIntent``), a
     /// redeeming frame carries other `_meta` (R1), or a method other than set_mode and
@@ -39,7 +39,7 @@ public nonisolated enum AgentPaneTransportError: String, Error, Equatable, Senda
     case mcpServersRefused = "transport.mcp_servers_refused"
     /// A `cwd` or `path` param that is not an absolute existing path (a `cwd` must be a directory).
     case pathInvalid = "transport.path_invalid"
-    /// A `cwd` or `path` param outside the pane's workspace roots (``AcpmuxPathPolicy``).
+    /// A `cwd` or `path` param outside the pane's workspace roots (``AgentPanePathPolicy``).
     case pathOutsideRoots = "transport.path_outside_roots"
     /// A kill or permission answer for a session this pane did not start and does not show.
     case sessionNotInPane = "transport.session_not_in_pane"

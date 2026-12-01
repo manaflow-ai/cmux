@@ -18,7 +18,7 @@ public struct DiffHunkSummarizer: Sendable {
 }
 
 /// `cmux.diff.summary {path, patch}` → `{text, key, cached}` and `cmux.diff.summaryCheck {}` →
-/// `{ready: true, harness}` or `{ready: false, reason}` (`cmux.diff.no_acpmux` while no writer is
+/// `{ready: true, harness}` or `{ready: false, reason}` (`cmux.diff.no_agent` while no writer is
 /// connected). This only relays; the page asks only for hunks on screen.
 extension DiffPageProvider {
     static let summaryOp = "cmux.diff.summary"
@@ -30,8 +30,8 @@ extension DiffPageProvider {
     func summariesCall(_ op: String, params: JSONValue) async throws -> JSONValue? {
         guard op == Self.summaryOp || op == Self.summaryCheckOp else { return nil }
         guard let summarizer = summarizer() else {
-            if op == Self.summaryCheckOp { return ["ready": false, "reason": "cmux.diff.no_acpmux"] }
-            throw PageError(code: "cmux.diff.no_acpmux", message: "No agent can write summaries here")
+            if op == Self.summaryCheckOp { return ["ready": false, "reason": "cmux.diff.no_agent"] }
+            throw PageError(code: "cmux.diff.no_agent", message: "No agent can write summaries here")
         }
         if op == Self.summaryCheckOp {
             do {

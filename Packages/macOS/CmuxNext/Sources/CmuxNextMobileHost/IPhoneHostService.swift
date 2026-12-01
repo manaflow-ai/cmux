@@ -38,7 +38,7 @@ public final class IPhoneHostService {
         }
     }
 
-    /// What the service needs from the app; ``wire(auth:daemon:acpmuxHost:settings:bundleID:computerName:processEnvironment:)`` sets it.
+    /// What the service needs from the app; ``wire(auth:daemon:agentTabHost:chief:surfaceHosts:cloudLinks:siteData:settings:bundleID:computerName:processEnvironment:)`` sets it.
     struct Dependencies {
         /// The bundled hostd (`Contents/Resources/bin/cmux-mobile-host`), nil when this build has none.
         var executable: URL?

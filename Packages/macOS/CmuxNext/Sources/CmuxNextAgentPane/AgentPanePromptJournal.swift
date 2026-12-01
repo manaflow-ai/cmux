@@ -20,7 +20,7 @@ import CmuxNextCompat
 ///   prompt of any size or a burst of prompts cannot disappear during a restart.
 ///
 /// The host sends again only what it recorded from a frame the page rules let through; the page
-/// can never set `resend` itself (``AcpmuxPaneMethods/knownParams``). The pane's Retry sends a
+/// can never set `resend` itself (the policy crate's known params). The pane's Retry sends a
 /// prompt again under its promptId: the relay marks that a resend when it sent the id to the same
 /// daemon before in this run (``sendsAgain(daemon:promptId:)``). Chats on another machine are
 /// not kept (their daemon is not this Mac's). The file is read once and written in order, never

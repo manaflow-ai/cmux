@@ -36,8 +36,8 @@ struct AgentPaneProjectInstructionsTests {
             ]))
         }
 
-        var openedPaths: [String] { opened.map { AcpmuxPathPolicy.canonical($0.0) ?? $0.0 } }
-        func canonical(_ name: String) -> String { (AcpmuxPathPolicy.canonical(folder) ?? folder) + "/" + name }
+        var openedPaths: [String] { opened.map { AgentPanePathPolicy.canonical($0.0) ?? $0.0 } }
+        func canonical(_ name: String) -> String { (AgentPanePathPolicy.canonical(folder) ?? folder) + "/" + name }
     }
 
     private static func errorCode(_ reply: [String: Any]) -> String? {

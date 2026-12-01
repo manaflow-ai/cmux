@@ -57,7 +57,7 @@ public final class DeviceDirectory {
     public static let pairedPrefix = "paired:"
 
     /// The acpmux pairing name of a phone paired with this Mac (acpmux role `phone`). The app's
-    /// iPhone host issues the phone's credential under it (`MobileHostPairedDevices.acpmuxRecordName`,
+    /// iPhone host issues the phone's credential under it (`MobileHostPairedDevices.recordName`,
     /// kept equal by a test), so a phone row joins that record for its Full-access setting.
     public static func phoneRecordName(_ phoneID: String) -> String {
         "phone-" + String(phoneID.lowercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }.prefix(74))

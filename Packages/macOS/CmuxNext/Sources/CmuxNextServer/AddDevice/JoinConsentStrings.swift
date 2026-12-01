@@ -94,8 +94,8 @@ public nonisolated struct JoinConsentStrings {
     static var confirmCancelled: String {
         s("devices.join.confirmCancelled", "Still off: Touch ID or your login password was cancelled, so this Mac could not confirm it was you.")
     }
-    static func acpmuxRefused(_ said: String) -> String {
-        String(format: s("devices.join.acpmuxRefused", "cmux's background service did not take it: %@"), said)
+    static func serviceRefused(_ said: String) -> String {
+        String(format: s("devices.join.serviceRefused", "cmux's background service did not take it: %@"), said)
     }
     static var busy: String { s("devices.join.busy", "Still saving the last change. Try again in a moment.") }
     static var revokeAll: String { s("devices.join.revokeAllSurfaces", "Turn All Off") }

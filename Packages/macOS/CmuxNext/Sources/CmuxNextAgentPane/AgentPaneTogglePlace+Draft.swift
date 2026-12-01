@@ -14,20 +14,20 @@ extension AgentPaneTogglePlace {
     /// cannot, or the page does not answer by `deadline`.
     public func toggleDraft(by deadline: ContinuousClock.Instant) async -> String? {
         await Self.answer(by: deadline) { [weak pane = self.pane] in
-            (try? await pane?.callPageScript("return window.cmuxAcpmuxBridge?.toggleDraft?.() ?? null;")) as? String
+            (try? await pane?.callPageScript("return window.cmuxAgentBridge?.toggleDraft?.() ?? null;")) as? String
         }
     }
 
     /// Empties the composer if it still holds exactly `text`; false when it does not, or the page
     /// does not answer by `deadline`.
     public func toggleDraftTake(_ text: String, by deadline: ContinuousClock.Instant) async -> Bool {
-        await write("return window.cmuxAcpmuxBridge?.takeToggleDraft?.(text, until) ?? false;", text, by: deadline)
+        await write("return window.cmuxAgentBridge?.takeToggleDraft?.(text, until) ?? false;", text, by: deadline)
     }
 
     /// Puts `text` in an empty composer; false when it is not empty, or the page does not answer by
     /// `deadline`.
     public func toggleDraftPut(_ text: String, by deadline: ContinuousClock.Instant) async -> Bool {
-        await write("return window.cmuxAcpmuxBridge?.putToggleDraft?.(text, until) ?? false;", text, by: deadline)
+        await write("return window.cmuxAgentBridge?.putToggleDraft?.(text, until) ?? false;", text, by: deadline)
     }
 
     private func write(_ body: String, _ text: String, by deadline: ContinuousClock.Instant) async -> Bool {

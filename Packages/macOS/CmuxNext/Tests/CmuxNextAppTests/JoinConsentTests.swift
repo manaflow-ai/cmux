@@ -171,7 +171,7 @@ import Testing
             ("unavailable", { fake.confirm = .unavailable }, JoinConsentStrings.confirmUnavailable),
             ("not proven", { fake.person = false }, JoinConsentStrings.notProven),
             ("unsupported", { fake.capable = false }, JoinConsentStrings.unsupported),
-            ("acpmux's words", { fake.takes = false; fake.refusal = "machine.unlisted" }, JoinConsentStrings.acpmuxRefused("machine.unlisted")),
+            ("acpmux's words", { fake.takes = false; fake.refusal = "machine.unlisted" }, JoinConsentStrings.serviceRefused("machine.unlisted")),
             ("no words", { fake.takes = false }, JoinConsentStrings.onFailed),
         ]
         for (name, arrange, text) in cases {

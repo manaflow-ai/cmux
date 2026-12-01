@@ -15,7 +15,7 @@
 /// let inventory = try await connection.request(request, timeout: .seconds(15))
 /// ```
 public nonisolated struct MachineAgentInventoryRequest: DaemonRequest {
-    public typealias Response = AcpmuxHarnessInventory
+    public typealias Response = AgentHarnessInventory
     /// The cache-only native daemon command.
     public static let command = "agent-inventory"
     /// Separate negotiation prevents sending the fence to an unfenced legacy owner.

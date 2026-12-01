@@ -15,7 +15,7 @@ struct AgentHomeUnmadeWhyTests {
         let home = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
             .appendingPathComponent("cmux-walk-home.\(UUID().uuidString.prefix(8))").path
         try FileManager.default.createDirectory(atPath: home + "/Library/Application Support", withIntermediateDirectories: true)
-        return try #require(AcpmuxPathPolicy.canonical(home))
+        return try #require(AgentPanePathPolicy.canonical(home))
     }
 
     @Test func aFreshWalkHomeMakesTheFolder() throws {
@@ -59,9 +59,9 @@ struct AgentHomeUnmadeWhyTests {
         defer { try? FileManager.default.removeItem(atPath: home) }
         let agentHome = AgentHome(base: home + "/Library/Gone/cmux-next/agent-home")
         let frame = try AgentPaneStaleStartFolderTests.frame(["mcpServers": [Any]()])
-        let scope = AcpmuxPathPolicy.Scope(roots: [], fillCwd: nil, agentHome: AgentHomeFill(home: agentHome, workspace: "home"))
-        guard case .failure(let refusal) = AcpmuxPathPolicy.checkNow(frame, scope: scope) else { Issue.record("started"); return }
-        #expect(refusal.reason == AcpmuxPathPolicy.agentHomeUnmadeReason)
+        let scope = AgentPanePathPolicy.Scope(roots: [], fillCwd: nil, agentHome: AgentHomeFill(home: agentHome, workspace: "home"))
+        guard case .failure(let refusal) = AgentPanePathPolicy.checkNow(frame, scope: scope) else { Issue.record("started"); return }
+        #expect(refusal.reason == AgentPanePathPolicy.agentHomeUnmadeReason)
         #expect(refusal.detail == "agent-home not made: " + home + "/Library/Gone is missing, above the folders cmux makes")
     }
 }

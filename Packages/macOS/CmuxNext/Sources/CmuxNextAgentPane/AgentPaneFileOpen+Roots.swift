@@ -4,11 +4,11 @@ extension AgentPaneFileOpen {
     /// The file `path` names for the page's `file.open`, or why it is refused. The path comes from
     /// reply text and tool calls, so it is made canonical first (`realpath`: symlinks and `..`
     /// resolved) and must then be under one canonical root, by path components, the same rule as
-    /// the relay's frames (``AcpmuxPathPolicy``). A root of `/` counts as no root.
+    /// the relay's frames (``AgentPanePathPolicy``). A root of `/` counts as no root.
     static func resolve(_ path: String, roots: [String]) -> Result<URL, AgentPaneTransportError> {
-        guard let canonical = AcpmuxPathPolicy.canonical(path) else { return .failure(.pathInvalid) }
-        let canonicalRoots = roots.compactMap(AcpmuxPathPolicy.canonical).filter { $0 != "/" }
-        guard canonicalRoots.contains(where: { AcpmuxPathPolicy.contains(root: $0, path: canonical) }) else {
+        guard let canonical = AgentPanePathPolicy.canonical(path) else { return .failure(.pathInvalid) }
+        let canonicalRoots = roots.compactMap(AgentPanePathPolicy.canonical).filter { $0 != "/" }
+        guard canonicalRoots.contains(where: { AgentPanePathPolicy.contains(root: $0, path: canonical) }) else {
             return .failure(.pathOutsideRoots)
         }
         guard resolve(canonical) != nil else { return .failure(.pathInvalid) }
@@ -30,8 +30,8 @@ extension AgentPaneModel {
     /// folder, which would make every file a root.
     func sessionRoots() -> [String] {
         guard sessionId != nil, let folder = handshakeCwd,
-              let canonical = AcpmuxPathPolicy.canonical(folder), canonical != "/",
-              canonical != (AcpmuxPathPolicy.canonical(NSHomeDirectory()) ?? NSHomeDirectory()) else { return [] }
+              let canonical = AgentPanePathPolicy.canonical(folder), canonical != "/",
+              canonical != (AgentPanePathPolicy.canonical(NSHomeDirectory()) ?? NSHomeDirectory()) else { return [] }
         return [canonical]
     }
 

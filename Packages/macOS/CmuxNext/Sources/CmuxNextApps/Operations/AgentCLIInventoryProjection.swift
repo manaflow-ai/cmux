@@ -2,10 +2,10 @@ import CmuxNextDaemon
 
 /// Aggregates cached observations without inventing absence, accounts or update support.
 nonisolated struct AgentCLIInventoryProjection {
-    let snapshot: AcpmuxHarnessInventory
+    let snapshot: AgentHarnessInventory
 
     func value(machine: ResourceID) -> AppJSON {
-        let classified = snapshot.harnesses.compactMap { row -> (String, AcpmuxHarnessInventory.Harness)? in
+        let classified = snapshot.harnesses.compactMap { row -> (String, AgentHarnessInventory.Harness)? in
             guard let family = row.family, family != .unknown,
                   row.channel != .launcher, row.channel != .missing else { return nil }
             return (family.rawValue, row)

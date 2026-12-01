@@ -28,7 +28,7 @@ struct DebugAgentPaneScriptTests {
                                                             in: nil, contentWorld: .page) as? String
         let timed = try answer.map { try JSONDecoder().decode(Timed.self, from: Data($0.utf8)) }
         #expect(timed != nil, "the call did not answer: \(String(describing: answer))")
-        #expect(timed?.answer.contains("has no cmuxAcpmuxDebug.chatState") == true, "answer: \(String(describing: answer))")
+        #expect(timed?.answer.contains("has no cmuxAgentDebug.chatState") == true, "answer: \(String(describing: answer))")
         let took = timed.map { Duration.milliseconds($0.ms) }
         #expect(took.map { $0 < .seconds(7) } == true, "a page without the hook held the call \(String(describing: took)) on its own clock")
     }

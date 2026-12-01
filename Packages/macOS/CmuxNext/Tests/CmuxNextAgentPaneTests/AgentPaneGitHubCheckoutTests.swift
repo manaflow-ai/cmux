@@ -105,7 +105,7 @@ struct AgentPaneGitHubCheckoutTests {
         // The worktree is made of the clone, on the same click, under the page's key.
         #expect(rig.sent.calls.count == 1)
         #expect(rig.sent.calls.first?.0.operation == "git.worktree.create")
-        #expect(rig.sent.calls.first?.1 == AcpmuxPathPolicy.canonical(clone))
+        #expect(rig.sent.calls.first?.1 == AgentPanePathPolicy.canonical(clone))
         // Nothing half-made is left beside it.
         let owner = try FileManager.default.contentsOfDirectory(atPath: rig.root.appending(path: "acme").path)
         #expect(owner == ["api"])
@@ -150,11 +150,11 @@ struct AgentPaneGitHubCheckoutTests {
         let reply = await rig.model.respond(to: Self.request("acme/api", candidates: [other, mine + "/docs"]))
         #expect(reply["ok"] as? Bool == true, "\(reply)")
         let top = try #require(Self.value(reply)?["checkout"] as? String)
-        #expect(AcpmuxPathPolicy.canonical(top) == AcpmuxPathPolicy.canonical(mine))
+        #expect(AgentPanePathPolicy.canonical(top) == AgentPanePathPolicy.canonical(mine))
         #expect(Self.value(reply)?["cloned"] as? Bool == false)
         #expect(await rig.runs.clones == 0)
         #expect(!FileManager.default.fileExists(atPath: rig.root.path))
-        #expect(rig.sent.calls.first?.1 == AcpmuxPathPolicy.canonical(mine))
+        #expect(rig.sent.calls.first?.1 == AgentPanePathPolicy.canonical(mine))
     }
 
     @Test func theSecondPickFindsTheFirstPicksCloneAndTwoAtOnceShareOne() async throws {

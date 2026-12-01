@@ -41,7 +41,7 @@ final class DictationMicrophone {
 /// One agent pane's dictation. The session is made on first use and lives
 /// with the pane; between sessions nothing runs (no engine, tap, level
 /// stream, monitor or observer). Each change goes to the page as
-/// `cmuxAcpmuxBridge.dictation(update)`, which splices the text at the
+/// `cmuxAgentBridge.dictation(update)`, which splices the text at the
 /// composer's cursor.
 ///
 /// One microphone at a time: starting in one pane stops the other pane's
@@ -295,7 +295,7 @@ final class AgentPaneDictation {
     static func script(_ update: DictationUpdate) -> String? {
         guard let data = try? JSONSerialization.data(withJSONObject: payload(update)),
               let json = String(data: data, encoding: .utf8) else { return nil }
-        return "window.cmuxAcpmuxBridge?.dictation?.(\(json));"
+        return "window.cmuxAgentBridge?.dictation?.(\(json));"
     }
 
     /// The Privacy & Security pane for `permission`.

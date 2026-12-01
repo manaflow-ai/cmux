@@ -12,7 +12,7 @@ import Testing
 @Suite(.serialized)
 @MainActor
 struct AgentPanePendingAsksTests {
-    /// This app's main acpmux and a Chief home's own (`ChiefHomeAcpmux`, its own `ACPMUX_HOME`).
+    /// This app's main acpmux and a Chief home's own (`ChiefTabHost`, its own `ACPMUX_HOME`).
     static let mainSocket = "/tmp/acpmux-main.sock"
     static let chiefSocket = "/tmp/acpmux-chief.sock"
 

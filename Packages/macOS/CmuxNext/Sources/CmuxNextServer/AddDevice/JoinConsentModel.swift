@@ -294,7 +294,7 @@ public final class JoinConsentModel {
         }
         guard let written = await line.set(surface, granted: on, ticket: on ? ticket : nil) else {
             let said = line.readError
-            return refuse(said.map(JoinConsentStrings.acpmuxRefused) ?? failed, "machine_consent_set failed: \(said ?? "no answer, or the settings changed as it was sent")")
+            return refuse(said.map(JoinConsentStrings.serviceRefused) ?? failed, "machine_consent_set failed: \(said ?? "no answer, or the settings changed as it was sent")")
         }
         return (nil, written)
     }

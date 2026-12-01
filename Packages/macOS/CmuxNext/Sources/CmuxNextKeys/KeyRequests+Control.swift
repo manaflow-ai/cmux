@@ -108,7 +108,6 @@ extension KeyRequests {
         case "CLAUDE_CODE_SESSION_ID": return "Claude Code · \(short)"
         case "CODEX_SESSION_ID": return "Codex · \(short)"
         case "CMUX_SESSION_ID": return "cmux · \(short)"
-        case "ACPMUX_SESSION": return "acpmux · \(short)"
         default: return value.isEmpty ? text : value
         }
     }

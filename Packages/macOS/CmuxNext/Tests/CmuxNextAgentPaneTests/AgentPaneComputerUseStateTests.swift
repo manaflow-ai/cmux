@@ -39,9 +39,9 @@ struct AgentPaneComputerUseStateTests {
     /// Review of #48024 (WebKit skips setup): with `agent.pageHost` off, the default, a page hears the
     /// state only through the old host's script, the hook computerUseState.ts installs.
     @Test func theOldHostGetsTheStateThroughThePagesHook() {
-        #expect(AgentPaneComputerUse.oldHostScript(.needsSetup) == "window.cmuxAcpmuxComputerUseState?.(\"needs_setup\");")
-        #expect(AgentPaneComputerUse.oldHostScript(.ready) == "window.cmuxAcpmuxComputerUseState?.(\"ready\");")
-        #expect(AgentPaneComputerUse.oldHostScript(nil) == "window.cmuxAcpmuxComputerUseState?.(null);")
+        #expect(AgentPaneComputerUse.oldHostScript(.needsSetup) == "window.cmuxAgentComputerUseState?.(\"needs_setup\");")
+        #expect(AgentPaneComputerUse.oldHostScript(.ready) == "window.cmuxAgentComputerUseState?.(\"ready\");")
+        #expect(AgentPaneComputerUse.oldHostScript(nil) == "window.cmuxAgentComputerUseState?.(null);")
     }
 
     @Test func theFollowerKeepsTheLatestState() {
@@ -65,16 +65,16 @@ struct AgentPaneComputerUseStateTests {
         try #require(view.pageEvents == nil, "setup: not the pane's own WebKit host")
         var scripts: [String] = []
         view.evaluateScript = { scripts.append($0) }
-        let pushes = { scripts.filter { $0.hasPrefix("window.cmuxAcpmuxComputerUseState?.(") } }
+        let pushes = { scripts.filter { $0.hasPrefix("window.cmuxAgentComputerUseState?.(") } }
         follower.set(.needsSetup)
         #expect(pushes().isEmpty, "a page that never shook hands was told")
 
         _ = await AgentPaneBridge(view: view).reply(to: .ready)
         #expect(pushes() == [AgentPaneComputerUse.oldHostScript(.needsSetup)])
-        #expect(pushes().last == "window.cmuxAcpmuxComputerUseState?.(\"needs_setup\");")
+        #expect(pushes().last == "window.cmuxAgentComputerUseState?.(\"needs_setup\");")
 
         follower.set(.ready)
-        #expect(pushes().last == "window.cmuxAcpmuxComputerUseState?.(\"ready\");", "a change missed the page")
+        #expect(pushes().last == "window.cmuxAgentComputerUseState?.(\"ready\");", "a change missed the page")
         // A reloaded document shakes hands again and gets the state as it is now.
         _ = await AgentPaneBridge(view: view).reply(to: .ready)
         #expect(pushes().count == 3 && pushes().last == AgentPaneComputerUse.oldHostScript(.ready))

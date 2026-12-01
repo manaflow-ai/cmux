@@ -1,8 +1,8 @@
 public import Foundation
 import CmuxNextWakeups
 
-/// What the install check's canary chat found (the app runs it: the agent pane's
-/// `AcpmuxInstallCanary`, which this package does not link).
+/// What the install check's canary chat found (the app runs it; this package does not link the
+/// agent pane).
 nonisolated public enum InstallCanaryResult: Equatable, Sendable {
     case passed
     /// The hello was refused; the refusal as a chat would see it, and whether the daemon marked it

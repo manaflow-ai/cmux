@@ -1,6 +1,6 @@
 import Foundation
 
-/// `debug.agent_pane` page verbs: `fn(...args)` on the chat page's `window.cmuxAcpmuxDebug`.
+/// `debug.agent_pane` page verbs: `fn(...args)` on the chat page's `window.cmuxAgentDebug`.
 extension AgentPaneView {
     /// Long enough for a 5000-turn load seed and a waited fling of up to ~25 s.
     public nonisolated static let debugVerbDeadline: Duration = .seconds(60)
@@ -10,12 +10,12 @@ extension AgentPaneView {
     /// draws nothing yet (a chat restored behind its workspace), and that wait held the call to
     /// the 60 s deadline.
     public nonisolated static let debugVerbScript = """
-        let debug = window.cmuxAcpmuxDebug;
+        let debug = window.cmuxAgentDebug;
         for (const end = Date.now() + 5000; !debug && Date.now() < end;) {
             await new Promise((resolve) => setTimeout(resolve, 50));
-            debug = window.cmuxAcpmuxDebug;
+            debug = window.cmuxAgentDebug;
         }
-        if (!debug || typeof debug[fn] !== "function") return JSON.stringify({ error: "the page has no cmuxAcpmuxDebug." + fn });
+        if (!debug || typeof debug[fn] !== "function") return JSON.stringify({ error: "the page has no cmuxAgentDebug." + fn });
         return JSON.stringify((await debug[fn](...args)) ?? null);
         """
 

@@ -128,7 +128,7 @@ public final class AgentPaneStartFolders {
                 // Granted only when the pick is this Mac's own home folder, checked here again:
                 // never a fallback, and never a folder a symlink points at after the store's check.
                 let (picked, home) = await Task.detached {
-                    (AcpmuxPathPolicy.canonical(path), homeFolder.flatMap(AcpmuxPathPolicy.canonical))
+                    (AgentPanePathPolicy.canonical(path), homeFolder.flatMap(AgentPanePathPolicy.canonical))
                 }.value
                 guard let home, picked == home else { return AgentPaneModel.transportFailure(.pathInvalid) }
                 return await Self.answerHome(home, confirm: confirm, model: model)
@@ -139,8 +139,8 @@ public final class AgentPaneStartFolders {
         }
         // Compatibility only (a daemon without workspace-agent-start-v1). Remove with cx-6bf9.
         let (canonical, home) = await Task.detached {
-            (AcpmuxPathPolicy.canonical(path).flatMap { AcpmuxPathPolicy.isDirectory($0) ? $0 : nil },
-             homeFolder.flatMap(AcpmuxPathPolicy.canonical))
+            (AgentPanePathPolicy.canonical(path).flatMap { AgentPanePathPolicy.isDirectory($0) ? $0 : nil },
+             homeFolder.flatMap(AgentPanePathPolicy.canonical))
         }.value
         guard let folder = canonical else { return AgentPaneModel.transportFailure(.pathInvalid) }
         guard AgentHome.isHomeOrAbove(folder, home: home) else {
@@ -155,7 +155,7 @@ public final class AgentPaneStartFolders {
     /// this pane. A pick with no gesture behind it (page script) grants nothing.
     private static func grantPicked(_ path: String, model: AgentPaneModel) async {
         // The store's spelling is not always the canonical one the relay compares (a symlink).
-        guard let folder = await Task.detached(operation: { AcpmuxPathPolicy.canonical(path) }).value,
+        guard let folder = await Task.detached(operation: { AgentPanePathPolicy.canonical(path) }).value,
               model.gestures.consume() else { return }
         model.grant(folder)
     }

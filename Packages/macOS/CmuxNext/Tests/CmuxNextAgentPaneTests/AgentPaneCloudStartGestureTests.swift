@@ -36,7 +36,7 @@ struct AgentPaneCloudStartGestureTests {
         return (root.path, folder.path)
     }
 
-    private static func canonical(_ path: String) -> String? { AcpmuxPathPolicy.canonical(path) }
+    private static func canonical(_ path: String) -> String? { AgentPanePathPolicy.canonical(path) }
 
     private static func code(_ reply: [String: Any]) -> String? { (reply["error"] as? [String: Any])?["code"] as? String }
 

@@ -5,8 +5,6 @@ import Foundation
 public nonisolated enum ServerKind: String, Sendable, Codable, CaseIterable {
     /// The cmux-tui daemon: terminals, workspaces and layouts.
     case cmuxTUI = "cmux-tui"
-    /// The acpmux daemon: agent sessions.
-    case acpmux
 
     /// The product name shown in notices; never localized.
     public var displayName: String { rawValue }

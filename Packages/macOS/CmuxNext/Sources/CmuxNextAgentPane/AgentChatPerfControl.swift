@@ -4,7 +4,7 @@ import Foundation
 
 /// `agent.chat.perf` on the app control socket (`cmux app chat perf --tab <tab> --seconds <S>`,
 /// every build, Release and Nightly too): runs the chat page's own capture
-/// (`window.cmuxAcpmuxBridge.perfCapture`, webviews chatPerfCapture.ts) for `seconds` (1 to 60,
+/// (`window.cmuxAgentBridge.perfCapture`, webviews chatPerfCapture.ts) for `seconds` (1 to 60,
 /// default 5) and returns its JSON: frames, long tasks, layout shift, and each arriving record's
 /// time to paint. Read-only: it never focuses, selects, shows, un-occludes or thaws the tab, so a covered
 /// or hidden chat reports that it drew nothing rather than numbers nobody saw, and a frozen one is refused. The page's
@@ -95,7 +95,7 @@ public struct AgentChatPerfControl: Sendable {
 
     /// The page call: the capture's JSON as text, or an error object when the page has no capture.
     static let script = """
-        const bridge = window.cmuxAcpmuxBridge;
+        const bridge = window.cmuxAgentBridge;
         if (typeof bridge?.perfCapture !== "function") return JSON.stringify({ error: "no_capture" });
         return JSON.stringify(await bridge.perfCapture({ seconds }));
         """

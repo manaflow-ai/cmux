@@ -4,9 +4,8 @@ import CmuxNextWakeups
 import os
 
 /// Runs `cmux-mobile-host` for the signed-in account and keeps it running: hands it
-/// an access token and the app's acpmux endpoint over stdin at start and again
-/// whenever it asks (`need_token`, `need_acpmux`: hostd asks when its token is
-/// under a minute from expiry or refused, and when acpmux moved), folds its
+/// an access token over stdin at start and again whenever it asks (`need_token`:
+/// hostd asks when its token is under a minute from expiry or refused), folds its
 /// status lines into a ``MobileHostState``, and restarts it with ``Backoff``
 /// (1 s doubling to 60 s; reset after a minute up) when it exits. Nothing
 /// here polls: every action follows a hostd line or a process exit.
@@ -374,9 +373,6 @@ public actor MobileHostSupervisor {
             switch event {
             case .needToken:
                 await tokens.request()
-            case .needAcpmux:
-                // No agent daemon to hand hostd: the acpmux chat supply is gone.
-                break
             case let .needCloudLinks(request):
                 // task-owner: one bounded hostd request; sends only to the child that asked.
                 // Looking up an install token must not hold up pairing or token control lines.

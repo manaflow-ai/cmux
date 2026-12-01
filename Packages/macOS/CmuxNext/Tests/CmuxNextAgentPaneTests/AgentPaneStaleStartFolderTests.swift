@@ -24,7 +24,7 @@ struct AgentPaneStaleStartFolderTests {
         let folder = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
             .appendingPathComponent("\(name)-\(UUID().uuidString)").path
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-        return try #require(AcpmuxPathPolicy.canonical(folder))
+        return try #require(AgentPanePathPolicy.canonical(folder))
     }
 
     /// A folder that existed before the "reboot" and is gone after it.
@@ -41,15 +41,15 @@ struct AgentPaneStaleStartFolderTests {
         let base = try Self.folder("agent-home")
         defer { try? FileManager.default.removeItem(atPath: base) }
         let fill = AgentHomeFill(home: AgentHome(base: base), workspace: "w")
-        let scope = AcpmuxPathPolicy.Scope(roots: [stale], fillCwd: stale, agentHome: fill, inheritedCwds: [stale])
+        let scope = AgentPanePathPolicy.Scope(roots: [stale], fillCwd: stale, agentHome: fill, inheritedCwds: [stale])
         let text = try Self.frame(["cwd": stale, "mcpServers": [Any](), "_meta": ["acpmux": ["harness": "codex"]]])
-        guard case .success(let checked) = AcpmuxPathPolicy.checkNow(text, scope: scope) else {
+        guard case .success(let checked) = AgentPanePathPolicy.checkNow(text, scope: scope) else {
             Issue.record("a start whose inherited folder was wiped was refused")
             return
         }
         let cwd = try #require(Self.params(checked.text)?["cwd"] as? String)
         #expect(cwd == fill.home.path(for: "w"))
-        #expect(AcpmuxPathPolicy.isDirectory(cwd))
+        #expect(AgentPanePathPolicy.isDirectory(cwd))
     }
 
     /// Persona walk P1 step 0a082d21: a New Tab on "No folder" sent its workspace's agent-home
@@ -61,16 +61,16 @@ struct AgentPaneStaleStartFolderTests {
         defer { try? FileManager.default.removeItem(atPath: base) }
         let fill = AgentHomeFill(home: AgentHome(base: base), workspace: "w")
         let missing = try #require(fill.home.path(for: "w"))
-        #expect(!AcpmuxPathPolicy.isDirectory(missing))
-        let scope = AcpmuxPathPolicy.Scope(roots: [], fillCwd: nil, agentHome: fill, inheritedCwds: [])
+        #expect(!AgentPanePathPolicy.isDirectory(missing))
+        let scope = AgentPanePathPolicy.Scope(roots: [], fillCwd: nil, agentHome: fill, inheritedCwds: [])
         let text = try Self.frame(["cwd": missing, "mcpServers": [Any](), "_meta": ["acpmux": ["harness": "claude"]]])
-        guard case .success(let checked) = AcpmuxPathPolicy.checkNow(text, scope: scope) else {
+        guard case .success(let checked) = AgentPanePathPolicy.checkNow(text, scope: scope) else {
             Issue.record("a No folder start whose agent-home folder was missing was refused")
             return
         }
         let cwd = try #require(Self.params(checked.text)?["cwd"] as? String)
         #expect(cwd == missing)
-        #expect(AcpmuxPathPolicy.isDirectory(cwd))
+        #expect(AgentPanePathPolicy.isDirectory(cwd))
     }
 
     /// The inherited folder is gone but the workspace still has a real root: the start goes there.
@@ -78,9 +78,9 @@ struct AgentPaneStaleStartFolderTests {
         let stale = try Self.wiped("worktree-removed")
         let root = try Self.folder("workspace-root")
         defer { try? FileManager.default.removeItem(atPath: root) }
-        let scope = AcpmuxPathPolicy.Scope(roots: [root, stale], fillCwd: root, inheritedCwds: [stale])
+        let scope = AgentPanePathPolicy.Scope(roots: [root, stale], fillCwd: root, inheritedCwds: [stale])
         let text = try Self.frame(["cwd": stale, "mcpServers": [Any]()])
-        guard case .success(let checked) = AcpmuxPathPolicy.checkNow(text, scope: scope) else {
+        guard case .success(let checked) = AgentPanePathPolicy.checkNow(text, scope: scope) else {
             Issue.record("a start whose inherited folder was removed was refused")
             return
         }
@@ -93,9 +93,9 @@ struct AgentPaneStaleStartFolderTests {
         let base = try Self.folder("agent-home")
         defer { try? FileManager.default.removeItem(atPath: base) }
         let fill = AgentHomeFill(home: AgentHome(base: base), workspace: "w")
-        let scope = AcpmuxPathPolicy.Scope(roots: [stale], fillCwd: stale, agentHome: fill)
+        let scope = AgentPanePathPolicy.Scope(roots: [stale], fillCwd: stale, agentHome: fill)
         let text = try Self.frame(["mcpServers": [Any]()])
-        guard case .success(let checked) = AcpmuxPathPolicy.checkNow(text, scope: scope) else {
+        guard case .success(let checked) = AgentPanePathPolicy.checkNow(text, scope: scope) else {
             Issue.record("a start with a wiped workspace root was refused")
             return
         }
@@ -109,15 +109,15 @@ struct AgentPaneStaleStartFolderTests {
         let kept = root + "/notes"
         try FileManager.default.createDirectory(atPath: kept, withIntermediateDirectories: true)
         let stale = try Self.wiped("extra-gone")
-        let scope = AcpmuxPathPolicy.Scope(roots: [root], fillCwd: root)
+        let scope = AgentPanePathPolicy.Scope(roots: [root], fillCwd: root)
         let one = try Self.frame(["cwd": root, "mcpServers": [Any](), "additionalDirectories": [stale, kept]])
-        guard case .success(let checked) = AcpmuxPathPolicy.checkNow(one, scope: scope) else {
+        guard case .success(let checked) = AgentPanePathPolicy.checkNow(one, scope: scope) else {
             Issue.record("a start with a wiped extra folder was refused")
             return
         }
         #expect(Self.params(checked.text)?["additionalDirectories"] as? [String] == [kept])
         let only = try Self.frame(["cwd": root, "mcpServers": [Any](), "additionalDirectories": [stale]])
-        guard case .success(let bare) = AcpmuxPathPolicy.checkNow(only, scope: scope) else {
+        guard case .success(let bare) = AgentPanePathPolicy.checkNow(only, scope: scope) else {
             Issue.record("a start whose only extra folder was wiped was refused")
             return
         }
@@ -130,14 +130,14 @@ struct AgentPaneStaleStartFolderTests {
         let root = try Self.folder("root")
         defer { try? FileManager.default.removeItem(atPath: root) }
         let picked = try Self.wiped("picked-gone")
-        let scope = AcpmuxPathPolicy.Scope(roots: [root], fillCwd: root, inheritedCwds: [root])
+        let scope = AgentPanePathPolicy.Scope(roots: [root], fillCwd: root, inheritedCwds: [root])
         let text = try Self.frame(["cwd": picked, "mcpServers": [Any]()])
-        guard case .failure(let refusal) = AcpmuxPathPolicy.checkNow(text, scope: scope) else {
+        guard case .failure(let refusal) = AgentPanePathPolicy.checkNow(text, scope: scope) else {
             Issue.record("a picked folder that is gone started a chat elsewhere")
             return
         }
         #expect(refusal.error == .pathInvalid)
-        #expect(refusal.reason == AcpmuxPathPolicy.missingReason)
+        #expect(refusal.reason == AgentPanePathPolicy.missingReason)
         #expect(refusal.missingPath == picked)
         #expect(refusal.method == "session/new")
     }
@@ -150,23 +150,23 @@ struct AgentPaneStaleStartFolderTests {
         defer { try? FileManager.default.removeItem(atPath: root) }
         let text = try Self.frame(["mcpServers": [Any]()])
         for fill in [nil, "/"] as [String?] {
-            let scope = AcpmuxPathPolicy.Scope(roots: [root], fillCwd: fill)
-            guard case .failure(let refusal) = AcpmuxPathPolicy.checkNow(text, scope: scope) else {
+            let scope = AgentPanePathPolicy.Scope(roots: [root], fillCwd: fill)
+            guard case .failure(let refusal) = AgentPanePathPolicy.checkNow(text, scope: scope) else {
                 Issue.record("a start with no folder to fill was let through (\(fill ?? "nil"))")
                 continue
             }
             #expect(refusal.error == .pathInvalid)
-            #expect(refusal.reason == AcpmuxPathPolicy.noStartFolderReason)
+            #expect(refusal.reason == AgentPanePathPolicy.noStartFolderReason)
         }
         // With an agent-home that cannot be made (its base is a file), the reason says so.
         let file = root + "/not-a-folder"
         try Data().write(to: URL(fileURLWithPath: file))
-        let unmade = AcpmuxPathPolicy.Scope(roots: [root], agentHome: AgentHomeFill(home: AgentHome(base: file), workspace: "w"))
-        guard case .failure(let refusal) = AcpmuxPathPolicy.checkNow(text, scope: unmade) else {
+        let unmade = AgentPanePathPolicy.Scope(roots: [root], agentHome: AgentHomeFill(home: AgentHome(base: file), workspace: "w"))
+        guard case .failure(let refusal) = AgentPanePathPolicy.checkNow(text, scope: unmade) else {
             Issue.record("a start whose agent-home cannot be made was let through")
             return
         }
-        #expect(refusal.reason == AcpmuxPathPolicy.agentHomeUnmadeReason)
+        #expect(refusal.reason == AgentPanePathPolicy.agentHomeUnmadeReason)
     }
 
     /// The native reply for a pick that is gone names the folder and says what to do.
@@ -176,7 +176,7 @@ struct AgentPaneStaleStartFolderTests {
         #expect(error["code"] as? String == "transport.path_invalid")
         #expect((error["userMessage"] as? String)?.contains("/tmp/gone") == true)
         let details = try #require(error["details"] as? [String: Any])
-        #expect(details["reason"] as? String == AcpmuxPathPolicy.missingReason)
+        #expect(details["reason"] as? String == AgentPanePathPolicy.missingReason)
         #expect(details["path"] as? String == "/tmp/gone")
     }
 }

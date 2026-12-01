@@ -45,7 +45,7 @@ public nonisolated struct AgentHome: Sendable, Equatable {
         for anchor in anchors {
             let root = (anchor as NSString).standardizingPath
             guard root.hasPrefix("/"), root != "/", base == root || base.hasPrefix(root + "/"),
-                  let canonical = AcpmuxPathPolicy.canonical(root) else { continue }
+                  let canonical = AgentPanePathPolicy.canonical(root) else { continue }
             return canonical + base.dropFirst(root.count)
         }
         return base
@@ -63,14 +63,14 @@ public nonisolated struct AgentHome: Sendable, Equatable {
     /// `path` in canonical form when it names an existing folder (a "Choose Folder…" pick), else
     /// nil. Touches the disk.
     public static func canonicalFolder(_ path: String) -> String? {
-        guard let canonical = AcpmuxPathPolicy.canonical(path), AcpmuxPathPolicy.isDirectory(canonical) else { return nil }
+        guard let canonical = AgentPanePathPolicy.canonical(path), AgentPanePathPolicy.isDirectory(canonical) else { return nil }
         return canonical
     }
 
-    /// `path` in canonical form (``AcpmuxPathPolicy/canonical(_:)``: realpath, the filesystem's
+    /// `path` in canonical form (``AgentPanePathPolicy/canonical(_:)``: realpath, the filesystem's
     /// spelling, NFC) when it exists, else nil, for callers outside this module. Touches the disk.
     public static func canonical(_ path: String) -> String? {
-        AcpmuxPathPolicy.canonical(path)
+        AgentPanePathPolicy.canonical(path)
     }
 
     /// Whether `path` is `/`, the home folder `home` or a folder above it (by path components,
@@ -79,14 +79,14 @@ public nonisolated struct AgentHome: Sendable, Equatable {
         let standard = (path as NSString).standardizingPath
         guard standard != "/" else { return true }
         guard let home = home.map({ ($0 as NSString).standardizingPath }) else { return false }
-        return AcpmuxPathPolicy.contains(root: standard, path: home)
+        return AgentPanePathPolicy.contains(root: standard, path: home)
     }
 
     /// Whether `path` is the base, a workspace's folder or a folder inside one (by path components,
     /// after `.` and `..` are resolved as text). Does not touch the disk.
     public func contains(_ path: String) -> Bool {
         let standard = (path as NSString).standardizingPath
-        return standard.hasPrefix("/") && AcpmuxPathPolicy.contains(root: base, path: standard)
+        return standard.hasPrefix("/") && AgentPanePathPolicy.contains(root: base, path: standard)
     }
 
     /// The folder of workspace `id`, nil for an id that is not safe. Does not touch the disk.
@@ -114,7 +114,7 @@ public nonisolated struct AgentHome: Sendable, Equatable {
         guard let path = path(for: id) else { return .failure(Unmade(why: "workspace id \"\(id.prefix(140))\" names no safe folder")) }
         if let why = Self.privateFoldersRefusal(path, from: base) { return .failure(Unmade(why: why)) }
         // Every component is checked: the filesystem's own spelling must be the path itself.
-        let canonical = AcpmuxPathPolicy.canonical(path)
+        let canonical = AgentPanePathPolicy.canonical(path)
         guard canonical == path else { return .failure(Unmade(why: "\(path) is spelled \(canonical ?? "(unresolved)") on disk")) }
         Self.mark(path)
         return .success(path)
@@ -139,14 +139,14 @@ public nonisolated struct AgentHome: Sendable, Equatable {
     /// symlink or not a folder, or the target exists.
     public func move(from old: String, to new: String) -> Bool {
         guard old != new, let source = path(for: old), let target = path(for: new),
-              AcpmuxPathPolicy.canonical(base) == base, Self.isRealFolder(source) else { return false }
+              AgentPanePathPolicy.canonical(base) == base, Self.isRealFolder(source) else { return false }
         return renamex_np(source, target, UInt32(RENAME_EXCL)) == 0
     }
 
     /// Sends workspace `id`'s folder to the Trash with `trash` (`FileManager.trashItem`): never a
     /// hard delete. False when there is nothing to trash or the path is a symlink.
     public func trash(_ id: String, using trash: (URL) throws -> Void) -> Bool {
-        guard let path = path(for: id), AcpmuxPathPolicy.canonical(base) == base, Self.isRealFolder(path) else { return false }
+        guard let path = path(for: id), AgentPanePathPolicy.canonical(base) == base, Self.isRealFolder(path) else { return false }
         do {
             try trash(URL(fileURLWithPath: path, isDirectory: true))
             return true
@@ -162,7 +162,7 @@ public nonisolated struct AgentHome: Sendable, Equatable {
     /// (`FileManager.trashItem`). A symlink or a file there is left alone. Returns how many went.
     @discardableResult
     public func emptyTrashPending(using trash: (URL) throws -> Void) -> Int {
-        guard AcpmuxPathPolicy.canonical(base) == base else { return 0 }
+        guard AgentPanePathPolicy.canonical(base) == base else { return 0 }
         let pending = base + "/" + Self.trashPending
         guard Self.isRealFolder(pending), let names = try? FileManager.default.contentsOfDirectory(atPath: pending) else { return 0 }
         var trashed = 0

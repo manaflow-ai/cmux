@@ -7,7 +7,7 @@ import Foundation
 /// ```swift
 /// switch TerminalAgentFork.route(agent: status.agent, session: status.harnessSessionID) {
 /// case let .command(line): send(line)            // claude --resume <id> --fork-session
-/// case let .acp(harness, session): forkThroughAcpmux(harness, session)  // Muse
+/// case let .acp(harness, session): forkThroughACP(harness, session)  // Muse
 /// case .noSession, .unsupported: refuse()
 /// }
 /// ```

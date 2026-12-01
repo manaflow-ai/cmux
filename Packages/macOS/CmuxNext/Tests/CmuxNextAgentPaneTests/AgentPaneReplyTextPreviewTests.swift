@@ -170,7 +170,7 @@ struct AgentPaneReplyTextPreviewTests {
         // The open handle's real path goes through `accept` (the deny list and roots again).
         let notes = rig.project.appendingPathComponent("notes.txt")
         try "hi\n".write(to: notes, atomically: true, encoding: .utf8)
-        let canonical = try #require(AcpmuxPathPolicy.canonical(notes.path))
+        let canonical = try #require(AgentPanePathPolicy.canonical(notes.path))
         let refused = await AgentPaneReplyTextPreview.read(canonical) { _ in false }
         #expect(refused == .failure(.pathInvalid))
         let seen = await AgentPaneReplyTextPreview.read(canonical) { real in real == canonical }

@@ -6,6 +6,6 @@ extension AgentPaneView {
     public func agentAvatarChanged(_ session: String) {
         guard let data = try? JSONSerialization.data(withJSONObject: [session]),
               let list = String(data: data, encoding: .utf8) else { return }
-        evaluateScript("window.cmuxAcpmuxBridge?.agentAvatarChanged?.(...\(list));")
+        evaluateScript("window.cmuxAgentBridge?.agentAvatarChanged?.(...\(list));")
     }
 }

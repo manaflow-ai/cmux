@@ -6,7 +6,7 @@ public nonisolated struct AgentInventoryRefreshReceipt: Decodable, Sendable, Equ
     /// The canonical machine that accepted the refresh condition.
     public let machine: ResourceID
     /// The same sanitized inventory shape used for ordinary cache reads.
-    public let inventory: AcpmuxHarnessInventory
+    public let inventory: AgentHarnessInventory
 
     private enum CodingKeys: String, CodingKey { case machine }
 
@@ -20,6 +20,6 @@ public nonisolated struct AgentInventoryRefreshReceipt: Decodable, Sendable, Equ
             throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath,
                 debugDescription: "Invalid inventory refresh owner"))
         }
-        inventory = try AcpmuxHarnessInventory(from: decoder)
+        inventory = try AgentHarnessInventory(from: decoder)
     }
 }

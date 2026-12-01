@@ -39,7 +39,7 @@ extension AgentPaneComposerSetting {
     }
 
     /// The script that gives a loaded old-host page the composer's settings.
-    var pageScript: String { "window.cmuxAcpmuxComposer?.(\(pageValueWithLook.compactText));" }
+    var pageScript: String { "window.cmuxAgentComposer?.(\(pageValueWithLook.compactText));" }
 
     /// Debug Settings' plain footer look, model menu and harness switch as the pages last got them,
     /// and whether a change is being pushed (``push(to:)`` then sends every page the event again).

@@ -96,7 +96,7 @@ struct SpareSessionAdoptionTests {
         #expect(view.model.newTab == nil, "the adopted page still counts as a New Tab page")
         #expect(view.model.allowsTabConversion)
         #expect(tabs.pendingTurns["tab_chat"] == nil, "the subagent's turn stayed behind")
-        let adopt = try #require(scripts.first { $0.contains("acpmux-session-adopt") }, "\(scripts)")
+        let adopt = try #require(scripts.first { $0.contains("cmux-agent-session-adopt") }, "\(scripts)")
         #expect(adopt.contains("\"sessionId\":\"s-chat\""))
         #expect(adopt.contains("\"revealTurn\":\"subagent:sa-1\""))
         // Until it draws the chat: the pane's cover, and the page outside the window.

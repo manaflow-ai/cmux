@@ -13,19 +13,19 @@ import Testing
 
     @Test func acpmuxMarksTheChatAndTheDaemonIsNotAsked() async throws {
         var daemonMarks = 0
-        try await AgentChatMarkUnread(acpmux: { true }, daemon: { daemonMarks += 1 }).run()
+        try await AgentChatMarkUnread(agent: { true }, daemon: { daemonMarks += 1 }).run()
         #expect(daemonMarks == 0)
     }
 
     @Test func anAcpmuxThatRefusesFallsBackToTheDaemonMark() async throws {
         var daemonMarks = 0
-        try await AgentChatMarkUnread(acpmux: { false }, daemon: { daemonMarks += 1 }).run()
+        try await AgentChatMarkUnread(agent: { false }, daemon: { daemonMarks += 1 }).run()
         #expect(daemonMarks == 1)
     }
 
     @Test func whenBothRefuseTheRunThrowsTheDaemonsReason() async {
         await #expect(throws: ActionFailure.self) {
-            try await AgentChatMarkUnread(acpmux: { false }, daemon: { throw ActionFailure(message: "restart the daemon") }).run()
+            try await AgentChatMarkUnread(agent: { false }, daemon: { throw ActionFailure(message: "restart the daemon") }).run()
         }
     }
 }

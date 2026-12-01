@@ -483,7 +483,7 @@ struct AgentPaneNativeSessionInfoTests {
         let context = try #require(JSContext())
         context.evaluateScript("""
         var sent = []; var hosted = [];
-        var window = { cmuxAcpmuxSessionInfo: { action: function (v) { sent.push(v); }, host: function (v) { hosted.push(v); } } };
+        var window = { cmuxAgentSessionInfo: { action: function (v) { sent.push(v); }, host: function (v) { hosted.push(v); } } };
         """)
         for script in [AgentPaneSessionInfo.actionScript("close"),
                        AgentPaneSessionInfo.actionScript("environment.menu", rect: CGRect(x: 1, y: 2, width: 3, height: 4)),

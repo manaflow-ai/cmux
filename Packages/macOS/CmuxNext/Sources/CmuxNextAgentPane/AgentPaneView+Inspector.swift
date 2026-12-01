@@ -11,9 +11,9 @@ extension AgentPaneView {
         evaluateScript(Self.inspectorScript(open: open))
     }
 
-    /// The script that calls the page's `cmuxAcpmuxBridge.toggleInspector`.
+    /// The script that calls the page's `cmuxAgentBridge.toggleInspector`.
     static func inspectorScript(open: Bool?) -> String {
         let argument = open.map { $0 ? "true" : "false" } ?? ""
-        return "window.cmuxAcpmuxBridge?.toggleInspector?.(\(argument));"
+        return "window.cmuxAgentBridge?.toggleInspector?.(\(argument));"
     }
 }

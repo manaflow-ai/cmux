@@ -54,7 +54,7 @@ public final class AgentPaneRemoteControl {
 
     /// The script that gives a legacy-host page the switch (`applyRemoteControl`, App.tsx).
     static func script(_ state: State?) -> String {
-        "window.cmuxAcpmuxBridge?.applyRemoteControl?.(\(event(state).value.compactText));"
+        "window.cmuxAgentBridge?.applyRemoteControl?.(\(event(state).value.compactText));"
     }
 
     private func send(to view: AgentPaneView) {

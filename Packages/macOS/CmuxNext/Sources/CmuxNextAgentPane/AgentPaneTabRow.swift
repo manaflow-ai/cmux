@@ -164,7 +164,7 @@ public import Foundation
         row.offered = next
         row.offeredNativeRowTools = nativeRowTools
         let event = row.event
-        view.deliver([event], scripts: ["window.cmuxAcpmuxBridge?.applyTabRow?.(\(event.value.compactText));"])
+        view.deliver([event], scripts: ["window.cmuxAgentBridge?.applyTabRow?.(\(event.value.compactText));"])
     }
 
     /// The widest a row accessory is (300px, the removed summary line's cap) plus its gap, and the

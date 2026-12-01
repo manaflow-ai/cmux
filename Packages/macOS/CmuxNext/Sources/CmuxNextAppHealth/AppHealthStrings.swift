@@ -7,7 +7,7 @@ import Foundation
 struct AppHealthStrings {
     static var sessionDaemon: String { String(localized: "appHealth.part.sessionDaemon", defaultValue: "Session service", table: "AppHealth", bundle: .localizedModule) }
     static var connection: String {
-        String(localized: "appHealth.part.acpmux", defaultValue: "Connection to the session service", table: "AppHealth", bundle: .localizedModule)
+        String(localized: "appHealth.part.connection", defaultValue: "Connection to the session service", table: "AppHealth", bundle: .localizedModule)
     }
     static var pageHost: String { String(localized: "appHealth.part.pageHost", defaultValue: "Page server", table: "AppHealth", bundle: .localizedModule) }
 

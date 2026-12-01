@@ -21,7 +21,7 @@ extension AgentPaneView {
     }
 
     private func sendAttachExternal() {
-        deliver([.command("attachExternal")], scripts: ["window.cmuxAcpmuxBridge?.command?.(\"attachExternal\");"])
+        deliver([.command("attachExternal")], scripts: ["window.cmuxAgentBridge?.command?.(\"attachExternal\");"])
     }
 
     /// What this chat's composer holds now, for `chat.composer.get`: `{session, attachments: [{name,
@@ -31,7 +31,7 @@ extension AgentPaneView {
     // timeout: only how long a control-socket readback waits for a stalled page before it answers from the kept chips; nothing the person does waits on it
     public func composerReadback(timeout: Duration = .milliseconds(1500)) async -> JSONValue {
         let session = model.sessionId
-        let answer = try? await callPageScript("return window.cmuxAcpmuxBridge?.composerState?.() ?? null", timeout: timeout)
+        let answer = try? await callPageScript("return window.cmuxAgentBridge?.composerState?.() ?? null", timeout: timeout)
         let page = answer.flatMap { JSONValue(foundation: $0) }
         var kept: [AgentPaneWakeState.Attachment] = []
         if page == nil || page == .null, let session, let store = AgentPaneDraftAttachments.shared {

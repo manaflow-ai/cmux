@@ -2,9 +2,9 @@ public import Foundation
 
 extension HarnessIconSpec {
     /// The `iconSpec` JSON object this spec reads from (``init(json:)``): `HarnessIconSpec(json: spec.json) == spec`.
-    /// A kept copy (`KeptChatFaces`) writes it so the next launch draws the same icon before acpmux answers.
+    /// A kept copy (`KeptChatFaces`) writes it so the next launch draws the same icon before the agent server answers.
     public var json: [String: Any] {
-        let source = isOwn ? "profile" : "acpmux"
+        let source = isOwn ? "profile" : "harness"
         switch self {
         case .brand(let brand, _): return ["kind": "brand", "brand": brand, "source": source]
         case .glyph(let name, _): return ["kind": "glyph", "name": name, "source": source]

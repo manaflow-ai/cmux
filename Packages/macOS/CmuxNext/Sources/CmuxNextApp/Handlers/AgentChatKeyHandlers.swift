@@ -17,7 +17,7 @@ enum AgentChatKeyHandlers {
             let interactive = !registry.isCapturingRefusal
             let services = context.services
             let work: ActionWork = Task {
-                let script = "return window.cmuxAcpmuxBridge?.lastCodeBlock?.() ?? null;"
+                let script = "return window.cmuxAgentBridge?.lastCodeBlock?.() ?? null;"
                 let reason: String
                 do {
                     let answer = try await view.callPageScript(script)

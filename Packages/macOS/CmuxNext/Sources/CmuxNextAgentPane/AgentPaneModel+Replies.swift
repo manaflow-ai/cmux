@@ -43,7 +43,7 @@ extension AgentPaneModel {
     /// Folder (startRefusal.ts), never the generic refusal.
     static func folderMissing(_ path: String) -> [String: Any] {
         AgentPaneReply.failure(code: AgentPaneTransportError.pathInvalid.rawValue, message: folderMissingMessage(path),
-                               details: ["reason": AcpmuxPathPolicy.missingReason, "path": path], retryable: nil, origin: "native")
+                               details: ["reason": AgentPanePathPolicy.missingReason, "path": path], retryable: nil, origin: "native")
     }
 
     static func transportFailure(_ error: AgentPaneTransportError) -> [String: Any] {

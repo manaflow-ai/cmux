@@ -6,7 +6,7 @@ public import UserNotifications
 public nonisolated struct AgentApproval: Sendable, Equatable {
     public var session: String
     public var permission: String
-    /// sha256 of the prompt's request (``AcpmuxPermissionPrompt/digest(_:)``): an answer counts
+    /// sha256 of the prompt's request (its canonical digest): an answer counts
     /// only while the same request is pending.
     public var digest: String
     /// What the agent asks to do (its tool call's title and command, scrubbed): the banner's body.
@@ -20,7 +20,7 @@ public nonisolated struct AgentApproval: Sendable, Equatable {
 }
 
 /// Reads and answers an agent chat's permission prompt for its banner's Allow once and Deny.
-/// The app's own is ``AcpmuxApprovalAnswerer``; tests stand in.
+/// Tests stand in.
 @MainActor
 public protocol AgentApprovalAnswering: AnyObject {
     /// The chat's one pending tool permission that offers allow once and a deny; nil otherwise

@@ -40,7 +40,7 @@ struct AgentPaneGitWorktreeTests {
 
     @Test func aClickMakesTheWorktreeOfTheChatsFolder() async throws {
         let (model, sent, folder) = try Self.rig()
-        let canonical = try #require(AcpmuxPathPolicy.canonical(folder))
+        let canonical = try #require(AgentPanePathPolicy.canonical(folder))
         model.transport.gestures.record()
         let reply = await model.respond(to: Self.request(["cwd": folder, "name": "fix login", "idempotency_key": "k1"]))
         #expect(reply["ok"] as? Bool == true, "\(reply)")
@@ -60,7 +60,7 @@ struct AgentPaneGitWorktreeTests {
         model.transport.gestures.record()
         let reply = await model.respond(to: Self.request(["cwd": link + "/", "idempotency_key": "k1"]))
         #expect(reply["ok"] as? Bool == true, "\(reply)")
-        #expect(sent.calls.first?.1 == AcpmuxPathPolicy.canonical(folder))
+        #expect(sent.calls.first?.1 == AgentPanePathPolicy.canonical(folder))
     }
 
     /// Page script alone makes no worktree.

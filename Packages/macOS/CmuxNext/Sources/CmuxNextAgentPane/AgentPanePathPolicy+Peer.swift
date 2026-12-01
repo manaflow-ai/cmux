@@ -6,7 +6,7 @@ import Foundation
 /// exist on this Mac, and when a folder of the same name does, it is not the same folder, so the
 /// folder rule does not read this Mac's disk or roots for it. The peer's acpmux checks its own
 /// folder (an existing directory, its folder trust) when the start reaches it.
-nonisolated extension AcpmuxPathPolicy {
+nonisolated extension AgentPanePathPolicy {
     /// The longest folder a start on another machine may name, in UTF-8 bytes (Linux `PATH_MAX`).
     static let peerFolderMaxBytes = 4096
 

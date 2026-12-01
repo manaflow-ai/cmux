@@ -109,9 +109,9 @@ struct AppHealthTests {
 
     @Test(.enabled(if: linked)) func aLostConnectionIsReconnected() async {
         let health = AppHealth(clock: ManualClock())
-        var repairs = Self.recording(health, [.acpmux]).makeAsyncIterator()
-        health.register(AppHealth.acpmuxID, kind: .acpmux, label: "Connection to the session service")
-        health.event(AppHealth.acpmuxID, .disconnected)
+        var repairs = Self.recording(health, [.connection]).makeAsyncIterator()
+        health.register(AppHealth.connectionID, kind: .connection, label: "Connection to the session service")
+        health.event(AppHealth.connectionID, .disconnected)
         let action = await repairs.next()
         #expect(action?.action == .reconnect)
     }

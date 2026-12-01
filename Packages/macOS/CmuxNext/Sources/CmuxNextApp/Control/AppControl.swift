@@ -492,7 +492,7 @@ final class AppControl {
                 }
             }.withDeadline(.fixed(.seconds(30))),
             // React agent pane: synthetic transcript, fling and frame/typing
-            // timing through the page's cmuxAcpmuxDebug, WebContent pid.
+            // timing through the page's cmuxAgentDebug, WebContent pid.
             .async("debug.agent_pane") { [weak services] call in
                 await DebugAgentPane.handle(call.params, services)
             }.withDeadline(.fixed(DebugAgentPane.deadline)),

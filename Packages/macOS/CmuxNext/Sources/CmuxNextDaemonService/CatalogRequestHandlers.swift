@@ -112,7 +112,7 @@ public struct CatalogRequestHandlers {
                 case .failure(let error): return .failure(ActionWorkFailure(error.message))
                 }
             }
-        case .acpmux:
+        case .agentDaemon:
             // No agent daemon serves these rows any more: the lane is never connected.
             return nil
         }
@@ -168,7 +168,7 @@ public struct CatalogRequestHandlers {
                 guard case .success(let value) = await router.handle(ControlRequest(method: operation)) else { return nil }
                 return try? JSONEncoder().encode(value)
             }
-        case .acpmux:
+        case .agentDaemon:
             // No agent daemon serves these lists any more.
             return nil
         }

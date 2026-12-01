@@ -126,5 +126,5 @@ struct AgentPaneTerminalFolderTests {
 
     private static func ok(_ cwd: String) -> [String: Any] { AgentPaneReply.success(["status": "ok", "cwd": cwd]) }
 
-    private static func canonical(_ path: String) -> String { AcpmuxPathPolicy.canonical(path) ?? path }
+    private static func canonical(_ path: String) -> String { AgentPanePathPolicy.canonical(path) ?? path }
 }

@@ -74,7 +74,7 @@ public final class AgentPaneAttentionTabs {
 
     private func send(to view: AgentPaneView) {
         let event = AgentPageEvent.attentionTabs(items)
-        view.deliver([event], scripts: ["window.cmuxAcpmuxBridge?.applyAttentionTabs?.(\(event.value.compactText));"])
+        view.deliver([event], scripts: ["window.cmuxAgentBridge?.applyAttentionTabs?.(\(event.value.compactText));"])
     }
 
     /// A page's Go to: shows `tabId` when it is a marked tab. Only a listed tab, so a page never

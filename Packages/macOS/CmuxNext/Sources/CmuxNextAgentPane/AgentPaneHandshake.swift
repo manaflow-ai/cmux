@@ -8,7 +8,7 @@ public import Foundation
 /// The page never gets the daemon's endpoint or either token: the host owns
 /// the socket (``AgentPaneTransport``) and the page talks to it through the
 /// bridge (`transport.open`, `transport.send`, `transport.close`). Field names
-/// match the TypeScript `AcpmuxHostConfig`; bump ``currentVersion`` for any
+/// match the TypeScript host config; bump ``currentVersion`` for any
 /// change a page of the old version would misread.
 public nonisolated struct AgentPaneHandshake: Codable, Sendable, Equatable {
     /// 3: the engine bridge (`engine-bridge`); no endpoint or token.
@@ -129,7 +129,7 @@ public nonisolated struct AgentPaneHandshake: Codable, Sendable, Equatable {
     /// it is set. Sandboxed runs are gone, so it is never set.
     public var sandboxState: Bool?
     /// The tab the page is (``AgentPaneModel/tabKey``): the page keeps its Session Info by it, so two
-    /// tabs of one chat keep their own. A page a tab adopts later hears it then (`acpmux-pane-tab`).
+    /// tabs of one chat keep their own. A page a tab adopts later hears it then (`cmux-agent-pane-tab`).
     /// Pages that predate it ignore it and keep it by chat.
     public var tab: String?
 

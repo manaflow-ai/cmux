@@ -3,19 +3,19 @@ import CmuxNextDaemon
 
 /// An existing carrier whose read and admission changes are controlled by the test.
 actor AgentInventoryTestReader: AgentInventoryReader {
-    let snapshot: AcpmuxHarnessInventory
+    let snapshot: AgentHarnessInventory
     let error: DaemonError?
     let onRead: @Sendable () async -> Void
     private(set) var requests: [ResourceID] = []
 
-    init(snapshot: AcpmuxHarnessInventory, error: DaemonError? = nil,
+    init(snapshot: AgentHarnessInventory, error: DaemonError? = nil,
          onRead: @escaping @Sendable () async -> Void = {}) {
         self.snapshot = snapshot
         self.error = error
         self.onRead = onRead
     }
 
-    func readAgentInventory(machine: ResourceID) async throws -> AcpmuxHarnessInventory {
+    func readAgentInventory(machine: ResourceID) async throws -> AgentHarnessInventory {
         try Task.checkCancellation()
         requests.append(machine)
         await onRead()

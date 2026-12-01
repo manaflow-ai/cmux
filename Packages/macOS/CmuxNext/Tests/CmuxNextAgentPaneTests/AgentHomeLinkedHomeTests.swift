@@ -9,7 +9,7 @@ import Testing
 /// account still gives no folder.
 @Suite struct AgentHomeLinkedHomeTests {
     static func linkedHome() throws -> (link: String, real: String) {
-        let real = try #require(AcpmuxPathPolicy.canonical(FileManager.default.temporaryDirectory.path))
+        let real = try #require(AgentPanePathPolicy.canonical(FileManager.default.temporaryDirectory.path))
             + "/agent-home-linked-\(UUID().uuidString)"
         try FileManager.default.createDirectory(atPath: real, withIntermediateDirectories: true)
         let link = real + "-link"

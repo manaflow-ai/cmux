@@ -2,7 +2,7 @@ import Foundation
 
 /// Where a path that a reply names is, for its chip (decision D4). The path is untrusted reply
 /// text, so the host decides, never the page: the path is expanded (`~/`, a relative path from
-/// the session's folder), made canonical (symlinks and `..` resolved, ``AcpmuxPathPolicy``), and
+/// the session's folder), made canonical (symlinks and `..` resolved, ``AgentPanePathPolicy``), and
 /// compared with the session's folders by path components.
 nonisolated struct AgentPaneReplyPaths {
     enum Place: String, Equatable, Sendable {
@@ -34,9 +34,9 @@ nonisolated struct AgentPaneReplyPaths {
     let base: String?
 
     init(roots: [String], imageRoots: [String] = [], home: String = NSHomeDirectory(), base: String?) {
-        self.roots = roots.compactMap(AcpmuxPathPolicy.canonical).filter { $0 != "/" }
-        self.imageRoots = imageRoots.compactMap(AcpmuxPathPolicy.canonical).filter { $0 != "/" }
-        self.home = AcpmuxPathPolicy.canonical(home) ?? home
+        self.roots = roots.compactMap(AgentPanePathPolicy.canonical).filter { $0 != "/" }
+        self.imageRoots = imageRoots.compactMap(AgentPanePathPolicy.canonical).filter { $0 != "/" }
+        self.home = AgentPanePathPolicy.canonical(home) ?? home
         self.base = base
     }
 
@@ -58,8 +58,8 @@ nonisolated struct AgentPaneReplyPaths {
     /// ``AgentPaneModel/sessionRoots()``'s rule), and for images and videos also the chat's folder
     /// (the session's, else the workspace's), `/tmp` and home.
     init(_ scope: Scope) {
-        let home = AcpmuxPathPolicy.canonical(NSHomeDirectory()) ?? NSHomeDirectory()
-        let session = scope.session.flatMap(AcpmuxPathPolicy.canonical).flatMap { $0 != "/" && $0 != home ? $0 : nil }
+        let home = AgentPanePathPolicy.canonical(NSHomeDirectory()) ?? NSHomeDirectory()
+        let session = scope.session.flatMap(AgentPanePathPolicy.canonical).flatMap { $0 != "/" && $0 != home ? $0 : nil }
         let base = session ?? scope.primary.resolve()
         guard scope.local else {
             self.init(roots: [], imageRoots: [], home: scope.home, base: nil)
@@ -152,7 +152,7 @@ nonisolated struct AgentPaneReplyPaths {
         let name = (path as NSString).lastPathComponent
         if Self.isDeniedName(name) { return true }
         return Self.deniedFolders.contains { folder in
-            AcpmuxPathPolicy.contains(root: home + "/" + folder, path: path)
+            AgentPanePathPolicy.contains(root: home + "/" + folder, path: path)
         }
     }
 
@@ -161,7 +161,7 @@ nonisolated struct AgentPaneReplyPaths {
         var head = path
         var rest: [String] = []
         while head != "/", !head.isEmpty {
-            if let canonical = AcpmuxPathPolicy.canonical(head) {
+            if let canonical = AgentPanePathPolicy.canonical(head) {
                 return ([canonical == "/" ? "" : canonical] + rest.reversed()).joined(separator: "/")
             }
             rest.append((head as NSString).lastPathComponent)
@@ -171,7 +171,7 @@ nonisolated struct AgentPaneReplyPaths {
     }
 
     private func isInsideRoot(_ path: String, roots: [String]) -> Bool {
-        roots.contains { AcpmuxPathPolicy.contains(root: $0, path: path) }
+        roots.contains { AgentPanePathPolicy.contains(root: $0, path: path) }
     }
 
     /// Whether `path` (canonical) is inside one of the chat's roots (not the image roots).
@@ -182,7 +182,7 @@ nonisolated struct AgentPaneReplyPaths {
     private func resolve(_ text: String, inside roots: [String]) -> Resolved? {
         guard let spelled = expanded(text) else { return nil }
         if isDenied(spelled) { return Resolved(place: .denied, path: spelled, isFolder: false) }
-        guard let canonical = AcpmuxPathPolicy.canonical(spelled) else {
+        guard let canonical = AgentPanePathPolicy.canonical(spelled) else {
             // Nothing there: compare its nearest existing folder, made canonical (`/var` is
             // `/private/var`), with the missing rest appended.
             let place: Place = isInsideRoot(Self.canonicalParent(spelled), roots: roots) ? .missing : .outside
@@ -191,7 +191,7 @@ nonisolated struct AgentPaneReplyPaths {
         // A link can point a harmless name at a secret.
         if isDenied(canonical) { return Resolved(place: .denied, path: canonical, isFolder: false) }
         guard isInsideRoot(canonical, roots: roots) else { return Resolved(place: .outside, path: spelled, isFolder: text.hasSuffix("/")) }
-        return Resolved(place: .root, path: canonical, isFolder: AcpmuxPathPolicy.isDirectory(canonical))
+        return Resolved(place: .root, path: canonical, isFolder: AgentPanePathPolicy.isDirectory(canonical))
     }
 
     func resolve(_ text: String) -> Resolved? { resolve(text, inside: roots) }

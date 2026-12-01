@@ -6,7 +6,7 @@ import Foundation
 /// `String.contains(_:)` with a string argument is Foundation's `StringProtocol.range(of:)`: a Unicode-aware compare that
 /// walks the text one `Substring` index at a time. On Leo's NIGHTLY (2026-11-21, load 164-228) the agent panes' inbound
 /// queues spent about two thirds of their time in it: every streaming `session/update` was scanned in full three times
-/// for markers it does not hold (``AcpmuxPaneSocket`` page waits). A `memmem` over the same bytes reads the frame once
+/// for markers it does not hold (page frame waits). A `memmem` over the same bytes reads the frame once
 /// per needle at memory speed. The DevTools router hit the same cost on 2026-10-29 (``DevToolsMessageHead``).
 ///
 /// The needles are protocol names and quoted JSON keys, so a byte match is the match: no normalization is wanted.

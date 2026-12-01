@@ -131,7 +131,7 @@ enum AgentPaneContextMenu {
         var search: (String) -> Void = { _ in }
         /// Toggle the rail-owned bookmark for a transcript row.
         var pinChapter: (String, String) -> Void = { _, _ in }
-        /// One of the page's own menu actions (`window.cmuxAcpmuxActions`) by name.
+        /// One of the page's own menu actions (`window.cmuxAgentActions`) by name.
         var page: (String, [String: String]) -> Void = { _, _ in }
         /// The web view WebKit's Paste item runs `paste:` on (``AgentPaneDroppedPaths``); nil keeps WebKit's own action.
         var pasteTarget: AnyObject?

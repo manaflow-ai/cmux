@@ -15,20 +15,7 @@ public final class AgentPaneSuggestedTasks {
     private var observation: Task<Void, Never>?
     /// `sessions.promptSuggestions`, read through Observation (the App reads its settings snapshot).
     public var setting: @MainActor () -> Bool = { SessionSettings.promptSuggestionsDefault } {
-        // Written now, not only by the observation: a daemon started before its first pass
-        // (AgentTabs prewarms one at launch) still gets the tools.
-        didSet { Self.forNextDaemon.set(isOn); observation?.cancel(); observation = nil; follow() }
-    }
-    /// The value for the next acpmux daemon this app starts (``AcpmuxHost``, off the main actor),
-    /// kept current here on the main actor.
-    public nonisolated static let forNextDaemon = Flag(SessionSettings.promptSuggestionsDefault)
-
-    /// A Bool read from any thread.
-    public nonisolated final class Flag: Sendable {
-        private let value: Mutex<Bool>
-        init(_ on: Bool) { value = Mutex(on) }
-        public var isOn: Bool { value.withLock { $0 } }
-        func set(_ on: Bool) { value.withLock { $0 = on } }
+        didSet { observation?.cancel(); observation = nil; follow() }
     }
 
     /// Whether agents suggest tasks now: the setting decides; the Debug Settings toggle, off by
@@ -37,7 +24,7 @@ public final class AgentPaneSuggestedTasks {
 
     /// The script that tells a loaded page whether agents suggest tasks.
     static func script(_ on: Bool) -> String {
-        "window.cmuxAcpmuxBridge?.applySuggestedTasks?.(\(on));"
+        "window.cmuxAgentBridge?.applySuggestedTasks?.(\(on));"
     }
 
     /// The switch, read now, as a page host event; `view` then also gets every change.
@@ -69,9 +56,8 @@ public final class AgentPaneSuggestedTasks {
         guard observation == nil else { return }
         // task-owner: app-lifetime; event-driven (Observation on the setting and the tunable key)
         observation = Task { [weak self] in
-            for await on in ObservationStream({ [weak self] in self?.isOn ?? false }) {
-                guard let self else { return }  // a released instance never writes the shared flag
-                Self.forNextDaemon.set(on)
+            for await _ in ObservationStream({ [weak self] in self?.isOn ?? false }) {
+                guard let self else { return }
                 // Held per pane to one per turn, and while nobody sees it (``AgentPaneShownPushes``).
                 for view in views.allObjects { view.shownPushes.push("suggestedTasks", to: view) { [weak self] in self?.send(to: $0) } }
             }

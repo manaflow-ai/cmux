@@ -140,7 +140,7 @@ extension TabHandlers {
             // A read agent chat: acpmux marks it unread until it is shown again (cx-ncc.78), as the chat menu's row does.
             if !tab.showsUnread, tab.agentSession != nil, let view = ctx.services.agentTabs.existingView(tab.id) {
                 let daemon = ctx.services.daemon(for: pane)
-                let mark = AgentChatMarkUnread(acpmux: { await AgentPaneMarkUnread(view.model).run() },
+                let mark = AgentChatMarkUnread(agent: { await AgentPaneMarkUnread(view.model).run() },
                                                daemon: { try TabUnreadMark.set(true, tab: tab, daemon: daemon) })
                 // task-owner: one mark; ends when acpmux or the daemon answers
                 Task {

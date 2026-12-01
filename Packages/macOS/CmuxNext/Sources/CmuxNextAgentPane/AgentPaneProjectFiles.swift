@@ -82,10 +82,10 @@ enum AgentPaneProjectFiles {
         for relative in [".cmux", directory] {
             let path = folder + "/" + relative
             guard exists(path) else { return nil }
-            guard let canonical = AcpmuxPathPolicy.canonical(path), AcpmuxPathPolicy.contains(root: folder, path: canonical) else {
+            guard let canonical = AgentPanePathPolicy.canonical(path), AgentPanePathPolicy.contains(root: folder, path: canonical) else {
                 return .pathOutsideRoots
             }
-            guard AcpmuxPathPolicy.isDirectory(canonical) else { return .pathInvalid }
+            guard AgentPanePathPolicy.isDirectory(canonical) else { return .pathInvalid }
         }
         return nil
     }
@@ -96,7 +96,7 @@ enum AgentPaneProjectFiles {
     private static func check(_ file: URL, _ folder: String) -> Result<URL, AgentPaneTransportError> {
         AgentPaneFileOpen.resolve(file.path, roots: [folder]).flatMap { url in
             AgentPaneProjectInstructions.names.contains(url.lastPathComponent)
-                && url.deletingLastPathComponent().path == AcpmuxPathPolicy.canonical(folder)
+                && url.deletingLastPathComponent().path == AgentPanePathPolicy.canonical(folder)
                 ? .success(url) : .failure(.pathInvalid)
         }
     }

@@ -44,7 +44,7 @@ import Foundation
 
     /// The legacy host's script for the same push (`applyPaneNotices`, App.tsx).
     static func script(_ notices: [AgentPaneNotice]) -> String {
-        "window.cmuxAcpmuxBridge?.applyPaneNotices?.(\(event(notices).value.compactText));"
+        "window.cmuxAgentBridge?.applyPaneNotices?.(\(event(notices).value.compactText));"
     }
 }
 

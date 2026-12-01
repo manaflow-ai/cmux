@@ -5,7 +5,7 @@ import Foundation
 /// sub-session limit (`_acpmux/subsession/limits {workspaceId}`) and, in per-workspace display
 /// mode, for the chat's computer use display. The page never names it: the params rule (P1)
 /// refuses the key from the page, and the host writes its own value over anything there.
-nonisolated extension AcpmuxPathPolicy {
+nonisolated extension AgentPanePathPolicy {
     /// The `_meta.acpmux` key acpmux reads the workspace from (`session_env::workspace_id`).
     static let workspaceIDKey = "workspaceId"
 

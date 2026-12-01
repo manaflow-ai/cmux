@@ -16,7 +16,7 @@ import Testing
     @Test(.enabled(if: linked)) func aConnectedOwnerEndsARestoreNoEnsureEnded() {
         let health = AppHealth(clock: ManualClock())
         health.register(AppHealth.sessionDaemonID, kind: .sessionDaemon, label: "Session service")
-        health.register(AppHealth.acpmuxID, kind: .acpmux, label: "Connection to the session service", visible: false)
+        health.register(AppHealth.connectionID, kind: .connection, label: "Connection to the session service", visible: false)
         health.noteDaemonStarted()
         health.noteDaemonRestoring(pid: nil)
         #expect(health.isTimerArmed, "a restore arms its no-progress bound")
@@ -32,9 +32,9 @@ import Testing
     /// draws no line for any part (#55468), so the short reconnect stays quiet by construction.
     @Test(.enabled(if: linked)) func aShortReconnectRendersNoLine() {
         let health = AppHealth(clock: ManualClock())
-        health.register(AppHealth.acpmuxID, kind: .acpmux, label: "Connection to the session service")
-        health.event(AppHealth.acpmuxID, .disconnected)
-        health.event(AppHealth.acpmuxID, .connected)
+        health.register(AppHealth.connectionID, kind: .connection, label: "Connection to the session service")
+        health.event(AppHealth.connectionID, .disconnected)
+        health.event(AppHealth.connectionID, .connected)
         #expect(health.headline == nil)
     }
 }

@@ -26,7 +26,7 @@ struct AgentPaneExtraFoldersRelayTests {
         let folder = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
             .appendingPathComponent("\(name)-\(UUID().uuidString)").path
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-        return try #require(AcpmuxPathPolicy.canonical(folder))
+        return try #require(AgentPanePathPolicy.canonical(folder))
     }
 
     @Test func theParamsRuleTakesExtraFolders() {
@@ -44,15 +44,15 @@ struct AgentPaneExtraFoldersRelayTests {
         }
         let notes = root + "/notes"
         try FileManager.default.createDirectory(atPath: notes, withIntermediateDirectories: true)
-        let scope = AcpmuxPathPolicy.Scope(roots: [root], fillCwd: root)
+        let scope = AgentPanePathPolicy.Scope(roots: [root], fillCwd: root)
         let inside = try Self.text(Self.frame(["cwd": root, "mcpServers": [Any](), "additionalDirectories": [notes + "/"]]))
-        guard case .success(let checked) = AcpmuxPathPolicy.checkNow(inside, scope: scope) else {
+        guard case .success(let checked) = AgentPanePathPolicy.checkNow(inside, scope: scope) else {
             Issue.record("a folder inside the pane's roots was refused")
             return
         }
         #expect(Self.params(checked.text)?["additionalDirectories"] as? [String] == [notes])
         let far = try Self.text(Self.frame(["cwd": root, "mcpServers": [Any](), "additionalDirectories": [outside]]))
-        guard case .failure(let refusal) = AcpmuxPathPolicy.checkNow(far, scope: scope) else {
+        guard case .failure(let refusal) = AgentPanePathPolicy.checkNow(far, scope: scope) else {
             Issue.record("a folder outside the pane's roots passed")
             return
         }
@@ -62,13 +62,13 @@ struct AgentPaneExtraFoldersRelayTests {
     @Test func anotherMachinesFoldersGoAsNamed() throws {
         let root = try Self.macFolder("extra-peer-root")
         defer { try? FileManager.default.removeItem(atPath: root) }
-        let scope = AcpmuxPathPolicy.Scope(roots: [root], fillCwd: root)
+        let scope = AgentPanePathPolicy.Scope(roots: [root], fillCwd: root)
         let folders = ["/home/devbox/datasets-\(UUID().uuidString)", "/srv/a b/ü"]
         let meta: [String: Any] = ["acpmux": ["harness": "claude", "peer": "devbox"]]
         for cwd in ["/home/devbox/model", nil] as [String?] {
             var params: [String: Any] = ["mcpServers": [Any](), "additionalDirectories": folders, "_meta": meta]
             if let cwd { params["cwd"] = cwd }
-            guard case .success(let checked) = AcpmuxPathPolicy.checkNow(try Self.text(Self.frame(params)), scope: scope) else {
+            guard case .success(let checked) = AgentPanePathPolicy.checkNow(try Self.text(Self.frame(params)), scope: scope) else {
                 Issue.record("a start on another machine with its folders was refused")
                 continue
             }
@@ -80,7 +80,7 @@ struct AgentPaneExtraFoldersRelayTests {
         // Not a path: refused here.
         let bad = try Self.text(Self.frame(["cwd": "/home/devbox/model", "mcpServers": [Any](),
                                             "additionalDirectories": ["relative"], "_meta": meta]))
-        guard case .failure(let refusal) = AcpmuxPathPolicy.checkNow(bad, scope: scope) else {
+        guard case .failure(let refusal) = AgentPanePathPolicy.checkNow(bad, scope: scope) else {
             Issue.record("a relative folder for another machine passed")
             return
         }
@@ -94,9 +94,9 @@ struct AgentPaneExtraFoldersRelayTests {
         let first = try Self.macFolder("extra-grant-a")
         let second = try Self.macFolder("extra-grant-b")
         defer { for folder in [root, first, second] { try? FileManager.default.removeItem(atPath: folder) } }
-        var scope = AcpmuxPathPolicy.Scope(roots: [root], fillCwd: root)
+        var scope = AgentPanePathPolicy.Scope(roots: [root], fillCwd: root)
         let text = try Self.text(Self.frame(["cwd": root, "mcpServers": [Any](), "additionalDirectories": [first, second]]))
-        let check = { AcpmuxPathPolicy.checkNow(text, scope: scope).map(\.gestureRootsUsed) }
+        let check = { AgentPanePathPolicy.checkNow(text, scope: scope).map(\.gestureRootsUsed) }
         var granted: [String] = []
         let result = await AgentPaneTransport.grantTypedFolders(check(), grant: { folder in
             granted.append(folder)
@@ -111,7 +111,7 @@ struct AgentPaneExtraFoldersRelayTests {
 
     /// A folder whose grant does not let the frame pass is tried once, not again and again.
     @Test func aFolderThatStaysRefusedEndsTheGrants() async {
-        let refusal = AcpmuxPathPolicy.Refusal(error: .pathOutsideRoots, requestID: nil, method: "session/new",
+        let refusal = AgentPanePathPolicy.Refusal(error: .pathOutsideRoots, requestID: nil, method: "session/new",
                                                outsidePath: "/elsewhere")
         var grants = 0
         let result = await AgentPaneTransport.grantTypedFolders(.failure(refusal), grant: { _ in grants += 1 },

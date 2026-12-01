@@ -15,7 +15,7 @@ struct AcpmuxInventoryClientTests {
         ])
         let reply = try await AcpmuxStatusClient.exchange("_acpmux/harness/health", params: ["view": "inventory"],
                                                           transport: stream, requiredFeature: "harnessInventory")
-        let inventory = try JSONDecoder().decode(AcpmuxHarnessInventory.self, from: JSONSerialization.data(withJSONObject: reply))
+        let inventory = try JSONDecoder().decode(AgentHarnessInventory.self, from: JSONSerialization.data(withJSONObject: reply))
         #expect(inventory.harnesses.isEmpty)
         let sent = try Self.requests(await stream.writes())
         #expect(sent.map { $0["method"] as? String } == ["initialize", "_acpmux/harness/health"])
@@ -97,7 +97,7 @@ struct AcpmuxInventoryClientTests {
     @Test func decodingRefusesLegacyOrNoncachedHealthResults() throws {
         for reply: [String: Any] in [["harnesses": []], ["view": "inventory", "cached": false, "harnesses": []]] {
             let data = try JSONSerialization.data(withJSONObject: reply)
-            #expect(throws: DecodingError.self) { try JSONDecoder().decode(AcpmuxHarnessInventory.self, from: data) }
+            #expect(throws: DecodingError.self) { try JSONDecoder().decode(AgentHarnessInventory.self, from: data) }
         }
     }
 
@@ -106,7 +106,7 @@ struct AcpmuxInventoryClientTests {
             "id": "custom-profile", "channel": "launcher", "version": NSNull(), "latest": NSNull(),
             "latestCheckedAt": NSNull(), "outdated": false, "auth": "unknown", "checkedAt": 1235,
         ]]]
-        let inventory = try JSONDecoder().decode(AcpmuxHarnessInventory.self, from: JSONSerialization.data(withJSONObject: reply))
+        let inventory = try JSONDecoder().decode(AgentHarnessInventory.self, from: JSONSerialization.data(withJSONObject: reply))
         let harness = try #require(inventory.harnesses.first)
         #expect(harness.channel == .launcher)
         #expect(harness.auth == .unknown)

@@ -13,7 +13,7 @@ import Testing
 ///
 /// What the pane's own host was missing is the chat's *durable* place. A tab open at a clean quit
 /// already came back where it was, through its wake state (`AgentPaneWakeState`, which goes
-/// straight to `window.cmuxAcpmuxActions` and so needed neither host); the per-chat store these
+/// straight to `window.cmuxAgentActions` and so needed neither host); the per-chat store these
 /// ops write is what survives a crash, and what a different tab — or a tab closed and opened
 /// again — reads.
 @Suite(.serialized)

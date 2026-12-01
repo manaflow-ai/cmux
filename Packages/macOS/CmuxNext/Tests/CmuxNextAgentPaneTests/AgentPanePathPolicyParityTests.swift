@@ -2,13 +2,13 @@ import Foundation
 import Testing
 @testable import CmuxNextAgentPane
 
-/// The folder rule (``AcpmuxPathPolicy/checkNow(_:scope:)``) against the shared
+/// The folder rule (``AgentPanePathPolicy/checkNow(_:scope:)``) against the shared
 /// cases (cmux-tui/crates/cmux-agent-pane-policy/tests/cases/path_policy.json)
 /// that the Rust `path_check` op runs too, on a real disk: each case gets its
 /// own temporary folder `$T` (a link into /private on a Mac, `$R` its realpath)
 /// holding the corpus's folders, files and links. The log notes are the Rust
 /// test's to compare; here the frame, the gesture roots used and the refusal.
-struct AcpmuxPathPolicyParityTests {
+struct AgentPanePathPolicyParityTests {
     nonisolated(unsafe) static let corpus: [String: Any] = {
         var root = URL(fileURLWithPath: #filePath)
         for _ in 0..<6 { root.deleteLastPathComponent() }
@@ -58,14 +58,14 @@ struct AcpmuxPathPolicyParityTests {
         return folder
     }
 
-    static func scope(_ raw: [String: Any], _ folder: Folder) -> AcpmuxPathPolicy.Scope {
+    static func scope(_ raw: [String: Any], _ folder: Folder) -> AgentPanePathPolicy.Scope {
         let s = folder.subst(raw) as? [String: Any] ?? [:]
         var agentHome: AgentHomeFill?
         if let home = s["agent_home"] as? [String: Any], let base = home["base"] as? String,
            let workspace = home["workspace"] as? String {
             agentHome = AgentHomeFill(home: AgentHome(base: base), workspace: workspace)
         }
-        return AcpmuxPathPolicy.Scope(roots: s["roots"] as? [String] ?? [],
+        return AgentPanePathPolicy.Scope(roots: s["roots"] as? [String] ?? [],
                                       gestureRoots: s["gesture_roots"] as? [String] ?? [],
                                       fillCwd: s["fill_cwd"] as? String,
                                       agentHome: agentHome,
@@ -92,7 +92,7 @@ struct AcpmuxPathPolicyParityTests {
                 let data = try JSONSerialization.data(withJSONObject: try #require(frame, "\(name)"))
                 text = String(decoding: data, as: UTF8.self)
             }
-            let result = AcpmuxPathPolicy.checkNow(text, scope: Self.scope(c["scope"] as? [String: Any] ?? [:], folder))
+            let result = AgentPanePathPolicy.checkNow(text, scope: Self.scope(c["scope"] as? [String: Any] ?? [:], folder))
             if let want = expect["refusal"] as? [String: Any] {
                 guard case .failure(let refusal) = result else {
                     Issue.record("\(name): checked, the cases refuse it")

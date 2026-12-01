@@ -98,7 +98,7 @@ extension AgentPaneModel {
             guard replyLinks.settings().outsideRoots == .open else { return Self.replyFailure(.pathOutsideRoots) }
         }
         let refusal: AgentPaneReplyError = resolved.place == .outside ? .pathOutsideRoots : .pathInvalid
-        guard let canonical = AcpmuxPathPolicy.canonical(resolved.path) else { return Self.replyFailure(refusal) }
+        guard let canonical = AgentPanePathPolicy.canonical(resolved.path) else { return Self.replyFailure(refusal) }
         // A link may point a harmless name at a secret.
         guard !paths.isDenied(canonical) else { return Self.replyFailure(.pathDenied) }
         let inside = resolved.place == .root

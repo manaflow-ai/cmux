@@ -8,7 +8,7 @@ import CmuxNextSettings
 /// the host has one) instead of a new page loading, connecting and attaching cold.
 ///
 /// It never shows its New Tab screen in the chat's pane, not for one frame. The page leaves that
-/// screen in the event's own render (`acpmux-session-adopt`, newtab/adoption.ts), and until it
+/// screen in the event's own render (`cmux-agent-session-adopt`, newtab/adoption.ts), and until it
 /// reports the chat drawn (`pane.painted`) the pane shows its cover (the loading state, or the
 /// tab's saved frame from the last quit) with the page laid out outside the window: a Chromium
 /// page draws in its own window over the pane, which no cover under it and no alpha hides.
@@ -46,7 +46,7 @@ extension AgentPaneView {
         // before its switch on every sidebar open.
         let json = Self.adoptEventDetail(session: session, revealTurn: revealTurn, tail: AgentPaneTailCache.shared.tail(for: session),
                                          place: place ?? Self.adoptedPlace(session: session, tab: tab))
-        evaluateScript("window.dispatchEvent(new CustomEvent('acpmux-session-adopt', {detail: \(json)}))")
+        evaluateScript("window.dispatchEvent(new CustomEvent('cmux-agent-session-adopt', {detail: \(json)}))")
         return true
     }
 
@@ -100,12 +100,12 @@ extension AgentPaneView {
 
     /// Tells the page the tab it now is (``AgentPaneModel/tabKey``, on each change), for a page a tab
     /// adopted after its handshake (a prewarmed spare): it keeps its Session Info by that tab from here
-    /// (`acpmux-pane-tab`, sessionInfoState.ts). A page with no handshake yet gets it with its handshake.
+    /// (`cmux-agent-pane-tab`, sessionInfoState.ts). A page with no handshake yet gets it with its handshake.
     func announceTab() {
         guard model.hasHandshake, let tab = model.tabKey(),
               let data = try? JSONSerialization.data(withJSONObject: ["tab": tab], options: [.withoutEscapingSlashes]),
               let json = String(data: data, encoding: .utf8) else { return }
-        evaluateScript("window.dispatchEvent(new CustomEvent('acpmux-pane-tab', {detail: \(json)}))")
+        evaluateScript("window.dispatchEvent(new CustomEvent('cmux-agent-pane-tab', {detail: \(json)}))")
     }
 
     /// Lays the page outside the window now, before the pane shows this view, and back in place in

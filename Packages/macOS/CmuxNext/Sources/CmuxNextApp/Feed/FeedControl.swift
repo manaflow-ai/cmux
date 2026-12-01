@@ -52,7 +52,7 @@ enum FeedControl {
 
     /// The refusal of a dialog reply (the key the deleted dialog desk used).
     nonisolated private static var noAgentDaemon: String {
-        String(localized: "agentDialogs.noAcpmux", defaultValue: "No agent daemon answers in this app", table: "AgentDialogs", bundle: .module.inAppLanguage)
+        String(localized: "agentDialogs.noAgentDaemon", defaultValue: "No agent daemon answers in this app", table: "AgentDialogs", bundle: .module.inAppLanguage)
     }
 
     @MainActor

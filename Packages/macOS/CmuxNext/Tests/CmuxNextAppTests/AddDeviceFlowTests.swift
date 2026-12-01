@@ -375,7 +375,7 @@ import Testing
     @Test func aPairedPhoneHasTheFullAccessSwitchOfItsOwnRecord() async throws {
         let phone = "6A7B8C9D-0000-4000-8000-000000000002"
         let record = DeviceDirectory.phoneRecordName(phone)
-        #expect(record == MobileHostPairedDevices.acpmuxRecordName(phone), "the app issues it under the same name")
+        #expect(record == MobileHostPairedDevices.recordName(phone), "the app issues it under the same name")
         #expect(record == "phone-6a7b8c9d-0000-4000-8000-000000000002")
         let cli = FakeCLI()
         cli.listing = """

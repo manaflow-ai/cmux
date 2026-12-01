@@ -17,7 +17,7 @@ import Testing
     /// The old host (`agent.pageHost` off, the default) gets a script; an empty one dropped every card.
     @Test func theOldHostGetsThePortThroughTheStoresWindowHook() {
         let event = AgentPageEvent.cloudPreviewPort(port: 3000, process: "vite", machineID: "vm_a")
-        #expect(event.cloudPreviewPortScript.hasPrefix("window.cmuxAcpmuxCloudPreviewPort?.({"))
+        #expect(event.cloudPreviewPortScript.hasPrefix("window.cmuxAgentCloudPreviewPort?.({"))
         #expect(event.cloudPreviewPortScript.contains(#""port":3000"#))
     }
 }

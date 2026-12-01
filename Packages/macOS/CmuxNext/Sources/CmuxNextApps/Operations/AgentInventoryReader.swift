@@ -6,13 +6,13 @@ public nonisolated protocol AgentInventoryReader: AnyObject, Sendable {
     /// - Parameter machine: The exact catalog ID; never a hostname or UI alias.
     /// - Returns: A partial cached snapshot from that machine.
     /// - Throws: An admission, owner, cancellation or transport failure; never retry elsewhere.
-    func readAgentInventory(machine: ResourceID) async throws -> AcpmuxHarnessInventory
+    func readAgentInventory(machine: ResourceID) async throws -> AgentHarnessInventory
 
     /// Refreshes registry versions while preserving cached installation/sign-in evidence.
     /// - Parameter machine: The exact admitted machine ID, retained across the request.
     /// - Returns: That owner's partial inventory, with per-source observation timestamps.
     /// - Throws: Unsupported, owner, cancellation or transport failures; never fall back.
-    func refreshAgentInventory(machine: ResourceID) async throws -> AcpmuxHarnessInventory
+    func refreshAgentInventory(machine: ResourceID) async throws -> AgentHarnessInventory
 }
 
 extension AgentInventoryReader {
@@ -20,7 +20,7 @@ extension AgentInventoryReader {
     /// - Parameter machine: The selected owner; no request is sent.
     /// - Returns: No inventory from this default implementation.
     /// - Throws: The missing registry-refresh capability.
-    public func refreshAgentInventory(machine: ResourceID) async throws -> AcpmuxHarnessInventory {
+    public func refreshAgentInventory(machine: ResourceID) async throws -> AgentHarnessInventory {
         throw DaemonError.missingCapabilities(["agent-inventory-refresh-v1"])
     }
 }

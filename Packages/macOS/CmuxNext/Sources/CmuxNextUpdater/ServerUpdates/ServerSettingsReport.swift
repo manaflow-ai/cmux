@@ -3,7 +3,7 @@ import Foundation
 /// What Settings > Server shows: a row per server the app heard from, built from the same
 /// handshakes as the restart toast. Reading it never restarts anything.
 public nonisolated struct ServerSettingsReport: Sendable, Equatable {
-    /// The rows, cmux-tui before acpmux, this Mac before paired hosts.
+    /// The rows, this Mac before paired hosts.
     public var rows: [ServerSettingsRow]
 
     /// The card's fixed texts, localized.

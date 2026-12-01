@@ -12,8 +12,9 @@ public nonisolated struct ActionCatalogRequest: Sendable, Hashable {
         case session
         /// A method of the app's own control router.
         case app
-        /// A method of the acpmux daemon.
-        case acpmux
+        /// A method of the agent daemon, which no longer runs: rows on this lane are never bound.
+        /// The catalog (cmux-action-catalog `RequestLane`) still names the lane `acpmux`.
+        case agentDaemon = "acpmux"
     }
 
     /// A param's fixed value.

@@ -8,7 +8,7 @@ public import Foundation
 ///   its `quickActions` list sets the chat header's quick actions and whether
 ///   each toggles or opens (acpmux header/quickActions.ts).
 /// - `registry.js`: a script that registers renderers with
-///   `window.cmuxAcpmuxRegistry`.
+///   `window.cmuxAgentRegistry`.
 ///
 /// The App watches the files, builds a value off the main actor with
 /// ``init(directory:)``, and sets it on every ``AgentPaneView``, which pushes
@@ -73,13 +73,13 @@ public nonisolated struct AgentPaneCustomization: Equatable, Sendable {
     /// evaluated on its own so a broken `registry.js` cannot stop the theme:
     /// `registry.js` in its own function scope, so replaying it in the same
     /// page doesn't redeclare its top-level `const`, `let` or `class`, then
-    /// `cmuxAcpmuxBridge.applyCustomization({themeCSS, layout})`. A missing
+    /// `cmuxAgentBridge.applyCustomization({themeCSS, layout})`. A missing
     /// theme sends `""`, which clears the style a deleted `theme.css` left.
     func scripts() -> [String] {
         var scripts: [String] = []
         if let registryScript { scripts.append(registryScript) }
         let theme = (try? JSONEncoder().encode(themeCSS ?? "")).flatMap { String(data: $0, encoding: .utf8) } ?? "\"\""
-        scripts.append(#"window.cmuxAcpmuxBridge?.applyCustomization({"themeCSS":\#(theme),"layout":\#(layoutJSON ?? "{}")});"#)
+        scripts.append(#"window.cmuxAgentBridge?.applyCustomization({"themeCSS":\#(theme),"layout":\#(layoutJSON ?? "{}")});"#)
         return scripts
     }
 

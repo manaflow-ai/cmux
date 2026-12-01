@@ -17,7 +17,7 @@ public import Foundation
 /// - the session daemon (`sessionDaemon`): each `server ensure` of the launcher
 ///   (`DaemonHealthSink`) and, once, the size of its registry on disk. Its only
 ///   "repair" is `holdReplace`, which ``AppHealth/holdsReplace`` exposes to the launcher's replace path;
-/// - the session daemon connection (`acpmux`, "Connection to the session service"): connected or not,
+/// - the session daemon connection (part `acpmux`, "Connection to the session service"): connected or not,
 ///   answering its heartbeat and its requests or not (`DaemonHealthSink`: the first
 ///   timed-out request shows it at once). Repairs: Retry Now, then a reconnect with a fresh drop budget;
 ///   never a kill. A connection that is up and answering also tells `sessionDaemon` its owner is ready;
@@ -64,9 +64,9 @@ public final class AppHealthFeeds {
 
         // The connection: timed only once it was up (a launch that is still restoring is the
         // session daemon's slow state, not a lost connection).
-        health.register(AppHealth.acpmuxID, kind: .acpmux, label: AppHealthStrings.connection, visible: false)
+        health.register(AppHealth.connectionID, kind: .connection, label: AppHealthStrings.connection, visible: false)
         let daemon = daemon
-        health.setRepair(.acpmux) { [weak daemon] action in await Self.repairConnection(daemon, action.action) }
+        health.setRepair(.connection) { [weak daemon] action in await Self.repairConnection(daemon, action.action) }
         connectionFeed = AppHealthConnectionFeed.follow(daemon, health: health)
 
         // The page host.
@@ -79,7 +79,7 @@ public final class AppHealthFeeds {
         #if DEBUG
         let stopped = AppHealthStoppedOwner()
         health.setInjector(.sessionDaemon) { [weak daemon] _, fault in await stopped.inject(fault, daemon: daemon) }
-        health.setInjector(.acpmux) { [weak daemon] _, fault in await Self.dropConnection(daemon, fault: fault) }
+        health.setInjector(.connection) { [weak daemon] _, fault in await Self.dropConnection(daemon, fault: fault) }
         health.setInjector(.pageHost) { [weak daemon] _, fault in await Self.removeListenerFile(daemon, fault: fault) }
         #endif
     }
@@ -91,11 +91,11 @@ public final class AppHealthFeeds {
         case .exited: health.noteDaemonExited()
         case .restoring: health.noteDaemonRestoring(pid: nil)
         case .requestTimedOut:
-            health.visibility(AppHealth.acpmuxID, visible: true)
-            health.event(AppHealth.acpmuxID, .disconnected)
+            health.visibility(AppHealth.connectionID, visible: true)
+            health.event(AppHealth.connectionID, .disconnected)
         case .requestAnswered:
-            health.event(AppHealth.acpmuxID, .connected)
-            health.visibility(AppHealth.acpmuxID, visible: false)
+            health.event(AppHealth.connectionID, .connected)
+            health.visibility(AppHealth.connectionID, visible: false)
         case .pageListenerMissing: health.event(AppHealth.pageHostID, .listenerMissing)
         case .pageListenerReady: health.event(AppHealth.pageHostID, .loaded)
         }
@@ -139,7 +139,7 @@ public final class AppHealthFeeds {
     #endif
 }
 
-/// The session daemon connection as app health's `acpmux` part. A healthy connection is not timed
+/// The session daemon connection as app health's connection part (`acpmux` in the health core). A healthy connection is not timed
 /// (the model's silence rule needs beats more often than the 15 s heartbeat asks); a lost or
 /// unanswering one is shown and marked `disconnected`, and the ladder repairs it.
 @MainActor
@@ -173,16 +173,16 @@ enum AppHealthConnectionFeed {
         case .starting:
             break
         case .up(let pid):
-            health.event(AppHealth.acpmuxID, .connected)
-            health.visibility(AppHealth.acpmuxID, visible: false)
+            health.event(AppHealth.connectionID, .connected)
+            health.visibility(AppHealth.connectionID, visible: false)
             // An owner that is connected and answers is serving: it is not restoring and not in a
             // start loop, whatever an earlier ensure or replace left (a progress line seen after its
             // end, a replace refused after it wrote). Without this a stale restore read as stalled
             // and showed "Session service isn't responding" until the next launch (2026-11-13).
             health.noteDaemonReady(pid: pid ?? 0)
         case .down:
-            health.visibility(AppHealth.acpmuxID, visible: true)
-            health.event(AppHealth.acpmuxID, .disconnected)
+            health.visibility(AppHealth.connectionID, visible: true)
+            health.event(AppHealth.connectionID, .disconnected)
         }
     }
 }

@@ -26,7 +26,7 @@ public nonisolated struct AgentActivityLane: Hashable, Sendable, Identifiable {
     /// The acpmux peer that owns it; nil on this Mac.
     public let peer: String?
     /// The existing cmux workspace binding for this agent session, when the
-    /// ACPmux summary carries one.
+    /// agent summary carries one.
     public let workspaceID: String?
     /// Its `mux.parent` tag: the coordinator that started it.
     public let parent: String?

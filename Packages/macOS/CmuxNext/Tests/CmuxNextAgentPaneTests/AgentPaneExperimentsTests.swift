@@ -12,7 +12,7 @@ struct AgentPaneExperimentsTests {
         #expect(event.kind == "experiments")
         #expect(event.value == ["glassToolbarGroups": .bool(true), "other": .bool(false)])
         #expect(AgentPageEvent.experiments(["glassToolbarGroups": true]).experimentsScript
-            == #"window.cmuxAcpmuxBridge?.applyExperiments?.({"glassToolbarGroups":true});"#)
+            == #"window.cmuxAgentBridge?.applyExperiments?.({"glassToolbarGroups":true});"#)
     }
 
     @Test func theHeaderStateCarriesTheWorkspace() {

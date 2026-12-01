@@ -17,16 +17,16 @@ nonisolated enum AgentPaneGitProcess {
     /// its repository does not hold `home`: from a dotfiles repository one request could reach every
     /// file under home.
     @concurrent static func place(_ cwd: String, roots: [String], home: String) async -> Place {
-        let canonicalRoots = roots.compactMap(AcpmuxPathPolicy.canonical).filter { $0 != "/" }
-        guard let folder = AcpmuxPathPolicy.canonical(cwd),
-              canonicalRoots.contains(where: { AcpmuxPathPolicy.contains(root: $0, path: folder) }) else {
+        let canonicalRoots = roots.compactMap(AgentPanePathPolicy.canonical).filter { $0 != "/" }
+        guard let folder = AgentPanePathPolicy.canonical(cwd),
+              canonicalRoots.contains(where: { AgentPanePathPolicy.contains(root: $0, path: folder) }) else {
             return .refused(AgentPaneGitStage.outsideMessage)
         }
         let top = await output(["-C", folder, "rev-parse", "--show-toplevel"], timeout: .seconds(20))
-        guard top.status == 0, let repository = AcpmuxPathPolicy.canonical(top.text.trimmingCharacters(in: .newlines)) else {
+        guard top.status == 0, let repository = AgentPanePathPolicy.canonical(top.text.trimmingCharacters(in: .newlines)) else {
             return .refused(top.message)
         }
-        if let home = AcpmuxPathPolicy.canonical(home), AcpmuxPathPolicy.contains(root: repository, path: home) {
+        if let home = AgentPanePathPolicy.canonical(home), AgentPanePathPolicy.contains(root: repository, path: home) {
             return .refused(homeRepositoryMessage)
         }
         return .folder(folder)

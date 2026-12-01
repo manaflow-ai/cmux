@@ -30,7 +30,7 @@ public import AppKit
     /// behind it, never sent (cx-e2aa). A pane that became a chat keeps its chat.
     public func discardUnsentChat() {
         guard let pane, pane.model.newTab != nil else { return }
-        pane.evaluateScript("window.dispatchEvent(new Event('acpmux-newtab-close'))")
+        pane.evaluateScript("window.dispatchEvent(new Event('cmux-agent-newtab-close'))")
     }
 
     /// Where the page draws: under the bar while it shows, else the whole pane.

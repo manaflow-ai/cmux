@@ -72,7 +72,7 @@ public nonisolated struct FeedHandoffPolicy: Sendable {
         // What the agent said, while the daemon keeps it (a terminal agent's answer, question or
         // approval command), only with `feed.agentPermissionPrompts` on: that setting is the
         // person's consent to agent prompt text in the Cloud feed, as it is for a GUI chat's
-        // prompts (AcpmuxPermissionFeedBridge). Otherwise the durable row's body, as before; the
+        // prompts. Otherwise the durable row's body, as before; the
         // phone still shows the text, read from this Mac (TerminalFeed, list-notifications).
         let body = mirror.agentPermissionPrompts ? item.detail ?? item.body : item.body
         let text: (String, String)?

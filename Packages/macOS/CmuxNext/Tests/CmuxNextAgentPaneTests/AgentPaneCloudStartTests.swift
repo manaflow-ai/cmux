@@ -39,7 +39,7 @@ struct AgentPaneCloudStartTests {
         return (root.path, folder.path)
     }
 
-    private static func canonical(_ path: String) -> String? { AcpmuxPathPolicy.canonical(path) }
+    private static func canonical(_ path: String) -> String? { AgentPanePathPolicy.canonical(path) }
 
     private static let good: [String: Any] = ["task": "fix the build", "cwd": "/Users/me/src/paint", "harness": "codex", "model": "gpt-6-astra",
                                               "key": UUID().uuidString]
@@ -65,11 +65,11 @@ struct AgentPaneCloudStartTests {
     /// Whether a local `session/new` in `folder` passes the pane's folder check with no gesture.
     private static func localStartPasses(_ model: AgentPaneModel, in folder: String) async -> Bool {
         let transport = model.transport
-        let scope = AcpmuxPathPolicy.Scope(roots: transport.roots(), gestureRoots: transport.gestureRoots(),
+        let scope = AgentPanePathPolicy.Scope(roots: transport.roots(), gestureRoots: transport.gestureRoots(),
                                            fillCwd: transport.primaryRoot(), agentHome: transport.agentHome(),
                                            home: transport.homeFolder, granted: transport.addedRoots)
         let frame = #"{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"\#(folder)","mcpServers":[]}}"#
-        if case .success(let checked) = await AcpmuxPathPolicy.check(frame, scope: scope) { return checked.gestureRootsUsed.isEmpty }
+        if case .success(let checked) = await AgentPanePathPolicy.check(frame, scope: scope) { return checked.gestureRootsUsed.isEmpty }
         return false
     }
 

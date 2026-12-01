@@ -62,7 +62,7 @@ enum AgentChatMenuHandlers {
             if tab.showsUnread { return } // already unread: nothing to do, nothing to say
             let daemon = context.services.daemon(for: pane)
             let mark = AgentChatMarkUnread(
-                acpmux: {
+                agent: {
                     guard view.model.sessionId == session, tab.agentSession?.session == session else { return false }
                     let marked = await AgentPaneMarkUnread(view.model).run()
                     // A session switch while the socket was in flight invalidates the tab fallback.

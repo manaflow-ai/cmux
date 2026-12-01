@@ -9,7 +9,7 @@ extension AgentPageEvent {
     }
 
     /// The old host's script for the same push.
-    var experimentsScript: String { "window.cmuxAcpmuxBridge?.applyExperiments?.(\(value.compactText));" }
+    var experimentsScript: String { "window.cmuxAgentBridge?.applyExperiments?.(\(value.compactText));" }
 }
 
 extension AgentPaneView {

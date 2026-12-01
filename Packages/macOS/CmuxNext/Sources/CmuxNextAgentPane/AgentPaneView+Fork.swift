@@ -24,6 +24,6 @@ extension AgentPaneView {
     /// The page call the fork action runs; the destination is one of a closed set of
     /// raw values, so the script never carries outside text.
     static func forkScript(_ destination: AgentForkDestination) -> String {
-        "window.cmuxAcpmuxActions?.['chat.forkTo']?.({ placement: '\(destination.rawValue)' });"
+        "window.cmuxAgentActions?.['chat.forkTo']?.({ placement: '\(destination.rawValue)' });"
     }
 }

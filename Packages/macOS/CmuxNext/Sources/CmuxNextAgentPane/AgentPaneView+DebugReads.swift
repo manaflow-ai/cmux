@@ -22,14 +22,14 @@ extension AgentPaneView {
     /// `debug.agent_pane readiness`: whether the page drew a transcript and a composer, and (with
     /// `waitForAnimations`, up to 1 s) whether its menus finished animating. `open_waits` is the host's
     /// count of waits for another process before this open's first paint (``AgentPaneOpenWaits``).
-    /// `debug_hook` is whether the page installed `cmuxAcpmuxDebug`, which every other page verb needs, and
+    /// `debug_hook` is whether the page installed `cmuxAgentDebug`, which every other page verb needs, and
     /// `pane_failure` the throw that took the page down (PaneBoundary.tsx), so a bench names it (hq#15602).
     public func debugReadiness(pane: String, waitForAnimations: Bool = false) async -> JSONValue {
         let script = """
         const bodyText = (document.body?.innerText || '').trim();
         const composer = document.querySelector('.acpmux-composer');
         const composerRect = composer?.getBoundingClientRect();
-        const debug = window.cmuxAcpmuxDebug;
+        const debug = window.cmuxAgentDebug;
         const state = debug && typeof debug.chatState === 'function' ? debug.chatState() : {};
         const transcriptRows = Number(state.rows || 0) || document.querySelectorAll('.cv-worked, .cv-message, .cv-tool, .cv-turn-actions').length;
         const menus = [...document.querySelectorAll('.acpmux-menu, .acpmux-slash-menu')];
@@ -76,13 +76,13 @@ extension AgentPaneView {
     /// (``toggleInspector(open:)``) and reads back whether it is open.
     public func debugToggleInspector(open: Bool?, pane: String) async -> JSONValue {
         let script = """
-            const bridge = window.cmuxAcpmuxBridge;
+            const bridge = window.cmuxAgentBridge;
             return typeof bridge?.toggleInspector === "function" ? bridge.toggleInspector(open ?? undefined) : null;
             """
         do {
             let result = try await callPageScript(script, arguments: ["open": open.map { $0 as Any } ?? NSNull()])
             guard let isOpen = result as? Bool else {
-                return .object(["pane": .string(pane), "error": .string("the page has no cmuxAcpmuxBridge.toggleInspector")])
+                return .object(["pane": .string(pane), "error": .string("the page has no cmuxAgentBridge.toggleInspector")])
             }
             return .object(["pane": .string(pane), "inspector_open": .bool(isOpen)])
         } catch {

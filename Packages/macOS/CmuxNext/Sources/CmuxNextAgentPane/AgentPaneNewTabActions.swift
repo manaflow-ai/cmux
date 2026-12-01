@@ -28,7 +28,7 @@ public final class AgentPaneNewTabActions {
     /// How long one task reads: the background class's share of a frame (``MainFrameBudget/Budgets``).
     public static let slice: Duration = .microseconds(500)
 
-    /// The actions and their JSON (the `actions` of an `acpmux-newtab-places` event), as one page takes them.
+    /// The actions and their JSON (the `actions` of an `cmux-agent-newtab-places` event), as one page takes them.
     public struct Listed: Sendable, Equatable {
         public var actions: [AgentPaneOmnibar.Action]
         public var json: String

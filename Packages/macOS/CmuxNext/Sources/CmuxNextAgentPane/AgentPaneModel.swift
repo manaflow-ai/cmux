@@ -254,7 +254,7 @@ public final class AgentPaneModel {
     @ObservationIgnored public let replyLinks = AgentPaneReplyLinks()
     /// The folders of this pane's workspace the App knows (its local tabs' folders). With the
     /// handshake's cwd and the new tab page's folders they are the roots every `cwd` or `path`
-    /// the page sends must be under (``AcpmuxPathPolicy``).
+    /// the page sends must be under (``AgentPanePathPolicy``).
     @ObservationIgnored public var workspaceRoots: (@MainActor () -> [String])?
     /// The workspace's agent-home folder (AGENT-CWD-FOR-FOLDERLESS-WORKSPACE): a root once it
     /// exists, and where a new chat starts when the workspace has no folder (no other root).

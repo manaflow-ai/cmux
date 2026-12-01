@@ -240,7 +240,7 @@ public final class AgentPaneLinkPlaces {
         owed[key] = .current
         guard let changed = changedPlaces(due.changed), !changed.isEmpty else { return }
         let event = AgentPageEvent.linkPlacesChanged(changed)
-        view.deliver([event], scripts: ["window.cmuxAcpmuxBridge?.applyLinkPlacesChanged?.(\(event.value.compactText));"])
+        view.deliver([event], scripts: ["window.cmuxAgentBridge?.applyLinkPlacesChanged?.(\(event.value.compactText));"])
     }
 
     private func sendWhole(to view: AgentPaneView) {
@@ -248,7 +248,7 @@ public final class AgentPaneLinkPlaces {
         // A page gone since keeps no debt (an identifier is only reused by a page added anew).
         owed = owed.filter { key, _ in views.allObjects.contains { ObjectIdentifier($0) == key } }
         let event = AgentPageEvent.linkPlaces(places)
-        view.deliver([event], scripts: ["window.cmuxAcpmuxBridge?.applyLinkPlaces?.(\(event.value.compactText));"])
+        view.deliver([event], scripts: ["window.cmuxAgentBridge?.applyLinkPlaces?.(\(event.value.compactText));"])
     }
 
     /// The places listed now under `ids` (a place past ``maximumPlaces`` no page holds is left out).

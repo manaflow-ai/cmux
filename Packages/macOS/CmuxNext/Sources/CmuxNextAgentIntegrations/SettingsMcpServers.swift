@@ -40,28 +40,22 @@ public final class SettingsMcpServers: PageProvider {
     /// `unavailable` (no executable optchat-chief beside the CLI) or `failed` (the list did not answer).
     private(set) var problem: String?
     @ObservationIgnored private let chief: @MainActor () async -> URL?
-    @ObservationIgnored private let home: @MainActor () async -> URL?
     @ObservationIgnored private let runCLI: @Sendable (URL, [String], [String: String]) async throws -> (Int32, Data, Data)
     @ObservationIgnored private let streamCLI: @Sendable (URL, [String], [String: String], @escaping @Sendable (JSONValue) -> Void) async -> Int32
     @ObservationIgnored private let openPage: @MainActor (URL) -> Void
-    @ObservationIgnored private var resolvedHome: URL??
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var signIns: [String: Task<Void, Never>] = [:]
 
-    /// The helper beside the bundled cmux CLI that `cli` finds, run in `home` (the app's own acpmux
-    /// home, so the page shows the store this build's agents use); a sign-in page opens through `openPage`.
-    public convenience init(cli: @escaping @MainActor () async -> URL?, home: @escaping @MainActor () async -> URL?,
-                            openPage: @escaping @MainActor (URL) -> Void) {
-        self.init(chief: { await Self.chief(besideCLI: await cli()) }, home: home, openPage: openPage)
+    /// The helper beside the bundled cmux CLI that `cli` finds; a sign-in page opens through `openPage`.
+    public convenience init(cli: @escaping @MainActor () async -> URL?, openPage: @escaping @MainActor (URL) -> Void) {
+        self.init(chief: { await Self.chief(besideCLI: await cli()) }, openPage: openPage)
     }
 
     public init(chief: @escaping @MainActor () async -> URL?,
-                home: @escaping @MainActor () async -> URL?,
                 openPage: @escaping @MainActor (URL) -> Void,
                 runCLI: @escaping @Sendable (URL, [String], [String: String]) async throws -> (Int32, Data, Data) = SettingsMcpServers.run,
                 streamCLI: @escaping @Sendable (URL, [String], [String: String], @escaping @Sendable (JSONValue) -> Void) async -> Int32 = SettingsMcpServers.stream) {
         self.chief = chief
-        self.home = home
         self.openPage = openPage
         self.runCLI = runCLI
         self.streamCLI = streamCLI
@@ -173,16 +167,8 @@ public final class SettingsMcpServers: PageProvider {
         }
     }
 
-    /// What the helper's environment changes: the app's acpmux home, when it has one. Looked up
-    /// once (a path search and a signature check), then kept: the app's home does not move.
-    private func environment() async -> [String: String] {
-        if resolvedHome == nil { resolvedHome = .some(await home()) }
-        guard let home = resolvedHome ?? nil else { return [:] }
-        // A folder URL's path ends in `/`; the home is named without it, as acpmux names it.
-        var path = home.path(percentEncoded: false)
-        while path.count > 1, path.hasSuffix("/") { path.removeLast() }
-        return ["ACPMUX_HOME": path]
-    }
+    /// What the helper's environment changes: nothing (it reads the person's own store).
+    private func environment() async -> [String: String] { [:] }
 
     private func set(_ name: String, _ change: (inout Row) -> Void) {
         guard let index = rows.firstIndex(where: { $0.name == name }) else { return }

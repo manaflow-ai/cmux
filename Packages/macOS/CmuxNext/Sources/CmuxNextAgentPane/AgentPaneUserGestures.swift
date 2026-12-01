@@ -3,7 +3,7 @@ import CmuxNextCompat
 
 /// The host's record of the user's last real gesture in a pane (a key or mouse event in its web
 /// view, or a native action such as a permission shortcut). Each gesture gives three single-use
-/// credits: one GRANT (a frame that grants something, ``AcpmuxPaneMethods/needsGesture(_:options:)``,
+/// credits: one GRANT (a frame that grants something, the policy crate's `needs_gesture`,
 /// ``consume()``), one SCOPE-ADD (one attach of a session that is not yet the pane's,
 /// ``consumeScope()``) and one UPLOAD (one batch of files the person pasted, dropped or chose,
 /// ``consumeUpload()``). Using one leaves the others. A gesture older than ``lifetime`` is gone (it
@@ -226,9 +226,6 @@ import CmuxNextCompat
     nonisolated static let promptTicketsKept = 8
     /// Bound tickets even when a page reserves and never sends them.
     nonisolated static let promptTicketsMax = 64
-    /// The most permission answer tickets one connection keeps (one per ask,
-    /// ``AgentPaneGestureIntent/slot``): a newer answer drops the oldest beyond this.
-    nonisolated static let permissionTicketsKept = 8
 
     /// How long an upload that holds a send ticket may go without progress
     /// (``uploadProgressed(_:)``) before its hold ends and the ticket with it.
@@ -314,11 +311,6 @@ import CmuxNextCompat
             for old in left.sorted(by: { $0.value.order < $1.value.order }).dropLast(Self.promptTicketsMax - 1) {
                 dropTickets { key, _ in key == old.key }
             }
-        } else if intent.method == "_acpmux/permission_respond" {
-            let answers = tickets.filter { $0.value.connection == connection && $0.value.intent.method == intent.method }
-            for old in answers.sorted(by: { $0.value.order < $1.value.order }).dropLast(Self.permissionTicketsKept - 1) {
-                dropTickets { key, _ in key == old.key }
-            }
         }
         let ticket = UUID().uuidString
         issued += 1
@@ -388,7 +380,7 @@ import CmuxNextCompat
     /// The pane's connection `connection` opened: every ticket of an earlier one ends but the person's
     /// own send tickets, which are its now. The page binds the person's Enter to its prompt at once and
     /// sends the prompt after its waits; under load the connection is replaced in between (a stalled
-    /// stream reconnects, acpmux restarts), and the Enter's gesture is already in the ticket (Leo,
+    /// stream reconnects, the agent server restarts), and the Enter's gesture is already in the ticket (Leo,
     /// 2026-11-06: his typed message came back "Not sent" at load 150-330 after a relaunch). Each still
     /// redeems once, for its own promptId, within its lifetime; a posted gesture's ticket, a pick and an
     /// upload's hold still end with their connection.

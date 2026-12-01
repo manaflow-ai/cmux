@@ -1,7 +1,7 @@
 import Foundation
 
 /// Restarts one server and returns its successor's handshake. The app implements it (a cmux-tui
-/// handoff that keeps terminals, an acpmux shutdown and start); tests pass a fake.
+/// handoff that keeps terminals); tests pass a fake.
 @MainActor
 public protocol ServerRestarting: AnyObject {
     /// Restarts `kind` on `host` and returns the new server's handshake.

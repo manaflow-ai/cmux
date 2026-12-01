@@ -17,7 +17,7 @@ enum AgentChatCopyText {
         }
     }
 
-    /// Maps the `files` array of an `_acpmux/session_files` reply to labelled paths, in the
+    /// Maps the `files` array of a session files reply to labelled paths, in the
     /// daemon's order. Unknown kinds keep their wire name so a newer daemon's files still show.
     static func files(from reply: [String: Any]?) -> [File] {
         guard let rows = reply?["files"] as? [[String: Any]] else { return [] }
@@ -37,8 +37,6 @@ enum AgentChatCopyText {
         case "claude_settings": "Claude settings"
         case "codex_config": "Codex config"
         case "transcript": "Transcript"
-        case "acpmux_session": "acpmux session"
-        case "acpmux_events": "acpmux events"
         default: kind
         }
     }

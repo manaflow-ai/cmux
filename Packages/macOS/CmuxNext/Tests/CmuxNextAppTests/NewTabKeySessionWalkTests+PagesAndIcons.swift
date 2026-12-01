@@ -28,7 +28,7 @@ extension NewTabKeySessionWalkTests {
         /// The places events since the last call, then none: the events whose detail has the two lists and no other
         /// part (the palette's actions go to a page in an event of the same name, with a third part).
         func takePlacesEvents() -> Int {
-            let prefix = "window.dispatchEvent(new CustomEvent('acpmux-newtab-places', {detail: "
+            let prefix = "window.dispatchEvent(new CustomEvent('cmux-agent-newtab-places', {detail: "
             var count = 0
             for script in scripts where script.hasPrefix(prefix) {
                 let json = script.dropFirst(prefix.count).dropLast("}))".count)

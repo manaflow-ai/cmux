@@ -11,7 +11,7 @@ extension AgentPaneView {
     public func run(_ command: AgentPageCommand) {
         // A queued command belongs to this chat, even if the page selects another before delivery.
         let value = "header:\(command.rawValue)|\(model.sessionId ?? "")"
-        deliver([.command(value)], scripts: ["window.cmuxAcpmuxBridge?.command?.(\(JSONValue.string(value).compactText));"])
+        deliver([.command(value)], scripts: ["window.cmuxAgentBridge?.command?.(\(JSONValue.string(value).compactText));"])
     }
 
     /// Opens the frontend's Continue In… chooser. The chooser owns target selection and
@@ -24,10 +24,10 @@ extension AgentPaneView {
         guard let session = model.sessionId else { return }
         let json = JSONValue.string(session).compactText
         deliver([AgentPageEvent(kind: "stopTurn", value: .string(session))],
-                scripts: ["window.cmuxAcpmuxBridge?.command?.(\"stopTurn\",\(json));"])
+                scripts: ["window.cmuxAgentBridge?.command?.(\"stopTurn\",\(json));"])
     }
     private func send(_ command: String) {
-        deliver([.command(command)], scripts: ["window.cmuxAcpmuxBridge?.command?.(\"\(command)\");"])
+        deliver([.command(command)], scripts: ["window.cmuxAgentBridge?.command?.(\"\(command)\");"])
     }
     /// Switch Model… (Ctrl-Cmd-M) and Search Files… (Cmd-P, cx-ncc.69): the page takes the keyboard,
     /// then opens its model picker, or the composer's file search (a pick mentions the file).
@@ -52,7 +52,7 @@ extension AgentPaneView {
         guard let sessionId = model.sessionId else { return }
         focusChat()
         let json = JSONValue.string(sessionId).compactText
-        deliver([.sideQuestion(sessionId)], scripts: ["window.cmuxAcpmuxBridge?.command?.(\"sideQuestion\",\(json));"])
+        deliver([.sideQuestion(sessionId)], scripts: ["window.cmuxAgentBridge?.command?.(\"sideQuestion\",\(json));"])
     }
     /// A chat that just opened from a fork (``AgentForkDestination``): the keyboard goes to its
     /// composer, so the next words go to the fork.

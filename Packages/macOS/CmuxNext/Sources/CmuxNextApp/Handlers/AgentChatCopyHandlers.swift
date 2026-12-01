@@ -38,7 +38,7 @@ enum AgentChatCopyHandlers {
             guard let target = focusedChat(context, invocation) else { return }
             let work: ActionWork = Task {
                 await finish(AgentChatCopyOperations.conversation({
-                    let result = try await target.view.callPageScript("return await window.cmuxAcpmuxBridge?.conversationMarkdown?.() ?? null;")
+                    let result = try await target.view.callPageScript("return await window.cmuxAgentBridge?.conversationMarkdown?.() ?? null;")
                     return result as? String
                 }, isCurrent: { isCurrent(target, context: context) }), missing: AgentChatCopyStrings.noConversation, failure: AgentChatCopyStrings.copyFailed, copy: { copy($0, context: context) })
             }

@@ -7,7 +7,7 @@ import Security
 /// "Computer use can act as me": an explicit, revocable grant on the person gate
 /// (``AgentPanePersonInput``). Off by default. While it is on, a key press or click another process
 /// posts in an agent pane (cua-driver, CGEventPost) counts as the person's for Send and Retry
-/// (`session/prompt`) and Approve (`_acpmux/queue_approve`), ``covers``, and for nothing wider: a
+/// (`session/prompt`), ``covers``, and for nothing wider: a
 /// permission answer, a mode, a trust grant, a folder or a new chat on another machine still needs
 /// the person's own input. The rules are cmux-tui `cmux_agent_pane_policy::act_as_me` (its tests are the
 /// gate's tests; `tests/swift.rs` checks ``covers`` against `policy.json` `act_as_me_covers`).
@@ -29,7 +29,6 @@ import Security
     /// The methods a posted gesture may grant while the grant is on (policy.json `act_as_me_covers`).
     public nonisolated static let covers: Set<String> = [
         "session/prompt",
-        "_acpmux/queue_approve",
     ]
 
     /// The methods a posted gesture may grant only while an administrator's profile holds the grant
