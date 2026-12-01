@@ -102,3 +102,34 @@ fn the_plan_marks_shown_archived_pinned_and_groups_and_reads_group_rules() {
     assert_eq!(rules(&list), BTreeMap::from([("g".to_string(), json!(24))]), "groups only");
     assert!(is_pinned_group(&list, "g") && !is_pinned_group(&list, "p") && !is_pinned(&list, "a"));
 }
+
+/// The three requests the app's AutoArchiveCoordinator sends, as AutoArchiveRules.swift encodes them.
+#[test]
+fn the_app_requests_answer_by_op() {
+    let records = json!({
+        "g": {"section": "main", "archived": true, "pinned_in_group": false, "group": true},
+        "a": {"section": "main", "parent": "g", "archived": false, "pinned_in_group": false, "group": false},
+        "b": {"section": "main", "archived": false, "pinned_in_group": false, "group": false},
+        "p": {"section": "sec_pinned", "archived": false, "pinned_in_group": false, "group": false}
+    });
+    let ask = |body: Value| respond(serde_json::from_value(body).expect("request"));
+    let archivable =
+        ask(json!({"op": "archivable", "records": records, "items": ["b", null, "a", "p", "b"]}));
+    assert_eq!(archivable, json!({"archivable": ["b"]}));
+    let marks = ask(json!({"op": "marks", "records": records, "shown": ["wb"], "candidates": [
+        {"item": "a", "workspace": "wa", "shown": false, "archived": false, "pinned": false},
+        {"item": "b", "workspace": "wb", "shown": false, "archived": false, "pinned": true}
+    ]}));
+    assert_eq!(
+        marks["marks"],
+        json!([
+            {"shown": false, "archived": false, "pinned": false, "groups": ["g"]},
+            {"shown": true, "archived": false, "pinned": true, "groups": []}
+        ])
+    );
+    let rows = ask(json!({"op": "archived", "records": records, "candidates": [
+        {"item": "b", "last_active": 9.0},
+        {"item": "a", "last_active": 1.0, "seen": 5.0}
+    ]}));
+    assert_eq!(rows, json!({"rows": [{"index": 1, "last_active": 5.0}]}));
+}

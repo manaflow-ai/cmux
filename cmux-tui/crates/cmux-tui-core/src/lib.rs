@@ -13,7 +13,6 @@
 extern crate self as cmux_tui_core;
 
 mod access_request_store;
-mod activity_stream;
 mod agent_hook_question;
 mod agent_hooks;
 pub mod agent_launch;
@@ -41,16 +40,23 @@ pub mod first_party_dir;
 mod fork_tests;
 #[cfg(unix)]
 mod forum_owner;
+pub mod live_auto;
 mod lock_rank;
+/// The machine-state sockets: the daemon's for the app, and `cmux vm new --wait`'s (cmux-tui vm_ready.rs).
 #[cfg(unix)]
-pub(crate) mod machine_state_push;
+pub mod machine_state_push;
 pub mod remote_host;
 /// `list-workspaces {since}` state that `Mux` holds; the request side is `server::list_workspaces_delta`.
 pub(crate) mod workspace_delta;
 /// The cloud conversations proxy; its own crate, re-exported at the old path.
 pub use cmux_tui_cloud_conversations as cloud_conversations;
+mod chat_mark_error;
 pub mod chief_brains;
 mod chief_registry;
+mod client_public_id;
+mod clients_port;
+#[cfg(any(unix, windows))]
+mod clipboard_read_signal;
 mod command_context;
 mod conversation_drafts;
 mod conversation_inbox_once;
@@ -58,6 +64,8 @@ mod conversation_live;
 mod conversation_search;
 mod conversation_store;
 pub mod daemon_env;
+mod server_hooks;
+mod thread_qos;
 use cmux_tui_util::debug_spans;
 #[cfg(unix)]
 pub mod blob_fetch;

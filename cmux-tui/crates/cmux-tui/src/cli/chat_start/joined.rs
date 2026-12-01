@@ -1009,9 +1009,16 @@ pub(in crate::cli) fn run_acp(
     });
     if let Err(err_bytes) = err_bytes {
         let stderr = String::from_utf8_lossy(&err_bytes).trim().to_owned();
+        // acpmux prints a failed request's error as JSON on stderr: a refusal it says may be
+        // asked again (`auto.unreachable`, `auto.signed_out`) stays one here. Pass 5 of the
+        // chat-move readback (run 46331554035) read `retryable: false` around an inner `true`.
+        let retryable = [stderr.as_str(), stdout.trim()]
+            .into_iter()
+            .filter_map(|text| serde_json::from_str::<Value>(text).ok())
+            .any(|answer| said_retryable(&answer));
         let message = if stderr.is_empty() { stdout.trim().to_owned() } else { stderr };
         let mut failure =
-            error("acpmux.failed", &format!("cmux acp {}: {message}", words.join(" ")), false);
+            error("acpmux.failed", &format!("cmux acp {}: {message}", words.join(" ")), retryable);
         if let (Some(map), Some(parsed)) = (failure.as_object_mut(), parsed) {
             map.insert("details".to_owned(), json!({"answer": parsed}));
         }
@@ -1024,6 +1031,14 @@ pub(in crate::cli) fn run_acp(
             false,
         )
     })
+}
+
+/// Whether acpmux's error answer says the same request may succeed later: `error.retryable`,
+/// or `error.data.retryable` (the request's own refusal data).
+fn said_retryable(answer: &Value) -> bool {
+    let error = answer.get("error").unwrap_or(answer);
+    error.get("retryable") == Some(&Value::Bool(true))
+        || error.pointer("/data/retryable") == Some(&Value::Bool(true))
 }
 
 fn error(code: &str, message: &str, retryable: bool) -> Value {

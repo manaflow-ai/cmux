@@ -79,9 +79,29 @@ def enum_cases(source, enum):
     return values
 
 
+BACKDROP_GENERATOR = "scripts/cmux-next/art/generate_backdrop_art.py"
+
+
+def backdrop_art_swift(root):
+    """BackdropArt.swift as the build writes it (BackdropArtEntriesPlugin, #66564): it is not in git, so the
+    generator renders it from root's art/manifest.json, the same way export-backdrop-art.py reads it."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("generate_backdrop_art", os.path.join(root, BACKDROP_GENERATOR))
+    if spec is None or spec.loader is None:
+        raise SwiftShapeChanged("%s: cannot load" % BACKDROP_GENERATOR)
+    generator = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(generator)
+        works = json.loads(read(root, BACKDROP_MANIFEST))["works"]
+    except (OSError, KeyError, TypeError, ValueError) as error:
+        raise SwiftShapeChanged("%s: %s" % (BACKDROP_GENERATOR, error)) from error
+    return generator.render_swift(works)
+
+
 def backdrop_art(root):
     """BackdropArt.allCases as (raw id, title default, artist, collection), in case order."""
-    art = read(root, PKG + "/CmuxNextDesign/BackdropArt.swift")
+    art = backdrop_art_swift(root)
     cases = enum_cases(art, "BackdropArt")
     titles = {}
     for found in re.finditer(r"case \.(\w+): String\(localized: " + STRING + r", defaultValue: " + STRING, art):
