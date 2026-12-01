@@ -12954,6 +12954,8 @@ CmuxNextSidebar	struct	SidebarDragBaseKey	0	LOGIC	100	0	Packages/macOS/CmuxNext/
 CmuxNextSidebar	struct	SidebarDragGeometry	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/SidebarDragGeometry.swift	drag hit-test over slots by binary search, acceptance table use
 CmuxNextSidebar	struct	SidebarDragHandoff	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/SidebarView+WindowDrag.swift	AppKit/SwiftUI view, drawing, gesture or animation code
 CmuxNextSidebar	struct	SidebarDragLook	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Logic/SidebarDragLook.swift	SidebarDragLook: computes the retargeted list for a workspace drag
+CmuxNextSidebar	struct	DragLookReply	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Logic/SidebarDragLook.swift	DragLookReply: wire reply struct of the Rust sidebar_drag_look op (cmux-layout-reducer sidebar_drag_look.rs)
+CmuxNextSidebar	struct	DragLookRequest	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Logic/SidebarDragLook.swift	DragLookRequest: wire request struct of the Rust sidebar_drag_look op (cmux-layout-reducer sidebar_drag_look.rs)
 CmuxNextSidebar	struct	SidebarDropProbe	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/SidebarView+DebugRows.swift	from struct SidebarDebugRow:5: AppKit/SwiftUI view, drawing, gesture or animation code
 CmuxNextSidebar	struct	SidebarEmptyAreaTarget	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Logic/SidebarEmptyArea.swift	rule: where a double-click on empty space creates a workspace
 CmuxNextSidebar	struct	SidebarFavicon	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Model/SidebarAppearance.swift	from enum WorkspaceIcon:9: workspace icon enum (drawing)
