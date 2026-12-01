@@ -8,7 +8,12 @@ HOME, mock keychain, updates off), polls the app's process tree every POLL s for
 born or gone prints its full command line, its RSS and the app's own log lines within WINDOW s of the event
 (subsystem com.cmuxterm.app.next), so the spawner is named, not guessed.
 
-Usage: idle-renderer-born.py --app PATH.app [--soak 300] [--poll 2] [--window 6] [--out DIR]
+Every FOOTPRINT_EVERY s it also reads each process's physical footprint (top's MEM, what Activity Monitor and
+NOW's app_empty_footprint_mb count), and the summary prints the curve of the processes that grew most. RSS alone
+cannot split a leak (footprint climbs in a line) from V8 or PartitionAlloc touching pages it already holds
+(2026-12-01 step b7aa6cbe: renderer client-id 6 rss 251.6 -> 421.4 MB in 300 s, nothing born after 5.2 s).
+
+Usage: idle-renderer-born.py --app PATH.app [--soak 300] [--poll 2] [--window 6] [--footprint-every 30] [--out DIR]
 """
 import argparse, json, os, re, shutil, subprocess, sys, tempfile, time
 from datetime import datetime, timezone
@@ -30,6 +35,25 @@ def tree(root: int) -> dict:
     return keep
 
 
+def footprints(pids) -> dict:
+    """pid -> physical footprint MB, from one `top` sample (its MEM column is phys_footprint)."""
+    pids = list(pids)
+    if not pids:
+        return {}
+    argv = ["top", "-l", "1", "-stats", "pid,mem"] + [x for p in pids for x in ("-pid", str(p))]
+    try:
+        out = subprocess.run(argv, capture_output=True, text=True, timeout=30).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return {}
+    scale = {"B": 1 / 1048576, "K": 1 / 1024, "M": 1, "G": 1024}
+    got = {}
+    for line in out.splitlines():
+        m = re.match(r"\s*(\d+)\s+([\d.]+)([BKMG])[+-]?\s*$", line)
+        if m and int(m.group(1)) in pids:
+            got[int(m.group(1))] = round(float(m.group(2)) * scale[m.group(3)], 1)
+    return got
+
+
 def kind(command: str) -> str:
     m = re.search(r"--type=(\S+)", command)
     if not m:
@@ -48,6 +72,7 @@ def main() -> int:
     ap.add_argument("--soak", type=float, default=300)
     ap.add_argument("--poll", type=float, default=2)
     ap.add_argument("--window", type=float, default=6)
+    ap.add_argument("--footprint-every", type=float, default=30)
     ap.add_argument("--out", default="artifacts/idle-renderer-born")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
@@ -80,6 +105,7 @@ def main() -> int:
     seen: dict = {}
     events = []
     samples = []
+    next_fp = 0.0
     while time.monotonic() - t0 < a.soak:
         now = time.monotonic() - t0
         cur = tree(app_pid)
@@ -97,7 +123,11 @@ def main() -> int:
             if info["gone"] is None and pid not in cur:
                 info["gone"] = round(now, 1)
                 events.append({"t": round(now, 1), "event": "gone", "pid": pid, "wall": datetime.now(timezone.utc).isoformat()})
-        samples.append({"t": round(now, 1), "rss_mb": {p: round(r[1] / 1024, 1) for p, r in cur.items()}})
+        sample = {"t": round(now, 1), "rss_mb": {p: round(r[1] / 1024, 1) for p, r in cur.items()}}
+        if now >= next_fp:
+            sample["footprint_mb"] = footprints(cur)
+            next_fp = now + a.footprint_every
+        samples.append(sample)
         time.sleep(a.poll)
     # the app's own log for the whole run
     log_path = os.path.join(a.out, "app.log")
@@ -122,6 +152,15 @@ def main() -> int:
     print("\n## Processes (full tree, born/gone seconds after launch)\n")
     for pid, info in sorted(seen.items(), key=lambda kv: kv[1]["born"]):
         print(f"- pid {pid} {info['kind']} born {info['born']} gone {info['gone']} rss {info['first_rss_mb']} -> {info['last_rss_mb']} MB")
+    fp = [s for s in samples if s.get("footprint_mb")]
+    if fp:
+        first, last = fp[0]["footprint_mb"], fp[-1]["footprint_mb"]
+        grew = sorted((p for p in last if p in first), key=lambda p: last[p] - first[p], reverse=True)[:4]
+        print("\n## Physical footprint (MB) every few samples, the 4 that grew most\n")
+        print("t_s " + " ".join(f"{p}:{seen[p]['kind'][:40]}" for p in grew))
+        for s in fp:
+            print(f"{s['t']} " + " ".join(str(s["footprint_mb"].get(p, "-")) for p in grew))
+        print(f"total footprint {round(sum(first.values()), 1)} -> {round(sum(last.values()), 1)} MB")
     print("\n## Events after launch settled\n")
     for e in events:
         info = seen.get(e["pid"], {})
