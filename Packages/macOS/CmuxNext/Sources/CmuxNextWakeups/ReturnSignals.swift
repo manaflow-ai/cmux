@@ -14,12 +14,16 @@ public enum ReturnSignal: Sendable, Equatable {
     case networkChanged
 }
 
+/// Where a service gets its return signals: ``ReturnSignals/stream()`` in the app, a test's own stream in tests.
+public typealias ReturnSource = @MainActor () -> AsyncStream<ReturnSignal>
+
 /// All return signals as one stream. Each caller iterates its own
 /// stream inside a task it owns; cancelling that task ends the observation.
 public enum ReturnSignals {
     @MainActor
     public static func stream() -> AsyncStream<ReturnSignal> {
-        AsyncStream { continuation in
+        // One of each kind is all a reconnect needs; older moments behind a slow reader are moot.
+        AsyncStream(bufferingPolicy: .bufferingNewest(3)) { continuation in
             let activated = Task { @MainActor in
                 for await _ in NotificationCenter.default.notifications(named: NSApplication.didBecomeActiveNotification) {
                     continuation.yield(.appActivated)
