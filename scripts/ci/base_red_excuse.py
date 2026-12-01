@@ -6693,20 +6693,17 @@ GUARD_WORKFLOWS = {
         "tooling-tests-verdict": "push-only (its `if:`): saves tooling-tests' verdict to the cache "
                                  "(base_red_skip.py record); it checks nothing itself",
         "tooling-tests-fail-fast": _FAIL_FAST,
-        # egress-new-sites: a pull request into feat-cmux-next adds no outbound site outside the egress gate.
-        "egress-new-sites": "judges the outbound sites the change's own diff adds against the merge commit's first "
-                            "parent (egress_new_sites.py), not a declared tree read",
         "tooling-tests-verdict": "push-only: saves tooling-tests' feat-cmux-next verdict for base_red_skip.py (its "
                                  "`if:`); it checks nothing itself",
         # #59643: on a full-ci or ready-to-land label, decides which tier the base merge reruns (head_tier.py).
         "full-carry": "decides which tier a labelled base merge reruns (head_tier.py), continue-on-error; it "
                       "checks nothing itself",
         # #56527: actionlint over the merge commit, failing only a finding the change adds against its first parent.
-        "workflow-start-lint": "judges the workflow findings the change's own diff adds against the base "
-                               "(workflow_start_lint.py), not a declared tree read",
-        # #67012: every pull request head's new outbound sites, against the merge commit's first parent.
-        "egress-new-sites": "judges the outbound sites the change's own diff adds against the merge's first parent "
-                            "(egress_new_sites.py), not a declared tree read",
+        # Its egress-new-sites step (#67012, a job of its own until 2026-11-30): every pull request head's new
+        # outbound sites, against the merge commit's first parent.
+        "workflow-start-lint": "judges the workflow findings and the outbound sites the change's own diff adds "
+                               "against the base (workflow_start_lint.py, egress_new_sites.py), not a declared tree "
+                               "read",
     },
     "ci-guards.yml": {
         "workflow-guard-submodule-forward-only": "reads the submodules' remote history, not only the tree",
