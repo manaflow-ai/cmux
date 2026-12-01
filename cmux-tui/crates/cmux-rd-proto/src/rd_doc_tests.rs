@@ -18,11 +18,11 @@ fn documents_round_trip_like_the_mac() {
         current_display: Some(0),
         display_id: Some(17),
         display_ids: vec![1, 17],
-        view_size: Some(ViewSize { width: 2880, height: 1800, scale: 2 }),
+        view_size: Some(ViewSize::new(2880, 1800, 2)),
     };
     assert!(doc.text().contains("\r\na=cmux-rd-encode-profile:ultra\r\n"));
     assert!(doc.text().contains("\r\na=cmux-rd-view-size:2880x1800@2\r\n"));
-    let plain = Some(ViewSize { width: 1920, height: 1080, scale: 1 });
+    let plain = Some(ViewSize::new(1920, 1080, 1));
     assert_eq!(ViewSize::parse("1920x1080"), plain, "no scale: 1x");
     assert_eq!(ViewSize::parse("1920x"), None);
     let text = doc.text();

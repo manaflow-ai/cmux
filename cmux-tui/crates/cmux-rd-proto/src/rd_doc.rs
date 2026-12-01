@@ -44,6 +44,10 @@ pub struct ViewSize {
 }
 
 impl ViewSize {
+    pub const fn new(width: u32, height: u32, scale: u32) -> ViewSize {
+        ViewSize { width, height, scale }
+    }
+
     /// `WxH@S`, or `WxH` (scale 1); None for anything else.
     pub fn parse(text: &str) -> Option<ViewSize> {
         let (size, scale) = match text.trim().split_once('@') {
@@ -51,7 +55,7 @@ impl ViewSize {
             None => (text.trim(), 1),
         };
         let (w, h) = size.split_once('x')?;
-        Some(ViewSize { width: w.parse().ok()?, height: h.parse().ok()?, scale })
+        Some(ViewSize::new(w.parse().ok()?, h.parse().ok()?, scale))
     }
 }
 

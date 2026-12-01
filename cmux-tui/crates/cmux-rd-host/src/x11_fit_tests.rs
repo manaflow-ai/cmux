@@ -2,7 +2,7 @@ use super::*;
 use x11rb::connection::Connection as _;
 
 fn view(width: u32, height: u32, scale: u32) -> ViewSize {
-    ViewSize { width, height, scale }
+    ViewSize::new(width, height, scale)
 }
 
 #[test]

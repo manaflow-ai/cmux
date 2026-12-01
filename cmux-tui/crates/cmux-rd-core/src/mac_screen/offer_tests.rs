@@ -40,7 +40,7 @@ fn the_limits_reach_the_offer() {
         max_fps: Some(30),
         customize: Customize { max_kbps: Some(4000), show_cursor: true },
         encode_profile: None,
-        view_size: Some(cmux_rd_proto::rd_doc::ViewSize { width: 2000, height: 1200, scale: 2 }),
+        view_size: Some(cmux_rd_proto::rd_doc::ViewSize::new(2000, 1200, 2)),
     };
     let (offer, wish) = make_offer(KEY, &inputs, None, None);
     assert!(offer.text().contains("a=cmux-rd-view-size:2000x1200@2\r\n"));
