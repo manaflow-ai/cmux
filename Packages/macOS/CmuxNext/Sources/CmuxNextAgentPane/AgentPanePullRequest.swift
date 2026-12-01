@@ -1,3 +1,4 @@
+internal import CCmuxAgentPanePolicyFFI
 import CmuxNextSettings
 public import Foundation
 
@@ -39,10 +40,7 @@ public nonisolated struct AgentPanePullRequest: Equatable, Sendable {
     static let maximumChecks = 50
     /// The most labels the card shows; the rest are a "+N".
     static let maximumLabels = 12
-    /// The most changed files kept. The card only adds their lines up by kind, so a pull request
-    /// with more than this many files shows the kinds of the first ones and says so. The batched
-    /// read asks GitHub for 100 (`files(first: 100)`), so that is what a card drawn from it has;
-    /// this bound is what a `gh pr view`, which answers with every file, is cut down to.
+    /// The most changed files kept (pull_request.rs `MAXIMUM_FILES`).
     static let maximumFiles = 600
 
     /// One check: its name, `passed`, `failed` or `pending`, and its run's page when that is https.
@@ -199,244 +197,111 @@ public nonisolated struct AgentPanePullRequest: Equatable, Sendable {
         self.baseRollupState = baseRollupState
     }
 
-    /// Nil unless `ghView` is gh's answer with an https url and a number.
+    /// Nil unless `ghView` is gh's answer with an https url and a number. Every rule that reads it
+    /// (the draft state, the counted rollup, the base's reds, labels, files, commits) is
+    /// cmux-agent-pane-policy's `pull_request_view` (pull_request.rs, parity corpus
+    /// tests/cases/pull_request.json); Swift keeps only the avatar host check
+    /// (``AgentReplyAvatars/allowedURL(_:)``). Every surface that shows this pull request's checks
+    /// (Session Info's Changes, the card, the sidebar's marks) reads them from here.
     public init?(ghView: Data) {
-        guard let object = try? JSONSerialization.jsonObject(with: ghView) as? [String: Any],
-              let url = object["url"] as? String, url.hasPrefix("https://"), !url.contains(where: \.isWhitespace),
-              let number = object["number"] as? Int else { return nil }
-        let state = (object["state"] as? String)?.lowercased() ?? "open"
-        // Every surface that shows this pull request's checks (Session Info's Changes, the card, the
-        // sidebar's marks) reads them from here, so this is the one place they are made countable.
-        let rollup = Self.counted(object["statusCheckRollup"] as? [[String: Any]] ?? [])
-        // The base branch's tip as the batched read answers it (`baseStatusCheckRollup`); a
-        // `gh pr view` cannot read it, so there it is absent and no check is marked.
-        let onBase = Self.failing(object["baseStatusCheckRollup"] as? [[String: Any]] ?? [])
-        let mergeable = (object["mergeable"] as? String)?.lowercased() ?? ""
-        let author = object["author"] as? [String: Any]
-        self.init(url: url, number: number, title: object["title"] as? String ?? "",
-                  state: state == "open" && object["isDraft"] as? Bool == true ? "draft" : state,
-                  review: (object["reviewDecision"] as? String)?.lowercased() ?? "",
-                  mergeable: mergeable == "unknown" ? "" : mergeable,
-                  checks: Self.checks(rollup, failingOnBase: onBase),
-                  checkList: Self.checkList(rollup, failingOnBase: onBase),
-                  createdAt: object["createdAt"] as? String ?? "", updatedAt: object["updatedAt"] as? String ?? "",
-                  mergedAt: object["mergedAt"] as? String ?? "",
-                  additions: object["additions"] as? Int ?? 0, deletions: object["deletions"] as? Int ?? 0,
-                  changedFiles: object["changedFiles"] as? Int ?? 0, files: Self.files(object["files"]),
-                  labels: Self.labels(object["labels"]),
-                  baseRef: Self.branch(object["baseRefName"]), headRef: Self.branch(object["headRefName"]),
-                  baseCommit: Self.commit(object["baseRefOid"]), headCommit: Self.commit(object["headRefOid"]),
-                  author: (author?["login"] as? String).map { String($0.prefix(100)) } ?? "",
-                  comments: (object["totalCommentsCount"] as? Int).map { max(0, $0) },
-                  labelColors: Self.labelColors(object["labels"]),
-                  authorAvatarURL: (author?["avatarUrl"] as? String).flatMap(AgentReplyAvatars.allowedURL)?.absoluteString ?? "",
-                  rollupState: (object["rollupState"] as? String)?.uppercased() ?? "",
-                  baseRollupState: (object["baseRollupState"] as? String)?.uppercased() ?? "")
-        isIssue = object["kind"] as? String == "issue"
+        guard let reply = Self.policy("pull_request_view", body: ghView),
+              let pr = reply["pullRequest"] as? [String: Any],
+              let url = pr["url"] as? String, let number = (pr["number"] as? NSNumber)?.intValue else { return nil }
+        let text = { (key: String) in pr[key] as? String ?? "" }
+        let int = { (key: String) in (pr[key] as? NSNumber)?.intValue ?? 0 }
+        let rows = { (key: String) in pr[key] as? [[String: Any]] ?? [] }
+        self.init(url: url, number: number, title: text("title"), state: text("state"),
+                  review: text("review"), mergeable: text("mergeable"),
+                  checks: Self.checks(from: pr["checks"] as? [String: Any] ?? [:]),
+                  checkList: rows("checkList").map(Self.check(from:)),
+                  createdAt: text("createdAt"), updatedAt: text("updatedAt"), mergedAt: text("mergedAt"),
+                  additions: int("additions"), deletions: int("deletions"), changedFiles: int("changedFiles"),
+                  files: rows("files").map { ChangedFile(path: $0["path"] as? String ?? "",
+                                                         additions: ($0["additions"] as? NSNumber)?.intValue ?? 0,
+                                                         deletions: ($0["deletions"] as? NSNumber)?.intValue ?? 0) },
+                  labels: pr["labels"] as? [String] ?? [],
+                  baseRef: text("baseRef"), headRef: text("headRef"),
+                  baseCommit: text("baseCommit"), headCommit: text("headCommit"), author: text("author"),
+                  comments: (pr["comments"] as? NSNumber)?.intValue,
+                  labelColors: pr["labelColors"] as? [String: String] ?? [:],
+                  authorAvatarURL: (pr["avatarUrl"] as? String).flatMap(AgentReplyAvatars.allowedURL)?.absoluteString ?? "",
+                  rollupState: text("rollupState"), baseRollupState: text("baseRollupState"))
+        isIssue = pr["isIssue"] as? Bool ?? false
     }
 
-    /// gh's `files`, each with its own counts, at most ``maximumFiles``.
-    static func files(_ raw: Any?) -> [ChangedFile] {
-        guard let rows = raw as? [[String: Any]] else { return [] }
-        return rows.prefix(maximumFiles).compactMap { row in
-            guard let path = row["path"] as? String, !path.isEmpty, path.utf8.count <= 1024 else { return nil }
-            return ChangedFile(path: path, additions: row["additions"] as? Int ?? 0, deletions: row["deletions"] as? Int ?? 0)
-        }
-    }
-
-    /// gh's `labels`, by name, at most ``maximumLabels``.
-    static func labels(_ raw: Any?) -> [String] {
-        guard let rows = raw as? [[String: Any]] else { return [] }
-        return rows.compactMap { ($0["name"] as? String).map { String($0.prefix(60)) } }
-            .filter { !$0.isEmpty }
-            .prefix(maximumLabels)
-            .map(\.self)
-    }
-
-    /// The colors of gh's `labels` that ``labels(_:)`` keeps, by the name it keeps: exactly six
-    /// ASCII hex digits each, else the label has none here. The first of two same-named labels wins.
-    static func labelColors(_ raw: Any?) -> [String: String] {
-        guard let rows = raw as? [[String: Any]] else { return [:] }
-        let kept = Set(labels(raw))
-        var colors: [String: String] = [:]
-        for row in rows {
-            guard let name = (row["name"] as? String).map({ String($0.prefix(60)) }), kept.contains(name), colors[name] == nil,
-                  let color = row["color"] as? String, color.count == 6, color.allSatisfy({ $0.isASCII && $0.isHexDigit })
-            else { continue }
-            colors[name] = color
-        }
-        return colors
-    }
-
-    /// A branch name as the card prints it.
-    static func branch(_ raw: Any?) -> String {
-        (raw as? String).map { String($0.prefix(200)) } ?? ""
-    }
-
-    /// A full commit id (40 or 64 lowercase hex digits); empty for anything else.
-    static func commit(_ raw: Any?) -> String {
-        guard let id = raw as? String, id.utf8.count == 40 || id.utf8.count == 64,
-              id.utf8.allSatisfy({ (0x30...0x39).contains($0) || (0x61...0x66).contains($0) }) else { return "" }
-        return id
-    }
-
-    /// A check's name, whichever kind of context it is.
-    static func name(_ check: [String: Any]) -> String {
-        (check["name"] as? String) ?? (check["context"] as? String) ?? "check"
-    }
-
-    /// The workflow a context belongs to and the run it came from, or nil for a context that
-    /// belongs to no run (a commit status, or a `gh pr view` answer, which does not read them).
-    private static func runOf(_ check: [String: Any]) -> (workflow: String, run: Int)? {
-        guard let suite = check["checkSuite"] as? [String: Any],
-              let run = suite["workflowRun"] as? [String: Any],
-              let id = run["databaseId"] as? Int else { return nil }
-        let workflow = (run["workflow"] as? [String: Any]).flatMap { workflow in
-            (workflow["databaseId"] as? Int).map(String.init) ?? workflow["name"] as? String
-        }
-        return (workflow ?? "", id)
-    }
-
-    /// A check's identity across two commits: the workflow it belongs to, and its name.
-    ///
-    /// The name alone is not enough. Job labels repeat across workflows — this repository has
-    /// `test`, `web`, `build`, `check` and `comment` in several — so matching `test` of one
-    /// workflow against `test` of another would excuse a red the pull request does cause. A
-    /// context that belongs to no run (a commit status, or a `gh pr view` answer, which does not
-    /// read runs) identifies by its name alone, and so matches only another context with no run.
+    /// A check's identity across two commits: the workflow it belongs to, and its name
+    /// (pull_request.rs `identity`). Job labels repeat across workflows, so the name alone would
+    /// excuse a red the pull request does cause.
     static func identity(_ check: [String: Any]) -> String {
-        "\(runOf(check)?.workflow ?? "")\u{0}\(name(check))"
+        (rollup("identity", [check])?["identities"] as? [String])?.first ?? ""
     }
 
-    /// `rollup` with the contexts of every run that a newer run of the same workflow replaced
-    /// dropped. Read the warning before using it on anything but a base branch's tip.
-    ///
-    /// A commit's rollup still lists the checks of a run the concurrency group cancelled when a
-    /// newer run of that workflow started on the same commit, and those read as failures
-    /// (``outcome(_:)`` has no CANCELLED case on purpose: a cancellation a person asked for is a
-    /// red). Keeping only each workflow's highest run id is what tells the two apart. A context
-    /// with no run cannot have been superseded, so it stays.
-    ///
-    /// It is a one-way measure, which is why only ``failing(_:)`` uses it. Two runs of one
-    /// workflow on one commit are not always a supersession: a workflow with both a `push` and a
-    /// `pull_request` trigger whose concurrency groups differ runs twice and both runs stand, and
-    /// a dispatched or rescued re-run outranks the run it stands beside without cancelling it.
-    /// Dropping the older of those on a base tip can only fail to excuse a red, which is the safe
-    /// direction. A pull request's own rollup goes through ``counted(_:)`` instead, which drops a
-    /// run only when a newer run of the same workflow, event and check name exists.
-    static func latestRuns(_ rollup: [[String: Any]]) -> [[String: Any]] {
-        var newest: [String: Int] = [:]
-        for check in rollup {
-            guard let run = runOf(check) else { continue }
-            newest[run.workflow] = max(newest[run.workflow] ?? run.run, run.run)
-        }
-        guard !newest.isEmpty else { return rollup }
-        return rollup.filter { check in
-            guard let run = runOf(check) else { return true }
-            return run.run >= (newest[run.workflow] ?? run.run)
-        }
-    }
-
-    /// The ``identity(_:)`` of every check that a commit's own newest runs report as failed.
-    ///
-    /// Used for the base branch's tip, to tell a reader which of a pull request's reds it did not
-    /// cause. A cancelled run is never evidence, even when it is the newest: it reached no verdict,
-    /// so a check whose only base run was cancelled stays the pull request's own red. Nor is one
-    /// still running. Every judgement here errs the same way — it can fail to excuse a red, never
-    /// excuse one wrongly — because a reader sent to a log that was already red loses minutes,
-    /// while a reader told a red is not theirs when it is ships it.
+    /// The ``identity(_:)`` of every check that a commit's own newest runs report as failed, for the
+    /// base branch's tip (pull_request.rs `failing`). It errs toward failing to excuse a red, never
+    /// excusing one wrongly: a cancelled or still running base run is never evidence.
     static func failing(_ rollup: [[String: Any]]) -> Set<String> {
-        Set(latestRuns(rollup).lazy
-            .filter { outcome($0) == "failed" && conclusionOf($0) != "CANCELLED" }
-            .map(identity))
+        Set(Self.rollup("failing", rollup)?["identities"] as? [String] ?? [])
     }
 
-    /// A pull request's own rollup as its counts read it: skipped contexts left out, and of the
-    /// rest, every run that a newer run of the very same check proves superseded left out too.
-    ///
-    /// A head's rollup lists every run of every workflow a pull request event started, and label or
-    /// edit events start the same workflows again, whose concurrency groups then cancel the older
-    /// runs. Counted whole, a pull request with two real reds read "19 failing" (17 of them
-    /// cancelled duplicates). Only a supersession that is proven is undone here: two contexts are
-    /// runs of one check when they share the workflow, the event that started the run and the
-    /// name (``supersessionKey(_:)``), and of those only the one in the highest run id counts. So
-    /// - a cancelled run a newer run of its check replaced is not counted;
-    /// - a cancelled run with no newer run of its check is counted, and as failed
-    ///   (``outcome(_:)`` has no CANCELLED case): a cancellation a person asked for is a red;
-    /// - runs of one workflow and name that other events started (a `push` run beside a
-    ///   `pull_request` one, say) are separate checks and each counts, so neither hides the
-    ///   other's red;
-    /// - a context whose run, workflow or event was not read (a commit status, another app's
-    ///   check run, a `gh pr view` answer) cannot be proven superseded and is counted as it is.
-    /// A skipped context never ran and is not counted at all.
-    static func counted(_ rollup: [[String: Any]]) -> [[String: Any]] {
-        let ran = rollup.filter { conclusionOf($0) != "SKIPPED" }
-        var newest: [String: Int] = [:]
-        for check in ran {
-            guard let key = supersessionKey(check), let run = runOf(check)?.run else { continue }
-            newest[key] = max(newest[key] ?? run, run)
-        }
-        return ran.filter { check in
-            guard let key = supersessionKey(check), let run = runOf(check)?.run else { return true }
-            return run >= (newest[key] ?? run)
-        }
-    }
-
-    /// The check a context is a run of, for ``counted(_:)``: its workflow, the event that started
-    /// its run, and its name; nil unless all three were read, since only then can a newer run
-    /// prove it superseded.
-    private static func supersessionKey(_ check: [String: Any]) -> String? {
-        guard let run = runOf(check), !run.workflow.isEmpty,
-              let event = ((check["checkSuite"] as? [String: Any])?["workflowRun"] as? [String: Any])?["event"] as? String,
-              !event.isEmpty,
-              check["name"] is String else { return nil }
-        return "\(run.workflow)\u{0}\(event)\u{0}\(name(check))"
-    }
-
-    /// Each check run or commit status with its outcome, failed first; links only when https. A
-    /// failing check whose ``identity(_:)`` is in `failingOnBase` is marked as the base branch's
-    /// red, not this pull request's. Every context of `rollup` is listed; a pull request's own
-    /// rollup comes here through ``counted(_:)``.
+    /// Each check run or commit status with its outcome, failed first, at most ``maximumChecks``
+    /// (pull_request.rs `check_list`). A failing check whose ``identity(_:)`` is in `failingOnBase`
+    /// is marked as the base branch's red.
     static func checkList(_ rollup: [[String: Any]], failingOnBase: Set<String> = []) -> [Check] {
-        let order = ["failed": 0, "pending": 1, "passed": 2]
-        let list = rollup.map { check in
-            let link = (check["detailsUrl"] as? String) ?? (check["targetUrl"] as? String)
-            let state = outcome(check)
-            return Check(name: name(check),
-                         state: state,
-                         url: link.flatMap { $0.hasPrefix("https://") && !$0.contains(where: \.isWhitespace) ? $0 : nil },
-                         onBase: state == "failed" && failingOnBase.contains(identity(check)))
-        }
-        let sorted = list.enumerated().sorted { (order[$0.element.state] ?? 3, $0.offset) < (order[$1.element.state] ?? 3, $1.offset) }
-        return sorted.prefix(maximumChecks).map(\.element)
+        (Self.rollup("check_list", rollup, failingOnBase: failingOnBase)?["checkList"] as? [[String: Any]] ?? [])
+            .map(check(from:))
     }
 
-    /// A check run (`status`, `conclusion`) or a commit status (`state`), each as passed, failed or
-    /// still running, with the failures the base branch's tip shares counted out.
+    /// The checks that count: each check's newest run, skipped runs dropped (pull_request.rs
+    /// `counted`).
+    static func counted(_ rollup: [[String: Any]]) -> [[String: Any]] {
+        kept("counted", rollup)
+    }
+
+    /// Each workflow's newest run only, superseded runs dropped (pull_request.rs `latest_runs`).
+    static func latestRuns(_ rollup: [[String: Any]]) -> [[String: Any]] {
+        kept("latest_runs", rollup)
+    }
+
+    private static func kept(_ kind: String, _ rollup: [[String: Any]]) -> [[String: Any]] {
+        (Self.rollup(kind, rollup)?["kept"] as? [NSNumber] ?? [])
+            .map(\.intValue).filter(rollup.indices.contains).map { rollup[$0] }
+    }
+
+    /// The rollup summed: `failing`, `pending`, `passing` or `none`, with the failures the base
+    /// branch's tip shares counted out (pull_request.rs `checks`).
     static func checks(_ rollup: [[String: Any]], failingOnBase: Set<String> = []) -> Checks {
-        let outcomes = rollup.map(outcome)
-        let state = outcomes.isEmpty ? "none" : outcomes.contains("failed") ? "failing" : outcomes.contains("pending") ? "pending" : "passing"
-        let base = failingOnBase.isEmpty ? 0 : rollup.filter { outcome($0) == "failed" && failingOnBase.contains(identity($0)) }.count
-        return Checks(state: state, passed: outcomes.filter { $0 == "passed" }.count, total: outcomes.count,
-                      failingOnBase: base)
+        checks(from: Self.rollup("checks", rollup, failingOnBase: failingOnBase)?["checks"] as? [String: Any] ?? [:])
     }
 
-    /// A check run's `conclusion` or a commit status's `state`, upper-cased; empty when neither.
-    static func conclusionOf(_ check: [String: Any]) -> String {
-        ((check["conclusion"] as? String) ?? (check["state"] as? String) ?? "").uppercased()
+    private static func checks(from row: [String: Any]) -> Checks {
+        let int = { (key: String) in (row[key] as? NSNumber)?.intValue ?? 0 }
+        return Checks(state: row["state"] as? String ?? "none", passed: int("passed"), total: int("total"),
+                      failingOnBase: int("failingOnBase"))
     }
 
-    /// One check's outcome: `passed`, `failed` or `pending`.
-    static func outcome(_ check: [String: Any]) -> String {
-        let status = (check["status"] as? String)?.uppercased()
-        let conclusion = conclusionOf(check)
-        if let status, status != "COMPLETED" { return "pending" }
-        switch conclusion {
-        case "SUCCESS", "SKIPPED", "NEUTRAL": return "passed"
-        // A stale check run was superseded by one not reported yet, as `gh pr checks` reads it.
-        case "PENDING", "EXPECTED", "STALE", "": return "pending"
-        default: return "failed"
+    private static func check(from row: [String: Any]) -> Check {
+        Check(name: row["name"] as? String ?? "check", state: row["state"] as? String ?? "pending",
+              url: row["url"] as? String, onBase: row["onBase"] as? Bool ?? false)
+    }
+
+    /// cmux-agent-pane-policy's `pull_request` op over a rollup: `{kind, rollup, failingOnBase?}`.
+    private static func rollup(_ kind: String, _ rollup: [[String: Any]], failingOnBase: Set<String>? = nil) -> [String: Any]? {
+        var request: [String: Any] = ["kind": kind, "rollup": rollup]
+        if let failingOnBase { request["failingOnBase"] = failingOnBase.sorted() }
+        guard JSONSerialization.isValidJSONObject(request),
+              let body = try? JSONSerialization.data(withJSONObject: request) else { return nil }
+        return policy("pull_request", body: body)
+    }
+
+    /// One `cmux_agent_pane_policy_call`, its JSON reply as an object; nil on any refusal.
+    private static func policy(_ op: String, body: Data) -> [String: Any]? {
+        var out = CmuxAgentPaneBytes(ptr: nil, len: 0)
+        defer { cmux_agent_pane_policy_bytes_free(out) }
+        let code = body.withUnsafeBytes { raw in
+            cmux_agent_pane_policy_call(nil, op, raw.bindMemory(to: UInt8.self).baseAddress, raw.count, &out)
         }
+        guard code == 0, let bytes = out.ptr, out.len > 0 else { return nil }
+        return (try? JSONSerialization.jsonObject(with: Data(bytes: bytes, count: out.len))) as? [String: Any]
     }
 
     var json: JSONValue {

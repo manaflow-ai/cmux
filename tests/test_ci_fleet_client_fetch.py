@@ -100,6 +100,42 @@ class Fetch(unittest.TestCase):
         self.assertEqual(run("probe", f"http://127.0.0.1:{closed_port()}", "--sleep", "0", "--quiet").returncode, 7)
 
 
+class ActionFailsFastWithNoRoute(unittest.TestCase):
+    """The action probes the controller (5 s, 2 tries) before the fetch. cmux18-glaeda-12 on mac-gateway has no route:
+    the fetch alone took ~105 s to say so (3 tries of a 30 s timeout plus sleeps) and the job ~3.5 min (job
+    46559667654), so a no-route runner now exits 7 in seconds and the head is rerun elsewhere."""
+
+    def _run_action(self, controller: str) -> tuple[subprocess.CompletedProcess, float]:
+        import time
+
+        import yaml
+
+        steps = yaml.safe_load((ROOT / ACTION / "action.yml").read_text())["runs"]["steps"]
+        script = next(s["run"] for s in steps if s.get("name") == "Fetch the fleet client")
+        tmp = Path(tempfile.mkdtemp())
+        env = {"PATH": "/usr/bin:/bin:/usr/local/bin", "CONTROLLER": controller, "RUNNER_TEMP": str(tmp),
+               "GITHUB_ACTION_PATH": str(ROOT / ACTION), "GITHUB_ENV": str(tmp / "env"), "RUNNER_NAME": "test-runner",
+               "HOME": str(tmp)}
+        t0 = time.monotonic()
+        r = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, timeout=120)
+        return r, time.monotonic() - t0
+
+    def test_no_route_exits_7_in_seconds(self):
+        r, took = self._run_action(f"http://127.0.0.1:{closed_port()}")
+        self.assertEqual(r.returncode, 7, r.stdout + r.stderr)
+        self.assertIn("has no route to the controller (probe", r.stdout)
+        self.assertNotIn("127.0.0.1", r.stdout + r.stderr)
+        self.assertLess(took, 15)
+
+    def test_a_reachable_controller_goes_on_to_the_fetch(self):
+        srv, url = serve({"ci-client.py": b"import sys\nsys.exit(0)\n"})
+        try:
+            r, _ = self._run_action(url)
+        finally:
+            srv.shutdown()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+
 class NoCopies(unittest.TestCase):
     def test_no_curl_or_inline_copy_of_the_fetch(self):
         out = subprocess.run(["git", "ls-files", ".github", "scripts"], cwd=ROOT, capture_output=True, text=True).stdout
