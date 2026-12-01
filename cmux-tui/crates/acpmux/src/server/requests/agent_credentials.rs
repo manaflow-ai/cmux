@@ -1,4 +1,4 @@
-//! `agent/credentials.update` (`hub/credentials.rs`), moved out of `requests.rs` unchanged.
+//! `agent/credentials.update`: moved from `requests.rs` unchanged.
 
 use super::*;
 
