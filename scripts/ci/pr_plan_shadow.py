@@ -11,15 +11,23 @@ decision; it changes nothing (shadow). Moving a workflow into the plan is adding
     pr_plan_shadow.py plan [--files FILE] [--action ACTION] [--workflows-dir DIR] [--summary FILE]
     pr_plan_shadow.py replay [--count N] [--ref REF]
     pr_plan_shadow.py compare [--count N] [--ref REF] [--repo OWNER/NAME]
+    pr_plan_shadow.py compare-steps [--count N] [--ref REF] [--repo OWNER/NAME]
     pr_plan_shadow.py outside                     the workflows outside the plan, one a line
 
 `plan` reads the changed paths (FILE, one a line; default: the merge commit's HEAD^1..HEAD, as the route job does).
 `replay` reads git only: each of the last N first-parent commits of REF as one pull request head (a squash merge is
 its pull request's change) and prints how many workflows outside the plan GitHub would have started per head.
 `compare` holds the plan against what ran: for each of the last N squash merges of REF it takes the pull request's
-last head (and, when it carries a label, a `labeled` event), lists the workflows GitHub started there on `pull_request` (one Actions read per head), and counts the heads
+last head, lists the workflows GitHub started there on `pull_request` (one Actions read per head), and counts the heads
 where the plan named exactly those workflows outside it, with every miss (ran, not planned) and extra (planned, did
 not run). A miss is the dangerous side: a workflow the plan would not have started.
+A `labeled` or `unlabeled` event counts for the last head only when the pull request's timeline shows one after that
+head's first run started (the label state the run actually had), not merely because the pull request carries a label. The change is the pull
+request's own files at that head (pr_files), not the squash commit's, which can be empty.
+`compare-steps` does the same one level down, for the step table (ci/steps.toml): the plan is the table's route of the
+change for the `linux` job (ci_steps.route, tier pr, the job's own --pr-scope setting, the table at the merge), and
+what ran is every step the `pr pipeline / linux` jobs of the head's pr-router.yml run logged (a step's log group, or
+its skipped/stopped notice: routed, then cut by fail-fast or the budget).
 
 The workflows outside the plan are held in pr_plan_outside.json, a list that only shrinks
 (tests/test_ci_pr_plan_shadow.py): a new pull request workflow into feat-cmux-next is a router callee.
@@ -49,8 +57,11 @@ OUTSIDE = HERE / "pr_plan_outside.json"
 BASE = "feat-cmux-next"
 PLAN = "pr-router.yml"
 DEFAULT_TYPES = ("opened", "synchronize", "reopened")
-# The events a landed pull request's last head always saw: its push and its merge (`closed`). `compare` adds
-# `labeled` for a pull request that carries a label (the landing labels are put on the last head).
+# The step table's job the step plan covers, and the jobs that run it on a pull request.
+STEP_JOB = "linux"
+STEP_JOB_PREFIX = "pr pipeline / linux"
+# The events a landed pull request's last head always saw: its push and its merge (`closed`). `compare` adds the
+# label events its timeline shows while that head was the head (label_actions_at_head).
 LANDED_HEAD_ACTIONS = ("synchronize", "closed")
 
 
@@ -134,6 +145,17 @@ def plan(files: list[str] | None, action: str, workflows: Path = WORKFLOWS,
             "files": None if files is None else len(files), "action": action}
 
 
+def step_plan(files: list[str] | None, pr_scope: bool) -> list[str] | None:
+    """The step table's plan for the change: the `linux` steps ci_steps.route selects (tier pr, PR_SCOPE as the job
+    runs it). None when the table does not load here: the shadow says so and changes nothing."""
+    try:
+        import ci_steps  # noqa: PLC0415
+
+        return sorted(ci_steps.route(ci_steps.load(), files, pr_scope=pr_scope, tier="pr").get(STEP_JOB, []))
+    except Exception:  # noqa: BLE001 - a shadow never fails its job
+        return None
+
+
 def changed_files(rev: str = "HEAD") -> list[str] | None:
     done = subprocess.run(["git", "diff", "--no-renames", "--name-only", f"{rev}^1", rev],
                           capture_output=True, text=True, check=False, cwd=ROOT)
@@ -150,7 +172,18 @@ def summary_lines(reading: dict) -> list[str]:
         "Nothing here changes what runs.",
         "",
         *(f"- `{name}`" for name in started),
+        *step_summary(reading.get("steps", "absent")),
     ]
+
+
+def step_summary(steps) -> list[str]:
+    if steps == "absent":
+        return []
+    if steps is None:
+        return ["", "The step table did not load here: no step plan for this head."]
+    return ["", f"The step table plans {len(steps)} `{STEP_JOB}` step(s) for this change (ci_steps.route; "
+                f"`compare-steps` holds this against what the linux jobs ran): "
+                + (", ".join(f"`{n}`" for n in steps) or "none")]
 
 
 def replay(count: int, ref: str, workflows: Path = WORKFLOWS) -> dict:
@@ -183,10 +216,58 @@ def agreement(planned: set[str], ran: set[str]) -> dict:
 
 
 def gh_json(path: str) -> object:
-    done = subprocess.run(["gh", "api", path], capture_output=True, text=True, check=False, timeout=60)
+    try:
+        done = subprocess.run(["gh", "api", path], capture_output=True, text=True, check=False, timeout=60)
+    except subprocess.TimeoutExpired as why:
+        raise OSError(f"gh api {path}: timed out") from why
     if done.returncode:
         raise OSError(done.stderr.strip()[:200])
     return json.loads(done.stdout)
+
+
+def gh_text(path: str) -> str:
+    try:
+        done = subprocess.run(["gh", "api", path], capture_output=True, text=True, check=False, timeout=120,
+                              errors="replace")
+    except subprocess.TimeoutExpired as why:
+        raise OSError(f"gh api {path}: timed out") from why
+    if done.returncode:
+        raise OSError(done.stderr.strip()[:200])
+    return done.stdout
+
+
+LABEL_ACTIONS = ("labeled", "unlabeled")
+
+
+def label_actions_at_head(repo: str, number: str, since: str, read=gh_json) -> tuple[str, ...]:
+    """The label events (LABEL_ACTIONS) the pull request's timeline shows at or after SINCE (an ISO time: the last
+    head's first run), so only the label state the head's runs actually saw counts. Unread: none."""
+    try:
+        events = read(f"repos/{repo}/issues/{number}/events?per_page=100")
+    except (OSError, TypeError, ValueError):
+        return ()
+    seen = {e.get("event") for e in events if isinstance(e, dict) and e.get("event") in LABEL_ACTIONS
+            and (e.get("created_at") or "") >= since}
+    return tuple(a for a in LABEL_ACTIONS if a in seen)
+
+
+def pr_files(repo: str, pr: dict, squash: list[str] | None, read=gh_json) -> list[str] | None:
+    """The pull request's own changed files at its last head, as GitHub's path filters saw them (its files API, up to
+    100), else the squash diff. A squash can be empty or smaller (the same change landed first through another pull
+    request), and judging the plan by it would call a workflow GitHub rightly started a miss."""
+    if int(pr.get("changed_files") or 0) <= 100:
+        try:
+            return [f["filename"] for f in read(f"repos/{repo}/pulls/{pr['number']}/files?per_page=100")]
+        except (OSError, KeyError, TypeError, ValueError):
+            pass
+    return squash
+
+
+def head_runs(repo: str, sha: str, read=gh_json) -> list[dict] | None:
+    try:
+        return read(f"repos/{repo}/actions/runs?head_sha={sha}&event=pull_request&per_page=100")["workflow_runs"]
+    except (OSError, KeyError, TypeError, ValueError):
+        return None
 
 
 def started_at_head(repo: str, sha: str, outside: set[str], read=gh_json) -> set[str] | None:
@@ -212,13 +293,16 @@ def compare(count: int, ref: str, repo: str, workflows: Path = WORKFLOWS, read=g
             continue
         try:
             pr = read(f"repos/{repo}/pulls/{number.group(1)}")
-            head, labeled = pr["head"]["sha"], bool(pr.get("labels"))
+            head = pr["head"]["sha"]
         except (OSError, KeyError, TypeError, ValueError):
             continue
-        ran = started_at_head(repo, head, set(outside), read)
-        if ran is None:
+        files = pr_files(repo, pr, files, read)
+        runs = head_runs(repo, head, read)
+        if not runs:
             continue
-        actions = LANDED_HEAD_ACTIONS + (("labeled",) if labeled else ())
+        ran = {Path(r.get("path", "").split("@")[0]).name for r in runs} & set(outside)
+        first = min(r.get("created_at") or "" for r in runs)
+        actions = LANDED_HEAD_ACTIONS + label_actions_at_head(repo, number.group(1), first, read)
         planned = {name for name, config in outside.items() if any(starts(config, files, a) for a in actions)}
         result = agreement(planned, ran)
         heads += 1
@@ -232,6 +316,89 @@ def compare(count: int, ref: str, repo: str, workflows: Path = WORKFLOWS, read=g
             "extra": extra.most_common(), "disagreements": rows}
 
 
+def table_at(commit: str):
+    """The step table (ci/steps.toml and ci/steps.d) as it was at COMMIT."""
+    import ci_steps  # noqa: PLC0415
+
+    def show(path: str) -> str:
+        return subprocess.run(["git", "show", f"{commit}:{path}"], capture_output=True, text=True, check=True,
+                              cwd=ROOT).stdout
+
+    names = subprocess.run(["git", "ls-tree", "--name-only", commit, "ci/steps.d/"], capture_output=True, text=True,
+                           check=True, cwd=ROOT).stdout.split()
+    entries = {Path(n).stem: show(n) for n in names if n.endswith(".toml")}
+    return ci_steps.parse(ci_steps.merge_entries(ci_steps.tomllib.loads(show("ci/steps.toml")), entries))
+
+
+def steps_in_log(text: str, names) -> tuple[set[str], bool]:
+    """The table steps a `ci/run run` job log shows as routed (a step's log group, or its skipped, stopped or cut
+    notice) and whether the job ran with --pr-scope."""
+    names = set(names)
+    ran = {m for m in re.findall(r"##\[group\](\S+)", text) if m in names}
+    ran |= {m for m in re.findall(r"##\[(?:notice|warning)\](?:step )?(\S+) (?:skipped|stopped|was cut)", text)
+            if m in names}
+    ran |= {m for m in re.findall(r"title=Step table::step (\S+) (?:skipped|stopped|was cut)", text) if m in names}
+    scope = bool(re.search(r"CI_PR_PIPELINE_LINUX_PR_SCOPE: 1\b", text))
+    return ran, scope
+
+
+def compare_steps(count: int, ref: str, repo: str, read=gh_json, read_text=gh_text) -> dict:
+    """The step table's plan against the steps the head's linux jobs ran, over the last COUNT squash merges of REF."""
+    import ci_steps  # noqa: PLC0415
+
+    log = subprocess.run(["git", "log", "--first-parent", f"-{count}", "--format=%H %s", ref], capture_output=True,
+                         text=True, check=True, cwd=ROOT).stdout.splitlines()
+    heads, agree, missed, extra, rows, no_job = 0, 0, Counter(), Counter(), [], 0
+    for line in log:
+        commit, _, subject = line.partition(" ")
+        number = re.search(r"\(#(\d+)\)$", subject)
+        files = changed_files(commit)
+        if not number or files is None:
+            continue
+        try:
+            pr = read(f"repos/{repo}/pulls/{number.group(1)}")
+            head = pr["head"]["sha"]
+            table = table_at(commit)
+        except (OSError, KeyError, TypeError, ValueError, subprocess.CalledProcessError, ci_steps.TableError):
+            continue
+        runs = [r for r in head_runs(repo, head, read) or [] if r.get("path", "").endswith("/pr-router.yml")]
+        if not runs:
+            continue
+        run = max(runs, key=lambda r: (r.get("created_at") or "", r.get("run_attempt") or 0))
+        try:
+            jobs = read(f"repos/{repo}/actions/runs/{run['id']}/jobs?per_page=100&filter=latest")["jobs"]
+        except (OSError, KeyError, TypeError, ValueError):
+            continue
+        linux = [j for j in jobs if str(j.get("name", "")).startswith(STEP_JOB_PREFIX)
+                 and j.get("conclusion") not in ("skipped", "cancelled", None)]
+        if not linux:
+            no_job += 1
+            continue
+        ran, scope, unread = set(), False, False
+        for job in linux:
+            try:
+                got, job_scope = steps_in_log(read_text(f"repos/{repo}/actions/jobs/{job['id']}/logs"), table.steps)
+            except OSError:
+                unread = True
+                break
+            ran |= got
+            scope |= job_scope
+        if unread:
+            continue
+        files = pr_files(repo, pr, files, read)
+        planned = set(ci_steps.route(table, files, pr_scope=scope, tier="pr").get(STEP_JOB, []))
+        result = agreement(planned, ran)
+        heads += 1
+        agree += result["agree"]
+        missed.update(result["missed"])
+        extra.update(result["extra"])
+        if not result["agree"]:
+            rows.append({"pr": int(number.group(1)), "scope": scope, **{k: result[k] for k in ("missed", "extra")}})
+    return {"heads": heads, "agree": agree, "no_linux_job": no_job,
+            "missed_heads": sum(1 for r in rows if r["missed"]), "extra_heads": sum(1 for r in rows if r["extra"]),
+            "missed": missed.most_common(), "extra": extra.most_common(), "disagreements": rows}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -240,6 +407,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--action", default="synchronize")
     p.add_argument("--workflows-dir", type=Path, default=WORKFLOWS)
     p.add_argument("--summary", type=Path)
+    p.add_argument("--pr-scope", action="store_true", help="plan the steps as the linux job's --pr-scope runs them")
     r = sub.add_parser("replay")
     r.add_argument("--count", type=int, default=200)
     r.add_argument("--ref", default=f"origin/{BASE}")
@@ -247,6 +415,10 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--count", type=int, default=100)
     c.add_argument("--ref", default=f"origin/{BASE}")
     c.add_argument("--repo", default="manaflow-ai/cmux")
+    cs = sub.add_parser("compare-steps")
+    cs.add_argument("--count", type=int, default=50)
+    cs.add_argument("--ref", default=f"origin/{BASE}")
+    cs.add_argument("--repo", default="manaflow-ai/cmux")
     sub.add_parser("outside")
     args = parser.parse_args(argv)
     if args.command == "outside":
@@ -255,12 +427,16 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "compare":
         print(json.dumps(compare(args.count, args.ref, args.repo), indent=1))
         return 0
+    if args.command == "compare-steps":
+        print(json.dumps(compare_steps(args.count, args.ref, args.repo), indent=1))
+        return 0
     if args.command == "replay":
         print(json.dumps(replay(args.count, args.ref), indent=1))
         return 0
     files = ([p for p in args.files.read_text(encoding="utf-8").splitlines() if p] if args.files
              else changed_files())
     reading = plan(files, args.action, args.workflows_dir)
+    reading["steps"] = step_plan(files, args.pr_scope)
     print(json.dumps(reading))
     if args.summary:
         with args.summary.open("a", encoding="utf-8") as out:

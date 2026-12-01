@@ -86,6 +86,48 @@ class CompareTest(unittest.TestCase):
     def test_a_landed_head_saw_its_push_and_its_merge(self):
         self.assertEqual(shadow.LANDED_HEAD_ACTIONS, ("synchronize", "closed"))
 
+    def test_only_label_events_while_the_head_was_the_head_count(self):
+        events = [{"event": "labeled", "created_at": "2026-12-01T01:00:00Z"},
+                  {"event": "unlabeled", "created_at": "2026-12-01T03:00:00Z"},
+                  {"event": "closed", "created_at": "2026-12-01T04:00:00Z"}]
+        read = lambda _p: events  # noqa: E731
+        self.assertEqual(shadow.label_actions_at_head("o/r", "1", "2026-12-01T02:00:00Z", read), ("unlabeled",))
+        self.assertEqual(shadow.label_actions_at_head("o/r", "1", "2026-12-01T00:00:00Z", read),
+                         ("labeled", "unlabeled"))
+        self.assertEqual(shadow.label_actions_at_head("o/r", "1", "2026-12-01T05:00:00Z", read), ())
+
+
+class StepPlanTest(unittest.TestCase):
+    """compare-steps: the step table's route against the steps a `ci/run run` job log shows."""
+
+    def test_a_log_names_the_steps_it_ran_and_those_fail_fast_cut(self):
+        log = "\n".join([
+            "2026-12-01T05:26:51Z   CI_PR_PIPELINE_LINUX_PR_SCOPE: 1",
+            "2026-12-01T05:26:59Z ##[group]setup (linux)",
+            "2026-12-01T05:27:02Z ##[group]alpha",
+            "2026-12-01T05:27:03Z ##[group]Run actions/upload-artifact@x",
+            "2026-12-01T05:27:46Z ##[notice]step beta skipped: blocking step alpha failed (fail-fast)",
+            "2026-12-01T05:27:47Z ##[group]not-a-step",
+        ])
+        ran, scope = shadow.steps_in_log(log, {"alpha", "beta", "gamma"})
+        self.assertEqual(ran, {"alpha", "beta"})
+        self.assertTrue(scope)
+        self.assertFalse(shadow.steps_in_log("##[group]alpha", {"alpha"})[1])
+
+    def test_the_per_push_step_plan_is_the_tables_route(self):
+        import ci_steps
+
+        files = ["scripts/ci/pr_plan_shadow.py"]
+        want = sorted(ci_steps.route(ci_steps.load(), files, pr_scope=True, tier="pr").get("linux", []))
+        self.assertEqual(shadow.step_plan(files, True), want)
+        self.assertIn("none", shadow.step_summary([])[-1])
+        self.assertIn("did not load", shadow.step_summary(None)[-1])
+        self.assertEqual(shadow.step_summary("absent"), [])
+
+    def test_the_table_at_a_commit_loads(self):
+        table = shadow.table_at("HEAD")
+        self.assertIn("linux", {s.job for s in table.steps.values()})
+
 
 class RatchetTest(unittest.TestCase):
     def test_the_workflows_outside_the_plan_only_shrink(self):
@@ -105,7 +147,8 @@ class WorkflowTest(unittest.TestCase):
         route = wf["jobs"]["route"]
         sparse = route["steps"][1]["with"]["sparse-checkout"].split()
         for path in ("scripts/ci/pr_plan_shadow.py", "scripts/ci/pr_plan_outside.json", "scripts/ci/_vendor/",
-                     "scripts/ci/workflow_paths_cover_inputs.py", "scripts/ci/docs_only_paths.py", ".github/workflows/"):
+                     "scripts/ci/workflow_paths_cover_inputs.py", "scripts/ci/docs_only_paths.py", ".github/workflows/",
+                     "scripts/ci/ci_steps.py", "ci/steps.toml", "ci/steps.d/", "ci/test-reads.txt"):
             self.assertIn(path, sparse)
         step = next(s for s in route["steps"] if "pr_plan_shadow.py plan" in s.get("run", ""))
         self.assertIs(step.get("continue-on-error"), True)
