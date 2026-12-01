@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46570696767",
+  "recorded_at": "2026-12-01T03:56:16Z",
+  "reason": "cmux-tui cd1d7b98f31c changes the image's cmux-tui (pinned cd8d5fb00778)",
+  "dry_run": false,
+  "cmux_tui": "cd1d7b98f31cb35f5b7b39d5d5676e6a4f0a34ce",
+  "fixes": [
+    {
+      "sha": "36b5613311776ae8943aa5d7132c141f8ee58d1a",
+      "mergedAt": "2026-12-01T03:12:13Z",
+      "subject": "cmux-remote: name the relay's close code in \"link closed during handshake\" (#70407)"
+    },
+    {
+      "sha": "76e8766141d8ba5f795e197169c02662dd47111b",
+      "mergedAt": "2026-11-30T19:07:56-08:00",
+      "subject": "clippy ratchet: checked indexing at post-baseline sites; example_looks affected-reads (#70161)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-01T03:56:16Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
