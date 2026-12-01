@@ -11,10 +11,11 @@
 //!
 //! The kept-alive thing is the daemon, not the app (Leo, 2026-11-16: "if you've connected to a
 //! headlessly running mini why would it need anything?"; cmuxterm-hq
-//! docs/design/remote-screen-share-zero-touch.md Z1): `daemon` installs acpmux's own LaunchAgent
-//! `com.acpmux.daemon` (RunAtLoad, KeepAlive, gui/<uid>), which serves with the app closed,
-//! crashed or never opened. The app keepalive (`login-item`) stays, but nothing the daemon does
-//! depends on it.
+//! docs/design/remote-screen-share-zero-touch.md Z1): `daemon` installs the share host's
+//! LaunchAgent `com.cmuxterm.share-host` (`cmux share-host serve`, RunAtLoad, KeepAlive,
+//! gui/<uid>), which serves Share This Mac with the app closed, crashed or never opened, and
+//! removes the old agent daemon's `com.acpmux.daemon`. The app keepalive (`login-item`) stays,
+//! but nothing the share host does depends on it.
 
 use std::process::Stdio;
 use std::sync::LazyLock;
@@ -407,7 +408,7 @@ pub(crate) fn run_device(
         push(&mut run, "app", state, detail, fix);
     }
 
-    // 3. daemon: launchd keeps acpmux serving (shares, chats) with no app running.
+    // 3. daemon: launchd keeps the share host serving Share This Mac with no app running.
     let (state, detail, fix) = daemon_step(name, remote, dry_run, &mut run);
     push(&mut run, "daemon", state, detail, fix);
 
@@ -497,15 +498,24 @@ fn app_step(
     (StepState::Changed, format!("installed NIGHTLY {now} (was {old})"), String::new())
 }
 
-/// The `daemon` step: acpmux's LaunchAgent `com.acpmux.daemon` installed, loaded in gui/<uid>
-/// and verified ([`DAEMON`]), so launchd keeps the daemon that serves shares running with no app.
+/// The `daemon` step: the share host's LaunchAgent `com.cmuxterm.share-host` (`cmux share-host
+/// serve`) installed, started in gui/<uid> and verified ([`DAEMON`]), so launchd keeps Share This
+/// Mac served with no app. The old agent daemon's `com.acpmux.daemon` job is migrated away.
 fn daemon_step(name: &str, remote: &dyn Remote, dry_run: bool, run: &mut Run) -> Outcome {
-    const JOB: &str = "the acpmux daemon LaunchAgent";
+    const JOB: &str = "the share host LaunchAgent";
     if dry_run {
         let out = exec(remote, DAEMON_CHECK, None);
         let program = field(&out.stdout, "program").unwrap_or_default();
-        return if out.ok && field(&out.stdout, "loaded") == Some("1") && !program.is_empty() {
+        let old = field(&out.stdout, "old") == Some("1");
+        return if out.ok && field(&out.stdout, "loaded") == Some("1") && !program.is_empty() && !old
+        {
             (StepState::Ok, format!("{JOB} runs {program}"), String::new())
+        } else if old {
+            (
+                StepState::Skip,
+                format!("dry run: would move the old agent daemon's job to {JOB}"),
+                String::new(),
+            )
         } else {
             (StepState::Skip, format!("dry run: would install and load {JOB}"), String::new())
         };
@@ -513,42 +523,50 @@ fn daemon_step(name: &str, remote: &dyn Remote, dry_run: bool, run: &mut Run) ->
     let out = exec(remote, DAEMON, None);
     if !out.ok {
         let why = said(&out);
-        if why.starts_with("no acpmux here") {
+        if why.starts_with("no cmux here") {
             return (StepState::Warn, why, format!("cmux device add {name} --yes"));
         }
         return (StepState::Fail, format!("cannot install {JOB}: {why}"), String::new());
     }
-    let service: Value = field(&out.stdout, "service")
-        .and_then(|text| serde_json::from_str(text).ok())
-        .unwrap_or(Value::Null);
-    let changed = service.get("changed").and_then(Value::as_bool) == Some(true);
-    let at_next_login = service.get("state").and_then(Value::as_str) == Some("atNextLogin");
+    let migrated = field(&out.stdout, "migrated") == Some("1");
+    let written = field(&out.stdout, "file") == Some("written");
+    let load = field(&out.stdout, "load").unwrap_or_default();
     let loaded = field(&out.stdout, "loaded") == Some("1");
+    let running = field(&out.stdout, "running") == Some("1");
     let program = field(&out.stdout, "program").unwrap_or_default();
     let by_join = field(&out.stdout, "by") == Some("join");
     let from = if program.is_empty() { String::new() } else { format!(" from {program}") };
     let older = if by_join { " (a newer cmux NIGHTLY runs it from the app)" } else { "" };
+    let moved = if migrated { "; the old agent daemon's job is removed" } else { "" };
+    let changed = written || migrated;
     if changed {
         run.changed.push("daemon".into());
     }
     let state = if changed { StepState::Changed } else { StepState::Ok };
-    if at_next_login {
+    if load == "next-login" {
         return (
             state,
-            format!("{JOB} is installed{from}; it loads at the next login on {name}{older}"),
+            format!("{JOB} is installed{from}; it loads at the next login on {name}{older}{moved}"),
             String::new(),
         );
     }
-    if !loaded {
+    if !loaded || load == "failed" {
         return (
             StepState::Warn,
-            format!("{JOB} is installed{from}, but launchd does not have it loaded"),
+            format!("{JOB} is installed{from}, but launchd does not have it loaded{moved}"),
+            format!("cmux device setup {name}"),
+        );
+    }
+    if !running {
+        return (
+            StepState::Warn,
+            format!("{JOB} is loaded{from}, but the share host is not running{moved}"),
             format!("cmux device setup {name}"),
         );
     }
     (
         state,
-        format!("launchd keeps the acpmux daemon running{from}, with or without the app{older}"),
+        format!("launchd keeps the share host running{from}, with or without the app{older}{moved}"),
         String::new(),
     )
 }
