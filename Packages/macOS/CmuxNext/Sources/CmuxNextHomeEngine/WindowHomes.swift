@@ -81,7 +81,7 @@ public final class WindowHomes {
         return id == store?.id ? store : host.windowHomeWorkspace(id)
     }
 
-    private struct HomeRequest: Encodable {
+    private nonisolated struct HomeRequest: Encodable {
         let window: String
         let store: String?
         let members: [String]
@@ -89,7 +89,7 @@ public final class WindowHomes {
         let storeOwner: String?
     }
 
-    private struct HomeReply: Decodable { let home: String? }
+    private nonisolated struct HomeReply: Decodable { let home: String? }
 
     /// Shows window `window`'s Home in that window, making it first when it has none. Never acts
     /// in another window. Returns the Home once it is in the store (nil: it could not be made).
@@ -206,13 +206,13 @@ public final class WindowHomes {
         docks = docks.filter { reply.docks.contains($0.key) }
     }
 
-    private struct SurplusWorkspace: Encodable {
+    private nonisolated struct SurplusWorkspace: Encodable {
         let anyHome: Bool
         let windowHome: Bool
         let kind: String
     }
 
-    private struct SurplusRequest: Encodable {
+    private nonisolated struct SurplusRequest: Encodable {
         let windows: [String: [String]]
         let previous: [String: [String]]
         let workspaces: [String: SurplusWorkspace]
@@ -222,7 +222,7 @@ public final class WindowHomes {
         let docks: Set<String>
     }
 
-    private struct SurplusReply: Decodable {
+    private nonisolated struct SurplusReply: Decodable {
         let closePending: [String]
         let pending: [String]
         let close: [String]
