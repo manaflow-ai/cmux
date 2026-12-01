@@ -1,0 +1,3 @@
+clippy --locked --keep-going -p pkg-b --all-targets --message-format=json -- -W clippy::unwrap_used -W clippy::indexing_slicing --cap-lints warn
+clippy --fix --allow-dirty --allow-staged --locked --all-targets -p pkg-b
+fmt -p pkg-b

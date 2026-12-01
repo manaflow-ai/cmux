@@ -1,0 +1,2 @@
+clippy --locked -p pkg-a -p pkg-c -p pkg-d --lib --bins --examples --message-format=json -- -W clippy::unwrap_used -W clippy::indexing_slicing --cap-lints warn
+clippy --locked -p pkg-a --no-default-features --features pkg-a/default,pkg-a/extra --lib --bins --examples --message-format=json -- -W clippy::unwrap_used -W clippy::indexing_slicing --cap-lints warn

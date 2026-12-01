@@ -1,0 +1,2 @@
+{"reason": "compiler-artifact", "package_id": "path+file:///w/cmux-tui/crates/a#pkg-a@0.1.0", "target": {"name": "pkg_a", "kind": ["lib"]}, "features": ["extra", "default"]}
+{"reason":"build-finished","success":true}

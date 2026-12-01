@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+if [[ "$1" == metadata ]]; then
+  [[ -n "${METADATA_FAILS:-}" ]] && { echo "error: failed to parse manifest" >&2; exit 101; }
+  if [[ " $* " == *" --locked "* ]]; then
+    printf 'metadata --locked\n' >> "$METADATA_LOG"
+    [[ -n "${STALE_LOCK:-}" ]] && { echo "error: cannot update the lock file $PWD/Cargo.lock because --locked was passed to prevent this" >&2; exit 101; }
+    exit 0
+  fi
+  cat "$CARGO_METADATA"
+  exit
+fi
+printf '%s\n' "$*" >> "$CARGO_LOG"
+if [[ -n "${STALE_LOCK:-}" ]]; then
+  case "$STALE_LOCK" in
+    create) echo "error: cannot create the lock file $PWD/Cargo.lock because --locked was passed to prevent this" >&2 ;;
+    needs) echo "error: the lock file $PWD/Cargo.lock needs to be updated but --locked was passed to prevent this" >&2 ;;
+    *) echo "error: cannot update the lock file $PWD/Cargo.lock because --locked was passed to prevent this" >&2 ;;
+  esac
+  exit 101
+fi
+[[ -n "${HEAD_LOG:-}" ]] && git rev-parse HEAD >> "$HEAD_LOG"
+# The PR autofix's repair: `clippy --fix` rewrites FIX_FILE (a path from the repository root) and, when
+# FIXABLE is set, the lint passes afterwards; `fmt` changes nothing.
+if [[ "$1" == fmt ]]; then exit 0; fi
+if [[ " $* " == *" --fix "* ]]; then
+  [[ -n "${FIX_FILE:-}" ]] && echo "// fixed" >> "$(git rev-parse --show-toplevel)/$FIX_FILE"
+  [[ -n "${FIX_OUTSIDE:-}" ]] && echo "// fixed" >> "$(git rev-parse --show-toplevel)/$FIX_OUTSIDE"
+  exit 0
+fi
+if [[ -n "${FIXABLE:-}" && -n "${FIX_FILE:-}" ]] && grep -q '// fixed' "$(git rev-parse --show-toplevel)/$FIX_FILE"; then
+  exit 0
+fi
+# A clippy lint as cargo --message-format=json prints it: a warning (capped), or an error that cargo stopped on.
+lint_json() {
+  printf '{"reason":"compiler-message","message":{"level":"%s","code":{"code":"clippy::needless_return"},"message":"unneeded `return` statement","rendered":"%s: unneeded `return` statement\\n  --> crates/a/src/lib.rs:3:5\\n","spans":[{"is_primary":true,"file_name":"crates/a/src/lib.rs","line_start":3,"column_start":5}]}}\n' "$1" "$1"
+}
+summary_json() {
+  printf '{"reason":"compiler-message","message":{"level":"error","code":null,"message":"aborting due to 1 previous error","rendered":"error: aborting due to 1 previous error\\n","spans":[]}}\n'
+}
+# A ratchet lint (on in the clippy run only to share the ratchet's fingerprint) and the same code as an error.
+ratchet_json() {
+  printf '{"reason":"compiler-message","message":{"level":"%s","code":{"code":"clippy::unwrap_used"},"message":"used `unwrap()` on a `Result` value","rendered":"%s: used `unwrap()` on a `Result` value\\n  --> crates/a/src/lib.rs:7:9\\n","spans":[{"is_primary":true,"file_name":"crates/a/src/lib.rs","line_start":7,"column_start":9}]}}\n' "$1" "$1"
+}
+case "${CLIPPY_JSON:-}" in
+  killed)
+    echo 'error: could not compile `pkg-b` (lib test); 1 warning emitted' >&2
+    echo "Caused by:" >&2
+    echo "  process didn't exit successfully: 'clippy-driver rustc --crate-name pkg_b' (signal: 9, SIGKILL: kill)" >&2
+    exit 101 ;;
+  ratchet) ratchet_json warning; lint_json warning; echo '{"reason":"build-finished","success":true}'; exit 0 ;;
+  warn) lint_json warning; lint_json warning; echo '{"reason":"build-finished","success":true}'; exit 0 ;;
+  build-script) lint_json error; echo "error: failed to run custom build command for pkg-a v0.1.0" >&2; exit 101 ;;
+  deny) lint_json error; summary_json; echo "error: could not compile pkg-a (lib) due to 1 previous error" >&2; echo '{"reason":"build-finished","success":false}'; exit 101 ;;
+  compile)
+    lint_json warning
+    printf '{"reason":"compiler-message","message":{"level":"error","code":{"code":"E0425"},"message":"cannot find value `x` in this scope","rendered":"error[E0425]: cannot find value `x` in this scope\\n  --> crates/a/src/lib.rs:1:9\\n","spans":[{"is_primary":true,"file_name":"crates/a/src/lib.rs","line_start":1,"column_start":9}]}}\n'
+    summary_json; echo '{"reason":"build-finished","success":false}'; exit 101 ;;
+esac
+for arg in "$@"; do
+  if [[ "$arg" == "${FAIL_PACKAGE:-none}" ]]; then
+    echo "error[E0425]: cannot find value x in this scope"
+    [[ -n "${FAIL_FILE:-}" ]] && echo "   --> ${FAIL_FILE}:12:5" >&2
+    exit 101
+  fi
+  if [[ "$arg" == --message-format=json ]]; then
+    [[ -n "${ARTIFACTS:-}" ]] && printf '%s\n' "$ARTIFACTS"
+    echo '{"reason":"build-finished","success":true}'
+  fi
+done

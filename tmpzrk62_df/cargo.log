@@ -1,0 +1,1 @@
+clippy --locked --keep-going -p pkg-a -p pkg-d --all-targets --message-format=json -- -W clippy::unwrap_used -W clippy::indexing_slicing --cap-lints warn

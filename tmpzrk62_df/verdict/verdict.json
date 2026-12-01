@@ -1,0 +1,30 @@
+{
+ "complete": true,
+ "red": {
+  "pkg-c": {
+   "file_oids": {
+    "cmux-tui/crates/c/../d/src/lib.rs": "c0a9bfad2b52f09bbd553829191fd8b0bcc65bf3"
+   },
+   "files": [
+    "cmux-tui/crates/c/../d/src/lib.rs"
+   ],
+   "inputs": {
+    "cmux-tui/.cargo/config.toml": null,
+    "cmux-tui/.clippy.toml": null,
+    "cmux-tui/Cargo.lock": "0ab0ee129e1e8208bfd5d1fdf02c41589d6aca2e",
+    "cmux-tui/Cargo.toml": "c43cad4a5686ed52c20ba9a5646bb3f5ed230b59",
+    "cmux-tui/clippy.toml": null,
+    "cmux-tui/crates/a": "c6479cfde50c0599f20ece602839a281d47801d2",
+    "cmux-tui/crates/c": "02da8f55d2058e544f6582b2ae12668bb51bc13b",
+    "cmux-tui/rust-toolchain": null,
+    "cmux-tui/rust-toolchain.toml": null,
+    "plans/cmux-next/rust-panic-free.md": null,
+    "scripts/cmux-next/rust-panic-baseline.json": "0967ef424bce6791893e9a57bb952f80fd536e93",
+    "scripts/cmux-next/rust_panic_ratchet.py": "0dbb5bd43dfd3c962b7695a4d79aa76e73dd99d2"
+   },
+   "lib": false
+  }
+ },
+ "sha": "503988a2d73322de5a68cea37155c9ebbc9239d0",
+ "version": 1
+}
