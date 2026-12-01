@@ -67,22 +67,25 @@ impl Hub {
         if staging.is_none() {
             return Ok(prepared);
         }
+        let sending = std::time::Instant::now();
         let staged = self.send_stage(daemon, &session.id, &prepared).await;
         if staged.is_err() {
             let _ = crate::home_fs::remove_dir_all(&root);
         }
-        let stage_id = staged?;
+        let (stage_id, target_steps) = staged?;
         Ok(json!({"prepareId": prepare_id, "afterSeq": field(&prepared, "afterSeq"),
-                  "stageId": stage_id}))
+                  "stageId": stage_id,
+                  "stageSteps": stage_steps(&target_steps, sending.elapsed())}))
     }
 
-    /// Op `move` with a `stage` to `daemon`, and the `stageId` it answers.
+    /// Op `move` with a `stage` to `daemon`: the `stageId` it answers and the target's
+    /// `stageSteps` (Null from a target before them).
     async fn send_stage(
         &self,
         daemon: &str,
         session_id: &str,
         prepared: &Value,
-    ) -> Result<String, RpcError> {
+    ) -> Result<(String, Value), RpcError> {
         let prepare_id = prepared["prepareId"].as_str().unwrap_or_default();
         let mut body =
             json!({"version": 1, "sessionId": session_id, "stage": {"manifest": prepared}});
@@ -98,7 +101,10 @@ impl Hub {
         match self.hub_control(daemon, op, body, key, STAGE_WAIT).await? {
             Ok(result) => result
                 .and_then(|r| serde_json::from_str::<Value>(&r).ok())
-                .and_then(|r| field(&r, "stageId").as_str().map(str::to_owned))
+                .and_then(|r| {
+                    let id = field(&r, "stageId").as_str()?.to_owned();
+                    Some((id, field(&r, "stageSteps").clone()))
+                })
                 .ok_or_else(|| pull_error("stage", "the target answered no stageId")),
             Err(why) => Err(pull_error("stage_refused", why)),
         }
@@ -150,11 +156,24 @@ impl Hub {
         if !plain_daemon(source) {
             return Err(pull_error("source", "the message names no source daemon"));
         }
-        let guard = self.hub_move_guard().await?;
+        let started = std::time::Instant::now();
+        let ms = |since: std::time::Instant| since.elapsed().as_millis() as u64;
         let dial = self.transfer_dial().ok_or_else(|| {
             pull_error("no_route", "this daemon has no hub carrier to the source")
         })?;
-        let mut pages = dial.open(source).await.map_err(|e| pull_error("unreachable", e))?;
+        // The guard (this machine's roots) and the dial to the source at once: neither needs the
+        // other, and the dial is a new circuit's set-up when none is kept to the source.
+        let guarding = async {
+            let guard = self.hub_move_guard().await;
+            (guard, ms(started))
+        };
+        let dialing = async {
+            let opened = dial.open_reported(source).await;
+            (opened, ms(started))
+        };
+        let ((guard, guard_ms), (opened, dial_ms)) = tokio::join!(guarding, dialing);
+        let guard = guard?;
+        let (mut pages, dial_report) = opened.map_err(|e| pull_error("unreachable", e))?;
         let manifest = match pull {
             Some(pull) => pull_manifest(&mut *pages, pull).await?,
             None => field(stage, "manifest").clone(),
@@ -169,8 +188,19 @@ impl Hub {
         let filled = async {
             crate::home_fs::write(dir.join(CONTROL_FILE), guard.control.as_str())
                 .map_err(|e| RpcError::internal(format!("transfer: stage: {e}")))?;
-            self.pull_files(&mut *pages, &manifest, prepare_id, &json!(stage_id), None).await?;
-            self.transfer_stage_finish(&json!({"stageId": stage_id}))
+            let paging = std::time::Instant::now();
+            let (pages_read, page_bytes) =
+                self.pull_files(&mut *pages, &manifest, prepare_id, &json!(stage_id), None).await?;
+            let pages_ms = ms(paging);
+            let finishing = std::time::Instant::now();
+            let mut finished = self.transfer_stage_finish(&json!({"stageId": stage_id}))?;
+            finished.set(
+                "stageSteps",
+                json!({"guardMs": guard_ms, "dialMs": dial_ms, "dial": dial_report,
+                       "pages": pages_read, "pageBytes": page_bytes, "pagesMs": pages_ms,
+                       "finishMs": ms(finishing), "targetMs": ms(started)}),
+            );
+            Ok(finished)
         }
         .await;
         if filled.is_err() {
@@ -196,6 +226,20 @@ impl Hub {
 pub(super) fn stage_control(dir: &Path) -> Option<Control> {
     let text = std::fs::read_to_string(dir.join(CONTROL_FILE)).ok()?;
     [Control::Peer, Control::Web].into_iter().find(|c| c.as_str() == text.trim())
+}
+
+/// A stage's split as the source answers it: the target's own steps (`guardMs`, `dialMs` and
+/// the dial's `dial` report, `pagesMs`, `finishMs`, `targetMs`), the whole `stageMs` this daemon
+/// waited, and `controlMs`, the part of it outside the target's work: the hub's `move` legs
+/// (one send, the target's inbox, its answer's long-poll).
+pub(super) fn stage_steps(target: &Value, waited: std::time::Duration) -> Value {
+    let stage_ms = waited.as_millis() as u64;
+    let mut steps = target.as_object().cloned().unwrap_or_default();
+    steps.insert("stageMs".into(), json!(stage_ms));
+    if let Some(target_ms) = target.get("targetMs").and_then(Value::as_u64) {
+        steps.insert("controlMs".into(), json!(stage_ms.saturating_sub(target_ms)));
+    }
+    Value::Object(steps)
 }
 
 /// `v[k]` without the indexing lint: Null when absent.
