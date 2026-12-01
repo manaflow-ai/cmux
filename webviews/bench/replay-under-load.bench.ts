@@ -711,7 +711,7 @@ async function run(): Promise<Reading> {
           const probe = (window as unknown as { __rows: { on: boolean } }).__rows;
           probe.on = false;
           return probe;
-        })) as {
+        })) as unknown as {
           samples: (RowFrameSample & { mounted: number })[];
           offscreen: Record<string, number>;
           other: Record<string, number>;
