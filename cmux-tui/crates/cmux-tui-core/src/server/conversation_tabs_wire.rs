@@ -657,7 +657,7 @@ pub(super) fn set_resource_capabilities(
 #[path = "conversation_tabs_tests.rs"]
 mod tests;
 
-#[cfg(test)]
+#[cfg(all(test, unix))] // agent_session_attach is unix-only
 #[path = "agent_session_tabs_tests.rs"]
 mod agent_session_tests;
 

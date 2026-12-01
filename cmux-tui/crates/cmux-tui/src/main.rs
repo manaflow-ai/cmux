@@ -7,6 +7,7 @@
 //! headless) session over that socket, which is how detach/reattach works.
 
 use cmux_json::JsonSet as _;
+#[cfg(unix)]
 use cmux_tui_core::server::agent_session_attach::MuxAgentSessionAttachExt;
 
 #[cfg(unix)]
