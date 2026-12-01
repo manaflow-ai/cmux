@@ -7814,16 +7814,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // While the chat shows, the page keeps its drawn copy for the next launch (chatSnapshot/live.ts),
   // written when it goes quiet and on hide. Only the shared page host keeps copies
   // (`chat.snapshot.put`); the legacy WebKit host lacks the op and would count each write as a touch.
-  // Not while it shows a subagent or background tasks: the copy is the chat's, keyed by its session,
-  // and the chat's next page would draw the subagent's view.
-  const snapshotSession =
-    showsWhatItIs &&
-    newTab === undefined &&
-    hostError === undefined &&
-    shownSubagentId === undefined &&
-    !ownBackgroundPane
-      ? shownSessionId
-      : undefined;
+  const snapshotSession = showsWhatItIs && newTab === undefined && hostError === undefined ? shownSessionId : undefined;
   useEffect(() => {
     if (!snapshotSession || !pageHostClient()) return;
     return watchChatSnapshot(snapshotSession, (params) => {
@@ -10529,12 +10520,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                   loading={transcriptLoading(
                                                                     snapshot,
                                                                     transcriptRows.length,
-                                                                    childRows
-                                                                      ? {
-                                                                          reading:
-                                                                            !workflowTranscript.rows && ownLoading,
-                                                                        }
-                                                                      : undefined,
+                                                                    Boolean(childRows),
                                                                   )}
                                                                   afterLatest={
                                                                     childRows || snapshot.canLoadNewer

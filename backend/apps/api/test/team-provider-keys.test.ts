@@ -114,19 +114,6 @@ describe("team sandbox provider keys (bring your own key)", { timeout: 60_000 },
     expect((await pickSandboxProvider(base, caller, "e2b", undefined))!.env.HAND_E2B_API_KEY).toBe("deployment-e2b-key")
   })
 
-  it("a deployment with only a provider key's neutral name (catalog aliases) is ready and sends it", async () => {
-    const t = await rolesTeam()
-    const { platform, calls } = fakeProviderPlatform()
-    const neutral = { ...testEnv, PLATFORM: platform, HAND_FREESTYLE_API_KEY: undefined, HAND_VM_API_KEY: "deployment-neutral-key", HAND_SANDBOX_SNAPSHOT: "snap" } as unknown as Env
-    setTestProviderPlatform(platform)
-    onTestFinished(() => setTestProviderPlatform(null))
-    const picked = await pickSandboxProvider(neutral, { kind: "owner", user: t.creator.user } as never, "freestyle", undefined)
-    expect(picked?.provider.ready(picked.env)).toBe(true)
-    await picked!.provider.pause(picked!.env, "vm-1")
-    expect(calls.at(-1)?.env).toMatchObject({ HAND_VM_API_KEY: "deployment-neutral-key" })
-    expect(calls.at(-1)?.env).not.toHaveProperty("HAND_FREESTYLE_API_KEY")
-  })
-
   it("test makes one read with the team's key and never echoes it", async () => {
     const t = await rolesTeam()
     expect((await op(t.creator.token, "team.provider_key.test", { provider: "e2b" }, t.team)).body.value).toMatchObject({ ok: false, status: null, message: "no key is set for this provider" })

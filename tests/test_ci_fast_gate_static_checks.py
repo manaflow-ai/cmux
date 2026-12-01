@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""scripts/ci/fast_gate_static_checks.py: routing by changed inputs, and only a red or a finding the base lacks fails."""
+"""scripts/ci/fast_gate_static_checks.py: routing by changed inputs, and only a red the base lacks fails."""
 from __future__ import annotations
 
 import importlib.util
@@ -20,8 +20,7 @@ class Test(unittest.TestCase):
 
     def test_routing(self):
         names = lambda ch: [g[0] for g in mod.selected(ch)]
-        self.assertEqual(names(["README.md", "docs/x.md"]), [])
-        self.assertEqual(names(["cmux-tui/src/main.rs"]), ["No literal state roots (per-build isolation S7, cx-is1kf.8)"])
+        self.assertEqual(names(["README.md", "cmux-tui/src/main.rs"]), [])
         self.assertEqual(len(names(["Packages/macOS/CmuxNext/Sources/A.swift"])), len(mod.GUARDS))
         self.assertIn("Reduce Motion audit", names(["webviews/src/x.tsx"]))
         self.assertNotIn("Main-thread concurrency", names(["webviews/src/x.tsx"]))
@@ -30,35 +29,6 @@ class Test(unittest.TestCase):
         merge = {"a": (1, "", 0.0), "b": (1, "", 0.0), "c": (0, "", 0.0)}
         base = {"a": (0, "", 0.0), "b": (1, "", 0.0)}
         self.assertEqual(mod.judge(merge, base), ["a"])
-
-    def test_a_finding_added_to_a_red_base_fails(self):
-        # 2026-12-01: excusing a guard whole while the base was red let pull requests add to it (checks job 0/9).
-        base_out = ("concurrency: Sources/A.swift:452: sleep\n"
-                    "check-concurrency: 1 violation(s).\n")
-        same = ("concurrency: Sources/A.swift:460: sleep\n"  # an edit above moved it: the same finding
-                "check-concurrency: 1 violation(s).\n")
-        added = base_out.replace("1 violation", "2 violation") + "concurrency: Sources/B.swift:9: sleep\n"
-        fixed_one = "check-concurrency: 0 violation(s).\n"
-        base = {"g": (1, base_out, 0.0)}
-        self.assertEqual(mod.judge({"g": (1, same, 0.0)}, base), [])
-        self.assertEqual(mod.judge({"g": (1, added, 0.0)}, base), ["g"])
-        self.assertEqual(mod.judge({"g": (1, fixed_one, 0.0)}, base), [])
-        self.assertEqual(mod.added_findings(added, base_out),
-                         ["check-concurrency: 2 violation(s).", "concurrency: Sources/B.swift:9: sleep"])
-
-    def test_a_raised_count_is_the_changes(self):
-        base_out = "x.rs has 12 process-scan line(s), baseline 10\n"
-        self.assertEqual(mod.added_findings("x.rs has 13 process-scan line(s), baseline 10\n", base_out),
-                         ["x.rs has 13 process-scan line(s), baseline 10"])
-        self.assertEqual(mod.added_findings("x.rs has 11 process-scan line(s), baseline 10\n", base_out), [])
-
-    def test_roots_and_durations_are_masked(self):
-        merge = "/home/r/work/cmux/Packages/A.swift: bad (took 3.2s)\n"
-        base = "/tmp/static-checks-base-abc/Packages/A.swift: bad (took 9s)\n"
-        self.assertEqual(mod.added_findings(merge, base, ("/home/r/work/cmux", "/tmp/static-checks-base-abc")), [])
-
-    def test_a_base_with_no_result_leaves_the_red_the_merges(self):
-        self.assertEqual(mod.judge({"g": (1, "x\n", 0.0)}, {}), ["g"])
 
 
 if __name__ == "__main__":

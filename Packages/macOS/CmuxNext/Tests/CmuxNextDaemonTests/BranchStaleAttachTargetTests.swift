@@ -12,7 +12,7 @@ import Testing
        .timeLimit(.minutes(2)), .liveDaemon)
 struct BranchStaleAttachTargetTests {
     @Test func aTargetFromBeforeTheDaemonRestartedAttachesToTheSameTerminal() async throws {
-        let h = try await BranchDaemonHarness.start(daemonEnvironment: TerminalHosts.daemonEnvironment())
+        let h = try await BranchDaemonHarness.start()
         defer { try? FileManager.default.removeItem(at: h.root) }
         guard h.identity.supports("attach-identity-v1"),
               h.identity.supports(DaemonCapability.endTerminalsKeepLayout.rawValue),
@@ -41,7 +41,7 @@ struct BranchStaleAttachTargetTests {
         let base = ProcessInfo.processInfo.environment
         let launcher = DaemonLauncher(
             configuration: .init(binary: binary, session: h.session, stateDirectory: h.root.appendingPathComponent("state")),
-            environment: { TerminalHosts.daemonEnvironment(base: base) })
+            environment: { LoginEnvironment.shared.daemonEnvironment(login: nil, base: base, overrides: [:]) })
         _ = try await launcher.ensure()
         let next = DaemonConnection(configuration: BranchDaemonHarness.configuration(), endpointProvider: launcher.endpointProvider)
         let identity = try await next.start()

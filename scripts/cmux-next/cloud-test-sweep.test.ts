@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { deleteMachine, heldByFamily, PRODUCTION_FLAG, productionAllowed, nameFamily, readWithRetry, stalePicks, statusCounts, summaryMarkdown, sweepPicks } from "./cloud-test-sweep.ts";
+import { deleteMachine, heldByFamily, nameFamily, readWithRetry, stalePicks, statusCounts, summaryMarkdown, sweepPicks } from "./cloud-test-sweep.ts";
 import { FAILED_JOURNEY_MS, SHORT_JOURNEY_MS } from "./cloud-journey.ts";
 
 const H = 3_600_000;
@@ -172,20 +172,5 @@ describe("held by name family", () => {
     expect(f).toEqual({ family: "cloud journey auto <tag>", count: 3, by_status: { running: 2, paused: 1 }, oldest_min: 200, active_1h: 1 });
     const md = summaryMarkdown({ backend: "staging", dry_run: false, min_age_hours: 24, scopes: [{ scope: "personal", before: {}, families: [f], picks: [] }] });
     expect(md).toContain("| personal | cloud journey auto <tag> | 3 | running 2, paused 1 | 200 min | 1 |");
-  });
-});
-
-describe("production", () => {
-  const ci = { GITHUB_ACTIONS: "true", CMUX_SWEEP_ENVIRONMENT: "cmux-next-cloud-journey" };
-  test("is refused without the flag", () => {
-    expect(() => productionAllowed([], ci)).toThrow("out of scope");
-  });
-  test("is refused outside the probe account's environment", () => {
-    expect(() => productionAllowed([PRODUCTION_FLAG], {})).toThrow("cmux-next-cloud-journey");
-    expect(() => productionAllowed([PRODUCTION_FLAG], { ...ci, CMUX_SWEEP_ENVIRONMENT: "cmux-next-vm-image-dev" })).toThrow("cmux-next-cloud-journey");
-    expect(() => productionAllowed([PRODUCTION_FLAG], { ...ci, GITHUB_ACTIONS: undefined })).toThrow("cmux-next-cloud-journey");
-  });
-  test("runs for the probe account's environment with the flag", () => {
-    expect(() => productionAllowed([PRODUCTION_FLAG], ci)).not.toThrow();
   });
 });

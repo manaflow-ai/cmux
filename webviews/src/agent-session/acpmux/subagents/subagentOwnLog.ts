@@ -38,10 +38,12 @@ export function foldOwnLog(id: string, records: readonly OwnLogRecord[], chat: O
   return { rows, views: fold.views(), agent: fold.all().find((agent) => agent.id === id) };
 }
 
-/// The view of a subagent the pane has no rows for once its own records came back with none: the
-/// empty row. Never the chat's rows (Leo's ask above).
-export function missingSubagentView(id: string): AcpmuxRow[] {
-  return [{ id: `${id}:empty`, version: 2, at: 0, kind: SUBAGENT_EMPTY }];
+/// The view of a subagent the pane has no rows for: loading while its own records are read, then
+/// empty. Never the chat's rows (Leo's ask above).
+export function pendingSubagentView(id: string, loading: boolean): AcpmuxRow[] {
+  return [
+    { id: `${id}:empty`, version: loading ? 1 : 2, at: 0, kind: SUBAGENT_EMPTY, ...(loading && { status: "loading" }) },
+  ];
 }
 
 /// Whether `view` (a `childView`) draws none of the subagent's own rows: only the empty row.
@@ -84,7 +86,7 @@ export function holdsWholeRun(id: string, chat: { rows: readonly AcpmuxRow[]; wh
 }
 
 /// What a pane showing subagent `id` draws: its view from the chat's rows when they hold its own
-/// rows, else from its own records (`own.log`), else no row while those are read and empty after.
+/// rows, else from its own records (`own.log`), else loading while those are read and empty after.
 /// A finished subagent draws the fuller of the two (its own records hold its whole run; the
 /// chat's page may hold only its end). Never undefined, which would draw the chat's own rows in
 /// the subagent's place.
@@ -105,11 +107,13 @@ export function subagentPaneView(
   }
   if (chatDraws) return fromChat!;
   if (ownDraws) return fromOwn!;
-  // Nothing of its own to draw yet: no row while its records are read, so the transcript shows its
-  // loading mark in the view's middle (transcriptLoading.ts); the empty row the chat or its records
-  // give it after.
-  if (own.loading) return [];
-  return fromChat ?? fromOwn ?? missingSubagentView(id);
+  // Nothing of its own to draw yet: the empty row the chat or its records give it, loading while
+  // its records are read, empty after.
+  const shell = fromChat ?? fromOwn;
+  if (!shell) return pendingSubagentView(id, own.loading);
+  if (!own.loading) return shell;
+  // Its own version (the empty row's is 1), so the row draws again when loading ends.
+  return shell.map((row) => (row.kind === SUBAGENT_EMPTY ? { ...row, version: 3, status: "loading" } : row));
 }
 
 type OwnLogState = { key: string; log?: OwnLog; done: boolean; failed?: boolean };

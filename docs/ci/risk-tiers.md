@@ -8,21 +8,13 @@ graded them, in about a minute, alongside the rest of CI.
 
 `.github/workflows/risk-tier.yml` sets the label and runs the `risk evidence` check. The
 classifier is `scripts/ci/risk_tier.py`, and its tests are in `tests/test_risk_tier.py`.
-Since cmux#69412 (Leo, 2026-11-30: "dude stop having the risk evidence gate") the check never goes red:
-an unowned takeback (`Takes back #N:` is absent), a GitHub API quota refusal, a high pull request with no
-verdict and a BLOCK are all warnings, and the job passes. The landers (`scripts/gh-merge-green`,
-`scripts/ci/next_batch.py`) don't wait for it either: a queued or running `risk evidence` holds nothing, a
-cancelled run that a newer one on the same head replaced is not red, and only the newest finished run
-counts. The lander refuses a BLOCK at the exact head. Into `feat-cmux-next` no review otherwise gates a
-merge (Leo, 2026-11-12); a high pull request still posts its SHIP receipt before it merges (below).
-
-### What it caught (2026-11-29 16:13Z to 2026-11-30 22:45Z)
-
-The last 200 red runs before it stopped going red: 184 were an unowned takeback (83 pull requests) and 16
-were a GitHub rate limit (4 pull requests), no grade at all. Of the 83 flagged pull requests, 12 added a
-`Takes back #N:` line (deliberate reverts and undos), at least 20 merged on the flagged head with no line,
-and 3 merged on a newer head, the only possible stale-base catches. So the takeback finding stays a
-warning, and is not worth a merge wait.
+Since cmuxterm-hq#5745 (Leo, 2026-11-01: "keep only what catches real breakage") an unowned takeback
+(`Takes back #N:` is absent) is the only pull-request verdict that turns the check red. A structured GitHub
+API quota refusal also stays red and ungraded ([provider quota](#provider-quota-is-not-a-grade)). A high pull
+request with no verdict, or
+with a BLOCK, gets a warning in the job summary and the check stays green. The lander refuses a BLOCK
+at the exact head. Into `feat-cmux-next` no review otherwise gates a merge (Leo, 2026-11-12); a high pull
+request still posts its SHIP receipt before it merges (below).
 
 ## Tiers
 
@@ -155,9 +147,12 @@ The pull request is high (it changes the gate): an independent SHIP at the exact
 
 ## Rollout
 
-Until 2026-10-24 00:00 UTC (`ENFORCE_FROM` in `risk-tier.yml`) a held pull request only got a
-warning. From then until cmuxterm-hq#5745 made it advisory again, a held pull request blocked merge.
-`gh-merge-green` no longer reads `ENFORCE_FROM` nor refuses a missing or unfinished `risk evidence`.
+Until 2026-10-24 00:00 UTC (`ENFORCE_FROM` in `risk-tier.yml`) a held pull request only gets a
+warning, and the check passes. From then until cmuxterm-hq#5745 made it advisory again, a held pull
+request blocked merge. A verdict from the
+advisory window doesn't count after the cutover: `gh-merge-green` reads `ENFORCE_FROM` from the
+base and refuses a `risk evidence` check whose job started before it, or one that never ran. Edit
+the description or push to re-grade.
 
 Put the receipt in the description: editing the description re-grades the check on its own. After
 posting a receipt comment on, or approving, a high pull request instead, re-run its `risk evidence`

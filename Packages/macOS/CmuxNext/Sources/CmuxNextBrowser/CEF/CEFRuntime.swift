@@ -281,7 +281,7 @@ final class CEFRuntime {
         let gate = initializeAfter
         let resources = Bundle.main.resourceURL
         let task = Task.detached(priority: .userInitiated) { () -> CEFLaunchPrep in
-            _ = await CEFRuntime.waitOffMain(for: gate)
+            _ = await CEFRuntime.waitForInitializeGate(gate)
             return CEFLaunchPrep(preparing: storage, resources: resources)
         }
         launchPrepTask = task
@@ -324,8 +324,7 @@ final class CEFRuntime {
         let gate = initializeAfter
         return Task.detached(priority: priority) { [libraryLoader] in
             if let candidate { CEFFrameworkPrefetch.readBinary(candidate) }
-            // Posted, not awaited: a main-thread turn here held the map behind the first frame's open (CEFRuntime+OffMainGate).
-            if let waited = await CEFRuntime.waitOffMain(for: gate) { CEFRuntime.markOffMain("map_waited_first_frame", at: waited) }
+            if await CEFRuntime.waitForInitializeGate(gate) { await CEFStartSteps.shared.point("map_waited_first_frame") }
             return libraryLoader(candidate)
         }
     }
@@ -441,6 +440,13 @@ final class CEFRuntime {
         if let error = startError() { throw error }
         if state == .ready { return }
         try finishStart(loaded, prep: read, environment: environment, trigger: trigger)
+    }
+
+    /// Returns once `gate` is open (at once when nil or open; true when it waited), ahead of the gate's other launch work (``FirstFrameGate/openedFirst()``).
+    static func waitForInitializeGate(_ gate: FirstFrameGate?) async -> Bool {
+        guard let gate, !gate.isOpen else { return false }
+        await gate.openedFirst()
+        return true
     }
 
     /// Starts mapping the shim and the framework in the background without
