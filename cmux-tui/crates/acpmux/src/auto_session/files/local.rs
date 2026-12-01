@@ -176,15 +176,33 @@ impl Scanner {
 
     /// The key of the file at `rel` now, or None when it is not a regular file there.
     pub fn key_now(&self, rel: &str) -> Option<String> {
-        let path = self.root.join(rel);
-        let meta = std::fs::symlink_metadata(&path).ok()?;
-        if !meta.file_type().is_file() || meta.len() > MAX_FILE_BYTES {
-            return None;
-        }
-        let bytes = std::fs::read(&path).ok()?;
-        Some(file_key(&name_of(&bytes), meta.mode() & 0o100 != 0))
+        key_of(&self.root, rel)
     }
 }
+
+/// The key of the file at `rel` now, read from its bytes; None when there is none (or it is no
+/// plain file).
+pub(crate) fn key_of(root: &Path, rel: &str) -> Option<String> {
+    let path = root.join(rel);
+    let meta = std::fs::symlink_metadata(&path).ok()?;
+    if !meta.file_type().is_file() || meta.len() > MAX_FILE_BYTES {
+        return None;
+    }
+    let bytes = std::fs::read(&path).ok()?;
+    Some(file_key(&name_of(&bytes), meta.mode() & 0o100 != 0))
+}
+
+/// The file at `rel` is not what the round saw: someone wrote it meanwhile, so it is left alone.
+#[derive(Debug)]
+pub(crate) struct Changed;
+
+impl std::fmt::Display for Changed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the file changed while the round ran")
+    }
+}
+
+impl std::error::Error for Changed {}
 
 /// Makes sure every folder above `rel` is a real folder inside `root` (made when it is not
 /// there), never a link: a write goes where the path says.
@@ -205,7 +223,17 @@ fn parents(root: &Path, rel: &str) -> Result<PathBuf> {
 }
 
 /// Writes `bytes` at `rel`: to a file beside it, then renamed over it, so a reader never sees half.
-pub(crate) fn write(root: &Path, rel: &str, bytes: &[u8], executable: bool) -> Result<()> {
+///
+/// `expect` is the key the round saw at `rel` (None: no file). It is checked again after the new
+/// bytes are on disk, right before they are moved into place, so an edit made while the round ran
+/// is never written over ([`Changed`]).
+pub(crate) fn write(
+    root: &Path,
+    rel: &str,
+    bytes: &[u8],
+    executable: bool,
+    expect: Option<&str>,
+) -> Result<()> {
     let target = parents(root, rel)?;
     let tmp = target.with_file_name(format!(
         ".cmux-sync-{}.tmp",
@@ -219,6 +247,9 @@ pub(crate) fn write(root: &Path, rel: &str, bytes: &[u8], executable: bool) -> R
         mode = if executable { mode | 0o111 } else { mode & !0o111 };
         file.set_permissions(std::fs::Permissions::from_mode(mode))?;
         file.sync_data().ok();
+        if key_of(root, rel).as_deref() != expect {
+            return Err(Changed.into());
+        }
         std::fs::rename(&tmp, &target)?;
         Ok(())
     })();
@@ -228,9 +259,13 @@ pub(crate) fn write(root: &Path, rel: &str, bytes: &[u8], executable: bool) -> R
     result.with_context(|| format!("writing {rel}"))
 }
 
-/// Removes the file at `rel`, and the folders it leaves empty (never the root).
-pub(crate) fn remove(root: &Path, rel: &str) -> Result<()> {
+/// Removes the file at `rel` when it is still `expect`, and the folders it leaves empty (never
+/// the root).
+pub(crate) fn remove(root: &Path, rel: &str, expect: Option<&str>) -> Result<()> {
     let target = parents_existing(root, rel)?;
+    if key_of(root, rel).as_deref() != expect {
+        return Err(Changed.into());
+    }
     match std::fs::remove_file(&target) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),

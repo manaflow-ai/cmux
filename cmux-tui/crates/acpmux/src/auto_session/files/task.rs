@@ -52,6 +52,10 @@ pub(crate) async fn drive<R: Remote>(mut engine: Engine<R>, root: &Path) {
     };
     let mut failures: u32 = 0;
     loop {
+        // Events so far are covered by the round's own scan, which starts after this; an event
+        // that comes while the round runs stays queued and wakes the next one. No event is
+        // dropped unseen.
+        while local.try_recv().is_ok() {}
         let wait = match engine.round().await {
             Ok(out) if out.missing => MISSING,
             Ok(out) => {
@@ -64,11 +68,9 @@ pub(crate) async fn drive<R: Remote>(mut engine: Engine<R>, root: &Path) {
                 }
                 if out.moved() {
                     // What a round did changes the folders: look again at once.
-                    if out.deferred == 0 {
-                        tokio::time::sleep(Duration::from_millis(20)).await;
-                        continue_after(&mut local);
-                    } else {
-                        tokio::time::sleep(Duration::from_millis(500)).await;
+                    if out.deferred > 0 {
+                        // A file someone is writing now: give the writer a moment.
+                        tokio::time::sleep(Duration::from_millis(250)).await;
                     }
                     Duration::ZERO
                 } else {
@@ -87,7 +89,6 @@ pub(crate) async fn drive<R: Remote>(mut engine: Engine<R>, root: &Path) {
                         }
                         () = tokio::time::sleep(SAFETY) => {}
                     }
-                    while local.try_recv().is_ok() {}
                     Duration::ZERO
                 }
             }
@@ -112,8 +113,4 @@ pub(crate) async fn drive<R: Remote>(mut engine: Engine<R>, root: &Path) {
             }
         }
     }
-}
-
-fn continue_after(local: &mut mpsc::UnboundedReceiver<()>) {
-    while local.try_recv().is_ok() {}
 }

@@ -155,67 +155,92 @@ impl<R: Remote> Engine<R> {
         }
         let bytes_of = |key: &str| -> Option<Vec<u8>> { held.get(key).cloned() };
 
-        for op in &plan.local_ops {
-            match op {
+        // Creations first (a conflict's kept-aside copy is one): nothing is written over or
+        // deleted after one of them failed, so a version is never replaced before it is kept.
+        let creates_first = |ops: &[Op], before: &Tree| -> Vec<Op> {
+            let mut ops = ops.to_vec();
+            ops.sort_by_key(|op| match op {
+                Op::Write { path, .. } if !before.contains_key(path) => 0,
+                Op::Write { .. } => 1,
+                Op::Delete { .. } => 2,
+            });
+            ops
+        };
+        let mut created_failed = false;
+        for op in creates_first(&plan.local_ops, &local) {
+            let (path, done) = match &op {
                 Op::Write { path, hash } => {
-                    let guard_ok = self.scanner.key_now(path).as_ref() == local.get(path);
-                    let bytes = if guard_ok && keep_path(&root, path, self.scanner.plain) {
+                    let creates = !local.contains_key(path);
+                    let bytes = if (creates || !created_failed)
+                        && keep_path(&root, path, self.scanner.plain)
+                    {
                         bytes_of(hash)
                     } else {
                         None
                     };
-                    match bytes {
-                        Some(b) if local::write(&root, path, &b, is_executable(hash)).is_ok() => {
-                            out.pulled += 1
-                        }
-                        _ => {
-                            revert(&mut synced, &self.synced, path);
-                            out.deferred += 1;
-                        }
-                    }
+                    let done = bytes.is_some_and(|b| {
+                        local::write(
+                            &root,
+                            path,
+                            &b,
+                            is_executable(hash),
+                            local.get(path).map(String::as_str),
+                        )
+                        .is_ok()
+                    });
+                    created_failed |= creates && !done;
+                    (path, done)
                 }
-                Op::Delete { path } => {
-                    let guard_ok = self.scanner.key_now(path).as_ref() == local.get(path);
-                    if guard_ok && local::remove(&root, path).is_ok() {
-                        out.pulled += 1;
-                    } else {
-                        revert(&mut synced, &self.synced, path);
-                        out.deferred += 1;
-                    }
-                }
+                Op::Delete { path } => (
+                    path,
+                    !created_failed
+                        && local::remove(&root, path, local.get(path).map(String::as_str)).is_ok(),
+                ),
+            };
+            if done {
+                out.pulled += 1;
+            } else {
+                revert(&mut synced, &self.synced, path);
+                out.deferred += 1;
             }
         }
 
         let mut puts: Vec<Put> = Vec::new();
-        let mut put_paths: Vec<String> = Vec::new();
-        for op in &plan.remote_ops {
+        for op in creates_first(&plan.remote_ops, &listing.tree) {
             match op {
-                Op::Write { path, hash } => match bytes_of(hash) {
+                Op::Write { path, hash } => match bytes_of(&hash) {
                     Some(bytes) => {
+                        let expect = listing.tree.get(&path).cloned();
                         puts.push(Put::Write {
-                            path: path.clone(),
+                            path,
                             bytes,
-                            executable: is_executable(hash),
+                            executable: is_executable(&hash),
+                            expect,
                         });
-                        put_paths.push(path.clone());
                     }
                     None => {
-                        revert(&mut synced, &self.synced, path);
+                        revert(&mut synced, &self.synced, &path);
                         out.deferred += 1;
                     }
                 },
                 Op::Delete { path } => {
-                    puts.push(Put::Delete { path: path.clone() });
-                    put_paths.push(path.clone());
+                    let expect = listing.tree.get(&path).cloned();
+                    puts.push(Put::Delete { path, expect });
                 }
             }
         }
         if !puts.is_empty() {
             match self.remote.apply(&puts).await {
-                Ok(()) => out.pushed += puts.len(),
-                Err(e) => {
-                    for p in &put_paths {
+                Ok(skipped) => {
+                    for p in &skipped {
                         revert(&mut synced, &self.synced, p);
+                    }
+                    out.deferred += skipped.len();
+                    out.pushed += puts.len().saturating_sub(skipped.len());
+                }
+                Err(e) => {
+                    for put in &puts {
+                        revert(&mut synced, &self.synced, put.path());
                     }
                     out.deferred += puts.len();
                     tracing_warn(&e);

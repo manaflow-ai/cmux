@@ -32,8 +32,26 @@ pub(crate) struct Listing {
 /// One change to make on the machine.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Put {
-    Write { path: String, bytes: Vec<u8>, executable: bool },
-    Delete { path: String },
+    Write { path: String, bytes: Vec<u8>, executable: bool, expect: Option<String> },
+    Delete { path: String, expect: Option<String> },
+}
+
+impl Put {
+    pub fn path(&self) -> &str {
+        match self {
+            Put::Write { path, .. } | Put::Delete { path, .. } => path,
+        }
+    }
+    pub fn expect(&self) -> Option<&str> {
+        match self {
+            Put::Write { expect, .. } | Put::Delete { expect, .. } => expect.as_deref(),
+        }
+    }
+    /// Makes a file where the round saw none (a conflict's kept-aside copy is one): these go
+    /// first, and nothing is written over or deleted in a batch where one of them failed.
+    pub fn creates(&self) -> bool {
+        matches!(self, Put::Write { expect: None, .. })
+    }
 }
 
 pub(crate) trait Remote: Send + Sync + 'static {
@@ -42,7 +60,9 @@ pub(crate) trait Remote: Send + Sync + 'static {
         &self,
         paths: &[String],
     ) -> impl Future<Output = Result<HashMap<String, Vec<u8>>>> + Send;
-    fn apply(&self, ops: &[Put]) -> impl Future<Output = Result<()>> + Send;
+    /// Makes the changes whose file is still what the round saw (`Put::expect`); returns the
+    /// paths it left alone because it was not (written meanwhile) or a step failed.
+    fn apply(&self, ops: &[Put]) -> impl Future<Output = Result<Vec<String>>> + Send;
     /// Ends when the folder's signature is no longer `sig`, or after about `secs`. True: changed.
     fn wait(&self, sig: &str, secs: u64) -> impl Future<Output = Result<bool>> + Send;
 }
@@ -100,37 +120,52 @@ pub(crate) fn read_script(chat: &str, paths: &[String]) -> String {
     )
 }
 
-/// Writes and deletes. A file is written beside its place and moved over it.
+/// Writes and deletes. A file is written beside its place and moved over it, and only when the
+/// file there is still the one the round saw (its key: sha-256, `x` when executable; `none` when
+/// there was no file). A path left alone is printed as `@@skip PATH`. After a creation fails,
+/// nothing is written over or deleted.
 pub(crate) fn apply_script(chat: &str, ops: &[Put]) -> String {
     let mut out = prelude(chat);
-    out.push_str("set -e; ");
+    out.push_str(
+        "F=; k() { if [ -f \"$1\" ] && [ ! -L \"$1\" ]; then s=$(sha256sum -- \"$1\" | cut -c1-64) || s=gone; \
+         [ -x \"$1\" ] && s=\"${s}x\"; printf %s \"$s\"; elif [ -e \"$1\" ] || [ -L \"$1\" ]; then printf other; \
+         else printf none; fi; }; ",
+    );
     for (n, op) in ops.iter().enumerate() {
+        let p = shq(op.path());
+        let expect = shq(op.expect().unwrap_or("none"));
+        let gate = if op.creates() { String::new() } else { "[ -z \"$F\" ] && ".to_owned() };
+        let fail = if op.creates() { "F=1; " } else { "" };
         match op {
-            Put::Write { path, bytes, executable } => {
+            Put::Write { path, bytes, executable, .. } => {
                 let mode = if *executable { "755" } else { "644" };
                 let dir = path.rsplit_once('/').map(|(d, _)| d);
-                if let Some(dir) = dir {
-                    out.push_str(&format!("mkdir -p -- {}; ", shq(dir)));
-                }
-                let tmp = format!(".cmux-sync-{n}.tmp");
                 let tmp = match dir {
-                    Some(d) => format!("{d}/{tmp}"),
-                    None => tmp,
+                    Some(d) => format!("{d}/.cmux-sync-{n}.tmp"),
+                    None => format!(".cmux-sync-{n}.tmp"),
                 };
+                let mkdir = dir.map(|d| format!("mkdir -p -- {} && ", shq(d))).unwrap_or_default();
                 out.push_str(&format!(
-                    "printf %s {} | base64 -d > {t}; chmod {mode} {t}; mv -f -- {t} {p}; ",
-                    shq(&BASE64.encode(bytes)),
+                    "if {gate}[ \"$(k {p})\" = {expect} ] && {mkdir}printf %s {data} | base64 -d > {t} && chmod {mode} {t} \
+                     && [ \"$(k {p})\" = {expect} ] && mv -f -- {t} {p}; then :; else rm -f -- {t} 2>/dev/null; {fail}printf '@@skip %s\\n' {p}; fi; ",
+                    data = shq(&BASE64.encode(bytes)),
                     t = shq(&tmp),
-                    p = shq(path),
                 ));
             }
-            Put::Delete { path } => {
-                out.push_str(&format!("rm -f -- {}; ", shq(path)));
+            Put::Delete { .. } => {
+                out.push_str(&format!(
+                    "if {gate}[ \"$(k {p})\" = {expect} ] && rm -f -- {p}; then :; else printf '@@skip %s\\n' {p}; fi; "
+                ));
             }
         }
     }
     out.push_str("echo '@@ok'");
     out
+}
+
+/// The paths an apply left alone.
+pub(crate) fn parse_skips(stdout: &str) -> Vec<String> {
+    stdout.lines().filter_map(|l| l.strip_prefix("@@skip ")).map(str::to_owned).collect()
 }
 
 /// Ends with the signature changed, or after `secs`. `inotifywait` wakes it at once; without it
@@ -444,7 +479,7 @@ impl<S: OwnerSignIn + 'static> Remote for MachineRemote<S> {
         Ok(out)
     }
 
-    async fn apply(&self, ops: &[Put]) -> Result<()> {
+    async fn apply(&self, ops: &[Put]) -> Result<Vec<String>> {
         let mut batch: Vec<Put> = Vec::new();
         let mut bytes = 0u64;
         let mut batches: Vec<Vec<Put>> = Vec::new();
@@ -463,13 +498,26 @@ impl<S: OwnerSignIn + 'static> Remote for MachineRemote<S> {
         if !batch.is_empty() {
             batches.push(batch);
         }
+        let mut skipped: Vec<String> = Vec::new();
+        let mut created_failed = false;
         for batch in batches {
-            let out = self.exec(apply_script(&self.chat, &batch), Duration::from_secs(120)).await?;
+            // A creation left undone in an earlier batch holds back every overwrite and delete.
+            let (send, hold): (Vec<Put>, Vec<Put>) =
+                batch.into_iter().partition(|op| op.creates() || !created_failed);
+            skipped.extend(hold.iter().map(|op| op.path().to_owned()));
+            if send.is_empty() {
+                continue;
+            }
+            let out = self.exec(apply_script(&self.chat, &send), Duration::from_secs(120)).await?;
             if !out.contains("@@ok") {
                 bail!("the machine's write did not finish");
             }
+            let left = parse_skips(&out);
+            created_failed |=
+                send.iter().any(|op| op.creates() && left.iter().any(|p| p == op.path()));
+            skipped.extend(left);
         }
-        Ok(())
+        Ok(skipped)
     }
 
     async fn wait(&self, sig: &str, secs: u64) -> Result<bool> {
