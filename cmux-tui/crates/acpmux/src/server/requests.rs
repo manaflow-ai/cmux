@@ -3221,6 +3221,9 @@ async fn dispatch_method(
             }
             heap(|| super::connections::handle(hub, conn.origin, name, &params)).await
         }
+        name if super::voice::METHODS.contains(&name) => {
+            heap(|| super::voice::handle(conn.origin, name, &params)).await
+        }
         method::ACP_TRUST_GET | method::ACP_TRUST_SET => {
             // Recorded here, not on a peer: only a folder that exists here (`remote_guard.rs`).
             if m == method::ACP_TRUST_SET && conn.origin != Origin::Local {
@@ -3832,7 +3835,7 @@ async fn dispatch_method(
         // `acpmux last`'s pages in one reply, or the chat's reply slot (`requests/last.rs`).
         method::MUX_LAST | method::MUX_LAST_REPLIES => last::handle(hub, m, &params, conn.caller()),
         // A read, for whoever may read the log, as `_acpmux/events` (`hub/queue_text.rs`).
-        method::MUX_QUEUE_TEXT => Box::pin(queue_text(hub, &params)).await,
+        method::MUX_QUEUE_TEXT => Box::pin(queued::queue_text(hub, &params)).await,
         method::MUX_ROWS => Box::pin(rows(hub, conn, &params)).await,
         method::MUX_MAIL_SEND
         | method::MUX_MAIL_READ
@@ -4376,17 +4379,6 @@ async fn rows(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<Value, RpcE
         sub.rows = Some(following);
     }
     Ok(reply)
-}
-
-/// `_acpmux/queue_text` (`hub/queue_text.rs`), out of `dispatch_request` and boxed there, so its
-/// wait adds nothing to that future's size.
-async fn queue_text(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
-    let s = hub.resolve(session_key(params)?)?;
-    // The queue a restart rebuilds from the log.
-    hub.session_log(&s).await;
-    let prompt_id = str_param(params, "promptId")
-        .ok_or_else(|| RpcError::invalid_params("promptId is required"))?;
-    hub.queued_text(&s, prompt_id)
 }
 
 /// An agent message's provenance with which session sent it and on what harness, for display

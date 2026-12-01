@@ -292,6 +292,7 @@ mod chunk_fanout_bench;
 pub mod upload_frames;
 mod vault;
 mod view;
+mod voice;
 pub(crate) mod wait;
 #[cfg(test)]
 #[cfg(unix)]

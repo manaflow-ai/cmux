@@ -114,10 +114,10 @@ api.github.com
 # when: when an agent on a Cloud machine calls a GitHub tool
 # off: don't connect GitHub to Cloud machines
 api.githubcopilot.com
-# the Groq API, when you add Groq in Settings > Models
-# sends: your prompts, the files and output the agent sends, and your Groq key; the key alone when Settings reads its model list
-# when: when you add Groq in Settings > Models, or an agent uses your Groq key
-# off: remove the Groq key in Settings > Models
+# the Groq API, when you add Groq in Settings > Models, or select Groq dictation
+# sends: your prompts, the files and output the agent sends, and your Groq key; for Groq dictation, the recording, model and key; the key alone when Settings reads its model list or checks the provider
+# when: when you add Groq in Settings > Models, an agent uses your Groq key, or you dictate with Groq selected
+# off: remove the Groq key in Settings > Models, or choose another dictation provider (`agentPane.dictationEngine`)
 api.groq.com
 # the Kimi Code API, when you connect a Kimi Code subscription
 # sends: your Kimi token, to read the account it signed in

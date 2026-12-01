@@ -476,6 +476,10 @@ extension AgentPaneRequest {
             } else {
                 self = .unsupported(method)
             }
+        case "voice.toggle": self = .voice(.toggle)
+        case "voice.cancel": self = .voice(.cancel)
+        case "voice.skip": self = .voice(.skip)
+        case "voice.restart": self = .voice(.restart)
         case _ where AgentPaneEnvironmentRequest.methods.contains(method):
             self = AgentPaneEnvironmentRequest(method: method, params: params).map(AgentPaneRequest.environment) ?? .unsupported(method)
         case _ where AgentPaneCloudMachineRequest.methods.contains(method):

@@ -99,8 +99,6 @@ import {
   type JoinConsentSurface,
   type KeysState,
   type ModelsRun,
-  type ModelsAccessRun,
-  type ModelsAccessResult,
   type ModelsState,
   type AgentToolsCardRun,
   type AgentToolsCardState,
@@ -120,22 +118,26 @@ import {
   type AccountsRunReply,
   type DoctorReport,
   type DoctorRun,
-  type LooksRun,
-  type Standup,
-  type ArchivedRun,
-  type ArchivedState,
-  type ConnectionsRun,
-  type ConnectionsState,
+  type DictationAnswer,
+  type DictationRun,
+  type Checklist,
+  type ChecklistFact,
   type TailnetVMReply,
   type AutocloudAction,
   type AutocloudAnswer,
   type AutocloudState,
-  type Checklist,
-  type ChecklistFact,
+  type ConnectionsRun,
+  type ConnectionsState,
+  type ArchivedRun,
+  type ArchivedState,
   type PreviousBuild,
+  type Standup,
+  type LooksRun,
   type CreatedToken,
   type DeveloperTokensRun,
   type DeveloperTokensState,
+  type ModelsAccessRun,
+  type ModelsAccessResult,
 } from "./ops";
 
 /** One Settings > Agents > Worktree Setup project: folder, name, saved recipe. */
@@ -1105,6 +1107,12 @@ export class SettingsStore {
     if (!reply.ok) return { failure: userMessage(reply.error, SETTINGS_SENTENCES) };
     if (Array.isArray(reply.value.models)) return { models: reply.value.models };
     return { failure: reply.value.failure ?? t("settingsWindow.models.access.unavailable") };
+  }
+
+  /** One dictation engine gesture (the Agent Chat dictation rows' key card): the state after it, or the
+   * check's result; the host's refusal (no daemon, no gesture) as it came. */
+  async runDictation<R extends DictationRun>(run: R): Promise<Reply<DictationAnswer<R>>> {
+    return (await this.request("cmux.settings.dictation.run", run)) as Reply<DictationAnswer<R>>;
   }
 
   /** One Harnesses gesture (Settings > Agents), then a fresh read of the part. */
