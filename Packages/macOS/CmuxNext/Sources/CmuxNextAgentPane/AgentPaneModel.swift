@@ -137,6 +137,9 @@ public final class AgentPaneModel {
     /// "Fork first" on a risky step (``AgentPaneForkFirst``): the App forks the chat's Cloud machine with the
     /// person's token and answers `{fork, forkMs}` or a refusal. Nil: no Fork first in this app.
     @ObservationIgnored public var onCloudForkFirst: (@MainActor (AgentPaneForkFirst) async -> [String: Any])?
+    /// AutoCloud's fork for a new chat (``AgentPaneForkPlace``): the App forks the pane's Cloud machine with the
+    /// person's token and answers `{fork, forkMs}` or a refusal. Nil: no fork placement in this app.
+    @ObservationIgnored public var onCloudForkPlace: (@MainActor (AgentPaneForkPlace) async -> [String: Any])?
     /// The session a pane with no chat yet asked hand-off turns for (`cloud.handoffTurn`).
     @ObservationIgnored private var handoffSession: String?
     /// Shared web owns each compose's warm request; native only forwards it to Rust.
@@ -926,6 +929,7 @@ public final class AgentPaneModel {
             if sessionId == nil { handoffSession = session }
             return await onCloudHandoffTurn(session)
         case .cloudForkFirst(let fork): return await forkFirst(fork)
+        case .cloudForkPlace(let fork): return await forkPlace(fork)
         case .cloudMachine(let request): return await request.reply(cloudMachines, gestures: transport.gestures)
         case .cloudRepository(let request):
             return await request.reply(remoteChat: remoteChat, sessionID: sessionId,

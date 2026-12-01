@@ -65,6 +65,26 @@ struct CloudHandoffTurnOpener {
         }
     }
 
+    /// AutoCloud's fork for a new chat (``AgentPaneForkPlace``): the person's own `cloud.machine.fork` of the
+    /// Cloud machine the pane's tab runs on, never another; the copy is where the page starts the chat.
+    static func forkPlace(_ tabs: AgentTabStore, services: AppServices) -> @MainActor (AgentPaneView?, AgentPaneForkPlace) async -> [String: Any] {
+        { [weak tabs, weak services] view, fork in
+            guard let services else { return AgentPaneReply.failure(code: "cloud_disabled", message: "cloud_disabled") }
+            if let refusal = refusal(services) { return AgentPaneReply.failure(code: refusal, message: refusal) }
+            return await fork.run(still: { paneMachine(view, tabs, services) == fork.machine }) {
+                try await services.cloud.appServerApprovedCall("cloud.machine.fork", args: .object(["machine": .string(fork.machine), "clientKey": .string(fork.clientKey)]), confirm: { true })["id"]?.stringValue
+            }
+        }
+    }
+
+    /// The Cloud machine the pane's tab runs on, or nil (this Mac, or a pane no tab shows).
+    static func paneMachine(_ view: AgentPaneView?, _ tabs: AgentTabStore?, _ services: AppServices) -> String? {
+        guard let view, let scoped = tabs?.views.entries.first(where: { $0.value === view })?.key,
+              let (tab, _) = services.locateTab(scoped.key, onMachine: scoped.machine),
+              let daemon = try? services.machines.agentDaemon(forTab: tab), !daemon.isLocal else { return nil }
+        return services.machines.session(daemon.machineID)?.machineID
+    }
+
     /// Whether a pane may name hand-off turns for `asked`: only the acpmux session recorded on its
     /// tab (`bind-conversation-tab-session`), so a page cannot open a hand-off for a session it
     /// does not show.

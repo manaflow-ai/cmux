@@ -56,6 +56,8 @@ final class AgentPageChats {
     var handoffTurn: (@MainActor (AgentPaneView?, String) async -> [String: Any])?
     /// "Fork first" on a risky step of a Cloud chat (``CloudHandoffTurnOpener/forkFirst(_:services:)``), one runner for every page, given the pane that asked.
     var forkFirst: (@MainActor (AgentPaneView?, AgentPaneForkFirst) async -> [String: Any])?
+    /// AutoCloud's fork for a new chat from a Cloud chat (``CloudHandoffTurnOpener/forkPlace(_:services:)``), given the pane that asked.
+    var forkPlace: (@MainActor (AgentPaneView?, AgentPaneForkPlace) async -> [String: Any])?
     /// The app-level waiter on every hand-off of a chat to a Cloud machine, and its notification.
     private(set) var handoffNotices: HandoffNotices?
 
@@ -129,6 +131,13 @@ final class AgentPageChats {
         } else {
             view.model.onCloudForkFirst = nil
         }
+        if let run = forkPlace {
+            view.model.onCloudForkPlace = { @MainActor [weak view] (fork: AgentPaneForkPlace) async -> [String: Any] in
+                await run(view, fork)
+            }
+        } else {
+            view.model.onCloudForkPlace = nil
+        }
         // Written out with its type: Xcode 26.6 could not type the `map` form.
         if let run = cloudStart {
             view.model.onCloudStartChat = { @MainActor [weak view] (start: AgentPaneCloudStart) async -> [String: Any] in
@@ -193,6 +202,7 @@ final class AgentPageChats {
         handoffs.start()
         tabs.pageChats.handoffTurn = CloudHandoffTurnOpener.runner(tabs, services: services)
         tabs.pageChats.forkFirst = CloudHandoffTurnOpener.forkFirst(tabs, services: services)
+        tabs.pageChats.forkPlace = CloudHandoffTurnOpener.forkPlace(tabs, services: services)
         tabs.pageChats.sandboxRun = { [weak services] task, agent, key, incognito in
             guard let services else { return AgentPaneReply.failure(code: "cloud_disabled", message: "cloud_disabled") }
             // Cloud turned off by policy, or the managed team it requires missing: a definite
