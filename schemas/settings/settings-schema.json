@@ -2223,6 +2223,7 @@
         "id" : "accounts",
         "lead" : [
           "accounts",
+          "billing",
           "machines"
         ],
         "symbol" : "person.crop.circle",
@@ -2231,7 +2232,7 @@
           "text" : "Accounts"
         },
         "trail" : [
-
+          "accountDelete"
         ]
       },
       {
