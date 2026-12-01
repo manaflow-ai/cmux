@@ -90,7 +90,8 @@ pub fn keyboard_placement(
     area_rows: Option<i64>,
 ) -> Placement {
     let cell = sizing.cell_height;
-    if !(cell > 0.0) || grid_rows <= 0 {
+    // NaN or not positive: no cell, no placement.
+    if cell.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) || grid_rows <= 0 {
         return Placement::new(0.0, 0);
     }
     if let Some(area_rows) = area_rows.filter(|&area| area > grid_rows) {
@@ -171,7 +172,7 @@ pub fn keyboard_lift(
     visible_height: f64,
     cursor_row: Option<i64>,
 ) -> f64 {
-    if !(cell_height > 0.0) || grid_rows <= 0 {
+    if cell_height.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) || grid_rows <= 0 {
         return 0.0;
     }
     let clipped = grid_rows as f64 * cell_height - visible_height.max(0.0);
