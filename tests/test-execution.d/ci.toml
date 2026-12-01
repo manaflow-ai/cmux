@@ -558,8 +558,7 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_ios_link_ffi_inputs_key.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_ios_link_ffi_inputs_key.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_ios_fast_verdict.py"
