@@ -1,9 +1,9 @@
-export function hostedSubrouterBaseURL(value: string): string {
+export function hostedModelPoolBaseURL(value: string): string {
   let parsed: URL;
   try {
     parsed = new URL(value.trim());
   } catch {
-    throw new Error("invalid hosted Subrouter URL");
+    throw new Error("invalid hosted model pool gateway URL");
   }
   if (
     parsed.protocol !== "https:" ||
@@ -13,7 +13,7 @@ export function hostedSubrouterBaseURL(value: string): string {
     parsed.search ||
     parsed.hash
   ) {
-    throw new Error("invalid hosted Subrouter URL");
+    throw new Error("invalid hosted model pool gateway URL");
   }
   return parsed.origin;
 }

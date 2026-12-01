@@ -3,7 +3,7 @@ import {
   requestedVmTeamIdFromRequest,
 } from "../vms/routeHelpers";
 import type { AuthedUser } from "../vms/auth";
-import { HostedSubrouterError } from "./hostedClient";
+import { HostedModelPoolError } from "./hostedClient";
 
 export type TeamResolution =
   | {
@@ -15,7 +15,7 @@ export type TeamResolution =
   }
   | { ok: false; response: Response };
 
-export type AuthorizedSubrouterTeam = {
+export type AuthorizedModelPoolTeam = {
   readonly teamId: string;
   readonly teamName: string;
   readonly use: boolean;
@@ -23,7 +23,7 @@ export type AuthorizedSubrouterTeam = {
   readonly personal: boolean;
 };
 
-// Access to Subrouter and coderouter is team membership only. Every member of
+// Access to model pool gateway and coderouter is team membership only. Every member of
 // a team (and every user in their personal team) may use it and manage its
 // accounts; there is no Stack permission, team allow-list, or plan gate. The
 // capability fields stay on the wire so hosted tenant exchange and clients
@@ -69,9 +69,9 @@ export function resolveTeam(
 }
 
 /** Every team the user belongs to plus their personal team, each with full capabilities. */
-export function authorizedSubrouterTeams(
+export function authorizedModelPoolTeams(
   user: AuthedUser,
-): readonly AuthorizedSubrouterTeam[] {
+): readonly AuthorizedModelPoolTeam[] {
   const candidates = [
     ...user.teams.map((team) => ({
       teamId: team.id,
@@ -104,9 +104,9 @@ export function serviceUnavailableResponse(): Response {
   return jsonResponse({ error: "service_unavailable" }, 503);
 }
 
-export function subrouterErrorResponse(err: unknown): Response {
-  if (err instanceof HostedSubrouterError) {
-    console.error("Subrouter upstream request failed", {
+export function modelPoolErrorResponse(err: unknown): Response {
+  if (err instanceof HostedModelPoolError) {
+    console.error("Model pool gateway upstream request failed", {
       status: err.status,
       authentication: err.authentication,
     });
@@ -119,7 +119,7 @@ export function subrouterErrorResponse(err: unknown): Response {
       : 502;
     return jsonResponse({ error: "upstream_request_failed" }, status);
   }
-  console.error("Subrouter control-plane request failed", {
+  console.error("Model pool gateway control-plane request failed", {
     errorType: err instanceof Error ? err.name : typeof err,
   });
   return jsonResponse({ error: "upstream_request_failed" }, 500);
