@@ -51,7 +51,7 @@ mod ssh_payload_proxy;
 #[cfg(unix)]
 pub mod unix_socket;
 pub mod update_need;
-#[cfg(feature = "wireguard-transport")]
+#[cfg(all(feature = "wireguard-transport", unix))]
 pub mod wireguard_hub;
 #[cfg(all(feature = "wireguard-transport", unix))]
 pub mod wireguard_hub_control;
