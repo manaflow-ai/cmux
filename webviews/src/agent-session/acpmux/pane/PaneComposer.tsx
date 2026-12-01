@@ -119,6 +119,7 @@ import type { ComposerPlusExtension, CaptureMode } from "../composerPlusRegistry
 import type { UploadProgressReport, UploadResult } from "../cloudUploads";
 import type { MarkdownFieldHandle } from "../MarkdownField";
 import { commandPlace } from "../commandPlace";
+import type { Held } from "./paneHeld";
 
 /// A failed worktree start and where (App.tsx `worktreeError`).
 type WorktreeError = {
@@ -131,6 +132,8 @@ type WorktreeError = {
 
 /// Values AcpmuxPane's render hands its composer tree.
 export type PaneComposerDeps = {
+  /// One stable caller per place for an inline callback (paneHeld.ts), so a token draws no chrome.
+  held: Held;
   /// Dock focus edge (App.tsx `markDockEdge`): composer reports focus-visible in its card.
   markDockEdge: (lit: boolean) => void;
   readOnlySubagent: boolean;
@@ -255,6 +258,8 @@ export type PaneComposerDeps = {
   hatQuestionActions: HatQuestionActions;
   trayPlacement: SubagentTrayPlacement;
   trayTucked: boolean;
+  /// Tucked in a chat that can have a hat: its band is kept with nothing running (App.tsx `hatBandKept`).
+  hatBandKept: boolean;
   trayNode: React.JSX.Element | null;
   trayList: TrayItem[];
   waitingAgents: Set<string>;
@@ -429,6 +434,7 @@ export type PaneComposerDeps = {
 /// The pane's composer tree: a subagent pane's relayed Composer, or (unless reviewing) the bottom
 /// stack of notices, hat and Composer.
 export function drawPaneComposer({
+  held,
   markDockEdge,
   composerTurnQueue,
   readOnlySubagent,
@@ -519,6 +525,7 @@ export function drawPaneComposer({
   hatQuestionActions,
   trayPlacement,
   trayTucked,
+  hatBandKept,
   trayNode,
   trayList,
   waitingAgents,
@@ -681,7 +688,12 @@ export function drawPaneComposer({
   return (
     (readOnlySubagent || !reviewing) && (
       <>
-        <PaneNotices onAction={(id) => void callNative("pane.noticeAction", { id }).catch(() => undefined)} />
+        <PaneNotices
+          onAction={held(
+            "notices.action",
+            (id: string) => void callNative("pane.noticeAction", { id }).catch(() => undefined),
+          )}
+        />
         <Notice id="dictation" tier="error" when={dictation.notice?.message}>
           <DictationNotice dictation={dictation} />
         </Notice>
@@ -811,10 +823,10 @@ export function drawPaneComposer({
                 harness={healthHarness}
                 name={catalog.find((entry) => entry.id === healthHarness)?.name ?? healthHarness ?? ""}
                 {...(snapshot.summary?.cwd ? { cwd: snapshot.summary.cwd } : {})}
-                open={(params) => {
+                open={held("health.open", (params: Parameters<typeof callNative>[1]) => {
                   healthStale.current = true;
                   void callNative("tab.open", params).catch(() => undefined);
-                }}
+                })}
                 native={callNative}
                 {...(chatSignIns.healthSignIn && { signIn: chatSignIns.healthSignIn })}
                 turnRunning={snapshot.isWorking}
@@ -870,10 +882,10 @@ export function drawPaneComposer({
                 <MoveDock
                   session={snapshot.sessionId}
                   say={notices.transient}
-                  claims={() => ({
+                  claims={held("move.claims", () => ({
                     queued: snapshot.queue.length,
                     hasDraft: (composerHandle.current?.draftText() ?? "").trim() !== "",
-                  })}
+                  }))}
                 />
                 <AutoSizeDock say={notices.transient} />
               </>
@@ -881,17 +893,17 @@ export function drawPaneComposer({
             {!showNewTab && (
               <ShareNudge
                 open={shareNudge.shown}
-                onShare={() => {
+                onShare={held("share.share", () => {
                   shareNudge.close();
                   setShareOpen(true);
-                }}
-                onInvite={() => {
+                })}
+                onInvite={held("share.invite", () => {
                   shareNudge.close();
                   void callNative("action.run", { id: "agent.share.invite" }).catch(
                     sayActionRefusal(notices.transient),
                   );
-                }}
-                onDismiss={shareNudge.close}
+                })}
+                onDismiss={held("share.dismiss", shareNudge.close)}
               />
             )}
             {/* New Worktree: Creating worktree…, then the worktree recipe's setup in the same line
@@ -989,6 +1001,9 @@ export function drawPaneComposer({
               side={hatHandle}
               quiet={hatPillQuiet(hatPillArm) && (hatHandle !== trayHandle || hatPillInMiddle(hatPillArm))}
             />
+          ) : trayTucked && hatBandKept ? (
+            // Nothing runs: the band stays, with no pill, so the pill's return moves nothing.
+            <div className="acpmux-tray-pull" data-empty="" aria-hidden="true" />
           ) : (
             trayNode
           ))}
@@ -1019,7 +1034,7 @@ export function drawPaneComposer({
             // folder and environment strip.
             chatKnown={paneKnowsNewChat({ handshaken, newSession }, composerSnapshot)}
             stackAbove={
-              (trayPlacement === "tray" && trayNode !== null) ||
+              (trayPlacement === "tray" && (trayNode !== null || (trayTucked && hatBandKept))) ||
               goalNode !== null ||
               approvedPlanNode !== null ||
               customizeBarNode !== null ||
