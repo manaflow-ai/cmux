@@ -139,6 +139,10 @@ public enum AgentSessionEvent: Hashable, Sendable {
     /// A prompt's attachments are on their way to the Mac (``AgentUploadProgress``): the chat
     /// shows the message at once, with how far its upload is, until the Mac's echo of it.
     case promptUploading(promptID: String, AgentUploadProgress)
+    /// A message sent while the Mac can't be reached waits on cmux's server for it (`delivered`
+    /// false), or the Mac took it from there (`delivered` true, until its echo): the chat shows it
+    /// at once with which, and Stop.
+    case promptHeld(promptID: String, text: String, delivered: Bool)
     /// `_meta.acpmux.subagents`: a subagent started or changed state.
     case subagent(AgentSubagentChange)
     /// An update from a subagent's own session (`_meta.acpmux.subagent`).

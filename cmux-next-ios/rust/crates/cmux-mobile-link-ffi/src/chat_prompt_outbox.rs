@@ -108,6 +108,8 @@ pub enum ChatPromptLook {
     Retrying,
     /// Given up.
     Failed,
+    /// Our server holds it, sealed, until the Mac takes it (the mailbox path, `chat_prompt_held`).
+    Held,
 }
 
 /// A prompt still on its way, as the chat draws its row, with the actions it has: Stop (its
@@ -134,9 +136,7 @@ fn chat_look(look: PromptLook) -> ChatPromptLook {
         PromptLook::Sent => ChatPromptLook::Sent,
         PromptLook::Retrying => ChatPromptLook::Retrying,
         PromptLook::Failed => ChatPromptLook::Failed,
-        // Nothing is held while the mailbox is off (the app does not turn it on yet); the app's
-        // own look for it comes with the app's mailbox path.
-        PromptLook::Held => ChatPromptLook::Retrying,
+        PromptLook::Held => ChatPromptLook::Held,
     }
 }
 
@@ -516,6 +516,9 @@ impl ChatPromptOutbox {
         u32::try_from(self.inner().outbox.len()).unwrap_or(u32::MAX)
     }
 }
+
+#[path = "chat_prompt_held.rs"]
+mod held;
 
 #[cfg(test)]
 mod tests {

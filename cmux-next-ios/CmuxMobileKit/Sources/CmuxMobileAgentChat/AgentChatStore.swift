@@ -1372,6 +1372,14 @@ public final class AgentChatStore {
             if let shown = outgoing[index].progress, shown.name == progress.name, shown.attempt == progress.attempt,
                shown.sent > progress.sent, progress.phase == .sending { break }
             outgoing[index].progress = progress
+        case .promptHeld(let promptID, let text, let delivered):
+            guard !seenPromptIDs.contains(promptID) else { break }
+            let held: OutgoingMessage.Held = delivered ? .delivered : .waiting
+            if let index = outgoing.firstIndex(where: { $0.id == promptID }) {
+                outgoing[index].held = held
+            } else {
+                outgoing.append(OutgoingMessage(id: promptID, text: text, attachments: [], held: held))
+            }
         case .promptNotSent(let text, let attachments, let promptID, let reason):
             outgoing.removeAll { $0.id == promptID }
             // The transcript already showed it run: only its reply was lost.
@@ -2080,11 +2088,21 @@ public struct OutgoingMessage: Identifiable, Equatable, Sendable {
     public let attachments: [AgentAttachment]
     /// The current file's upload; nil until its first step.
     public var progress: AgentUploadProgress?
+    /// It waits on cmux's server for the Mac, or the Mac took it from there (``Held``).
+    public var held: Held?
 
-    public init(id: String, text: String, attachments: [AgentAttachment], progress: AgentUploadProgress? = nil) {
+    /// A message the server holds while the Mac can't be reached.
+    public enum Held: Equatable, Sendable {
+        case waiting
+        case delivered
+    }
+
+    public init(id: String, text: String, attachments: [AgentAttachment], progress: AgentUploadProgress? = nil,
+                held: Held? = nil) {
         self.id = id
         self.text = text
         self.attachments = attachments
         self.progress = progress
+        self.held = held
     }
 }

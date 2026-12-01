@@ -56,6 +56,10 @@ public final class AcpmuxHub {
     /// The Mac link's last progress (``MacSession/progress``), told by every channel bound here;
     /// nil: each channel keeps its own.
     @ObservationIgnored public var linkProgress: LinkProgress?
+    #if canImport(CmuxMobileLinkFFI)
+    /// Where this Mac's chats hand prompts while it can't be reached (``PromptMailbox``; nil: nowhere).
+    @ObservationIgnored var promptMailbox: PromptMailbox?
+    #endif
 
     @ObservationIgnored var connection: AcpmuxConnection?
     /// Recovers this hub's channel when a read stalls on it (`AcpmuxHub+Steady.swift`): the live
@@ -1260,7 +1264,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// a text or photo goes on that path too instead of at the tap, so it cannot overtake it.
     private var chainedSendsPreparing = 0
     /// Each prompt the outbox holds, by its `promptId`: what to write when it goes.
-    private var promptPayloads: [String: HeldPrompt] = [:]
+    var promptPayloads: [String: HeldPrompt] = [:]
     /// Each message's send until it is written or held, by prompt id: Stop cancels its upload.
     private var sendTasks: [String: Task<Void, Never>] = [:]
     /// The composer's files, uploading to the Mac since they were picked (``prestageAttachments(_:)``).
@@ -1275,7 +1279,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// (acpmux runs a `promptId` once and checks its log), one write at a time in send order,
     /// retried with a jittered, capped backoff, queued while the link is down and given back
     /// past ``heldPromptWindow``. This source only writes what it hands out and reports back.
-    private let promptOutbox = ChatPromptOutbox(holdMs: chatPromptDefaultHoldMs(), seed: UInt64.random(in: 0...UInt64.max))
+    let promptOutbox = ChatPromptOutbox(holdMs: chatPromptDefaultHoldMs(), seed: UInt64.random(in: 0...UInt64.max))
     /// The wake for the outbox's next hold or retry.
     private var promptWake: Task<Void, Never>?
     /// While a prompt is being written, bytes on its serialized ACP channel belong to that
@@ -1401,6 +1405,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             promptOutbox.progressed(nowMs: nowMs)
         }
         promptsGaveUp(promptOutbox.expire(nowMs: nowMs))
+        pumpHeldPrompts(nowMs, hub: hub)
         if let request = promptOutbox.nextRequest(nowMs: nowMs) {
             if var prompt = promptPayloads[request.promptId] {
                 prompt.resend = request.resend
@@ -3475,7 +3480,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
 
     fileprivate func receiveLocal(_ event: AgentSessionEvent) { emit(event) }
 
-    private func emit(_ event: AgentSessionEvent) {
+    func emit(_ event: AgentSessionEvent) {
         switch event {
         case .clientError, .promptNotSent, .historyLoading:
             // Not history: a later reader learns the load state from `events()` itself.
