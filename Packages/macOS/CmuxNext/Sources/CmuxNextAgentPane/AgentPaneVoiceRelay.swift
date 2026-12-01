@@ -2,6 +2,7 @@ import Foundation
 import CmuxNextDesignTokens
 import CmuxNextDictation
 import CmuxNextSettings
+import CmuxNextWakeups
 
 public nonisolated enum AgentPaneVoiceCommand: Equatable, Sendable {
     case toggle, cancel, skip, restart
@@ -46,7 +47,7 @@ final class AgentPaneVoiceRelay {
     private var drain: Task<Void, Never>?
     private var startTask: Task<Void, Never>?
     private var meterTask: Task<Void, Never>?
-    private var connectingQuiet: Task<Void, Never>?
+    private let connectingQuiet = DemandTimer(owner: "agentPane.voice.connecting")
     private var connectingLasted = false
     private var microphone: DictationSession?
     private var captureID = ""
@@ -111,7 +112,7 @@ final class AgentPaneVoiceRelay {
         wireTask?.cancel(); wireTask = nil
         wireFrames.removeAll(); wireBytes = 0
         meterTask?.cancel(); meterTask = nil
-        connectingQuiet?.cancel(); connectingQuiet = nil; connectingLasted = false
+        connectingQuiet.cancel(); connectingLasted = false
         microphone?.onUpdate = nil
         microphone?.cancel(); microphone = nil
         DictationMicrophoneClaims.shared.release(self)
@@ -129,11 +130,9 @@ final class AgentPaneVoiceRelay {
         let lease = epoch
         scope = (session, connection); local = environment
         shownPhase = "connecting"; connectingLasted = false; push()
-        connectingQuiet?.cancel()
-        // task-owner: this lease; cancel() cancels it, and a later phase makes it a no-op.
-        connectingQuiet = Task { [weak self] in
-            try? await Task.sleep(for: NoticeTiming.connectionQuiet)
-            guard let self, !Task.isCancelled, self.valid(lease), self.shownPhase == "connecting" else { return }
+        // One deadline per lease: cancel() drops it, and a later phase makes its fire a no-op.
+        connectingQuiet.schedule(after: NoticeTiming.connectionQuiet, reason: "voice connecting lasted") { @MainActor [weak self] in
+            guard let self, self.valid(lease), self.shownPhase == "connecting" else { return }
             self.connectingLasted = true; self.push()
         }
         // task-owner: this lease; cancel/navigation/close cancels it and rejects its late result.
