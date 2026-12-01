@@ -97,6 +97,41 @@ const chiefVm = async (env: Env, method: string, args: ReadonlyArray<any>): Prom
     const r = (await settled.res.json().catch(() => ({}))) as { statusCode?: unknown; stdout?: unknown; stderr?: unknown; message?: unknown }
     return { ok: true, value: { status: settled.res.status, polled: settled.polled, exit: typeof r.statusCode === "number" ? r.statusCode : 124, stdout: typeof r.stdout === "string" ? r.stdout : "", stderr: typeof r.stderr === "string" ? r.stderr : "", message: typeof r.message === "string" ? r.message.slice(0, 200) : null } }
   }
+  // Files and snapshots (cmux-platform chiefVm/files.ts): each a Reply of status, JSON body, message (and a read's bytes).
+  const reply = async (res: Response) => {
+    const json = await res.json().catch(() => null)
+    const m = (json as { message?: unknown } | null)?.message
+    return { status: res.status, json, message: typeof m === "string" ? m.slice(0, 300) : null }
+  }
+  const fsAt = (vm: unknown) => `/v5/vms/${id(vm)}/fs`
+  const q = (path: unknown) => `?${new URLSearchParams({ path: String(path) })}`
+  if (method === "fs.read") {
+    const [vmId, path, offset, length] = args as [string, string, number, number]
+    const res = await call(env, "GET", `${fsAt(vmId)}/read${q(path)}`, undefined, { range: `bytes=${offset}-${offset + length - 1}` })
+    if (res.status === 416) return void (await res.body?.cancel()), { ok: true, value: { status: 416, json: null, message: null } }
+    if (!res.ok) return { ok: true, value: await reply(res) }
+    const bytes = new Uint8Array(await res.arrayBuffer())
+    let bin = ""
+    for (const c of bytes) bin += String.fromCharCode(c)
+    return { ok: true, value: { status: res.status, json: null, message: null, data: btoa(bin), range: res.headers.get("content-range") } }
+  }
+  if (method === "fs.write") return { ok: true, value: await reply(await call(env, "PUT", `${fsAt(args[0])}/write`, { path: args[1], content: args[2], encoding: "base64", ...(args[3] != null ? { mode: args[3] } : {}) })) }
+  if (method === "fs.look") return { ok: true, value: await reply(await call(env, "GET", `${fsAt(args[0])}/${args[1]}${q(args[2])}`)) }
+  if (method === "fs.change") return { ok: true, value: await reply(args[1] === "mkdir" ? await call(env, "POST", `${fsAt(args[0])}/mkdir`, { path: args[2] }) : await call(env, "DELETE", `${fsAt(args[0])}/remove${q(args[2])}`)) }
+  if (method === "fs.uploadBegin") return { ok: true, value: await reply(await call(env, "POST", `${fsAt(args[0])}/uploads`, args[1])) }
+  if (method === "fs.uploadChunk") {
+    const bytes = Uint8Array.from(atob(String(args[3])), (c) => c.charCodeAt(0))
+    const res = await fetch(`${base(env)}${fsAt(args[0])}/uploads/${id(args[1])}?offset=${args[2]}`, { method: "PUT", redirect: "manual", headers: { authorization: `Bearer ${key(env)}`, "content-type": "application/octet-stream" }, body: bytes })
+    return { ok: true, value: await reply(res) }
+  }
+  if (method === "fs.upload") {
+    const u = `${fsAt(args[0])}/uploads/${id(args[1])}`
+    return { ok: true, value: await reply(args[2] === "status" ? await call(env, "GET", u) : args[2] === "commit" ? await call(env, "POST", `${u}/commit`, {}) : await call(env, "DELETE", u)) }
+  }
+  if (method === "snapshot.take") return { ok: true, value: await reply(await call(env, "POST", `/v5/vms/${id(args[0])}/snapshot`, { ttlSeconds: args[1], ...(args[2] ? { displayName: args[2] } : {}) })) }
+  if (method === "snapshot.get") return { ok: true, value: await reply(await call(env, "GET", `/v5/snapshots/${id(args[0])}`)) }
+  if (method === "snapshot.rename") return { ok: true, value: await reply(await call(env, "PATCH", `/v5/snapshots/${id(args[0])}`, { displayName: args[1] })) }
+  if (method === "snapshot.remove") return { ok: true, value: await reply(await call(env, "DELETE", `/v5/snapshots/${id(args[0])}`)) }
   return { ok: false, error: { code: "chief_vm.unknown_method", message: `no chiefVm method ${method}`, final: true } }
 }
 
