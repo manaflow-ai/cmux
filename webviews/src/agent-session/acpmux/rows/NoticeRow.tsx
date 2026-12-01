@@ -10,7 +10,7 @@ export const NoticeRow = memo(
     if (row.handoff)
       return (
         <div className="cv-tools">
-          <div className="cv-tool cv-notice cv-handoff" role="separator" aria-label={row.text}>
+          <div className="cv-tool cv-notice cv-handoff">
             <span className="cv-tool__text">{row.text}</span>
           </div>
         </div>
