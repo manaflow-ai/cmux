@@ -179,6 +179,7 @@ scripts/ci/init-submodule.sh
 scripts/ci/install-actionlint.sh
 scripts/ci/ios-sim-fetch-commit.sh
 scripts/ci/ios_ffi_cache.py
+scripts/ci/ios_grid_parity.py
 scripts/ci/ios_launch_samples.py
 scripts/ci/ios_runner_pool.py
 scripts/ci/ios_sim_runtime.py
@@ -425,6 +426,8 @@ scripts/measure/action-signposts.sh
 scripts/measure/app-at-commit.sh
 scripts/measure/app-ffi-size.sh
 scripts/measure/chat-open.sh
+scripts/measure/dev-loop-ceiling.sh
+scripts/measure/dev-loop/bound.py
 scripts/measure/devtools-calls.sh
 scripts/measure/link-order.sh
 scripts/measure/pane-compile-ab.mjs

@@ -4686,7 +4686,7 @@ export const JOURNEY_STUB_SCRIPT = {
   steps: [{ shell: "printf '%s-%s\\n' {{nonce}} tool" }, { text: "Stub reply {{nonce}}. The tool printed {{result.0}}." }],
   // The chaos leg's counting turn of file reads (cloud-chaos.ts), played only for a prompt that carries its marker,
   // and the reserved home chat's read (journeyReadTurnScript).
-  turns: [countingTurnScript(), feltTurnScript(), journeyReadTurnScript(), journeyTextTurnScript(), githubAgentTurnScript()],
+  turns: [countingTurnScript(), feltTurnScript(), journeyReadTurnScript(), journeyTextTurnScript(), githubAgentTurnScript(), memoryCodewordTurnScript()],
 };
 
 /**
@@ -4774,6 +4774,21 @@ export function githubAgentTurnScript(): { match: string; steps: Array<Record<st
   return {
     match: "In the GitHub repository \\S+, using git and gh on this machine",
     steps: [{ shell }, { text: "{{result.0~(https://github\\.com/\\S+/pull/\\d+)}}" }],
+  };
+}
+
+/**
+ * The stub's turn for the agent-memory codeword row's prompt (cloud-memory-codeword.ts PROMPT): the reply is the codeword
+ * the agent's own instructions carry ({{context}}: the request's system prompt and user messages, where Claude Code puts
+ * the user CLAUDE.md), so the row proves the file reached the agent without a real model. With no CLAUDE.md on the
+ * machine the reply names none, and the row fails as it would with a real model. Leo, 11-30: "id rather we just remove
+ * all the true calls to models cuz we've basically got a handle on what kinds of tools and folders they expect at this
+ * point".
+ */
+export function memoryCodewordTurnScript(): { match: string; steps: Array<Record<string, unknown>> } {
+  return {
+    match: "What is the run codeword in your user instructions\\?",
+    steps: [{ text: "{{context~codeword is ([a-z]+-[a-z]+-[0-9a-f]+)}}" }],
   };
 }
 
@@ -7327,6 +7342,19 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         return { value: null, detail: target };
       }).catch(() => undefined);
     }
+    // A new person's machine time reaches their team's meter: the billing half of "fix freestyle related stuff".
+    // Read after the delete (which closes the machine's usage interval) and whatever failed earlier in the walk; the
+    // meter may land a beat after the delete, so it is read up to 4 times over about 15 s.
+    if (freshAccount && machine) {
+      let m: { metered: boolean; detail: string } = { metered: false, detail: "not read" };
+      const t0 = Date.now();
+      for (let i = 0; i < 4 && !m.metered; i++) {
+        if (i) await new Promise((r) => setTimeout(r, 5_000));
+        const plan = await api.read("cloud.plan.get", {}, 30_000).catch((error) => error as Error);
+        m = plan instanceof Error ? { metered: false, detail: `cloud.plan.get failed: ${String(plan.message).slice(0, 200)}` } : meteredMachineTime(plan);
+      }
+      J.record({ step: "machine time metered", status: m.metered ? "pass" : "skip", ms: Date.now() - t0, detail: m.detail });
+    }
     if (cleanupCreatedIdsOnly) return;
     // Every machine under this run's own names, not only the id create answered: a lost create reply leaves
     // `machine` null, and a slow create can leave a second machine by the same name (ownNamedMachines). Every page:
@@ -9614,16 +9642,6 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       return { value: null, detail: value };
     }).catch(() => undefined);
     else J.skip("second chat gets its own VM", "--cmux is required for the app's start-chat plan");
-    // A new person's machine time reaches their team's meter: the billing half of "fix freestyle related stuff".
-    if (freshAccount) {
-      const plan = await api.read("cloud.plan.get", {}).catch((error) => error as Error);
-      if (plan instanceof Error) J.skip("machine time metered", `cloud.plan.get failed: ${String(plan.message).slice(0, 200)}`);
-      else {
-        const m = meteredMachineTime(plan);
-        if (m.metered) J.record({ step: "machine time metered", status: "pass", ms: 0, detail: m.detail });
-        else J.skip("machine time metered", m.detail);
-      }
-    }
     // --idle-pause SECONDS: the pause a person never asks for. The machine's idle policy is set short, nothing is sent,
     // and the platform must pause it on its own from the VM's activity reports (team policy cloud.idlePause); then
     // the person's next message, with no start asked, must wake it and get a reply.

@@ -5,6 +5,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { setCloudPlanForTest, setCloudTeamsForTest } from "../cloudMachines";
+import type { CloudPlanView } from "../cloudPlans";
 import { translate } from "../i18n";
 import { settleReact } from "../../../../test/support/domTeardown";
 import { CloudOptionsMenu } from "./CloudOptionsMenu";
@@ -74,13 +75,16 @@ async function settle() {
   });
 }
 
-async function openMenu(value: CloudOptionsState = {}) {
+async function openMenu(
+  value: CloudOptionsState = {},
+  plan: CloudPlanView = { state: "active", id: "next_plus", maxSize: "md" },
+) {
   const container = installDom();
   setCloudTeamsForTest([
     { id: "team_00000000000000000000", name: "Personal", personal: true, active: true },
     { id: "acme", name: "Acme", personal: false, active: false },
   ]);
-  setCloudPlanForTest({ state: "active", id: "next_plus", maxSize: "md" });
+  setCloudPlanForTest(plan);
   const patches: Partial<CloudOptionsState>[] = [];
   const calls: { method: string; params: Record<string, unknown> }[] = [];
   const call = async (method: string, params: Record<string, unknown>) => {
@@ -130,4 +134,33 @@ test("picking a team, a size and a snapshot sends each as a patch; the active te
   expect(snapshot.textContent).toContain("nightly");
   await act(async () => snapshot.click());
   expect(patches).toEqual([{ team: undefined }, { size: "sm" }, { snapshot: "snap_1" }]);
+});
+
+test("no Cloud plan locks the chip: a lock on it, sizes read-only, Team still pickable, and cmux NEXT Plus's Upgrade first", async () => {
+  const { container, rows, patches, calls } = await openMenu({}, { state: "none", id: null, maxSize: null });
+  expect(container.querySelector("[data-plan-locked] [data-plan-lock='next_plus'] svg")).not.toBeNull();
+  for (const size of ["sm", "md", "lg"]) {
+    const row = sizeRow(rows, size);
+    expect(row.getAttribute("aria-disabled")).toBe("true");
+    expect(row.querySelector("[data-plan-lock] svg")).not.toBeNull();
+  }
+  expect(sizeRow(rows, "lg").textContent).toContain(translate("cloudOptions.planNeeded", { plan: "cmux NEXT Pro" }));
+  await act(async () => sizeRow(rows, "sm").click());
+  expect(patches).toEqual([]);
+  // A user on a free team who also belongs to a paid team can still switch teams directly.
+  const acme = rows.find((row) => row.textContent?.includes("Acme"))!;
+  expect(acme.getAttribute("aria-disabled")).not.toBe("true");
+  await act(async () => acme.click());
+  expect(patches).toEqual([{ team: "acme" }]);
+  const subscribe = document.querySelector<HTMLElement>("[data-value='cloudOptions.subscribe']")!;
+  expect(subscribe.textContent).toBe(translate("cloudStart.sizeLocked.upgrade", { plan: "cmux NEXT Plus" }));
+  await act(async () => subscribe.click());
+  expect(calls).toContainEqual({ method: "cloud.plan.subscribe", params: { plan: "next_plus" } });
+});
+
+test("an unread plan never locks the chip", async () => {
+  const { container, rows } = await openMenu({}, { state: "unknown", id: null, maxSize: null });
+  expect(container.querySelector("[data-plan-locked]")).toBeNull();
+  expect(sizeRow(rows, "2xl").getAttribute("aria-disabled")).not.toBe("true");
+  expect(document.querySelector("[data-value='cloudOptions.subscribe']")).toBeNull();
 });
