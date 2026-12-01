@@ -9,7 +9,8 @@ public import Foundation
 /// (`cloud.snapshot.restore`, a money op through the person's approval loop, as Restore Cloud Machine runs it), which
 /// the send then pins like a machine picked in the environment picker. The Send is the person's own gesture, so no
 /// second Allow. The restore's key is the send's, so the card's Retry finds the same machine rather than a second one.
-public enum CloudStartOptions {
+public struct CloudStartOptions {
+    public init() {}
     /// The restore's idempotency key for the send `key`.
     public static func snapshotRestoreKey(_ key: String) -> String { "start-chat-snapshot-" + key.lowercased() }
 
