@@ -211,3 +211,16 @@ test("an unread plan never locks the trigger", async () => {
   await openSubmenu(translate("cloudOptions.size"));
   expect(sizeRow("2xl").querySelector("[data-locked]")).toBeNull();
 });
+
+test("switching teams clears a picked snapshot, and snapshot list scopes to the selected team with setup/settings links", async () => {
+  const { patches, calls } = await openMenu({ team: "acme", snapshot: "snap_1" });
+  await openSubmenu(translate("cloudOptions.snapshot"));
+  expect(calls).toContainEqual({ method: "cloud.snapshot.list", params: { team: "acme" } });
+  expect(document.querySelector("[data-value='cloudOptions.snapshotSetup']")).not.toBeNull();
+  expect(document.querySelector("[data-value='cloudOptions.snapshotSettings']")).not.toBeNull();
+
+  await openSubmenu(translate("cloudOptions.team"));
+  const personal = radioRows().find((row) => row.querySelector("[data-cloud-team='team_00000000000000000000']"))!;
+  await act(async () => personal.click());
+  expect(patches).toEqual([{ team: undefined, snapshot: undefined }]);
+});
