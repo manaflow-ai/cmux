@@ -209,7 +209,10 @@
   display: block;
   box-sizing: border-box;
   padding: var(--ds-space-3, 12px) var(--ds-space-4, 16px);
-  border: var(--cmux-hairline, 0.5px) solid var(--acpmux-question-edge);
+  /* The hairline drawn inside the box, not as a border: it takes no room, so the transcript's estimate
+     (cardHeight.ts nextStepCardHeight) is the drawn height in every engine. */
+  border: 0;
+  box-shadow: inset 0 0 0 var(--cmux-hairline, 0.5px) var(--acpmux-question-edge);
   border-radius: 12px;
   background: var(--acpmux-question-bg);
   font-size: var(--text-body);
@@ -233,4 +236,7 @@
   text-overflow: ellipsis;
   vertical-align: 1px;
   white-space: nowrap;
+  /* The chip sits in its line without growing it: its own line box is taller than the 1 px it rides
+     up, and an answered card's 18 px line drew 19 (the estimate, cardHeight.ts, holds the line). */
+  margin-block: -2px;
 }
