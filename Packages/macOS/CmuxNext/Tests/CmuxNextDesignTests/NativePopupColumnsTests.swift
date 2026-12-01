@@ -30,6 +30,9 @@ import Testing
         bad.search = nil
         #expect(!bad.isValid, "the accessory sits in the search row")
         bad = model
+        (bad.columns, bad.columnsHeight) = (nil, nil)
+        #expect(!bad.isValid, "only the columns layout draws the accessory")
+        bad = model
         bad.columns?[0].id = "models"
         #expect(!bad.isValid, "column ids are unique")
         #expect(model.allRows.map(\.id) == ["account", "auth", "starred", "claude", "codex", "opus", "sonnet", "haiku",
@@ -111,7 +114,7 @@ import Testing
         let accessory = try #require(content.searchAccessoryTab)
         #expect(accessory.accessibilityPerformPress())
         #expect(opened == ["account"])
-        #expect(!content.enabledRows.contains { $0.0.id == "account" }, "the arrows never reach the avatar")
+        #expect(!content.listRows.contains { $0.id == "account" }, "the arrows never reach the avatar")
         #expect(content.rowView(id: "account") === accessory)
     }
 
