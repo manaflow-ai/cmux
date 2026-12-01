@@ -57,10 +57,6 @@ impl Home {
         cli
     }
 
-    fn machine(&self) -> Machine {
-        Machine { root: self.root.join("machine"), home: self.home.clone() }
-    }
-
     fn program(&self, agent: Agent) -> PathBuf {
         self.home.join("bin").join(agent.program())
     }
