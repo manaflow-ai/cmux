@@ -72,6 +72,7 @@ def test_unknown_verbs_and_targets_are_rejected(validator: ModuleType) -> None:
         "cmux browser tab_01ab",
         "cmux browser profile delete --profile Work",
         "cmux browser tab tab_01ab close",
+        "cmux browser right dance --agent agent-1",
     ]
     errors = validate(validator, fixture)
     if len(errors) != len(fixture):
@@ -99,6 +100,8 @@ def test_current_forms_are_accepted(validator: ModuleType) -> None:
         "cmux browser browser_01ab navigate --url https://x.test",
         "cmux browser browser_01ab key --key Enter",
         "cmux browser split-right",
+        'cmux browser right navigate "$URL" --agent "$NAME"',
+        "cmux browser right release --agent agent-1",
         "cmux browser screenshot-page",
         "cmux --json tab create browser --url https://x.test",
         "cmux tab tab_01ab browser show",

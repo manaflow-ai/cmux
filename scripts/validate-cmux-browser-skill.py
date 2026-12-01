@@ -421,7 +421,11 @@ def validate_command(command: BrowserCommand) -> list[str]:
         return []
     if first.lower() in PAGE_VERBS | DAEMON_VERBS:
         return [f"{where}: browser {first!r} needs an explicit tab_… or browser_… target: {raw}"]
-    if _is_tab_target(first):
+    if first == "right":
+        # `cmux browser right <verb> [--agent NAME]`: the browser right of the Home chat (an agent's own tab there);
+        # `right release` gives it back. See `cmux browser --help`.
+        allowed, kind = PAGE_VERBS | {"release"}, "right browser"
+    elif _is_tab_target(first):
         allowed, kind = PAGE_VERBS, "app tab"
     elif _is_browser_target(first):
         allowed, kind = DAEMON_VERBS, "daemon browser"
