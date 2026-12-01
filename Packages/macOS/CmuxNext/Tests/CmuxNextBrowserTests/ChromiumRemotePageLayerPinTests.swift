@@ -85,13 +85,13 @@ struct ChromiumRemotePageLayerPinTests {
         let (pane, view, render, flipped, host) = Self.page(step)
         // One live resize step: the pane takes its new size, and its views follow by autoresizing.
         pane.setFrameSize(step.to)
-        #expect(view.frame.size == step.to)
-        #expect(render.bounds.size == step.to)
+        #expect(Self.follows(view.frame.size, step.to))
+        #expect(Self.follows(render.bounds.size, step.to))
         // The CALayerHost hangs from the flipped layer's top left. In the render view's unflipped layer that top is the
         // flipped layer's maxY, and the render view fills the pane: its top is the pane's top when the two match.
         let below = render.bounds.height - flipped.frame.maxY
         #expect(below == 0, "the page's drawing hangs \(below) pt below its pane's top")
-        #expect(flipped.frame == CGRect(origin: .zero, size: step.to))
+        #expect(flipped.frame == CGRect(origin: .zero, size: render.bounds.size))
         #expect(host.frame.origin == .zero)
         // Fit exactly, not resized from its old size: no autoresizing to carry rounding into the next step.
         #expect(flipped.autoresizingMask == [])
@@ -105,6 +105,13 @@ struct ChromiumRemotePageLayerPinTests {
         let fitted = flipped.frame
         pane.setFrameSize(step.to)
         #expect(flipped.frame == fitted)
-        #expect(render.bounds.size == step.to)
+        #expect(flipped.frame.size == render.bounds.size)
+    }
+
+    /// A view that follows the pane by autoresizing has the pane's size to AppKit's pixel alignment: half points
+    /// survive on a 2x display, and on a fleet worker 355.5 became 355 (2026-12-01, layer-pin green 00c768d1). The
+    /// pin itself is checked against the render view's own size, whatever the alignment.
+    static func follows(_ size: NSSize, _ pane: NSSize) -> Bool {
+        abs(size.width - pane.width) <= 1 && abs(size.height - pane.height) <= 1
     }
 }
