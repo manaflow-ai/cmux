@@ -200,7 +200,7 @@ This section is the input for rows/notYet.ts.
 - **b, the closing group row** (decision 241): `tasks` (TaskLineRow.tsx:8), as `tasks: [{sessionId, name?, harness?}]`, at most 16, with `tasksTotal` when there are more. 2c.
 - **a, maybe:** `background` and `inBackground` (`background_turn`) are not in decision 231's table: 2c?
 - **a, sub rows:** name, type, prompt and usage; progress while open. This also gives the snapshot's `subagentProgress` (c).
-- **a, tool rows:** `locations`, `exitCode`, `background`, `reaction`, `approved`, `inputPath.canonical`, Claude's `title` and `kind`. (Built, and so off this list: `startedAt` and `endedAt` in ms, written by translate/calls.rs; the parity corpus shows them drawn the same.)
+- **a, tool rows:** `locations`, `exitCode`, `background`, `reaction`, `approved`, `inputPath.canonical`, Claude's `title` and `kind`. (Built, and so off this list: startedAt and endedAt in ms, written by translate/calls.rs; the parity corpus shows them drawn the same.)
 - **a:** `workflow` and `promptSuggestion`, as a row or a patch (2c decides).
 - **a:** `answersPerson` on a text row.
 - **b, the group row:** `turnStartedAtMs` (ms), `answer` (for answerId and turnCopy), `ask` (nextStep), `walkthrough` (rowId), `changedFiles`, `workedMessages` (sent, received), `previous` (count), `workedRuns` (per-kind counts, at most 8), `merged` (count and at most 8 ids), `backgroundRun` (count and at most 8 ids), and `foldRun`/`messageRun`/`joined` (first rowId and count, at most 8).
