@@ -9,6 +9,11 @@ import { importWithDom } from "./support/importWithDom";
 const { lastPick, rememberPick } = await importWithDom(() => import("../src/agent-session/acpmux/lastPick"));
 const { cloudLastPick } = await importWithDom(() => import("../src/agent-session/acpmux/cloudLastPick"));
 const { lastNewChatPlace } = await importWithDom(() => import("../src/agent-session/acpmux/lastNewChatPlace"));
+const { newChatModeFor, resetNewChatModesForTests } = await importWithDom(
+  () => import("../src/agent-session/acpmux/newChatMode"),
+);
+const { HarnessSwitch } = await importWithDom(() => import("../src/agent-session/acpmux/harnessSwitch"));
+const { HELD_EFFORT_ID, HELD_FAST_ID } = await importWithDom(() => import("../src/agent-session/acpmux/heldOptions"));
 const { newTabStart } = await importWithDom(() => import("../src/agent-session/acpmux/newtab/chipDefaults"));
 const { noteSelectedChat, selectedChatPlace } = await importWithDom(
   () => import("../src/agent-session/acpmux/selectedChatPick"),
@@ -30,6 +35,7 @@ const sent: Record<string, unknown>[] = [];
 beforeEach(() => {
   store.clear();
   sent.length = 0;
+  resetNewChatModesForTests();
 });
 
 const models = [
@@ -107,21 +113,143 @@ test("focusing the same chat again remembers nothing new", () => {
   expect(store.get("cmux.acpmux.lastPick")).toBe(before);
 });
 
-test("a Cloud chat makes the next new chat a Cloud chat on its agent, model and level", () => {
+test("a Cloud chat makes the next new chat a Cloud chat on its agent, model, level and mode", () => {
   rememberPick({ harness: "claude", model: "claude-opus-5-5" }, FOLDER);
   sent.length = 0;
   noteSelectedChat({
     harness: "codex",
     model: "gpt-6.2-sol",
     effort: "high",
+    mode: "full-access",
     folder: "/home/cmux/work/app-123abc",
     place: { kind: "cloud" },
   });
   expect(cloudLastPick()).toEqual({ harness: "codex", model: "gpt-6.2-sol", effort: "high" });
+  expect(newChatModeFor("cloud", "codex")).toBe("full-access");
+  expect(newChatModeFor("local", "codex")).toBeUndefined();
   expect(lastNewChatPlace()).toEqual({ kind: "cloud" });
-  expect(sent).toEqual([{ agent: "codex", model: "gpt-6.2-sol", effort: "high", place: "cloud" }]);
+  expect(sent).toEqual([{ agent: "codex", model: "gpt-6.2-sol", effort: "high", exact: true, place: "cloud" }]);
   // This Mac's own last pick stays: Cloud and This Mac keep their own buckets.
   expect(lastPick(FOLDER)).toEqual({ harness: "claude", model: "claude-opus-5-5" });
+});
+
+test("a Cloud chat back on its default level clears the level Cloud remembered", () => {
+  const cloudChat = { harness: "codex", model: "gpt-6.2-sol", folder: "/w", place: { kind: "cloud" as const } };
+  noteSelectedChat({ ...cloudChat, effort: "high" });
+  expect(cloudLastPick()).toEqual({ harness: "codex", model: "gpt-6.2-sol", effort: "high" });
+  // While options have not loaded yet, an absent effort does not clear the remembered level.
+  noteSelectedChat({ ...cloudChat, optionsLoaded: false });
+  expect(cloudLastPick()).toEqual({ harness: "codex", model: "gpt-6.2-sol", effort: "high" });
+  // Once loaded on the default effort, Cloud clears its remembered level (both locally and in the app).
+  noteSelectedChat({ ...cloudChat, optionsLoaded: true });
+  expect(cloudLastPick()).toEqual({ harness: "codex", model: "gpt-6.2-sol" });
+  expect(sent.at(-1)).toEqual({ agent: "codex", model: "gpt-6.2-sol", exact: true, place: "cloud" });
+});
+
+test("a local chat carries over its effort, Fast mode and permission mode across folders", () => {
+  // Older pick in /a should not override the currently selected chat in /b.
+  rememberPick({ harness: "claude-sr2", model: "claude-opus-5-5" }, "/a");
+  noteSelectedChat({
+    harness: "claude-sr2",
+    model: "claude-fable-5-2",
+    effort: "high",
+    fast: "fast",
+    mode: "bypassPermissions",
+    folder: "/b",
+    place: { kind: "local" },
+  });
+  expect(lastPick("/a")).toEqual({
+    harness: "claude-sr2",
+    model: "claude-fable-5-2",
+    effort: "high",
+    fast: "fast",
+  });
+  expect(newChatModeFor("local", "claude-sr2")).toBe("bypassPermissions");
+  expect(newChatModeFor("cloud", "claude-sr2")).toBeUndefined();
+  const shown = newTabStart(
+    snapshotWith(catalogWith()),
+    catalogWith().map(({ id, name }) => ({ id, name })),
+    undefined,
+    "/a",
+    lastPick("/a"),
+    true,
+  );
+  expect(shown.snapshot.summary?.model).toBe("claude-fable-5-2");
+  expect(shown.snapshot.summary?.pendingEffort).toBe("high");
+
+  // Switching to a chat back on default effort and Fast off clears effort and keeps Fast off.
+  noteSelectedChat({
+    harness: "claude-sr2",
+    model: "claude-fable-5-2",
+    fast: "off",
+    mode: "default",
+    folder: "/b",
+    place: { kind: "local" },
+  });
+  expect(lastPick("/b")).toEqual({
+    harness: "claude-sr2",
+    model: "claude-fable-5-2",
+    fast: "off",
+  });
+  expect(newChatModeFor("local", "claude-sr2")).toBe("default");
+});
+
+test("HarnessSwitch applies carried defaultMode and defaultOptions without overriding explicit picks", async () => {
+  const applied: string[] = [];
+  const storeSwitch = new HarnessSwitch();
+  storeSwitch.connect({
+    turnRunning: () => false,
+    shown: () => ({
+      sessionId: "s-new",
+      harness: "claude-sr2",
+      model: "claude-fable-5-2",
+      modeId: "default",
+      empty: true,
+      configOptions: [
+        {
+          id: "effort",
+          category: "thought_level",
+          currentValue: "medium",
+          options: [{ value: "low" }, { value: "medium" }, { value: "high" }],
+        },
+        {
+          id: "fast-mode",
+          name: "Fast mode",
+          currentValue: "off",
+          options: [{ value: "off" }, { value: "fast" }],
+        },
+      ],
+    }),
+    create: async () => "s-new",
+    leave: () => {},
+    open: async (id: string) => id,
+    send: async () => undefined,
+    setModel: async (m: string) => void applied.push(`model:${m}`),
+    setMode: async (m: string) => void applied.push(`mode:${m}`),
+    setConfig: async (id: string, value: string) => void applied.push(`config:${id}=${value}`),
+    discard: () => {},
+    prewarm: () => {},
+    prewarmSupported: () => false,
+  });
+
+  await storeSwitch.switchTo("claude-sr2", FOLDER, {
+    model: "claude-fable-5-2",
+    defaultMode: "bypassPermissions",
+    defaultOptions: { [HELD_EFFORT_ID]: "high", [HELD_FAST_ID]: "fast" },
+  });
+  expect(applied).toContain("mode:bypassPermissions");
+  expect(applied).toContain("config:effort=high");
+  expect(applied).toContain("config:fast-mode=fast");
+
+  // Explicit options win over defaultOptions.
+  applied.length = 0;
+  await storeSwitch.switchTo("claude-sr2", FOLDER, {
+    model: "claude-fable-5-2",
+    options: { [HELD_EFFORT_ID]: "low" },
+    defaultOptions: { [HELD_EFFORT_ID]: "high" },
+  });
+  expect(applied).toContain("config:effort=low");
+  expect(applied).not.toContain("config:effort=high");
 });
 
 test("a chat on another machine names that machine as the place and no model of this Mac's", () => {

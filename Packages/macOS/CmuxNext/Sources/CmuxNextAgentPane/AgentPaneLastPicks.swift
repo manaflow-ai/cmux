@@ -85,8 +85,11 @@ public nonisolated struct AgentPaneRememberedPick: Sendable, Equatable {
     /// (``AgentPaneLastPicks/cloud``), never this Mac's.
     public var forCloud = false
     /// The level picked with a Cloud pick (`effort`, with `place: "cloud"`); nil keeps the level last
-    /// picked on the same agent.
+    /// picked on the same agent unless ``exact`` is true.
     public var effort: String?
+    /// `true`: the pick is a whole chat's state (`selectedChatPick.ts`), so an omitted model or level
+    /// clears what Cloud remembered for that agent instead of keeping it.
+    public var exact = false
 
     /// A folder (absolute) or a GitHub repository (`github:owner/name`), at most 4096 characters.
     public static func isCloudPick(_ value: String) -> Bool {

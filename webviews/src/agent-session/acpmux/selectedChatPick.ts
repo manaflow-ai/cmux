@@ -15,15 +15,21 @@ import { chatMachine, chatPlace } from "./chatMachine";
 import { cloudLastPick, rememberCloudPick } from "./cloudLastPick";
 import { isDefaultChoice } from "./defaultChoice";
 import { type PickedPlace, lastNewChatPlace, rememberNewChatPlace } from "./lastNewChatPlace";
-import { DEFAULT_PICK_MODEL, isLastPick, rememberPick } from "./lastPick";
+import { DEFAULT_PICK_MODEL, type LastPick, isLastPick, lastPick, rememberPick } from "./lastPick";
 import type { AcpmuxSnapshot } from "./model";
+import { rememberNewChatMode } from "./newChatMode";
 
 /// A started chat as the next new chat would start: its agent, its model (none: the agent's own
-/// default), its level (a Cloud pick keeps it), its folder and where it runs.
+/// default), its level, its Fast mode, its permission mode, its folder and where it runs.
+/// `optionsLoaded`: false while the session has not yet reported its config options (so an absent
+/// level or Fast value does not clear what was already remembered for the same agent).
 export type SelectedChat = {
   harness: string;
   model?: string;
   effort?: string;
+  fast?: string;
+  mode?: string;
+  optionsLoaded?: boolean;
   folder?: string;
   place: PickedPlace;
 };
@@ -56,8 +62,10 @@ function samePlace(a: PickedPlace | undefined, b: PickedPlace): boolean {
 export type SelectedChatStores = {
   rememberPick: typeof rememberPick;
   isLastPick: typeof isLastPick;
+  lastPick: typeof lastPick;
   rememberCloudPick: typeof rememberCloudPick;
   cloudLastPick: typeof cloudLastPick;
+  rememberNewChatMode: typeof rememberNewChatMode;
   rememberNewChatPlace: (place: PickedPlace) => void;
   lastNewChatPlace: () => PickedPlace | undefined;
 };
@@ -65,26 +73,51 @@ export type SelectedChatStores = {
 const pageStores: SelectedChatStores = {
   rememberPick,
   isLastPick,
+  lastPick,
   rememberCloudPick,
   cloudLastPick,
+  rememberNewChatMode,
   rememberNewChatPlace: (place) => rememberNewChatPlace(place),
   lastNewChatPlace: () => lastNewChatPlace(),
 };
 
-/// Remembers `chat` as the next new chat's start: This Mac's last pick for a chat here, Cloud's for a
-/// Cloud chat (with its level), only the machine for a peer's chat (its models are that machine's).
+/// Remembers `chat` as the next new chat's start: This Mac's last pick (model, level, Fast, mode) for
+/// a chat here, Cloud's (model, level, mode) for a Cloud chat, only the machine for a peer's chat
+/// (its models are that machine's).
 /// What is already remembered is not written again: focusing the same chat twice sends the app nothing.
 export function noteSelectedChat(chat: SelectedChat, stores: SelectedChatStores = pageStores): void {
   if (!chat.harness) return;
+  const exactOptions = chat.optionsLoaded !== false;
+  const effort = chat.effort && chat.effort !== "default" ? chat.effort : undefined;
+  const fast = chat.fast || undefined;
   if (chat.place.kind === "local") {
-    const pick = { harness: chat.harness, model: pickModel(chat.model) };
-    if (!stores.isLastPick(pick, chat.folder)) stores.rememberPick(pick, chat.folder);
+    const before = exactOptions ? undefined : stores.lastPick(chat.folder);
+    const sameHarness = before?.harness === chat.harness;
+    const keptEffort = effort ?? (sameHarness ? before.effort : undefined);
+    const keptFast = fast ?? (sameHarness ? before.fast : undefined);
+    const pick: LastPick = {
+      harness: chat.harness,
+      model: pickModel(chat.model),
+      ...(keptEffort ? { effort: keptEffort } : {}),
+      ...(keptFast ? { fast: keptFast } : {}),
+    };
+    if (!stores.isLastPick(pick, chat.folder)) stores.rememberPick(pick, chat.folder, undefined, true);
+    if (chat.mode) stores.rememberNewChatMode("local", chat.harness, chat.mode);
   } else if (chat.place.kind === "cloud") {
     const model = chat.model && !isDefaultChoice({ id: chat.model }) ? chat.model : undefined;
-    const effort = chat.effort && chat.effort !== "default" ? chat.effort : undefined;
     const before = stores.cloudLastPick();
-    if (before?.harness !== chat.harness || before.model !== model || (effort && before.effort !== effort))
-      stores.rememberCloudPick({ harness: chat.harness, ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
+    const keptEffort = exactOptions
+      ? effort
+      : (effort ?? (before?.harness === chat.harness ? before.effort : undefined));
+    // Exact: a chat back on its agent's default model or level makes the next Cloud chat start on it
+    // too, not on the model or level remembered before.
+    if (before?.harness !== chat.harness || before.model !== model || before.effort !== keptEffort)
+      stores.rememberCloudPick(
+        { harness: chat.harness, ...(model ? { model } : {}), ...(keptEffort ? { effort: keptEffort } : {}) },
+        undefined,
+        true,
+      );
+    if (chat.mode) stores.rememberNewChatMode("cloud", chat.harness, chat.mode);
   }
   if (!samePlace(stores.lastNewChatPlace(), chat.place)) stores.rememberNewChatPlace(chat.place);
 }

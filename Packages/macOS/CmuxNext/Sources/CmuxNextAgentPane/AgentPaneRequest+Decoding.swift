@@ -230,6 +230,7 @@ extension AgentPaneRequest {
                 pick.forCloud = params?["place"] as? String == "cloud"
                 if pick.forCloud {
                     pick.effort = (params?["effort"] as? String).flatMap { !$0.isEmpty && $0.count <= 128 ? $0 : nil }
+                    pick.exact = params?["exact"] as? Bool == true
                 }
                 self = .rememberNewTab(pick)
             } else if let started = params?["started"] as? String, started.hasPrefix("/"), started.count <= 4096 {
