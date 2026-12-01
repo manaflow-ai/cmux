@@ -288,9 +288,9 @@ jobs:
           set -o pipefail
           name="TURN_SELF_SECRET_$(printf '%s' "$RELAY_HOST" | tr '[:lower:]' '[:upper:]' | sed 's/[^A-Z0-9]/_/g')"
           # Values go file -> stdin only; the log names the secret and a 12-char sha256 prefix.
-          echo "$name sha256 $(sudo -n cat /etc/cmux-turn/secret | sha256sum | cut -c1-12)"
-          sudo -n cat /etc/cmux-turn/secret | npx wrangler secret put "$name" --env="$WR_ENV"
-          echo "Put \`$name\` (sha256 $(sudo -n cat /etc/cmux-turn/secret | sha256sum | cut -c1-12))." >> "$GITHUB_STEP_SUMMARY"
+          echo "$name sha256 $(sudo -n cat /etc/cmux-turn/secret | tr -d '\n' | sha256sum | cut -c1-12)"
+          sudo -n cat /etc/cmux-turn/secret | tr -d '\n' | npx wrangler secret put "$name" --env="$WR_ENV"
+          echo "Put \`$name\` (sha256 $(sudo -n cat /etc/cmux-turn/secret | tr -d '\n' | sha256sum | cut -c1-12))." >> "$GITHUB_STEP_SUMMARY"
           if sudo -n test -s /etc/cmux-turn/hub-urls; then
             sudo -n cat /etc/cmux-turn/hub-urls | tr -d '\n' | npx wrangler secret put TURN_SELF_URLS --env="$WR_ENV"
             echo "Put \`TURN_SELF_URLS\` ($(sudo -n cat /etc/cmux-turn/hub-urls | tr ',' '\n' | grep -c .) URLs)." >> "$GITHUB_STEP_SUMMARY"
