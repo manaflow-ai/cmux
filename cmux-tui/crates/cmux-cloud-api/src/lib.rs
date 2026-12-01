@@ -354,3 +354,6 @@ pub(crate) fn optional_int(args: &Map<String, Value>, name: &str) -> Option<i64>
 
 #[cfg(test)]
 mod tests;
+
+// scratch: deliberately does not compile (pre-merge compile check proof; never merged)
+const _SCRATCH_COMPILE_PROOF: u32 = "not a number";
