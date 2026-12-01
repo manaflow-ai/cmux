@@ -73,11 +73,6 @@ struct AgentPaneRemoteChatPathTests {
         #expect(rig.lookups.count > 0)
     }
 
-    /// How a chat turns remote mid-request: the model marks it, or only its connection does.
-    private static func turnRemote(_ rig: Rig, wireOnly: Bool) async throws -> Int? {
-        try await turnRemote(rig.model, wireOnly: wireOnly)
-    }
-
     /// A pane on a page that never loads anything (the menu needs only the view and its model).
     private static func view(_ rig: Rig) throws -> AgentPaneView {
         let page = rig.folder.appendingPathComponent("index.html")
@@ -106,10 +101,6 @@ struct AgentPaneRemoteChatPathTests {
     /// The connection a test opened, for its cleanup.
     @MainActor private final class Opened {
         var connection: Int?
-    }
-
-    private static func turnRemote(_ model: AgentPaneModel, wireOnly: Bool, into opened: Opened) async {
-        opened.connection = try? await turnRemote(model, wireOnly: wireOnly)
     }
 
     /// Copy reads the file after the row is picked; a chat that turns remote before the read ends

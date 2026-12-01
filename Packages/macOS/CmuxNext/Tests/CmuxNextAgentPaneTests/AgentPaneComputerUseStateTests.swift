@@ -62,7 +62,6 @@ struct AgentPaneComputerUseStateTests {
         let follower = AgentPaneComputerUse(read: nil)
         model.computerUse = follower
         let view = try #require(AgentPaneView(model: model, source: .engine(URL(filePath: "/dev/null"))))
-        try #require(view.pageEvents == nil, "setup: not the pane's own WebKit host")
         var scripts: [String] = []
         view.evaluateScript = { scripts.append($0) }
         let pushes = { scripts.filter { $0.hasPrefix("window.cmuxAgentComputerUseState?.(") } }

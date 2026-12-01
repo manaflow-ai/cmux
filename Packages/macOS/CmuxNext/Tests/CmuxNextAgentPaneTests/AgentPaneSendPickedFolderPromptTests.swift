@@ -22,9 +22,10 @@ struct AgentPaneSendPickedFolderPromptTests {
     private func status(_ reply: [String: Any]) -> String? { (reply["value"] as? [String: Any])?["status"] as? String }
 
     @Test func persistedTrustKeepsDaemonBoundariesAndReadsTheOldJournal() async throws {
-        let pane = try await pane(connected: false)
-        defer { pane.server.stop(); try? FileManager.default.removeItem(at: pane.base) }
-        let url = pane.base.appendingPathComponent("legacy.json"), folder = pane.folder
+        let base = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("picked-folder-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let url = base.appendingPathComponent("legacy.json"), folder = base.appendingPathComponent("project").path
         let result = try await Task.detached {
             try Data(#"{"version":1,"entries":[]}"#.utf8).write(to: url)
             let journal = AgentPanePromptJournal(url: url)

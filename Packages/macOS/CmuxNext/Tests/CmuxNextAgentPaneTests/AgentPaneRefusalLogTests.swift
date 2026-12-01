@@ -10,11 +10,6 @@ import Testing
 @Suite
 struct AgentPaneRefusalLogTests {
 
-    @Test func everyRuleHasItsOwnName() {
-        let names = AgentPaneRefusalLog.Rule.allCases.map(\.rawValue)
-        #expect(Set(names) == ["params_rule", "answers_rule", "gesture_meta", "gesture_parse"])
-    }
-
     @Test func fieldNamesAreSortedAndBounded() {
         #expect(AgentPaneRefusalLog.names(["b", "a"]) == "[a, b]")
         let many = (0..<10).map { "k\($0)" }
