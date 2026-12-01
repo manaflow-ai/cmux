@@ -27,6 +27,9 @@
 //!   blob it lacks: those are already on their way.
 //! - A queued hash the store no longer holds is skipped.
 //! - [`Session::without_push`] turns push off: blobs move only on `want`.
+//! - A viewport with `offScreen` (the phone shows no tab cards) narrows the push to
+//!   favicons; rows still go. The viewport that says it is back queues every thumbnail and
+//!   screen the phone lacks, as they are now, so the cards it returns to are current at once.
 //! - A row filter ([`Session::set_row_filter`]) hides tabs from this phone:
 //!   its manifest and deltas carry only the tabs the filter passes, and a
 //!   blob goes out (pushed or wanted) only when a passed row names it. A new
@@ -122,6 +125,8 @@ pub struct Session {
     queue: VecDeque<Queued>,
     viewport: Option<Viewport>,
     push: bool,
+    /// The phone's `offScreen` changed: the push is queued again for it at the next pull.
+    repush: bool,
     filter: Option<RowFilter>,
     stats: SessionStats,
 }
@@ -138,6 +143,7 @@ impl Default for Session {
             queue: VecDeque::new(),
             viewport: None,
             push: true,
+            repush: false,
             filter: None,
             stats: SessionStats::default(),
         }
@@ -210,7 +216,10 @@ impl Session {
 
     pub fn on_message(&mut self, msg: Message) -> Result<(), SessionError> {
         match msg {
-            Message::Viewport(v) => self.viewport = Some(v),
+            Message::Viewport(v) => {
+                self.repush |= v.off_screen != self.off_screen();
+                self.viewport = Some(v);
+            }
             Message::Want(hashes) => {
                 let mut seen = HashSet::new();
                 let wanted: Vec<BlobHash> =
@@ -242,6 +251,11 @@ impl Session {
         Ok(())
     }
 
+    /// The phone shows no tab cards now (its last viewport said `offScreen`).
+    pub fn off_screen(&self) -> bool {
+        self.viewport.as_ref().is_some_and(|v| v.off_screen)
+    }
+
     fn held(&self, hash: &BlobHash) -> bool {
         self.phone_has.contains(hash) || self.sent.contains(hash)
     }
@@ -253,6 +267,9 @@ impl Session {
         }
         if let Some(frame) = self.rows_frame(producer) {
             return Some(frame);
+        }
+        if std::mem::take(&mut self.repush) && self.push {
+            self.queue_push(producer);
         }
         while let Some(Queued { hash, wanted }) = self.queue.pop_front() {
             if !wanted && self.held(&hash) {
@@ -280,8 +297,9 @@ impl Session {
 
     /// Replaces the pushed part of the queue with the card blobs the phone
     /// lacks, in row order: per row the favicon, then the thumbnail or
-    /// screen. Wanted hashes stay in front.
+    /// screen (favicons only while the phone is off screen). Wanted hashes stay in front.
     fn queue_push(&mut self, producer: &Producer) {
+        let off = self.off_screen();
         let mut seen: HashSet<BlobHash> =
             self.queue.iter().filter(|q| q.wanted).map(|q| q.hash).collect();
         self.queue.retain(|q| q.wanted);
@@ -289,7 +307,9 @@ impl Session {
             .rows()
             .iter()
             .filter(|r| self.visible(&r.tab_id))
-            .flat_map(|r| [r.favicon_hash, r.thumb_hash, r.screen_hash])
+            .flat_map(|r| {
+                [r.favicon_hash, r.thumb_hash.filter(|_| !off), r.screen_hash.filter(|_| !off)]
+            })
             .flatten()
             .collect::<Vec<_>>();
         for hash in card {

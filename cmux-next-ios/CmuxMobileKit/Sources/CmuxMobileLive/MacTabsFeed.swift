@@ -102,6 +102,26 @@ public final class MacTabsFeed {
     private var lastSessionID: UInt64 = 0
     /// The cards nearest the open tab of each Mac, kept for a link that comes up later.
     private var near: [String: [String]] = [:]
+    /// No screen showing tab cards is on screen (``cardsShown(_:)``), told to each mirror.
+    private var cardsOffScreen = false
+
+    /// `tabsOffScreenQuiet`: off by default until it is tried on a real phone.
+    nonisolated static let offScreenQuietKey = "cmuxMobile.settings.tabsOffScreenQuiet"
+
+    /// Whether a screen showing the Macs' tab cards (a workspace page: its overview, its tab
+    /// strip, a terminal's card) is on screen. Off screen, with `tabsOffScreenQuiet` on, each
+    /// Mac pushes rows and favicons only and the phone asks for nothing else (`TabsMirror`
+    /// `set_off_screen`); back on screen, every card's current picture and screen is asked for,
+    /// the cards on screen first, while the kept ones show.
+    public func cardsShown(_ shown: Bool, defaults: UserDefaults = .standard) {
+        let off = !shown && defaults.bool(forKey: Self.offScreenQuietKey)
+        guard off != cardsOffScreen else { return }
+        cardsOffScreen = off
+        for (macID, mirror) in mirrors {
+            let frames = mirror.setOffScreen(offScreen: off)
+            if let session = sessions[macID], session.mirror === mirror { write(frames, to: session) }
+        }
+    }
 
     public init() {}
 
@@ -163,6 +183,8 @@ public final class MacTabsFeed {
         let (frames, outbox) = AsyncStream<Data>.makeStream()
         let mirror = mirrors[macID] ?? TabsMirror(held: sink?.heldBlobs(macID: macID) ?? [])
         mirrors[macID] = mirror
+        // Not linked yet: its link-up below carries the state in its viewport.
+        _ = mirror.setOffScreen(offScreen: cardsOffScreen)
         lastSessionID &+= 1
         let session = Session(id: lastSessionID, mirror: mirror, outbox: outbox)
         sessions[macID] = session

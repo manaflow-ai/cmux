@@ -138,6 +138,11 @@ struct State {
     near: Vec<String>,
     /// The last `want` written, so an unchanged list is not sent again.
     last_want: Vec<BlobHash>,
+    /// The geometry `link_up` last sent, sent again with each change of `off_screen`.
+    viewport: Viewport,
+    /// No screen showing the tab cards is on screen (``TabsMirror::set_off_screen``): only
+    /// favicons are asked for, and the Mac pushes only those.
+    off_screen: bool,
 }
 
 impl Default for State {
@@ -147,6 +152,8 @@ impl Default for State {
             deframer: Deframer::new(MAC_FRAME_CAP),
             near: Vec::new(),
             last_want: Vec::new(),
+            viewport: Viewport::default(),
+            off_screen: false,
         }
     }
 }
@@ -176,10 +183,21 @@ impl State {
             .collect()
     }
 
+    /// What is missing, in the order it is asked for: off screen, the favicons only.
+    fn wanted(&self) -> Vec<BlobHash> {
+        let mut order = want_order(self.mirror.rows(), &self.near, |h| self.mirror.holds(h));
+        if self.off_screen {
+            let favicons: HashSet<BlobHash> =
+                self.mirror.rows().iter().filter_map(|r| r.favicon_hash).collect();
+            order.retain(|h| favicons.contains(h));
+        }
+        order
+    }
+
     /// A `want` for what is missing, or nothing when the list is the one last sent. An
     /// empty list is sent once after a non-empty one, so the Mac stops pushing for it.
     fn want(&mut self) -> Vec<Vec<u8>> {
-        let order = want_order(self.mirror.rows(), &self.near, |h| self.mirror.holds(h));
+        let order = self.wanted();
         if order == self.last_want {
             return Vec::new();
         }
@@ -261,17 +279,33 @@ impl TabsMirror {
         // Half a frame of the old channel means nothing on the new one.
         state.deframer = Deframer::new(MAC_FRAME_CAP);
         let mut frames = state.mirror.link_up_frames();
-        frames.push(
-            Message::Viewport(Viewport {
-                card_pixel_width: viewport.card_pixel_width,
-                card_aspect: viewport.card_aspect,
-                display_scale: viewport.display_scale,
-                screen_pixel_w: viewport.screen_pixel_w,
-                screen_pixel_h: viewport.screen_pixel_h,
-            })
-            .encode(),
-        );
+        state.viewport = Viewport {
+            card_pixel_width: viewport.card_pixel_width,
+            card_aspect: viewport.card_aspect,
+            display_scale: viewport.display_scale,
+            screen_pixel_w: viewport.screen_pixel_w,
+            screen_pixel_h: viewport.screen_pixel_h,
+            off_screen: state.off_screen,
+        };
+        frames.push(Message::Viewport(state.viewport.clone()).encode());
         frames.iter().map(|frame| framed(frame)).collect()
+    }
+
+    /// Whether any screen showing the Mac's tab cards (a workspace page) is on screen. Off
+    /// screen, the Mac pushes rows and favicons only and the phone asks for nothing else, so a
+    /// terminal printing on the Mac costs this link its rows, not its screens. The frames to
+    /// write: the viewport saying so, then the `want` for what is missing now (every card's
+    /// current picture on the way back, the cards on screen first). Nothing when unchanged.
+    pub fn set_off_screen(&self, off_screen: bool) -> Vec<Vec<u8>> {
+        let mut state = self.state();
+        if state.off_screen == off_screen {
+            return Vec::new();
+        }
+        state.off_screen = off_screen;
+        state.viewport.off_screen = off_screen;
+        let mut frames = vec![framed(&Message::Viewport(state.viewport.clone()).encode())];
+        frames.extend(state.want());
+        frames
     }
 
     /// Bytes read from the channel, cut wherever the link cut them. One event per frame
@@ -328,11 +362,7 @@ impl TabsMirror {
         // The frame first, then what the grid still misses, so asking for a page does not
         // drop the cards from the Mac's list (a `want` replaces the last).
         let mut order = vec![hash];
-        order.extend(
-            want_order(state.mirror.rows(), &state.near, |h| state.mirror.holds(h))
-                .into_iter()
-                .filter(|h| *h != hash),
-        );
+        order.extend(state.wanted().into_iter().filter(|h| *h != hash));
         vec![framed(&Message::Want(order).encode())]
     }
 
@@ -575,6 +605,38 @@ mod tests {
         // After a reconnect the Mac has no want of this phone's: the next one is written
         // even though the list did not change.
         assert_eq!(mirror.set_near(Vec::new()).len(), 1);
+    }
+
+    #[test]
+    fn off_screen_asks_only_for_favicons_and_the_return_asks_for_every_current_card() {
+        let mirror = TabsMirror::new(Vec::new());
+        mirror.link_up(TabsViewport { card_pixel_width: 576, ..TabsViewport::default() });
+        recv(&mirror, manifest(1, three()));
+        let frames = mirror.set_off_screen(true);
+        assert_eq!(frames.len(), 2);
+        assert!(matches!(
+            Message::decode(&unframed(&frames[0])),
+            Ok(Message::Viewport(v)) if v.off_screen && v.card_pixel_width == 576
+        ));
+        assert_eq!(wants(&frames[1..]), vec![h(b"f1"), h(b"f2")]);
+        assert!(mirror.set_off_screen(true).is_empty(), "unchanged writes nothing");
+
+        // Rows while away: only a new favicon is asked for, never a picture.
+        let TabsEvent::Rows { send, .. } = recv(&mirror, manifest(2, vec![row("a", b"f3", b"ta2")])) else {
+            panic!("rows")
+        };
+        assert_eq!(wants(&send), vec![h(b"f3")]);
+        // A reconnect while away says so in its viewport.
+        let link = mirror.link_up(TabsViewport::default());
+        assert!(matches!(
+            Message::decode(&unframed(link.last().expect("a viewport"))),
+            Ok(Message::Viewport(v)) if v.off_screen
+        ));
+
+        // Back: the viewport, then every card's current picture.
+        let back = mirror.set_off_screen(false);
+        assert!(matches!(Message::decode(&unframed(&back[0])), Ok(Message::Viewport(v)) if !v.off_screen));
+        assert_eq!(wants(&back[1..]), vec![h(b"f3"), h(b"ta2")]);
     }
 
     #[test]

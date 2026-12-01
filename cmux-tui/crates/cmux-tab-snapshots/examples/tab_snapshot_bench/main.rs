@@ -37,6 +37,7 @@ fn viewport() -> Vec<u8> {
         display_scale: 3.0,
         screen_pixel_w: 1179,
         screen_pixel_h: 2556,
+        off_screen: false,
     })
     .encode()
 }

@@ -312,3 +312,51 @@ fn a_new_filter_sends_a_manifest_and_a_resume_under_a_hiding_filter_too() {
     s.on_message(Message::Resume(Resume { epoch: "e1".into(), rev: 2 })).unwrap();
     assert!(matches!(&drain(&mut s, &p)[..], [Message::Delta(_)]));
 }
+
+#[test]
+fn off_screen_pushes_rows_and_favicons_and_the_return_sends_the_current_screens() {
+    let mut p = producer();
+    p.observe(terminal("t", "$ ls"));
+    let mut s = Session::new();
+    s.on_message(Message::Viewport(Viewport::default())).unwrap();
+    assert_eq!(blob_hashes(&drain(&mut s, &p)), vec![h(b"fav"), h(b"ta"), h(b"tb"), h(b"$ ls")]);
+
+    // Off screen: the terminal prints and a page changes. Rows still go; no screen, no thumbnail.
+    s.on_message(Message::Viewport(Viewport { off_screen: true, ..Viewport::default() })).unwrap();
+    p.observe(terminal("t", "$ ls\nsrc"));
+    p.observe(terminal("t", "$ ls\nsrc\n$ make"));
+    p.observe(browser("a", "A2", b"fav2", b"ta2"));
+    let away = drain(&mut s, &p);
+    assert!(away.iter().any(|m| matches!(m, Message::Delta(_))), "rows still go");
+    assert_eq!(blob_hashes(&away), vec![h(b"fav2")], "favicons only");
+
+    // A want (a tab opening) still goes at once.
+    s.on_message(Message::Want(vec![h(b"frame")])).unwrap();
+    assert_eq!(blob_hashes(&drain(&mut s, &p)), vec![h(b"frame")]);
+
+    // Back: the cards' current pictures go, not the ones in between, and nothing twice.
+    s.on_message(Message::Viewport(Viewport::default())).unwrap();
+    let back = drain(&mut s, &p);
+    assert_eq!(blob_hashes(&back), vec![h(b"ta2"), h(b"$ ls\nsrc\n$ make")]);
+    assert!(drain(&mut s, &p).is_empty());
+}
+
+#[test]
+fn going_off_screen_drops_the_pictures_still_queued() {
+    let mut p = Producer::new("e1", 0, 16, 8);
+    for id in ["a", "b", "c"] {
+        p.observe(browser(id, id, b"fav", format!("t{id}").as_bytes()));
+    }
+    let mut s = Session::new();
+    s.on_message(Message::Viewport(Viewport::default())).unwrap();
+    // The manifest and the shared favicon go; the thumbnails are still queued.
+    let first: Vec<Message> = std::iter::from_fn(|| s.next_frame(&p))
+        .take(2)
+        .map(|f| Message::decode(&f).unwrap())
+        .collect();
+    assert_eq!(blob_hashes(&first), vec![h(b"fav")]);
+    s.on_message(Message::Viewport(Viewport { off_screen: true, ..Viewport::default() })).unwrap();
+    assert!(drain(&mut s, &p).is_empty());
+    s.on_message(Message::Viewport(Viewport::default())).unwrap();
+    assert_eq!(blob_hashes(&drain(&mut s, &p)), vec![h(b"ta"), h(b"tb"), h(b"tc")]);
+}

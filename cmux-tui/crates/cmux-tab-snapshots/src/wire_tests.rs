@@ -34,7 +34,9 @@ fn every_message_round_trips() {
         display_scale: 3.0,
         screen_pixel_w: 1179,
         screen_pixel_h: 2556,
+        off_screen: false,
     }));
+    round_trip(&Message::Viewport(Viewport { off_screen: true, ..Viewport::default() }));
     round_trip(&Message::Want(vec![BlobHash::of(b"a"), BlobHash::of(b"b")]));
     round_trip(&Message::Have(vec![]));
     round_trip(&Message::Resume(Resume { epoch: "e1".into(), rev: 42 }));
