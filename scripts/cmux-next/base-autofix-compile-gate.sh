@@ -10,9 +10,9 @@
 #
 # Usage: scripts/cmux-next/base-autofix-compile-gate.sh REMOTE SHA
 #   REMOTE: the push remote (its credentials come from the caller's GIT_CONFIG_* extraheader).
-#   SHA: the candidate commit. The fleet fetches it from GitHub, so the gate first pushes it to a
-#   staging branch, autofix-compile/<sha12> (no workflow runs on that name), and deletes that branch
-#   when it has a verdict.
+#   SHA: the candidate commit. The fleet fetches it from GitHub by sha, so the gate first pushes it to a
+#   staging ref, refs/autofix-compile/<sha12> (not a branch), else the branch autofix-compile/<sha12>
+#   (no workflow runs on that name), and deletes it when it has a verdict.
 # Environment: COMPILE_GATE_TOKEN, a token with actions: write (the dispatch) and statuses: read;
 #   GITHUB_REPOSITORY. CMUX_BASE_AUTOFIX_COMPILE_WAIT is the wait in seconds (default 2400).
 #   The wait reads the status once a minute with the workflow token: at most 40 reads, and only in a run
@@ -30,21 +30,30 @@ if [[ -z "$repo" || -z "$token" ]]; then
   echo "::error::compile gate: no COMPILE_GATE_TOKEN or GITHUB_REPOSITORY; no verdict for ${sha:0:12}" >&2
   exit 2
 fi
-ref="refs/heads/autofix-compile/${sha:0:12}"
-# GitHub sometimes refuses the staging push on its own timeout ("Unable to determine if workflow can
-# be created or updated due to timeout", run 46113326457, 2026-11-28), which cost that run its verdict.
-# The push is idempotent, so a refused one is tried again before the gate gives up.
+# The staging ref is not a branch first. A new branch is checked against main for workflow files the push
+# token may not write (the push App has no workflows permission), and feat-cmux-next is so far from main that
+# GitHub gives up: "Unable to determine if workflow can be created or updated due to timeout" refused every
+# staging push from run 46113326457 on, retried or not (46141599379 tried 3 times, 2026-11-28). A ref outside
+# refs/heads starts no workflow. The branch stays the fallback for a remote that refuses other refs.
+# CMUX_BASE_AUTOFIX_COMPILE_REFS overrides the list (space separated; <sha12> is replaced).
+refs_tpl="${CMUX_BASE_AUTOFIX_COMPILE_REFS:-refs/autofix-compile/<sha12> refs/heads/autofix-compile/<sha12>}"
+read -r -a refs <<<"${refs_tpl//<sha12>/${sha:0:12}}"
+((${#refs[@]})) || { echo "::error::compile gate: CMUX_BASE_AUTOFIX_COMPILE_REFS names no ref; no verdict" >&2; exit 2; }
+# A refusal can also be one-off, so every ref is tried again before the gate gives up.
 push_attempts="${CMUX_BASE_AUTOFIX_COMPILE_PUSH_ATTEMPTS:-3}"
-attempt=1
-until git push --quiet "$remote" "$sha:$ref"; do
-  if ((attempt >= push_attempts)); then
-    echo "::error::compile gate: could not push ${sha:0:12} to $ref for the fleet to fetch ($attempt attempts); no verdict" >&2
-    exit 2
-  fi
-  echo "::warning::compile gate: push of ${sha:0:12} to $ref refused (attempt $attempt of $push_attempts); trying again"
-  attempt=$((attempt + 1))
-  sleep "${CMUX_BASE_AUTOFIX_COMPILE_PUSH_DELAY:-15}"
+ref=""
+for ((attempt = 1; attempt <= push_attempts; attempt++)); do
+  for candidate in "${refs[@]}"; do
+    if git push --quiet "$remote" "$sha:$candidate"; then ref="$candidate"; break 2; fi
+    echo "::warning::compile gate: push of ${sha:0:12} to $candidate refused (attempt $attempt of $push_attempts)"
+  done
+  ((attempt < push_attempts)) && sleep "${CMUX_BASE_AUTOFIX_COMPILE_PUSH_DELAY:-15}"
 done
+if [[ -z "$ref" ]]; then
+  echo "::error::compile gate: could not push ${sha:0:12} to ${refs[*]} for the fleet to fetch ($push_attempts attempts); no verdict" >&2
+  exit 2
+fi
+echo "Compile gate: staged ${sha:0:12} at $ref."
 trap 'git push --quiet "$remote" ":$ref" >/dev/null 2>&1 || true' EXIT
 if ! GH_TOKEN="$token" gh workflow run fleet-compile-check.yml -R "$repo" --ref feat-cmux-next -f sha="$sha" >/dev/null; then
   echo "::error::compile gate: could not dispatch fleet-compile-check.yml for ${sha:0:12}; no verdict" >&2

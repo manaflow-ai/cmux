@@ -384,13 +384,13 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
         self.assertIn("!cancelled()", job["if"])
         # No land tier skip: a cheap head runs it (tests/test_head_tier.py KEEP_ON_EVERY_HEAD).
         self.assertNotIn("ready-to-land') && vars.CI_LAND_FULL_PER_PR", job["if"])
-        # Own branches on the cmux-linux pool (or the overflow variable), fork pull requests on Blacksmith; the
-        # GitHub-hosted label only where Blacksmith is not installed (a copy of this repository under another owner).
+        # Own branches on the cmux-linux pool, fork pull requests and other owners on GitHub-hosted Ubuntu
+        # (Blacksmith retired, #68244).
         sys.path.insert(0, str(ROOT / "tests"))
         import workflow_jobs  # noqa: PLC0415
 
         values, unresolved = workflow_jobs.runs_on_values(job)
-        self.assertEqual(values, {"ubuntu-24.04", "blacksmith-4vcpu-ubuntu-2404", "cmux-linux"})
+        self.assertEqual(values, {"ubuntu-24.04", "cmux-linux"})
         self.assertEqual(unresolved, set())
         runs = [s.get("run", "") for s in job["steps"]]
         self.assertIn("python3 -I tests/test_ci_spec_checks.py", runs)
@@ -411,7 +411,9 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
             ("pull_request", "cmux-tui/crates/cmux-tui-core/src/server/client_kick.rs", "true"),
             ("pull_request", "cmux-tui/scripts/check-spec-inventory.py", "true"),
             ("pull_request", "scripts/ci/spec_checks.py", "true"),
-            ("pull_request", "cmux-tui/crates/acpmux/src/lib.rs", "false"),
+            # #67711: the daemon capability checks read every crate's Rust, so any crate source routes.
+            ("pull_request", "cmux-tui/crates/acpmux/src/lib.rs", "true"),
+            ("pull_request", "cmux-tui/crates/acpmux/README.md", "false"),
             ("pull_request", "docs/cmux-next-ios.md", "false"),
             ("pull_request", "webviews/src/App.tsx", "false"),
             ("push", "docs/cmux-next-ios.md", "true"),
@@ -446,6 +448,54 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
                 subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], cwd=tmp, env=env, check=True,
                                capture_output=True)
                 self.assertIn(f"spec_checks={want}", out.read_text().splitlines())
+
+    def test_a_pull_request_that_moves_the_ghostty_pin_checks_vt_link_graph(self):
+        # static-checks is Tier A (skipped on a pull request into feat-cmux-next), so #65567 moved the ghostty-next
+        # gitlink without regenerating vt-link-graph.json and nightly-next failed on it (run 46259745876). The route
+        # step runs the same check on a pull request whose diff moves the pin or what the check reads.
+        import os  # noqa: PLC0415
+        import subprocess  # noqa: PLC0415
+        import tempfile  # noqa: PLC0415
+
+        workflow = yaml.safe_load((ROOT / ".github/workflows/cmux-next-guards.yml").read_text())
+        lint = workflow["jobs"]["workflow-start-lint"]
+        check = next(s for s in lint["steps"] if s.get("if") == "steps.touched.outputs.vt_link_graph == 'true'")
+        static = next(s for s in workflow["jobs"]["static-checks"]["steps"]
+                      if s.get("name") == "vt-link-graph.json is for the libghostty-vt gitlink")
+        self.assertEqual(check["run"].replace("python3 -I ", "python3 "), static["run"])
+        sparse = next(s for s in lint["steps"] if s.get("uses", "").startswith("actions/checkout@"))["with"]
+        for path in ("/scripts/cmux-next/notices/check_ghostty_vt_notices.py",
+                     "/scripts/cmux-next/notices/vt-link-graph.json",
+                     "/cmux-tui/build-support/notices/ghostty/ghostty_vendored.py",
+                     "/cmux-tui/crates/ghostty-vt-sys/build.rs"):
+            self.assertIn(path, sparse["sparse-checkout"].split())
+        step = next(s for s in lint["steps"] if s.get("id") == "touched")
+        cases = [
+            ("pull_request", "ghostty-next", "true"),
+            ("pull_request", "ghostty", "true"),
+            ("pull_request", "cmux-tui/crates/ghostty-vt-sys/build.rs", "true"),
+            ("pull_request", "scripts/cmux-next/notices/vt-link-graph.json", "true"),
+            ("pull_request", "scripts/cmux-next/notices/check_ghostty_vt_notices.py", "true"),
+            ("pull_request", "ghostty-next-notes/README.txt", "false"),
+            ("pull_request", "cmux-tui/crates/acpmux/src/lib.rs", "false"),
+            ("push", "ghostty-next", "false"),
+        ]
+        for event, changed, want in cases:
+            with self.subTest(event=event, changed=changed), tempfile.TemporaryDirectory() as tmp:
+                git = ["git", "-C", tmp, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
+                subprocess.run(["git", "init", "-q", tmp], check=True)
+                Path(tmp, "base.txt").write_text("base\n")
+                subprocess.run(git + ["add", "-A"], check=True)
+                subprocess.run(git + ["commit", "-qm", "base"], check=True)
+                Path(tmp, changed).parent.mkdir(parents=True, exist_ok=True)
+                Path(tmp, changed).write_text("change\n")
+                subprocess.run(git + ["add", "-A"], check=True)
+                subprocess.run(git + ["commit", "-qm", "change"], check=True)
+                out = Path(tmp, "github_output")
+                env = {"PATH": os.environ["PATH"], "HOME": tmp, "GITHUB_OUTPUT": str(out), "EVENT_NAME": event}
+                subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], cwd=tmp, env=env, check=True,
+                               capture_output=True)
+                self.assertIn(f"vt_link_graph={want}", out.read_text().splitlines())
 
 if __name__ == "__main__":
     unittest.main()

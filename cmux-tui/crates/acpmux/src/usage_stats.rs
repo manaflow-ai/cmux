@@ -311,12 +311,11 @@ impl Tracker {
         else {
             return false;
         };
-        let tmp = path.with_extension("json.tmp");
-        let written = path.parent().is_some_and(|dir| std::fs::create_dir_all(dir).is_ok())
-            && std::fs::write(&tmp, &bytes).is_ok()
-            && std::fs::rename(&tmp, path).is_ok();
+        // `home_fs::write` fills a new copy beside it and renames it over, through the held home;
+        // a failed write leaves the last save and no copy behind.
+        let written = path.parent().is_some_and(|dir| crate::home_fs::create_dirs(dir).is_ok())
+            && crate::home_fs::write(path, &bytes).is_ok();
         if !written {
-            let _ = std::fs::remove_file(&tmp);
             return false;
         }
         self.saved = Some((now, mark));
@@ -1304,6 +1303,6 @@ pub(crate) fn civil_from_days(days: u64) -> (i64, u32, u32) {
     crate::clock_text::civil_from_days(i64::try_from(days).unwrap_or(i64::MAX))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "usage_stats_tests.rs"]
 mod tests;

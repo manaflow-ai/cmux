@@ -258,8 +258,11 @@ export class ProviderUnfinished extends Error {
  * clone 3 took 13.8 s, then its daemon missed the 30 s listen poll but was ready at 145 s: the provider
  * stalled that guest. Such a clone is replaced, and the replacement must pass; a clone that answered
  * promptly and still has no daemon fails the image.
+ * 5 s, not 10 s: across the 14 smokes of 2026-11-29 (70 clones) a healthy guest's first exec came at most 3.4 s
+ * after the create returned (roll 46224219811), and every stalled one at 7.1 s or later. Roll 46265509897's two
+ * clones at 7.1 s and 9.4 s missed the poll, were ready at 67 s and 77 s, and failed the image under a 10 s line.
  */
-export const PROVIDER_STALL_MS = 10_000;
+export const PROVIDER_STALL_MS = 5_000;
 
 /** Why a clone whose daemon missed the listen poll is the provider's stall, or undefined when it is the image's. */
 export function providerStall(createApiMs: number, createToFirstExecMs: number, listenCode: number): string | undefined {
@@ -662,9 +665,21 @@ export function imageLatency(rows: Array<Record<string, number | string>>): Reco
   return { createDoneToFirstExec: s.createDoneToFirstExec, createDoneToListening: s.createDoneToListening, createDoneToReady: s.createDoneToReady, guestWait: s.guestWait };
 }
 
-/** Every clone the provider finished had its daemon listening and ready. */
+/**
+ * Every clone the provider finished had its daemon listening and ready. The ready probe
+ * (devboxDaemonReadyCondition) requires the daemon's :0539 listener too, and waits 60 s
+ * where the listen poll stops at 30 s, so a clone whose poll ran out but which came ready
+ * did listen, only late: rolls 46538391750 and 46562866885 failed on one such clone each
+ * (ready at 42 s) while the next roll on the same base passed. A late clone stays in
+ * imageLatency as -1 and is named by lateListeners; a daemon that never came ready fails.
+ */
 export function daemonListening(rows: Array<Record<string, number | string>>): boolean {
-  return rows.length > 0 && rows.every((r) => Number(r.createDoneToListeningMs) >= 0 && Number(r.createDoneToReadyMs) >= 0);
+  return rows.length > 0 && rows.every((r) => Number(r.createDoneToReadyMs) >= 0);
+}
+
+/** Clones whose daemon listened only after the 30 s listen poll, seen by the ready probe. */
+export function lateListeners(rows: Array<Record<string, number | string>>): string[] {
+  return rows.filter((r) => Number(r.createDoneToListeningMs) < 0 && Number(r.createDoneToReadyMs) >= 0).map((r) => `${r.vmId} ready at ${r.createDoneToReadyMs} ms`);
 }
 
 export async function smoke(options: { snapshotId: string; tag: string; clones: number; idleSeconds: number; outDir: string; lockPath: string; agentProbe?: boolean; resizeProbe?: boolean; browserProbe?: boolean; expectCapabilities?: readonly string[]; teamVm?: boolean; labsNpmHostCache?: boolean; edgeBaseline?: "live" | "none" }): Promise<Report> {
@@ -700,7 +715,9 @@ export async function smoke(options: { snapshotId: string; tag: string; clones: 
     report.latency = summarize(rows);
     report.providerLatency = providerLatency(rows, budget.unfinished);
     console.log(`INFO provider-latency ${JSON.stringify(report.providerLatency)}`);
-    check(report, "daemon-listening", daemonListening(rows), JSON.stringify(imageLatency(rows)));
+    const late = lateListeners(rows);
+    check(report, "daemon-listening", daemonListening(rows), JSON.stringify({ ...imageLatency(rows), ...(late.length ? { lateListeners: late } : {}) }));
+    if (late.length) console.log(`::warning title=Image daemon slow to listen::${late.length} clone(s) listened after the 30 s poll: ${late.join("; ")}`);
     const ids = await Promise.all(kept.slice(0, 2).map((c) => run(c.vm, IDENTITY_PROBE, 60_000).then((r) => kv(r.stdout))));
     report.identity = ids.map((id) => ({ instance: id.instance, bound: id.bound, sshkey: id.sshkey, daemon: id.daemon?.slice(0, 12), machineid: id.machineid?.slice(0, 8), bootid: id.bootid?.slice(0, 8) }));
     check(report, "daemon-bound", ids.every((id) => id.instance && id.instance === id.bound && id["identity-present"] === "1"), JSON.stringify(report.identity));
