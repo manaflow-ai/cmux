@@ -169,7 +169,16 @@ fn summarize(cfg: &Cfg, tables: &[Value]) -> Value {
                         "cpu_pct_per_added_session": d("/controller/cpu_pct").map(r3)}))
         })
         .collect();
-    let reached_2000 = tables.iter().any(|t| t["n"] == json!(2000) && t.get("error").is_none());
+    // Met only against a smaller ramp (a lone 2000 ramp is its own base: every ratio 1.0), and only
+    // by a clean 2000 one: no gaps (a host never linked, prompts failed) and nothing lost.
+    let clean = |t: &Value| {
+        t.get("error").is_none()
+            && t["gaps"].as_array().is_none_or(Vec::is_empty)
+            && t.pointer("/events/lost").and_then(Value::as_u64).unwrap_or(0) == 0
+            && t.pointer("/events/fanout_lost").and_then(Value::as_u64).unwrap_or(0) == 0
+    };
+    let below = base.and_then(|b| b["n"].as_u64()).is_some_and(|n| n < 2000);
+    let reached_2000 = below && tables.iter().any(|t| t["n"] == json!(2000) && clean(t));
     json!({
         "schema": "fanin-summary.v1",
         "hosts": cfg.hosts, "rate_per_session": cfg.rate, "window_s": cfg.window_s,
@@ -648,17 +657,42 @@ fn ramp_in<'s>(
     let ready_limit = Duration::from_secs(120 + n as u64 / 10);
     let mut ready_ms = None;
     let mut last_status = Value::Null;
+    let mut last_dial: Option<Instant> = None;
     while ctrl_spawned.elapsed() < ready_limit {
         aborted()?;
         if let Ok(st) = rpc.call("_acpmux/status", json!({}), Duration::from_secs(30)) {
-            let connected = st["peers"]
-                .as_array()
-                .map_or(0, |p| p.iter().filter(|p| p["connected"] == true).count());
+            let peers = st["peers"].as_array().cloned().unwrap_or_default();
+            let connected = peers.iter().filter(|p| p["connected"] == true).count();
             let remote = st["remoteSessions"].as_u64().unwrap_or(0) as usize;
             last_status = json!({"peersConnected": connected, "remoteSessions": remote});
             if connected >= h && remote >= n {
                 ready_ms = Some(ctrl_spawned.elapsed().as_millis() as u64);
                 break;
+            }
+            // A peer is dialed when something uses it (acpmux #56640): open one chat on each
+            // host not linked yet, as the app does when a person opens a chat there. The
+            // controller starts its peers only after serving its first client, so a dial sent
+            // right after `initialize` can find no peer to dial: it is asked again every 5 s
+            // until that host's link is up. The results do not count; the attach pass measures.
+            if last_dial.is_none_or(|at| at.elapsed() >= Duration::from_secs(5)) {
+                last_dial = Some(Instant::now());
+                let up = |hi: usize| {
+                    let host = format!("h{hi:02}");
+                    peers.iter().any(|p| p["name"] == host.as_str() && p["connected"] == true)
+                };
+                std::thread::scope(|s| {
+                    for hi in (0..h).filter(|&hi| !up(hi)) {
+                        let rpc = &rpc;
+                        s.spawn(move || {
+                            let (_, nm) = name(h, hi as u64 + 1);
+                            let _ = rpc.call(
+                                "_acpmux/attach",
+                                json!({"sessionId": format!("h{hi:02}/{nm}"), "limit": 0, "waitLogs": false}),
+                                Duration::from_secs(30),
+                            );
+                        });
+                    }
+                });
             }
         }
         std::thread::sleep(Duration::from_millis(250));
@@ -810,6 +844,11 @@ fn ramp_in<'s>(
         let _ = c.join();
     }
     let gauges = fleet::status_json(&ctrl_rec);
+    // Each host's own gauges (prompt legs past the link live there), beside the controller's.
+    for (i, d) in fleet_guard.0.iter().take(h).enumerate() {
+        let hs = fleet::status_json(&d.rec);
+        let _ = std::fs::write(dir.join(format!("h{i:02}-status.json")), format!("{hs:#}\n"));
+    }
     let hosts_last =
         samp.hosts_last.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
     let ctrl_samples =

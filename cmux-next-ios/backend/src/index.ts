@@ -1,6 +1,6 @@
 import { authenticate, bearerOf, primaryProject, stackProjects, type Caller } from "./auth.ts"
 import type { Env } from "./env.ts"
-import { cachedIceServers } from "./ice.ts"
+import { cachedIceServers, hopServers } from "./ice.ts"
 import { createTeam, sendTeamInvite, userEmail, userTeams } from "./stack.ts"
 import { audienceOf, judgedAt, parseReport, ReportError } from "./connectivity-alerts.ts"
 import {
@@ -21,7 +21,17 @@ import {
   MAILBOX_MAX_HOLD_MS,
   MAILBOX_TTL_MS,
 } from "./push.ts";
-import { hasIcon, mergePrefs, openStore, PUSH_KINDS, type Device, type Prefs, type PushKind, type Store } from "./store.ts"
+import {
+  hasIcon,
+  mergePrefs,
+  openStore,
+  PUSH_KINDS,
+  type Device,
+  type Prefs,
+  type PushKind,
+  type Store,
+  modelKind as parseModelKind,
+} from "./store.ts";
 import { StoreSchemaError } from "./store-mysql.ts"
 import { userHubName, type Attachment, type HubOwner, type Ingress } from "./team-hub.ts"
 import { RELAY_SUBPROTOCOL, RELAY_TICKET_HEADER } from "./link-relay.ts";
@@ -37,6 +47,7 @@ import {
   relayRoomName,
 } from "./placement.ts";
 import { Timing, timingFor } from "./timing.ts"
+import { mailboxLimits } from "./mailbox-limits.ts"
 import { WorkerEntrypoint } from "cloudflare:workers"
 
 export { TeamHub } from "./team-hub.ts"
@@ -409,7 +420,7 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
   const space = spaceOf(req, env)
 
   if (path === "/v1/health" && method === "GET")
-    return json({ ok: true, version: env.API_VERSION, capabilities: ["sealed-chunk-cache-v1"], stackProjects: stackProjects(env).map((p) => p.id), colo: colo(req) })
+    return json({ ok: true, version: env.API_VERSION, capabilities: ["sealed-chunk-cache-v1", "mailbox-withdraw-v1"], stackProjects: stackProjects(env).map((p) => p.id), colo: colo(req) })
 
   const bearer = bearerOf(req)
   if (!bearer) return fail(401, "unauthorized", "missing or invalid Stack access token")
@@ -425,7 +436,7 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
   if (path === "/v1/ice" && method === "GET") {
     await limit(env.ICE_LIMIT, me, "ICE requests")
     const { iceServers: list, ttl, turn } = await t.span("turn", cachedIceServers(env, ctx))
-    return json({ iceServers: list, ttl, turn })
+    return json({ iceServers: list, hopServers: await hopServers(env, ttl), ttl, turn })
   }
 
   const probe = path.match(/^\/v1\/netcheck\/([a-z]+)$/)
@@ -641,6 +652,7 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
       devices: rows.map((d) => ({
         deviceId: d.deviceId,
         kind: d.kind,
+        modelKind: d.modelKind,
         name: d.name,
         teamId: d.teamId,
         createdAt: d.createdAt,
@@ -682,6 +694,20 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
         if (!state) throw new HttpError(404, "not_found", "no such item")
         return json(state)
       }
+      if (itemId !== undefined && method === "DELETE") {
+        // Stop on the phone ("Store and forward", withdraw): the sending phone takes a held item back before the
+        // Mac has it. `?from=` names that phone; the item must be its own.
+        const from = (url.searchParams.get("from") ?? "").toLowerCase()
+        if (!UUID.test(itemId)) throw new HttpError(400, "bad_request", "the item id must be a UUID")
+        if (!UUID.test(from)) throw new HttpError(400, "bad_request", "from must be your phone's device id")
+        const phone = await withStore(env, ctx, (s) => s.getDevice(space, from))
+        if (!phone || phone.ownerUserId !== me || phone.kind !== "phone") throw new HttpError(403, "not_owner", "replies come from your own phone")
+        const r = await userHub(env, caller).mailboxWithdraw(who, deviceId, itemId, from)
+        if (r === "not_found") throw new HttpError(404, "not_found", "no such item")
+        if (r === "not_sender") throw new HttpError(403, "not_owner", "another phone sent this item")
+        if (r === "delivered") throw new HttpError(409, "already_delivered", "your Mac already has this item")
+        return json({ state: "withdrawn" })
+      }
       if (itemId !== undefined || method !== "POST") return fail(405, "method_not_allowed", "method not allowed")
       const b = await readJson(req)
       const id = typeof b.id === "string" ? b.id.toLowerCase() : ""
@@ -695,10 +721,14 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
       if (b.hold !== undefined && !(Number.isInteger(b.hold) && (b.hold as number) >= 1 && (b.hold as number) * 1000 <= MAILBOX_MAX_HOLD_MS))
         throw new HttpError(400, "bad_request", `hold must be whole seconds from 1 to ${MAILBOX_MAX_HOLD_MS / 1000}`)
       await limit(env.MAILBOX_LIMIT, me, "replies")
-      const ttl = b.hold === undefined ? MAILBOX_TTL_MS : (b.hold as number) * 1000
-      const r = await userHub(env, caller).mailboxPost(who, { id, mac: deviceId, from, sealed: b.sealed }, ttl)
+      // The account's plan limits (src/mailbox-limits.ts): a longer hold than the plan's is cut to it, and the answer's
+      // `expiresAt` says so.
+      const limits = mailboxLimits(env.MAILBOX_PLAN_LIMITS)
+      const ttl = b.hold === undefined ? MAILBOX_TTL_MS : Math.min((b.hold as number) * 1000, Math.max(limits.holdMaxMs, MAILBOX_TTL_MS))
+      const r = await userHub(env, caller).mailboxPost(who, { id, mac: deviceId, from, sealed: b.sealed }, ttl, limits)
       if ("error" in r) {
         if (r.error === "full") throw new HttpError(429, "rate_limited", "this Mac has too many replies waiting; try again later")
+        if (r.error === "daily") throw new HttpError(429, "rate_limited", "too many held messages today; try again tomorrow")
         throw new HttpError(409, "conflict", "another reply already has this id")
       }
       return json(r)
@@ -794,9 +824,10 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
 
   if (path === "/v1/devices" && method === "POST") {
     const b = await readJson(req)
-    const { deviceId, kind, name, teamId, wgPublicKey, machineId, siblingDeviceIds } = b
+    const { deviceId, kind, name, teamId, wgPublicKey, machineId, modelKind, siblingDeviceIds } = b
     if (typeof deviceId !== "string" || !UUID.test(deviceId.toLowerCase())) throw new HttpError(400, "bad_request", "deviceId must be a UUID")
     if (kind !== "mac" && kind !== "phone") throw new HttpError(400, "bad_request", "kind must be mac or phone")
+    if (modelKind != null && typeof modelKind !== "string") throw new HttpError(400, "bad_request", "modelKind must be a string")
     if (typeof name !== "string" || !name.trim() || name.length > 100) throw new HttpError(400, "bad_request", "name must be 1-100 characters")
     if (typeof teamId !== "string") throw new HttpError(400, "bad_request", "teamId is required")
     if (wgPublicKey !== undefined && wgPublicKey !== null && (typeof wgPublicKey !== "string" || !WG_KEY.test(wgPublicKey)))
@@ -824,6 +855,7 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
         ownerUserId: owner,
         teamId,
         kind,
+        modelKind: parseModelKind(modelKind),
         name: name.trim(),
         wgPublicKey: (wgPublicKey as string | null | undefined) ?? null,
         ...(machineId === undefined ? {} : { machineId: machineId as string })
@@ -857,6 +889,7 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
         userId: caller.userId,
         projectId: caller.projectId,
         machineId: r.device.machineId,
+        modelKind: r.device.modelKind,
         claimed: r.claimed
       })
     )
@@ -885,7 +918,7 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
       macs: rows.flatMap((d) => {
         if (!reachable.has(d.teamId)) return []
         const p = presence.get(d.deviceId)
-        return [{ deviceId: d.deviceId, name: d.name, teamId: d.teamId, online: p?.online ?? false, lastSeenAt: later(d.lastSeenAt, p?.lastSeenAt ?? null), ownerUserId: caller.userId, ...machineOf(d), ...quietOf(p) }]
+        return [{ deviceId: d.deviceId, name: d.name, teamId: d.teamId, online: p?.online ?? false, lastSeenAt: later(d.lastSeenAt, p?.lastSeenAt ?? null), ownerUserId: caller.userId, ...machineOf(d), ...(d.modelKind ? { kind: d.modelKind } : {}), ...quietOf(p) } ]
       })
     })
   }
@@ -937,8 +970,8 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
     const [device, macs] = await withStore(env, ctx, (s) => Promise.all([s.getDevice(space, deviceId), s.listOwnerMacs(space, me)]))
     if (!device || device.ownerUserId !== me) throw new HttpError(403, "not_owner", "register this device first")
     if (device.teamId !== teamId) throw new HttpError(403, "wrong_team", "device is registered in another team")
-    await t.span("hub", hub.seed(who, { userId: caller.userId, projectId: caller.projectId }, macs.map((m) => ({ deviceId: m.deviceId, name: m.name, teamId: m.teamId, lastSeenAt: m.lastSeenAt, machineId: m.machineId }))))
-    const att: Attachment = { userId: caller.userId, projectId: caller.projectId, deviceId, kind: device.kind, name: device.name, teamId }
+    await t.span("hub", hub.seed(who, { userId: caller.userId, projectId: caller.projectId }, macs.map((m) => ({ deviceId: m.deviceId, name: m.name, teamId: m.teamId, lastSeenAt: m.lastSeenAt, machineId: m.machineId, modelKind: m.modelKind }))))
+    const att: Attachment = { userId: caller.userId, projectId: caller.projectId, deviceId, kind: device.kind, modelKind: device.modelKind, name: device.name, teamId }
     const headers = new Headers({ upgrade: "websocket", "x-cmux-mobile-attachment": JSON.stringify(att), "x-cmux-mobile-owner-key": me, "x-cmux-mobile-space": space, "x-cmux-mobile-ingress": ingress })
     if (subprotocol) headers.set("x-cmux-mobile-subprotocol", "cmux-mobile.v1")
     return t.span("hub", hub.fetch("https://team-hub/signal", { headers }))
@@ -961,7 +994,7 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
       macs: rows.flatMap((d) => {
         if (d.teamId !== teamId || d.ownerUserId !== me) return []
         const p = byId.get(d.deviceId)
-        return [{ deviceId: d.deviceId, name: d.name, online: p?.online ?? false, lastSeenAt: later(d.lastSeenAt, p?.lastSeenAt ?? null), ownerUserId: caller.userId, ...machineOf(d), ...quietOf(p) }]
+        return [{ deviceId: d.deviceId, name: d.name, online: p?.online ?? false, lastSeenAt: later(d.lastSeenAt, p?.lastSeenAt ?? null), ownerUserId: caller.userId, ...machineOf(d), ...(d.modelKind ? { kind: d.modelKind } : {}), ...quietOf(p) }]
       })
     })
   }

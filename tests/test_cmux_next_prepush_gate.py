@@ -8,6 +8,7 @@ runs. The base already carries a `try!` (base debt): only what a push adds count
 """
 import contextlib
 import importlib.util
+import io
 import json
 import sys
 import os
@@ -38,6 +39,7 @@ _process_gone_spec.loader.exec_module(process_gone)
 
 
 SOURCE = Path(__file__).resolve().parents[1]
+CLASSIC_IDS_TSV_MAX_ROWS = 477  # RFD 0212: frozen at the split; it may only fall
 INSTALLER = "scripts/install-git-hooks.sh"
 GATE = "scripts/cmux-next/prepush-gate.py"
 
@@ -180,6 +182,10 @@ struct RecordChiefVoiceNoteIntent: AppIntent {
 }
 """
 
+# copy_sources -> the TemporaryDirectory holding its base fixture (PrePushGateTests.setUp).
+_BASE_FIXTURES = {}
+
+
 class PrePushGateTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix="cmux-prepush-gate-")
@@ -199,17 +205,30 @@ class PrePushGateTests(unittest.TestCase):
                         CMUX_PREPUSH_LOAD_FOR_TEST="0")
         git_fixture_env.without_auto_maintenance(self.env)
 
-        git_fixture_env.init_repo(self.origin, "--bare", "--initial-branch=feat-cmux-next", env=self.env)
-        self.repo.mkdir()
-        self.git("init", "--quiet", "--initial-branch=feat-cmux-next")
-        self.git("remote", "add", "origin", str(self.origin))
-        self.copy_sources()
-        self.write(f"{PKG}/Package.swift", PACKAGE)
-        self.write(f"{PKG}/Sources/CmuxNextApp/CmuxNextApp.swift", APP)
-        self.write(f"{PKG}/Sources/CmuxNextKit/Old.swift", OLD)  # base debt: one try! already there
-        self.commit("base")
-        self.git("push", "--quiet", "--no-verify", "origin", "feat-cmux-next")
-        self.git("fetch", "--quiet", "origin")
+        # The base (repository and origin, before the hook installs) is the same for every test of a class's
+        # copy_sources: made once a process, then copied, since making it is most of a test's git work.
+        base = _BASE_FIXTURES.get(type(self).copy_sources)
+        if base is None:
+            git_fixture_env.init_repo(self.origin, "--bare", "--initial-branch=feat-cmux-next", env=self.env)
+            self.repo.mkdir()
+            self.git("init", "--quiet", "--initial-branch=feat-cmux-next")
+            self.git("remote", "add", "origin", str(self.origin))
+            self.copy_sources()
+            self.write(f"{PKG}/Package.swift", PACKAGE)
+            self.write(f"{PKG}/Sources/CmuxNextApp/CmuxNextApp.swift", APP)
+            self.write(f"{PKG}/Sources/CmuxNextKit/Old.swift", OLD)  # base debt: one try! already there
+            self.commit("base")
+            self.git("push", "--quiet", "--no-verify", "origin", "feat-cmux-next")
+            self.git("fetch", "--quiet", "origin")
+            base = tempfile.TemporaryDirectory(prefix="cmux-prepush-gate-base-")
+            for name in (self.repo.name, self.origin.name):
+                shutil.copytree(self.root / name, Path(base.name) / name, symlinks=True)
+            _BASE_FIXTURES[type(self).copy_sources] = base
+        else:
+            for name in (self.repo.name, self.origin.name):
+                shutil.copytree(Path(base.name) / name, self.root / name, symlinks=True)
+            self.git("remote", "set-url", "origin", str(self.origin))
+            self.git("fetch", "--quiet", "origin")
         installed = subprocess.run(["bash", INSTALLER], cwd=self.repo, env=self.env, text=True, capture_output=True)
         self.assertEqual(installed.returncode, 0, installed.stderr)
 
@@ -1072,6 +1091,35 @@ class PrePushGateTests(unittest.TestCase):
             self.assertEqual(self.remote_head(), before, refs)
             self.assertEqual(self.remote_head_of("refs/heads/doomed"), doomed, f"{refs}: the hook refused the delete too")
 
+    def test_a_machine_checkpoint_to_a_wip_side_ref_is_kept_not_judged(self):
+        # 2026-11-25..28: a lane VM's lane/sidebar-root-fix work stayed only on disk for 2 days (red wip-dirty,
+        # 263 NOW passes) because the cmux-next gate refused tools/wip_checkpoint.py's push of it to the
+        # lane/sidebar-root-fix-wip side ref, which never lands and runs no CI. Such a push passes; the commit that
+        # picks the work up is judged. Anything else that adds a try! is still refused.
+        self.kit("Fresh", NEW_WITH_TRY)
+        self.git("add", "-A")
+        self.git("commit", "--quiet", "--no-verify", "-m",
+                 "WIP: automatic checkpoint (sweep)\n\n[skip ci]: a machine checkpoint ref; it never lands.\n")
+        kept = self.push_ref("HEAD:refs/heads/lane/x-host-wip")
+        output = kept.stdout + kept.stderr
+        self.assertEqual(kept.returncode, 0, output)
+        self.assertIn("machine checkpoint", output)
+        self.assertNotIn("cmux-next-gate", output)
+        self.assertTrue(self.remote_has("refs/heads/lane/x-host-wip"))
+
+        # The same commit to a branch that lands, or judged on purpose: refused for its try!.
+        for ref, env in (("HEAD:refs/heads/lane/x", {}), ("HEAD:refs/heads/lane/y-wip", {"CMUX_PREPUSH_CHECKPOINT_PASS": "0"})):
+            refused = self.push_ref(ref, **env)
+            self.assertNotEqual(refused.returncode, 0, f"{ref}: {refused.stdout + refused.stderr}")
+            self.assertIn("try!", refused.stdout + refused.stderr, ref)
+
+        # A -wip ref whose commit is not the checkpoint's (no [skip ci], or another message): judged.
+        for message in ("WIP: automatic checkpoint (sweep)\n", "adds a try!\n\n[skip ci]\n"):
+            self.git("commit", "--quiet", "--no-verify", "--amend", "-m", message)
+            refused = self.push_ref("HEAD:refs/heads/lane/z-wip")
+            self.assertNotEqual(refused.returncode, 0, f"{message!r}: {refused.stdout + refused.stderr}")
+            self.assertFalse(self.remote_has("refs/heads/lane/z-wip"), message)
+
     def long_lived_branch(self, name, debt):
         """A long-lived integration branch NAME on the remote, three commits ahead of feat-cmux-next (its own merge
         train), the first carrying a try! in DEBT.swift (pushed past the hook); this clone fetches it."""
@@ -1793,6 +1841,33 @@ let package = Package(
 
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_push_with_an_unparsable_cargo_manifest_is_refused_even_with_a_skip_reason(self):
+        # #60612 (2026-11-27) merged a second `url.workspace = true` into cmux-mobile-link-ffi/Cargo.toml; cargo refused
+        # the manifest and every pull request's `plan (changed Cargo workspaces)` failed until #62073.
+        before = self.remote_head()
+        self.write("crates/ffi/Cargo.toml",
+                   '[package]\nname = "ffi"\n\n[dependencies]\nurl.workspace = true\nuuid.workspace = true\n'
+                   'url.workspace = true\n')
+        self.commit("duplicate dependency key")
+
+        result = self.push(CMUX_NEXT_CHECKS_SKIP_REASON="unrelated")
+
+        output = result.stdout + result.stderr
+        self.assertNotEqual(result.returncode, 0, output)
+        self.assertEqual(self.remote_head(), before, "the broken manifest must not reach origin")
+        self.assertIn("Cargo manifests parse (Cargo.toml)", output)
+        self.assertIn("crates/ffi/Cargo.toml: Cannot overwrite a value", output)
+
+    def test_push_with_a_parsable_cargo_manifest_passes_the_manifest_check(self):
+        self.write("crates/ffi/Cargo.toml",
+                   '[package]\nname = "ffi"\n\n[dependencies]\nurl.workspace = true\nuuid.workspace = true\n')
+        self.commit("one url key")
+
+        result = self.push()
+
+        output = result.stdout + result.stderr
+        self.assertNotIn("Cargo manifests parse (Cargo.toml)", output)
+
     def test_push_that_adds_conflict_markers_is_refused_even_with_a_skip_reason(self):
         # c779988d57d (2026-10-22) landed an unresolved merge in a test file; no scanner reads tests.
         before = self.remote_head()
@@ -2442,6 +2517,35 @@ pub fn reset(snapshot: &Snapshot) {
         self.assertIn(f"{self.MOVED_TO}:", output)
         self.assertIn("unwrap", output)
 
+    def move_old_to_the_app(self, extra=""):
+        """`git mv` Old.swift (its base try!) within the Kit module, plus EXTRA lines in its struct."""
+        moved = f"{PKG}/Sources/CmuxNextKit/Renamed.swift"
+        self.git("mv", f"{PKG}/Sources/CmuxNextKit/Old.swift", moved)
+        if extra:
+            self.write(moved, OLD.replace('    func name()', extra + '    func name()'))
+        self.commit("moves Old.swift to the app")
+        return moved
+
+    def test_a_renamed_file_keeps_its_existing_findings(self):
+        # 2026-11-27: a695910bf8bb moved SleepySceneView.swift with its two raw font sizes, and the ast-grep layer
+        # read them as new: the base run never scanned the old path, the head's keyed the new one.
+        self.move_old_to_the_app()
+
+        result = self.push()
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_a_renamed_file_that_adds_a_finding_is_refused(self):
+        moved = self.move_old_to_the_app('    let other = try! NSRegularExpression(pattern: "b+")\n')
+        before = self.remote_head()
+
+        result = self.push()
+
+        output = result.stdout + result.stderr
+        self.assertNotEqual(result.returncode, 0, output)
+        self.assertEqual(self.remote_head(), before, "the added try! must not reach origin")
+        self.assertIn(f"{moved}:", output)
+
     def move_the_scan_file(self, sites):
         """install_with_scan_sites(2), then SCAN `git mv`d to another crate with SITES lines and its row moved."""
         moved = "cmux-tui/crates/fixture-moved/src/scan.rs"
@@ -2590,6 +2694,22 @@ pub fn reset(snapshot: &Snapshot) {
         self.assertEqual(result.returncode, 0, output)
         self.assertNotIn("now has 0 process-scan line(s)", output)
 
+    def test_a_classic_ids_row_added_for_an_untouched_script_puts_the_script_in_the_trees(self):
+        # #62254: the state-roots scanner reads scripts/cmux-next too, but ratchet_row_files kept only CHANGED_SCOPES
+        # rows, so a row added for an untouched script left it out of both trees and read as "no longer has".
+        spec = importlib.util.spec_from_file_location("prepush_gate_row_scopes", SOURCE / GATE)
+        gate = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gate)
+        script = "scripts/cmux-next/harness/daemon.py"
+        self.write(script, 'p = os.path.join(home, "cmux", "harnesses")\n')
+        self.commit("base: a harness naming a Classic folder, no row")
+        self.write("scripts/cmux-next/classic-ids-baseline.tsv", f'{script}\tjoin(home, "cmux")\t1\tkeep\tharness\n')
+        self.commit("adds its row")
+
+        files = gate.ratchet_row_files(self.repo, "HEAD~1", "HEAD")
+
+        self.assertIn(script, files)
+
     def test_each_ratchet_baseline_shape_takes_only_lower_rows(self):
         spec = importlib.util.spec_from_file_location("prepush_gate_ratchet_rows", SOURCE / GATE)
         gate = importlib.util.module_from_spec(spec)
@@ -2610,6 +2730,49 @@ pub fn reset(snapshot: &Snapshot) {
             "raw-flock-baseline.tsv", "spawn-owner-baseline.tsv", "app-id-special-cases-baseline.tsv",
             "swift-type-scale-baseline.tsv", "focus-routes-baseline.tsv", "visible-only-baseline.tsv",
             "keychain-no-prompt-baseline.tsv", "classic-ids-baseline.tsv"})
+
+    def test_classic_ids_entry_files_are_rows_of_the_baseline(self):
+        # RFD 0212: a row lives in classic-ids-baseline.d/<path, / as %2F>.tsv. The installed copy's entry files fold
+        # into its baseline file before the lowering, and REV's entry files are REV's rows: a row moved from the frozen
+        # file into its entry file is the same row, and a deleted entry file deletes its rows.
+        spec = importlib.util.spec_from_file_location("prepush_gate_classic_entries", SOURCE / GATE)
+        gate = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gate)
+        name = "classic-ids-baseline.tsv"
+        self.write(f"scripts/cmux-next/{name}", "# header\n")
+        self.write("scripts/cmux-next/classic-ids-baseline.d/a.rs.tsv", "a.rs\t.config/cmux\t1\tmove\tx\n")
+        self.commit("pushed: a.rs's row in its entry file, b.rs's entry file deleted")
+        installed = self.root / "installed"
+        (installed / "classic-ids-baseline.d").mkdir(parents=True)
+        (installed / name).write_text("# header\na.rs\t.config/cmux\t1\tmove\tx\n")
+        (installed / "classic-ids-baseline.d" / "b.rs.tsv").write_text("b.rs\tjoin(\"cmux\")\t1\tmove\tx\n")
+
+        taken = gate.lower_ratchet_baselines(self.repo, "HEAD", installed)
+
+        self.assertEqual((installed / name).read_text(), "# header\na.rs\t.config/cmux\t1\tmove\tx\n")
+        self.assertFalse((installed / "classic-ids-baseline.d").exists())
+        self.assertEqual(taken, [f'{name}: b.rs join("cmux") 1 -> 0 (row deleted)'])
+
+    def test_a_classic_ids_entry_file_added_for_an_untouched_script_puts_it_in_the_trees(self):
+        spec = importlib.util.spec_from_file_location("prepush_gate_classic_entry_scopes", SOURCE / GATE)
+        gate = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gate)
+        script = "scripts/cmux-next/harness/daemon.py"
+        self.write(script, 'p = os.path.join(home, "cmux", "harnesses")\n')
+        self.commit("base: a harness naming a Classic folder, no row")
+        self.write("scripts/cmux-next/classic-ids-baseline.d/scripts%2Fcmux-next%2Fharness%2Fdaemon.py.tsv",
+                   f'{script}\tjoin(home, "cmux")\t1\tkeep\tharness\n')
+        self.commit("adds its entry file")
+
+        self.assertIn(script, gate.ratchet_row_files(self.repo, "HEAD~1", "HEAD"))
+
+    def test_the_frozen_classic_ids_baseline_never_grows(self):
+        # RFD 0212: every push that added a Classic read edited this one file (24 of the replay's PRs conflicted on
+        # it). A new row goes in its own file under classic-ids-baseline.d/; the frozen file only shrinks.
+        rows = [line for line in (SOURCE / "scripts/cmux-next/classic-ids-baseline.tsv").read_text().splitlines()
+                if line.strip() and not line.startswith("#")]
+        self.assertLessEqual(len(rows), CLASSIC_IDS_TSV_MAX_ROWS, "a new classic-ids row goes in its own file: "
+                             "scripts/cmux-next/classic-ids-baseline.d/<its path, / as %2F>.tsv")
 
     def test_classic_ids_baseline_takes_a_deleted_row(self):
         # A push that moves a Classic cache root and deletes its classic-ids row was refused as "no longer has ...:
@@ -3945,6 +4108,154 @@ class MergeUpstreamRunTests(unittest.TestCase):
         own = self.own_range(head=head, base=head)
         with unittest.mock.patch.object(self.gate, "gate", side_effect=AssertionError("judged an empty range")):
             self.assertEqual(self.gate.gate_own(self.repo, own, None, False), [])
+
+
+def _cargo_gate():
+    spec = importlib.util.spec_from_file_location("prepush_gate_cargo", SOURCE / "scripts/cmux-next/prepush-gate.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+# #60612 (2026-11-27) merged a second `url.workspace = true` into cmux-mobile-link-ffi/Cargo.toml: cargo refused it
+# and every pull request's `plan (changed Cargo workspaces)` failed. These call the check on git objects, no hooks.
+CARGO_GOOD = '[package]\nname = "ffi"\n\n[dependencies]\nurl.workspace = true\nuuid.workspace = true\n'
+CARGO_BAD = CARGO_GOOD + "url.workspace = true\n"
+
+
+class CargoManifestParseTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="cargo-manifest-parse-")
+        self.addCleanup(self.tmp.cleanup)
+        self.repo = Path(self.tmp.name)
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        self.env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_AUTHOR_NAME="F",
+                        GIT_AUTHOR_EMAIL="f@example.com", GIT_COMMITTER_NAME="F", GIT_COMMITTER_EMAIL="f@example.com")
+        self.git("init", "--quiet", "--initial-branch=base")
+        self.write("README.md", "x\n")
+        self.base = self.commit("base")
+
+    def git(self, *args):
+        return subprocess.run(["git", "-C", str(self.repo), *args], env=self.env, text=True,
+                              capture_output=True, check=True).stdout.strip()
+
+    def write(self, rel, text):
+        path = self.repo / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def commit(self, message):
+        self.git("add", "-A")
+        self.git("commit", "--quiet", "--no-verify", "-m", message)
+        return self.git("rev-parse", "HEAD")
+
+    def test_duplicate_key_is_refused(self):
+        self.write("crates/ffi/Cargo.toml", CARGO_BAD)
+        head = self.commit("bad")
+        found = _cargo_gate().cargo_manifest_problems(self.repo, self.base, head)
+        self.assertEqual(len(found), 1, found)
+        self.assertTrue(found[0].startswith("crates/ffi/Cargo.toml: Cannot overwrite a value"), found)
+
+    def test_parsable_manifest_passes(self):
+        self.write("crates/ffi/Cargo.toml", CARGO_GOOD)
+        head = self.commit("good")
+        self.assertEqual(_cargo_gate().cargo_manifest_problems(self.repo, self.base, head), [])
+
+    def test_broken_then_fixed_in_the_same_push_passes(self):
+        self.write("crates/ffi/Cargo.toml", CARGO_BAD)
+        self.commit("bad")
+        self.write("crates/ffi/Cargo.toml", CARGO_GOOD)
+        head = self.commit("fix")
+        self.assertEqual(_cargo_gate().cargo_manifest_problems(self.repo, self.base, head), [])
+
+    def test_unchanged_broken_manifest_is_not_read(self):
+        # Constant cost: only the manifests the range changes; old debt elsewhere is not this push's.
+        self.write("crates/ffi/Cargo.toml", CARGO_BAD)
+        start = self.commit("old debt")
+        self.write("src/lib.rs", "fn main() {}\n")
+        head = self.commit("unrelated")
+        self.assertEqual(_cargo_gate().cargo_manifest_problems(self.repo, start, head), [])
+
+    def test_restrict_limits_the_files(self):
+        self.write("crates/ffi/Cargo.toml", CARGO_BAD)
+        head = self.commit("bad")
+        self.assertEqual(_cargo_gate().cargo_manifest_problems(self.repo, self.base, head, restrict={"other/Cargo.toml"}), [])
+
+    def test_non_manifest_toml_is_not_read(self):
+        self.write("crates/ffi/NotCargo.toml", CARGO_BAD)
+        head = self.commit("other toml")
+        self.assertEqual(_cargo_gate().cargo_manifest_problems(self.repo, self.base, head), [])
+
+
+
+class GodFileWarningTests(unittest.TestCase):
+    """2026-11-28: Aziz's sidebar PRs (cmux#64304, cmux#64305) grew Swift files past the god-file budget; CI's full-ci
+    checks job named them after the tests ran, and the move commit cost another CI round (about 1 h 20 min each). The
+    hook now names such a file at the push, from git objects, and never refuses."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.gate = load_gate_tools()
+        cls.gate.load_push_range(SOURCE, SOURCE / "scripts/cmux-next")
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.repo = git_fixture_env.init_repo(Path(self.tmp.name) / "repo")
+
+    commit = MergeUpstreamRunTests.commit
+
+    def lines(self, n: int) -> str:
+        return "".join(f"let v{i} = {i}\n" for i in range(n))
+
+    def warn(self, base: str, head: str) -> tuple[list[str], str]:
+        own = sys.modules[self.gate.PUSH_RANGE_MODULE].OwnRange(head=head, base=base)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(err):
+            rows = self.gate.god_file_warning(self.repo, [own])
+        return rows, err.getvalue()
+
+    def test_a_swift_file_grown_past_its_budget_is_named_and_the_push_is_not_refused(self):
+        path = f"{PKG}/Sources/CmuxNextSidebar/SidebarListView.swift"
+        base = self.commit(path, self.lines(390))
+        head = self.commit(path, self.lines(547))
+        rows, said = self.warn(base, head)
+        self.assertEqual(len(rows), 1, said)
+        self.assertIn("SidebarListView.swift: 547 lines (390 -> 547; allowance 400, past CI's hard ceiling 480)", rows[0])
+        self.assertIn("never refuses", said)
+
+    def test_a_file_already_over_budget_that_the_push_shrinks_or_leaves_is_quiet(self):
+        path = f"{PKG}/Sources/CmuxNextSidebar/GroupHeaderRowView.swift"
+        base = self.commit(path, self.lines(855))
+        other = self.commit(f"{PKG}/Sources/CmuxNextSidebar/Other.swift", self.lines(10))
+        self.assertEqual(self.warn(base, other)[0], [])
+        head = self.commit(path, self.lines(830))
+        self.assertEqual(self.warn(base, head)[0], [])
+
+    def test_a_grown_over_budget_file_and_a_new_one_are_named_with_their_tier(self):
+        grown = f"{PKG}/Sources/CmuxNextSidebar/GroupHeaderRowView.swift"
+        base = self.commit(grown, self.lines(830))
+        self.commit(grown, self.lines(855))
+        head = self.commit(f"{PKG}/Tests/CmuxNextSidebarTests/BigTests.swift", self.lines(650))
+        rows, _ = self.warn(base, head)
+        self.assertEqual(len(rows), 2, rows)
+        self.assertIn("GroupHeaderRowView.swift: 855 lines (830 -> 855; allowance 400, past CI's hard ceiling 480)", " ".join(rows))
+        self.assertIn("BigTests.swift: 650 lines (new; allowance 600, ratchet debt on CI 720)", " ".join(rows))
+
+    def test_a_rust_file_reads_its_baseline_row_at_the_base(self):
+        path = "cmux-tui/crates/big/src/lib.rs"
+        self.commit("scripts/cmux-next/godfile-baseline.tsv", f"# header\nrust-file\t{path}\t1200\t50\n")
+        base = self.commit(path, "fn a() {}\n" * 1100)
+        within = self.commit(path, "fn a() {}\n" * 1150)
+        self.assertEqual(self.warn(base, within)[0], [], "under its baseline row: not a god file yet")
+        past = self.commit(path, "fn a() {}\n" * 1250)
+        rows, _ = self.warn(base, past)
+        self.assertEqual(rows, [f"{path}: 1250 lines (1100 -> 1250; allowance 1200, ratchet debt on CI 1400)"])
+
+    def test_other_paths_are_never_measured(self):
+        base = self.commit("scripts/other.swift", self.lines(10))
+        head = self.commit("scripts/other.swift", self.lines(900))
+        self.assertEqual(self.warn(base, head)[0], [])
 
 
 if __name__ == "__main__":

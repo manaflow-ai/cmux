@@ -5,7 +5,7 @@ use crate::config::ContextOverrides;
 fn inventory_preserves_harness_counts_and_marks_cmux_text_editable() {
     let mut meta: SessionMeta = serde_json::from_value(json!({"schema":"acpmux.session.v1","id":"s","name":"s","harness":"claude","cwd":"/repo","status":"idle","createdAt":0,"updatedAt":0})).unwrap();
     meta.context_breakdown = Some(
-        json!({"categories":[{"id":"system_prompt","name":"System prompt","tokens":20,"kind":"used"}],"totalTokens":20,"maxTokens":100}),
+        json!({"categories":[{"id":"system_prompt","name":"System prompt","tokens":20,"kind":"used"}],"totalTokens":20,"maxTokens":100}).into(),
     );
     let mut cfg = Config::default();
     cfg.context_overrides.user = Some("read concurrently".into());
@@ -20,11 +20,14 @@ fn inventory_preserves_harness_counts_and_marks_cmux_text_editable() {
 #[test]
 fn a_remote_viewer_gets_counts_but_no_local_paths_or_cmux_text() {
     let mut meta: SessionMeta = serde_json::from_value(json!({"schema":"acpmux.session.v1","id":"s","name":"s","harness":"claude","cwd":"/Users/me/repo","status":"idle","createdAt":0,"updatedAt":0})).unwrap();
-    meta.context_breakdown = Some(json!({
-        "categories":[{"id":"memory","name":"Memory files","tokens":30,"kind":"used"}],
-        "memoryFiles":[{"path":"/Users/me/.claude/CLAUDE.md","tokens":30}],
-        "totalTokens":30,"maxTokens":100
-    }));
+    meta.context_breakdown = Some(
+        json!({
+            "categories":[{"id":"memory","name":"Memory files","tokens":30,"kind":"used"}],
+            "memoryFiles":[{"path":"/Users/me/.claude/CLAUDE.md","tokens":30}],
+            "totalTokens":30,"maxTokens":100
+        })
+        .into(),
+    );
     let mut cfg = Config::default();
     cfg.context_overrides.user = Some("read concurrently".into());
     meta.cmux_context = Some(snapshot(&cfg, &meta.cwd));
@@ -48,7 +51,7 @@ fn inventory_keeps_snapshot_and_does_not_sum_overlapping_details() {
     meta.cmux_context = Some(snapshot(&cfg, &meta.cwd));
     cfg.context_overrides.set("project", Some(&meta.cwd), Some("future text".into())).unwrap();
     meta.context_breakdown = Some(
-        json!({"categories":[{"id":"skills","name":"Skills","tokens":10}],"skills":[{"name":"reading","tokens":10}],"totalTokens":10}),
+        json!({"categories":[{"id":"skills","name":"Skills","tokens":10}],"skills":[{"name":"reading","tokens":10}],"totalTokens":10}).into(),
     );
     let got = inventory(&meta, &cfg);
     assert_eq!(got.total_tokens, 10);
@@ -339,7 +342,8 @@ fn a_fork_keeps_the_rules_only_when_cut_after_the_turn_that_carried_them() {
 /// are" card turned 10 session-move matrix cells red (hq run 45953095553). The tags are the
 /// literals under `src/`, the `"cmux-X-context"` names (btw.rs, forum.rs), and every
 /// `…SOURCE: &str = "cmux-X"` part [`override_block`] wraps as `<cmux-X-context>`. A fake knows a
-/// tag when its code (not a comment) quotes it: in what it hides, or in `CONTEXT_TAGS_SEEN_AS_IS`.
+/// tag when its code (not a comment) quotes it or its `cmux-X` source: in what it hides
+/// (`GUIDANCE_SOURCES`, the prefetch check), or in `CONTEXT_TAGS_SEEN_AS_IS`.
 #[test]
 fn every_hidden_context_tag_is_one_each_fake_agent_hides_or_passes_through() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -386,7 +390,9 @@ fn every_hidden_context_tag_is_one_each_fake_agent_hides_or_passes_through() {
             .collect::<Vec<_>>()
             .join("\n");
         for (tag, file) in &emitted {
-            if !code.contains(&format!("\"{tag}\"")) {
+            // Hidden through GUIDANCE_SOURCES (`"cmux-X"`, sent as `<cmux-X-context>`), or quoted whole.
+            let source = tag.trim_start_matches('<').trim_end_matches("-context>");
+            if !code.contains(&format!("\"{tag}\"")) && !code.contains(&format!("\"{source}\"")) {
                 unknown.push(format!("{tag} (from {file}) in cmux-tui/crates/acpmux/tests/{fake}"));
             }
         }
@@ -397,4 +403,45 @@ fn every_hidden_context_tag_is_one_each_fake_agent_hides_or_passes_through() {
          the tag (its guidance tuple, and its contextSource) when fixtures must not see it, or add \
          it to CONTEXT_TAGS_SEEN_AS_IS when the agent reads it"
     );
+}
+
+/// The test fakes strip the hidden cmux blocks named on their `GUIDANCE_SOURCES` line; a
+/// source the product sends that a fake lacks reaches it as a user line and every
+/// session-move fixture stops matching (cmux#56653's `cmux-card`, fixed by cmux#60997). Each
+/// fake carries the list inline because probes check out one fake file alone and run it: a
+/// sibling data file crashed the stub at import and every throwaway-home start came back
+/// `acpmux refused the request`.
+#[test]
+fn the_fakes_strip_every_hidden_block_the_product_sends() {
+    let mut sent = RULE_SOURCES.to_vec();
+    sent.sort_unstable();
+    for (name, text) in [
+        ("fake_agent.py", include_str!("../tests/fake_agent.py")),
+        ("fake_claude.py", include_str!("../tests/fake_claude.py")),
+        ("fake_workflow_agent.py", include_str!("../tests/fake_workflow_agent.py")),
+    ] {
+        let line = text
+            .lines()
+            .find(|l| l.starts_with("GUIDANCE_SOURCES = "))
+            .unwrap_or_else(|| panic!("{name} has no GUIDANCE_SOURCES line"));
+        let mut listed: Vec<&str> = line.split('"').skip(1).step_by(2).collect();
+        listed.sort_unstable();
+        assert_eq!(listed, sent, "update {name}'s GUIDANCE_SOURCES to the product's RULE_SOURCES");
+    }
+}
+
+/// A fake runs from a lone copy: the fleet probes sparse-check-out `fake_agent.py` and
+/// nothing beside it, so no fake may read a sibling file at import.
+#[test]
+fn the_fakes_read_no_sibling_file() {
+    for (name, text) in [
+        ("fake_agent.py", include_str!("../tests/fake_agent.py")),
+        ("fake_claude.py", include_str!("../tests/fake_claude.py")),
+        ("fake_workflow_agent.py", include_str!("../tests/fake_workflow_agent.py")),
+    ] {
+        assert!(
+            !text.contains("os.path.dirname(os.path.abspath(__file__))"),
+            "{name} reads a file beside itself; probes run it alone"
+        );
+    }
 }

@@ -131,6 +131,14 @@ public struct CmuxRemoteComputerUsePolicy: Equatable, Sendable {
         self.cursorSpeed = cursorSpeed
     }
 
+    /// The person's settings: the policy, and the cursor animates while animations and the cursor's are on at a speed
+    /// other than off, at that speed's pace.
+    package init(settings snapshot: CmuxConfigSnapshot) {
+        let speed = snapshot.animationSpeed
+        let animates = snapshot.motionCategories.enabled && !snapshot.motionCategories.disabled.contains(.cursor) && speed != .off
+        self.init(policy: snapshot.computerUse.policyConfigJSON(), cursorAnimates: animates, cursorSpeed: speed.timeScale > 0 ? 1 / speed.timeScale : 1)
+    }
+
     /// The `computer-use-config` object: the PolicyConfig plus `cursorMotion` (the engine ignores
     /// keys it does not know; cmux Remote's worker reads it for the cursor).
     /// Decoded off the main actor.
@@ -191,10 +199,12 @@ extension CmuxRemoteService {
         return host
     }
 
-    /// Restarts the Computer Use worker (a new process reads new grants; grants and sessions stay).
+    /// Restarts the Computer Use worker (a new process reads new grants; grants and sessions stay):
+    /// cmux Remote's where the build embeds it, else the daemon's own (the Screen Sharing helper's
+    /// `__computer-use-worker`), which the daemon answers for the same `restart` call.
     public func restartComputerUse() async {
-        guard computerUse.embedded else { return }
         _ = try? await call("restart", .object(["worker": .string("computer-use")]))
+        guard computerUse.embedded else { return }
         _ = await computerUseStatus()
     }
 
