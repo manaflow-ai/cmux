@@ -471,6 +471,9 @@ impl Peer {
         let (host, url_port) = self.ssh_parts().ok_or_else(|| "not an ssh peer".to_owned())?;
         let to = tunnel_target(url_port, *self.remote_listen.lock_or_recover());
         let remote_port = to.port();
+        if let Some((carrier, stream, errors)) = self.direct_tunnel(to).await {
+            return Ok((Some(carrier), stream, remote_port, errors));
+        }
         if let Some((carrier, stream, errors)) = self.channel_tunnel(to).await {
             return Ok((carrier, stream, remote_port, errors));
         }
@@ -546,6 +549,14 @@ impl Peer {
         if url_port != SSH_PEER_PORT || self.stop.load(Ordering::SeqCst) {
             return None;
         }
+        if let Some(out) = self.ssh_direct_exec(LISTENER_COMMAND, self.timings.connect).await {
+            if !out.success && out.stdout.is_empty() {
+                return None;
+            }
+            let recorded = remote_listener_text(&out.stdout);
+            self.note_remote_listener(recorded);
+            return recorded.filter(|addr| addr.port() != tried);
+        }
         let mut command = self.ssh_command();
         command
             .args(read_listener_argv(&host, self.ssh_connect_secs()))
@@ -580,48 +591,7 @@ impl Peer {
         if let (Some(t), Some(p)) = (&self.token, &self.peer_token) {
             return Ok((t.clone(), Some(p.clone())));
         }
-        let mut command = self.ssh_command();
-        command
-            .args(read_config_argv(&host, self.ssh_connect_secs()))
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .kill_on_drop(true);
-        let login =
-            self.begin_ssh_login(&command).await.map_err(|e| format!("read remote config: {e}"))?;
-        let mut child = command.spawn().map_err(|e| format!("read remote config: {e}"))?;
-        let errors = ssh_errors::Capture::start(child.stderr.take());
-        if let Some(login) = login {
-            login.wait(self, &mut child).await.map_err(|e| format!("read remote config: {e}"))?;
-        }
-        let read = tokio::time::timeout(self.timings.connect, child.wait_with_output());
-        // A stop ends the read (its ssh is killed on drop), so no tunnel follows it.
-        let out = tokio::select! {
-            out = read => out,
-            _ = self.stop_signal.notified() => {
-                // Put the permit back for `run` and `serve`, which wait on it too.
-                self.stop_signal.notify_one();
-                return Err("peer stopped".to_owned());
-            }
-        };
-        let out = out
-            .map_err(|_| {
-                format!(
-                    "reading the remote config timed out after {}s",
-                    self.timings.connect.as_secs()
-                )
-            })?
-            .map_err(|e| format!("read remote config: {e}"))?;
-        // The read ends with the token `cat`, which fails when there is no
-        // token: only an empty answer is a failed ssh.
-        if out.stdout.is_empty() && !out.status.success() {
-            let reason = errors.finish().await;
-            self.note_ssh_failure(reason);
-            return Err(ssh_errors::describe(
-                format!("ssh to {host} failed ({})", out.status),
-                reason,
-            ));
-        }
+        let out = self.remote_read_config(&host).await?;
         let (config, peer) = split_remote_read(&out.stdout);
         self.note_remote_listener(remote_read_listener(&out.stdout));
         let peer = self.peer_token.clone().or(peer);
