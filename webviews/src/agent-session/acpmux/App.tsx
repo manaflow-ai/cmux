@@ -647,8 +647,7 @@ import {
 import { NewestSteerContext, SteerChatContext } from "./conversation/pendingSteerModel";
 import { CapacityWaitContext } from "./capacityWait";
 import { chatWaitsOn, WaitingOnContext } from "./conversation/waitingOn";
-import { LiveReconnectingContext, liveTurnLinkDown, type LiveReconnecting } from "./conversation/reconnectingLine";
-import { useLinkDownSaid } from "./afterDelay";
+import { LiveReconnectingContext, useLiveReconnectingLabel } from "./conversation/reconnectingLine";
 import { CloudAgentStartContext } from "./conversation/CloudAgentStartLine";
 import type { TranscriptView } from "./conversation/transcriptView";
 import { isWorkedFold, NO_FOLD_TOGGLES, viewFolds, type Folds } from "./conversation/viewFolds";
@@ -10341,19 +10340,21 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // When the pane is not live-attached to a chat drawing a running turn (e.g. a kept mid-turn tail
   // awaiting attach or a dropped Cloud link), show "Reconnecting…" past LINK_DOWN_SAID_MS (10 s)
   // instead of a stale "Waiting on the model" timer.
-  const liveLinkDown = liveTurnLinkDown({
-    cloudAsleep,
-    linkDown,
-    connection: clientSnapshot.connection,
-    sessionId: clientSnapshot.sessionId,
-    chatAttached: clientSnapshot.chatAttached,
-    isWorking: clientSnapshot.isWorking,
-    tailMidTurn: clientSnapshot.tailMidTurn,
-    daemonWaitingSince: clientSnapshot.daemonWaitingSince,
-    machineLink: paneMachineLink,
-  });
-  const liveLinkDownSaid = useLinkDownSaid(liveLinkDown, clientSnapshot.daemonWaitingSince);
-  const liveReconnecting: LiveReconnecting = liveLinkDownSaid ? machineName || true : undefined;
+  const liveReconnecting = useLiveReconnectingLabel(
+    {
+      cloudAsleep,
+      linkDown,
+      connection: clientSnapshot.connection,
+      sessionId: clientSnapshot.sessionId,
+      chatAttached: clientSnapshot.chatAttached,
+      isWorking: clientSnapshot.isWorking,
+      tailMidTurn: clientSnapshot.tailMidTurn,
+      daemonWaitingSince: clientSnapshot.daemonWaitingSince,
+      machineLink: paneMachineLink,
+      machineName,
+    },
+    t,
+  );
   // A suggested task's Options list this chat's machine and its agent's choices (offer/offerChoice.ts).
   const offerDefaultsValue = useMemo(
     () => offerDefaults(snapshot.summary, snapshot.catalog),

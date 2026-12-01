@@ -371,7 +371,7 @@ test("reconnecting replaces a stale Waiting on the model line and hides the fake
   const now = () => T0 + 120_000;
   act(() =>
     root!.render(
-      <LiveReconnectingContext.Provider value="cloud-chats-5">
+      <LiveReconnectingContext.Provider value="Reconnecting to cloud-chats-5…">
         <Thinking
           since={T0}
           now={now}
@@ -392,7 +392,7 @@ test("reconnecting replaces a stale Waiting on the model line and hides the fake
 
   act(() =>
     root!.render(
-      <LiveReconnectingContext.Provider value={true}>
+      <LiveReconnectingContext.Provider value="Reconnecting…">
         <Thinking since={T0} now={now} heardAt={T0} heardKey="h:1" turnTotal />
       </LiveReconnectingContext.Provider>,
     ),
@@ -404,7 +404,7 @@ test("reconnecting replaces a stale Waiting on the model line and hides the fake
   act(() =>
     root!.render(
       <WaitingOnContext.Provider value="permission">
-        <LiveReconnectingContext.Provider value="cloud-chats-5">
+        <LiveReconnectingContext.Provider value="Reconnecting to cloud-chats-5…">
           <Thinking since={T0} now={now} heardAt={T0} heardKey="h:1" turnTotal />
         </LiveReconnectingContext.Provider>
       </WaitingOnContext.Provider>,
@@ -417,7 +417,7 @@ test("reconnecting replaces a stale Waiting on the model line and hides the fake
   const row: AcpmuxRow = { id: "working", version: 1, at: T0, kind: "working", thinkingNow: true };
   act(() =>
     root!.render(
-      <LiveReconnectingContext.Provider value="cloud-chats-5">
+      <LiveReconnectingContext.Provider value="Reconnecting to cloud-chats-5…">
         <WorkingFor row={row} now={now} />
       </LiveReconnectingContext.Provider>,
     ),

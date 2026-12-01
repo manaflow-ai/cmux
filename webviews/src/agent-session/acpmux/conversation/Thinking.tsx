@@ -41,7 +41,7 @@ import { thinkingIndicatorSlot, type ThinkingIndicatorProps } from "../../../slo
 import { DefaultThinkingIndicator } from "../../../slots/thinkingIndicator/DefaultThinkingIndicator";
 import { formatDuration, spanDuration } from "./turns";
 import { WaitingOnContext } from "./waitingOn";
-import { LiveReconnectingContext, reconnectingLabel } from "./reconnectingLine";
+import { LiveReconnectingContext } from "./reconnectingLine";
 import { usePageNow as useTicking } from "../../../ui/pageClock";
 import { WorkingCountsContext, workingParts } from "./workingForModel";
 import { motionAllowed } from "../subagents/trayMotionModel";
@@ -862,7 +862,7 @@ function ThinkingLine({
       >
         <output className={`cv-thinking ${SHIMMER_CLASS}`}>
           <span className="cv-shimmer__row">
-            <LiveShimmer label={reconnectingLabel(t, reconnecting)} />
+            <LiveShimmer label={reconnecting} />
           </span>
         </output>
       </div>

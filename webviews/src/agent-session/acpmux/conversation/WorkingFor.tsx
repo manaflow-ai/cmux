@@ -29,7 +29,7 @@ import { useSubsessionInfo } from "../subagents/subsessions";
 import { WaitingOnContext } from "./waitingOn";
 import { WaitingWords } from "./WaitingWords";
 import { LiveShimmer } from "./LiveShimmer";
-import { LiveReconnectingContext, reconnectingLabel } from "./reconnectingLine";
+import { LiveReconnectingContext } from "./reconnectingLine";
 import { StatusVerb } from "./StatusVerb";
 import { workingParts, WorkingCountsContext } from "./workingForModel";
 import { clockSizerAcrossUnits } from "../../../ui/Typography";
@@ -95,7 +95,7 @@ export function WorkingFor({
       ) : reconnecting ? (
         <output className="cv-thinking is-shimmer cv-worked__label" data-reconnecting="">
           <span className="cv-shimmer__row">
-            <LiveShimmer label={reconnectingLabel(t, reconnecting)} />
+            <LiveShimmer label={reconnecting} />
           </span>
         </output>
       ) : doing || row.thinkingNow ? (
