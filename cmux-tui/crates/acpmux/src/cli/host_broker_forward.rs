@@ -342,6 +342,7 @@ fn bind(socket: &Path) -> Result<UnixListener> {
 const EARLY_BYTES: usize = 64 * 1024;
 /// How long a connection's first bytes are waited for before its pipe opens without them: a
 /// `lane-gh` call writes its request as soon as it connects.
+// timeout: past it the pipe opens without early bytes; the connection is still carried.
 const FIRST_BYTES_WAIT: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// Carry one client connection to the first owner whose pipe opens (module docs).
@@ -421,6 +422,6 @@ pub(crate) async fn open_pipe(owner: &str, daemon: &Path, early: &[u8]) -> Resul
     Ok(stream)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "host_broker_forward_tests.rs"]
 mod tests;

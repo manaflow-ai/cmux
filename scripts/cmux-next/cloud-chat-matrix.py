@@ -33,6 +33,14 @@ cloud-chat-proof.py does it, for CI) or already running and signed in (`--cli`, 
 At most `--parallel` machines (default 3) exist at once; each cell kills the machine it made, and the
 run kills any machine still named after it at the end.
 
+`--model-stub`: no real model is asked (Leo, 2026-11-30: "id rather we just remove all the true calls to models cuz
+we've basically got a handle on what kinds of tools and folders they expect at this point"). Each cell makes its
+machine first (`cloud new-machine` with the cell's title, which its start-chat then takes), starts the shared model
+stub on it (proof_model_stub.py, as cloud-chat-proof.py --model-stub) scripted with the turn the cell's prompt asks
+(stub_cell_script), and the logins are made up: Claude's cached and connected as --cache-claude-login does, Codex's
+imported as a chatgpt-plan connection (codex_chatgpt_import.py). After the reply the stub's log must show every
+model request carrying that login (`model stub route` in the verdict).
+
     python3 -I scripts/cmux-next/cloud-chat-matrix.py --cli "/Applications/cmux NIGHTLY.app/Contents/Resources/bin/cmux" \\
         --out /tmp/matrix --only small-repo,secrets
 """
@@ -41,6 +49,7 @@ from __future__ import annotations
 import argparse
 import base64
 import concurrent.futures
+import datetime
 import hashlib
 import json
 import os
@@ -59,6 +68,25 @@ from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never s
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import claude_login_cache  # noqa: E402
+import codex_chatgpt_import  # noqa: E402
+import proof_model_stub  # noqa: E402
+
+
+# A shipped build refuses `cmux app call` (app.call_debug_only): its sign-in is read from `cloud list-machines`,
+# as cloud-chat-proof.py does (run 45882299909 waited 300 s on `auth.status` from NIGHTLY and failed).
+SHIPPED_APP_IDS = {"com.cmuxterm.app.nightly"}
+
+
+def shipped_app(app: str | None) -> bool:
+    """Whether --app is a shipped build (its bundle id), whose socket takes no `app call`."""
+    if not app:
+        return False
+    try:
+        import plistlib
+        with open(Path(app) / "Contents/Info.plist", "rb") as handle:
+            return plistlib.load(handle).get("CFBundleIdentifier") in SHIPPED_APP_IDS
+    except (OSError, ValueError):
+        return False
 from app_launch_env import launch_env  # noqa: E402
 
 AGENTS = ("claude", "codex")
@@ -136,6 +164,9 @@ def parse_args(argv=None):
     parser.add_argument("--cache-claude-login", action="store_true",
                         help="with --app: store CLAUDE_CODE_OAUTH_TOKEN (environment only) as the signed-in account's "
                              "cached Claude login for this run (claude_login_cache.py); removed when the run ends")
+    parser.add_argument("--model-stub", action="store_true",
+                        help="with --app: every cell's agent talks to the shared model stub on its machine with a "
+                             "made-up login (proof_model_stub.py); no real model and no real login")
     parser.add_argument("--agents", default="claude", help=f"comma list of {','.join(AGENTS)}")
     parser.add_argument("--only", default="", help="comma list of workspace cells (default: all)")
     parser.add_argument("--projection-kinds", action="store_true",
@@ -164,7 +195,9 @@ def parse_args(argv=None):
     if args.cache_claude_login and not args.app:
         # Never on --cli: a person's own app keeps their own login.
         parser.error("--cache-claude-login works only with --app, the app this run launches")
-    if args.cache_claude_login and not claude_login_cache.valid(claude_login_cache.token_from(os.environ)):
+    if args.model_stub and not args.app:
+        parser.error("--model-stub works only with --app, the app this run launches")
+    if args.cache_claude_login and not args.model_stub and not claude_login_cache.valid(claude_login_cache.token_from(os.environ)):
         parser.error(f"--cache-claude-login needs {claude_login_cache.TOKEN_ENV} set to a `claude setup-token` login")
     # The Cloud backend holds a script's creates and kills for approval, at most 5 pending per
     # install (approval-gate.ts MAX_PENDING_PER_IDENTITY): 2 cells at once leave room for their kills.
@@ -561,9 +594,12 @@ def launch_argv(app: str, socket: str, credentials_file: str | None, backend: st
     does. The socket goes only as CMUX_NEXT_SOCKET_PATH: CMUX_SOCKET_PATH marks another cmux, and the app
     then strips the CMUX_NEXT_* knobs, this socket included, so it never answered on it (CI run 42833136507).
     CMUX_NEXT_CONFIG_FILE keeps every setting the run reads or writes out of the shared
-    ~/.config/cmux/cmux-next.json that the person's other apps read."""
+    ~/.config/cmux-next/cmux-next.json that the person's other apps read."""
     argv = ["/usr/bin/open", "-W", "-g", "-n", "--env", f"CMUX_NEXT_SOCKET_PATH={socket}",
-            "--env", f"CMUX_NEXT_CONFIG_FILE={config}"]
+            "--env", f"CMUX_NEXT_CONFIG_FILE={config}",
+            # A NIGHTLY's SingleInstanceGuard otherwise hands off to the copy already running and exits
+            # before binding the socket (proof run 45821171663).
+            "--env", "CMUX_NEXT_ALLOW_SECOND_INSTANCE=1"]
     if credentials_file:
         argv += ["--env", f"CMUX_AUTH_CREDENTIALS_FILE={Path(credentials_file).resolve()}",
                  "--env", "CMUX_DEV_AUTH_PROFILE=agent", "--env", "CMUX_DEV_AUTH_REPLACE_SESSION=1"]
@@ -580,6 +616,51 @@ def start_login(agent: str, login: str) -> list[str]:
     # `cmux cloud start-chat` has no --login any more (a machine's agents reach models through the Cloud model route;
     # run 45643863592 died on `unexpected argument "--login"`), so no value is passed on.
     return []
+
+
+def stub_cell_script(agent: str, *, ask_word: bool, projection: bool, form: str) -> dict:
+    """The turn a real agent makes for a cell's prompt, as model-stub steps. The prompt forbids a shell command (a
+    shell call waits on a permission headless), so Claude reads the word with Grep, a read-only tool no policy asks
+    about; Codex reads it with its shell, as cloud-chat-proof.py's stub turn does. A copy without the word file leaves
+    the word out of the reply, and the cell's word check fails on it. A projection cell's moves (delete, rename) have
+    no file tool, so its edits are one shell call before the reply."""
+    word = "{{result.%d~(w[0-9a-f]{10})}}"
+    steps: list[dict] = []
+    if ask_word or projection:
+        if agent == "claude":
+            steps.append({"tool": {"name": "Grep", "input": {"pattern": "w[0-9a-f]+", "path": WORD_FILE,
+                                                             "output_mode": "content"}}})
+        else:
+            steps.append({"shell": f"cat {WORD_FILE}"})
+    if projection:
+        steps.append({"shell": "printf 'after\\n' > projection-edit.txt && rm projection-delete.txt && "
+                               "mv projection-rename-old.txt projection-rename-new.txt && "
+                               "printf 'created\\n' > projection-created.txt && "
+                               "mv CaseOnly.txt caseonly.tmp && mv caseonly.tmp caseonly.txt && echo done"})
+    reply = form.split(" ")[0]
+    if ask_word or projection:
+        reply += " word=" + word % 0
+    steps.append({"text": reply})
+    return {"version": 1, "steps": steps}
+
+
+def titled_rows(machines: list, title: str) -> list[dict]:
+    """The rows of MACHINES titled TITLE that have an id, the agent machine first (the one made first).
+    A chat's work machine (cmux-platform CloudDO.startWorkMachine) is made after its agent machine with
+    the same create params, so it has the same title; only the agent machine's delete takes the other
+    with it (CloudDO.afterOp). Rows with no creation time keep their order, after the dated ones."""
+    def made(row: dict) -> float:
+        value = row.get("createdAt", row.get("created_at"))
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return value * 1000 if value < 1e11 else value
+        if isinstance(value, str):
+            try:
+                return datetime.datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp() * 1000
+            except ValueError:
+                pass
+        return float("inf")
+    rows = [row for row in machines or [] if isinstance(row, dict) and row.get("title") == title and row.get("machine_id")]
+    return sorted(rows, key=made)
 
 
 def list_unread(message: str) -> bool:
@@ -608,8 +689,21 @@ class Matrix:
         self.cli = args.cli or str(Path(args.app) / "Contents/Resources/bin/cmux")
         self.env = dict(os.environ)
         # The token goes to `cloud secret set` on stdin only; no CLI call inherits it.
-        self.claude_token = claude_login_cache.token_from(self.env) if args.cache_claude_login else ""
+        # The first login of the pool whose account still has quota (claude_login_cache.pick), once per run.
+        self.claude_token, self.claude_rotation = (
+            (proof_model_stub.claude_login(), ["made-up login for the model stub"]) if args.model_stub
+            else claude_login_cache.pick(self.env) if args.cache_claude_login else ("", []))
+        # Every slot spent: the first login still, as before the pool, so its cells fail with the limit words.
+        self.claude_token = self.claude_token or (claude_login_cache.token_from(self.env) if args.cache_claude_login else "")
+        if args.cache_claude_login:
+            print("claude login: " + ("; ".join(self.claude_rotation) or "no candidate"), flush=True)
         self.env.pop(claude_login_cache.TOKEN_ENV, None)
+        self.env.pop(claude_login_cache.POOL_ENV, None)
+        self.env.pop(claude_login_cache.JOURNEY_TOKEN_ENV, None)
+        # --model-stub: a made-up Codex sign-in, imported as a chatgpt-plan connection before the launch.
+        self.codex_login = proof_model_stub.codex_login() if args.model_stub else ""
+        self.codex_import = None
+        self.stub_nonce = random.token_hex(6)
         self.cached_logins: list[str] = []
         # The Claude connections this run added (claude_login_cache.connect), removed with the logins.
         self.added_connections: list[dict] = []
@@ -698,9 +792,18 @@ class Matrix:
     def launch(self) -> str:
         """Launch --app signed in (as cloud-chat-proof.py), or check --cli's app is signed in."""
         args = self.args
+        if args.app and args.model_stub and "codex" in args.agents.split(","):
+            # A Codex chat starts only on a Cloud-serving Codex connection (cloud-chat-proof.py does the same).
+            self.codex_import = codex_chatgpt_import.Import()
+            imported = self.codex_import.prepare(Path(args.app).resolve(), self.codex_login)
+            if imported.get("error"):
+                return f"import codex chatgpt connection: {imported.get('error_code')}: {clean(imported['error'], 300)}"
+            self.env["ACPMUX_HOME"] = imported["home"]
         if args.app:
             launch = launch_argv(args.app, self.env["CMUX_NEXT_SOCKET_PATH"], args.credentials_file,
                                  args.cloud_backend, str(self.config))
+            if self.env.get("ACPMUX_HOME"):
+                launch[launch.index("--args") - 1:launch.index("--args") - 1] = ["--env", f"ACPMUX_HOME={self.env['ACPMUX_HOME']}"]
             self.launcher = subprocess.Popen(launch, env=launch_env(self.env), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         # As cloud-chat-proof.py waits: the launched app answers `app identify`, then `auth.status` says it
         # is signed in on the selected backend (the first CI run read `cloud list-machines` too early and
@@ -711,6 +814,7 @@ class Matrix:
             steps.append(("app identify", ("app", "identify", "--json"), 240,
                           lambda v: bool(v.get("pid")) and v.get("app_bundle_path") == app_path))
             origin = (args.expected_api_origin or "").rstrip("/")
+        if args.app and not shipped_app(args.app):
             steps.append(("auth.status", ("app", "call", "auth.status", "--json"), 300,
                           lambda v: v.get("signed_in") is True and v.get("cloud_environment") == args.cloud_backend
                           and str(v.get("backend", "")).rstrip("/") == origin))
@@ -723,12 +827,17 @@ class Matrix:
                 code, out, err = self.cmux(*words, timeout=30)
                 value = self.parsed(out) if code == 0 else {}
                 if code == 0 and ready(value):
-                    status = value if name == "auth.status" else status
+                    if name == "auth.status":
+                        status = value
+                    elif name == "cloud list-machines" and not status:
+                        # A shipped app's own sign-in ({signed_in, user_id, team_id}: CloudHandlers.listAccount)
+                        # names the user and team the login cache is scoped to, as `auth.status` does.
+                        status = value.get("account") if isinstance(value.get("account"), dict) else {}
                     break
                 last = clean(self.error(out, err).get("message") or err or json.dumps(
                     {k: value.get(k) for k in ("signed_in", "backend", "cloud_environment", "loaded") if k in value}), 300)
                 if time.monotonic() >= deadline:
-                    if name == "cloud list-machines":
+                    if name == "cloud list-machines" and not shipped_app(args.app):
                         last += self.list_why()
                     return f"the app is not ready: {name} after {limit} s ({last})"
                 time.sleep(3)
@@ -779,6 +888,10 @@ class Matrix:
             except subprocess.TimeoutExpired:
                 pass
             self.launcher = None
+        if self.codex_import is not None:
+            for left in self.codex_import.clear():
+                print(f"codex import NOT cleared: {left}", file=sys.stderr, flush=True)
+            self.codex_import = None
         if self.config_dir is not None:
             shutil.rmtree(self.config_dir, ignore_errors=True)
             self.config_dir = None
@@ -822,11 +935,12 @@ class Matrix:
                 return True
         return False
 
-    def machine_titled(self, title: str) -> str | None:
+    def machines_titled(self, title: str) -> list[str]:
+        """Every listed machine titled TITLE, the agent machine first (titled_rows): a chat's work machine has
+        its agent machine's title, so the first alone could leave the agent machine running."""
         code, out, _ = self.cmux("cloud", "list-machines", "--json", timeout=60)
         rows = (self.parsed(out).get("machines") or []) if code == 0 else []
-        return next((row.get("machine_id") for row in rows
-                     if isinstance(row, dict) and row.get("title") == title and row.get("machine_id")), None)
+        return [row["machine_id"] for row in titled_rows(rows, title)]
 
     def sweep(self) -> list[str]:
         """Kill every machine still named after this run; answer the ones that would not go."""
@@ -868,6 +982,54 @@ class Matrix:
                 continue
         return {}, clean(answer.get("stderr") or "no JSON from the machine")
 
+    def stub_machine(self, title: str, agent: str, turn: dict) -> tuple[str | None, str]:
+        """--model-stub: make the cell's machine (titled as its start-chat names it, so the start takes it), wait
+        until it runs, and start the model stub on it scripted with TURN. (machine id or None, problem or "")."""
+        code, out, err = self.cmux("cloud", "new-machine", "--name", title, "--json", timeout=180)
+        machine = (self.parsed(out) if code == 0 else {}).get("machine_id") \
+            or (self.error(out, err).get("details") or {}).get("machine_id")
+        deadline = time.monotonic() + 600
+        while not machine and time.monotonic() < deadline and not self.stopping.is_set():
+            time.sleep(10)
+            machine = next(iter(self.machines_titled(title)), None)
+        if not machine:
+            return None, f"new-machine: {clean(self.error(out, err).get('message') or err or out, 300)}"
+        with self.lock:
+            self.machines.add(machine)
+        deadline = time.monotonic() + 900
+        while True:
+            code, out, _ = self.cmux("cloud", "machine-status", "--target", f"machine:{machine}", "--json", timeout=60)
+            value = self.parsed(out) if code == 0 else {}
+            status = str((value.get("machine") or value.get("fields") or value).get("status") or "")
+            if status == "running":
+                break
+            if time.monotonic() >= deadline or self.stopping.is_set():
+                return machine, f"the machine never reached running (last: {status or 'unknown'})"
+            time.sleep(10)
+        install = proof_model_stub.install_command(agent == "claude", self.stub_nonce, turn)
+        said, problem = "", ""
+        deadline = time.monotonic() + 120
+        while time.monotonic() < deadline and not self.stopping.is_set():
+            code, out, err = self.cmux("cloud", "exec", "--target", f"machine:{machine}", "--command", install,
+                                       "--json", timeout=120)
+            said = str(self.parsed(out).get("stdout") or "") if code == 0 else ""
+            if "stub-ready" in said:
+                return machine, ""
+            problem = clean(said[-300:] or self.error(out, err).get("message") or err, 300)
+            time.sleep(10)
+        return machine, f"the model stub did not start: {problem}"
+
+    def stub_route(self, machine: str, agent: str) -> dict:
+        """The stub log's answer (proof_model_stub.verdict): every model turn carried the made-up login."""
+        code, out, err = self.cmux("cloud", "exec", "--target", f"machine:{machine}", "--command",
+                                   proof_model_stub.LOG_COMMAND, "--json", timeout=120)
+        log = str(self.parsed(out).get("stdout") or "") if code == 0 else ""
+        want = proof_model_stub.bearer(agent == "claude", self.claude_token if agent == "claude" else self.codex_login)
+        ok, cause, summary = proof_model_stub.verdict(log, want)
+        if code != 0:
+            ok, cause = False, f"could not read the stub log: {clean(self.error(out, err).get('message') or err, 200)}"
+        return {"ok": ok, "verdict": cause, **summary}
+
     def run_cell(self, name: str, agent: str, folder: Path | None, note: str, *, word: str, canary: str,
                  read_only: bool) -> dict:
         cell = {"workspace": name, "agent": agent, "result": "", "notes": []}
@@ -905,6 +1067,14 @@ class Matrix:
             form = "MATRIX_OK" + ("" if not ask_word else " word=<the word>")
             prompt = (f"This is an automated check of the folder this chat started in. Do not run any shell command."
                       f"{ask_word} Reply on one line in exactly this form and nothing else: {form}")
+        if self.args.model_stub:
+            turn = stub_cell_script(agent, ask_word=bool(ask_word), projection=projection and not read_only, form=form)
+            stub_at, problem = self.stub_machine(title, agent, turn)
+            if problem:
+                cell["model_stub"] = {"ok": False, "verdict": problem}
+                cell["machine_killed"] = self.kill(stub_at) if stub_at else None
+                cell["result"] = f"fail: model stub: {problem}"
+                return cell
         chat_started = time.monotonic()
         deadline = chat_started + self.args.timeout
         while True:
@@ -935,11 +1105,12 @@ class Matrix:
             # that misses it would leave the machine running.
             named = re.search(r"\b(vm_[0-9a-f]{8,64})\b", f"{failure.get('message', '')} {err} {out}")
             machine = named.group(1) if named else None
-        if not machine and code != 0:
-            machine = self.machine_titled(title)
+        titled = self.machines_titled(title) if not machine and code != 0 else []
+        machine = machine or next(iter(titled), None)
         if machine:
             with self.lock:
                 self.machines.add(machine)
+                self.machines.update(titled)
         cell["start_exit"] = code
         if code != 0:
             cell["start_error"] = clean(f"{failure.get('code', '')}: {failure.get('message', '')}".strip(": ")
@@ -1042,6 +1213,8 @@ class Matrix:
                 cell["remote_git"] = got_git or {"error": problem}
                 cell["git_match"] = bool(got_git) and got_git.get("head") == cell["local_git"]["head"] and \
                     got_git.get("status_sha256") == cell["local_git"]["status_sha256"]
+        if self.args.model_stub and machine:
+            cell["model_stub"] = self.stub_route(machine, agent)
         cell["machine_killed"] = self.kill(machine) if machine else None
         cell["result"] = verdict(cell, canary)
         return cell
@@ -1207,6 +1380,9 @@ def verdict(cell: dict, canary: str) -> str:
         problems.append("projection actions")
     if cell.get("machine_killed") is False:
         problems.append("machine not killed")
+    stub = cell.get("model_stub")
+    if isinstance(stub, dict) and not stub.get("ok"):
+        problems.append(f"model stub route ({stub.get('verdict')})")
     return "pass" if not problems else "fail: " + ", ".join(problems)
 
 
