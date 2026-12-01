@@ -287,7 +287,16 @@ checkout() {
   fi
   # The tip by name (`origin/$branch`) is fetched first: the clone's last copy of it resolved without a fetch, so a
   # pair at "the tip" was built at whatever the tip was days ago (aws-m4pro-7, 2026-12-01: 6470c206, before --hold).
-  if [[ "$ref" == "origin/$branch" ]]; then git -C "$src" fetch --no-recurse-submodules -q origin "$branch" || true; fi
+  if [[ "$ref" == "origin/$branch" ]]; then
+    git -C "$src" fetch --no-recurse-submodules -q origin "$branch" || true
+    # A host mirror that stopped fetching still answers with its old tip (cmux11s-mac-mini, 2026-12-01: its LAN source
+    # was down from 14:40Z, and its pair rebuilt a tip that no longer compiled): when GitHub's tip differs, from GitHub.
+    local gh_tip
+    gh_tip="$(GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 ls-remote "$repo_url" "refs/heads/$branch" 2>/dev/null | cut -f1)" || gh_tip=""
+    if [[ -n "$gh_tip" && "$gh_tip" != "$(git -C "$src" rev-parse -q --verify "origin/$branch" 2>/dev/null)" ]]; then
+      GIT_TERMINAL_PROMPT=0 git -C "$src" fetch --no-recurse-submodules -q "$repo_url" "+refs/heads/$branch:refs/remotes/origin/$branch" || true
+    fi
+  fi
   if ! sha="$(git -C "$src" rev-parse -q --verify "$ref^{commit}" 2>/dev/null)"; then
     git -C "$src" fetch --no-recurse-submodules -q origin "$branch" "$ref" 2>/dev/null || git -C "$src" fetch --no-recurse-submodules -q origin "$branch" || true
     # A head the mirror has not fetched yet (a fresh push) comes from GitHub by URL.

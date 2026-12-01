@@ -136,5 +136,16 @@ class BrokenTip(unittest.TestCase):
             self.assertIn(needle, hold)
 
 
+class StaleMirror(unittest.TestCase):
+    """host.sh checkout: a host mirror that stopped fetching does not pin a pair to its old tip."""
+
+    def test_the_tip_comes_from_github_when_the_mirror_lags(self):
+        text = (ROOT / "scripts" / "ios-live" / "host.sh").read_text()
+        body = text[text.index("checkout() {"):]
+        body = body[:body.index("\n}\n")]
+        self.assertIn('ls-remote "$repo_url" "refs/heads/$branch"', body)
+        self.assertIn('fetch --no-recurse-submodules -q "$repo_url" "+refs/heads/$branch:refs/remotes/origin/$branch"', body)
+
+
 if __name__ == "__main__":
     sys.exit(unittest.main())
