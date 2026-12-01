@@ -587,6 +587,13 @@ try {
           console.log(
             `  ${name}: page ${index} crashed while ${doing} (renderers' PSS last read ${lastPss.toFixed(0)} MB)`,
           );
+          // A CDP call to a crashed page never returns: fixed-wait 60 s for the launch to report it, then fail the
+          // bench (fleet job 95404bc33cb864bbb461b10a hung 50 min in HEAP_SNAPSHOT after its renderer died).
+          if (crashed.length === 1)
+            setTimeout(() => {
+              console.error(`${name}: ${crashReason()}; the launch hung after it`);
+              process.exit(1);
+            }, 60_000).unref();
         });
         // A resource or socket that failed names its URL (a console 404 line does not).
         page.on("response", (response) => {
