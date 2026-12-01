@@ -636,6 +636,21 @@ def read_gate_log(handle) -> str:
         handle.close()
 
 
+def open_gate_log(path: Path):
+    """An open w+ handle for a gate's log at PATH, or a message (str) saying why none could be opened. The log folder
+    is made again first: a sweep can remove gate-logs/ between one gate and the next in its lane (run 46535905824),
+    and opening by path then raised FileNotFoundError and ended the harness before it judged any code. Without the
+    folder, an unnamed temp file still captures the gate's output; with neither, the caller reports the gate failed."""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return path.open("w+", encoding="utf-8", errors="replace")
+    except OSError as error:
+        try:
+            return tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace")
+        except OSError as fallback:
+            return f"(gate log could not be opened: {error}; temp file: {fallback})\n"
+
+
 def run_gate_batch(lanes: list[list[tuple[str, list[str]]]], repo: Path, deadline: float | None,
                    log_dir: Path) -> dict[str, tuple[int | None, float, str, float | None]]:
     """Run gate lanes side by side, each lane's gates in order, stopping all remaining groups at the shared deadline.
@@ -647,18 +662,28 @@ def run_gate_batch(lanes: list[list[tuple[str, list[str]]]], repo: Path, deadlin
     pending = [list(lane) for lane in lanes if lane]
     if not pending:
         return {}
-    log_dir.mkdir(parents=True, exist_ok=True)
     active: dict[str, tuple[subprocess.Popen, object, float, Path, list[tuple[str, list[str]]]]] = {}
     results: dict[str, tuple[int | None, float, str, float | None]] = {}
 
     def start(lane: list[tuple[str, list[str]]]) -> None:
-        name, argv = lane.pop(0)
-        slug = re.sub(r"[^A-Za-z0-9._-]+", "-", name).strip("-").lower() or "gate"
-        path = log_dir / f"{slug}.log"
-        handle = path.open("w+", encoding="utf-8", errors="replace")
-        process = subprocess.Popen(timed_gate_argv(niced_gate_argv(name, argv)), cwd=repo, start_new_session=True, stdout=handle,
-                                   stderr=subprocess.STDOUT, text=True)
-        active[name] = (process, handle, time.monotonic(), path, lane)
+        """Start LANE's next gate. A gate that cannot start (its log cannot be opened, or Popen fails) is that
+        gate's own failure, and the lane goes on to its next gate: the batch never raises on one gate's setup."""
+        while lane:
+            name, argv = lane.pop(0)
+            slug = re.sub(r"[^A-Za-z0-9._-]+", "-", name).strip("-").lower() or "gate"
+            path = log_dir / f"{slug}.log"
+            handle = open_gate_log(path)
+            if isinstance(handle, str):
+                results[name] = (127, 0.0, handle, None)
+                continue
+            try:
+                process = subprocess.Popen(timed_gate_argv(niced_gate_argv(name, argv)), cwd=repo,
+                                           start_new_session=True, stdout=handle, stderr=subprocess.STDOUT, text=True)
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                results[name] = (127, 0.0, read_gate_log(handle) + f"(gate could not start: {error})\n", None)
+                continue
+            active[name] = (process, handle, time.monotonic(), path, lane)
+            return
 
     for lane in pending:
         start(lane)
