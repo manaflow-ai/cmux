@@ -177,6 +177,9 @@ matches the label's literal text; `<x>` matches an interpolation). Its owner row
   `cmux.cloud.machine-io.stdin` (one Worker machine exec or file call's request into the bundled cmux's stdin,
   one thread per call: its pipe write blocks only it; it ends when the child has read the request or closed its
   stdin, and a kill at the call's deadline or a cancel closes it, so it never outlives the child; CloudMachineIO),
+  `cmux.cloud.machine-io.stdout` (the same call's answer from the child's stdout pipe, one thread per call: it
+  blocks only on that read and appends to a lock-guarded buffer, so no file is made per call; it ends at EOF, when
+  the child exits or is killed, and the call waits for it at most 5 s, so it never outlives the child; CloudMachineIO),
   `com.cmuxterm.next.remote-fetch`, `cmux.remote-view.render`, `cmux.remote-view.rd-transport`,
   `cmux.remote-view.decode` (one remote view's decode pipeline actor, user-interactive, serial: it blocks only on
   a synchronous VideoToolbox decode of one access unit, a few ms; the transport's stream to it is bounded

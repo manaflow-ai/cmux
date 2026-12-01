@@ -212,7 +212,7 @@ private final class PipeAnswer: Sendable {
     /// Waits for EOF (bounded: a grandchild holding the pipe open cannot hang the call), then the bytes read.
     func contents() -> Data {
         // concurrency-allow: bounded wait on the BackgroundWork files lane (run)
-        _ = done.wait(timeout: .now() + 5)
+        done.blockingWait(timeout: .now() + 5)
         return data.withLock { $0 }
     }
 }
