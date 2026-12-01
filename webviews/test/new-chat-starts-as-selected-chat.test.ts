@@ -128,7 +128,10 @@ test("a Cloud chat makes the next new chat a Cloud chat on its agent, model, lev
   expect(newChatModeFor("cloud", "codex")).toBe("full-access");
   expect(newChatModeFor("local", "codex")).toBeUndefined();
   expect(lastNewChatPlace()).toEqual({ kind: "cloud" });
-  expect(sent).toEqual([{ agent: "codex", model: "gpt-6.2-sol", effort: "high", exact: true, place: "cloud" }]);
+  expect(sent).toEqual([
+    { agent: "codex", model: "gpt-6.2-sol", effort: "high", exact: true, place: "cloud" },
+    { newChatMode: { bucket: "cloud", harness: "codex", mode: "full-access" } },
+  ]);
   // This Mac's own last pick stays: Cloud and This Mac keep their own buckets.
   expect(lastPick(FOLDER)).toEqual({ harness: "claude", model: "claude-opus-5-5" });
 });

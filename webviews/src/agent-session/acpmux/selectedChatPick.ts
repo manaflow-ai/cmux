@@ -17,7 +17,7 @@ import { isDefaultChoice } from "./defaultChoice";
 import { type PickedPlace, lastNewChatPlace, rememberNewChatPlace } from "./lastNewChatPlace";
 import { DEFAULT_PICK_MODEL, type LastPick, isLastPick, lastPick, rememberPick } from "./lastPick";
 import type { AcpmuxSnapshot } from "./model";
-import { rememberNewChatMode } from "./newChatMode";
+import { newChatModeFor, rememberNewChatMode } from "./newChatMode";
 
 /// A started chat as the next new chat would start: its agent, its model (none: the agent's own
 /// default), its level, its Fast mode, its permission mode, its folder and where it runs.
@@ -65,6 +65,7 @@ export type SelectedChatStores = {
   lastPick: typeof lastPick;
   rememberCloudPick: typeof rememberCloudPick;
   cloudLastPick: typeof cloudLastPick;
+  newChatModeFor: typeof newChatModeFor;
   rememberNewChatMode: typeof rememberNewChatMode;
   rememberNewChatPlace: (place: PickedPlace) => void;
   lastNewChatPlace: () => PickedPlace | undefined;
@@ -76,6 +77,7 @@ const pageStores: SelectedChatStores = {
   lastPick,
   rememberCloudPick,
   cloudLastPick,
+  newChatModeFor,
   rememberNewChatMode,
   rememberNewChatPlace: (place) => rememberNewChatPlace(place),
   lastNewChatPlace: () => lastNewChatPlace(),
@@ -102,7 +104,8 @@ export function noteSelectedChat(chat: SelectedChat, stores: SelectedChatStores 
       ...(keptFast ? { fast: keptFast } : {}),
     };
     if (!stores.isLastPick(pick, chat.folder)) stores.rememberPick(pick, chat.folder, undefined, true);
-    if (chat.mode) stores.rememberNewChatMode("local", chat.harness, chat.mode);
+    if (chat.mode && stores.newChatModeFor("local", chat.harness) !== chat.mode)
+      stores.rememberNewChatMode("local", chat.harness, chat.mode);
   } else if (chat.place.kind === "cloud") {
     const model = chat.model && !isDefaultChoice({ id: chat.model }) ? chat.model : undefined;
     const before = stores.cloudLastPick();
@@ -117,7 +120,8 @@ export function noteSelectedChat(chat: SelectedChat, stores: SelectedChatStores 
         undefined,
         true,
       );
-    if (chat.mode) stores.rememberNewChatMode("cloud", chat.harness, chat.mode);
+    if (chat.mode && stores.newChatModeFor("cloud", chat.harness) !== chat.mode)
+      stores.rememberNewChatMode("cloud", chat.harness, chat.mode);
   }
   if (!samePlace(stores.lastNewChatPlace(), chat.place)) stores.rememberNewChatPlace(chat.place);
 }

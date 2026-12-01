@@ -4,6 +4,7 @@
 //! (a stopped agent's with nulls), so the app can keep what it shows; any other connection gets none.
 
 use super::*;
+use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 type Conn = (u64, MessageWriter, Arc<BoundedOutbound>, Arc<ConnectionSurfaceScheduler>);
 

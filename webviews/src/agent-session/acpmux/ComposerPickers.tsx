@@ -40,6 +40,7 @@ import {
   levelPicked,
   noteLevelPicked,
 } from "./chipMemory";
+import { loadChatChips, rememberChatChips } from "./chatChipMemory";
 import type { AcpmuxSnapshot, AcpmuxUsageLimits } from "./model";
 import { useComposerContribution } from "./composer/extensionCommands";
 import { modelPickerLayoutFrom } from "./composer/modelPickerLayoutFrom";
@@ -619,6 +620,9 @@ export function ComposerPickers({
       onEffort(effort?.id ?? HELD_EFFORT_ID, value);
     };
     if (harness && remembers) rememberPick({ harness, model: pickedModel }, folder ?? summary?.cwd);
+    // This chat's own pick names its chip again while it has not reported a model (chatChipMemory.ts).
+    if (harness && summary?.sessionId && !isDefaultChoice({ id: pickedModel }))
+      rememberChatChips(summary.sessionId, { harness, model: pickedModel });
     if (pickedModel !== shown) {
       pending.current =
         pickedEffort && !presession
@@ -828,10 +832,13 @@ export function ComposerPickers({
     snapshot.sessionId !== undefined &&
     (summary === undefined || (summary.sessionId !== "" && summary.sessionId !== snapshot.sessionId));
   const openingEntry = opening ? snapshot.sessions.find((entry) => entry.sessionId === snapshot.sessionId) : undefined;
+  // What this chat last showed or was picked on (chatChipMemory.ts): a Cloud chat whose machine is
+  // still connecting has no listed row and no summary, and its chip read a bare "Model".
+  const keptChips = loadChatChips(opening ? snapshot.sessionId : summary?.sessionId || undefined);
   const chipHarness =
     harness ??
     openingEntry?.harness ??
-    (opening ? undefined : (pickerFaceHarness(pickerEntries) ?? pickerEntries[0]?.id));
+    (opening ? keptChips?.harness : (pickerFaceHarness(pickerEntries) ?? pickerEntries[0]?.id));
   // Keep an on tier only for this chat and option: ComposerPickers stays mounted across chat
   // switches, so a plain/off chat must not inherit another's tier.
   const fastScope = `${summary?.sessionId ?? `new:${chipHarness ?? ""}`}\u0000${chipHarness ?? ""}\u0000${fastOption?.id ?? ""}`;
@@ -852,8 +859,16 @@ export function ComposerPickers({
   // placeholders until the session reports; never a new chat's prediction. The row's model is also
   // the truth for an unsent chat (a pick after its New Tab started it).
   const opensListed = opening && !fresh;
+  // An attached chat that has not reported its model yet (a Cloud chat's agent still starting)
+  // names the model it last showed here, as an opening one does.
+  const silent = !opening && !switching && shown === undefined && !!summary?.sessionId && !fresh;
+  const keptModel = keptChips && keptChips.harness === chipHarness ? keptChips.model : undefined;
   const listedModel =
-    opening && openingEntry?.model && !isDefaultChoice({ id: openingEntry.model }) ? openingEntry.model : undefined;
+    opening && openingEntry?.model && !isDefaultChoice({ id: openingEntry.model })
+      ? openingEntry.model
+      : opening || silent
+        ? keptModel
+        : undefined;
   // Before a fresh chat reports: the default this harness last resolved to, else the model catalog's
   // default, else the first model listed (defaultModel: its last session's).
   const predictedId =
@@ -974,7 +989,7 @@ export function ComposerPickers({
     (!effortAwaited
       ? undefined
       : opensListed
-        ? openingEntry?.effort
+        ? (openingEntry?.effort ?? (keptModel && listedModel === keptModel ? keptChips?.effort : undefined))
         : snapshot.catalog.find((entry) => entry.id === chipHarness)?.start?.effort);
   const startEffortKey = startEffort ? LEVEL_KEYS[startEffort] : undefined;
   const pendingEffort =
@@ -998,6 +1013,14 @@ export function ComposerPickers({
       : undefined;
   // An unresolved level is not remembered: the next chat would paint it as a pick.
   const effortShown = effortChoice || ultracodeOn ? effortLabel : undefined;
+  // What this chat reports is kept for it (chatChipMemory.ts), so it names its model again before it
+  // reports next time. A pick still in flight is kept by `land`, not overwritten by the model it leaves.
+  const keptId = shown && !isDefaultChoice({ id: shown }) ? shown : resolvedNow;
+  const keptEffort = effortValue && effortValue !== "default" ? effortValue : undefined;
+  useEffect(() => {
+    if (!summary?.sessionId || !harness || !keptId || switching || summary.confirmedModel !== undefined) return;
+    rememberChatChips(summary.sessionId, { harness, model: keptId, ...(keptEffort ? { effort: keptEffort } : {}) });
+  }, [summary?.sessionId, summary?.confirmedModel, harness, keptId, keptEffort, switching]);
   // Before the session reports its effort option, the menu's Effort is a live pick, never a picture
   // (P0 #8): levels are this harness's last session's (harnessProfiles.ts), else the chip model's
   // catalog levels under acpmux's generic `effort` id, which it resolves to the harness's own option

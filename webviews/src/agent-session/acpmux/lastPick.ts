@@ -13,11 +13,22 @@ export type LastPick = { harness: string; model: string; effort?: string; fast?:
 /// be older than that pick (a context built before it, a reloaded page), so it no longer seeds.
 /// `seq`: how many picks this page's storage has seen, so a pick that names the same harness and model
 /// as before still counts as one (``chipPick``).
-type Stored = { global?: LastPick; folders?: Record<string, LastPick>; picked?: boolean; seq?: number };
+/// `harnesses`: the model last picked on each harness, oldest pick first, so leaving a harness and
+/// coming back starts on the model it last ran (Claude Code → OpenCode → Claude Code keeps Claude
+/// Code's model), and a family tab opens on the route picked last (``lastHarnessOf``).
+type Stored = {
+  global?: LastPick;
+  folders?: Record<string, LastPick>;
+  harnesses?: Record<string, string>;
+  picked?: boolean;
+  seq?: number;
+};
 
 const STORAGE_KEY = "cmux.acpmux.lastPick";
 /// The folders kept; the oldest pick goes first.
 const MAX_FOLDERS = 50;
+/// The harnesses whose last model is kept; the oldest pick goes first.
+const MAX_HARNESSES = 50;
 
 function parsePick(value: unknown): LastPick | undefined {
   const pick = value as Partial<LastPick> | null;
@@ -61,15 +72,20 @@ function write(stored: Stored): void {
   }
 }
 
-/// The app's copy (the New Tab context's `lastPicks`: `{global, folders: [{folder, harness, model}]}`,
-/// oldest folder first) replaces this page's until the page picks.
+/// The app's copy (the New Tab context's `lastPicks`: `{global, folders: [{folder, harness, model}],
+/// harnesses: [{harness, model}]}`, oldest first) replaces this page's until the page picks.
 export function seedLastPicks(value: unknown): void {
   if (read().picked || !value || typeof value !== "object") return;
-  const { global, folders } = value as { global?: unknown; folders?: unknown };
+  const { global, folders, harnesses } = value as { global?: unknown; folders?: unknown; harnesses?: unknown };
   const kept = (Array.isArray(folders) ? folders.filter(isFolderPick) : []).slice(-MAX_FOLDERS);
+  const perHarness = (Array.isArray(harnesses) ? harnesses.filter(isPick) : []).slice(-MAX_HARNESSES);
   write({
     ...(isPick(global) ? { global: { harness: global.harness, model: global.model } } : {}),
     folders: Object.fromEntries(kept.map((pick) => [pick.folder, { harness: pick.harness, model: pick.model }])),
+    harnesses: withLast(
+      Object.fromEntries(perHarness.map((pick) => [pick.harness, pick.model])),
+      isPick(global) ? global : undefined,
+    ),
   });
   changed();
 }
@@ -122,14 +138,29 @@ export function useChipPick(folder?: string): LastPick | undefined {
   }, [key, inFolder, seqAtOpen]);
 }
 
+/// `harnesses` with `pick` as its newest entry (a re-pick moves to the end), oldest dropped past the cap.
+function withLast(harnesses: Record<string, string>, pick: LastPick | undefined): Record<string, string> {
+  const next = { ...harnesses };
+  if (pick) {
+    delete next[pick.harness];
+    next[pick.harness] = pick.model;
+  }
+  return Object.fromEntries(Object.entries(next).slice(-MAX_HARNESSES));
+}
+
 function read(): Stored {
   try {
     const parsed: unknown = JSON.parse(globalThis.localStorage?.getItem(STORAGE_KEY) ?? "{}");
     if (!parsed || typeof parsed !== "object") return {};
-    const { global, folders, picked, seq } = parsed as Stored;
+    const { global, folders, harnesses, picked, seq } = parsed as Stored;
     const globalPick = parsePick(global);
     return {
       ...(globalPick ? { global: globalPick } : {}),
+      harnesses: Object.fromEntries(
+        Object.entries(harnesses && typeof harnesses === "object" ? harnesses : {}).filter(
+          (entry) => entry[0] !== "" && typeof entry[1] === "string" && entry[1] !== "",
+        ),
+      ),
       ...(picked === true ? { picked } : {}),
       ...(typeof seq === "number" && Number.isFinite(seq) ? { seq } : {}),
       folders: Object.fromEntries(
@@ -193,6 +224,7 @@ export function rememberPick(
   write({
     global: picked,
     folders: Object.fromEntries(Object.entries(folders).slice(-MAX_FOLDERS)),
+    harnesses: withLast(stored.harnesses ?? {}, picked),
     picked: true,
     seq: (stored.seq ?? 0) + 1,
   });
@@ -228,11 +260,29 @@ export function lastModel(harness: string, folder?: string): string | undefined 
   return model && !isDefaultChoice({ id: model }) ? model : undefined;
 }
 
+/// Of `harnesses`, the one picked last (``rememberPick``), if any was: the route a family tab with
+/// several (Claude Code and a launch profile of it) opens on when the chat runs none of them.
+export function lastHarnessOf(harnesses: readonly string[]): string | undefined {
+  const stored = read();
+  const order = Object.keys(stored.harnesses ?? {});
+  let best: string | undefined;
+  let at = -1;
+  for (const harness of harnesses) {
+    const index = order.indexOf(harness);
+    if (index > at) [best, at] = [harness, index];
+  }
+  return best;
+}
+
+/// `folder`'s last pick while it is on `harness`, else the last pick anywhere while it is, else the
+/// model last picked on `harness` before another harness was picked.
 function storedPick(harness: string, folder?: string): LastPick | undefined {
   const stored = read();
   const inFolder = folder ? stored.folders?.[folder] : undefined;
   if (inFolder?.harness === harness) return inFolder;
-  return stored.global?.harness === harness ? stored.global : undefined;
+  if (stored.global?.harness === harness) return stored.global;
+  const model = stored.harnesses?.[harness];
+  return model ? { harness, model } : undefined;
 }
 
 function storedModel(harness: string, folder?: string): string | undefined {
