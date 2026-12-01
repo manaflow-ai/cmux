@@ -258,4 +258,35 @@ extension RemoteTmuxWindowMirror {
     func requestKillPane(_ tmuxPaneID: Int) -> Bool {
         sendControlCommand("kill-pane -t @\(windowId).%\(tmuxPaneID)")
     }
+
+    /// Routes an accepted control-plane mutation through the owned connection.
+    func sendControlCommand(_ command: String) -> Bool {
+        connection?.send(command) ?? false
+    }
+
+    func connectionSendKeys(paneID: Int, data: Data) -> Bool {
+        connection?.sendKeys(paneId: paneID, data: data) ?? false
+    }
+
+    /// The pane's last-known foreground classification (alt-screen flag +
+    /// `pane_current_command`), driving the kill-pane close confirmation.
+    /// `nil` when the pane was never classified (closes without a dialog).
+    func paneForegroundState(_ tmuxPaneId: Int) -> RemoteTmuxPaneForegroundState? {
+        connection?.paneForegroundStates[tmuxPaneId]
+    }
+
+    /// Live, close-time query of `tmuxPaneId`'s foreground state (see
+    /// ``RemoteTmuxControlConnection/queryPaneActivity(paneId:completion:)``).
+    /// Completes with `nil` when the connection is gone — the caller falls back
+    /// to ``paneForegroundState(_:)``.
+    func queryPaneActivity(
+        _ tmuxPaneId: Int,
+        completion: @escaping ([Int: RemoteTmuxPaneForegroundState]?) -> Void
+    ) {
+        guard let connection else {
+            completion(nil)
+            return
+        }
+        connection.queryPaneActivity(paneId: tmuxPaneId, completion: completion)
+    }
 }
