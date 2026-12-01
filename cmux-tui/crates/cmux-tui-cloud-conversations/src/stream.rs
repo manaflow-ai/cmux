@@ -386,17 +386,20 @@ impl StreamState {
     }
 
     /// Events of an op this build does not know, skipped instead of resynced.
+    #[cfg(test)]
     pub(crate) fn skipped_events(&self) -> u64 {
         self.skipped_events
     }
 
     /// The op names [`StreamState::skipped_events`] counted, each once.
+    #[cfg(test)]
     pub(crate) fn skipped_kinds(&self) -> &std::collections::BTreeSet<String> {
         &self.skipped_kinds
     }
 
     /// Snapshots asked for because an applied frame could not be used (not
     /// counting the first subscribe's or a gap's).
+    #[cfg(test)]
     pub(crate) fn desyncs(&self) -> u64 {
         self.mirror.desyncs()
     }
