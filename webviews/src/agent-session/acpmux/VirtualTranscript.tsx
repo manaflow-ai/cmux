@@ -2551,6 +2551,9 @@ function TranscriptView({
       // placed height). Read here only when the placed entry is for another width or footer, which the
       // observer's size alone does not change.
       const fling = flingMount.current;
+      const __qd = ((globalThis as any).__qd ??= {});
+      const __k = `v${versionOnly ? 1 : 0}t${tokenRows.get(rowsRef.current) === true ? 1 : 0}k${drawnRef.current.has(id) ? 1 : 0}:${(row as any)?.kind ?? "?"}`;
+      __qd[__k] = (__qd[__k] ?? 0) + 1;
       if (
         (fling || (versionOnly && tokenRows.get(rowsRef.current) === true)) &&
         typeof ResizeObserver !== "undefined"
