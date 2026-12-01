@@ -33,6 +33,7 @@ fn a_plan_round_trips_and_another_version_is_not_read() {
             ident: "55d0-55e0 r--p 00000000 08:01 12 /usr/bin/cmux-tui".into(),
             unit: "/system.slice/cmux-app-server@a.service".into(),
             ranges: vec![(0x7f00_0000_0000, 3)],
+            ..Default::default()
         }],
     };
     let v = plan.to_json();
@@ -55,9 +56,22 @@ fn batches_keep_plan_order_skip_dead_processes_and_cap_at_the_batch_size() {
                 ident: "a".into(),
                 unit: "/a".into(),
                 ranges: vec![(0, BATCH_PAGES as u64 + 1)],
+                ..Default::default()
             },
-            ProcPlan { pid: 2, ident: "b".into(), unit: "/b".into(), ranges: vec![(0, 5)] },
-            ProcPlan { pid: 3, ident: "c".into(), unit: "/c".into(), ranges: vec![(0x10000, 2)] },
+            ProcPlan {
+                pid: 2,
+                ident: "b".into(),
+                unit: "/b".into(),
+                ranges: vec![(0, 5)],
+                ..Default::default()
+            },
+            ProcPlan {
+                pid: 3,
+                ident: "c".into(),
+                unit: "/c".into(),
+                ranges: vec![(0x10000, 2)],
+                ..Default::default()
+            },
         ],
     };
     let b = batches(&plan, &[true, false, true]);
@@ -81,7 +95,13 @@ fn records_and_touches_this_test_process_and_skips_a_replaced_one() {
     let plan = Plan {
         page,
         recorded_at_ms: 0,
-        procs: vec![ProcPlan { pid: me, ident, unit: "/test".into(), ranges }],
+        procs: vec![ProcPlan {
+            pid: me,
+            ident,
+            unit: "/test".into(),
+            ranges,
+            ..Default::default()
+        }],
     };
     let out = prefetch(&plan, 4, Duration::from_secs(30));
     assert_eq!(out.stale_procs, 0);

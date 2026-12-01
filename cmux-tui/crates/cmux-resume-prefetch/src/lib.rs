@@ -29,7 +29,7 @@ pub const PLAN_VERSION: u64 = 1;
 const BATCH_PAGES: usize = 512;
 
 /// A process the plan names: a recycled pid with another first mapping is not this process.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ProcPlan {
     pub pid: i32,
     /// The first line of `/proc/PID/maps` (lowest mapping: address, inode, path) at record time.
