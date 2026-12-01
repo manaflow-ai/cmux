@@ -56,7 +56,9 @@ impl Hub {
         }
         let session =
             self.resolve(params.get("sessionId").and_then(Value::as_str).unwrap_or(""))?;
+        let mut steps = super::transfer_out::transfer_live::MoveSteps::new("stage_send");
         let prepared = self.transfer_prepare(&session, None, None)?;
+        steps.step("prepare");
         let prepare_id = field(&prepared, "prepareId").as_str().unwrap_or_default().to_owned();
         let root = inside(&transfers_dir(), &prepare_id)?;
         let noted = crate::home_fs::write(root.join(super::transfer_pull::TO_HUB), daemon);
@@ -67,25 +69,28 @@ impl Hub {
         if staging.is_none() {
             return Ok(prepared);
         }
-        let sending = std::time::Instant::now();
         let staged = self.send_stage(daemon, &session.id, &prepared).await;
         if staged.is_err() {
             let _ = crate::home_fs::remove_dir_all(&root);
         }
-        let (stage_id, target_steps) = staged?;
+        let (stage_id, target) = staged?;
+        steps.step("control");
+        let mut split = steps.split();
+        if let (Some(out), Some(target)) = (split.as_object_mut(), target) {
+            out.insert("target".to_owned(), target);
+        }
         Ok(json!({"prepareId": prepare_id, "afterSeq": field(&prepared, "afterSeq"),
-                  "stageId": stage_id,
-                  "stageSteps": stage_steps(&target_steps, sending.elapsed())}))
+                  "stageId": stage_id, "steps": split}))
     }
 
-    /// Op `move` with a `stage` to `daemon`: the `stageId` it answers and the target's
-    /// `stageSteps` (Null from a target before them).
+    /// Op `move` with a `stage` to `daemon`: the `stageId` it answers, and the target's own
+    /// `pullSteps` when it sends them.
     async fn send_stage(
         &self,
         daemon: &str,
         session_id: &str,
         prepared: &Value,
-    ) -> Result<(String, Value), RpcError> {
+    ) -> Result<(String, Option<Value>), RpcError> {
         let prepare_id = prepared["prepareId"].as_str().unwrap_or_default();
         let mut body =
             json!({"version": 1, "sessionId": session_id, "stage": {"manifest": prepared}});
@@ -99,27 +104,28 @@ impl Hub {
         let op = crate::mesh_relay_config::MOVE_OP;
         let key = format!("stage-{prepare_id}");
         // The target tells the stage over its circuit too (`transfer_park.rs`
-        // `staged_over_circuit`) before the control hook answers the hub: whichever comes first.
+        // `staged_over_circuit`) as the control hook answers the hub: whichever comes first.
         let asked = tokio::select! {
             biased;
             told = super::transfer_park::staged_over_circuit(prepare_id, daemon) => {
-                let id = field(&told, "stageId").as_str().unwrap_or_default().to_owned();
-                let mut steps = field(&told, "stageSteps").clone();
-                if let Some(steps) = steps.as_object_mut() {
-                    steps.insert("via".into(), json!("circuit"));
+                let stage_id = field(&told, "stageId").as_str().unwrap_or_default().to_owned();
+                let mut target = told.get("pullSteps").filter(|s| s.is_object()).cloned();
+                if let Some(out) = target.as_mut().and_then(Value::as_object_mut) {
+                    out.insert("via".to_owned(), json!("circuit"));
                 }
-                return Ok((id, steps));
+                return Ok((stage_id, target));
             }
             asked = self.hub_control(daemon, op, body, key, STAGE_WAIT) => asked,
         };
         match asked? {
-            Ok(result) => result
-                .and_then(|r| serde_json::from_str::<Value>(&r).ok())
-                .and_then(|r| {
-                    let id = field(&r, "stageId").as_str()?.to_owned();
-                    Some((id, field(&r, "stageSteps").clone()))
-                })
-                .ok_or_else(|| pull_error("stage", "the target answered no stageId")),
+            Ok(result) => {
+                let answer = result.and_then(|r| serde_json::from_str::<Value>(&r).ok());
+                let answer = answer.unwrap_or(Value::Null);
+                let stage_id = field(&answer, "stageId").as_str().map(str::to_owned);
+                let stage_id = stage_id
+                    .ok_or_else(|| pull_error("stage", "the target answered no stageId"))?;
+                Ok((stage_id, answer.get("pullSteps").filter(|s| s.is_object()).cloned()))
+            }
             Err(why) => Err(pull_error("stage_refused", why)),
         }
     }
@@ -170,50 +176,41 @@ impl Hub {
         if !plain_daemon(source) {
             return Err(pull_error("source", "the message names no source daemon"));
         }
-        let started = std::time::Instant::now();
-        let ms = |since: std::time::Instant| since.elapsed().as_millis() as u64;
+        let mut steps = super::transfer_out::transfer_live::MoveSteps::new("stage_pull");
         let dial = self.transfer_dial().ok_or_else(|| {
             pull_error("no_route", "this daemon has no hub carrier to the source")
         })?;
-        // The guard (this machine's roots) and the dial to the source at once: neither needs the
-        // other, and the dial is a new circuit's set-up when none is kept to the source.
-        let guarding = async {
-            let guard = self.hub_move_guard().await;
-            (guard, ms(started))
-        };
-        let dialing = async {
-            let opened = dial.open_reported(source).await;
-            (opened, ms(started))
-        };
-        let ((guard, guard_ms), (opened, dial_ms)) = tokio::join!(guarding, dialing);
+        // The guard (this daemon's roots) and the circuit to the source (hub round trips) need
+        // nothing of each other: built at once, the stage waits for the slower only.
+        let (guard, pages) = tokio::join!(self.hub_move_guard(), dial.open(source));
         let guard = guard?;
-        let (mut pages, dial_report) = opened.map_err(|e| pull_error("unreachable", e))?;
+        let mut pages = pages.map_err(|e| pull_error("unreachable", e))?;
+        steps.step("dial");
         let manifest = match pull {
             Some(pull) => pull_manifest(&mut *pages, pull).await?,
             None => field(stage, "manifest").clone(),
         };
+        steps.step("manifest");
         let prepare_id = field(&manifest, "prepareId").as_str().unwrap_or("");
         if !plain_prefix(&manifest) || pulled_id.is_some_and(|id| id != prepare_id) {
             return Err(unplain());
         }
         let staged = self.transfer_stage(&json!({"manifest": manifest}))?;
+        steps.step("stage");
         let stage_id = field(&staged, "stageId").as_str().unwrap_or_default().to_owned();
         let dir = inside(&transfers_dir(), &format!("in-{stage_id}"))?;
         let filled = async {
             crate::home_fs::write(dir.join(CONTROL_FILE), guard.control.as_str())
                 .map_err(|e| RpcError::internal(format!("transfer: stage: {e}")))?;
-            let paging = std::time::Instant::now();
-            let (pages_read, page_bytes) =
-                self.pull_files(&mut *pages, &manifest, prepare_id, &json!(stage_id), None).await?;
-            let pages_ms = ms(paging);
-            let finishing = std::time::Instant::now();
+            self.pull_files(&mut *pages, &manifest, prepare_id, &json!(stage_id), None).await?;
+            steps.step("pages");
             let mut finished = self.transfer_stage_finish(&json!({"stageId": stage_id}))?;
-            finished.set(
-                "stageSteps",
-                json!({"guardMs": guard_ms, "dialMs": dial_ms, "dial": dial_report,
-                       "pages": pages_read, "pageBytes": page_bytes, "pagesMs": pages_ms,
-                       "finishMs": ms(finishing), "targetMs": ms(started)}),
-            );
+            steps.step("finish");
+            // The target's own split, carried back in the answer to the source's `steps`, so a
+            // move's `precopySteps` names where a slow pre-copy went on either machine.
+            if let Some(out) = finished.as_object_mut() {
+                out.insert("pullSteps".to_owned(), steps.split());
+            }
             Ok(finished)
         }
         .await;
@@ -225,9 +222,9 @@ impl Hub {
         // parks, it tells the source the stage (`staged`), which then needs no hub legs: the
         // same answer as the hub's, sent beside it, so neither waits on the other.
         let session_id = body["sessionId"].as_str().unwrap_or_default().to_owned();
+        let pull_steps = filled.as_ref().ok().and_then(|f| f.get("pullSteps")).cloned();
         let told = json!({"transferId": prepare_id, "stageId": stage_id,
-                          "stageSteps": filled.as_ref().map_or(Value::Null,
-                                                               |f| field(f, "stageSteps").clone())});
+                          "pullSteps": pull_steps.unwrap_or(Value::Null)});
         let hub = Arc::clone(self);
         let (source, source_host) = (source.to_owned(), source_host.map(str::to_owned));
         let prepare_id = prepare_id.to_owned();
@@ -240,7 +237,7 @@ impl Hub {
     }
 }
 
-/// The target's `staged {transferId, stageId, stageSteps}` over the stage's circuit, so the
+/// The target's `staged {transferId, stageId, pullSteps}` over the stage's circuit, so the
 /// source has the stage without the hub's legs (`transfer_park.rs` `note_staged`). A source
 /// before it refuses the method, and takes the hub's answer as before.
 pub(super) async fn tell_staged(pages: &mut dyn super::transfer_pull::PageSource, told: Value) {
@@ -253,20 +250,6 @@ pub(super) async fn tell_staged(pages: &mut dyn super::transfer_pull::PageSource
 pub(super) fn stage_control(dir: &Path) -> Option<Control> {
     let text = std::fs::read_to_string(dir.join(CONTROL_FILE)).ok()?;
     [Control::Peer, Control::Web].into_iter().find(|c| c.as_str() == text.trim())
-}
-
-/// A stage's split as the source answers it: the target's own steps (`guardMs`, `dialMs` and
-/// the dial's `dial` report, `pagesMs`, `finishMs`, `targetMs`), the whole `stageMs` this daemon
-/// waited, and `controlMs`, the part of it outside the target's work: the hub's `move` legs
-/// (one send, the target's inbox, its answer's long-poll).
-pub(super) fn stage_steps(target: &Value, waited: std::time::Duration) -> Value {
-    let stage_ms = waited.as_millis() as u64;
-    let mut steps = target.as_object().cloned().unwrap_or_default();
-    steps.insert("stageMs".into(), json!(stage_ms));
-    if let Some(target_ms) = target.get("targetMs").and_then(Value::as_u64) {
-        steps.insert("controlMs".into(), json!(stage_ms.saturating_sub(target_ms)));
-    }
-    Value::Object(steps)
 }
 
 /// `v[k]` without the indexing lint: Null when absent.

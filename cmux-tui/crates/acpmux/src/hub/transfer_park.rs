@@ -270,7 +270,7 @@ fn stage_key(prepare_id: &str) -> String {
     format!("stage:{prepare_id}")
 }
 
-/// `staged {transferId: <prepareId>, stageId, stageSteps}` on the source, over the circuit the
+/// `staged {transferId: <prepareId>, stageId, pullSteps}` on the source, over the circuit the
 /// stage's pages were read on: the target finished the stage. Taken only from the machine the
 /// prepare goes to (its `to-hub`, as [`Hub::park_move`]), and kept for
 /// [`staged_over_circuit`], so the stage's answer needs no hub legs (the op `move`'s answer
@@ -290,7 +290,7 @@ pub fn note_staged(from: &str, params: &Value) -> Result<Value, RpcError> {
         return Err(pull_error("not_yours", "this stage does not go to the machine that tells it"));
     }
     let told = json!({"stageId": stage_id,
-                      "stageSteps": params.get("stageSteps").cloned().unwrap_or(Value::Null)});
+                      "pullSteps": params.get("pullSteps").cloned().unwrap_or(Value::Null)});
     let key = stage_key(prepare_id);
     if circuit_listing(&key, from).is_some()
         && let Some(entry) = circuit_listings().get(&key)
@@ -300,7 +300,7 @@ pub fn note_staged(from: &str, params: &Value) -> Result<Value, RpcError> {
     Ok(json!({}))
 }
 
-/// The `{stageId, stageSteps}` of the stage of `prepare_id` on `daemon` once its target tells
+/// The `{stageId, pullSteps}` of the stage of `prepare_id` on `daemon` once its target tells
 /// it over the stage's circuit ([`note_staged`]); pending forever when it never does (a target
 /// before it), so it is raced against the hub's answer.
 pub async fn staged_over_circuit(prepare_id: &str, daemon: &str) -> Value {
