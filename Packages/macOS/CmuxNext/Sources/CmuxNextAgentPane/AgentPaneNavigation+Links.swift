@@ -2,19 +2,10 @@ import CmuxNextPages
 import Foundation
 
 extension AgentPaneSource {
-    /// Whether `url` is the page document itself, the only one the pane's main frame shows: the
-    /// bundled page (``isTrusted(_:)`` already names its one path), or the dev server's root path
-    /// on its exact origin (any query or fragment). A link relative to the page resolves to its
-    /// origin, so without the path rule it would replace the page. A query is allowed here and not
-    /// on the page host (PageDescriptor.isEntryDocument): a dev-server page may carry one, a bundled page never does.
+    /// Whether `url` is the page document itself, the only one the pane's main frame shows: any
+    /// document of the engine page's origin (the client routes inside it, ``isTrusted(_:)``).
     nonisolated func isPageDocument(_ url: URL) -> Bool {
-        guard isTrusted(url) else { return false }
-        guard case .devServer(let root) = self else { return true }
-        func path(_ url: URL) -> String {
-            let path = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath ?? url.path
-            return path.isEmpty ? "/" : path
-        }
-        return path(url) == path(root)
+        isTrusted(url)
     }
 }
 

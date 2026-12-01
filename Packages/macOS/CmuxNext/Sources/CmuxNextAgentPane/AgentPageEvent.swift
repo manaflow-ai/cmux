@@ -4,9 +4,8 @@ public import CmuxNextSettings
 import CryptoKit
 public import Foundation
 
-/// One push from the host to the agent page on the shared page host, an event of the stream
-/// ``AgentPageProvider/hostEvents``. Each kind replaces a script the old host evaluated; the
-/// page's `hostEvents.ts` runs the same `cmuxAcpmuxBridge` function with `value`.
+/// One push from the host to the agent page. ``AgentPaneView`` delivers it as a script that
+/// calls the page's `cmuxAgentBridge` function of the same kind with `value`.
 public nonisolated struct AgentPageEvent: Equatable, Sendable {
     /// `theme`, `shortcuts`, `preview`, `liveTree`, `editedFiles`, `customization`, `registry`, `dictation`, `revealTurn`,
     /// `command`, `stopTurn`, `sideQuestion`, `focusLocation` or `transport`.

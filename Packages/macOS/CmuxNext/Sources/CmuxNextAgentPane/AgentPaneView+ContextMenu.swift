@@ -11,10 +11,9 @@ public extension Notification.Name {
     static let cmuxNextInspectUIElement = Notification.Name("cmux.next.inspect-ui-element")
 }
 
-/// The agent pane's web view on the old host: WebKit's context menu goes through the pane
-/// (``AgentPaneView/editContextMenu(_:)``). On the page host the shared view's
-/// `contextMenuEditor` does the same.
-// webview-allow: the old agent host (agent.pageHost off, or a dev-server page); the page host picks the engine otherwise
+/// The agent pane's web view: WebKit's context menu goes through the pane
+/// (``AgentPaneView/editContextMenu(_:)``).
+// webview-allow: the agent pane's engine page always shows in WebKit
 final class AgentPaneWKWebView: WKWebView {
     var contextMenuEditor: (@MainActor (NSMenu) -> Void)?
     /// Files the person dropped on the page, with their URLs: a real gesture page script can't make
@@ -349,7 +348,7 @@ extension AgentPaneView {
     private func runMessageAction(_ name: String, _ params: [String: String]) {
         guard let data = try? JSONSerialization.data(withJSONObject: params) else { return }
         AgentPanePersonInput.record(model.gestures, sources: eventSources)
-        evaluateScript("window.cmuxAcpmuxActions?.['\(name)']?.(\(String(decoding: data, as: UTF8.self)));")
+        evaluateScript("window.cmuxAgentActions?.['\(name)']?.(\(String(decoding: data, as: UTF8.self)));")
     }
 
     /// Open Link: outside the pane, on the rule a click on the link follows.

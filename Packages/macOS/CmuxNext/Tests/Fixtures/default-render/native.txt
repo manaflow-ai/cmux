@@ -67,14 +67,11 @@ row workspace(w-invoices) | height 28.0 | depth 1 | railLook WorkspaceRailLook(b
 row workspace(w-release) | height 28.0 | depth 0 | railLook WorkspaceRailLook(barWidth: 3.0, length: CmuxNextSidebar.WorkspaceRailLook.Length.line, lead: 1.5, rounded: true, ink: CmuxNextSidebar.WorkspaceRailLook.Ink.quiet, wash: 0.0, titleTint: 0.0) | activity idle
 
 ## looks and arms (toggle and choice tunables)
-tunable agent.chromium = true
 tunable agent.composerPlainFooter = true
 tunable agent.harnessPlacement = .symbols
 tunable agent.harnessSwitchInStartedChat = false
 tunable agent.modelMenu = .compact
 tunable agent.openOutsideChatsViewOnly = false
-tunable agent.pageHost = false
-tunable agent.pairGuard = true
 tunable agent.pointerInspector = true
 tunable agent.reasoningSlider = false
 tunable agent.reasoningSliderStyle = .accent

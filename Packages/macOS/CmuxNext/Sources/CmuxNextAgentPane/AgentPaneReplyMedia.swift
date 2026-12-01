@@ -122,9 +122,9 @@ final class AgentPaneMediaGrants {
         await cache.store(data, ext: ext)
     }
 
-    /// The origin of the agent page on the shared page host (`cmux-page://cmux.agent`), where
-    /// ``AgentPageMediaResource`` serves the same grants.
-    static let pageOrigin = "\(PageDescriptor.scheme)://\(PageDescriptor.agent.id)"
+    /// The origin of the agent page on the shared page host (`cmux-page://cmux.agent`), which no
+    /// longer hosts the pane; a grant's URL there still names the same file.
+    static let pageOrigin = "\(PageDescriptor.scheme)://cmux.agent"
 
     /// The granted file a media URL names, on either page origin (the pane's own or the page
     /// host's), nil for any other URL.

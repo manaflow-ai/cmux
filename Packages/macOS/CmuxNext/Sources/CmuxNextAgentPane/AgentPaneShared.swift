@@ -58,9 +58,9 @@ public struct AgentPaneShared {
 
 extension AgentPaneView {
     /// A pane over the app's shared objects (``AgentPaneShared``); the other parameters are as in the designated init.
-    public convenience init?(model: AgentPaneModel, source: AgentPaneSource? = nil, renderRate: AgentPaneRenderRate = .capped,
-                             pageHost: Bool = false, shared: AgentPaneShared) {
-        self.init(model: model, source: source, renderRate: renderRate, pageHost: pageHost, panelProvider: shared.apps.map(AppsPanelsPageProvider.init(client:)),
+    public convenience init?(model: AgentPaneModel, source: AgentPaneSource, renderRate: AgentPaneRenderRate = .capped,
+                             shared: AgentPaneShared) {
+        self.init(model: model, source: source, renderRate: renderRate,
                   openPanel: shared.openPanel, eventSources: shared.eventSources, flickerLog: shared.flickerLog)
         model.gestures.actAsMe = shared.actAsMe
         model.hostTouch.marks = shared.hostMarks

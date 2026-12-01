@@ -2,7 +2,7 @@ import AppKit
 import CmuxNextPalette
 
 /// Presents the composer's source pages using the same controller as Cmd-Shift-P. A pane made over
-/// ``AgentPaneShared/projectPalette`` makes one (``AgentPaneView/init(model:source:renderRate:pageHost:shared:)``).
+/// ``AgentPaneShared/projectPalette`` makes one (``AgentPaneView/init(model:source:renderRate:shared:)``).
 @MainActor
 final class ProjectPaletteBridge {
     private weak var view: AgentPaneView?

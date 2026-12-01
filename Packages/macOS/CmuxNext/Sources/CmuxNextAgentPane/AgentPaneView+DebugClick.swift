@@ -3,10 +3,8 @@ public import AppKit
 import CmuxNextPages
 public import WebKit
 
-/// `debug.agent_pane click` and `hover` (DEBUG builds), on whichever host shows the chat: the
-/// pane's own WebKit view, or the shared page host (`agent.pageHost`) in WebKit or Chromium. The
-/// pane's own `webView` holds no document on the page host, so these read and press the page the
-/// chat shows.
+/// `debug.agent_pane click` and `hover` (DEBUG builds), on the pane's own WebKit view, which
+/// shows the chat.
 extension AgentPaneView {
     /// Finds the element, scrolls it into view and returns its center in CSS pixels.
     private static let locateScript = """

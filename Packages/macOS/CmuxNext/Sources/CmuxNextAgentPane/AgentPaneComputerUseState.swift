@@ -112,8 +112,7 @@ public final class AgentPaneComputerUse {
         return .computerUseState(state)
     }
 
-    /// Gives `view`'s page the state now (a page that just loaded, on either host) and every change
-    /// after: the old WebKit host (`agent.pageHost` off, the default) never reads ``event(for:)``.
+    /// Gives `view`'s page the state now (a page that just loaded) and every change after.
     func push(to view: AgentPaneView) {
         views.add(view)
         send(to: view)
@@ -165,9 +164,9 @@ public final class AgentPaneComputerUse {
                comment: "Native New Tab: notice when a prompt that names @computer-use is held while Computer Use is not set up")
     }
 
-    /// The old host's script for the state (computerUseState.ts `window.cmuxAcpmuxComputerUseState`).
+    /// The old host's script for the state (computerUseState.ts `window.cmuxAgentComputerUseState`).
     static func oldHostScript(_ state: AgentPaneComputerUseState?) -> String {
-        "window.cmuxAcpmuxComputerUseState?.(\(AgentPageEvent.computerUseState(state).value.compactText));"
+        "window.cmuxAgentComputerUseState?.(\(AgentPageEvent.computerUseState(state).value.compactText));"
     }
 }
 

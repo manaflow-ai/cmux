@@ -17,8 +17,9 @@ import Foundation
 /// WebKit or to an unproxied tab.
 enum BrowserTabOpen {
     static let action = "browser.tab.open"
-    /// The only page that may hand over a proxy (the Cloud page in the app).
-    static let callerPage = PageDescriptor.cloud.id
+    /// The only page that may hand over a proxy: the Cloud page, which this app no longer ships, so
+    /// every caller is refused.
+    static let callerPage = "cmux.cloud"
     /// The store key is `machineKey(machine:)`: 16 lowercase hex digits of
     /// SHA-256 over this prefix and the machine id. The prefix keeps it apart
     /// from remote-localhost keys (SHA-256 of a daemon `registry_id`).

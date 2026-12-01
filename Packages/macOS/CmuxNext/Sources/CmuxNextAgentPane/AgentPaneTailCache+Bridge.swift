@@ -76,13 +76,11 @@ extension AgentPaneTailCache {
         _ = answer(to: "chat.tail", params: json(handOver))
     }
 
-    /// `chat.tail {sessionId, tail?}` and `chat.tail.get {sessionId}`: the memory store's answer,
-    /// the same two ops on the pane's own host (``AgentPaneBridge``) and the shared page host
-    /// (`AgentPageProvider+Tail`). New agent tabs are on the pane's own host unless `agent.pageHost`
-    /// is on, so both hosts serve them, from this one store.
+    /// `chat.tail {sessionId, tail?}` and `chat.tail.get {sessionId}`: the memory store's answer
+    /// on the pane's own host (``AgentPaneBridge``).
     ///
     /// A chat's tail is the chat's, not the pane's, so ``AgentPaneModel`` never sees these, as with
-    /// `chat.scrollAnchor` on the page host.
+    /// `chat.scrollAnchor`.
     static func answer(to method: String, params: JSONValue) -> Answer {
         guard case .string(let session)? = params["sessionId"], !session.isEmpty else {
             return .refused("A chat tail needs a sessionId")

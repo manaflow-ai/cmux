@@ -156,7 +156,7 @@ final class AgentPaneBridge: NSObject, WKScriptMessageHandlerWithReply {
             view.replayExperiments()
             view.model.remoteControl?.push(to: view)
             view.applyEditedFiles()
-            if view.pageEvents == nil { view.model.sidebarPreviewVariant.replay(to: view) }
+            view.model.sidebarPreviewVariant.replay(to: view)
             view.replayCustomization()
             AgentPaneToolCard.replay(to: view)
             AgentPaneComputerUsePreview.replay(to: view)

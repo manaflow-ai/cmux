@@ -7,8 +7,8 @@ public import Foundation
 /// first frame, before its bundle runs, so a chat after a relaunch shows what it showed instead of
 /// an empty pane and then a split reveal (Leo, 2026-11-07: "we need to make these after-restart
 /// things load a lot faster"). The page writes it (`chat.snapshot.put`,
-/// webviews/src/agent-session/acpmux/chatSnapshot), the page view's resources serve it to the next
-/// document as `__snapshot/chat.js` (``AgentPageResources``), and the page draws and replaces it.
+/// the page's chatSnapshot code), the host serves it to the next document as `__snapshot/chat.js`,
+/// and the page draws and replaces it.
 /// This is storage and serving only; the shape is the page's, kept opaque.
 ///
 /// Kept as the chat tails are, beside them (``AgentPaneTailCache``): a disk of its own,
@@ -16,7 +16,7 @@ public import Foundation
 /// disk's byte budget (``AgentPaneTailDisk/totalBytes``), so a small chat keeps its copy too,
 /// saved and read off the main thread, owned by the app's state files so a quit awaits the saves.
 /// Sign-out clears it with the tails; a chat the page forgets (purged, an attach that failed) is
-/// forgotten here too; an incognito chat's page is never kept (``AgentPageProvider``).
+/// forgotten here too; an incognito chat's page is never kept.
 /// The app has one, the chat tails' (``AgentPaneTailCache/snapshots``), whose lifecycle it shares.
 @MainActor
 public final class AgentPaneChatSnapshots {
@@ -154,7 +154,7 @@ public final class AgentPaneChatSnapshots {
     /// The script the document loads (async) beside its bundle: sets the page's global to chat
     /// `sessionId`'s copy, or to null when there is none (or no chat, or it may not be kept), then
     /// calls the page's boot, which draws it (chatSnapshot/boot.ts). `read` is that chat's copy
-    /// already being read (``AgentPageResources``), so the answer waits on no second read.
+    /// already being read, so the answer waits on no second read.
     func script(for sessionId: String?, allowed: Bool, themeKey: String? = nil, agentTheme: JSONValue? = nil,
                 read: Task<JSONValue?, Never>? = nil) async -> Data {
         var kept: JSONValue?

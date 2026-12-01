@@ -5,9 +5,8 @@ import WebKit
 
 /// Keeps the web view on its page (`AgentPaneSource`): the main frame shows only the page
 /// document. A clicked http(s) link, or a cmux app link (opened in the app), opens outside the pane after a real user gesture
-/// (``openOutside(_:gestures:open:)``); a frame inside the page may show a loopback web page
-/// (`URL.isAgentPanePreview`) or the render frame (a render card, `AgentPaneRenderFrame`); every
-/// other navigation is cancelled.
+/// (``openOutside(_:gestures:open:)``); a frame inside the page may show only a sandboxed
+/// `about:srcdoc` document; every other navigation is cancelled.
 final class AgentPaneNavigation: NSObject, WKNavigationDelegate {
     weak var view: AgentPaneView?
 
@@ -97,11 +96,6 @@ final class AgentPaneNavigation: NSObject, WKNavigationDelegate {
 
     static func decision(for url: URL?, source: AgentPaneSource, userClicked: Bool, mainFrame: Bool = true,
                          sourceFrameURL: URL? = nil, targetFrameURL: URL? = nil) -> Decision {
-        // CSP blocks resource loads, but not self-navigation. An artifact may never navigate
-        // itself, a sibling or the pane, including to the otherwise allowed loopback previews.
-        if AgentPaneRenderFrame.isArtifact(sourceFrameURL) || AgentPaneRenderFrame.isArtifact(targetFrameURL) {
-            return .cancel
-        }
         // A passive artifact is a sandboxed srcdoc frame. Its initial about:srcdoc load is allowed,
         // but a navigation originating there must not reach an allowed loopback preview or the pane.
         if sourceFrameURL?.absoluteString == "about:srcdoc" {
@@ -112,24 +106,9 @@ final class AgentPaneNavigation: NSObject, WKNavigationDelegate {
         }
         guard let url else { return .cancel }
         if mainFrame, source.isPageDocument(url) { return .allow }
-        // A preview frame stays on loopback pages; a click inside it does not leave the frame. It
-        // never loads the pane's own page (a dev-server pane is on loopback too), which would make
-        // it same-origin with the pane.
-        // The engine client makes no frames of its own; its links open outside the pane.
-        if case .engine = source, !mainFrame { return url.absoluteString == "about:srcdoc" ? .allow : .cancel }
-        if !mainFrame {
-            // Only the pane may create an artifact's script-capable frame. A loopback preview
-            // must not acquire that endpoint by creating a nested frame of its own.
-            if AgentPaneRenderFrame.isArtifact(url) {
-                if case .bundled = source, source.isTrusted(sourceFrameURL) { return .allow }
-                return .cancel
-            }
-            if case .bundled = source, AgentPaneRenderFrame.isFrame(url) { return .allow }
-            // A question's HTML option preview (question/HtmlPreview.tsx): the pane's own
-            // document, written into a sandboxed frame with no scripts. It loads nothing itself.
-            if url.absoluteString == "about:srcdoc" { return .allow }
-            return url.isAgentPanePreview && !source.isTrusted(url) ? .allow : .cancel
-        }
+        // The engine client makes no frames of its own but a sandboxed `about:srcdoc` one; its
+        // links open outside the pane.
+        if !mainFrame { return url.absoluteString == "about:srcdoc" ? .allow : .cancel }
         if userClicked, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" { return .openOutside(url) }
         if userClicked, isCmuxAppLink(url) { return .openOutside(url) }
         return .cancel

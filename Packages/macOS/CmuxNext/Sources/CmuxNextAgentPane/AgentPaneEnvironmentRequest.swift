@@ -15,7 +15,7 @@ public nonisolated enum AgentPaneEnvironmentRequest: Equatable, Sendable {
     case save(AgentPaneEnvironment)
     case remove(id: String)
 
-    /// The methods, for ``AgentPageOps`` and ``AgentPaneRequest``.
+    /// The methods, for ``AgentPaneRequest``.
     public static let methods: Set<String> = ["environment.list", "environment.save", "environment.remove"]
 
     static let knownParams: [String: Set<String>] = [

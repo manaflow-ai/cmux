@@ -11,9 +11,8 @@ extension AgentPaneView {
         return page.showsChromium ? 0 : page.knownWebContentPid
     }
 
-    /// The page host's `diag.flicker` batch (``AgentPageProvider/onFlicker``) into the app's ring
-    /// file, as ``AgentPaneBridge`` does for the old host: the line is built here and written on the
-    /// log's utility queue.
+    /// A page's `diag.flicker` batch into the app's ring file: the line is built here and written
+    /// on the log's utility queue.
     func recordPageFlicker(_ params: JSONValue) {
         let object = params.foundationObject as? [String: Any]
         forwardFocusLoss(object)

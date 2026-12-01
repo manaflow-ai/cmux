@@ -197,7 +197,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     public var holdsUnsavedEdits: () -> Bool = { false }
     /// The daemon tab the page shows (the agent chat's), nil for a page in no tab.
     public var healthTabKey: @MainActor () -> String? = { nil }
-    public var onLaunchStep: (@MainActor (String) -> Void)? // `chat_page.<step>` launch marks (AgentPanePageHost; chatLaunchMark)
+    public var onLaunchStep: (@MainActor (String) -> Void)? // `chat_page.<step>` launch marks (chatLaunchMark)
     /// The page's own last word on unsaved edits (its heartbeat's `edits`: an editor that marked
     /// itself `[data-cmux-unsaved-edits]`, the Cloud page's file editor), kept until the next beat.
     public internal(set) var reportsUnsavedEdits = false

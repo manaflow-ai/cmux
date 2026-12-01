@@ -1,11 +1,10 @@
 import Foundation
 
 extension AgentPaneSchemeHandler {
-    /// The policy every file but the page document is served with. A worker (the pane's code
-    /// highlighter, `highlight-worker.js`) takes its policy from its own response, not from the
-    /// page's meta tag, so this keeps it from opening any connection or loading anything. Other
-    /// scripts and resources ignore a response policy. The page document has its meta tag
-    /// (scripts/cmux-next/build-agent-pane-web.sh); a second header policy would intersect with it.
+    /// The policy every file but a page document is served with, unless the caller sets its own
+    /// (the engine client's files take ``AgentPaneSource/enginePolicy``). A worker takes its
+    /// policy from its own response, so this keeps it from opening any connection or loading
+    /// anything.
     nonisolated static let resourcePolicy = "default-src 'none'"
 
     /// The response headers for `file`, `length` bytes long.

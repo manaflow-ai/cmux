@@ -24,8 +24,7 @@ public nonisolated struct PageDevServer: Sendable, Equatable {
     public static let current = resolve(environment: ProcessInfo.processInfo.environment, allowsDevServer: allowed)
 
     /// The pages the server serves: one per `webviews/src/pages/<resource>/` (``PageDevServerTests``
-    /// keeps them equal). The agent pane has its own override (`CMUX_NEXT_AGENT_PANE_DEV_URL`); an
-    /// app page is never served from it.
+    /// keeps them equal).
     static let pageIDs: Set<String> = [
         "cmux.apps",
         "cmux.artifacts",
@@ -34,8 +33,6 @@ public nonisolated struct PageDevServer: Sendable, Equatable {
         "cmux.chief-inspector",
         "cmux.chief-usage",
         "cmux.chief-views",
-        "cmux.cloud",
-        "cmux.cloud-progress",
         "cmux.cookie-import",
         "cmux.debug-settings",
         "cmux.diff",
@@ -65,11 +62,6 @@ public nonisolated struct PageDevServer: Sendable, Equatable {
         "cmux.site-data",
         "cmux.certificate",
     ]
-
-    /// The agent chat's page host (`cmux.agent`), which the server serves at `/agent-pane/` (the
-    /// agent pane's dev entry, `AgentPaneSchemeHandler.devServerURL` for the legacy host). Not in
-    /// ``pageIDs``, which lists `webviews/src/pages`; the live web loop serves it in either engine.
-    static let agentPageID = "cmux.agent"
 
     /// The server's root URL (`http://127.0.0.1:4190/`).
     public let root: URL
@@ -101,8 +93,7 @@ public nonisolated struct PageDevServer: Sendable, Equatable {
 
     /// `string` as a dev server root, or nil unless it is a loopback `http` origin with an
     /// explicit port and no credentials: the page it serves gets the page's host access, so no
-    /// other host may serve it. Path and query are kept, a fragment is dropped. The agent pane
-    /// override (`AgentPaneSource`) uses the same rule.
+    /// other host may serve it. Path and query are kept, a fragment is dropped.
     public static func loopbackURL(_ string: String) -> URL? {
         guard var components = URLComponents(string: string.trimmingCharacters(in: .whitespacesAndNewlines)),
               components.scheme?.lowercased() == "http",
@@ -124,7 +115,7 @@ public nonisolated struct PageDevServer: Sendable, Equatable {
     /// (another origin, a page outside ``pageIDs``, a dynamic prefix, `.` or `..`).
     func url(for request: URL, page: PageDescriptor) -> URL? {
         let id = page.id.lowercased()
-        guard Self.pageIDs.contains(id) || id == Self.agentPageID, page.owns(request) else { return nil }
+        guard Self.pageIDs.contains(id), page.owns(request) else { return nil }
         let components = request.path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
         guard !components.contains(where: { $0 == "." || $0 == ".." }) else { return nil }
         if let first = components.first, page.dynamicPrefixes.contains(first) { return nil }

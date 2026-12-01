@@ -706,11 +706,9 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             ],
             swiftSettings: uiSwiftSettings
         ),
-        // Agent pane (plans/cmux-next roadmap Phase 1): hosts the React pane
-        // from webviews/src/agent-session/acpmux, built into
-        // Resources/agent-pane by scripts/cmux-next/build-agent-pane-web.sh,
-        // and answers its versioned handshake (find or start acpmux, endpoint,
-        // token, session id). Everything above the handshake is TypeScript.
+        // Agent pane: hosts the cmux engine web client (`cmux-agent://engine/`)
+        // in a web view and carries its native bridge (focus, keys, drops,
+        // links, dictation). Everything inside the page is TypeScript.
         .target(
             name: "CmuxNextAgentPane",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
@@ -744,7 +742,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             resources: [
                 .process("Resources/Localizable.xcstrings"),
                 .process("Resources/AttentionTabs.xcstrings"),
-                .copy("Resources/agent-pane"),
             ],
             swiftSettings: uiSwiftSettings
         ),

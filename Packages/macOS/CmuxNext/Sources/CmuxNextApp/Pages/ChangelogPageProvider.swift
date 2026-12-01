@@ -104,7 +104,7 @@ final class ChangelogPageProvider: PageProvider {
         }
         let reply = links.respond(toCard: request, consumeGesture: { spendGesture(context) },
                                   openInCmux: { [anchor, openLink] url in openLink(url, anchor()) })
-        return try AgentPageProvider.value(of: reply)
+        return try AgentPaneReply.pageValue(of: reply)
     }
 
     /// Spends the person's key or click in the page view (the host's record, never the page's word):

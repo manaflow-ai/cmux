@@ -86,13 +86,9 @@ public final class AgentPaneView: NSView {
     let eventSources: EventSourceProcesses
     /// The page's file chooser over ``openPanel`` (the web view holds its UI delegate weakly).
     let fileChooser: PageOpenPanel?
-    /// On the shared page host (`cmux-page://cmux.agent/`, the `agent.pageHost` tunable): the page
-    /// view and the provider that answers its calls and carries the host's pushes. Nil on the old
-    /// host (`cmux-agent://pane`, deleted with P5 of the agent pane move).
-    let page: PageWebView?
-    let pageEvents: AgentPageProvider?
-    /// The page's generated resources (its media, its chat's drawn copy); nil on the old host.
-    private var pageResources: AgentPageResources?
+    /// The shared page host's view of the page. Always nil: the engine's web client loads in this
+    /// view's own WebKit host. The members that read it are left for the page host's removal.
+    let page: PageWebView? = nil
     /// Whether the page can take typing yet (the key dispatcher queues keys until then).
     public let inputReadiness: PageInputReadiness
     /// The text of held keys on its way into the page while the app is not active (``typeHeldText(of:appIsActive:)``), in order.
@@ -130,8 +126,7 @@ public final class AgentPaneView: NSView {
     /// The page host's state (`debug.agent_pane pacer`).
     public var debugPacerState: [String: Any] {
         var state: [String: Any] = [:]
-        state["usesPageHost"] = pageEvents != nil
-        if let pageEvents { state["provider"] = pageEvents.debugState }
+        state["usesPageHost"] = false
         state["blank_recovery"] = documentCover.report // ``AgentPaneDocumentCover``'s detector
         return state
     }
@@ -190,40 +185,25 @@ public final class AgentPaneView: NSView {
     /// The web content process groups of the agent pages in ``processPool`` (8 pages per process).
     static let processGroups = WebProcessGroups()
 
-    /// The bundled page, nil when it is missing (a broken build).
-    public static var bundledPage: URL? {
-        Bundle.module.url(forResource: "index", withExtension: "html", subdirectory: "agent-pane")
-    }
-
     /// Makes a pane and starts loading its page.
-    ///
-    /// Nil when `source` is nil and the bundled page is missing.
     ///
     /// - Parameters:
     ///   - model: Answers the page's host requests.
-    ///   - source: The page to load; nil loads ``bundledPage``.
+    ///   - source: The page to load (the engine's web client).
     ///   - renderRate: How fast the page renders. Adaptive starts at the
     ///     display's full rate and caps it while scrolls miss frames, as they
     ///     do on a loaded machine (#16471).
-    ///   - pageHost: Host the page on the shared page host (``PageWebView``) instead of this
-    ///     view's own WebKit host. Only a bundled page can move; a dev-server page stays.
-    ///   - testRoot: The bundled page is a test's own fixture, which the page host serves (DEBUG only; ``PageWebView``).
-    ///   - chromium: Makes the page host's Chromium view when the chat shows in Chromium (the app's
-    ///     ``PageWebView/chromiumHosting`` by default; tests pass a fake).
     ///   - terminations: The record of agent page ends (``AgentPageTerminations``), shared by the
     ///     panes so one Reload reaches every chat that ended with it; nil: ``processGroups``' (tests pass their own).
     ///   - openPanel: The app's made-ahead open panel (`AppServices.openPanel`) for Add Files, Attach and a page's
     ///     file input, warmed when the pane reaches a window; nil (tests) shows no file picker and warms none.
     ///   - eventSources: The app's table of processes that post input (`AppServices.personInput.sources`); tests get their own.
     ///   - flickerLog: The app's flicker ring file (``AgentPaneShared/flickerLog``); nil (tests) writes none.
-    public init?(model: AgentPaneModel, source: AgentPaneSource? = nil, renderRate: AgentPaneRenderRate = .capped,
-                 pageHost: Bool = false, testRoot: Bool = false, chromium: (any PageChromiumHosting)? = PageWebView.chromiumHosting,
-                 panelProvider: (any PageProvider)? = nil,
+    public init?(model: AgentPaneModel, source: AgentPaneSource, renderRate: AgentPaneRenderRate = .capped,
                  openPanel: MadeAheadOpenPanel? = nil, terminations: AgentPageTerminations? = nil,
                  eventSources: EventSourceProcesses = EventSourceProcesses(), flickerLog: AgentPageFlickerLog? = nil) {
         self.terminations = terminations ?? Self.processGroups.terminations
         self.flickerLog = flickerLog
-        guard let source = source ?? Self.bundledPage.map({ AgentPaneSource.bundled($0) }) else { return nil }
         self.openPanel = openPanel
         self.eventSources = eventSources
         fileChooser = openPanel.map { PageOpenPanel(openPanel: $0) }
@@ -232,84 +212,41 @@ public final class AgentPaneView: NSView {
         self.renderRate = renderRate
         Self.warmupNoLongerNeeded = true
         let webView: WKWebView
-        if pageHost, case .bundled(let index) = source {
-            let provider = AgentPageProvider { [weak model] _ in model }
-            provider.tailHost = model.host
-            provider.tabKey = { [weak model] in model?.tabKey() }
-            // A chat's drawn copy is kept only outside incognito (``AgentPaneChatSnapshots``).
-            let keepsSnapshots = { @MainActor [weak model] in model?.sendIsIncognito.map { !$0() } ?? false }
-            provider.keepsChatSnapshots = keepsSnapshots
-            // A page that opens on a subagent draws none of its chat's copy or kept tail: those are the
-            // chat's view (its hat, its rail, its rows at another width). The loading state covers the
-            // pane until the page draws the subagent.
-            let servesChatCopy = { @MainActor [weak model] in model.map { !$0.opensOnSubagent } == true && keepsSnapshots() }
-            let resources = AgentPageResources(session: { [weak model] in model?.sessionId }, allowed: servesChatCopy)
-            pageResources = resources
-            guard let page = AgentPanePageHost.makePage(root: index.deletingLastPathComponent(), testRoot: testRoot, provider: provider, renderRate: renderRate,
-                                                                 chromium: chromium, panelProvider: panelProvider, resources: resources, chatModel: model)
-            else { return nil }
-            self.page = page
-            pageEvents = provider
-            model.mediaOrigin = AgentPaneMediaGrants.pageOrigin
-            webView = page.webKitView
-            inputReadiness = page.inputReadiness
-            dictation = AgentPaneDictation(send: { [weak provider] update in
-                if let event = AgentPageEvent.dictation(update) { _ = provider?.publish(event) }
-            })
-        } else {
-            let configuration = WKWebViewConfiguration()
-            configuration.websiteDataStore = AgentPaneView.sharedDataStore
-            // One process pool for every agent page: a fresh pool per page made WebKit list the
-            // user-installed fonts again for each new page (registerUserInstalledFonts, about
-            // 25 ms of the 30 ms main-thread page build, R81 trace); a shared pool lists them once.
-            configuration.processPool = Self.processPool
-            if renderRate != .capped {
-                WebKitRenderRate.apply(fullRate: true, to: configuration.preferences)
-            }
-            source.register(on: configuration)
-            // The shared web theme (`window.cmuxTheme`, `--cmux-*`): the page
-            // background is the one surface token, or clear over a see-through
-            // window (plans/cmux-next/windows.md).
-            WebTheme.installUserScripts(on: configuration.userContentController)
-            if let script = AgentPaneTunables.pageDocument.script {
-                configuration.userContentController.addUserScript(
-                    WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
-            }
-            // Console errors, uncaught errors and rejections go to the error journal (`cmux errors`).
-            ConsoleErrorCapture(page: "agent-pane").install(in: configuration.userContentController)
-            inputReadiness = PageInputReadiness(configuration: configuration)
-            // Pages share web content processes, 8 per process (WebProcessGroups): a process per
-            // page made 55 tabs cost 54 processes and 4 GB (plans/cmux-next/sequoia-lag.md).
-            // webview-allow: the old agent host (agent.pageHost off, or a dev-server page); the page host picks the engine otherwise
-            webView = Self.processGroups.webView(for: configuration) { AgentPaneWKWebView(frame: .zero, configuration: $0) }
-            #if DEBUG || CMUX_BENCH_HOOKS
-            // Automation launches (capture slots) keep a covered window's page drawing, as
-            // PageWebView does: WebKit hid the covered New Tab page, so it never drew (cx-zjtn.6).
-            if PageWebView.rendersWhenCovered(ProcessInfo.processInfo.environment) { PageWebView.keepRenderingWhenCovered(webView) }
-            #endif
-            page = nil
-            pageEvents = nil
-            dictation = AgentPaneDictation(evaluate: { [weak webView] script in webView?.evaluateJavaScript(script, completionHandler: nil) })
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = AgentPaneView.sharedDataStore
+        // One process pool for every agent page: a fresh pool per page made WebKit list the
+        // user-installed fonts again for each new page (registerUserInstalledFonts, about
+        // 25 ms of the 30 ms main-thread page build, R81 trace); a shared pool lists them once.
+        configuration.processPool = Self.processPool
+        if renderRate != .capped {
+            WebKitRenderRate.apply(fullRate: true, to: configuration.preferences)
         }
+        source.register(on: configuration)
+        // The shared web theme (`window.cmuxTheme`, `--cmux-*`): the page
+        // background is the one surface token, or clear over a see-through
+        // window (plans/cmux-next/windows.md).
+        WebTheme.installUserScripts(on: configuration.userContentController)
+        if let script = AgentPaneTunables.pageDocument.script {
+            configuration.userContentController.addUserScript(
+                WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
+        // Console errors, uncaught errors and rejections go to the error journal (`cmux errors`).
+        ConsoleErrorCapture(page: "agent-pane").install(in: configuration.userContentController)
+        inputReadiness = PageInputReadiness(configuration: configuration)
+        // Pages share web content processes, 8 per process (WebProcessGroups): a process per
+        // page made 55 tabs cost 54 processes and 4 GB (plans/cmux-next/sequoia-lag.md).
+        // webview-allow: the agent pane's own WebKit host, where the engine's web client loads
+        webView = Self.processGroups.webView(for: configuration) { AgentPaneWKWebView(frame: .zero, configuration: $0) }
+        #if DEBUG || CMUX_BENCH_HOOKS
+        // Automation launches (capture slots) keep a covered window's page drawing, as
+        // PageWebView does: WebKit hid the covered New Tab page, so it never drew (cx-zjtn.6).
+        if PageWebView.rendersWhenCovered(ProcessInfo.processInfo.environment) { PageWebView.keepRenderingWhenCovered(webView) }
+        #endif
+        dictation = AgentPaneDictation(evaluate: { [weak webView] script in webView?.evaluateJavaScript(script, completionHandler: nil) })
         self.webView = webView
         super.init(frame: .zero)
         WebBundleServedViews.shared.coverReloads(of: webView, with: self) // a web update swaps in under a picture
-        pageEvents?.onUiPointerReport = { [weak self] value in self?.uiPointerReport?(value) }
-        pageEvents?.onDesignSelectionReleased = { [weak self] ids in self?.designSelectionReleased?(ids) }
-        pageEvents?.onHandshake = { [weak self] in self?.dismissProjectPalette() }
-        pageEvents?.onProjectPalette = { [weak self] method, params, person in
-            self?.projectPalette(method, params: params, person: person) ?? .object(["shown": .bool(false)])
-        }
-        pageEvents?.onFlicker = { [weak self] params in self?.recordPageFlicker(params) }
-        pageResources?.themeKey = { [weak self] in
-            guard let self else { return nil }
-            return self.performWithTheme { AgentPageEvent.theme(self.themeTokens, surface: self.surfaceKind)?.value["key"]?.stringValue }
-        }
-        pageResources?.agentTheme = { [weak self] in
-            guard let self else { return nil }
-            return self.performWithTheme { AgentPageEvent.theme(self.themeTokens, surface: self.surfaceKind)?.value["agent"] }
-        }
-        model.tabRow.supportsNativeTools = pageEvents != nil
+        model.tabRow.supportsNativeTools = false
         model.onTabRowToolInvoked = { [weak self] id, menuItemID in
             self?.invokeTabRowTool(id, menuItemID: menuItemID)
         }
@@ -322,13 +259,9 @@ public final class AgentPaneView: NSView {
         }
         inputReadiness.attach(webView)
         flickerLog?.watchWindows()
-        if let page {
-            attachPage(page)
-        } else {
-            webView.configuration.userContentController.addScriptMessageHandler(
-                AgentPaneBridge(view: self), contentWorld: .page, name: AgentPaneRequest.handlerName
-            )
-        }
+        webView.configuration.userContentController.addScriptMessageHandler(
+            AgentPaneBridge(view: self), contentWorld: .page, name: AgentPaneRequest.handlerName
+        )
         applyZoom()
         SystemScrollers.observe(self) { [weak self] _ in self?.applyTheme() } // theme carries data-scrollers
         webView.autoresizingMask = [.width, .height]
@@ -395,7 +328,7 @@ public final class AgentPaneView: NSView {
             source.load(into: webView)
         }
         beginLoadingState()
-        Self.logger.info("agent pane webview loading source=\(source.logDescription, privacy: .public) bundled=\(Self.bundledPage != nil, privacy: .public)")
+        Self.logger.info("agent pane webview loading source=\(source.logDescription, privacy: .public)")
         observeMotion()
         observeUIScale()
         observeIconFamily()
@@ -549,7 +482,7 @@ public final class AgentPaneView: NSView {
         case .ownDictation: dictation.toggle(from: event)
         case let failure?:
             // The composer says why, naming the app, as for the mic's click; the old host has no stream.
-            if pageEvents?.publish(.dictationHandoff(failure: AgentPaneDictationHandoff.code(failure))) != true { NSSound.beep() }
+            NSSound.beep()
         }
     }
 
@@ -687,7 +620,7 @@ public final class AgentPaneView: NSView {
     /// a Chromium page whose window lost the keys had the field focused and typed nowhere.
     public func focusLocation() {
         focusChat()
-        deliver([.focusLocation], scripts: ["window.dispatchEvent(new Event('acpmux-focus-location'))"])
+        deliver([.focusLocation], scripts: ["window.dispatchEvent(new Event('cmux-agent-focus-location'))"])
     }
 
     /// The page's surface for overrides (R55): new tab page until a chat starts.
@@ -719,26 +652,17 @@ public final class AgentPaneView: NSView {
         themeHostGlass()
         themeLoadingState(tokens)
         page?.themeSurface = surface
-        if let pageEvents {
-            guard let event = AgentPageEvent.theme(tokens, surface: surface), force || event != deliveredThemeEvent else { return }
-            deliveredThemeEvent = event
-            _ = pageEvents.publish(event)
-        } else {
-            if let script = AgentPaneTheme.script(tokens, surface: surface), force || script != deliveredThemeScript {
-                deliveredThemeScript = script
-                evaluateScript(script)
-            }
-            // After the theme, which sets `data-glass`; a forced push is a new document or its handshake.
-            glassFeed.refresh(newDocument: force)
+        if let script = AgentPaneTheme.script(tokens, surface: surface), force || script != deliveredThemeScript {
+            deliveredThemeScript = script
+            evaluateScript(script)
         }
+        // After the theme, which sets `data-glass`; a forced push is a new document or its handshake.
+        glassFeed.refresh(newDocument: force)
     }
 
-    /// Sends a push to the page: events on the page host, scripts on the old host (only built there).
+    /// Sends a push to the page as scripts (`events` name the same pushes for the page host,
+    /// which no longer loads the pane).
     func deliver(_ events: [AgentPageEvent], scripts: @autoclosure () -> [String]) {
-        if let pageEvents {
-            for event in events where !pageEvents.publish(event) { break }
-        } else {
-            for script in scripts() { evaluateScript(script) }
-        }
+        for script in scripts() { evaluateScript(script) }
     }
 }

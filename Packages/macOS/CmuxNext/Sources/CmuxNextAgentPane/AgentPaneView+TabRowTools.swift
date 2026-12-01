@@ -5,8 +5,7 @@ extension AgentPaneView {
     /// its AppKit event before publishing so the ensuing page request can spend one gesture.
     /// Keep this synchronous: a later task no longer has the selection's current event.
     func invokeTabRowTool(_ id: String, menuItemID: String?, event: NSEvent? = NSApp.currentEvent) {
-        guard model.tabRow.nativeToolsEnabled, let pageEvents else { return }
-        AgentPanePersonInput.record(model.gestures, sources: eventSources, event: event)
-        pageEvents.publish(.tabRowToolInvoked(id: id, menuItemId: menuItemID))
+        // Only the page host carried these to the page; the pane's own host has no native tools.
+        _ = (id, menuItemID, event)
     }
 }

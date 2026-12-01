@@ -2,7 +2,7 @@ public import Foundation
 
 /// The page's requests for what a reply links to (decisions D4, D5, D6). Every value comes from
 /// untrusted reply text, so each method has fixed param keys (any other key is refused, like
-/// ``AcpmuxPaneMethods/knownParams``), length caps, and the host checks the value again before
+/// the policy crate's known params), length caps, and the host checks the value again before
 /// any effect.
 ///
 /// - `link.inspect {paths, urls}`: where each path is (``AgentPaneReplyPaths``) and the favicon
@@ -74,7 +74,7 @@ public nonisolated enum AgentPaneReplyRequest: Equatable, Sendable {
     case stageComposer(AgentPaneUploadStageRequest)
     case copyStagedComposer(text: String, items: [AgentPaneComposerCopyItem], order: String?)
 
-    /// The methods, for ``AgentPageOps`` and ``AgentPaneRequest``.
+    /// The methods, for ``AgentPaneRequest``.
     public static let methods: Set<String> = [
         "link.inspect", "link.openPath", "image.load", "media.load", "browser.list", "browser.openIn", "image.reveal",
         "image.openInPane", "image.copy", "image.save", "image.quickLook", "image.drag", "file.drag", "pr.inspect",

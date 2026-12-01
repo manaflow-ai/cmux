@@ -1,9 +1,8 @@
 public import AppKit
 import CmuxNextPages
 
-/// The agent pane on the shared page host (react-pages.md, agent pane move P2): the bundled page at
-/// `cmux-page://cmux.agent/` in a ``PageWebView``, its calls answered by ``AgentPageProvider`` and
-/// the host's pushes sent as ``AgentPageEvent``s. The `agent.pageHost` tunable turns it on.
+/// The chat page's focus, engine name and script calls, in whichever view shows it (``page`` when
+/// the shared page host shows it, else the pane's own WebKit view).
 extension AgentPaneView {
     /// Runs once the chat has painted (``AgentPaneModel/whenPainted(_:)``), the gate the page is
     /// revealed on; the document's own first frame comes earlier and draws an empty chat.
@@ -11,59 +10,7 @@ extension AgentPaneView {
         model.whenPainted(body)
     }
 
-    /// Wires `page` to this view: navigation, crashes, and the state a new page subscriber gets.
-    func attachPage(_ page: PageWebView) {
-        page.autoresizingMask = [.width, .height]
-        page.onVisibilityChanged = { [weak self] visible in
-            guard let self else { return }
-            // PageWebView has already revoked its isolated proof before this callback. Revoke
-            // the native witness and cache too, even if AppKit calls an ancestor's hooks later.
-            self.model.gestures.recordQuestionReturn(false)
-            // Hidden: the page writes its chat's drawn copy now, before a hidden page freezes
-            // (chatSnapshot/live.ts), so the next launch draws what it showed last.
-            if !visible { _ = self.pageEvents?.publish(.chatSnapshotWrite) }
-        }
-        page.onQuestionKeyChannelInvalidated = { [weak self] in
-            guard let self else { return }
-            self.model.gestures.recordQuestionReturn(false)
-        }
-        page.onOpenExternal = { [weak self, weak page] url in
-            guard let self else { return }
-            let modifiers = page?.externalLinkModifiers ?? []
-            _ = AgentPaneNavigation.openOutside(url, gestures: self.model.gestures) { self.openURL($0, modifiers) }
-        }
-        page.onNavigate = { [weak self] navigation in
-            guard let self else { return .cancel }
-            switch AgentPaneNavigation.decision(for: navigation.url, source: self.source,
-                                                userClicked: navigation.userClicked, mainFrame: navigation.mainFrame) {
-            case .allow: return .allow
-            case .openOutside: return .openExternal
-            case .cancel: return .cancel
-            }
-        }
-        // A reload builds the chat again without what its page held (an open menu, the caret, an
-        // IME composition, unsent chips): a crash shows the notice, and Reload is the person's.
-        page.reloadsAfterCrash = false
-        page.onCrash = { [weak self] _, reloading in self?.pageCrashed(reloading: reloading) }
-        // No clear of the New Tab context's mark here (``AgentPaneModel/newTabSharedGeneration``): on this host each
-        // new document asks `newTab.context` early, and that answer always carries the shared text.
-        page.onDocumentLoaded = { [weak self] in self?.pageLoadedAgain() }
-        // Every later document: the chat's last frame stays until it paints (``AgentPaneDocumentCover``).
-        page.onDocumentWillChange = { [weak self] change in self?.documentWillChange(change) }
-        pageEvents?.replay = { [weak self] in
-            // A new subscriber is a page that loaded again: its registry renderers are gone.
-            guard let self else { return [] }
-            self.runPageHostRegistry()
-            let events = AgentPanePageHost.currentEvents(self)
-            // The theme it gets here is the one it has now, whatever was pushed before.
-            self.deliveredThemeEvent = events.first { $0.kind == "theme" }
-            return events
-        }
-        addSubview(page)
-    }
-
-    /// The view that takes the keyboard when the chat is focused: Chromium's view when the page
-    /// shows in Chromium (the `agent.chromium` spike), else the WebKit view.
+    /// The view that takes the keyboard when the chat is focused: the WebKit view.
     public var focusTarget: NSView { page?.focusView ?? webView }
 
     /// The engine the chat shows in, for `debug.agent_pane engine`: `cef`, `webkit:<reason>` on the

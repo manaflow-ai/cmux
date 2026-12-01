@@ -142,7 +142,7 @@ public final class GitHubPageProvider: PageProvider {
         if case .inspectPullRequest(let url, cached: false) = request, let link = GitHubLink(url) { prefetchDiff(link) }
         let reply = links.respond(toCard: request, consumeGesture: { spendGesture(context) },
                                   openInCmux: { [anchor, openWeb] url in openWeb(url, anchor()) })
-        return try AgentPageProvider.value(of: reply)
+        return try AgentPaneReply.pageValue(of: reply)
     }
 
     /// Starts reading `link`'s diff unless one for its current `updatedAt` is kept or running.

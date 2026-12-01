@@ -237,35 +237,6 @@ public extension PageCallContext {
 }
 
 public extension PageDescriptor {
-    /// The Cloud app page (`cmux/cloud`, plans/cmux-next/cloud-app.md L7; React page by the Cloud
-    /// lead). Deleting, publishing, firewall changes, billing, sign-in/out and connect run only
-    /// through the native confirmation.
-    static let cloud = PageDescriptor(
-        id: "cmux.cloud", resource: "cloud", namespaces: ["cmux.cloud."],
-        nativeOps: [PageNativeOp.actionRun, PageNativeOp.clipboardWrite],
-        actions: ["cloudPreviewShare", "cloudPreviewRevoke", "billing.openPortal"],
-        confirmedOps: [
-            "cmux.cloud.machine.delete": .delete, "cmux.cloud.snapshot.delete": .delete,
-            // Automatic cleanup: archive and delete removes the machine (its disk kept as an archive);
-            // restore makes a machine from an archive (a money op, titled with the machine's name).
-            "cmux.cloud.machine.archive_delete": .delete, "cmux.cloud.snapshot.restore": .custom,
-            "cmux.cloud.publication.delete": .delete, "cmux.cloud.firewall.delete": .delete,
-            "cmux.cloud.publication.create": .custom, "cmux.cloud.firewall.create": .custom,
-            "cmux.cloud.billing.open": .custom, "cmux.cloud.auth.sign_in": .custom,
-            "cmux.cloud.auth.sign_out": .custom, "cmux.cloud.machine.connect": .custom,
-        ],
-        clickRunsOps: ["cmux.cloud.billing.open", "cmux.cloud.auth.sign_in", "cmux.cloud.auth.sign_out",
-                       "cmux.cloud.machine.connect"],
-        // RFD 0132: why each sheet a click still meets stays. cmux webviews' cloud-ergonomics probe reads this
-        // list from this file (cloudErgonomics/confirms.ts), so keep it a literal here.
-        confirmGuards: [
-            "cmux.cloud.machine.delete": .irreversible, "cmux.cloud.snapshot.delete": .irreversible,
-            "cmux.cloud.machine.archive_delete": .irreversible, "cmux.cloud.publication.delete": .irreversible,
-            "cmux.cloud.snapshot.restore": .spends,
-            "cmux.cloud.publication.create": .exposes, "cmux.cloud.firewall.create": .exposes,
-            "cmux.cloud.firewall.delete": .exposes,
-        ])
-
     /// The Settings page (R82: the only Settings UI). Its `cmux.settings.` ops and the native
     /// preview and sound ops share the namespace; the page may run only its own actions and the
     /// sections' buttons, and writes the pasteboard for a row's Copy Setting Key.
