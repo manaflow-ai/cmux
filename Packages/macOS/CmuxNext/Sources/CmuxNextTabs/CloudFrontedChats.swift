@@ -13,7 +13,15 @@ public import Observation
 public final class CloudFrontedChats {
     public typealias Front = AgentTabCloudFront
 
-    private struct Entry: Codable { let machine: String; let key: String; let front: Front }
+    /// One kept front, as JSON `{machine, key, front: {machine, key, workspace}}`. Plain strings, so its coding is
+    /// nonisolated (``AgentTabCloudFront`` is main-actor by this module's default).
+    private nonisolated struct Entry: Codable, Sendable {
+        struct Shown: Codable, Sendable { let machine: String; let key: String; let workspace: String }
+        let machine: String; let key: String; let front: Shown
+
+        static func decodeList(_ data: Data) -> [Entry]? { try? JSONDecoder().decode([Entry].self, from: data) }
+        static func encodeList(_ entries: [Entry]) -> Data? { try? JSONEncoder().encode(entries) }
+    }
 
     public static let defaultsKey = "cmux.cloud.frontedChats"
 
@@ -127,13 +135,17 @@ public final class CloudFrontedChats {
 
     /// The fronts kept by the last run.
     public func restore() {
-        guard let data = defaults()?.data(forKey: Self.defaultsKey), let entries = try? JSONDecoder().decode([Entry].self, from: data) else { return } // main-actor-ok: one small list (an entry per agent tab with a Cloud front), read once at launch.
-        for entry in entries { fronts[AgentTabKey(machine: entry.machine, key: entry.key)] = entry.front }
+        guard let data = defaults()?.data(forKey: Self.defaultsKey), let entries = Entry.decodeList(data) else { return }
+        for entry in entries {
+            fronts[AgentTabKey(machine: entry.machine, key: entry.key)] = Front(machine: entry.front.machine, key: entry.front.key, workspace: entry.front.workspace)
+        }
     }
 
     private func persist() {
         guard let defaults = defaults() else { return }
-        let entries = fronts.map { Entry(machine: $0.key.machine, key: $0.key.key, front: $0.value) }.sorted { ($0.machine, $0.key) < ($1.machine, $1.key) }
-        if entries.isEmpty { defaults.removeObject(forKey: Self.defaultsKey) } else if let data = try? JSONEncoder().encode(entries) { defaults.set(data, forKey: Self.defaultsKey) }
+        let entries = fronts.map { mac, front in
+            Entry(machine: mac.machine, key: mac.key, front: .init(machine: front.machine, key: front.key, workspace: front.workspace))
+        }.sorted { ($0.machine, $0.key) < ($1.machine, $1.key) }
+        if entries.isEmpty { defaults.removeObject(forKey: Self.defaultsKey) } else if let data = Entry.encodeList(entries) { defaults.set(data, forKey: Self.defaultsKey) }
     }
 }

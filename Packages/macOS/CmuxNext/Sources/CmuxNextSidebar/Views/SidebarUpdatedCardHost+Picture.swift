@@ -44,17 +44,19 @@ extension SidebarUpdatedCardHost {
     /// Keeps the settled card's picture for the next launch, a beat after its last report (so a burst of reports
     /// takes one picture), when its look is not the one kept already.
     func keepPictureSoon() {
-        pictureKeep?.cancel()
-        // task-owner: this view (cancelled by the next report or the card's going); one picture per settle.
-        // main-hop-allow: an async page capture (its await suspends off the main thread) that no frame or scheduler queue can await; bounded to one per settled card look per run and cancelled by the next report
-        pictureKeep = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(1))
-            guard let self, !Task.isCancelled, drawn, let key = pictureKey, key != keptPictureKey,
-                  let island, island.view.bounds.size == cardRect.size, let image = await island.picture(),
-                  !Task.isCancelled, key == pictureKey, Self.keepsClearCorners(image) else { return }
-            keptPictureKey = key
-            pictures.save(image, for: key)
+        // One deadline a beat after the last report (each report moves it), so a burst takes one picture.
+        pictureKeep.schedule(after: .seconds(1), reason: "card-picture") { @MainActor [weak self] in
+            await self?.keepPicture()
         }
+    }
+
+    /// Takes and keeps the settled card's picture (``keepPictureSoon()``'s deadline).
+    private func keepPicture() async {
+        guard drawn, let key = pictureKey, key != keptPictureKey,
+              let island, island.view.bounds.size == cardRect.size, let image = await island.picture(),
+              !Task.isCancelled, key == pictureKey, Self.keepsClearCorners(image) else { return }
+        keptPictureKey = key
+        pictures.save(image, for: key)
     }
 
     /// The picture kept the card's clear corners: a capture that filled them (an engine that drew an opaque
