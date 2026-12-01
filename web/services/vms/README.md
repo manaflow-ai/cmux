@@ -368,9 +368,8 @@ bun run cloud-vm:stress -- production --count 12 --concurrency 4 --provider defa
 
 ## Startup benchmarks
 
-`docs/cloud-startup-latency.md` records where Cloud machine startup time goes and the
-lower-bound budget (issue #12905). The three benchmarks it is built on live beside the smoke
-scripts and only ever create, measure and delete their own resources:
+Three benchmarks measure where Cloud machine startup time goes (issue #12905). They live beside
+the smoke scripts and only ever create, measure and delete their own resources:
 
 ```bash
 cd web
@@ -602,64 +601,26 @@ Freestyle's idle timer stays off (it counts only network and exec traffic, so it
 a machine whose agent is mid-turn and quiet). The server pauses idle machines instead
 (`services/vms/idlePause.ts`, `idlePauseJob.ts`):
 
-- The `vm-idle-pause` cron runs every 5 minutes. On each running Freestyle machine it runs one
-  read-only probe as root through the provider exec (`python3 -I`, so nothing in its working
-  directory or environment is imported): the session daemon's `subscribe-activity`
-  snapshot, acpmux's session list (read as the daemon user, only when its daemon already runs),
-  and `/proc` (each pseudo-terminal's foreground process group, sshd session processes,
-  established TCP connections into the machine's private address or into sshd, and the busy CPU
-  time in `/proc/stat`). A run checks at most 500 machines, least recently checked first
-  (`cmuxIdleProbedAt`), so a large fleet rotates. With more running machines than about two
-  runs can check, a machine is checked less often than every 12 minutes, its idle stretch never
-  carries and it never pauses; the cron logs a warning when a run hits the 500 cap or runs long.
-- A machine whose row has no private address (`networkIpv4`/`networkIpv6`) is not probed: the
-  app's link into it would be invisible, so it is unknown.
-- A machine is idle only when nobody typed through an attached client for the whole timeout (an
-  app that is only attached does not count: the Mac app stays attached for days), no live agent or acpmux session with
-  a turn or a pending permission, no terminal running a command (anything but a shell at its
-  prompt is a command: a build, a hand-started server, vim, an agent CLI, and a shell that is
-  itself running one, `bash -c ...` or `sh script.sh`; a login or interactive shell such as
-  `-bash`, `zsh -l` or `bash -i` is a prompt), no ssh session, no
-  inbound connection on its private address (the app's own link to the daemon port does not count, but a port the app forwards over that link counts while the daemon holds a stream to it, in legacy mode too), and CPU use since the previous probe below
-  `VM_IDLE_CPU_BUSY_CORES` (0.05 cores; a `nohup make`, a container or a systemd unit doing work
-  is over it). A CPU counter that went back (a reboot) restarts the idle stretch. A probe without
-  a CPU sample, or a `/proc/net/tcp` (or an existing `tcp6`) it cannot read, is unknown; a missing
-  `tcp6` (IPv6 off) is no IPv6 connections. A stored observation without a CPU sample does not
-  carry the stretch. A `/proc/<pid>/stat`, `cmdline` or daemon `fd` entry that cannot be read
-  or parsed makes terminals, ssh or inbound connections unknown; only a process that exited
-  mid-read is skipped. Anything the probe cannot read is unknown, and unknown never pauses.
-- Machines whose cmux-tui predates `subscribe-activity` (every image up to a9b104f3) are decided
-  in legacy mode. The probe enters it only when the daemon refuses `subscribe-activity` as an
-  unknown variant, and the whole answer must be serde's message, optionally ending in
-  serde_json's `at line L column C`. acpmux then reads as none when the CLI refuses `acp` as an
-  unknown resource scope. Any other answer stays unknown. Legacy mode has no input or agent times, so it decides
-  from busy terminals (an agent CLI in a terminal is busy), ssh, inbound connections, CPU and
-  API calls: a person sitting at an idle shell prompt for the whole timeout is paused, and
-  opening the machine resumes it. Its decision reasons end in `;legacy_daemon`.
-- Freestyle's own timer stays off as well, not as a backstop: it would pause a quiet build that
-  our probe sees on CPU, and a finite `idleTimeoutSeconds` makes the health sweep skip the
-  machine (`skipped_idle`).
-- A shell builtin that waits with no child process and no CPU, such as `read -t 3600` or a
-  `wait` with nothing to wait on, typed into an interactive shell, reads as a shell at its
-  prompt and can be paused after the timeout. On new images the typing itself is input the
-  daemon reports, so the timeout starts after it; opening the machine resumes it.
-- Quiet background work can be paused. A job with no terminal, under 0.05 cores and with no
-  inbound connection reads as idle, whatever it is doing: a `nohup` bot holding a websocket open,
-  a long `curl` download, or `claude -p` started through exec outside acpmux. The escape is to
-  create the machine with `cmux cloud new-machine --persistent` or set its idle pause to Off;
-  running the job in a terminal also keeps the machine awake (a foreground command is busy).
-  Established outbound TCP connections are deliberately not counted: the machine's own daemons
-  (cmux-tui, acpmux, language servers, package mirrors) hold long-lived outbound connections on
-  an idle machine, so counting them would keep almost every machine awake, and telling a user's
-  job from those by process would be a per-image allowlist we would have to keep in step with
-  the image.
+- The `vm-idle-pause` cron runs every 5 minutes. It asks the Cloud platform once per run for the
+  guest probe script (`idlePolicyClient.ts`, `POST /internal/v1/classic/idle-policy`), runs it
+  read-only as root through the provider exec on each running Freestyle machine, and sends the
+  output, the stored observation, the last API call and the machine's setting back for the
+  decision. The probe script, the activity rules and their thresholds live in the platform. This
+  deployment authenticates with its Vercel OIDC token, so no secret is stored. A platform that
+  does not answer, or an answer that is malformed, is unknown, and unknown never pauses. A run
+  checks at most 500 machines, least recently checked first (`cmuxIdleProbedAt`), so a large
+  fleet rotates; the cron logs a warning when a run hits the 500 cap or runs long.
+- A machine set to Off, or whose row has no private address (`networkIpv4`/`networkIpv6`), is not
+  probed and costs no policy call: Off is `off`, and no address is unknown.
+- Quiet background work can be paused. The escape is to create the machine with
+  `cmux cloud new-machine --persistent` or set its idle pause to Off; running the job in a
+  terminal also keeps the machine awake.
 - A person's exec, files or attach call (`execVm`, the file workflows, `openAttachEndpoint`,
   `openVmCmuxRemote`) records its time on the row (`cmuxLastApiActivityAt`, at most once a minute,
   without touching `updated_at`). The cron's own probe and the resource sampler call the provider
   directly and record nothing.
-- It pauses once every probe for the whole timeout said idle and the activity times (a person's
-  input, an agent action, an acpmux session change, the last API call) are as old, through the
-  same pause path as the Pause Machine action, with `pauseReason: "idle"`.
+- An idle decision pauses through the same pause path as the Pause Machine action, with
+  `pauseReason: "idle"`.
 - Every write that can change the verdict moves the row's idle fence (`cmuxIdleEpoch`): the
   cron's observation, API activity, the idle setting, any status write and a resume. The
   cron's observation write requires the fence it read, so a probe that overlapped another
