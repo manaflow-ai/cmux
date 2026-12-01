@@ -21,6 +21,7 @@ const cloudEnvTag = (environment: string | undefined): string | null =>
  * CHIEF_CC_ENABLED is "1" and both secrets and the snapshot are set. These turns use no Cloud model route
  * and are not charged to Cloud credits.
  */
+const CALL_MS = 30_000
 export const BOOT_MS = 60_000
 /** One turn's time: the agent is told it (turn.ts ccAddendum) and the runner stops Claude Code at it; Freestyle's run cap is above it. */
 export const RUN_MS = 20 * 60_000

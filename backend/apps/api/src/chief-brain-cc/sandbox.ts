@@ -102,7 +102,7 @@ const vmCall = async (b: ChiefBrainDO, method: string, ...args: Array<unknown>):
     throw new CcError(e instanceof Error ? e.message : `${method}: failed`)
   }
 }
-const okReply = (r: Reply | null): r is Reply => r !== null && r.status >= 200 && r.status < 300
+const okReply = (r: Reply | null): boolean => r !== null && r.status >= 200 && r.status < 300
 
 /** The VM at the provider: its record, null when it is gone (expired, deleted), "unknown" when it did not answer. */
 const fetchVm = async (b: ChiefBrainDO, id: string): Promise<Vm | null | "unknown"> => {
@@ -127,7 +127,7 @@ const listVms = async (b: ChiefBrainDO, ids: ReadonlySet<string>): Promise<Map<s
   if (ids.size === 0) return found
   for (let offset = 0; offset <= 100_000; offset += 100) {
     const r = await vmCall(b, "sandbox.listPage", offset).catch(() => null)
-    if (!okReply(r)) return null
+    if (!r || !okReply(r)) return null
     const body = r.json as { vms?: unknown } | null
     if (!Array.isArray(body?.vms)) return null
     for (const raw of body.vms) {
