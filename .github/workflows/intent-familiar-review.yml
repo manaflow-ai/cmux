@@ -51,7 +51,7 @@ jobs:
           RAW_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.event.pull_request.base.sha }}
-          FILES: scripts/ci/intent_familiar_warning.py
+          FILES: scripts/ci/intent_familiar_warning.py scripts/ci/app_spend_mark.py
         run: |
           set -euo pipefail
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]
@@ -79,6 +79,7 @@ jobs:
           # not a directory"), which failed this job on every pull request before any step ran.
           sparse-checkout: |
             scripts/ci/intent_familiar_warning.py
+            scripts/ci/app_spend_mark.py
           sparse-checkout-cone-mode: false
 
       # The patch comes from git, not the API: every workflow's GITHUB_TOKEN shares one
@@ -153,7 +154,7 @@ jobs:
       # which ran dry about 25 minutes into each hour on 2026-11-30 (ci-token-budget-sampler). A skipped or
       # failed mint (a fork without the key, a missing permission) leaves github.token, exactly as before.
       - name: Mint the cmux-bot token
-        id: app-token
+        id: cmux-bot-token
         if: vars.CMUX_BOT_APP_ID != ''
         continue-on-error: true
         timeout-minutes: 1
@@ -166,6 +167,17 @@ jobs:
           permission-contents: read
           permission-pull-requests: write
 
+      # The cmux-bot installation's hour before this job spends any of it (GET /rate_limit is free), as an
+      # `app-spend-pool:` line HQ's spend publisher sums, and the floor: below it the API read and the comment stay
+      # on github.token (scripts/ci/app_spend_mark.py).
+      - name: Read the cmux-bot budget before this job
+        id: app-spend
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          APP_SPEND_TOKEN: ${{ steps.cmux-bot-token.outputs.token }}
+        run: python3 scripts/ci/app_spend_mark.py start intent-familiar-review/warn --floor pass
+
       - name: Read the pull-request patch from the API
         id: read
         if: steps.git-read.outcome != 'success'
@@ -175,7 +187,7 @@ jobs:
           FILES_JSON: ${{ runner.temp }}/intent-files.json
           BODY_FILE: ${{ runner.temp }}/intent-body.md
         with:
-          github-token: ${{ steps.app-token.outputs.token || github.token }}
+          github-token: ${{ steps.app-spend.outputs.low != 'true' && steps.cmux-bot-token.outputs.token || github.token }}
           script: |
             const fs = require('fs');
             const { owner, repo } = context.repo;
@@ -212,7 +224,7 @@ jobs:
           RESULT_JSON: ${{ runner.temp }}/intent-result.json
           FALLBACK_TOKEN: ${{ github.token }}
         with:
-          github-token: ${{ steps.app-token.outputs.token || github.token }}
+          github-token: ${{ steps.app-spend.outputs.low != 'true' && steps.cmux-bot-token.outputs.token || github.token }}
           script: |
             const fs = require('fs');
             const result = JSON.parse(fs.readFileSync(process.env.RESULT_JSON, 'utf8'));
@@ -234,3 +246,13 @@ jobs:
             } else {
               await github.rest.issues.createComment({ owner, repo, issue_number: context.payload.pull_request.number, body });
             }
+
+      # This job's spend: the pool again and the difference from the reading above (an upper bound, since every job
+      # holding a cmux-bot token spends the same pool).
+      - name: Read the cmux-bot budget after this job
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          APP_SPEND_TOKEN: ${{ steps.cmux-bot-token.outputs.token }}
+        run: python3 scripts/ci/app_spend_mark.py end intent-familiar-review/warn
