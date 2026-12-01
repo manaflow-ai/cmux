@@ -100,9 +100,14 @@ def job() -> dict:
 
 
 def main_step(j: dict) -> dict:
-    """The job's work step, by its id `wait` (the one its outputs read): the job also runs the JOB_END_EPOCH record
-    (#67214) and the checkout retry's cleanup (#70160), so "the first run step" is not a stable pick."""
-    return next(step for step in j["steps"] if step.get("id") == "wait")
+    """The job's work step: its first run step past the setup ones, the JOB_END_EPOCH record #67214 puts first and
+    the failed checkout's cleanup the checkout retry runs (#70160, only when the first checkout failed)."""
+    return next(step for step in j["steps"] if "run" in step and not DEADLINE_STEP.match(step.get("name", ""))
+                and step.get("if") != CHECKOUT_FAILED)
+
+
+DEADLINE_STEP = re.compile(r"Record the job's deadline")
+CHECKOUT_FAILED = "steps.checkout.outcome == 'failure'"
 
 
 def step_script() -> str:
@@ -824,9 +829,14 @@ def assert_only_step_scripts_checked_out(case: unittest.TestCase, j: dict) -> No
     """#69420: the job reads its step scripts from a sparse scripts/ci checkout, no credentials kept; nothing else."""
     case.assertEqual(j["permissions"], {"contents": "read"})
     checkouts = [step for step in j["steps"] if "actions/checkout" in str(step.get("uses", ""))]
-    case.assertEqual(len(checkouts), 1)
-    case.assertEqual(checkouts[0]["with"]["sparse-checkout"].split(), ["scripts/ci"])
-    case.assertIs(checkouts[0]["with"]["persist-credentials"], False)
+    # One checkout, plus at most its retry (#70160: runs only when the first one failed).
+    case.assertIn(len(checkouts), (1, 2))
+    case.assertNotIn("if", checkouts[0])
+    for retry in checkouts[1:]:
+        case.assertEqual(retry.get("if"), CHECKOUT_FAILED)
+    for checkout in checkouts:
+        case.assertEqual(checkout["with"]["sparse-checkout"].split(), ["scripts/ci"])
+        case.assertIs(checkout["with"]["persist-credentials"], False)
 
 
 # Our own endpoints: a cmux.com host, named in the curl or through a variable this workflow sets to one.
