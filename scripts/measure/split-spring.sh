@@ -178,9 +178,10 @@ if [[ -z "$app" ]]; then
   # Only an EXIT trap while reload.sh runs: bash runs a TERM/INT/HUP trap only after the foreground pipeline ends (a
   # hung reload never does), while an EXIT trap alone runs at once when such a signal ends the script.
   echo "split-spring: building the app (reload.sh --tag $tag)"
-  follow_log "/tmp/cmux-reload-$tag.log"
+  reload_log="/tmp/cmux-reload-$(id -un)-$tag.log"
+  follow_log "$reload_log"
   trap 'unfollow_log; heartbeat_stop' EXIT
-  CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag "$tag" ${reload_config[@]+"${reload_config[@]}"} 2>&1 | tee "$out/reload.log"
+  CMUX_RELOAD_LOG="$reload_log" CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag "$tag" ${reload_config[@]+"${reload_config[@]}"} 2>&1 | tee "$out/reload.log"
   unfollow_log
   trap 'heartbeat_stop' EXIT
   app="$(sed -n '/^App path:/{n;s/^ *//;p;}' "$out/reload.log" | tail -n 1)"
