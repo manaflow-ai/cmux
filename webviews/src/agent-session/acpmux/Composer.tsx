@@ -3667,6 +3667,10 @@ function ComposerFrame({
             {/* The branch, in the row that stays at the bottom as the draft grows (ComposerBranch). */}
             {locationVisible && snapshot.summary?.branch && <ComposerBranch branch={snapshot.summary.branch} />}
             <StashedChip drafts={stashed} onRestore={unstash} chat={stashChat} />
+            {/* A started chat's Local, Cloud, Auto control (PlaceChip, App.tsx placeControl): the location
+                strip that drew it goes at the first send (locationRow.ts), so the chat keeps its AutoCloud
+                on/off here. Leo 2026-11-30: "we need to be able to toggle a chat on and off of autocloud". */}
+            {!locationVisible && placeControl}
             <ComposerStatusFoot
               snapshot={snapshot}
               link={machineLink}
