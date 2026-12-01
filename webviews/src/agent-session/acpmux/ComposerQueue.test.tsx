@@ -1508,3 +1508,43 @@ test("a thumbnail whose first read failed is read again, not left blank", async 
   expect(reads).toBe(2);
   expect(slot()?.querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,QQ==");
 });
+
+test("when the harness cannot steer mid-turn, the row action says Stop & send and warns when subagents run", async () => {
+  const edits: [string, QueueEdit][] = [];
+  const container = installDom();
+  const draw = (hasRunningSubagents: boolean) =>
+    act(async () => {
+      root = root ?? createRoot(container);
+      root.render(
+        <ComposerQueue
+          queue={queue}
+          chat="c"
+          canSteer={false}
+          hasRunningSubagents={hasRunningSubagents}
+          t={t}
+          onChange={async (id, edit) => {
+            edits.push([id, edit]);
+            return true;
+          }}
+          onRemove={async () => true}
+        />,
+      );
+    });
+
+  await draw(false);
+  const [btn] = actions(container, "p-1");
+  expect(btn!.dataset.action).toBe("steer");
+  expect(btn!.dataset.interrupt).toBe("true");
+  expect(btn!.getAttribute("aria-label")).toBe("composer.queueStopAndSend");
+  expect(btn!.textContent?.trim()).toBe("composer.queueStopAndSend");
+  expect(btn!.title).toBe("composer.queueStopAndSendTooltip");
+  const menuItems = await openMenu(container, "p-1");
+  expect(menuItems[0]).toBe("composer.queueStopAndSend");
+
+  await draw(true);
+  const [btnWithSubagents] = actions(container, "p-1");
+  expect(btnWithSubagents!.title).toBe("composer.queueStopAndSendSubagentsTooltip");
+
+  await act(async () => btnWithSubagents!.click());
+  expect(edits).toEqual([["p-1", { op: "steer" }]]);
+});
