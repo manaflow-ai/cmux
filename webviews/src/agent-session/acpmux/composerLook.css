@@ -19,7 +19,8 @@
 /* The trust stack is the composer's sibling, so it shares the active look's radius here. */
 .acpmux-composer[data-composer-look="codex"],
 .acpmux-dock > .acpmux-asks-stack:has(~ .acpmux-composer[data-composer-grid][data-composer-look="codex"]) {
-  --grid-composer-radius: calc(22px * var(--acpmux-density));
+  /* Leo's 22 is Instrument's corner.composer: its source of truth is this fallback (instrument.json). */
+  --grid-composer-radius: calc(var(--instrument-corner-composer, 22px) * var(--acpmux-density));
 }
 :where(:root:not([data-top-strip="plain"])) .acpmux-composer[data-composer-look="codex"] > .acpmux-composer-strip {
   position: relative;

@@ -7,6 +7,12 @@ system (cmuxterm-hq RFD 0034). A version moves when a token's Instrument value o
 Semver for a design system: a patch moves no pixel (a source, a note, a renamed path); a minor applies
 pending values (a default moves, the pending list shrinks); a major changes a seed or a rule.
 
+## 0.3.1 (2026-12-01)
+
+`corner.composer` today reads 22 from its own CSS source, `--instrument-corner-composer` in
+`webviews/src/agent-session/acpmux/composerLook.css` (the shipped look's corner, Leo's 22), not the design
+scale's `--ds-radius-composer` 18, which RFD 0207 deleted because nothing drew it. No pixel moves.
+
 ## 0.3.0 (2026-11-29)
 
 `corner.toast` today reads 12: RFD 0207 "One toast corner" set the toast role's `webRadius` in

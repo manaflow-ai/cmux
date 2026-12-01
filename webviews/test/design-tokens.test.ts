@@ -230,7 +230,7 @@ describe("token copies (a px/ms literal a named token already holds)", () => {
     expect(tokenFor("ui/x.css", "2px", "spacing", ".x", false)?.name).toBe("--grid-half-step");
     // 18px is the composer radius, never a gap.
     expect(tokenFor("ui/x.css", "18px", "spacing", ".x", false)).toBeUndefined();
-    expect(tokenFor("ui/x.css", "18px", "radius", ".composer", false)?.name).toBe("--ds-radius-composer");
+    expect(tokenFor("ui/x.css", "14px", "radius", ".card", false)?.name).toBe("--ds-radius-card");
     // A component's token names only that component's values.
     expect(tokenFor("ui/x.css", "18px", "radius", ".card", false)).toBeUndefined();
     expect(tokenFor("ui/x.css", "0px", "spacing", ".x", false)).toBeUndefined();

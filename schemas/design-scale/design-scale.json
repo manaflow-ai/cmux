@@ -36,7 +36,6 @@
     { "name": "control", "var": "var(--cmux-button-radius, 8px)", "for": "every button: the tab's corner (Metrics.buttonCornerRadius; Lawrence 2026-11-12, buttons round as tabs)" },
     { "name": "popup", "px": 8 },
     { "name": "card", "px": 14, "for": "today's card radius; grid.md moves it to 12 after a gallery comparison" },
-    { "name": "composer", "px": 18, "for": "today's composer radius; grid.md moves it to 12 after a gallery comparison" },
     { "name": "menu", "var": "var(--cmux-menu-highlight-radius)", "for": "AppKit's menu highlight (menu-metrics)" },
     { "name": "full", "px": 999, "tailwind": false, "for": "a capsule at any height: the 999px the app's round tracks and badges draw; Tailwind's own rounded-full stays as it is" }
   ],
