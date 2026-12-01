@@ -188,7 +188,7 @@ export function MachineChipView({
             {t("machineChip.retryMove", { to: move.to || t("place.cloud") })}
           </MenuItem>
         )}
-        {!moving && offloads.includes("move") && (
+        {!moving && !stopped && offloads.includes("move") && (
           <MenuItem
             data-value="machine-move-cloud"
             disabled={offloadReasons.move !== undefined}
