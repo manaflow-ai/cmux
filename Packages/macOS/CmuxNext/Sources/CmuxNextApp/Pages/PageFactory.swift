@@ -243,9 +243,6 @@ struct PageFactory {
         provider.environments = environments
         provider.allotment = CloudAllotmentPage(available: { [weak cloud, weak settings] in settings?.snapshot.teamCompute == true && cloud?.auth.isSignedIn == true }, get: { [weak cloud] in try JSONEncoder().encode(await cloud?.appOps("cloud.allotment.get", .object([:]), nil, .script)) })
         provider.cloudPlan = { [weak cloud] in CloudSettingsPlanPage.json(cloud?.machines.cloudLimits) }
-        provider.spending = CloudSpendingPage(
-            available: { [weak cloud] in UserDefaults.standard.bool(forKey: CloudSpendingPage.flag) && cloud?.auth.isSignedIn == true },
-            save: { [weak cloud] usd, key in await cloud?.spendingSave(overageUsd: usd, key: key) ?? Data() })
         let devices = services.deviceHub.settingsModel
         devices.openScreen = { [weak services] id in services?.openMacScreen(for: id, in: nil) }
         devices.shareThisMac = { [weak services] in _ = services?.registry.perform("macScreen.shareThisMac", invocation: ActionInvocation(origin: .page)) }
@@ -326,7 +323,7 @@ struct PageFactory {
                                        inUse: { [weak services] in services?.settings?.snapshot.backdropSelection }, settings: services.settings,
                                        pickFolder: { [weak services] in await services?.viewers.picker.open(.init(choose: .folders))?.first })
         }
-        let routes = [PageRoute(prefix: "cmux.settings.slack.", provider: SlackPageProvider.live(configuration: services.cloud.configuration, auth: services.cloud.auth, identity: services.cloud.installIdentity, chief: { [weak services] in services?.home.cloudChiefs.slackChief?.id })), PageRoute(prefix: "cmux.settings.", provider: provider), PageRoute(prefix: "cmux.app.", provider: PageGestureActionProvider(page: .settings, wrapping: native, backs: provider.personBacksGesture, refusal: JoinConsentStrings.personOnly)),
+        let routes = [PageRoute(prefix: CloudSpendingPage.prefix, provider: CloudSpendingPage(available: { [weak cloud] in UserDefaults.standard.bool(forKey: CloudSpendingPage.flag) && cloud?.auth.isSignedIn == true }, save: { [weak cloud] usd, key in guard let call = cloud?.sessionCall() else { return Data() }; return await CloudSpendingWrite(call: call).save(overageUsd: usd, key: key) })), PageRoute(prefix: "cmux.settings.slack.", provider: SlackPageProvider.live(configuration: services.cloud.configuration, auth: services.cloud.auth, identity: services.cloud.installIdentity, chief: { [weak services] in services?.home.cloudChiefs.slackChief?.id })), PageRoute(prefix: "cmux.settings.", provider: provider), PageRoute(prefix: "cmux.app.", provider: PageGestureActionProvider(page: .settings, wrapping: native, backs: provider.personBacksGesture, refusal: JoinConsentStrings.personOnly)),
                       // Agents > Chiefs: the same Chief editor routes as Home (ChiefProfilePageRelay, AgentHarnessCenter).
                       PageRoute(prefix: ChiefProfilePageRoute.prefix, provider: ChiefProfilePageRoute(owner: services.home.chief)),
                       PageRoute(prefix: ChiefBackendPageRoute.prefix, provider: services.agentHarnesses.chiefBackendPage),

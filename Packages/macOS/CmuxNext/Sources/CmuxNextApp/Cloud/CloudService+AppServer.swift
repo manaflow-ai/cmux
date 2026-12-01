@@ -124,12 +124,6 @@ extension CloudService {
         return try await appServerFlow(team: team, run: appOps).approvedCall(op, args: args, key: key, confirm: confirm)
     }
 
-    /// Settings → Cloud → Spending's overage save, `usage.cap.set {overage_usd}` as the person's own session
-    /// (``CloudSpendingWrite``; Rust decides the call and words the outcome). `overageUsd` nil turns overage off.
-    func spendingSave(overageUsd: Double?, key: String) async -> Data {
-        await CloudSpendingWrite(call: sessionCall()).save(overageUsd: overageUsd, key: key)
-    }
-
     /// A machine's resize and snapshot ops (`cloud.machine.resize`, `cloud.snapshot.*`) to cmux-platform's op of the same name
     /// (never `/api/vm`), as the person's own: the approval loop (one key, same-key retries), once `allow` says yes. The id of the answer's `record`.
     @discardableResult
@@ -181,7 +175,7 @@ extension CloudService {
     /// when given: only to answer a G8 approval after the person's native confirmation, and for a person's own create
     /// (``CloudPersonCreate``). The session never goes to the daemon or the relay. The bundled `cmux cloud install-post`
     /// sends it. A create (the call with a team) waits for the provider to make the machine; an approval's calls answer at once.
-    private func sessionCall(team: String? = nil, checking check: (@MainActor @Sendable () throws -> Void)? = nil) -> CloudApprovalAnswer.Call {
+    func sessionCall(team: String? = nil, checking check: (@MainActor @Sendable () throws -> Void)? = nil) -> CloudApprovalAnswer.Call {
         let base = FeedService.apiBaseURL(auth: auth), auth = auth, io = auth.machineIO, space = configuration.buildSpace
         let wait = team == nil ? CloudPersonCreate.callTimeout : CloudPersonCreate.createTimeout
         return { path, body in
