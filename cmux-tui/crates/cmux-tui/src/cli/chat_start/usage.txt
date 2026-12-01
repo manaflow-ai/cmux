@@ -136,6 +136,7 @@ EXAMPLES
   cmux chat --repo https://gitlab.com/group/project --prompt 'Summarize README.md'
   cmux chat --on studio-mac 'Run the tests'
   cmux chat --on vm:new --prompt 'Summarize README.md' --wait --json
+  cmux action palette-new-cloud-chat --prompt 'Summarize README.md'   (the app's New Cloud Chat: the same start)
   cmux chat --on vm:new --from-folder . --prompt 'Run the tests' --wait
   cmux chat --on cloud --repo manaflow-ai/cmux --prompt 'pwd; git log -1' -w --json
   cmux chat --on cloud --environment staging-db --prompt 'Run the migrations' --wait
