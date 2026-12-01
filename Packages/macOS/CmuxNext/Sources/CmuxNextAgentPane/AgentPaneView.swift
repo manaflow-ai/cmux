@@ -264,7 +264,11 @@ public final class AgentPaneView: NSView {
             // A chat's drawn copy is kept only outside incognito (``AgentPaneChatSnapshots``).
             let keepsSnapshots = { @MainActor [weak model] in model?.sendIsIncognito.map { !$0() } ?? false }
             provider.keepsChatSnapshots = keepsSnapshots
-            let resources = AgentPageResources(session: { [weak model] in model?.sessionId }, allowed: keepsSnapshots)
+            // A page that opens on a subagent draws none of its chat's copy or kept tail: those are the
+            // chat's view (its hat, its rail, its rows at another width). The loading state covers the
+            // pane until the page draws the subagent.
+            let servesChatCopy = { @MainActor [weak model] in model.map { !$0.opensOnSubagent } == true && keepsSnapshots() }
+            let resources = AgentPageResources(session: { [weak model] in model?.sessionId }, allowed: servesChatCopy)
             pageResources = resources
             guard let page = AgentPanePageHost.makePage(root: index.deletingLastPathComponent(), testRoot: testRoot, provider: provider, renderRate: renderRate,
                                                                  chromium: chromium, panelProvider: panelProvider, resources: resources, chatModel: model)
@@ -296,7 +300,7 @@ public final class AgentPaneView: NSView {
             // background is the one surface token, or clear over a see-through
             // window (plans/cmux-next/windows.md).
             WebTheme.installUserScripts(on: configuration.userContentController)
-            if let script = AgentPaneTunables.documentScript {
+            if let script = AgentPaneTunables.pageDocument.script {
                 configuration.userContentController.addUserScript(
                     WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
             }
@@ -363,11 +367,9 @@ public final class AgentPaneView: NSView {
         // The page paints its own background with the theme's opacity;
         // WebKit's opaque backing would hide a translucent window's backdrop.
         // macOS has no public switch, so this uses WebKit's
-        // `_setDrawsBackground:` SPI through KVC, checked first (as
-        // `WebKitTab` does); without it the pane keeps WebKit's backing.
-        if webView.responds(to: NSSelectorFromString("_setDrawsBackground:")) {
-            webView.setValue(false, forKey: "drawsBackground")
-        }
+        // `_setDrawsBackground:` SPI through checked KVC (as `WebKitTab`
+        // does); without it the pane keeps WebKit's backing.
+        CheckedKVC.set("drawsBackground", to: false, on: webView)
         // Web Inspector and profiling for the pane in every build (Inspect Element, Cmd-Opt-I).
         webView.isInspectable = true
         model.onSaveFile = { [weak self] save in try await self?.savePanel.save(save, window: self?.window) ?? false }
@@ -383,6 +385,7 @@ public final class AgentPaneView: NSView {
         model.paneShown = { [weak self] in self.map { $0.window != nil && !$0.isHidden } ?? false }
         model.onTabKeyChange = { [weak self] in self?.announceTab() }
         model.onPaintReport = { [weak self] in self?.documentCoverPaintReported() }
+        model.onRenderFailed = { [weak self] in self?.pageRenderFailed() }
         model.onRenderRate = { [weak self] full in
             guard let self, self.renderRate == .adaptive else { return }
             self.rendersAtFullRate = full
@@ -412,6 +415,7 @@ public final class AgentPaneView: NSView {
             webView.navigationDelegate = navigation
             webView.uiDelegate = fileChooser
             addSubview(webView)
+            model.pageStamps.mark("webview_load")
             source.load(into: webView)
         }
         beginLoadingState()
@@ -432,7 +436,7 @@ public final class AgentPaneView: NSView {
     }
 
     private func applyIconFamily() {
-        let family = AgentPaneTunables.documentAttributes["icon-family"] ?? ""
+        let family = AgentPaneTunables.pageDocument.attributes["icon-family"] ?? ""
         if let page {
             page.setDocumentAttribute("icon-family", family)
         } else {
@@ -681,7 +685,7 @@ public final class AgentPaneView: NSView {
 
     public override func viewDidMoveToSuperview() {
         super.viewDidMoveToSuperview()
-        themeFollower.rebind(); redraw.paneWired(self)
+        themeFollower.rebind(); redraw.paneWired(self); loadingView.sightMayHaveChanged() // parked or back in a pane
         // Left the drawn keep by any path (a pane took it back, the closed-tab retirer moved it): no longer away.
         if page?.isDrawnAway == true, AgentPageDrawnParking.holding(self) == nil { cameBackDrawn() }
         // Parked off screen or back in a pane, in the same window (no window move tells the probe): the socket

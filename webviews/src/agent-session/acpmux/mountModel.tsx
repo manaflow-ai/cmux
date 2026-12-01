@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { AcpmuxApp, type InitialChat } from "./App";
 import { PaneBoundary } from "./PaneBoundary";
 import { AcpmuxDirectClient, nextFrame } from "./direct";
+import { watchKeys } from "./schedule/keyFrame";
 import { UiProvider } from "../../ui/UiProvider";
 import { nativePopupHost } from "../../ui/popupHost";
 import { installNativeMenu } from "../../ui/nativeMenu";
@@ -43,6 +44,8 @@ reportChatSnapshot(postNative);
 
 // One transcript snapshot per display frame, however many deltas land in it.
 AcpmuxDirectClient.scheduleFrame = nextFrame;
+// A key here, or in any other chat page of this renderer, keeps stream work out of its frame.
+watchKeys();
 document.documentElement.dataset.cmuxWebviewKind = "acpmux-agent-session";
 // The native context menu learns which message is under the pointer (conversation/messageMenu.ts).
 installMessageMenuReporter(document);
@@ -106,7 +109,10 @@ export function mountAcpmux(initialChat?: InitialChat): void {
     createRoot(container).render(
       <PaneViewContext.Provider value={mounts > 1 ? `mount-${index}` : null}>
         <UiProvider container={container} popupHost={popupHost}>
-          <PaneBoundary onRetry={() => window.location.reload()}>
+          <PaneBoundary
+            onRetry={() => window.location.reload()}
+            onFailed={() => void postNative("pane.renderFailed").catch(() => undefined)}
+          >
             <AcpmuxApp initialChat={initialChat} />
           </PaneBoundary>
         </UiProvider>

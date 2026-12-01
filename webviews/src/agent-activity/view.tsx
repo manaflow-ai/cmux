@@ -3,7 +3,7 @@
 // page (main.tsx), which also tells the host. The gallery renders it over fixture states.
 // Screenshots go through the frame viewer (viewer.tsx): inline in the split, over the page from a
 // frame clicked in the timeline or grid.
-import { useId } from "react";
+import { memo, useId } from "react";
 import {
   connectionText,
   currentFrameEvent,
@@ -30,18 +30,25 @@ function Status({ session, strings }: { session: ActivitySession; strings: Activ
     typeof session.status === "string" ? strings[session.status as "active" | "idle" | "paused"] : session.status.ended;
   return <span className={`status ${live ? "live" : ""}`}>{label}</span>;
 }
-function SessionRow({
+/**
+ * One session in the list. Memoized on its own inputs (the session, whether it is selected, the
+ * strings, a stable dispatch) so a scrub, a frame or a new event re-renders the detail pane and not
+ * every row: before, each row took the whole `state` and re-rendered on every change to it.
+ */
+const SessionRow = memo(function SessionRow({
   session,
-  state,
+  selected,
+  strings,
   dispatch,
 }: {
   session: ActivitySession;
-  state: ActivityState;
+  selected: boolean;
+  strings: ActivityState["strings"];
   dispatch: (a: any) => void;
 }) {
   return (
     <button
-      className={`session ${session.id === state.selectedSessionID ? "selected" : ""}`}
+      className={`session ${selected ? "selected" : ""}`}
       onClick={() => dispatch({ type: "select", id: session.id })}
     >
       <span className="dot" style={{ background: session.colorHex }} />
@@ -51,10 +58,10 @@ function SessionRow({
           {session.machineName} · {session.label}
         </small>
       </span>
-      <Status session={session} strings={state.strings} />
+      <Status session={session} strings={strings} />
     </button>
   );
-}
+});
 /** Every step of the session, newest first; a step with a screenshot opens it in the viewer. */
 function EventList({ state, dispatch }: { state: ActivityState; dispatch: (a: any) => void }) {
   const shown = currentFrameEvent(state)?.seq;
@@ -119,7 +126,13 @@ function Split({
                 <p className="connection">{connectionText(group.connection, state.strings)}</p>
               )}
               {group.sessions.map((s) => (
-                <SessionRow key={s.id} session={s} state={state} dispatch={dispatch} />
+                <SessionRow
+                  key={s.id}
+                  session={s}
+                  selected={s.id === state.selectedSessionID}
+                  strings={state.strings}
+                  dispatch={dispatch}
+                />
               ))}
             </section>
           ))}
@@ -182,7 +195,12 @@ function Timeline({
         const frames = frameEvents(state.eventsBySession[session.id] ?? []);
         return (
           <div className="lane" key={session.id}>
-            <SessionRow session={session} state={state} dispatch={dispatch} />
+            <SessionRow
+              session={session}
+              selected={session.id === state.selectedSessionID}
+              strings={state.strings}
+              dispatch={dispatch}
+            />
             <div className="ticks">
               {frames.length ? (
                 frames.map((event) => (

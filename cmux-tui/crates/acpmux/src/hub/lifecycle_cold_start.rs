@@ -139,7 +139,7 @@ impl Hub {
         let profile = &crate::subrouter_priority::profile_with(profile, priority);
         let tap = self.session_tap(session);
         let is_claude = profile.kind == crate::config::HarnessKind::ClaudeStdio;
-        let mut existing_sid = session.meta().agent_session_id.clone();
+        let mut existing_sid = session.read_meta(|m| m.agent_session_id.clone());
         // Cleared only once the fork has started; a failed start retries it.
         let fork_from = session.fork_from.lock().unwrap().clone();
         // Resume a Claude conversation only from a store that has it: one
@@ -266,7 +266,7 @@ impl Hub {
             plan.args.extend(super::additional_dirs::claude_args(&meta));
             // Its stop condition, at every start (a resume or respawn too: `stop_condition.rs`).
             if !super::spawn::launch_requires_claude_machine_login(&meta) {
-                plan.args.extend(super::stop_condition::claude_args(&meta));
+                super::stop_condition::add_claude_args(&mut plan.args, &meta);
             }
             // A restricted chat's folder settings and MCP servers stay off (`restricted.rs`).
             plan.args.extend(super::restricted::claude_args(&meta));
@@ -351,7 +351,7 @@ impl Hub {
         } else if self.agent_hosts_enabled() {
             self.spawn_hosted_child(session, profile, &meta, None, None, tap).await?
         } else {
-            ChildAgent::spawn_with(
+            ChildAgent::spawn_with_codex(
                 &meta.harness,
                 profile,
                 &meta.cwd,
@@ -360,6 +360,7 @@ impl Hub {
                 None,
                 None,
                 Some((&session.id, &meta.name)),
+                self.for_a_person(session),
             )
             .await
             .map_err(|e| {
@@ -399,6 +400,16 @@ impl Hub {
         self.harness_sandbox_recovered(session, "respawn");
         self.wake_idle_reaper();
 
+        // A sandboxed Claude Code that writes nothing is stopped, not left hanging.
+        if meta.remote_origin && is_claude {
+            let tap = session.taps.load(Ordering::SeqCst);
+            self.watch_remote_start(
+                session,
+                &child,
+                tap,
+                super::remote_start_bound::REMOTE_START_BOUND,
+            );
+        }
         // Start the inbound loop for this session once.
         self.spawn_inbound_loop(session).await;
 
@@ -543,11 +554,50 @@ impl Hub {
             self.remember_models(&meta_now.harness, &meta_now);
             return Ok(child);
         }
-        let existing = session.meta().agent_session_id;
+        let existing = session.read_meta(|m| m.agent_session_id.clone());
         // This start's answer for the person's own `cmux` entry (`record_spawn_inputs`).
         let codex_answer = session.codex_answer.lock().unwrap_or_else(|e| e.into_inner()).clone();
         // What the user had chosen before; replayed after load or new.
         let saved = session.meta();
+        // A fresh OpenCode fork: its own agent forks the chat's agent session now
+        // (`fork_own_process.rs`). One that fails starts a new session fed the fork's transcript.
+        let own_fork = if existing.is_none() && session.agent_fork_parent().is_some() {
+            let params =
+                self.acp_params(&session.id, &meta, profile, None, &child, &codex_answer, &init);
+            self.fork_in_own_process(session, &child, params).await
+        } else {
+            None
+        };
+        let forked_here = match own_fork {
+            Some(Ok(v)) => {
+                let sid = v.get("sessionId").and_then(Value::as_str).unwrap_or_default().to_owned();
+                session
+                    .meta
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .set_agent_session_id(Some(sid), "non-claude");
+                self.absorb_session_response(session, &v);
+                self.append(
+                    session,
+                    "mux",
+                    "resumed",
+                    self.wake_marked(session, json!({"level": "fork"})),
+                );
+                true
+            }
+            Some(Err(e)) => {
+                tracing::warn!(session = %session.id, "the fork's own session/fork failed, starting from its transcript: {e}");
+                self.append(
+                    session,
+                    "mux",
+                    "resume_failed",
+                    json!({"error": format!("{} could not fork the chat ({}), so this fork's agent starts from its transcript", meta.harness, e.message)}),
+                );
+                session.rehydrate.store(true, Ordering::SeqCst);
+                false
+            }
+            None => false,
+        };
         let loaded = match existing {
             Some(sid) if supports_load => {
                 let hold = ReplayHold::start(session, &child);
@@ -601,8 +651,9 @@ impl Hub {
             Some(_) => false,
             None => false,
         };
+        let loaded = forked_here || loaded;
         if !loaded {
-            let had_history = session.meta().agent_session_id.is_some();
+            let had_history = session.read_meta(|m| m.agent_session_id.clone()).is_some();
             let res = match child
                 .request(
                     method::SESSION_NEW,
@@ -660,6 +711,9 @@ impl Hub {
                     "resumed",
                     self.wake_marked(session, json!({"level": "rehydrate"})),
                 );
+            } else if saved.parent_id.is_some() && saved.fork_seq.is_some() {
+                // An unstarted fork recovered after daemon restart still carries its transcript.
+                session.rehydrate.store(true, Ordering::SeqCst);
             }
         }
         // A guarded relay import may retire the source ACP id when its native agent files are
@@ -670,6 +724,7 @@ impl Hub {
         if saved.agent_session_id.is_some()
             || saved.fork_before.is_some()
             || saved.remote_origin
+            || forked_here
             || (saved.parent_id.is_some()
                 && (saved.modes.is_some()
                     || saved.config_options.is_some()
@@ -708,7 +763,7 @@ impl Hub {
         saved: &SessionMeta,
         off: &super::full_access_bound::OffLatch,
     ) {
-        let Some(sid) = session.meta().agent_session_id else { return };
+        let Some(sid) = session.read_meta(|m| m.agent_session_id.clone()) else { return };
         // A resumed chat saved in a full-access mode does not get it back while the setting is off.
         if let Some(mode) = saved
             .modes
@@ -717,8 +772,15 @@ impl Hub {
             .and_then(Value::as_str)
             .filter(|mode| !super::start_mode::is_full_access(mode) || off.allows_full_access())
         {
+            let wire = {
+                let meta = session.meta();
+                let family = crate::web_modes::family_of(&meta);
+                super::start_mode::standin_wire_mode(&family, &meta, mode)
+                    .unwrap_or(mode)
+                    .to_owned()
+            };
             if let Err(e) = child
-                .request(method::SESSION_SET_MODE, json!({"sessionId": sid, "modeId": mode}))
+                .request(method::SESSION_SET_MODE, json!({"sessionId": sid, "modeId": wire}))
                 .await
             {
                 tracing::warn!(session = %session.id, "replay mode {mode}: {}", e.message);

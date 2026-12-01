@@ -75,7 +75,7 @@ export function hasAuthRateLimitSignal(
 }
 
 const TRANSIENT_ERROR_NAMES = new Set([
-  "SubrouterAuthorizationTimeoutError",
+  "ModelPoolAuthorizationTimeoutError",
   "TimeoutError",
   "AbortError",
   // The Stack SDK's answer when every API host failed (outage).

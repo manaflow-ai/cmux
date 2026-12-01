@@ -59,3 +59,23 @@ The receipt's `resolution` says which rule found it (`asked`, `via: name|handle|
   coordinator.
 - Detector: a test sending to a dead name, a renamed name and `goal:SLUG` must reach a live session or be refused
   synchronously; cmuxterm-hq `docs/handbook/lost-message-to-dead-session.md` names it.
+
+## A listed session the hub answers 404 for (2026-11-29 09:20-09:27Z)
+
+Sends from a lane VM to a coordinator session on another lane VM (by name, display name and session id) were queued,
+answered `404 mesh.unknown_recipient` on every attempt and bounced, while `acpmux ls` listed the session as working (a
+row from the send relay's kept listing, `source lane-gh`, marked stale) and `lane-gh send` through the broker
+delivered. 52 other dead letters on that host carried the same 404. At 09:02Z the same address delivered.
+
+What makes the hub forget a live session, from the daemon's side (`server/mesh_relay.rs`): the hub lists a session
+only from its daemon's heartbeat, leased for its TTL (90 s). A heartbeat lists no sessions while the hub refuses that
+daemon's inbox (401/403, `Refusals::inbox`), and a refused heartbeat stops them altogether; either way every session on
+that machine is unknown to the hub until its daemon is taken again, while the broker, which does not go through the
+hub, still lists and reaches them. A hub restart that loses its address book is the same for up to one heartbeat
+interval (30 s). Not confirmed for this incident: the receiving host's daemon log (`mesh relay: the hub refused this
+daemon's inbox`) and the hub's own log for 09:20-09:27Z are what say which. The hub's side is cmux-platform
+`src/server/mesh/Core.ts`.
+
+Fixed here without waiting on that: a kept delivery the hub answers 404 for, whose target the send relay lists, is
+handed to the relay by the outbox (`server/outbox_broker.rs`) instead of bouncing, once at most; and a dead letter keeps
+the whole message (`hub/dead_letters.rs`), so one that still bounces can be sent again from the file.
