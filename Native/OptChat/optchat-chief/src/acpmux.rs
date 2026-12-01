@@ -161,6 +161,10 @@ pub fn harness_family(answer: &Value, harness: &str) -> Result<Family, String> {
 /// `_acpmux/harnesses` from the daemon at `socket` (started when it does not
 /// answer, as the link starts it), on a connection of its own.
 pub fn query_harnesses(socket: &std::path::Path, log: &dyn Fn(&str)) -> Result<Value, String> {
+    // acpmux is removed: no harness list comes from it (lane E asks the engine).
+    if true {
+        return Err(ENGINE_PORT_PENDING.to_owned());
+    }
     crate::acpmux_daemon::ensure(socket, log)?;
     let client = crate::acpmux_peer::connect(socket, |_| {})
         .map_err(|e| format!("connect {}: {e}", socket.display()))?;
@@ -259,6 +263,12 @@ pub type SteerWait = Box<dyn FnOnce() -> Result<(), String> + Send>;
 
 /// The acpmux operations the Chief needs. Implemented over the socket here
 /// and by in-process fakes in tests.
+/// What every path that would reach the acpmux daemon answers now: acpmux is removed and the
+/// Chief's agents move to the cmux engine (`EnginePort`, lane E). One message so a log or a
+/// Chief error names the cause plainly.
+pub const ENGINE_PORT_PENDING: &str =
+    "engine port pending: acpmux was removed and the Chief's agents move to the cmux engine";
+
 pub trait AgentPort: Send + Sync {
     /// Creates a session; returns its id.
     fn new_session(&self, spec: &SessionSpec) -> Result<String, String>;
@@ -800,6 +810,10 @@ impl Acpmux {
         log: &dyn Fn(&str),
         may_start: bool,
     ) -> Result<std::sync::mpsc::Receiver<()>, String> {
+        // The acpmux daemon is gone: the port never dials it (lane E ports it to the engine).
+        if true {
+            return Err(ENGINE_PORT_PENDING.to_owned());
+        }
         if may_start {
             crate::acpmux_daemon::ensure(&self.socket, log)?;
         }
