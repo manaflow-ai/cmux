@@ -794,7 +794,7 @@ fn an_ssh_peers_hub_heartbeat_is_kept_for_the_offline_verdict() {
 }
 
 /// A hub-served row carries the running call's start and bound as `turn.wchan`, the shape a
-/// local row has, so a reader's stuck-call gate (leo-workspace `lane_place.call_stuck`) sees it.
+/// local row has, so a reader's stuck-call check sees a call stuck on another machine.
 #[test]
 fn a_hub_row_carries_the_long_running_call_as_turn_wchan() {
     let mut long = session("s-1", "busy", "machine-b", "d-b", "running");
@@ -825,11 +825,11 @@ fn the_heartbeat_names_only_a_call_past_five_minutes() {
     use crate::mesh::{HEARTBEAT_CALL_AFTER_MS, heartbeat_call};
     use crate::protocol::session::Wchan;
     let now = 10 * 60_000;
-    let call = |started_at, bound_ms| Wchan {
-        tool_call_id: "t-1".into(),
-        title: Some("Bash".into()),
-        started_at,
-        bound_ms,
+    let call = |started_at: u64, bound_ms: Option<u64>| -> Wchan {
+        serde_json::from_value(json!({
+            "toolCallId": "t-1", "title": "Bash", "startedAt": started_at, "boundMs": bound_ms,
+        }))
+        .expect("wchan")
     };
     assert_eq!(heartbeat_call(None, now), (None, None));
     let fresh = call(now - HEARTBEAT_CALL_AFTER_MS + 1, Some(60_000));

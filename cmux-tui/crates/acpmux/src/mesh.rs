@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 /// One session as the address book lists it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionRow {
     pub name: String,
@@ -83,10 +83,10 @@ pub struct SessionRow {
     pub updated_at: Option<u64>,
     /// Its running turn's oldest tool call in flight (`TurnSummary::wchan`): when it started (ms
     /// since the epoch), listed only once it has run [`HEARTBEAT_CALL_AFTER_MS`], so a row
-    /// changes at most twice per long call, never on every short one. The fleet placer's
-    /// stuck-call gate (leo-workspace `lane_place.call_stuck`) reads it from another machine's
-    /// row as `turn.wchan`; without it every hub-listed row read no call (2026-12-01: 0 of 22
-    /// running cherry-chi-1 rows on cherry-chi-2). A hub that does not know the key drops it.
+    /// changes at most twice per long call, never on every short one. A reader sees it on the
+    /// peer row as `turn.wchan`, as on a local row; without it every hub-listed row read no call
+    /// in flight, so a stuck call on another machine was invisible. A hub that does not know the
+    /// key drops it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub call_started_at: Option<u64>,
     /// The bound that call declared (`Wchan::bound_ms`), with `callStartedAt` only.

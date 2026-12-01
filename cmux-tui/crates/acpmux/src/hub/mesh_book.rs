@@ -366,8 +366,7 @@ fn row_of(session_id: &str, fields: &Fields<'_>) -> Value {
         }
     }
     // Its long tool call in flight, flat (`turn.wchan`, never a partial `turn`, which readers
-    // parse as a whole turn): what the fleet placer's stuck-call gate reads of another machine's
-    // row (leo-workspace `lane_place.call_stuck`).
+    // parse as a whole turn): what a stuck-call check reads of another machine's row.
     if let Some(at) = call_started_at {
         row["turn.wchan"] = json!({"startedAt": at, "boundMs": call_bound_ms});
     }
