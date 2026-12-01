@@ -40,22 +40,22 @@ pub(super) struct WsListenParams {
 impl Mux {
     /// Installs the binary's page listener opener (`ws-listen-v1`).
     pub fn set_page_listener(&self, opener: Option<PageListenerOpener>) {
-        *self.control_clients.page_listener.lock().unwrap_or_else(|e| e.into_inner()) = opener;
+        *self.control_clients().page_listener.lock().unwrap_or_else(|e| e.into_inner()) = opener;
     }
 
     pub(super) fn serves_ws_listen(&self) -> bool {
-        self.control_clients.page_listener.lock().is_ok_and(|opener| opener.is_some())
+        self.control_clients().page_listener.lock().is_ok_and(|opener| opener.is_some())
     }
 
     /// Loopback forwarding never reaches a listener the daemon opened later.
     pub fn deny_loopback_forward_port(&self, port: u16) {
-        self.control_clients.loopback.deny_port(port);
+        self.control_clients().loopback.deny_port(port);
     }
 }
 
 pub(super) fn ws_listen(mux: &Mux, client: u64, params: WsListenParams) -> anyhow::Result<Value> {
     anyhow::ensure!(
-        mux.control_clients.is_unix(client),
+        mux.control_clients().is_unix(client),
         "ws-listen requires a trusted local connection"
     );
     let mut origins = Vec::new();
@@ -70,7 +70,7 @@ pub(super) fn ws_listen(mux: &Mux, client: u64, params: WsListenParams) -> anyho
         }
     }
     let opener = mux
-        .control_clients
+        .control_clients()
         .page_listener
         .lock()
         .ok()

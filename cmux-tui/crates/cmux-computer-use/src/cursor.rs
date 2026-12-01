@@ -12,7 +12,9 @@
 //! thinking between actions, and hides only on [`CursorEvent::Hide`]: the
 //! agent's turn ended, its session ended, its process exited, the person
 //! stopped it, or Computer Use or its grants were turned off
-//! ([`Lifecycle`]). No timer decides that.
+//! ([`Lifecycle`]). One backstop, from classic cmux: a drawn cursor with no
+//! event for [`crate::cursor_draw::LINGER`] hides too, so a lost turn end
+//! never leaves it on screen.
 
 use serde::{Deserialize, Serialize};
 
@@ -104,6 +106,11 @@ pub trait CursorSink: Send + Sync {
     fn overlay(&self) -> &'static str {
         "none"
     }
+    /// The platform window id `session` is currently targeting (e.g. a macOS
+    /// `CGWindowID`), or `None` for display-level / spotlight events. Overlays
+    /// use this to z-order directly above the target window (behind foreground
+    /// windows like cmux) and hide when the target is occluded or off-screen.
+    fn set_target_window(&self, _session: &str, _window_id: Option<&str>) {}
 }
 
 /// No overlay (headless, or the person turned the cursor off).
@@ -183,6 +190,10 @@ impl CursorSink for Lifecycle {
 
     fn overlay(&self) -> &'static str {
         self.inner.overlay()
+    }
+
+    fn set_target_window(&self, session: &str, window_id: Option<&str>) {
+        self.inner.set_target_window(session, window_id);
     }
 }
 
