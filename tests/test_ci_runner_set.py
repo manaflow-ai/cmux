@@ -43,6 +43,8 @@ POOL_READ = re.compile(r"fromJSON\(\s*vars\.RUNNER_POOLS\s*\)\.([A-Za-z0-9_]+)")
 
 # workflow file -> (why it is not on a pool yet, its jobs that still name only literals)
 PINNED: dict[str, tuple[str, set[str]]] = {
+    'ci-guards.yml': ('guard jobs on the lane-host pool label, cmux-lane-host-linux, written out as feat-cmux-next\'s copy has it since cmux#70563: workflow_twins needs both copies on one label, and test_ci_linux_runs_on_no_variable forbids a new variable read',
+     {'guard-status', 'workflow-guard-history', 'workflow-guard-source-lints', 'workflow-guard-submodule-forward-only'}),
     'classic-pr-build.yml': ('the build-fleet gateway written out as its unified label, mac-gateway (frozen-label, cmux#54437; linux-pickers-gone)',
      {'app-compile-fleet'}),
     'fleet-compile-check.yml': ('the build-fleet gateway written out as its unified label, mac-gateway (frozen-label, cmux#54437; linux-pickers-gone)',
