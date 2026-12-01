@@ -5,9 +5,8 @@ import os
 @testable import CmuxNextHostPressure
 import Testing
 
-/// A scripted host: acpmux's verdict when it has one, else the local one.
+/// A scripted host: its local verdict.
 private actor ScriptedSource: HostPressureSource {
-    var shared: HostBudgetVerdict?
     var local = ScriptedSource.verdict()
     private(set) var localReads = 0
 
@@ -16,8 +15,6 @@ private actor ScriptedSource: HostPressureSource {
     }
 
     func set(local: HostBudgetVerdict) { self.local = local }
-    func set(shared: HostBudgetVerdict?) { self.shared = shared }
-    func acpmuxVerdict() -> HostBudgetVerdict? { shared }
     func localVerdict() -> HostBudgetVerdict {
         localReads += 1
         return local
@@ -76,17 +73,6 @@ struct HostPressureMonitorTests {
         #expect(await monitor.isRunning)
         await monitor.stop()
         #expect(await !monitor.isRunning)
-    }
-
-    @Test func acpmuxsVerdictWinsOverTheLocalOne() async {
-        let source = ScriptedSource()
-        await source.set(shared: ScriptedSource.verdict(load: 13, swap: 100))
-        let monitor = HostPressureMonitor(source: source, ticks: false)
-        await monitor.start { _, _ in }
-        await monitor.read()
-        #expect(await monitor.level == .critical)
-        #expect(await source.localReads == 0)
-        await monitor.stop()
     }
 
     @Test func theEventPressureBeatsTheSampledOne() async {

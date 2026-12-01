@@ -223,13 +223,6 @@ struct HostBudgetFormulaTests {
         #expect(HostBudgetVerdict.fromDaemonStatus(Data(older.utf8))?.gauges == nil)
     }
 
-    @Test func anAcpmuxWithoutAVerdictIsAskedRarely() async {
-        let asks = Counter()
-        let source = LocalHostPressureSource(host: "gray") { await asks.bump(); return nil }
-        for _ in 0 ..< LocalHostPressureSource.acpmuxRetryReads + 1 { _ = await source.acpmuxVerdict() }
-        #expect(await asks.value == 2)
-    }
-
     /// The contract's fixtures: every perf level but Efficiency counts (M5 and M6 report a Super tier first).
     @Test(arguments: [
         ("cosmic-gray", [("Super", 5), ("Performance", 10)], 15),
@@ -257,9 +250,4 @@ struct HostBudgetFormulaTests {
         #expect(rate.feed(bytes: 32 << 20, seconds: 15) == 128)
         #expect(rate.feed(bytes: 0, seconds: 30) == nil)
     }
-}
-
-private actor Counter {
-    private(set) var value = 0
-    func bump() { value += 1 }
 }
