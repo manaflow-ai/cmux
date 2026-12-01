@@ -1,7 +1,7 @@
 // Control for pane-resize-drag --driver=viewport: the same Playwright page.setViewportSize sweep
 // against an empty page. Frame gaps here are the harness and engine resize path, not the chat.
 //   bun bench/pane-resize-drag/viewport-control.ts
-import { chromium, webkit } from "playwright";
+import { chromium, webkit } from "../browsers";
 
 const WIDE = 900,
   NARROW = 320,
@@ -18,7 +18,7 @@ for (const [name, engine] of [
   ["chromium", chromium],
   ["webkit", webkit],
 ] as const) {
-  const browser = await engine.launch();
+  const browser = await engine.launch({ headless: true, timeout: 60_000 });
   const page = await browser.newPage({ viewport: { width: WIDE, height: HEIGHT } });
   await page.setContent("<!doctype html><body style='margin:0'><div style='height:100vh;background:#ccc'></div>");
   for (const mode of ["still", "resize"] as const) {
