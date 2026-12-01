@@ -141,6 +141,19 @@ def disk_kind_rows(s: dict) -> list[dict]:
     return rows
 
 
+def idle_files_written(report: dict) -> dict | None:
+    """The worst idle window's file census (bench_memory's files_written: the files that grew, the files each process
+    holds open for writing, the ones rewritten in place), or None when the run took none (pure). The disk row says how
+    many bytes; this says which files, so the next cut names its writer from the cron's own report.json."""
+    windows = idle_windows(report, "settled") or idle_windows(report, "idle")
+    disks = [(window_disk(s), s["label"]) for s in windows if s.get("files_written")]
+    disks = [(v, label) for v, label in disks if v is not None]
+    if not disks:
+        return None
+    _, label = max(disks)
+    return {"window": label, **next(s for s in windows if s["label"] == label)["files_written"]}
+
+
 def idle_rows(report: dict) -> list[dict]:
     """Goal idle-gpu-disk's rows from bench_memory.py's report (pure), the worst idle window of the run (the empty
     app and each count whose chats all opened):
@@ -448,6 +461,9 @@ def main(argv: list[str] | None = None) -> int:
         out["breakdown"] = breakdown
     if settled:
         out["settled_breakdown"] = settled
+    files = idle_files_written(report)
+    if files:
+        out["idle_files_written"] = files
     empty = next((s for s in report.get("samples") or [] if isinstance(s, dict) and s.get("label") == "idle-launch"), {})
     if empty.get("app_vm"):
         out["app_vm"] = empty["app_vm"]

@@ -38,6 +38,9 @@ fn current_guest(req: GuestRequest, body: Vec<u8>, files: &Files) -> (GuestRespo
                     exit_code: 3,
                     stdout_len: out.len() as u64,
                     stderr_len: err.len() as u64,
+                    signal: None,
+                    oom_killed: false,
+                    disk_full: false,
                 };
                 (head, [out, err].concat())
             } else {
@@ -45,6 +48,9 @@ fn current_guest(req: GuestRequest, body: Vec<u8>, files: &Files) -> (GuestRespo
                     exit_code: 3,
                     stdout: B64.encode(out),
                     stderr: B64.encode(err),
+                    signal: None,
+                    oom_killed: false,
+                    disk_full: false,
                 };
                 (head, Vec::new())
             }
@@ -85,6 +91,9 @@ fn older_guest(conn: &mut std::os::unix::net::UnixStream, files: &Files) {
             exit_code: 3,
             stdout: B64.encode(args.join(" ")),
             stderr: B64.encode("warn"),
+            signal: None,
+            oom_killed: false,
+            disk_full: false,
         },
     };
     let _ = write_frame(conn, &reply);
@@ -147,6 +156,7 @@ fn rig(name: &str, raw: bool, older: bool) -> Rig {
         created_unix_ms: now_ms(),
         on_disk: false,
         state_since_ms: now_ms(),
+        lost: None,
     };
     host.lock_state().machines.insert(id.clone(), meta);
     Rig { host, id, files }
@@ -179,7 +189,7 @@ async fn files_and_exec_round_trip_raw_or_not_against_either_guest() {
         let empty: Vec<u8> = Vec::new();
         r.host.write_file(&r.id, "/w/empty", &empty, None).await.unwrap();
         assert_eq!(r.host.read_file(&r.id, "/w/empty").await.unwrap(), empty);
-        let (code, out, err) = r.host.exec(&r.id, exec_args(&["hi", "there"])).await.unwrap();
+        let (code, out, err, _) = r.host.exec(&r.id, exec_args(&["hi", "there"])).await.unwrap();
         assert_eq!((code, out.as_slice(), err.as_slice()), (3, &b"hi there"[..], &b"warn"[..]));
     }
 }

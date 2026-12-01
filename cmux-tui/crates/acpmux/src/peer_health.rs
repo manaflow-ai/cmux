@@ -96,8 +96,8 @@ pub(crate) fn trim(v: Value) -> Value {
         "network",
         // AutoCloud enrollment: the placer's enrolled tier (`autocloud_enroll.rs`).
         "autoCloud",
-        // Which harness a start from another machine cannot sign in with here: the pick leaves
-        // the host out of such a start (`placement::claude_signin_refusal`).
+        // Broken harness sign-ins (`placement::sign_in`) and a missing Claude sign-in for a start
+        // from another machine (`placement::claude_signin_refusal`): placement skips the host.
         "signIn",
     ] {
         if let Some(x) = v.get(key).filter(|x| !x.is_null()) {
@@ -193,6 +193,6 @@ pub(crate) fn wire(v: &Value) -> Value {
     if out.to_string().len() > WIRE_BYTES { Value::Object(Default::default()) } else { out }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_health_tests.rs"]
 mod tests;

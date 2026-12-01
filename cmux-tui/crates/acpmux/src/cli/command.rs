@@ -180,7 +180,7 @@ pub fn owns_word(word: &str) -> bool {
     Cli::command().find_subcommand(word).is_some() || matches!(word, "stop" | "--skill" | "--guide")
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 mod agent_front_door_tests {
     use super::owns_word;
 
@@ -1155,7 +1155,7 @@ pub enum Command {
     /// `acpmux send` takes the first step itself, as claude-desktop-<first 8 of its session id>,
     /// so a chat that messages an agent gets the code without asking
     #[command(
-        after_help = "Examples:\n  # From the desktop chat's Bash tool\n  acpmux register desktop-zoe\n  # Then, as the message it receives says\n  acpmux register desktop-zoe --code CODE\n  # From another machine\n  acpmux send --no-wait cosmic-gray/desktop-zoe 'Merged #812'\n  # In a Claude Code SessionStart and Stop hook: reachable again after a restart\n  acpmux register --renew"
+        after_help = "Examples:\n  # From the desktop chat's Bash tool\n  acpmux register desktop-zoe\n  # Then, as the message it receives says\n  acpmux register desktop-zoe --code CODE\n  # From another machine\n  acpmux send --no-wait build-mac/desktop-zoe 'Merged #812'\n  # In a Claude Code SessionStart and Stop hook: reachable again after a restart\n  acpmux register --renew"
     )]
     Register {
         /// The name, e.g. desktop-zoe.
@@ -1790,15 +1790,15 @@ pub fn flatten(c: Command) -> Command {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "command_help_contract_tests.rs"]
 mod help_contract_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "intent_tests.rs"]
 mod intent_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "command_parse_tests.rs"]
 mod parse_tests;
 

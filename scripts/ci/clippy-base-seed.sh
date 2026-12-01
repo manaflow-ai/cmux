@@ -78,8 +78,14 @@ prepare_cargo_home() {
   return 1
 }
 
+# The resolved CARGO_HOME is part of the key: Cargo fingerprints registry crates by their absolute source path, so a
+# seed built under another CARGO_HOME is a full rebuild for its readers. The 8d6cb478 seed was built under
+# /home/runner/.cargo (the prepare step found the seed's CARGO_HOME not writable) yet saved under the shared key, and
+# its fleet readers rebuilt 559 units each. Keyed by CARGO_HOME, such a seed is a clean miss, never a poisoned hit.
 seed_inputs() {
-  { git -C "$repo" ls-files -z -- 'cmux-tui/Cargo.lock' 'cmux-tui/**/Cargo.lock' 'cmux-tui/rust-toolchain.toml' '.cargo/config.toml' \
+  local home="${CARGO_HOME:-${HOME:-}/.cargo}"
+  { printf 'CARGO_HOME=%s\n' "${home%/}"
+    git -C "$repo" ls-files -z -- 'cmux-tui/Cargo.lock' 'cmux-tui/**/Cargo.lock' 'cmux-tui/rust-toolchain.toml' '.cargo/config.toml' \
       | (cd "$repo" && xargs -0 sha256sum)
     rustc -Vv; cargo -V; } | sha256sum | cut -c1-16
 }

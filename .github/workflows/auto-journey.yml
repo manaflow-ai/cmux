@@ -262,11 +262,12 @@ jobs:
             --feed-file "$RUNNER_TEMP/auto-journal-feed.xml" \
             --contains 96ee46878c55c81ed64316b870a01cf6e3f2c71f
 
+      # Claude Code talks to the shared model stub (tests/fixtures/model-stub) on the runner's and the Cloud machine's
+      # loopback, with a made-up login whose SHA-256 each stub logs; the script starts both and asserts the match.
+      # No real-model secret reaches this job.
       - name: Recover the test-owned running Claude conversation
         id: recovery
         timeout-minutes: 20
-        env:
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
           set -euo pipefail
           receipt="$RUNNER_TEMP/auto-journal-artifact/provenance.json"

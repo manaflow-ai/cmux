@@ -465,6 +465,10 @@ NATIVE_SCRIPT_INPUTS = (
     "scripts/ci/swiftpm_prefetch_binary_artifacts.py",
     # build-screen-sharing-helper.sh reads the helper's release (and its machine channel) to bundle it.
     "scripts/ci/screen_sharing_helper_release.py", "scripts/ci/cmux-machine-channel.py",
+    # build-acpmux.sh initializes ghostty-next (init-submodule.sh, its R2 cache) and installs its Zig
+    # (install-zig-ci.sh, its pinned tarballs and R2 fetch) for libghostty-vt (#69122).
+    "scripts/ci/init-submodule.sh", "scripts/ci/r2-cache.sh",
+    "scripts/ci/zig-tarball-r2.sh", "scripts/ci/zig-tarballs.sha256",
 )
 # The CI files that route themselves (the router reads them; the replay checks them).
 CI_SELF = (".github/workflows/cmux-next.yml", "scripts/ci/cmux_next_route.py", "scripts/ci/select_package_tests.py")

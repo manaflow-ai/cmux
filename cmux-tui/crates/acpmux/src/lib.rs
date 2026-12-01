@@ -13,6 +13,9 @@
 // The Windows port lands in steps (src/platform.rs): until the daemon runs
 // there, code only its Unix paths reach is unused on Windows.
 #![cfg_attr(not(unix), allow(dead_code, unused_imports, unused_variables, unused_mut))]
+// A test shard (build.rs `test_shards`) compiles only some test modules: the shared test
+// helpers the other shards use are unused there.
+#![cfg_attr(acpmux_test_shard, allow(dead_code, unused_imports, unused_variables, unused_mut))]
 
 pub mod abi_compat;
 pub mod abi_hello;
@@ -210,7 +213,7 @@ pub mod heap_sample;
 pub mod heavy_precheck;
 pub(crate) mod heavy_tool_env;
 pub(crate) mod home_fs;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod home_writers_by_path_tests;
 pub(crate) mod host_fingerprint;
 pub mod host_load;
@@ -224,6 +227,8 @@ pub mod hub_carrier;
 /// The process that holds the far end of each held pipe past a daemon restart (`hub_carrier_pipe_host.rs`).
 #[cfg(all(unix, feature = "hub-carrier"))]
 pub mod hub_carrier_pipe_host;
+#[cfg(all(windows, feature = "hub-carrier"))]
+mod hub_carrier_session_windows;
 pub mod hunk_summary;
 pub mod idempotency;
 #[cfg(windows)]
@@ -231,7 +236,7 @@ mod job;
 mod joined_model_plane;
 pub mod terminal_autocompact;
 pub mod turns_file;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod unbuffered_json_reads_tests;
 pub mod update_pending;
 pub mod working_set;
@@ -450,9 +455,9 @@ pub(crate) mod slow_notice;
 pub mod perf_watch;
 pub mod scorecard;
 pub mod scorecard_replay;
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_rest, unix))]
 mod single_shot_list_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod source_scan_smoke;
 pub mod sr2_cost_labels;
 pub mod sr2_priority;
@@ -465,7 +470,7 @@ pub mod stash;
 pub mod stats;
 pub(crate) mod stderr;
 pub mod store;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod stress;
 pub mod subagent_call;
 pub mod subagent_notice;
@@ -486,7 +491,7 @@ pub mod tailnet_carrier;
 pub(crate) mod term_sender;
 #[cfg(test)]
 mod test_exec;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod test_hooks_tree;
 #[cfg(test)]
 mod test_stack;

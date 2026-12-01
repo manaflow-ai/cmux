@@ -667,6 +667,8 @@
       "nightly-next-one": {
         "Write the build manifest for this app-input digest": {"plumbing": true},
         "Hand the deltas job its inputs": {"plumbing": true},
+        "Refuse stray processes before the notary key": {"pr": "ci-guards.yml:workflow-guard-tests:Validate a signing job on an owned Mac holds the whole Mac and deletes its keychain", "note": "refuse_stray_processes.py before the .pkg's notary key (tests/test_nightly_next_one_job.py, tests/test_nightly_next_pkg_in_one.py)"},
+        "Build, sign, notarize and upload the pre-warming .pkg": {"pr": "cmux-next-guards.yml:tooling-tests:cmux NEXT installer package and its pre-warm postinstall", "note": "the tail job's next-pkg.sh run on the local DMG (docs/ci/nightly-workflow-notes/2026-11-30-nightly-next-pkg-in-one.md); signing, notarization and the upload need release-next secrets only the nightly holds"},
         "Restore pinned Bun 1.4.4 from the CI cache bucket": {"plumbing": true, "note": "local script: restores the pinned toolchain from the CI cache bucket (scripts/ci/toolchain-r2.sh), continue-on-error, the setup action after it still installs; no product check (#58009)"},
         "Restore pinned Node from the CI cache bucket": {"plumbing": true, "note": "local script: restores the pinned toolchain from the CI cache bucket (scripts/ci/toolchain-r2.sh), continue-on-error, the setup action after it still installs; no product check (#58009)"},
         "Start building in-tree acpmux for the compilation cache": {"pr": "cmux-next.yml:cmux-scheme-compile:Build in-tree acpmux for the app bundle", "note": "split into a start and a finish step around the other build steps (#56668)"},
@@ -833,6 +835,7 @@
         "Add the workflow commit's new step scripts to an older build tree": {"plumbing": true, "note": "only runs when the build tree predates the step scripts it calls"},
         "Wait through GitHub API rate limits in this job's gh calls": {"pr": "ci-guards.yml:workflow-guard-tests:Validate nightly publish-path gh calls wait through a rate limit"},
         "Fetch the published span": {"pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly-next release notes fetch (published span only)"},
+        "Mint the comments' App token": {"nightly_only": "mints the cmux-bot App token the PR comments write with, so they never wait on github.token's shared hourly budget"},
         "Comment the build on its PRs": {"nightly_only": "posts comments on merged PRs (published_in_comments.py tested by tests/test_published_in_comments.py)"}},
       "sign-release-notes": {
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {"nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"},

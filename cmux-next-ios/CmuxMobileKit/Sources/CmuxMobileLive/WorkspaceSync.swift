@@ -368,11 +368,11 @@ public final class WorkspaceSync {
             onTerminalOutput?(nil)
             drain()
             // The Mac's order and pins came with the setup; a Mac that failed either read
-            // gets them here (`arrangementStale`), and the list is checked once more.
-            Task {
-                guard self.client === client else { return }
-                await refresh()
-            }
+            // gets them here (`arrangementStale`), and the list is checked once more. The check is
+            // registered before bind returns, so a `listNow()` right after joins it instead of
+            // racing a detached start (which made a second list or not by scheduling: run
+            // 46250789336, six unchanged answers for five lists).
+            startRefresh()
         } catch {
             guard self.client === client, !Task.isCancelled else {
                 await closeFailedClient(client)
@@ -624,7 +624,18 @@ public final class WorkspaceSync {
             await refreshTask.value
             return
         }
-        guard let client, !initializing else { return }
+        await startRefresh()?.value
+    }
+
+    /// Starts a list now, or asks the one under way to list again; it returns the task a caller
+    /// waits on. Synchronous, so the list is registered before the caller's next suspension.
+    @discardableResult
+    private func startRefresh() -> Task<Void, Never>? {
+        if let refreshTask {
+            dirty = true
+            return refreshTask
+        }
+        guard let client, !initializing else { return nil }
         let projection = projection
         let task = Task { [weak self] in
             guard let self else { return }
@@ -690,7 +701,7 @@ public final class WorkspaceSync {
             } while dirty && !Task.isCancelled
         }
         refreshTask = task
-        await task.value
+        return task
     }
 
     /// Coalesces with an in-flight list and requires a new list after it, so a

@@ -11528,6 +11528,7 @@
       "additionalProperties": false,
       "properties": {
         "abi": true,
+        "abiMin": true,
         "adopt": true,
         "agentSessionId": true,
         "answeredBy": true,
@@ -11571,6 +11572,7 @@
         "inlineParts": true,
         "interrupt": true,
         "localAppToken": true,
+        "machine": true,
         "mcpServers": true,
         "messageId": true,
         "messageSender": true,

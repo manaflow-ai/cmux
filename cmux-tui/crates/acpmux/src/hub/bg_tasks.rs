@@ -300,7 +300,11 @@ impl Hub {
                 "GitHub Copilot credentials require an agent launch",
             ));
         }
-        Ok(crate::agent::command_env(&cmd).into_iter().collect())
+        let mut env = crate::agent::command_env(&cmd).into_iter().collect();
+        // Its Go and cargo values sized to the tasks slice it runs in, not the harness's tool
+        // cgroup (`heavy_tool_env.rs`).
+        crate::heavy_tool_env::retarget_for_tasks(&mut env);
+        Ok(env)
     }
 
     /// The folder's tasks, oldest first: only records of its own generation, so a runner that
@@ -982,7 +986,7 @@ async fn bg_spawn(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 mod workflow_output_tests {
     use super::*;
     use base64::Engine;
@@ -1069,7 +1073,7 @@ mod workflow_output_tests {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_hub, unix))]
 mod wait_lock_tests {
     use super::*;
 

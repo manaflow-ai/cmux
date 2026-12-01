@@ -321,8 +321,13 @@ pub(super) const LOOK_BOUND: Duration = Duration::from_secs(25);
 const LOOK_KEEP: usize = 4000;
 
 /// What a stuck machine is asked before its delete, over the Cloud exec route (the provider's exec, which needs no
-/// relay link): its resolver, whether each https host its cmux config names resolves and answers, its session host
-/// and server units, and their last log lines. Production, 2026-11-23 (cmuxterm-hq `cloud-chat-replies-production`,
+/// relay link): its resolver, whether each https host its cmux config names resolves (an address, `nxdomain`, or
+/// `timeout`) and answers, its session host and server units, the DNS scope units' state, and their last log lines.
+/// `getent` gets 3 s: the provider's plain resolv.conf asks with `timeout:1 attempts:2`, so the old 2 s bound cut a
+/// slow answer short and read as `dns=fail`, the same word as a name with no record; a name that did not resolve is
+/// not fetched, so four hosts stay inside [`LOOK_BOUND`]. The server
+/// is the `cmux` user's unit (machine-health `cmuxUserUnits`): the system scope always said `inactive`, even on a
+/// machine that booted. `dns-scope` reads `failed start-limit-hit` when cmux-dns-scope stopped watching. Production, 2026-11-23 (cmuxterm-hq `cloud-chat-replies-production`,
 /// runs 45262141250 and 45272430608, cmux-platform#1719): every fresh machine a gateway-mode start made parked its
 /// dials for 88 s and was refused `disconnected`: its daemon never joined the relay, and the delete took with it
 /// whatever said why. The first line is the look's marker.
@@ -332,13 +337,20 @@ printf 'resolv: %s
 ' "$(grep -E '^(nameserver|search|options)' /etc/resolv.conf 2>/dev/null | tr '
 ' ' ')"
 for h in $(sudo -n grep -rhoE 'https://[A-Za-z0-9.-]+' /etc/cmux 2>/dev/null | cut -d/ -f3 | sort -u | head -4); do
-  a=$(timeout 2 getent hosts "$h" | head -1 | cut -d' ' -f1)
-  c=$(curl -sS -m 3 -o /dev/null -w '%{http_code}' "https://$h/" 2>&1 | tail -1 | cut -c1-80)
+  a=$(timeout 3 getent hosts "$h"); r=$?; a=$(printf '%s' "$a" | head -1 | cut -d' ' -f1)
+  case "$r" in 0) ;; 2) a=nxdomain ;; 124) a=timeout ;; *) a="fail-$r" ;; esac
+  c=000; [ "$r" = 0 ] && c=$(curl -sS -m 3 -o /dev/null -w '%{http_code}' "https://$h/" 2>&1 | tail -1 | cut -c1-80)
   printf 'host %s dns=%s http=%s
-' "$h" "${a:-fail}" "$c"
+' "$h" "$a" "$c"
 done
-for u in cmux-host cmux-server; do printf '%s: %s
-' "$u" "$(systemctl is-active "$u" 2>&1)"; done
+printf 'cmux-host: %s
+' "$(systemctl is-active cmux-host 2>&1)"
+cu=$(id -u cmux 2>/dev/null)
+printf 'cmux-server: %s
+' "$(sudo -n -u cmux XDG_RUNTIME_DIR=/run/user/$cu systemctl --user is-active cmux-server 2>&1 | head -1)"
+printf 'dns-scope: %s
+' "$(systemctl show cmux-dns-scope.path cmux-dns-scope.service -p Id,ActiveState,Result --value 2>&1 | tr '
+' ' ')"
 printf 'chats: %s
 ' "$(sudo -n find /home/cmux/.acpmux/sessions /root/.acpmux/sessions -mindepth 1 -maxdepth 1 2>/dev/null | wc -l | tr -d ' ')"
 sudo -n journalctl -u cmux-host -u cmux-server -n 15 --no-pager -o short-iso 2>&1 | cut -c1-240"#;

@@ -476,9 +476,7 @@ fn endpoint_connection(
         .is_some_and(|value| value.starts_with("${keychain:") && value.ends_with('}'));
     let fields = endpoint_fields(profile);
     let can_serve_cloud = has_key
-        && fields
-            .as_ref()
-            .is_some_and(|f| byo_endpoint::check_cloud_base_url(&f.base_url).is_ok());
+        && fields.as_ref().is_some_and(|f| byo_endpoint::check_cloud_base_url(&f.base_url).is_ok());
     Some(Connection {
         id: id.to_owned(),
         credential_instance,
@@ -1720,15 +1718,16 @@ pub(super) async fn handle(
                     .or_else(|| launch.models.first().cloned())
                     .ok_or_else(|| not_cloud(&id))?;
                 let var = kind.secret_key();
-                let wire = json!({"env": {var: value}, "endpoint": launch});
-                AgentCredential::parse(&wire)?;
+                let env = json!({var: value});
+                let endpoint = json!(launch);
+                AgentCredential::parse(&json!({"env": env, "endpoint": endpoint}))?;
                 return Ok(json!({
                     "family": id,
                     "kind": "endpoint",
-                    "env": wire["env"],
+                    "env": env,
                     "harness": launch.harness(),
                     "model": model,
-                    "endpoint": wire["endpoint"],
+                    "endpoint": endpoint,
                     "expires_at": null,
                     "credential_instance": instance,
                 }));
@@ -1850,6 +1849,6 @@ pub(super) async fn handle(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "connections_tests.rs"]
 mod tests;

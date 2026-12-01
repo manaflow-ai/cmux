@@ -53,6 +53,10 @@ Before=network-pre.target cmux-host.service
 ExecStart=/usr/local/bin/cmux-vmd-guest
 Restart=always
 RestartSec=1
+# An OOM kill of a command the agent ran must not stop the agent: the systemd default OOMPolicy=stop ends the
+# whole unit on any OOM kill inside it, which dropped the reply (a bare "early eof") instead of saying why.
+OOMPolicy=continue
+OOMScoreAdjust=-1000
 
 [Install]
 WantedBy=multi-user.target'

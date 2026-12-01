@@ -1468,6 +1468,6 @@ pub(super) fn relabel_auto_background(text: &str) -> String {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "inbound_relabel_tests.rs"]
 mod relabel_tests;

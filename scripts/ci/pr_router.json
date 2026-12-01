@@ -709,6 +709,24 @@
     ".github/workflows/cmux-next-cef-shim-compile.yml"
    ],
    "affects_why": "The step compiles the shim sources and its C ABI header with build-cef-shim.sh against the engine ensure-cef.sh fetches for the pinned manifest; a change to any of those can break the Embed CEF phase that the Linux PR compile never runs. Swift callers of the shim are cmux-next/compile's to check."
+  },
+  "cmux-relay-bench.yml": {
+   "types": [
+    "opened",
+    "synchronize",
+    "reopened",
+    "ready_for_review"
+   ],
+   "paths": [
+    "cmux-tui/crates/cmux-relay/**",
+    ".github/workflows/cmux-relay-bench.yml"
+   ],
+   "affects": [
+    "cmux-tui/crates/cmux-relay/**",
+    ".github/workflows/cmux-relay-bench.yml"
+   ],
+   "affects_why": "The relay's at-scale bench (relay::forward_bench::at_scale_budgets) builds cmux-relay alone; nothing else changes its per-frame cost.",
+   "skip_docs_only": true
   }
  }
 }

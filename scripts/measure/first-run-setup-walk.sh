@@ -16,7 +16,7 @@
 # saves it (~/Library/Application Support/cmux/session-com.cmuxterm.app.json, its folders made under the walk's
 # scratch), as hq's walk does for its Classic launch (seed_classic), and remove only what the seed made at exit. Then
 # the on side must also show the classic row (the goal's Classic 4/4).
-#   cmux-ci run --class exclusive --label measure --display --script scripts/measure/first-run-setup-walk.sh \
+#   cmux-ci run --class exclusive --label measure --label cua-driver-granted --display --script scripts/measure/first-run-setup-walk.sh \
 #     --ref <sha> [--arg=build=JOB|dmg=URL] [--arg=classic=seed] --artifact .build/first-run-setup-walk/report.tgz --timeout 1800
 # Prints `FRSW side=on|off title=0|1 rows=a,b,... presses=... classic_dialog=0|1 {...}` per side, then `FRSW exit=N`
 # (0: on shows the title and agents, account and cli, plus classic when Classic state is on this Mac; off shows no title).
@@ -114,8 +114,17 @@ PY
   fi
 fi
 
-drv="$work/frsw"
-xcrun swiftc -O -o "$drv" scripts/measure/first-run-setup-walk.swift 2>"$out/swiftc.log" || { cat "$out/swiftc.log" >&2; exit 3; }
+# The reader: the host's CuaDriver when it has one (--label cua-driver-granted), else a swift reader compiled here. A
+# freshly compiled binary holds no Accessibility grant on a fleet Mac (cmux23, 2026-11-30: exit 2 at `trusted`, no
+# window read or pictured), so a host with CuaDriver reads through it; first-run-setup-walk-cua.py has the same verbs.
+if [[ -x /Applications/CuaDriver.app/Contents/MacOS/cua-driver ]]; then
+  drv="$root/scripts/measure/first-run-setup-walk-cua.py"; echo "FRSW reader=cua-driver"
+else
+  drv="$work/frsw"; echo "FRSW reader=swift"
+  xcrun swiftc -O -o "$drv" scripts/measure/first-run-setup-walk.swift 2>"$out/swiftc.log" || { cat "$out/swiftc.log" >&2; exit 3; }
+fi
+# shot PATH: a picture of the screen (CuaDriver's, which holds Screen Recording, else screencapture).
+shot() { if [[ "$drv" == *.py ]]; then "$drv" "$bid" shot "$1" >/dev/null 2>&1; else screencapture -x "$1" 2>/dev/null; fi; }
 
 # rows FILE: setup_rows of the text in FILE, comma-joined (empty without the title).
 rows() {
@@ -132,7 +141,7 @@ rows() {
 # press_through LOG TEXT: Make cmux Yours, then Meet Chief, pressed as a new person does (on side only); echoes
 # the labels pressed, comma-joined. Stops once "Set Up cmux" shows, or after 30 looks 2 s apart.
 press_through() {
-  local pressed=() misses=0 t
+  local pressed=() misses=0 yours=0 t
   for _ in $(seq 1 30); do
     "$drv" "$bid" text >"$out/press.ax" 2>>"$1" || true
     grep -v '^FRSW-COUNT' "$out/press.ax" >>"$2"
@@ -142,6 +151,7 @@ press_through() {
       if p="$("$drv" "$bid" press "Start chatting" "Continue" 2>>"$1")"; then pressed+=("chief:$p"); misses=0
       elif (( ++misses >= 5 )) && p="$("$drv" "$bid" press "Skip" 2>>"$1")"; then pressed+=("chief:$p"); misses=0; fi
     elif [[ "$t" == *"make cmux yours"* ]]; then
+      (( ++yours <= 3 )) && shot "$out/yours-$yours.png"  # what a person sees: is Continue drawn?
       p="$("$drv" "$bid" press "Continue" "Skip" 2>>"$1")" && pressed+=("yours:$p")
     fi
     sleep 2
@@ -171,7 +181,7 @@ for which in on off; do
     "$drv" "$bid" text >"$out/$which-$i.ax" 2>>"$log" || true
     grep -v '^FRSW-COUNT' "$out/$which-$i.ax" >>"$text"
     counts="$counts $(grep '^FRSW-COUNT' "$out/$which-$i.ax" | cut -d' ' -f2-)"
-    [[ $i == 5 ]] && screencapture -x "$out/$which.png" 2>/dev/null
+    [[ $i == 5 ]] && shot "$out/$which.png"
     r="$(rows "$out/$which-$i.ax")"; [[ ${#r} -gt ${#best} ]] && best="$r"
   done
   title=0; grep -qi 'set up cmux' "$text" && title=1

@@ -339,7 +339,7 @@ final class AppControl {
             .async("debug.cef_page_devtools") { [weak services] call in
                 guard let services else { return .null }
                 return await debugCEFPageDevTools(call.params, services)
-            }.withDeadline(.fixed(.seconds(30))),
+            }.withDeadline(.fixed(.seconds(120))), // over the 118 s timeout_ms a bench seed passes (snappy-bench.py)
             // Chromium process failures, restart state, crash reports.
             .mainActor("debug.crashes") { [weak services] _ in
                 guard let services else { return .value(.null) }

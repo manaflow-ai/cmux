@@ -178,6 +178,16 @@ pub(crate) struct ChatPerfMessages {
     pub long_tasks_unsupported: &'static str,
     pub script: &'static str,
     pub layout_shift: &'static str,
+    /// Layout shifts the page sampled per frame (WebKit has no layout-shift entries): `{count}`, `{frames}`, `{max}` px.
+    pub layout_shift_sampled: &'static str,
+    /// One sampled shift row: `{what}` moved `{count}` times, at most `{max}` px.
+    pub layout_shift_row: &'static str,
+    /// React commits and renders in the window: `{commits}`, `{renders}`, `{mounts}`.
+    pub renders: &'static str,
+    /// One component's re-renders: `{component}`, `{rerenders}`, `{mounts}`.
+    pub render_row: &'static str,
+    /// The page did not count renders (a build from before they were added).
+    pub renders_unsupported: &'static str,
     pub records: &'static str,
     pub record: &'static str,
     pub no_records: &'static str,
@@ -688,6 +698,11 @@ pub(super) const ENGLISH: AppControlMessages = AppControlMessages {
         long_tasks_unsupported: "Long tasks: this page does not report them",
         script: "  {total} ms in {count}: {invoker} {source}",
         layout_shift: "Layout shift: {sum} over {count} shifts",
+        layout_shift_sampled: "Layout shift (sampled): {count} moves of 8 px or more with no input, in {frames} frames, largest {max} px",
+        layout_shift_row: "  {what}: {count}, largest {max} px",
+        renders: "Renders: {commits} commits, {renders} component renders ({mounts} mounts); most re-rendered:",
+        render_row: "  {component}: {rerenders} re-renders, {mounts} mounts",
+        renders_unsupported: "Renders: this chat page does not count them (a build from before they were added)",
         records: "Records, arrival to first painted frame:",
         record: "  {kind}: {count}, p50 {p50} ms, p95 {p95} ms, max {max} ms (applying it: max {apply} ms)",
         no_records: "  no records arrived for this chat",

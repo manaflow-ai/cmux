@@ -56,6 +56,51 @@ pub(crate) const RETRY_AFTER: [Duration; 5] = [
     Duration::from_secs(120),
 ];
 
+/// How long a swap the update watch started waits for chat starts in flight to finish. A swap
+/// restarts the daemon, and a chat whose start it cut ended `chat.lost` even though every
+/// running turn was handed over (a fleet lane host, 2026-11-30: `cmux chat --on auto` probes
+/// lost while the self-update timer swapped builds every few minutes). A client's swap request
+/// is not held: the app asks for it instead of stopping the daemon.
+// timeout: hazard is a start that never ends; fallback is the swap, as before this hold.
+pub(crate) const START_HOLD: Duration = Duration::from_secs(120);
+const START_LOOK: Duration = Duration::from_millis(200);
+
+/// Chat starts (`session/new` on this daemon) in flight now; see [`start_in_flight`].
+static STARTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// One chat start in flight, for as long as this lives.
+pub(crate) struct StartInFlight(());
+
+impl Drop for StartInFlight {
+    fn drop(&mut self) {
+        STARTS.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// Mark a chat start in flight until the returned guard drops: the update watch holds a swap
+/// while any is ([`START_HOLD`]).
+pub(crate) fn start_in_flight() -> StartInFlight {
+    STARTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    StartInFlight(())
+}
+
+/// Wait while `starts` is above zero, at most `bound`; whether none was left at the end.
+pub(crate) async fn hold_for_starts(
+    starts: &std::sync::atomic::AtomicUsize,
+    bound: Duration,
+) -> bool {
+    let deadline = tokio::time::Instant::now() + bound;
+    loop {
+        if starts.load(std::sync::atomic::Ordering::Relaxed) == 0 {
+            return true;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(START_LOOK).await;
+    }
+}
+
 /// The installed path and its identity when the watch started, for [`replaced`] and a client's
 /// swap request ([`request_swap`]).
 static WATCHED: std::sync::OnceLock<(PathBuf, super::home_watch::Owned)> =
@@ -148,6 +193,21 @@ pub(super) fn watch(args: Vec<String>) -> impl std::future::Future<Output = ()> 
                     )
                 },
             );
+            if !matches!(wake, Wake::Asked) {
+                let held = STARTS.load(std::sync::atomic::Ordering::Relaxed);
+                if held > 0 {
+                    tracing::info!(
+                        "update: {held} chat start(s) in flight; holding the swap up to {}s",
+                        START_HOLD.as_secs()
+                    );
+                    if !hold_for_starts(&STARTS, START_HOLD).await {
+                        tracing::warn!(
+                            "update: chat starts still in flight after {}s; swapping anyway",
+                            START_HOLD.as_secs()
+                        );
+                    }
+                }
+            }
             match wake {
                 Wake::Changed => {
                     tracing::warn!(
@@ -533,6 +593,6 @@ fn launchd_field<'a>(text: &'a str, key: &str) -> Option<&'a str> {
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "exe_swap_tests.rs"]
 mod tests;

@@ -228,6 +228,7 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | Host | Kind | What for |
 |---|---|---|
 | `ai.azure.com` | opens | a page to get an API key, opened from Settings |
+| `antigravity.google` | opens | a provider's setup docs, opened from Settings > Models |
 | `app.baseten.co` | opens | a page to get an API key, opened from Settings |
 | `app.fireworks.ai` | opens | a page to get an API key, opened from Settings |
 | `bailian.console.aliyun.com` | opens | a page to get an API key, opened from Settings |
@@ -484,7 +485,7 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | Host | Kind | What for |
 |---|---|---|
 | `tool.sh` | not-a-host | a script file name in a file-sync conformance test tree |
-| `try.sh` | not-a-host | the Try a pull request script's file name, which cmux Dev looks for on a Mac |
+| `side-instance.sh` | not-a-host | the script file name `cmux app try tip` runs to start and reset its copies of the app |
 | `command.io` | not-a-host | an error code for a custom command's file error |
 | `acpmux.io` | not-a-host | an error code for a failed write to the local acpmux socket in the SSH benchmark |
 | `cmux.app` | not-a-host | the app bundle name `cmux app try` builds and copies |

@@ -955,7 +955,7 @@ fn route_gate(e: &routes::RouteError) -> Option<&'static str> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "route_switch_route_failure_tests.rs"]
 mod route_failure_tests;
 

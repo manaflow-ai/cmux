@@ -1852,10 +1852,10 @@ impl Drop for Reserved<'_> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "fork_same_folder_tests.rs"]
 mod same_folder_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "fork_parent_side_servers_tests.rs"]
 mod parent_side_servers_tests;

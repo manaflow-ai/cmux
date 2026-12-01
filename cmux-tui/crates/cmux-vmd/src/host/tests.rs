@@ -1,6 +1,7 @@
 //! Tests of `host.rs`: its file stays under the god-file budget.
 
 use super::*;
+use crate::health::LostReason;
 
 pub(super) fn machine(
     id: &str,
@@ -24,6 +25,7 @@ pub(super) fn machine(
         created_unix_ms: created,
         on_disk,
         state_since_ms: since,
+        lost: None,
     }
 }
 
@@ -197,6 +199,36 @@ pub(super) async fn fake_machine(
     labels: &[(&str, &str)],
     idle_s: u64,
 ) -> FakeMachine {
+    fake_machine_with(name, state, labels, idle_s, Config::default(), answer).await
+}
+
+/// The default fake guest: every request answers at once.
+fn answer(req: &GuestRequest) -> Option<GuestResponse> {
+    Some(match req {
+        GuestRequest::SetClock { .. } => GuestResponse::Clock { stepped_ns: 0 },
+        GuestRequest::Ping => GuestResponse::Pong { uptime_ms: 1, health: None },
+        GuestRequest::Exec { .. } => GuestResponse::Exec {
+            exit_code: 0,
+            stdout: B64.encode("hi"),
+            stderr: String::new(),
+            signal: None,
+            oom_killed: false,
+            disk_full: false,
+        },
+        _ => GuestResponse::Ok,
+    })
+}
+
+/// [`fake_machine`] with the host's `cfg` (its root replaced) and a guest that answers each
+/// request with `guest`'s reply, or never when it returns None (a wedged guest).
+async fn fake_machine_with(
+    name: &str,
+    state: RunState,
+    labels: &[(&str, &str)],
+    idle_s: u64,
+    cfg: Config,
+    guest: fn(&GuestRequest) -> Option<GuestResponse>,
+) -> FakeMachine {
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
     let root =
         std::env::temp_dir().join(format!("cmux-vmd-idle-test-{}-{name}", std::process::id()));
@@ -212,12 +244,19 @@ pub(super) async fn fake_machine(
             let mut buf = Vec::new();
             let mut chunk = [0u8; 4096];
             let (head, mut body) = loop {
-                let n = s.read(&mut chunk).await.unwrap();
+                let n = s.read(&mut chunk).await.unwrap_or(0);
+                if n == 0 {
+                    // A liveness probe (the watchdog's connect) closes without a request.
+                    break (String::new(), Vec::new());
+                }
                 buf.extend_from_slice(&chunk[..n]);
                 if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
                     break (String::from_utf8_lossy(&buf[..i]).to_string(), buf[i + 4..].to_vec());
                 }
             };
+            if head.is_empty() {
+                continue;
+            }
             let len: usize = head
                 .lines()
                 .find_map(|l| {
@@ -251,14 +290,10 @@ pub(super) async fn fake_machine(
                 s.read_exact(&mut len).await.unwrap();
                 let mut body = vec![0u8; u32::from_be_bytes(len) as usize];
                 s.read_exact(&mut body).await.unwrap();
-                let reply = match serde_json::from_slice::<GuestRequest>(&body).unwrap() {
-                    GuestRequest::SetClock { .. } => GuestResponse::Clock { stepped_ns: 0 },
-                    GuestRequest::Exec { .. } => GuestResponse::Exec {
-                        exit_code: 0,
-                        stdout: B64.encode("hi"),
-                        stderr: String::new(),
-                    },
-                    _ => GuestResponse::Ok,
+                let req = serde_json::from_slice::<GuestRequest>(&body).unwrap();
+                let Some(reply) = guest(&req) else {
+                    std::future::pending::<()>().await;
+                    return;
                 };
                 let out = serde_json::to_vec(&reply).unwrap();
                 s.get_mut().write_all(&(out.len() as u32).to_be_bytes()).await.unwrap();
@@ -267,7 +302,7 @@ pub(super) async fn fake_machine(
         }
     });
     let host = Arc::new(Host {
-        cfg: Config { root: root.clone(), idle_pause_seconds: idle_s, ..Config::default() },
+        cfg: Config { root: root.clone(), idle_pause_seconds: idle_s, ..cfg },
         state: Mutex::new(State::default()),
         scope: cmux_scope::Scope::new("cmux-vmd idle test"),
         warm_wanted: Arc::new(tokio::sync::Notify::new()),
@@ -287,33 +322,10 @@ pub(super) async fn fake_machine(
         created_unix_ms: now_ms(),
         on_disk: false,
         state_since_ms: now_ms(),
+        lost: None,
     };
     host.lock_state().machines.insert(id.clone(), meta);
     FakeMachine { host, id, fc_calls, root }
-}
-
-/// S3 of the security review: a jailed machine's meta (pid, slot, egress the daemon trusts)
-/// is outside the chroot the jail can write, and its sockets are in the one dir it owns.
-#[test]
-fn a_jailed_machines_meta_lives_outside_its_chroot() {
-    let root = PathBuf::from("/tmp/cmux-vmd-meta-test");
-    let host = Host {
-        cfg: Config {
-            root: root.clone(),
-            jail: Some(jail::Jail::new("/usr/local/bin/jailer".into())),
-            ..Config::default()
-        },
-        state: Mutex::new(State::default()),
-        scope: cmux_scope::Scope::new("cmux-vmd meta test"),
-        warm_wanted: Arc::new(tokio::sync::Notify::new()),
-    };
-    let chroot = host.machine_dir("m1");
-    let meta = host.meta_path("m1");
-    assert_eq!(meta, root.join("jail-meta").join("m1.json"));
-    assert!(!meta.starts_with(chroot.parent().unwrap()), "{} in the jail", meta.display());
-    assert_eq!(host.api_sock(&chroot), chroot.join("run").join("api.sock"));
-    assert_eq!(host.vsock_path(&chroot), chroot.join("run").join("v.sock"));
-    assert_eq!(host.vsock_uds(), "run/v.sock");
 }
 
 fn exec_echo() -> ExecRequest {
@@ -331,7 +343,7 @@ fn exec_echo() -> ExecRequest {
 async fn an_exec_on_a_paused_machine_resumes_it_and_runs() {
     let m = fake_machine("ondemand", RunState::Paused, &[], 0).await;
     let t = Instant::now();
-    let (code, out, _) = m.host.exec(&m.id, exec_echo()).await.unwrap();
+    let (code, out, _, _) = m.host.exec(&m.id, exec_echo()).await.unwrap();
     let wake_ms = ms(t);
     assert_eq!((code, out.as_slice()), (0, b"hi".as_slice()));
     assert_eq!(m.host.get(&m.id).unwrap().state, RunState::Running);
@@ -405,7 +417,288 @@ async fn a_call_in_flight_is_never_paused_under() {
     std::fs::remove_dir_all(&m.root).unwrap();
 }
 
+fn fast_watchdog() -> Config {
+    Config {
+        watchdog_interval: Duration::from_millis(40),
+        watchdog_ping_timeout: Duration::from_millis(40),
+        watchdog_strikes: 3,
+        ..Config::default()
+    }
+}
+
+fn wedged(_: &GuestRequest) -> Option<GuestResponse> {
+    None
+}
+
+/// A wedged guest (exec and pings never answer) ends the exec in strikes x interval with
+/// work_machine_lost "wedged", not after its timeout; the machine stays lost, later calls fail
+/// at once with the same reason, and a restarted daemon reads it from meta.json.
+#[tokio::test]
+async fn a_wedged_guest_ends_the_exec_with_why_instead_of_hanging() {
+    let m = fake_machine_with("wedged", RunState::Running, &[], 0, fast_watchdog(), wedged).await;
+    let t = Instant::now();
+    let mut req = exec_echo();
+    req.timeout_ms = 0; // would wait an hour before
+    let err = m.host.exec(&m.id, req).await.unwrap_err();
+    let VmdError::WorkMachineLost(lost) = &err else { panic!("{err}") };
+    assert_eq!(lost.reason, LostReason::Wedged);
+    assert!(err.to_string().contains("stopped answering"), "{err}");
+    assert!(err.to_string().contains("/replace"), "{err}");
+    assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
+    let t = Instant::now();
+    let again = m.host.exec(&m.id, exec_echo()).await.unwrap_err();
+    assert!(matches!(again, VmdError::WorkMachineLost(_)), "{again}");
+    assert!(t.elapsed() < Duration::from_millis(100));
+    let meta: MachineMeta = serde_json::from_slice(
+        &std::fs::read(m.root.join("machines").join(&m.id).join("meta.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(meta.lost.map(|l| l.reason), Some(LostReason::Wedged));
+    let api = crate::server::ApiError::from(again);
+    assert_eq!((api.0.as_u16(), api.1), (502, "work_machine_lost"));
+    std::fs::remove_dir_all(&m.root).unwrap();
+}
+
+/// The kernel's own words decide the reason: a wedged guest whose console shows the OOM killer
+/// is "oom", and its replacement would get twice the memory.
+#[tokio::test]
+async fn a_guest_wedged_by_the_oom_killer_says_out_of_memory() {
+    let m = fake_machine_with("oom", RunState::Running, &[], 0, fast_watchdog(), wedged).await;
+    std::fs::write(
+        m.root.join("machines").join(&m.id).join("console.log"),
+        "[  12.3] Out of memory: Killed process 412 (node) total-vm:9000000kB\n",
+    )
+    .unwrap();
+    let err = m.host.exec(&m.id, exec_echo()).await.unwrap_err();
+    let VmdError::WorkMachineLost(lost) = &err else { panic!("{err}") };
+    assert_eq!(lost.reason, LostReason::Oom);
+    assert!(lost.console_tail.contains("Killed process 412"));
+    assert!(err.to_string().contains("twice the memory"), "{err}");
+    std::fs::remove_dir_all(&m.root).unwrap();
+}
+
+/// A VM process that ends mid-call (api.sock gone) is "crashed" within one interval.
+#[tokio::test]
+async fn a_vm_that_dies_mid_exec_says_crashed() {
+    let m = fake_machine_with("crash", RunState::Running, &[], 0, fast_watchdog(), wedged).await;
+    std::fs::remove_file(m.root.join("machines").join(&m.id).join("api.sock")).unwrap();
+    let t = Instant::now();
+    let err = m.host.exec(&m.id, exec_echo()).await.unwrap_err();
+    let VmdError::WorkMachineLost(lost) = &err else { panic!("{err}") };
+    assert_eq!(lost.reason, LostReason::Crashed);
+    assert!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
+    std::fs::remove_dir_all(&m.root).unwrap();
+}
+
+/// The guest closes an exec's connection at once: the kernel took the VM down under it.
+fn drops_exec(req: &GuestRequest) -> Option<GuestResponse> {
+    assert!(!matches!(req, GuestRequest::Exec { .. }), "the VM died under the exec");
+    answer(req)
+}
+
+/// The real-VM drill's OOM: the exec's connection breaks (an early EOF) a moment before the
+/// VM process is gone. The caller hears work_machine_lost "oom" from the console, not a bare
+/// backend error.
+#[tokio::test]
+async fn an_exec_whose_vm_dies_just_after_its_connection_says_why() {
+    let m = fake_machine_with("eof-oom", RunState::Running, &[], 0, Config::default(), drops_exec)
+        .await;
+    let dir = m.root.join("machines").join(&m.id);
+    std::fs::write(dir.join("console.log"), "[ 3.1] Out of memory: Killed process 77 (sh)\n")
+        .unwrap();
+    let api = dir.join("api.sock");
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        std::fs::remove_file(api).unwrap();
+    });
+    let t = Instant::now();
+    let err = m.host.exec(&m.id, exec_echo()).await.unwrap_err();
+    let VmdError::WorkMachineLost(lost) = &err else { panic!("{err}") };
+    assert_eq!(lost.reason, LostReason::Oom);
+    assert!(err.to_string().contains("twice the memory"), "{err}");
+    assert!(t.elapsed() < BROKEN_CALL_GRACE, "{:?}", t.elapsed());
+    std::fs::remove_dir_all(&m.root).unwrap();
+}
+
+/// A broken exec connection on a VM that stays up is a backend error after the grace, and the
+/// machine is not marked lost.
+#[tokio::test]
+async fn a_broken_exec_on_a_live_vm_stays_a_backend_error() {
+    let m = fake_machine_with("eof-live", RunState::Running, &[], 0, Config::default(), drops_exec)
+        .await;
+    let err = m.host.exec(&m.id, exec_echo()).await.unwrap_err();
+    assert!(matches!(err, VmdError::Backend(_)), "{err}");
+    assert!(m.host.machine(&m.id).unwrap().lost.is_none());
+    std::fs::remove_dir_all(&m.root).unwrap();
+}
+
+/// A slow command on a healthy guest is not lost: pings keep answering while exec runs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_slow_exec_on_a_healthy_guest_is_not_lost() {
+    fn slow(req: &GuestRequest) -> Option<GuestResponse> {
+        if matches!(req, GuestRequest::Exec { .. }) {
+            std::thread::sleep(Duration::from_millis(400));
+        }
+        answer(req)
+    }
+    let m = fake_machine_with("slow", RunState::Running, &[], 0, fast_watchdog(), slow).await;
+    let (code, out, _, facts) = m.host.exec(&m.id, exec_echo()).await.unwrap();
+    assert_eq!((code, out.as_slice()), (0, b"hi".as_slice()));
+    assert!(facts.is_empty());
+    assert!(m.host.get(&m.id).unwrap().lost.is_none());
+    std::fs::remove_dir_all(&m.root).unwrap();
+}
+
+/// An exec the OOM killer ended says so beside its exit code.
+#[tokio::test]
+async fn an_oom_killed_command_says_so() {
+    fn killed(req: &GuestRequest) -> Option<GuestResponse> {
+        Some(match req {
+            GuestRequest::Exec { .. } => GuestResponse::Exec {
+                exit_code: -1,
+                stdout: String::new(),
+                stderr: String::new(),
+                signal: Some(9),
+                oom_killed: true,
+                disk_full: false,
+            },
+            other => return answer(other),
+        })
+    }
+    let k =
+        fake_machine_with("oomkill2", RunState::Running, &[], 0, Config::default(), killed).await;
+    let (_, _, _, facts) = k.host.exec(&k.id, exec_echo()).await.unwrap();
+    assert_eq!((facts.signal, facts.oom_killed), (Some(9), true));
+    assert!(facts.note.as_deref().is_some_and(|n| n.contains("memory")), "{facts:?}");
+    let mut out = json!({"exit_code": -1});
+    crate::server::merge_facts(&mut out, &facts);
+    assert_eq!(out["oom_killed"], true);
+    assert!(k.host.get(&k.id).unwrap().lost.is_none(), "the machine itself is fine");
+    std::fs::remove_dir_all(&k.root).unwrap();
+}
+
+/// The raw-output reply carries the same facts: an OOM kill is told on either path.
+#[tokio::test]
+async fn an_oom_killed_command_says_so_over_raw_output() {
+    fn killed(req: &GuestRequest) -> Option<GuestResponse> {
+        Some(match req {
+            GuestRequest::Exec { raw_output: true, .. } => GuestResponse::ExecRaw {
+                exit_code: -1,
+                stdout_len: 0,
+                stderr_len: 0,
+                signal: Some(9),
+                oom_killed: true,
+                disk_full: true,
+            },
+            other => return answer(other),
+        })
+    }
+    let cfg = Config { raw_guest_io: true, ..Config::default() };
+    let k = fake_machine_with("oomkillraw", RunState::Running, &[], 0, cfg, killed).await;
+    let (code, _, _, facts) = k.host.exec(&k.id, exec_echo()).await.unwrap();
+    assert_eq!((code, facts.signal, facts.oom_killed, facts.disk_full), (-1, Some(9), true, true));
+    std::fs::remove_dir_all(&k.root).unwrap();
+}
+
 #[test]
 fn ids_are_path_safe() {
     assert!(valid_name(&new_id("vm")));
+}
+
+/// P2: a model wait pauses a running machine in memory and its reply resumes it; the fake's
+/// Firecracker sees Paused then Resumed.
+#[tokio::test]
+async fn a_model_wait_pauses_in_memory_and_the_reply_resumes() {
+    let m = fake_machine("p2", RunState::Running, &[], 0).await;
+    assert!(m.host.model_wait_begin(0).await);
+    assert_eq!(m.host.machine(&m.id).unwrap().state, RunState::Paused);
+    assert!(m.host.model_wait_end(0).await);
+    assert_eq!(m.host.machine(&m.id).unwrap().state, RunState::Running);
+    let calls = m.fc_calls.lock().unwrap().join("\n");
+    let p = calls.find("Paused").expect("paused");
+    let r = calls.find("Resumed").expect("resumed");
+    assert!(p < r, "{calls}");
+    // A slot with no machine is a no-op.
+    assert!(!m.host.model_wait_begin(9).await);
+    assert!(!m.host.model_wait_end(9).await);
+    std::fs::remove_dir_all(&m.root).unwrap();
+}
+
+/// The reply resumes only a machine the wait paused: one paused by hand stays paused.
+#[tokio::test]
+async fn a_reply_leaves_a_hand_paused_machine_paused() {
+    let m = fake_machine("byhand", RunState::Paused, &[], 0).await;
+    assert!(!m.host.model_wait_begin(0).await);
+    assert!(!m.host.model_wait_end(0).await);
+    assert_eq!(m.host.machine(&m.id).unwrap().state, RunState::Paused);
+    std::fs::remove_dir_all(&m.root).unwrap();
+}
+
+/// An exec blocked on a model reply does not hold the machine awake for idle pause; an exec
+/// with no model wait does.
+#[tokio::test]
+async fn an_exec_blocked_on_the_model_is_not_busy() {
+    let m = fake_machine("blocked", RunState::Running, &[(IDLE_PAUSE_LABEL, "1")], 0).await;
+    let t0 = Instant::now();
+    m.host.pause_idle(t0).await;
+    let call = m.host.begin_guest_call(&m.id, "exec on").await.unwrap();
+    assert!(m.host.pause_idle(t0 + Duration::from_secs(60)).await.is_empty());
+    m.host.lock_state().model_waiting.insert(m.id.clone(), 1);
+    assert_eq!(
+        m.host.pause_idle(Instant::now() + Duration::from_secs(60)).await,
+        vec![m.id.clone()]
+    );
+    drop(call);
+    std::fs::remove_dir_all(&m.root).unwrap();
+}
+
+/// A machine paused in memory past `disk_pause_seconds` is due for writing out; one paused
+/// less long, or with the window off, is not. (The write itself is covered by the pause-to-disk
+/// tests; here the fake has no snapshot to write, so only the choice is checked.)
+#[tokio::test]
+async fn only_a_long_pause_is_written_out() {
+    let m = fake_machine("long", RunState::Paused, &[], 0).await;
+    let since = m.host.machine(&m.id).unwrap().state_since_ms;
+    let host = &m.host;
+    assert_eq!(host.config().disk_pause_seconds, 120);
+    // 119 s in: not due, nothing tried.
+    let before = m.fc_calls.lock().unwrap().len();
+    assert!(host.write_out_long_paused(since + 119_000).await.is_empty());
+    assert_eq!(m.fc_calls.lock().unwrap().len(), before);
+    // 120 s in: due, so the write is tried (the fake's snapshot call is recorded).
+    host.write_out_long_paused(since + 120_000).await;
+    assert!(m.fc_calls.lock().unwrap().len() > before, "write-out was not tried");
+    std::fs::remove_dir_all(&m.root).unwrap();
+}
+
+#[test]
+fn the_p2_defaults() {
+    let c = Config::default();
+    assert_eq!(c.idle_pause_seconds, 2);
+    assert_eq!(c.disk_pause_seconds, 120);
+    assert!(c.pause_on_model_wait);
+}
+
+/// S3 of the security review: a jailed machine's meta (pid, slot, egress the daemon trusts)
+/// is outside the chroot the jail can write, and its sockets are in the one dir it owns.
+#[test]
+fn a_jailed_machines_meta_lives_outside_its_chroot() {
+    let root = PathBuf::from("/tmp/cmux-vmd-meta-test");
+    let host = Host {
+        cfg: Config {
+            root: root.clone(),
+            jail: Some(jail::Jail::new("/usr/local/bin/jailer".into())),
+            ..Config::default()
+        },
+        state: Mutex::new(State::default()),
+        scope: cmux_scope::Scope::new("cmux-vmd meta test"),
+        warm_wanted: Arc::new(tokio::sync::Notify::new()),
+    };
+    let chroot = host.machine_dir("m1");
+    let meta = host.meta_path("m1");
+    assert_eq!(meta, root.join("jail-meta").join("m1.json"));
+    assert!(!meta.starts_with(chroot.parent().unwrap()), "{} in the jail", meta.display());
+    assert_eq!(host.api_sock(&chroot), chroot.join("run").join("api.sock"));
+    assert_eq!(host.vsock_path(&chroot), chroot.join("run").join("v.sock"));
+    assert_eq!(host.vsock_uds(), "run/v.sock");
 }
