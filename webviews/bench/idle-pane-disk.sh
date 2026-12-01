@@ -25,6 +25,7 @@ json.dump({
     "websocket": {"listen": f"127.0.0.1:{port}", "token": token, "allowed_origins": [origin], "tokenRotated": 1},
 }, open(path, "w"), indent=2)
 PY
+chmod 600 "$home/config.json"
 pids=()
 cleanup() { for p in "${pids[@]}"; do kill -- "-$p" 2>/dev/null || true; done; }  # each its own process group (setsid)
 trap cleanup EXIT
