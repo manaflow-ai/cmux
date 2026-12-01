@@ -258,7 +258,8 @@ export function sectionReads(store: SettingsStore, section: string): SectionRead
   if (cards.has("themeStudio")) reads.push({ options: { queryKey: settingsKeys.themeColors }, revalidate: false });
   if (cards.has("accounts") || cards.has("integrationsHub") || cards.has("models"))
     reads.push({ options: { queryKey: settingsKeys.accounts }, revalidate: false });
-  if (cards.has("harnesses")) reads.push({ options: { queryKey: settingsKeys.harnesses }, revalidate: false });
+  if (cards.has("harnesses") || cards.has("models"))
+    reads.push({ options: { queryKey: settingsKeys.harnesses }, revalidate: false });
   if (cards.has("models") || cards.has("cloudModels") || cards.has("integrationsHub"))
     reads.push({
       options: { queryKey: settingsKeys.models },

@@ -82,7 +82,10 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
   const cloudRows = connections.filter(
     (c) =>
       c.kind !== "native-login" &&
-      (isCloudSubscription(c) || (c.canServeCloud ?? c.servesCloud) || c.kind === "endpoint" || c.provider === "openrouter"),
+      (isCloudSubscription(c) ||
+        (c.canServeCloud ?? c.servesCloud) ||
+        c.kind === "endpoint" ||
+        c.provider === "openrouter"),
   );
   const routeRows = cloud ? cloudRows : connections.filter((c) => c.kind !== "native-login");
   const cloudTeamKeys = cloud && models?.organization.team ? models.organization.keys.filter((key) => key.set) : [];

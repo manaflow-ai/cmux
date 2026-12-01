@@ -14,7 +14,8 @@ const restore = installDom();
 afterAll(() => restore());
 const { renderCard, renderPage, settle, click } = await import("./testing");
 const { SettingsContext, useStore } = await import("./context");
-const { CustomizeDoctorCard, DoctorNoticeSlot } = await import("./components/CustomizeDoctorCard");
+const { CustomizeDoctorCard } = await import("./components/CustomizeDoctorCard");
+const { DoctorNoticeSlot } = await import("./components/DoctorNotice");
 const { mockDoctor, mockAllDoctor, mockDismissedDoctor, mockEmptyDoctor, mockOverrideDoctor, report, DOCTOR_FINDINGS } =
   await import("./mockDoctor");
 const { DOCTOR_FOCUS, DOCTOR_RECOVER_FOCUS, setDoctorTreatment } = await import("./customizeDoctor");
