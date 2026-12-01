@@ -1,9 +1,5 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
-import { createServer } from "node:net";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -11,21 +7,15 @@ import * as Layer from "effect/Layer";
 import postgres, { type Sql } from "postgres";
 import { closeCloudDbForTests } from "../db/client";
 import {
-  decideVmIdlePause,
   hasOutstandingPauseIntent,
-  parseVmIdleProbe,
   vmIdleObservationFromRow,
   vmIdlePauseMinutesFromRow,
-  vmIdleProbeCommand,
   vmLastApiActivityFromRow,
   vmPauseReasonFromRow,
-  VM_IDLE_CPU_BUSY_CORES,
-  VM_IDLE_OBSERVATION_MAX_GAP_MS,
   VM_IDLE_PAUSE_CHOICES,
   VM_IDLE_PAUSE_DEFAULT_MINUTES,
-  VM_IDLE_PROBE_SCRIPT,
+  type VmIdleDecision,
   type VmIdleObservation,
-  type VmIdleProbe,
 } from "../services/vms/idlePause";
 import { VmBillingGateway, noOpVmBillingGateway } from "../services/vms/billingGateway";
 import { VmDatabaseError } from "../services/vms/errors";
@@ -35,21 +25,14 @@ import { parseCreateIdlePause, parseIdlePauseBody } from "../services/vms/idlePa
 import { VmProviderGateway, type VmProviderGatewayShape } from "../services/vms/providerGateway";
 import { VmRepository, vmRepositoryLiveShape, type CloudVmRow, type VmRepositoryShape } from "../services/vms/repository";
 import { execVm, getVm, pauseVm, resizeVm, setVmIdlePause } from "../services/vms/workflows";
-import { runChild } from "./helpers/run-child";
+import type { VmIdleDecideInput, VmIdlePolicy } from "../services/vms/idlePolicyClient";
 
-// Idle auto-pause (pilot blocker 1a). The decision is pure and pinned here: a
-// machine running an agent turn, a foreground command, an attached client, an
-// ssh login, a forwarded-port connection, CPU work or a recent API call is
-// never idle; an unknown probe or a row without a private address never
-// pauses; the timeout is respected; Off never pauses. The cron body runs
-// against fake repository and provider layers, the guest probe script runs for
-// real against a fake /proc, and the SQL runs against Postgres when
-// CMUX_DB_TEST=1.
+// Idle auto-pause (pilot blocker 1a): the cron's claim, fences and pause. The
+// policy itself (the guest probe script, the activity rules and their
+// thresholds) lives in the Cloud platform and is tested there; the cron here
+// runs against a stand-in policy and fake repository and provider layers, and
+// the SQL runs against Postgres when CMUX_DB_TEST=1.
 
-// Most tests here spawn the guest probe (runProbeScript: a python3 child bounded at 30 s), often several in a row,
-// at about 0.4 s each on a CI runner. Bun's 5 s default fails a 12-probe test on a slightly busy runner: main's
-// web-tests went red that way at 470a4210b (run 46228844508, "only the exact a9b104f3 daemon refusal", 5023 ms).
-// The test bound matches the child's.
 setDefaultTimeout(30_000);
 
 const MIN = 60_000;
@@ -58,29 +41,52 @@ const VM = "fs-1";
 /** A busy-CPU counter that does not move: an idle machine's CPU sample. */
 const CPU0 = 4_000_000;
 
-function idleProbe(overrides: Partial<VmIdleProbe> = {}): VmIdleProbe {
-  return {
-    daemon: { attachedClients: 0, liveAgents: 0, lastUserInputAt: null, lastAgentActionAt: null },
-    acpmux: { busySessions: 0, lastUpdatedAt: null },
-    busyTerminals: 0,
-    sshSessions: 0,
-    inboundConnections: 0,
-    cpuBusyMs: CPU0,
-    ...overrides,
+/**
+ * A stand-in for the platform's policy, enough to drive the cron: any reported
+ * activity is active, a CPU counter that moved is active, and otherwise the
+ * stretch runs from the stored observation until the timeout.
+ */
+function stubDecide(input: VmIdleDecideInput): VmIdleDecision {
+  if (!(input.minutes > 0)) return { pause: false, reason: "off", observation: null };
+  if (!input.privateAddressKnown) return { pause: false, reason: "unknown:address", observation: null };
+  let probe: Record<string, unknown> | null = null;
+  try {
+    const parsed: unknown = input.probeStdout === null ? null : JSON.parse(input.probeStdout.trim().split("\n").pop() ?? "");
+    probe = parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    probe = null;
+  }
+  if (!probe || probe.v !== 1) return { pause: false, reason: "unknown:probe", observation: null };
+  const daemon = (probe.daemon ?? {}) as Record<string, unknown>;
+  const acpmux = (probe.acpmux ?? {}) as Record<string, unknown>;
+  const counts: Record<string, unknown> = {
+    attached_clients: daemon.attached_clients,
+    live_agents: daemon.live_agents,
+    busy_sessions: acpmux.busy_sessions,
+    busy_terminals: probe.busy_terminals,
+    ssh_sessions: probe.ssh_sessions,
+    inbound_connections: probe.inbound_connections,
   };
+  const active = Object.keys(counts).filter((key) => typeof counts[key] === "number" && (counts[key] as number) > 0);
+  if (active.length > 0) return { pause: false, reason: `active:${active.join(",")}`, observation: null };
+  const cpuBusyMs = typeof probe.cpu_busy_ms === "number" ? probe.cpu_busy_ms : undefined;
+  const previous = input.previous;
+  if (previous?.cpuBusyMs !== undefined && cpuBusyMs !== undefined && cpuBusyMs !== previous.cpuBusyMs) {
+    return { pause: false, reason: "active:cpu", observation: null };
+  }
+  const idleSince = previous?.idleSince ?? input.now;
+  const observation: VmIdleObservation = { providerVmId: input.providerVmId, idleSince, observedAt: input.now, ...(cpuBusyMs !== undefined ? { cpuBusyMs } : {}) };
+  const lastActivity = Math.max(idleSince, input.lastApiActivityAt ?? idleSince);
+  if (input.now - lastActivity >= input.minutes * MIN) return { pause: true, reason: "idle_timeout", observation };
+  return { pause: false, reason: "idle", observation };
 }
 
-/** Runs the decision every 5 minutes from T0 for `forMinutes`, the way the cron does. */
-function runCron(probeAt: (now: number) => VmIdleProbe | null, forMinutes: number, minutes = 30) {
-  let previous: VmIdleObservation | null = null;
-  for (let t = 0; t <= forMinutes; t += 5) {
-    const now = T0 + t * MIN;
-    const decision = decideVmIdlePause({ providerVmId: VM, minutes, probe: probeAt(now), previous, now });
-    if (decision.pause) return { pausedAfterMinutes: t, decision };
-    previous = decision.observation;
-  }
-  return { pausedAfterMinutes: null, decision: null };
-}
+const stubPolicy: VmIdlePolicy = {
+  probeScript: async () => ({ script: "print('{}')", timeoutMs: 30_000 }),
+  decide: async (input) => stubDecide(input),
+};
+
+
 
 describe("idle auto-pause default", () => {
   test("is on at 30 minutes, with the choices Off, 15, 30, 60 and 120", () => {
@@ -98,335 +104,8 @@ describe("idle auto-pause default", () => {
   });
 });
 
-describe("idle decision", () => {
-  test("a running agent turn is never idle, however long it runs", () => {
-    const turn = idleProbe({ acpmux: { busySessions: 1, lastUpdatedAt: null } });
-    expect(runCron(() => turn, 6 * 60).pausedAfterMinutes).toBeNull();
-    expect(decideVmIdlePause({ providerVmId: VM, minutes: 30, probe: turn, previous: null, now: T0 }).reason).toBe("active:agent_turns");
-    const hookAgent = idleProbe({ daemon: { attachedClients: 0, liveAgents: 1, lastUserInputAt: null, lastAgentActionAt: null } });
-    expect(runCron(() => hookAgent, 6 * 60).pausedAfterMinutes).toBeNull();
-  });
 
-  test("a foreground command, an ssh login or a forwarded-port connection keeps it awake", () => {
-    const cases: Array<[VmIdleProbe, string]> = [
-      [idleProbe({ busyTerminals: 1 }), "active:busy_terminals"],
-      [idleProbe({ sshSessions: 1 }), "active:ssh_sessions"],
-      [idleProbe({ inboundConnections: 2 }), "active:inbound_connections"],
-    ];
-    for (const [probe, reason] of cases) {
-      expect(runCron(() => probe, 6 * 60).pausedAfterMinutes).toBeNull();
-      expect(decideVmIdlePause({ providerVmId: VM, minutes: 30, probe, previous: null, now: T0 })).toEqual({ pause: false, reason, observation: null });
-    }
-  });
 
-  test("an attached app with nobody typing pauses after the timeout; typing into it keeps it awake", () => {
-    // The Mac app stays attached for days (it re-attaches after every daemon restart), so
-    // attachment is not activity: a person's input through it is.
-    const attached = (lastUserInputAt: number | null) =>
-      idleProbe({ daemon: { attachedClients: 2, liveAgents: 0, lastUserInputAt, lastAgentActionAt: null } });
-    expect(runCron(() => attached(null), 120).pausedAfterMinutes).toBe(30);
-    expect(decideVmIdlePause({ providerVmId: VM, minutes: 30, probe: attached(null), previous: null, now: T0 }).reason).toBe("idle");
-    // Typing every minute through the attached app: never idle for 30 minutes.
-    expect(runCron((now) => attached(now - MIN), 6 * 60).pausedAfterMinutes).toBeNull();
-    // The person stops typing at minute 40: paused 30 minutes later, at the next probe.
-    expect(runCron((now) => attached(Math.min(now, T0 + 40 * MIN)), 6 * 60).pausedAfterMinutes).toBe(70);
-  });
-
-  test("activity in the middle of the stretch starts it over", () => {
-    // Idle, then a build runs at minute 20, then idle again: 30 minutes from the last busy probe.
-    const result = runCron((now) => (now === T0 + 20 * MIN ? idleProbe({ busyTerminals: 1 }) : idleProbe()), 120);
-    expect(result.pausedAfterMinutes).toBe(55);
-  });
-
-  test("the timeout is respected: idle from the first idle probe, paused once 30 minutes have passed", () => {
-    expect(runCron(() => idleProbe(), 120).pausedAfterMinutes).toBe(30);
-    expect(runCron(() => idleProbe(), 120, 15).pausedAfterMinutes).toBe(15);
-    expect(runCron(() => idleProbe(), 120, 60).pausedAfterMinutes).toBe(60);
-    // The first idle probe never pauses, even when the reported times are hours old.
-    const old = idleProbe({ daemon: { attachedClients: 0, liveAgents: 0, lastUserInputAt: T0 - 5 * 60 * MIN, lastAgentActionAt: null } });
-    expect(decideVmIdlePause({ providerVmId: VM, minutes: 30, probe: old, previous: null, now: T0 }).pause).toBe(false);
-  });
-
-  test("input, an agent action or an acpmux session change between probes counts as activity", () => {
-    const at = (field: "input" | "agent" | "acpmux", ms: number) => idleProbe({
-      daemon: { attachedClients: 0, liveAgents: 0, lastUserInputAt: field === "input" ? ms : null, lastAgentActionAt: field === "agent" ? ms : null },
-      acpmux: { busySessions: 0, lastUpdatedAt: field === "acpmux" ? ms : null },
-    });
-    for (const field of ["input", "agent", "acpmux"] as const) {
-      // Activity at minute 22 (between the 20 and 25 probes): the pause waits until minute 52 has passed.
-      const result = runCron((now) => at(field, now >= T0 + 25 * MIN ? T0 + 22 * MIN : T0 - MIN), 120);
-      expect(result.pausedAfterMinutes).toBe(55);
-    }
-    // A time from a clock ahead of ours is never later than now.
-    const ahead = at("input", T0 + 10 * 60 * MIN);
-    const previous = { providerVmId: VM, idleSince: T0 - 40 * MIN, observedAt: T0 - 5 * MIN, cpuBusyMs: CPU0 };
-    expect(decideVmIdlePause({ providerVmId: VM, minutes: 30, probe: ahead, previous, now: T0 }).pause).toBe(false);
-  });
-
-  test("an unknown probe never pauses and does not carry the stretch", () => {
-    const previous = { providerVmId: VM, idleSince: T0 - 60 * MIN, observedAt: T0 - 5 * MIN, cpuBusyMs: CPU0 };
-    for (const [probe, reason] of [
-      [null, "unknown:probe"],
-      [idleProbe({ daemon: null }), "unknown:daemon"],
-      [idleProbe({ acpmux: null }), "unknown:acpmux"],
-    ] as const) {
-      expect(decideVmIdlePause({ providerVmId: VM, minutes: 30, probe, previous, now: T0 })).toEqual({ pause: false, reason, observation: null });
-    }
-    // Idle, then the probe fails once: the stretch starts again after it.
-    expect(runCron((now) => (now === T0 + 15 * MIN ? null : idleProbe()), 120).pausedAfterMinutes).toBe(50);
-  });
-
-  test("a gap in the observations (a pause, missed runs) starts the stretch over", () => {
-    const stale = { providerVmId: VM, idleSince: T0 - 120 * MIN, observedAt: T0 - VM_IDLE_OBSERVATION_MAX_GAP_MS - 1, cpuBusyMs: CPU0 };
-    expect(decideVmIdlePause({ providerVmId: VM, minutes: 30, probe: idleProbe(), previous: stale, now: T0 })).toEqual({
-      pause: false, reason: "idle", observation: { providerVmId: VM, idleSince: T0, observedAt: T0, cpuBusyMs: CPU0 },
-    });
-    const otherVm = { providerVmId: "fs-other", idleSince: T0 - 120 * MIN, observedAt: T0 - 5 * MIN, cpuBusyMs: CPU0 };
-    expect(decideVmIdlePause({ providerVmId: VM, minutes: 30, probe: idleProbe(), previous: otherVm, now: T0 }).pause).toBe(false);
-    const fresh = { providerVmId: VM, idleSince: T0 - 30 * MIN, observedAt: T0 - 5 * MIN, cpuBusyMs: CPU0 };
-    expect(decideVmIdlePause({ providerVmId: VM, minutes: 30, probe: idleProbe(), previous: fresh, now: T0 }).pause).toBe(true);
-  });
-
-  test("Off never pauses, even idle for days", () => {
-    expect(runCron(() => idleProbe(), 3 * 24 * 60, 0).pausedAfterMinutes).toBeNull();
-    const previous = { providerVmId: VM, idleSince: T0 - 3 * 24 * 60 * MIN, observedAt: T0 - 5 * MIN, cpuBusyMs: CPU0 };
-    expect(decideVmIdlePause({ providerVmId: VM, minutes: 0, probe: idleProbe(), previous, now: T0 })).toEqual({ pause: false, reason: "off", observation: null });
-  });
-});
-
-describe("idle probe output", () => {
-  test("parses the probe's last line and rejects anything malformed", () => {
-    const line = JSON.stringify({
-      v: 1,
-      daemon: { attached_clients: 0, live_agents: 2, last_user_input_at_ms: 1_700_000_000_000, last_agent_action_at_ms: null },
-      acpmux: { busy_sessions: 1, last_updated_at_ms: 1_700_000_000_500 },
-      busy_terminals: 3,
-      ssh_sessions: 0,
-      inbound_connections: 1,
-    });
-    expect(parseVmIdleProbe(`banner\n${line}\n`)).toEqual({
-      daemon: { attachedClients: 0, liveAgents: 2, lastUserInputAt: 1_700_000_000_000, lastAgentActionAt: null },
-      acpmux: { busySessions: 1, lastUpdatedAt: 1_700_000_000_500 },
-      busyTerminals: 3,
-      sshSessions: 0,
-      inboundConnections: 1,
-    });
-    expect(parseVmIdleProbe(JSON.stringify({ v: 1, daemon: null, acpmux: null, busy_terminals: 0, ssh_sessions: 0, inbound_connections: 0 })))
-      .toMatchObject({ daemon: null, acpmux: null });
-    expect(parseVmIdleProbe("")).toBeNull();
-    expect(parseVmIdleProbe("not json")).toBeNull();
-    expect(parseVmIdleProbe(JSON.stringify({ v: 2, busy_terminals: 0, ssh_sessions: 0, inbound_connections: 0 }))).toBeNull();
-    expect(parseVmIdleProbe(JSON.stringify({ v: 1, busy_terminals: -1, ssh_sessions: 0, inbound_connections: 0 }))).toBeNull();
-    expect(parseVmIdleProbe(JSON.stringify({ v: 1, busy_terminals: 0, ssh_sessions: 0 }))).toBeNull();
-  });
-
-  test("the probe command runs acpmux as the daemon user only when its daemon runs, and passes only IP literals", () => {
-    const command = vmIdleProbeCommand(["10.192.0.5", "fd00:7::5", "10.0.0.1; rm -rf /"]);
-    expect(command).toContain(`CMUX_IDLE_PRIVATE_ADDRESSES='10.192.0.5,fd00:7::5'`);
-    expect(command).toContain(`acp --json daemon status`);
-    expect(command).toContain(`*'"running":false'*`);
-    expect(command).toContain("setpriv");
-    expect(command).not.toContain("rm -rf");
-  });
-});
-
-/** A fake /proc and daemon socket file for the guest script. */
-function fakeProc(files: Record<string, string>): string {
-  const root = mkdtempSync(path.join(tmpdir(), "cmux-idle-proc-"));
-  for (const [rel, text] of Object.entries(files)) {
-    mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
-    // A process's open file is a symlink like /proc/<pid>/fd/7 -> socket:[4242].
-    if (/\/fd\/\d+$/.test(rel)) symlinkSync(text, path.join(root, rel));
-    else writeFileSync(path.join(root, rel), text);
-  }
-  return root;
-}
-
-const PTS0 = (136 << 8) | 0;
-const PTS1 = (136 << 8) | 1;
-const TTYS0 = (4 << 8) | 64;
-const stat = (pid: number, comm: string, pgrp: number, sid: number, tty: number, tpgid: number) =>
-  `${pid} (${comm}) S 1 ${pgrp} ${sid} ${tty} ${tpgid} 4194560 0 0 0 0 0 0 0 0 20 0 1 0 0 0 0\n`;
-const TCP_HEADER = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n";
-const tcpRow = (local: string, remote: string, state: string, inode = 1) =>
-  `   0: ${local} ${remote} ${state} 00000000:00000000 00:00000000 00000000  1000        0 ${inode} 1\n`;
-// 10.192.0.5 little-endian, ports 1337 (0539), 3000 (0BB8), 22 (0016).
-const VPC = "0500C00A";
-const LO = "0100007F";
-/**
- * 127.0.0.1:3000 (a dev server) listening; the daemon (pid 500) holds the
- * client end of a stream to it, opened for the app's loopback-forward-v1 over
- * its link on :1337.
- */
-const FORWARDED_PORT_PROC = {
-  "500/stat": stat(500, "cmux-tui", 500, 500, 0, -1),
-  "500/fd/7": "socket:[4242]",
-  "600/stat": stat(600, "node", 600, 600, 0, -1),
-  "600/fd/9": "socket:[4243]",
-  "net/tcp": TCP_HEADER
-    + tcpRow(`${LO}:0BB8`, "00000000:0000", "0A")
-    + tcpRow(`00000000:0539`, "00000000:0000", "0A")
-    + tcpRow(`${VPC}:0539`, "0900C00A:D432", "01", 77)
-    + tcpRow(`${LO}:D500`, `${LO}:0BB8`, "01", 4242)
-    + tcpRow(`${LO}:0BB8`, `${LO}:D500`, "01", 4243),
-  "net/tcp6": TCP_HEADER,
-};
-
-async function runProbeScript(
-  files: Record<string, string>,
-  acpmux: string,
-  options: { readonly acpmuxStatusError?: string; readonly daemonSocket?: string } = {},
-): Promise<Record<string, unknown>> {
-  const root = fakeProc(files);
-  writeFileSync(path.join(root, "acpmux.json"), acpmux);
-  writeFileSync(path.join(root, "acpmux.err"), options.acpmuxStatusError ?? "");
-  writeFileSync(path.join(root, "daemon-socket"), options.daemonSocket ?? path.join(root, "no-such.sock"));
-  const result = await runChild("python3", ["-I", "-c", VM_IDLE_PROBE_SCRIPT], {
-    env: {
-      PATH: process.env.PATH ?? "/usr/bin:/bin",
-      CMUX_IDLE_PROC_ROOT: root,
-      CMUX_IDLE_ACPMUX: path.join(root, "acpmux.json"),
-      CMUX_IDLE_ACPMUX_ERR: path.join(root, "acpmux.err"),
-      CMUX_IDLE_DAEMON_SOCKET_FILE: path.join(root, "daemon-socket"),
-      CMUX_IDLE_PRIVATE_ADDRESSES: "10.192.0.5,fd00:7::5",
-      CMUX_IDLE_DAEMON_PORT: "1337",
-    },
-    timeout: 30_000,
-  });
-  expect(result.error).toBeUndefined();
-  expect(result.status).toBe(0);
-  return JSON.parse(result.stdout.trim().split("\n").at(-1) ?? "{}");
-}
-
-describe("idle probe guest script", () => {
-  test("counts a terminal running a command, never a shell at its prompt or a serial console", async () => {
-    const out = await runProbeScript({
-      // pts/0: zsh at its prompt (the foreground group is the shell's own).
-      "100/stat": stat(100, "zsh", 100, 100, PTS0, 100),
-      "100/cmdline": "-zsh\0",
-      // pts/1: bash running `npm run dev` (node is the foreground group).
-      "200/stat": stat(200, "bash", 200, 200, PTS1, 210),
-      "210/stat": stat(210, "node", 210, 200, PTS1, 210),
-      "210/cmdline": "node\0server.js\0",
-      // ttyS0: agetty is in the foreground of a serial console, not a pseudo-terminal.
-      "300/stat": stat(300, "agetty", 300, 300, TTYS0, 300),
-      // An sshd session for a logged-in user, and its unauthenticated listener.
-      "400/stat": stat(400, "sshd", 400, 400, 0, -1),
-      "400/cmdline": "sshd: cmux@pts/2\0",
-      "401/stat": stat(401, "sshd", 401, 401, 0, -1),
-      "401/cmdline": "sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups\0",
-      "net/tcp": TCP_HEADER
-        + tcpRow(`00000000:0539`, "00000000:0000", "0A")
-        + tcpRow(`00000000:0BB8`, "00000000:0000", "0A")
-        // A forwarded port in use: 10.192.0.9 -> 10.192.0.5:3000.
-        + tcpRow(`${VPC}:0BB8`, "0900C00A:D431", "01")
-        // The machine's own outbound connection (local port not listening): not counted.
-        + tcpRow(`${VPC}:9C40`, "08080808:01BB", "01")
-        // The app's link to the daemon (ws://[vpc]:1337): the daemon reports its
-        // input itself, and an attached app with nobody typing is not activity.
-        + tcpRow(`${VPC}:0539`, "0900C00A:D432", "01")
-        // A loopback connection to the daemon port: not on the private address, not counted.
-        + tcpRow(`0100007F:0539`, "0100007F:D000", "01"),
-      "net/tcp6": TCP_HEADER,
-    }, JSON.stringify({ sessions: [
-      { name: "lane", status: "running", turn: { id: 1 }, updatedAt: 1_700_000_000_000 },
-      { name: "done", status: "ready", turn: null, updatedAt: 1_700_000_005_000 },
-      { name: "asks", status: "waiting", turn: null, pendingPermissions: 1, updatedAt: 1 },
-      { name: "peer", status: "running", peer: "huge-blue", updatedAt: 1_800_000_000_000 },
-    ] }));
-    expect(out).toEqual({
-      v: 1,
-      daemon: null,
-      acpmux: { busy_sessions: 2, last_updated_at_ms: 1_700_000_005_000 },
-      busy_terminals: 1,
-      ssh_sessions: 1,
-      inbound_connections: 1,
-      cpu_busy_ms: null,
-    });
-  });
-
-  test("with no daemon-socket file (images baked before it), the daemon is found at its session socket", async () => {
-    const root = fakeProc({ "net/tcp": TCP_HEADER, "net/tcp6": TCP_HEADER });
-    const dir = path.join(root, "tmp", "cmux-tui-1000");
-    mkdirSync(dir, { recursive: true });
-    const socketPath = path.join(dir, "cloud.sock");
-    const server = createServer((conn) => {
-      conn.once("data", (line) => {
-        expect(String(line)).toContain('"subscribe-activity"');
-        conn.end(JSON.stringify({ id: 1, ok: true, data: { activity: { attached_clients: 1, live_agents: 0, last_user_input_at_ms: 1_700_000_000_000, last_agent_action_at_ms: null } } }) + "\n");
-      });
-    });
-    await new Promise<void>((resolve) => server.listen(socketPath, resolve));
-    try {
-      writeFileSync(path.join(root, "acpmux.json"), "NONE");
-      const result = await runChild("python3", ["-I", "-c", VM_IDLE_PROBE_SCRIPT], {
-        env: {
-          PATH: process.env.PATH ?? "/usr/bin:/bin",
-          CMUX_IDLE_PROC_ROOT: root,
-          CMUX_IDLE_ACPMUX: path.join(root, "acpmux.json"),
-          CMUX_IDLE_DAEMON_SOCKET_FILE: path.join(root, "no-daemon-socket-file"),
-          CMUX_IDLE_DAEMON_UID: "1000",
-          CMUX_IDLE_DAEMON_SOCKET_ROOTS: `${path.join(root, "run-user-1000")}:${path.join(root, "tmp")}`,
-        },
-        timeout: 30_000,
-      });
-      expect(result.status).toBe(0);
-      expect(JSON.parse(result.stdout.trim().split("\n").at(-1) ?? "{}").daemon).toEqual({
-        attached_clients: 1, live_agents: 0, last_user_input_at_ms: 1_700_000_000_000, last_agent_action_at_ms: null,
-      });
-    } finally {
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-    }
-  });
-
-  test("the probe command passes the daemon user's uid for the session socket", () => {
-    expect(vmIdleProbeCommand(["10.192.0.5"])).toContain(`CMUX_IDLE_DAEMON_UID="$(id -u "$CMUX_TUI_USER")"`);
-    expect(vmIdleProbeCommand(["10.192.0.5"])).toContain("CMUX_IDLE_DAEMON_PORT=1337");
-  });
-
-  test("the probe runs python isolated: as root, nothing on the machine's path or environment is imported", () => {
-    expect(vmIdleProbeCommand(["10.192.0.5"])).toContain("python3 -I -");
-  });
-
-  test("a port the app forwards through the daemon link is in use while the daemon holds a stream to it", async () => {
-    expect((await runProbeScript(FORWARDED_PORT_PROC, "NONE")).inbound_connections).toBe(1);
-    // The same loopback stream held by another process (not the daemon) is the machine talking to itself.
-    const local = { ...FORWARDED_PORT_PROC, "500/fd/7": "socket:[1]", "600/fd/8": "socket:[4242]" };
-    expect((await runProbeScript(local, "NONE")).inbound_connections).toBe(0);
-  });
-
-  test("an idle machine reads all zeros; a stopped acpmux is none; an unreadable one is unknown", async () => {
-    const idle = {
-      "100/stat": stat(100, "bash", 100, 100, PTS0, 100),
-      "net/tcp": TCP_HEADER + tcpRow(`00000000:0539`, "00000000:0000", "0A"),
-      "net/tcp6": TCP_HEADER,
-    };
-    expect(await runProbeScript(idle, "NONE")).toMatchObject({
-      acpmux: { busy_sessions: 0, last_updated_at_ms: null }, busy_terminals: 0, ssh_sessions: 0, inbound_connections: 0,
-    });
-    expect((await runProbeScript(idle, "ERR")).acpmux).toBeNull();
-    expect((await runProbeScript(idle, JSON.stringify({ sessions: [{ name: "a", status: "ready", turn: null }] }))).acpmux)
-      .toEqual({ busy_sessions: 0, last_updated_at_ms: null });
-  });
-
-  test("counts an IPv6 connection to the private address, a v4-mapped one, and any connection into sshd", async () => {
-    // fd00:7::5 in /proc/net/tcp6 word order; a remote fd00:7::9.
-    const local6 = "070000FD000000000000000005000000";
-    const remote6 = "070000FD000000000000000009000000";
-    const mapped = "0000000000000000FFFF00000500C00A";
-    const out = await runProbeScript({
-      "net/tcp": TCP_HEADER
-        + tcpRow(`00000000:0016`, "00000000:0000", "0A")
-        // ssh through the link arrives on loopback: counted because it is sshd.
-        + tcpRow(`0100007F:0016`, "0100007F:E000", "01"),
-      "net/tcp6": TCP_HEADER
-        + tcpRow(`00000000000000000000000000000000:0BB8`, "00000000000000000000000000000000:0000", "0A")
-        + tcpRow(`${local6}:0BB8`, `${remote6}:C000`, "01")
-        + tcpRow(`${mapped}:0BB8`, "0000000000000000FFFF00000900C00A:C001", "01"),
-    }, "NONE");
-    expect(out.inbound_connections).toBe(3);
-  });
-});
 
 function machineRow(overrides: Partial<CloudVmRow> = {}): CloudVmRow {
   return {
@@ -771,7 +450,7 @@ describe("idle pause cron", () => {
       providerMetadata: { networkIpv4: "10.192.0.5", cmuxIdleObservation: { providerVmId: VM, idleSince: T0 - 31 * MIN, observedAt: T0 - 5 * MIN, cpuBusyMs: CPU0 } },
     });
     const { recorded, layer } = cronFakes([idle], () => ({ exitCode: 0, stdout: probeLine() }));
-    const summary = await Effect.runPromise(enforceVmIdlePause({ now: () => T0 }).pipe(Effect.provide(layer)));
+    const summary = await Effect.runPromise(enforceVmIdlePause({ now: () => T0, policy: stubPolicy }).pipe(Effect.provide(layer)));
     expect(summary).toMatchObject({ checked: 1, paused: 1, errors: 0 });
     // The probe, then the re-probe inside the claim just before the provider pause.
     expect(recorded.execs).toHaveLength(2);
@@ -785,7 +464,7 @@ describe("idle pause cron", () => {
   test("the probe's exec is cancelled at the provider when its budget runs out", async () => {
     // Effect.timeout only interrupts the fiber; the gateway aborts the provider request only with cancelOnInterrupt.
     const { recorded, layer } = cronFakes([machineRow()], () => ({ exitCode: 0, stdout: probeLine() }));
-    await Effect.runPromise(enforceVmIdlePause({ now: () => T0 }).pipe(Effect.provide(layer)));
+    await Effect.runPromise(enforceVmIdlePause({ now: () => T0, policy: stubPolicy }).pipe(Effect.provide(layer)));
     expect(recorded.execs.length).toBeGreaterThan(0);
     expect(recorded.execs.map((e) => e.cancelOnInterrupt)).toEqual(recorded.execs.map(() => true));
   });
@@ -795,7 +474,7 @@ describe("idle pause cron", () => {
       providerMetadata: { networkIpv4: "10.192.0.5", cmuxIdleObservation: { providerVmId: VM, idleSince: T0 - 90 * MIN, observedAt: T0 - 5 * MIN, cpuBusyMs: CPU0 } },
     });
     const { recorded, layer } = cronFakes([busy], () => ({ exitCode: 0, stdout: probeLine({ acpmux: { busy_sessions: 1, last_updated_at_ms: null } }) }));
-    const summary = await Effect.runPromise(enforceVmIdlePause({ now: () => T0 }).pipe(Effect.provide(layer)));
+    const summary = await Effect.runPromise(enforceVmIdlePause({ now: () => T0, policy: stubPolicy }).pipe(Effect.provide(layer)));
     expect(summary).toMatchObject({ checked: 1, paused: 0, active: 1 });
     expect(recorded.paused).toEqual([]);
     expect(recorded.observations).toEqual([{ id: "row-1", observation: null }]);
@@ -805,7 +484,7 @@ describe("idle pause cron", () => {
     const previous = { providerVmId: VM, idleSince: T0 - 90 * MIN, observedAt: T0 - 5 * MIN, cpuBusyMs: CPU0 };
     for (const out of ["fails", { exitCode: 1, stdout: probeLine() }, { exitCode: 0, stdout: "python3: not found" }] as const) {
       const { recorded, layer } = cronFakes([machineRow({ providerMetadata: { networkIpv4: "10.192.0.5", cmuxIdleObservation: previous } })], () => out);
-      const summary = await Effect.runPromise(enforceVmIdlePause({ now: () => T0 }).pipe(Effect.provide(layer)));
+      const summary = await Effect.runPromise(enforceVmIdlePause({ now: () => T0, policy: stubPolicy }).pipe(Effect.provide(layer)));
       expect(summary).toMatchObject({ checked: 1, paused: 0, unknown: 1, errors: 0 });
       expect(recorded.paused).toEqual([]);
     }
@@ -815,7 +494,7 @@ describe("idle pause cron", () => {
     const off = machineRow({ id: "row-off", providerVmId: "fs-off", providerMetadata: { networkIpv4: "10.192.0.6", cmuxIdlePauseMinutes: 0 } });
     const fresh = machineRow({ id: "row-new", providerVmId: "fs-new", providerMetadata: { networkIpv4: "10.192.0.7" } });
     const { recorded, layer } = cronFakes([off, fresh], () => ({ exitCode: 0, stdout: probeLine() }));
-    const summary = await Effect.runPromise(enforceVmIdlePause({ now: () => T0 }).pipe(Effect.provide(layer)));
+    const summary = await Effect.runPromise(enforceVmIdlePause({ now: () => T0, policy: stubPolicy }).pipe(Effect.provide(layer)));
     expect(summary).toMatchObject({ checked: 2, paused: 0, off: 1, idle: 1 });
     expect(recorded.execs.map((e) => e.vmId)).toEqual(["fs-new"]);
     expect(byId(recorded.observations)).toEqual([
@@ -880,108 +559,9 @@ describe("pause reason and the per-machine setting", () => {
   });
 });
 
-describe("CPU work with no terminal", () => {
-  /** A probe whose busy CPU counter grows at `cores` from a boot-time baseline. */
-  const cpuProbe = (cores: number, base = 4_000_000) => (now: number) => idleProbe({ cpuBusyMs: Math.round(base + (now - T0) * cores) });
-
-  test("CPU use between two idle probes is activity: a `nohup make` never pauses", () => {
-    expect(VM_IDLE_CPU_BUSY_CORES).toBe(0.05);
-    // One core busy the whole time, no terminal, no session: a build started with nohup.
-    expect(runCron(cpuProbe(1), 6 * 60).pausedAfterMinutes).toBeNull();
-    const previous = { providerVmId: VM, idleSince: T0 - 60 * MIN, observedAt: T0 - 5 * MIN, cpuBusyMs: 1_000 };
-    const building = idleProbe({ cpuBusyMs: 1_000 + 5 * MIN });
-    expect(decideVmIdlePause({ providerVmId: VM, minutes: 30, probe: building, previous, now: T0 }))
-      .toEqual({ pause: false, reason: "active:cpu", observation: null });
-    // Exactly at the threshold counts as busy.
-    const atThreshold = idleProbe({ cpuBusyMs: 1_000 + 5 * MIN * VM_IDLE_CPU_BUSY_CORES });
-    expect(decideVmIdlePause({ providerVmId: VM, minutes: 30, probe: atThreshold, previous, now: T0 }).reason).toBe("active:cpu");
-  });
-
-  test("an idle machine whose CPU stays under the threshold still pauses after the timeout", () => {
-    expect(runCron(cpuProbe(0.01), 120).pausedAfterMinutes).toBe(30);
-    expect(runCron(cpuProbe(0), 120).pausedAfterMinutes).toBe(30);
-    // The stored observation keeps the last sample for the next run.
-    const first = decideVmIdlePause({ providerVmId: VM, minutes: 30, probe: idleProbe({ cpuBusyMs: 1234 }), previous: null, now: T0 });
-    expect(first.observation).toEqual({ providerVmId: VM, idleSince: T0, observedAt: T0, cpuBusyMs: 1234 });
-  });
-
-  test("a build in the middle of the stretch starts it over", () => {
-    // Idle, a build between minutes 20 and 25, then idle: 30 minutes from the first idle probe after it.
-    const counter = (now: number) => 4_000_000 + Math.min(Math.max(now - (T0 + 20 * MIN), 0), 5 * MIN);
-    expect(runCron((now) => idleProbe({ cpuBusyMs: counter(now) }), 120).pausedAfterMinutes).toBe(60);
-  });
-
-  test("a counter that went back (a reboot) restarts the stretch", () => {
-    const previous = { providerVmId: VM, idleSince: T0 - 40 * MIN, observedAt: T0 - 5 * MIN, cpuBusyMs: 9_000_000 };
-    expect(decideVmIdlePause({ providerVmId: VM, minutes: 30, probe: idleProbe({ cpuBusyMs: 1_000 }), previous, now: T0 })).toEqual({
-      pause: false, reason: "idle", observation: { providerVmId: VM, idleSince: T0, observedAt: T0, cpuBusyMs: 1_000 },
-    });
-    expect(decideVmIdlePause({ providerVmId: VM, minutes: 30, probe: idleProbe({ cpuBusyMs: 9_000_100 }), previous, now: T0 }).pause).toBe(true);
-  });
-
-  test("a probe without a CPU sample is unknown; a stored observation without one does not carry the stretch", () => {
-    const withCpu = { providerVmId: VM, idleSince: T0 - 30 * MIN, observedAt: T0 - 5 * MIN, cpuBusyMs: CPU0 };
-    const withoutCpu = { providerVmId: VM, idleSince: T0 - 30 * MIN, observedAt: T0 - 5 * MIN };
-    // Background work could be running and nothing measured it: never pause on that.
-    for (const cpuBusyMs of [undefined, null]) {
-      expect(decideVmIdlePause({ providerVmId: VM, minutes: 30, probe: idleProbe({ cpuBusyMs }), previous: withCpu, now: T0 }))
-        .toEqual({ pause: false, reason: "unknown:cpu", observation: null });
-    }
-    // Nothing measured the CPU between the stored observation and now: the stretch starts here.
-    expect(decideVmIdlePause({ providerVmId: VM, minutes: 30, probe: idleProbe(), previous: withoutCpu, now: T0 })).toEqual({
-      pause: false, reason: "idle", observation: { providerVmId: VM, idleSince: T0, observedAt: T0, cpuBusyMs: CPU0 },
-    });
-  });
-
-  test("the cron never pauses a machine whose probe could not read the CPU", async () => {
-    const row = machineRow({
-      providerMetadata: { networkIpv4: "10.192.0.5", cmuxIdleObservation: { providerVmId: VM, idleSince: T0 - 31 * MIN, observedAt: T0 - 5 * MIN, cpuBusyMs: CPU0 } },
-    });
-    const { recorded, layer } = cronFakes([row], () => ({ exitCode: 0, stdout: probeLine({ cpu_busy_ms: null }) }));
-    const summary = await Effect.runPromise(enforceVmIdlePause({ now: () => T0 }).pipe(Effect.provide(layer)));
-    expect(summary).toMatchObject({ checked: 1, paused: 0, unknown: 1 });
-    expect(recorded.paused).toEqual([]);
-    expect(recorded.observations).toEqual([{ id: "row-1", observation: null }]);
-  });
-
-  test("the probe line's CPU field is optional; the stored sample is validated on its own", () => {
-    const base = { v: 1, daemon: null, acpmux: null, busy_terminals: 0, ssh_sessions: 0, inbound_connections: 0 };
-    expect(parseVmIdleProbe(JSON.stringify({ ...base, cpu_busy_ms: 12_700 }))?.cpuBusyMs).toBe(12_700);
-    for (const cpu of [null, -1, "12", undefined]) {
-      const parsed = parseVmIdleProbe(JSON.stringify({ ...base, cpu_busy_ms: cpu }));
-      expect(parsed).not.toBeNull();
-      expect(parsed?.cpuBusyMs).toBeUndefined();
-    }
-    const stored = { providerVmId: VM, idleSince: T0, observedAt: T0 + MIN };
-    expect(vmIdleObservationFromRow({ providerVmId: VM, providerMetadata: { cmuxIdleObservation: { ...stored, cpuBusyMs: 5 } } }))
-      .toEqual({ ...stored, cpuBusyMs: 5 });
-    for (const cpuBusyMs of ["5", -5, null]) {
-      expect(vmIdleObservationFromRow({ providerVmId: VM, providerMetadata: { cmuxIdleObservation: { ...stored, cpuBusyMs } } })).toEqual(stored);
-    }
-  });
-
-  test("the guest script reports busy CPU time from /proc/stat, without idle, iowait or steal", async () => {
-    const out = await runProbeScript({
-      stat: "cpu  1000 50 200 90000 300 5 15 70 0 0\ncpu0 1000 50 200 90000 300 5 15 70 0 0\nintr 12345\n",
-      "net/tcp": TCP_HEADER,
-      "net/tcp6": TCP_HEADER,
-    }, "NONE");
-    // (user 1000 + nice 50 + system 200 + irq 5 + softirq 15) ticks at 100 Hz.
-    expect(out.cpu_busy_ms).toBe(12_700);
-    expect((await runProbeScript({ "net/tcp": TCP_HEADER, "net/tcp6": TCP_HEADER }, "NONE")).cpu_busy_ms).toBeNull();
-    expect((await runProbeScript({ stat: "intr 1\n", "net/tcp": TCP_HEADER }, "NONE")).cpu_busy_ms).toBeNull();
-  });
-});
 
 describe("API activity", () => {
-  test("an exec, files or attach call within the timeout keeps the machine awake", () => {
-    const previous = { providerVmId: VM, idleSince: T0 - 60 * MIN, observedAt: T0 - 5 * MIN, cpuBusyMs: CPU0 };
-    const decide = (lastApiActivityAt: number | null) =>
-      decideVmIdlePause({ providerVmId: VM, minutes: 30, probe: idleProbe(), previous, now: T0, lastApiActivityAt });
-    expect(decide(T0 - 10 * MIN)).toMatchObject({ pause: false, reason: "idle" });
-    expect(decide(T0 - 29 * MIN).pause).toBe(false);
-    expect(decide(T0 - 30 * MIN).pause).toBe(true);
-    expect(decide(null).pause).toBe(true);
+  test("the stored API activity time reads back; junk is ignored", () => {
     expect(vmLastApiActivityFromRow({ providerMetadata: { cmuxLastApiActivityAt: T0 } })).toBe(T0);
     expect(vmLastApiActivityFromRow({ providerMetadata: { cmuxLastApiActivityAt: "soon" } })).toBeNull();
   });
@@ -990,7 +570,7 @@ describe("API activity", () => {
     const observation = { providerVmId: VM, idleSince: T0 - 31 * MIN, observedAt: T0 - 5 * MIN, cpuBusyMs: CPU0 };
     const row = machineRow({ providerMetadata: { networkIpv4: "10.192.0.5", cmuxIdleObservation: observation, cmuxLastApiActivityAt: T0 - 3 * MIN } });
     const { recorded, layer } = cronFakes([row], () => ({ exitCode: 0, stdout: probeLine() }));
-    const summary = await Effect.runPromise(enforceVmIdlePause({ now: () => T0 }).pipe(Effect.provide(layer)));
+    const summary = await Effect.runPromise(enforceVmIdlePause({ now: () => T0, policy: stubPolicy }).pipe(Effect.provide(layer)));
     expect(summary).toMatchObject({ checked: 1, paused: 0, idle: 1 });
     expect(recorded.paused).toEqual([]);
   });
@@ -1011,7 +591,7 @@ describe("API activity", () => {
     await exec();
     expect(recorded.apiActivity).toHaveLength(1);
     // The cron probes through the provider's exec as root and records no API activity.
-    await Effect.runPromise(enforceVmIdlePause().pipe(Effect.provide(layer)));
+    await Effect.runPromise(enforceVmIdlePause({ policy: stubPolicy }).pipe(Effect.provide(layer)));
     expect(recorded.execs.at(-1)).toMatchObject({ vmId: VM, asRoot: true });
     expect(recorded.apiActivity).toHaveLength(1);
   });
@@ -1037,7 +617,7 @@ describe("resize activity fences", () => {
       Layer.succeed(VmBillingGateway, noOpVmBillingGateway()),
       Layer.succeed(VmProviderGateway, {
         ...provider,
-        getStatus: () => enforceVmIdlePause({ now: () => now }).pipe(
+        getStatus: () => enforceVmIdlePause({ now: () => now, policy: stubPolicy }).pipe(
           Effect.provide(cronLayer),
           Effect.orDie,
           Effect.tap((summary) => Effect.sync(() => {
@@ -1082,13 +662,9 @@ describe("resize activity fences", () => {
 describe("no private address", () => {
   test("a row without a private address is unknown: not probed, never paused, observation cleared", async () => {
     const fresh = { providerVmId: VM, idleSince: T0 - 60 * MIN, observedAt: T0 - 5 * MIN, cpuBusyMs: CPU0 };
-    expect(decideVmIdlePause({ providerVmId: VM, minutes: 30, probe: idleProbe(), previous: fresh, now: T0, privateAddressKnown: false }))
-      .toEqual({ pause: false, reason: "unknown:address", observation: null });
-    // Off stays Off.
-    expect(decideVmIdlePause({ providerVmId: VM, minutes: 0, probe: null, previous: null, now: T0, privateAddressKnown: false }).reason).toBe("off");
     const row = machineRow({ providerMetadata: { networkIpv4: "", cmuxIdleObservation: fresh } });
     const { recorded, layer } = cronFakes([row], () => ({ exitCode: 0, stdout: probeLine() }));
-    const summary = await Effect.runPromise(enforceVmIdlePause({ now: () => T0 }).pipe(Effect.provide(layer)));
+    const summary = await Effect.runPromise(enforceVmIdlePause({ now: () => T0, policy: stubPolicy }).pipe(Effect.provide(layer)));
     expect(summary).toMatchObject({ checked: 1, paused: 0, unknown: 1 });
     expect(recorded.execs).toEqual([]);
     expect(recorded.paused).toEqual([]);
@@ -1097,20 +673,11 @@ describe("no private address", () => {
 });
 
 describe("pause, resume and the idle stretch", () => {
-  test("an observation from before a pause would carry; cleared, the stretch restarts", () => {
-    const beforePause = { providerVmId: VM, idleSince: T0 - 31 * MIN, observedAt: T0 - 5 * MIN, cpuBusyMs: CPU0 };
-    // What clearing prevents: resumed and probed within the gap, the old stretch would pause at once.
-    expect(decideVmIdlePause({ providerVmId: VM, minutes: 30, probe: idleProbe(), previous: beforePause, now: T0 + 5 * MIN }).pause).toBe(true);
-    expect(decideVmIdlePause({ providerVmId: VM, minutes: 30, probe: idleProbe(), previous: null, now: T0 + 5 * MIN })).toEqual({
-      pause: false, reason: "idle", observation: { providerVmId: VM, idleSince: T0 + 5 * MIN, observedAt: T0 + 5 * MIN, cpuBusyMs: CPU0 },
-    });
-  });
-
   test("pause, resume, then an idle probe: not paused again until a full timeout after the resume", async () => {
     const observation = { providerVmId: VM, idleSince: T0 - 31 * MIN, observedAt: T0 - 5 * MIN, cpuBusyMs: CPU0 };
     const rows = [machineRow({ providerMetadata: { networkIpv4: "10.192.0.5", cmuxIdleObservation: observation } })];
     const { recorded, layer, resume } = cronFakes(rows, () => ({ exitCode: 0, stdout: probeLine() }));
-    const runAt = (now: number) => Effect.runPromise(enforceVmIdlePause({ now: () => now }).pipe(Effect.provide(layer)));
+    const runAt = (now: number) => Effect.runPromise(enforceVmIdlePause({ now: () => now, policy: stubPolicy }).pipe(Effect.provide(layer)));
     expect(await runAt(T0)).toMatchObject({ paused: 1 });
     expect(rows[0].status).toBe("paused");
     expect(omit(omit(omit(omit(rows[0].providerMetadata, "cmuxIdleEpoch"), "cmuxPauseIntentEpoch"), "cmuxIdleLastDecision"), "cmuxIdleProbedAt")).toEqual({ networkIpv4: "10.192.0.5", cmuxPauseReason: "idle" });
@@ -1129,7 +696,7 @@ describe("pause, resume and the idle stretch", () => {
     const idle = machineRow({ id: "row-idle", providerVmId: "fs-idle" });
     const rows = [off, unknown, idle];
     const { recorded, layer } = cronFakes(rows, () => ({ exitCode: 0, stdout: probeLine() }));
-    await Effect.runPromise(enforceVmIdlePause({ now: () => T0 }).pipe(Effect.provide(layer)));
+    await Effect.runPromise(enforceVmIdlePause({ now: () => T0, policy: stubPolicy }).pipe(Effect.provide(layer)));
     expect(byId(recorded.probedAt)).toEqual([
       { id: "row-idle", probedAt: T0 },
       { id: "row-off", probedAt: T0 },
@@ -1151,7 +718,7 @@ describe("pause, resume and the idle stretch", () => {
     for (const reread of rereads) {
       const row = machineRow({ providerMetadata: { networkIpv4: "10.192.0.5", cmuxIdleObservation: observation } });
       const { recorded, layer } = cronFakes([row], () => ({ exitCode: 0, stdout: probeLine() }), { reread });
-      const summary = await Effect.runPromise(enforceVmIdlePause({ now: () => T0 }).pipe(Effect.provide(layer)));
+      const summary = await Effect.runPromise(enforceVmIdlePause({ now: () => T0, policy: stubPolicy }).pipe(Effect.provide(layer)));
       expect(summary).toMatchObject({ checked: 1, paused: 0, claim_refused: 1, errors: 0 });
       expect(recorded.paused).toEqual([]);
       expect(recorded.observations).toEqual([]);
@@ -1167,7 +734,7 @@ describe("pause, resume and the idle stretch", () => {
       // updatedAt without changing the idle fence or the probe's address.
       reread: (current) => ({ ...current, updatedAt: new Date(current.updatedAt.getTime() + 1) }),
     });
-    const summary = await Effect.runPromise(enforceVmIdlePause({ now: () => T0 }).pipe(Effect.provide(layer)));
+    const summary = await Effect.runPromise(enforceVmIdlePause({ now: () => T0, policy: stubPolicy }).pipe(Effect.provide(layer)));
     expect(summary).toMatchObject({ checked: 1, paused: 1, active: 0 });
     expect(recorded.paused).toEqual([VM]);
   });
@@ -1183,7 +750,7 @@ describe("pause, resume and the idle stretch", () => {
         providerMetadata: { ...current.providerMetadata, networkIpv4: "10.192.0.6" },
       }),
     });
-    const summary = await Effect.runPromise(enforceVmIdlePause({ now: () => T0 }).pipe(Effect.provide(layer)));
+    const summary = await Effect.runPromise(enforceVmIdlePause({ now: () => T0, policy: stubPolicy }).pipe(Effect.provide(layer)));
     expect(summary).toMatchObject({ checked: 1, paused: 0, claim_refused: 1 });
     expect(recorded.paused).toEqual([]);
     expect(rows[0].providerMetadata?.cmuxIdleObservation).toEqual(observation);
@@ -1208,7 +775,7 @@ describe("overlapping probes", () => {
         id: "row-1", providerVmId: VM, observation: null, probedAt: T0, epoch: epochOf(rows[0]),
       } as Parameters<NonNullable<VmRepositoryShape["recordIdleObservation"]>>[0])),
     });
-    await Effect.runPromise(enforceVmIdlePause({ now: () => T0 }).pipe(Effect.provide(layer)));
+    await Effect.runPromise(enforceVmIdlePause({ now: () => T0, policy: stubPolicy }).pipe(Effect.provide(layer)));
     expect(rows[0].providerMetadata.cmuxIdleObservation).toBeUndefined();
   });
 
@@ -1220,7 +787,7 @@ describe("overlapping probes", () => {
         resume("row-1", T0);
       },
     });
-    await Effect.runPromise(enforceVmIdlePause({ now: () => T0 }).pipe(Effect.provide(layer)));
+    await Effect.runPromise(enforceVmIdlePause({ now: () => T0, policy: stubPolicy }).pipe(Effect.provide(layer)));
     expect(rows[0].status).toBe("running");
     expect(rows[0].providerMetadata.cmuxIdleObservation).toBeUndefined();
   });
@@ -1231,7 +798,7 @@ describe("overlapping probes", () => {
       // At the throttle's edge the activity write lands but is older than the timeout window cares about.
       duringProbe: (repo) => Effect.runSync(repo.recordVmApiActivity!({ id: "row-1", providerVmId: VM, at: T0 - 40 * MIN })),
     });
-    await Effect.runPromise(enforceVmIdlePause({ now: () => T0 }).pipe(Effect.provide(layer)));
+    await Effect.runPromise(enforceVmIdlePause({ now: () => T0, policy: stubPolicy }).pipe(Effect.provide(layer)));
     // A's write lost: the row keeps what it had, not A's re-stamped stretch.
     expect(rows[0].providerMetadata.cmuxIdleObservation).toEqual(carried);
     expect(rows[0].providerMetadata.cmuxIdleProbedAt).toBe(T0); // Diagnostics advance scheduling, not the idle observation.
@@ -1250,7 +817,7 @@ describe("writes that land while the provider pauses", () => {
   const runWith = async (duringPause: (repo: VmRepositoryShape) => void) => {
     const rows = [overdue()];
     const fakes = cronFakes(rows, () => ({ exitCode: 0, stdout: probeLine() }), { duringPause });
-    const summary = await Effect.runPromise(enforceVmIdlePause({ now: () => T0 }).pipe(Effect.provide(fakes.layer)));
+    const summary = await Effect.runPromise(enforceVmIdlePause({ now: () => T0, policy: stubPolicy }).pipe(Effect.provide(fakes.layer)));
     return { rows, summary, ...fakes };
   };
 
@@ -1301,7 +868,7 @@ describe("the pause's other races", () => {
   const setup = (options: Options, probeOut: Parameters<typeof cronFakes>[1] = () => ({ exitCode: 0, stdout: probeLine() })) => {
     const rows = [overdue()];
     const fakes = cronFakes(rows, probeOut, options);
-    const runAt = (now: number) => Effect.runPromise(enforceVmIdlePause({ now: () => now }).pipe(Effect.provide(fakes.layer)));
+    const runAt = (now: number) => Effect.runPromise(enforceVmIdlePause({ now: () => now, policy: stubPolicy }).pipe(Effect.provide(fakes.layer)));
     return { rows, runAt, ...fakes };
   };
 
@@ -1512,7 +1079,7 @@ describe("the pause's other races", () => {
       afterResumeClaim: (_repo, ctx) => ctx.userPause("row-1"),
     });
     fakes.providerState.set(VM, "running");
-    const summary = await Effect.runPromise(enforceVmIdlePause({ now: () => T0 }).pipe(Effect.provide(fakes.layer)));
+    const summary = await Effect.runPromise(enforceVmIdlePause({ now: () => T0, policy: stubPolicy }).pipe(Effect.provide(fakes.layer)));
     expect(summary).toMatchObject({ paused: 0, errors: 0 });
     expect(rows[0].status).toBe("paused");
     expect(rows[0].providerMetadata.cmuxPauseReason).toBe("user");
@@ -1532,7 +1099,7 @@ describe("the pause's other races", () => {
     test(`an allowance pause (${plan}) after a claim the cron left: a later run does not resume it`, async () => {
       const rows = [machineRow({ billingPlanId: plan, providerMetadata: overdue().providerMetadata })];
       const fakes = cronFakes(rows, () => ({ exitCode: 0, stdout: probeLine() }), { pauseFails: "refused" });
-      const runAt = (now: number) => Effect.runPromise(enforceVmIdlePause({ now: () => now }).pipe(Effect.provide(fakes.layer)));
+      const runAt = (now: number) => Effect.runPromise(enforceVmIdlePause({ now: () => now, policy: stubPolicy }).pipe(Effect.provide(fakes.layer)));
       await runAt(T0);
       expect(rows[0].providerMetadata.cmuxIdlePauseClaim).toBeDefined();
       // The allowance runs out before the next cron run.
@@ -1548,7 +1115,7 @@ describe("the pause's other races", () => {
     test(`an allowance pause (${plan}) while the cron's provider pause is under way: kept, not resumed`, async () => {
       const rows = [machineRow({ billingPlanId: plan, providerMetadata: overdue().providerMetadata })];
       const fakes = cronFakes(rows, () => ({ exitCode: 0, stdout: probeLine() }), { duringPause: allowancePause(plan) });
-      const summary = await Effect.runPromise(enforceVmIdlePause({ now: () => T0 }).pipe(Effect.provide(fakes.layer)));
+      const summary = await Effect.runPromise(enforceVmIdlePause({ now: () => T0, policy: stubPolicy }).pipe(Effect.provide(fakes.layer)));
       expect(summary).toMatchObject({ paused: 0, aborted: 1, errors: 0 });
       expect(fakes.recorded.resumed).toEqual([]);
       expect(rows[0].status).toBe("paused");
@@ -1586,7 +1153,7 @@ describe("a Go machine's runtime budget after an idle pause recovery", () => {
   const setup = (options: Options, row: CloudVmRow = goRow()) => {
     const rows = [row];
     const fakes = cronFakes(rows, () => ({ exitCode: 0, stdout: probeLine() }), options);
-    const runAt = (now: number) => Effect.runPromise(enforceVmIdlePause({ now: () => now }).pipe(Effect.provide(fakes.layer)));
+    const runAt = (now: number) => Effect.runPromise(enforceVmIdlePause({ now: () => now, policy: stubPolicy }).pipe(Effect.provide(fakes.layer)));
     return { rows, runAt, ...fakes };
   };
   const restoredBefore = (log: readonly string[], write: string) => {
@@ -1902,7 +1469,7 @@ describe("idle pause SQL", () => {
           Layer.succeed(VmRepository, { ...repo, idlePauseCandidates: () => Effect.succeed([candidate!]) }),
           Layer.succeed(VmProviderGateway, provider),
         );
-        const summary = await run(enforceVmIdlePause({ now: () => now }).pipe(Effect.provide(layer)));
+        const summary = await run(enforceVmIdlePause({ now: () => now, policy: stubPolicy }).pipe(Effect.provide(layer)));
         expect(summary).toMatchObject({ paused: 0, claim_refused: 1 });
         expect(recorded.paused).toEqual([]);
         const current = (await run(repo.findUserVm(lookup)))!;
@@ -2154,244 +1721,8 @@ describe("idle pause SQL", () => {
   });
 });
 
-// Production machines bake cmux-tui a9b104f3 (2026-10-14), from before the
-// daemon served `subscribe-activity` and before `cmux-tui acp` existed. Their
-// daemon answers the probe's request with serde's unknown-variant error and
-// their CLI refuses `acp` as an unknown resource scope. Those two answers, and
-// only those, put the probe in legacy mode: it decides from terminals, ssh,
-// inbound connections, CPU and API calls, and says so in its reason. Anything
-// else the daemon or acpmux answers stays unknown and never pauses.
-describe("a shell running a command", () => {
-  // pts/0's foreground group is only a shell. At its prompt that is idle; a
-  // shell that is itself the command (`bash -c ...`, `sh script.sh`) is not.
-  const shellOnly = (comm: string, cmdline: string[]) => ({
-    "100/stat": stat(100, comm, 100, 100, PTS0, 100),
-    "100/cmdline": cmdline.join("\0") + "\0",
-    "net/tcp": TCP_HEADER,
-  });
 
-  test("bash -c, sh -lc and a shell running a script are busy terminals", async () => {
-    for (const cmdline of [["bash", "-c", "read -t 3600"], ["sh", "-lc", "sleep 600"], ["bash", "deploy.sh"], ["/bin/bash", "-e", "./run.sh", "x"],
-      // -c after -s still runs it; a bare - ends options like --; an empty rcfile operand is still an operand.
-      ["bash", "-s", "-c", "read -t 3600"], ["bash", "-", "deploy.sh"], ["bash", "--rcfile", "", "deploy.sh"]]) {
-      const comm = path.basename(cmdline[0]);
-      expect({ cmdline, busy: (await runProbeScript(shellOnly(comm, cmdline), "NONE")).busy_terminals }).toEqual({ cmdline, busy: 1 });
-    }
-  });
 
-  test("a login or interactive shell at its prompt stays idle", async () => {
-    for (const [comm, cmdline] of [["bash", ["-bash"]], ["bash", ["bash"]], ["zsh", ["zsh", "-l"]], ["bash", ["bash", "-i"]], ["bash", ["bash", "--login"]],
-      // Option operands are not scripts: an rcfile, a set -o option, a shopt name; -s reads commands from stdin.
-      ["bash", ["bash", "--rcfile", "/home/cmux/.cmux/bashrc", "-i"]], ["bash", ["bash", "--init-file", "x.sh"]],
-      ["bash", ["bash", "-o", "emacs"]], ["bash", ["bash", "+O", "extglob"]], ["zsh", ["zsh", "-o", "vi"]],
-      ["bash", ["bash", "-s", "arg"]], ["bash", ["bash", "-io", "emacs"]], ["bash", ["bash", "-"]]] as const) {
-      expect({ cmdline, busy: (await runProbeScript(shellOnly(comm, [...cmdline]), "NONE")).busy_terminals }).toEqual({ cmdline, busy: 0 });
-    }
-  });
-});
-
-describe("unreadable activity sources", () => {
-  test("a process whose stat or cmdline cannot be read makes terminals and ssh unknown; a vanished one is skipped", async () => {
-    const base = {
-      "100/stat": stat(100, "zsh", 100, 100, PTS0, 100),
-      "100/cmdline": "-zsh\0",
-      "net/tcp": TCP_HEADER,
-    };
-    // pid 300 exited between the listing and the read: no stat, no cmdline.
-    const vanished = await runProbeScript({ ...base, "300/environ": "" }, "NONE");
-    expect({ busy: vanished.busy_terminals, ssh: vanished.ssh_sessions }).toEqual({ busy: 0, ssh: 0 });
-    // A stat that cannot be read (here a directory), or that does not parse.
-    for (const broken of [{ "300/stat/x": "" }, { "300/stat": "garbage" }] as Record<string, string>[]) {
-      const out = await runProbeScript({ ...base, ...broken }, "NONE");
-      expect({ broken, busy: out.busy_terminals, ssh: out.ssh_sessions }).toEqual({ broken, busy: null, ssh: null });
-    }
-    // A cmdline that cannot be read hides a possible ssh session.
-    const noCmdline = await runProbeScript({ ...base, "400/stat": stat(400, "sshd", 400, 400, 0, -1), "400/cmdline/x": "" }, "NONE");
-    expect(noCmdline.ssh_sessions).toBeNull();
-    // Unknown, so it never pauses.
-    expect(parseVmIdleProbe(JSON.stringify({ v: 1, ...noCmdline, cpu_busy_ms: CPU0 }))).toBeNull();
-  });
-
-  test("a network table the probe cannot read is unknown, not zero connections", async () => {
-    // No /proc/net/tcp at all.
-    expect((await runProbeScript({ "net/tcp6": TCP_HEADER }, "NONE")).inbound_connections).toBeNull();
-    // tcp read fine, tcp6 is there but cannot be read (here a directory).
-    const unreadable6 = await runProbeScript({ "net/tcp": TCP_HEADER, "net/tcp6/x": "" }, "NONE");
-    expect(unreadable6.inbound_connections).toBeNull();
-    // tcp read fine and tcp6 does not exist (IPv6 disabled): no IPv6 connections.
-    expect((await runProbeScript({ "net/tcp": TCP_HEADER }, "NONE")).inbound_connections).toBe(0);
-  });
-
-  test("a probe line without a connection count is unknown and never pauses", () => {
-    const line = JSON.stringify({ v: 1, daemon: { attached_clients: 0, live_agents: 0, last_user_input_at_ms: null, last_agent_action_at_ms: null }, acpmux: { busy_sessions: 0, last_updated_at_ms: null }, busy_terminals: 0, ssh_sessions: 0, inbound_connections: null, cpu_busy_ms: CPU0 });
-    const probe = parseVmIdleProbe(line);
-    const previous = { providerVmId: VM, idleSince: T0 - 60 * MIN, observedAt: T0 - 5 * MIN, cpuBusyMs: CPU0 };
-    expect(decideVmIdlePause({ providerVmId: VM, minutes: 30, probe, previous, now: T0 }))
-      .toEqual({ pause: false, reason: "unknown:probe", observation: null });
-  });
-});
-
-describe("legacy daemon fallback", () => {
-  // serde_json's Display ends the message with the position (server.rs: format!("bad request: {error}")).
-  const LEGACY_DAEMON_ERROR = "bad request: unknown variant `subscribe-activity`, expected one of `hello`, `list-workspaces`, `attach` at line 1 column 31";
-
-  async function withDaemonSocket(answer: string, run: (socketPath: string) => Promise<void>) {
-    const dir = mkdtempSync(path.join(tmpdir(), "cmux-idle-sock-"));
-    const socketPath = path.join(dir, "cloud.sock");
-    const server = createServer((conn) => {
-      conn.once("data", () => conn.end(answer));
-    });
-    await new Promise<void>((resolve) => server.listen(socketPath, resolve));
-    try {
-      await run(socketPath);
-    } finally {
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-    }
-  }
-
-  test("a legacy machine still counts a port forwarded through the daemon link", async () => {
-    await withDaemonSocket(JSON.stringify({ id: null, ok: false, error: LEGACY_DAEMON_ERROR }) + "\n", async (socketPath) => {
-      const out = await runProbeScript(FORWARDED_PORT_PROC, "NONE", { daemonSocket: socketPath });
-      expect(out.daemon).toEqual({ legacy: true });
-      expect(out.inbound_connections).toBe(1);
-      const probe = parseVmIdleProbe(JSON.stringify({ v: 1, ...out, cpu_busy_ms: CPU0 }));
-      expect(decideVmIdlePause({ providerVmId: VM, minutes: 30, probe, previous: null, now: T0 }))
-        .toMatchObject({ pause: false, reason: "active:inbound_connections;legacy_daemon" });
-    });
-  });
-
-  const idleFiles = {
-    "100/stat": stat(100, "bash", 100, 100, PTS0, 100),
-    "net/tcp": TCP_HEADER + tcpRow(`00000000:0539`, "00000000:0000", "0A"),
-    "net/tcp6": TCP_HEADER,
-  };
-
-  test("a daemon that refuses subscribe-activity as an unknown command reads as legacy", async () => {
-    await withDaemonSocket(JSON.stringify({ id: null, ok: false, error: LEGACY_DAEMON_ERROR }) + "\n", async (socketPath) => {
-      expect((await runProbeScript(idleFiles, "NONE", { daemonSocket: socketPath })).daemon).toEqual({ legacy: true });
-    });
-  });
-
-  test("any other daemon refusal, or garbage, stays unknown", async () => {
-    for (const answer of [
-      JSON.stringify({ id: 1, ok: false, error: "bad request: invalid client_id" }) + "\n",
-      JSON.stringify({ id: 1, ok: false, error: "unknown variant elsewhere" }) + "\n",
-      "not json\n",
-      "",
-    ]) {
-      await withDaemonSocket(answer, async (socketPath) => {
-        expect((await runProbeScript(idleFiles, "NONE", { daemonSocket: socketPath })).daemon).toBeNull();
-      });
-    }
-  });
-
-  test("a CLI without the acp subcommand reads as no acpmux; any other acpmux error stays unknown", async () => {
-    const json = JSON.stringify({ code: "usage.invalid", message: 'unknown resource scope "acp".', details: {}, retryable: false }) + "\n";
-    const human = 'cmux: unknown resource scope "acp". Did you mean `app`?\n';
-    for (const acpmuxStatusError of [json, human]) {
-      expect((await runProbeScript(idleFiles, "ERR", { acpmuxStatusError })).acpmux).toEqual({ busy_sessions: 0, last_updated_at_ms: null });
-    }
-    for (const acpmuxStatusError of ["", "acpmux: permission denied\n", 'unknown resource scope "acpx".\n']) {
-      expect((await runProbeScript(idleFiles, "ERR", { acpmuxStatusError })).acpmux).toBeNull();
-    }
-  });
-
-  test("only the exact a9b104f3 daemon refusal is legacy: lookalike commands and embedded copies stay unknown", async () => {
-    const lookalikes = [
-      // A later command whose name starts the same way.
-      "bad request: unknown variant `subscribe-activity-v2`, expected one of `hello`, `subscribe-activity`",
-      // The refusal quoted inside another error.
-      "relay: bad request: unknown variant `subscribe-activity`, expected one of `hello`",
-      // Same words, not serde's shape.
-      "bad request: unknown variant subscribe-activity",
-      // The refusal with trailing diagnostics, or with a further line after it.
-      `${LEGACY_DAEMON_ERROR}; daemon restarting`,
-      "bad request: unknown variant `subscribe-activity`, expected one of `hello`, `attach` (retry with --verbose)",
-      `${LEGACY_DAEMON_ERROR}\npanicked at server.rs:6316`,
-      // Not a whole serde variant list.
-      "bad request: unknown variant `subscribe-activity`, expected one of `hello`, ",
-    ];
-    // Independent cases (each its own socket and fake /proc): run them at once, not 12 probes back to back.
-    await Promise.all(lookalikes.map((error) =>
-      withDaemonSocket(JSON.stringify({ id: null, ok: false, error }) + "\n", async (socketPath) => {
-        expect({ error, daemon: (await runProbeScript(idleFiles, "NONE", { daemonSocket: socketPath })).daemon })
-          .toEqual({ error, daemon: null });
-      })));
-    // The exact refusal is legacy: serde's one, two or many expected variants, with or without its position.
-    const exact = [
-      LEGACY_DAEMON_ERROR,
-      "bad request: unknown variant `subscribe-activity`, expected one of `hello`, `list-workspaces`, `attach`",
-      "bad request: unknown variant `subscribe-activity`, expected `hello`",
-      "bad request: unknown variant `subscribe-activity`, expected `hello` or `attach` at line 1 column 31",
-      `${LEGACY_DAEMON_ERROR}\n`,
-    ];
-    await Promise.all(exact.map((error) =>
-      withDaemonSocket(JSON.stringify({ id: null, ok: false, error }) + "\n", async (socketPath) => {
-        expect({ error, daemon: (await runProbeScript(idleFiles, "NONE", { daemonSocket: socketPath })).daemon })
-          .toEqual({ error, daemon: { legacy: true } });
-      })));
-  });
-
-  test("only the exact a9b104f3 acp refusal means no acpmux: other codes and embedded copies stay unknown", async () => {
-    const refusal = 'unknown resource scope "acp".';
-    for (const acpmuxStatusError of [
-      // Another code with the same message.
-      JSON.stringify({ code: "transport.failed", message: refusal, details: {}, retryable: false }) + "\n",
-      // The refusal inside other diagnostics.
-      `warning: config unreadable\ncmux: ${refusal}\n`,
-      `cmux: ${refusal} while starting acpmux\n`,
-      JSON.stringify({ code: "usage.invalid", message: `wrapper: ${refusal}`, details: {}, retryable: false }) + "\n",
-    ]) {
-      expect((await runProbeScript(idleFiles, "ERR", { acpmuxStatusError })).acpmux).toBeNull();
-    }
-    for (const acpmuxStatusError of [
-      JSON.stringify({ code: "usage.invalid", message: `${refusal} Did you mean \`app\`?`, details: {}, retryable: false }) + "\n",
-      `cmux: ${refusal}\n`,
-    ]) {
-      expect((await runProbeScript(idleFiles, "ERR", { acpmuxStatusError })).acpmux).toEqual({ busy_sessions: 0, last_updated_at_ms: null });
-    }
-  });
-
-  test("the probe command keeps acp status errors in English and hands them to the script", () => {
-    const command = vmIdleProbeCommand(["10.192.0.5"]);
-    expect(command).toContain(`LC_ALL=C "$CMUX_TUI_BIN" acp --json daemon status`);
-    expect(command).toContain(`CMUX_IDLE_ACPMUX_ERR="$t.err"`);
-    expect(command).toContain(`rm -f "$t" "$t.err"`);
-  });
-
-  test("the probe line's legacy daemon parses; a legacy machine idle for the whole timeout pauses, tagged", () => {
-    const line = JSON.stringify({ v: 1, daemon: { legacy: true }, acpmux: { busy_sessions: 0, last_updated_at_ms: null }, busy_terminals: 0, ssh_sessions: 0, inbound_connections: 0, cpu_busy_ms: CPU0 });
-    const probe = parseVmIdleProbe(line);
-    expect(probe?.daemon).toBe("legacy");
-    const { pausedAfterMinutes, decision } = runCron(() => probe, 60);
-    expect(pausedAfterMinutes).toBe(30);
-    expect(decision?.reason).toBe("idle_timeout;legacy_daemon");
-  });
-
-  test("on a legacy machine a busy terminal, ssh, an inbound connection, CPU or an API call keeps it awake", () => {
-    const legacy = (overrides: Partial<VmIdleProbe> = {}) => idleProbe({ daemon: "legacy", ...overrides });
-    const previous = { providerVmId: VM, idleSince: T0 - 60 * MIN, observedAt: T0 - 5 * MIN, cpuBusyMs: CPU0 };
-    const decide = (probe: VmIdleProbe, lastApiActivityAt: number | null = null) =>
-      decideVmIdlePause({ providerVmId: VM, minutes: 30, probe, previous, now: T0, lastApiActivityAt });
-    expect(decide(legacy({ busyTerminals: 1 }))).toMatchObject({ pause: false, reason: "active:busy_terminals;legacy_daemon" });
-    expect(decide(legacy({ sshSessions: 1 })).pause).toBe(false);
-    expect(decide(legacy({ inboundConnections: 1 })).pause).toBe(false);
-    expect(decide(legacy({ cpuBusyMs: CPU0 + 5 * MIN })).pause).toBe(false);
-    expect(decide(legacy(), T0 - 10 * MIN)).toMatchObject({ pause: false, reason: "idle;legacy_daemon" });
-    expect(decide(legacy())).toMatchObject({ pause: true, reason: "idle_timeout;legacy_daemon" });
-  });
-
-  test("the cron pauses an idle legacy machine through the pause path", async () => {
-    const row = machineRow({
-      providerMetadata: { networkIpv4: "10.192.0.5", cmuxIdleObservation: { providerVmId: VM, idleSince: T0 - 31 * MIN, observedAt: T0 - 5 * MIN, cpuBusyMs: CPU0 } },
-    });
-    const { recorded, layer } = cronFakes([row], () => ({ exitCode: 0, stdout: probeLine({ daemon: { legacy: true } }) }));
-    const summary = await Effect.runPromise(enforceVmIdlePause({ now: () => T0 }).pipe(Effect.provide(layer)));
-    expect(summary).toMatchObject({ checked: 1, paused: 1, unknown: 0 });
-    expect(recorded.paused).toEqual([VM]);
-    expect(recorded.statuses).toEqual([{ id: "row-1", status: "paused", pauseReason: "idle" }]);
-  });
-});
 
 
 describe("idle pause diagnostics", () => {
@@ -2399,7 +1730,7 @@ describe("idle pause diagnostics", () => {
     const rows = [machineRow()];
     const before = rows[0].updatedAt;
     const { layer } = cronFakes(rows, () => ({ exitCode: 0, stdout: probeLine() }));
-    await Effect.runPromise(enforceVmIdlePause({ now: () => T0 }).pipe(Effect.provide(layer)));
+    await Effect.runPromise(enforceVmIdlePause({ now: () => T0, policy: stubPolicy }).pipe(Effect.provide(layer)));
     expect(rows[0].updatedAt).toEqual(before);
     expect(epochOf(rows[0])).toBe(1); // Only the observation advances it.
     const entry = await Effect.runPromise(getVm({ userId: "user-1", billingTeamId: "team-1", teamIds: ["team-1"], providerVmId: VM }).pipe(Effect.provide(layer)));
@@ -2419,7 +1750,7 @@ describe("idle pause diagnostics", () => {
       failedWrites += 1;
       return Effect.fail(new VmDatabaseError({ operation: "recordIdleDecision", cause: new Error("simulated write failure") }));
     } };
-    const summary = await Effect.runPromise(enforceVmIdlePause({ now: () => T0 }).pipe(
+    const summary = await Effect.runPromise(enforceVmIdlePause({ now: () => T0, policy: stubPolicy }).pipe(
       Effect.provideService(VmRepository, unreliableRepo), Effect.provide(layer),
     ));
     expect(failedWrites).toBe(2); // The injected layer must handle both writes.
@@ -2451,7 +1782,7 @@ describe("idle pause diagnostics", () => {
   ] as const)("stores %s with its reason", async (outcome, metadata, stdout, reason) => {
     const rows = [machineRow({ providerMetadata: { networkIpv4: "10.192.0.5", ...metadata } })];
     const { layer } = cronFakes(rows, () => ({ exitCode: 0, stdout }));
-    await Effect.runPromise(enforceVmIdlePause({ now: () => T0 }).pipe(Effect.provide(layer)));
+    await Effect.runPromise(enforceVmIdlePause({ now: () => T0, policy: stubPolicy }).pipe(Effect.provide(layer)));
     expect(rows[0].providerMetadata?.cmuxIdleLastDecision).toMatchObject({ at: T0, outcome, reason, run: { checked: 1 } });
   });
 
@@ -2462,7 +1793,7 @@ describe("idle pause diagnostics", () => {
     const { layer } = cronFakes(rows, () => ({ exitCode: 0, stdout: probeLine() }), {
       duringProbe: (repo) => Effect.runSync(repo.recordVmApiActivity!({ id: "row-1", providerVmId: VM, at: T0 })),
     });
-    expect(await Effect.runPromise(enforceVmIdlePause({ now: () => T0 }).pipe(Effect.provide(layer))))
+    expect(await Effect.runPromise(enforceVmIdlePause({ now: () => T0, policy: stubPolicy }).pipe(Effect.provide(layer))))
       .toMatchObject({ paused: 0, claim_refused: 1, active: 0 });
     expect(rows[0].providerMetadata?.cmuxIdleLastDecision).toMatchObject({ outcome: "claim_refused", reason: "api_activity_changed" });
     expect(rows[0].providerMetadata?.cmuxIdleProbedAt).toBe(T0);
@@ -2473,13 +1804,13 @@ describe("idle pause diagnostics", () => {
       providerVmId: VM, idleSince: T0 - 40 * MIN, observedAt: T0 - 5 * MIN, cpuBusyMs: CPU0,
     } } })];
     const failing = cronFakes(rows, () => ({ exitCode: 0, stdout: probeLine() }), { pauseFails: "refused", statusFailures: 1 });
-    await Effect.runPromise(enforceVmIdlePause({ now: () => T0 }).pipe(Effect.provide(failing.layer)));
+    await Effect.runPromise(enforceVmIdlePause({ now: () => T0, policy: stubPolicy }).pipe(Effect.provide(failing.layer)));
     expect(rows[0].providerMetadata?.cmuxIdleLastDecision).toMatchObject({ outcome: "error", reason: "check_failed" });
     const fresh = [machineRow()];
     const overlapping = cronFakes(fresh, () => ({ exitCode: 0, stdout: probeLine() }), {
       duringProbe: (repo) => Effect.runSync(repo.recordVmApiActivity!({ id: "row-1", providerVmId: VM, at: T0 })),
     });
-    await Effect.runPromise(enforceVmIdlePause({ now: () => T0 }).pipe(Effect.provide(overlapping.layer)));
+    await Effect.runPromise(enforceVmIdlePause({ now: () => T0, policy: stubPolicy }).pipe(Effect.provide(overlapping.layer)));
     expect(fresh[0].providerMetadata?.cmuxIdleLastDecision).toMatchObject({ outcome: "aborted", reason: "observation_fence_changed" });
   });
 
@@ -2488,7 +1819,7 @@ describe("idle pause diagnostics", () => {
       providerVmId: VM, idleSince: T0 - 40 * MIN, observedAt: T0 - 5 * MIN, cpuBusyMs: CPU0,
     } } }), machineRow({ id: "row-2", providerVmId: "fs-2" })];
     const { layer } = cronFakes(rows, () => ({ exitCode: 0, stdout: probeLine() }));
-    await Effect.runPromise(enforceVmIdlePause({ now: () => T0 }).pipe(Effect.provide(layer)));
+    await Effect.runPromise(enforceVmIdlePause({ now: () => T0, policy: stubPolicy }).pipe(Effect.provide(layer)));
     expect(rows[0].providerMetadata?.cmuxIdleLastDecision).toMatchObject({ outcome: "paused", reason: "idle_timeout" });
     for (const row of rows) {
       expect(row.providerMetadata?.cmuxIdleProbedAt).toBe(T0);
