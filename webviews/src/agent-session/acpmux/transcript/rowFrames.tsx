@@ -145,6 +145,17 @@ type RowFramesView = {
   scopeAt: (index: number) => ReferenceScope | undefined;
 };
 
+/// A key no other mounted row has this render: `preferred`, else the row's id, else the id numbered.
+/// Two rows sharing a React key (a frame adopted twice, a row listed twice) make React keep the
+/// wrong element or leave an orphaned one drawn over the transcript, so a clash never reaches React.
+export function uniqueRowKey(used: Set<string>, preferred: string, id: string): string {
+  let key = preferred;
+  if (used.has(key)) key = id;
+  for (let n = 1; used.has(key); n += 1) key = `${id}#${n}`;
+  used.add(key);
+  return key;
+}
+
 /// The stand-ins' elements (conversation/standIns.ts): no class and no children, only the row's box.
 export function standInElements(
   rows: readonly AcpmuxRow[],
@@ -154,11 +165,12 @@ export function standInElements(
 ): React.ReactElement[] {
   const out: React.ReactElement[] = [];
   const insetPx = rowInsetPxOn();
+  const used = new Set<string>();
   for (const { first, last } of ranges)
     for (let index = first; index < last && index < rows.length; index += 1)
       out.push(
         <div
-          key={`${frameKey}:${rows[index]!.id}`}
+          key={`${frameKey}:${uniqueRowKey(used, rows[index]!.id, rows[index]!.id)}`}
           style={{
             position: "absolute",
             // The column's insets on the stand-ins' layer once (RowInsetPx.ts, off by default); else on each.
@@ -205,11 +217,12 @@ export function drawRowFrames(
     view.sessionId,
   ]);
   const rowFrames: React.ReactElement[] = [];
+  const used = new Set<string>();
   for (const { first, last } of view.mountedRanges)
     for (let absoluteIndex = first; absoluteIndex < last && absoluteIndex < rows.length; absoluteIndex += 1) {
       const row = rows[absoluteIndex]!;
       const isExpanded = row.foldOpen ?? view.expanded.has(row.id);
-      const frameId = rowFrameKey(row);
+      const frameId = uniqueRowKey(used, rowFrameKey(row), row.id);
       const inputs = cache.scratch;
       inputs.index = absoluteIndex;
       inputs.top = geometry.topAt(absoluteIndex);

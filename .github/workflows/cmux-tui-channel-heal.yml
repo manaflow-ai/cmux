@@ -9,6 +9,8 @@ name: cmux-tui channel heal
 # feat-cmux-next is queued or running, reruns the newest failed run's failed jobs, or dispatches a run on the branch
 # (scripts/ci/cmux_tui_channel_heal.py). The point job stays the only writer and moves forward only, to a
 # daemon-tested tree. It runs on the repair pool (cmux-gcp-repair-jit-x64), set apart from the build pools.
+# The same tick reads cmux-tui/channels/mac-live.json (what `cmux app try` and the NIGHTLY live update read), acts on
+# the larger lag and alarms on its own past MAC_LIVE_ALARM_MIN (180): on 2026-12-01 it sat over 2 h behind, unwatched.
 # vars.CMUX_TUI_CHANNEL_HEAL=0 turns it off.
 on:
   schedule:
