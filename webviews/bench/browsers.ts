@@ -82,4 +82,10 @@ launchWithShippedJsFlags();
 // Last, so the system-Chrome wrapper sees `headless: false` and launches installed Chrome, not the headless shell.
 launchHeadedWhenAsked();
 
+/// The patched chrome-headless-shell scripts/ci/ensure-system-chrome.sh installs, for a bench that spawns Chrome
+/// itself (sim-ladder drives its own Chrome over CDP), so no bench reads the variable by hand.
+export function headlessShellPath(env: Record<string, string | undefined> = process.env): string | undefined {
+  return env.CMUX_CHROME_HEADLESS_SHELL || undefined;
+}
+
 export { chromium, webkit };

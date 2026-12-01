@@ -50,7 +50,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { Browser, CDPSession, Page } from "playwright";
-import { chromium } from "./browsers";
+import { chromium, headlessShellPath } from "./browsers";
 import { servePane } from "./composer-arms";
 import { dlopen, FFIType, ptr } from "bun:ffi";
 import {
@@ -324,7 +324,7 @@ setInterval(() => { document.getElementById("clock").textContent = new Date().to
 
 /// A Chrome of this bench's own (a descendant, so its renderers are ours to read), DevTools endpoint from stderr: the
 /// installed Chrome in new headless mode; the headless shell only where none is installed. The shell
-/// (CMUX_CHROME_HEADLESS_SHELL, exported by ensure-system-chrome.sh) has no window to put a tab behind, so every page
+/// (browsers.ts headlessShellPath, installed by ensure-system-chrome.sh) has no window to put a tab behind, so every page
 /// reads "visible" and keeps drawing (chrome-headless-shell 157.0.8103.78: a background tab read visible at 19 frames in
 /// 300 ms; Chrome 157 --headless=new read hidden at 0). With the shell first, perf cron runs since 2026-11-25 08:54Z
 /// ended "sim-ladder: chats #N reads visible ..., not hidden" (run 45643103662 job 139309163781) and NOW's
@@ -334,9 +334,12 @@ async function launchChrome(): Promise<{
   close: () => Promise<void>;
 }> {
   const chrome = Bun.which("google-chrome") || Bun.which("google-chrome-stable");
-  const shell = chrome ? undefined : process.env.CMUX_CHROME_HEADLESS_SHELL;
+  const shell = chrome ? undefined : headlessShellPath();
   const exe = chrome || shell;
-  if (!exe) throw new Error("sim-ladder: no Chrome (set CMUX_CHROME_HEADLESS_SHELL or install google-chrome)");
+  if (!exe)
+    throw new Error(
+      "sim-ladder: no Chrome (install google-chrome, or run scripts/ci/ensure-system-chrome.sh for the headless shell)",
+    );
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), "sim-ladder-"));
   // Chrome dies with this process. An abort (SIGABRT, OOM kill, `timeout -s KILL`) skips close() below; a tabs 50/200/500
   // run aborted at x200 left 348 Chrome processes holding 26 GB and the session's pids cap, so later forks failed.

@@ -3067,7 +3067,7 @@ body {
   letter-spacing: var(--cv-tracking, var(--instrument-type-chat-tracking, 0px));
   color: var(--cv-activity-text);
 }
-.cv-worked.is-toggle.ui-button.ui-btn:is(:hover, :focus-visible) {
+button.cv-worked.is-toggle.ui-button.ui-btn:is(:hover, :focus-visible) {
   color: var(--cv-text);
 }
 .cv-worked.is-toggle.ui-btn.has-divider::after {

@@ -23,6 +23,7 @@ const declared = (selector: string, property: string) =>
 
 test("the line's counts take back its grid gap, so the dot has 4px on each side", () => {
   expect(declared(".cv-worked", "gap")).toEqual(["var(--grid-gap)"]);
-  expect(declared(".cv-worked__count", "gap")).toEqual(["4px"]);
-  expect(declared(".cv-worked__count", "margin-left")).toEqual(["calc(4px-var(--grid-gap))"]);
+  // The fixed 4px step (pages/shared/fixed-spacing.css --ds-space-fixed-1).
+  expect(declared(".cv-worked__count", "gap")).toEqual(["var(--ds-space-fixed-1)"]);
+  expect(declared(".cv-worked__count", "margin-left")).toEqual(["calc(var(--ds-space-fixed-1)-var(--grid-gap))"]);
 });
