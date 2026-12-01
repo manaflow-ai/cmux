@@ -35,7 +35,7 @@ import Testing
         // No name given: the harness's name, not its profile id.
         #expect(TurnFailureCopy(message: "overloaded", harness: "claude-sr").sentence.hasPrefix("Claude is rate limited"))
         #expect(TurnFailureCopy(message: "overloaded").sentence.hasPrefix("The agent is rate limited"))
-        for (harness, name) in [("claude", "Claude"), ("claude-cr", "Claude"), ("codex", "Codex"), ("opencode", "OpenCode"),
+        for (harness, name) in [("claude", "Claude"), ("claude-sr2", "Claude"), ("codex", "Codex"), ("opencode", "OpenCode"),
                                 ("cmux", "Cmux"), ("goose", "Goose"), ("", "Agent")] {
             #expect(AgentHarnessName.of(harness) == name, "\(harness)")
         }

@@ -147,7 +147,7 @@ extension AgentCatalog {
     }
 
     /// A profile file's `displayName`, else the brand catalog's name for the id or family,
-    /// else the id. A variant profile keeps its id visible (`Claude Code (claude-cr)`).
+    /// else the id. A variant profile keeps its id visible (`Claude Code (claude-sr)`).
     static func displayName(id: String, family: String, entry: JSONValue) -> String {
         if let name = entry["displayName"]?.stringValue, !name.isEmpty { return name }
         let names = Dictionary(AgentBrandCatalog.agents.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })

@@ -184,7 +184,7 @@ public struct ChiefEngineReport: Codable, Sendable, Equatable {
     }
 
     /// The harnesses the Mac's picker offers (HomeChiefSidebar): Claude and
-    /// Codex, plus the current one when it is another (a CodeRouter route).
+    /// Codex, plus the current one when it is another (a routed profile such as `claude-sr`).
     public var harnesses: [String] {
         var list = ["claude", "codex"]
         if let current = engine.harness, !list.contains(current) { list.append(current) }

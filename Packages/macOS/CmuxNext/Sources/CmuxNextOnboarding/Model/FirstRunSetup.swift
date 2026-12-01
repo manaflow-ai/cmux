@@ -53,10 +53,9 @@ public final class FirstRunSetup {
     /// a fresh Mac opened straight into Home and Chief refused every message). True only on evidence that Chief
     /// cannot answer: acpmux answered and Claude Code is not installed, or its sign-in check says signed out or
     /// expired, or its login opened here waits to be confirmed. A read not made yet, a list acpmux did not answer
-    /// (Claude Code not listed at all), an unknown sign-in (a Keychain login) and a configured Claude route never
-    /// show it. Independent of the onboarding switch.
+    /// (Claude Code not listed at all) and an unknown sign-in (a Keychain login) never show it. Independent of the onboarding switch.
     public var needsChiefAgent: Bool {
-        guard !chiefAgentHidden, let model = agentsModel, model.loaded, model.source?.chiefUsesRoute != true else { return false }
+        guard !chiefAgentHidden, let model = agentsModel, model.loaded else { return false }
         if model.installable.contains(where: { $0.id == Self.chiefAgentID }) { return true }
         guard let agent = model.agents.first(where: { $0.id == Self.chiefAgentID }) else { return false }
         return agent.auth == .signedOut || agent.auth == .expired || model.awaitsConfirmation(agent)

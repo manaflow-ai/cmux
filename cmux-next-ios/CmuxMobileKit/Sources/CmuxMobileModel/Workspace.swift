@@ -312,7 +312,7 @@ public struct WorkspaceTab: Identifiable, Hashable, Sendable, Codable {
 /// session such as "Reviving claude-sr2-coord after rate-limit loop"), which read as the subject
 /// of the chat's sentences when it stood in for the agent (Leo, 2026-11-17: the error card said
 /// "Reviving claude-sr2-coord after rate-limit loop is rate limited or out of capacity").
-/// A profile that reaches its agent through a route (`claude-sr`, `claude-cr`) is still that
+/// A profile that reaches its agent through a route (`claude-sr`, `claude-sr2`) is still that
 /// agent; the error card's detail names the route.
 public enum AgentHarnessName {
     public static func of(_ harness: String?) -> String {

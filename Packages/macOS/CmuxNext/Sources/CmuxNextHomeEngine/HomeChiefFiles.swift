@@ -13,8 +13,6 @@ public nonisolated struct HomeChiefSnapshot: Sendable {
     /// engine.json's `speed` (`fast`), nil: the harness's own.
     var speed: String?
     var avatar: String?
-    /// This Chief's acpmux has a CodeRouter Claude route (`claude-cr`).
-    var routeConfigured = false
     /// The trace's last `turn.end`s, newest first.
     var turns: [HomeEngineTurn]
     /// The brain's `offered` lists (empty until the brain answers).
@@ -94,12 +92,11 @@ public nonisolated struct HomeChiefFiles: Sendable {
     /// engine.json and profile.json as the card shows them (Rust's `chief_settings.engineChoice`), with
     /// the trace's last turns.
     func snapshot() -> HomeChiefSnapshot {
-        let request = ChoiceRequest(choice: json(engineFile), profile: json(profileFile),
-                                    routeConfigured: coderouterRouteConfigured(environment: ProcessInfo.processInfo.environment))
+        let request = ChoiceRequest(choice: json(engineFile), profile: json(profileFile))
         let wire: HomeChiefSnapshotWire? = try? HomeRules.call("chief_settings.engineChoice", request)
         let turns = recentTurns(limit: 5)
         return wire?.snapshot(turns: turns)
-            ?? HomeChiefSnapshot(harness: nil, model: nil, effort: nil, avatar: nil, routeConfigured: request.routeConfigured, turns: turns)
+            ?? HomeChiefSnapshot(harness: nil, model: nil, effort: nil, avatar: nil, turns: turns)
     }
 
     /// A file's JSON as it is, for the rules (`.null` when it cannot be read).
@@ -112,17 +109,6 @@ public nonisolated struct HomeChiefFiles: Sendable {
     private nonisolated struct ChoiceRequest: Encodable {
         var choice: JSONValue
         var profile: JSONValue
-        var routeConfigured: Bool
-    }
-
-    /// Whether this Chief's acpmux has a CodeRouter Claude route configured:
-    /// `ACPMUX_CODEROUTER_CLAUDE_ROUTE` in the environment the Chief's acpmux
-    /// inherits, else `coderouterClaudeRoute` in its config.json (acpmux
-    /// `coderouter_claude_route`). Blank values do not count.
-    func coderouterRouteConfigured(environment: [String: String]) -> Bool {
-        let configured = { (value: String?) in !(value ?? "").trimmingCharacters(in: .whitespaces).isEmpty }
-        if let value = environment["ACPMUX_CODEROUTER_CLAUDE_ROUTE"] { return configured(value) }
-        return configured(object(acpmuxConfigFile)["coderouterClaudeRoute"] as? String)
     }
 
     /// The avatar value alone (text or a picture's file name).

@@ -23,24 +23,20 @@ final class HomeChiefSettingsSections {
 
 extension HomeChiefSettingsView {
     /// The harness items the picker offers: the official engines (``ChiefBackend/official``:
-    /// the user's own Claude login, Codex, Muse Code, and UniiChat, acpmux's built-in `unii`); the
-    /// CodeRouter route (`claude-cr`) after Claude only when this Chief's acpmux has one
-    /// configured; then every other harness `listed` by this Mac's acpmux
+    /// the user's own Claude login, Codex, Muse Code, and UniiChat, acpmux's built-in `unii`); then
+    /// every other harness `listed` by this Mac's acpmux
     /// (`_acpmux/harnesses`), in its order (Lawrence 2026-10-23: "chief can choose between
     /// literally all the acpmux stuff"). A current choice outside the list still shows (`fill`).
-    nonisolated static func harnesses(routeConfigured: Bool, listed: [String] = []) -> [String] {
-        let official = ChiefBackend.official.map(\.id)
-        var offered = routeConfigured
-            ? [ChiefBackend.claude.id, "claude-cr"] + official.filter { $0 != ChiefBackend.claude.id }
-            : official
+    nonisolated static func harnesses(listed: [String] = []) -> [String] {
+        var offered = ChiefBackend.official.map(\.id)
         var seen = Set(offered)
         for id in listed where !id.isEmpty && seen.insert(id).inserted { offered.append(id) }
         return offered
     }
 
     /// The harness picker's items: each harness with the name the app shows for it.
-    nonisolated static func harnessItems(routeConfigured: Bool, listed: [String] = []) -> [(value: String, title: String)] {
-        harnesses(routeConfigured: routeConfigured, listed: listed).map { ($0, ChiefBackend.title(for: $0)) }
+    nonisolated static func harnessItems(listed: [String] = []) -> [(value: String, title: String)] {
+        harnesses(listed: listed).map { ($0, ChiefBackend.title(for: $0)) }
     }
 
     /// Shows only `tab`'s section of the card (nil: every section, the whole card). The note line

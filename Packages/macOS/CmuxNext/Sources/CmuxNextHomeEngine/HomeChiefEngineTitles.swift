@@ -79,7 +79,6 @@ nonisolated struct HomeChiefSnapshotWire: Codable {
     var effort: String?
     var speed: String?
     var avatar: String?
-    var routeConfigured: Bool
     var models: [ChiefEngineReport.Model]
     var efforts: [String]
     var speeds: [String]
@@ -97,7 +96,6 @@ nonisolated struct HomeChiefSnapshotWire: Codable {
         effort = snapshot.effort
         speed = snapshot.speed
         avatar = snapshot.avatar
-        routeConfigured = snapshot.routeConfigured
         models = snapshot.models
         efforts = snapshot.efforts
         speeds = snapshot.speeds
@@ -113,7 +111,6 @@ nonisolated struct HomeChiefSnapshotWire: Codable {
     /// The snapshot these fields make, with `turns` (the rules never see the trace).
     func snapshot(turns: [HomeEngineTurn]) -> HomeChiefSnapshot {
         var snapshot = HomeChiefSnapshot(harness: harness, model: model, effort: effort, speed: speed, avatar: avatar, turns: turns)
-        snapshot.routeConfigured = routeConfigured
         snapshot.models = models
         snapshot.efforts = efforts
         snapshot.speeds = speeds

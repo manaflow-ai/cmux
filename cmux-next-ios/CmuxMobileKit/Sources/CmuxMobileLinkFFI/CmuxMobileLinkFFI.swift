@@ -28799,7 +28799,7 @@ public func terminalChatFaces(facts: TerminalChatFacts) -> TerminalChatFaces  {
 }
 /**
  * The acpmux harness (`claude` or `codex`) an agent or chat harness names, a profile
- * (`claude-cr`) as its family; None for one acpmux does not adopt.
+ * (`claude-sr`) as its family; None for one acpmux does not adopt.
  */
 public func terminalChatHarness(agent: String) -> String?  {
     return try!  FfiConverterOptionString.lift(try! rustCall() {
@@ -29875,7 +29875,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_func_terminal_chat_faces() != 48000) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cmux_mobile_link_ffi_checksum_func_terminal_chat_harness() != 55721) {
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_terminal_chat_harness() != 54632) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_terminal_chat_pairing() != 6333) {

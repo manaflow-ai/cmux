@@ -48,24 +48,24 @@ import Testing
         }
     }
 
-    @MainActor @Test func theHarnessPickerOffersUniiChatWithAndWithoutTheCodeRouterRoute() {
-        #expect(HomeChiefSettingsView.harnesses(routeConfigured: false) == ["claude", "codex", "muse", "unii"])
-        #expect(HomeChiefSettingsView.harnesses(routeConfigured: true) == ["claude", "claude-cr", "codex", "muse", "unii"])
-        let items = HomeChiefSettingsView.harnessItems(routeConfigured: true)
+    /// Leo 2026-11-25: "For cmux next, just rip it out for now then": the picker offers no
+    /// CodeRouter route (`claude-cr`) of its own.
+    @MainActor @Test func theHarnessPickerOffersUniiChatAndNoCodeRouterRoute() {
+        #expect(HomeChiefSettingsView.harnesses() == ["claude", "codex", "muse", "unii"])
+        let items = HomeChiefSettingsView.harnessItems()
         #expect(items.first { $0.value == "unii" }?.title == ChiefBackend.unii.title)
-        // The route reads as a name, not its id (#89).
-        #expect(items.first { $0.value == "claude-cr" }?.title == "\(ChiefBackend.claude.title) (CodeRouter)")
+        // A listed route still reads as a name, not its id (#89).
+        let listed = HomeChiefSettingsView.harnessItems(listed: ["claude-sr"])
+        #expect(listed.first { $0.value == "claude-sr" }?.title == "\(ChiefBackend.claude.title) (Subrouter)")
     }
 
     /// Lawrence 2026-10-23: "chief can choose between literally all the acpmux stuff". After the
     /// official engines, the picker offers every harness this Mac's acpmux lists, once each.
     @MainActor @Test func theHarnessPickerOffersEveryAcpmuxHarness() {
         let listed = ["claude", "codex", "opencode", "pi", "gemini", "claude-sr", "claude-cr", "muse", "unii"]
-        #expect(HomeChiefSettingsView.harnesses(routeConfigured: false, listed: listed)
+        #expect(HomeChiefSettingsView.harnesses(listed: listed)
             == ["claude", "codex", "muse", "unii", "opencode", "pi", "gemini", "claude-sr", "claude-cr"])
-        #expect(HomeChiefSettingsView.harnesses(routeConfigured: true, listed: listed)
-            == ["claude", "claude-cr", "codex", "muse", "unii", "opencode", "pi", "gemini", "claude-sr"])
-        let items = HomeChiefSettingsView.harnessItems(routeConfigured: false, listed: ["gemini"])
+        let items = HomeChiefSettingsView.harnessItems(listed: ["gemini"])
         #expect(items.last?.value == "gemini" && items.last?.title == "Gemini CLI")
     }
 

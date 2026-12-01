@@ -116,7 +116,7 @@ extension WorkspaceTabsSource {
     func terminalTab(running session: String, harness: String?, on macID: String) -> (Workspace, WorkspaceTab)? {
         for workspace in store.workspaces where workspace.macID == macID {
             for tab in workspace.tabs where tab.kind == .terminal && tab.linkIDs?.harnessSession == session {
-                // The same harness, as Rust names it (`claude-code` and `claude-cr` are Claude).
+                // The same harness, as Rust names it (`claude-code` and `claude-sr` are Claude).
                 let faces = pairFaces(tab, in: workspace)
                 let wanted = harness.flatMap({ terminalChatHarness(agent: $0) })
                 if faces.offered, harness == nil || faces.harness == wanted { return (workspace, tab) }

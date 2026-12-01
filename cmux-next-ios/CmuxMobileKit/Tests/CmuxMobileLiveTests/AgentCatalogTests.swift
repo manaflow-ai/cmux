@@ -19,7 +19,7 @@ import Testing
          "harnesses": {
            "codex": {"argv": ["codex-acp"], "family": "codex"},
            "claude": {"argv": ["claude-agent-acp"], "family": "claude", "start": {"model": "opus", "modelSource": "harness"}},
-           "claude-cr": {"argv": ["claude-agent-acp"], "family": "claude", "displayName": "Claude (CodeRouter)"},
+           "claude-sr": {"argv": ["claude-agent-acp"], "family": "claude", "displayName": "Claude (subrouter)"},
            "gemini": {"argv": ["gemini", "--acp"], "family": "gemini", "unavailable": "gemini is not installed"},
            "pi": {"argv": ["pi"], "family": "pi", "probeError": "probe timed out"},
            "muse": {"argv": ["muse"], "kind": "terminal"},
@@ -53,10 +53,10 @@ import Testing
     @Test func aStartableDefaultIsUsed() throws {
         var reply = try json(harnesses)
         if case .object(var object) = reply {
-            object["defaultHarness"] = .string("claude-cr")
+            object["defaultHarness"] = .string("claude-sr")
             reply = .object(object)
         }
-        #expect(AgentCatalog(harnesses: reply).defaultChoice?.id == "claude-cr")
+        #expect(AgentCatalog(harnesses: reply).defaultChoice?.id == "claude-sr")
     }
 
     @Test func launchersAndTerminalHarnesses() throws {
@@ -69,7 +69,7 @@ import Testing
         #expect(catalog.harness("gemini")?.unavailableReason == "gemini is not installed")
         #expect(catalog.harness("pi")?.canStart == true)
         #expect(catalog.harness("claude")?.name == "Claude Code")
-        #expect(catalog.harness("claude-cr")?.name == "Claude (CodeRouter)")
+        #expect(catalog.harness("claude-sr")?.name == "Claude (subrouter)")
     }
 
     @Test func modelsAndTheirDefault() throws {

@@ -106,7 +106,7 @@ final class TaskComposerCaptureUITests: UIStateCaptureCase {
             { openComposer(app) },
             { type(app, "Fix the flaky upload test and open a PR") },
             { openAgents(app) },
-            { tap(any(app, "taskComposer.agent.claude-cr"), "Claude Code Router row") },
+            { tap(any(app, "taskComposer.agent.claude-sr"), "Claude Code (subrouter) row") },
             { closeMenu(app) },
             // Two Starts names its buttons by place: the count is on the filled one's badge then.
             // Read a label only of a button that is there (Two Starts has no plain Start).
@@ -303,8 +303,8 @@ final class TaskComposerCaptureUITests: UIStateCaptureCase {
             },
             Scene(group: g, id: "agent-row-model-menu", args: Self.list) { app in
                 C.steps([{ Self.composeTwoAgents(app) }, { Self.revealTap(C.any(app, "taskComposer.settings"), "Each agent's settings") },
-                         { C.tap(C.any(app, "taskComposer.settings.claude-cr"), "Router's settings") },
-                         { C.tap(C.any(app, "taskComposer.model.claude-cr"), "Router's model menu") }])
+                         { C.tap(C.any(app, "taskComposer.settings.claude-sr"), "Router's settings") },
+                         { C.tap(C.any(app, "taskComposer.model.claude-sr"), "Router's model menu") }])
             },
             // Each setting the Mac lists, its own picker: effort (the model's levels), mode (the
             // modes a phone may start), and the agent's other options a phone may set.
@@ -331,7 +331,7 @@ final class TaskComposerCaptureUITests: UIStateCaptureCase {
             },
             Scene(group: g, id: "agents-at-limit", args: Self.list + ["-cmux-mobile-task-catalog", "many"]) { app in
                 C.steps([{ Self.openComposer(app) }, { Self.type(app, "Review the release branch") }, { Self.openAgents(app) },
-                         { C.tap(C.any(app, "taskComposer.agent.claude-cr"), "Router") },
+                         { C.tap(C.any(app, "taskComposer.agent.claude-sr"), "Router") },
                          { C.tap(C.any(app, "taskComposer.agent.claude-work"), "work") },
                          { C.tap(C.any(app, "taskComposer.agent.claude-review"), "review") },
                          { C.tap(C.any(app, "taskComposer.agent.claude-docs"), "docs, the fifth") },
@@ -339,7 +339,7 @@ final class TaskComposerCaptureUITests: UIStateCaptureCase {
             },
             Scene(group: g, id: "composer-four-agents", args: Self.list + ["-cmux-mobile-task-catalog", "many"]) { app in
                 C.steps([{ Self.openComposer(app) }, { Self.type(app, "Review the release branch") }, { Self.openAgents(app) },
-                         { C.tap(C.any(app, "taskComposer.agent.claude-cr"), "Router") },
+                         { C.tap(C.any(app, "taskComposer.agent.claude-sr"), "Router") },
                          { C.tap(C.any(app, "taskComposer.agent.claude-work"), "work") },
                          { C.tap(C.any(app, "taskComposer.agent.claude-review"), "review") },
                          { Self.closeMenu(app) },
@@ -509,7 +509,7 @@ final class TaskComposerCaptureUITests: UIStateCaptureCase {
             },
             Scene(group: g, id: "draft-resumed", args: Self.list, env: ["CMUX_MOBILE_TASK_DRAFT_IMAGES": "2"]) { app in
                 C.steps([{ Self.openComposer(app) }, { Self.type(app, "Match this design") },
-                         { Self.openAgents(app) }, { C.tap(C.any(app, "taskComposer.agent.claude-cr"), "Router") },
+                         { Self.openAgents(app) }, { C.tap(C.any(app, "taskComposer.agent.claude-sr"), "Router") },
                          { Self.closeMenu(app) },
                          { Self.leaveSavingDraft(app) },
                          { Self.openComposer(app) },
@@ -634,7 +634,7 @@ final class TaskComposerCaptureUITests: UIStateCaptureCase {
         let start = app.buttons["taskComposer.start"].firstMatch
         XCTAssertEqual(start.label, "Start 2")
         start.tap()
-        XCTAssertTrue(C.label(app, contains: "Claude Code Router · Fix the flaky").waitForExistence(timeout: 5), "a row for Claude Code Router")
+        XCTAssertTrue(C.label(app, contains: "Claude Code (subrouter) · Fix the flaky").waitForExistence(timeout: 5), "a row for Claude Code (subrouter)")
         XCTAssertTrue(C.label(app, contains: "Claude Code · Fix the flaky").exists, "a row for Claude Code")
         XCTAssertTrue(C.any(app, "workspaces.new").exists, "the list stays on screen")
     }

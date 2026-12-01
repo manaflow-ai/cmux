@@ -62,7 +62,6 @@ pub const OPS: &[&str] = &[
     "recentsRemember",
     "engineChoice",
     "snapshotOffering",
-    "routeConfigured",
     // chief names
     "namesStep",
     "namesOf",
@@ -136,7 +135,7 @@ pub fn call(name: &str, request: &Value) -> Result<Value, OpError> {
         "modelMenu" | "modelRelease" | "modelDisplayName" => model_menu::call(name, request),
         "engineTitles" | "defaultTitled" | "engineError" | "hostedOffer" | "hostedPatch"
         | "hostedConfig" | "hostedSnapshot" | "harnesses" | "recentsRemember" | "engineChoice"
-        | "snapshotOffering" | "routeConfigured" => engine::call(name, request),
+        | "snapshotOffering" => engine::call(name, request),
         "namesStep"
         | "namesOf"
         | "namesAll"

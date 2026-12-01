@@ -29,7 +29,6 @@ public struct AgentSessionSummary: Hashable, Sendable, Identifiable {
     public var harnessDisplayName: String {
         switch harness.lowercased() {
         case "claude": "Claude"
-        case "claude-cr": "Claude (CodeRouter)"
         case "codex": "Codex"
         case "opencode": "OpenCode"
         case "": "Agent"

@@ -1037,7 +1037,6 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
             return AgentCatalog(harnesses: [
                 AgentHarnessChoice(id: "claude", name: "Claude Code", family: "claude", isDefault: true,
                                    models: [AgentModelChoice(id: "opus", name: "Opus"), sonnet, locked], defaultModel: "opus"),
-                AgentHarnessChoice(id: "claude-cr", name: "Claude Code Router", family: "claude"),
                 AgentHarnessChoice(id: "claude-work", name: "Claude Code (work)", family: "claude"),
                 AgentHarnessChoice(id: "claude-review", name: "Claude Code (review)", family: "claude"),
                 AgentHarnessChoice(id: "claude-docs", name: "Claude Code (docs)", family: "claude"),
@@ -1061,7 +1060,7 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
                                         AgentModelChoice(id: "claude-opus-4-8", name: "Claude Opus 4.8", efforts: ["low", "medium", "high"],
                                                          defaultEffort: "high", shortName: "Opus 4.8", isCurrent: false)],
                                defaultModel: "opus", askingModes: ["default", "plan"], reportedModes: modes),
-            AgentHarnessChoice(id: "claude-cr", name: "Claude Code Router", family: "claude",
+            AgentHarnessChoice(id: "claude-sr", name: "Claude Code (subrouter)", family: "claude",
                                models: [AgentModelChoice(id: "gpt-5.5", name: "GPT-5.5", efforts: ["low", "medium", "high"], defaultEffort: "medium"),
                                         AgentModelChoice(id: "kimi-k2", name: "Kimi K2")],
                                defaultModel: "gpt-5.5", askingModes: ["default", "plan"], reportedModes: modes),
