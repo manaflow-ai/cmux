@@ -3,6 +3,8 @@
 //! (reach plan, Chiefs, archive, message requests, subscriptions) (the client's decisions;
 //! URLSession and socket I/O stay in each app).
 
+use crate::ops::Cost::{Constant, Derived};
+use crate::ops::{Op, op};
 use crate::ops::{OpError, parse, reply};
 use serde::Deserialize;
 use serde_json::{Value, json};

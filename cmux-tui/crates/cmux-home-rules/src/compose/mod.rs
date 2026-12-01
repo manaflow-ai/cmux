@@ -14,6 +14,8 @@ pub mod routing;
 pub mod text;
 pub mod types;
 
+use crate::ops::Cost::{Constant, Derived};
+use crate::ops::{Op, op};
 use crate::ops::{OpError, parse, reply};
 use serde::Deserialize;
 use serde_json::{Value, json};
