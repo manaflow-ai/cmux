@@ -297,7 +297,7 @@ export type Status = "pass" | "fail" | "skip";
  * with no Claude login; the real leg checks the model term.
  */
 export type FirstTextFields = { create_marks_ms?: Record<string, number>; create_to_first_text_ms?: number; our_path_ms?: number; model_ms?: number; stub_replay_ttft_ms?: number; guest_ms?: Record<string, number>; route_ms?: Record<string, number>; reserved_hit?: boolean };
-export type Step = { step: string; status: Status; ms: number; detail: string; fields?: FirstTextFields };
+export type Step = { step: string; status: Status; ms: number; detail: string; fields?: FirstTextFields; call?: StepCall };
 
 /** One runner monotonic clock, from the create call. Reused machines have no create measurement. */
 export class FirstTextTiming {
@@ -525,7 +525,7 @@ export class Journey {
   /** Earlier runs' useful-work samples (--useful-work-log), folded into the summary's p50 and p95. */
   usefulPast: UsefulWorkSample[] = [];
   constructor(readonly backend: Backend, private readonly outDir: string | null, readonly meta: Record<string, string>, private readonly publicSafe = false) {}
-  async step<T>(name: string, fn: () => Promise<{ value: T; detail: string }>): Promise<T> {
+  async step<T>(name: string, fn: () => Promise<{ value: T; detail: string }>, env: Record<string, string | undefined> = process.env): Promise<T> {
     const t0 = Date.now();
     // Notes the API client adds while this step runs (a retried answer), so a retry stays visible in the step's detail.
     const notes: string[] = [];
@@ -551,7 +551,9 @@ export class Journey {
       this.record({ step: name, status: "pass", ms: Date.now() - t0, detail: withNotes(detail) });
       return value;
     } catch (error) {
-      this.record({ step: name, status: "fail", ms: Date.now() - t0, detail: withNotes(String((error as Error)?.message ?? error)).slice(0, 1000) });
+      const call = stepCall(error, env);
+      const said = withNotes(String((error as Error)?.message ?? error)).slice(0, 1000 - (call ? 80 : 0));
+      this.record({ step: name, status: "fail", ms: Date.now() - t0, detail: call ? `${said}${callSuffix(call)}` : said, ...(call ? { call } : {}) });
       if (error !== null && typeof error === "object") this.recordedThrows.add(error);
       throw error;
     }
@@ -750,6 +752,42 @@ const OWNER_RETRY_MS = 1000;
 const OWNER_RETRY_NOTE = "retried once after owner.unreachable";
 /** The running Journey step's notes; the API client adds a note here when it retries. */
 const stepNotes = new AsyncLocalStorage<string[]>();
+
+/**
+ * A step that fails names the call it was in (exec, acp ls, send, reply), how long that call ran, and how long after
+ * the last deploy finished. A reset that lands only in the first seconds after a deploy reads as the Worker's rollover,
+ * not the guest (production "daemon restart keeps the session", 2026-11-18 18:07 and 18:09Z, kept only "ECONNRESET").
+ */
+export type StepCall = { name: string; ms: number; deploy_age_s: number | null };
+const CALL = Symbol("journey call");
+
+/** Runs `fn` as the call `name`: its failure carries the name and the call's time. The innermost call wins. */
+export async function namedCall<T>(name: string, fn: () => Promise<T>): Promise<T> {
+  const t0 = Date.now();
+  try {
+    return await fn();
+  } catch (error) {
+    if (error && typeof error === "object" && !(CALL in error)) Object.assign(error, { [CALL]: { name, ms: Date.now() - t0 } });
+    throw error;
+  }
+}
+
+/** Seconds since JOURNEY_DEPLOY_FINISHED_AT (ISO 8601 or epoch seconds, set by the deploy's CI), or null without it. */
+export function deployAgeS(env: Record<string, string | undefined> = process.env, now = Date.now()): number | null {
+  const raw = env.JOURNEY_DEPLOY_FINISHED_AT?.trim();
+  if (!raw) return null;
+  const at = /^\d+(\.\d+)?$/.test(raw) ? Number(raw) * 1000 : Date.parse(raw);
+  return Number.isFinite(at) ? Math.round((now - at) / 1000) : null;
+}
+
+/** The call a failed step was in, with the deploy's age read now; undefined when no named call failed. */
+function stepCall(error: unknown, env: Record<string, string | undefined>): StepCall | undefined {
+  const call = error && typeof error === "object" ? (error as any)[CALL] : undefined;
+  return call ? { ...call, deploy_age_s: deployAgeS(env) } : undefined;
+}
+
+const callSuffix = (c: StepCall) =>
+  ` [call ${c.name}, failed ${c.ms} ms in, ${c.deploy_age_s === null ? "deploy time unknown" : `${c.deploy_age_s} s after the deploy`}]`;
 
 /** One cloud.machine.create attempt's wait. A fresh staging create holds the call open past 60 s
  *  (151 s, 2026-11-25), so a 60 s cut made every journey and bench fail its create and leak the machine. */
@@ -8645,7 +8683,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     /** acpmux's id of the chat started on the launch credential: the app sends it again there after a resume. */
     let credentialSessionId: string | undefined;
     // One turn's reply: the session's last message once `acp wait` says the turn ended, or the turn's own error.
-    const awaitReply = async (): Promise<string> => {
+    const awaitReply = (): Promise<string> => namedCall("reply", async () => {
       const t0 = Date.now();
       let last = "";
       let lastExec: ExecResult | undefined;
@@ -8676,12 +8714,12 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         tail = [tail, stubRouteVerdict(facts, launchCredential), facts || "route facts unread"].filter(Boolean).join("; ");
       }
       throw new Error(noReplyError(chatBudget, last, lastExec, stubRequests, tail));
-    };
-    const send = async (text: string, pre = ""): Promise<number | null> => {
+    });
+    const send = (text: string, pre = ""): Promise<number | null> => namedCall("send", async () => {
       const r = await exec(guestTimed(`${pre}${GUEST}printf '%s' ${shq(text)} | "$c" acp send --no-wait ${shq(session)} - 2>&1; echo "@@exit $?"`), 60_000);
       if (!/@@exit 0/.test(r.stdout)) throw new Error(r.stdout.slice(-400) || r.stderr.slice(-400));
       return guestMs(r.stdout);
-    };
+    });
     // The model requests the stub logged for real turns (streamed, not a title or topic side request).
     const stubTurns = async (): Promise<any[]> => {
       const r = await exec(`cat ${shq(stubLog)} 2>/dev/null`);
@@ -8704,7 +8742,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     // reply is read only once `acp history` lists a turn with that prompt (the turn started; history keeps a prompt's
     // first 120 characters). `acp wait --match` cannot see it: it leaves the person's own prompts out.
     let turns = 0;
-    const turnStarted = async (marker: string) => {
+    // Part of the send: the prompt reached the session.
+    const turnStarted = (marker: string) => namedCall("send", async () => {
       const t0 = Date.now();
       while (Date.now() - t0 < chatBudget) {
         const r = await exec(`${GUEST}"$c" acp --json history ${shq(session)} --limit 5 2>&1`, 45_000);
@@ -8714,7 +8753,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         await sleep(2_000);
       }
       throw new Error(`the turn's prompt did not reach the session within ${chatBudget / 1000} s`);
-    };
+    });
     const laterTurn = async (text: string, pre = ""): Promise<{ value: null; detail: string }> => {
       const before = modelStub ? (await stubTurns()).length : 0;
       const marker = `[journey turn ${tag}-${++turns}]`;
@@ -9122,13 +9161,13 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         // (Restart=always) brings it back. The session must still be listed and take a turn, with no new `acp ensure`.
         await J.step("daemon restart keeps the session", async () => {
           const pidOf = async () => {
-            const r = await exec(`${GUEST}"$c" acp --json daemon status 2>&1`);
+            const r = await namedCall("exec", () => exec(`${GUEST}"$c" acp --json daemon status 2>&1`));
             try { return JSON.parse(r.stdout.slice(r.stdout.indexOf("{"))).pid as number | undefined; } catch { return undefined; }
           };
           const old = await pidOf();
           if (!old) throw new Error("acp daemon status names no pid");
           const before = describeDaemonUnitFacts((await exec(daemonUnitFactsCommand(old), 30_000)).stdout);
-          const k = await exec(`kill -KILL ${old} 2>&1; echo "@@kill $?"`);
+          const k = await namedCall("exec", () => exec(`kill -KILL ${old} 2>&1; echo "@@kill $?"`));
           if (!/@@kill 0/.test(k.stdout)) throw new Error(`kill ${old}: ${k.stdout.slice(-200)}`);
           const t0 = Date.now();
           let now: number | undefined;
@@ -9147,11 +9186,11 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           // answering", retryable:true). So ls is asked again while the daemon says that answer is retryable, for up to
           // 30 s; an ls that answers without the session fails at once, and the wait shows in the detail.
           const l0 = Date.now();
-          let ls = await exec(`${GUEST}"$c" acp ls --json 2>&1`);
+          let ls = await namedCall("acp ls", () => exec(`${GUEST}"$c" acp ls --json 2>&1`));
           let asks = 1;
           while (!ls.stdout.includes(session) && /"retryable":\s*true/.test(ls.stdout) && Date.now() - l0 < 30_000) {
             await sleep(2_000);
-            ls = await exec(`${GUEST}"$c" acp ls --json 2>&1`);
+            ls = await namedCall("acp ls", () => exec(`${GUEST}"$c" acp ls --json 2>&1`));
             asks++;
           }
           const listed = Math.round((Date.now() - l0) / 100) / 10;
