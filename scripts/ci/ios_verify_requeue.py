@@ -144,21 +144,6 @@ def live_heads(repo: str, gh=None) -> set[str] | None:
     return shas
 
 
-def has_record(repo: str, pr: int, sha: str) -> bool:
-    """True when the head already has a passing ios-flows record (scripts/ci/proof_record.py gate); any other answer,
-    an unread one included, is False and the head is dispatched as before."""
-    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "proof_record.py")
-    if not os.path.exists(script):
-        return False
-    env = {**os.environ, "REPO": repo, "PR": str(pr), "SHA": sha}
-    try:
-        p = subprocess.run([sys.executable, "-I", script, "gate", "--suite", "ios-flows"], capture_output=True,
-                           text=True, timeout=120, env=env)
-    except (subprocess.TimeoutExpired, OSError):
-        return False
-    return p.returncode == 0 and p.stdout.split("\t", 1)[0].strip() == "success"
-
-
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--repo", default=os.environ.get("REPO", ""))
@@ -171,15 +156,13 @@ def main(argv: list[str] | None = None) -> int:
         verdict, why = decide(entry, a.repo, now)
         key = entry["key"]
         if verdict == "dispatch":
-            # The same SHA is never dispatched twice at once or after it is green: a run already queued or running at
-            # it attaches to the steps and posts or parks itself, and a passing record needs no run.
+            # The same SHA is never dispatched twice at once: a run already queued or running at it attaches to the
+            # steps and posts or parks itself (the run itself skips a head with a passing record).
             pr, sha, _ = parse(key)
             if live is None:
                 live = live_heads(a.repo) or set()
             if sha in live:
                 verdict, why = "wait", f"#{pr} at {sha[:12]}: a verify run is already queued or running"
-            elif has_record(a.repo, pr, sha):
-                verdict, why = "drop", f"#{pr} at {sha[:12]}: already has a passing ios-flows record"
         if verdict == "dispatch" and sent >= MAX_DISPATCH:
             verdict, why = "wait", f"{MAX_DISPATCH} dispatched this pass"
         print(f"{verdict}: {key}: {why}")

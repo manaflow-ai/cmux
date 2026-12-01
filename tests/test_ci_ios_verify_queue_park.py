@@ -177,7 +177,6 @@ class RequeueDecideTest(unittest.TestCase):
             return done(0, f"open\t{SHA}\n")
 
         with mock.patch.object(rq, "run", fake), mock.patch.object(rq, "parked", lambda repo: [e]), \
-                mock.patch.object(rq, "has_record", lambda *a, **k: False), \
                 mock.patch.object(rq, "decide", lambda *a, **k: ("dispatch", "x")):
             rq.main(["--repo", "o/r"])
         sent = next(c for c in calls if c[:2] == ("gh", "workflow"))
@@ -197,7 +196,6 @@ class RequeueDecideTest(unittest.TestCase):
             return done(0)
 
         with mock.patch.object(rq, "run", fake), mock.patch.object(rq, "parked", lambda repo: [e]), \
-                mock.patch.object(rq, "has_record", lambda *a, **k: record), \
                 mock.patch.object(rq, "decide", lambda *a, **k: ("dispatch", "x")):
             rq.main(["--repo", "o/r"])
         return calls
@@ -206,11 +204,6 @@ class RequeueDecideTest(unittest.TestCase):
         calls = self._main_calls(f"cmux ios verify #65000 at {SHA}\n", False)
         self.assertFalse([c for c in calls if c[:2] == ("gh", "workflow")])
         self.assertFalse([c for c in calls if "DELETE" in c])  # the key stays for the next pass
-
-    def test_green_head_is_dropped_not_dispatched(self) -> None:
-        calls = self._main_calls("", True)
-        self.assertFalse([c for c in calls if c[:2] == ("gh", "workflow")])
-        self.assertTrue([c for c in calls if "DELETE" in c])
 
     def test_unread_runs_dispatch_as_before(self) -> None:
         calls = self._main_calls("", False)
