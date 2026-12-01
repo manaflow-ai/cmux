@@ -859,27 +859,61 @@ class WorkflowTest(unittest.TestCase):
             {"name": "cmux-next fast gates / head fail-fast after the Rust compile / head fail-fast", "conclusion": "failure"},
             {"name": "cmux-next fast gates / compile (changed cmux-tui crates)", "conclusion": "failure"},
             {"name": "pr router", "conclusion": "success"}]}
-        run = post["run"].replace("python3 -I scripts/ci/ios_fast_verdict.py status", "echo")
-        with tempfile.TemporaryDirectory() as bin_dir:
-            stub = Path(bin_dir) / "gh"
-            # The stub answers the jobs call as GitHub would, with --jq applied by jq itself.
-            stub.write_text("#!/bin/bash\nq=; while [ $# -gt 0 ]; do [ \"$1\" = --jq ] && q=\"$2\"; shift; done\n"
-                            f"echo '{json.dumps(jobs)}' | jq -r \"$q\"\n")
-            stub.chmod(0o755)
-            base = {"PATH": f"{bin_dir}:{os.environ['PATH']}", "PIPELINE": "skipped", "RUN": "", "VERDICT": "",
-                    "NEED_PROOF": "true", "REPO": "o/r", "GITHUB_RUN_ID": "1", "GITHUB_RUN_ATTEMPT": "1"}
-            for gates, want in (("failure", "error No verdict: fast gate 'compile (changed cmux-tui crates)' failed"),
-                                ("skipped", "error No verdict: the pr pipeline did not start")):
-                with self.subTest(fast_gates=gates):
-                    out = subprocess.run(["bash", "-c", run], env={**base, "FAST_GATES": gates},
-                                         capture_output=True, text=True, check=True).stdout
-                    self.assertTrue(out.startswith(want), out)
-                    self.assertLessEqual(len(out.split(" ", 1)[1].strip()), 140)
-            # No answer from GitHub still posts the error, naming no gate.
-            stub.write_text("#!/bin/bash\nexit 1\n")
-            out = subprocess.run(["bash", "-c", run], env={**base, "FAST_GATES": "failure"},
-                                 capture_output=True, text=True, check=True).stdout
-            self.assertTrue(out.startswith("error No verdict: fast gate 'unnamed' failed"), out)
+        self.assertEqual(fv.red_gate("o/r", "1", "1", ["app"], fetch=lambda t: (200, json.dumps(jobs))),
+                         "compile (changed cmux-tui crates)")
+        self.assertEqual(fv.red_gate("o/r", "1", "1", ["app"], fetch=lambda t: (200, '{"jobs": []}')), "unnamed")
+        # The step prints red-gate's description (a stub here: the fetch is tested above and below).
+        self.assertIn("ios_fast_verdict.py red-gate", post["run"])
+        self.assertNotIn("gh api", post["run"])
+        run = post["run"].replace("python3 -I scripts/ci/ios_fast_verdict.py status", "echo").replace(
+            "python3 -I scripts/ci/ios_fast_verdict.py red-gate", "echo No verdict: fast gate stub failed")
+        base = {"PATH": os.environ["PATH"], "PIPELINE": "skipped", "RUN": "", "VERDICT": "", "NEED_PROOF": "true"}
+        for gates, want in (("failure", "error No verdict: fast gate stub failed"),
+                            ("skipped", "error No verdict: the pr pipeline did not start")):
+            with self.subTest(fast_gates=gates):
+                out = subprocess.run(["bash", "-c", run], env={**base, "FAST_GATES": gates},
+                                     capture_output=True, text=True, check=True).stdout
+                self.assertTrue(out.startswith(want), out)
+        for gate in ("compile (changed cmux-tui crates)", "x" * 60, "unnamed", fv.GATE_UNREAD):
+            self.assertLessEqual(len(fv.red_gate_description(gate)), 140, gate)
+
+    def test_a_refused_job_list_reads_could_not_check_never_the_error_body(self) -> None:
+        # cmux#71008, #70859 (2026-12-01): `gh api ... || true` kept gh's stdout on a refusal, and cmux/ios-fast read
+        # "No verdict: fast gate '{ "message": "API rate limit exceeded for installation. If ' failed".
+        limited = (403, '{"message": "API rate limit exceeded for installation. If you reach out ..."}')
+        jobs = {"jobs": [{"name": "cmux-next fast gates / static checks (changed inputs)", "conclusion": "failure"}]}
+        asked: list[str] = []
+
+        def fetch(token: str) -> tuple[int, str]:
+            asked.append(token)
+            return limited if token != "pool" else (200, json.dumps(jobs))
+
+        # The App token first; a rate limit on it and on the job's token moves on to the next one that answers.
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(fv.red_gate("o/r", "1", "1", ["app", "job", "pool"], fetch=fetch),
+                             "static checks (changed inputs)")
+        self.assertEqual(asked, ["app", "job", "pool"])
+
+        def broken(token: str) -> tuple[int, str]:
+            if token == "net":
+                raise OSError("connection reset")
+            return limited
+
+        with contextlib.redirect_stderr(io.StringIO()):
+            gate = fv.red_gate("o/r", "1", "1", ["app", "net", "job"], fetch=broken)
+            self.assertEqual(gate, fv.GATE_UNREAD)
+            self.assertEqual(fv.red_gate("o/r", "1", "1", ["app"], fetch=lambda t: (200, "<html>")), fv.GATE_UNREAD)
+        desc = fv.red_gate_description(gate)
+        self.assertIn("could not check", desc)
+        self.assertNotIn("message", desc)
+        self.assertNotIn("{", desc)
+        # Both workflows mint the App token with actions: read, so it can read the job list it tries first.
+        for wf in ("pr-router.yml", "ios-fast-verdict-dispatch.yml"):
+            text = (ROOT / ".github/workflows" / wf).read_text()
+            mint = text[text.index("- name: Mint the status token"):text.index("- name: Post the verdict")]
+            self.assertIn("permission-actions: read", mint, wf)
+            post = text[text.index("- name: Post the verdict"):]
+            self.assertIn("ios_fast_verdict.py red-gate", post, wf)
 
     # Bare `vars.NAME == '0'` / `!= '0'` reads an unset variable as '0' (null coerces to 0). These predate the guard;
     # each one's unset behavior is its effective default today, so a fix there is a default change for its owner.
