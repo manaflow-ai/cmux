@@ -137,6 +137,7 @@ on:
       - "cmux-tui/crates/cmux-rd-screen/**"
       - "cmux-tui/crates/cmux-scope/**"
       - "cmux-tui/crates/cmux-theme-tokens/**"
+      - "cmux-tui/crates/cmux-rollout/**"
       - "cmux-tui/rust-toolchain.toml"
       - "scripts/cmux-next/build-app-ffi.sh"
       - ".github/workflows/app-ffi-release.yml"
