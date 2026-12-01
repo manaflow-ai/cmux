@@ -374,6 +374,7 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `developer.mozilla.org` | opens | a site the address bar suggests before it is in your history |
 | `wikipedia.org` | opens | a site the address bar suggests; also a search keyword's site |
 | `en.wikipedia.org` | opens | a search engine, when you search with it |
+| `en.m.wikipedia.org` | opens | pages the iOS app's tab-history demo loads (a test screen, only when that demo is launched) |
 | `notion.so` | opens | a site the address bar suggests before it is in your history |
 | `twitch.tv` | opens | a site the address bar suggests before it is in your history |
 
