@@ -19,10 +19,13 @@ import {
 
 // These pin how a running turn's calls draw in sight, the `open` live arm they were written for;
 // the shipped `folded` keeps them under a closed "Working for" (#50987, live-turn-folds-to-line.test.ts).
+// They read a steered running turn as one turn (turnFoldSteered `nested-open`); under its in-order
+// default the stretch before the message folds as the ended turn will, a call still going at the send
+// staying in it (#66575, steeredLiveTurn.test.ts).
 let armsBefore: typeof globalThis.cmuxExperiments;
 beforeEach(() => {
   armsBefore = globalThis.cmuxExperiments;
-  globalThis.cmuxExperiments = { ...armsBefore, "live-turn-work": "open" };
+  globalThis.cmuxExperiments = { ...armsBefore, "live-turn-work": "open", "turn-fold-steered": "nested-open" };
 });
 afterEach(() => {
   if (armsBefore === undefined) delete globalThis.cmuxExperiments;

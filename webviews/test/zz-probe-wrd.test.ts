@@ -1,12 +1,17 @@
 import { test } from "bun:test";
-import { turnView } from "../src/agent-session/acpmux/conversation/turns";
+import { layoutConversation, type AcpmuxRow, type RowHeights } from "../src/agent-session/acpmux/model";
 test("probe", () => {
-  globalThis.cmuxExperiments = { "live-turn-work": "open" };
-  const S = Date.UTC(2026, 10, 9, 19, 0, 0), at = (s: number) => S + s * 1000;
-  const row = (id: string, kind: string, s: number, extra: any = {}) => ({ id, kind, version: 1, at: at(s), ...extra });
-  const rows: any[] = [row("u-1","user",0,{text:"Find"}), row("a-1","assistant",2,{text:"Looking"}),
-    row("act-1","activity",3,{items:[{kind:"tool",text:"Read",tool:{id:"c-1",title:"Read",kind:"read",status:"in_progress",startedAt:at(3)}}]}),
-    row("u-2","user",10,{text:"Also",steer:"waiting"})];
-  const v = turnView(rows, new Set(), { working: true, agentFamily: "claude", now: at(60) } as any);
-  console.log(JSON.stringify(v.map((r: any) => [r.id, r.kind, r.doingCall, r.liveState, r.items?.length])));
+  const stacks = new Map<string, number>();
+  const row = (id: string, kind: string): AcpmuxRow => ({ id, version: 1, at: 0, kind });
+  const hidden = Array.from({ length: 64 }, (_, i): AcpmuxRow => ({
+    ...row(`h${i}`, "user"),
+    get incoming(): AcpmuxRow["incoming"] {
+      const s = (new Error().stack ?? "").split("\n").slice(2, 4).map((l) => l.trim().replace(/\(.*\/src\//, "(")).join(" <- ");
+      stacks.set(s, (stacks.get(s) ?? 0) + 1);
+      return { kind: "hidden" };
+    },
+  }));
+  const rows = [{ ...row("answer", "assistant"), text: "Done." }, ...hidden, row("footer", "turnSummary")];
+  layoutConversation(rows, 720, undefined, undefined, new WeakMap());
+  for (const [s, n] of [...stacks].sort((a, b) => b[1] - a[1])) console.log(n, s);
 });
