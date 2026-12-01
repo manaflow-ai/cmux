@@ -11,7 +11,8 @@ import type { Rendered } from "./testing";
 const restore = installDom();
 afterAll(() => restore());
 const { renderCard, renderPage, settle, click, changeValue, openMoreOptions, rowElement } = await import("./testing");
-const { DictationProviderCard, dictationCardAnchor } = await import("./components/DictationProviderCard");
+const { DictationProviderCard } = await import("./components/DictationProviderCard");
+const { dictationCardAnchor } = await import("./components/dictationProviderView");
 const { mockDictationState } = await import("./mockDictation");
 const { t } = await import("./strings");
 

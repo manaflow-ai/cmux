@@ -5,7 +5,7 @@
 // refusal, and a state the app could not read. Each draws inside a Settings card, as on the page.
 import { componentEntry } from "../../../gallery/format";
 import type { DictationState } from "../ops";
-import type { DictationStatus } from "./DictationProviderCard";
+import type { DictationStatus } from "./dictationProviderView";
 
 type Shape = {
   engine: string;
