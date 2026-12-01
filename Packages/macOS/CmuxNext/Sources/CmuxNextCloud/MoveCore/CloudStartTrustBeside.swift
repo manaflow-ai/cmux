@@ -128,9 +128,13 @@ public struct CloudStartTrustBeside {
                               permissionMode: permissionMode, sameAccount: sameAccount, read: read, log: log)
     }
 
-    /// The credential read begun now for a start ``applies(trusted:cwd:prewarm:supports:)`` holds for; nil otherwise.
+    /// The credential read begun now for any start that will send a prewarm (trusted copy, repo, or home chat),
+    /// overlapping the local credential read with workspace and tab creation; nil without a prewarm.
+    /// Combined trust-on-prewarm eligibility (`applies(...)`) is recorded separately on `EarlyCredential.canTrustCopy`.
     @MainActor public static func early(_ prewarm: CloudAgentPrewarm?, trusted: Bool, supports: (String) -> Bool, read: @escaping @MainActor @Sendable () async throws -> CloudAgentPrewarm.Credential?) -> EarlyCredential? {
-        applies(trusted: trusted, cwd: prewarm?.cwd, prewarm: prewarm != nil, supports: supports) ? EarlyCredential(read: read) : nil
+        guard prewarm != nil else { return nil }
+        let canTrust = applies(trusted: trusted, cwd: prewarm?.cwd, prewarm: true, supports: supports)
+        return EarlyCredential(canTrustCopy: canTrust, read: read)
     }
 
     /// The copied folder's trust and the chat's agent prewarm, once its tab exists: as one call when `early` already read the
@@ -142,7 +146,7 @@ public struct CloudStartTrustBeside {
                                                   permissionMode: String?, sameAccount: @escaping @MainActor @Sendable () -> Bool = { true },
                                                   read: @escaping @MainActor @Sendable () async throws -> CloudAgentPrewarm.Credential?,
                                                   log: @escaping @Sendable (String) -> Void) async {
-        if trusted, sameAccount(), let prewarm, case .success(let credential)? = early?.result {
+        if trusted, sameAccount(), let prewarm, let early, early.canTrustCopy, case .success(let credential) = early.result {
             let began = ContinuousClock.now
             let answer = await prewarm.sendTrustingCopy(sourceTrusted: trusted, surface: surface, endpoint: endpoint, ownerLink: ownerLink, permissionMode: permissionMode, credentials: credential)
             log("\(answer.outcome) in \(CloudStartSteps.milliseconds(began.duration(to: .now))) ms, one call")
@@ -176,11 +180,13 @@ public struct CloudStartTrustBeside {
     /// takes ``result`` immediately when it has ended by the time the tab exists, or awaits ``value()`` single-flight on fallback.
     @MainActor
     public final class EarlyCredential {
+        public let canTrustCopy: Bool
         public private(set) var result: Result<CloudAgentPrewarm.Credential?, any Error>?
         private var task: Task<Result<CloudAgentPrewarm.Credential?, any Error>, Never>?
         private var detached = false
 
-        public init(read: @escaping @MainActor @Sendable () async throws -> CloudAgentPrewarm.Credential?) {
+        public init(canTrustCopy: Bool = true, read: @escaping @MainActor @Sendable () async throws -> CloudAgentPrewarm.Credential?) {
+            self.canTrustCopy = canTrustCopy
             // task-owner: the start that made it; cancelled when the start's open returns unless handed to `prewarm.begin` via `detach()`
             task = Task { @MainActor [weak self] in
                 let result: Result<CloudAgentPrewarm.Credential?, any Error>
