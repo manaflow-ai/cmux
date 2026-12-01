@@ -84,6 +84,9 @@ guard_ms=5
 tool_calls=5
 bench=harness
 crate=cmux-history
+# daemon_env=NAME=VALUE (repeatable): an env var for the acpmux daemon under test, e.g.
+# daemon_env=ACPMUX_SPARE_HARNESS=0 to split the spare's share of a cold-start gap from the rest.
+daemon_env=()
 for arg in "$@"; do
   case "$arg" in
     bench=*) bench="${arg#bench=}" ;;
@@ -98,6 +101,7 @@ for arg in "$@"; do
     guard_ms=*) guard_ms="${arg#guard_ms=}" ;;
     tool_calls=*) tool_calls="${arg#tool_calls=}" ;;
     crate=*) crate="${arg#crate=}" ;;
+    daemon_env=*) daemon_env+=("--daemon-env" "${arg#daemon_env=}") ;;
     *) echo "acpmux-overhead.sh: unknown argument $arg" >&2; exit 2 ;;
   esac
 done
@@ -303,7 +307,7 @@ fi
 run() {
   local label="$1" bin="$2"
   python3 -I scripts/cmux-next/acpmux-overhead-bench.py --acpmux "$bin" --harness "$harness" -n "$n" --mode "$mode" --tool-calls "$tool_calls" \
-    --label "$label" --json "$work/$label.json" --md "$work/table.md" 2> "$work/$label.log" | sed "s/^/ACPMUX-OVERHEAD /"
+    ${daemon_env[@]+"${daemon_env[@]}"} --label "$label" --json "$work/$label.json" --md "$work/table.md" 2> "$work/$label.log" | sed "s/^/ACPMUX-OVERHEAD /"
 }
 if [[ "$bench" == hibernate ]]; then
   [[ -n "$before" ]] && run before "$work/before/acpmux"
