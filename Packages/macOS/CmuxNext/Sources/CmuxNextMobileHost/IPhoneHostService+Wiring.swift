@@ -148,6 +148,11 @@ extension IPhoneHostService {
             pairingSeed: IPhonePairingSeed.fromEnvironment(processEnvironment),
             devAutoApprove: IPhoneDevAutoApprove.fromLaunch(environment: processEnvironment),
             autoApprovePhones: { settings()?.snapshot.mobile.autoApprovePhones ?? false },
+            linkSwitches: {
+                let mobile = settings()?.snapshot.mobile
+                return MobileHostLinkSwitches(fastRelayFailover: mobile?.fastRelayFailover ?? false,
+                                              warmRelay: mobile?.warmRelay ?? false)
+            },
             macDevTag: IPhoneDevAutoApprove.macDevTag(),
             chief: chief
         )

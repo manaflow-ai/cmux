@@ -22,6 +22,15 @@ struct MobileTerminalSizingSettingTests {
         #expect(!Self.parse(["siteDataHandoff": .bool(false)]).mobile.siteDataHandoff)
     }
 
+    @Test func linkSwitchesAreOffUntilThePersonTurnsThemOn() {
+        #expect(!Self.parse(nil).mobile.fastRelayFailover)
+        #expect(!Self.parse(nil).mobile.warmRelay)
+        let on = Self.parse(["fastRelayFailover": .bool(true), "warmRelay": .bool(true)]).mobile
+        #expect(on.fastRelayFailover && on.warmRelay)
+        #expect(SettingsSchema.agentRefusedKeys["mobile.fastRelayFailover"] == .network)
+        #expect(SettingsSchema.agentRefusedKeys["mobile.warmRelay"] == .network)
+    }
+
     @Test func malformedSiteDataHandoffKeepsTheDefaultAndSaysWhy() {
         let snapshot = Self.parse(["siteDataHandoff": .string("yes")])
         #expect(!snapshot.mobile.siteDataHandoff)

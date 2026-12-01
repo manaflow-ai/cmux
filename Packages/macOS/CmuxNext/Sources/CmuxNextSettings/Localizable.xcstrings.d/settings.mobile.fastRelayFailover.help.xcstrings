@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.mobile.fastRelayFailover.help" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "When a relay stops answering, move the phone's connection to another path in about a second instead of about ten. Testing; applies when the iPhone host restarts."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "عندما يتوقف الترحيل عن الاستجابة، انقل اتصال الهاتف إلى مسار آخر خلال ثانية تقريبًا بدلًا من نحو عشر ثوانٍ. للاختبار؛ يُطبَّق عند إعادة تشغيل مضيف iPhone."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kada relej prestane odgovarati, prebaci vezu telefona na drugi put za oko sekundu umjesto za oko deset. Testiranje; primjenjuje se kada se iPhone host ponovo pokrene."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Når et relæ holder op med at svare, flyttes telefonens forbindelse til en anden vej på cirka et sekund i stedet for cirka ti. Test; træder i kraft, når iPhone-værten genstarter."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wenn ein Relay nicht mehr antwortet, wechselt die Verbindung des Telefons in etwa einer Sekunde statt etwa zehn auf einen anderen Weg. Test; gilt, sobald der iPhone-Host neu startet."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cuando un relé deja de responder, mueve la conexión del teléfono a otra ruta en un segundo aproximadamente en lugar de unos diez. Prueba; se aplica cuando se reinicia el host de iPhone."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quand un relais ne répond plus, la connexion du téléphone passe par un autre chemin en une seconde environ au lieu d’une dizaine. Test ; s’applique au redémarrage de l’hôte iPhone."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quando un relay smette di rispondere, sposta la connessione del telefono su un altro percorso in circa un secondo anziché dieci. Test; si applica al riavvio dell’host iPhone."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リレーが応答しなくなったとき、約 10 秒ではなく約 1 秒で電話の接続を別の経路に移します。テスト用。iPhone ホストの再起動時に適用されます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "នៅពេលរ៉ឺឡេឈប់ឆ្លើយតប សូមផ្លាស់ទីការតភ្ជាប់ទូរសព្ទទៅផ្លូវផ្សេងក្នុងរយៈពេលប្រហែលមួយវិនាទី ជំនួសឱ្យប្រហែលដប់វិនាទី។ សម្រាប់ការសាកល្បង; អនុវត្តនៅពេលម៉ាស៊ីន iPhone ចាប់ផ្តើមឡើងវិញ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "릴레이가 응답을 멈추면 약 10초가 아닌 약 1초 만에 휴대폰 연결을 다른 경로로 옮깁니다. 테스트용이며 iPhone 호스트가 다시 시작될 때 적용됩니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Når et relé slutter å svare, flyttes telefonens tilkobling til en annen vei på omtrent ett sekund i stedet for omtrent ti. Testing; gjelder når iPhone-verten starter på nytt."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gdy przekaźnik przestaje odpowiadać, połączenie telefonu przechodzi na inną ścieżkę w około sekundę zamiast około dziesięciu. Testowe; działa po ponownym uruchomieniu hosta iPhone."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quando um relay para de responder, move a conexão do telefone para outro caminho em cerca de um segundo em vez de cerca de dez. Teste; aplica-se quando o host do iPhone reinicia."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Когда ретранслятор перестаёт отвечать, соединение телефона переходит на другой путь примерно за секунду, а не за десять. Тестирование; применяется при перезапуске хоста iPhone."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เมื่อรีเลย์หยุดตอบสนอง ให้ย้ายการเชื่อมต่อของโทรศัพท์ไปยังเส้นทางอื่นภายในราวหนึ่งวินาทีแทนที่จะเป็นราวสิบวินาที สำหรับการทดสอบ มีผลเมื่อโฮสต์ iPhone เริ่มใหม่"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bir röle yanıt vermeyi bıraktığında telefonun bağlantısını yaklaşık on saniye yerine yaklaşık bir saniyede başka bir yola taşır. Test amaçlı; iPhone ana bilgisayarı yeniden başladığında uygulanır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Коли ретранслятор перестає відповідати, з’єднання телефона переходить на інший шлях приблизно за секунду замість десяти. Тестування; діє після перезапуску хоста iPhone."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Khi một relay ngừng phản hồi, chuyển kết nối của điện thoại sang đường khác trong khoảng một giây thay vì khoảng mười giây. Thử nghiệm; áp dụng khi máy chủ iPhone khởi động lại."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "中继停止响应时，约一秒（而非约十秒）内将手机连接切换到另一条路径。测试用；在 iPhone 主机重新启动时生效。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "中繼停止回應時，約一秒（而非約十秒）內將手機連線切換到另一條路徑。測試用；在 iPhone 主機重新啟動時生效。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

@@ -217,6 +217,14 @@
       "parent": "mobile.allowIPhoneConnections",
       "equals": true
     },
+    "mobile.fastRelayFailover": {
+      "parent": "mobile.allowIPhoneConnections",
+      "equals": true
+    },
+    "mobile.warmRelay": {
+      "parent": "mobile.allowIPhoneConnections",
+      "equals": true
+    },
     "phone.keepAwake": {
       "parent": "mobile.allowIPhoneConnections",
       "equals": true
@@ -1897,6 +1905,22 @@
               "key": "mobile.terminalSizing",
               "title": "Shared terminal sizing",
               "summary": "Choose how terminal columns resize while viewed on Mac and iPhone together."
+            }
+          ]
+        },
+        {
+          "id": "testing",
+          "title": "Connection Testing",
+          "rows": [
+            {
+              "key": "mobile.fastRelayFailover",
+              "title": "Fast relay failover",
+              "summary": "Leave a relay that stops answering in about a second. Applies when the iPhone host restarts."
+            },
+            {
+              "key": "mobile.warmRelay",
+              "title": "Keep relay warm",
+              "summary": "Keep a relay ready beside a direct connection. Applies when the iPhone host restarts."
             }
           ]
         }

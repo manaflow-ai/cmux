@@ -6,6 +6,8 @@
 /// when the person opens that tab on an iPhone. Only the person changes these switches (agent policy
 /// `userOnly`).
 /// `autoApprovePhones` (off by default) skips that Allow for the account's own phones.
+/// `fastRelayFailover` and `warmRelay` (off until tested on a real phone) start the iPhone host with
+/// fast relay failover (cmux#70649) and a warm relay beside a direct connection (RFD 0229).
 ///
 /// `terminalSizing` and `terminalSizingOrder` are this Mac's terminal sizing
 /// policy (cmux-next-ios/PROTOCOL.md "Terminal sizing policy"): which viewer's
@@ -18,6 +20,10 @@ public nonisolated struct MobileSettings: Sendable, Equatable {
     public var siteDataHandoff = MobileSettings.siteDataHandoffDefault
     /// A new phone of the signed-in account pairs without the "Allow … to connect?" prompt.
     public var autoApprovePhones = MobileSettings.autoApprovePhonesDefault
+    /// Leave a relay that stops answering in about a second, not at the next keepalive.
+    public var fastRelayFailover = MobileSettings.fastRelayFailoverDefault
+    /// Keep a relay joined beside a direct connection.
+    public var warmRelay = MobileSettings.warmRelayDefault
     /// How a terminal shown on several devices is sized (`MobileTerminalSizing`).
     public var terminalSizing = MobileSettings.terminalSizingDefault
     /// Device tokens, highest first: `mac` (this Mac's own views) or `device:<id>`.
@@ -31,6 +37,8 @@ public nonisolated struct MobileSettings: Sendable, Equatable {
         if let value = reader.bool("allowIPhoneConnections") { settings.allowIPhoneConnections = value }
         if let value = reader.bool("siteDataHandoff") { settings.siteDataHandoff = value }
         if let value = reader.bool("autoApprovePhones") { settings.autoApprovePhones = value }
+        if let value = reader.bool("fastRelayFailover") { settings.fastRelayFailover = value }
+        if let value = reader.bool("warmRelay") { settings.warmRelay = value }
         if let value = reader.choice("terminalSizing", MobileTerminalSizing.self) { settings.terminalSizing = value }
         diagnostics = reader.diagnostics
         if case .array(let items) = root.value(at: terminalSizingOrderPath) {

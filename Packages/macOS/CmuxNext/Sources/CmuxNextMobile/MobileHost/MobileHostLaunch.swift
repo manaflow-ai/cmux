@@ -61,6 +61,12 @@ public struct MobileHostLaunch: Sendable, Equatable {
     /// The surface source streams this Mac's own displays (`d~<CGDirectDisplayID>`, view only):
     /// hostd serves those tabs and says `mac-display-v1` (`CMUX_MOBILE_MAC_DISPLAY=1`).
     public var macDisplays = false
+    /// `mobile.fastRelayFailover` (off until tested on a real phone): hostd drops a relay that stops
+    /// answering about a second after the phone's nudge, not at the next keepalive (`CMUX_FAST_RELAY_FAILOVER=1`).
+    public var fastRelayFailover = false
+    /// `mobile.warmRelay` (off until tested on a real phone): hostd keeps its relay joined beside a
+    /// direct connection, so losing the direct path needs no new join (`CMUX_LINK_WARM_RELAY=on`).
+    public var warmRelay = false
     /// A tagged dev build's cloud data space: hostd sends it as `X-Cmux-Build-Space` on every mobile service
     /// request and its signaling socket (`CMUX_MOBILE_BUILD_SPACE`). Nil (nightly, stable): no variable, no header.
     public var buildSpace: CMUXBuildSpace?
@@ -140,6 +146,8 @@ public struct MobileHostLaunch: Sendable, Equatable {
         if surfaceHosts { environment["CMUX_MOBILE_SURFACE_HOSTS"] = "1" }
         if surfaceHosts, !simulatorSurfaces { environment["CMUX_MOBILE_SURFACE_SIMULATORS"] = "0" }
         if surfaceHosts, macDisplays { environment["CMUX_MOBILE_MAC_DISPLAY"] = "1" }
+        if fastRelayFailover { environment["CMUX_FAST_RELAY_FAILOVER"] = "1" }
+        if warmRelay { environment["CMUX_LINK_WARM_RELAY"] = "on" }
         return environment
     }
 
@@ -241,5 +249,17 @@ public struct MobileHostLaunch: Sendable, Equatable {
         var data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data()
         data.append(0x0A)
         return data
+    }
+}
+
+/// The link switches the person turns on for testing (`mobile.fastRelayFailover`, `mobile.warmRelay`),
+/// both off until tested on a real phone. hostd reads them at start (``MobileHostLaunch/environment(inherited:)``).
+public struct MobileHostLinkSwitches: Sendable, Equatable {
+    public var fastRelayFailover: Bool
+    public var warmRelay: Bool
+
+    public init(fastRelayFailover: Bool = false, warmRelay: Bool = false) {
+        self.fastRelayFailover = fastRelayFailover
+        self.warmRelay = warmRelay
     }
 }

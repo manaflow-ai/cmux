@@ -92,6 +92,21 @@ import Testing
         #expect(withHome.environment(inherited: [:])["CMUX_MOBILE_ACPMUX_HOME"] == "/Users/me/.acpmux")
     }
 
+    /// `mobile.fastRelayFailover` and `mobile.warmRelay` reach hostd only as the app's launch sets them:
+    /// off (the default) sets nothing, and the app's own environment never turns them on.
+    @Test func linkSwitchesReachTheHostOnlyWhenThePersonTurnsThemOn() {
+        let launch = Self.launch(executable: URL(fileURLWithPath: "/bin/cmux-mobile-host"))
+        let inherited = ["CMUX_FAST_RELAY_FAILOVER": "1", "CMUX_LINK_WARM_RELAY": "on"]
+        #expect(launch.environment(inherited: inherited)["CMUX_FAST_RELAY_FAILOVER"] == nil)
+        #expect(launch.environment(inherited: inherited)["CMUX_LINK_WARM_RELAY"] == nil)
+        var on = launch
+        on.fastRelayFailover = true
+        #expect(on.environment(inherited: [:])["CMUX_FAST_RELAY_FAILOVER"] == "1")
+        #expect(on.environment(inherited: [:])["CMUX_LINK_WARM_RELAY"] == nil)
+        on.warmRelay = true
+        #expect(on.environment(inherited: [:])["CMUX_LINK_WARM_RELAY"] == "on")
+    }
+
     /// Test rigs: several hidden tagged apps on one mini each set their own
     /// machine id (`CMUX_NEXT_MOBILE_MACHINE_ID`, which survives the app's
     /// launch strip), so the phone lists them as separate Macs instead of

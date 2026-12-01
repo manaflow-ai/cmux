@@ -1109,6 +1109,60 @@
           ]
         },
         {
+          "key": "mobile.fastRelayFailover",
+          "note": "Off until tested on a real phone. On, the app starts its iPhone host with CMUX_FAST_RELAY_FAILOVER=1: a relay that stops answering is dropped about a second after the phone's nudge, not at the next 10 s keepalive (cmux#70649). The iPhone has its own switch; the side that holds the relay acts. Applies at the iPhone host's next start.",
+          "title": {
+            "key": "settings.mobile.fastRelayFailover",
+            "text": "Fast Relay Failover"
+          },
+          "help": {
+            "key": "settings.mobile.fastRelayFailover.help",
+            "text": "When a relay stops answering, move the phone's connection to another path in about a second instead of about ten. Testing; applies when the iPhone host restarts."
+          },
+          "summary": {
+            "key": "settings.mobile.fastRelayFailover.summary",
+            "text": "Leaves a silent relay in about a second"
+          },
+          "kind": "toggle",
+          "default": false,
+          "keywords": [
+            "iphone",
+            "phone",
+            "mobile",
+            "relay",
+            "failover",
+            "reconnect",
+            "testing"
+          ]
+        },
+        {
+          "key": "mobile.warmRelay",
+          "note": "Off until tested on a real phone. On, the app starts its iPhone host with CMUX_LINK_WARM_RELAY=on: the relay stays joined beside a direct connection, so losing the direct path needs no new join (RFD 0229). The iPhone has its own switch. Applies at the iPhone host's next start.",
+          "title": {
+            "key": "settings.mobile.warmRelay",
+            "text": "Keep Relay Warm"
+          },
+          "help": {
+            "key": "settings.mobile.warmRelay.help",
+            "text": "Keep a relay joined beside a direct connection, so losing the direct path needs no new join. Testing; applies when the iPhone host restarts."
+          },
+          "summary": {
+            "key": "settings.mobile.warmRelay.summary",
+            "text": "Keeps a relay ready beside a direct connection"
+          },
+          "kind": "toggle",
+          "default": false,
+          "keywords": [
+            "iphone",
+            "phone",
+            "mobile",
+            "relay",
+            "warm",
+            "reconnect",
+            "testing"
+          ]
+        },
+        {
           "key": "mobile.terminalSizing",
           "note": "How a terminal shown on several devices is sized. The raw values are the daemon's.",
           "title": {

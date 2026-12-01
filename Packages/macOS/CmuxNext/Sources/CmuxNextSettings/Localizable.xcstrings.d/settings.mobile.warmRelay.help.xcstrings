@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.mobile.warmRelay.help" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keep a relay joined beside a direct connection, so losing the direct path needs no new join. Testing; applies when the iPhone host restarts."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أبقِ ترحيلًا منضمًا بجانب الاتصال المباشر، حتى لا يحتاج فقدان المسار المباشر إلى انضمام جديد. للاختبار؛ يُطبَّق عند إعادة تشغيل مضيف iPhone."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Drži relej povezanim uz direktnu vezu, pa gubitak direktnog puta ne traži novo povezivanje. Testiranje; primjenjuje se kada se iPhone host ponovo pokrene."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hold et relæ tilsluttet ved siden af en direkte forbindelse, så et tabt direkte spor ikke kræver en ny tilslutning. Test; træder i kraft, når iPhone-værten genstarter."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hält ein Relay neben einer direkten Verbindung verbunden, sodass der Verlust des direkten Wegs keine neue Anmeldung braucht. Test; gilt, sobald der iPhone-Host neu startet."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mantiene un relé unido junto a una conexión directa, para que perder la ruta directa no requiera una nueva unión. Prueba; se aplica cuando se reinicia el host de iPhone."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Garde un relais joint à côté d’une connexion directe, pour que la perte du chemin direct ne demande pas de nouvelle jonction. Test ; s’applique au redémarrage de l’hôte iPhone."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mantiene un relay collegato accanto a una connessione diretta, così perdere il percorso diretto non richiede un nuovo collegamento. Test; si applica al riavvio dell’host iPhone."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "直接接続と並行してリレーに参加したままにし、直接経路を失っても再参加を不要にします。テスト用。iPhone ホストの再起動時に適用されます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "រក្សារ៉ឺឡេឱ្យភ្ជាប់នៅក្បែរការតភ្ជាប់ផ្ទាល់ ដូច្នេះការបាត់បង់ផ្លូវផ្ទាល់មិនត្រូវការការចូលរួមថ្មីទេ។ សម្រាប់ការសាកល្បង; អនុវត្តនៅពេលម៉ាស៊ីន iPhone ចាប់ផ្តើមឡើងវិញ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "직접 연결과 함께 릴레이에 연결된 상태를 유지하여 직접 경로를 잃어도 다시 연결할 필요가 없습니다. 테스트용이며 iPhone 호스트가 다시 시작될 때 적용됩니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hold et relé tilkoblet ved siden av en direkte tilkobling, så tap av den direkte veien ikke krever ny tilkobling. Testing; gjelder når iPhone-verten starter på nytt."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Utrzymuje połączenie z przekaźnikiem obok połączenia bezpośredniego, więc utrata ścieżki bezpośredniej nie wymaga ponownego dołączenia. Testowe; działa po ponownym uruchomieniu hosta iPhone."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mantém um relay conectado ao lado de uma conexão direta, para que perder o caminho direto não exija uma nova conexão. Teste; aplica-se quando o host do iPhone reinicia."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Держит подключение к ретранслятору рядом с прямым соединением, чтобы потеря прямого пути не требовала нового подключения. Тестирование; применяется при перезапуске хоста iPhone."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "คงการเชื่อมกับรีเลย์ไว้ข้างการเชื่อมต่อโดยตรง เพื่อให้การเสียเส้นทางตรงไม่ต้องเชื่อมใหม่ สำหรับการทดสอบ มีผลเมื่อโฮสต์ iPhone เริ่มใหม่"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Doğrudan bağlantının yanında bir röleye bağlı kalır; böylece doğrudan yol kaybolduğunda yeniden katılım gerekmez. Test amaçlı; iPhone ana bilgisayarı yeniden başladığında uygulanır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Тримає підключення до ретранслятора поряд із прямим з’єднанням, тож втрата прямого шляху не потребує нового підключення. Тестування; діє після перезапуску хоста iPhone."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Giữ một relay đã tham gia bên cạnh kết nối trực tiếp, để mất đường trực tiếp không cần tham gia lại. Thử nghiệm; áp dụng khi máy chủ iPhone khởi động lại."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在直接连接旁保持已加入的中继，直接路径断开时无需重新加入。测试用；在 iPhone 主机重新启动时生效。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在直接連線旁保持已加入的中繼，直接路徑中斷時無需重新加入。測試用；在 iPhone 主機重新啟動時生效。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

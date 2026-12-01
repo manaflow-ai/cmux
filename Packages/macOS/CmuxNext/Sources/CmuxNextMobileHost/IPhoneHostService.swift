@@ -92,6 +92,9 @@ public final class IPhoneHostService {
         /// `mobile.autoApprovePhones` (off by default, the person's own switch): a phone signed in to
         /// this Mac's account pairs without the prompt. Read at each request.
         var autoApprovePhones: @MainActor () -> Bool = { false }
+        /// `mobile.fastRelayFailover` and `mobile.warmRelay` (off until tested on a real phone), read at
+        /// each hostd start: a change applies when hostd next starts.
+        var linkSwitches: @MainActor () -> MobileHostLinkSwitches = { MobileHostLinkSwitches() }
         /// This build's dev tag (any configuration; nil unless a tagged dev build): another tag's
         /// dev iPhone app asks quietly (``IPhoneDevAutoApprove/asksQuietly(_:macDevTag:)``).
         var macDevTag: String?
@@ -102,38 +105,6 @@ public final class IPhoneHostService {
         /// Tests only: reads this Mac's identity key in place of the Keychain store
         /// (``MobileHostMacIdentityStore/loadOrCreate(fileStoreOnRefusal:)``). Nil in the app.
         var macIdentity: (@Sendable (_ fileStoreOnRefusal: Bool) throws -> MobileHostMacIdentity)?
-    }
-
-    /// Where this app's Chief owner listens (``Dependencies/chief``).
-    public struct ChiefPlacement: Equatable, Sendable {
-        /// `ChiefHome.session` of the app's Chief home.
-        public var session: String
-        /// The owner's socket, once the app is connected to it.
-        public var socket: String?
-
-        public init(session: String, socket: String?) {
-            self.session = session
-            self.socket = socket
-        }
-    }
-
-    /// hostd's launch for `account`: the app's daemon, chat roots, agent tab host and its own Chief.
-    static func launch(_ dependencies: Dependencies, executable: URL, account: Account, deviceID: String,
-                       deviceName: String, daemonSocket: String, chief: ChiefPlacement?) -> MobileHostLaunch {
-        var launch = MobileHostLaunch(
-            executable: executable, baseURL: dependencies.baseURL, teamID: account.teamID, userID: account.userID,
-            deviceID: deviceID, deviceName: deviceName, daemonSocket: daemonSocket, stateDirectory: dependencies.stateDirectory,
-            fileRoots: dependencies.fileRoots(), stackProjectID: dependencies.stackProjectID,
-            agentTabHost: dependencies.agentTabHost(), acpmuxHome: dependencies.acpmuxEnvironment?.home.path)
-        launch.deviceKind = dependencies.deviceKind()
-        launch.browserHosts = dependencies.browserHosts != nil
-        launch.surfaceHosts = dependencies.surfaceHosts != nil
-        launch.simulatorSurfaces = dependencies.surfaceHosts?.streamsSimulators ?? false
-        launch.macDisplays = dependencies.surfaceHosts?.streamsMacDisplays ?? false
-        launch.chiefSession = chief?.session
-        launch.chiefSocket = chief?.socket
-        launch.buildSpace = dependencies.buildSpace.space
-        return launch
     }
 
     /// `mobile.allowIPhoneConnections`, as the settings file has it.
