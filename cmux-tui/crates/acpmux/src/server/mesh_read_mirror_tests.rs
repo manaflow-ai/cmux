@@ -3,8 +3,14 @@ use crate::rpc::method;
 use serde_json::json;
 
 fn page(created: u64, last: u64, first: u64, count: u64) -> Value {
+    sized_page(created, last, first, count, 1)
+}
+
+/// A page whose records each hold `text` bytes of text.
+fn sized_page(created: u64, last: u64, first: u64, count: u64, text: usize) -> Value {
+    let text = "x".repeat(text);
     let events: Vec<Value> =
-        (first..first + count).map(|seq| json!({"seq": seq, "text": "x"})).collect();
+        (first..first + count).map(|seq| json!({"seq": seq, "text": text})).collect();
     json!({
         "events": events,
         "hasMore": first > 1,
@@ -95,7 +101,8 @@ fn the_least_recently_used_page_goes_first() {
     let mut keys = Vec::new();
     for before in (100..10_000).step_by(100) {
         let (key, params) = older(before);
-        mirror.keep(&params, &key, &page(7, 20_000, before - 10, 10));
+        // About 5 KiB a page: under `PAGE_BYTES`, and 99 of them well past `MIRROR_BYTES`.
+        mirror.keep(&params, &key, &sized_page(7, 20_000, before - 10, 10, 500));
         // The first page is read again each time, so it stays.
         if let Some((first, _)) = keys.first() {
             assert!(mirror.get(first).is_some(), "the page in use stays");
@@ -103,6 +110,7 @@ fn the_least_recently_used_page_goes_first() {
         keys.push((key, before));
     }
     let inner = mirror.inner.lock().unwrap();
+    assert!(keys.len() * 5000 > MIRROR_BYTES, "the pages do not fill the mirror");
     assert!(inner.bytes <= MIRROR_BYTES);
     assert!(inner.pages.len() < keys.len(), "some pages went");
     assert!(inner.pages.contains_key(&keys[0].0));
