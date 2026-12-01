@@ -2096,6 +2096,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_proof_model_stub.py
 
+      - name: Validate Python HTTP servers bind without a reverse lookup
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_python_http_server_no_lookup.py
+
       - name: Validate every workflow guard is wired
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_workflow_guards_are_wired.py
