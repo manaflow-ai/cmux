@@ -89,7 +89,10 @@ def shipped_at(feed: str, build: str) -> str | None:
 
 
 def read_feed(url: str) -> str:
-    with urllib.request.urlopen(url, timeout=30) as response:
+    # The CDN in front of files-next.cmux.com answers Python's default user agent
+    # (Python-urllib/3.x) with 403 (Cloudflare error 1010); Sparkle and curl get 200.
+    request = urllib.request.Request(url, headers={"User-Agent": "cmux-published-in", "Cache-Control": "no-cache"})
+    with urllib.request.urlopen(request, timeout=30) as response:
         return response.read().decode("utf-8")
 
 

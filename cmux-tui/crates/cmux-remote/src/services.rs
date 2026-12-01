@@ -255,7 +255,9 @@ impl RequestAdmission {
 }
 
 /// The terminal-host versions a remote renderer offers in its hello.
+#[cfg(unix)]
 const RENDERER_HELLO_MIN_VERSION: u16 = PROTOCOL_VERSION;
+#[cfg(unix)]
 const RENDERER_HELLO_MAX_VERSION: u16 = PROTOCOL_VERSION;
 
 #[derive(Clone)]
@@ -1661,7 +1663,9 @@ where
     let (control_tx, control_rx) = mpsc::channel(MAX_BUFFERED_MUX_MESSAGES_PER_LANE);
     let (bulk_tx, bulk_rx) = mpsc::channel(MAX_BUFFERED_MUX_MESSAGES_PER_LANE);
 
-    let tracker = Arc::new(crate::mux_lanes::MuxLaneTracker::default());
+    let tracker = Arc::new(crate::mux_lanes::MuxLaneTracker::with_snapshot_resume(
+        crate::client::snapshot_resume_from_env(),
+    ));
     let upload = {
         let remote = remote.clone();
         let tracker = tracker.clone();
