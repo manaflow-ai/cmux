@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46554575486",
+  "recorded_at": "2026-12-01T02:06:12Z",
+  "reason": "cmux-tui 9b7edbfa7f29 changes the image's cmux-tui (pinned 8c859f0ae7c6)",
+  "dry_run": false,
+  "cmux_tui": "9b7edbfa7f292cc170aa74405f36d98c5bc41157",
+  "fixes": [
+    {
+      "sha": "49f54be0485cefba7c01254d0360b8295573efe3",
+      "mergedAt": "2026-12-01T00:35:25Z",
+      "subject": "cmux app perf doctor: frames, stalls, layout work and top callers, per-process CPU/RAM, opt-in log (#69337)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-01T02:06:12Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
