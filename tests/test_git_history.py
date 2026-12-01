@@ -283,10 +283,12 @@ SUBSTRING_LOCK_MATCH = (
     re.compile(r"^\s*[A-Z][A-Z0-9_]*\s*(?::[^=]+)?=\s*[(\[{]"
                r"(?!(?=" + _NAMES + r"\s*,?\s*[)\]}]\s*(?:#.*)?$)(?=(?:" + _NAME + r"\s*,)*\s*[\"'](?![^\"']*lock)))"
                r".*[\"'](?:\.lock|Unable to create|another git process)[\"']"),
-    # grep -q 'index.lock' / grep -qi "unable to create" on a captured error; not a grep over file names whose
-    # pattern ends at ".lock$" (grep -qE '(^|/)Cargo\.lock$' <<<"$changed"): git's lock error goes on past the
-    # name ("...index.lock': File exists."), so such a pattern never reads it (#68106; base run 46561198946)
-    re.compile(r"\bgrep\s+(?:-\w+\s+)*[\"']?[^\s\"']*(?:\\?\.lock\b(?!\$)|[Uu]nable to create|another git process)"),
+    # grep -q 'index.lock' / grep -qi "unable to create" on a captured error: git's own lock names or a bare
+    # ".lock", not a named lockfile a list of changed files is grepped for (`grep -vqE '(^|/)Cargo\.lock$'
+    # <<<"$changed"`, scripts/cmux-next/base-autofix-push.sh, #68106)
+    re.compile(r"\bgrep\s+(?:-\w+\s+)*[\"']?[^\s\"']*?"
+               r"(?:(?:(?<![\w\\-])|(?<=shallow)|(?<=index)|(?<=HEAD)|(?<=packed-refs)|(?<=config))\\?\.lock\b"
+               r"|[Uu]nable to create|another git process)"),
 )
 SCANNED = ("scripts", "tests")
 SKIPPED_DIRS = {"node_modules", "_vendor", ".git", "__pycache__"}
@@ -324,8 +326,8 @@ class NoSubstringLockRetry(unittest.TestCase):
             'touch "$tmp/mac/.git/index.lock"',
             '    FOLDER_DATA = (".json", ".toml", ".txt", ".md", ".zon", "Package.swift", ".plist", ".lock", ".csv")',
             '    check("refuses with no gui.lock hold", rc == 2 and "no gui.lock hold" in err, err)',
-            "  if grep -q '^left:' <<<\"$out\" || grep -vqE '(^|/)Cargo\\.lock$' <<<\"${changed:-Cargo.lock}\"; then",
-            "    if grep -qE '(^|/)Cargo\\.lock$' <<<\"$held\"; then",
+            "if grep -q '^left:' <<<\"$out\" || grep -vqE '(^|/)Cargo\\.lock$' <<<\"${changed:-Cargo.lock}\"; then",
+            "if grep -qE '(^|/)Cargo\\.lock$' <<<\"$held\"; then",
         )
         for line in good:
             with self.subTest(line=line):
