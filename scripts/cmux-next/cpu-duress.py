@@ -25,7 +25,19 @@ the sum at the window's end. `cmux_minus_harness` is cmux's own cost: its total 
 runs, the number to compare with claude-code's total when asking what cmux adds; `total` against `total` is what the
 person's Mac pays.
 
+Load arms (cmux arm only, --load-arms none,normal,nice10,background): after the stream window, the same streaming
+chats under host CPU load, one load arm after another. Leo, 2026-11-30 (ask-1c94131fae): "cmux needs to fix these
+problems at the source but also have them not affect rendering cycles. they seem to be doing so right now. which is
+always bad." Each arm runs --load-per-core x cores `yes >/dev/null` spinners: `none` none (the host idle but for the
+chats), `normal` at the default priority, `nice10` under `nice -n 10` (what leo-workspace#16606 gives the ssh
+helpers), `background` under `taskpolicy -b` (Darwin background: CPU, disk and network throttled). One chat is shown
+in the app (`cmux agent open`, the bundle's CLI) so the page counts frames, and each arm reads the visible chat's
+frame p50/p95/p99 from the app daemon's always-on frame tally (`_acpmux/perf {op:"frames"}`, the same read as
+`cmux debug perf frames`) and the renderer's CPU % from the sampler. The tally covers the last 300 s in 10 s slots, so
+an arm lasts at least 310 s: a read at its end holds only that arm's frames.
+
   cpu-duress.py --out DIR --app /path/cmux NIGHTLY.app --claude /path/claude [--chats 25] [--arms cmux,claude-code]
+                [--load-arms none,normal,nice10,background] [--load-per-core 4]
 Writes DIR/report.json and DIR/REPORT.md, prints `CPU-DURESS {json}` per arm and phase. Touches only processes it
 started (by pid) and the homes it made under DIR.
 """
@@ -37,12 +49,14 @@ import json
 import os
 import plistlib
 import pty
+import re
 import select
 import shutil
 import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -362,12 +376,103 @@ def cmux_kind(cmd: str) -> str:
     return procs.kind_of(cmd)
 
 
+# ---------------------------------------------------------------- host load arms
+
+# The command prefix each load arm runs its spinners under; `none` runs none.
+LOAD_PREFIX: dict[str, list[str] | None] = {
+    "none": None,
+    "normal": [],
+    "nice10": ["nice", "-n", "10"],
+    "background": ["taskpolicy", "-b"],
+}
+# The app daemon's frame tally reaches back this far (acpmux frame_tally.rs WINDOW_MS) in 10 s slots.
+TALLY_WINDOW_S = 300
+TALLY_SLOT_S = 10
+# Variables that name another cmux to the bundle's CLI (CmuxNextControl LaunchIdentity.otherCmuxMarkers): a CI shell
+# inside a cmux terminal must not send `agent open` to that app instead of the one this run launched.
+OTHER_CMUX = ("CMUX_SOCKET_PATH", "CMUX_BUNDLE_ID", "CMUX_TAG", "MUX_AGENT_TOKEN_FILE")
+
+
+def load_arms(text: str) -> list[str]:
+    arms = [a for a in (text or "").split(",") if a]
+    bad = [a for a in arms if a not in LOAD_PREFIX]
+    if bad:
+        raise ValueError(f"--load-arms takes {', '.join(LOAD_PREFIX)}; got {', '.join(bad)}")
+    return arms
+
+
+def load_argv(arm: str) -> list[str] | None:
+    prefix = LOAD_PREFIX[arm]
+    return None if prefix is None else [*prefix, "yes"]
+
+
+def start_load(arm: str, count: int) -> list[subprocess.Popen]:
+    """`count` spinners under the arm's prefix; each writes `y` lines to /dev/null as fast as one core runs."""
+    argv = load_argv(arm)
+    if argv is None:
+        return []
+    return [subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+                             start_new_session=True) for _ in range(count)]
+
+
+def stop_load(spinners: list[subprocess.Popen]):
+    """Ends only the spinners start_load made (by pid) and reaps them."""
+    for p in spinners:
+        if p.poll() is None:
+            p.terminate()
+    for p in spinners:
+        try:
+            p.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait()
+
+
+def frames_read(rpc) -> dict:
+    """The visible chat's frame tally over the last 300 s, from the app's own daemon (changes nothing)."""
+    try:
+        got = rpc.call("_acpmux/perf", {"op": "frames"}, timeout=15)
+    except Exception as error:  # noqa: BLE001 - an old daemon without the read: say so, keep measuring CPU
+        return {"failed": f"{type(error).__name__}: {error}"}
+    return (got or {}).get("visible_chat", got) if isinstance(got, dict) else {"failed": f"unexpected {got!r}"}
+
+
+def show_chat(app_path: str, sid: str) -> dict:
+    """Opens one chat in the app's window (`cmux agent open SID`), so its page draws and counts frames."""
+    cli = os.path.join(app_path, "Contents/Resources/bin/cmux")
+    env = {k: v for k, v in os.environ.items() if k not in OTHER_CMUX}
+    try:
+        done = subprocess.run([cli, "agent", "open", sid], capture_output=True, text=True, env=env, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return {"ok": False, "error": f"{type(error).__name__}: {error}"}
+    return {"ok": done.returncode == 0, "exit": done.returncode, "out": (done.stdout + done.stderr).strip()[-400:]}
+
+
+def load_phase(arm: str, count: int, seconds: float, members, rpc) -> dict:
+    spinners = start_load(arm, count)
+    try:
+        time.sleep(3)  # bench: the spinners reach full speed before the window
+        row = Sampler(members, cmux_kind).window(seconds)
+        row["frames"] = frames_read(rpc)
+        row["loadavg_1m"] = round(os.getloadavg()[0], 1)
+    finally:
+        stop_load(spinners)
+    renderer = row["by_kind"].get("renderer", {})
+    row.update({"load": arm, "spinners": len(spinners), "argv": load_argv(arm),
+                "renderer_cpu_pct": renderer.get("cpu_pct"),
+                "frame_p95_ms": row["frames"].get("p95_ms"), "frames_counted": row["frames"].get("frames")})
+    return row
+
+
 def run_cmux(opts, url: str, work: str) -> dict:
-    home = os.path.join(work, "cmux")
+    home = os.path.join(work, "next-arm")
     shutil.rmtree(home, ignore_errors=True)
     acp_home = os.path.join(home, "acpmux-home")
     os.makedirs(acp_home)
-    sock = os.path.join(home, "acp.sock")
+    # A macOS socket path holds 103 bytes (sun_path); a fleet step's work folder alone can be longer,
+    # and the daemon cannot bind there. The socket goes in a short private folder instead.
+    sock_dir = tempfile.mkdtemp(prefix="cd-", dir="/tmp")
+    sock = os.path.join(sock_dir, "acp.sock")
     config = os.path.join(home, "cmux.json")
     with open(config, "w") as handle:
         json.dump({"updates": {"checkAutomatically": False, "downloadAutomatically": False}}, handle)
@@ -395,11 +500,8 @@ def run_cmux(opts, url: str, work: str) -> dict:
     stop = threading.Event()
     members = app_processes(opts.app, {app.pid})
     try:
-        deadline = time.monotonic() + 120
-        while not os.path.exists(sock):
-            if app.poll() is not None or time.monotonic() > deadline:
-                raise RuntimeError(f"cmux: no daemon socket at {sock} within 120 s (app exit {app.poll()})")
-            time.sleep(0.2)  # bench: waiting for the app's daemon
+        started = start_own_daemon_if_absent(opts.app, env, sock, app, home)
+        out["daemon"] = started
         time.sleep(5)  # bench: the app's first screen settles
         rpc = Rpc(sock)
         rpc.call("initialize", {"protocolVersion": 1, "clientCapabilities": {}})
@@ -410,6 +512,8 @@ def run_cmux(opts, url: str, work: str) -> dict:
                                                               "model": MODEL}}}, timeout=180)
             sids.append(r["sessionId"])
         out["sessions"] = len(sids)
+        if opts.load_arms:
+            out["shown"] = show_chat(opts.app, sids[0])
         time.sleep(10)  # bench: harness start settles
         out["idle"] = Sampler(members, cmux_kind).window(opts.idle)
         turns, errors = [], []
@@ -425,11 +529,144 @@ def run_cmux(opts, url: str, work: str) -> dict:
         before = rpc.updates
         out["stream"] = Sampler(members, cmux_kind).window(opts.window)
         out["stream"]["session_updates_per_s"] = round((rpc.updates - before) / out["stream"]["window_s"], 1)
+        if opts.profile > 0:
+            out["profile"] = profile(members, cmux_kind, opts.profile, os.path.join(opts.out, "profile"))
+        if opts.load_arms:
+            out["stream"]["frames"] = frames_read(rpc)
+            seconds = max(opts.window, TALLY_WINDOW_S + TALLY_SLOT_S)
+            count = max(1, round(opts.load_per_core * (os.cpu_count() or 1)))
+            out["load"] = []
+            for arm in opts.load_arms:
+                row = load_phase(arm, count, seconds, members, rpc)
+                out["load"].append(row)
+                print("CPU-DURESS-LOAD " + json.dumps({k: row.get(k) for k in (
+                    "load", "spinners", "frame_p95_ms", "frames_counted", "renderer_cpu_pct", "loadavg_1m")}),
+                    flush=True)
+                time.sleep(TALLY_SLOT_S)  # bench: the load ends before the next arm starts
         out["turns_ended"], out["errors"] = len(turns), errors[:10]
     finally:
         stop.set()
         end_tree(members(), app)
+        shutil.rmtree(sock_dir, ignore_errors=True)
     return out
+
+
+APP_DAEMON_WAIT_S = 20
+DAEMON_WAIT_S = 120
+
+
+def daemon_start_argv(app_path: str) -> list[str]:
+    """The bundle's own acpmux, started on the arm's home (`daemon start`: start unless one runs, wait until it
+    accepts clients). The app starts its daemon only when an agent page or chat first asks for it, and a fresh
+    profile with no chats may not ask before the bench does, so a fleet Mac run waited 120 s on a socket nobody
+    bound (step d4a85bbf, app running). The CLI and the app resolve one daemon for one ACPMUX_HOME and
+    ACPMUX_SOCKET (AcpmuxEnvironment), so the app adopts this daemon when it looks."""
+    return [os.path.join(app_path, "Contents/Resources/bin/acpmux"), "daemon", "start"]
+
+
+def start_own_daemon_if_absent(app_path: str, env: dict, sock: str, app: subprocess.Popen, home: str,
+                               exists=os.path.exists, run=subprocess.run, clock=time.monotonic,
+                               sleep=time.sleep) -> dict:
+    """Waits APP_DAEMON_WAIT_S for the app to bind `sock`, then starts the bundle's acpmux on it (daemon_start_argv)
+    and waits up to DAEMON_WAIT_S in all. Returns how the socket came up: {"by": "app" | "cli", ...}."""
+    begin = clock()
+    tried = None
+    while not exists(sock):
+        waited = clock() - begin
+        if app.poll() is not None or waited > DAEMON_WAIT_S:
+            raise RuntimeError(f"cmux: no daemon socket at {sock} within {DAEMON_WAIT_S} s (app exit {app.poll()}; "
+                               f"own start {tried}); {app_log_tail(os.path.join(home, 'app.log'))}")
+        if tried is None and waited > APP_DAEMON_WAIT_S:
+            try:
+                done = run(daemon_start_argv(app_path), env=env, capture_output=True, text=True, timeout=60)
+                tried = {"exit": done.returncode, "out": (done.stdout + done.stderr).strip()[-300:]}
+            except (OSError, subprocess.TimeoutExpired) as error:
+                tried = {"error": f"{type(error).__name__}: {error}"}
+            print("CPU-DURESS-DAEMON " + json.dumps({"socket": sock, "own_start": tried}), flush=True)
+        sleep(0.2)  # bench: waiting for the daemon to bind its socket
+    return {"by": "cli" if tried else "app", "waited_s": round(clock() - begin, 1), "own_start": tried}
+
+
+def app_log_tail(path: str, lines: int = 8) -> str:
+    """The app log's last lines, for a failure that names what the app did instead."""
+    try:
+        with open(path, "rb") as handle:
+            tail = handle.read()[-4000:].decode("utf-8", "replace").splitlines()[-lines:]
+    except OSError as error:
+        return f"no app log ({error})"
+    return "app log tail: " + " | ".join(line.strip() for line in tail if line.strip()) if tail else "app log empty"
+
+
+PROFILE_KINDS = ("renderer", "main", "acpmux", "cmux-tui", "gpu")
+
+
+def busiest(members, kind, seconds: float = 3.0) -> dict[str, int]:
+    """The pid with the most CPU over a short look, per kind in PROFILE_KINDS."""
+    import procs
+    first = {pid: (procs.counters(pid) or (0, 0))[1] for pid in members()}
+    time.sleep(seconds)  # bench: a short CPU look before sampling
+    best: dict[str, tuple[int, int]] = {}
+    for pid, cmd in members().items():
+        k = kind(cmd)
+        got = procs.counters(pid)
+        if k not in PROFILE_KINDS or got is None or pid not in first:
+            continue
+        used = got[1] - first[pid]
+        if k not in best or used > best[k][1]:
+            best[k] = (pid, used)
+    return {k: pid for k, (pid, _used) in best.items()}
+
+
+def top_of_stack(text: str, limit: int = 25) -> list[dict]:
+    """`sample`'s "Sort by top of stack" rows, idle waits dropped: the frames that burn CPU."""
+    rows, on = [], False
+    idle = ("__psynch_cvwait", "mach_msg2_trap", "kevent", "__semwait_signal", "__workq_kernreturn",
+            "__select", "semaphore_wait_trap", "__psynch_mutexwait", "__ulock_wait", "poll", "__sigsuspend")
+    for line in text.splitlines():
+        if line.startswith("Sort by top of stack"):
+            on = True
+            continue
+        if not on:
+            continue
+        if not line.strip():
+            if rows:
+                break
+            continue
+        match = re.match(r"\s+(.*?)\s+(\d+)$", line)
+        if not match:
+            continue
+        frame, count = match.group(1), int(match.group(2))
+        if any(frame.startswith(w) for w in idle):
+            continue
+        rows.append({"frame": frame[:160], "samples": count})
+    rows.sort(key=lambda r: -r["samples"])
+    return rows[:limit]
+
+
+def profile(members, kind, seconds: float, folder: str) -> dict:
+    """Under the streaming load, `sample` the busiest process of each kind at once for `seconds`; keep each
+    full sample under `folder` and its top CPU frames in the report."""
+    os.makedirs(folder, exist_ok=True)
+    targets = busiest(members, kind)
+    runs = {}
+    for k, pid in targets.items():
+        path = os.path.join(folder, f"{k}-{pid}.txt")
+        runs[k] = (pid, path, subprocess.Popen(["sample", str(pid), str(int(seconds)), "1", "-mayDie", "-file", path],
+                                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+    result = {}
+    for k, (pid, path, proc) in runs.items():
+        try:
+            proc.wait(seconds + 120)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        try:
+            with open(path, errors="replace") as handle:
+                text = handle.read()
+        except OSError:
+            result[k] = {"pid": pid, "failed": "no sample output"}
+            continue
+        result[k] = {"pid": pid, "file": os.path.relpath(path, os.path.dirname(folder)), "top": top_of_stack(text)}
+    return result
 
 
 def end_tree(found: dict[int, str], root: subprocess.Popen | None):
@@ -578,12 +815,26 @@ def markdown(report: dict) -> str:
             own = own_cost(arm, phase) if arm["arm"] == "cmux" else None
             lines.append(f"| {arm['arm']} | {phase} | {row['total']['cpu_pct']} | {row['total']['rss_mb']} | "
                          f"{row['total']['processes']} | {own['cpu_pct'] if own else ''} |")
+    for arm in report["arms"]:
+        if arm.get("load"):
+            lines += ["", f"Host load arms ({arm['arm']}, {arm['chats']} chats streaming, one shown):", "",
+                      "| load | spinners | visible chat frame p50 / p95 / p99 ms | frames | renderer CPU % | "
+                      "app total CPU % | load avg 1m |", "|---|---:|---:|---:|---:|---:|---:|"]
+            for row in arm["load"]:
+                f = row.get("frames") or {}
+                lines.append(f"| {row['load']} | {row['spinners']} | {f.get('p50_ms')} / {f.get('p95_ms')} / "
+                             f"{f.get('p99_ms')} | {f.get('frames', f.get('failed'))} | {row.get('renderer_cpu_pct')}"
+                             f" | {row['total']['cpu_pct']} | {row.get('loadavg_1m')} |")
     lines += ["", "By kind (stream):", ""]
     for arm in report["arms"]:
         row = arm.get("stream")
         if row:
             kinds = ", ".join(f"{k} {v['cpu_pct']}%" for k, v in row["by_kind"].items())
             lines.append(f"- {arm['arm']}: {kinds}")
+    for arm in report["arms"]:
+        for k, got in (arm.get("profile") or {}).items():
+            lines += ["", f"Top CPU frames, {arm['arm']} {k} (pid {got.get('pid')}):", ""]
+            lines += [f"- {r['samples']} {r['frame']}" for r in got.get("top", [])[:12]] or [f"- {got.get('failed')}"]
     return "\n".join(lines) + "\n"
 
 
@@ -599,7 +850,19 @@ def main():
     ap.add_argument("--idle", type=float, default=30.0)
     ap.add_argument("--warm", type=float, default=30.0)
     ap.add_argument("--window", type=float, default=90.0)
+    ap.add_argument("--profile", type=float, default=0.0,
+                    help="after the cmux stream window, `sample` its busiest renderer, main, acpmux, cmux-tui and gpu "
+                         "process this many seconds while the chats still stream (0: off)")
+    ap.add_argument("--load-arms", "--load_arms", dest="load_arms", default="",
+                    help="cmux arm: after the stream window, the same chats under host load, one arm after another: "
+                         "none, normal, nice10, background (taskpolicy -b); empty: off")
+    ap.add_argument("--load-per-core", "--load_per_core", dest="load_per_core", type=float, default=4.0,
+                    help="spinners per core in each loaded arm")
     opts = ap.parse_args()
+    try:
+        opts.load_arms = load_arms(opts.load_arms)
+    except ValueError as error:
+        ap.error(str(error))
     opts.claude = os.path.realpath(opts.claude)
     os.makedirs(opts.out, exist_ok=True)
     work = os.path.realpath(os.path.join(opts.out, "work"))

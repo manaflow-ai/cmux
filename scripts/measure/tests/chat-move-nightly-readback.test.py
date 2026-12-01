@@ -67,6 +67,11 @@ class NoChatVerdict(unittest.TestCase):
         root = Path(tmp.name)
         app = make_app(root, {"CMUX_NEXT_SOCKET_PATH": "/side/control.sock"})
         out = root / "out"
+        # The copy has traded its refresh token (#68981's sign-in wait): the start is what fails here.
+        out.mkdir()
+        store = root / "token-store.json"
+        store.write_text(json.dumps({"accessToken": "a"}))
+        (out / "token-store-path").write_text(str(store))
 
         def fake_call(cli, env, words, timeout=660):
             if words[:2] == ["app", "health"]:
@@ -155,6 +160,55 @@ class StartChat(unittest.TestCase):
         self.assertIsInstance(none, cmv.NoChat)
         self.assertIn("no chat id", str(none))
         self.assertEqual(len(calls), 1)
+
+
+class StartPlace(unittest.TestCase):
+    """Run 46523868758: with cloud.autoCloud on the new chat starts on AutoCloud; the start read moved it to local."""
+
+    def run_main(self, reads):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        app = make_app(root, {"CMUX_NEXT_SOCKET_PATH": "/side/control.sock"})
+        out = root / "out"
+        out.mkdir()
+        store = root / "token-store.json"
+        store.write_text(json.dumps({"accessToken": "a"}))
+        (out / "token-store-path").write_text(str(store))
+        answers = iter(reads)
+        moves = []
+
+        def fake_move(cli, env, sid, frm, to, out, n, agent=False):
+            moves.append((frm, to))
+            return {"ok": False, "why": "stop here"}
+
+        argv = ["x", "--app", str(app), "--folder", str(root), "--out", str(out)]
+        with mock.patch.object(cmv, "call", lambda *a, **k: (0, {}, "cmux 1.0")), \
+                mock.patch.object(cmv, "start_chat", lambda *a: "s1"), \
+                mock.patch.object(cmv, "read_place", lambda *a: next(answers)), \
+                mock.patch.object(cmv, "move", fake_move), mock.patch.object(cmv, "DIRECTIONS", [("local", "cloud")]), \
+                mock.patch.object(cmv.time, "sleep"), mock.patch("sys.argv", argv), mock.patch("builtins.print"):
+            code = cmv.main()
+        return code, json.loads((out / "result.json").read_text()), moves
+
+    def test_a_chat_started_on_autocloud_is_moved_local_then_the_journey_runs(self):
+        local = {"status": "already", "from": "local", "to": "local"}
+        code, receipt, moves = self.run_main([
+            ("moved", {"status": "moved", "from": "auto", "to": "local"}), ("moving", {}), ("already", local)])
+        self.assertEqual(receipt["start_place"], "auto")
+        self.assertEqual(receipt["start_read_tries"], 3)
+        self.assertEqual(moves, [("local", "cloud")])
+        self.assertEqual(code, 1)  # the faked move stops it
+
+    def test_a_chat_that_starts_local_reads_already(self):
+        _, receipt, moves = self.run_main([("already", {"status": "already", "from": "local", "to": "local"})])
+        self.assertEqual(receipt["start_place"], "local")
+        self.assertEqual(moves, [("local", "cloud")])
+
+    def test_a_refused_start_read_still_fails(self):
+        code, receipt, moves = self.run_main([("exit 1: refused", {})])
+        self.assertEqual(code, 1)
+        self.assertEqual(moves, [])
 
 
 class PauseResume(unittest.TestCase):

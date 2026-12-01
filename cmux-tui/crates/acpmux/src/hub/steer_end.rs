@@ -328,10 +328,9 @@ impl Hub {
             // agent's or acpmux's message sent now).
             if super::inbox::persons_prompt(opts.agent.as_deref(), opts.provenance.as_ref())
                 && !crate::prompt_provenance::is_trigger(opts.provenance.as_ref())
+                && let Some(meta) = params.get_mut("_meta").and_then(Value::as_object_mut)
             {
-                if let Some(meta) = params.get_mut("_meta").and_then(Value::as_object_mut) {
-                    meta.insert(crate::claude_stdio::PERSON_STEER_NOW.into(), json!(true));
-                }
+                meta.insert(crate::claude_stdio::PERSON_STEER_NOW.into(), json!(true));
             }
         }
         // Another session's plain message goes in with the other agents' messages waiting for
@@ -628,10 +627,10 @@ fn steer_entered_turn(answer: &Result<Value, RpcError>) -> bool {
         || e.message.starts_with(crate::claude_stdio::STEER_WITHDRAWN))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "steer_end_tests.rs"]
 mod tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "steer_end_race_tests.rs"]
 mod race_tests;

@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use super::super::{LinkVerifier, serve_remote_entry};
 use super::*;
 use crate::fs_ops::{FS_CAPABILITY, FS_COMMANDS, FS_SYMLINK_COMMANDS, FsService, Roots};
+use crate::server::remote_relay::revocation::MuxRevocationExt;
 
 pub(super) fn test_mux() -> Arc<Mux> {
     let mux = Mux::new_for_test("fs-wire", crate::SurfaceOptions::default());
@@ -817,4 +818,29 @@ fn on_a_machine_of_ones_own_a_classic_dial_sends_no_data_frame() {
     let other = r#"{"id":1,"cmd":"identify"}"#;
     assert!(remote_dial_admits_in(true, None, other));
     assert!(remote_dial_admits_in(true, Some(Some(VmKind::Team)), other));
+}
+
+/// Moved from cloud_repos/tests.rs (RFD 0174 step 5b): the gate is `server`'s.
+#[test]
+fn cloud_repo_remote_gate_never_exports_mac_projects_or_accepts_lookalike_commands() {
+    use crate::server::RemoteGate;
+    let peer = RemotePeer { install: "i".into(), user: "u".into(), team: "t".into() };
+    for cmd in [
+        "cloud.repo.add",
+        "cloud.repo.list",
+        "cloud.repo.attached",
+        "cloud.repo.sync",
+        "cloud.repo.wait_github",
+    ] {
+        assert!(FsGate.admit(&peer, &json!({"cmd":cmd,"session":"chat"}).to_string()));
+    }
+    for value in [
+        json!({"cmd":"cloud.repo.local"}),
+        json!({"cmd":"cloud.repo.remember"}),
+        json!({"cmd":"cloud.repo.addx"}),
+        json!({"cmd":"cloud.repo.add","protocol":"cmux.protocol/2"}),
+        json!({"cmd":"ping","note":"cloud.repo.add"}),
+    ] {
+        assert!(!FsGate.admit(&peer, &value.to_string()));
+    }
 }

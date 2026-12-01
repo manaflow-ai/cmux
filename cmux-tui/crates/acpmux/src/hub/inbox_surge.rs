@@ -259,7 +259,7 @@ impl Hub {
         from: String,
     ) -> Result<Value, RpcError> {
         if super::super::queue::closing(session) {
-            return Err(super::super::queue::closing_error());
+            return Err(super::super::queue::closed_error(session));
         }
         let now = now_ms();
         let period =
@@ -316,6 +316,7 @@ impl Hub {
             // A surge hold is the inbox's own pacing: it stands whether or not the message waited.
             waited: false,
             gather: false,
+            supersede: None,
             watch_due: false,
             at: now,
             within: None,
@@ -339,6 +340,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "inbox_surge_tests.rs"]
 mod tests;
