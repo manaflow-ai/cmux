@@ -105,7 +105,7 @@ struct AppMainThreadStallBudgetTests {
             try #require((probe.max() ?? 0) >= Self.probeMs * 0.9, "the watchdog missed a \(Int(Self.probeMs)) ms block: \(probe)")
 
             var results: [(String, [Double], Double, Double)] = []
-            func flow(_ name: String, _ body: () throws -> Void) rethrows {
+            @MainActor func flow(_ name: String, _ body: @MainActor () throws -> Void) rethrows {
                 let factor = Self.contention()
                 _ = stalls.take()
                 try body()
