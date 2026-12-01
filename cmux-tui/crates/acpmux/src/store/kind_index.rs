@@ -1002,8 +1002,6 @@ impl LocalStore {
             window.seek(SeekFrom::Start(window.start.saturating_add(at)))?;
             line.resize(len, 0);
             window.read_exact(&mut line)?;
-            #[cfg(test)]
-            COPY_BYTES.with(|n| n.set(n.get() + line.len() as u64));
             if !scan.line(path, &line, visit)? {
                 return Ok(false);
             }
