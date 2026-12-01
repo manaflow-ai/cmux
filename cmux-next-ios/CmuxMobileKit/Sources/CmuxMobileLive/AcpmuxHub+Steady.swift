@@ -179,7 +179,7 @@ extension AcpmuxHub {
     nonisolated static func unreachableCopy(_ error: AcpmuxConnection.RPCError) -> String {
         error.reason == "session_unreachable"
             ? "This chat's machine isn't connected right now. It loads when that machine is back."
-            : "Your Mac couldn't find this chat just now. Trying again shortly."
+            : "Your Mac couldn't find this chat just now. It will try again shortly."
     }
 
     /// The Mac could not resolve `sessionID`: it is not asked for again until its backoff ends.
