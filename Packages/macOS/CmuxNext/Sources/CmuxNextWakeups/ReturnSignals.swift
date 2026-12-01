@@ -16,7 +16,8 @@ public enum ReturnSignal: Sendable, Equatable {
 
 /// All return signals as one stream. Each caller iterates its own
 /// stream inside a task it owns; cancelling that task ends the observation.
-public enum ReturnSignals {
+public struct ReturnSignals {
+    public init() {}
     @MainActor
     public static func stream() -> AsyncStream<ReturnSignal> {
         AsyncStream { continuation in
