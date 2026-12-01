@@ -404,14 +404,18 @@ export function reportHostGlass(
     // Every surface that would have App glass under it, and those over another: found before any is
     // reported or held, so one mounting over Session Info is on the page's glass in its first frame
     // and the two glasses never paint together.
+    // All boxes are read here, before the loop below writes any marker: a write between two reads
+    // made each read after it lay the page out again, every frame while a surface moved.
+    const read = new Map<Element, HostGlassSurface | undefined>();
     const boxes = new Map<Element, HostGlassSurface>();
     if (applies)
       for (const [element, id] of ids) {
         if (!element.isConnected || !element.hasAttribute(HOST_GLASS_ATTRIBUTE)) continue;
         if (element.hasAttribute(HOST_GLASS_ENDING_ATTRIBUTE) || pageDrawsHover(element)) continue;
-        if (fellBack(element) || keepsPageGlass(element)) continue;
+        if (fellBack(element)) continue;
         const box = hostGlassSurface(element, id);
-        if (box) boxes.set(element, box);
+        read.set(element, box);
+        if (box && !keepsPageGlass(element)) boxes.set(element, box);
       }
     stacked = stackedHostGlass([...boxes].map(([element, box]) => ({ element, box })));
     for (const [element, id] of ids) {
@@ -434,7 +438,8 @@ export function reportHostGlass(
         continue;
       }
       // A fallen-back surface is not reported: no App glass under the page's own.
-      const surface = applies && !fellBack(element) ? hostGlassSurface(element, id) : undefined;
+      const surface =
+        applies && !fellBack(element) ? (read.has(element) ? read.get(element) : hostGlassSurface(element, id)) : undefined;
       if (surface && surfaces.length >= HOST_GLASS_MAX) {
         // Past what one report carries: the page's glass at once, never content on no glass.
         firstShown.delete(element);
