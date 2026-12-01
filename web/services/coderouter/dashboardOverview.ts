@@ -16,15 +16,15 @@ import { listTeamMachines } from "@/services/coderouter/teamMachines";
 import { loadCoderouterTeamMetrics } from "@/services/coderouter/teamMetrics";
 import { loadCoderouterTeamMachineMetrics } from "@/services/coderouter/vmMetrics";
 import { teamMachineUsage } from "@/services/coderouter/vmUsageContract";
-import { hostedModelPoolCutoverReadyForTeam } from "@/services/modelPool/cutover";
-import { createHostedModelPoolClient, HostedModelPoolError, HostedModelPoolUnreachableError } from "@/services/modelPool/hostedClient";
-import type { ModelPoolAccount } from "@/services/modelPool/types";
+import { hostedSubrouterCutoverReadyForTeam } from "@/services/subrouter/cutover";
+import { createHostedSubrouterClient, HostedSubrouterError, HostedSubrouterUnreachableError } from "@/services/subrouter/hostedClient";
+import type { SubrouterAccount } from "@/services/subrouter/types";
 import { withPrioritySpan } from "@/services/telemetry";
 import {
-  isModelPoolAuthorizationError,
-  ModelPoolAuthorizationUnavailableError,
-  verifyModelPoolRequest,
-  withModelPoolAuthorizationDeadline,
+  isSubrouterAuthorizationError,
+  SubrouterAuthorizationUnavailableError,
+  verifySubrouterRequest,
+  withSubrouterAuthorizationDeadline,
 } from "@/services/vms/auth";
 
 const SERVICE = "cmux-coderouter-dashboard";
@@ -108,8 +108,8 @@ async function resolveCoderouterAuthorization(
   requestedTeamId: string | undefined,
 ): Promise<CoderouterAuthorizationResult> {
   try {
-    const authenticated = await withModelPoolAuthorizationDeadline(async (signal) => {
-      const user = await verifyModelPoolRequest(request, signal, {
+    const authenticated = await withSubrouterAuthorizationDeadline(async (signal) => {
+      const user = await verifySubrouterRequest(request, signal, {
         allowCookie: true,
         listAllTeams: true,
       });
@@ -123,7 +123,7 @@ async function resolveCoderouterAuthorization(
           }),
           { "cmux.auth.flow": "coderouter_dashboard" },
         ).catch(() => {
-          throw new ModelPoolAuthorizationUnavailableError("Stack session refresh unavailable");
+          throw new SubrouterAuthorizationUnavailableError("Stack session refresh unavailable");
         }),
       ]);
       return { user, authorized, accessToken: authJson?.accessToken ?? null };
@@ -153,7 +153,7 @@ async function resolveCoderouterAuthorization(
       },
     };
   } catch (error) {
-    if (!isModelPoolAuthorizationError(error)) throw error;
+    if (!isSubrouterAuthorizationError(error)) throw error;
     return { kind: "unavailable" };
   }
 }
@@ -180,10 +180,10 @@ async function loadSharedAccounts(
   accessToken: string,
 ): Promise<SharedAccountsState> {
   try {
-    if (!await hostedModelPoolCutoverReadyForTeam(team.id)) {
+    if (!await hostedSubrouterCutoverReadyForTeam(team.id)) {
       return { kind: "migrationPending" };
     }
-    const client = createHostedModelPoolClient();
+    const client = createHostedSubrouterClient();
     if (!client.tenantControlConfigured) return { kind: "notConfigured" };
     const tenant = await client.exchangeTeam(accessToken, {
       teamId: team.id,
@@ -201,17 +201,17 @@ async function loadSharedAccounts(
 
 /** An unreachable hosted service is its own state; any other failure is a load error. */
 export function sharedAccountsFailureState(error: unknown): SharedAccountsState {
-  return error instanceof HostedModelPoolUnreachableError ? { kind: "unavailable" } : { kind: "error" };
+  return error instanceof HostedSubrouterUnreachableError ? { kind: "unavailable" } : { kind: "error" };
 }
 
 /** What a failed account source logs: the error class and HTTP status, never its message. */
 function failureFields(error: unknown): { readonly errorType: string; readonly status?: number } {
   const errorType = error instanceof Error ? error.name : typeof error;
-  return error instanceof HostedModelPoolError ? { errorType, status: error.status } : { errorType };
+  return error instanceof HostedSubrouterError ? { errorType, status: error.status } : { errorType };
 }
 
 /** The hosted response may carry more than the row shows; forward only that. */
-function publicSharedAccount(account: ModelPoolAccount): ModelPoolAccount {
+function publicSharedAccount(account: SubrouterAccount): SubrouterAccount {
   return {
     id: account.id,
     kind: account.kind,

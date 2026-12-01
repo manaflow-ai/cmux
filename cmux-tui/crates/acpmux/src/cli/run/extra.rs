@@ -2056,7 +2056,7 @@ use text::{
     config_text_without_tokens, place_session, print_lifecycle_report, print_start_modes, web_line,
 };
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "extra_tests.rs"]
 mod tests;
 

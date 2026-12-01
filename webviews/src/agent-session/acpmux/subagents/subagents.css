@@ -2073,13 +2073,6 @@ button.cv-subagent > :last-child {
     transition: none;
   }
 }
-/* The kept band with nothing running (PaneComposer.tsx, App.tsx `hatBandKept`): its height only, no pill,
-   so the composer's line runs whole under it. */
-.acpmux-tray-pull[data-empty] + .acpmux-composer {
-  --acpmux-tray-pull-control-width: 0px;
-  --acpmux-tray-pull-gap-pad: 0px;
-  --acpmux-tray-pull-gap-digits: 0;
-}
 .acpmux-tray-pull[data-mark] + .acpmux-composer {
   --acpmux-tray-pull-gap-pad: var(--ds-space-1);
 }

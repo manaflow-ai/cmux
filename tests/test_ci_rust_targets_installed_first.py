@@ -106,8 +106,7 @@ class RustTargetsInstalledFirst(unittest.TestCase):
         (run 43180668014). ensure_rust_toolchain reads the local list first and retries."""
         offenders = []
         for name in tracked_scripts():
-            # install-rust-ci.sh runs in nightly-next-one's "Install compilation dependencies" (run 46427683224).
-            if not name.startswith(NIGHTLY_STEPS) and name != "scripts/install-rust-ci.sh":
+            if not name.startswith(NIGHTLY_STEPS):
                 continue
             text = (ROOT / name).read_text(encoding="utf-8")
             offenders += [f"{name}:{line}" for line in direct_toolchain_installs(text)]

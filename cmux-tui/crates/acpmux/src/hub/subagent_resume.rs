@@ -580,6 +580,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "subagent_resume_tests.rs"]
 mod tests;

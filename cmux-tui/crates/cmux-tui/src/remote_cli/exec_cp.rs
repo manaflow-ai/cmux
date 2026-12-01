@@ -653,8 +653,6 @@ async fn stream_process(
                     ProcessEvent::Exit { code, signal, .. } => {
                         return final_status(exit_status_code(*code, *signal), lost);
                     }
-                    // An event a newer server added: this client skips it.
-                    ProcessEvent::Unknown => Ok(()),
                 };
                 if let Err(error) = written {
                     if error
@@ -758,8 +756,6 @@ pub(super) async fn run_remote(
                     String::from_utf8_lossy(&stderr).into(),
                 ));
             }
-            // An event a newer server added: this client skips it.
-            ProcessEvent::Unknown => {}
         }
     }
 }

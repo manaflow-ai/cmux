@@ -135,6 +135,6 @@ impl FaultCounts {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "cache_faults_tests.rs"]
 mod tests;

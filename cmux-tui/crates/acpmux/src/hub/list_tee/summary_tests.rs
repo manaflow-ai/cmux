@@ -43,7 +43,7 @@ async fn a_long_v1_summary_keeps_required_shapes_without_empty_extra() {
     assert!(extra.get("usageStats").is_none());
     assert!(extra.get("tools").is_none());
     assert!(row.peer_form.is_none());
-    assert_eq!(row.last_activity, session.read_meta(|m| m.updated_at));
+    assert_eq!(row.last_activity, session.meta().updated_at);
 }
 
 #[tokio::test]
@@ -221,24 +221,4 @@ async fn a_summary_keeps_the_chief_tags_its_readers_find_the_chief_by() {
     assert_eq!(extra["tags"]["cmux.chief"], "0a1b2c3d", "{extra}");
     assert_eq!(extra["tags"]["mux.parent"], "optchat-chief:0a1b2c3d");
     assert!(extra["tags"].get("lane").is_none());
-}
-
-#[tokio::test]
-async fn a_summary_counts_held_messages_so_pending_fetches_only_their_rows() {
-    let (hub, session) = fixture(false).await;
-    let row = summary_from_session(&hub, &session).unwrap();
-    let extra: Value = serde_json::from_str(row.extra.get()).unwrap();
-    // None held: no count, and `pending` leaves the row unfetched.
-    assert!(extra.get(HELD_COUNT).is_none(), "{extra}");
-    assert!(!crate::cli::list_read::held(&row));
-    session.held_messages.lock().unwrap().extend([
-        serde_json::json!({"from": "a", "text": "x".repeat(10_000)}),
-        serde_json::json!({"from": "b"}),
-    ]);
-    let row = summary_from_session(&hub, &session).unwrap();
-    row.validate().unwrap();
-    let extra: Value = serde_json::from_str(row.extra.get()).unwrap();
-    assert_eq!(extra[HELD_COUNT], 2, "{extra}");
-    assert!(extra.get("heldMessages").is_none(), "the summary carries the count, not the messages");
-    assert!(crate::cli::list_read::held(&row));
 }

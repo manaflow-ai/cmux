@@ -52,6 +52,6 @@ impl<R: AsyncBufRead + Unpin> LossyLines<R> {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "lossy_lines_tests.rs"]
 mod tests;

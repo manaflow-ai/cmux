@@ -147,17 +147,6 @@ CREATE UNIQUE INDEX cookies_unique_index ON cookies(host_key, top_frame_site_key
 """
 
 
-def _readable(fds, timeout=None):
-    """The FDS (fds or objects with fileno()) ready to read within TIMEOUT seconds (None: no limit), as
-    select.select's first list. Through poll(): select.select() refuses an fd at or above FD_SETSIZE (1024)."""
-    import select
-    poller = select.poll()
-    for f in fds:
-        poller.register(f, select.POLLIN)
-    got = {fd for fd, _ in poller.poll(None if timeout is None else min(max(0.0, timeout) * 1000, 2**31 - 1))}
-    return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
-
-
 class CannotRun(Exception):
     pass
 
@@ -1190,7 +1179,7 @@ def wait_for_marks(marks_fd: int | None, seconds: float) -> None:
         time.sleep(seconds)  # sleep-ok: the caller's poll tick when there is no mark pipe to wait on
         return
     try:
-        (_readable([marks_fd], seconds), [], [])
+        select.select([marks_fd], [], [], seconds)
     except (OSError, ValueError):
         time.sleep(seconds)  # sleep-ok: the caller's poll tick when the pipe cannot be selected
 

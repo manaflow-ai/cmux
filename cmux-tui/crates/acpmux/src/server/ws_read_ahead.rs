@@ -107,6 +107,6 @@ where
     }
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "ws_read_ahead_tests.rs"]
 mod tests;

@@ -326,19 +326,13 @@ cmux_ci() {
   "$ci" "$@"
 }
 
-# The Mac build's job, submitted once per tag and head (its id saved in $STATE/cmux-job). A saved job that
-# ended without a good build is set aside and submitted again: its terminal receipt says so when this tool's
-# wait read the end, else the fleet's own state does. A run stopped while the job still queued writes no
-# receipt, and the fleet cancels a job nobody reads for 8 h ("expired unread"); the next run resumed it,
-# waited on a job that had already ended, and reported BLOCKED (gcp-default-1121, 2026-11-30).
+# The Mac build's job, submitted once per tag and head (its id saved in $STATE/cmux-job).
 fleet_submit_mac() {
   if [[ -s "$STATE/cmux-job" ]]; then
     MAC_JOB="$(cat "$STATE/cmux-job")"
-    if { [[ -f "$STATE/cmux-terminal.json" ]] && grep -Eq '"state": *"(failed|cancelled)"' "$STATE/cmux-terminal.json"; } ||
-      { [[ ! -f "$STATE/cmux-terminal.json" ]] && fleet_job_ended "$MAC_JOB"; }; then
-      echo "==> Mac build: fleet job $MAC_JOB ended without a build; submitting it again"
+    if [[ -f "$STATE/cmux-terminal.json" ]] && grep -Eq '"state": *"(failed|cancelled)"' "$STATE/cmux-terminal.json"; then
       mv "$STATE/cmux-job" "$STATE/cmux-job.$MAC_JOB.failed"
-      [[ ! -f "$STATE/cmux-terminal.json" ]] || mv "$STATE/cmux-terminal.json" "$STATE/cmux-terminal.$MAC_JOB.json"
+      mv "$STATE/cmux-terminal.json" "$STATE/cmux-terminal.$MAC_JOB.json"
       MAC_JOB=""
     else
       echo "==> Mac build: resuming fleet job $MAC_JOB"
@@ -407,12 +401,6 @@ mac_promote() {
   else
     echo "==> Mac build: promote refused (--urgent); it keeps its place"
   fi
-}
-
-# The fleet job ended without a good build (its own state, as sim_step_ended reads a step's).
-fleet_job_ended() {
-  [[ -n "${1:-}" ]] || return 1
-  cmux_ci status "$1" 2>/dev/null | grep -Eq '"state": *"(failed|cancelled|timeout|timed_out)"'
 }
 
 # The simulator step's key for this head. The controller answers a key with the step it already

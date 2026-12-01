@@ -695,9 +695,6 @@ pub struct ScopeDescriptor {
 pub enum ScopeKind {
     Personal,
     Team,
-    /// A newer provider's scope kind: the scope still lists, labelled as shared.
-    #[serde(other)]
-    Unsupported,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -789,10 +786,6 @@ pub enum ActionFieldKind {
     Text,
     Email,
     Integer,
-    /// A newer provider's field kind: an action with one is not offered (like
-    /// [`ProviderActionTarget::Unsupported`]).
-    #[serde(other)]
-    Unsupported,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

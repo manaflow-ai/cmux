@@ -283,8 +283,8 @@ jobs:
           ref: ${{ github.sha }}
           sparse-checkout: scripts
 
-      # No Select Xcode, as sign: codesign is the OS's /usr/bin/codesign, and the hosted macos-26 image has no
-      # Xcode 27.2 (the pool pin, scripts/ci/xcode-pins.txt), so the step failed every run after #69770.
+      - name: Select Xcode
+        run: ./scripts/select-ci-xcode.sh
 
       # Before any secret: an owned Mac must be held whole (an ephemeral runner passes).
       - name: Claim the whole Mac for signing

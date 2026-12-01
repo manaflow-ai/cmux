@@ -1428,11 +1428,11 @@ mod sweep;
 #[cfg(test)]
 pub use cap::{MAX_SETTLED, MAX_SETTLED_RECEIPTS};
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "outbox_model_tests.rs"]
 mod model_tests;
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "outbox_tests.rs"]
 mod tests;
 

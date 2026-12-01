@@ -815,17 +815,6 @@ pub(crate) use engine_verbs::TOP_LEVEL_ENGINE_VERBS;
 /// one `--json` after the word, which only shapes a refusal. Any other leading option stays where it is, and the parser's
 /// refusal names the right form. `device` keeps its own handling
 /// (devices::device_args).
-/// The typed words as dispatch reads them: `help X` as `X --help`, acpmux's list spellings
-/// (`chat ls`, `agents ls`, `sessions`: chat_start.rs `list_spellings`), then a leading
-/// `--json` after its scope. The list spellings go before the hoist, which moves `--json` past
-/// the scope word they read.
-pub(crate) fn normalize_args(args: &mut Vec<String>) {
-    rewrite_help_word(args);
-    #[cfg(unix)]
-    chat_start::list_spellings(args);
-    hoist_leading_json(args);
-}
-
 pub(crate) fn hoist_leading_json(args: &mut Vec<String>) {
     let lead = args.iter().take_while(|word| matches!(word.as_str(), "--json" | "--jsonl")).count();
     let (Some(scope), Some(rest)) = (args.get(lead).cloned(), args.get(lead..)) else {

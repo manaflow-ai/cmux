@@ -292,8 +292,17 @@ pub(super) fn human(report: &Value, catalog: &AppControlMessages) -> String {
             let _ = writeln!(out, "{}", messages.long_tasks_unsupported);
         }
     }
-    layout_shift(&mut out, report, catalog);
-    renders(&mut out, report, catalog);
+    let _ = writeln!(
+        out,
+        "{}",
+        fill(
+            messages.layout_shift,
+            &[
+                ("sum", number(report, &["layout_shift", "sum"])),
+                ("count", number(report, &["layout_shift", "count"])),
+            ],
+        )
+    );
     let records = &report["records"];
     let _ = writeln!(out, "{}", messages.records);
     let mut any = false;
@@ -330,90 +339,6 @@ pub(super) fn human(report: &Value, catalog: &AppControlMessages) -> String {
         );
     }
     out
-}
-
-/// Layout shift: Chromium's score from its entries, or (WebKit) the page's per-frame sample with what moved.
-fn layout_shift(out: &mut String, report: &Value, catalog: &AppControlMessages) {
-    let messages = &catalog.chat_perf;
-    let shift = &report["layout_shift"];
-    if shift["source"].as_str() != Some("sampled") {
-        let _ = writeln!(
-            out,
-            "{}",
-            fill(
-                messages.layout_shift,
-                &[("sum", number(shift, &["sum"])), ("count", number(shift, &["count"]))],
-            )
-        );
-        return;
-    }
-    let _ = writeln!(
-        out,
-        "{}",
-        fill(
-            messages.layout_shift_sampled,
-            &[
-                ("count", number(shift, &["count"])),
-                ("frames", number(shift, &["frames"])),
-                ("max", number(shift, &["max_px"])),
-            ],
-        )
-    );
-    for row in shift["top"].as_array().into_iter().flatten().take(RENDER_LINES) {
-        let _ = writeln!(
-            out,
-            "{}",
-            fill(
-                messages.layout_shift_row,
-                &[
-                    ("what", number(row, &["what"])),
-                    ("count", number(row, &["count"])),
-                    ("max", number(row, &["max_px"])),
-                ],
-            )
-        );
-    }
-}
-
-/// The most components the summary prints; `--json` has the page's top 20.
-const RENDER_LINES: usize = 10;
-
-/// React's commits in the window and the most re-rendered components (webviews renderCounts.ts).
-fn renders(out: &mut String, report: &Value, catalog: &AppControlMessages) {
-    let messages = &catalog.chat_perf;
-    let renders = &report["renders"];
-    if !renders.is_object() {
-        let _ = writeln!(out, "{}", messages.renders_unsupported);
-        return;
-    }
-    let _ = writeln!(
-        out,
-        "{}",
-        fill(
-            messages.renders,
-            &[
-                ("commits", number(renders, &["commits"])),
-                ("renders", number(renders, &["renders"])),
-                ("mounts", number(renders, &["mounts"])),
-            ],
-        )
-    );
-    for row in renders["top"].as_array().into_iter().flatten().take(RENDER_LINES) {
-        let all = row["renders"].as_u64().unwrap_or(0);
-        let mounts = row["mounts"].as_u64().unwrap_or(0);
-        let _ = writeln!(
-            out,
-            "{}",
-            fill(
-                messages.render_row,
-                &[
-                    ("component", number(row, &["component"])),
-                    ("rerenders", all.saturating_sub(mounts).to_string()),
-                    ("mounts", mounts.to_string()),
-                ],
-            )
-        );
-    }
 }
 
 /// The most call sites and animations the summary prints per kind; `--json` has the page's full list.

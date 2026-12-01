@@ -103,7 +103,7 @@ pub async fn run(args: GhWriteArgs, json_out: bool) -> Result<()> {
     }
     let _ = std::io::stdout().flush();
     if code != 0 {
-        crate::cli::errors::exit_code(i32::try_from(code).unwrap_or(1));
+        std::process::exit(i32::try_from(code).unwrap_or(1).clamp(1, 255));
     }
     Ok(())
 }

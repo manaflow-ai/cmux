@@ -13,7 +13,7 @@ requirements (migrations wired into deploy, CI/CD, deploy-on-push) plus
 operational cost.
 
 DO wins on boring: the team already runs a Workers + DO service in production
-(an account gateway), so the account, tooling, billing, dashboards, and
+(the regatta subrouter), so the account, tooling, billing, dashboards, and
 failure modes are all known quantities, while RivetKit would introduce a new
 runtime platform (Rivet Cloud or self-hosted runners) to operate for one small
 service. The hard requirements are first-class with wrangler: one GitHub

@@ -68,6 +68,6 @@ fn held_hit(doc: &Doc, matched: Matched, needle: &Needle) -> Option<Hit> {
     })
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "text_held_tests.rs"]
 mod tests;

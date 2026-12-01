@@ -52,17 +52,6 @@ SWITCH = "switch"
 SWITCH_WINDOW_S = 10
 
 
-def _readable(fds, timeout=None):
-    """The FDS (fds or objects with fileno()) ready to read within TIMEOUT seconds (None: no limit), as
-    select.select's first list. Through poll(): select.select() refuses an fd at or above FD_SETSIZE (1024)."""
-    import select
-    poller = select.poll()
-    for f in fds:
-        poller.register(f, select.POLLIN)
-    got = {fd for fd, _ in poller.poll(None if timeout is None else min(max(0.0, timeout) * 1000, 2**31 - 1))}
-    return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
-
-
 def sh(cmd, check=True):
     return subprocess.run(cmd, shell=True, check=check, capture_output=True, text=True)
 
@@ -212,7 +201,7 @@ def readline(lines, deadline):
         left = deadline - time.time()
         if left <= 0:
             return None
-        r, _, _ = (_readable([lines], left), [], [])
+        r, _, _ = select.select([lines], [], [], left)
         if r:
             lines.fill()
 
@@ -433,7 +422,7 @@ def attempt(args, n, drop_s=None):
                 drop_restored = True
             r = [s for s in streams if s.ready()]
             if not r:
-                r, _, _ = (_readable(list(streams), 0.05), [], [])
+                r, _, _ = select.select(list(streams), [], [], 0.05)
                 for s in r:
                     s.fill()
             for s in r:

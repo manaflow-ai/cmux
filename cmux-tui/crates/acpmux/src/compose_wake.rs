@@ -170,6 +170,6 @@ pub fn status() -> Value {
     shared().json(now_ms())
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "compose_wake_tests.rs"]
 mod tests;

@@ -80,31 +80,11 @@ public struct BlockingDetector: Sendable {
         #endif
     }
 
-    /// The bridge ops that took over 1 ms on the main thread (``bridgeCall(_:_:)``, RFD 0226), most
-    /// main-thread time first.
-    public var bridgeCalls: [BridgeMainCall] {
-        #if (DEBUG || CMUX_BLOCKING_CHECKS) && canImport(Darwin)
-        table.bridge.calls
-        #else
-        []
-        #endif
-    }
-
-    /// Slow main-thread bridge calls not recorded under their op: the table already held 256 ops.
-    public var bridgeOverflow: Int {
-        #if (DEBUG || CMUX_BLOCKING_CHECKS) && canImport(Darwin)
-        table.bridge.overflow
-        #else
-        0
-        #endif
-    }
-
     /// Zeroes every site's count (between sweep steps); the sites stay known, so a site that blocks again
     /// is counted, not sent to the sink again.
     public func resetCounts() {
         #if (DEBUG || CMUX_BLOCKING_CHECKS) && canImport(Darwin)
         table.resetCounts()
-        table.bridge.resetCounts()
         #endif
     }
 }

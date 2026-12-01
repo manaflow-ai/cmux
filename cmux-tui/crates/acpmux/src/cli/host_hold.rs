@@ -215,6 +215,6 @@ fn change(
     Ok(())
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "host_hold_tests.rs"]
 mod tests;

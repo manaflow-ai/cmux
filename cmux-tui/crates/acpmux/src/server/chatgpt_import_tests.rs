@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_server)]
 //! `_acpmux/connections/chatgpt.import` through the actual daemon dispatcher: refused until the
 //! daemon's environment sets `ACPMUX_CI_CHATGPT_IMPORT=1`, refused on the web listener (where the
 //! remote relay arrives) even with it set, and on the local socket it stores a `chatgpt-plan`

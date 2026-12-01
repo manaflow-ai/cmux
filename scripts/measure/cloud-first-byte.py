@@ -45,17 +45,6 @@ from typing import Sequence
 REPORT_MARK = "CLOUD-FIRST-BYTE "
 
 
-def _readable(fds, timeout=None):
-    """The FDS (fds or objects with fileno()) ready to read within TIMEOUT seconds (None: no limit), as
-    select.select's first list. Through poll(): select.select() refuses an fd at or above FD_SETSIZE (1024)."""
-    import select
-    poller = select.poll()
-    for f in fds:
-        poller.register(f, select.POLLIN)
-    got = {fd for fd, _ in poller.poll(None if timeout is None else min(max(0.0, timeout) * 1000, 2**31 - 1))}
-    return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
-
-
 @dataclass
 class Sample:
     index: int
@@ -124,7 +113,7 @@ def run_sample(index: int, chat_argv: Sequence[str], git_argv: Sequence[str], ti
             remaining = deadline - time.perf_counter()
             if remaining <= 0:
                 raise subprocess.TimeoutExpired(chat_argv, timeout_s)
-            readable, _, _ = (_readable([chat.stdout], min(0.05, remaining)), [], [])
+            readable, _, _ = select.select([chat.stdout], [], [], min(0.05, remaining))
             if not readable:
                 continue
             chunk = os.read(chat.stdout.fileno(), 65536)

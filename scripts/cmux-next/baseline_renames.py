@@ -34,12 +34,6 @@ MOVED_BASELINE_PATHS = {
     # huge-split-acpmux-hub moved turns.rs's run_prompt (1 spawn) into turns/run_prompt.rs; turns.rs has none left.
     "cmux-tui/crates/acpmux/src/hub/turns/run_prompt.rs":
         "cmux-tui/crates/acpmux/src/hub/turns.rs",
-    # huge-split-hub-carrier moved HubCarrier's dial path (1 spawn) into hub_carrier_dial.rs and its relay
-    # serving (1 spawn) into hub_carrier_serving.rs; hub_carrier.rs has none left.
-    "cmux-tui/crates/acpmux/src/hub_carrier_dial.rs":
-        "cmux-tui/crates/acpmux/src/hub_carrier.rs",
-    "cmux-tui/crates/acpmux/src/hub_carrier_serving.rs":
-        "cmux-tui/crates/acpmux/src/hub_carrier.rs",
     # huge-split-acpmux-hub moved turns.rs's pdf attachments root into turns/prompt_blocks.rs.
     "cmux-tui/crates/acpmux/src/hub/turns/prompt_blocks.rs":
         "cmux-tui/crates/acpmux/src/hub/turns.rs",

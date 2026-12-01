@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_hub)]
 //! The inbox's pure parts (`inbox.rs`): threads, what it takes, what wakes a chat, the notice.
 
 use super::*;

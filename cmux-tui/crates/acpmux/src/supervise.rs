@@ -203,6 +203,6 @@ pub(crate) async fn passed(point: &str, text: &str, passes: usize, within: Durat
     true
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "supervise_tests.rs"]
 mod tests;

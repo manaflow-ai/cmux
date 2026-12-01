@@ -470,6 +470,6 @@ pub fn main() -> anyhow::Result<()> {
     Err(crate::platform::unsupported("background tasks"))
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "bg_run_tests.rs"]
 mod tests;

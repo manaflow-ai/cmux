@@ -808,6 +808,6 @@ fn is_thin_prompt(prompt: &str) -> bool {
         })
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "titles_tests.rs"]
 mod tests;

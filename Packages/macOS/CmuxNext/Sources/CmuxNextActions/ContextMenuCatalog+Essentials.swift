@@ -26,7 +26,7 @@ nonisolated enum ContextMenuEssentials {
 
     /// A choices row that always ends with this action, so its submenu shows with no choices
     /// too: Move to Group lists the groups, then New Group.
-    static let choiceTrailers: [ActionID: ActionID] = ["moveWorkspaceToGroup": "workspace.moveToNewGroup", "tabGroup.addTab": "tabGroup.create"]
+    static let choiceTrailers: [ActionID: ActionID] = ["moveWorkspaceToGroup": "workspace.moveToNewGroup"]
 
     /// Top-level rows of which a menu shows one for its target: the App hides the other
     /// (`ActionTargetVisibility.showOne`). Mark Workspace as Read shows on a row with an unread dot,
@@ -67,7 +67,7 @@ nonisolated enum ContextMenuEssentials {
         // 2026-10-23: keep the obviously useful rows), then Copy ▸ and More. Moves, Rename and
         // Restart remain in More; specialist commands stay in the palette. Target-aware filtering
         // still hides page-only rows for terminal tabs.
-        .tab: Rows(top: [.action("newTab.toRight"), .action("tabGroup.create"), .choices("tabGroup.addTab"), .action("tabGroup.removeTab"),
+        .tab: Rows(top: [.action("newTab.toRight"), .action("tabGroup.create"), .action("tabGroup.addTab"), .action("tabGroup.removeTab"),
                          .separator,
                          .action("reloadTab"), .action("duplicateTab"),
                          .action("palette.toggleTabPin"), .action("toggleTabAudioMute"),

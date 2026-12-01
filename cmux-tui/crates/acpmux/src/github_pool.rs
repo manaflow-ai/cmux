@@ -643,6 +643,6 @@ pub fn parse_reading(body: &[u8], now_ms: u64) -> Option<Readings> {
     })
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "github_pool_tests.rs"]
 mod tests;

@@ -29,17 +29,6 @@ NIGHTLY_HOST_SESSION = "cmux-app-nightly"
 OMNIBAR = "cmux.browserPopup.omnibar"
 
 
-def _readable(fds, timeout=None):
-    """The FDS (fds or objects with fileno()) ready to read within TIMEOUT seconds (None: no limit), as
-    select.select's first list. Through poll(): select.select() refuses an fd at or above FD_SETSIZE (1024)."""
-    import select
-    poller = select.poll()
-    for f in fds:
-        poller.register(f, select.POLLIN)
-    got = {fd for fd, _ in poller.poll(None if timeout is None else min(max(0.0, timeout) * 1000, 2**31 - 1))}
-    return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
-
-
 class ProbeError(RuntimeError):
     pass
 
@@ -149,7 +138,7 @@ class ComputerUse:
     def drain_stderr(self):
         # A dead child cannot keep producing. Bound cleanup even if a descendant holds its pipe.
         for _ in range(16):
-            if not self.stderr_open or not (_readable([self.process.stderr], 0), [], [])[0]:
+            if not self.stderr_open or not select.select([self.process.stderr], [], [], 0)[0]:
                 break
             self.read_stderr()
 
@@ -192,7 +181,7 @@ class ComputerUse:
             streams = [self.process.stdout]
             if self.stderr_open:
                 streams.append(self.process.stderr)
-            ready = (_readable(streams, max(0, remaining)), [], [])[0]
+            ready = select.select(streams, [], [], max(0, remaining))[0]
             if remaining <= 0 or not ready:
                 raise ProbeError("Computer Use response exceeded 60 seconds")
             if self.process.stderr in ready:

@@ -427,5 +427,5 @@ fn lower_first(s: &str) -> String {
     chars.next().map(|c| c.to_lowercase().chain(chars).collect()).unwrap_or_default()
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 mod tests;

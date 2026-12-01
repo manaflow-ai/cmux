@@ -777,14 +777,14 @@ fn admission_waiting_text(params: Option<&Value>) -> Option<String> {
     Some(format!("acpmux: {warning}"))
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "client_closed_tests.rs"]
 mod closed_tests;
 
-#[cfg(all(test, acpmux_tests_rest, unix))]
+#[cfg(all(test, unix))]
 #[path = "client_cancel_tests.rs"]
 mod cancel_tests;
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "client_lineage_tests.rs"]
 mod lineage_tests;

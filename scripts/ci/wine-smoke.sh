@@ -2,7 +2,7 @@
 # Run the Linux-built Windows binaries (scripts/ci/windows-gnu-cross-build.sh) under Wine on Linux.
 #
 # The checks are the Windows runner's own (cmux-tui-build-package.yml build-windows): the same
-# smoke scripts, run by a Windows CPython 3.15.2 under Wine against the same .exe files, so a
+# smoke scripts, run by a Windows CPython 3.12.10 under Wine against the same .exe files, so a
 # Windows API the daemon calls goes through Wine's implementation of it. What Wine cannot stand in
 # for (AF_UNIX sockets, so the daemon smokes; ConPTY resize; PowerShell; the install-key handoff) stays on the Windows runner; see
 # docs/windows-wine-smoke.md for the list and why.
@@ -18,9 +18,9 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 ci_timeout="$repo_root/scripts/ci/timeout.sh"
 root="${WINE_SMOKE_DIR:-${RUNNER_TEMP:-$HOME/.cache}/cmux-wine-smoke}"
 export WINEPREFIX="$root/prefix" WINEDEBUG="${WINEDEBUG:--all}" WINEDLLOVERRIDES="${WINEDLLOVERRIDES:-mscoree,mshtml=}"
-# The Windows runner's Python (actions/setup-python 3.15.2); the embeddable zip is the same build.
-py_url="https://www.python.org/ftp/python/3.15.2/python-3.15.2-embed-amd64.zip"
-py_sha="d012f3aa29cf07436dae8aea1fec0fd195c2612a0b059b1f915ae0afb9ad1f62"
+# The Windows runner's Python (actions/setup-python 3.12.10); the embeddable zip is the same build.
+py_url="https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip"
+py_sha="4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3"
 pydir="$root/python"
 step_timeout="${WINE_SMOKE_STEP_TIMEOUT:-120}"
 
@@ -37,7 +37,7 @@ setup() {
     # pywinpty: the wheel requirements-windows-conpty.txt pins, by its hash.
     local whl_sha whl_url
     whl_sha="$(sed -n 's/.*--hash=sha256:\([0-9a-f]\{64\}\).*/\1/p' "$repo_root/cmux-tui/scripts/requirements-windows-conpty.txt" | head -1)"
-    whl_url="$(curl -fsSL --max-time 60 https://pypi.org/pypi/pywinpty/3.1.2/json \
+    whl_url="$(curl -fsSL --max-time 60 https://pypi.org/pypi/pywinpty/3.0.5/json \
       | python3 -I -c 'import json,sys; h=sys.argv[1]; print(next(u["url"] for u in json.load(sys.stdin)["urls"] if u["digests"]["sha256"]==h))' "$whl_sha")"
     fetch "$whl_url" "$whl_sha" "$root/dl/pywinpty.whl"
     rm -rf "$pydir"; mkdir -p "$pydir"

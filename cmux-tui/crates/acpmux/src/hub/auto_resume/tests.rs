@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_hub)]
 use super::*;
 
 struct FailingPromptStopStore {

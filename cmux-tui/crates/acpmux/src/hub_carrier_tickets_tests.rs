@@ -95,54 +95,15 @@ async fn dials_that_arrive_together_share_one_ask() {
     assert_eq!(platform.asks.load(Ordering::SeqCst), 1);
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn a_refusal_is_never_kept() {
     let platform = Minting::new(300);
     let cache = TicketCache::new(platform.clone());
     *platform.refusing.lock().unwrap() = true;
     assert!(cache.connect("A").await.is_err());
-    tokio::time::advance(super::REFUSAL_HOLD_FIRST).await;
     assert!(cache.connect("A").await.is_err());
     *platform.refusing.lock().unwrap() = false;
-    tokio::time::advance(super::REFUSAL_HOLD_FIRST * 2).await;
     assert_eq!(cache.connect("A").await.unwrap().ticket, "t3");
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_refusal_holds_that_machines_asks_doubling_and_a_ticket_ends_the_hold() {
-    let platform = Minting::new(300);
-    let cache = TicketCache::new(platform.clone());
-    *platform.refusing.lock().unwrap() = true;
-    // A dial loop and relay re-authentications in a hot loop: one ask, the rest answered held.
-    for _ in 0..200 {
-        assert_eq!(cache.connect("A").await.unwrap_err(), "machine.not_found");
-        assert!(cache.fresh("A").await.is_err());
-    }
-    assert_eq!(platform.asks.load(Ordering::SeqCst), 1);
-    assert_eq!(cache.stats().held, 399);
-    // Another machine is asked on its own.
-    assert!(cache.connect("B").await.is_err());
-    assert_eq!(platform.asks.load(Ordering::SeqCst), 2);
-    // The hold doubles: 1 s, 2 s, 4 s ... up to the cap, so a minute of refusals is a handful of asks.
-    let mut asked = 1;
-    let mut at = Duration::ZERO;
-    while at < Duration::from_secs(60) {
-        tokio::time::advance(Duration::from_millis(250)).await;
-        at += Duration::from_millis(250);
-        let _ = cache.connect("A").await;
-        asked = platform.asks.load(Ordering::SeqCst) - 1;
-    }
-    assert!((5..=9).contains(&asked), "{asked} asks in a minute of refusals");
-    // The platform answers again: within one hold the next dial has a ticket, and no hold stays.
-    *platform.refusing.lock().unwrap() = false;
-    tokio::time::advance(super::REFUSAL_HOLD_MAX).await;
-    assert!(cache.connect("A").await.is_ok());
-    *platform.refusing.lock().unwrap() = true;
-    assert!(cache.fresh("A").await.is_err());
-    tokio::time::advance(super::REFUSAL_HOLD_FIRST).await;
-    let before = platform.asks.load(Ordering::SeqCst);
-    let _ = cache.fresh("A").await;
-    assert_eq!(platform.asks.load(Ordering::SeqCst), before + 1, "the hold starts over at 1 s");
 }
 
 #[tokio::test]
@@ -276,50 +237,4 @@ async fn a_pre_mint_names_its_machines() {
         .collect();
     cache.name_peers(&answers);
     assert_eq!(cache.named("cmux16").as_deref(), Some("K16"));
-}
-
-#[tokio::test(start_paused = true)]
-async fn the_platforms_own_refusal_holds_every_machines_asks() {
-    struct Down(AtomicU64);
-    #[async_trait]
-    impl Tickets for Down {
-        async fn register(&self) -> Result<CarrierAnswer, String> {
-            Err("no register here".into())
-        }
-        async fn connect(&self, peer: &str) -> Result<CarrierAnswer, String> {
-            let n = self.0.fetch_add(1, Ordering::SeqCst);
-            if n < 3 {
-                return Err("the hub answered 503 mesh.authority_unavailable".into());
-            }
-            Ok(ticket(peer, n, 300))
-        }
-    }
-    let platform = Arc::new(Down(AtomicU64::new(0)));
-    let cache = TicketCache::new(platform.clone());
-    // Sixty machines dialed at once while the platform answers 503: one ask, not sixty.
-    for peer in 0..60 {
-        let why = cache.connect(&format!("P{peer}")).await.unwrap_err();
-        assert_eq!(why, "the hub answered 503 mesh.authority_unavailable");
-    }
-    assert_eq!(platform.0.load(Ordering::SeqCst), 1);
-    tokio::time::advance(super::REFUSAL_HOLD_FIRST).await;
-    assert!(cache.connect("P1").await.is_err());
-    tokio::time::advance(super::REFUSAL_HOLD_FIRST * 2).await;
-    assert!(cache.connect("P2").await.is_err());
-    tokio::time::advance(super::REFUSAL_HOLD_FIRST * 4).await;
-    // It answers again: the next ask has a ticket and the hold is gone for every machine.
-    assert!(cache.connect("P3").await.is_ok());
-    assert!(cache.connect("P4").await.is_ok());
-    assert_eq!(platform.0.load(Ordering::SeqCst), 5);
-}
-
-#[test]
-fn only_the_platforms_own_refusals_hold_every_machine() {
-    use super::hub_wide;
-    assert!(hub_wide("the hub answered 503 mesh.authority_unavailable"));
-    assert!(hub_wide("the hub answered 429 mesh.rate_limited"));
-    assert!(hub_wide("the hub: error sending request"));
-    assert!(!hub_wide("the hub answered 404 machine.not_found"));
-    assert!(!hub_wide("the hub answered 403 mesh.forbidden"));
-    assert!(!hub_wide("machine.not_found"));
 }

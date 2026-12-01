@@ -460,6 +460,6 @@ pub async fn main(
     Ok(())
 }
 
-#[cfg(all(test, acpmux_tests_rest, unix))]
+#[cfg(all(test, unix))]
 #[path = "exec_conformance_tests.rs"]
 mod tests;

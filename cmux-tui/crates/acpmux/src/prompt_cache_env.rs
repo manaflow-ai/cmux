@@ -159,6 +159,6 @@ fn names_capability(value: &str, cap: &str) -> bool {
     })
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "prompt_cache_env_tests.rs"]
 mod tests;

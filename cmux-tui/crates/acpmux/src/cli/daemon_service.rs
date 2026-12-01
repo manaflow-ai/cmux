@@ -920,6 +920,6 @@ pub(crate) fn run(action: ServiceAction, json_out: bool) -> Result<()> {
     Ok(())
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "daemon_service_tests.rs"]
 mod tests;

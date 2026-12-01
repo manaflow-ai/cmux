@@ -1,21 +1,9 @@
 #!/usr/bin/env bash
 # Job-private Go for libtailscale: the host's go
-# when it is at least cmux-tailnet's go-version, else the pinned
+# with GOTOOLCHAIN=auto (Go 1.21 or later) when it has one, else the pinned
 # release, checksummed, in the step's own .build. Go's module and build caches
 # also stay in .build, and toolchain downloads go only through the default
 # proxy with the checksum database on: nothing is installed on the host.
-
-# tailnet_go_at_least HAVE WANT: whether Go version HAVE (1.27 or 1.27.1) is at least WANT. Builtins only.
-tailnet_go_at_least() {
-  local IFS=. i
-  local -a h=($1) w=($2)
-  for i in 0 1 2; do
-    if ((${h[i]:-0} > ${w[i]:-0})); then return 0; fi
-    if ((${h[i]:-0} < ${w[i]:-0})); then return 1; fi
-  done
-  return 0
-}
-
 ensure_tailnet_go() {
   local root=${1:?checkout root}
   # GOFLAGS drops any host flags; -modcacherw keeps the modules Go fetches removable. Go writes
@@ -33,15 +21,9 @@ ensure_tailnet_go() {
   read -r want <"$here/../../cmux-tui/crates/cmux-tailnet/go-version" || true
   [[ -n "$want" ]] || { echo "error: no Go version in cmux-tui/crates/cmux-tailnet/go-version" >&2; return 3; }
   local os arch sum dir="$root/.build/go-$want" tmp
-  # The host's go serves only when it is at least $want, so GOTOOLCHAIN=auto never switches: a switch writes
-  # golang.org/toolchain into .build/go-path read-only, and on a reused self-hosted runner the next job's
-  # actions/checkout then fails before any step can chmod it ("EACCES: permission denied, unlink
-  # .../go-path/pkg/mod/golang.org/toolchain@v0.0.1-go1.27.1.darwin-arm64/LICENSE", punch-pair-staging run
-  # 46468739474 on cmux26-glaeda-4). An older host go takes the pinned release below instead.
-  local installed="" have=""
+  local installed=""
   if command -v go >/dev/null 2>&1; then installed="$(go version 2>/dev/null || true)"; fi
-  [[ "$installed" =~ go([0-9]+\.[0-9]+(\.[0-9]+)?)([[:space:]]|$) ]] && have="${BASH_REMATCH[1]}"
-  if [[ -z "$have" ]] || ! tailnet_go_at_least "$have" "$want"; then
+  if [[ ! "$installed" =~ go1\.(2[1-9]|[3-9][0-9])([.[:space:]]|$) ]]; then
     # Linux fleet builders cross-build the macOS acpmux (build-acpmux.sh) with no Go on the image.
     case "$want $(uname -s)-$(uname -m)" in
       "1.27.1 Darwin-arm64") os=darwin arch=arm64; sum=ee215d57e0ec269c60cc9ceca68e6bda321ba9ee5afe24f4b0988703c2d87d12 ;;
@@ -54,7 +36,7 @@ ensure_tailnet_go() {
       # Extract beside the target and rename, so a cut-off extract never looks complete.
       tmp="$dir.partial"
       rm -rf "$dir" "$tmp" && mkdir -p "$tmp" || return 3
-      curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o "$tmp/go.tgz" "https://go.dev/dl/go$want.$os-$arch.tar.gz" || return 3
+      curl -fsSL -o "$tmp/go.tgz" "https://go.dev/dl/go$want.$os-$arch.tar.gz" || return 3
       if command -v shasum >/dev/null 2>&1; then
         echo "$sum  $tmp/go.tgz" | shasum -a 256 -c - || return 3
       else

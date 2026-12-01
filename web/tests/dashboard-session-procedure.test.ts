@@ -28,9 +28,9 @@ mock.module("@/services/vms/auth", () => ({
     if (outcome instanceof Error) throw outcome;
     return outcome;
   },
-  withModelPoolAuthorizationDeadline: async (operation: (signal: AbortSignal) => Promise<unknown>) =>
+  withSubrouterAuthorizationDeadline: async (operation: (signal: AbortSignal) => Promise<unknown>) =>
     operation(new AbortController().signal),
-  isModelPoolAuthorizationError: (error: unknown) => error instanceof AuthorizationUnavailable,
+  isSubrouterAuthorizationError: (error: unknown) => error instanceof AuthorizationUnavailable,
 }));
 
 const { accountRouter } = await import("../orpc/server/dashboard/account");

@@ -4,7 +4,6 @@
 cmux-fleet-linux-x64
 cmux-gcp-build-jit-x64
 cmux-gcp-deploy-jit-x64
-cmux-gcp-gate-jit-x64
 cmux-gcp-lane-build-x64
 cmux-gcp-nightly-jit-x64
 cmux-gcp-nightly-x64

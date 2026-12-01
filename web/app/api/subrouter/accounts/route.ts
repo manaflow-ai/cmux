@@ -1,17 +1,17 @@
 import {
   jsonResponse,
 } from "../../../../services/vms/routeHelpers";
-import { readModelPoolAccountInput } from "../../../../services/modelPool/accountInput";
+import { readSubrouterAccountInput } from "../../../../services/subrouter/accountInput";
 import {
-  modelPoolErrorResponse,
-} from "../../../../services/modelPool/routeHelpers";
-import { resolveModelPoolRequestContext } from "../../../../services/modelPool/requestContext";
+  subrouterErrorResponse,
+} from "../../../../services/subrouter/routeHelpers";
+import { resolveSubrouterRequestContext } from "../../../../services/subrouter/requestContext";
 import { captureCoderouterEvent } from "../../../../services/coderouter/analytics";
 import { isCoderouterViewOpenRequest } from "../../../../services/coderouter/viewAnalytics";
 
 
 export async function GET(request: Request): Promise<Response> {
-  const resolved = await resolveModelPoolRequestContext(request);
+  const resolved = await resolveSubrouterRequestContext(request);
   if (!resolved.ok) return resolved.response;
   const context = resolved.value;
 
@@ -32,16 +32,16 @@ export async function GET(request: Request): Promise<Response> {
     }
     return jsonResponse({ teamId: context.team.teamId, accounts });
   } catch (err) {
-    return modelPoolErrorResponse(err);
+    return subrouterErrorResponse(err);
   }
 }
 
 export async function POST(request: Request): Promise<Response> {
-  const resolved = await resolveModelPoolRequestContext(request);
+  const resolved = await resolveSubrouterRequestContext(request);
   if (!resolved.ok) return resolved.response;
   const context = resolved.value;
 
-  const input = await readModelPoolAccountInput(request);
+  const input = await readSubrouterAccountInput(request);
   if (!input.ok) {
     return jsonResponse({ error: "invalid_request" }, input.status);
   }
@@ -63,6 +63,6 @@ export async function POST(request: Request): Promise<Response> {
     });
     return jsonResponse({ teamId: context.team.teamId, account });
   } catch (err) {
-    return modelPoolErrorResponse(err);
+    return subrouterErrorResponse(err);
   }
 }

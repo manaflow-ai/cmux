@@ -9,10 +9,9 @@
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { importWithDom } from "./support/importWithDom";
-const { TRANSCRIPT_ROW } = await importWithDom(() => import("../src/agent-session/acpmux/transcriptSelectors"));
+import { TRANSCRIPT_ROW } from "../src/agent-session/acpmux/transcriptSelectors";
 import { teardownDom } from "./support/domTeardown";
-const { installTranscriptScrollHeight } = await importWithDom(() => import("./support/transcriptScrollHeight"));
+import { installTranscriptScrollHeight } from "./support/transcriptScrollHeight";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",

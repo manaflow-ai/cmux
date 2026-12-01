@@ -138,12 +138,9 @@ def parse_args(argv=None):
         parser.error("--app needs --cloud-backend, --expected-api-origin and --credentials-file")
     if args.grant_claude_login and not args.app:
         parser.error("--grant-claude-login works only with --app, the app this run launches")
-    # Matrix (cloud-chat-matrix.py) reads these. tests/test_cloud_composer_journey.py fails when Matrix reads one more
-    # (run 46487330322: `'Namespace' object has no attribute 'cache_claude_login'` in Matrix.__init__).
+    # Matrix (cloud-chat-matrix.py) reads these.
     args.login = ""
     args.parallel = 1
-    args.cache_claude_login = False  # the composer's Claude sign-in is --grant-/--seed-claude-login
-    args.projection_kinds = False
     return args
 
 

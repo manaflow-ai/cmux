@@ -423,14 +423,14 @@ fn quiet_for(ms: u64) -> String {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "stalled_turn_loop_episode_tests.rs"]
 mod loop_episode_tests;
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "stalled_turn_first_sign_tests.rs"]
 mod first_sign_tests;
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "stalled_turn_goal_tests.rs"]
 mod goal_tests;

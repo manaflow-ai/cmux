@@ -16,10 +16,10 @@ workspace = true
 [workspace]
 resolver = "2"
 members = [
-    "crates/cmux-workspace-hack",
     "crates/acpmux",
     "crates/cmux-bytes",
     "crates/cmux-pool-pod",
+    "crates/cmux-vmd",
     "crates/cmux-terminal-host-protocol",
     "crates/acpmux-tui",
     "crates/cmux-egress",
@@ -136,7 +136,6 @@ members = [
     "crates/cmux-cloud-phone-acp",
     "crates/cmux-tailnet-join",
     "crates/cmux-bounded",
-    "crates/cmux-tier-caps",
     "crates/cmux-place-cost",
     "crates/cmux-no-checkout",
     "crates/cmux-remote-protocol",
@@ -344,7 +343,6 @@ default-members = [
     "crates/cmux-cloud-phone-acp",
     "crates/cmux-tailnet-join",
     "crates/cmux-bounded",
-    "crates/cmux-tier-caps",
     "crates/cmux-place-cost",
     "crates/cmux-remote-protocol",
     "crates/cmux-braid-session",
@@ -521,7 +519,6 @@ cmux-cloud-phone-acp = { path = "crates/cmux-cloud-phone-acp" }
 cmux-interactivity = { path = "crates/cmux-interactivity" }
 cmux-tailnet-join = { path = "crates/cmux-tailnet-join" }
 cmux-bounded = { path = "crates/cmux-bounded" }
-cmux-tier-caps = { path = "crates/cmux-tier-caps" }
 cmux-place-cost = { path = "crates/cmux-place-cost" }
 cmux-no-checkout = { path = "crates/cmux-no-checkout" }
 cmux-worktree-care = { path = "crates/cmux-worktree-care" }

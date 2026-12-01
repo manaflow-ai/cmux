@@ -118,9 +118,6 @@ WORKSPACE = "cmux-next-ios/rust"
 XCFRAMEWORK = "cmux-next-ios/CmuxMobileKit/Frameworks/CmuxMobileLinkFFI.xcframework"
 SWIFT = "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/CmuxMobileLinkFFI.swift"
 OUTPUTS = (XCFRAMEWORK, SWIFT)
-# build-xcframework.sh --simulator-only leaves this file in the framework: the simulator slice alone, never the framework
-# a key names (scripts/ci/ios_link_ffi.sh). store refuses it, so no worker, the fleet store or the R2 seed serves it.
-SIMULATOR_ONLY = "simulator-only"
 TRUSTED_URL = "https://github.com/manaflow-ai/cmux.git"
 TRUSTED_BRANCH = "feat-cmux-next"
 KEY_CHARS = set("0123456789abcdef")
@@ -995,10 +992,6 @@ def store_build(root, cache, key, want, recorded, tip_file):
         if not (root / out).exists():
             print("ios-ffi cache: not stored, no " + out)
             return False
-    if (root / XCFRAMEWORK / SIMULATOR_ONLY).exists():
-        print("ios-ffi cache: not stored, a simulator-only build (build-xcframework.sh --simulator-only) is not the "
-              "framework its key names")
-        return False
     cache.mkdir(parents=True, exist_ok=True)
     tmp = pathlib.Path(tempfile.mkdtemp(prefix=".tmp.", dir=cache))
     try:

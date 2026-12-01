@@ -491,6 +491,6 @@ pub(super) fn refused_restart_due(error: &str, attempt: usize) -> bool {
         && super::turn_errors::is_refused_connection(error)
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "stale_host_respawn_tests.rs"]
 mod tests;

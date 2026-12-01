@@ -543,7 +543,7 @@ fn mappings(n: usize) -> Value {
         }
     }
     flush(&mut head, &mut rss, &mut anon);
-    rows.sort_by_key(|r| std::cmp::Reverse(r.0));
+    rows.sort_by(|a, b| b.0.cmp(&a.0));
     let top: Vec<Value> = rows
         .iter()
         .take(n)
@@ -571,6 +571,6 @@ pub fn request(sample: &Value) -> Value {
     report(usize::try_from(top).unwrap_or(20))
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "heap_sample_tests.rs"]
 mod tests;

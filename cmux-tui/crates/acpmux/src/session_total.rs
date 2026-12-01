@@ -328,6 +328,6 @@ pub(crate) fn limit_hosts_slice(total: &Total) {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "session_total_tests.rs"]
 mod tests;

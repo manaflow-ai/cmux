@@ -59,6 +59,6 @@ pub(super) async fn call(daemon: &Arc<Client>, session: &str) -> Value {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "acpmux_mcp_look_tests.rs"]
 mod tests;

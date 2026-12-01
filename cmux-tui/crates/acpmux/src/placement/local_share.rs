@@ -317,6 +317,6 @@ pub(super) fn of_candidate(
     Some(budget(&usage, Axes::capacity_of(&c.health), per_lane, need))
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "local_share_tests.rs"]
 mod tests;

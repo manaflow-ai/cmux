@@ -285,6 +285,6 @@ pub fn trace_main(last: usize, json: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "exec_router_tests.rs"]
 mod tests;

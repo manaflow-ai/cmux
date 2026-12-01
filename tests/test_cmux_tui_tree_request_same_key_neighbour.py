@@ -136,50 +136,6 @@ class SameKeyNeighbour(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
 
 
-class NewestSameKey(SameKeyNeighbour):
-    """ci250k (2026-11-30): a request re-runs the newest same-key commit's run, so requests for several commits of
-    one coalesced tree start one build, not one each."""
-
-    def newest(self, index: int, **env: str) -> subprocess.CompletedProcess[str]:
-        script = ("set -euo pipefail\nprefetch_key_inputs() { :; }\n" + functions()
-                  + '\nnewest="$(newest_same_key_run)"\nprintf "%s" "$newest"\n')
-        return subprocess.run(
-            ["bash", "-c", script], cwd=self.repo, capture_output=True, text=True,
-            env={**os.environ, "PATH": f"{self.dir / 'bin'}:{os.environ['PATH']}", "REPOSITORY": "o/r",
-                 "COMMIT": self.commits[index], "TIP": self.commits[-1], "key": KEY_A, "RUNS": str(self.runs),
-                 "GH_CALLS": str(self.calls), **env})
-
-    def test_the_newest_same_key_commit_with_a_run_serves_the_request(self) -> None:
-        self.history("baaaab")
-        for i in (1, 2, 3):
-            self.run_at(i)
-        result = self.newest(1)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertTrue(result.stdout.startswith(self.commits[3] + "\t"), result.stdout)
-        self.assertEqual(self.looked_up(), [4, 3])
-
-    def test_a_key_change_ends_the_walk(self) -> None:
-        self.history("aabaa")
-        self.run_at(3)
-        result = self.newest(0)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout, "")
-        self.assertEqual(self.looked_up(), [1])
-
-    def test_the_tip_itself_has_no_newer_producer(self) -> None:
-        self.history("aaa")
-        self.run_at(2)
-        result = self.newest(2)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout, "")
-        self.assertEqual(self.looked_up(), [])
-
-    def test_a_failed_listing_fails_the_step(self) -> None:
-        self.history("aaa")
-        result = self.newest(0, GH_FAIL="1")
-        self.assertNotEqual(result.returncode, 0)
-
-
 class TheStepUsesIt(unittest.TestCase):
     def setUp(self) -> None:
         self.job = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["request"]
@@ -194,16 +150,6 @@ class TheStepUsesIt(unittest.TestCase):
         self.assertLess(ask, refuse)
         between = self.script[own:ask]
         self.assertIn('if [[ -z "$latest" ]]; then', between)
-
-    def test_the_newest_same_key_run_is_asked_before_the_commit_own_run(self) -> None:
-        newest = self.script.index('newest="$(newest_same_key_run)"')
-        own = self.script.index('latest="$(run_of "$COMMIT")"')
-        self.assertLess(newest, own)
-
-    def test_a_rerun_refused_because_another_request_started_it_reports_publishing(self) -> None:
-        helper = self.script[self.script.index("rerun_or_report() {"):]
-        self.assertIn("already re-running", helper)
-        self.assertIn("report publishing", helper.split("exit 0")[0])
 
     def test_the_step_knows_the_branch_tip_the_newer_side_walks_to(self) -> None:
         self.assertEqual(self.step["env"]["TIP"], "${{ github.sha }}")

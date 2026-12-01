@@ -34,10 +34,10 @@ use cmux_json::JsonSet as _;
 /// What a start here would lack of the env a move asks about (RFD 0181 B7).
 #[path = "transfer_env_ask.rs"]
 mod env_ask;
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "transfer_retired_backup_tests.rs"]
 mod retired_backup_tests;
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "transfer_unmarked_backup_tests.rs"]
 mod unmarked_backup_tests;
 
@@ -1120,7 +1120,7 @@ impl Hub {
         if !secrets_set.is_empty() {
             summary.set(super::transfer_secrets::SET_FIELD, json!(secrets_set));
         }
-        planted.keep();
+        let _ = planted.keep();
         Ok(summary)
     }
 

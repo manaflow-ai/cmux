@@ -160,11 +160,9 @@ fn top_level(rows: &[Row]) -> Vec<Entry> {
 }
 
 /// A choices row that always ends with this action, so its submenu shows with no choices too:
-/// Move to Group lists the groups, then New Group; Add Tab to Group lists the tab groups it can
-/// join, then Add Tab to New Group, so a tab with no other group to join still opens it (Leo
-/// 2026-11-30, ask-19154153e8: "you cant group horizontal tabs. this seems like a miss").
+/// Move to Group lists the groups, then New Group.
 pub const CHOICE_TRAILERS: &[(&str, &str)] =
-    &[("moveWorkspaceToGroup", "workspace.moveToNewGroup"), ("tabGroup.addTab", "tabGroup.create")];
+    &[("moveWorkspaceToGroup", "workspace.moveToNewGroup")];
 
 /// The trailer of the choices row `id`, if it has one.
 pub fn choice_trailer(id: &str) -> Option<&'static str> {
@@ -265,7 +263,7 @@ pub const ESSENTIALS: &[(&str, Essentials)] = &[
     // New Tab to the Right and the group rows stay at the top (Lawrence 2026-10-14), then the
     // frequent tab actions (Leo 2026-10-23: keep the obviously useful rows), then Copy ▸ and More.
     ("tab", Essentials {
-        top: &[A("newTab.toRight"), A("tabGroup.create"), C("tabGroup.addTab"), A("tabGroup.removeTab"),
+        top: &[A("newTab.toRight"), A("tabGroup.create"), A("tabGroup.addTab"), A("tabGroup.removeTab"),
                S,
                A("reloadTab"), A("duplicateTab"),
                A("palette.toggleTabPin"), A("toggleTabAudioMute"),

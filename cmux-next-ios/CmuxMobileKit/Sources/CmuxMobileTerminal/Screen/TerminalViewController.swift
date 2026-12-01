@@ -1293,8 +1293,10 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         embeddedInsets = insets
         tuiTop.constant = insets.top
         // Solid under the status bar, then an 18 pt fade that ends at the top
-        // inset; at rest, solid down to the first whole row (`TerminalStatusScrim`).
-        updateStatusScrim()
+        // inset: row 0 at rest is at full brightness, and only rows scrolled
+        // up under the status bar fade (R1-5).
+        statusScrimHeight?.constant = insets.top
+        if insets.top > 18 { statusScrim.gradient.locations = [0, NSNumber(value: Double((insets.top - 18) / insets.top)), 1] }
         // The composer rests 8 pt above the toolbar capsule, like a tab
         // accessory; the 8 pt below the (hidden) key bar are inside the stack.
         stackRestingLimit.constant = -(insets.bottom - 8)
@@ -3086,7 +3088,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         if scrollView.contentInset != insets {
             let previousOffset = scrollView.contentOffset.y
             scrollView.contentInset = insets
-            defer { updateStatusScrim() }
             scrollView.verticalScrollIndicatorInsets = UIEdgeInsets(top: top, left: 0, bottom: bottom, right: 0)
             if following || dragPinsToComposer, !model.isTUI {
                 // Rides the keyboard: the offset changes inside the keyboard's
@@ -3137,20 +3138,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         if let document { setContentHeight(document.contentHeight(cellHeight: cell.height)) }
         // Ghostty rewraps at the new columns: the next update measures the rows again.
         outputSinceProbe = true
-    }
-
-    /// The embedded status scrim's reach and fade for the page's offset now.
-    private func updateStatusScrim() {
-        guard chrome == .embedded, statusScrim.superview != nil, let heightConstraint = statusScrimHeight else { return }
-        let top = embeddedInsets.top
-        let shape = TerminalStatusScrim.shape(
-            topInset: top, contentYAtInset: scrollView.contentOffset.y + top, rowHeight: cell.height,
-            resting: !model.isTUI && scrollView.contentOffset.y >= maxOffsetY - 0.5)
-        let locations = shape.locations.map { NSNumber(value: $0) }
-        guard heightConstraint.constant != shape.height || statusScrim.gradient.locations != locations else { return }
-        heightConstraint.constant = shape.height
-        statusScrim.gradient.locations = locations
-        if groundInstalled { scrimGround.setFade(alphas: [1, 1, 0], locations: locations) }
     }
 
     private var maxOffsetY: CGFloat {
@@ -3764,7 +3751,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             return
         }
         updateViewport(visibleMinY: scrollView.contentOffset.y)
-        updateStatusScrim()
         if !settingOffset { scroll.scrolled(offsetY: scrollView.contentOffset.y, bottomOffsetY: maxOffsetY) }
         if cell.height > 0 {
             // A rotation's re-wrap keeps the lines being read (the projection).

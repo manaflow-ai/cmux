@@ -88,24 +88,19 @@ impl Hub {
         // once per `session_usage::MIN_INTERVAL`; then Auto on reserve judges them in shadow
         // (RFD 0072 stage 1, `views/reserve_shadow.rs`): `reserve` says what it would move, nothing moves.
         let judged = verdict;
-        // The agents' use (sampled every 3 s) and the reserve's judgment of it, reused for a
-        // second (`qos::Recent`): no blocking hop on most calls.
-        type Read = (Option<Value>, Option<Value>);
-        static READ: crate::qos::Recent<(), Read> =
-            crate::qos::Recent::new(crate::qos::STATUS_READ_KEEP);
-        let read = READ
-            .get((), move || {
-                let agents = crate::hub::session_usage::sample(roots);
-                let sample = Meter::shared().last_sample();
-                let reserve = super::reserve_shadow::judge_now(
-                    crate::store::now_ms(),
-                    sample.as_ref(),
-                    judged.as_ref(),
-                    &agents,
-                );
-                (serde_json::to_value(agents).ok(), reserve)
-            })
-            .await;
+        let read = tokio::task::spawn_blocking(move || {
+            let agents = crate::hub::session_usage::sample(roots);
+            let sample = Meter::shared().last_sample();
+            let reserve = super::reserve_shadow::judge_now(
+                crate::store::now_ms(),
+                sample.as_ref(),
+                judged.as_ref(),
+                &agents,
+            );
+            (serde_json::to_value(agents).ok(), reserve)
+        })
+        .await
+        .ok();
         if let (Some(obj), Some((agents, reserve))) = (v.as_object_mut(), read) {
             if let Some(agents) = agents {
                 obj.insert("agents".into(), agents);

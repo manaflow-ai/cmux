@@ -240,6 +240,6 @@ impl Drop for InFlight {
     }
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "in_flight_tests.rs"]
 mod tests;

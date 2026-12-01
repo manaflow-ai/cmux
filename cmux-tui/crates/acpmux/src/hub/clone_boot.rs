@@ -114,6 +114,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "clone_boot_tests.rs"]
 mod tests;

@@ -950,6 +950,6 @@ pub(crate) fn unknowns<'a>(
     found.iter().filter(|p| !known(&p.pid)).collect()
 }
 
-#[cfg(all(test, acpmux_tests_rest, unix))]
+#[cfg(all(test, unix))]
 #[path = "sidecar_census_tests.rs"]
 mod tests;

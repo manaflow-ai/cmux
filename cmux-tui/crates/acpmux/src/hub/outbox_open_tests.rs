@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_hub)]
 //! A delivery a peer took and may have lost with its disk (`Delivery::open_on_peer`) against the
 //! outbox's retention (review of #37284 at af36583c, F2).
 

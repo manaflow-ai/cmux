@@ -175,6 +175,6 @@ pub(super) async fn check(
     Err(refused("github.write.judge_refused", why_of(&out.stdout, &out.stderr)))
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "github_write_judge_tests.rs"]
 mod tests;

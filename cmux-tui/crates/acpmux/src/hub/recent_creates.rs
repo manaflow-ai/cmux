@@ -87,6 +87,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "recent_creates_tests.rs"]
 mod tests;

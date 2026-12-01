@@ -54,7 +54,6 @@ fn check(hub: &Hub, change: &str) {
     }
 }
 
-#[cfg(acpmux_tests_hub)]
 #[tokio::test]
 async fn the_kept_order_is_every_chat_sorted_after_every_kind_of_change() {
     let hub = Hub::new(Config::default(), Box::new(crate::store::MemoryStore::default()));
@@ -93,7 +92,6 @@ async fn the_kept_order_is_every_chat_sorted_after_every_kind_of_change() {
     check(&hub, "a barrier");
 }
 
-#[cfg(acpmux_tests_hub)]
 #[tokio::test]
 async fn a_first_page_reads_its_window_not_every_chat() {
     let hub = Hub::new(Config::default(), Box::new(crate::store::MemoryStore::default()));
@@ -116,7 +114,6 @@ async fn a_first_page_reads_its_window_not_every_chat() {
 
 /// Many sessions of one `updatedAt` (#42131 review, F1): a page's cursor row may lie past the
 /// window a page first reads, and the pages still give every session once, in order.
-#[cfg(acpmux_tests_hub)]
 #[tokio::test]
 async fn pages_through_many_rows_of_one_updated_at_give_each_once() {
     let hub = Hub::new(Config::default(), Box::new(crate::store::MemoryStore::default()));
@@ -136,7 +133,6 @@ async fn pages_through_many_rows_of_one_updated_at_give_each_once() {
 /// long ago in the middle of a turn, and its load ends that turn now (`turn_result
 /// outcome_unknown`), which puts it first; `tail` holds records past its saved metadata (a hard
 /// stop). Any write of `updatedAt` on the load path that takes no list position fails here.
-#[cfg(acpmux_tests_hub)]
 #[test]
 fn an_order_sorted_before_the_logs_are_read_is_every_chat_sorted_after_them() {
     use crate::store::{EventRecord, LocalStore, Store};

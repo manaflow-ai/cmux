@@ -12,10 +12,9 @@ fn the_probe_lines_read_back() {
             Agent {
                 id: "claude".into(),
                 path: Some("/home/leo/.local/bin/claude".into()),
-                signed_in: Some(false),
-                team_route: false,
+                signed_in: Some(false)
             },
-            Agent { id: "codex".into(), path: None, signed_in: None, team_route: false },
+            Agent { id: "codex".into(), path: None, signed_in: None },
         ]
     );
     let unknown = parse("agent\tcodex\t/usr/bin/codex\t9\nagent\tother\t/x\t0\n");
@@ -34,19 +33,14 @@ fn offers_follow_the_state_and_install_codex_on_linux() {
     assert_eq!(codex["next"], "acpmux machine agents hb --install codex");
     let mac_codex = agent_json("mini", "Darwin", &found.agents[1]);
     assert_eq!(mac_codex["install"], "acpmux machine agents mini --install codex");
-    let ready = Agent {
-        id: "claude".into(),
-        path: Some("/c".into()),
-        signed_in: Some(true),
-        team_route: false,
-    };
+    let ready = Agent { id: "claude".into(), path: Some("/c".into()), signed_in: Some(true) };
     let v = agent_json("hb", "Linux", &ready);
     assert!(v.get("login").is_none() && v.get("install").is_none());
 }
 
 #[test]
 fn local_rows_offer_harness_actions_without_mutating_state() {
-    let missing = Agent { id: "claude".into(), path: None, signed_in: None, team_route: false };
+    let missing = Agent { id: "claude".into(), path: None, signed_in: None };
     let row = agent_json_for("this machine", "Linux", &missing, true);
     assert_eq!(row["installed"], false);
     assert_eq!(row["signedIn"], Value::Null);
@@ -55,7 +49,6 @@ fn local_rows_offer_harness_actions_without_mutating_state() {
         id: "claude".into(),
         path: Some("/home/user/.local/bin/claude".into()),
         signed_in: Some(false),
-        team_route: false,
     };
     let row = agent_json_for("this machine", "Linux", &signed_out, true);
     assert_eq!(row["next"], "acpmux harness login claude");
@@ -188,30 +181,4 @@ fn the_probe_runs_under_sh_and_reports_each_agent() {
         .unwrap();
     let found = parse(&String::from_utf8_lossy(&out.stdout));
     assert_eq!(found.agents[0].signed_in, Some(false), "{found:?}");
-}
-
-/// A host signed in only through the joined team route (its acpmux answers `harness route` with
-/// `team`) reads as usable: signed in, with no login offer, and the step is ok. One signed in on
-/// its own keeps its row whatever the route says, and a missing agent never takes the route.
-#[test]
-fn a_joined_team_route_reads_as_signed_in_with_no_login_offer() {
-    let found = parse(
-        "os\tLinux\nagent\tclaude\t/home/u/.local/bin/claude\t1\tteam\nagent\tcodex\t/usr/bin/codex\t1\town\n",
-    );
-    let claude = &found.agents[0];
-    assert!(claude.team_route);
-    assert_eq!(claude.signed_in, Some(true));
-    let v = agent_json("lane", &found.os, claude);
-    assert_eq!(v["signedIn"], true);
-    assert_eq!(v["route"], "team");
-    assert!(v.get("login").is_none() && v.get("next").is_none(), "{v}");
-    let codex = &found.agents[1];
-    assert!(!codex.team_route);
-    assert_eq!(codex.signed_in, Some(false));
-    assert!(agent_json("lane", &found.os, codex).get("login").is_some());
-    let step = step_of("lane", &found);
-    assert_eq!(step.state, StepState::Ok, "{step:?}");
-    let missing = parse("os\tLinux\nagent\tclaude\t\t\tteam\n");
-    assert!(!missing.agents[0].team_route);
-    assert_eq!(missing.agents[0].signed_in, None);
 }

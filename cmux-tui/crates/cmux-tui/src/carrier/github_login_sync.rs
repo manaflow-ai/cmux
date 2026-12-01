@@ -403,16 +403,6 @@ pub(super) fn accounts_from_status(out: &str) -> Option<Vec<String>> {
 /// This Mac's gh, read now: the account to carry (`pinned`, else gh's active
 /// one) and every signed-in account. The token never leaves this function.
 fn observe(pinned: Option<&str>) -> (Local, Option<Vec<String>>) {
-    let (local, accounts, _token) = observe_with_token(pinned);
-    (local, accounts)
-}
-
-/// [`observe`], with the token kept when GitHub accepted it (`Local::Valid`),
-/// for the one caller that carries it (`cmux carrier secrets`,
-/// `sync-github-login`).
-pub(super) fn observe_with_token(
-    pinned: Option<&str>,
-) -> (Local, Option<Vec<String>>, Option<zeroize::Zeroizing<String>>) {
     use super::secrets::{GhFailed, gh_output, gh_output_as};
     let accounts =
         match gh_output(&["auth", "status", "--hostname", "github.com", "--json", "hosts"]) {
@@ -424,13 +414,13 @@ pub(super) fn observe_with_token(
         args.extend(["--user", pinned]);
     }
     let token = match gh_output(&args) {
-        Err(GhFailed::Missing) => return (Local::NoGh, accounts, None),
-        Err(GhFailed::NoAnswer) => return (Local::Unreachable, accounts, None),
-        Ok((false, _)) => return (Local::SignedOut, accounts, None),
+        Err(GhFailed::Missing) => return (Local::NoGh, accounts),
+        Err(GhFailed::NoAnswer) => return (Local::Unreachable, accounts),
+        Ok((false, _)) => return (Local::SignedOut, accounts),
         Ok((true, out)) => zeroize::Zeroizing::new(out.trim().to_owned()),
     };
     if !cmux_remote::secrets::files::is_git_host_token(&token) {
-        return (Local::SignedOut, accounts, None);
+        return (Local::SignedOut, accounts);
     }
     let fingerprint = fingerprint(&token);
     let local = match gh_output_as(&["api", "-i", "user", "--hostname", "github.com"], Some(&token))
@@ -438,23 +428,22 @@ pub(super) fn observe_with_token(
         Ok((_, out)) => local_from_api(fingerprint, &out),
         Err(_) => Local::Unreachable,
     };
-    let token = matches!(local, Local::Valid { .. }).then_some(token);
-    (local, accounts, token)
-}
-
-/// One step as the app reads it.
-pub(super) fn step_line(step: &Step) -> Value {
-    let mut line = json!({
-        "id": step.id, "action": step.action, "state": step.state, "when": step.when,
-    });
-    if let (Some(next), Some(map)) = (step.state.next_step(), line.as_object_mut()) {
-        map.insert("next_step".into(), json!(next));
-    }
-    line
+    (local, accounts)
 }
 
 fn answer(request: &Request) -> Value {
-    let machines: Vec<Value> = plan(request).iter().map(step_line).collect();
+    let machines: Vec<Value> = plan(request)
+        .into_iter()
+        .map(|step| {
+            let mut line = json!({
+                "id": step.id, "action": step.action, "state": step.state, "when": step.when,
+            });
+            if let (Some(next), Some(map)) = (step.state.next_step(), line.as_object_mut()) {
+                map.insert("next_step".into(), json!(next));
+            }
+            line
+        })
+        .collect();
     json!({"ok": true, "machines": machines})
 }
 

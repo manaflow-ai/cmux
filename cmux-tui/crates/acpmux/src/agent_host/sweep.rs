@@ -148,6 +148,6 @@ async fn wait_all(clock: &dyn Clock, hosts: Vec<OwnedHost>, grace: Duration) -> 
     hosts.into_iter().filter(|h| h.liveness() != Liveness::Dead).collect()
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "sweep_tests.rs"]
 mod tests;

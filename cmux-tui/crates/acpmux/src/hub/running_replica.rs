@@ -200,10 +200,10 @@ impl Hub {
                 return Err(anyhow::anyhow!("replica import: {error:?}"));
             }
         };
-        if let Ok(raw) = std::fs::read(staged.join(super::composers::BUNDLE_FILE))
-            && let Ok(value) = serde_json::from_slice::<Value>(&raw)
-        {
-            session.composers.lock().unwrap_or_else(|e| e.into_inner()).restore(&value);
+        if let Ok(raw) = std::fs::read(staged.join(super::composers::BUNDLE_FILE)) {
+            if let Ok(value) = serde_json::from_slice::<Value>(&raw) {
+                session.composers.lock().unwrap_or_else(|e| e.into_inner()).restore(&value);
+            }
         }
         self.end_move(&session);
         self.save_meta(&session);
@@ -382,15 +382,16 @@ fn project_history(bundle: &Path, meta: &mut SessionMeta) -> Result<u64> {
             "turn_result" => open = None,
             _ => {}
         }
-        if matches!(record.kind.trim_end_matches(".replay"), "tool_call" | "tool_call_update")
-            && let Some(update) = record.msg.pointer("/params/update")
-            && let Some(id) = update["toolCallId"].as_str()
-        {
-            if matches!(update["status"].as_str(), Some("completed" | "failed")) {
-                tools.remove(id);
-                settled_tools.insert(id.to_owned());
-            } else if !settled_tools.contains(id) {
-                tools.insert(id.to_owned(), record.msg.clone());
+        if matches!(record.kind.trim_end_matches(".replay"), "tool_call" | "tool_call_update") {
+            if let Some(update) = record.msg.pointer("/params/update") {
+                if let Some(id) = update["toolCallId"].as_str() {
+                    if matches!(update["status"].as_str(), Some("completed" | "failed")) {
+                        tools.remove(id);
+                        settled_tools.insert(id.to_owned());
+                    } else if !settled_tools.contains(id) {
+                        tools.insert(id.to_owned(), record.msg.clone());
+                    }
+                }
             }
         }
         write_record(&mut out, &record, &mut bytes)?;
@@ -451,7 +452,7 @@ mod tests {
             dir: "mux".into(),
             kind: kind.into(),
             msg: json!({"turnId": "t", "promptId": "p", "text": "preserved"}),
-            ..Default::default()
+            host_seq: None,
         }
     }
 

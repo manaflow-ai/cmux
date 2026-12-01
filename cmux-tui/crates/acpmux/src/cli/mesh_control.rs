@@ -206,6 +206,6 @@ pub async fn run(command: SessionCmd, json_out: bool) -> Result<()> {
     Ok(())
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "mesh_control_tests.rs"]
 mod tests;

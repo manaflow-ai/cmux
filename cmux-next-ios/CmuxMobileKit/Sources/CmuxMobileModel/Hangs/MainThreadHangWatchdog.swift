@@ -85,19 +85,11 @@ public final class MainThreadHangWatchdog: Sendable {
     private let stalls = Mutex<[Stall]>([])
     private let sampler = Mutex<ThreadStackSampler?>(nil)
     private let observers = Mutex<ObserverBox?>(nil)
-    // Concrete structs keep the closures out of `Mutex`'s generic `Value` position so `withLock`
-    // never wraps them in two more reabstraction thunks per read (#40144).
-    private struct StallSink { var call: (@Sendable (Stall) -> Void)? }
-    private struct HangSink { var call: (@Sendable (Hang) -> Void)? }
-    #if DEBUG
-    struct SampleHook { var call: (@Sendable () -> Void)? }
-    #endif
-
-    private let stallSink = Mutex(StallSink())
-    private let hangSink = Mutex(HangSink())
+    private let stallSink = Mutex<(@Sendable (Stall) -> Void)?>(nil)
+    private let hangSink = Mutex<(@Sendable (Hang) -> Void)?>(nil)
     #if DEBUG
     /// Runs on the watchdog thread right after a stall sample (tests).
-    let afterSampleForTesting = Mutex(SampleHook())
+    let afterSampleForTesting = Mutex<(@Sendable () -> Void)?>(nil)
     /// Every return from the watchdog thread's wait (the idle-wakeups test).
     let watchdogWakes = Atomic<UInt64>(0)
     #endif
@@ -127,15 +119,15 @@ public final class MainThreadHangWatchdog: Sendable {
 
     /// Runs on the watched thread after each stall, with the stall's raw stack.
     public var onStall: (@Sendable (Stall) -> Void)? {
-        get { stallSink.withLock { $0.call } }
-        set { stallSink.withLock { $0.call = newValue } }
+        get { stallSink.withLock { $0 } }
+        set { stallSink.withLock { $0 = newValue } }
     }
 
     /// Runs on the watchdog thread when a hang begins and when it ends. Never on the main
     /// thread: a hang file can be written while the main thread is still stuck.
     public var onHang: (@Sendable (Hang) -> Void)? {
-        get { hangSink.withLock { $0.call } }
-        set { hangSink.withLock { $0.call = newValue } }
+        get { hangSink.withLock { $0 } }
+        set { hangSink.withLock { $0 = newValue } }
     }
 
     public var isRunning: Bool { running.load(ordering: .relaxed) }
@@ -235,7 +227,7 @@ public final class MainThreadHangWatchdog: Sendable {
         }
         // No symbolication here (main thread): the hang reporter resolves stacks off it.
         logger.notice("main thread stalled \(Double(stall.duration.components.seconds) * 1_000 + Double(stall.duration.components.attoseconds) / 1e15, format: .fixed(precision: 1)) ms (\(stall.addresses.count) frames)")
-        stallSink.withLock { $0.call }?(stall)
+        stallSink.withLock { $0 }?(stall)
     }
 
     // MARK: - Watchdog thread
@@ -273,7 +265,7 @@ public final class MainThreadHangWatchdog: Sendable {
                     // Raw addresses only, published before the thread resumes: atomics only in here.
                     _ = sampler.sample { count in publishSample(count: count, beat: beat) }
                     #if DEBUG
-                    afterSampleForTesting.withLock { $0.call }?()
+                    afterSampleForTesting.withLock { $0 }?()
                     #endif
                 }
             }
@@ -320,7 +312,7 @@ public final class MainThreadHangWatchdog: Sendable {
         } else {
             logger.error("main thread hang: no turn end for \(ms, format: .fixed(precision: 0)) ms (\(hang.addresses.count) frames)")
         }
-        hangSink.withLock { $0.call }?(hang)
+        hangSink.withLock { $0 }?(hang)
     }
 
     private func publishSample(count: Int, beat: UInt64) {

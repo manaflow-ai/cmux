@@ -1252,19 +1252,3 @@ test("a prompt tooling labeled with a kind of its own draws as a tooling line, n
   expect(incomingPrompt(text, { _meta: { provenance: { kind: "user" } } })).toBeUndefined();
   expect(incomingPrompt(text, { _meta: { provenance: { kind: "subagent_resume" } } })?.kind).not.toBe("message");
 });
-
-test("a sender whose harness has no mark draws its model's maker's logo, never a guess from its name", async () => {
-  const { modelMark, senderMarkHarness } = await import("./incomingMessageCardModel");
-  // Leo, 2026-11-30, on received lines with the generic sparkle: "we might want to just show the model logo icon instead".
-  expect(modelMark("claude-opus-5-5")).toBe("claude");
-  expect(modelMark("Opus 5.5")).toBe("claude");
-  expect(modelMark("gpt-6.1-sol")).toBe("openai");
-  expect(modelMark("gemini-3-pro")).toBe("gemini");
-  expect(modelMark("openrouter/x-ai/grok-5")).toBe("grok");
-  expect(modelMark("mystery-model")).toBeUndefined();
-  expect(modelMark(undefined)).toBeUndefined();
-  expect(senderMarkHarness("codex", "claude-opus-5-5")).toBe("codex");
-  expect(senderMarkHarness(undefined, "claude-opus-5-5")).toBe("claude");
-  expect(senderMarkHarness("some-custom", "gpt-6")).toBe("openai");
-  expect(senderMarkHarness(undefined, undefined)).toBeUndefined();
-});

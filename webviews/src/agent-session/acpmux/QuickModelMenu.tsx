@@ -39,7 +39,6 @@ import {
   groupKey,
   familyTabs,
   leadRoute,
-  otherTabRoutes,
   searchGroups,
   twinRows,
   runsOffers,
@@ -301,13 +300,7 @@ export function QuickModelMenu({
   // The rail runs left to right for symbols or top strip, else top to bottom.
   const railAxis = placement === "symbols" || placement === "top" ? "x" : "y";
   const shownTab = tabs.find((entry) => entry.routes.some((route) => route.id === tab));
-  const otherRouteIds = new Set(
-    shownTab && !shownTab.routes[0]?.starred ? otherTabRoutes(shownTab, shown?.id).map((route) => route.id) : [],
-  );
-  const routes =
-    shownTab && !shownTab.routes[0]?.starred
-      ? shownTab.routes.filter((route) => route.id === shown?.id || otherRouteIds.has(route.id))
-      : [];
+  const routes = shownTab && !shownTab.routes[0]?.starred ? shownTab.routes : [];
   // Rows in one harness whose name and detail match also show their model id.
   const twins = useMemo(() => twinRows(groups ?? (found ? [{ id: "", name: "", rows: found }] : [])), [groups, found]);
   const providerLook = menu.providers ?? "row";

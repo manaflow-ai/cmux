@@ -143,10 +143,8 @@ pub async fn connect(
 
 /// Relay until one side ends: each line from `reader` (a client's JSON-RPC)
 /// is one text frame to `ws`, and each text frame from `ws` is one line to
-/// `writer`. The client's end sends acpmux a close, and the relay keeps
-/// carrying acpmux's frames until acpmux's close (or its socket ending)
-/// ends `writer`: answers to lines already sent still arrive. acpmux's close
-/// ends the relay at once.
+/// `writer`. The client's end sends acpmux a close; acpmux's close ends
+/// `writer`.
 pub async fn relay<S, R, W>(ws: WebSocketStream<S>, reader: R, mut writer: W) -> io::Result<()>
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -154,8 +152,6 @@ where
     W: AsyncWrite + Unpin,
 {
     let (mut sink, mut frames) = ws.split();
-    // Set once the client's end has sent acpmux its close.
-    let closing = std::sync::atomic::AtomicBool::new(false);
     let upload = async {
         let mut reader = tokio::io::BufReader::new(reader);
         let mut line = Vec::new();
@@ -179,19 +175,11 @@ where
             sink.send(Message::text(text)).await.map_err(io::Error::other)?;
         }
         let _ = sink.close().await;
-        closing.store(true, std::sync::atomic::Ordering::Relaxed);
         Ok(())
     };
     let download = async {
         while let Some(frame) = frames.next().await {
-            let frame = match frame {
-                Ok(frame) => frame,
-                // After our close, acpmux dropping the socket without its
-                // own close frame is still the end of its answers.
-                Err(_) if closing.load(std::sync::atomic::Ordering::Relaxed) => break,
-                Err(error) => return Err(io::Error::other(error)),
-            };
-            match frame {
+            match frame.map_err(io::Error::other)? {
                 Message::Text(text) => {
                     writer.write_all(text.as_bytes()).await?;
                     writer.write_all(b"\n").await?;
@@ -211,17 +199,9 @@ where
         }
         writer.shutdown().await
     };
-    tokio::pin!(upload);
-    tokio::pin!(download);
     tokio::select! {
-        // The client's EOF is not the end of acpmux's answers: echoes of the
-        // lines already sent are still in flight, so the relay reads on until
-        // acpmux closes. Returning here dropped them (a burst lost its tail).
-        result = &mut upload => {
-            result?;
-            download.await
-        }
-        result = &mut download => result,
+        result = upload => result,
+        result = download => result,
     }
 }
 

@@ -99,6 +99,6 @@ async fn collect(
     Ok(crate::github_broker::redact_github_tokens(&String::from_utf8_lossy(&out)))
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "gh_tests.rs"]
 mod tests;

@@ -705,7 +705,7 @@ fn running_replica_commands_parse_with_recovery_destination() {
         ]),
         Some(Command::RunningReplica(RunningReplicaCmd::Recover { pair, cwd, name }))
             if pair == "csh.abc"
-                && cwd == std::path::Path::new("/tmp/recovered")
+                && cwd == std::path::PathBuf::from("/tmp/recovered")
                 && name.as_deref() == Some("restored")
     ));
 }

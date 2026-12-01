@@ -238,6 +238,6 @@ fn marked(note: &PeerStateChanged) -> Value {
     json!({ (STATE_NOTE): note })
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "peer_states_tests.rs"]
 mod tests;

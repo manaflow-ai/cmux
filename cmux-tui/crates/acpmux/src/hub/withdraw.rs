@@ -562,6 +562,6 @@ async fn settled(
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "withdraw_tests.rs"]
 mod tests;

@@ -17,27 +17,10 @@
 # A copy is marked with its input key (scripts/ci/ios_link_ffi_key.py, in RUNNER_TEMP): the job's next step with the
 # same inputs reuses it instead of building again.
 #
-# --simulator-only: the caller runs the iOS simulator alone (scripts/ci/ios_fast_verdict.sh). The fleet routes still
-# give the full framework, but the Mac fallback builds only the simulator slice (build-xcframework.sh
-# --simulator-only). A dispatched ios fast verdict on a hosted Mac takes that fallback whenever no cached copy has
-# its inputs, and the full build's four release builds (device slice 7m03s, simulator slice 5m30s, host library
-# 4m57s, bindgen binary 3m38s) took 22 of the 40 min that cancelled run 46454351608 (cmux#66704); the
-# simulator-only build skips the device slice and the separate host library. Such a copy
-# is marked `KEY simulator-only`, never KEY alone: a full consumer (this script without the flag, and the save in
-# cmux-next-pr-pipeline-ios-batch.yml, which needs the mark to equal KEY) never takes it, and a full consumer also
-# refuses any framework holding build-xcframework.sh's `simulator-only` file.
-#
-#   scripts/ci/ios_link_ffi.sh [JOBS] [--simulator-only]
+#   scripts/ci/ios_link_ffi.sh [JOBS]
 set -uo pipefail
 
-jobs=8
-simulator_only=0
-for arg in "$@"; do
-  case "$arg" in
-    --simulator-only) simulator_only=1 ;;
-    *) jobs="$arg" ;;
-  esac
-done
+jobs="${1:-8}"
 dest=cmux-next-ios/CmuxMobileKit/Frameworks
 xcf="$dest/CmuxMobileLinkFFI.xcframework"
 tmp="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
@@ -46,31 +29,17 @@ key="$(python3 -I scripts/ci/ios_link_ffi_key.py 2>/dev/null)" || key=""
 
 # Only where the fleet cannot be asked or gives no answer (see above).
 mac_build() {
-  local args=() what="" rc=0
-  if [[ "$simulator_only" == 1 ]]; then
-    args=(--simulator-only)
-    what=" (the simulator slice only)"
-  fi
-  echo "::notice title=Mac fallback::CmuxMobileLinkFFI.xcframework built on this Mac${what}: $1"
+  echo "::notice title=Mac fallback::CmuxMobileLinkFFI.xcframework built on this Mac: $1"
   rm -f "$mark"
-  JOBS="$jobs" bash cmux-next-ios/rust/scripts/build-xcframework.sh ${args[@]+"${args[@]}"} || rc=$?
+  local rc=0
+  JOBS="$jobs" bash cmux-next-ios/rust/scripts/build-xcframework.sh || rc=$?
   if [[ "$rc" == 0 && -n "$key" && -f "$xcf/Info.plist" ]]; then
-    if [[ "$simulator_only" == 1 ]]; then
-      printf '%s simulator-only\n' "$key" > "$mark"
-    else
-      printf '%s\n' "$key" > "$mark"
-    fi
+    printf '%s\n' "$key" > "$mark"
   fi
   return "$rc"
 }
 
-# An earlier step's copy on the same inputs: the full framework for any caller, the simulator-only one only for a
-# simulator-only caller.
-marked="$(cat "$mark" 2>/dev/null || true)"
-if [[ -n "$key" && -f "$xcf/Info.plist" ]] && {
-  [[ "$marked" == "$key" && ! -e "$xcf/simulator-only" ]] ||
-    [[ "$simulator_only" == 1 && ( "$marked" == "$key" || "$marked" == "$key simulator-only" ) ]]
-}; then
+if [[ -n "$key" && -f "$mark" && "$(cat "$mark")" == "$key" && -f "$xcf/Info.plist" ]]; then
   echo "CmuxMobileLinkFFI.xcframework: an earlier step's copy, same inputs"
   exit 0
 fi

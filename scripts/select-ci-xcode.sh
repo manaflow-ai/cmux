@@ -246,12 +246,8 @@ fi
 
 # A fork's own CI runs on GitHub-hosted images whose Xcodes move without
 # notice. It keeps working on the newest stable Xcode instead of failing.
-# So does any job on a GitHub-hosted image: the fresh-host Mac jobs
-# (mac-ios-e2e) fall back to hosted macos-26, whose image carries Xcode 26.x,
-# never the fleet's 27.2 (iOS E2E run 46363566973, 2026-11-30).
 runs_in_fork_repository() {
-  [ -n "${GITHUB_REPOSITORY_OWNER:-}" ] && [ "$GITHUB_REPOSITORY_OWNER" != "manaflow-ai" ] && return 0
-  [ "${RUNNER_ENVIRONMENT:-}" = "github-hosted" ]
+  [ -n "${GITHUB_REPOSITORY_OWNER:-}" ] && [ "$GITHUB_REPOSITORY_OWNER" != "manaflow-ai" ]
 }
 
 POOL_DEVELOPER_DIR=""
@@ -263,7 +259,7 @@ if [ "$ALLOW_BELOW_FLOOR" != "1" ]; then
   POOL_VERSION="$(pool_pin_for "$POOL_MAJOR")"
   if [ -z "$POOL_VERSION" ]; then
     if runs_in_fork_repository; then
-      echo "::warning::No Xcode is pinned for macOS $POOL_MAJOR runners in scripts/ci/xcode-pins.txt; this fork or hosted image uses the newest stable Xcode on its image instead."
+      echo "::warning::No Xcode is pinned for macOS $POOL_MAJOR runners in scripts/ci/xcode-pins.txt; this fork uses the newest stable Xcode on its image instead."
     else
       echo "::error::No Xcode is pinned for macOS $POOL_MAJOR runners. Add a line to scripts/ci/xcode-pins.txt, or pin CMUX_CI_XCODE_APP for this job." >&2
       exit 1
@@ -271,7 +267,7 @@ if [ "$ALLOW_BELOW_FLOOR" != "1" ]; then
   elif ! POOL_DEVELOPER_DIR="$(find_xcode_version "$POOL_VERSION")"; then
     POOL_DEVELOPER_DIR=""
     if runs_in_fork_repository; then
-      echo "::warning::This macOS $POOL_MAJOR runner has no Xcode $POOL_VERSION, the version scripts/ci/xcode-pins.txt pins for its pool; this fork or hosted image uses the newest stable Xcode on its image instead, so it cannot reuse main's compilation caches. Installed: $(installed_xcodes)"
+      echo "::warning::This macOS $POOL_MAJOR runner has no Xcode $POOL_VERSION, the version scripts/ci/xcode-pins.txt pins for its pool; this fork uses the newest stable Xcode on its image instead, so it cannot reuse main's compilation caches. Installed: $(installed_xcodes)"
     else
       echo "::error::This macOS $POOL_MAJOR runner has no Xcode $POOL_VERSION, the version scripts/ci/xcode-pins.txt pins for its pool. Installed: $(installed_xcodes). Runner $(this_runner). $MACHINE_MARKER" >&2
       exit 1

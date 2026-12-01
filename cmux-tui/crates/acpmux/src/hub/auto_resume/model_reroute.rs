@@ -135,6 +135,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "model_reroute_tests.rs"]
 mod tests;

@@ -1,13 +1,11 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Strings } from "../shared/i18n";
-import { importWithDom } from "../../../test/support/importWithDom";
-const { AccountPanel } = await importWithDom(() => import("./AccountPanel"));
-const { MockCloudProvider } = await importWithDom(() => import("./mockProvider"));
-import type { CloudUsage } from "./ops";
-const { ACTION_RUN, CloudActions, CloudOps } = await importWithDom(() => import("./ops"));
-const { CloudStore } = await importWithDom(() => import("./store"));
-const { cardBrand, meterAmount, usageAllowance } = await importWithDom(() => import("./usage"));
+import { AccountPanel } from "./AccountPanel";
+import { MockCloudProvider } from "./mockProvider";
+import { ACTION_RUN, CloudActions, CloudOps, type CloudUsage } from "./ops";
+import { CloudStore } from "./store";
+import { cardBrand, meterAmount, usageAllowance } from "./usage";
 
 // Leo, 2026-11-24: billing in the NIGHTLY "at least at the most basic level". The Cloud page shows this month's
 // usage and its cost (`cloud.usage.current`, priced by the billing owner) and a button to attach a card.
@@ -54,14 +52,14 @@ const usage: CloudUsage = {
   stripe_mode: "test",
 };
 
-async function open(provider: InstanceType<typeof MockCloudProvider>) {
+async function open(provider: MockCloudProvider) {
   const store = new CloudStore(provider);
   const unsubscribe = store.subscribe(() => undefined);
   await settle();
   return { store, unsubscribe };
 }
 
-const panel = (store: InstanceType<typeof CloudStore>) =>
+const panel = (store: CloudStore) =>
   renderToStaticMarkup(<AccountPanel store={store} state={store.getSnapshot()} strings={strings} />);
 
 test("meters convert seconds to the units they are priced in and keep the server's dollars", () => {

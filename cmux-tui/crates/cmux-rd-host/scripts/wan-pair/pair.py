@@ -34,17 +34,6 @@ local_bin = os.environ.get("RD_BIN", os.path.expanduser("~/ssl3/cmux-rd-linux"))
 T0 = time.time()
 
 
-def _readable(fds, timeout=None):
-    """The FDS (fds or objects with fileno()) ready to read within TIMEOUT seconds (None: no limit), as
-    select.select's first list. Through poll(): select.select() refuses an fd at or above FD_SETSIZE (1024)."""
-    import select
-    poller = select.poll()
-    for f in fds:
-        poller.register(f, select.POLLIN)
-    got = {fd for fd, _ in poller.poll(None if timeout is None else min(max(0.0, timeout) * 1000, 2**31 - 1))}
-    return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
-
-
 def log(*m):
     print(f"[{time.time() - T0:7.2f}s]", *m, file=sys.stderr, flush=True)
 
@@ -82,7 +71,7 @@ def local(argv, env=None):
 def local_json(p, timeout):
     end = time.time() + timeout
     while True:
-        r, _, _ = (_readable([p.stdout], max(0, end - time.time())), [], [])
+        r, _, _ = select.select([p.stdout], [], [], max(0, end - time.time()))
         if not r:
             return None
         line = p.stdout.readline()
@@ -149,7 +138,7 @@ if a.mode == "l2m":
                 mac_exit = m[1]
             else:
                 log("viewer:", m[1])
-        while (_readable([host.stdout], 0), [], [])[0]:
+        while select.select([host.stdout], [], [], 0)[0]:
             line = host.stdout.readline()
             if not line:
                 break

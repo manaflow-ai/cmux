@@ -349,6 +349,6 @@ pub(crate) async fn run() {
     }
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "host_update_watch_tests.rs"]
 mod tests;

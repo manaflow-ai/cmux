@@ -1451,7 +1451,7 @@
         } catch (e) {
           // The host refused the press: the page changed the point after
           // the check. Nothing was pressed, so the action starts over.
-          if (!/^(no press was sent|the press did not land): /.test((e && e.message) || "")) throw e;
+          if (!/^no press was sent: /.test((e && e.message) || "")) throw e;
           if (this._session.now() >= deadline) throw new TimeoutError(`${title}: Timeout ${this._timeout(options)}ms exceeded.\n  - ${e.message}`);
           // A re-render: when the locator now matches the element at the
           // point, press that one there at once (as after the move above).
@@ -2760,7 +2760,6 @@
       const expect = !options.force && target.handle !== undefined
         ? { frameId: target.frame._id || null, handle: target.handle, x: target.local.x, y: target.local.y, owners: [], ...(target.selector ? { selector: target.selector } : {}) }
         : null;
-      const clicksBefore = expect && count === 1 ? await target.frame._agent("clickCount").catch(() => null) : null;
       for (let i = 1; i <= count; i++) {
         if (i > 1 && motion) await this.mouse._pause(motion.doubleClickGapMs);
         await call("down", i === 1 && expect ? { clickCount: i, expect } : { clickCount: i });
@@ -2770,13 +2769,6 @@
         else if (motion && !opened) await this.mouse._pause(motion.holdMs);
         await call("up", { clickCount: i }, opened);
         if (this._heldDialog) break;
-      }
-      // The page replaced the target between mousedown and mouseup (a
-      // re-render faster than the press): the two went to different
-      // elements, so no click reached it. The action presses again, at once.
-      if (typeof clicksBefore === "number" && !this._heldDialog &&
-          (await target.frame._agent("pressLanded", target.handle, clicksBefore).catch(() => true)) === false) {
-        throw new Error("the press did not land: the target was replaced during the press");
       }
     }
     async _filePayloads(files) {

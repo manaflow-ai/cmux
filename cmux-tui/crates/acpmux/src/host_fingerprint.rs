@@ -107,6 +107,6 @@ fn machine_id() -> Option<String> {
     os_machine_identity()
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "host_fingerprint_tests.rs"]
 mod tests;
