@@ -32,9 +32,6 @@ import {
 } from "../src/agent-session/acpmux/composerSelectors";
 import { FIELD_GROWTH_SPRINGS, fieldGrowthMotion } from "../src/agent-session/acpmux/composer/fieldGrowth.experiment";
 import { springStepResponse } from "../src/files-panel-motion";
-
-/** The spring the field's height runs on in the shipped arm (fieldGrowth.ts), none for `ease` and `instant`. */
-const GROWTH_SPRING = FIELD_GROWTH_SPRINGS[fieldGrowthMotion.defaultArm];
 import { galleryFrame, warmGalleryFrame } from "./support/galleryFrame";
 import { installPaintedFrames } from "./support/paintedFrames";
 import { requireBrowserLane } from "./support/requireBrowserLane";
@@ -74,6 +71,8 @@ type Row = {
 
 await requireBrowserLane("composer-geometry-stable.test.ts", async () => {
   setDefaultTimeout(240_000);
+  /** The spring the field's height runs on in the shipped arm (fieldGrowth.ts), none for `ease` and `instant`. */
+  const GROWTH_SPRING = FIELD_GROWTH_SPRINGS[fieldGrowthMotion.defaultArm];
   const LONG =
     "Please refactor the fetch helper so that every GET retries with exponential backoff and jitter, " +
     "keep POST requests idempotent behind a policy flag, and add tests for the 429 and 503 paths";
