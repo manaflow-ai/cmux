@@ -1,6 +1,7 @@
 public import AppKit
 import CoreFoundation
 import ObjectiveC
+import QuartzCore
 import os
 
 /// Catches a layout feedback loop before AppKit does.
@@ -127,6 +128,65 @@ public final class LayoutPassGuard {
     /// inside and outside window layouts), highest first.
     public var passesByClass: [(viewClass: String, passes: Int)] {
         classCounts.values.map { (String(describing: $0.type), $0.count) }.sorted { $0.1 > $1.1 }
+    }
+
+    /// The launch's first window layout pass, timed by view class (startup-under-100ms: that one
+    /// `layoutIfNeeded` is about 100 ms of a 120-workspace relaunch and no launch mark splits it). Called once with
+    /// `layout.<view class>`, each class's own `layout()` milliseconds (its subviews' layouts taken out), and
+    /// `layout.(outside view layout)`, the rest of the pass (constraints, display-cycle work); the launch-times
+    /// row keeps the slowest beside the binders, so any NIGHTLY's launch-tti run names them.
+    public var onFirstPass: (([String: Double]) -> Void)?
+    private var attributing = false
+    private var attributed = false
+    /// Child layout seconds of each view layout in progress while attributing (exclusive times).
+    private var childSeconds: [Double] = []
+    private var firstPassSeconds: [ObjectIdentifier: (type: AnyClass, seconds: Double)] = [:]
+
+    /// Starts timing view layouts by class for the launch's first window layout pass; false after the first.
+    public func beginFirstPassAttribution() -> Bool {
+        guard !attributed else { return false }
+        attributed = true
+        attributing = true
+        return true
+    }
+
+    /// Ends the first pass's timing (`seconds`: the whole pass) and hands it to ``onFirstPass``.
+    public func endFirstPassAttribution(seconds: Double) {
+        attributing = false
+        childSeconds.removeAll()
+        var times: [String: Double] = [:]
+        var inViews = 0.0
+        for entry in firstPassSeconds.values {
+            inViews += entry.seconds
+            times["layout." + String(String(describing: entry.type).prefix(80)), default: 0] += entry.seconds * 1_000
+        }
+        times["layout.(outside view layout)"] = max(0, seconds - inViews) * 1_000
+        firstPassSeconds.removeAll()
+        onFirstPass?(times)
+    }
+
+    #if DEBUG
+    /// Arms ``beginFirstPassAttribution()`` again (tests: one process times many first passes).
+    public func rearmFirstPassAttributionForTesting() { attributed = false }
+    #endif
+
+    fileprivate func viewLayoutWillBegin() -> Double? {
+        guard attributing else { return nil }
+        childSeconds.append(0)
+        return CACurrentMediaTime()
+    }
+
+    fileprivate func viewLayoutDidEnd(_ view: NSView, began: Double) {
+        guard let children = childSeconds.popLast() else { return }
+        let total = CACurrentMediaTime() - began
+        if !childSeconds.isEmpty { childSeconds[childSeconds.count - 1] += total }
+        let type: AnyClass = Swift.type(of: view)
+        let own = max(0, total - children)
+        if let entry = firstPassSeconds[ObjectIdentifier(type)] {
+            firstPassSeconds[ObjectIdentifier(type)] = (entry.type, entry.seconds + own)
+        } else {
+            firstPassSeconds[ObjectIdentifier(type)] = (type, own)
+        }
     }
 
     /// Clears the counts and reports (`debug.layers` `reset`, stress runs).
@@ -299,9 +359,13 @@ public final class LayoutPassGuard {
     /// elsewhere is passed through uncounted.
     private nonisolated static func override(calling original: Layout, _ selector: Selector) -> @convention(block) (NSView) -> Void {
         { view in
+            guard Thread.isMainThread else { return original(view, selector) }
+            let began = MainActor.assumeIsolated { LayoutPassGuard.shared.viewLayoutWillBegin() } // main-proof: checked above
             original(view, selector)
-            guard Thread.isMainThread else { return }
-            MainActor.assumeIsolated { LayoutPassGuard.shared.record(view) } // main-proof: checked above
+            MainActor.assumeIsolated { // main-proof: checked above
+                LayoutPassGuard.shared.record(view)
+                if let began { LayoutPassGuard.shared.viewLayoutDidEnd(view, began: began) }
+            }
         }
     }
 
