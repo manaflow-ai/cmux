@@ -78,6 +78,11 @@ on:
         options:
           - build
           - channel
+      build_space:
+        description: "The device hub build space (dev:<slug>) the joined machine's share host and the viewer use; empty: nightly's. A tagged dev Mac viewer lists only its own space (screen-share-remote-commands-timing.yml passes its tag's)"
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -859,6 +864,7 @@ jobs:
           VIEWER_HOME: ${{ steps.share.outputs.viewer_home }}
           SHARE_INSTALL: ${{ inputs.share_install }}
           RD_SHA256: ${{ steps.share.outputs.rd_sha256 }}
+          BUILD_SPACE: ${{ inputs.build_space }}
         # exec: bun is the step's process, so a cancel's SIGINT reaches it and it revokes at once.
         run: |
           bench=()
@@ -873,9 +879,12 @@ jobs:
               share+=(--share-install-script "$JOIN_BASE/bin/machine-join.sh" --share-rd-sha256 "$RD_SHA256")
             fi
           fi
+          # The harness refuses anything but dev:<slug>.
+          space=()
+          if [ -n "$BUILD_SPACE" ]; then space=(--build-space "$BUILD_SPACE"); fi
           exec bun scripts/cmux-next/machine-join-e2e.ts --origin "$HUB_ORIGIN" --acpmux "$JOIN_BASE/bin/acpmux" \
             --user "$JOIN_USER" --home "$JOIN_HOME" --name "$JOIN_NAME" \
-            --evidence "$RUNNER_TEMP/machine-join-e2e/evidence.json" --run "$GITHUB_RUN_ID" --sha "$GITHUB_SHA" "${bench[@]}" "${share[@]}"
+            --evidence "$RUNNER_TEMP/machine-join-e2e/evidence.json" --run "$GITHUB_RUN_ID" --sha "$GITHUB_SHA" "${bench[@]}" "${share[@]}" "${space[@]}"
 
       # Fails on a token or credential prefix, a JWT or an auth header in the evidence (nothing is then
       # uploaded or summarized), on missing evidence, and on a joined machine not shown revoked.

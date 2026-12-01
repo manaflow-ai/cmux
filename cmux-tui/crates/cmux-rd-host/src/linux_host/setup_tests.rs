@@ -347,3 +347,13 @@ fn a_host_on_the_cloud_agent_display_takes_its_cookie() {
     std::fs::remove_file(&cookie).unwrap();
     std::fs::remove_dir_all(&home).unwrap();
 }
+
+#[test]
+fn host_space_drop_in_keeps_the_enablers_space() {
+    let drop_in = host_space_drop_in(Some("dev:rct-46546421017")).unwrap();
+    assert!(
+        drop_in.contains("[Service]\nEnvironment=CMUX_BUILD_SPACE=dev:rct-46546421017\n"),
+        "{drop_in}"
+    );
+    assert_eq!(host_space_drop_in(None), None);
+}

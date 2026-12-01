@@ -93,6 +93,9 @@ pub struct Hub {
     user_id: Mutex<Option<String>>,
     /// The account session and when it ends (ms).
     session: Mutex<Option<(String, u64)>>,
+    /// This process's build space (`CMUX_BUILD_SPACE`, cmux-build-space): `X-Cmux-Build-Space` on
+    /// every request and socket, so a tagged dev build's host is in the space its viewers list.
+    space: Option<String>,
 }
 
 impl Hub {
@@ -109,7 +112,12 @@ impl Hub {
         renewal: Renewal,
     ) -> Res<Self> {
         Url::parse(origin)?;
+        // Fails closed: a malformed space never falls back to nightly's devices.
+        let space = cmux_build_space::process()
+            .map_err(|e| e.to_string())?
+            .map(|space| space.as_str().to_owned());
         Ok(Self {
+            space,
             origin: origin.trim_end_matches('/').to_owned(),
             signer: device.signer()?,
             device,
@@ -130,6 +138,18 @@ impl Hub {
 
     pub fn sign(&self, message: &[u8]) -> Res<Vec<u8>> {
         self.signer.sign(message)
+    }
+
+    /// The build space header (none for nightly), added to every request and socket.
+    fn space_header(&self, headers: &mut Vec<(String, String)>) {
+        if let Some(space) = &self.space {
+            headers.push(("X-Cmux-Build-Space".into(), space.clone()));
+        }
+    }
+
+    /// The space this client sends (`dev:<slug>`), none for nightly.
+    pub fn space(&self) -> Option<&str> {
+        self.space.as_deref()
     }
 
     /// `X-Device-Id`, `X-Device-Ts`, `X-Device-Sig` for one request.
@@ -166,6 +186,7 @@ impl Hub {
         if let Some(token) = bearer {
             headers.push(("Authorization".into(), format!("Bearer {token}")));
         }
+        self.space_header(&mut headers);
         let response = net::request(method, &url, &headers, bytes.as_deref())?;
         if !(200..300).contains(&response.status) {
             return Err(HubError::from_body(response.status, &response.body).into());
@@ -313,6 +334,7 @@ impl Hub {
         let url = Url::join(&self.origin, "/v1/user/ws")?;
         let mut headers = self.device_headers("GET", &url.target, None)?;
         headers.push(("Authorization".into(), format!("Bearer {}", self.session()?)));
+        self.space_header(&mut headers);
         WebSocket::connect(&url, &headers)
     }
 
@@ -329,7 +351,8 @@ impl Hub {
         if url.host != hub.host || url.tls != hub.tls || url.port != hub.port {
             return Err(format!("the ticket's signal URL is not on {}", self.origin).into());
         }
-        let headers = self.device_headers("GET", &url.target, None)?;
+        let mut headers = self.device_headers("GET", &url.target, None)?;
+        self.space_header(&mut headers);
         WebSocket::connect(&url, &headers)
     }
 }

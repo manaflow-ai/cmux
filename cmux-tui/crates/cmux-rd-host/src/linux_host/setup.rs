@@ -553,6 +553,24 @@ pub fn host_config_drop_in(base: &Path) -> Res<String> {
     ))
 }
 
+/// The drop-in [`host_space_drop_in`] is written to.
+const HOST_SPACE_DROP_IN: &str = "build-space.conf";
+
+/// The host unit's drop-in that keeps the build space `enable` ran in (`CMUX_BUILD_SPACE`, a
+/// tagged dev build's `dev:<slug>`): the user manager's environment has none, and a host in
+/// another space than its viewers is a device they never find ("device hub 404 not_found").
+/// None (no drop-in) for nightly's space. The value is cmux-build-space's checked `dev:<slug>`
+/// (lowercase letters, digits and dashes), so it needs no quoting.
+pub fn host_space_drop_in(space: Option<&str>) -> Option<String> {
+    let space = space?;
+    Some(format!(
+        "# Written by `cmux-rd linux-host enable`: the host joins the hub in the build space\n\
+         # enable ran in, the one its viewers list.\n\
+         [Service]\n\
+         Environment=CMUX_BUILD_SPACE={space}\n"
+    ))
+}
+
 fn write_if_changed(path: &Path, text: &str) -> Res<()> {
     if std::fs::read_to_string(path).ok().as_deref() == Some(text) {
         return Ok(());
@@ -688,6 +706,16 @@ pub fn install_host(virtual_display: bool) -> Res<()> {
         &dir.join(format!("{HOST_UNIT}.d")).join(HOST_CONFIG_DROP_IN),
         &host_config_drop_in(&config_base()?)?,
     )?;
+    let space = cmux_build_space::process().map_err(|e| e.to_string())?;
+    let space_drop_in = dir.join(format!("{HOST_UNIT}.d")).join(HOST_SPACE_DROP_IN);
+    match host_space_drop_in(space.map(|space| space.as_str())) {
+        Some(text) => write_if_changed(&space_drop_in, &text)?,
+        None => {
+            if space_drop_in.exists() {
+                std::fs::remove_file(&space_drop_in)?;
+            }
+        }
+    }
     systemctl(&["daemon-reload"])?;
     // Drops the links of the other unit's [Install], such as graphical-session.target's.
     let _ = systemctl(&["disable", HOST_UNIT]);

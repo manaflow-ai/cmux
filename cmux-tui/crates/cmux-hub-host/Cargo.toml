@@ -19,6 +19,8 @@ rustls-native-certs = "0.8"
 serde.workspace = true
 serde_json.workspace = true
 cmux-device-kind.workspace = true
+# The build space header every hub call sends (a tagged dev build's own space).
+cmux-build-space.workspace = true
 cmux-rd-proto = { path = "../cmux-rd-proto", features = ["serde"] }
 libc.workspace = true
 # The session's helper (`cmux-rd serve`): owned, ended with its session, and on macOS its own

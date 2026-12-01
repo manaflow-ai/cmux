@@ -765,6 +765,13 @@ describe("refusals", () => {
     expect(refusal({ ...opts, home: "/tmp/../etc" })).toContain("home")
   })
 
+  test("the build space is dev:<slug>", () => {
+    expect(refusal({ ...opts, buildSpace: "dev:rct-46546421017" })).toBeUndefined()
+    expect(refusal({ ...opts, buildSpace: "" })).toBeUndefined()
+    for (const buildSpace of ["rct-1", "dev:", "dev:Rct", "dev:-a", "dev:a b", `dev:${"a".repeat(65)}`, "dev:a\nb"])
+      expect(refusal({ ...opts, buildSpace })).toContain("build space")
+  })
+
   test("the bench script is an absolute path", () => {
     expect(refusal({ ...opts, bench: "/opt/bench/deps-bench.sh" })).toBeUndefined()
     expect(refusal({ ...opts, bench: "deps-bench.sh" })).toContain("bench")
@@ -1617,6 +1624,16 @@ describe("the zero-touch share", () => {
     return w.runs.slice(started + 1).filter((r) => r.argv[3] === opts.user && !reads(r.argv) && !scene(r.argv)).map((r) => r.argv.slice(14).join(" "))
   }
 
+  test("a build space reaches every child, the joined user's and the viewer's", async () => {
+    const w = world({ share: {} })
+    await runE2E({ ...shareOpts, buildSpace: "dev:rct-1" }, shareEnv, w.deps)
+    expect(w.runs.length).toBeGreaterThan(0)
+    for (const r of w.runs.filter((r) => r.argv.includes("-i"))) expect(r.argv).toContain("CMUX_BUILD_SPACE=dev:rct-1")
+    const plain = world({ share: {} })
+    await runE2E(shareOpts, shareEnv, plain.deps)
+    for (const r of plain.runs) expect(r.argv.join(" ")).not.toContain("CMUX_BUILD_SPACE")
+  })
+
   test("a joined headless machine is shared with no step on it: stream, a decoded frame, no request, no guest", async () => {
     const w = world({ share: {} })
     const e = await runE2E(shareOpts, shareEnv, w.deps)
@@ -1919,6 +1936,8 @@ describe("the zero-touch share", () => {
   test("share flags parse; without them there is no share", () => {
     const base = ["--origin", DEV_PLATFORM, "--acpmux", opts.acpmux, "--user", opts.user, "--home", HOME, "--name", "ci-join-1", "--evidence", opts.evidence, "--run", "1", "--sha", opts.sha]
     expect(parseArgs(base).share).toBeUndefined()
+    expect(parseArgs(base).buildSpace).toBe("")
+    expect(parseArgs([...base, "--build-space", "dev:rct-1"]).buildSpace).toBe("dev:rct-1")
     const share = [...base, "--share-cmux-rd", CMUX_RD, "--viewer-user", VIEWER_USER, "--viewer-home", VIEWER_HOME, "--device-hub", DEV_DEVICE_HUB]
     expect(parseArgs(share).share).toEqual(shareOpts.share)
     expect(parseArgs([...share, "--share-install-script", JOIN_SCRIPT, "--share-rd-sha256", RD_SHA]).share).toEqual(channelOpts.share)
