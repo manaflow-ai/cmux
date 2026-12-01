@@ -30,7 +30,7 @@ _git_fixture_spec.loader.exec_module(git_fixture_env)
 sys.path.insert(0, str(ROOT / "tests"))
 import workflow_jobs  # noqa: E402
 
-OWNED = "startsWith(env.CMUX_PRODUCT_RUNNER, 'glaeda-')"
+OWNED = "(startsWith(env.CMUX_PRODUCT_RUNNER, 'glaeda-') || startsWith(env.CMUX_PRODUCT_RUNNER, 'mac-'))"
 
 
 def run(function, *args):
