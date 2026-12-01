@@ -54,6 +54,7 @@ pub mod exec_conformance;
 pub mod exec_conformance_report;
 pub mod exec_conformance_tree;
 pub mod exec_router;
+pub mod fork_merge;
 pub mod local_share;
 pub(crate) mod move_targets;
 pub mod reach;
