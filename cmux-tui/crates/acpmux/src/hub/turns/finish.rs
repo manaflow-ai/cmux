@@ -22,14 +22,6 @@ impl Hub {
         let ended = std::time::Instant::now();
         // This turn's number, before taking it lets the next one start (`lane_reports.rs`).
         let turn = session.read_meta(|m| m.turn_count);
-        // A turn its agent ended well clears the chat's rate-limit strikes (`rate_hold.rs`):
-        // every turn's end comes here, a recovered or carried one's too.
-        if matches!(&result, Ok(v) if v.get("stopReason").and_then(Value::as_str) != Some("cancelled"))
-        {
-            self.rate_turn_ok(session);
-            // Nothing its process said before this end explains a later exit (`exit_reason.rs`).
-            session.exit_line.lock().unwrap_or_else(|e| e.into_inner()).turn_ended_well();
-        }
         // A model switch (`detach_child`) ended this turn already: its failure is not the queue's.
         let in_place = next.map(|n| n.next.clone());
         // Taken under the shutdown's lock: its sweep finds the turn running or here, never in
@@ -170,9 +162,15 @@ impl Hub {
             }
         }
         // A harness that reported a terminal error in-band (Codex
-        // `_meta.codex.error` without willRetry) and then ended the turn
-        // normally still failed it: answer the prompt with that error.
-        let harness_error = session.stream.lock().unwrap().harness_error.clone();
+        // `_meta.codex.error` without willRetry, or Antigravity's trailing
+        // `"\n⚠ <error>\n"` chunk) and then ended the turn normally still
+        // failed it: answer the prompt with that error.
+        if matches!(&result, Ok(v) if v.get("stopReason").and_then(Value::as_str) != Some("cancelled"))
+        {
+            self.promote_antigravity_stream_error(session);
+        }
+        let harness_error =
+            session.stream.lock().unwrap_or_else(|e| e.into_inner()).harness_error.clone();
         let harness_failure = match (&result, &harness_error) {
             (Ok(v), Some(h))
                 if v.get("stopReason").and_then(Value::as_str) != Some("cancelled") =>
@@ -188,6 +186,14 @@ impl Hub {
         let harness_failed = harness_failure.is_some();
         if let Some(e) = harness_failure {
             result = Err(e);
+        }
+        // A turn its agent genuinely ended well clears the chat's rate-limit strikes
+        // (`rate_hold.rs`) and prior exit line (`exit_reason.rs`). Evaluated after in-band
+        // harness failure promotion so an Antigravity or Codex in-band 429 never resets strikes.
+        if matches!(&result, Ok(v) if v.get("stopReason").and_then(Value::as_str) != Some("cancelled"))
+        {
+            self.rate_turn_ok(session);
+            session.exit_line.lock().unwrap_or_else(|e| e.into_inner()).turn_ended_well();
         }
         // The agent messages that went in with it go back before anything here waits, so one sent
         // from now on goes behind them (`digest.rs`).
@@ -660,7 +666,8 @@ impl Hub {
                 "turn_end",
                 json!({"stopReason": stop, "turnId": turn_id, "turnSeq": 0}),
             );
-            let msg = json!({"status": "cancelled", "stopReason": stop, "turnSeq": 0, "turnId": turn_id, "promptId": prompt_id, "turnCount": turn, "trigger": trigger});
+            let mut msg = json!({"status": "cancelled", "stopReason": stop, "turnSeq": 0, "turnId": turn_id, "promptId": prompt_id, "turnCount": turn, "trigger": trigger});
+            Self::stamp_turn_harness(session, &mut msg);
             self.record_last_turn(session, &msg);
             self.append(session, "mux", "turn_result", msg);
             self.reset_stream(session);
@@ -698,6 +705,7 @@ impl Hub {
         // waits for the next prompt rather than reading disconnected.
         let refused =
             msg.get("errorKind").and_then(Value::as_str) == Some(crate::recovery::kind::DISK_FULL);
+        Self::stamp_turn_harness(session, &mut msg);
         self.record_last_turn(session, &msg);
         self.append(session, "mux", "turn_result", msg);
         self.reset_stream(session);

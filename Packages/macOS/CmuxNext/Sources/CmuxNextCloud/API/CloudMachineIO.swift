@@ -73,6 +73,12 @@ public struct CloudMachineIO: Sendable {
         return try await Self.run(binary, arguments: ["cloud", "api"], stdin: input, timeout: timeout, work: work)
     }
 
+    /// `cmux cloud web-session` (cmux-tui `cli/cloud_web_session.rs`): a page of the sign-in web origin opened signed in.
+    /// `input` is its request JSON (the tokens go on stdin, never in argv); its answer line back.
+    public func webSession(_ input: Data) async throws -> Data {
+        try await Self.run(binary, arguments: ["cloud", "web-session"], stdin: input, timeout: .seconds(15), work: work)
+    }
+
     /// Runs the child with `stdin` written through a pipe after launch (a file write's request is
     /// larger than a pipe buffer) and its stdout read from a pipe while it writes (``PipeOutput``; no temp file, so
     /// no new path per call for fseventsd to record). Past `timeout` the child is killed and this throws
