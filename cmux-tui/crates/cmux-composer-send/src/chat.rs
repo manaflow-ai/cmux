@@ -36,7 +36,19 @@
 //!   once; one that may have reached the Mac is taken off the Mac's queue (`_acpmux/queue_remove`)
 //!   and reported as [`PromptOutcome::MaybeSent`] when that is too late.
 //! - **A look per prompt** ([`PromptLook`]) for the chat to draw: sent from the tap on,
-//!   retrying only after [`RETRYING_AFTER`] without getting out, failed once it gave up.
+//!   retrying only after [`RETRYING_AFTER`] without getting out, held once our server holds it
+//!   for the Mac, failed once it gave up.
+//! - **The server holds it while the Mac is away** (off unless the owner calls
+//!   [`PromptOutbox::set_mailbox`]). Leo, 2026-11-30: "the typing act itself should not rely on
+//!   anything, because you can just type and you can just send, and that can eventually just be
+//!   like caught and, you know, queued up by our servers". With the link down, the first
+//!   unwritten text prompt is handed to the owner ([`PromptOutbox::next_handoff`]) to seal to the
+//!   Mac's box key and post to the mailbox (PROTOCOL.md "Store and forward"), under the same
+//!   `promptId`. It is then [`PromptLook::Held`] and never given up by the hold: the server keeps
+//!   it (up to 24 hours) until the Mac takes it, and the owner reports the Mac's signed outcome
+//!   ([`PromptOutbox::held_settled`]). Order holds across both paths: while an earlier prompt is
+//!   held, later ones follow it through the mailbox (the server's per-phone `seq`), never past it
+//!   over the link. A prompt with attachments waits for the link (the mailbox carries text only).
 //!
 //! The outbox does no I/O and no uploading. Its owner (the phone's chat source) reports uploads'
 //! ends, asks for the next prompt to write, writes it and reports what happened.
@@ -44,90 +56,15 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-/// The quiet window of a prompt: how long it may go with no progress at all (nothing heard from
-/// the Mac, no write taken, no upload chunk) before it comes back to the composer. Each progress
-/// starts it over, so it bounds a stall, never a send that is moving (Leo, 2026-11-24: "10s
-/// timeout for messages being sendsble is a shame. if it's making good progress, it shiukd be
-/// allowed to keep going?"). 30 s as on the Mac, where the same window was 10 s.
-pub const DEFAULT_HOLD: Duration = Duration::from_secs(30);
-
-/// The first wait before a prompt goes again after the Mac said "not now" (busy, starting,
-/// restarting, ...), doubling to [`REFUSAL_RETRY_CAP`]; the Mac's own `_cmux/prompt_resend`
-/// outbox uses the same 1 s to 30 s.
-pub const REFUSAL_RETRY_FIRST: Duration = Duration::from_secs(1);
-
-/// The longest wait between retries after a "not now".
-pub const REFUSAL_RETRY_CAP: Duration = Duration::from_secs(30);
-
-/// How long a prompt is retried through "not now" answers before the last one is taken as final:
-/// a Mac that is still busy after this is not coming back soon, and its own words go to the
-/// person.
-pub const REFUSAL_PATIENCE: Duration = Duration::from_secs(300);
-
-/// The first retry's wait after a failed write or a lost answer (the chat's old
-/// single 500 ms re-flush). Each further failure doubles it.
-pub const RETRY_FIRST: Duration = Duration::from_millis(500);
-
-/// The longest wait between retries.
-pub const RETRY_CAP: Duration = Duration::from_secs(8);
-
-/// How long a prompt goes unwritten before it looks [`PromptLook::Retrying`]: below it a blip is
-/// invisible (Leo: "they dont need to know that it's updating before they KNOW it's updating").
-pub const RETRYING_AFTER: Duration = Duration::from_secs(2);
-
-/// Prompts that gave up whose [`PromptLook::Failed`] is remembered (oldest forgotten first).
-pub const FAILED_MEMORY: usize = 64;
-
-/// The wait before retry number `attempt` (1 = the first retry), jittered by `unit` in `[0, 1]`:
-/// uniform in `[d/2, d]` where `d = RETRY_FIRST * 2^(attempt-1)`, capped at [`RETRY_CAP`]. The
-/// jitter keeps many chats that lost one link from writing to the next one in lockstep.
-pub fn retry_delay(attempt: u32, unit: f64) -> Duration {
-    let doublings = attempt.saturating_sub(1).min(16);
-    let full = RETRY_FIRST.saturating_mul(1u32 << doublings).min(RETRY_CAP);
-    let unit = if unit.is_finite() { unit.clamp(0.0, 1.0) } else { 0.0 };
-    full / 2 + (full / 2).mul_f64(unit)
-}
-
-/// The wait before retry number `attempt` (1 = the first) after a "not now": 1 s, 2 s, 4 s ... up
-/// to 30 s. Not jittered: the person is told this wait ([`PromptOutbox::retry_in`]).
-pub fn refusal_delay(attempt: u32) -> Duration {
-    let doublings = attempt.saturating_sub(1).min(16);
-    REFUSAL_RETRY_FIRST.saturating_mul(1u32 << doublings).min(REFUSAL_RETRY_CAP)
-}
-
-/// Whether an error answer to a prompt only says "not now" (a just-restarted acpmux, a busy or
-/// draining one, the host's own wait, a timeout) and never "no": it is retried, not given back.
-/// Anything the daemon itself marks `origin: native` is the host or transport talking, not
-/// acpmux refusing the prompt. The markers match those of the Mac's prompt outbox
-/// (`AgentPanePromptRelay.transient`).
-pub fn is_transient_refusal(
-    origin: Option<&str>,
-    code: Option<&str>,
-    reason: Option<&str>,
-) -> bool {
-    const MARKERS: [&str; 13] = [
-        "busy",
-        "unproven",
-        "starting",
-        "not_ready",
-        "notready",
-        "restarting",
-        "unavailable",
-        "loading",
-        "timed_out",
-        "timeout",
-        "not_connected",
-        "draining",
-        "retry",
-    ];
-    if origin == Some("native") {
-        return true;
-    }
-    [reason, code].into_iter().flatten().any(|word| {
-        let word = word.to_lowercase();
-        MARKERS.iter().any(|marker| word.contains(marker))
-    })
-}
+#[path = "chat_held.rs"]
+mod held;
+pub use held::{Handoff, HeldOutcome};
+#[path = "chat_timing.rs"]
+mod timing;
+pub use timing::{
+    DEFAULT_HOLD, FAILED_MEMORY, REFUSAL_PATIENCE, REFUSAL_RETRY_CAP, REFUSAL_RETRY_FIRST,
+    RETRY_CAP, RETRY_FIRST, RETRYING_AFTER, is_transient_refusal, refusal_delay, retry_delay,
+};
 
 /// What the owner does after an error answer ([`PromptOutbox::refusal`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -177,6 +114,9 @@ pub enum PromptLook {
     Retrying,
     /// The outbox gave up on it (past the hold, the Mac refused it, its upload failed).
     Failed,
+    /// Our server holds it, sealed, until the Mac takes it ([`PromptOutbox::next_handoff`]): sent
+    /// as far as the person is concerned, delivered once the Mac's signed outcome comes back.
+    Held,
 }
 
 /// Where one attachment's upload is, as its owner reported it (its progress is the uploader's).
@@ -295,6 +235,9 @@ enum State {
     /// Cancelled after it may have reached the Mac: never sent again; the Mac's queue removal is
     /// awaited.
     Cancelling,
+    /// Handed to the server's mailbox: the Mac's signed outcome is awaited. Never written over the
+    /// link from here, and never given up by the hold.
+    Held,
 }
 
 #[derive(Debug, Clone)]
@@ -328,6 +271,10 @@ struct Entry {
     not_before: Option<Instant>,
     /// When the write now under way began (to know what a failed one took).
     write_started: Option<Instant>,
+    /// Its mailbox post failed for good: it waits for the link from here.
+    no_mailbox: bool,
+    /// It was handed to the mailbox (the server may still deliver it).
+    held_once: bool,
 }
 
 impl Entry {
@@ -341,7 +288,7 @@ impl Entry {
     }
 
     fn may_be_on_mac(&self) -> bool {
-        self.written_once || self.state == State::Writing || self.state == State::Written
+        self.written_once || matches!(self.state, State::Writing | State::Written | State::Held)
     }
 
     fn done(self, outcome: PromptOutcome) -> PromptDone {
@@ -382,6 +329,8 @@ fn unfinished(slots: &[Attachment], kept: &[String]) -> Vec<String> {
 pub struct PromptOutbox {
     hold: Duration,
     link_up: bool,
+    /// The server's mailbox can carry a text prompt to this chat's Mac ([`Self::set_mailbox`]).
+    mailbox: bool,
     entries: VecDeque<Entry>,
     failed: VecDeque<String>,
     rng: u64,
@@ -393,6 +342,7 @@ impl PromptOutbox {
         PromptOutbox {
             hold,
             link_up: false,
+            mailbox: false,
             entries: VecDeque::new(),
             failed: VecDeque::new(),
             rng: seed,
@@ -502,6 +452,8 @@ impl PromptOutbox {
             mac_retry_at: None,
             not_before: None,
             write_started: None,
+            no_mailbox: false,
+            held_once: false,
         };
         let index =
             self.entries.iter().position(|e| e.tapped > tapped).unwrap_or(self.entries.len());
@@ -588,7 +540,13 @@ impl PromptOutbox {
         // A prompt still waiting on its uploads does not hold back the ones behind it: text
         // sent after a picked video goes now, and the video's prompt follows once its uploads
         // are on the Mac (Leo, 2026-11-24: a send must never sit blocked behind a load).
-        let entry = self.entries.iter_mut().find(|e| e.state == State::Queued && e.uploaded())?;
+        let index = self.entries.iter().position(|e| e.state == State::Queued && e.uploaded())?;
+        // Held prompts ahead of it go first: it follows them through the mailbox, never past
+        // them over the link ([`next_handoff`](Self::next_handoff)).
+        if self.held_before(index) {
+            return None;
+        }
+        let entry = self.entries.get_mut(index)?;
         if entry.not_before.is_some_and(|at| now < at)
             || now.saturating_duration_since(entry.stalled_since()) >= hold
         {
@@ -844,6 +802,8 @@ impl PromptOutbox {
             mac_retry_at: None,
             not_before: None,
             write_started: None,
+            no_mailbox: false,
+            held_once: false,
         };
         self.entries.insert(index + 1, replacement);
         Some(EditStep::Replaced { remove: id.to_owned(), cancel_uploads })
@@ -938,6 +898,9 @@ impl PromptOutbox {
     /// never here) looks sent.
     pub fn look(&self, id: &str, now: Instant) -> PromptLook {
         if let Some(entry) = self.entries.iter().find(|e| e.id == id) {
+            if entry.state == State::Held {
+                return PromptLook::Held;
+            }
             // A "not now" from the Mac shows at once: it is the Mac's own word that it goes again.
             let not_now = (entry.state == State::Queued && entry.refusals > 0)
                 || (entry.state == State::Written && entry.mac_retry_at.is_some());
@@ -1007,7 +970,9 @@ impl PromptOutbox {
                     attachments: e.slots.iter().map(|s| s.id.clone()).collect(),
                     look,
                     retry_in: self.retry_in(&e.id, now),
-                    shown: !e.slots.is_empty() || look == PromptLook::Retrying || stopping,
+                    shown: !e.slots.is_empty()
+                        || matches!(look, PromptLook::Retrying | PromptLook::Held)
+                        || stopping,
                     can_send_now: self.link_up
                         && e.state == State::Queued
                         && look == PromptLook::Retrying,
