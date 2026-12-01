@@ -230,14 +230,19 @@ fi
 BOOT
 }
 
-# shot_pull REMOTE OUT: the shot over host_sh, in 190000-byte parts (host.sh shot-part). The lane-gh broker relay a lane
-# VM reaches the slot Macs through carries no stdin, so `rsync -e reach` is refused there, and it keeps 262144 bytes of
-# stdout, so one part is 190000 bytes (253336 in base64). A fleet origin's reach takes rsync and never gets here.
-shot_pull() {
+# pull_file REMOTE OUT: a shot or a test's evidence.zip, by rsync, else over host_sh in 190000-byte parts (host.sh
+# pull-part). The lane-gh broker relay a lane VM reaches the slot Macs through carries no stdin, so `rsync -e reach` is
+# refused there ("the broker relay carries no stdin", c-7ad32b0e51), and it keeps 262144 bytes of stdout, so one part is
+# 190000 bytes (253336 in base64). A fleet origin's reach takes rsync and never gets to the parts.
+pull_file() {
+  rsync -q -e reach "$host:$1" "$2" 2> >(quiet) && [[ -s "$2" ]] && return 0
+  pull_parts "$1" "$2"
+}
+pull_parts() {
   local remote="$1" out="$2" tmp="$2.part" off=0 size=-1 got part b64
   : >"$tmp" || return 1
   while (( size < 0 || off < size )); do
-    part="$(host_sh shot-part "$remote" "$off")" || { rm -f "$tmp"; return 1; }
+    part="$(host_sh pull-part "$remote" "$off")" || { rm -f "$tmp"; return 1; }
     b64="$(sed -n 1p <<<"$part")"; size="$(sed -n 2p <<<"$part")"
     [[ "$size" =~ ^[0-9]+$ && -n "$b64" ]] || { rm -f "$tmp"; return 1; }
     printf %s "$b64" | perl -MMIME::Base64 -0777 -ne 'print decode_base64($_)' >>"$tmp" || { rm -f "$tmp"; return 1; }
@@ -386,9 +391,7 @@ case "$cmd" in
     [[ -z "$slot" ]] || remote_shot="ios-live/slots/$slot/shot.png"
     [[ -z "$person" ]] || remote_shot="ios-live/people/$person/shot.png"
     host_sh shot "$remote_shot" >/dev/null
-    if ! rsync -q -e reach "$host:$remote_shot" "$out" 2> >(quiet) || [[ ! -s "$out" ]]; then
-      shot_pull "$remote_shot" "$out" || die "could not copy $host:$remote_shot here (rsync and the base64 pull both failed)"
-    fi
+    pull_file "$remote_shot" "$out" || die "could not copy $host:$remote_shot here (rsync and the base64 pull both failed)"
     echo "$out" ;;
   slots) die "slots are off: IOS_LIVE_HOST is set and IOS_LIVE_HOSTS is not" ;;
   lease)
@@ -434,7 +437,7 @@ case "$cmd" in
     host_sh test-summary "$id" || true
     dest="artifacts/ios-live-test/$id"; mkdir -p "$dest"
     rroot="ios-live"; [[ -z "$slot" ]] || rroot="ios-live/slots/$slot"; [[ -z "$person" ]] || rroot="ios-live/people/$person"
-    rsync -q -e reach "$host:$rroot/tests/$id/evidence.zip" "$dest/" 2> >(quiet) || true
+    pull_file "$rroot/tests/$id/evidence.zip" "$dest/evidence.zip" || echo "ios-live: no evidence.zip came back from $host:$rroot/tests/$id" >&2
     echo "ios-live: test $id exit $trc; waited ${wait_s} s for the slot, ran ${run_s} s; end to end $(since "$t0") s; evidence: $dest"
     exit "$trc" ;;
   undo|relaunch) host_sh "$cmd" "$owner" "$@" ;;

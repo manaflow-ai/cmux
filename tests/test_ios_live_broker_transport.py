@@ -41,10 +41,10 @@ HOME="$FAKE_HOST_HOME" CMUX_CI_STEP_GLAEDA_MIRROR_DIR="$FAKE_MIRROR_DIR" exec ba
 
 # The host.sh the host runs: says which copy it is and echoes its args; for swift it hashes the patch it was handed.
 STUB = """#!/usr/bin/env bash
-# shot and shot-part as host.sh has them (the shot is random bytes, over two parts of shot-part's 190000).
+# shot and pull-part as host.sh has them (the shot is random bytes, over two parts of pull-part's 190000).
 case "$1" in
   shot) cd "$HOME" && mkdir -p "$(dirname "$2")" && head -c 450000 /dev/urandom >"$2" && echo "$2"; exit 0 ;;
-  shot-part) cd "$HOME" && tail -c "+$(($3 + 1))" "$2" | head -c 190000 | base64 | tr -d '\\n'; echo; wc -c <"$2" | tr -d ' '; exit 0 ;;
+  pull-part) cd "$HOME" && tail -c "+$(($3 + 1))" "$2" | head -c 190000 | base64 | tr -d '\\n'; echo; wc -c <"$2" | tr -d ' '; exit 0 ;;
 esac
 echo "stub=$STUB_TAG"
 echo "args=$*"
