@@ -124,9 +124,12 @@ async function count(name: string, list: { show: (agents: Subagent[]) => Promise
 test("Subagents tab: fresh snapshots draw no row; one rename draws one", async () => {
   const { SubagentsTab } = await import("../src/agent-session/acpmux/summary/SubagentsTab");
   const list = await mount(fleet(), (agents) => <SubagentsTab agents={agents} waiting={WAITING} onOpen={open} />);
-  expect(list.host.querySelectorAll(".cv-subagent").length).toBe(N);
+  // The tab draws only the rows in and near view (WindowedRows), never all N.
+  const drawn = list.host.querySelectorAll(".cv-subagent").length;
+  expect(drawn).toBeGreaterThan(0);
+  expect(drawn).toBeLessThan(N);
   const counts = await count("SubagentListRow", list);
-  console.log(`FRESH tab ${JSON.stringify(counts)} (rows: ${N}, 3 fresh snapshots)`);
+  console.log(`FRESH tab ${JSON.stringify(counts)} (rows: ${N}, drawn: ${drawn}, 3 fresh snapshots)`);
   expect(counts.fresh).toBe(0);
   expect(counts.change).toBe(1);
   expect(list.host.textContent).toContain("Done 3, renamed");

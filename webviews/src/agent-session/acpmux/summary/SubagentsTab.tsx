@@ -8,6 +8,7 @@
 import React, { memo } from "react";
 import { useT } from "../i18n";
 import { ChildSessionRows } from "../session-info/ChildSessionRows";
+import { WindowedRows } from "../session-info/WindowedRows";
 import { sessionStatus } from "../session-info/childSessionRowsModel";
 import type { AcpmuxRow } from "../model";
 import type { StartedSession } from "../started/startedSessions";
@@ -25,7 +26,8 @@ type RowPlace = "only" | "first" | "middle" | "last";
 /// One subagent as SubagentListRow draws it, with its place in its list (`status`). It draws again
 /// only when its place or a drawn field changes (subagentLook.ts: every snapshot is new objects), so
 /// one agent's change draws that agent's row alone. No ref is read while rendering, so the React
-/// Compiler compiles the list.
+/// Compiler compiles the list. A list item of its own, so the list draws only the rows near the view
+/// (WindowedRows).
 const SummarySubagentRow = memo(
   function SummarySubagentRow({ agent, status }: { agent: Subagent; status: RowPlace }) {
     const row: AcpmuxRow = {
@@ -36,7 +38,11 @@ const SummarySubagentRow = memo(
       subagents: [agent],
       status,
     };
-    return <SubagentListRow row={row} />;
+    return (
+      <li>
+        <SubagentListRow row={row} />
+      </li>
+    );
   },
   (was, now) => was.status === now.status && sameSubagentLook(was.agent, now.agent),
 );
@@ -62,11 +68,14 @@ function List({
     <section className="acpmux-summary-section" aria-label={title}>
       <h3 className="acpmux-summary-title">{title}</h3>
       {agents.length > 0 && (
-        <div className="acpmux-summary-subagent-rows">
-          {agents.map((agent, index) => (
-            <SummarySubagentRow key={agent.id} agent={agent} status={rowPlace(index, agents.length)} />
-          ))}
-        </div>
+        <ul className="acpmux-summary-list acpmux-summary-subagent-rows">
+          <WindowedRows
+            items={agents}
+            render={(agent, index) => (
+              <SummarySubagentRow key={agent.id} agent={agent} status={rowPlace(index, agents.length)} />
+            )}
+          />
+        </ul>
       )}
       {sessions.length > 0 && (
         <ul className="acpmux-summary-list">
