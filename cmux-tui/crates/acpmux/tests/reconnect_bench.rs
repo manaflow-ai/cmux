@@ -508,6 +508,15 @@ fn chat_pages_reconnect_to_the_agent_service() {
             };
             println!("RECONNECT {summary}");
             all.push(summary);
+            // The daemons log to the home's `daemon.log`, not stderr: copied out per case.
+            if let Some(path) = std::env::var_os("DAEMON_LOG") {
+                let logged = std::fs::read(home.join("daemon.log")).unwrap_or_default();
+                let mut out =
+                    std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap();
+                writeln!(out, "== reconnect_bench case {case} round {round}").unwrap();
+                out.write_all(&logged).unwrap();
+                let _ = std::fs::remove_file(home.join("daemon.log"));
+            }
         }
     }
     // Per case over every round: medians of the rounds' p50 and p95.
