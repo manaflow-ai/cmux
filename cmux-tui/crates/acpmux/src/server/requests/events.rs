@@ -311,6 +311,6 @@ pub(super) fn values(session_id: &str, records: Vec<crate::store::EventRecord>) 
 #[path = "events_tests.rs"]
 mod tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "events_peer_bench_tests.rs"]
 mod peer_bench;
