@@ -1,6 +1,12 @@
 public import Foundation
 
 extension WorkspaceGroupConfig {
+    /// The key and entry for `directory` (nil: none), through `cache` when there is one, else matched now.
+    public func entry(for directory: String?, through cache: EntryCache?, home: String = NSHomeDirectory()) -> (key: String, entry: Entry)? {
+        if let cache { return cache.entry(for: directory, in: self, home: home) }
+        return directory.flatMap { entry(for: $0, home: home) }
+    }
+
     /// ``WorkspaceGroupConfig/entry(for:home:)`` remembered per folder, for the sidebar's structural pass
     /// (RFD 0226 section 5, item 4). The pass asks once per group on every structural change, and each
     /// uncached ask expands and matches every `byCwd` key. With the cache, a folder costs one dictionary
