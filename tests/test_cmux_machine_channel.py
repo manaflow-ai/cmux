@@ -1511,6 +1511,10 @@ class CloudMachineRolloutStep(unittest.TestCase):
         self.assertEqual(machine.count('[[ -z "$CLOUD_MACHINE_FIRST_PCT" ]] || rollout=('), 2)
         # The internal ring is off unless both variables are set.
         self.assertEqual(machine.count('[[ -z "$CLOUD_MACHINE_FIRST_PCT" || -z "$CLOUD_MACHINE_INTERNAL_FIRST_PCT" ]]'), 2)
+        # The artifacts fallback point signs the same shares: no Cloud machine publisher skips the ring.
+        artifacts = (workflows / "cmux-tui-artifacts.yml").read_text()
+        self.assertEqual(artifacts.count('rollout=(--rollout-pct "$(scripts/ci/cmux-machine-channel-first-pct.sh "$dir")")'), 1)
+        self.assertEqual(artifacts.count('scripts/ci/cmux-machine-channel-first-pct.sh "$dir" internal)")'), 1)
         out = self.tmp / "inv.json"
         env = {k: v for k, v in os.environ.items() if k != "CLOUD_MACHINE_INVENTORY_URL"}
         r = subprocess.run(["bash", str(ROOT / "scripts/ci/cmux-machine-channel-inventory.sh"), self.BUILD,
