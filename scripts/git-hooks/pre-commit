@@ -291,7 +291,7 @@ def child_path(search_path, dirs, found):
     commit (about a thousand) was one of the busiest makers of new paths on a busy Mac.
     Under acpmux each session has its own TMPDIR, so it goes in the per-user directory
     above them (shared_base): one per tool set for the user, not one per session
-    (cherry-chi-2, 2026-11-30: 110 copies, 283k inodes, filled /tmp's inode table)."""
+    (cherry-chi-2, 2026-11-30: 110 copies, 283k inodes, filled the inode table of /tmp)."""
     for base in shared_base() + (tempfile.gettempdir(), "/tmp"):
         if base.startswith("/") and os.path.isdir(base) \
                 and not any(within(real(base), directory) for directory in dirs):
@@ -347,9 +347,9 @@ def fill(staging, shims, links, stubbed):
 
 
 def shared_base():
-    """The per-user directory that holds acpmux's per-session TMPDIRs
+    """The per-user directory that holds the per-session TMPDIRs of acpmux
     (/tmp/acpmux-<uid>/t/<daemon>/<session>), when this hook runs in such a session and
-    TMPDIR is still that session's; else nothing. Private to this user (owned_dir), it
+    TMPDIR is still the one of that session; else nothing. Private to this user (owned_dir), it
     outlives each session, so the kept PATH directory is reused across sessions."""
     session = os.environ.get("ACPMUX_SESSION_TMPDIR", "")
     if not session.startswith("/"):
