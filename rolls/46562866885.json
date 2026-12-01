@@ -1,0 +1,60 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46562866885",
+  "recorded_at": "2026-12-01T03:03:24Z",
+  "reason": "cmux-tui 0ffb8fa3f22c changes the image's cmux-tui (pinned d312589f7655)",
+  "dry_run": false,
+  "cmux_tui": "0ffb8fa3f22c2de15ee033090675b1d7bd8b1e2c",
+  "fixes": [
+    {
+      "sha": "a6d23227e9c89387bea054a366c8291be24bdc05",
+      "mergedAt": "2026-11-30T17:45:12-08:00",
+      "subject": "feat(acpmux): antigravity invoke_subagent calls are subagents (#70732)"
+    },
+    {
+      "sha": "e8228ce2fe56e85e9fbd881352ed3db8e87aa6de",
+      "mergedAt": "2026-12-01T01:42:42Z",
+      "subject": "auto session: a chat sent to the Cloud that is not registered says why (#69580)"
+    },
+    {
+      "sha": "fcda35c80f0823fa35fbf15f33fc86bcc488bf36",
+      "mergedAt": "2026-12-01T01:38:04Z",
+      "subject": "acpmux: say a refused or timed-out inbound circuit at info (#70273)"
+    },
+    {
+      "sha": "85b949e71c21867b80e190528c69edee60bffa26",
+      "mergedAt": "2026-12-01T01:32:02Z",
+      "subject": "acpmux: a missing model list's background probe waits for the first read too (#69569)"
+    },
+    {
+      "sha": "fce35674c0758cf5cce360e7baedc476218b00cb",
+      "mergedAt": "2026-12-01T01:30:29Z",
+      "subject": "fix(acpmux): find every harness CLI in its installer's own dir (OpenCode unavailable) (#69772)"
+    },
+    {
+      "sha": "7d253f60926d0f50571a4195f15a90dc113c4ccf",
+      "mergedAt": "2026-12-01T01:22:26Z",
+      "subject": "acpmux: fix Antigravity reasoning levels not pickable (thinking_level option) (#70049)"
+    },
+    {
+      "sha": "5de46d731d97881a5fe11d2edb7ae3020cdc5cd6",
+      "mergedAt": "2026-12-01T01:21:01Z",
+      "subject": "acpmux: closed chats get a restore point at their first load (#70381)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-01T03:03:24Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
