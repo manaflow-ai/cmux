@@ -86,3 +86,28 @@ fn a_shape_warm_home_would_refuse_is_left_out_and_quoting_holds() {
     assert!(!cmd.contains("bad id") && !cmd.contains("'x"), "{cmd}");
     assert!(enabled(None) && enabled(Some("1")) && !enabled(Some(" Off ")));
 }
+
+#[test]
+fn warm_home_claude_auth_emits_flag_with_old_vm_fallback() {
+    let shape = [Shape { harness: "claude".into(), preset: None, model: None }];
+    let team = warm_home_command_for(&shape, &[], Some("team"));
+    assert!(
+        team.contains(
+            "\"$@\" \"$c\" acp --json warm-home --wait --shape 'claude' --claude-team-route \
+             2>/dev/null; rc=$?; [ \"$rc\" = 2 ] && \"$@\" \"$c\" acp --json warm-home --wait \
+             --shape 'claude' 2>/dev/null; true"
+        ),
+        "{team}"
+    );
+    let own = warm_home_command_for(&[], &[], Some("own"));
+    assert!(
+        own.contains(
+            "\"$@\" \"$c\" acp --json warm-home --wait --claude-machine-login 2>/dev/null; \
+             rc=$?; [ \"$rc\" = 2 ] && \"$@\" \"$c\" acp --json warm-home --wait \
+             2>/dev/null; true"
+        ),
+        "{own}"
+    );
+    assert_eq!(warm_home_command_for(&shape, &[], None), warm_home_command(&shape));
+    assert_eq!(warm_home_command_for(&shape, &[], Some("other")), warm_home_command(&shape));
+}

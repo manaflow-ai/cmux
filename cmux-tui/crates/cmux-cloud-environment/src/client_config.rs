@@ -1,7 +1,7 @@
 //! The backend owns client configuration. Build-time values are an origin
 //! allowlist and a temporary fallback for deployments predating this endpoint.
 
-use crate::{Configuration, Environment, Resolver, Selection, namespace};
+use crate::{namespace, Configuration, Environment, Resolver, Selection};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs;
@@ -294,6 +294,11 @@ pub(crate) fn is_loopback_origin(value: &str) -> bool {
     })
 }
 
+/// The classic web app's staging host. It still serves the staging sign-in page, so it is approved
+/// for `auth_web_origin` only: no service that receives credentials (VM, platform, share, device
+/// hub, Stack) may be pointed at it.
+const CLASSIC_STAGING_SIGN_IN_HOST: &str = "cmux-staging.vercel.app";
+
 /// A tailnet backend: `https://<machine>.tail137216.ts.net[:port]` ([`TEAM_TAILNET_SUFFIX`]), the
 /// name Tailscale Serve gives a dev VM's per-tag stack on the team's tailnet. HTTPS only (Serve's
 /// certificate); another tailnet's name, a bare `ts.net` or an IP never matches.
@@ -343,13 +348,13 @@ fn host(value: &str) -> Option<String> {
     url::Url::parse(value).ok()?.host_str().map(str::to_owned)
 }
 
-fn allowed_origin(value: &str, selected: &str) -> Result<(), String> {
-    let origin = bare_origin(value)?;
+fn allowed_origin(field: &str, value: &str, selected: &str) -> Result<(), String> {
+    let origin = bare_origin(value).map_err(|error| format!("client-config {field}: {error}"))?;
     if is_loopback_origin(&origin) {
         return if is_loopback_origin(selected) {
             Ok(())
         } else {
-            Err(format!("remote client-config cannot name a loopback origin: {value}"))
+            Err(format!("remote client-config cannot name a loopback origin for {field}: {value}"))
         };
     }
     // A public stack may name its own other services (the same slot's mobile and hub); no other
@@ -378,11 +383,19 @@ fn allowed_origin(value: &str, selected: &str) -> Result<(), String> {
             Err(format!("client-config cannot name another tailnet host: {value}"))
         };
     }
-    if approved_remote_host(&origin) {
+    if approved_remote_host(&origin)
+        || (field == "auth_web_origin" && is_classic_staging_sign_in(&origin))
+    {
         Ok(())
     } else {
-        Err(format!("client-config service origin is outside the approved host policy: {value}"))
+        Err(format!("client-config {field} is outside the approved host policy: {value}"))
     }
+}
+
+fn is_classic_staging_sign_in(origin: &str) -> bool {
+    url::Url::parse(origin).is_ok_and(|url| {
+        url.scheme() == "https" && url.host_str() == Some(CLASSIC_STAGING_SIGN_IN_HOST)
+    })
 }
 
 /// Client-config is backend-owned, but it is also allowed to name credential
@@ -401,7 +414,6 @@ fn approved_remote_host(origin: &str) -> bool {
         || host.ends_with(".cmux.com")
         || host == "cmux.dev"
         || host.ends_with(".cmux.dev")
-        || host == "cmux-staging.vercel.app"
         || host.ends_with(".debussy.workers.dev")
 }
 
@@ -412,18 +424,19 @@ fn validate(config: &ClientConfig, selected: &str) -> Result<(), String> {
     if bare_origin(&config.configuration.api_origin)? != selected {
         return Err("client-config API origin differs from the selected backend".into());
     }
-    for origin in [
-        &config.configuration.api_origin,
-        &config.configuration.auth_web_origin,
-        &config.configuration.vm_origin,
-        &config.configuration.platform_origin,
-        &config.configuration.mobile_origin,
-        &config.configuration.device_hub_origin,
-        &config.configuration.share_room_origin,
-        &config.configuration.share_api_origin,
-        &config.configuration.stack_origin,
+    let c = &config.configuration;
+    for (field, origin) in [
+        ("api_origin", &c.api_origin),
+        ("auth_web_origin", &c.auth_web_origin),
+        ("vm_origin", &c.vm_origin),
+        ("platform_origin", &c.platform_origin),
+        ("mobile_origin", &c.mobile_origin),
+        ("device_hub_origin", &c.device_hub_origin),
+        ("share_room_origin", &c.share_room_origin),
+        ("share_api_origin", &c.share_api_origin),
+        ("stack_origin", &c.stack_origin),
     ] {
-        allowed_origin(origin, selected)?;
+        allowed_origin(field, origin, selected)?;
     }
     if config.configuration.stack_project_id.is_empty() {
         return Err("client-config Stack project is empty".into());
