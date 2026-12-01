@@ -1,5 +1,5 @@
+import CmuxNextActions
 @testable import CmuxNextApp
-import CmuxNextDaemon
 import Testing
 
 /// Lifecycle R4: `cmux vm rm` tells a delete that returned from one still running past its wait.
