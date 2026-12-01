@@ -3,6 +3,7 @@
 
 use super::doc::Doc;
 use super::model::*;
+use super::order_key;
 use super::project::{Projection, project};
 use super::project_delta::{apply, diff, normalized};
 use super::reduce::apply_in_place;
