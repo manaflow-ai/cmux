@@ -156,7 +156,10 @@ function listedHold(entry: any, had: QueuedPrompt | undefined): Hold {
 export function queuedMessage(msg: any, context?: IncomingContext, preview = false): IncomingMessage | undefined {
   const text = String(msg?.text ?? "");
   const incoming = incomingPrompt(text, msg, context, preview);
-  if (incoming?.kind === "message") return incoming.message;
+  // acpmux's own prompt (a surge digest, a turn cap: `tooling`) draws as acpmux's line once it runs,
+  // but queued it is no other agent's message: it stays acpmux's own row (`system`, withSystem),
+  // out of the person's steer rows and the received cards.
+  if (incoming?.kind === "message") return incoming.message.tooling ? undefined : incoming.message;
   // The list's `fromAgent` is the name acpmux shows the agent, an unverified one with its suffix
   // (conversation/senderIdentity.ts): the line names it bare and marks it.
   const sender = bareSender(typeof msg?.fromAgent === "string" ? msg.fromAgent : "");
