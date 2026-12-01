@@ -7141,10 +7141,16 @@ export class AcpmuxDirectClient {
       if (!current()) return [];
     }
     this.emit("attached");
-    // A reconnect's laid forward page adds to held rows: no first page to backfill.
-    // A page trimmed to its first whole turn left records to the backfill whatever its size.
-    if (!forward?.laid && (page.length < openRecords.length || firstPageCut(page)))
-      this.backfillOpen(sessionId, generation);
+    // A reconnect's laid forward page adds to held rows: no first page to backfill. Nor does a page laid
+    // over rows the pane already holds under it (a revive's carried chat, a kept tail): those are the
+    // history the reader saw, and reading under them drew a page of older turns nobody scrolled to
+    // (chat-revive-latest-only: Leo, 2026-11-24, "juts show the latest bit").
+    const heldUnder = page.length > 0 && (this.events[0]?.seq ?? oldest) < oldest;
+    // A page `firstTurnOnward` trimmed left the records before its first turn start to this backfill,
+    // however few rows it kept: judged by the kept rows alone, a prompt near the page's end read nothing
+    // under it, and a background reply that prompt cut lost its first paragraphs (replyIdempotent).
+    const trimmed = page.length < openRecords.length;
+    if (!forward?.laid && !heldUnder && (trimmed || firstPageCut(page))) this.backfillOpen(sessionId, generation);
     return page;
   }
 
