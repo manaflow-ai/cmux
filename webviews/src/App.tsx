@@ -17,6 +17,7 @@ import { resolveDiffViewerAppearance } from "./appearance";
 import { sidebarCommentEntries, type CommentAnnotation, type SidebarCommentEntry } from "./comments/annotations";
 import { diffCommentsBridgeAvailable } from "./comments/bridge";
 import { CommentComposer } from "./comments/CommentComposer";
+import { labelGutterUtilityButton } from "./comments/gutterUtilityLabel";
 import { resolveCommentLabels } from "./comments/labels";
 import { SavedComment } from "./comments/SavedComment";
 import { useCommentsBootstrap } from "./comments/useCommentsBootstrap";
@@ -90,6 +91,7 @@ import {
   HunkHoverActions,
   hunkHoverCallbacks,
   useDiffRevert,
+  type HoveredLine,
   type HunkHoverHandle,
 } from "./diff-viewer/RevertControls";
 import {
@@ -221,9 +223,11 @@ export function App({ config, initialStatus }: ConfigProps) {
   }, [activeSessionSource, payload.repoOptions, payload.title, payloadRepoRoot, resolvedSessionSource]);
   const bridgeAvailable = diffCommentsBridgeAvailable() && commentRepoRoot != null;
   const commentLabels = resolveCommentLabels(payload);
+  const addCommentLabel = commentLabels.addComment;
   const comments = useDiffComments({
     bridgeAvailable,
     canSend: payload.commentsSend === true,
+    commentsThreads: payload.commentsThreads === true,
     dispatch,
     latestState,
     repoRoot: commentRepoRoot,
@@ -263,7 +267,13 @@ export function App({ config, initialStatus }: ConfigProps) {
     const options = codeViewOptions(drawnOptions, appearance, codeLineHeight, headerHeight);
     options.onGutterUtilityClick = ((range: SelectedLineRange, context: { item: DiffItem }) =>
       gutterClick.current(range, context)) as any;
-    Object.assign(options, hunkHoverCallbacks(hunkHover));
+    const hover = hunkHoverCallbacks(hunkHover);
+    Object.assign(options, hover);
+    // Pierre moves its gutter "+" onto the line before calling onLineEnter; name it for VoiceOver.
+    options.onLineEnter = ((line: HoveredLine & { numberElement?: Element }, record: { item: DiffItem }) => {
+      hover.onLineEnter(line, record);
+      labelGutterUtilityButton(line.numberElement, addCommentLabel);
+    }) as any;
     options.onLineClick = ((click: DiffLineClick, context: { item: DiffItem }) =>
       lineClick.current(click, context.item)) as any;
     if (bulkBarRoom) options.layout = { paddingTop: 0, gap: 1, ...options.layout, paddingBottom: DIFF_BULK_BAR_ROOM };
@@ -273,7 +283,17 @@ export function App({ config, initialStatus }: ConfigProps) {
         reportFirstHunk(diffPageClient(), latestState.current.items.length);
     }) as any;
     return options;
-  }, [appearance, gutterClick, lineClick, drawnOptions, bulkBarRoom, latestState, codeLineHeight, headerHeight]);
+  }, [
+    addCommentLabel,
+    appearance,
+    gutterClick,
+    lineClick,
+    drawnOptions,
+    bulkBarRoom,
+    latestState,
+    codeLineHeight,
+    headerHeight,
+  ]);
   const closeActiveSession = useCallback(() => {
     const activeSession = activeSessionRef.current;
     if (!transport) {
@@ -504,6 +524,9 @@ export function App({ config, initialStatus }: ConfigProps) {
         labels={commentLabels}
         onDelete={() => comments.remove(metadata.comment)}
         onSaveMessage={(message) => comments.editMessage(metadata.comment, message, item.fileDiff)}
+        onReply={(message) => comments.reply(metadata.comment, message)}
+        onResolve={(resolved) => comments.resolve(metadata.comment, resolved)}
+        threads={comments.threaded}
       />
     );
   };
@@ -1123,10 +1146,13 @@ export function App({ config, initialStatus }: ConfigProps) {
               : undefined
           }
           commentsSendState={comments.sendState}
+          commentsThreads={comments.threaded}
           hasDraft={state.draft != null}
           label={label}
           onSelectComment={selectCommentEntry}
           onSendComments={comments.canSend ? comments.send : undefined}
+          onReplyComment={comments.reply}
+          onResolveComment={comments.resolve}
           onActivateItem={activateTreeFile}
           onSelectItem={scrollToItem}
           onToggleViewedPath={toggleViewedPath}

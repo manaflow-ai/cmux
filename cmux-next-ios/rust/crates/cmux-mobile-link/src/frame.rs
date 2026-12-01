@@ -12,29 +12,54 @@ use tokio_util::codec::{Decoder, Encoder};
 pub const MAX_PAYLOAD: usize = 256 * 1024;
 const HEADER: usize = 4 + 4 + 1;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[repr(u8)]
-pub enum FrameType {
-    Open = 0,
-    Data = 1,
-    Close = 2,
-    Ping = 3,
-    Pong = 4,
-    DeflatedData = 5,
+// The encoder, decoder and compatibility manifest share the same discriminants.
+macro_rules! frame_types {
+    ($($variant:ident = $number:literal => $name:literal),+ $(,)?) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        #[repr(u8)]
+        pub enum FrameType { $($variant = $number),+ }
+
+        impl FrameType {
+            pub(crate) fn from_u8(value: u8) -> Option<Self> {
+                match value {
+                    $($number => Some(Self::$variant),)+
+                    _ => None,
+                }
+            }
+
+            #[cfg(feature = "testing")]
+            pub const ALL: &[Self] = &[$(Self::$variant),+];
+
+            #[cfg(feature = "testing")]
+            pub const fn wire_name(self) -> &'static str {
+                match self {
+                    $(Self::$variant => concat!("frame:", $name, "=", stringify!($number)),)+
+                }
+            }
+        }
+    };
 }
 
-impl FrameType {
-    fn from_u8(value: u8) -> Option<Self> {
-        Some(match value {
-            0 => Self::Open,
-            1 => Self::Data,
-            2 => Self::Close,
-            3 => Self::Ping,
-            4 => Self::Pong,
-            5 => Self::DeflatedData,
-            _ => return None,
-        })
-    }
+frame_types! {
+    Open = 0 => "open",
+    Data = 1 => "data",
+    Close = 2 => "close",
+    Ping = 3 => "ping",
+    Pong = 4 => "pong",
+    DeflatedData = 5 => "deflated-data",
+    // A chunk of a numbered message on a channel whose messages also travel as datagrams
+    // (`crate::classes`): sent only to a peer that listed [`crate::classes::CLASSES_LANE`].
+    Sequenced = 6 => "sequenced",
+    // A sequenced channel frame (reliable links only, both sides offered `reliable`):
+    // `u64 seq | u8 inner type | inner payload`.
+    Seq = 7 => "seq",
+    // Channel 0, reliable links only: `u32 count | (u32 channel, u64 seq)*`.
+    Ack = 8 => "ack",
+    // Channel 0, reliable links only: a carrier's opening (new or resume).
+    Hello = 9 => "hello",
+    // Channel 0, reliable links only: the link ends on purpose (a carrier that just drops is
+    // resumed instead).
+    Bye = 10 => "bye",
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,11 +70,14 @@ pub struct Frame {
     /// Set when the link's writer has handed this frame to its transport
     /// (`ChannelSender::send_marked`); never on the wire.
     pub flushed: Option<FlushMark>,
+    /// When the link's outbox took this frame, for its outbox wait
+    /// ([`crate::outbox_wait`]); never on the wire.
+    pub queued_at: Option<tokio::time::Instant>,
 }
 
 impl Frame {
     pub fn new(channel: u32, kind: FrameType, payload: impl Into<Bytes>) -> Self {
-        Self { channel, kind, payload: payload.into(), flushed: None }
+        Self { channel, kind, payload: payload.into(), flushed: None, queued_at: None }
     }
 
     /// Compress a held write independently. The four-byte size keeps queue
@@ -262,9 +290,32 @@ mod tests {
     #[test]
     fn rejects_unknown_type_and_oversize() {
         let mut codec = FrameCodec;
-        let mut bad = BytesMut::from(&[0u8, 0, 0, 5, 0, 0, 0, 1, 9][..]);
-        assert!(matches!(codec.decode(&mut bad), Err(FrameError::UnknownType(9))));
+        let mut bad = BytesMut::from(&[0u8, 0, 0, 5, 0, 0, 0, 1, 11][..]);
+        assert!(matches!(codec.decode(&mut bad), Err(FrameError::UnknownType(11))));
         let mut huge = BytesMut::from(&[0xffu8, 0xff, 0xff, 0xff][..]);
         assert!(matches!(codec.decode(&mut huge), Err(FrameError::TooLarge(_))));
+    }
+
+    /// Base shipped wire type 5 as the parked link's deflated data and 6 as
+    /// classes' sequenced chunk, so the reliable link's frames sit above them.
+    #[test]
+    fn types_5_and_6_are_base_frames_and_the_reliable_frames_are_7_to_10() {
+        let wire = [
+            (5u8, FrameType::DeflatedData),
+            (6, FrameType::Sequenced),
+            (7, FrameType::Seq),
+            (8, FrameType::Ack),
+            (9, FrameType::Hello),
+            (10, FrameType::Bye),
+        ];
+        for (byte, kind) in wire {
+            assert_eq!(FrameType::from_u8(byte), Some(kind), "type {byte}");
+            assert_eq!(kind as u8, byte, "{kind:?}");
+            let mut buffer = BytesMut::from(&[0u8, 0, 0, 5, 0, 0, 0, 1, byte][..]);
+            let frame = FrameCodec.decode(&mut buffer).unwrap().expect("a whole frame");
+            assert_eq!(frame.kind, kind, "type {byte} decodes as {kind:?}");
+        }
+        assert_ne!(FrameType::from_u8(5), Some(FrameType::Seq));
+        assert_ne!(FrameType::from_u8(6), Some(FrameType::Seq));
     }
 }

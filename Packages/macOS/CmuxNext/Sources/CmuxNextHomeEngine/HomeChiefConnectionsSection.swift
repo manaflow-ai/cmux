@@ -1,6 +1,7 @@
 public import AppKit
 import CmuxNextCompat
 import CmuxNextDesign
+import CmuxNextHomeModel
 
 /// One account the Chief can act through (cmux issue 34263): Gmail or Google Calendar.
 public struct HomeChiefConnection: Equatable, Sendable {
@@ -32,46 +33,79 @@ public struct HomeChiefConnection: Equatable, Sendable {
         self.working = working
     }
 
-    public var title: String {
-        switch provider {
-        case .gmail: HomeEngineStrings.connectionGmail
-        case .googleCalendar: HomeEngineStrings.connectionCalendar
-        }
-    }
+    public var title: String { view?.title ?? "" }
 
     /// The trailing status words.
-    public var status: String {
-        switch state {
-        case .signedOut: HomeEngineStrings.connectionSignedOut
-        case .unavailable: HomeEngineStrings.connectionUnavailable
-        case .notConnected: HomeEngineStrings.connectionNotConnected
-        case .pending: HomeEngineStrings.connectionPending
-        case .connected(let account): account
-        case .needsReauth: HomeEngineStrings.connectionNeedsReauth
-        }
-    }
+    public var status: String { view?.status ?? "" }
 
     /// The gesture the row's link runs, or nil when it shows none.
-    public var action: Action? {
-        guard !working else { return nil }
-        switch state {
-        case .signedOut, .unavailable: return nil
-        case .notConnected, .pending: return .connect
-        case .needsReauth: return .reconnect
-        case .connected: return canDisconnect ? .disconnect : nil
-        }
+    public var action: Action? { view?.action }
+
+    public enum Action: String, Equatable, Sendable, Decodable {
+        case connect, reconnect, disconnect
     }
 
-    public enum Action: Equatable, Sendable {
-        case connect, reconnect, disconnect
+    /// Rust's `chief_settings.connectionsView` for this row alone.
+    private var view: ChiefConnectionsView.Row? { ChiefConnectionsView.read([self], failed: false)?.rows.first }
+}
 
-        public var title: String {
-            switch self {
-            case .connect: HomeEngineStrings.connectionConnect
-            case .reconnect: HomeEngineStrings.connectionReconnect
-            case .disconnect: HomeEngineStrings.connectionDisconnect
-            }
+/// cmux-home-rules `chief_settings.connectionsView`: what the Connections section shows for its rows.
+nonisolated struct ChiefConnectionsView: Decodable, Equatable {
+    struct Row: Decodable, Equatable {
+        var provider: String
+        var title: String
+        var status: String
+        var offered: Bool
+        var action: HomeChiefConnection.Action?
+        var actionTitle: String?
+        var connect: Bool?
+    }
+    var rows: [Row]
+    var failureShown: Bool
+    var groupHidden: Bool
+    var hidden: Bool
+
+    private struct Request: Encodable {
+        struct Wire: Encodable {
+            var provider: String
+            var state: State
+            var canDisconnect: Bool
+            var working: Bool
         }
+        struct State: Encodable {
+            var kind: String
+            var account: String?
+        }
+        struct Strings: Encodable {
+            var gmail: String, calendar: String, signedOut: String, unavailable: String, notConnected: String
+            var pending: String, needsReauth: String, connect: String, reconnect: String, disconnect: String
+        }
+        var rows: [Wire]
+        var failed: Bool
+        var strings: Strings
+    }
+
+    /// The rules' answer for `rows` (nil when they fail: the section keeps what it drew).
+    @MainActor
+    static func read(_ rows: [HomeChiefConnection], failed: Bool) -> ChiefConnectionsView? {
+        let wire = rows.map { row -> Request.Wire in
+            let state: Request.State = switch row.state {
+            case .signedOut: .init(kind: "signedOut")
+            case .unavailable: .init(kind: "unavailable")
+            case .notConnected: .init(kind: "notConnected")
+            case .pending: .init(kind: "pending")
+            case .connected(let account): .init(kind: "connected", account: account)
+            case .needsReauth: .init(kind: "needsReauth")
+            }
+            return .init(provider: row.provider.rawValue, state: state, canDisconnect: row.canDisconnect, working: row.working)
+        }
+        let strings = Request.Strings(
+            gmail: HomeEngineStrings.connectionGmail, calendar: HomeEngineStrings.connectionCalendar,
+            signedOut: HomeEngineStrings.connectionSignedOut, unavailable: HomeEngineStrings.connectionUnavailable,
+            notConnected: HomeEngineStrings.connectionNotConnected, pending: HomeEngineStrings.connectionPending,
+            needsReauth: HomeEngineStrings.connectionNeedsReauth, connect: HomeEngineStrings.connectionConnect,
+            reconnect: HomeEngineStrings.connectionReconnect, disconnect: HomeEngineStrings.connectionDisconnect)
+        return try? HomeRules.call("chief_settings.connectionsView", Request(rows: wire, failed: failed, strings: strings))
     }
 }
 
@@ -106,7 +140,9 @@ public final class HomeChiefConnectionsSection: NSStackView {
     private(set) var shown: [HomeChiefConnection] = []
     private var isOpen = false
     private var watch: Task<Void, Never>?
-    private var rowViews: [HomeChiefConnection.Provider: (status: ThemedLabel, link: HomeChiefLinkButton)] = [:]
+    private var rowViews: [HomeChiefConnection.Provider: (row: NSView, status: ThemedLabel, link: HomeChiefLinkButton)] = [:]
+    /// The rows' group: one fill, a hairline between rows (``HomeChiefFormGroup``).
+    private let group = HomeChiefFormGroup()
     private let failure = HomeChiefSettingsView.footnote(HomeEngineStrings.connectionFailed)
 
     public init() {
@@ -117,8 +153,9 @@ public final class HomeChiefConnectionsSection: NSStackView {
         setAccessibilityIdentifier("cmux.home.chief.connections")
         let header = HomeChiefSettingsView.sectionHeader(HomeEngineStrings.connectionsSection)
         addFull(header)
+        addFull(group)
         for provider in HomeChiefConnection.Provider.allCases {
-            let title = ThemedLabel(labelWithString: HomeChiefConnection(provider: provider, state: .unavailable, canDisconnect: false, working: false).title)
+            let title = ThemedLabel(labelWithString: (provider == .gmail ? HomeEngineStrings.connectionGmail : HomeEngineStrings.connectionCalendar))
             title.font = Typography.body
             let status = ThemedLabel(labelWithString: "")
             status.font = Typography.body
@@ -134,16 +171,13 @@ public final class HomeChiefConnectionsSection: NSStackView {
             row.orientation = .horizontal
             row.alignment = .firstBaseline
             row.spacing = Metrics.space2
-            addFull(row)
-            rowViews[provider] = (status, link)
+            group.add(row)
+            rowViews[provider] = (row, status, link)
         }
         failure.ink = .danger
         failure.preferredMaxLayoutWidth = HomeChiefSettingsView.width - 2 * HomeChiefSettingsView.inset
         failure.isHidden = true
         addFull(failure)
-        let note = HomeChiefSettingsView.footnote(HomeEngineStrings.connectionsNote)
-        note.preferredMaxLayoutWidth = HomeChiefSettingsView.width - 2 * HomeChiefSettingsView.inset
-        addFull(note)
         isHidden = true
     }
 
@@ -191,25 +225,39 @@ public final class HomeChiefConnectionsSection: NSStackView {
 
     func show(_ snapshot: Snapshot) {
         shown = snapshot.rows
-        for row in snapshot.rows {
-            guard let views = rowViews[row.provider] else { continue }
+        guard let view = ChiefConnectionsView.read(snapshot.rows, failed: snapshot.failed) else { return }
+        var resized = false
+        for row in view.rows {
+            guard let provider = HomeChiefConnection.Provider(rawValue: row.provider), let views = rowViews[provider] else { continue }
+            // A service this account cannot use here (signed out, not offered) is left out, not listed as "Not available".
+            if views.row.isHidden == row.offered {
+                views.row.isHidden = !row.offered
+                resized = true
+            }
             views.status.stringValue = row.status
             views.status.toolTip = row.status
-            if let action = row.action {
-                views.link.linkTitle = action.title
+            if let title = row.actionTitle {
+                views.link.linkTitle = title
                 views.link.isHidden = false
             } else {
                 views.link.isHidden = true
             }
         }
-        let resized = failure.isHidden == snapshot.failed
-        failure.isHidden = !snapshot.failed
+        if failure.isHidden == view.failureShown { resized = true }
+        failure.isHidden = !view.failureShown
+        // Nothing to connect and nothing failed: no Connections section at all.
+        group.isHidden = view.groupHidden
+        if isHidden != view.hidden, source != nil {
+            isHidden = view.hidden
+            resized = true
+        }
         if resized { onResize() }
     }
 
     @objc private func linked(_ sender: NSButton) {
         guard let raw = sender.identifier?.rawValue, let provider = HomeChiefConnection.Provider(rawValue: raw),
-              let row = shown.first(where: { $0.provider == provider }), let action = row.action else { return }
-        source?.act(provider, action != .disconnect)
+              let row = shown.first(where: { $0.provider == provider }),
+              let connect = ChiefConnectionsView.read([row], failed: false)?.rows.first?.connect else { return }
+        source?.act(provider, connect)
     }
 }

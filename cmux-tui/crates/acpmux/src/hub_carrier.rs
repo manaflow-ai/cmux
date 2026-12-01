@@ -84,9 +84,9 @@ use cmux_remote::crypto::{
 };
 use cmux_remote::link::FrameLink;
 use cmux_remote::provider::{
-    ConnectRequest, LinkRequest, RelayClientConfig, RelayCredentialSource, RelayDaemonConfig,
-    RelayDaemonRegistration, RelayIncoming, RelayProvider, TransportProvider,
-    spawn_relay_daemon_registration,
+    ConnectRequest, EARLY_CONNECT_NOT_INLINE, LinkRequest, RegistrationState, RelayClientConfig,
+    RelayCredentialSource, RelayDaemonConfig, RelayDaemonRegistration, RelayIncoming,
+    RelayProvider, TransportProvider, spawn_relay_daemon_registration,
 };
 use cmux_remote_protocol::{Lane, LanePolicy, SessionId};
 
@@ -124,6 +124,30 @@ pub struct CarrierAnswer {
     /// Register: the keys this machine lets in.
     #[serde(default)]
     pub peers: Vec<String>,
+    /// Connect: the far machine's join name (`cmux16`), when the platform says
+    /// (cmux-platform#1917). It names machines the carrier lends from another team of the
+    /// person, which this team's mesh address book never lists ([`Self::peer_host`] too).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peer_name: Option<String>,
+    /// Connect: the far machine's hostname, when the platform says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peer_host: Option<String>,
+    /// Register: the services each key in `peers` serves (RFD 0127 cut 3), by key. A machine the
+    /// map names refuses a service it leaves out at the dialer, before any circuit
+    /// ([`HubCarrier::dial_service_on`]); a key it does not name, or no map, dials as before.
+    #[serde(default)]
+    pub peer_services: HashMap<String, Vec<String>>,
+    /// The other relays the platform may carry this slot on, in its order of preference after
+    /// `relay` (re-homing, `hub_carrier_rehome.rs`).
+    #[serde(default)]
+    pub relays: Vec<String>,
+    /// Relays we placed near the machines (RFD 0060 Weft move 4), each with its own ticket for
+    /// this same slot and permission (`hub_carrier_placed.rs`).
+    #[serde(default)]
+    pub placed: Vec<placed::PlacedTicket>,
+    /// `hub_carrier_reflexive.rs`
+    #[serde(default)]
+    pub stun: Vec<String>,
 }
 
 impl std::fmt::Debug for CarrierAnswer {
@@ -131,6 +155,8 @@ impl std::fmt::Debug for CarrierAnswer {
         f.debug_struct("CarrierAnswer")
             .field("relay", &cmux_remote::provider::sanitized_route_text(&self.relay))
             .field("peers", &self.peers.len())
+            .field("relays", &self.relays.len())
+            .field("placed", &self.placed.len())
             .finish_non_exhaustive()
     }
 }
@@ -143,12 +169,20 @@ pub enum CircuitService {
     Acpmux,
     /// The machine's cmux-tui remote daemon, its WebSocket listener on loopback `port`.
     CmuxTui { port: u16 },
+    /// [`Self::CmuxTui`]'s daemon through a pipe this machine holds across the stream's end, so
+    /// an ssh session lives through the dialer's acpmux restarting (RFD 0127 cut 4,
+    /// `hub_carrier_resume.rs`). Hello `{"service":"cmux-tui","port":P,"target":"resume"}`; a
+    /// daemon from before it refuses it `service.unknown`, and the dialer opens a plain one.
+    CmuxTuiResume { port: u16 },
     /// The machine's own cmux-tui session daemon, the one its app shows (`CMUX_TUI_SOCKET`): a
     /// workspace and its terminals opened from another of the person's machines. Hello
     /// `{"service":"cmux-tui","target":"session"}`. Reached only while the person granted
     /// "control for my other machines signed in to this account" on that machine
     /// ([`SessionGate`], `cmux_tui_service.rs`); refused by default.
     CmuxTuiSession,
+    /// The machine's consent service: one request, one answer (`consent_grant_service.rs`).
+    /// Hello `{"service":"consent"}`.
+    Consent,
     /// Calls this machine's acpmux daemon runs for another of the person's machines, one JSON
     /// line each way per call (`machine_call_service.rs`): Computer Use here for an agent whose
     /// loop runs on that machine. Hello `{"service":"machine-call"}`. Reached only while the
@@ -160,7 +194,34 @@ pub enum CircuitService {
     /// whose target is the dialer's Noise-proven key. Hello `{"service":"acpmux-transfer"}`.
     /// Never the WebSocket listener, so it has no connection origin.
     TransferSource,
+    /// Answers every byte it reads with the same byte, in process: a health check that goes
+    /// through the real path (RFD 0127 cut 3, H8) at one round trip, never a dial of sshd.
+    /// Hello `{"service":"echo"}`. Always served, and nothing it reaches needs a grant.
+    Echo,
+    /// The lane-gh broker this machine runs for the person's other machines, each reaching its
+    /// own broker socket (RFD 0127 cut 2, `hub_carrier_broker.rs`), in place of a per-machine
+    /// `ssh -R` forward. Hello `{"service":"lane-gh-broker"}`. Off unless the owner names the
+    /// broker's socket (`laneGhBroker`); rides only a kept circuit's stream.
+    LaneGhBroker,
+    /// This machine's iroh address (`hub_carrier_iroh.rs`), so the dialer can open the iroh
+    /// path beside the relay; rides only a kept circuit's stream, and is refused while iroh is
+    /// off.
+    IrohAddr,
+    /// The candidate exchange of a punch (`hub_carrier_punch.rs`): one JSON line each way, the
+    /// addresses each machine opens toward the other from. Hello `{"service":"direct-offer"}`;
+    /// a daemon from before it refuses it `service.unknown` and the dialer keeps to the relay.
+    /// Rides only a kept circuit's stream.
+    DirectOffer,
 }
+
+/// The service name a hello gives [`CircuitService::IrohAddr`].
+pub const IROH_ADDR_SERVICE: &str = "acpmux-iroh-addr";
+
+/// The service name a hello gives [`CircuitService::Echo`].
+pub const ECHO_SERVICE: &str = "echo";
+
+/// The service name a hello gives [`CircuitService::LaneGhBroker`].
+pub const LANE_GH_BROKER_SERVICE: &str = "lane-gh-broker";
 
 /// The service name a hello gives [`CircuitService::TransferSource`].
 pub const TRANSFER_SERVICE: &str = "acpmux-transfer";
@@ -193,10 +254,18 @@ impl CircuitLane {
     pub fn of(service: CircuitService) -> Self {
         match service {
             // A move's pages are bulk bytes, as a port pipe's are.
-            CircuitService::CmuxTui { .. } | CircuitService::TransferSource => Self::Bulk,
+            CircuitService::CmuxTui { .. }
+            | CircuitService::CmuxTuiResume { .. }
+            | CircuitService::TransferSource => Self::Bulk,
+            // A broker call is one request and its answer, which a click waits for.
             CircuitService::Acpmux
             | CircuitService::CmuxTuiSession
-            | CircuitService::MachineCall => Self::Cheap,
+            | CircuitService::Consent
+            | CircuitService::MachineCall
+            | CircuitService::Echo
+            | CircuitService::LaneGhBroker
+            | CircuitService::DirectOffer
+            | CircuitService::IrohAddr => Self::Cheap,
         }
     }
 
@@ -208,8 +277,14 @@ impl CircuitLane {
     }
 }
 
+/// The service name a hello gives [`CircuitService::Consent`].
+pub const CONSENT_SERVICE: &str = "consent";
+
 /// The `target` a hello gives [`CircuitService::CmuxTuiSession`].
 pub const SESSION_TARGET: &str = "session";
+
+/// The `target` a hello gives [`CircuitService::CmuxTuiResume`].
+pub const RESUME_TARGET: &str = "resume";
 
 /// The first bytes of a record that names a circuit's service. A WebSocket upgrade (the acpmux
 /// service's first bytes) never starts with NUL.
@@ -276,6 +351,36 @@ fn service_hello(service: CircuitService) -> Option<Bytes> {
     }
 }
 
+/// The name a machine advertises for `service` in its Register ticket's `peer_services`: the
+/// hello's `service` word. The cmux-tui remote daemon, its resumable pipe and its session share
+/// one word, so a machine serving any of them advertises `cmux-tui`.
+pub fn service_name(service: CircuitService) -> &'static str {
+    match service {
+        CircuitService::Acpmux => ACPMUX_SERVICE,
+        CircuitService::CmuxTui { .. }
+        | CircuitService::CmuxTuiResume { .. }
+        | CircuitService::CmuxTuiSession => CMUX_TUI_SERVICE,
+        CircuitService::Consent => CONSENT_SERVICE,
+        CircuitService::MachineCall => MACHINE_CALL_SERVICE,
+        CircuitService::TransferSource => TRANSFER_SERVICE,
+        CircuitService::Echo => ECHO_SERVICE,
+        CircuitService::LaneGhBroker => LANE_GH_BROKER_SERVICE,
+        CircuitService::DirectOffer => punch::DIRECT_OFFER_SERVICE,
+        CircuitService::IrohAddr => IROH_ADDR_SERVICE,
+    }
+}
+
+/// Echoes every byte a circuit's stream sends until it ends, in process.
+fn echo_stream() -> HubStream {
+    let (ours, theirs) = tokio::io::duplex(DUPLEX_BYTES);
+    tickets::scope().spawn_named("hub carrier echo", async move {
+        let (mut read, mut write) = tokio::io::split(theirs);
+        let _ = tokio::io::copy(&mut read, &mut write).await;
+        let _ = write.shutdown().await;
+    });
+    ours
+}
+
 /// The hello record that names `service`, the acpmux listener included (a kept circuit's
 /// stream always names its service).
 fn hello_record(service: CircuitService) -> Bytes {
@@ -284,11 +389,19 @@ fn hello_record(service: CircuitService) -> Bytes {
         CircuitService::CmuxTui { port } => {
             serde_json::json!({"service": CMUX_TUI_SERVICE, "port": port})
         }
+        CircuitService::CmuxTuiResume { port } => {
+            serde_json::json!({"service": CMUX_TUI_SERVICE, "port": port, "target": RESUME_TARGET})
+        }
         CircuitService::CmuxTuiSession => {
             serde_json::json!({"service": CMUX_TUI_SERVICE, "target": SESSION_TARGET})
         }
+        CircuitService::Consent => serde_json::json!({"service": CONSENT_SERVICE}),
         CircuitService::MachineCall => serde_json::json!({"service": MACHINE_CALL_SERVICE}),
         CircuitService::TransferSource => serde_json::json!({"service": TRANSFER_SERVICE}),
+        CircuitService::Echo => serde_json::json!({"service": ECHO_SERVICE}),
+        CircuitService::LaneGhBroker => serde_json::json!({"service": LANE_GH_BROKER_SERVICE}),
+        CircuitService::IrohAddr => serde_json::json!({"service": IROH_ADDR_SERVICE}),
+        CircuitService::DirectOffer => serde_json::json!({"service": punch::DIRECT_OFFER_SERVICE}),
     };
     let mut record = SERVICE_HELLO.to_vec();
     record.extend_from_slice(body.to_string().as_bytes());
@@ -315,8 +428,14 @@ fn named_service(first: &[u8]) -> Option<Result<CircuitService, ServiceRefusal>>
         (Some(CMUX_TUI_SERVICE), Some(port), None) if port != 0 => {
             Ok(CircuitService::CmuxTui { port })
         }
+        (Some(CMUX_TUI_SERVICE), Some(port), Some(RESUME_TARGET)) if port != 0 => {
+            Ok(CircuitService::CmuxTuiResume { port })
+        }
         (Some(CMUX_TUI_SERVICE), None, Some(SESSION_TARGET)) if hello.get("port").is_none() => {
             Ok(CircuitService::CmuxTuiSession)
+        }
+        (Some(CONSENT_SERVICE), None, None) if hello.get("port").is_none() => {
+            Ok(CircuitService::Consent)
         }
         (Some(MACHINE_CALL_SERVICE), None, None) if hello.get("port").is_none() => {
             Ok(CircuitService::MachineCall)
@@ -324,8 +443,18 @@ fn named_service(first: &[u8]) -> Option<Result<CircuitService, ServiceRefusal>>
         (Some(TRANSFER_SERVICE), None, None) if hello.get("port").is_none() => {
             Ok(CircuitService::TransferSource)
         }
+        (Some(ECHO_SERVICE), None, None) if hello.get("port").is_none() => Ok(CircuitService::Echo),
         (Some(ACPMUX_SERVICE), None, None) if hello.get("port").is_none() => {
             Ok(CircuitService::Acpmux)
+        }
+        (Some(LANE_GH_BROKER_SERVICE), None, None) if hello.get("port").is_none() => {
+            Ok(CircuitService::LaneGhBroker)
+        }
+        (Some(IROH_ADDR_SERVICE), None, None) if hello.get("port").is_none() => {
+            Ok(CircuitService::IrohAddr)
+        }
+        (Some(punch::DIRECT_OFFER_SERVICE), None, None) if hello.get("port").is_none() => {
+            Ok(CircuitService::DirectOffer)
         }
         _ => Err(unknown()),
     })
@@ -341,6 +470,35 @@ fn service_answer(answer: &Result<(), ServiceRefusal>) -> Bytes {
     };
     Bytes::from(value.to_string())
 }
+
+/// Whether a kept circuit's open that came to `opened` is dialed once more on a fresh circuit.
+/// Only when the far service never answered at all ([`mux::UNANSWERED`]): no refusal, no error,
+/// no admission. Only with no early bytes, so nothing the stream sent can reach the service
+/// twice. And only for a service whose admission asks no person (the acpmux listener, echo, the
+/// iroh address, a punch's offer): a fresh open of any other service could ask the far
+/// machine's owner for consent a second time, so its unanswered open stays the dial's answer.
+fn unanswered_retries(
+    hello: &[u8],
+    early: &[u8],
+    opened: &Result<Result<HubStream, ServiceRefusal>, mux::OpenFailed>,
+) -> bool {
+    let unanswered = matches!(
+        opened,
+        Ok(Err(refusal)) if refusal.reason == "service.bad_answer" && refusal.message == mux::UNANSWERED
+    );
+    unanswered
+        && early.is_empty()
+        && matches!(
+            named_service(hello),
+            Some(Ok(CircuitService::Acpmux
+                | CircuitService::Echo
+                | CircuitService::IrohAddr
+                | CircuitService::DirectOffer))
+        )
+}
+
+/// Why a dial left its kept circuit for a fresh one after [`unanswered_retries`].
+const UNANSWERED_FRESH: &str = "the kept circuit's open went unanswered";
 
 /// The far end's answer record, read back.
 fn read_service_answer(record: &[u8]) -> Result<(), ServiceRefusal> {
@@ -381,6 +539,67 @@ pub trait Tickets: Send + Sync + 'static {
     }
 }
 
+/// The relay discards arbitrary callback errors. Record the hub's safe diagnostic at the
+/// renewal site, where we also know whether it was asking to Register or Connect.
+///
+/// One line per operation and reason per [`RENEWAL_FAILURE_SAID_EVERY`], then one that says how
+/// many it left out: on 2026-11-30 a Mac's daemon logged "Connect ticket renewal failed: the hub
+/// answered 503 mesh.authority_unavailable" 2,773 times in its last 20k lines, up to 243 a minute.
+fn log_ticket_renewal_failure(operation: &str, reason: &str) {
+    let reason = crate::mesh_http::ticket_failure_reason(reason);
+    // Each test thread its own: a line one test leaves out never hides another test's.
+    #[cfg(test)]
+    thread_local!(static SAID: std::cell::RefCell<RenewalFailures> = Default::default());
+    #[cfg(test)]
+    let left_out = SAID.with(|said| said.borrow_mut().say(operation, reason, Instant::now()));
+    #[cfg(not(test))]
+    let left_out = {
+        static SAID: Mutex<RenewalFailures> = Mutex::new(RenewalFailures(Vec::new()));
+        SAID.lock().unwrap_or_else(|e| e.into_inner()).say(operation, reason, Instant::now())
+    };
+    match left_out {
+        None => {}
+        Some(0) => tracing::warn!("hub carrier: {operation} ticket renewal failed: {reason}"),
+        Some(n) => tracing::warn!(
+            "hub carrier: {operation} ticket renewal failed: {reason} ({n} more since the last line)"
+        ),
+    }
+}
+
+/// When each ticket renewal failure (operation, sanitized reason) was last said, and how many
+/// repeats it left out since.
+#[derive(Default)]
+pub(crate) struct RenewalFailures(Vec<(String, String, Instant, u64)>);
+
+impl RenewalFailures {
+    /// `Some(left out since the last line)` when this failure is said now, `None` when it is one
+    /// more repeat inside [`RENEWAL_FAILURE_SAID_EVERY`].
+    pub(crate) fn say(&mut self, operation: &str, reason: &str, now: Instant) -> Option<u64> {
+        let rows = &mut self.0;
+        rows.retain(|row| now.saturating_duration_since(row.2) < RENEWAL_FAILURE_SAID_EVERY * 4);
+        match rows.iter_mut().find(|row| row.0 == operation && row.1 == reason) {
+            Some(row) if now.saturating_duration_since(row.2) < RENEWAL_FAILURE_SAID_EVERY => {
+                row.3 += 1;
+                None
+            }
+            Some(row) => {
+                row.2 = now;
+                Some(std::mem::take(&mut row.3))
+            }
+            None => {
+                // The reasons are the sanitized few `ticket_failure_reason` keeps; a bound all the same.
+                if rows.len() < 64 {
+                    rows.push((operation.to_owned(), reason.to_owned(), now, 0));
+                }
+                Some(0)
+            }
+        }
+    }
+}
+
+/// How often one ticket renewal failure (operation and reason) is said again while it repeats.
+const RENEWAL_FAILURE_SAID_EVERY: Duration = Duration::from_secs(60);
+
 /// The longest wait between two register asks; the wait doubles from 1 s up to it.
 const REGISTER_WAIT_MAX: Duration = Duration::from_secs(60);
 
@@ -390,6 +609,9 @@ const REGISTER_WAIT_MAX: Duration = Duration::from_secs(60);
 /// the next line comes. At the 60 s backoff cap this is about one line per 8 to 10 asks, six an
 /// hour, which keeps a day of refusals readable and the current state never older than 10 min.
 const REFUSAL_SAID_EVERY: Duration = Duration::from_secs(600);
+/// How often the carrier looks for kept circuits that ended under it ([`HubCarrier::keep_reopening`]):
+/// a scan of its own table, no I/O unless one ended.
+const REOPEN_SCAN: Duration = Duration::from_secs(1);
 
 /// The carrier's timings.
 #[derive(Debug, Clone, Copy)]
@@ -409,6 +631,9 @@ pub struct Timings {
     pub keepalive: Duration,
     /// How long a kept circuit with no stream stays open.
     pub kept_idle: Duration,
+    /// How long a serving carrier's registration may stay down before it registers on the
+    /// platform's next relay (`hub_carrier_rehome.rs`); only when the platform names another.
+    pub rehome_after: Duration,
 }
 
 impl Default for Timings {
@@ -420,8 +645,15 @@ impl Default for Timings {
             peer_join: Duration::from_secs(6),
             keepalive: Duration::from_secs(30),
             // The relay drops a circuit idle 10 min (`relays/cloudflare-do/src/abuse.rs`); the
-            // keepalive keeps it busy, and this lets go of a machine nobody dialed in that long.
-            kept_idle: Duration::from_secs(600),
+            // keepalive keeps it busy, and this lets go of a machine nobody dialed in an hour. At
+            // 10 min every 15-minute NOW weft probe pass and every agent's occasional ssh to a
+            // peer paid a whole new circuit (0.6 s p50, 0.86 s p95 measured 2026-11-24 from
+            // gcp-agent-lane-13) where a stream on the kept one costs 0.086 s p50: an idle kept
+            // circuit is one 30 s ping, so holding it an hour is cheap.
+            kept_idle: Duration::from_secs(3600),
+            // A relay that restarts is back in about a second (the registration's first retry);
+            // past this one that went away is taken as gone, and the host moves.
+            rehome_after: Duration::from_secs(3),
         }
     }
 }
@@ -439,10 +671,14 @@ pub struct Stats {
     pub received: AtomicU64,
     /// Relay records (one Noise record each) both ways.
     pub records: AtomicU64,
+    /// Kept circuits opened again after they ended under the carrier ([`HubCarrier::keep_reopening`]).
+    pub kept_reopens: AtomicU64,
     /// Dials that rode a kept circuit as a new stream (`hub_carrier_mux.rs`), not a new circuit.
     pub kept_opens: AtomicU64,
     /// Kept circuits opened.
     pub kept_circuits: AtomicU64,
+    /// Times this machine's own slot moved to the platform's next relay (re-homing).
+    pub rehomes: AtomicU64,
 }
 
 /// Where a new circuit's time went, step by step (`RUST_LOG=acpmux::hub_carrier=debug` logs it
@@ -461,12 +697,27 @@ pub struct DialStages {
     pub answer: Duration,
 }
 
+/// Count a call that got its stream in `gauges.carrier.calls`: a port pipe (ssh, scp, a forwarded
+/// port: the bulk lane) or a cheap call, on a kept circuit or a new one (RFD 0056 part 5).
+fn record_call(lane: CircuitLane, kept: bool) {
+    crate::gauges::carrier::global().call(lane == CircuitLane::Bulk, kept);
+}
+
 impl DialStages {
     pub fn total(&self) -> Duration {
         self.ticket + self.relay + self.peer_join + self.noise + self.answer
     }
 
+    /// Log the stages and record them in `gauges.carrier` (`acpmux status`'s `carrier:` line).
+    /// A plain acpmux link asks no service, so its zero answer is no answer sample.
     fn log(&self, daemon: &str, kind: &str) {
+        crate::gauges::carrier::global().circuit(&crate::gauges::carrier::Stages {
+            ticket: self.ticket,
+            relay: self.relay,
+            peer_join: self.peer_join,
+            noise: self.noise,
+            answer: (!self.answer.is_zero()).then_some(self.answer),
+        });
         let ms = |d: Duration| d.as_secs_f64() * 1e3;
         tracing::debug!(
             machine = %daemon.get(..8).unwrap_or(daemon),
@@ -482,6 +733,51 @@ impl DialStages {
     }
 }
 
+/// How one service dial went, for a caller that reports it (`_acpmux/remote.pipe`'s reply).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DialReport {
+    /// It rode a kept circuit that was already open: one stream OPEN and its ANSWER.
+    pub kept: bool,
+    /// The new circuit it opened, step by step (a kept circuit's first dial, or a plain one).
+    pub circuit: Option<DialStages>,
+    /// The stream's OPEN to its ANSWER on an already-open kept circuit.
+    pub stream: Duration,
+    /// The path it took: the relay, or a direct connection (`hub_carrier_direct.rs`).
+    pub via: direct::Via,
+    /// How many of the stream's first bytes rode behind its OPEN, before the answer
+    /// ([`HubCarrier::dial_service_early`]); 0 when none did.
+    pub early: usize,
+}
+
+impl DialReport {
+    /// `{"circuit": "kept"|"new"|"plain", "ms": {...}}`, milliseconds per step.
+    pub fn to_json(&self) -> serde_json::Value {
+        let mut json = self.steps_json();
+        if let Some(object) = json.as_object_mut() {
+            object.insert("path".into(), self.via.name().into());
+            if self.early > 0 {
+                object.insert("early".into(), self.early.into());
+            }
+        }
+        json
+    }
+
+    fn steps_json(&self) -> serde_json::Value {
+        let ms = |d: Duration| (d.as_secs_f64() * 1e4).round() / 10.0;
+        match (self.kept, self.circuit) {
+            (true, _) => serde_json::json!({"circuit": "kept", "ms": {"stream": ms(self.stream)}}),
+            (false, Some(st)) => serde_json::json!({
+                "circuit": "new",
+                "ms": {
+                    "ticket": ms(st.ticket), "relay": ms(st.relay), "peer_join": ms(st.peer_join),
+                    "noise": ms(st.noise), "answer": ms(st.answer), "total": ms(st.total()),
+                },
+            }),
+            (false, None) => serde_json::json!({"circuit": "unknown"}),
+        }
+    }
+}
+
 /// How a dial on the kept circuit went.
 enum KeptOpen {
     Stream(HubStream),
@@ -489,6 +785,9 @@ enum KeptOpen {
     Refused(ServiceRefusal),
     /// The circuit could not open at all (no ticket, not serving): a plain dial fares no better.
     Failed(String),
+    /// The circuit failed after the stream's early bytes left: the far service may have acted
+    /// on them, so no other path dials it again ([`mux::OpenFailed::early_out`]).
+    Lost(String),
     /// No kept circuit for this one: take a plain circuit.
     Plain(String),
 }
@@ -510,6 +809,12 @@ pub struct HubCarrier {
     /// The keys the last Register ticket let in (`peers`): the machines that reach this one
     /// under its current key.
     allowed: Arc<RwLock<HashSet<[u8; 32]>>>,
+    /// The services each of those machines serves, as the last Register ticket named them
+    /// (`peer_services`), by key (standard base64). Empty when the ticket named none.
+    peer_services: Arc<RwLock<HashMap<String, HashSet<String>>>>,
+    /// When a circuit from a key [`Self::allowed`] did not hold last asked the platform for
+    /// this machine's peers again ([`Self::admits`]); held across the ask, so one runs at a time.
+    peer_refresh: tokio::sync::Mutex<Option<Instant>>,
     timings: Timings,
     stats: Arc<Stats>,
     key_check: Option<KeyCheck>,
@@ -517,10 +822,14 @@ pub struct HubCarrier {
     cmux_tui: RwLock<Option<Arc<dyn CmuxTuiGate>>>,
     /// Whether a circuit may reach this machine's own cmux-tui session daemon; none refuses it.
     session: RwLock<Option<Arc<dyn SessionGate>>>,
+    /// Whether a circuit may reach this machine's consent service; none refuses it.
+    consent: RwLock<Option<Arc<dyn crate::consent_grant_service::ConsentGate>>>,
     /// Who may have this machine run calls for them; None refuses every such circuit.
     machine_call: RwLock<Option<Arc<dyn MachineCallGate>>>,
     /// Whether a circuit may read the pages of a move this machine began; none refuses it.
     transfer: RwLock<Option<Arc<dyn TransferGate>>>,
+    /// Whether a stream may reach this machine's lane-gh broker; none refuses it.
+    lane_gh_broker: RwLock<Option<Arc<dyn broker::LaneGhBrokerGate>>>,
     /// Why this machine's own registration cannot heal by retrying alone, while it cannot
     /// (`credential-unavailable`: no Register ticket comes). [`Self::serve_reason`].
     serve_reason: RwLock<Option<OfflineReason>>,
@@ -534,6 +843,17 @@ pub struct HubCarrier {
     /// Whether acpmux links ride kept circuits as streams, dialed and served
     /// ([`Self::acpmux_streams`]).
     acpmux_streams: std::sync::atomic::AtomicBool,
+    /// Which relay last carried each far machine; a dial tries it first (re-homing).
+    homes: rehome::Homes,
+    /// The relay this machine's own slot is registered on now, once one is.
+    serving_on: RwLock<Option<String>>,
+    /// The direct path to machines on this machine's private network (`hub_carrier_direct.rs`).
+    direct: direct::Direct,
+    /// The iroh path to the person's other machines (`hub_carrier_iroh.rs`), off unless
+    /// `irohDirect` is set.
+    iroh: iroh_path::Iroh,
+    /// The placed relays' round trips, and which is nearest (`hub_carrier_placed.rs`).
+    nearest: Arc<placed::Nearest>,
 }
 
 impl std::fmt::Debug for HubCarrier {
@@ -558,18 +878,27 @@ impl HubCarrier {
             rekeyed: tokio::sync::Notify::new(),
             routes: Mutex::new(HashMap::new()),
             allowed: Arc::default(),
+            peer_services: Arc::default(),
+            peer_refresh: tokio::sync::Mutex::new(None),
             timings,
             stats: Arc::default(),
             key_check: None,
             cmux_tui: RwLock::new(None),
             session: RwLock::new(None),
+            consent: RwLock::new(None),
             machine_call: RwLock::new(None),
             transfer: RwLock::new(None),
+            lane_gh_broker: RwLock::new(None),
             serve_reason: RwLock::new(None),
             kept: mux::KeptCircuits::default(),
             alive: Arc::new(()),
             serves_kept: std::sync::atomic::AtomicBool::new(true),
             acpmux_streams: std::sync::atomic::AtomicBool::new(true),
+            homes: rehome::Homes::default(),
+            serving_on: RwLock::new(None),
+            direct: direct::Direct::default(),
+            iroh: iroh_path::Iroh::default(),
+            nearest: Arc::default(),
         })
     }
 
@@ -592,18 +921,27 @@ impl HubCarrier {
             rekeyed: tokio::sync::Notify::new(),
             routes: Mutex::new(HashMap::new()),
             allowed: Arc::default(),
+            peer_services: Arc::default(),
+            peer_refresh: tokio::sync::Mutex::new(None),
             timings,
             stats: Arc::default(),
             key_check: Some(check),
             cmux_tui: RwLock::new(None),
             session: RwLock::new(None),
+            consent: RwLock::new(None),
             machine_call: RwLock::new(None),
             transfer: RwLock::new(None),
+            lane_gh_broker: RwLock::new(None),
             serve_reason: RwLock::new(None),
             kept: mux::KeptCircuits::default(),
             alive: Arc::new(()),
             serves_kept: std::sync::atomic::AtomicBool::new(true),
             acpmux_streams: std::sync::atomic::AtomicBool::new(true),
+            homes: rehome::Homes::default(),
+            serving_on: RwLock::new(None),
+            direct: direct::Direct::default(),
+            iroh: iroh_path::Iroh::default(),
+            nearest: Arc::default(),
         })
     }
 
@@ -635,7 +973,10 @@ impl HubCarrier {
         drop(identity);
         // The far machines pinned the old key: its kept circuits go with it.
         self.kept.clear();
+        self.direct.kept.clear();
+        self.iroh.kept.clear();
         self.ticket_cache.clear();
+        self.homes.clear();
         self.generation.fetch_add(1, Ordering::SeqCst);
         self.rekeyed.notify_one();
         Ok(())
@@ -649,6 +990,23 @@ impl HubCarrier {
             allowed.iter().map(|k| base64::engine::general_purpose::STANDARD.encode(k)).collect();
         keys.sort();
         keys
+    }
+
+    /// The services machine `daemon` advertised in the last Register ticket; None when the ticket
+    /// named none for it (then nothing is refused locally).
+    pub fn peer_services(&self, daemon: &str) -> Option<Vec<String>> {
+        let known = self.peer_services.read().unwrap_or_else(|e| e.into_inner());
+        let mut names: Vec<String> = known.get(daemon)?.iter().cloned().collect();
+        names.sort();
+        Some(names)
+    }
+
+    /// How long since anything came back on a live kept circuit to `daemon`, the freshest of its
+    /// circuits: a local read of link liveness, no round trip (RFD 0127 cut 3). The dialer pings
+    /// each kept circuit every [`Timings::keepalive`] and closes it after two silent periods, so a
+    /// healthy link reads under one period. None when no kept circuit to `daemon` is open.
+    pub fn link_age(&self, daemon: &str) -> Option<Duration> {
+        self.kept.live(daemon).iter().map(|mux| mux.heard_age()).min()
     }
 
     /// This machine's key as the hub knows it (`daemonId`): standard base64.
@@ -670,6 +1028,13 @@ impl HubCarrier {
         self.routes.lock().unwrap_or_else(|e| e.into_inner()).get(name).cloned()
     }
 
+    /// The key of the machine the platform's pre-minted Connect tickets name `name` (its join
+    /// name or hostname, [`tickets::TicketCache::named`]): every machine this carrier lends,
+    /// the ones joined in another team of the person included.
+    pub fn lent_machine(&self, name: &str) -> Option<String> {
+        self.ticket_cache.named(name)
+    }
+
     /// Let circuits reach this machine's cmux-tui remote daemon as `gate` decides.
     pub fn set_cmux_tui_gate(&self, gate: Arc<dyn CmuxTuiGate>) {
         *self.cmux_tui.write().unwrap_or_else(|e| e.into_inner()) = Some(gate);
@@ -686,6 +1051,11 @@ impl HubCarrier {
 
     fn session_gate(&self) -> Option<Arc<dyn SessionGate>> {
         self.session.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Let circuits reach this machine's consent service as `gate` decides.
+    pub fn set_consent_gate(&self, gate: Arc<dyn crate::consent_grant_service::ConsentGate>) {
+        *self.consent.write().unwrap_or_else(|e| e.into_inner()) = Some(gate);
     }
 
     /// Let this machine run calls for the person's other machines as `gate` decides.
@@ -706,540 +1076,33 @@ impl HubCarrier {
         self.transfer.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    /// One live path to `daemon`: a relay circuit with the Noise handshake done, its key pinned
-    /// to the platform's `peer_key`, as a byte stream. The caller speaks WebSocket over it.
-    pub async fn dial(&self, daemon: &str) -> Result<HubStream, String> {
-        self.dial_service(daemon, CircuitService::Acpmux).await
+    /// Let streams reach this machine's lane-gh broker as `gate` decides (RFD 0127 cut 2).
+    pub fn set_lane_gh_broker_gate(&self, gate: Arc<dyn broker::LaneGhBrokerGate>) {
+        *self.lane_gh_broker.write().unwrap_or_else(|e| e.into_inner()) = Some(gate);
     }
 
-    /// [`Self::dial`] to `service` on that machine. A service other than the acpmux listener is
-    /// named in the circuit's first record, and the dial returns once the machine answered that
-    /// it reached it (or fails with its refusal). A named service rides the machine's kept
-    /// circuit as a new stream when the machine serves one (`hub_carrier_mux.rs`): one relay
-    /// round trip once the circuit is open, else a plain circuit of its own.
-    /// It rides the kept circuit of the service's [`CircuitLane`].
-    pub async fn dial_service(
-        &self,
-        daemon: &str,
-        service: CircuitService,
-    ) -> Result<HubStream, String> {
-        self.dial_service_on(daemon, service, CircuitLane::of(service)).await
+    fn lane_gh_broker_gate(&self) -> Option<Arc<dyn broker::LaneGhBrokerGate>> {
+        self.lane_gh_broker.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
+}
 
-    /// [`Self::dial_service`] on the kept circuit of `lane`, whatever the service's own lane.
-    pub async fn dial_service_on(
-        &self,
-        daemon: &str,
-        service: CircuitService,
-        lane: CircuitLane,
-    ) -> Result<HubStream, String> {
-        if !self.key_current() {
-            return Err("the node key was replaced; this carrier is stopped".into());
-        }
-        let Some(hello) = service_hello(service) else {
-            return self.dial_acpmux(daemon, lane).await;
-        };
-        match self.kept_open(daemon, lane, hello.clone()).await {
-            KeptOpen::Stream(stream) => return Ok(stream),
-            KeptOpen::Refused(refusal) => return Err(refusal.to_string()),
-            KeptOpen::Failed(e) => return Err(e),
-            KeptOpen::Plain(why) => {
-                tracing::debug!("hub carrier: a plain circuit for this dial: {why}");
-            }
-        }
-        match self.plain_service(daemon, hello).await? {
-            Ok(secure) => Ok(self.carry_plain(secure)),
-            Err(refusal) => Err(refusal.to_string()),
-        }
-    }
+/// How one registration of [`HubCarrier::serve_on`] ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Served {
+    /// The carrier stops (shutdown, a rekey, a replaced key): the caller decides what follows.
+    Stop,
+    /// The relay stayed down past `rehome_after`: register on the next one.
+    Rehome,
+    /// The relay answered busy (503, 429), with its `Retry-After` when it sent one: register on
+    /// the next one now, and come back to this one only after that wait.
+    Full(Option<Duration>),
+}
 
-    /// An acpmux link to `daemon`: a stream on the pair's kept circuit, so the peer link and its
-    /// hub probe share one circuit; else a plain circuit with no hello, as every acpmux dial was
-    /// before. A machine whose kept circuits predate acpmux streams refuses the stream
-    /// (`service.unknown`); the dialer then goes plain to it for [`mux::NO_MUX_ASK_AGAIN`]
-    /// without asking again. A machine that keeps no circuits at all gets plain ones too.
-    async fn dial_acpmux(&self, daemon: &str, lane: CircuitLane) -> Result<HubStream, String> {
-        if self.acpmux_streams.load(Ordering::SeqCst) {
-            let slot = self.kept.slot(daemon, lane);
-            let refused_until = slot.lock().await.no_acpmux_until;
-            if !refused_until.is_some_and(|until| Instant::now() < until) {
-                match self.kept_open(daemon, lane, hello_record(CircuitService::Acpmux)).await {
-                    KeptOpen::Stream(stream) => return Ok(stream),
-                    KeptOpen::Refused(refusal) => {
-                        tracing::debug!(
-                            "hub carrier: the machine takes no acpmux streams: {refusal}"
-                        );
-                        if refusal.reason == "service.unknown" {
-                            slot.lock().await.no_acpmux_until =
-                                Some(Instant::now() + mux::NO_MUX_ASK_AGAIN);
-                        }
-                    }
-                    // The circuit did not open: a plain one would not either, and a second
-                    // dial here would double the dials of a host whose links all dropped.
-                    KeptOpen::Failed(e) => return Err(e),
-                    KeptOpen::Plain(why) => {
-                        tracing::debug!("hub carrier: a plain circuit for this acpmux dial: {why}");
-                    }
-                }
-            }
-        }
-        crate::gauges::bump(&crate::gauges::links().hub_plain_dials);
-        let (secure, stages) = self.open_circuit(daemon).await?;
-        stages.log(daemon, "plain");
-        Ok(self.carry_plain(secure))
-    }
-
-    /// A plain circuit to `daemon` whose `hello` was answered: the circuit, else the refusal
-    /// (its circuit closed).
-    async fn plain_service(
-        &self,
-        daemon: &str,
-        hello: Bytes,
-    ) -> Result<Result<cmux_remote::crypto::SecureLink, ServiceRefusal>, String> {
-        crate::gauges::bump(&crate::gauges::links().hub_plain_dials);
-        let (secure, mut stages) = self.open_circuit(daemon).await?;
-        let answered = Instant::now();
-        let answer = Self::ask_service(&secure, hello, self.timings.handshake).await;
-        stages.answer = answered.elapsed();
-        stages.log(daemon, "plain");
-        match answer {
-            Ok(Ok(())) => Ok(Ok(secure)),
-            Ok(Err(refusal)) => {
-                let _ = secure.close().await;
-                Ok(Err(refusal))
-            }
-            Err(e) => {
-                let _ = secure.close().await;
-                Err(e)
-            }
-        }
-    }
-
-    /// Send `hello` as a circuit's first record and read the answer.
-    async fn ask_service(
-        secure: &cmux_remote::crypto::SecureLink,
-        hello: Bytes,
-        wait: Duration,
-    ) -> Result<Result<(), ServiceRefusal>, String> {
-        secure.send(hello).await.map_err(|e| e.to_string())?;
-        let answer = tokio::time::timeout(wait, secure.receive())
-            .await
-            .map_err(|_| "the machine did not answer the service hello in time".to_owned())?
-            .map_err(|e| e.to_string())?
-            .ok_or_else(|| "the machine closed the circuit before answering".to_owned())?;
-        Ok(read_service_answer(&answer))
-    }
-
-    fn carry_plain(&self, secure: cmux_remote::crypto::SecureLink) -> HubStream {
-        self.stats.dials.fetch_add(1, Ordering::Relaxed);
-        let (ours, theirs) = tokio::io::duplex(DUPLEX_BYTES);
-        let stats = self.stats.clone();
-        tokio::spawn(async move { pump(Box::new(secure), theirs, &stats).await });
-        ours
-    }
-
-    /// A stream on the `lane` kept circuit to `daemon`, opening that circuit first if there is
-    /// none. A circuit that fails under the open is dropped and opened again, once.
-    async fn kept_open(&self, daemon: &str, lane: CircuitLane, hello: Bytes) -> KeptOpen {
-        let slot = self.kept.slot(daemon, lane);
-        let mut why = String::new();
-        for _ in 0..2 {
-            let mux = {
-                let mut kept = slot.lock().await;
-                match kept.live.clone().filter(|mux| !mux.is_closed()) {
-                    Some(mux) => mux,
-                    None => {
-                        if kept.no_mux_until.is_some_and(|until| Instant::now() < until) {
-                            return KeptOpen::Plain("the machine keeps no circuits".into());
-                        }
-                        // Parallel dials wait here on this one open, not on one each. Never a
-                        // plain dial beside it: a service hello can ask the far machine's owner
-                        // for consent, and one dial asks once.
-                        let (mux, said, mut stages) = match self.open_kept(daemon).await {
-                            Ok(opened) => opened,
-                            Err(e) => return KeptOpen::Failed(e),
-                        };
-                        // This dial's OPEN goes right behind the `mux` hello, not after its
-                        // answer: a new kept circuit costs no more round trips than a plain one.
-                        let asked = Instant::now();
-                        let wait = self.timings.handshake;
-                        let (first, said) = tokio::join!(
-                            mux.open(hello.clone(), wait),
-                            tokio::time::timeout(wait, said)
-                        );
-                        stages.answer = asked.elapsed();
-                        stages.log(daemon, lane.name());
-                        match said {
-                            Ok(Ok(Ok(()))) => {
-                                self.stats.kept_circuits.fetch_add(1, Ordering::Relaxed);
-                                kept.live = Some(mux.clone());
-                            }
-                            Ok(Ok(Err(refusal))) => {
-                                mux.close().await;
-                                tracing::debug!(
-                                    "hub carrier: the machine keeps no circuits: {refusal}"
-                                );
-                                kept.no_mux_until = Some(Instant::now() + mux::NO_MUX_ASK_AGAIN);
-                                return KeptOpen::Plain("the machine keeps no circuits".into());
-                            }
-                            Ok(Err(_)) | Err(_) => {
-                                mux.close().await;
-                                return KeptOpen::Failed(
-                                    "the machine did not answer the kept circuit's hello".into(),
-                                );
-                            }
-                        }
-                        match first {
-                            Ok(Ok(stream)) => return KeptOpen::Stream(stream),
-                            Ok(Err(refusal)) => return KeptOpen::Refused(refusal),
-                            Err(e) => {
-                                mux.close().await;
-                                why = e;
-                                continue;
-                            }
-                        }
-                    }
-                }
-            };
-            match mux.open(hello.clone(), self.timings.handshake).await {
-                Ok(Ok(stream)) => return KeptOpen::Stream(stream),
-                Ok(Err(refusal)) => return KeptOpen::Refused(refusal),
-                Err(e) => {
-                    tracing::info!(
-                        "hub carrier: a kept circuit failed under a dial ({e}); opening it again"
-                    );
-                    mux.close().await;
-                    why = e;
-                }
-            }
-        }
-        KeptOpen::Plain(format!("the kept circuit failed twice: {why}"))
-    }
-
-    /// Open a kept circuit to `daemon`: a circuit whose first record is the `mux` hello, its
-    /// dialer's end running. The answer comes on `said` (a machine whose acpmux predates kept
-    /// circuits refuses it, `service.unknown`, and closes the circuit).
-    async fn open_kept(
-        &self,
-        daemon: &str,
-    ) -> Result<(Arc<mux::Mux>, mux::HelloAnswer, DialStages), String> {
-        crate::gauges::bump(&crate::gauges::links().hub_kept_dials);
-        let (secure, stages) = self.open_circuit(daemon).await?;
-        secure.send(mux::mux_hello()).await.map_err(|e| e.to_string())?;
-        let (mux, said) = mux::start_dialer(
-            Box::new(secure),
-            self.stats.clone(),
-            Arc::downgrade(&self.alive),
-            self.timings.keepalive,
-            self.timings.kept_idle,
-        );
-        Ok((mux, said, stages))
-    }
-
-    /// `false` answers a kept circuit's hello as an acpmux that predates kept circuits does
-    /// (`service.unknown`), so a test can check that a dialer falls back to plain circuits.
-    #[doc(hidden)]
-    pub fn serve_kept_circuits(&self, on: bool) {
-        self.serves_kept.store(on, Ordering::SeqCst);
-    }
-
-    /// `false` dials and serves acpmux links as a daemon from before they rode kept circuits:
-    /// dials go plain with no hello, and a kept circuit's acpmux stream is refused
-    /// `service.unknown`. Tests use it to check that new and old daemons still talk both ways.
-    #[doc(hidden)]
-    pub fn acpmux_streams(&self, on: bool) {
-        self.acpmux_streams.store(on, Ordering::SeqCst);
-    }
-
-    /// Whether a kept circuit to `daemon` is open now, and how many streams ride its kept
-    /// circuits (the cheap one and the bulk one).
-    pub fn kept_streams(&self, daemon: &str) -> Option<usize> {
-        let live = self.kept.live(daemon);
-        (!live.is_empty()).then(|| live.iter().map(|mux| mux.streams()).sum())
-    }
-
-    /// How many kept circuits to `daemon` are open now (at most one per lane).
-    pub fn kept_circuits(&self, daemon: &str) -> usize {
-        self.kept.live(daemon).len()
-    }
-
-    /// Cut the kept circuit to `daemon` under its streams, as a relay drop would (tests, and a
-    /// caller that knows the path changed).
-    pub async fn cut_kept(&self, daemon: &str) -> bool {
-        let live = self.kept.live(daemon);
-        for mux in &live {
-            mux.close().await;
-        }
-        !live.is_empty()
-    }
-
-    /// One relay circuit to `daemon` with the Noise handshake done, its key pinned to the
-    /// platform's `peer_key`, and how long each step took.
-    pub(crate) async fn open_circuit(
-        &self,
-        daemon: &str,
-    ) -> Result<(cmux_remote::crypto::SecureLink, DialStages), String> {
-        let mut stages = DialStages::default();
-        let step = Instant::now();
-        // No ticket is `credential-unavailable` on the peer's link (`peer_carrier::reason`), unless
-        // the hub has no carrier for it at all ([`ticket_refusal`]).
-        let answer = self.tickets.connect(daemon).await.map_err(|e| {
-            if e.contains("machine.not_found") {
-                ticket_refusal(daemon, e)
-            } else {
-                format!(
-                    "{} no relay ticket: {e}",
-                    crate::protocol::peer_state::CREDENTIAL_UNAVAILABLE
-                )
-            }
-        })?;
-        stages.ticket = step.elapsed();
-        let pinned = key_bytes(answer.peer_key.as_deref().ok_or("the hub named no key to pin")?)
-            .ok_or("the hub's peer key is not 32 bytes of base64")?;
-        if pinned != key_bytes(daemon).unwrap_or(pinned) {
-            return Err("the hub's peer key is not the one asked for".into());
-        }
-        let endpoint = relay_url(&answer.relay)?;
-        // The ticket in hand first; a later relay authentication asks the platform again.
-        let first = Arc::new(Mutex::new(Some(Zeroizing::new(answer.ticket.clone()))));
-        let tickets = self.tickets.clone();
-        let peer = daemon.to_owned();
-        let credentials = RelayCredentialSource::callback(move || {
-            let first = first.lock().unwrap_or_else(|e| e.into_inner()).take();
-            let tickets = tickets.clone();
-            let peer = peer.clone();
-            async move {
-                match first {
-                    Some(ticket) => Ok(ticket.to_string()),
-                    // The relay refused the ticket in hand (or wants another): a fresh one.
-                    None => tickets.connect_fresh(&peer).await.map(|a| a.ticket),
-                }
-            }
-        });
-        let provider = RelayProvider::with_credentials(
-            RelayClientConfig {
-                slot: answer.slot.clone(),
-                ticket: String::new(),
-                maximum_frame_bytes: MAX_FRAME_BYTES,
-                control_timeout: self.timings.control,
-            },
-            credentials,
-        )
-        .map_err(|e| e.to_string())?;
-        let session = SessionId(random_16()?);
-        let step = Instant::now();
-        let group = provider
-            .connect(ConnectRequest {
-                endpoint,
-                session,
-                lane_policy: LanePolicy::Single,
-                routing: BTreeMap::new(),
-            })
-            .await
-            .map_err(|e| relay_refusal(e.to_string(), self.timings.peer_join))?;
-        stages.relay = step.elapsed();
-        let step = Instant::now();
-        let opened = tokio::time::timeout(
-            self.timings.peer_join,
-            group.open(LinkRequest { lane: Lane::Control, generation: 0 }),
-        )
-        .await;
-        // The circuit is its own socket: the allocation socket is not needed past this.
-        let _ = group.close().await;
-        let link = opened
-            .map_err(|_| carrier_not_serving(self.timings.peer_join))?
-            .map_err(|e| relay_refusal(e.to_string(), self.timings.peer_join))?;
-        stages.peer_join = step.elapsed();
-        let step = Instant::now();
-        // The service hello rides behind the last Noise message; its first receive checks the
-        // daemon's welcome (the key is pinned, and enrolled auth never waits on a human).
-        let secure = initiate_secure_link_pipelined(
-            link,
-            ClientHandshake {
-                identity: self.identity(),
-                expected_daemon: Some(pinned),
-                auth: ClientAuthMode::Enrolled,
-                device_name: DEVICE_NAME.into(),
-                session,
-                lane: Lane::Control,
-                lanes: vec![Lane::Control],
-                generation: 0,
-                connection_attempt: ConnectionAttemptId(random_16()?),
-                resume: BTreeMap::new(),
-                handshake_timeout: self.timings.handshake,
-            },
-        )
-        .await
-        .map_err(|e| e.to_string())?;
-        stages.noise = step.elapsed();
-        Ok((secure, stages))
-    }
-
-    /// The probe hook: a full dial to `daemon` (ticket, relay, handshake), closed at once.
-    /// Answers how long it took, the cost a set of live paths ranks this path by.
-    pub async fn probe(&self, daemon: &str) -> Result<Duration, String> {
-        let started = Instant::now();
-        let stream = self.dial(daemon).await?;
-        drop(stream);
-        Ok(started.elapsed())
-    }
-
-    /// Register this machine's slot and bridge every admitted circuit to `websocket`, the
-    /// daemon's loopback WebSocket listener. Registration retries on its own while the platform
-    /// or the relay is down; dropping the returned handle unregisters.
-    pub fn serve(self: &Arc<Self>, websocket: SocketAddr) -> HubServe {
-        let me = self.clone();
-        let task = tokio::spawn(async move { me.serve_until_dropped(websocket).await });
-        HubServe { task, lease: None }
-    }
-
-    /// Serves under the current key; a [`Self::rekey`] ends that registration and starts the
-    /// next under the new key. Anything else that ends it (a key replaced outside a rekey, a
-    /// relay the ticket names wrongly) ends the carrier.
-    async fn serve_until_dropped(self: Arc<Self>, websocket: SocketAddr) {
-        loop {
-            let generation = self.generation.load(Ordering::SeqCst);
-            self.clone().serve_once(websocket, generation).await;
-            if self.generation.load(Ordering::SeqCst) == generation {
-                return;
-            }
-            tracing::info!("hub carrier: the node key was rotated; registering again");
-        }
-    }
-
-    async fn serve_once(self: Arc<Self>, websocket: SocketAddr, generation: u64) {
-        let allowed = self.allowed.clone();
-        allowed.write().unwrap_or_else(|e| e.into_inner()).clear();
-        let mut wait = Duration::from_secs(1);
-        let mut attempts: u64 = 0;
-        let mut last_said: Option<tokio::time::Instant> = None;
-        // Said before the first ask: one ask may take up to the hub client's call bound
-        // (`mesh_http.rs` `CALL_WAIT`, 30 s), and a start's log must show the carrier is asking.
-        tracing::info!("hub carrier: asking {} for a register ticket", self.tickets.shown());
-        // The first answer names the relay and the slot; each later authentication asks again,
-        // which also refreshes the keys let in (a revoked machine is out by the next one).
-        let answer = loop {
-            if !self.key_current() {
-                tracing::warn!(
-                    "hub carrier off: the node key is no longer this machine's; not registering"
-                );
-                return;
-            }
-            attempts += 1;
-            match self.tickets.register().await {
-                Ok(answer) => break answer,
-                Err(e) => {
-                    self.set_serve_reason(Some(OfflineReason::CredentialUnavailable));
-                    // The first refusal is the start's answer, a warn. The later ones say at info
-                    // where the asking stands, at most once per `REFUSAL_SAID_EVERY`.
-                    let now = tokio::time::Instant::now();
-                    if attempts == 1 {
-                        tracing::warn!(
-                            "hub carrier: no register ticket yet, retrying in {}s: {e}",
-                            wait.as_secs()
-                        );
-                        last_said = Some(now);
-                    } else if last_said
-                        .is_none_or(|said| now.duration_since(said) >= REFUSAL_SAID_EVERY)
-                    {
-                        tracing::info!(
-                            "hub carrier: still no register ticket after {attempts} attempts, next try in {}s: {e}",
-                            wait.as_secs()
-                        );
-                        last_said = Some(now);
-                    } else {
-                        tracing::debug!("hub carrier: no register ticket yet: {e}");
-                    }
-                    tokio::time::sleep(wait).await;
-                    wait = (wait * 2).min(REGISTER_WAIT_MAX);
-                }
-            }
-        };
-        if attempts > 1 {
-            tracing::info!("hub carrier: a register ticket came after {attempts} attempts");
-        }
-        let endpoint = match relay_url(&answer.relay) {
-            Ok(endpoint) => endpoint,
-            Err(e) => {
-                tracing::warn!("hub carrier off: {e}");
-                return;
-            }
-        };
-        set_allowed(&allowed, &answer.peers);
-        // Registered: from here the peers' Connect tickets are kept ready (cut 5), once per carrier.
-        if !self.preminting.swap(true, Ordering::SeqCst) {
-            tickets::scope().spawn_named(
-                "hub carrier ticket pre-mint",
-                self.ticket_cache.clone().premint_until(Arc::downgrade(&self.alive)),
-            );
-        }
-        let first = Arc::new(Mutex::new(Some(Zeroizing::new(answer.ticket.clone()))));
-        let credentials = {
-            let tickets = self.tickets.clone();
-            let allowed = allowed.clone();
-            RelayCredentialSource::callback(move || {
-                let first = first.lock().unwrap_or_else(|e| e.into_inner()).take();
-                let tickets = tickets.clone();
-                let allowed = allowed.clone();
-                async move {
-                    if let Some(ticket) = first {
-                        return Ok(ticket.to_string());
-                    }
-                    let answer = tickets.register().await?;
-                    set_allowed(&allowed, &answer.peers);
-                    Ok::<_, String>(answer.ticket)
-                }
-            })
-        };
-        let incoming = Arc::new(Incoming { carrier: self.clone(), websocket, allowed });
-        let registration = spawn_relay_daemon_registration(
-            incoming,
-            RelayDaemonConfig {
-                endpoint,
-                slot: answer.slot,
-                ticket: String::new(),
-                maximum_frame_bytes: MAX_FRAME_BYTES,
-                control_timeout: self.timings.control,
-            },
-            credentials,
-            "acpmux hub carrier",
-        );
-        let registration: RelayDaemonRegistration = match registration {
-            Ok(registration) => registration,
-            Err(e) => {
-                tracing::warn!("hub carrier off: {e}");
-                return;
-            }
-        };
-        tracing::info!("hub carrier: serving on the relay as {}", self.identity().fingerprint());
-        // Held until this task is aborted ([`HubServe`]'s drop) or the key is replaced, which
-        // drops it and unregisters.
-        let mut state = registration.state();
-        let _registration = registration;
-        let mut every = tokio::time::interval(self.timings.key_check);
-        every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        // False once the registration's task ended (only at shutdown, which the drop does).
-        let mut reporting = true;
-        loop {
-            let reason =
-                state.borrow_and_update().reason().map(|_| OfflineReason::CredentialUnavailable);
-            self.set_serve_reason(reason);
-            tokio::select! {
-                _ = every.tick() => {}
-                () = self.rekeyed.notified() => {}
-                changed = state.changed(), if reporting => {
-                    reporting = changed.is_ok();
-                    continue;
-                }
-            }
-            if self.generation.load(Ordering::SeqCst) != generation {
-                return;
-            }
-            if !self.key_current() {
-                tracing::warn!("hub carrier: the node key was replaced; unregistering");
-                return;
-            }
-        }
+/// Sleeps until `at`; never returns without one (its `select!` arm is off then).
+async fn sleep_until_some(at: Option<tokio::time::Instant>) {
+    match at {
+        Some(at) => tokio::time::sleep_until(at).await,
+        None => std::future::pending().await,
     }
 }
 
@@ -1248,13 +1111,17 @@ impl HubCarrier {
 pub struct HubServe {
     task: tokio::task::JoinHandle<()>,
     lease: Option<KeyLease>,
+    /// The direct listener (`hub_carrier_direct.rs`), when `directPort` is set.
+    direct: Option<tokio::task::JoinHandle<()>>,
+    /// The iroh listener (`hub_carrier_iroh.rs`), when `irohDirect` is set.
+    iroh: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl HubServe {
     /// A registration that is `task` (a test's stand-in), dropped as a real one is.
     #[cfg(test)]
     pub(crate) fn of_task(task: tokio::task::JoinHandle<()>) -> Self {
-        Self { task, lease: None }
+        Self { task, lease: None, direct: None, iroh: None }
     }
 
     /// True once the registration stopped for good (its key was replaced).
@@ -1266,6 +1133,12 @@ impl HubServe {
 impl Drop for HubServe {
     fn drop(&mut self) {
         self.task.abort();
+        if let Some(direct) = &self.direct {
+            direct.abort();
+        }
+        if let Some(iroh) = &self.iroh {
+            iroh.abort();
+        }
     }
 }
 
@@ -1315,307 +1188,21 @@ impl HubCarrierSlot {
     }
 }
 
-/// The keys a circuit may come from: this person's other live machines, per the platform.
-struct PeerKeys(HashSet<[u8; 32]>);
-
-#[async_trait]
-impl ServerAuthenticator for PeerKeys {
-    async fn invitation_secret(&self, _id: &str) -> Result<Option<[u8; 32]>, CryptoError> {
-        Ok(None)
-    }
-
-    async fn authorize(&self, request: AuthRequest) -> Result<AuthGrant, String> {
-        if request.mode != AuthKind::Enrolled {
-            return Err("the hub carrier takes a machine key only".into());
-        }
-        if !self.0.contains(&request.device_public_key) {
-            return Err("not one of this person's machines".into());
-        }
-        Ok(AuthGrant {
-            device_id: public_key_fingerprint(&request.device_public_key),
-            daemon_name: DEVICE_NAME.into(),
-            revocation_generation: 0,
-            authority: ServiceAuthority::none(),
-        })
-    }
-}
-
-struct Incoming {
+pub(crate) struct Incoming {
     carrier: Arc<HubCarrier>,
     websocket: SocketAddr,
     allowed: Arc<RwLock<HashSet<[u8; 32]>>>,
 }
 
-impl Incoming {
-    /// The connection to this machine's cmux-tui remote daemon on `port`, as its gate admits.
-    async fn cmux_tui(&self, port: u16) -> Result<tokio::net::TcpStream, ServiceRefusal> {
-        let gate = self.carrier.cmux_tui_gate().ok_or_else(|| {
-            ServiceRefusal::new(
-                "service.off",
-                "this machine does not serve its cmux-tui remote daemon to its other machines",
-            )
-        })?;
-        let target = gate.admit(port).await?;
-        let daemon = tokio::net::TcpStream::connect(target).await.map_err(|e| {
-            ServiceRefusal::new(
-                "service.unreachable",
-                format!("the cmux-tui remote daemon at {target} is not listening: {e}"),
-            )
-        })?;
-        let _ = daemon.set_nodelay(true);
-        Ok(daemon)
-    }
-
-    /// This machine's end of a machine-call circuit from `from`, or why it may not have one.
-    async fn machine_call(&self, from: Option<String>) -> Result<HubStream, ServiceRefusal> {
-        match (self.carrier.machine_call_gate(), from) {
-            (Some(gate), Some(from)) => gate.open(&from).await,
-            (None, _) => Err(ServiceRefusal::new(
-                "service.off",
-                "this machine runs no calls for its other machines",
-            )),
-            (Some(_), None) => Err(ServiceRefusal::new(
-                "service.unknown_machine",
-                "the circuit's machine key is not one this machine admitted",
-            )),
-        }
-    }
-
-    /// This machine's end of a move's page circuit from `from` and the transfer gate's serving
-    /// of the other end (the caller runs it beside the stream), or why it may not have one.
-    async fn transfer(
-        &self,
-        from: Option<String>,
-    ) -> Result<(HubStream, impl Future<Output = ()> + Send + use<>), ServiceRefusal> {
-        match (self.carrier.transfer_gate(), from) {
-            (Some(gate), Some(from)) => {
-                gate.admit(&from).await?;
-                let (ours, theirs) = tokio::io::duplex(DUPLEX_BYTES);
-                Ok((ours, async move { gate.serve(from, theirs).await }))
-            }
-            (None, _) => Err(ServiceRefusal::new(
-                "service.off",
-                "this machine serves no move pages to its other machines",
-            )),
-            (Some(_), None) => Err(ServiceRefusal::new(
-                "service.unknown_machine",
-                "the circuit's machine key is not one this machine admitted",
-            )),
-        }
-    }
-
-    /// The session socket a circuit from `from` (its proven key) may reach, as the session gate
-    /// admits.
-    async fn admit_session(
-        &self,
-        from: Option<String>,
-    ) -> Result<std::path::PathBuf, ServiceRefusal> {
-        match (self.carrier.session_gate(), from) {
-            (Some(gate), Some(from)) => gate.admit(&from).await,
-            (None, _) => Err(ServiceRefusal::new(
-                "service.off",
-                "this machine does not open workspaces for its other machines",
-            )),
-            (Some(_), None) => Err(ServiceRefusal::new(
-                "service.unknown_machine",
-                "the circuit's machine key is not one this machine admitted",
-            )),
-        }
-    }
-}
-
-#[async_trait]
-impl RelayIncoming for Incoming {
-    async fn incoming(self: Arc<Self>, link: Box<dyn FrameLink>) {
-        let keys = PeerKeys(self.allowed.read().unwrap_or_else(|e| e.into_inner()).clone());
-        let identity = self.carrier.identity();
-        let accepted = tokio::time::timeout(
-            self.carrier.timings.handshake,
-            accept_secure_link(
-                link,
-                &identity,
-                &keys,
-                InboundAuthEvidence::Network(NetworkPeer::Relay),
-            ),
-        )
-        .await;
-        let accepted = match accepted {
-            Ok(Ok(accepted)) => accepted,
-            Ok(Err(e)) => {
-                tracing::debug!("hub carrier: a circuit was refused: {e}");
-                return;
-            }
-            Err(_) => return,
-        };
-        // The dialer's key as the handshake proved it (its grant names the key's fingerprint).
-        let from = keys
-            .0
-            .iter()
-            .find(|key| public_key_fingerprint(key) == accepted.grant.device_id)
-            .map(|key| base64::engine::general_purpose::STANDARD.encode(key));
-        let link = accepted.link;
-        // The acpmux listener is reached at once, as before services were named: a circuit with
-        // no hello may send nothing for a while, and its listener counts it from the start. A
-        // session circuit never uses it, so one that fails to connect refuses only the others.
-        let listener = tokio::net::TcpStream::connect(self.websocket).await.ok();
-        if let Some(listener) = &listener {
-            let _ = listener.set_nodelay(true);
-        }
-        // The first record says which service the circuit is for: a hello names one, anything
-        // else is the acpmux listener's own first bytes (a WebSocket upgrade).
-        let first = match link.receive().await {
-            Ok(Some(first)) => first,
-            _ => {
-                let _ = link.close().await;
-                return;
-            }
-        };
-        if mux::is_mux_hello(&first) && self.carrier.serves_kept.load(Ordering::SeqCst) {
-            // A kept circuit: each stream names its own service and is admitted on its own.
-            drop(listener);
-            if link.send(service_answer(&Ok(()))).await.is_err() {
-                let _ = link.close().await;
-                return;
-            }
-            let stats = self.carrier.stats.clone();
-            mux::serve(Box::new(link), self, from, stats).await;
-            return;
-        }
-        if named_service(&first) == Some(Ok(CircuitService::MachineCall)) {
-            // A machine-call circuit is answered in this process; the acpmux listener's
-            // connection closes unused.
-            drop(listener);
-            let local = match self.machine_call(from).await {
-                Ok(local) => local,
-                Err(refusal) => {
-                    tracing::info!("hub carrier: a machine-call circuit was refused: {refusal}");
-                    let _ = link.send(service_answer(&Err(refusal))).await;
-                    let _ = link.close().await;
-                    return;
-                }
-            };
-            if link.send(service_answer(&Ok(()))).await.is_err() {
-                let _ = link.close().await;
-                return;
-            }
-            self.carrier.stats.accepted.fetch_add(1, Ordering::Relaxed);
-            pump(Box::new(link), local, &self.carrier.stats).await;
-            return;
-        }
-        if named_service(&first) == Some(Ok(CircuitService::CmuxTuiSession)) {
-            // A session circuit reaches the cmux-tui session socket; the acpmux listener's
-            // connection closes unused.
-            drop(listener);
-            let admitted = self.admit_session(from).await;
-            let local = match admitted {
-                Ok(socket) => connect_session(&socket).await.map_err(|e| {
-                    ServiceRefusal::new(
-                        "service.unreachable",
-                        format!("this machine's cmux-tui session is not running: {e}"),
-                    )
-                }),
-                Err(refusal) => Err(refusal),
-            };
-            let local = match local {
-                Ok(local) => local,
-                Err(refusal) => {
-                    tracing::info!("hub carrier: a session circuit was refused: {refusal}");
-                    let _ = link.send(service_answer(&Err(refusal))).await;
-                    let _ = link.close().await;
-                    return;
-                }
-            };
-            if link.send(service_answer(&Ok(()))).await.is_err() {
-                let _ = link.close().await;
-                return;
-            }
-            self.carrier.stats.accepted.fetch_add(1, Ordering::Relaxed);
-            pump(Box::new(link), local, &self.carrier.stats).await;
-            return;
-        }
-        if named_service(&first) == Some(Ok(CircuitService::TransferSource)) {
-            // A move's pages: served in process, never through the WebSocket listener.
-            drop(listener);
-            let admitted = match (self.carrier.transfer_gate(), from.as_deref()) {
-                (Some(gate), Some(from)) => gate.admit(from).await.map(|()| gate),
-                (None, _) => Err(ServiceRefusal::new(
-                    "service.off",
-                    "this machine serves no move pages to its other machines",
-                )),
-                (Some(_), None) => Err(ServiceRefusal::new(
-                    "service.unknown_machine",
-                    "the circuit's machine key is not one this machine admitted",
-                )),
-            };
-            let gate = match admitted {
-                Ok(gate) => gate,
-                Err(refusal) => {
-                    tracing::info!("hub carrier: a transfer circuit was refused: {refusal}");
-                    let _ = link.send(service_answer(&Err(refusal))).await;
-                    let _ = link.close().await;
-                    return;
-                }
-            };
-            if link.send(service_answer(&Ok(()))).await.is_err() {
-                let _ = link.close().await;
-                return;
-            }
-            self.carrier.stats.accepted.fetch_add(1, Ordering::Relaxed);
-            let (ours, theirs) = tokio::io::duplex(DUPLEX_BYTES);
-            let from = from.unwrap_or_default();
-            // Both end together: the link's end shuts `ours`, which ends the server's reads, and
-            // the server's end drops `theirs`, which ends the pump's.
-            tokio::join!(gate.serve(from, theirs), pump(Box::new(link), ours, &self.carrier.stats));
-            return;
-        }
-        let Some(mut local) = listener else {
-            let _ = link.close().await;
-            return;
-        };
-        let started = match named_service(&first) {
-            None => local.write_all(&first).await.map_err(|e| e.to_string()),
-            Some(named) => {
-                let reached = match named {
-                    Ok(CircuitService::Acpmux) => Ok(local),
-                    Ok(CircuitService::CmuxTui { port }) => self.cmux_tui(port).await,
-                    // Served above; never reaches a TCP target.
-                    Ok(
-                        CircuitService::CmuxTuiSession
-                        | CircuitService::MachineCall
-                        | CircuitService::TransferSource,
-                    ) => Err(ServiceRefusal::new("service.unknown", "no such service")),
-                    Err(refusal) => Err(refusal),
-                };
-                match reached {
-                    // For cmux-tui, the acpmux listener's connection closes unused.
-                    Ok(reached) => {
-                        local = reached;
-                        link.send(service_answer(&Ok(()))).await.map_err(|e| e.to_string())
-                    }
-                    Err(refusal) => {
-                        tracing::info!("hub carrier: a circuit's service was refused: {refusal}");
-                        let _ = link.send(service_answer(&Err(refusal))).await;
-                        let _ = link.close().await;
-                        return;
-                    }
-                }
-            }
-        };
-        if started.is_err() {
-            let _ = link.close().await;
-            return;
-        }
-        self.carrier.stats.accepted.fetch_add(1, Ordering::Relaxed);
-        pump(Box::new(link), local, &self.carrier.stats).await;
-    }
-}
-
-/// A connection to this machine's own cmux-tui session socket (unix only; elsewhere none).
+/// A connection to this machine's own cmux-tui session socket: a unix socket, or on Windows the
+/// daemon's AF_UNIX socket bridged to a duplex (`hub_carrier_session_windows.rs`).
 #[cfg(unix)]
 async fn connect_session(path: &std::path::Path) -> std::io::Result<tokio::net::UnixStream> {
     tokio::net::UnixStream::connect(path).await
 }
-#[cfg(not(unix))]
+#[cfg(windows)]
+use crate::hub_carrier_session_windows::connect_session;
+#[cfg(not(any(unix, windows)))]
 async fn connect_session(_path: &std::path::Path) -> std::io::Result<tokio::io::DuplexStream> {
     Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
 }
@@ -1660,6 +1247,16 @@ where
     let _ = link.close().await;
 }
 
+/// Keep the services the Register answer named for each machine (none when it named none).
+fn set_peer_services(known: &RwLock<HashMap<String, HashSet<String>>>, answer: &CarrierAnswer) {
+    let named = answer
+        .peer_services
+        .iter()
+        .map(|(key, names)| (key.clone(), names.iter().cloned().collect()))
+        .collect();
+    *known.write().unwrap_or_else(|e| e.into_inner()) = named;
+}
+
 fn set_allowed(allowed: &RwLock<HashSet<[u8; 32]>>, peers: &[String]) {
     let keys = peers.iter().filter_map(|k| key_bytes(k)).collect();
     *allowed.write().unwrap_or_else(|e| e.into_inner()) = keys;
@@ -1692,60 +1289,6 @@ fn random_16() -> Result<[u8; 16], String> {
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes).map_err(|e| e.to_string())?;
     Ok(bytes)
-}
-
-/// What a dial says when the far machine's hub carrier is not serving, whatever told it so (the
-/// hub's 404 `machine.not_found` on the connect ticket, the relay's `slot-offline`, or a far
-/// machine that never joined the circuit): the machine's own fix, with a reason the CLI ends on
-/// ([`cmux_remote::provider::TERMINAL_REFUSALS`]), where a redial only waits out its timeout.
-pub(crate) fn carrier_off(how: &str) -> String {
-    format!(
-        "that machine's hub carrier is off ({how}): its acpmux is stopped or not joined to this \
-         account, or it runs a build from before the carrier served beside the cmux link (its \
-         app's link holds the node key and the older carrier stays off there). Update cmux on \
-         that machine and restart its acpmux; `acpmux machine status --json` there shows the \
-         carrier. (carrier.not_serving)"
-    )
-}
-
-/// The far machine never joined the circuit within `waited`.
-pub(crate) fn carrier_not_serving(waited: Duration) -> String {
-    carrier_off(&format!("it did not answer on the relay within {}s", waited.as_secs().max(1)))
-}
-
-/// A refused connect ticket, as the dialer words it: the hub's `machine.not_found` is
-/// [`not_a_teammate_machine`], named for the machine `daemon`; any other refusal keeps its text.
-pub(crate) fn ticket_refusal(daemon: &str, text: String) -> String {
-    if text.contains("machine.not_found") { not_a_teammate_machine(daemon) } else { text }
-}
-
-/// The hub's connect ticket answers `machine.not_found` for any key that is not one of the
-/// caller's person's live machines joined in the caller's own team (cmux-platform
-/// `server/mesh/MeshCarrier.ts`: rows of `caller.team` minted by `caller.user`). Whether the far
-/// carrier serves does not enter into it: a machine joined in another team of the same person
-/// registers and serves on its own slot and still answers this, so the words name the machine
-/// and the team. The fix is on that machine (join it, in this team), and the reason
-/// (`machine.not_joined`) is one the CLI ends on at once
-/// ([`cmux_remote::provider::TERMINAL_REFUSALS`]) instead of redialing into its timeout.
-pub(crate) fn not_a_teammate_machine(daemon: &str) -> String {
-    format!(
-        "{daemon} is not joined to your hub in this machine's team: it never joined, its join \
-         was revoked or expired, or it is joined in another of your teams (the hub carrier only \
-         connects machines joined in the same team). On that machine, join it (`cmux machine add \
-         --cloud-token-stdin` / sign in to the cmux app), then retry. Compare teamId in `acpmux \
-         machine join --status --json` on both machines; `acpmux machine doctor --here` names \
-         the team and how to move a join. (machine.not_joined)"
-    )
-}
-
-/// A relay's refusal of a dial, as the dialer words it: the relay's `slot-offline` (no daemon
-/// registered for the machine's slot, or its registration lease ran out) is the far carrier not
-/// serving ([`carrier_not_serving`]); any other refusal keeps its own text.
-pub(crate) fn relay_refusal(text: String, waited: Duration) -> String {
-    let offline = text.contains("slot-offline")
-        || text.contains("no daemon is registered")
-        || text.contains("registration lease has expired");
-    if offline { carrier_not_serving(waited) } else { text }
 }
 
 /// The platform's tickets, by this machine's `cmm_` credential, through the mesh hub's client.
@@ -1989,21 +1532,100 @@ pub async fn start_configured(
     carrier.set_cmux_tui_gate(Arc::new(crate::cmux_tui_service::ConfiguredGate::new(hub)));
     // Off unless the person on this machine allowed its other signed-in machines in.
     carrier.set_session_gate(Arc::new(crate::session_service::ConfiguredSessionGate::new(hub)));
+    // Switches only by a grant a key pinned here signed (`consent_grant_service.rs`).
+    carrier
+        .set_consent_gate(Arc::new(crate::consent_grant_service::ConfiguredConsentGate::new(hub)));
     // Off under the same grant: this machine runs Computer Use calls for those machines.
     carrier.set_machine_call_gate(Arc::new(crate::machine_call_service::ConfiguredGate::new(hub)));
     // A move's pages, only to the machine its move names (`hub/transfer_pull.rs`); and this
     // machine's own way to the source of a move it pulls. A move needs `move` in
     // `meshRelay.controlFrom` on the target, off by default.
     carrier.set_transfer_gate(Arc::new(crate::transfer_service::ConfiguredTransferGate::new(hub)));
+    // The lane-gh broker, to the machines the hub names, only once the owner names its socket.
+    carrier.set_lane_gh_broker_gate(Arc::new(broker::ConfiguredBrokerGate::new(hub)));
     hub.set_transfer_dial(Arc::new(crate::transfer_service::CarrierDial::new(hub)));
     hub.hub_carrier.set(carrier.clone());
+    carrier.keep_reopening();
+    // Off unless `ACPMUX_HUB_HOLD_CIRCUITS` names machines (`hub_carrier_hold.rs`).
+    carrier.hold_configured(hub);
     // The start's answer, whether or not the relay takes the registration yet (it retries).
     tracing::info!(
         "hub carrier: on, bridging admitted circuits to this daemon's listener {websocket}"
     );
+    let (direct_port, iroh_direct) = {
+        let config = hub.config.read().await;
+        (config.direct_port, config.iroh_on())
+    };
     let mut serving = carrier.serve(websocket);
     serving.lease = lease;
+    serving.direct = match direct_port {
+        // `directPort` 0: no direct path at all.
+        Some(0) => None,
+        Some(port) => start_direct(hub, &carrier, port).await,
+        // Unset: no dialing by name, but a port of its own for punches (on by default).
+        None if punch::enabled() => start_punch(&carrier, 0),
+        None => None,
+    };
+    if iroh_direct {
+        // In the daemon's state dir, beside its node key: the endpoint id stays the same across restarts.
+        let secret = Some(state_dir.join("iroh.key"));
+        let config = iroh_path::IrohConfig { secret, relay: true, bind: None };
+        match carrier.start_iroh(config).await {
+            Ok(task) => {
+                tracing::info!("hub carrier iroh: on");
+                serving.iroh = Some(task);
+            }
+            Err(e) => tracing::warn!("hub carrier iroh: off ({e}); the relay only"),
+        }
+    }
+    // After the direct and iroh paths are set, so a kept circuit that ran on it opens on it again.
+    saved::keep_across_restarts(&carrier, state_dir);
     Some(serving)
+}
+
+/// The direct path on `port` (`hub_carrier_direct.rs`): dial the person's other machines on it
+/// first, by the name the hub's address book lists each by, and listen on it. A port that will
+/// not bind leaves dialing on and says why.
+async fn start_direct(
+    hub: &Arc<crate::hub::Hub>,
+    carrier: &Arc<HubCarrier>,
+    port: u16,
+) -> Option<tokio::task::JoinHandle<()>> {
+    let book = Arc::downgrade(hub);
+    carrier.set_direct(
+        port,
+        Some(Arc::new(move |daemon: &str| {
+            let hub = book.upgrade()?;
+            hub.mesh_book_machines()
+                .into_iter()
+                .find(|(key, _)| key == daemon)
+                .map(|(_, host)| host)
+        })),
+    );
+    let served = start_punch(carrier, port);
+    if served.is_none() {
+        tracing::warn!("hub carrier direct: port {port} will not bind; dialing only");
+    }
+    served
+}
+
+/// Listen for direct connections on `port` (0: a port of its own) where punches can open from
+/// the same port, map it on the router when PCP or NAT-PMP grants one, and serve it.
+fn start_punch(carrier: &Arc<HubCarrier>, port: u16) -> Option<tokio::task::JoinHandle<()>> {
+    let listener = match punch::punch_listener(port) {
+        Ok(listener) => listener,
+        Err(e) => {
+            tracing::warn!("hub carrier punch: no listener on port {port}: {e}");
+            return None;
+        }
+    };
+    let port = listener.local_addr().ok()?.port();
+    tracing::info!("hub carrier direct: listening on port {port}");
+    if punch::enabled() {
+        carrier.set_punch_port(port);
+        punch::keep_public(carrier, port);
+    }
+    Some(carrier.serve_direct(listener))
 }
 
 /// [`start_configured`] on the daemon's key lock (its WireGuard transport's, else the carrier's
@@ -2013,7 +1635,7 @@ pub async fn start_configured(
 /// than reading it as replaced.
 pub async fn start_kept(hub: &Arc<crate::hub::Hub>, websocket: Option<SocketAddr>) {
     use crate::no_panic::LockExt;
-    // The lock the WireGuard transport holds, when it runs; else the carrier takes its own.
+    // The WireGuard transport's lock, when it runs; else the carrier takes its own.
     let held = hub.wireguard.as_ref().and_then(|transport| transport.key_holder());
     let Some(serving) = start_configured(hub, &crate::config::home(), websocket, held).await else {
         return;
@@ -2025,7 +1647,7 @@ pub async fn start_kept(hub: &Arc<crate::hub::Hub>, websocket: Option<SocketAddr
 }
 
 /// Stops the carrier [`start_kept`] started, if it runs: dropping its registration unregisters
-/// this machine's slot on the relay. True when one was running.
+/// this machine's slot on the relay. True when one ran.
 pub fn stop_kept(hub: &crate::hub::Hub) -> bool {
     use crate::no_panic::LockExt;
     let carrier = hub.hub_carrier.clear();
@@ -2035,14 +1657,82 @@ pub fn stop_kept(hub: &crate::hub::Hub) -> bool {
     carrier.is_some() || serving.is_some()
 }
 
+#[path = "hub_carrier_circuit.rs"]
+mod circuit;
+#[path = "hub_carrier_dial.rs"]
+mod dial;
+#[path = "hub_carrier_incoming.rs"]
+mod incoming;
+#[path = "hub_carrier_kept.rs"]
+mod kept;
 #[path = "hub_carrier_serve_reason.rs"]
 mod serve_reason;
+#[path = "hub_carrier_serving.rs"]
+mod serving;
 
 #[path = "hub_carrier_tickets.rs"]
 pub mod tickets;
 
 #[path = "hub_carrier_mux.rs"]
-mod mux;
+pub(crate) mod mux;
+
+#[path = "hub_carrier_broker.rs"]
+pub mod broker;
+
+#[path = "hub_carrier_rehome.rs"]
+mod rehome;
+
+#[path = "hub_carrier_refusals.rs"]
+mod refusals;
+
+#[path = "hub_carrier_capacity.rs"]
+mod capacity;
+#[path = "hub_carrier_echo.rs"]
+mod echo;
+// The capacity dial's callers outside this module are tests (`transfer_service.rs`).
+#[cfg_attr(not(test), allow(unused_imports))]
+pub(crate) use capacity::*;
+pub use echo::{ECHO_ROUNDS_MAX, EchoReport, EchoRounds};
+pub(crate) use refusals::{carrier_not_serving, relay_refusal, ticket_refusal};
+
+#[path = "hub_carrier_placed_hold.rs"]
+mod placed_hold;
+
+#[path = "hub_carrier_hold.rs"]
+mod hold;
+pub use hold::{HOLD_BOOK_WAIT, HOLD_CIRCUITS_ENV, held_machines, is_daemon_id, resolve_held};
+
+#[path = "hub_carrier_placed.rs"]
+pub mod placed;
+
+#[path = "hub_carrier_direct.rs"]
+pub mod direct;
+#[path = "hub_carrier_iroh.rs"]
+pub mod iroh_path;
+
+#[path = "hub_carrier_punch.rs"]
+pub mod punch;
+
+#[path = "hub_carrier_kept_saved.rs"]
+mod saved;
+
+#[path = "hub_carrier_kept_hedge.rs"]
+mod hedge;
+
+#[path = "hub_carrier_peers.rs"]
+mod peers;
+use peers::PeerKeys;
+
+/// Which path a kept circuit runs on.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Path {
+    Relay,
+    Direct(SocketAddr),
+    /// Over iroh, to the address the carrier holds for the machine (`hub_carrier_iroh.rs`).
+    Iroh,
+    /// A connection both machines opened toward each other (`hub_carrier_punch.rs`).
+    Punched,
+}
 
 #[cfg(test)]
 #[path = "hub_carrier_register_log_tests.rs"]
@@ -2051,3 +1741,23 @@ mod register_log_tests;
 #[cfg(test)]
 #[path = "hub_carrier_key_lock_tests.rs"]
 mod key_lock_tests;
+
+#[cfg(test)]
+#[path = "hub_carrier_services_tests.rs"]
+mod services_tests;
+
+#[cfg(test)]
+#[path = "hub_carrier_peer_refresh_tests.rs"]
+mod peer_refresh_tests;
+
+#[cfg(test)]
+#[path = "hub_carrier_silent_circuit_tests.rs"]
+mod silent_circuit_tests;
+
+#[cfg(test)]
+#[path = "hub_carrier_kept_hedge_tests.rs"]
+mod kept_hedge_tests;
+
+#[cfg(test)]
+#[path = "hub_carrier_kept_prune_tests.rs"]
+mod kept_prune_tests;

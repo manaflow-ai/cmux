@@ -145,11 +145,17 @@ pub(super) fn parse(rest: &[String]) -> Result<AppCommand, UsageError> {
         Some("check") => {
             let options = options(&["state", "channel", "base", "active", "kept"], &["offline"])?;
             let channel = channel_of(options.value("channel")).ok_or_else(usage)?;
+            let named = options.value("base");
+            let base = base_url(named.unwrap_or(DEFAULT_BASE)).map_err(UsageError::new)?;
+            if named.is_some() {
+                // The person named this base (--base) and base_url accepted it; a redirect off
+                // it is still checked.
+                cmux_egress::allow_named(&base);
+            }
             Command::Check(Check {
                 state: state_dir(options.value("state")).ok_or_else(usage)?,
                 channel: channel.to_owned(),
-                base: base_url(options.value("base").unwrap_or(DEFAULT_BASE))
-                    .map_err(UsageError::new)?,
+                base,
                 active: options.value("active").map(key_arg).transpose()?,
                 kept: options.values("kept").into_iter().map(key_arg).collect::<Result<_, _>>()?,
                 offline: options.flag("offline"),
@@ -459,7 +465,7 @@ pub(super) fn fetch(url: &str, etag: Option<&str>) -> Fetched {
             return Fetched::Failed(format!("could not start a network runtime: {error}"));
         }
     };
-    let client = reqwest::Client::builder()
+    let client = cmux_egress::client_builder("cmux_tui::cli::app::web_pieces")
         .timeout(FETCH_TIMEOUT)
         .redirect(reqwest::redirect::Policy::none())
         .user_agent(concat!("cmux-web-pieces/", env!("CARGO_PKG_VERSION")))

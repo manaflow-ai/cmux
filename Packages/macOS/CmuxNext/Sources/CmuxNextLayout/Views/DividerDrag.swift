@@ -37,8 +37,10 @@ struct DividerDrag {
             screen.columnWidths.drop() // a person's drag sets widths on purpose (R3b)
             model.setGestureActive(true)
             catchShown(kind, at: windowPoint)
+            screen.context.frameTiming?.arm(.dividerDrag)
         case let .moved(windowPoint, flags):
             guard screen.activeDrag != nil else { return }
+            screen.context.frameTiming?.input() // the drag's first move is its input; a later one costs one comparison
             screen.activeDrag?.modifiers = DividerDragModifiers(flags)
             screen.activeDrag?.lastWindowPoint = windowPoint
             let point = contentPoint(fromWindow: windowPoint, kind: kind)
@@ -67,6 +69,8 @@ struct DividerDrag {
                 screen.releasedDivider = (kind, drag.releaseVelocity(at: CACurrentMediaTime()), CACurrentMediaTime(), drag.sharedEdges)
             }
             apply(at: windowPoint, phase: .ended)
+            screen.noteDragChange() // a move and its release in one frame
+            screen.context.frameTiming?.ended() // the drag's work line: its page detaches, attaches and fence joins
             screen.activeDrag?.hintToast?.dismiss()
             screen.activeDrag = nil
             model.setGestureActive(false)
@@ -79,6 +83,7 @@ struct DividerDrag {
     /// (Escape) lays a row drag's preview out again at once; a handle that left the tree is mid-sync,
     /// which lays out anyway.
     func cancel(redraw: Bool = false) {
+        screen.context.frameTiming?.cancel()
         guard let drag = screen.activeDrag else { return }
         drag.hintToast?.dismiss()
         screen.activeDrag = nil
@@ -96,13 +101,14 @@ struct DividerDrag {
     private func doubleClick(_ kind: DividerHandleView.Kind) {
         switch kind {
         case let .split(id):
-            model.equalizeSplit(id)
+            // Sized for the chain's container as laid out now, so a cell clamped to its minimum leaves the others even.
+            model.equalizeSplit(id, geometry: screen.baseGeometry)
         case let .columnEdge(id):
             guard let column = screen.layout.columns.first(where: { $0.id == id }) else { return }
             model.setColumnWidth(id, width: ColumnWidthPreset.next(after: column.width).rawValue, transaction: .make(), phase: .ended)
-        case .rowEdge:
-            // Equalize Rows (Z3) is a later surfaces step.
-            return
+        case let .rowEdge(column, _):
+            // The line between two rows is a divider too: its double-click evens the column's rows (#57175).
+            model.equalizeRows(column, stack: screen.baseGeometry.rowStacks[column])
         }
     }
 
@@ -116,28 +122,32 @@ struct DividerDrag {
         screen.context.requestFrames()
     }
 
+    /// `CMUX_NEXT_DRAG_LATE_LATCH=1` (default off, lockstep resize): the frame tick of a divider drag writes the live
+    /// pointer instead of the last delivered event's point (``latched(event:live:buttonDown:)``). Off until a
+    /// before/after pair under CPU load is measured (scripts/measure/split-spring.sh --cpu-load=AVG).
+    nonisolated static let lateLatch = ProcessInfo.processInfo.environment["CMUX_NEXT_DRAG_LATE_LATCH"] == "1"
+
     /// The frame tick (`LayoutFrameInput`): writes the pointer and keys the drag's events left waiting, once.
     ///
-    /// Late latch (games read the mouse at the last moment before a frame; Leo: "i want all our resizing at any cpu to
-    /// be able to happen in lockstep"): the point written is where the pointer is now, not where the last delivered
-    /// event saw it. On a busy main thread the moves queue behind other work, so the newest event can be frames old
-    /// when the tick runs; the live pointer is what the person sees, and the divider and every pane land on it in this
-    /// frame. A drag whose events have caught up writes the same point; one with no physical button down (a synthetic
-    /// drag) writes its events' point as before.
+    /// Late latch, behind ``lateLatch`` (games read the mouse at the last moment before a frame; Leo: "i want all our
+    /// resizing at any cpu to be able to happen in lockstep"): the point written is where the pointer is now, not
+    /// where the last delivered event saw it. On a busy main thread the moves queue behind other work, so the newest
+    /// event can be frames old when the tick runs; the live pointer is what the person sees, and the divider and every
+    /// pane land on it in this frame. A drag whose events have caught up writes the same point; one with no physical
+    /// button down (a synthetic drag) writes its events' point as before.
     func applyWaiting() { // perf-hot: 4ms motion-frame
-        guard let drag = screen.activeDrag, drag.pointer != nil else { return }
-        let live = screen.window.flatMap { window in
-            Self.latched(event: drag.lastWindowPoint, live: window.mouseLocationOutsideOfEventStream,
-                         buttonDown: NSEvent.pressedMouseButtons & 1 != 0)
-        }
-        guard drag.waiting || live != nil else { return }
+        guard let drag = screen.activeDrag, drag.waiting else { return }
         screen.activeDrag?.waiting = false
-        let point = live ?? drag.lastWindowPoint
-        if live != nil {
-            screen.activeDrag?.lastWindowPoint = point
-            screen.activeDrag?.sample(contentPoint(fromWindow: point, kind: drag.kind), at: CACurrentMediaTime())
+        var point = drag.lastWindowPoint
+        if Self.lateLatch, drag.pointer != nil, let window = screen.window,
+           let live = Self.latched(event: point, live: window.mouseLocationOutsideOfEventStream,
+                                   buttonDown: NSEvent.pressedMouseButtons & 1 != 0) {
+            point = live
+            screen.activeDrag?.lastWindowPoint = live
+            screen.activeDrag?.sample(contentPoint(fromWindow: live, kind: drag.kind), at: CACurrentMediaTime())
         }
         apply(at: point, phase: .changed)
+        screen.noteDragChange() // the drag's first change: its commit is its first frame, later ones its moves
     }
 
     /// The live pointer (window coordinates) when it is ahead of the last event's `event` point by more than a quarter
@@ -250,7 +260,7 @@ struct DividerDrag {
         }
         guard drag.dockEdge == nil, let strip = drag.strip else { return [.width(id, fraction)] }
         if drag.modifiers.all { return strip.uniform(fraction) }
-        if drag.modifiers.push { return strip.trading(id, to: fraction) }
+        if drag.modifiers.push || drag.tradesAtStripEnd { return strip.trading(id, to: fraction) }
         return [.width(id, fraction)]
     }
 

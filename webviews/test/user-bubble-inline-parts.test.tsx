@@ -92,6 +92,8 @@ const render = async (
 try {
   test("an inline image is the sent thumbnail: the whole image in its own shape", async () => {
     clearImageEntries();
+    // Strip is the default view since #55723; the inline view draws the image in the text.
+    await act(async () => setComposerSettings({ attachmentView: "inline" }));
     await render(
       prompt("inline-image", "look at this", [
         { kind: "text", text: "look " },
@@ -260,8 +262,8 @@ try {
     );
     const body = host.querySelector(".cv-user__text")!;
     expect(body.classList.contains("is-clamped")).toBe(true);
-    // The one fold; Save as Prompt's popover button is not a fold.
-    expect(host.querySelectorAll("[aria-expanded]:not(.cv-save-prompt)")).toHaveLength(1);
+    // The one fold.
+    expect(host.querySelectorAll("[aria-expanded]")).toHaveLength(1);
     await act(async () => host.querySelector<HTMLButtonElement>(".cv-user__more")!.click());
     expect(body.classList.contains("is-clamped")).toBe(false);
     expect(body.textContent).toContain("before pasted details\nline 1");
@@ -381,7 +383,10 @@ try {
     expect(host.querySelector(".cv-user__bubble")?.textContent).toBe("what is this");
   });
 
-  test("inline: a placed prompt keeps its unplaced strip image in the band, not in the text", async () => {
+  // The inline view bands nothing (Leo, 2026-11-27: "pure inline isn't giving pure inline"): an
+  // attachment left unplaced beside placed ones draws at the bubble's end (bubbleParts.ts
+  // `inlineOrder`), not in a band over it.
+  test("inline: a placed prompt draws its unplaced image at the bubble's end, with no band", async () => {
     clearImageEntries();
     resetTranscriptDisclosure();
     await act(async () => setComposerSettings({ attachmentView: "inline" }));
@@ -397,10 +402,8 @@ try {
         { id: "strip-shot", mimeType: "image/png", name: "strip-shot.png" },
       ],
     });
-    expect(inlineShape()).toEqual(["look", "image:placed-shot.png", "here"]);
-    expect(
-      [...host.querySelectorAll("[data-inline-attachment-strip] img")].map((img) => img.getAttribute("alt")),
-    ).toEqual(["strip-shot.png"]);
+    expect(inlineShape()).toEqual(["look", "image:placed-shot.png", "here", "image:strip-shot.png"]);
+    expect(host.querySelector("[data-inline-attachment-strip]")).toBeNull();
   });
 
   test("inline: a placed image draws from its own bytes before acpmux knows it", async () => {
@@ -600,10 +603,13 @@ try {
       "[data-inline-content] .cv-user__inline-file",
     ]) {
       const box = style(selector);
-      // In the text, an image tile and a file chip each stand on the line; the tile is a flex box, so
-      // its loaded image's button adds no font descent under it (the placeholder's box holds).
+      // Placed in the text, an image tile and a file chip both sit on the line where they were put; the
+      // tile is a flex box and its image's button a block, so no font descent sits under the thumbnail
+      // when its image loads (conversation.css; the placeholder's box holds).
       expect(box.display).toBe(selector.endsWith("inline-image") ? "inline-flex" : "inline-block");
       expect(box.verticalAlign).toBe("middle");
+      if (selector.endsWith("image"))
+        expect(style("[data-inline-content] .cv-user__inline-image > button").display).toBe("block");
       expect([box.marginTop, box.marginBottom, box.marginLeft, box.marginRight]).toEqual(
         [
           INLINE_ATTACHMENT_MARGIN.y,
@@ -631,7 +637,9 @@ try {
     ).match(/\n\.acpmux-file-chip \{([^}]*)\}/)![1]!;
     expect(chip).toContain(`--acpmux-file-chip-gap: ${INLINE_FILE_CHIP.gap}px;`);
     expect(chip).toContain(`height: ${INLINE_FILE_CHIP.height}px;`);
-    expect(chip).toContain(`padding: 0 ${INLINE_FILE_CHIP.side}px;`);
+    // #66225 moved the side padding onto the fixed-spacing token; the estimate still adds its px.
+    expect(INLINE_FILE_CHIP.side).toBe(8);
+    expect(chip).toContain("padding: 0 var(--ds-space-fixed-2);");
     expect(chip).toContain(`max-width: min(${INLINE_FILE_CHIP.maxWidth}px, 72vw);`);
   });
 } finally {

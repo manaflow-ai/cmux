@@ -95,15 +95,54 @@ async fn dials_that_arrive_together_share_one_ask() {
     assert_eq!(platform.asks.load(Ordering::SeqCst), 1);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_refusal_is_never_kept() {
     let platform = Minting::new(300);
     let cache = TicketCache::new(platform.clone());
     *platform.refusing.lock().unwrap() = true;
     assert!(cache.connect("A").await.is_err());
+    tokio::time::advance(super::REFUSAL_HOLD_FIRST).await;
     assert!(cache.connect("A").await.is_err());
     *platform.refusing.lock().unwrap() = false;
+    tokio::time::advance(super::REFUSAL_HOLD_FIRST * 2).await;
     assert_eq!(cache.connect("A").await.unwrap().ticket, "t3");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refusal_holds_that_machines_asks_doubling_and_a_ticket_ends_the_hold() {
+    let platform = Minting::new(300);
+    let cache = TicketCache::new(platform.clone());
+    *platform.refusing.lock().unwrap() = true;
+    // A dial loop and relay re-authentications in a hot loop: one ask, the rest answered held.
+    for _ in 0..200 {
+        assert_eq!(cache.connect("A").await.unwrap_err(), "machine.not_found");
+        assert!(cache.fresh("A").await.is_err());
+    }
+    assert_eq!(platform.asks.load(Ordering::SeqCst), 1);
+    assert_eq!(cache.stats().held, 399);
+    // Another machine is asked on its own.
+    assert!(cache.connect("B").await.is_err());
+    assert_eq!(platform.asks.load(Ordering::SeqCst), 2);
+    // The hold doubles: 1 s, 2 s, 4 s ... up to the cap, so a minute of refusals is a handful of asks.
+    let mut asked = 1;
+    let mut at = Duration::ZERO;
+    while at < Duration::from_secs(60) {
+        tokio::time::advance(Duration::from_millis(250)).await;
+        at += Duration::from_millis(250);
+        let _ = cache.connect("A").await;
+        asked = platform.asks.load(Ordering::SeqCst) - 1;
+    }
+    assert!((5..=9).contains(&asked), "{asked} asks in a minute of refusals");
+    // The platform answers again: within one hold the next dial has a ticket, and no hold stays.
+    *platform.refusing.lock().unwrap() = false;
+    tokio::time::advance(super::REFUSAL_HOLD_MAX).await;
+    assert!(cache.connect("A").await.is_ok());
+    *platform.refusing.lock().unwrap() = true;
+    assert!(cache.fresh("A").await.is_err());
+    tokio::time::advance(super::REFUSAL_HOLD_FIRST).await;
+    let before = platform.asks.load(Ordering::SeqCst);
+    let _ = cache.fresh("A").await;
+    assert_eq!(platform.asks.load(Ordering::SeqCst), before + 1, "the hold starts over at 1 s");
 }
 
 #[tokio::test]
@@ -180,4 +219,107 @@ async fn premint_seeds_every_peer_and_stops_with_the_carrier() {
     drop(alive);
     tokio::time::advance(Duration::from_secs(201)).await;
     tokio::time::timeout(Duration::from_secs(1), loop_).await.unwrap().unwrap();
+}
+
+fn named(peer: &str, name: Option<&str>, host: Option<&str>) -> CarrierAnswer {
+    let mut answer = ticket(peer, 1, 300);
+    answer.peer_name = name.map(str::to_owned);
+    answer.peer_host = host.map(str::to_owned);
+    answer
+}
+
+#[test]
+fn a_pre_minted_machine_is_reached_by_the_name_the_platform_gave_it() {
+    let cache = TicketCache::new(Minting::new(300));
+    assert_eq!(cache.named("cmux16"), None);
+    cache.name_peers(&[
+        named("K16", Some("cmux16"), Some("cmux16.local")),
+        named("KLANE", Some("gcp-agent-lane-10"), Some("gcp-agent-lane-10.us-west1-c.internal")),
+        named("KA", Some("twice"), None),
+        named("KB", Some("Twice"), None),
+        named("KNONE", None, None),
+    ]);
+    assert_eq!(cache.named("cmux16").as_deref(), Some("K16"));
+    assert_eq!(cache.named("CMUX16").as_deref(), Some("K16"));
+    assert_eq!(cache.named("cmux16.local").as_deref(), Some("K16"));
+    assert_eq!(cache.named("gcp-agent-lane-10").as_deref(), Some("KLANE"));
+    // Exact first, then without case: two machines one name apart only by case are told apart
+    // by the exact name, and neither is picked by a third spelling.
+    assert_eq!(cache.named("twice").as_deref(), Some("KA"));
+    assert_eq!(cache.named("TWICE"), None);
+    assert_eq!(cache.named(""), None);
+    // The next pre-mint replaces the names: a machine no longer lent loses its name.
+    cache.name_peers(&[named("KLANE", Some("gcp-agent-lane-10"), None)]);
+    assert_eq!(cache.named("cmux16"), None);
+}
+
+#[tokio::test]
+async fn a_pre_mint_names_its_machines() {
+    let platform = Arc::new(Minting {
+        asks: AtomicU64::new(0),
+        life: 300,
+        refusing: Mutex::new(false),
+        wait: Duration::ZERO,
+        premint: Some(vec!["K16".into()]),
+    });
+    let cache = TicketCache::new(platform.clone());
+    let answers = platform.connects().await.unwrap().unwrap();
+    // A platform that names no machine (before cmux-platform#1917) names nothing here.
+    cache.name_peers(&answers);
+    assert_eq!(cache.named("K16"), None);
+    let answers: Vec<_> = answers
+        .into_iter()
+        .map(|mut a| {
+            a.peer_name = Some("cmux16".into());
+            a
+        })
+        .collect();
+    cache.name_peers(&answers);
+    assert_eq!(cache.named("cmux16").as_deref(), Some("K16"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_platforms_own_refusal_holds_every_machines_asks() {
+    struct Down(AtomicU64);
+    #[async_trait]
+    impl Tickets for Down {
+        async fn register(&self) -> Result<CarrierAnswer, String> {
+            Err("no register here".into())
+        }
+        async fn connect(&self, peer: &str) -> Result<CarrierAnswer, String> {
+            let n = self.0.fetch_add(1, Ordering::SeqCst);
+            if n < 3 {
+                return Err("the hub answered 503 mesh.authority_unavailable".into());
+            }
+            Ok(ticket(peer, n, 300))
+        }
+    }
+    let platform = Arc::new(Down(AtomicU64::new(0)));
+    let cache = TicketCache::new(platform.clone());
+    // Sixty machines dialed at once while the platform answers 503: one ask, not sixty.
+    for peer in 0..60 {
+        let why = cache.connect(&format!("P{peer}")).await.unwrap_err();
+        assert_eq!(why, "the hub answered 503 mesh.authority_unavailable");
+    }
+    assert_eq!(platform.0.load(Ordering::SeqCst), 1);
+    tokio::time::advance(super::REFUSAL_HOLD_FIRST).await;
+    assert!(cache.connect("P1").await.is_err());
+    tokio::time::advance(super::REFUSAL_HOLD_FIRST * 2).await;
+    assert!(cache.connect("P2").await.is_err());
+    tokio::time::advance(super::REFUSAL_HOLD_FIRST * 4).await;
+    // It answers again: the next ask has a ticket and the hold is gone for every machine.
+    assert!(cache.connect("P3").await.is_ok());
+    assert!(cache.connect("P4").await.is_ok());
+    assert_eq!(platform.0.load(Ordering::SeqCst), 5);
+}
+
+#[test]
+fn only_the_platforms_own_refusals_hold_every_machine() {
+    use super::hub_wide;
+    assert!(hub_wide("the hub answered 503 mesh.authority_unavailable"));
+    assert!(hub_wide("the hub answered 429 mesh.rate_limited"));
+    assert!(hub_wide("the hub: error sending request"));
+    assert!(!hub_wide("the hub answered 404 machine.not_found"));
+    assert!(!hub_wide("the hub answered 403 mesh.forbidden"));
+    assert!(!hub_wide("machine.not_found"));
 }

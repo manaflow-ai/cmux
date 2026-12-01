@@ -7,10 +7,13 @@ import { configureToolRunLook } from "./toolRunLook";
 import { configureSentLook } from "./conversation/sentMessageLineModel";
 import { configureInboxNoticeLook } from "./conversation/inboxNoticeLook";
 import { configureInboxThreadLook } from "./conversation/inboxThreadLook";
+import { configureNoticeRowLook } from "./conversation/noticeRowLook";
 import { configureReceivedLook } from "./conversation/receivedLook";
 import { configureMessageLineLook } from "./conversation/messageLineLook";
 import { configureNoticeBodyLook, configureNoticeLook } from "./conversation/noticeLook";
 import { configureTurnActionsPlacement } from "./turnActionsPlacement";
+import { configureAgentSignature } from "./conversation/agentSignatureModel";
+import { configureRunElsewhere } from "./conversation/runElsewhereModel";
 
 /** The same host theme before mount and on subsequent bridge pushes. */
 export function applyPaneTheme(theme: Record<string, unknown>): void {
@@ -21,6 +24,7 @@ export function applyPaneTheme(theme: Record<string, unknown>): void {
   configureSentLook(theme.sentLook);
   configureInboxNoticeLook(theme.inboxNoticeLook);
   configureInboxThreadLook(theme.inboxThreadLook);
+  configureNoticeRowLook(theme.noticeRowLook);
   configureReceivedLook(theme.receivedLook);
   configureMessageLineLook(theme.messageLineLook);
   configureNoticeLook(theme.noticeLook);
@@ -28,6 +32,8 @@ export function applyPaneTheme(theme: Record<string, unknown>): void {
   configureTurnActionsPlacement(theme.turnActionsPlacement);
   configureSubagentTrayPlacement(theme.subagentTrayPlacement);
   configureSelectionReply(theme.selectionReply);
+  configureAgentSignature(theme.agentSignature);
+  configureRunElsewhere(theme.runElsewhere);
 }
 
 const USER_THEME_ID = "acpmux-user-theme";
