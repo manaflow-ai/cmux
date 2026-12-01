@@ -1,7 +1,4 @@
-//! A child ACP agent process. acpmux is the client on this connection.
-//!
-//! Every line in either direction is reported through the `tap` callback so
-//! the session log holds the raw wire traffic.
+//! A child ACP agent; acpmux is the client. `tap` puts all raw traffic in the session log.
 
 use crate::config::HarnessProfile;
 use crate::no_panic::{LockExt as _, RwLockExt};
@@ -31,8 +28,7 @@ pub(crate) mod session_tmp;
 mod writes;
 #[cfg(unix)]
 pub(crate) use command::CopilotKeychainLocked;
-/// Tests read a built command without starting it; every spawn builds through
-/// `harness_command_ready`.
+/// Tests only; spawns use `harness_command_ready`.
 #[cfg(test)]
 pub(crate) use command::harness_command;
 pub(crate) use command::{
@@ -54,8 +50,7 @@ pub enum Direction {
     In,
 }
 
-/// Which pipe of an agent a line of `Inbound::Stderr` came from: its stderr, or a `[non-json
-/// stdout]` note. The hub cleans each as its own stream.
+/// Source pipe of an `Inbound::Stderr` line; the hub cleans each apart.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum StderrPipe {
     Stderr,
@@ -74,9 +69,8 @@ pub enum Inbound {
         /// The host incarnation or direct child generation that owns this message.
         host_incarnation: Option<String>,
     },
-    /// `agent` is the [`ChildAgent::generation`] it came from: the hub drops what an agent
-    /// already replaced still had in flight where it would stand for the new one (a hosted
-    /// agent has no pid of its own, so the pid cannot tell two of them apart).
+    /// The source [`ChildAgent::generation`]: the hub drops a replaced agent's in-flight
+    /// items (hosted agents share no pid).
     Notification {
         method: String,
         params: Option<Value>,
@@ -85,31 +79,21 @@ pub enum Inbound {
         host_seq: Option<u64>,
         /// The host incarnation or direct child generation that owns this message.
         host_incarnation: Option<String>,
-        /// A hosted cancellation is acknowledged only after its durable
-        /// withdrawal marker is stored. The reader owns the receiver.
+        /// Hosted cancel acks after its withdrawal marker is durable.
         persisted: Option<oneshot::Sender<bool>>,
     },
-    /// One stderr line of the agent of `agent` (its generation and which of its pipes); `host_seq`
-    /// names the agent host entry it came from. A `[non-json stdout]` note is the agent's stdout.
+    /// Stderr line, `host_seq`, (generation, pipe). `[non-json stdout]` is stdout.
     Stderr(String, Option<u64>, Option<(u64, StderrPipe)>),
-    /// The agent process with this pid exited. The pid tells a late exit of
-    /// a replaced process apart from the current one.
+    /// Exit; the pid sets a replaced process's late exit apart.
     Exited { pid: Option<u32>, code: Option<i32>, host_seq: Option<u64> },
-    /// Answered once every item queued before it was handled. A prompt's answer
-    /// bypasses this queue, so a turn sends one before it settles: the agent's
-    /// last notifications (the reply text) are applied first.
+    /// After earlier items; prompt answers skip the queue, so turns barrier first.
     Barrier(tokio::sync::oneshot::Sender<()>),
-    /// The history the agent of this generation replayed on `session/load` (or a fork's prime)
-    /// is all in front of this: the session's preview takes that agent's words again
-    /// (`ReplayHold` in `hub/lifecycle.rs`). Queued through the agent's own sender, behind
-    /// everything its reader already queued.
+    /// That generation's `session/load` (or fork prime) replay is all queued: the preview
+    /// takes its words again (`ReplayHold`, `hub/lifecycle.rs`).
     ReplayDone { agent: u64 },
-    /// The reader of this generation's host link stopped: an entry could not be logged, or the
-    /// link closed (the host died, or another owner took it), so what the host reports from there
-    /// is not heard until a reattach. The hub's full-access bound treats such an agent as unheard
-    /// (#23322). `lost_lines`: the link's writer panicked, so the host may never have got some
-    /// requests; those wait on no replay and are answered at once. Otherwise the host holds every
-    /// request written to it, and the reattach's replay brings their real answers.
+    /// The host-link reader stopped (entry unlogged, or link closed), so the host
+    /// is unheard until reattach (#23322's full-access bound). `lost_lines`: the
+    /// writer panicked; requests are answered at once, else the replay answers.
     LinkBroken { agent: u64, lost_lines: bool },
 }
 
@@ -117,8 +101,7 @@ pub enum Inbound {
 #[path = "agent_idle_tests.rs"]
 mod idle_tests;
 
-/// Tests only: how often the readers on this thread's runtime woke to check their agent's
-/// process while its output was quiet (`agent_idle_tests.rs`).
+/// Tests: reader wakeups while output is quiet (`agent_idle_tests.rs`).
 #[cfg(test)]
 pub(crate) mod leader_wakeups {
     thread_local! {
@@ -133,19 +116,16 @@ pub(crate) mod leader_wakeups {
     }
 }
 
-/// Tests only: the agent generation `ChildAgent::replay_pending` reports as replaying.
+/// Tests: what `replay_pending` reports.
 #[cfg(test)]
 pub(crate) static TEST_REPLAYING: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
 
-/// Logs one wire message. The `u64` is the agent host entry it logs, when
-/// the agent runs under a host (`hostSeq` on the record).
-/// Returns whether the record reached the store; an agent host entry is
-/// acknowledged only then.
+/// Logs a wire message (`u64`: `hostSeq`); true if stored, which a host
+/// entry's ack awaits.
 pub type Tap = Arc<dyn Fn(Direction, &Message, Option<u64>) -> bool + Send + Sync>;
 
-/// Tap methods for an agent host's stderr and exit entries, so they are
-/// logged in entry order before the entry is acknowledged.
+/// Host stderr/exit taps: logged in order before acks.
 pub const HOST_STDERR: &str = "_acpmux/host_stderr";
 pub const HOST_EXIT: &str = "_acpmux/host_exit";
 
@@ -160,15 +140,13 @@ pub struct ClaudeState {
 /// The answer to one request, as `ChildAgent::request` returns it.
 pub type Response = oneshot::Receiver<Result<Value, RpcError>>;
 
-/// How long [`ChildAgent::host_kind`] waits for a host's answer. Shorter than
-/// `agent_host::QUERY_BUDGET`: adoption at the daemon's start waits on it, and a host that does
-/// not answer in time is judged by its profile until its answer comes.
-// timeout: never fails anything; a late host's answer still decides when it comes (`hub/hosts.rs` `note_host_kind`).
+/// [`ChildAgent::host_kind`] wait, under `agent_host::QUERY_BUDGET`: startup
+/// adoption waits; profile rules until an answer.
+// A late answer still counts (`note_host_kind`).
 const HOST_KIND_BUDGET: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// Whether [`ChildAgent::host_kind`] waits for a host's answer. Debug builds only:
-/// `ACPMUX_TEST_HOST_KIND_LATE` makes every answer count as late (past the budget), as the answer
-/// of a host whose replay a loaded Mac did not drain in time does. Release builds have no seam.
+/// Debug-only: `ACPMUX_TEST_HOST_KIND_LATE` counts every answer late, as on a loaded Mac
+/// that drained no replay in time.
 fn host_kind_waits() -> bool {
     #[cfg(debug_assertions)]
     if std::env::var_os("ACPMUX_TEST_HOST_KIND_LATE").is_some() {
@@ -177,7 +155,7 @@ fn host_kind_waits() -> bool {
     true
 }
 
-/// What [`ChildAgent::host_kind`] learned of the translator an agent runs under.
+/// [`ChildAgent::host_kind`] result.
 pub enum HostKind {
     /// Claude Code's (true) or another's.
     Known(bool),
@@ -191,7 +169,7 @@ pub enum HostKind {
 pub struct LateHostKind(oneshot::Receiver<crate::agent_host::link::QueryReply>);
 
 impl LateHostKind {
-    /// Whether Claude Code's translator runs the agent; None when the link ended first.
+    /// Claude Code's? None if the link ended.
     pub async fn answer(self) -> Option<bool> {
         self.0.await.ok().map(|reply| reply.modes.is_some())
     }
@@ -199,8 +177,7 @@ impl LateHostKind {
 
 /// How long the reader waits for the Exit entry's ack to be written.
 const EXIT_ACK_BUDGET: std::time::Duration = std::time::Duration::from_secs(2);
-/// The most entries logged before an ack while more wait: the host keeps each entry until it
-/// is acked, so this bounds what a streaming link adds to the host's buffer.
+/// Entries logged per ack while more wait: bounds the host's unacked buffer.
 const ACK_BATCH: usize = 64;
 
 /// The agent runs under an `__agent-host` process (durable sessions).
@@ -209,61 +186,44 @@ struct Hosted {
     link: std::sync::RwLock<Arc<crate::agent_host::link::Link>>,
     inbound: mpsc::Sender<Inbound>,
     exited: std::sync::atomic::AtomicBool,
-    /// Set as soon as the Exit entry is logged (before its ack is written):
-    /// the agent is no longer alive, though `exited` waits for the ack.
+    /// Exit logged, unacked: dead; `exited` awaits the ack.
     exit_seen: std::sync::atomic::AtomicBool,
-    /// Set before a detach: the connection's end is a hand-off, not the
-    /// agent's death, so pending requests stay open for the next daemon.
+    /// A detach is a hand-off: pending requests stay open.
     detached: Arc<std::sync::atomic::AtomicBool>,
     exit: tokio::sync::Notify,
     /// Last entry whose record reached the store.
     logged: tokio::sync::watch::Sender<u64>,
-    /// Held while a reader logs an entry and moves `logged`: the reader of a closed link may
-    /// still log entries from its queue after a reattach, while the host replays the same
-    /// entries to the new link (it resumes after `logged`). Under this lock each entry is
-    /// logged once: a reader skips an entry at or below `logged` and only acknowledges it.
+    /// Logs each entry once: after a reattach the old reader's queue and the new replay overlap;
+    /// an entry at or below `logged` is only acked.
     log_turn: tokio::sync::Mutex<()>,
-    /// The reader stopped (an entry could not be logged): the agent is not
-    /// usable through this link until a reattach replays it (`Hub::reach_broken_link`, which retries
-    /// with a backoff while the store still cannot log).
+    /// An entry failed to log: unusable until `Hub::reach_broken_link` replays it (backoff).
     broken: std::sync::atomic::AtomicBool,
-    /// One `Hub::reach_broken_link` retries this link (`claim_broken_retry`): a replay that breaks
-    /// again on a still full disk starts no second one.
+    /// `claim_broken_retry`: one retry per link, even on a full disk.
     broken_retry: std::sync::atomic::AtomicBool,
-    /// How far the host replays on this link (`learn_replay_end`): until `logged` reaches it, what
-    /// the host kept while no reader logged it is not all in the session log. `u64::MAX` while it is
-    /// not known (from a reattach or an adoption until it is learned, or for good when the host did
-    /// not say).
+    /// How far the host replays here (`learn_replay_end`); until `logged` reaches it the session
+    /// log lacks part of what the host kept. `u64::MAX` while unknown.
     replay_to: std::sync::atomic::AtomicU64,
-    /// Whether adoption rebuilt the daemon's work state after the entire replay was logged.
+    /// Work rebuilt after the full replay.
     recovery_replay_complete: std::sync::atomic::AtomicBool,
-    /// The adopted journal prefix was intact and no work needed rebuilding from partial replay.
+    /// Journal prefix intact; nothing to rebuild.
     recovery_replay_retryable: std::sync::atomic::AtomicBool,
-    /// The reader of the current link stopped otherwise (the link closed, or an acknowledgement
-    /// failed while its socket still looked open): the agent is not heard through this link
-    /// (`is_stopped`, review 68 of #23322); a reattach clears it. Under MDM's off only: with it
-    /// unset the agent counts as alive as before (`is_alive`, review 1 of #26059).
+    /// Reader stopped otherwise (link closed, ack failed): `is_stopped` (review 68 of #23322)
+    /// until a reattach. Only under MDM's off (review 1 of #26059).
     stopped: std::sync::atomic::AtomicBool,
-    /// Answers to the agent's requests written to the host and not yet logged back as its `out`
-    /// tap, in the order written. The host taps every line it takes before the harness reads it,
-    /// and takes nothing from a connection another owner replaced; so an answer written through
-    /// a link that went down (the write failed, or the host no longer took that connection's
-    /// lines) is one with no tap once the next link's replay is all logged, and a reattach sends
-    /// it again (`resend_unlogged_answers`). Without this the agent waited for ever on an ask the
-    /// person had answered (a permission, most often).
+    /// Answers written to the host not yet logged back as its `out` tap. The host takes no line
+    /// from a replaced connection, so one untapped after the next link's replay is lost; a
+    /// reattach resends it (`resend_unlogged_answers`), or the agent waits for ever (often a
+    /// permission).
     unlogged_answers: std::sync::Mutex<Vec<UnloggedAnswer>>,
-    /// Held across a reattach: two that a lost link starts at once (the hub's notice and a
-    /// request, `ChildAgent::reattach_if_lost`) make one new link, not two.
+    /// Concurrent reattaches (`ChildAgent::reattach_if_lost`) make one link.
     reattach_turn: tokio::sync::Mutex<()>,
-    /// The agent holder (`agent_host/custody.rs`): this daemon's copy of the harness's stdio,
-    /// output ring and pidfd, taken from the current host, so a host that dies is replaced
-    /// without the harness seeing its pipes close (`ChildAgent::recover_host`).
+    /// Harness stdio/ring/pidfd (`agent_host/custody.rs`): `ChildAgent::recover_host`
+    /// replaces a dead host unseen.
     #[cfg(unix)]
     custody: std::sync::Mutex<Option<Arc<crate::agent_host::custody::Custody>>>,
-    /// The ring offset after the last stdout line whose entries are all in the session log.
+    /// Ring offset past last fully logged line.
     logged_o: std::sync::atomic::AtomicU64,
-    /// The start nonce the harness carries (`HOST_MARK`) when a replacement host holds it now
-    /// (`custody.rs`): its processes are found by it, not by the current host's nonce.
+    /// `HOST_MARK` nonce under a replacement host (`custody.rs`), to find its processes.
     harness_mark: std::sync::Mutex<Option<String>>,
 }
 
@@ -272,12 +232,10 @@ struct UnloggedAnswer {
     /// [`key`] of the request it answers.
     id: String,
     msg: Value,
-    /// Its write's fence: a cut answer is never sent again here. The hub asks a cut question
-    /// again under the bound now (`hub/permissions.rs` `respond_answer`); sent again unchecked, it
-    /// could pass a bound an MDM off cut it for.
+    /// A cut answer is never resent: the hub asks again under the bound
+    /// (`hub/permissions.rs` `respond_answer`).
     fence: Option<Fence>,
-    /// The link it was last written through: a reattach sends again only what went through a link
-    /// before its own, never what a writer sends through the new link meanwhile.
+    /// Last link written through: a reattach resends only from older links.
     link: std::sync::Weak<crate::agent_host::link::Link>,
 }
 
@@ -287,14 +245,13 @@ impl Hosted {
     }
 }
 
-/// How long a reattach or an adoption waits for its replay to make progress, and for all of it.
+/// Replay's stall and total bounds.
 pub(crate) const REPLAY_STALL: std::time::Duration = std::time::Duration::from_secs(10);
 pub(crate) const REPLAY_CEILING: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// How a hosted agent was reached.
 pub enum Attached {
-    /// The agent, what its host reported, and a receiver per id in
-    /// `awaiting`, registered before any replayed entry was read.
+    /// Agent, host report, `awaiting` receivers made pre-replay.
     Ready(Arc<ChildAgent>, crate::agent_host::link::Adopted, Vec<Response>),
     /// The host runs a protocol this build does not speak; it keeps running.
     Incompatible { min: u16, max: u16, host_build: String },
@@ -303,10 +260,8 @@ pub enum Attached {
 /// How long `kill` lets the agent's process group exit after SIGTERM.
 pub(crate) const KILL_GRACE: std::time::Duration = std::time::Duration::from_millis(300);
 
-/// Logs how one stop of agent `name` ended: on its SIGTERM within `grace` (`by = "term"`), or
-/// past it, to the SIGKILL (`by = "kill"`), and how long it took. The data a stop's grace is
-/// derived from: the hibernation's `exit_ms` counts its locks and drain too, and a stop cut at
-/// the grace hides how long the agent would have taken.
+/// One stop's `by`: "term" (SIGTERM within `grace`) or "kill" (SIGKILL), and how long. Grace
+/// derives from this; `exit_ms` adds locks and drain.
 fn log_stop(
     name: &str,
     path: &'static str,
@@ -325,8 +280,7 @@ fn log_stop(
     );
 }
 
-/// How often the reader checks that the agent process is still running, where the kernel gives
-/// no exit event for it (`agent/leader_exit.rs`).
+/// Agent liveness poll, absent an exit event (`agent/leader_exit.rs`).
 const LEADER_CHECK: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// How long the reader keeps draining stdout after the agent process exits.
@@ -337,17 +291,14 @@ const STDERR_DRAIN: std::time::Duration = std::time::Duration::from_secs(1);
 
 struct Pending {
     map: HashMap<String, oneshot::Sender<Result<Value, RpcError>>>,
-    /// Answers that arrived with nobody waiting (a replayed answer to a
-    /// request of the previous daemon); `await_response` takes them.
+    /// Unclaimed old-daemon answers, for `await_response`.
     orphans: std::collections::VecDeque<(String, Result<Value, RpcError>)>,
-    /// Requests whose client cancelled them (`request_cancel.rs`): their answers, which may
-    /// still come, are dropped on purpose and logged, never taken as orphans.
+    /// Cancelled (`request_cancel.rs`): late answers dropped, logged, not orphaned.
     cancelled: crate::request_cancel::Cancelled,
 }
 
 impl Pending {
-    /// The waiter of answer `id`; None when nobody waits, and a cancelled request's late answer
-    /// is then dropped and logged.
+    /// None if unwaited (cancelled: dropped, logged).
     fn take(&mut self, id: &Id) -> Option<oneshot::Sender<Result<Value, RpcError>>> {
         let k = key(id);
         let tx = self.map.remove(&k);
@@ -358,8 +309,7 @@ impl Pending {
     }
 }
 
-/// Where a cancelled request's `$/cancel_request` goes: the ACP agent's stdin, or its host.
-/// A translated harness (Claude stream-json, Codex app-server) has no such message.
+/// `$/cancel_request` target: ACP stdin or host. Translated harnesses have none.
 enum CancelSink {
     Direct(mpsc::Sender<(String, Option<Fence>)>),
     Hosted(Arc<crate::agent_host::link::Link>),
@@ -367,7 +317,7 @@ enum CancelSink {
 }
 
 impl CancelSink {
-    /// Tells the agent `note`, waiting for room in a full queue rather than dropping it.
+    /// Sends `note`; waits on a full queue.
     async fn send(self, note: Message) {
         match self {
             Self::Direct(tx) => {
@@ -381,12 +331,9 @@ impl CancelSink {
     }
 }
 
-/// A request to the agent that its client may cancel (`request_cancel.rs`): dropped before its
-/// answer under a cancel, it takes its pending entry out, remembers the id so the late answer is
-/// dropped on purpose, and only then tells the agent with `$/cancel_request` (review F1 of
-/// #41285: an answer that took the entry first went to a waiter that is gone, and is dropped as
-/// late here, with no cancel sent). Dropped for any other reason it does nothing, unless
-/// `forget_on_drop` (`request_within`): then its entry goes, as on its timeout.
+/// A cancellable request (`request_cancel.rs`): cancelled, it drops its entry, marks the id
+/// so the late answer drops, then sends `$/cancel_request` (review F1 of #41285). Other
+/// drops only remove the entry if `forget_on_drop` (`request_within`).
 struct Abandoned {
     pending: Arc<Mutex<Pending>>,
     sink: CancelSink,
@@ -458,46 +405,39 @@ impl Drop for Abandoned {
 
 const ORPHAN_ANSWERS: usize = 64;
 
-/// The next [`ChildAgent::generation`]: one per agent this daemon starts or adopts.
+/// Next [`ChildAgent::generation`].
 static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
 
 fn key(id: &Id) -> String {
     id.to_string()
 }
 
-/// This side's own error for a request whose agent or connection went: no answer of its agent.
+/// Ours, not the agent's: agent or link gone.
 pub(crate) const AGENT_CLOSED: &str = "agent process closed";
-/// The error of a request to an agent whose host link broke because an entry from it could not
-/// be stored (`ChildAgent::start_reader`), when the store gives no refusal of its own.
+/// Link broke on an unstorable entry (`ChildAgent::start_reader`), no store error given.
 pub(crate) const LINK_UNLOGGED: &str =
     "the agent's output could not be stored, so its link stopped; send again to reconnect";
 
-/// A request's error once its message was cut (`Fence::cut`) before it was written.
+/// Cut (`Fence::cut`) before written.
 pub const FENCE_CUT: &str =
     "an MDM push turned full access off before this message reached the agent, so it was not sent";
 
-/// One message's way to its agent: queued, being written, written (its agent's own stdin has
-/// it: for a hosted agent, once its host wrote it to the harness, `WRITTEN_METHOD`), cut
-/// while queued (never written after), or failed (its transport closed). A family message or
-/// answer is held to it (`hub/full_access_bound.rs` `hold_until_written`).
+/// Queued, writing, written (hosted: `WRITTEN_METHOD`), cut, or failed. Family messages and
+/// answers wait on it (`hub/full_access_bound.rs` `hold_until_written`).
 #[derive(Clone)]
 pub struct Fence(Arc<FenceState>);
 
 struct FenceState {
     step: tokio::sync::watch::Sender<u8>,
-    /// The agent whose writer takes it (`ChildAgent::write_fenced`): the one a cut ends while
-    /// it writes it (`Fence::cut_or_end`).
+    /// Writer a cut ends (`ChildAgent::write_fenced`, `Fence::cut_or_end`).
     writer: std::sync::OnceLock<Writer>,
-    /// A hosted writer's end that outlived its bound (`Fence::cut_or_end`), awaited again by the
-    /// next try, never started twice.
+    /// A hosted writer's overdue end, re-awaited, never restarted.
     ending: std::sync::Mutex<Option<tokio::task::JoinHandle<bool>>>,
 }
 
-/// Who writes a fenced message, by an identity a cut can prove before it ends it (review 82 of
-/// #23322): never a bare process id, which a reaped process gives up.
+/// Writer identity a cut proves first (review 82 of #23322); never a bare pid.
 enum Writer {
-    /// A direct child: its own slot, whose lock its reaper takes too, its process group, and
-    /// its stdin writer.
+    /// Slot (reaper-locked), process group, stdin writer.
     Direct {
         child: std::sync::Weak<Mutex<Option<Child>>>,
         pid: Option<u32>,
@@ -505,8 +445,7 @@ enum Writer {
     },
     /// A hosted agent: its host, proven by its start nonce's live lock.
     Hosted(crate::agent_host::HostRecord),
-    /// A host of this session (of every session: `None`) an adoption could not resolve
-    /// (`agent_host::unresolved`).
+    /// Unresolved (`agent_host::unresolved`); `None`: all.
     Unresolved(Option<String>),
 }
 
@@ -545,16 +484,12 @@ impl Fence {
         *self.0.step.borrow()
     }
 
-    /// A fenced line a previous daemon handed to `host`, held again at adoption
-    /// (`link::adopt_receipt`): its host has it, so only its receipt or its host's end settles
-    /// it, and a cut ends that host (`Self::cut_or_end`).
+    /// Old daemon's line held by `host` (`link::adopt_receipt`); a cut ends the host.
     pub fn held_by_host(host: crate::agent_host::HostRecord) -> Self {
         Self::taken_by(Writer::Hosted(host))
     }
 
-    /// What a host of `session` (of every session: `None`) an adoption could not resolve may
-    /// still write (`agent_host::unresolved`): only a cut settles it, once that proves no such
-    /// host lives (fail closed).
+    /// Unresolved write (`agent_host::unresolved`): only a cut proving no host settles it (fail closed).
     pub fn unresolved(session: Option<String>) -> Self {
         Self::taken_by(Writer::Unresolved(session))
     }
@@ -576,20 +511,18 @@ impl Fence {
         self.step(Self::WRITING, Self::WRITTEN);
     }
 
-    /// The writer could not write it: its transport closed, so it never reaches the agent.
+    /// Transport closed: never delivered.
     pub fn failed(&self) {
         self.step(Self::WRITING, Self::FAILED);
     }
 
-    /// Makes sure it is not written after this: false while the writer is writing it.
+    /// No write after this; false mid-write.
     pub fn cut(&self) -> bool {
         self.step(Self::QUEUED, Self::CUT) || self.now() != Self::WRITING
     }
 
-    /// Resolves once it is written, cut or failed. A holder keeps its own `Fence`, so this
-    /// never resolves only because a carrier let go of it (review 82 of #23322): every carrier
-    /// settles it (a writer that stops cuts what it still queues; a host's end fails what it
-    /// had, `link::settle_receipts_of`).
+    /// Resolves once written, cut or failed. Never on a carrier letting go (review 82 of #23322):
+    /// every carrier settles it.
     pub fn settled(&self) -> impl Future<Output = ()> + use<> {
         let mut rx = self.0.step.subscribe();
         async move {
@@ -602,12 +535,9 @@ impl Fence {
         self.now() >= Self::WRITTEN
     }
 
-    /// For an answer written through a link that went down whose line its host never took (no
-    /// `out` tap once the next link's replay is all logged, `ChildAgent::resend_unlogged_answers`):
-    /// whether it may be sent again unchecked. Still queued: it is cut now, and a cut question is
-    /// asked again under the bound now (`hub/permissions.rs` `respond_answer`), never sent again
-    /// unchecked. Taken by that link's writer: its host never takes it now (it takes nothing from a
-    /// replaced connection), so it failed, and may be. Failed already: may be. Cut or written: not.
+    /// Can an answer lost with its link (`ChildAgent::resend_unlogged_answers`) be resent
+    /// unchecked? Queued: cut now, re-asked under the bound (`hub/permissions.rs` `respond_answer`):
+    /// no. Taken by its writer: the host never takes it, so failed: yes. Failed: yes. Else no.
     fn lost_with_its_link(&self) -> bool {
         if self.step(Self::QUEUED, Self::CUT) {
             return false;
@@ -621,8 +551,7 @@ impl Fence {
         self.now() == Self::CUT
     }
 
-    /// Resolves once it left the queue: its writer took it, or it was cut or settled. Only a
-    /// queued message can be cut (`Self::cut`).
+    /// Resolves once out of the queue: taken, cut or settled.
     pub fn taken(&self) -> impl Future<Output = ()> + use<> {
         let mut rx = self.0.step.subscribe();
         async move {
@@ -635,13 +564,9 @@ impl Fence {
         let _ = self.0.step.subscribe().wait_for(|s| *s == Self::CUT).await;
     }
 
-    /// [`Self::cut`], and while its writer has it, that agent ends first, within about
-    /// `budget` per step and never through a chat's agent slot (review 81 of #23322): a direct
-    /// child's writer stops, then its group is signalled only while its leader is unreaped under
-    /// its slot's lock; a hosted one by its host's start nonce and live lock
-    /// (`terminate_unadoptable`), one try at a time, each bounded (review 87). True once
-    /// the message can not reach the agent after this; false when that is not proven in time,
-    /// and the caller, which must not let go before it is proven, tries again.
+    /// [`Self::cut`]; if its writer has it, ends that agent first (~`budget` per step; never via a
+    /// chat's slot, review 81 of #23322; hosted by start nonce and live lock, `terminate_unadoptable`,
+    /// one bounded try at a time, review 87). False if not proven in time: the caller retries.
     pub async fn cut_or_end(&self, budget: std::time::Duration) -> bool {
         if self.cut() {
             return true;
@@ -685,17 +610,15 @@ impl Fence {
     }
 }
 
-/// Ends the direct child behind `child` (`Fence::cut_or_end`): its writer stops, so nothing more
-/// of the message reaches its stdin; then its process group is signalled only while its leader
-/// is unreaped and its slot is locked, so the group is still its own.
+/// Stops its writer, then signals its group only while its leader is unreaped under its slot
+/// lock: still its group.
 async fn end_direct(
     child: &std::sync::Weak<Mutex<Option<Child>>>,
     pid: Option<u32>,
     stop: Option<&WriterStop>,
     budget: std::time::Duration,
 ) -> bool {
-    // On every platform, and also when its leader is gone and a descendant kept its stdin
-    // (review 87 of #23322).
+    // Any OS, orphaned stdin too (review 87 of #23322).
     if let Some(stop) = stop {
         stop.abort.abort();
         let mut ended = stop.ended.clone();
@@ -705,12 +628,10 @@ async fn end_direct(
     }
     // The agent is gone: its child was killed when it went (`kill_on_drop`).
     let Some(slot) = child.upgrade() else { return true };
-    // Its reaper holds the slot while it reaps (`wait_exit`), at most its own bound.
+    // `wait_exit` holds it, bounded.
     let Ok(mut slot) = tokio::time::timeout(budget * 2, slot.lock()).await else { return false };
     let Some(child) = slot.as_mut() else { return true };
-    // Exited (now reaped): its group may be another's now, so it is not signalled; its writer
-    // stopped above, so a descendant that kept its stdin gets nothing more of the message. A
-    // failed check proves neither, so the caller tries again (review 87).
+    // Reaped: group may be reused, no signal; writer stopped. A failed check: retry (review 87).
     match child.try_wait() {
         Ok(Some(_)) => return true,
         Ok(None) => {}
@@ -727,9 +648,7 @@ async fn end_direct(
     tokio::time::timeout(budget, child.wait()).await.is_ok()
 }
 
-/// Ends the host behind `record` (`Fence::cut_or_end`) by its start nonce: proven by its live
-/// lock (`terminate_unadoptable`), with its harness. Its caller bounds the wait.
-/// [`crate::agent_host::unresolved::end_unresolved`], off the runtime.
+/// [`crate::agent_host::unresolved::end_unresolved`], off the runtime; the caller bounds the wait.
 fn end_unresolved(session: Option<String>) -> tokio::task::JoinHandle<bool> {
     tokio::task::spawn_blocking(move || {
         crate::agent_host::unresolved::end_unresolved(session.as_deref())
@@ -754,9 +673,8 @@ fn end_hosted(record: crate::agent_host::HostRecord) -> tokio::task::JoinHandle<
     })
 }
 
-/// A direct agent's stdin writer, which a cut stops (`Fence::cut_or_end`): `ended` turns true
-/// once it stopped, after which nothing more of a message reaches its stdin. `writing` is the
-/// fence of the message it is writing.
+/// Direct stdin writer a cut stops; once `ended`, nothing more reaches stdin. `writing`:
+/// current fence.
 #[derive(Clone)]
 struct WriterStop {
     abort: tokio::task::AbortHandle,
@@ -765,9 +683,7 @@ struct WriterStop {
 }
 
 impl WriterStop {
-    /// Its agent ended: the writer stops, and the message it was writing, which a descendant
-    /// that kept its stdin may never read, fails, so no holder waits on it for ever (review 87
-    /// of #23322).
+    /// Stops the writer, fails its message: no waiting for ever (review 87 of #23322).
     async fn agent_ended(&self) {
         self.abort.abort();
         let mut ended = self.ended.clone();
@@ -780,9 +696,7 @@ impl WriterStop {
     }
 }
 
-/// A direct agent's stdin queue (`ChildAgent::spawn`): once its writer stops, also by a cut, what
-/// it still queues is cut (or failed, once a translator took it), so no holder waits on it, and
-/// `WriterStop::ended` turns true.
+/// Once its writer stops, the rest is cut (failed if translated); `WriterStop::ended` set.
 struct WriterQueue(mpsc::Receiver<(String, Option<Fence>)>, tokio::sync::watch::Sender<bool>);
 
 impl Drop for WriterQueue {
@@ -800,8 +714,7 @@ impl Drop for WriterQueue {
     }
 }
 
-/// Cuts its fence when dropped (`ChildAgent::request_with_hook`, `hub/subsession_answer.rs`),
-/// unless it was let go.
+/// Cuts its fence on drop unless let go.
 pub(crate) struct CutOnDrop<'a>(pub(crate) Option<&'a Fence>);
 
 impl Drop for CutOnDrop<'_> {
@@ -812,8 +725,7 @@ impl Drop for CutOnDrop<'_> {
     }
 }
 
-/// Settles its fence when dropped (`ChildAgent::write_fenced`), unless it was handed on: cut
-/// while queued, or failed once a translator took it (`ChildAgent::hand_on`).
+/// Unless handed on (`ChildAgent::hand_on`), drop cuts it if queued, else fails it.
 struct Unsent<'a>(Option<&'a Fence>);
 
 impl Drop for Unsent<'_> {
@@ -826,9 +738,8 @@ impl Drop for Unsent<'_> {
     }
 }
 
-/// Tests only: a pause in an agent's stdin writer at the first line holding `.0`, as a
-/// transport that stops taking input: before the writer takes the line, or (`.1`) once it took
-/// it and is writing it. `.2` fires there, the line waits for `.3`.
+/// Tests: stdin pauses at the first line with `.0`, before taking it or (`.1`) mid-write;
+/// `.2` fires, `.3` resumes.
 #[cfg(test)]
 pub(crate) type InputSeam =
     Arc<std::sync::Mutex<Option<(String, bool, oneshot::Sender<()>, oneshot::Receiver<()>)>>>;
@@ -847,8 +758,8 @@ async fn pause_input(seam: &InputSeam, line: &str, writing: bool) {
     }
 }
 
-/// How acpmux started a harness: its argv, the part of its environment that decides which MCP
-/// configs it reads and which program a name runs, and its folder (`hub/idle_census.rs`).
+/// How a harness started: argv, env picking MCP configs and programs, folder
+/// (`hub/idle_census.rs`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Launch {
     pub args: Vec<String>,
@@ -881,58 +792,44 @@ impl Launch {
 
 pub struct ChildAgent {
     pub name: String,
-    /// Shared with the fences its writer takes (`Writer::Direct`, a weak reference).
+    /// Weakly in fences (`Writer::Direct`).
     child: Arc<Mutex<Option<Child>>>,
     stdin_tx: mpsc::Sender<(String, Option<Fence>)>,
-    /// Its direct stdin writer, which a cut stops (`WriterStop`); unset for a hosted agent.
+    /// Cut stops it; unset if hosted.
     writer_stop: std::sync::OnceLock<WriterStop>,
     next_id: AtomicI64,
     pending: Arc<Mutex<Pending>>,
     tap: Tap,
-    /// The queue its reader hands requests and notifications to: an item sent here lands
-    /// behind every one the reader already sent (a pooled agent's goes through its hold).
+    /// Reader's inbound queue: items land behind the reader's (pooled: via hold).
     inbound: mpsc::Sender<Inbound>,
     pub pid: Option<u32>,
-    /// This agent among every one the daemon ran, never reused: what its notifications carry
-    /// (`Inbound::Notification`), so the hub knows one from an agent it already replaced.
+    /// Never reused; notifications carry it so the hub spots a replaced agent.
     pub generation: u64,
-    /// Present when the child speaks Claude's stream-json instead of ACP
-    /// and runs directly under acpmux (a host owns its own translator).
+    /// For a direct stream-json child (hosts own their translator).
     pub translator: Option<Arc<crate::claude_stdio::Translator>>,
-    /// Present when the child is `codex app-server`, bridged in process
-    /// (`codex_app_server.rs`) and run directly under acpmux.
+    /// For a direct `codex app-server` (`codex_app_server.rs`).
     codex: Option<CodexLink>,
-    /// That `codex app-server` started with the PreToolUse hook that holds each of its tools until
-    /// the repository sync is done (`codex_repo_gate.rs`), read from the argv it started with.
+    /// Its argv has the PreToolUse hook holding tools until repo sync (`codex_repo_gate.rs`).
     pub(crate) codex_repo_gated: bool,
     hosted: Option<Hosted>,
-    /// Its cmux MCP server lists every tool (`agent_tools::lists_all_tools`,
-    /// decided at its session/new or load), for a fork through it.
+    /// All tools (`agent_tools::lists_all_tools`), for forks.
     pub all_tools: std::sync::atomic::AtomicBool,
-    /// The `mcpServers` acpmux gave it at its session/new or load (`spawn.rs` `acp_params`), for
-    /// the idle census (`hub/idle_census.rs`). None for an agent adopted from another daemon.
+    /// `mcpServers` given at session/new/load (`spawn.rs` `acp_params`); None if adopted.
     pub given_servers: std::sync::Mutex<Option<Value>>,
-    /// The MCP servers its harness's configs named as it started (`LaunchServers::read`, before
-    /// it started), for the idle census. None for a harness another daemon started.
+    /// Pre-start config MCP servers (`LaunchServers::read`); None if not ours.
     pub(crate) launch: std::sync::Mutex<Option<crate::sidecar_census::LaunchServers>>,
-    /// Set once the agent is replaced or stopped (`retire`): a /context answer it still sends
-    /// is not the chat's context any more, and is neither logged nor handed to the hub. A lock,
-    /// not a flag: the reader holds it while it checks and logs such an answer (`tap_live`), so a
-    /// failover that retires the agent and then logs itself can never land between the two.
+    /// Set by `retire`: later /context answers are dropped. A lock: `tap_live` holds it while it
+    /// checks and logs, so a retiring failover can't interleave.
     retired: std::sync::Mutex<bool>,
-    /// Set once acpmux ends the agent on purpose (MDM's off, `end_managed_full_access`): its
-    /// turn's end leaves the chat idle and no failover runs its prompt again (review 3 of #26034).
+    /// Ended on purpose (MDM's off): turn end leaves it idle, no failover (review 3 of #26034).
     ended_on_purpose: std::sync::atomic::AtomicBool,
-    /// The question preview format its command was pinned to, for a direct
-    /// start (a host's is recorded where the host starts, `hub/hosts.rs`).
+    /// Direct start's pinned preview format (hosts: `hub/hosts.rs`).
     pub preview_format: Option<crate::questions::PreviewFormat>,
-    /// The CPU class its harness runs at once its session's start is over (`cpu_class.rs`), set
-    /// by the start that spawned it; unset for a harness another daemon started.
+    /// Post-start CPU class (`cpu_class.rs`); unset if another daemon started it.
     run_class: std::sync::OnceLock<crate::cpu_class::CpuClass>,
     /// Its harness was put in `run_class` (once).
     run_class_entered: std::sync::atomic::AtomicBool,
-    /// Whether its harness's tree is in background class now, and for how long it was
-    /// (`cpu_class/pressure.rs`): what `session info` shows as `cpuClass`.
+    /// Background-class state, for `cpuClass` (`cpu_class/pressure.rs`).
     demotion: crate::cpu_class::pressure::Demotion,
     /// Tests only: a pause in its stdin writer (`InputSeam`).
     #[cfg(test)]
@@ -940,29 +837,23 @@ pub struct ChildAgent {
     /// Windows: the agent's job (its process group on Unix).
     #[cfg(windows)]
     job: Option<crate::job::Job>,
-    /// Unix: for an agent in the unattended folder, the watchdog that ends its process group
-    /// when this daemon dies by any means (`Spawned::child`).
+    /// Unattended: ends its group if the daemon dies by any means.
     #[cfg(unix)]
     _tether: Option<cmux_process::GroupTether>,
-    /// The simulation's in-process agent (`sim_agent.rs`): true while it runs, in place of a
-    /// child's `try_wait`.
+    /// `sim_agent.rs` liveness, for `try_wait`.
     #[cfg(feature = "sim")]
     sim_alive: Option<Arc<std::sync::atomic::AtomicBool>>,
 }
 
-/// The in-process Codex bridge of a direct child: its translator, and the
-/// inbound queue for the ACP requests and notifications it answers with
-/// without asking the app-server (a mode change's updates).
+/// Codex bridge: translator, and queue for what it answers itself (mode updates).
 struct CodexLink {
     tr: Arc<crate::codex_app_server::Translator>,
     inbound: mpsc::Sender<Inbound>,
-    /// Held from a translator call until its lines are queued for stdin, so
-    /// the reader and writers send them in the translator's order.
+    /// Held until its lines queue: keeps translator order.
     order: Mutex<()>,
 }
 
-/// A started agent's process (or, in the simulation, its in-process stand-in) and its pipes:
-/// what `ChildAgent::spawn_with` runs its reader and writer on.
+/// Process (or sim stand-in) and pipes for `ChildAgent::spawn_with`.
 struct Spawned {
     scratch: Option<tempfile::TempDir>,
     child: Option<Child>,
@@ -998,7 +889,7 @@ impl Spawned {
     ) -> Result<Self> {
         let (mut cmd, scratch) =
             harness_command_ready(name, profile, cwd, command_line, session).await?;
-        // Its MCP configs are read before it starts, never after (`hub/idle_census.rs`).
+        // Read before start, never after.
         let launch = crate::sidecar_census::LaunchServers::read(
             &Launch::of(&cmd, cwd),
             crate::config::derive_family(name, profile),
@@ -1015,8 +906,7 @@ impl Spawned {
         });
         #[cfg(windows)]
         cmd.creation_flags(crate::job::AGENT_FLAGS);
-        // Never at background class while it starts; its class, from the harness's own env (its
-        // profile's value as resolved), is set once its session's start is over (`cpu_class.rs`).
+        // Not background at start; class from its env applies after (`cpu_class.rs`).
         let env = command_env(&cmd);
         let local_launch_key = env
             .iter()
@@ -1033,8 +923,7 @@ impl Spawned {
         // Never the daemon's OOM protection (`oom_rank.rs`).
         crate::oom_rank::agent_at_exec(&mut cmd);
         let mut child = cmd.spawn().map_err(|e| spawn_error(&format!("spawn agent {name}"), e))?;
-        // Not at a background class another process set on this daemon (`cpu_class.rs`, item 1):
-        // the child is held and not reaped, so its pid is its own.
+        // Clear inherited background class; unreaped, so the pid is its own.
         if let Some(pid) = child.id() {
             crate::cpu_class::clear_running(pid);
         }
@@ -1053,13 +942,9 @@ impl Spawned {
             }
         };
         let pid = child.id();
-        // An agent no person works with (a model probe, model list or titler, `unattended_cwd`)
-        // ends with this daemon, however it ends: a restart under systemd's `KillMode=process`,
-        // a crash, the stop watchdog's exit. Its daemon ends it only while it runs, and an ACP
-        // harness such as `cursor-agent acp` waits on its stdin forever (image roll 45732114266:
-        // two cursor-agent probes outlived the bake's restart of acpmux by minutes). A person's
-        // agent is left alone: its harness's work outlives a daemon restart on purpose. The
-        // agent keeps leading its own group (every kill here signals it by its pid).
+        // Agents no person uses (probes, model lists, titlers: `unattended_cwd`) die with this daemon
+        // however it ends (`KillMode=process` restart, crash, watchdog): `cursor-agent acp` waits on
+        // stdin forever (image roll 45732114266). A person's agent outlives restarts on purpose.
         #[cfg(unix)]
         let tether = match pid {
             Some(pid) if cwd.starts_with(crate::protected_folders::unattended_cwd()) => {
@@ -1106,7 +991,7 @@ impl Spawned {
         })
     }
 
-    /// The simulation's in-process agent (`sim_agent.rs`): no process, no pid, no launch read.
+    /// `sim_agent.rs`: no process, pid, launch.
     #[cfg(feature = "sim")]
     fn in_process(pipes: crate::sim_agent::Pipes) -> Self {
         Self {
@@ -1132,8 +1017,7 @@ impl Spawned {
     }
 }
 
-/// A session update whose news is only the agent process's own to give: Claude Code's /context
-/// breakdown, its account's usage limits. One a replaced process sends is not the chat's.
+/// News only the process gives (Claude /context, usage limits); a replaced one's isn't the chat's.
 pub fn process_state(params: &Value) -> bool {
     params
         .pointer("/update/_meta/acpmux")
@@ -1142,8 +1026,7 @@ pub fn process_state(params: &Value) -> bool {
 }
 
 impl ChildAgent {
-    /// Direct children have no durable host record, but requests must still
-    /// belong to one process generation when a replacement reuses their ids.
+    /// No host record: scope request ids to this process generation.
     fn direct_incarnation(&self) -> String {
         format!("direct:{}", self.generation)
     }
@@ -1156,8 +1039,7 @@ impl ChildAgent {
         }
     }
 
-    /// Spawn the agent and start its reader loop. Inbound requests and
-    /// notifications are delivered on `inbound`.
+    /// Spawn agent + reader loop; inbound on `inbound`.
     pub async fn spawn(
         name: &str,
         profile: &HarnessProfile,
@@ -1168,8 +1050,7 @@ impl ChildAgent {
         Self::spawn_with(name, profile, cwd, inbound, tap, None, None, None).await
     }
 
-    /// Spawn with an explicit command line (used by the Claude stdio backend,
-    /// which builds its own argv) and an optional translator.
+    /// Explicit argv (Claude stdio backend), optional translator.
     pub async fn spawn_with(
         name: &str,
         profile: &HarnessProfile,
@@ -1178,8 +1059,7 @@ impl ChildAgent {
         tap: Tap,
         command_line: Option<(String, Vec<String>)>,
         translator: Option<Arc<crate::claude_stdio::Translator>>,
-        // (session id, session name): exported to the agent as ACPMUX_* so
-        // it can drive its own session and siblings through the CLI.
+        // (id, name) as ACPMUX_* env, so the agent can drive the CLI.
         session: Option<(&str, &str)>,
     ) -> Result<Arc<Self>> {
         Self::spawn_with_codex(
@@ -1218,8 +1098,7 @@ impl ChildAgent {
             inbound: inbound.clone(),
             order: Mutex::new(()),
         });
-        // A delivery may have updated or removed the machine's secrets since
-        // daemon startup. Never build a process env from stale cached values.
+        // Secrets may have changed since startup; never spawn on stale env.
         anyhow::ensure!(
             crate::login_env::machine_env_fresh_before_spawn().await,
             "machine environment changed; login env refresh failed"
@@ -1301,8 +1180,7 @@ impl ChildAgent {
         let (ended_tx, ended) = tokio::sync::watch::channel(false);
         let writing = Arc::new(std::sync::Mutex::new(None));
         let in_flight = writing.clone();
-        // Made before the writer runs, so a writer stopped before its first poll still settles
-        // what it queues (review 87 of #23322).
+        // Unpolled writers still settle their queue (review 87, #23322).
         let mut queue = WriterQueue(stdin_rx, ended_tx);
         let writer = tokio::spawn(async move {
             use futures_util::FutureExt as _;
@@ -1336,10 +1214,8 @@ impl ChildAgent {
             })
             .catch_unwind()
             .await;
-            // A writer that panicked (not one a cut or its agent's end aborted, which settle its
-            // message themselves, `end_direct`, `WriterStop::agent_ended`) never writes the message
-            // it had: it fails now, as what it still queues does (`WriterQueue`). Before, its holder
-            // waited on it until the agent ended (#54378).
+            // A panicked writer's message fails now, like its queue (`WriterQueue`); aborts
+            // settle their own (`end_direct`, `WriterStop::agent_ended`). #54378.
             if wrote.is_err()
                 && let Some(f) = in_flight.lock().unwrap_or_else(|e| e.into_inner()).take()
             {
@@ -1349,9 +1225,7 @@ impl ChildAgent {
         });
         let _ = agent.writer_stop.set(WriterStop { abort: writer.abort_handle(), ended, writing });
 
-        // Stdin replies the Claude translator works out off the stdout reader (a repo-sync
-        // hook's answer, `claude_stdio/hook_callback.rs`) go out when they are ready, not
-        // with the next stdout line.
+        // Translator stdin replies (repo-sync hook, `claude_stdio/hook_callback.rs`) send when ready.
         if let Some(tr) = agent.translator.as_ref() {
             let tx = agent.stdin_tx.clone();
             let tap = tap.clone();
@@ -1419,14 +1293,12 @@ impl ChildAgent {
             let agent_for_exit = agent.clone();
             tokio::spawn(async move {
                 let mut lines = crate::lossy_lines::LossyLines::new(BufReader::new(stdout));
-                // The leader can exit while a descendant still holds stdout
-                // open; watch it so its exit is reported regardless. The
-                // kernel's exit event where there is one: a quiet agent then
-                // never wakes this task. Otherwise a check every LEADER_CHECK.
+                // A descendant may hold stdout past the leader's exit: watch it by kernel exit event,
+                // else poll every LEADER_CHECK.
                 let mut exit = exit;
                 let mut leader_check = exit.is_none().then(|| tokio::time::interval(LEADER_CHECK));
                 let mut leader_gone: Option<tokio::time::Instant> = None;
-                // The carry whose hold was waited out (`claude_stdio/carry.rs`): once per carry.
+                // Carry already held (`carry.rs`).
                 let mut held: Option<u64> = None;
                 loop {
                     let leader = async {
@@ -1509,9 +1381,7 @@ impl ChildAgent {
                             let _ = agent_for_exit.stdin_tx.send((s, None)).await;
                         }
                         let mut translated = translated;
-                        // Translated ACP messages go through the same tap as
-                        // native ACP traffic, so the log and viewers see them;
-                        // a retired agent's /context answer is dropped instead.
+                        // Same tap as native ACP; drop a retired agent's /context answer.
                         translated.retain(|m| {
                             matches!(m, Message::Response { .. })
                                 || agent_for_exit
@@ -1605,10 +1475,8 @@ impl ChildAgent {
                             }
                         }
                     }
-                    // Claude Code ended its turn and runs on with steers it had not read: its next
-                    // line waits until the hub logged that turn's end and the next one's start
-                    // (the next turn's prompt), bounded (`claude_stdio/carry.rs`).
-                    // Each carry holds once, also one made while an earlier one still holds.
+                    // Unread steers at turn end: hold next line until the hub logs end and next start,
+                    // bounded (`claude_stdio/carry.rs`); once per carry.
                     let tr = agent_for_exit.translator.as_ref();
                     let holding = tr.and_then(|tr| tr.holding().map(|carry| (tr, carry)));
                     match holding {
@@ -1680,9 +1548,7 @@ impl ChildAgent {
         None
     }
 
-    /// Stop the agent within a bound: SIGTERM to its process group, wait up
-    /// to `grace` for it to exit, then SIGKILL the group (stragglers
-    /// included). Never waits on a lock or a pipe without a deadline.
+    /// Bounded stop: SIGTERM the group, wait `grace`, SIGKILL it. No unbounded lock or pipe wait.
     pub async fn terminate(&self, grace: std::time::Duration) {
         self.retire();
         #[cfg(feature = "sim")]
@@ -1697,16 +1563,14 @@ impl ChildAgent {
             if h.exited.load(Ordering::SeqCst) {
                 return;
             }
-            // Bounded: a host whose link stopped reading (its queue full) never takes the frame.
-            // Its caller ends that host by its nonce (`host_unended`). The send goes on in its
-            // own task past the bound, so a host whose queue clears later still takes it.
+            // Bounded; a stalled host is ended by nonce (`host_unended`). The send runs on in
+            // case its queue clears.
             let link = h.link();
             let began = std::time::Instant::now();
             let mut send = tokio::spawn(async move { link.terminate(grace).await });
             let told = tokio::time::timeout(grace, &mut send).await;
             if matches!(told, Ok(Ok(Ok(())))) {
-                // The host's exit entry ends the wait; the bound covers a
-                // host that cannot report it.
+                // Exit entry ends it; bound for silent hosts.
                 let on_term =
                     tokio::time::timeout(grace + std::time::Duration::from_secs(1), exited)
                         .await
@@ -1717,15 +1581,12 @@ impl ChildAgent {
             return;
         }
         let pgid = self.pid.map(|p| p as i32);
-        // A caller that stops waiting (the daemon's shutdown cuts its session cleanup at its
-        // deadline) drops this future inside the grace: the group still gets its SIGKILL then,
-        // or an agent that ignores SIGTERM outlives the daemon (Codex review of #42296). Armed
-        // before the first await: the helper scan below reads the whole process table, which
-        // on a loaded machine can outlast the caller's cut, and a cut there sent no signal.
+        // Armed before any await: a caller's cut (shutdown deadline), even mid process-table scan,
+        // still SIGKILLs the group, or a SIGTERM-ignoring agent outlives the daemon (Codex review
+        // of #42296).
         #[cfg(unix)]
         let escalate = KillGroupOnDrop(pgid);
-        // Busy: the exit watcher holds it while it reaps the agent (its
-        // stdout closed); a helper then is not taken here.
+        // Busy: the exit watcher is reaping; skip helpers.
         #[cfg(unix)]
         let under = match self.child.try_lock() {
             Ok(g) => under_unreaped(g.as_ref()).await,
@@ -1744,8 +1605,7 @@ impl ChildAgent {
         }
         let began = std::time::Instant::now();
         let on_term = tokio::time::timeout(grace, async {
-            // The exit watcher may hold this lock while it reaps, and frees
-            // it once the child is gone; otherwise wait on the exit here.
+            // The exit watcher frees this once reaped; else wait here.
             if let Some(child) = self.child.lock().await.as_mut() {
                 let _ = child.wait().await;
             }
@@ -1753,7 +1613,7 @@ impl ChildAgent {
         .await
         .is_ok();
         log_stop(&self.name, "direct", grace, began, on_term);
-        // Then the job ends, stragglers included (SIGKILL on Unix, by the guard's drop).
+        // Kill the job; Unix: the guard's drop.
         #[cfg(windows)]
         self.kill_job();
         #[cfg(unix)]
@@ -1767,19 +1627,15 @@ impl ChildAgent {
         end_still_running(under).await;
     }
 
-    /// Reconnect to the same host after the reader stopped, keeping every
-    /// open request, answer waiter and turn of this process: resume after
-    /// the last logged entry on a new owner connection. No recovery runs:
-    /// this process still holds the state the recovery would rebuild.
-    /// Its replay counts as pending until `learn_replay_end` learns how far it goes.
+    /// Reconnect on a new owner link, keeping open requests, waiters and turns; resume after
+    /// the last logged entry, no recovery. Replay pending until `learn_replay_end`.
     pub async fn reattach(self: &Arc<Self>) -> Result<()> {
         let Some(h) = &self.hosted else { return Ok(()) };
         let _turn = h.reattach_turn.lock().await;
         self.reattach_now(h).await
     }
 
-    /// [`Self::reattach`] when this agent's link is lost (closed, broken or its reader stopped);
-    /// false when it is not, also when another reattach replaced it while this one waited.
+    /// [`Self::reattach`] if the link is lost; false if not or another reattach replaced it.
     pub async fn reattach_if_lost(self: &Arc<Self>) -> Result<bool> {
         let Some(h) = &self.hosted else { return Ok(false) };
         let _turn = h.reattach_turn.lock().await;
@@ -1798,8 +1654,7 @@ impl ChildAgent {
         self.reattach_to(h, record).await
     }
 
-    /// [`Self::reattach_now`] to the host `record` names: the same one, or a replacement of a
-    /// host that died (`recover_host`).
+    /// [`Self::reattach_now`] to `record`'s host (`recover_host`).
     async fn reattach_to(
         self: &Arc<Self>,
         h: &Hosted,
@@ -1823,11 +1678,8 @@ impl ChildAgent {
             }
         };
         {
-            // Under the requests' lock: `fail_pending_if_unheard` sees the link whole or not, and
-            // the old link's reader marks it unheard before this or not at all
-            // (`mark_link_unheard`, reviews 2 and 3 of #26059). And under the link's lock, which
-            // `learn_replay_end` keeps an end under: an end learned through the old link never
-            // stands for this one.
+            // Both locks: `fail_pending_if_unheard` and `mark_link_unheard` (#26059) see the swap
+            // atomically, and an old-link `learn_replay_end` end never counts here.
             let _pending = self.pending.lock().await;
             let mut current = h.link.write_or_recover();
             h.replay_to.store(u64::MAX, Ordering::SeqCst);
@@ -1838,7 +1690,7 @@ impl ChildAgent {
         }
         self.start_reader(link.clone());
         let earlier = |a: &UnloggedAnswer| a.link.upgrade().is_none_or(|l| !Arc::ptr_eq(&l, &link));
-        // Complete: a write through the old link kept its answer before the swap (`hand_on`).
+        // Old-link writes kept theirs (`hand_on`).
         if h.unlogged_answers.lock_or_recover().iter().any(earlier) {
             let agent = self.clone();
             tokio::spawn(async move { agent.resend_unlogged_answers(&link).await });
@@ -1846,10 +1698,8 @@ impl ChildAgent {
         Ok(())
     }
 
-    /// After a reattach to `link`: once its replay is all in the session log, every answer written
-    /// through an earlier link that the host never logged back went nowhere, and is written again
-    /// through `link`, once. Nothing is sent while the replay is not known to be complete (such an
-    /// answer may still be in it) or once a later reattach replaced `link` (that one sends it).
+    /// Once `link`'s replay is fully logged, rewrite through it, once, each earlier-link answer
+    /// the host never logged; never while the replay is unknown or after a later reattach.
     async fn resend_unlogged_answers(&self, link: &Arc<crate::agent_host::link::Link>) {
         let Some(h) = &self.hosted else { return };
         let replayed = match self.learn_replay_end(REPLAY_STALL).await {
@@ -1861,7 +1711,7 @@ impl ChildAgent {
             return;
         }
         let resend: Vec<Value> = {
-            // Under the link's lock: a reattach that replaced `link` since takes them instead.
+            // Link lock: a later reattach takes them.
             let current = h.link.read_or_recover();
             if !Arc::ptr_eq(&current, link) {
                 return;
@@ -1869,8 +1719,7 @@ impl ChildAgent {
             let mut unlogged = h.unlogged_answers.lock_or_recover();
             let earlier =
                 |a: &UnloggedAnswer| a.link.upgrade().is_none_or(|l| !Arc::ptr_eq(&l, link));
-            // What went through an earlier link and is not sent again is the hub's (a cut) or
-            // its host's (written): dropped here.
+            // Unresent earlier-link answers (cut/written): dropped.
             unlogged
                 .retain(|a| !earlier(a) || a.fence.as_ref().is_none_or(Fence::lost_with_its_link));
             unlogged
@@ -1894,7 +1743,7 @@ impl ChildAgent {
         }
     }
 
-    /// An adopted host's replay counts as pending until `learn_replay_end` learns how far it goes.
+    /// Replay pending until `learn_replay_end`.
     pub fn mark_replay_unknown(&self) {
         if let Some(h) = &self.hosted {
             let _current = h.link.write_or_recover();
@@ -1934,10 +1783,8 @@ impl ChildAgent {
         self.hosted.as_ref().map(|h| h.reattach_turn.try_lock()).transpose()
     }
 
-    /// Learns how far the host replays on its current link (`Link::replay_end_within`), and keeps
-    /// it for `replay_pending` while that link is current. None when the host did not answer
-    /// within `budget`: the replay then never counts as complete through this link. A direct
-    /// child replays nothing.
+    /// Learn the current link's replay end (`Link::replay_end_within`) for `replay_pending`;
+    /// None past `budget` (never complete on this link).
     pub async fn learn_replay_end(&self, budget: std::time::Duration) -> Option<u64> {
         let Some(h) = &self.hosted else { return Some(0) };
         let link = h.link();
@@ -1949,8 +1796,7 @@ impl ChildAgent {
         Some(end)
     }
 
-    /// Whether a reattached or adopted host's replay is not all in the session log yet, or not
-    /// known to be (`learn_replay_end`).
+    /// Replay not yet all logged, or unknown (`learn_replay_end`).
     pub fn replay_pending(&self) -> bool {
         #[cfg(test)]
         if TEST_REPLAYING.load(Ordering::SeqCst) == self.generation {
@@ -1961,8 +1807,7 @@ impl ChildAgent {
             .is_some_and(|h| *h.logged.borrow() < h.replay_to.load(Ordering::SeqCst))
     }
 
-    /// Leave a hosted agent running and let go of it (daemon shutdown or
-    /// upgrade). A direct child cannot outlive acpmux and is terminated.
+    /// Hosted agents run on (shutdown, upgrade); direct ones end.
     pub async fn detach(&self, grace: std::time::Duration) {
         match &self.hosted {
             Some(h) => {
@@ -1973,8 +1818,7 @@ impl ChildAgent {
         }
     }
 
-    /// Read `link`'s entries: log each, act on it, then acknowledge it (one ack for a run of
-    /// queued entries, at most [`ACK_BATCH`] apart).
+    /// Read `link`: log, act, then ack (batched, [`ACK_BATCH`]).
     fn start_reader(self: &Arc<Self>, link: Arc<crate::agent_host::link::Link>) {
         #[cfg(unix)]
         self.take_custody(&link);
@@ -1993,23 +1837,18 @@ impl ChildAgent {
                     let ack_fails = ack_fails_once(&entry);
                     #[cfg(not(debug_assertions))]
                     let ack_fails = false;
-                    // An entry the reader of an earlier link logged already (its queue outlived its
-                    // link, and the host replayed the entry here) is only acknowledged.
+                    // Already logged by an earlier link's reader (replayed): ack only.
                     let turn = hosted.log_turn.lock().await;
                     let fresh = h > *hosted.logged.borrow();
                     if fresh && !reader.on_host_entry(h, entry, &hosted.inbound).await {
                         drop(turn);
-                        // Not stored: never acknowledge it or anything after it. The hub answers the
-                        // open requests at the notice below (`Inbound::LinkBroken`), with the store's
-                        // refusal; the next request reattaches.
+                        // Unstored: stop acks; `Inbound::LinkBroken` fails open requests, the next reattaches.
                         tracing::warn!(agent = %reader.name, "agent host entry {h} not logged; acks stop");
                         if !reader.mark_link_unheard(hosted, &link, &hosted.broken).await {
                             return;
                         }
-                        // Debug builds only: `ACPMUX_TEST_LINK_BROKEN_DELAY_MS` holds the notice of a
-                        // broken link before it is sent, as a busy inbound loop does, so the daemon's
-                        // integration tests can reattach the link first. Bounded; release builds have
-                        // no seam.
+                        // Debug-only, bounded: `ACPMUX_TEST_LINK_BROKEN_DELAY_MS` delays the broken notice so
+                        // tests can reattach first.
                         #[cfg(debug_assertions)]
                         if let Some(ms) = std::env::var("ACPMUX_TEST_LINK_BROKEN_DELAY_MS")
                             .ok()
@@ -2035,8 +1874,7 @@ impl ChildAgent {
                         {
                             *hosted.custody.lock_or_recover() = None;
                         }
-                        // Written before anyone hears of the exit: a daemon that
-                        // ends the agent and exits at once still acks the Exit.
+                        // Ack first: a daemon exiting at once still acks Exit.
                         let acked = link.ack_written(h, EXIT_ACK_BUDGET).await;
                         hosted.exited.store(true, Ordering::SeqCst);
                         hosted.exit.notify_waiters();
@@ -2048,10 +1886,8 @@ impl ChildAgent {
                     if ack_fails {
                         break;
                     }
-                    // An ack is cumulative: the host drops every entry through `h` (`host.rs`
-                    // `drop_through`, so since the first host build). While more entries wait here
-                    // one ack goes per ACK_BATCH entries; the entry that empties the queue is always
-                    // acked, so an idle link leaves none unacked.
+                    // Cumulative acks (`host.rs` `drop_through`): one per ACK_BATCH, plus the queue's last,
+                    // so idle links leave none.
                     unacked += 1;
                     if unacked >= ACK_BATCH || entries.is_empty() {
                         if link.ack(h).await.is_err() {
@@ -2060,9 +1896,8 @@ impl ChildAgent {
                         unacked = 0;
                     }
                 }
-                // A writer that panicked (#54378) may have taken lines the host never got: their
-                // requests would wait on a reattach for answers that never come. The link is
-                // broken as one that lost an entry, so its notice answers them (`is_broken`).
+                // A panicked writer (#54378) may lose lines; break the link so its notice answers their
+                // requests (`is_broken`).
                 if link.writer_panicked.load(Ordering::SeqCst) {
                     eprintln!("acpmux: agent {} host link writer panicked; its link breaks", reader.name);
                     if reader.mark_link_unheard(hosted, &link, &hosted.broken).await {
@@ -2075,19 +1910,14 @@ impl ChildAgent {
                 }
                 #[cfg(debug_assertions)]
                 reader_stop_hold().await;
-                // The agent holder (`agent_host/custody.rs`): a host that died while its harness
-                // runs is replaced, and nothing below happens: the turn and its requests go on.
+                // Holder (`agent_host/custody.rs`) replaced a dead host: the turn goes on.
                 #[cfg(unix)]
                 if Arc::ptr_eq(&hosted.link(), &link) && reader.recover_host().await {
                     return;
                 }
-                // The host died or another owner took it, or an acknowledgement failed: the link is
-                // not heard from here, before anything is told. A detach hands the agent and its open
-                // requests to the next daemon; a replaced link hands them to its own reader. A host
-                // that lives on keeps its agent's open requests for the reattach (the hub reattaches
-                // at the notice below, `hub/hosts.rs` `reach_lost_link`), which gets their real
-                // answers; they fail only once the host is proven gone (`fail_pending_once_host_ends`).
-                // Before, a takeover or a lost socket failed every open turn of a live agent.
+                // Host died, taken over, or an ack failed: unheard first. Detach hands requests to the
+                // next daemon; a replaced link, to its reader; a live host keeps them for the reattach
+                // (`hub/hosts.rs` `reach_lost_link`); they fail once it is gone (`fail_pending_once_host_ends`).
                 let dead = crate::agent_host::host_dead_now(&link.record);
                 {
                     let mut p = reader.pending.lock().await;
@@ -2104,19 +1934,15 @@ impl ChildAgent {
                 if !dead {
                     let agent = reader.clone();
                     let link = link.clone();
-                    // task-owner: ends with the host (its live lock frees at its death), at once when
-                    // that lock can not be watched, and does nothing once a reattach replaced `link`.
+                    // task-owner: ends with the host, or now if unwatchable; no-op if `link` replaced.
                     tokio::spawn(async move { agent.fail_pending_once_host_ends(&link).await });
                 }
                 let _ = hosted.inbound.send(Inbound::LinkBroken { agent: reader.generation, lost_lines: false }).await;
             })
             .catch_unwind()
             .await;
-            // A reader that panicked stopped as one that could not log an entry does: the entry
-            // is neither logged nor acknowledged, the hub answers the open requests at the notice
-            // (`Inbound::LinkBroken`) and reattaches with a backoff (`Hub::reach_broken_link`), and
-            // the host replays from the last logged entry. Before, the panic skipped all of this:
-            // the agent's open requests and its turn waited for ever (#54378).
+            // A panicked reader stops as an unlogged entry does: `Inbound::LinkBroken` fails open
+            // requests, `Hub::reach_broken_link` reattaches with backoff, the host replays (#54378).
             if read.is_err() {
                 tracing::error!(agent = %reader.name, "agent host reader panicked; its link stops");
                 if reader.mark_link_unheard(hosted, &link, &hosted.broken).await {
@@ -2129,10 +1955,8 @@ impl ChildAgent {
         });
     }
 
-    /// Takes custody of `link`'s harness (`agent_host/custody.rs`) in the background, when the
-    /// holder is on, the host can hold (not a translated or bridged harness,
-    /// `HostRecord::may_hold`) and this agent has none of that host yet. Best effort: without it,
-    /// a host that dies cuts the turn as before.
+    /// Background custody of `link`'s harness (`agent_host/custody.rs`) if the holder is on, the
+    /// host can hold (`HostRecord::may_hold`) and none yet. Best effort.
     #[cfg(unix)]
     fn take_custody(self: &Arc<Self>, link: &Arc<crate::agent_host::link::Link>) {
         let Some(hosted) = &self.hosted else { return };
@@ -2145,7 +1969,7 @@ impl ChildAgent {
         }
         let agent = self.clone();
         let record = link.record.clone();
-        // task-owner: one bounded exchange (its socket has a 10 s timeout); ends with it.
+        // task-owner: one exchange, 10 s timeout.
         tokio::spawn(async move {
             let nonce = record.start_nonce.clone();
             let taken =
@@ -2182,6 +2006,6 @@ mod spawn_error_tests;
 #[cfg(all(test, unix))]
 mod fence_tests;
 
-/// Review findings F1 and F4 of #41285 on a cancelled agent request (`request_cancel.rs`).
+/// #41285 F1/F4 (`request_cancel.rs`).
 #[cfg(test)]
 mod cancel_tests;
