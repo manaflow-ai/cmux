@@ -68,6 +68,7 @@ import hashlib
 import json
 import os
 import re
+import socketserver
 import sys
 import threading
 import time
@@ -597,10 +598,21 @@ def make_handler(stub: Stub) -> type[BaseHTTPRequestHandler]:
     return Handler
 
 
+class StubServer(ThreadingHTTPServer):
+    """HTTPServer.server_bind asks socket.getfqdn(host), a reverse DNS lookup that can stall for many seconds on a CI
+    Mac (run 46564607183 staging: "the check stub wrote no port in 15 s"); the stub never needs the name."""
+
+    def server_bind(self) -> None:
+        socketserver.TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name = str(host)
+        self.server_port = port
+
+
 def serve(script: dict[str, Any], nonce: str, host: str = "127.0.0.1", port: int = 0, log_path: str | None = None) -> tuple[ThreadingHTTPServer, Stub]:
     """Start the stub on a thread (for tests in Python); returns the server (server_address has the port) and the stub."""
     stub = Stub(script, nonce, log_path)
-    server = ThreadingHTTPServer((host, port), make_handler(stub))
+    server = StubServer((host, port), make_handler(stub))
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server, stub
@@ -617,7 +629,7 @@ def main(argv: list[str]) -> int:
     a = p.parse_args(argv)
     nonce = a.nonce or uuid.uuid4().hex[:12]
     stub = Stub(load_script(a.script), nonce, a.log)
-    server = ThreadingHTTPServer((a.host, a.port), make_handler(stub))
+    server = StubServer((a.host, a.port), make_handler(stub))
     server.daemon_threads = True
     ready = json.dumps({"port": server.server_address[1], "url": f"http://{a.host}:{server.server_address[1]}", "version": STUB_VERSION, "nonce": nonce})
     if a.ready_file:  # whole or absent: a poller never reads half a line
