@@ -1045,6 +1045,9 @@ pub struct PromptOptions {
     /// (`prompt_admission.rs`: bounded both ways).
     #[doc(hidden)]
     pub admission: Option<Arc<prompt_admission::Admission>>,
+    /// This prompt is already admitted to the queue. Preserve that admission route on restart.
+    #[doc(hidden)]
+    pub restoring_queue: bool,
     /// Native-prepared Cloud turn capability; held in memory until claim/finish only.
     pub cloud_turn: Option<crate::cloud_rewind::CloudTurnEnvelope>,
     /// Client-chosen id (`_meta.acpmux.promptId`); generated when absent.
