@@ -78,6 +78,10 @@ public struct ResizeStepTimes {
         let start = beginStep(.window, input: input())
         setFrame()
         recordLive("set_frame", since: start, detail: detail())
+        // Not for a step inside a pass: its pass is the work the hook would run. The hook is copied out first: it
+        // writes `live` (its pass), which must not overlap a read of it (the exclusivity trap `ResizeStepTimesTests`
+        // names).
+        if live.passDepth == 0, let hook = live.stepDidLayOut { hook(.window) }
     }
 
     /// Passes running now (``pass(_:_:)``), and the steps and timed phases that ran inside one: a pass's callbacks that

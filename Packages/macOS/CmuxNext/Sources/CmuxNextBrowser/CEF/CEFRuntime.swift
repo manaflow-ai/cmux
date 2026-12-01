@@ -662,6 +662,12 @@ final class CEFRuntime {
             // The steps-only form: a pass held for a step that ran outside one (the bound, or the resize's end).
             pump.onDeferredPassOutsideStep = { ms, why in ResizeStepTimes.note("cef_pump_late", ms: ms, detail: " ran=1 why=\(why)") }
         }
+        if CEFMessagePump.runsAtStepEnd {
+            // Arm A: each window step's pages have their new sizes; their compositors' frames start before its commit.
+            ResizeStepTimes.live.stepDidLayOut = { [weak pump] _ in
+                ResizeStepTimes.pass("cef_pump_end") { pump?.runIfDueAtStepEnd() }
+            }
+        }
 
         // The profile root, the kept log, the person's ad blocker and the built-in manifest were read ahead off the
         // main thread (`prep`): no disk read here.
