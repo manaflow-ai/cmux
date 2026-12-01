@@ -298,10 +298,14 @@ fn spawn_daemon_with(
         .unwrap();
     let (tx, rx) = std::sync::mpsc::channel();
     let stdout = child.stdout.take().unwrap();
+    // `daemon run` logs to stdout, beside its ready line: those lines go to `DAEMON_LOG` too.
+    let mut log = log;
     std::thread::spawn(move || {
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
             if serde_json::from_str::<Value>(&line).is_ok_and(|v| v["ready"] == true) {
                 let _ = tx.send(Instant::now());
+            } else if let Some(file) = log.as_mut() {
+                let _ = writeln!(file, "{line}");
             }
         }
     });
