@@ -36,15 +36,22 @@ def _named_steps(job: Mapping[str, Any], name: str) -> list[Mapping[str, Any]]:
     ]
 
 
+# The suffix ci.yml's run-name gives a run a label event started (not dev-build).
+LABEL_TRIGGER_MARK = ";trigger=label"
+
+
 def has_covering_ci_run(
     runs: Sequence[Mapping[str, Any]], sha: str, fingerprint: str
 ) -> bool:
-    """Whether an active or successful PR run has equivalent coverage."""
+    """Whether an active or successful PR run has equivalent coverage.
+
+    ci.yml's run-name marks a run a label event started with `;trigger=label` (pr-media.yml reads it); the
+    mark says why the run started, not what it covers, so it is dropped before comparing."""
     return any(
         item.get("event") == "pull_request"
         and item.get("head_sha") == sha
         and item.get("full_suite") is True
-        and item.get("coverage_fingerprint") == fingerprint
+        and str(item.get("coverage_fingerprint", "")).removesuffix(LABEL_TRIGGER_MARK) == fingerprint
         and (item.get("status") != "completed" or item.get("conclusion") == "success")
         for item in runs
     )

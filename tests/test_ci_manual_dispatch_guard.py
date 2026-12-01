@@ -75,6 +75,8 @@ class ManualDispatchGuard(unittest.TestCase):
 
     def test_completed_full_suite_success_covers_head(self):
         self.assertTrue(module.has_covering_ci_run([{"event": "pull_request", "head_sha": "6611c69", "status": "completed", "conclusion": "success", "full_suite": True, "coverage_fingerprint": FP}], "6611c69", FP))
+        # A label-event run (run-name ending `;trigger=label`) covers the same suite.
+        self.assertTrue(module.has_covering_ci_run([{"event": "pull_request", "head_sha": "6611c69", "status": "completed", "conclusion": "success", "full_suite": True, "coverage_fingerprint": FP + module.LABEL_TRIGGER_MARK}], "6611c69", FP))
 
     def test_completed_failed_full_suite_does_not_cover_head(self):
         self.assertFalse(module.has_covering_ci_run([{"event": "pull_request", "head_sha": "6611c69", "status": "completed", "conclusion": "failure", "full_suite": True, "coverage_fingerprint": FP}], "6611c69", FP))
