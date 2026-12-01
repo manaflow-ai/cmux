@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { labelGutterUtilityButton } from "./gutterUtilityLabel";
+import { importWithDom } from "../../test/support/importWithDom";
+const { labelGutterUtilityButton } = await importWithDom(() => import("./gutterUtilityLabel"));
 
 function numberCell(withButton: boolean): Element {
   const { document } = new JSDOM("<!doctype html><body></body>").window;

@@ -108,6 +108,13 @@ name = "HangReport#schemaVersion"
 policy = "unreviewed"
 
 [[format]]
+file = "Packages/macOS/CmuxNext/Sources/CmuxNextBridge/KeptChatFaces.swift"
+const = "schemaVersion"
+name = "KeptChatFaces#schemaVersion"
+policy = "rebuild"
+why = "a cache of what the chat tabs read as at the last quit (titles, names, icons), drawn only until acpmux's first watch page and harness reply; another schema is not read and those answers rebuild it, losing one first frame's titles, no work"
+
+[[format]]
 file = "Packages/macOS/CmuxNext/Sources/CmuxNextHibernation/DormantRecord.swift"
 const = "recordVersion"
 name = "DormantRecord#recordVersion"

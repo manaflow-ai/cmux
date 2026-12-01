@@ -4,7 +4,7 @@
 //! the id of the session asking. GitHub keeps the first revision of a body in its edit history, so
 //! the check runs before `gh` does.
 //!
-//! The daemon ships in a public product and knows no fleet: the private words come with the call
+//! The daemon ships in a public product and knows no one's machines: the private words come with the call
 //! (`leakWords`), and the daemon adds the calling session's own ids itself. A repo is private only
 //! when the call says `private: true`; anything else is public. Words shorter than [`MIN_WORD`]
 //! are ignored, as ordinary words would match.
@@ -29,6 +29,81 @@ const MAX_FILE: u64 = 1024 * 1024;
 static READABLE_LINK: LazyLock<Option<Regex>> = LazyLock::new(|| {
     Regex::new(r"(?i)cmux://agent/\S*|deeplink/agent\?\S*\b(?:host|session|name)=\S*").ok()
 });
+
+/// The env naming this daemon's private-repo list: a JSON file whose `private` is a list of
+/// OWNER/REPO, as `{"private": ["owner/repo"]}`. Unset by default. With a list loaded, it alone
+/// says which repos are private: a caller's `private: true` for a repo not in it is ignored, so a
+/// caller cannot turn the check off. With none, the caller's `private` is taken as before.
+pub const PRIVATE_REPOS_ENV: &str = "ACPMUX_GH_PRIVATE_REPOS";
+/// The most bytes read from the private-repo list.
+const MAX_LIST: u64 = 256 * 1024;
+
+/// The private repos in the list [`PRIVATE_REPOS_ENV`] names, lowercased; None when no list is
+/// named. A list that is named but cannot be read or parsed is empty, so every repo is public.
+pub(super) fn private_list() -> Option<Vec<String>> {
+    let path = std::env::var_os(PRIVATE_REPOS_ENV)?;
+    Some(read_list(std::path::Path::new(&path)))
+}
+
+pub(super) fn read_list(path: &std::path::Path) -> Vec<String> {
+    use std::io::Read;
+    let mut s = String::new();
+    let read = std::fs::File::open(path).and_then(|f| f.take(MAX_LIST).read_to_string(&mut s));
+    if read.is_err() {
+        return Vec::new();
+    }
+    let Ok(v) = serde_json::from_str::<Value>(&s) else { return Vec::new() };
+    v.get("private")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).map(str::to_ascii_lowercase).collect())
+        .unwrap_or_default()
+}
+
+/// The OWNER/REPO a call writes to: `--repo`/`-R`, a `gh api repos/OWNER/REPO/...` path, else the
+/// checkout's `origin` (see `github_write_pr_target::repo_of`). None when unknown.
+pub(super) fn named_repo(args: &[String]) -> Option<String> {
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].as_str();
+        if a == "--" {
+            break;
+        }
+        if let Some((v, _)) = value_at(args, i, "--repo", "-R") {
+            let parts: Vec<&str> = v.rsplitn(3, '/').collect();
+            if let [name, owner, ..] = parts.as_slice() {
+                return Some(format!("{owner}/{name}"));
+            }
+            return None;
+        }
+        i += 1;
+    }
+    if args.first().map(String::as_str) == Some("api") {
+        for a in &args[1..] {
+            let p = a.strip_prefix("https://api.github.com").unwrap_or(a);
+            let p = p.trim_start_matches('/');
+            if let Some(rest) = p.strip_prefix("repos/") {
+                let mut parts = rest.split(['/', '?']);
+                if let (Some(o), Some(n)) = (parts.next(), parts.next())
+                    && !o.is_empty()
+                    && !n.is_empty()
+                    && !o.contains('{')
+                    && !n.contains('{')
+                {
+                    return Some(format!("{o}/{n}"));
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Whether the repo counts private: by the daemon's list when it has one, else the caller's word.
+pub(super) fn is_private(caller_says: bool, repo: Option<&str>, list: Option<&[String]>) -> bool {
+    match list {
+        Some(list) => repo.is_some_and(|r| list.iter().any(|p| p.eq_ignore_ascii_case(r))),
+        None => caller_says,
+    }
+}
 
 /// What the check reads from a call: whether the repo is private and the words it may not name.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -225,7 +300,7 @@ fn read(path: &str, cwd: Option<&str>) -> Result<String, String> {
 fn refused(what: &[String]) -> RpcError {
     RpcError::new(
         -32003,
-        &format!(
+        format!(
             "this write would post {} to a repo not known private: take it out (or send private: true \
              when the repo is private)",
             what.join(", ")
@@ -265,6 +340,6 @@ pub(super) fn check(
     if found.is_empty() { Ok(()) } else { Err(refused(&found)) }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "github_write_leaks_tests.rs"]
 mod tests;

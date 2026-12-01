@@ -17,6 +17,13 @@ import { defineExperiment } from "../../../experiments/experiment";
 /// `agent-pane.steered-turn-layouts`: `stacked` draws the person's steers right under the prompt, then
 /// one Worked for over the whole turn; `inline` folds the whole turn, each steer inside it where it
 /// arrived.
+/// `umbrella` (Leo, 2026-11-29, on one turn drawn as "Worked for 48s", "Worked for 33s", "Working for
+/// 18s" split by his steers: "these should be under one umbrella working for i feel like potentially
+/// since you didnt say anthing and it's a part of the same situation it's just that i steered you with
+/// messages"): `in-order`, except a steer the agent said nothing before splits nothing. One "Working
+/// for" stands over the whole stretch, live and ended, timed from the turn's start; the steer draws in
+/// it where it arrived, and beside the closed "Worked for" so the person's own words never fold. A
+/// steer after a reply still splits as `in-order` does, so that reply stays in sight above it.
 export const turnFoldSteered = defineExperiment({
   id: "turn-fold-steered",
   title: "One fold for a steered turn",
@@ -25,6 +32,11 @@ export const turnFoldSteered = defineExperiment({
     "in-order": {
       label: "In order",
       description: "A message that came in mid-turn ends the Worked for above it; the work after it folds below it.",
+    },
+    umbrella: {
+      label: "One umbrella",
+      description:
+        "A steer the agent said nothing before stays under the turn's one Working for; after a reply it splits.",
     },
     "nested-open": {
       label: "Nested, open",
