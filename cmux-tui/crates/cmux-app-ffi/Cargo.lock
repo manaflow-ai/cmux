@@ -750,6 +750,7 @@ dependencies = [
  "memchr",
  "serde",
  "serde_json",
+ "smallvec",
  "unicode-general-category",
  "unicode-normalization",
 ]

@@ -275,7 +275,7 @@ async fn wait_inner(
         }
     }
     if code != 0 {
-        std::process::exit(code);
+        crate::cli::errors::exit_code(code);
     }
     Ok(())
 }

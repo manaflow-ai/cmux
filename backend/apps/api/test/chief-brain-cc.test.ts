@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { memberUpsert } from "../src/domains/team-members.ts"
 import { CHIEF_VM_MJS } from "../src/chief-brain-cc/chief-vm-source.ts"
-import { backgroundPoll } from "../src/providers/freestyle/background.ts"
+import { backgroundPoll } from "../src/chief-brain-cc/background.ts"
 import { createHash } from "node:crypto"
 import { fakeCloud, machine, notes, type Started } from "./chief-brain-cc-fake.ts"
 import { CC_NOTICES, CC_PARTIAL, TURN_FAILED_NOTICE } from "../src/chief-brain/brain-gateway.ts"
