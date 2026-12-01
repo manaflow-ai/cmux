@@ -39,10 +39,6 @@ public final class ActiveTeam {
     public var managedTeamID: String?
     /// True while a switch is being saved.
     public private(set) var isSwitching = false
-    /// The team new Cloud machines and chats are made for (`cloud.activeTeam`; ``CloudAuth/cloudTeam``).
-    @ObservationIgnored public private(set) lazy var cloudTeam = CloudTeamChoice(active: self)
-    /// Hears each saved switch with the new team's id (the app writes `cloud.activeTeam` from it).
-    @ObservationIgnored public var onSelected: (@MainActor (String) -> Void)?
     /// Rust's team rows for the last teams and active team read (``rows``).
     @ObservationIgnored var rowsMemo: (input: RowsInput, rows: [Row])?
 
@@ -135,7 +131,6 @@ public final class ActiveTeam {
                   source.availableTeams.contains(where: { $0.id == target }), target != self.id else { continue }
             do {
                 try await source.selectTeam(id: target)
-                onSelected?(target)
             } catch {
                 if next == nil { throw error } // else a newer choice replaces the one that failed
             }

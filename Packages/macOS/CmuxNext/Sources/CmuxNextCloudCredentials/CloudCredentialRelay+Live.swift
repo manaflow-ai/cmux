@@ -10,7 +10,7 @@ public nonisolated extension CloudCredentialRelay {
                      signedIn: @escaping @Sendable () async -> Bool,
                      allowedOps: @escaping @Sendable () async -> Set<String>,
                      carrierSocket: @escaping CarrierSocket = CloudCredentialRelay.noCarrier,
-                     cloudTeam: @escaping @Sendable (String?) async -> String?) -> CloudCredentialRelay {
+                     cloudToken: @escaping @Sendable (String) async throws -> String) -> CloudCredentialRelay {
         let transport = InstallHTTPTransport(baseURL: baseURL, buildSpace: buildSpace, machineIO: machineIO)
         let headers = identity.requestHeaders
         let backendOrigin = CloudCredentialRelay.normalizedOrigin(baseURL.absoluteString)
@@ -21,19 +21,16 @@ public nonisolated extension CloudCredentialRelay {
                 return try await transport.post(path, json: body, bearer: bearer, headers: headers.merging(approved) { $1 })
             },
             // Signed in but not bound yet (the first call of a launch): wait for the bind, well inside the relay's deadline.
-            // In the team the person chose for Cloud machines and chats (`cloud.activeTeam`, `cloudTeam`); none chosen: the install's own.
             token: {
-                let own: String
-                if await signedIn() { own = try await identity.installToken(awaitingBind: .seconds(8)) } else { own = try await identity.installToken() }
-                guard let team = await cloudTeam(MacInstallIdentity.team(ofToken: own)) else { return own }
-                return try await identity.cloudToken(team: team)
+                if await signedIn() { return try await cloudToken(try await identity.installToken(awaitingBind: .seconds(8))) }
+                return try await cloudToken(try await identity.installToken()) // `cloudToken`: the token of the team chosen for Cloud (`cloud.activeTeam`), else the same one
             },
             invalidate: { capability?.drop(); await identity.invalidate() },
             session: {
                 guard await signedIn() else { return Session(signedIn: false, team: nil) }
                 // Bill the install token's backend team, never the Stack team ID.
-                let own = (try? await identity.installToken()).flatMap(MacInstallIdentity.team(ofToken:))
-                return Session(signedIn: true, team: await cloudTeam(own) ?? own, backend: backendOrigin)
+                let token = try? await cloudToken(try await identity.installToken())
+                return Session(signedIn: true, team: token.flatMap(MacInstallIdentity.team(ofToken:)), backend: backendOrigin)
             },
             // The relay's own checks never mint: a relayed op mints once, in its `token` step.
             signedIn: signedIn,
