@@ -17,6 +17,10 @@ pub struct Roots {
     pub customize_dir: PathBuf,
     /// The automations store the runner reads (cmux-automations `Store::default_root`).
     pub automations_dir: PathBuf,
+    /// The person's own apps (`apps/NAME/...`): one `local/NAME` package per
+    /// folder, which the daemon reads like its local directory (cmux-tui-core
+    /// `apps::catalog::user_apps_dir`).
+    pub apps_dir: PathBuf,
     /// Generations, the draft and the lock. Never inside what it snapshots.
     pub state_dir: PathBuf,
 }
@@ -59,6 +63,15 @@ impl Roots {
             .map(PathBuf::from)
             .or_else(|| shared.as_ref().map(|dir| dir.join("automations")))
             .unwrap_or_else(|| config_dir.join("automations"));
+        // The daemon's order too (`apps::catalog::user_apps_dir`).
+        let apps_dir = env("CMUX_USER_APPS_DIR")
+            .map(PathBuf::from)
+            .or_else(|| {
+                env("XDG_CONFIG_HOME")
+                    .map(|xdg| PathBuf::from(xdg).join(cmux_config::NEXT_DIR).join("apps"))
+            })
+            .or_else(|| shared.as_ref().map(|dir| dir.join("apps")))
+            .unwrap_or_else(|| config_dir.join("apps"));
         let state_dir = if let Some(dir) = env(STATE_OVERRIDE) {
             PathBuf::from(dir)
         } else if overridden {
@@ -68,7 +81,14 @@ impl Roots {
         } else {
             default_state_dir(&env, home.as_deref()?)
         };
-        Some(Roots { config_dir, settings_file, customize_dir, automations_dir, state_dir })
+        Some(Roots {
+            config_dir,
+            settings_file,
+            customize_dir,
+            automations_dir,
+            apps_dir,
+            state_dir,
+        })
     }
 
     /// Roots under one folder, for tests and benches: `<root>/config` and
@@ -79,6 +99,7 @@ impl Roots {
             settings_file: config_dir.join("cmux-next.json"),
             customize_dir: config_dir.join("customize"),
             automations_dir: config_dir.join("automations"),
+            apps_dir: config_dir.join("apps"),
             state_dir: root.join("state"),
             config_dir,
         }
@@ -176,5 +197,22 @@ mod tests {
         ]))
         .unwrap();
         assert_eq!(roots.automations_dir, PathBuf::from("/tmp/tagged/automations"));
+    }
+
+    #[test]
+    fn the_apps_folder_follows_the_daemons_order() {
+        // `cmux-next` on macOS (cmux Classic owns `cmux` there), `cmux` elsewhere.
+        let dir = cmux_config::NEXT_DIR;
+        let roots = Roots::from(env(&[("HOME", "/home/pat")])).unwrap();
+        assert_eq!(roots.apps_dir, PathBuf::from("/home/pat/.config").join(dir).join("apps"));
+        let roots = Roots::from(env(&[("HOME", "/home/pat"), ("XDG_CONFIG_HOME", "/x")])).unwrap();
+        assert_eq!(roots.apps_dir, PathBuf::from("/x").join(dir).join("apps"));
+        let roots = Roots::from(env(&[
+            ("HOME", "/home/pat"),
+            ("XDG_CONFIG_HOME", "/x"),
+            ("CMUX_USER_APPS_DIR", "/apps"),
+        ]))
+        .unwrap();
+        assert_eq!(roots.apps_dir, PathBuf::from("/apps"));
     }
 }

@@ -608,6 +608,7 @@ fn package_dirs(sources: &catalog::Sources) -> impl Iterator<Item = &PathBuf> {
     sources
         .local
         .iter()
+        .chain(&sources.apps)
         .chain(&sources.extra)
         .chain(&sources.setups)
         .filter(|dir| !dir.as_os_str().is_empty())
