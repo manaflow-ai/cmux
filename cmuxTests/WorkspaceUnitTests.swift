@@ -404,6 +404,63 @@ final class SidebarSelectedWorkspaceColorTests: XCTestCase {
         XCTAssertEqual(railColor?.hexString(), "#D13929")
     }
 
+    func testSolidFillDrawsWorkspaceColorRailOnlyWhenEnabled() {
+        XCTAssertFalse(SettingCatalog().workspaceColors.showRailWithSolidFill.defaultValue)
+        func rail(
+            _ style: WorkspaceIndicatorStyle,
+            customColorHex: String? = "#C0392B",
+            colorScheme: ColorScheme,
+            showRailWithSolidFill: Bool? = nil
+        ) -> NSColor? {
+            guard let showRailWithSolidFill else {
+                return sidebarWorkspaceRowExplicitRailNSColor(
+                    activeTabIndicatorStyle: style,
+                    customColorHex: customColorHex,
+                    colorScheme: colorScheme
+                )
+            }
+            return sidebarWorkspaceRowExplicitRailNSColor(
+                activeTabIndicatorStyle: style,
+                customColorHex: customColorHex,
+                colorScheme: colorScheme,
+                showRailWithSolidFill: showRailWithSolidFill
+            )
+        }
+
+        for scheme in [ColorScheme.light, .dark] {
+            let leftRailColor = rail(.leftRail, colorScheme: scheme)?.hexString()
+            XCTAssertNotNil(leftRailColor)
+
+            // Off by default, so Solid Fill rows keep drawing no rail.
+            XCTAssertNil(rail(.solidFill, colorScheme: scheme))
+            XCTAssertNil(rail(.solidFill, colorScheme: scheme, showRailWithSolidFill: false))
+
+            // On, a colored Solid Fill row gets the same bright rail as Left Rail.
+            XCTAssertEqual(rail(.solidFill, colorScheme: scheme, showRailWithSolidFill: true)?.hexString(), leftRailColor)
+            // Rows without a workspace color still draw no rail.
+            XCTAssertNil(rail(.solidFill, customColorHex: nil, colorScheme: scheme, showRailWithSolidFill: true))
+
+            // Left Rail ignores the setting.
+            XCTAssertEqual(rail(.leftRail, colorScheme: scheme, showRailWithSolidFill: true)?.hexString(), leftRailColor)
+            XCTAssertNil(rail(.leftRail, customColorHex: nil, colorScheme: scheme, showRailWithSolidFill: true))
+
+            // Solid Fill paints the selected row with the selection color
+            // instead of its workspace color. The rail takes no selection
+            // state, so selected and unselected rows get the same rail.
+            func fill(isActive: Bool) -> String? {
+                sidebarWorkspaceRowBackgroundStyle(
+                    activeTabIndicatorStyle: .solidFill,
+                    isActive: isActive,
+                    isMultiSelected: false,
+                    customColorHex: "#C0392B",
+                    colorScheme: scheme,
+                    sidebarSelectionColorHex: nil
+                ).color?.hexString()
+            }
+            XCTAssertNotEqual(fill(isActive: true), fill(isActive: false))
+        }
+    }
+
     @MainActor
     func testSolidFillUsesInactiveCustomWorkspaceColorAsBackground() {
         let manager = TabManager()
@@ -2610,6 +2667,57 @@ final class KeyboardShortcutSettingsFileStoreTests: XCTestCase {
         XCTAssertEqual(try load("2.5", named: "high.json"), 1, accuracy: 0.001)
         // A non-number is rejected, so the setting reverts to its default.
         XCTAssertEqual(try load("\"full\"", named: "invalid.json"), key.defaultValue, accuracy: 0.001)
+    }
+
+    func testSettingsFileStoreResolvesWorkspaceColorsShowRailWithSolidFill() throws {
+        let defaults = UserDefaults.standard
+        let key = SettingCatalog().workspaceColors.showRailWithSolidFill
+        let importedManagedDefaultsKey = "cmux.settingsFile.importedManagedDefaults.v1"
+        let isolatedKeys = [key.userDefaultsKey, settingsFileBackupsDefaultsKey, importedManagedDefaultsKey]
+        let previousValues = isolatedKeys.reduce(into: [String: Any]()) { values, key in
+            values[key] = defaults.object(forKey: key)
+        }
+        defer {
+            for key in isolatedKeys {
+                if let value = previousValues[key] {
+                    defaults.set(value, forKey: key)
+                } else {
+                    defaults.removeObject(forKey: key)
+                }
+            }
+        }
+
+        isolatedKeys.forEach { defaults.removeObject(forKey: $0) }
+        XCTAssertFalse(SidebarTabItemSettingsSnapshot(defaults: defaults).showRailWithSolidFill)
+
+        let directoryURL = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directoryURL) }
+
+        func load(_ value: String, named name: String) throws -> Bool {
+            let url = directoryURL.appendingPathComponent(name, isDirectory: false)
+            try writeSettingsFile(
+                """
+                {
+                  "workspaceColors": {
+                    "showRailWithSolidFill": \(value)
+                  }
+                }
+                """,
+                to: url
+            )
+            _ = KeyboardShortcutSettingsFileStore(
+                primaryPath: url.path,
+                fallbackPath: nil,
+                startWatching: false
+            )
+            return SidebarTabItemSettingsSnapshot(defaults: defaults).showRailWithSolidFill
+        }
+
+        XCTAssertTrue(try load("true", named: "on.json"))
+        XCTAssertFalse(try load("false", named: "off.json"))
+        // A non-boolean value is rejected, so the setting reverts to its default.
+        XCTAssertTrue(try load("true", named: "on-again.json"))
+        XCTAssertEqual(try load("\"yes\"", named: "invalid.json"), key.defaultValue)
     }
 
     func testManagedWorkspaceColorsRestoreLegacyPaletteWhenFileSettingIsRemoved() throws {
