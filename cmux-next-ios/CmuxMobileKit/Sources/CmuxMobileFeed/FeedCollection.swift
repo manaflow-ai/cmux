@@ -1316,7 +1316,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
                 guard let self else { return }
                 self.landingCheckScheduled = false
                 guard self.jumpingToTop, let view = self.collectionView else { return }
-                if self.fingerOnList(view) { self.stopJump(view, why: "finger on the list") } else { self.finishJump() }
+                if !self.fingerOnList(view) { self.finishJump() }
             }
         }
     }
