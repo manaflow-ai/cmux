@@ -311,6 +311,13 @@ HELPER_WALK_BUDGET_ENV = "CMUX_CI_HELPER_WALK_BUDGET_S"
 DEFAULT_HELPER_WALK_BUDGET_S = 150.0
 _naming_cache: Optional[dict[tuple[str, str], Optional[list[str]]]] = None
 _walk_deadline: Optional[float] = None
+# Answers outlive a classification only for a clean worktree, keyed by its HEAD tree: the same
+# tracked files, so the same answer. The routing tests classify the checkout itself several times in
+# one process, and each classification read the tree again for the tokens the last one had searched
+# (191-242 s of a 32-worker suite run against the 150 s budget, 2026-12-01). A dirty or unreadable
+# worktree keeps answers for one classification only, as before.
+_shared_naming: dict[tuple[str, str, str], list[str]] = {}
+_scope_trees: dict[str, Optional[str]] = {}
 
 
 def _helper_walk_budget_s() -> float:
@@ -329,13 +336,54 @@ class _helper_walk_scope:
         self._outer = _naming_cache is not None
         if not self._outer:
             _naming_cache = {}
+            _scope_trees.clear()
             _walk_deadline = time.monotonic() + _helper_walk_budget_s()
 
     def __exit__(self, *exc: object) -> None:
         global _naming_cache, _walk_deadline
         if not self._outer:
             _naming_cache = None
+            _scope_trees.clear()
             _walk_deadline = None
+
+
+def _clean_tree(root: str) -> Optional[str]:
+    """`root`'s HEAD tree id when no tracked file differs from it, read once a classification."""
+    if root not in _scope_trees:
+        tree = None
+        try:
+            status = subprocess.run(["git", "-C", root, "status", "--porcelain", "--untracked-files=no"],
+                                    capture_output=True, text=True)
+            if status.returncode == 0 and not status.stdout.strip():
+                head = subprocess.run(["git", "-C", root, "rev-parse", "HEAD^{tree}"], capture_output=True, text=True)
+                tree = head.stdout.strip() if head.returncode == 0 and head.stdout.strip() else None
+        except (OSError, subprocess.SubprocessError):
+            tree = None
+        _scope_trees[root] = tree
+    return _scope_trees[root]
+
+
+def _cached_naming(root: str, token: str) -> tuple[bool, Optional[list[str]]]:
+    """(found, answer) from this classification's answers, then from an earlier one's on the same clean tree."""
+    if _naming_cache is None:
+        return False, None
+    if (root, token) in _naming_cache:
+        return True, _naming_cache[(root, token)]
+    tree = _clean_tree(root)
+    if tree is not None and (root, tree, token) in _shared_naming:
+        named = list(_shared_naming[(root, tree, token)])
+        _naming_cache[(root, token)] = named
+        return True, named
+    return False, None
+
+
+def _keep_naming(root: str, token: str, named: Optional[list[str]]) -> None:
+    if _naming_cache is None:
+        return
+    _naming_cache[(root, token)] = named
+    tree = _clean_tree(root) if named is not None else None
+    if tree is not None:
+        _shared_naming[(root, tree, token)] = list(named)
 
 
 def _helper_walk_out_of_time() -> bool:
@@ -367,12 +415,11 @@ def _files_naming(root: Path, token: str) -> Optional[list[str]]:
     `tests/test_foo.py` names the test, not `foo`; the test is its own
     referrer and is judged by its own rule.
     """
-    key = (str(root), token)
-    if _naming_cache is not None and key in _naming_cache:
-        return _naming_cache[key]
+    found, named = _cached_naming(str(root), token)
+    if found:
+        return named
     named = _files_naming_uncached(root, token)
-    if _naming_cache is not None:
-        _naming_cache[key] = named
+    _keep_naming(str(root), token, named)
     return named
 
 
@@ -389,7 +436,7 @@ def _prefetch_naming(root: Path, tokens: Iterable[str]) -> None:
     """
     if _naming_cache is None:
         return
-    todo = sorted({token for token in tokens if token and (str(root), token) not in _naming_cache})
+    todo = sorted({token for token in tokens if token and not _cached_naming(str(root), token)[0]})
     if len(todo) < 2 or not _tree_is_complete(str(root)):
         return
     result = _grep_tree(root, todo)
@@ -409,7 +456,7 @@ def _prefetch_naming(root: Path, tokens: Iterable[str]) -> None:
             if _whole_name(token).search(text):
                 hits[token].append(candidate)
     for token in todo:
-        _naming_cache[(str(root), token)] = hits[token]
+        _keep_naming(str(root), token, hits[token])
 
 
 def _whole_name(token: str) -> "re.Pattern[str]":
