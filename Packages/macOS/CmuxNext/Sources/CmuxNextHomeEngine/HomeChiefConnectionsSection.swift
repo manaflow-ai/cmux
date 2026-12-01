@@ -65,7 +65,7 @@ nonisolated struct ChiefConnectionsView: Decodable, Equatable {
     var groupHidden: Bool
     var hidden: Bool
 
-    private struct Request: Encodable {
+    fileprivate struct Request: Encodable {
         struct Wire: Encodable {
             var provider: String
             var state: State
@@ -99,13 +99,20 @@ nonisolated struct ChiefConnectionsView: Decodable, Equatable {
             }
             return .init(provider: row.provider.rawValue, state: state, canDisconnect: row.canDisconnect, working: row.working)
         }
-        let strings = Request.Strings(
+        return try? HomeRules.call("chief_settings.connectionsView", Request(rows: wire, failed: failed, strings: HomeChiefConnectionsSection.rowWords))
+    }
+}
+
+extension HomeChiefConnectionsSection {
+    /// The words the rules put on each row. They belong to the section that draws them: every state
+    /// ("Not connected", "Needs sign-in") sits beside the row's Connect or Reconnect link.
+    fileprivate static var rowWords: ChiefConnectionsView.Request.Strings {
+        .init(
             gmail: HomeEngineStrings.connectionGmail, calendar: HomeEngineStrings.connectionCalendar,
             signedOut: HomeEngineStrings.connectionSignedOut, unavailable: HomeEngineStrings.connectionUnavailable,
             notConnected: HomeEngineStrings.connectionNotConnected, pending: HomeEngineStrings.connectionPending,
             needsReauth: HomeEngineStrings.connectionNeedsReauth, connect: HomeEngineStrings.connectionConnect,
             reconnect: HomeEngineStrings.connectionReconnect, disconnect: HomeEngineStrings.connectionDisconnect)
-        return try? HomeRules.call("chief_settings.connectionsView", Request(rows: wire, failed: failed, strings: strings))
     }
 }
 
