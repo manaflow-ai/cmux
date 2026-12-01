@@ -15,6 +15,7 @@ const savedAt = new Date(2026, 10, 5, 22, 26).getTime();
 type Fixture =
   | "fresh"
   | "classic"
+  | "classicConsent"
   | "classicOpen"
   | "classicDeclined"
   | "classicImporting"
@@ -184,6 +185,10 @@ export default componentEntry<Props>({
       classic:
         "Ships: a Classic user's first run is this same card; the launch's classic import asks on its cmux Classic row (app, save time, what Import also does), not in a dialog beside it.",
     }),
+    "rows-classic-consent": {
+      note: "A first contact, before any classic file is read: the row is the consent ask (no count yet), and Import is the yes.",
+      props: { look: "rows", fixture: "classicConsent" },
+    },
     "rows-classic-open": {
       note: "The classic app that saved is still open: the row says this is its autosave and to quit it first, as the import dialog did.",
       props: { look: "rows", fixture: "classicOpen" },
