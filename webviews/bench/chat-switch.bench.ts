@@ -679,7 +679,10 @@ try {
       let steady: Idle | undefined;
       if (still) {
         await settledAt(page);
+        if (process.env.DRAIN === "1") await page.evaluate(() => new Promise((r) => requestIdleCallback(() => setTimeout(r, 300))));
+        const dbgStart = await page.evaluate(() => Math.round(performance.now()));
         [quiet] = await measureIdle([{ page, cdp }]);
+        if (quiet!.wakeups > 0) console.log(`DBGSNAP window=${dbgStart}\n` + (await page.evaluate(() => ((window as any).__snapDbg ?? []).join("\n"))));
         // Then the chat left alone, past the beat before a page rests (pageHealth.ts) and its slack
         // jobs' windows (slackTimers.ts): with nothing changing, nothing should wake.
         await new Promise((resolve) => setTimeout(resolve, STEADY_AFTER_MS));
