@@ -33,7 +33,9 @@ import {
   savedEnvironmentLabel,
   environmentPickable,
 } from "./environments";
-import { isCloudMachineRow, retryCloudMachines } from "./cloudMachines";
+import { isCloudMachineRow, retryCloudMachines, useCloudPlan } from "./cloudMachines";
+import { CLOUD_PLAN_IDS, CLOUD_PLANS, cloudPlanHoldsSend } from "./cloudPlans";
+import { LockIcon } from "./GitHubIcons";
 import { useLocationOpener, useLocationPopover } from "./locationPopover";
 import { machineColor } from "./machineColor";
 import type { PickerCard } from "./machineCardModel";
@@ -198,6 +200,9 @@ export function EnvironmentPicker({
   lastSeenLook?: LastSeenLook;
 }) {
   const lang = usePaneLanguage();
+  // No Cloud plan (`plan.state` `none`; `unknown` never locks): the Cloud row shows a lock and the plan that unlocks
+  // it. Picking it still picks Cloud; the Send then shows the pricing card (useCloudSend `cloudPlanHoldsSend`).
+  const cloudLocked = cloudPlanHoldsSend(useCloudPlan());
   const lastSeenStyle = lastSeenLook ?? experimentArm(cloudLastSeenLook);
   // Retry's fresh read is in flight (banner reads Checking cmux Cloud…).
   const [retrying, setRetrying] = useState(false);
@@ -964,12 +969,17 @@ export function EnvironmentPicker({
     if (list === "auto" && auto && (value === AUTO_RUN || value === CLOUD_ONLY || value === MACHINE_MENU)) {
       const checked = value === AUTO_RUN ? autoPicked : value === CLOUD_ONLY ? clouded : anotherPicked;
       const digit = value === AUTO_RUN ? 1 : value === CLOUD_ONLY ? 2 : 3;
+      const cloudOnlyLocked = value === CLOUD_ONLY && cloudLocked;
+      const cloudOnlyPlanNeeded = cloudOnlyLocked
+        ? t("cloudOptions.planNeeded", { plan: CLOUD_PLANS[CLOUD_PLAN_IDS[0]].name })
+        : undefined;
       return (
         <span
           className="acpmux-location-row acpmux-env-row acpmux-env-new"
           data-kind={value === AUTO_RUN ? "auto" : value === CLOUD_ONLY ? "cloud" : "local"}
           data-action={value === AUTO_RUN ? "autoPlace" : value === CLOUD_ONLY ? "cloudOnly" : "machine"}
           data-auto-look={value === AUTO_RUN ? auto.look : undefined}
+          data-plan-locked={cloudOnlyLocked || undefined}
           data-current={checked ? "" : undefined}
         >
           {value === AUTO_RUN ? (
@@ -990,7 +1000,13 @@ export function EnvironmentPicker({
               )}
             </span>
             {value === AUTO_RUN && <span className="acpmux-menu-description">{t("composer.autoPlaceDetail")}</span>}
+            {cloudOnlyPlanNeeded && <span className="acpmux-menu-description">{cloudOnlyPlanNeeded}</span>}
           </span>
+          {cloudOnlyLocked && (
+            <span className="acpmux-location-lock" data-plan-lock={CLOUD_PLAN_IDS[0]}>
+              <LockIcon />
+            </span>
+          )}
           <KeyHint keys={`⌥⌘${digit}`} className="acpmux-env-key" />
           <span className="acpmux-location-check" aria-hidden="true">
             {checked && <CheckIcon />}
@@ -1045,23 +1061,35 @@ export function EnvironmentPicker({
     // Cloud, never the active team (https://github.com/manaflow-ai/cmux/issues/45695).
     if (value === CLOUD_RUN) {
       const checked = listRows === "where" ? cloudChecked : clouded;
+      const planNeeded = cloudLocked
+        ? t("cloudOptions.planNeeded", { plan: CLOUD_PLANS[CLOUD_PLAN_IDS[0]].name })
+        : undefined;
       return (
-        <WithFacts facts={[{ value: t("composer.cloudRunDetail") }]}>
+        <WithFacts facts={[{ value: planNeeded ?? t("composer.cloudRunDetail") }]}>
           {(facts) => (
             <span
               {...facts}
               className="acpmux-location-row acpmux-env-row acpmux-env-new"
               data-kind="cloud"
               data-mode="cloud"
+              data-plan-locked={cloudLocked || undefined}
               data-current={checked ? "" : undefined}
             >
               <EnvironmentIcon kind="cloud" />
               <span className="acpmux-menu-text acpmux-location-name">
                 <span className="acpmux-menu-label">{t("composer.cloud")}</span>
-                {listRows === "run" && runDetails && (
-                  <span className="acpmux-menu-description">{runDetails.cloud}</span>
+                {planNeeded ? (
+                  <span className="acpmux-menu-description">{planNeeded}</span>
+                ) : (
+                  listRows === "run" &&
+                  runDetails && <span className="acpmux-menu-description">{runDetails.cloud}</span>
                 )}
               </span>
+              {cloudLocked && (
+                <span className="acpmux-location-lock" data-plan-lock={CLOUD_PLAN_IDS[0]}>
+                  <LockIcon />
+                </span>
+              )}
               <span className="acpmux-location-check" aria-hidden="true">
                 {checked && <CheckIcon />}
               </span>
@@ -1443,13 +1471,6 @@ export function EnvironmentPicker({
           renderItem={row}
           autoHighlight
           inline
-          // Past a menu's worth of machines only visible rows mount. Continue on's first row carries its
-          // hairline and heading in its top margin, so its size is keyed by that, and every row's by its
-          // value: a row moving up as one above leaves (rowPresence.ts) keeps its own size.
-          virtualRows={{
-            estimate: 28,
-            sizeKey: (value) => (card && value === continueOn[0]?.value ? "continue-on" : ""),
-          }}
           // Past a menu's worth of machines only the rows in view mount (`virtualRows` windows at any
           // length, so it is set only for a `windowed` list). Continue on's first row carries its
           // hairline and heading in its top margin: its size is keyed by that, and every row's by its

@@ -5,7 +5,7 @@ import { locale, text } from "../strings";
 import { PHASE1_SUMMARIES, PHASE1_TITLES } from "../phase1Overhaul";
 import { APP_LANGUAGE_KEY, LanguageRelaunchRow } from "./LanguageRelaunchRow";
 import { SettingRow } from "./SettingRow";
-import { markingQuery } from "./Highlight";
+import { markingQuery } from "./markingQuery";
 import { MoreOptions } from "./MoreOptions";
 import type { ArrangedGroup } from "../rowLevels";
 import { GroupHeader } from "./GroupHeader";

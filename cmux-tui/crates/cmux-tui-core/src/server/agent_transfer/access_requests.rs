@@ -55,6 +55,8 @@ use serde_json::{Map, Value, json};
 use zeroize::Zeroizing;
 
 use crate::mux::Mux;
+use crate::server::agent_transfer::MuxAgentTransferExt;
+use crate::server::remote_relay::MuxRemoteRelayExt;
 use crate::server::remote_relay::gate::COMMAND_PARAMS;
 use crate::server::responses::send_response_with_details;
 use crate::server::{MessageWriter, Response};
@@ -197,7 +199,7 @@ fn handle(
             let read_token = new_id().ok_or(Refusal::Limit)?;
             let reply = json!({ "request_id": request_id, "read_token": read_token });
             kept.insert(
-                request_id.clone(),
+                request_id,
                 Request {
                     kind,
                     path,

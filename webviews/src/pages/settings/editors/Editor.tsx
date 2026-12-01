@@ -5,6 +5,7 @@ import { ChoiceOrUrlEditor } from "./ChoiceOrUrlEditor";
 import { ChoiceSetEditor } from "./ChoiceSetEditor";
 import { ColorEditor } from "./ColorEditor";
 import { DefaultImageEditor, DEFAULT_IMAGE_KEY } from "./DefaultImageEditor";
+import { DefaultMachineSizeEditor, DEFAULT_MACHINE_SIZE_KEY } from "./DefaultMachineSizeEditor";
 import { DomainListEditor } from "./DomainListEditor";
 import { ChatRootsEditor } from "./ChatRootsEditor";
 import { FolderListEditor } from "./FolderListEditor";
@@ -46,6 +47,7 @@ export function Editor(props: EditorProps): ReactNode {
       // The accent is a swatch popup like the Theme section's, wherever it shows.
       if (row.key === ACCENT_KEY) return <AccentRowEditor {...props} />;
       if (row.key === MODE_KEY) return <InterfaceThemeEditor {...props} />;
+      if (row.key === DEFAULT_MACHINE_SIZE_KEY) return <DefaultMachineSizeEditor {...props} />;
       // Every choice is a menu (Lucas 2026-11-12, after segments read as "containers inside
       // containers" in the cards): one control shape for every row, as Aside's settings draw it.
       return <MenuEditor {...props} />;

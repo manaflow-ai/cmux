@@ -67,11 +67,11 @@ path = "tests/test_ios_internal_notes.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ios_internal_wait_handoff.py"
+path = "tests/test_ios_internal_runner.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ios_internal_runner.py"
+path = "tests/test_ios_internal_wait_handoff.py"
 lane = "linux-guard"
 
 [[test]]
@@ -88,6 +88,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ios_kit_sim_test_without_building.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ios_sim_kit_build_test_split.py"
 lane = "linux-guard"
 
 [[test]]
@@ -126,6 +130,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ios_placeholder_bounds.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ios_rust_merge_compile.py"
 lane = "linux-guard"
 
 [[test]]

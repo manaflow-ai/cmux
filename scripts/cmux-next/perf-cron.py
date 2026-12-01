@@ -107,6 +107,13 @@ HOST_WAIT_HOURS = 2
 BATCH_PREFIX = "perf-cron-batch: "
 BATCH_MAX = 32
 BATCH_SLACK_HOURS = 1
+# ...but only while the host could be running the batch. The controller's hosts feed (controller_host_whys) names why a
+# host takes no step; these whys say it cannot take one at all (cmuxterm-hq perf_cron_hosts.go perfCronHostWhy and
+# unfitWhyLocked), unlike "running a step" or "class" (it may be running the batch) and "leased" (held for a while).
+# A host that read one of them at every tick for HOST_WAIT_HOURS runs no batch, so the batch's deadline does not
+# apply. 2026-11-30 21:11Z: tip 1b98b2293bfd asked cmux20-bench for a 14-part batch (an 11.4 h bound) while the host
+# read "no room" (not isolated: a NIGHTLY app ran on it); no Mac part ran, and no measurement ended for 33 h.
+HOST_REFUSING_WHYS = frozenset({"offline", "claim paused", "memory", "no room", "labels", "toolchain", "disk", "unavailable"})
 # A Mac host that ran no part for this long while Mac parts ran on other hosts is gone (it left the fleet, or it is
 # never idle): its open regressions close as not judged, since it can neither confirm nor clear them (12 tip
 # measurements at TIP_EVERY_HOURS went to other hosts meanwhile).
@@ -372,7 +379,10 @@ PARTS = [
     # e7e5eceb on 2026-11-25 08:50Z, for 2 days. goal_rows: a store without the plain send_paint row stays due.
     {"name": "chat-snappy", "args": [*MEASURE, "--config=bench", "--suite=chat-snappy"],
      "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "needs": "chat-snappy",
-     "goal": "snappy-enter-paint", "goal_rows": r"chat_snappy\.none\.send_paint@", "run_seconds": 1800},
+     "goal": "snappy-enter-paint", "goal_rows": r"chat_snappy\.none\.send_paint@", "run_seconds": 2700},
+    # 2700 s, as memory-agents and hot-swap: step 5813fce8 (2026-11-30, cmux20-bench, 1b98b229) spent its 1800 s on a
+    # cold bench build (BUILD SUCCEEDED) and was cancelled "ran past its 30m0s cap" before one send, so the row stayed
+    # stale 2 days.
     # Goal hot-swap-fast: a webview .tsx save to the first changed frame of the focused pane, the unfocused pane and a
     # hidden tab's show, on the dev server, with every other region's draft kept (scripts/measure/graceful-swap-cron.py
     # over graceful-swap-fleet.py's latency series, no films; hot_swap.mac.<surface>.p95_ms, bars 150/300/100 ms, plus
@@ -383,10 +393,16 @@ PARTS = [
      "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "needs": "graceful-swap",
      "goal": "hot-swap-fast", "goal_rows": r"hot_swap\.mac\.[a-z_]+\.p95_ms@", "run_seconds": 2700,
      # harness: the files behind its goal rows; a fix to them gives the tip in flight's Mac to a newer tip when the
-     # part stored no goal row there (goal_harness_fixed).
+     # part stored no goal row there (goal_harness_fixed). It lists every local module the scripts import (a test
+     # checks it): tip 1b98b229 ran hot-swap 2026-11-30 21:10Z with bench_memory.py from before cmux#69079 ("the
+     # app's acpmux opened no socket within 90 s"), stored no row, and kept the Mac for 14 other parts.
      "harness": ["scripts/measure/graceful-swap-cron.py", "scripts/measure/graceful-swap-fleet.py",
                  "scripts/measure/graceful-swap-fleet.sh", "scripts/measure/graceful-swap.py",
-                 "webviews/dev-server/hotSwapTiming.ts"]},
+                 "webviews/dev-server/hotSwapTiming.ts",
+                 *[f"scripts/cmux-next/{m}" for m in (
+                     "bench_launch.py", "bench_memory.py", "chat_renderer_crash.py", "diff_tab_cells.py",
+                     "macos_libs.py", "perf-stress-session.py", "safe_log.py", "state_wait.py", "tag_teardown.py",
+                     "thread_wakes.py", "vmmap_regions.py")]]},
     # Goal infinite-tabs-flat: the app with 500 browser tabs, 200 workspaces and 100 chats, all but the front workspace
     # hibernated, over the same app empty (scripts/measure/infinite-tabs-cron.py over bench_infinite_tabs.py;
     # infinite_tabs.mac.*, report-only). NOW's infinite_tabs_memory_vs_empty_mac came only from a person's
@@ -1775,6 +1791,8 @@ def goal_harness_fixed(state, cur, newest, changed=None):
     hot-swap-fast had no value for 4 days."""
     if not cur or cur.get("kind") != "tip" or not needs_mac(cur) or not newest or newest == cur.get("sha"):
         return []
+    if last_tip_product_superseded(state):
+        return []
     stored = state.get("part_stored") if isinstance(state.get("part_stored"), dict) else {}
     out = []
     for name, rec in (cur.get("parts") or {}).items():
@@ -1789,14 +1807,22 @@ def goal_harness_fixed(state, cur, newest, changed=None):
 
 
 PRODUCT_FIX_MARK = "has a product change to its goal's code"
+HARNESS_FIX_MARK = "stored no goal row with a harness"
+UNREAD_MARK = "never produced a reading;"
+GOAL_GIVE_WAY_MARKS = (PRODUCT_FIX_MARK, HARNESS_FIX_MARK, UNREAD_MARK)
 
 
 def last_tip_product_superseded(state):
-    """The newest finished tip measurement gave its Mac parts up for goal_product_fixed (pure): the tip after it, the
-    one with the fix, then runs its goal parts whatever lands after it, or a busy product path would hand every tip's
-    Mac over before the goal part ran."""
+    """The newest finished tip measurement gave its Mac parts up for a goal (goal_product_fixed, goal_harness_fixed or
+    an unread part, GOAL_GIVE_WAY_MARKS) (pure): the tip after it then runs its Mac parts whatever lands after it, or
+    a busy path would hand every tip's Mac over before any goal part ran.
+
+    2026-11-29: tip e21b12629599 gave its 27 Mac parts up at 18:17Z for web-ui-ladder-500 (unread), and the next tip,
+    ea55962b89f8, gave its own up at 22:31Z for chat-anim (a product change at 8c7a42b95081) before any Mac part ran;
+    this guard covered only the product kind, so NOW's hot_swap_mac_unfocused_pane_p95_ms (goal hot-swap-fast) had no
+    reading since 2026-11-28 13:43Z, two Mac passes thrown away in a row."""
     entry = next((e for e in reversed(state.get("history") or []) if isinstance(e, dict) and e.get("kind") == "tip"), None)
-    return bool(entry) and any(PRODUCT_FIX_MARK in str(v) for v in (entry.get("failed_why") or {}).values())
+    return bool(entry) and any(m in str(v) for v in (entry.get("failed_why") or {}).values() for m in GOAL_GIVE_WAY_MARKS)
 
 
 def goal_product_fixed(state, cur, newest, changed=None):
@@ -1851,7 +1877,8 @@ def wants_newest(state, cur, tip, tree_ready=lambda sha: True):
                 or goal_harness_fixed(state, cur, tip) or goal_product_fixed(state, cur, tip))
 
 
-def supersede_for_unread(state, t, newest, supported_parts, changed=None, side_route=False):
+def supersede_for_unread(state, t, newest, supported_parts, changed=None, side_route=False,
+                         controller_done=frozenset()):
     """End the Mac parts still to do of the tip measurement in flight as 'superseded' when a part that never produced a
     reading (unread_missing) runs at newest, the newest measurable commit with a published cmux-tui tree (plan): the
     measurement finishes with the parts that ran, as after no_host_for_tip, and the next tip, which has the part,
@@ -1939,7 +1966,7 @@ def supersede_for_unread(state, t, newest, supported_parts, changed=None, side_r
     if fixed:
         # No hold: the goal's row is what the measurement is for, and it reads nothing until a tip with the fix runs
         # the part. Once per harness fix: the next tip has it (goal_harness_fixed).
-        why = f"{', '.join(fixed)} stored no goal row with a harness {newest[:12]} fixes"
+        why = f"{', '.join(fixed)} {HARNESS_FIX_MARK} {newest[:12]} fixes"
         for name in [p for p in cur["parts_todo"] if not is_linux_part(p)]:
             cur["parts"][name] = {"state": "superseded", "reason": why}
             cur["parts_todo"].remove(name)
@@ -1960,7 +1987,7 @@ def supersede_for_unread(state, t, newest, supported_parts, changed=None, side_r
         cur["superseded"] = {"by": newest, "why": why, "at": iso(t)}
         return why
     missing = unread_missing(state, cur)
-    if not missing or not newest:
+    if not missing or not newest or last_tip_product_superseded(state):
         return None
     # Only a measurement a day old gives way: parts land most days, so giving way at once restarted every Mac pass
     # before it finished (tip 12aa19c2, 2026-11-22: 4 Mac parts done, 17 superseded for tabs and typing 12 h in,
@@ -1969,8 +1996,14 @@ def supersede_for_unread(state, t, newest, supported_parts, changed=None, side_r
     # lose, so it gives way at once (tip b76703549055, 2026-11-24: 23 h in, 20 of them yielded to the fleet, its only
     # Mac part launch-dock yielded, while web-ui-orchestrator, merged after it, kept NOW's
     # competitive.orchestrator.p99_frame_ms_16_children unknown).
-    mac_done = any(name != "build" and not is_linux_part(name) and (rec or {}).get("state") == "done"
-                   for name, rec in cur.get("parts", {}).items())
+    # A Mac part the controller finished for this measurement counts too (controller_done, controller_mac_done): a
+    # batch's results all come when its last part ends, so the state has none while the batch runs. Tip e21b12629599,
+    # 2026-11-29: its batch's infinite-tabs ended 17:54Z on cmux20-bench and chat-anim was running at the 18:16Z tick,
+    # which saw no Mac part done, gave way at once for web-ui-ladder-500, and dropped chat-anim, tabs and
+    # memory-agents when they came (NOW's chat_typing_key_to_work_p95_ms kept its 11-28 08:05Z reading).
+    mac_done = bool(controller_done) or any(
+        name != "build" and not is_linux_part(name) and (rec or {}).get("state") == "done"
+        for name, rec in cur.get("parts", {}).items())
     if mac_done and hours_between(parse_iso(cur["started_at"]), t) < SUPERSEDE_AFTER_HOURS:
         return None
     have = [p for p in missing if p in supported_parts(newest)]
@@ -1983,7 +2016,7 @@ def supersede_for_unread(state, t, newest, supported_parts, changed=None, side_r
         have = [p for p in have if not side_servable(p)]
     if not have:
         return None
-    why = f"{', '.join(have)} never produced a reading; {newest[:12]} has it"
+    why = f"{', '.join(have)} {UNREAD_MARK} {newest[:12]} has it"
     for name in [p for p in cur["parts_todo"] if not is_linux_part(p)]:
         cur["parts"][name] = {"state": "superseded", "reason": why}
         cur["parts_todo"].remove(name)
@@ -2180,7 +2213,7 @@ def needs_mac(cur):
     return any(not is_linux_part(p) for p in cur.get("parts_todo") or [])
 
 
-def rerun_stale_linux(state, cur, t):
+def rerun_stale_linux(state, cur, t, side_tip=None):
     """Put back to do each Linux part the tip measurement in flight already ran whose newest stored rows
     (state['part_stored']) are older than PART_STALE_HOURS, while the measurement still waits on a Mac part and has no
     Linux part left (pure on state). A Linux part takes no Mac, so it need not wait for the Mac parts to end; each part
@@ -2189,16 +2222,30 @@ def rerun_stale_linux(state, cur, t):
 
     2026-11-25: tip b76703549055 ran web-ui-god on 11-24, when its incomplete report stored no row (cmux#55126 fixed
     that), and then waited on Mac parts until its 48 h bound, so NOW's idle_chat_rest_wakeups_per_s stayed 3 days
-    stale after the fix merged: a one-minute Linux bench waited behind a two-day measurement."""
+    stale after the fix merged: a one-minute Linux bench waited behind a two-day measurement.
+
+    side_tip: a newer tip the plan side-asks goal Linux parts at (side_linux_pick), or None. A goal Linux part
+    (side_servable) is then not run again here, and one put back earlier leaves the to-do list: its rerun would
+    measure the old commit, and while any Linux part is to do side_linux_pick asks nothing. 2026-11-30: tip 1b98b229
+    (from 11-29) put its 25 Linux parts back at 22:29Z; web-ui-god stored 20 idle wakeups at that commit again at
+    01:28Z, web-ui-ladder-500 waited on an unanswered request, and no side ask ran after 18:53Z, so the merged fix
+    cmux#69724 (idle-cpu-wakeups) went unread while NOW kept reading 4.0 per_s."""
     if cur.get("kind") != "tip" or cur.get("closed_at") or not needs_mac(cur):
         return []
+    side = bool(side_tip) and side_tip != cur.get("sha")
+    if side:
+        reran = cur.get("linux_reruns") if isinstance(cur.get("linux_reruns"), dict) else {}
+        parts = cur.get("parts") or {}
+        for name in [p for p in cur.get("parts_todo") or [] if p in reran and side_servable(p)
+                     and isinstance(parts.get(p), dict) and parts[p].get("state") not in (None, "yielded")]:
+            cur["parts_todo"].remove(name)  # it ran once already; the side ask measures it at the newer tip
     if any(is_linux_part(p) for p in cur.get("parts_todo") or []):
         return []
     stored = state.get("part_stored") if isinstance(state.get("part_stored"), dict) else {}
     reruns = cur.get("linux_reruns") if isinstance(cur.get("linux_reruns"), dict) else {}
     back = []
     for name in list(cur.get("parts") or {}):
-        if name not in PART_BY_NAME or not is_linux_part(name):
+        if name not in PART_BY_NAME or not is_linux_part(name) or (side and side_servable(name)):
             continue
         e = stored.get(name)
         at = parse_iso(e.get("at")) if isinstance(e, dict) and e.get("at") else None
@@ -2286,15 +2333,48 @@ def batch_parts(state, cur, first, t):
     return [first, *rest][:BATCH_MAX]
 
 
-def host_wait_hours(cur):
+def host_refused_long(cur, t):
+    """The host asked has refused the step at every tick for HOST_WAIT_HOURS (pure): cur['host_refused_since'], set
+    by note_host_refusal."""
+    since = parse_iso(cur.get("host_refused_since") or None)
+    return since is not None and hours_between(since, t) >= HOST_WAIT_HOURS
+
+
+def note_host_refusal(cur, host_whys, t):
+    """Keep cur['host_refused_since']: when the hosts feed first read the host asked (the pinned host, else the bench
+    host, the one measure host) as refusing the step (HOST_REFUSING_WHYS); cleared by any other answer, or by no
+    request in flight. Untouched when the feed was not read (host_whys None). Pure on cur."""
+    if host_whys is None:
+        return
+    host = cur.get("host") or BENCH_WORKER
+    if cur.get("host_asked_since") and host_whys.get(host) in HOST_REFUSING_WHYS:
+        cur.setdefault("host_refused_since", iso(t))
+        cur["host_refused_why"] = host_whys[host]
+    else:
+        cur.pop("host_refused_since", None)
+        cur.pop("host_refused_why", None)
+
+
+def host_wait_hours(cur, t=None):
     """How long the measurement's host may stay silent before give_up_host and no_host_for_tip (pure): HOST_WAIT_HOURS,
-    plus the deadline of the batch asked for (cur['batch']), whose results all come when its last part ends."""
+    plus the deadline of the batch asked for (cur['batch']), whose results all come when its last part ends, unless
+    the host has refused the step for HOST_WAIT_HOURS (host_refused_long): then it runs no batch."""
+    if t is not None and host_refused_long(cur, t):
+        return HOST_WAIT_HOURS
     batch = cur.get("batch") if isinstance(cur.get("batch"), dict) else {}
     parts = [p for p in batch.get("parts") or [] if p in PART_BY_NAME]
     if len(parts) < 2:
         return HOST_WAIT_HOURS
     run = sum(PART_BY_NAME[p].get("run_seconds", PART_RUN_SECONDS) for p in parts)
     return HOST_WAIT_HOURS + BATCH_SLACK_HOURS + run / 3600
+
+
+def refused_note(cur, t):
+    """The give-up reason's note when the host refused the step all along (host_refused_long), else '' (pure)."""
+    if not host_refused_long(cur, t):
+        return ""
+    host = cur.get("host") or BENCH_WORKER
+    return f" ({host} read \"{cur.get('host_refused_why') or 'refusing'}\" on the controller since {cur['host_refused_since']})"
 
 
 def give_up_host(state, t):
@@ -2311,14 +2391,16 @@ def give_up_host(state, t):
         return None
     asked = parse_iso(cur.get("host_asked_since") or None)
     offline = host_unreachable(state, host, t)
-    wait = host_wait_hours(cur)
+    wait = host_wait_hours(cur, t)
     if not offline and not (asked and hours_between(asked, t) > wait):
         return None
-    why = f"{host} is offline" if offline else f"{host} took no part for {round(wait, 1):g} h"
+    why = f"{host} is offline" if offline else f"{host} took no part for {round(wait, 1):g} h" + refused_note(cur, t)
     if not offline:
         mark_host(state, host, waited_at=iso(t))
     cur.pop("host_asked_since", None)
     cur.pop("batch", None)
+    cur.pop("host_refused_since", None)
+    cur.pop("host_refused_why", None)
     if cur["kind"] == "bisect":
         state.setdefault("history", []).append({"sha": cur["sha"], "kind": "bisect", "status": "waited", "at": iso(t),
                                                 "parts": sorted(cur.get("parts", {})), "note": why})
@@ -2345,14 +2427,15 @@ def no_host_for_tip(state, t):
     if not cur or cur.get("kind") != "tip" or not needs_mac(cur):
         return None
     asked = parse_iso(cur.get("host_asked_since") or None)
-    wait = host_wait_hours(cur)
+    wait = host_wait_hours(cur, t)
     if not (asked and hours_between(asked, t) > wait):
         return None
     host = cur.get("host")
     if host and not cur.get("gave_up"):
         return None
     tried = sorted({g.get("host") for g in cur.get("gave_up") or [] if isinstance(g, dict) and g.get("host")} | {host} - {None})
-    why = f"no measure host took a Mac part for {round(wait, 1):g} h" + (f" (gave up {', '.join(tried)})" if tried else "")
+    why = (f"no measure host took a Mac part for {round(wait, 1):g} h" + (f" (gave up {', '.join(tried)})" if tried else "")
+           + refused_note(cur, t))
     if host:
         mark_host(state, host, waited_at=iso(t))
         cur.pop("host")
@@ -2361,6 +2444,8 @@ def no_host_for_tip(state, t):
         cur["parts_todo"].remove(name)
     cur.pop("host_asked_since", None)
     cur.pop("batch", None)
+    cur.pop("host_refused_since", None)
+    cur.pop("host_refused_why", None)
     end_yield(cur, t)
     cur["no_host"] = {"at": iso(t), "why": why}
     return why
@@ -2436,7 +2521,8 @@ def wait_for_tree(cur, t, tree_ready):
 
 
 def decide(state, t, candidate, bisect, supported_parts, github_busy, measurable=lambda sha: True, mac_disabled=None,
-           controller_route=False, tree_ready=lambda sha: True, newest=None, idle_hosts=None, side_route=False):
+           controller_route=False, tree_ready=lambda sha: True, newest=None, idle_hosts=None, side_route=False,
+           controller_done=frozenset(), side_tip=None, host_whys=None):
     """The tick's work: {'action': 'part'|'none'|'finish', 'part': a fleet part or '', 'linux_parts': [every Linux
     part still to do]}. The Linux parts run at once, one runner each (the workflow's linux matrix): one at a time, a
     measurement's ten Linux parts took ten ticks, each paying a runner queue wait of up to hours.
@@ -2460,12 +2546,19 @@ def decide(state, t, candidate, bisect, supported_parts, github_busy, measurable
     idle_hosts: the measure hosts the controller called idle (controller_idle_hosts), or None; a new tip pins only to
     one of them (tip_pin_host). A bisect step keeps its host: its rows are judged only there.
     side_route: the plan side-asks goal Linux parts at a newer tip (side_linux_pick): an unread one of them keeps the
-    Mac pass in flight (supersede_for_unread)."""
+    Mac pass in flight (supersede_for_unread).
+    controller_done: the Mac parts the controller finished for the measurement in flight whose results the state has
+    not stored yet (controller_mac_done); supersede_for_unread counts them as headway.
+    side_tip: the newer tip side_linux_pick asks goal Linux parts at, or None (rerun_stale_linux leaves those parts
+    to it). host_whys: the controller's hosts feed ({worker: why}, host_whys_from), or None when not read; a host that
+    refuses the step for HOST_WAIT_HOURS is given up without waiting out its batch's deadline (note_host_refusal)."""
     drop_dead_measurement(state, t, measurable)
+    if state.get("current"):
+        note_host_refusal(state["current"], host_whys, t)
     no_host = no_host_for_tip(state, t)
     give_up_host(state, t)
     superseded = None if mac_disabled else supersede_for_unread(state, t, newest, supported_parts,
-                                                                side_route=side_route)
+                                                                side_route=side_route, controller_done=controller_done)
     cur = state.get("current")
     if not cur and bisect and not (candidate and tip_due(state, t)):
         regressed = {part_for_row(name) for name in bisect["rows"]}
@@ -2483,7 +2576,7 @@ def decide(state, t, candidate, bisect, supported_parts, github_busy, measurable
     if cur and mac_disabled:
         disable_mac_parts(cur, mac_disabled)
     if cur:
-        rerun_stale_linux(state, cur, t)
+        rerun_stale_linux(state, cur, t, side_tip)
     tree_wait = wait_for_tree(cur, t, tree_ready) if cur else ""
     if not cur:
         return {"action": "none", "reason": "nothing new to measure: the newest measurable feat-cmux-next commit "
@@ -2612,14 +2705,61 @@ def idle_hosts_from(raw):
     return {name for name, h in hosts.items() if isinstance(name, str) and isinstance(h, dict) and h.get("idle") is True}
 
 
-def controller_idle_hosts(url=None, timeout=10):
-    """The measure hosts the controller calls idle now, or None when the feed was not read (no route yet, a timeout,
-    a bad answer): then nothing changes and tip_pin_host pins as before."""
-    try:
-        return idle_hosts_from(http_json(url or os.environ.get("PERF_CRON_HOSTS_URL") or CONTROLLER_HOSTS_URL, timeout=timeout))
-    except (OSError, ValueError, urllib.error.URLError) as error:
-        print(f"perf-cron: the controller's idle hosts were not read ({error!r}); a tip pins as before")
+def host_whys_from(raw):
+    """{worker: why} from the hosts feed ('idle' for an idle one), or None when the answer has no hosts map (pure)."""
+    hosts = raw.get("hosts") if isinstance(raw, dict) else None
+    if not isinstance(hosts, dict):
         return None
+    return {name: ("idle" if h.get("idle") is True else str(h.get("why") or "unavailable"))
+            for name, h in hosts.items() if isinstance(name, str) and isinstance(h, dict)}
+
+
+def controller_hosts_feed(url=None, timeout=10):
+    """The controller's hosts feed answer, or None when it was not read (no route yet, a timeout, a bad answer): then
+    nothing changes, tip_pin_host pins and give_up_host waits as before."""
+    try:
+        return http_json(url or os.environ.get("PERF_CRON_HOSTS_URL") or CONTROLLER_HOSTS_URL, timeout=timeout)
+    except (OSError, ValueError, urllib.error.URLError) as error:
+        print(f"perf-cron: the controller's hosts were not read ({error!r}); a tip pins and waits as before")
+        return None
+
+
+def controller_idle_hosts(url=None, timeout=10):
+    """The measure hosts the controller calls idle now, or None when the feed was not read."""
+    raw = controller_hosts_feed(url, timeout)
+    return None if raw is None else idle_hosts_from(raw)
+
+
+def controller_done_parts(raw, cur):
+    """The Mac parts (build aside) the results feed has done for the measurement cur since it started (pure): its
+    sha, state done, and ended no earlier than cur's started_at (an older measurement of the same SHA is not
+    headway). Empty for anything unreadable."""
+    listed = raw.get("results") if isinstance(raw, dict) else None
+    started = parse_started((cur or {}).get("started_at"))
+    if not isinstance(listed, list) or not cur or not started:
+        return set()
+    out = set()
+    for v in listed:
+        value = controller_result(json.dumps(v)) if isinstance(v, dict) else None
+        if not value or value["sha"] != cur.get("sha") or value["state"] != "done":
+            continue
+        if value["part"] == "build" or is_linux_part(value["part"]):
+            continue
+        ended = controller_ended_at(value)
+        if ended and ended >= started:
+            out.add(value["part"])
+    return out
+
+
+def controller_mac_done(cur, url=None, timeout=10):
+    """controller_done_parts from the controller's results feed (CONTROLLER_RESULTS_URL), or an empty set when it
+    was not read: then supersede_for_unread judges from the state alone, as before."""
+    try:
+        return controller_done_parts(http_json(url or os.environ.get("PERF_CRON_RESULTS_URL") or CONTROLLER_RESULTS_URL,
+                                               timeout=timeout), cur)
+    except (OSError, ValueError, urllib.error.URLError) as error:
+        print(f"perf-cron: the controller's results were not read ({error!r}); headway is the state's")
+        return set()
 
 
 def http_json(url, timeout=30):
@@ -3826,10 +3966,25 @@ def _history_time(entry):
         return None
 
 
+def row_measured_at(state, name, sha, t):
+    """When row NAME was measured at commit SHA: its part's store time (state['part_rows'], written as the part
+    finished) when that store is of SHA and not later than T, else T, the time the measurement is judged.
+    A measurement is judged when its last part ends, which can be 15 h after a part ran: dated at the judging, a row
+    read fresh while its value was half a day old. 2026-11-29: web-ui-orchestrator ran at 03:33Z on e21b1262 and the
+    tip was judged at 18:17Z, so NOW's competitive.orchestrator kept that pre-fix 10 ms for 48 h from 18:17Z while
+    every newer probe read 5.3-6.2 ms."""
+    stored = (state.get("part_rows") or {}).get(name) if isinstance(state.get("part_rows"), dict) else None
+    if isinstance(stored, dict) and stored.get("sha") == sha:
+        at = _history_time(stored)
+        if at and at <= t:
+            return iso(at)
+    return iso(t)
+
+
 def remember_good(state, rows, refresh_ms, t, prev_good=None, sha=None):
     """Append each accepted row's good p95 (and the commit, sha) to state['row_history'] (kept HISTORY_DAYS, at most
-    HISTORY_MAX values a row). A row with no history yet starts from its value in prev_good (a state from before the
-    history existed)."""
+    HISTORY_MAX values a row), dated when the row was measured (row_measured_at), not when it was judged. A row with
+    no history yet starts from its value in prev_good (a state from before the history existed)."""
     hist = state.setdefault("row_history", {})
     since = t - datetime.timedelta(days=HISTORY_DAYS)
     for name, r in rows.items():
@@ -3839,7 +3994,7 @@ def remember_good(state, rows, refresh_ms, t, prev_good=None, sha=None):
         prev = ((prev_good or {}).get("rows") or {}).get(name) or {}
         if not h and isinstance(prev.get("p95"), (int, float)) and prev_good.get("measured_at"):
             h.append({"at": prev_good["measured_at"], "p95": prev["p95"]})
-        h.append({"at": iso(t), "p95": r["p95"], **({"sha": sha} if is_sha(sha) else {})})
+        h.append({"at": row_measured_at(state, name, sha, t), "p95": r["p95"], **({"sha": sha} if is_sha(sha) else {})})
         hist[name] = [e for e in h if (_history_time(e) or since) >= since][-HISTORY_MAX:]
 
 
@@ -4165,7 +4320,7 @@ def confirm_regressions(state, regs, cur, run_url, t, regression):
         name = r["name"]
         window, aged_ref = baseline_window(state, r, t, regression)
         samples = [e["p95"] for e in window]
-        value = {"sha": cur["sha"], "p95": r["p95"], "at": iso(t), "run_url": run_url}
+        value = {"sha": cur["sha"], "p95": r["p95"], "at": row_measured_at(state, name, cur["sha"], t), "run_url": run_url}
         prior = pending.get(name) if isinstance(pending.get(name), dict) else {}
         streak = [v for v in prior.get("values") or [] if isinstance(v, dict)][-(REF_RUNS - 1):] + [value]
         entry = {"name": name, "p95": r["p95"], "unit": r.get("unit"), "base": r.get("base"),
@@ -4740,11 +4895,23 @@ def plan(o):
     if not no_mac and (candidate or bisect or state.get("current")):
         busy, busy_known = github_busy(o.repo, o.yield_mode), True
     controller_route = bool(getattr(o, "controller", False)) and not no_mac
-    # Read only when this tick may start a tip that could pin a host (tip_pin_host).
-    idle_hosts = controller_idle_hosts() if controller_route and candidate and not state.get("current") else None
+    # Read when this tick may start a tip that could pin a host (tip_pin_host), or a measurement waits for a Mac host
+    # (note_host_refusal: a host that refuses the step runs no batch).
+    in_flight = state.get("current")
+    hosts_raw = (controller_hosts_feed() if controller_route and ((candidate and not in_flight)
+                                                                  or (in_flight and needs_mac(in_flight))) else None)
+    idle_hosts = idle_hosts_from(hosts_raw) if hosts_raw is not None and candidate and not in_flight else None
+    host_whys = host_whys_from(hosts_raw) if hosts_raw is not None else None
+    # Read only when a newer tip could take the Mac parts (supersede_for_unread): a running batch's done parts.
+    controller_done = controller_mac_done(gone_by) if newest and controller_route else set()
+    if controller_done:
+        print(f"perf-cron: the controller has done {', '.join(sorted(controller_done))} of {gone_by['sha'][:12]}, "
+              f"not stored yet: the measurement is making headway")
     d = decide(state, t, candidate, bisect, supported_parts_at, busy, lambda sha: fleet_runs(sha, tip_version), no_mac,
                controller_route=controller_route, tree_ready=tree_ready, newest=newest, idle_hosts=idle_hosts,
-               side_route=bool(getattr(o, "linux_controller", False)) and bool(newest) and commit_has(newest, LINUX_SCRIPT))
+               side_route=bool(getattr(o, "linux_controller", False)) and bool(newest) and commit_has(newest, LINUX_SCRIPT),
+               controller_done=controller_done, host_whys=host_whys,
+               side_tip=tip if getattr(o, "linux_controller", False) and tip and commit_has(tip, LINUX_SCRIPT) else None)
     state["mac_off"] = no_mac  # the issue says why no Mac row is measured
     if state.get("current") and isinstance(tip_version, int):
         # The measurement version its Mac rows carry (fleet_runs measures only commits of the tip's version).
@@ -4755,7 +4922,10 @@ def plan(o):
     if d.get("linux_parts") and state.get("current"):
         cur = state["current"]
         starved = linux_starved(state, d["linux_parts"], t)
-        runners, linux_request, waiting = linux_picks(cur, d["linux_parts"], t, bool(getattr(o, "linux_controller", False)),
+        # A part that waits for a run of its own is not routed again (linux_route would count an unanswered request).
+        detached = [p for p in linux_detached_parts(cur) if p in d["linux_parts"]]
+        runners, linux_request, waiting = linux_picks(cur, [p for p in d["linux_parts"] if p not in detached], t,
+                                                      bool(getattr(o, "linux_controller", False)),
                                                       commit_has(d["sha"], LINUX_SCRIPT), starved)
         for part in sorted(starved & set(runners)):
             print(f"perf-cron: Linux part {part}: no rows stored for {LINUX_STARVED_HOURS} h; on the runner, not asked of "
@@ -4764,9 +4934,21 @@ def plan(o):
             print(f"perf-cron: Linux part {part}: its request to the build controller waits for an answer")
         if linux_request:
             print(f"perf-cron: Linux part {linux_request}: asked of the build controller")
+        for part in detached:
+            print(f"perf-cron: Linux part {part}: its own run's result is awaited")
+        runners, detach = linux_detach(cur, runners, t)
+        for part in detach:
+            print(f"perf-cron: Linux part {part}: its job may take {linux_job_minutes(part)} minutes (over "
+                  f"{LINUX_DETACH_OVER_MINUTES}); the report starts it in a run of its own, not on this tick's linux job")
         if runners != d["linux_parts"]:
             d["reason"] += (f"; Linux: {', '.join(runners) or 'none'} on the runners, {linux_request or 'none'} asked of "
                             f"the controller, {len(waiting)} waiting for its answer")
+            if detach or detached:
+                d["reason"] += f", {', '.join([*detach, *detached])} in a run of its own"
+        for requested in detach:
+            cur.setdefault("configs", {})[requested] = part_config(requested)
+        # Like a request in its answer window: nothing else runs the part, and the wait is a yield.
+        waiting = [*waiting, *detach, *detached]
     side_request = ""
     if not linux_request and not runners and not waiting:
         side_request = side_linux_pick(state, tip, t, bool(getattr(o, "linux_controller", False)),
@@ -5517,6 +5699,13 @@ def record_part(cur, part, result, run_url, t=None):
              and setup_failure(result))
     if retry:
         entry["setup_retried"] = retry[:200]  # runs once more on the same commit; a second failure ends it
+    if (not retry and entry["state"] == "failed" and result.get("timed_out") and part != "build"
+            and not is_linux_part(part) and not entry.get("cap_retried")):
+        # A Mac part cancelled at its cap runs once more on the same commit; a second timeout ends it. The first try
+        # often spent the cap on the host's cold bench build, which the second reuses: chat-snappy's step 5813fce8
+        # (2026-11-30, 1b98b229) built for its whole 1800 s, left parts_todo, and the goal row stayed stale behind
+        # the measurement's 14 other Mac parts.
+        retry = entry["cap_retried"] = "ran past its cap"
     infra = (part == "build" and entry["state"] == "failed" and not result.get("timed_out")
              and entry.get("infra_retries", 0) < BUILD_INFRA_RETRIES and build_infra_failure(result))
     if infra:
@@ -5750,6 +5939,12 @@ def report(o, t=None):
     cur = state.get("current")
     fleet_done = False
     before_names = sorted(r["name"] for r in state.get("regressions") or [])
+    detached_lost = {}
+    if linux_detached_parts(cur):
+        found, detached_lost, kept = linux_detached_results(o.repo, cur, getattr(o, "linux_runner", ""), t,
+                                                            tempfile.mkdtemp(prefix="perf-cron-linux-detached-"))
+        o.result = [*o.result, *found]
+        changed = changed or kept
     for spec in o.result:
         part, _, part_dir = spec.partition("=")
         part_dir = linux_result_dir(part_dir, part, o.result)
@@ -5763,7 +5958,9 @@ def report(o, t=None):
             with open(path) as f:
                 result = json.load(f)
         except (OSError, ValueError):
-            result = missing_result(part_dir, part, getattr(o, "linux_job", ""), getattr(o, "linux_download", ""))
+            # A detached part's own run left none (linux_detached_results), else this tick's job did.
+            result = detached_lost.get(part) or missing_result(part_dir, part, getattr(o, "linux_job", ""),
+                                                               getattr(o, "linux_download", ""))
         if result is None and not is_linux_part(part):
             # The fleet check said no: no attempt, but the wait does not count against ABANDON_HOURS, the issue
             # says when the bench host is gone from the controller, and a host it found offline is not pinned.
@@ -6019,6 +6216,142 @@ def linux_answer_minutes(part):
     return linux_job_minutes(part) + LINUX_ANSWER_SLACK_MINUTES
 
 
+# A Linux part whose job cap (linux_job_minutes) is over this runs in a run of its own, outside the tick
+# (linux_detaches). The tick's report job needs its linux job, and the workflow's ticks share one concurrency group
+# (the plan reads the state and the report writes it in one run), so a part on the tick's linux job kept the tick
+# open and the next one pending: no Mac part was asked for and no controller result was stored until it ended, and
+# GitHub keeps one pending run a group, so a newer result run replaces an older one. 2026-11-29 (cmux#24569): ticks
+# were open 101, 145, 94 and 131 minutes on infinite-items (run 46295522453: every other Linux part was done 13
+# minutes in, the tick stayed open 18:29Z to 20:41Z; the memory-agents result run 46298268079 of 18:59Z waited 102
+# minutes behind it, and the pending run 46297049374 was cancelled) and 59 minutes on web-ui-god; every other tick
+# took 0 to 7 minutes. The plan keeps such a part in cur['linux_detached'], the report job starts this workflow for
+# it with linux_matrix (start_linux_detached; that run holds no tick and plans nothing) and a later tick's report
+# reads its result artifact by name (linux_detached_results), so no result depends on a dispatch that can be replaced.
+LINUX_DETACH_OVER_MINUTES = 90
+LINUX_DETACHED_ARTIFACT = "perf-cron-linux-detached"
+
+
+def linux_detaches(part):
+    """Whether a Linux part the runner takes runs in its own run instead of the tick's linux job (pure)."""
+    return linux_job_minutes(part) > LINUX_DETACH_OVER_MINUTES
+
+
+def linux_detached_artifact(sha, part):
+    """The artifact a detached Linux part's run uploads (pure; the workflow's linux job builds the same name): it
+    carries no run id, so a later tick finds it."""
+    return f"{LINUX_DETACHED_ARTIFACT}-{sha}-{part}"
+
+
+def linux_detached_parts(cur):
+    """The Linux parts of the measurement that wait for a run of their own (pure)."""
+    held = cur.get("linux_detached") if isinstance(cur, dict) else None
+    return sorted(p for p, e in held.items() if isinstance(e, dict)) if isinstance(held, dict) else []
+
+
+def linux_detach(cur, runners, t):
+    """Split the plan's runner parts (pure but for CUR): (the tick's linux matrix, the parts that go to a run of their
+    own). The latter are kept in cur['linux_detached'] with when they were picked; the report job starts their runs."""
+    out = [p for p in runners if linux_detaches(p)]
+    for part in out:
+        cur.setdefault("linux_detached", {})[part] = {"asked_at": iso(t)}
+    return [p for p in runners if p not in out], out
+
+
+def start_linux_detached(repo, sha, part, runner):
+    """Start this workflow for one Linux part at SHA on RUNNER, outside the tick (the report job: actions: write)."""
+    gh_request(f"/repos/{repo}/actions/workflows/{os.path.basename(STATE_WORKFLOW)}/dispatches", "POST",
+               {"ref": STATE_BRANCH, "inputs": {"linux_matrix": linux_matrix([part]), "linux_sha": sha,
+                                                "linux_runner": runner}})
+
+
+def fetch_linux_detached(repo, sha, part, since, out_dir):
+    """Download the result a detached Linux part's run uploaded after SINCE into OUT_DIR; True when there is one. Only
+    an artifact of this workflow on the measured branch counts (untrusted_state_artifact), newest first."""
+    env_id = os.environ.get("GITHUB_REPOSITORY_ID", "")
+    repo_id = int(env_id) if env_id.isdigit() and os.environ.get("GITHUB_REPOSITORY") == repo \
+        else gh_request(f"/repos/{repo}").get("id")
+    runs = {}
+
+    def run_of(run_id):
+        if run_id not in runs:
+            try:
+                runs[run_id] = gh_request(f"/repos/{repo}/actions/runs/{int(run_id)}")
+            except (TypeError, ValueError, urllib.error.HTTPError):
+                runs[run_id] = None
+        return runs[run_id]
+    name = linux_detached_artifact(sha, part)
+    found = gh_request(f"/repos/{repo}/actions/artifacts?name={name}&per_page=20").get("artifacts", [])
+    for a in sorted(found, key=lambda a: a.get("created_at") or "", reverse=True):
+        made = parse_started(a.get("created_at"))
+        if a.get("expired") or a.get("name") != name or not made or (since and made < since):
+            continue
+        why = untrusted_state_artifact(a, repo_id, run_of)
+        if why:
+            print(f"perf-cron: Linux part {part}: artifact {a.get('id')} skipped: {why}")
+            continue
+        os.makedirs(out_dir, exist_ok=True)
+        zipfile.ZipFile(io.BytesIO(download_redirected(a["archive_download_url"]))).extractall(out_dir)
+        print(f"perf-cron: Linux part {part}: the result of its own run {(a.get('workflow_run') or {}).get('id')} "
+              f"(artifact {a.get('id')}, {a.get('created_at')})")
+        return True
+    return False
+
+
+def linux_detached_results(repo, cur, runner, t, out_root, start=None, fetch=None):
+    """The report's side of the detached Linux parts (keeps cur['linux_detached']): starts the run of each part the
+    plan picked (run_at), reads the result of each started one, and gives up on one with no result
+    linux_answer_minutes after its start. Returns (specs, lost, changed): SPECS are report --result values of the
+    results read, LOST maps a part given up on to the failure to record (it names "runner left no result", so it runs
+    once more first, as a runner of the tick that left none), CHANGED says the state has to be saved. A refused call
+    (GitHub's rate limit, no token) leaves the part as it is for the next tick; a part that was never started within
+    its window goes back to the plan unrecorded."""
+    held = cur.get("linux_detached") if isinstance(cur, dict) and isinstance(cur.get("linux_detached"), dict) else {}
+    specs, lost, changed = [], {}, False
+    start, fetch = start or start_linux_detached, fetch or fetch_linux_detached
+    for part in sorted(held):
+        e = held[part]
+        if not isinstance(e, dict) or part not in PART_BY_NAME or part not in (cur.get("parts_todo") or []):
+            held.pop(part)  # stored by another route meanwhile, or not a part any more
+            changed = True
+            continue
+        asked, ran = parse_started(e.get("asked_at")), parse_started(e.get("run_at"))
+        try:
+            if not ran and runner and repo:
+                start(repo, cur["sha"], part, runner)
+                e["run_at"] = iso(t)
+                changed = True
+                print(f"perf-cron: Linux part {part}: started in a run of its own (cap {linux_job_minutes(part)} "
+                      "minutes; this tick does not wait for it)")
+                continue
+            if ran:
+                part_dir = os.path.join(out_root, part)
+                if fetch(repo, cur["sha"], part, ran, part_dir):
+                    specs.append(f"{part}={part_dir}")
+                    held.pop(part)
+                    changed = True
+                    continue
+        except (RateLimited, urllib.error.URLError, OSError, ValueError, KeyError, zipfile.BadZipFile) as error:
+            print(f"perf-cron: Linux part {part}: its own run was not {'read' if ran else 'started'} this tick "
+                  f"({type(error).__name__}: {error}); the next tick tries again")
+        since = ran or asked
+        if not since or (t - since).total_seconds() >= linux_answer_minutes(part) * 60:
+            held.pop(part)
+            changed = True
+            if ran:
+                part_dir = os.path.join(out_root, part)
+                specs.append(f"{part}={part_dir}")
+                lost[part] = {"state": "failed", "no_result": True, "tail": [
+                    f"perf cron: the {part} runner left no result (its own run, started {iso(ran)}, uploaded none "
+                    f"within {linux_answer_minutes(part)} minutes: a setup step failed, it hit its "
+                    f"{linux_job_minutes(part)}-minute timeout, it lost its runner or it never got one)"]}
+            else:
+                print(f"perf-cron: Linux part {part}: no run of its own was started in {linux_answer_minutes(part)} "
+                      "minutes; the plan picks it again")
+    if isinstance(cur, dict) and not held:
+        cur.pop("linux_detached", None)
+    return specs, lost, changed
+
+
 def linux_route(cur, part, t, controller, has_script):
     """Where this tick runs Linux part PART: 'request' (ask the build controller), 'wait' (a request is in its answer
     window: nothing else runs it) or 'runner' (the linux job). Keeps cur['linux_requests'][part]; record_part clears
@@ -6147,7 +6480,14 @@ def side_linux_pick(state, tip, t, controller, has_script, supported=None):
     if not (controller and has_script and tip and isinstance(cur, dict) and cur.get("kind") == "tip"
             and tip != cur.get("sha") and cur.get("parts_todo") and not cur.get("closed_at")):
         return ""
-    if any(p not in PART_BY_NAME or is_linux_part(p) for p in cur["parts_todo"]):
+    # A Linux part the measurement ran once and rerun_stale_linux put back (cur['linux_reruns']) only refreshes rows
+    # at the old commit; it holds no ask back. 2026-12-01: tip 1b98b229's web-ui rerun would have kept every goal part
+    # from the newer tip, as its 25 reruns did from 2026-11-30T22:29Z.
+    reran = cur.get("linux_reruns") if isinstance(cur.get("linux_reruns"), dict) else {}
+    ran = cur.get("parts") if isinstance(cur.get("parts"), dict) else {}
+    if any(p not in PART_BY_NAME or (is_linux_part(p) and not (p in reran and isinstance(ran.get(p), dict)
+                                                               and ran[p].get("state") not in (None, "yielded")))
+           for p in cur["parts_todo"]):
         return ""
     asks = state.get("side_asks") if isinstance(state.get("side_asks"), dict) else {}
     waiting = set()
@@ -6537,6 +6877,8 @@ def main(argv=None):
                    help="the linux matrix job's result (needs.linux.result): why a Linux part left no result.json")
     s.add_argument("--linux-download", default="",
                    help="the outcome of the report's download of the Linux parts' artifacts (not success: one attempt)")
+    s.add_argument("--linux-runner", default="",
+                   help="the plan's linux_runner: the label a Linux part's own run takes (start_linux_detached)")
     s.add_argument("--finish", action="store_true", help="finish a measurement whose parts all ran")
     s.add_argument("--issues", action="store_true", help="open, update or close the regression issue")
     s.add_argument("--output")

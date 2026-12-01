@@ -217,7 +217,28 @@ echo old > "$ir/$spec/acpmux-protocol.json"; echo old > "$ir/$spec/acpmux-abi.su
 cat > "$tmp/cargobin/cargo" <<'SH'
 #!/bin/sh
 printf '%s\n' "$PWD $ACPMUX_PROTOCOL_BLESS $*" > "$CARGO_ARGS"
+if [ -n "$BUILD_KILLED" ]; then
+  echo "error: could not compile \`acpmux\` (lib test)"
+  echo "Caused by: process didn't exit successfully: rustc (signal: 9, SIGKILL: kill)"
+  exit 101
+fi
+if [ -n "$BUILD_ERROR" ]; then
+  echo "error[E0425]: cannot find function \`unix_socket_path_fits\` in this scope"
+  echo "  --> crates/acpmux/src/lib.rs:1:1"
+  echo
+  echo "error: could not compile \`acpmux\` (lib test) due to 1 previous error"
+  exit 101
+fi
 echo new > crates/acpmux/spec/acpmux-protocol.json
+if [ -n "$SLOW_TERM_SAYS_COMPILE" ]; then
+  stopped() {
+    echo "error: could not compile \`acpmux\` (lib test)"
+    echo "Caused by: process did not exit successfully: rustc (signal: 15, SIGTERM: termination signal)"
+    exit 101
+  }
+  trap stopped TERM
+  sleep 60 & wait $!
+fi
 [ -z "$SLOW" ] || exec sleep 60
 if [ -n "$ABI_BREAK" ]; then
   echo "thread 'protocol::tests::protocol_abi_breaks_have_rules' panicked at crates/acpmux/src/protocol/tests.rs:266:5:"
@@ -232,6 +253,16 @@ CARGO_ARGS="$tmp/cargo-args" PATH="$tmp/cargobin:$PATH" bash "$FIX" --no-fmt "$i
 ABI_BREAK=1 CARGO_ARGS="$tmp/cargo-args" PATH="$tmp/cargobin:$PATH" bash "$FIX" --no-fmt --acpmux-ir "$ir" > "$tmp/out" 2>&1 || fail "the fixer must succeed when the bless fails"
 [[ -z "$(git -C "$ir" status --porcelain)" ]] || fail "an uncovered ABI break must leave both files as they were"
 grep -q '^left: acpmux protocol tests fail with ACPMUX_PROTOCOL_BLESS=1 .*panicked at' "$tmp/out" || fail "an uncovered ABI break must be reported"
+# A lib test that never built is not an ABI break (run 46301641807: a killed rustc on a runner that lost GitHub
+# read as one): the report names the build, and rustc's errors reach the log.
+BUILD_KILLED=1 CARGO_ARGS="$tmp/cargo-args" PATH="$tmp/cargobin:$PATH" bash "$FIX" --no-fmt --acpmux-ir "$ir" > "$tmp/out" 2>&1 || fail "the fixer must succeed when the lib test build is killed"
+[[ -z "$(git -C "$ir" status --porcelain)" ]] || fail "a killed build must leave both files as they were"
+grep -q '^left: acpmux lib test build stopped with no compile error.*SIGKILL' "$tmp/out" || fail "a killed build must be reported as one: $(cat "$tmp/out")"
+! grep -q 'ABI break' "$tmp/out" || fail "a killed build must not be reported as an ABI break"
+BUILD_ERROR=1 CARGO_ARGS="$tmp/cargo-args" PATH="$tmp/cargobin:$PATH" bash "$FIX" --no-fmt --acpmux-ir "$ir" > "$tmp/out" 2>&1 || fail "the fixer must succeed when the lib test does not build"
+grep -q '^left: acpmux lib test does not build.*E0425' "$tmp/out" || fail "a compile error must be reported as one: $(cat "$tmp/out")"
+grep -q -- '--> crates/acpmux/src/lib.rs:1:1' "$tmp/out" || fail "the compile error's text must reach the log"
+! grep -q 'ABI break' "$tmp/out" || fail "a compile error must not be reported as an ABI break"
 # A cold bless past CMUX_BASE_AUTOFIX_CARGO_STEP_BUDGET_S is stopped and left like a failed one (run 46301641807: 32
 # minutes compiling acpmux's tests on a JIT runner).
 start=$(date +%s)
@@ -239,6 +270,13 @@ SLOW=1 CMUX_BASE_AUTOFIX_CARGO_STEP_BUDGET_S=2 CARGO_ARGS="$tmp/cargo-args" PATH
 (( $(date +%s) - start < 20 )) || fail "a bless past its budget must be stopped"
 [[ -z "$(git -C "$ir" status --porcelain)" ]] || fail "a bless past its budget must leave both files as they were"
 grep -q '^left: acpmux protocol tests fail with ACPMUX_PROTOCOL_BLESS=1 .*ran past its 2s budget' "$tmp/out" || fail "a bless past its budget must be reported: $(cat "$tmp/out")"
+# A budget kill whose cargo also says "could not compile" (rustc stopped by the timeout's TERM) is the budget,
+# not a killed runner.
+start=$(date +%s)
+SLOW=1 SLOW_TERM_SAYS_COMPILE=1 CMUX_BASE_AUTOFIX_CARGO_STEP_BUDGET_S=2 CARGO_ARGS="$tmp/cargo-args" PATH="$tmp/cargobin:$PATH" bash "$FIX" --no-fmt --acpmux-ir "$ir" > "$tmp/out" 2>&1 || fail "the fixer must succeed when a budget kill stops rustc"
+(( $(date +%s) - start < 20 )) || fail "a bless past its budget must be stopped"
+grep -q '^left: acpmux protocol tests fail with ACPMUX_PROTOCOL_BLESS=1 .*ran past its 2s budget' "$tmp/out" || fail "a budget kill that stops rustc must be reported as the budget: $(cat "$tmp/out")"
+! grep -q 'stopped with no compile error' "$tmp/out" || fail "a budget kill must not read as a killed runner"
 CARGO_ARGS="$tmp/cargo-args" PATH="$tmp/cargobin:$PATH" bash "$FIX" --no-fmt --acpmux-ir "$ir" > "$tmp/out" 2>&1 || fail "the fixer must succeed blessing the IR"
 grep -qx "$ir/cmux-tui 1 test --locked -p acpmux --lib -- protocol::" "$tmp/cargo-args" || fail "the bless must be acpmux's protocol tests in cmux-tui: $(cat "$tmp/cargo-args")"
 for f in acpmux-protocol.json acpmux-abi.surface.json; do
@@ -384,4 +422,45 @@ ABI_REQUIRE_LOCK=1 CARGO_ARGS="$tmp/abi-args" PATH="$tmp/abibin:$PATH" \
   || fail "combined lock and daemon repair failed"
 [[ "$(cat "$abi/$surface")" == new ]] || fail "daemon refresh ran before lock repair"
 grep -q "^fixed: refreshed $surface" "$tmp/out" || fail "combined daemon repair was not reported"
+# --cargo-only: the cargo repairs alone, for the base autofix workflow's cargo-repairs job on a warm pool target (the
+# autofix job's one-shot VM built the acpmux bless cold past its 900 s budget); --no-api-compat: the autofix job after
+# that job's patch, where --sdk still makes the bindings. base-autofix-cargo-repairs.test.sh tests the hand-off.
+ir="$tmp/cargo-only"
+mkdir -p "$ir/$spec" "$ir/cmux-tui/crates/cmux-api-compat" "$ir/cmux-tui/spec" "$tmp/cobin"
+printf '[package]\nname = "acpmux"\n' > "$ir/cmux-tui/crates/acpmux/Cargo.toml"
+printf '[package]\nname = "cmux-api-compat"\n' > "$ir/cmux-tui/crates/cmux-api-compat/Cargo.toml"
+echo old > "$ir/$spec/acpmux-protocol.json"; echo old > "$ir/$spec/acpmux-abi.surface.json"
+echo old > "$ir/cmux-tui/spec/api-compat.surface.json"
+cat > "$tmp/cobin/cargo" <<'SH'
+#!/bin/sh
+printf '%s\n' "$*" >> "$CARGO_ARGS"
+case "$*" in
+  *acpmux*) echo new > crates/acpmux/spec/acpmux-protocol.json; echo new > crates/acpmux/spec/acpmux-abi.surface.json ;;
+  *api-compat-check*) echo new > spec/api-compat.surface.json ;;
+esac
+SH
+chmod +x "$tmp/cobin/cargo"
+# A stand-in tree-inputs check: --cargo-only must not make the reports every run makes.
+mkdir -p "$tmp/cofix/scripts/cmux-next" "$tmp/cofix/scripts/ci"
+cp "$FIX" "$tmp/cofix/scripts/cmux-next/base-autofix.sh"
+: > "$tmp/cofix/scripts/cmux-next/base-autofix-frozen.txt"
+printf 'import sys\nprint("blob cmux-tui/missing.txt", file=sys.stderr)\n' > "$tmp/cofix/scripts/ci/check_cmux_tui_tree_inputs.py"
+git -C "$ir" init -q && git -C "$ir" add -A && git -C "$ir" -c user.name=t -c user.email=t@t commit -qm fixture
+CARGO_ARGS="$tmp/co-args" PATH="$tmp/cobin:$PATH" bash "$tmp/cofix/scripts/cmux-next/base-autofix.sh" \
+  --cargo-only --no-fmt --api-compat --acpmux-ir "$ir" > "$tmp/out" 2>&1 || fail "--cargo-only failed"
+grep -qx "fixed: blessed $spec/acpmux-protocol.json" "$tmp/out" || fail "--cargo-only did not bless the acpmux IR"
+grep -qx "fixed: refreshed cmux-tui/spec/api-compat.surface.json" "$tmp/out" || fail "--cargo-only --api-compat did not refresh the daemon ABI surface"
+grep -q "tree input" "$tmp/out" && fail "--cargo-only made the tree-inputs report"
+git -C "$ir" checkout -q -- .
+rm -f "$tmp/co-args"
+# The autofix job after the patch: --sdk regenerates the bindings, --no-api-compat leaves the surface to the patch.
+CARGO_ARGS="$tmp/co-args" PATH="$tmp/cobin:$PATH" bash "$tmp/cofix/scripts/cmux-next/base-autofix.sh" \
+  --no-fmt --sdk --no-api-compat "$ir" > "$tmp/out" 2>&1 || fail "--sdk --no-api-compat failed"
+[[ ! -e "$tmp/co-args" ]] || fail "--no-api-compat still ran cargo: $(cat "$tmp/co-args")"
+grep -q "tree input blob cmux-tui/missing.txt" "$tmp/out" || fail "a full run lost the tree-inputs report"
+# --sdk alone still refreshes the surface (the fallback when the cargo-repairs job did not run).
+CARGO_ARGS="$tmp/co-args" PATH="$tmp/cobin:$PATH" bash "$tmp/cofix/scripts/cmux-next/base-autofix.sh" \
+  --no-fmt --sdk "$ir" > "$tmp/out" 2>&1 || fail "--sdk failed"
+grep -q api-compat-check "$tmp/co-args" || fail "--sdk no longer refreshes the daemon ABI surface"
+
 echo "base autofix: ok"

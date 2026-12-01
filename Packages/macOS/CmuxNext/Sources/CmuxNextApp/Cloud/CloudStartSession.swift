@@ -35,7 +35,7 @@ struct CloudStartSession {
 
     static func bind(into registry: ActionRegistry, context: AppActionContext, reason: @escaping @MainActor () -> String?) {
         let services = context.services
-        CloudHandlers.bind(action, registry, reason: reason) { invocation in
+        CloudHandlers.bind(action, registry, context, reason: reason) { invocation in
             var request = try Self.request(invocation)
             let start = CloudStartSession(services: services), runs = services.cloud.startSessionRuns
             // An agent's or the CLI's chat on a machine whose computer the person holds waits until they give it back.
@@ -71,7 +71,7 @@ struct CloudStartSession {
         let services = context.services, start = CloudStartSession(services: services), runs = services.cloud.startSessionRuns
         guard request.machineID != nil || request.name != nil || request.agent == "claude" else { throw ActionFailure(message: CloudStartSessionStrings.needsMachine(agent: request.agent)) }
         let shown = request.machineID.flatMap { services.machines.session($0)?.machine.title }
-        if let id = request.machineID, shown == nil { throw ActionFailure(message: CloudStartSessionStrings.noSuchMachine(id: id, agent: request.agent)) }
+        if let id = request.machineID, shown == nil { throw services.cloud.confirm.missed(id, ActionFailure(message: CloudStartSessionStrings.noSuchMachine(id: id, agent: request.agent), isNotFound: true)) }
         let named = shown ?? request.name ?? "Cloud"
         let asked = request.asked(machine: named)
         // As the person's Start would: the person delegated agents' starts (only they set it).
@@ -205,7 +205,7 @@ struct CloudStartSession {
         let gateway = services.cloud.gateway.onlineBeside(within: .seconds(10)) { [setup = services.cloud.setup, agent = request.agent, model = request.model] in await setup.choose(harness: agent, model: model, account: nil) } // No login step: only the first turn needs this Mac's gateway, so it comes up beside the steps; a chat its connection, the organization's key or another gateway of the person's serves waits for none (PersonalGateway.servedElsewhere)
         let (session, made) = try await machine(request, invocation, account: account, byPerson: byPerson, capCard: capCard, askedBy: askedBy)
         steps.done("machine") // the list read and the take, or the create's answer
-        return try await releasing(made: made, name: session.machine.title, id: session.machineID, account: account, delete: { [services] in try await services.cloud.deleteMachine(session.machineID) }) {
+        return try await releasing(made: made, name: session.machine.title, id: session.machineID, account: account, facts: { [services] in await CloudMachineRoute(api: services.cloud.machineAPI, machineID: session.machineID).facts() }, delete: { [services] in try await services.cloud.deleteMachine(session.machineID) }) {
             try await started(on: session, made: made, request, invocation, context, account: account, byPerson: byPerson, revealing: revealing, steps: steps, gateway: gateway)
         }
     }
@@ -232,7 +232,7 @@ struct CloudStartSession {
                 steps.done("connect")
                 try still(name)
             },
-            prepare: { [services] _ in await services.cloud.restartWithApprovalsIfIdle(session, made ? .daemonSaidSafe : .checkStatus, proceed: { account == services.cloud.account }) } // read once: the early answer stands
+            prepare: { [services] _ in async let carry: Void = { _ = await services.cloud.machineAPI.carryGitHubLogin(id, if: CloudNewWorkspaceSetting.useMyGitHubLogin(services.settings), policyOff: CloudNewWorkspaceSetting.useMyGitHubLoginPolicyOff(services.settings)) }(); let ready = await services.cloud.restartWithApprovalsIfIdle(session, made ? .daemonSaidSafe : .checkStatus, proceed: { account == services.cloud.account }); await carry; return ready } // read once: the early answer stands; GitHub login carries beside approvals
         ) { () async throws -> ((chat: String, trusted: Bool)?, OpenedChat?, CloudSetup.Choice, String?) in
             let (choice, refusal) = await request.launchReadiness(setup: setup, machine: id, ahead: ahead)
             if choice == .localOnly { throw ActionFailure(message: AgentPaneCloudStart.localOnlyMessage) }
@@ -280,7 +280,7 @@ struct CloudStartSession {
                     ? credentials.launchCredentialOrMachineRoute(for: choice, harness: agent, model: model)
                     : credentials.launchCredential(chat: opened.key, machine: id, harness: agent, model: model))
                 guard account == services.cloud.account else { throw CancellationError() }
-                return credential.map { .init(env: $0.env, endpoint: $0.endpoint, harness: $0.harness, model: $0.model ?? model) }
+                return credential.map { .init(env: $0.env, endpoint: $0.endpoint, harness: $0.harness, model: $0.model ?? model, connection: credentials.credentialBinding($0) ?? $0.connectionID) }
             }) { logger.info("cloud start-session prewarm: \($0, privacy: .public)") }
             // The start reads the tab as the machine's tree lists it (`tabKey` is the store's id); a slow link lists it late, so 60 s, not 10 (a working start failed "not connected").
             let listed = await CloudWait.holds(within: .seconds(60)) { [services] in services.locateTab(tabKey, onMachine: id) != nil }
@@ -329,8 +329,8 @@ struct CloudStartSession {
     /// It runs beside the keyed restart of the machine's acpmux (``started(on:made:_:_:_:account:byPerson:revealing:steps:gateway:)``): it touches cmux-tui alone.
     private func openChat(on session: CloudMachineSession, _ request: Request, account: [String?], byPerson: Bool, cwd: String?, chatKey: String) async throws -> OpenedChat {
         let name = session.machine.title, id = session.machineID, agent = request.agent, daemon = session.daemon
-        do {
-            let made = try await CloudWait.relinkedOnce(epoch: { session.daemon.store.connectionEpoch }, held: session.linkHeld, relink: { guard (try? await connected(session, request, account: account, byPerson: byPerson)) != nil else { return false }; return await CloudMachineWorkspace.live(session.daemon.store, within: Self.connectWait) }) { [services] in
+        do { // dropped: opt-in (CloudWait.startOpenDropped), the keyed acpmux restart beside this open ending its request first
+            let made = try await CloudWait.relinkedOnce(epoch: { session.daemon.store.connectionEpoch }, held: session.linkHeld, dropped: CloudWait.startOpenDropped(), relink: { guard (try? await connected(session, request, account: account, byPerson: byPerson)) != nil else { return false }; return await CloudMachineWorkspace.live(session.daemon.store, within: Self.connectWait) }) { [services] in
                 try Self.check(account, now: services.cloud.account, request.asked(machine: name)); let open = { (workspace: WorkspaceHandle) in try await services.agentTabs.openFirstPage(workspace: workspace, cwd: cwd, on: daemon, source: AgentPaneSeedSource(AgentPaneSeed(cwd: cwd)), mutationID: chatKey) }
                 return try await CloudMachineWorkspace.chatTab(tabKey: chatKey, in: daemon.store, notConnected: ActionFailure(message: CloudStartSessionStrings.notConnected(name, id: id, agent: agent)), anchor: { await CloudHandlers.mirroredAnchor(id: $0, on: session) }, open: open) { key in
                     _ = try await services.machines.local.connection?.pinWorkspaceBeforeCreate(session: daemon.store.registryID, key: key, to: services.machines.local.store.profile(services.windows.active?.state.profileID ?? .defaultProfile)?.id) // listed in the active window's profile
@@ -406,18 +406,17 @@ struct CloudStartSession {
         }
     }
 
-    /// `body`, the start past its machine. A failure that strands the start (``CloudMoveCLI/StartChatPlan/strands(_:)``) on a
-    /// machine this run made (`made`), in the account that asked, deletes that machine; a delete that fails says how to.
-    func releasing<T>(made: Bool, name: String, id: String, account: [String?], delete: () async throws -> Void, _ body: () async throws -> T) async throws -> T {
+    /// `body`, the start past its machine. A failure that strands the start (``CloudMoveCLI/StartChatPlan/strands(_:)``) on a machine this run made (`made`), in the account that asked,
+    /// reads that machine's `facts` (bounded, ``CloudMachineRoute/facts()``) into the failure's details, then deletes it; a delete that fails says how to (cmuxterm-hq run 46263726369).
+    func releasing<T>(made: Bool, name: String, id: String, account: [String?], facts: () async -> [String: String], delete: () async throws -> Void, _ body: () async throws -> T) async throws -> T {
         do {
             return try await body()
         } catch let ended {
             guard made, CloudMoveCLI.StartChatPlan.strands(ended), account == services.cloud.account else { throw ended }
-            do { try await delete() } catch {
-                let kept = CloudStartSessionStrings.newMachineKept(name, id: id), failure = ended as? ActionFailure
-                throw ActionFailure(message: (failure?.message ?? CloudStrings.errorText(ended)) + " " + kept, isNotFound: failure?.isNotFound ?? false, isQuiet: failure?.isQuiet ?? false)
-            }
-            throw (ended as? ActionFailure).flatMap { f in CloudStartSessionStrings.newMachineDeleted(name, id: id, after: f.message).map { ActionFailure(message: $0, isNotFound: f.isNotFound, isQuiet: f.isQuiet) as Error } } ?? ended
+            let failure = ActionFailure.of(ended, adding: await facts(), text: CloudStrings.errorText) // before the delete, which runs whatever facts() answered
+            do { try await delete() } catch { throw failure.with(message: failure.message + " " + CloudStartSessionStrings.newMachineKept(name, id: id)) }
+            guard ended is ActionFailure else { throw ended } // another error keeps its own type
+            throw failure.with(message: CloudStartSessionStrings.newMachineDeleted(name, id: id, after: failure.message) ?? failure.message)
         }
     }
 
@@ -433,7 +432,7 @@ struct CloudStartSession {
             if !cloud.hasLoadedCurrentMachines { await cloud.refresh() }
             try Self.checked(account, now: cloud.account, request.asked(machine: id))
             guard cloud.hasLoadedCurrentMachines else { throw ActionFailure(message: CloudStartSessionStrings.targetUnread(request.asked(machine: id))) }
-            guard cloud.listedMachineIDs.contains(id), let session = machines.session(id) else { throw ActionFailure(message: CloudStartSessionStrings.noSuchMachine(id: id, agent: request.agent)) }
+            guard let session = try await cloud.confirm.session(id, listed: true, unread: { ActionFailure(message: $0) }) else { throw ActionFailure(message: CloudStartSessionStrings.noSuchMachine(id: id, agent: request.agent)) }
             return (session, false)
         }
         let name = request.destinationName

@@ -136,10 +136,7 @@ final class MachineRegistry {
     /// from the app's own tree still read as limited).
     func compatibility(of daemon: DaemonService) -> DaemonCompatibility? {
         guard !daemon.isLocal else { return daemon.compatibility }
-        var notNeeded = Set(DaemonCapability.homeOnly)
-        notNeeded.insert(DaemonCapability.terminalReaperActive.rawValue)
-        if local.supports(DaemonCapability.profiles.rawValue) { notNeeded.formUnion(DaemonCapability.personalOnHome) }
-        return daemon.compatibility(notNeeded: notNeeded)
+        return daemon.compatibility(notNeeded: DaemonService.remoteNotNeeded(personalOnHome: local.supports(DaemonCapability.profiles.rawValue))) // memoized per handshake
     }
 
     /// The daemon serving session `sessionID` (its `registry_id` UUID), on
@@ -148,7 +145,7 @@ final class MachineRegistry {
     /// session id stays the same.
     func daemon(session sessionID: String) -> DaemonService? {
         let wanted = sessionID.lowercased()
-        return daemons.first { $0.identity?.sessionID == wanted }
+        return local.identity?.sessionID == wanted ? local : firstRemote { $0.identity?.sessionID == wanted } // no `daemons` array
     }
 
     /// The daemon whose tree holds workspace `id` (`WorkspaceModel.id`).
@@ -156,10 +153,10 @@ final class MachineRegistry {
     /// The daemon whose tree holds `workspace`, by identity: it reads no workspace list (F6).
     func daemon(holding w: WorkspaceModel) -> DaemonService? { local.store.holds(w) ? local : firstRemote { $0.store.holds(w) } }
 
-    /// O(1) per daemon (`DaemonStore.workspace(id:)`).
+    /// O(1) per daemon (`DaemonStore.workspace(id:)`); a remote's builds no `remoteDaemons` array (field hang b3297c7c65).
     func workspace(id: String) -> (WorkspaceModel, DaemonService)? {
         if let workspace = local.store.workspace(id: id) { return (workspace, local) } // no daemon list for the common case
-        return remoteDaemons.lazy.compactMap { daemon in daemon.store.workspace(id: id).map { ($0, daemon) } }.first
+        return firstRemote { $0.store.workspace(id: id) != nil }.flatMap { daemon in daemon.store.workspace(id: id).map { ($0, daemon) } }
     }
 
     /// The daemon holding pane `pane` (by identity): this Mac's by one index lookup, else a remote's (``firstRemote(where:)``).

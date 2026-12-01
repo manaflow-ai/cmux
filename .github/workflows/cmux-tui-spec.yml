@@ -109,6 +109,11 @@ on:
       - "webviews/src/agent-session/acpmux/rows/parity/**"
       - "webviews/test/fixtures/adopted-codex-turn.events.json"
       - "workers/cmux-vm/cli/crates/cmux-vm-codegen/src/normalize.rs"
+      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
+      - "scripts/ci/machine-channel-warm-target.sh"
+      - "scripts/ci/prefetch-sparse-checkout.sh"
+      - "scripts/ci/toolchain-r2.sh"
+      - "scripts/cmux-next/gen-phone-lane-fields.py"
   # Every pull request (no paths): feat-cmux-next requires `clippy (changed cmux-tui
   # packages)`, and a required check must report. The `changes` job below says whether
   # the change touches a `push` path above; when it touches none, every job is skipped,
@@ -140,6 +145,7 @@ on:
       - "docs/mdm/managed-preferences.md"
       - "webviews/bun.lock"
       - "webviews/package.json"
+      - ".github/actions/mirror-checkout/**"
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, labeled]
   workflow_call:
@@ -199,8 +205,8 @@ env:
   # Warnings never fail a pull request's compile (Leo, 2026-11-19); pushes, dispatches, nightly and release
   # keep them errors. scripts/ci/warnings_policy.py.
   CI_WARNINGS: ${{ github.event_name == 'pull_request' && 'soft' || 'deny' }}
-  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   # The router (cmux-tui-spec-changed.py): on a pull request, whether its change touches
@@ -2103,7 +2109,9 @@ jobs:
         run: |
           s="$GITHUB_WORKSPACE/scripts/ci/cargo-mem-jobs.sh"
           [[ -z "${CARGO_BUILD_JOBS:-}" && -f "$s" ]] || exit 0
-          jobs="$(bash "$s" 2>/dev/null || true)"
+          # clippy-driver on acpmux --all-targets peaks at 9.2 GiB by itself (-j1, /usr/bin/time -v, 2026-11-29, head and
+          # base alike), so 6 GiB a job let -j4 in a 24 GiB slot SIGKILL it (cmux#68110, jobs 141468705714 and its rerun).
+          jobs="$(bash "$s" --gib-per-job "${CLIPPY_GIB_PER_JOB:-10}" 2>/dev/null || true)"
           [[ -z "$jobs" ]] || { echo "CARGO_BUILD_JOBS=$jobs" >> "$GITHUB_ENV"; echo "CARGO_BUILD_JOBS=$jobs"; }
 
       # Warm start (projected fleet checkouts; Leo, 2026-11-17: "what if we were able to adopt
@@ -2319,7 +2327,23 @@ jobs:
           CLIPPY_SEED_DIR: ${{ steps.clippy-seed.outputs.dir }}
         run: |
           if [[ -n "$CLIPPY_SEED_DIR" ]]; then export CARGO_TARGET_DIR="$CLIPPY_SEED_DIR" CARGO_INCREMENTAL=0; fi
-          python3 "$RUNNER_TEMP/cmux-tui-clippy-changed.py" --repo "$GITHUB_WORKSPACE" --base "$BASE_SHA" ${AUTOFIXED_OK:+--autofixed-ok "$AUTOFIXED_OK"}
+          # Parallel first, serial only after a kill (cmux-next-fast-gates.yml's compile does the same). At -j2 under the
+          # 10 GiB-a-job cap the kernel still SIGKILLed clippy-driver on `acpmux (lib test)` (post-merge run 46553659118,
+          # job 142323784634, 01Z 2026-12-01), a red with no lint or compile error. After "the compiler was killed" the
+          # same command runs again at -j1, where cargo finds every unit the first pass finished fresh. No step bound
+          # here: both passes share the job's CLIPPY_JOB_MINUTES.
+          set +e
+          export CMUX_CLIPPY_SEED_MARKER_KEEP=1
+          log="$RUNNER_TEMP/cmux-tui-clippy.log"
+          python3 "$RUNNER_TEMP/cmux-tui-clippy-changed.py" --repo "$GITHUB_WORKSPACE" --base "$BASE_SHA" ${AUTOFIXED_OK:+--autofixed-ok "$AUTOFIXED_OK"} 2>&1 | tee "$log"; rc=${PIPESTATUS[0]}
+          if [[ $rc -ne 0 && "${CARGO_BUILD_JOBS:-0}" != 1 ]] && grep -q "the compiler was killed" "$log"; then
+            echo "::notice title=cmux-tui clippy::a clippy-driver was killed at -j${CARGO_BUILD_JOBS:-cores} (memory); running the rest at -j1"
+            echo "- cmux-tui clippy: a clippy-driver was killed at -j${CARGO_BUILD_JOBS:-cores}; the rest ran at -j1" >> "$GITHUB_STEP_SUMMARY"
+            rm -f -- "$CMUX_CLIPPY_BASE_RED_FILE"
+            CARGO_BUILD_JOBS=1 python3 "$RUNNER_TEMP/cmux-tui-clippy-changed.py" --repo "$GITHUB_WORKSPACE" --base "$BASE_SHA" ${AUTOFIXED_OK:+--autofixed-ok "$AUTOFIXED_OK"}; rc=$?
+          fi
+          if [[ -n "$CLIPPY_SEED_DIR" ]]; then rm -f -- "$CLIPPY_SEED_DIR/.cmux-clippy-workspace-seed"; fi
+          exit $rc
 
       # A red clippy step is a compile red or a killed compiler (lints never fail it), so the check is already red.
       # The ratchet and the frame work contracts below then build the same packages again for no verdict: in 16
@@ -2373,7 +2397,7 @@ jobs:
           name: panic-clippy-pr-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/panic-clippy.jsonl
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       # The runtime half of the ratchet above: each registered rail draws at 100 and 10,000
       # items and its per-frame work (walked, cloned, built) stays flat in N, or keeps a baseline

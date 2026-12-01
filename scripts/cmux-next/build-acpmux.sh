@@ -283,6 +283,30 @@ echo "==> ensuring Rust targets ${rust_targets[*]} for the cmux-tui toolchain"
 source "$repo_root/scripts/lib/rust-targets.sh"
 (cd "$source_root/cmux-tui" && ensure_rust_targets "${rust_targets[@]}")
 
+# acpmux links cmux-tui-core, whose ghostty-vt-sys build script compiles libghostty-vt from the
+# ghostty-next submodule with ghostty-next's Zig (0.17, not a Mac's default 0.16). A job that
+# reaches this Cargo build without them, the NEXT DEV app compile among them (it checks out no
+# submodules and installs only the app's Zig), otherwise panics in that build script ("missing
+# build.zig"): NEXT DEV daily runs 46326627258 and 46325925345 (2026-11-30), on a fallback
+# cmux-tui tree whose acpmux is another commit's and so is built here (#68808). Nightly installs
+# both itself first.
+if [[ -z "${CMUX_GHOSTTY_SRC:-}" && ! -f "$source_root/ghostty-next/build.zig" ]]; then
+  echo "==> initializing the ghostty-next submodule (libghostty-vt for acpmux)"
+  (cd "$source_root" && bash scripts/ci/init-submodule.sh ghostty-next)
+fi
+if [[ -z "${ZIG:-}" && -n "${CMUX_VT_ZIG:-}" ]]; then
+  export ZIG="$CMUX_VT_ZIG"
+elif [[ -z "${ZIG:-}" && "${GITHUB_ACTIONS:-}" == true ]]; then
+  vt_zig_env="$(mktemp)"
+  (cd "$source_root" && GITHUB_ENV="$vt_zig_env" GITHUB_PATH="" GHOSTTY_ZIG_SOURCE=ghostty-next \
+    ZIG_FORCE_LOCAL_INSTALL=1 ZIG_PUBLISH_ENV=CMUX_VT_ZIG ./scripts/install-zig-ci.sh) >&2
+  ZIG="$(sed -n 's/^CMUX_VT_ZIG=//p' "$vt_zig_env" | tail -1)"
+  rm -f "$vt_zig_env"
+  [[ -x "$ZIG" ]] || { echo "error: no ghostty-next Zig for libghostty-vt" >&2; exit 1; }
+  export ZIG
+fi
+[[ -n "${ZIG:-}" ]] && echo "==> libghostty-vt zig: $ZIG ($("$ZIG" version 2>/dev/null || echo unknown))"
+
 # A persistent target dir in the tree's own (ignored) cmux-tui/target: the
 # next commit of a warm tree or fleet slot compiles incrementally instead of
 # all 200+ crates (cx-t3e5). Cargo locks it against concurrent builds.

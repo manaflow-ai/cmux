@@ -753,7 +753,7 @@ impl LayoutState {
 
     fn ensure_fresh(&self, ids: &[u64]) -> Result<(), Reject> {
         for (index, id) in ids.iter().enumerate() {
-            if self.id_in_use(*id) || ids[..index].contains(id) {
+            if self.id_in_use(*id) || ids.get(..index).is_some_and(|before| before.contains(id)) {
                 return Err(Reject::IdInUse(*id));
             }
         }
@@ -786,7 +786,8 @@ fn apply_kind(
         LayoutOpKind::MoveTabToSplit { tab, pane, edge, new_pane, respawn } => {
             let source = state.pane_of(*tab).ok_or(Reject::UnknownTab(*tab))?;
             let slot = state.require_pane(*pane)?;
-            let only = source == *pane && state.panes[&source].len() == 1;
+            let only =
+                source == *pane && state.panes.get(&source).is_some_and(|tabs| tabs.len() == 1);
             match respawn {
                 None if only => return Err(Reject::OnlyTabSplitOutOfOwnPane),
                 None => state.ensure_fresh(&[*new_pane])?,
@@ -826,7 +827,7 @@ fn apply_kind(
             }
             let source = state.pane_of(*tab).ok_or(Reject::UnknownTab(*tab))?;
             let slot = state.require_pane(*anchor)?;
-            if source == *anchor && state.panes[&source].len() == 1 {
+            if source == *anchor && state.panes.get(&source).is_some_and(|tabs| tabs.len() == 1) {
                 return Err(Reject::OnlyTabSplitOutOfOwnPane);
             }
             let screen = &state.workspaces[slot.workspace].screens[slot.screen];
@@ -900,7 +901,7 @@ fn apply_kind(
                             && state.slot(*pane).is_some_and(|slot| slot.workspace == target)
                     })
                     .ok_or(Reject::PaneNotInWorkspace { pane: *pane, workspace: *workspace })?;
-                let end = state.panes[&destination].len();
+                let end = state.panes.get(&destination).map_or(0, Vec::len);
                 state.move_tab(*tab, source, destination, end, events)?;
             } else {
                 state.ensure_fresh(&[*new_screen, *new_pane])?;
@@ -978,6 +979,9 @@ pub mod geometry;
 pub mod group_hover_summary;
 pub mod keep_awake;
 pub mod layout_state;
+pub mod layout_tree;
+#[cfg(test)]
+mod layout_tree_tests;
 pub mod new_placement;
 pub mod optimistic;
 pub mod pane_drop_zones;
@@ -994,6 +998,7 @@ pub mod sidebar_doc;
 pub mod sidebar_doc_target;
 pub mod sidebar_drag;
 pub mod sidebar_drag_geometry;
+pub mod sidebar_drag_look;
 pub mod sidebar_drop;
 pub mod sidebar_drop_geometry;
 pub mod sidebar_edits;
@@ -1005,9 +1010,12 @@ pub mod sidebar_launch_order;
 pub mod sidebar_layout;
 pub mod sidebar_layout_engine;
 pub mod sidebar_layout_fold;
+pub mod sidebar_layout_ops;
+pub mod sidebar_layout_pack;
 pub mod sidebar_layout_plan;
 pub mod sidebar_list_rules;
 pub mod sidebar_model;
+pub mod sidebar_model_selection;
 pub mod sidebar_pending_records;
 pub mod sidebar_rail_layout;
 pub mod sidebar_region_layout;
@@ -1019,6 +1027,7 @@ pub mod sidebar_sections;
 pub mod sidebar_session_tree;
 pub mod tab_drag_ghost;
 pub mod tab_drag_rules;
+pub mod window_membership;
 pub mod window_registry;
 pub mod window_registry_store;
 #[cfg(test)]
