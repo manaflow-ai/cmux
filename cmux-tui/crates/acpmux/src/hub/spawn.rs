@@ -521,10 +521,8 @@ impl Hub {
                     if crate::codex_signed_out::says_not_logged_in(program, &probe_env).await {
                         let host = crate::hand::pair::hostname();
                         tracing::warn!(session = %meta.id, %host, code = "codex.no_sign_in", "codex has no sign-in, key or provider on this machine");
-                        return Err(RpcError::invalid_params(crate::codex_signed_out::refusal(
-                            &host,
-                            &meta.harness,
-                        )));
+                        let on = (root.as_path(), home.as_path());
+                        return Err(crate::codex_signed_out::refused(&host, meta, on));
                     }
                 }
                 match crate::codex_cloud_auth::own_reason(
