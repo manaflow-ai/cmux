@@ -286,9 +286,10 @@ fn window_of(e: &Event) -> Option<&str> {
         | Event::Keys { window, .. }
         | Event::Scroll { window, .. }
         | Event::Drag { window, .. }
+        | Event::Move { window, .. }
         | Event::SetValue { window, .. }
         | Event::Action { window, .. } => Some(window),
-        Event::Launch(_) => None,
+        Event::Launch(_) | Event::AlertPress { .. } => None,
     }
 }
 
