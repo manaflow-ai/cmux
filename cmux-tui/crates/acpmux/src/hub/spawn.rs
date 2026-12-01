@@ -2,6 +2,9 @@
 //! spawns with: its profile, its preset's env, args and system prompt file.
 
 use super::*;
+use crate::claude_cloud_auth::cloud_without_route as no_route;
+
+mod legacy_harness_state;
 
 use crate::config::check_preset_args;
 use cmux_json::JsonSet as _;
@@ -29,129 +32,6 @@ fn require_launch_credential(
 ) -> Result<(), RpcError> {
     if meta.credential_withdrawn || (meta.credential_connection.is_some() && credential.is_none()) {
         return Err(super::credentials::credential_needed());
-    }
-    Ok(())
-}
-
-fn pi_session_for(root: &Path, agent_id: &str) -> std::io::Result<Option<PathBuf>> {
-    let Ok(entries) = std::fs::read_dir(root) else { return Ok(None) };
-    for entry in entries {
-        let entry = entry?;
-        let path = entry.path();
-        let meta = std::fs::symlink_metadata(&path)?;
-        if !meta.file_type().is_file() || path.extension().and_then(|e| e.to_str()) != Some("jsonl")
-        {
-            continue;
-        }
-        let bytes = std::fs::read(&path)?;
-        let first = bytes.splitn(2, |b| *b == 10).next().unwrap_or_default();
-        let Ok(header) = serde_json::from_slice::<Value>(first) else { continue };
-        if header.get("type").and_then(Value::as_str) == Some("session")
-            && header.get("id").and_then(Value::as_str) == Some(agent_id)
-            && header.get("cwd").and_then(Value::as_str).is_some()
-        {
-            return Ok(Some(path));
-        }
-    }
-    Ok(None)
-}
-
-fn copy_legacy_tree(src: &Path, dst: &Path) -> std::io::Result<()> {
-    let meta = std::fs::symlink_metadata(src)?;
-    if meta.file_type().is_symlink() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "legacy durable state is symlinked",
-        ));
-    }
-    if meta.file_type().is_dir() {
-        crate::home_fs::create_dirs(dst)?;
-        for entry in std::fs::read_dir(src)? {
-            let entry = entry?;
-            copy_legacy_tree(&entry.path(), &dst.join(entry.file_name()))?;
-        }
-        std::fs::File::open(dst)?.sync_all()?;
-    } else if meta.file_type().is_file() {
-        if std::fs::symlink_metadata(dst).is_ok() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::AlreadyExists,
-                "new durable state is occupied",
-            ));
-        }
-        crate::home_fs::copy(src, dst)?;
-        std::fs::File::open(dst)?.sync_all()?;
-    } else {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "legacy durable state is not a file or directory",
-        ));
-    }
-    Ok(())
-}
-
-fn copy_legacy_atomic(src: &Path, dst: &Path) -> std::io::Result<()> {
-    if std::fs::symlink_metadata(dst).is_ok() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::AlreadyExists,
-            "migration destination is occupied",
-        ));
-    }
-    let name = dst.file_name().and_then(|n| n.to_str()).unwrap_or("state");
-    let tmp = dst.with_file_name(format!(".{name}.migrating"));
-    if let Ok(meta) = std::fs::symlink_metadata(&tmp) {
-        if meta.file_type().is_dir() {
-            crate::home_fs::remove_dir_all(&tmp)?;
-        } else {
-            crate::home_fs::remove_file(&tmp)?;
-        }
-    }
-    copy_legacy_tree(src, &tmp)?;
-    if let Some(parent) = dst.parent() {
-        std::fs::File::open(parent)?.sync_all()?;
-    }
-    crate::home_fs::rename(&tmp, dst)?;
-    if let Some(parent) = dst.parent() {
-        std::fs::File::open(parent)?.sync_all()?;
-    }
-    Ok(())
-}
-
-fn migrate_legacy_harness_state(
-    new_root: &Path,
-    agent_id: &str,
-    home: &Path,
-) -> std::io::Result<()> {
-    let legacy_root = home.join(".cmux-harness").join("sessions");
-    let legacy_store = home.join(".cmux-harness").join("durable").join(agent_id);
-    if new_root == legacy_root {
-        return Ok(());
-    }
-    if pi_session_for(new_root, agent_id)?.is_none()
-        && let Some(old_pi) = pi_session_for(&legacy_root, agent_id)?
-    {
-        crate::home_fs::create_dirs(new_root)?;
-        let target = new_root.join(old_pi.file_name().ok_or_else(|| {
-            std::io::Error::new(std::io::ErrorKind::InvalidData, "legacy Pi filename missing")
-        })?);
-        copy_legacy_atomic(&old_pi, &target)?;
-    }
-    let new_store = new_root.join(agent_id);
-    if std::fs::symlink_metadata(&new_store).is_err()
-        && std::fs::symlink_metadata(&legacy_store).is_ok()
-    {
-        copy_legacy_atomic(&legacy_store, &new_store)?;
-    }
-    let legacy_events = home.join(".cmux-harness").join("events");
-    let new_events = new_root.parent().unwrap_or(new_root).join("events");
-    for suffix in ["continuity.jsonl", "events.jsonl"] {
-        let source = legacy_events.join(format!("{agent_id}.{suffix}"));
-        if std::fs::symlink_metadata(&source).is_ok() {
-            crate::home_fs::create_dirs(&new_events)?;
-            let target = new_events.join(format!("{agent_id}.{suffix}"));
-            if std::fs::symlink_metadata(&target).is_err() {
-                copy_legacy_atomic(&source, &target)?;
-            }
-        }
     }
     Ok(())
 }
@@ -339,6 +219,8 @@ impl Hub {
         defaults_env: &std::collections::BTreeMap<String, String>,
         credential: Option<&crate::agent_credentials::AgentCredential>,
     ) -> Result<(HarnessProfile, Option<String>, Option<std::path::PathBuf>), RpcError> {
+        // Lockdown mode's allowlists hold at every start, the session pool's included.
+        crate::lockdown::check_start(&meta.harness, meta.model_request.as_deref())?;
         let mut p = profile.clone();
         let mut digest = None;
         for (k, v) in defaults_env {
@@ -466,9 +348,10 @@ impl Hub {
             {
                 let root = dir.to_string_lossy().into_owned();
                 if let Some(agent_id) = meta.agent_session_id.as_deref() {
-                    migrate_legacy_harness_state(&dir, agent_id, &home).map_err(|e| {
-                        RpcError::internal(format!("cmux-harness state migration: {e}"))
-                    })?;
+                    legacy_harness_state::migrate_legacy_harness_state(&dir, agent_id, &home)
+                        .map_err(|e| {
+                            RpcError::internal(format!("cmux-harness state migration: {e}"))
+                        })?;
                 }
                 // Keep Pi's ACP JSONL and cmux-harness's durable journal in the
                 // same transferable root. The harness session id is learned from
@@ -646,7 +529,7 @@ impl Hub {
                 }
                 match crate::codex_cloud_auth::own_reason(
                     &inputs,
-                    crate::codex_cloud_auth::host_resolves,
+                    crate::cloud_model_plane::start_host_resolves,
                 )
                 .await
                 {
@@ -695,9 +578,14 @@ impl Hub {
         if requires_claude_team && !claude_launch {
             return Err(claude_route_unavailable("claude.team.not_claude_launch"));
         }
+        // A remote-origin chain the caller put at the VM boundary (`vm_boundary.rs`) runs with no
+        // outer sandbox, as a local start does, so it reaches this daemon's loopback egress proxy
+        // and takes the hub's route like one; only a sandboxed remote chain cannot.
+        let sandboxed_remote =
+            sandboxed_remote_chain(meta.remote_origin, self.vm_boundary_unsandboxed(meta).await);
         if claude_family
             && !claude_launch
-            && !meta.remote_origin
+            && !sandboxed_remote
             && crate::joined_model_plane::may_opt_in(&p.env, "CMUX_CLAUDE_AUTH", "claude")
             && !crate::codex_cloud_auth::owner_cloud_image_at(&self.vm_marker_root())
             && crate::joined_model_plane::now().is_some()
@@ -712,7 +600,7 @@ impl Hub {
         let claude_on_cloud = requires_claude_team
             || (claude_launch
                 && crate::codex_cloud_auth::owner_cloud_image_at(&self.vm_marker_root()));
-        let claude_here = claude_launch && !claude_on_cloud && !meta.remote_origin;
+        let claude_here = claude_launch && !claude_on_cloud && !sandboxed_remote;
         let claude_opted = claude_here
             && crate::joined_model_plane::may_opt_in(&p.env, "CMUX_CLAUDE_AUTH", "claude");
         let claude_joined = match claude_here.then(crate::joined_model_plane::state) {
@@ -724,13 +612,13 @@ impl Hub {
         };
         let claude_unchosen = claude_joined.is_some() && !claude_opted;
         let claude_join = claude_joined.filter(|_| claude_opted);
-        // A remote-origin Claude on a joined machine: the hub's route is never its route (above),
+        // A sandboxed remote-origin Claude on a joined machine: the hub's route is never its route (above),
         // so one with no sign-in of its own fails here with the way out, rather than start Direct
         // and answer "Not logged in" every turn (2026-11-28: `acpmux new --machine HOST -m
         // claude/opus` from a peer). Keychain sign-ins are never read, so not on macOS.
         let claude_remote_joined = claude_launch
             && !claude_on_cloud
-            && meta.remote_origin
+            && sandboxed_remote
             && !cfg!(target_os = "macos")
             && crate::joined_model_plane::now().is_some();
         let resolved = match (claude_on_cloud
@@ -818,14 +706,18 @@ impl Hub {
                 )
             {
                 tracing::warn!(session = %meta.id, code = "joined_model_plane.remote_no_sign_in", "a remote-origin claude on this joined machine has no sign-in of its own");
+                // Tagged as the host's own chain refusing: an automatic start goes on to the next
+                // machine and the daemon puts this one last (`cli/place.rs` `try_next`), as for a
+                // peer whose health does not say `signIn` yet (`placement::claude_signin_refusal`).
                 return Err(RpcError::invalid_params(
                     crate::joined_model_plane::remote_no_sign_in(),
-                ));
+                )
+                .with_data(json!({"reason": crate::start_refusals::REASON})));
             }
             let pair = match &flag {
                 Ok(_) if requires_claude_team => crate::claude_cloud_auth::required_team_pair(
                     &inputs,
-                    crate::codex_cloud_auth::host_resolves,
+                    crate::cloud_model_plane::start_host_resolves,
                 )
                 .await
                 .map_err(|gate| team_gate = gate)
@@ -836,7 +728,7 @@ impl Hub {
                         &env,
                         flag.as_ref(),
                         cwd,
-                        crate::codex_cloud_auth::host_resolves,
+                        crate::cloud_model_plane::start_host_resolves,
                     )
                     .await
                 }
@@ -847,7 +739,7 @@ impl Hub {
                         flag.as_ref(),
                         cwd,
                         claude_join.as_ref(),
-                        crate::codex_cloud_auth::host_resolves,
+                        crate::cloud_model_plane::start_host_resolves,
                     )
                     .await
                 }
@@ -858,6 +750,11 @@ impl Hub {
             };
             if requires_claude_team && pair.is_none() {
                 return Err(claude_route_unavailable(team_gate));
+            }
+            // A Cloud Claude with no pair and no sign-in of its own has no model route (2026-11-29).
+            let no_pair = claude_on_cloud && pair.is_none();
+            if no_pair && no_route(&inputs, &env, &flag, cwd, &meta.id) {
+                return Err(claude_route_unavailable("claude.cloud.no_route"));
             }
             if pair.is_none()
                 && let (Some(join), Ok(flag)) = (&claude_join, &flag)
@@ -893,7 +790,7 @@ impl Hub {
                 crate::claude_cloud_auth::drop_plane_pair(
                     &mut p.env,
                     &env,
-                    &crate::cloud_model_plane::machine_plane(),
+                    &crate::cloud_model_plane::image_plane(),
                 );
             }
             if let (Some(pair), Ok(flag)) = (pair, &flag) {
@@ -1131,6 +1028,15 @@ impl Hub {
 const NO_PROXY: &str = "the egress proxy cannot fill the machine credential for this launch (it \
 did not start, or the launch names an HTTPS proxy of its own)";
 
+/// Whether a launch is a remote chain inside the platform sandbox: remote-origin and not
+/// unsandboxed at the VM boundary its caller asked for (`vm_boundary.rs`). Only such a chain
+/// reaches no loopback port, so only it is kept off the joined machine's hub route, whose egress
+/// proxy listens on loopback (`joined_model_plane.rs`). One at the boundary starts as a local
+/// launch does and takes the route by the same rules.
+pub(super) fn sandboxed_remote_chain(remote_origin: bool, vm_boundary_unsandboxed: bool) -> bool {
+    remote_origin && !vm_boundary_unsandboxed
+}
+
 /// The launch error of a launch that opted in to the joined model plane but whose `gate`
 /// declined it, with `why` (joined_model_plane.rs): one WARN with a stable code, then the error
 /// the caller (`acpmux run`) prints.
@@ -1169,18 +1075,18 @@ impl std::ops::Deref for Spawn {
 
 pub use crate::config::expand_env_value;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "spawn_claude_cloud_tests.rs"]
 mod claude_cloud_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "spawn_codex_cloud_tests.rs"]
 mod codex_cloud_tests;
 
-#[cfg(all(test, unix, not(target_os = "macos")))]
+#[cfg(all(test, acpmux_tests_hub, unix, not(target_os = "macos")))]
 #[path = "spawn_codex_signed_out_tests.rs"]
 mod codex_signed_out_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "spawn_route_tests.rs"]
 mod route_tests;

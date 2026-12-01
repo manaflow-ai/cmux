@@ -81,6 +81,14 @@ pub fn folder_to_replace(store: &dyn Store, id: &str) -> Result<Option<PathBuf>>
     Ok(None)
 }
 
+/// Which of the inner store's backward reads a [`ForkView`] read takes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Back {
+    Plain,
+    Indexed,
+    Checked,
+}
+
 /// The store the hub reads and writes through: `inner`, with every fork that names a
 /// [`HistoryRef`] shown with its chat's history ([module docs](self)).
 pub struct ForkView {
@@ -679,7 +687,7 @@ impl Store for ForkView {
         skip: &dyn Fn(&[u8], &[u8]) -> bool,
         visit: &mut dyn FnMut(EventRecord) -> bool,
     ) -> Result<()> {
-        self.back(id, after, before, skip, None, visit, false)
+        self.back(id, after, before, skip, None, visit, Back::Plain)
     }
     fn scan_back_matching(
         &self,
@@ -690,7 +698,7 @@ impl Store for ForkView {
         may_match: &dyn Fn(&[u8], &[u8], &[u8]) -> bool,
         visit: &mut dyn FnMut(EventRecord) -> bool,
     ) -> Result<()> {
-        self.back(id, after, before, skip, Some(may_match), visit, false)
+        self.back(id, after, before, skip, Some(may_match), visit, Back::Plain)
     }
     fn scan_back_indexed(
         &self,
@@ -700,7 +708,31 @@ impl Store for ForkView {
         skip: &dyn Fn(&[u8], &[u8]) -> bool,
         visit: &mut dyn FnMut(EventRecord) -> bool,
     ) -> Result<()> {
-        self.back(id, after, before, skip, None, visit, true)
+        self.back(id, after, before, skip, None, visit, Back::Indexed)
+    }
+    /// Forwarded, so a load's checked read reaches the inner store, which keeps the copies it
+    /// makes (`Store::scan_back_checked`): the trait's default read the view's indexed one.
+    fn scan_back_checked(
+        &self,
+        id: &str,
+        after: u64,
+        before: u64,
+        skip: &dyn Fn(&[u8], &[u8]) -> bool,
+        visit: &mut dyn FnMut(EventRecord) -> bool,
+    ) -> Result<()> {
+        self.back(id, after, before, skip, None, visit, Back::Checked)
+    }
+    fn scan_back_read(
+        &self,
+        checked: bool,
+        id: &str,
+        after: u64,
+        before: u64,
+        skip: &dyn Fn(&[u8], &[u8]) -> bool,
+        visit: &mut dyn FnMut(EventRecord) -> bool,
+    ) -> Result<()> {
+        let read = if checked { Back::Checked } else { Back::Indexed };
+        self.back(id, after, before, skip, None, visit, read)
     }
     /// A fork's view joins two logs: it keeps no restore point, and its load reads it whole.
     fn restore_point(&self, id: &str) -> Option<Vec<u8>> {
@@ -759,6 +791,18 @@ impl Store for ForkView {
             return self.inner.scan_heads_from(id, from, hint, visit);
         }
         self.scan_heads(id, &mut |head| head.seq < from || visit(head, None))
+    }
+    fn scan_adoption_heads(
+        &self,
+        id: &str,
+        raw_from: u64,
+        visit: &mut dyn FnMut(&RecordHead<'_>, Option<LinePos>) -> bool,
+    ) -> Result<()> {
+        let _held = self.shared();
+        if self.reference(id)?.is_none() {
+            return self.inner.scan_adoption_heads(id, raw_from, visit);
+        }
+        self.scan_heads(id, &mut |head| visit(head, None))
     }
     fn tail_after(&self, id: &str, after: u64) -> Result<(u64, u64)> {
         let _held = self.shared();
@@ -963,6 +1007,9 @@ impl Store for ForkView {
     fn durability(&self) -> Option<Durability> {
         self.inner.durability()
     }
+    fn appended_lsn(&self) -> Option<u64> {
+        self.inner.appended_lsn()
+    }
     fn stop_reason(&self) -> Option<tokio::sync::watch::Receiver<Option<String>>> {
         self.inner.stop_reason()
     }
@@ -1158,7 +1205,7 @@ impl ForkView {
     /// The inner store's `scan_back` (`indexed`: its `scan_back_indexed`).
     fn inner_back(
         &self,
-        indexed: bool,
+        read: Back,
         id: &str,
         after: u64,
         before: u64,
@@ -1167,7 +1214,12 @@ impl ForkView {
         visit: &mut dyn FnMut(EventRecord) -> bool,
     ) -> Result<()> {
         match may_match {
-            _ if indexed => self.inner.scan_back_indexed(id, after, before, skip, visit),
+            _ if read == Back::Checked => {
+                self.inner.scan_back_checked(id, after, before, skip, visit)
+            }
+            _ if read == Back::Indexed => {
+                self.inner.scan_back_indexed(id, after, before, skip, visit)
+            }
             Some(may_match) => {
                 self.inner.scan_back_matching(id, after, before, skip, may_match, visit)
             }
@@ -1175,7 +1227,8 @@ impl ForkView {
         }
     }
 
-    /// `scan_back` (`indexed`: `scan_back_indexed`; `may_match`: `scan_back_matching`): the fork's
+    /// `scan_back` (`read`: `scan_back_indexed` or `scan_back_checked`; `may_match`:
+    /// `scan_back_matching`): the fork's
     /// own records, then its chat's history before the fork point.
     #[allow(clippy::too_many_arguments)]
     fn back(
@@ -1186,17 +1239,17 @@ impl ForkView {
         skip: &dyn Fn(&[u8], &[u8]) -> bool,
         may_match: Option<&dyn Fn(&[u8], &[u8], &[u8]) -> bool>,
         visit: &mut dyn FnMut(EventRecord) -> bool,
-        indexed: bool,
+        read: Back,
     ) -> Result<()> {
         let _held = self.shared();
 
         let Some(r) = self.reference(id)? else {
-            return self.inner_back(indexed, id, after, before, skip, may_match, visit);
+            return self.inner_back(read, id, after, before, skip, may_match, visit);
         };
         let mut going = true;
         if before > r.through_seq + 1 {
             self.inner_back(
-                indexed,
+                read,
                 id,
                 after.max(r.through_seq),
                 before,
@@ -1221,7 +1274,7 @@ impl ForkView {
             &skip_other,
             may_match,
             &mut |rec| !is_history(&rec.kind) || visit(rec),
-            indexed,
+            read,
         )
     }
 }
@@ -1250,6 +1303,6 @@ impl ForkView {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "fork_view_tests.rs"]
 mod tests;

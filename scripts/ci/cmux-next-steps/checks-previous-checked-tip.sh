@@ -15,8 +15,10 @@ if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$BASE_TIER" == true ]]; then
   green="$(python3 -I scripts/ci/cmux_next_base_tier.py previous --green --tip "$GITHUB_SHA" || true)"
   if [[ "$green" =~ ^[0-9a-f]{40}$ ]]; then
     authorization="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
-    if timeout 90 git -c "http.extraHeader=Authorization: Basic $authorization" fetch --no-tags --quiet \
-        --deepen=300 origin "$GITHUB_SHA" 2>/dev/null && git merge-base --is-ancestor "$green" HEAD 2>/dev/null; then
+    # Deepen only a shallow checkout: a full clone already holds the commits, and --deepen would make it shallow.
+    if { [[ "$(git rev-parse --is-shallow-repository 2>/dev/null)" != true ]] \
+        || bash scripts/ci/timeout.sh 90 git -c "http.extraHeader=Authorization: Basic $authorization" fetch --no-tags --quiet \
+        --deepen=300 origin "$GITHUB_SHA" 2>/dev/null; } && git merge-base --is-ancestor "$green" HEAD 2>/dev/null; then
       echo "affected_base=$green" >> "$GITHUB_OUTPUT"
       echo "base tier checks: the slow pool skips commands whose inputs are unchanged since $green (its checks passed)" \
         >> "$GITHUB_STEP_SUMMARY"

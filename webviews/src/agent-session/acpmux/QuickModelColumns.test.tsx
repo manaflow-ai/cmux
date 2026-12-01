@@ -4,7 +4,7 @@ import { afterEach, expect, test } from "bun:test";
 import React, { act, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { ChatAccountList, ChatAccounts, NewChatAccount } from "./chatAccounts";
+import type { ChatAccounts, NewChatAccount, ChatAccountList } from "./chatAccounts";
 import { menuSizeNames, type QuickFamily, type QuickModel } from "./quickModelMenuModel";
 import { authText, type SessionAuth } from "./sessionAuth";
 import { translate } from "./i18n";
@@ -135,6 +135,8 @@ type Calls = {
   open: boolean;
   logins: number;
   refreshes: number;
+  /// The harness ids a terminal sign-in ran for (`ChatAccounts.logIn`, cmux#68911).
+  terminalLogins: string[];
 };
 
 function Harness({
@@ -172,6 +174,14 @@ function Harness({
       calls.added.push(account);
     },
     set: async () => undefined,
+    ...(session.terminalLogIn
+      ? {
+          logIn: async (harness: string) => {
+            calls.terminalLogins.push(harness);
+            return "opened" as const;
+          },
+        }
+      : {}),
   };
   return (
     <QuickModelColumns
@@ -248,6 +258,7 @@ function Harness({
           },
           stars: { has: () => false, toggle() {} },
         },
+        ...(session.setup ? { setup: session.setup } : {}),
       }}
       onMore={() => {}}
     >
@@ -266,6 +277,9 @@ type Session = {
   accounts?: ChatAccountList;
   signIn?: string;
   landsPicks?: boolean;
+  /// The pane runs a harness's own login in a terminal (ChatAccounts.logIn).
+  terminalLogIn?: boolean;
+  setup?: { text: string; detail?: string; busy: boolean; actions: { label: string; run(): void }[] };
 };
 
 async function openMenu(
@@ -276,7 +290,16 @@ async function openMenu(
 ) {
   const container = installDom();
   QuickModelColumns ??= (await import("./QuickModelColumns")).QuickModelColumns;
-  const calls: Calls = { picks: [], efforts: [], fast: [], added: [], open: false, logins: 0, refreshes: 0 };
+  const calls: Calls = {
+    picks: [],
+    efforts: [],
+    fast: [],
+    added: [],
+    open: false,
+    logins: 0,
+    refreshes: 0,
+    terminalLogins: [],
+  };
   await act(async () => {
     root = createRoot(container);
     root.render(
@@ -436,7 +459,7 @@ for (const [fontSize, room] of [
       menu.getBoundingClientRect = () => ({ left: room + 5 - open, right: room + 5, width: open }) as DOMRect;
     await act(async () => {
       grip.dispatchEvent(new dom!.window.MouseEvent("pointerdown", { bubbles: true, button: 0, clientX: 500 }));
-      grip.dispatchEvent(new dom!.window.MouseEvent("pointermove", { clientX: 500 - direction * 1000 }));
+      grip.dispatchEvent(new dom!.window.MouseEvent("pointermove", { buttons: 1, clientX: 500 - direction * 1000 }));
       grip.dispatchEvent(new dom!.window.MouseEvent("pointerup", { clientX: 500 - direction * 1000 }));
     });
     // A pane narrower than the floor has no narrower width to keep: the menu stays as it opened,
@@ -525,6 +548,7 @@ for (const fromEnd of [false, true]) {
           );
           grip.dispatchEvent(
             new dom!.window.MouseEvent("pointermove", {
+              buttons: 1,
               clientX: 500 + delta * (fromEnd ? -1 : 1),
               clientY: 500 + delta * (fromTop ? -1 : 1),
             }),
@@ -562,12 +586,48 @@ test("the height edge changes only height", async () => {
   const direction = grip.dataset.edge === "top" ? -1 : 1;
   await act(async () => {
     grip.dispatchEvent(new dom!.window.MouseEvent("pointerdown", { bubbles: true, button: 0, clientY: 500 }));
-    grip.dispatchEvent(new dom!.window.MouseEvent("pointermove", { clientY: 500 + direction * 60 }));
+    grip.dispatchEvent(new dom!.window.MouseEvent("pointermove", { buttons: 1, clientY: 500 + direction * 60 }));
     grip.dispatchEvent(new dom!.window.MouseEvent("pointerup"));
   });
   expect(modelMenuHeight()).toBe(360);
   expect(modelMenuWidth()).toBeUndefined();
 });
+
+// A mouse press has no implicit pointer capture: let go over another window, or after the window
+// lost focus mid-drag, the page hears no pointerup. The window's blur, or the first move with no
+// button down, ends the drag where it is; later moves resize nothing.
+for (const ending of ["the window's blur", "a move with no button down"] as const) {
+  test(`a height drag ends on ${ending}`, async () => {
+    await openMenu();
+    const menu = popup();
+    const frame = menu.querySelector<HTMLElement>(".acpmux-cols-frame")!;
+    menu.getBoundingClientRect = () =>
+      ({ left: 5, right: 405, top: 5, bottom: 305, width: 400, height: 300 }) as DOMRect;
+    frame.getBoundingClientRect = () => ({ height: 300 }) as DOMRect;
+    menu.parentElement!.getBoundingClientRect = () => ({ left: 5, top: 5 }) as DOMRect;
+    const grip = menu.querySelector<HTMLElement>(".acpmux-cols-resize-y")!;
+    const direction = grip.dataset.edge === "top" ? -1 : 1;
+    const move = (y: number, buttons: number) =>
+      grip.dispatchEvent(new dom!.window.MouseEvent("pointermove", { buttons, clientY: 500 + direction * y }));
+    await act(async () => {
+      grip.dispatchEvent(new dom!.window.MouseEvent("pointerdown", { bubbles: true, button: 0, clientY: 500 }));
+      move(60, 1);
+    });
+    expect(grip.hasAttribute("data-dragging")).toBe(true);
+    await act(async () => {
+      if (ending === "the window's blur") {
+        // An element's blur is no end: only the window's own.
+        grip.dispatchEvent(new dom!.window.FocusEvent("blur"));
+        expect(grip.hasAttribute("data-dragging")).toBe(true);
+        dom!.window.dispatchEvent(new dom!.window.FocusEvent("blur"));
+      } else move(60, 0);
+    });
+    expect(grip.hasAttribute("data-dragging")).toBe(false);
+    expect(modelMenuHeight()).toBe(360);
+    await act(async () => move(120, 1));
+    expect(modelMenuHeight()).toBe(360);
+  });
+}
 
 test("a kept height sizes the menu, and a double-click on the edge away from the chip goes back", async () => {
   setModelMenuHeight(300);
@@ -1246,7 +1306,7 @@ test("the card never names the account twice: Claude Code over Claude Code (#660
 
 test("a harness this Mac does not have draws no avatar in the corner", async () => {
   await openMenu();
-  await click(tab("Gemini"));
+  await click(tab("Antigravity"));
   const corner = popup().querySelector(".acpmux-cols-corner")!;
   expect(corner.querySelector(".acpmux-cols-profile")).toBeNull();
   expect(corner.querySelector(".acpmux-cols-avatar")).toBeNull();
@@ -1414,7 +1474,7 @@ test("an unknown verdict draws no readiness row, before or during a search", asy
 
 test("a harness this Mac does not have keeps its Install row beside the chat's readiness", async () => {
   await openMenu(undefined, undefined, cases[0]!.auth);
-  await click(tab("Gemini"));
+  await click(tab("Antigravity"));
   expect(authRow()?.textContent).toContain(translate("auth.login.expired", { agent: "Claude Code" }));
   expect(
     [...popup().querySelectorAll("[role=listbox] [role=button]")].some(
@@ -1425,9 +1485,149 @@ test("a harness this Mac does not have keeps its Install row beside the chat's r
 
 test("a harness this Mac does not have leads its list with its note and Install row, above its models", async () => {
   await openMenu();
-  await click(tab("Gemini"));
+  await click(tab("Antigravity"));
   const rows = [...popup().querySelectorAll("[role=listbox][aria-label] > .acpmux-cols-row")]
     .filter((row) => row.closest("[role=listbox]")?.getAttribute("aria-label") === translate("picker.model"))
     .map((row) => row.textContent?.trim());
-  expect(rows.slice(0, 3)).toEqual(["Gemini not installed", translate("harnesses.install"), "Pro"]);
+  expect(rows.slice(0, 3)).toEqual(["Antigravity not installed", translate("harnesses.install"), "Pro"]);
+});
+
+// cmux#68911: on Antigravity's card, Add account… opened a sheet whose only sign-in added a route to
+// the login agy already ran on, so nothing happened. It now runs that harness's own sign-in.
+test("Add account… on a one-login harness runs its own sign-in for that harness (#68911)", async () => {
+  const antigravity: QuickFamily = {
+    id: "agy",
+    name: "Antigravity",
+    accountFamily: "antigravity",
+    models: [model("agy", "Hydrogen", { efforts: [] })],
+    more: [],
+  };
+  const calls = await openMenu([antigravity, claude], "medium", undefined, {
+    family: "claude",
+    current: "agy-Hydrogen",
+    terminalLogIn: true,
+  });
+  await click(tab("Antigravity"));
+  await click(popup().querySelector<HTMLElement>(".acpmux-cols-profile")!);
+  const add = [...accountCard()!.querySelectorAll<HTMLElement>("[role=button]")].find(
+    (node) => node.textContent === "Add account…",
+  )!;
+  await click(add);
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"].acpmux-add-account')!;
+  const ways = [...dialog.querySelectorAll(".acpmux-add-account-way strong")].map((node) => node.textContent);
+  expect(ways[0]).toBe("Sign in with Antigravity");
+  await act(async () => {
+    dialog.querySelector("form")!.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  });
+  await settle();
+  expect(calls.terminalLogins).toEqual(["agy"]);
+  expect(calls.added).toEqual([]);
+});
+
+test("account card hides uninstalled sibling routes like Gemini CLI under Other accounts", async () => {
+  const antigravity: QuickFamily = {
+    id: "agy",
+    name: "Antigravity",
+    group: "gemini",
+    accountFamily: "antigravity",
+    models: [model("agy", "Hydrogen", { efforts: [] })],
+    more: [],
+  };
+  const geminiMissing: QuickFamily = {
+    id: "gemini",
+    name: "Gemini CLI",
+    group: "gemini",
+    accountFamily: "gemini",
+    note: "Not installed",
+    notInstalled: true,
+    setUp: () => undefined,
+    models: [],
+    more: [],
+  };
+  await openMenu([antigravity, geminiMissing, claude], "medium", undefined, {
+    family: "claude",
+    current: "agy-Hydrogen",
+    terminalLogIn: true,
+  });
+  await click(tab("Antigravity"));
+  await click(popup().querySelector<HTMLElement>(".acpmux-cols-profile")!);
+  expect(accountCard()!.textContent).not.toContain("Gemini CLI");
+  expect(accountCard()!.textContent).not.toContain("Not installed");
+});
+
+test("account card hides unavailable and legacy Gemini CLI routes beside Antigravity while keeping logged-in profiles", async () => {
+  const antigravity: QuickFamily = {
+    id: "antigravity",
+    name: "Antigravity",
+    mark: "gemini",
+    accountFamily: "antigravity",
+    models: [model("antigravity", "Gemini 4 Neon", { efforts: ["medium"] })],
+    more: [],
+  };
+  const geminiUnavailable: QuickFamily = {
+    id: "gemini",
+    name: "Antigravity",
+    mark: "gemini",
+    accountFamily: "gemini",
+    unavailable: true,
+    note: "Unavailable",
+    models: [],
+    more: [],
+  };
+  await openMenu([geminiUnavailable, antigravity, claude], "medium", undefined, {
+    family: "antigravity",
+    current: "antigravity-Gemini 4 Neon",
+    accounts: {
+      accounts: [{ id: "work", name: "Work", kind: "direct-subscription" }],
+      family: "antigravity",
+    },
+  });
+  await openCard();
+  const who = cardWho();
+  expect(who.name).toBe("CLI login");
+  expect(who.detail).toBe("Antigravity");
+  expect(who.rows).toContain("Work");
+  expect(who.rows).not.toContain("Antigravity");
+  expect(accountCard()!.textContent).not.toContain("Unavailable");
+});
+
+test("account card hides working legacy Gemini CLI route when Antigravity is available", async () => {
+  const antigravity: QuickFamily = {
+    id: "antigravity",
+    name: "Antigravity",
+    mark: "gemini",
+    accountFamily: "antigravity",
+    models: [model("antigravity", "Gemini 4 Neon", { efforts: ["medium"] })],
+    more: [],
+  };
+  const geminiWorking: QuickFamily = {
+    id: "gemini",
+    name: "Antigravity",
+    mark: "gemini",
+    accountFamily: "gemini",
+    models: [model("gemini", "Gemini 4 Neon", { efforts: ["medium"] })],
+    more: [],
+  };
+  await openMenu([antigravity, geminiWorking, claude], "medium", undefined, {
+    family: "antigravity",
+    current: "antigravity-Gemini 4 Neon",
+    accounts: { accounts: [], family: "antigravity" },
+  });
+  await openCard();
+  const who = cardWho();
+  expect(who.name).toBe("CLI login");
+  expect(who.detail).toBe("Antigravity");
+  expect(who.rows).not.toContain("Antigravity");
+});
+
+test("harness install/setup strip sits in the models column, not above the left rail", async () => {
+  await openMenu(undefined, "medium", undefined, {
+    setup: { text: "Installing Gemini CLI…", detail: "npm i -g @google/gemini-cli", busy: true, actions: [] },
+  });
+  const strips = popup().querySelector(".acpmux-cols-strips")!;
+  const lists = popup().querySelector(".acpmux-cols-lists")!;
+  expect(strips.querySelector(".acpmux-cols-setup")).toBeNull();
+  const wrap = lists.querySelector(":scope > .acpmux-cols-setup-wrap");
+  expect(wrap).not.toBeNull();
+  expect(wrap?.querySelector(".acpmux-cols-setup")?.textContent).toContain("Installing Gemini CLI…");
 });

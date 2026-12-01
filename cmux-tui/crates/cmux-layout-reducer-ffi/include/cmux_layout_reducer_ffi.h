@@ -1318,4 +1318,74 @@ int32_t cmux_pane_drop_zone(const CmuxPaneDropScreen *screen, double x, double y
 int32_t cmux_pane_drop_classic_highlight(CmuxPaneDropRect body, uint8_t zone, double padding,
                                          CmuxPaneDropRect *out);
 
+/* Tab drag ghost (cmux NEXT TabDragGhostMotion, TabDragGhostLayout,
+ * TabDragWindowPick, TabDragLifecycle).  The app holds a
+ * CmuxTabDragGhostMotion by value; the mutating calls take it by pointer
+ * (null is a no-op).  Sizes travel as CmuxTabDragPoint (x width, y height). */
+typedef struct { double x, y, width, height; } CmuxTabDragRect;
+typedef struct { double x, y; } CmuxTabDragPoint;
+typedef struct { double value, velocity, target; } CmuxTabDragSpring;
+typedef struct { double response, damping_fraction; } CmuxTabDragSpringParameters;
+typedef struct {
+    CmuxTabDragRect target_rect;
+    CmuxTabDragSpring dx, dy, dw, dh, cardness, opacity, scale;
+    double requested_cardness;
+    CmuxTabDragSpringParameters rect_spring, morph_spring;
+    uint8_t reduce_motion;
+    uint8_t has_preview;
+} CmuxTabDragGhostMotion;
+typedef struct {
+    CmuxTabDragRect rect;
+    double cardness, opacity, scale;
+    uint8_t settled;
+} CmuxTabDragGhostPresented;
+typedef struct {
+    CmuxTabDragRect tab, card;
+    double cardness, scale;
+    CmuxTabDragPoint pivot;
+} CmuxTabDragGhostLayout;
+typedef struct {
+    CmuxTabDragRect frame;
+    uint8_t is_content;
+    uint8_t is_visible;
+} CmuxTabDragWindowCandidate;
+typedef struct {
+    uint8_t phase, begins_commit, restore, release;
+} CmuxTabDragLifecycleStep;
+enum {
+    CMUX_TAB_DRAG_PHASE_DRAGGING = 0,
+    CMUX_TAB_DRAG_PHASE_COMMITTING = 1,
+    CMUX_TAB_DRAG_PHASE_SETTLED = 2,
+    CMUX_TAB_DRAG_PHASE_RESTORED = 3,
+    CMUX_TAB_DRAG_LIFECYCLE_CANCEL = 0,
+    CMUX_TAB_DRAG_LIFECYCLE_BEGIN_COMMIT = 1,
+    CMUX_TAB_DRAG_LIFECYCLE_SETTLE = 2,
+};
+CmuxTabDragGhostMotion cmux_tab_drag_ghost_motion_new(
+    CmuxTabDragRect rect, double cardness, uint8_t reduce_motion,
+    CmuxTabDragSpringParameters rect_spring, CmuxTabDragSpringParameters morph_spring);
+void cmux_tab_drag_ghost_motion_set_target(
+    CmuxTabDragGhostMotion *state, CmuxTabDragRect rect, double cardness,
+    double opacity, double scale, uint8_t jump, CmuxTabDragPoint velocity);
+void cmux_tab_drag_ghost_motion_set_has_preview(CmuxTabDragGhostMotion *state,
+                                                uint8_t has_preview);
+uint8_t cmux_tab_drag_ghost_motion_step(CmuxTabDragGhostMotion *state, double dt);
+void cmux_tab_drag_ghost_motion_snap(CmuxTabDragGhostMotion *state);
+CmuxTabDragGhostPresented cmux_tab_drag_ghost_motion_presented(CmuxTabDragGhostMotion state);
+CmuxTabDragGhostLayout cmux_tab_drag_ghost_layout(
+    CmuxTabDragGhostMotion state, CmuxTabDragPoint card_size, double inset,
+    CmuxTabDragPoint grab_offset, CmuxTabDragPoint tab_size);
+CmuxTabDragPoint cmux_tab_drag_ghost_grab_point(
+    CmuxTabDragRect tab, CmuxTabDragPoint grab_offset, CmuxTabDragPoint tab_size);
+CmuxTabDragPoint cmux_tab_drag_ghost_on_screen_point(CmuxTabDragGhostLayout layout,
+                                                     CmuxTabDragPoint point);
+CmuxTabDragRect cmux_tab_drag_ghost_on_screen_rect(CmuxTabDragGhostLayout layout,
+                                                   CmuxTabDragRect rect);
+/* candidates front to back; -1 when none holds the point */
+int64_t cmux_tab_drag_window_pick(CmuxTabDragPoint point,
+                                  const CmuxTabDragWindowCandidate *candidates,
+                                  size_t count);
+CmuxTabDragLifecycleStep cmux_tab_drag_lifecycle_step(uint8_t phase, uint8_t event,
+                                                      uint8_t current, uint8_t ok);
+
 #endif

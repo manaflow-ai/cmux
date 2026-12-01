@@ -184,14 +184,17 @@ pub const CAPACITY_MAX_WAIT_MS: u64 = 300_000;
 /// lifts itself; a capacity wait is [`capacity_wait`]. A refused connection (`error` says
 /// `ECONNREFUSED`: the inference gateway is down, [`super::turn_errors::is_refused_connection`])
 /// is a transport error waited out the same way, with capacity's capped waits: its outage ends
-/// when the gateway listens again, which four attempts over 26 minutes may not see. Every other
-/// transport error keeps its configured attempts. Off (`[]`) stays off.
+/// when the gateway listens again, which four attempts over 26 minutes may not see. So is a
+/// route whose upstream account needs reauth ([`super::turn_errors::is_route_account_signed_out`]):
+/// it ends when that account is signed in or skipped, and it is never drawn as capacity. Every
+/// other transport error keeps its configured attempts. Off (`[]`) stays off.
 pub(in crate::hub) fn waits_it_out(reason: RetryReason, error: &str, delays: &[u64]) -> bool {
     let outage = match reason {
         RetryReason::Capacity | RetryReason::RateLimit | RetryReason::Disk => true,
         RetryReason::Transport => {
             super::turn_errors::is_refused_connection(error)
                 || super::turn_errors::is_route_refused(error)
+                || super::turn_errors::is_route_account_signed_out(error)
         }
         RetryReason::AgentExited | RetryReason::Context => false,
     };
@@ -299,7 +302,10 @@ fn split_attempt(prompt_id: &str) -> (&str, usize) {
 /// [`super::turn_errors::resume_cause`]. It says when it was cut (its `lastTurn.endedAt`)
 /// and that the chat was paused until now: "You were paused because X at T; continue".
 pub(super) fn continue_text_for(session: &Session, error: &str, reason: &str) -> String {
-    let cut_at = session.meta().last_turn.as_ref().and_then(|t| t.get("endedAt")?.as_u64());
+    let cut_at = session
+        .read_meta(|m| m.last_turn.clone())
+        .as_ref()
+        .and_then(|t| t.get("endedAt")?.as_u64());
     continue_text_at(error, reason, cut_at, super::now_ms())
 }
 
@@ -574,7 +580,11 @@ pub(super) fn still_cut(session: &Session, cut_turn: &str) -> bool {
 pub(super) fn still_cut_by(session: &Session, cut_turn: &str, rate_held: bool) -> bool {
     session.turn().is_none()
         && (rate_held || session.queue().iter().all(|q| q.aside()))
-        && session.meta().last_turn.as_ref().and_then(|t| t.get("turnId")).and_then(Value::as_str)
+        && session
+            .read_meta(|m| m.last_turn.clone())
+            .as_ref()
+            .and_then(|t| t.get("turnId"))
+            .and_then(Value::as_str)
             == Some(cut_turn)
 }
 
@@ -998,7 +1008,7 @@ impl Hub {
             };
             let attempt = done + 1;
             let now = super::now_ms();
-            let limits = session.meta().usage_limits;
+            let limits = session.read_meta(|m| m.usage_limits.clone());
             let reset = reset_hint::reset_at(&error, limits.as_ref(), now);
             let reset = jittered_reset(reason, reset, now, &format!("{}#{index}", session.id))
                 .max(not_before);
@@ -1105,7 +1115,7 @@ impl Hub {
     /// keep its row, hear the decision (Codex review: a peer's row kept saying deciding).
     /// `why`: `stopped`, `off` (`autoResumeDelaysMs` is `[]`) or `not_retried`.
     fn settled_unretried(&self, session: &Session, turn_id: &str, why: &str) {
-        let last = session.meta().last_turn;
+        let last = session.read_meta(|m| m.last_turn.clone());
         let deciding = last.as_ref().is_some_and(|t| {
             let field = |key: &str| t.get(key).and_then(Value::as_str);
             let error = field("errorText").unwrap_or_default();
