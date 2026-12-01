@@ -14,6 +14,11 @@ public abstract class GeneratedCmuxClient {
         CommandMetadata metadata, Map<String, Object> params
     ) throws CmuxException;
 
+    public final Object ackTabNotifications(AckTabNotificationsRequest request) throws CmuxException {
+        Object result = execute(Commands.ACK_TAB_NOTIFICATIONS, request.toWire());
+        return Wire.immutableJson(result);
+    }
+
     public final ApplyLayoutResult applyLayout(ApplyLayoutRequest request) throws CmuxException {
         Object result = execute(Commands.APPLY_LAYOUT, request.toWire());
         return ApplyLayoutResult.fromWire(result);
@@ -356,6 +361,11 @@ public abstract class GeneratedCmuxClient {
     public final ReadScrollbackResult readScrollback(ReadScrollbackRequest request) throws CmuxException {
         Object result = execute(Commands.READ_SCROLLBACK, request.toWire());
         return ReadScrollbackResult.fromWire(result);
+    }
+
+    public final ReattachViewResult reattachView(ReattachViewRequest request) throws CmuxException {
+        Object result = execute(Commands.REATTACH_VIEW, request.toWire());
+        return ReattachViewResult.fromWire(result);
     }
 
     public final BrowserProviderSnapshot registerBrowserProvider(RegisterBrowserProviderRequest request) throws CmuxException {

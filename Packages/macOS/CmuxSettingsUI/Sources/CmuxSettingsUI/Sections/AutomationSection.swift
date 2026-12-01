@@ -5,6 +5,7 @@ import SwiftUI
 @MainActor
 public struct AutomationSection: View {
     private let catalog: SettingCatalog
+    private let defaultsStore: UserDefaultsSettingsStore
     private let hostActions: any SettingsHostActions
     private let socketPolicyResolver: SocketControlPolicyResolver
     @State private var socketPasswordModel: SecretValueModel
@@ -18,6 +19,9 @@ public struct AutomationSection: View {
     @State private var autoNamingStatusModel: DefaultsValueModel<String>
     @State private var ripgrepPathModel: DefaultsValueModel<String>
     @State private var suppressSubagentModel: DefaultsValueModel<Bool>
+    @State private var agentAutoResumeModel: DefaultsValueModel<Bool>
+    @State private var canonicalAgentScratchModel: DefaultsValueModel<Bool>
+    @State private var agentMessagesModel: DefaultsValueModel<Bool>
     @State private var ampModel: DefaultsValueModel<Bool>
     @State private var cursorModel: DefaultsValueModel<Bool>
     @State private var geminiModel: DefaultsValueModel<Bool>
@@ -35,10 +39,7 @@ public struct AutomationSection: View {
     @State private var automationRulesActionMessage: String?
     @State private var automationRulesActionIsError = false
     @State private var automationRulesRefreshID = 0
-    private struct SocketPasswordStatus: Equatable {
-        let message: String
-        let isError: Bool
-    }
+    private struct SocketPasswordStatus: Equatable { let message: String; let isError: Bool }
     public init(
         defaultsStore: UserDefaultsSettingsStore,
         jsonStore: JSONConfigStore,
@@ -49,6 +50,7 @@ public struct AutomationSection: View {
         socketPolicyResolver: SocketControlPolicyResolver = SocketControlPolicyResolver()
     ) {
         self.catalog = catalog
+        self.defaultsStore = defaultsStore
         self.hostActions = hostActions
         self.socketPolicyResolver = socketPolicyResolver
         _socketPolicyResolution = State(initialValue: socketPolicyResolver.resolve())
@@ -74,6 +76,9 @@ public struct AutomationSection: View {
         ))
         _ripgrepPathModel = State(initialValue: DefaultsValueModel(store: defaultsStore, key: catalog.integrations.ripgrepCustomBinaryPath))
         _suppressSubagentModel = State(initialValue: DefaultsValueModel(store: defaultsStore, key: catalog.integrations.suppressSubagentNotifications))
+        _agentAutoResumeModel = State(initialValue: DefaultsValueModel(store: defaultsStore, key: catalog.automation.agentAutoResume))
+        _canonicalAgentScratchModel = State(initialValue: DefaultsValueModel(store: defaultsStore, key: catalog.automation.canonicalAgentScratch))
+        _agentMessagesModel = State(initialValue: DefaultsValueModel(store: defaultsStore, key: catalog.agentMessages.enabled))
         _ampModel = State(initialValue: DefaultsValueModel(store: defaultsStore, key: catalog.integrations.ampHooksEnabled))
         _cursorModel = State(initialValue: DefaultsValueModel(store: defaultsStore, key: catalog.integrations.cursorHooksEnabled))
         _geminiModel = State(initialValue: DefaultsValueModel(store: defaultsStore, key: catalog.integrations.geminiHooksEnabled))
@@ -95,6 +100,12 @@ public struct AutomationSection: View {
             autoNamingCard
             ripgrepPathCard
             suppressSubagentCard
+            agentAutoResumeCard
+            canonicalAgentScratchCard
+            AgentMessagesSettingsCard(isEnabled: agentMessagesModel.current, setEnabled: { agentMessagesModel.set($0) })
+            if hostActions.isChiefAvailable {
+                ChiefSettingsCard(defaultsStore: defaultsStore, catalog: catalog, controlWidth: Self.columnWidth)
+            }
             ampCard
             cursorCard
             geminiCard
@@ -132,7 +143,7 @@ public struct AutomationSection: View {
             ))
         }
         .task {
-            startSettingsObservation([socketPasswordModel, modeModel, claudeCodeModel, codexModel, piModel, claudePathModel, autoNamingModel, autoNamingAgentModel, autoNamingStatusModel, ripgrepPathModel, suppressSubagentModel, ampModel, cursorModel, geminiModel, kiroModel, kiroLevelModel, portBaseModel, portRangeModel])
+            startSettingsObservation([socketPasswordModel, modeModel, claudeCodeModel, codexModel, piModel, claudePathModel, autoNamingModel, autoNamingAgentModel, autoNamingStatusModel, ripgrepPathModel, suppressSubagentModel, agentAutoResumeModel, canonicalAgentScratchModel, agentMessagesModel, ampModel, cursorModel, geminiModel, kiroModel, kiroLevelModel, portBaseModel, portRangeModel])
         }
         .task(id: automationRulesRefreshID) {
             await refreshAutomationRulesStatus()
@@ -483,6 +494,42 @@ public struct AutomationSection: View {
             }
             SettingsCardDivider()
             SettingsCardNote(String(localized: "settings.automation.suppressSubagentNotifications.note", defaultValue: "Uses process ancestry from hook processes. Disable if nested Codex or Claude sessions should trigger completion notifications."))
+        }
+    }
+
+    @ViewBuilder
+    private var canonicalAgentScratchCard: some View {
+        SettingsCard {
+            SettingsCardRow(
+                configurationReview: .json("automation.canonicalAgentScratch"),
+                String(localized: "settings.automation.canonicalAgentScratch", defaultValue: "Canonical Agent Scratch"),
+                subtitle: canonicalAgentScratchModel.current
+                    ? String(localized: "settings.automation.canonicalAgentScratch.subtitleOn", defaultValue: "Native agent panels use a cmux-owned scratch directory per session.")
+                    : String(localized: "settings.automation.canonicalAgentScratch.subtitleOff", defaultValue: "Native agent panels use the system temporary directory."),
+                controlWidth: Self.columnWidth
+            ) {
+                Toggle("", isOn: Binding(get: { canonicalAgentScratchModel.current }, set: { canonicalAgentScratchModel.set($0) }))
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .accessibilityIdentifier("SettingsCanonicalAgentScratchToggle")
+            }
+            SettingsCardDivider()
+            SettingsCardNote(String(localized: "settings.automation.canonicalAgentScratch.note", defaultValue: "Opt in to organize new Claude, Codex, and OpenCode panel scratch files under ~/.local/state/cmux/agent-artifacts. Provider transcripts and existing files are not moved."))
+        }
+    }
+    @ViewBuilder
+    private var agentAutoResumeCard: some View {
+        SettingsCard {
+            SettingsCardRow(
+                configurationReview: .json("automation.agentAutoResume"),
+                String(localized: "settings.automation.agentAutoResume", defaultValue: "Auto-Resume Agents After Errors"),
+                subtitle: String(localized: "settings.automation.agentAutoResume.subtitle", defaultValue: "Send “continue” when an agent's turn ends on a retryable error such as model capacity or a dropped connection.")
+            ) {
+                Toggle("", isOn: Binding(get: { agentAutoResumeModel.current }, set: { agentAutoResumeModel.set($0) }))
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .accessibilityIdentifier("SettingsAgentAutoResumeToggle")
+            }
         }
     }
     @ViewBuilder

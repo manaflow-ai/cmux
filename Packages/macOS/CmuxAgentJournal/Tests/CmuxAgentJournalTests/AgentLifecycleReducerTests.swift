@@ -12,11 +12,13 @@ struct AgentLifecycleReducerTests {
         _ kind: AgentJournalEventKind,
         session: String = "s1",
         agentKey: String = "claude_code",
+        source: String = "claude",
         surfaceId: String? = nil,
         pendingWork: Bool = false,
         isSubagent: Bool = false,
         unattributedReason: String? = nil,
         declaredPhase: AgentLifecyclePhase? = nil,
+        detail: String? = nil,
         occurredAtMs: Int64? = nil
     ) -> AgentJournalEvent {
         let attributed = unattributedReason == nil
@@ -24,7 +26,7 @@ struct AgentLifecycleReducerTests {
             eventId: "event-\(sequence)",
             kind: kind,
             occurredAtMs: occurredAtMs ?? 1_000 + sequence,
-            source: "claude",
+            source: source,
             agentKey: agentKey,
             sessionId: session,
             workspaceId: attributed ? workspace : nil,
@@ -32,7 +34,8 @@ struct AgentLifecycleReducerTests {
             unattributedReason: unattributedReason,
             isSubagent: isSubagent,
             pendingWork: pendingWork,
-            declaredPhase: declaredPhase
+            declaredPhase: declaredPhase,
+            detail: detail
         )
         return AgentJournalEvent(sequence: sequence, committedAtMs: 2_000 + sequence, draft: draft)
     }
@@ -102,6 +105,66 @@ struct AgentLifecycleReducerTests {
             event(3, .attentionResolved, declaredPhase: .idle),
         ])
         #expect(state.combinedPhase(surfaceId: surface, agentKey: "claude_code") == .idle)
+    }
+
+    /// Folds events the way the app does: through the notification reconciler, then the reducer.
+    private func foldThroughReconciler(_ events: [AgentJournalEvent]) -> AgentLifecycleReducerState {
+        var notifications = AgentNotificationReconciler()
+        var state = AgentLifecycleReducerState()
+        for event in events {
+            _ = notifications.apply(event)
+            reducer.apply(notifications.lifecycleEvent(event), to: &state)
+        }
+        return state
+    }
+
+    /// A live session that Claude Code compacts sends SessionStart again (`source: "compact"`)
+    /// and returns to the phase it was in, like a statechart's history state, instead of
+    /// `unknown`. An `unknown` pane is never hibernated (cmux#39778).
+    @Test func compactSessionStartKeepsTheLiveSessionsPhase() {
+        let compact = AgentJournalEventDraft.compactSessionStartDetail
+        let idle = foldThroughReconciler([
+            event(1, .sessionStarted),
+            event(2, .turnStarted),
+            event(3, .turnCompleted),
+            event(4, .sessionStarted, detail: compact),
+        ])
+        #expect(idle.combinedPhase(surfaceId: surface, agentKey: "claude_code") == .idle)
+
+        let running = foldThroughReconciler([
+            event(1, .sessionStarted),
+            event(2, .turnStarted),
+            event(3, .sessionStarted, detail: compact),
+        ])
+        #expect(running.combinedPhase(surfaceId: surface, agentKey: "claude_code") == .running)
+
+        let waiting = foldThroughReconciler([
+            event(1, .sessionStarted),
+            event(2, .turnStarted),
+            event(3, .approvalRequested),
+            event(4, .sessionStarted, detail: compact),
+        ])
+        #expect(waiting.combinedPhase(surfaceId: surface, agentKey: "claude_code") == .needsInput)
+
+        // An ended session that starts again is a new run: nothing to return to.
+        let restarted = foldThroughReconciler([
+            event(1, .sessionStarted),
+            event(2, .turnStarted),
+            event(3, .turnCompleted),
+            event(4, .sessionEnded),
+            event(5, .sessionStarted, detail: compact),
+        ])
+        #expect(restarted.combinedPhase(surfaceId: surface, agentKey: "claude_code") == .unknown)
+    }
+
+    /// Any other repeat SessionStart (restart, `/clear`, resume) is still a new boundary.
+    @Test func plainRepeatSessionStartResetsThePhase() {
+        let state = foldThroughReconciler([
+            event(1, .sessionStarted),
+            event(2, .turnStarted),
+            event(3, .sessionStarted),
+        ])
+        #expect(state.combinedPhase(surfaceId: surface, agentKey: "claude_code") == .unknown)
     }
 
     @Test func sessionEndedClearsEntry() {
@@ -187,6 +250,80 @@ struct AgentLifecycleReducerTests {
             event(4, .turnCompleted, session: "new"),
         ])
         #expect(cleaned.combinedPhase(surfaceId: surface, agentKey: "claude_code") == .idle)
+    }
+
+    @Test func sessionBoundaryRetiresARecoveredOlderError() {
+        let state = fold([
+            event(1, .errorReported, session: "old"),
+            event(2, .sessionStarted, session: "new"),
+            event(3, .turnCompleted, session: "new"),
+        ])
+        #expect(state.combinedPhase(surfaceId: surface, agentKey: "claude_code") == .idle)
+    }
+
+    @Test func movedSessionRetiresTheOldPaneProjection() {
+        let movedSurface = "5E7A11AA-0000-4000-8000-000000000002"
+        let state = fold([
+            event(1, .errorReported, surfaceId: surface),
+            event(2, .sessionStarted, surfaceId: movedSurface),
+            event(3, .turnCompleted, surfaceId: movedSurface),
+        ])
+        #expect(state.combinedPhase(surfaceId: surface, agentKey: "claude_code") == nil)
+        #expect(state.combinedPhase(surfaceId: movedSurface, agentKey: "claude_code") == .idle)
+    }
+
+    @Test func outOfOrderPaneMoveDoesNotRetireNewerOldProjection() {
+        let movedSurface = "5E7A11AA-0000-4000-8000-000000000002"
+        let state = fold([
+            event(3, .errorReported, surfaceId: surface),
+            event(2, .sessionStarted, surfaceId: movedSurface),
+        ])
+        #expect(state.combinedPhase(surfaceId: surface, agentKey: "claude_code") == .error)
+        #expect(state.combinedPhase(surfaceId: movedSurface, agentKey: "claude_code") == .unknown)
+    }
+
+    @Test func lateSupersededSessionEventsCannotResurrectError() {
+        let oldError = event(1, .errorReported, session: "old")
+        let replacement = event(2, .sessionStarted, session: "new")
+        let lateOldStart = event(1, .sessionStarted, session: "old")
+        let lateOldError = event(3, .errorReported, session: "old")
+        let state = fold([replacement, oldError, lateOldStart, lateOldError])
+        #expect(state.combinedPhase(surfaceId: surface, agentKey: "claude_code") == .unknown)
+    }
+
+    @Test func paneMoveWithOlderTimestampKeepsTheNewerOriginProjection() {
+        let movedSurface = "5E7A11AA-0000-4000-8000-000000000002"
+        let state = fold([
+            event(1, .errorReported, surfaceId: surface, occurredAtMs: 100),
+            event(2, .sessionStarted, surfaceId: movedSurface, occurredAtMs: 50),
+        ])
+        #expect(state.combinedPhase(surfaceId: surface, agentKey: "claude_code") == .error)
+        #expect(state.combinedPhase(surfaceId: movedSurface, agentKey: "claude_code") == .unknown)
+    }
+
+    @Test func movedSessionCanReturnToItsRetiredOriginSurface() {
+        let movedSurface = "5E7A11AA-0000-4000-8000-000000000002"
+        let state = fold([
+            event(1, .turnStarted, surfaceId: surface),
+            event(2, .sessionStarted, surfaceId: movedSurface),
+            event(3, .sessionStarted, surfaceId: surface),
+            event(4, .turnStarted, surfaceId: surface),
+        ])
+        #expect(state.combinedPhase(surfaceId: surface, agentKey: "claude_code") == .running)
+        #expect(state.combinedPhase(surfaceId: movedSurface, agentKey: "claude_code") == nil)
+    }
+
+    @Test(arguments: ["codex", "grok", "gemini", "antigravity"])
+    func nonClaudeMovedSessionCanReturnToItsRetiredOriginSurface(agentKey: String) {
+        let movedSurface = "5E7A11AA-0000-4000-8000-000000000002"
+        let state = fold([
+            event(1, .turnStarted, session: "agent-session", agentKey: agentKey, source: agentKey, surfaceId: surface),
+            event(2, .sessionStarted, session: "agent-session", agentKey: agentKey, source: agentKey, surfaceId: movedSurface),
+            event(3, .sessionStarted, session: "agent-session", agentKey: agentKey, source: agentKey, surfaceId: surface),
+            event(4, .turnStarted, session: "agent-session", agentKey: agentKey, source: agentKey, surfaceId: surface),
+        ])
+        #expect(state.combinedPhase(surfaceId: surface, agentKey: agentKey) == .running)
+        #expect(state.combinedPhase(surfaceId: movedSurface, agentKey: agentKey) == nil)
     }
 
     @Test func subagentEventsNeverDriveSurfaceLifecycle() {

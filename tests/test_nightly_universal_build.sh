@@ -20,17 +20,29 @@ if ! awk '
   /^      - name: Build (universal nightly app|nightly app) \(Release\)/ { in_universal=1; next }
   in_universal && /^      - name:/ { in_universal=0 }
   in_universal && /-destination '\''generic\/platform=macOS'\''/ { saw_universal_destination=1 }
-  in_universal && (/ARCHS="arm64 x86_64"/ || /archs="arm64 x86_64"/) { saw_universal_archs=1 }
+  # Nightly ships arm64 only; Intel and universal ship from the stable release.
+  in_universal && (/ARCHS="arm64"/ || /archs="arm64"/) { saw_universal_archs=1 }
+  in_universal && /x86_64/ { saw_intel=1 }
   in_universal && (/ONLY_ACTIVE_ARCH=NO/ || /only_active="NO"/) { saw_universal_only_active_arch=1 }
   in_universal && /-quiet/ { saw_quiet=1 }
   in_universal && /COMPILATION_CACHE_ENABLE_CACHING=YES/ { saw_compilation_cache=1 }
   in_universal && /COMPILER_INDEX_STORE_ENABLE=NO/ { saw_index_disabled=1 }
   in_universal && /-showBuildTimingSummary/ { saw_timing_summary=1 }
   END {
-    exit !(saw_universal_destination && saw_universal_archs && saw_universal_only_active_arch && !saw_quiet && saw_compilation_cache && saw_index_disabled && saw_timing_summary)
+    exit !(saw_universal_destination && saw_universal_archs && !saw_intel && saw_universal_only_active_arch && !saw_quiet && saw_compilation_cache && saw_index_disabled && saw_timing_summary)
   }
 ' "$WORKFLOW_FILE"; then
-  echo "FAIL: nightly workflow must build the universal app with visible timing output, compilation caching, and no index store"
+  echo "FAIL: nightly workflow must build the arm64-only app with visible timing output, compilation caching, and no index store"
+  exit 1
+fi
+
+if ! awk '
+  /^      - name: Upload unsigned nightly app$/ { in_upload=1; next }
+  in_upload && /^      - name:/ { in_upload=0 }
+  in_upload && /compression-level: 0/ { found=1 }
+  END { exit !found }
+' "$WORKFLOW_FILE"; then
+  echo "FAIL: the precompressed unsigned app artifact must disable a second compression pass"
   exit 1
 fi
 
@@ -59,8 +71,8 @@ if ! grep -Fq 'cron: "17 */6 * * *"' "$WORKFLOW_FILE"; then
   exit 1
 fi
 
-if ! grep -Fq 'cron: "47 8 * * *"' "$WORKFLOW_FILE"; then
-  echo "FAIL: nightly workflow must publish once daily at 08:47 UTC"
+if ! grep -Fq 'cron: "2,17,32,47 * * * *"' "$WORKFLOW_FILE"; then
+  echo "FAIL: nightly workflow must publish main on the 15-minute tick"
   exit 1
 fi
 
@@ -69,9 +81,9 @@ if ! awk '
   in_push && /^  [a-zA-Z0-9_-]+:/ { in_push=0 }
   in_push && /^    branches:/ { saw_branches=1 }
   in_push && /^      - main$/ { saw_main=1 }
-  END { exit !(saw_branches && saw_main) }
+  END { exit !(saw_branches && !saw_main) }
 ' "$WORKFLOW_FILE"; then
-  echo "FAIL: every push to main must trigger a Nightly publication attempt"
+  echo "FAIL: a push to main must start no Nightly run; the 15-minute tick publishes main"
   exit 1
 fi
 
@@ -80,12 +92,49 @@ if ! grep -Fq 'const headSha = context.sha;' "$WORKFLOW_FILE"; then
   exit 1
 fi
 
+if ! awk '
+  /^  decide:/ { in_decide=1; next }
+  in_decide && /^  [a-zA-Z0-9_-]+:/ { in_decide=0 }
+  in_decide && /cmux-gcp-secret-jit-x64/ { saw_runner_override=1 }
+  END { exit !saw_runner_override }
+' "$WORKFLOW_FILE"; then
+  echo "FAIL: the short nightly decide gate must use the trusted fast-check fallback"
+  exit 1
+fi
+
+if ! awk '
+  /^      - name: Download signing inputs \(parallel\)/ { in_download=1; next }
+  in_download && /^      - name:/ { in_download=0 }
+  in_download && /id: signing-inputs-parallel/ { saw_id=1 }
+  in_download && /download-run-artifact.py/ { downloads++ }
+  in_download && /--name cmux-nightly-unsigned-app --out nightly-inputs\/app/ { saw_app_download=1 }
+  in_download && /--connections 16 / { saw_app_connections=1 }
+  in_download && /timeout-minutes: (1[0-5]|[1-9])$/ { saw_step_cap=1 }
+  in_download && /app_ok=/ { saw_app_output=1 }
+  in_download && /daemon_ok=/ { saw_daemon_output=1 }
+  in_download && /helper_ok=/ { saw_helper_output=1 }
+  END { exit !(saw_id && saw_step_cap && downloads == 3 && saw_app_download && saw_app_connections && saw_app_output && saw_daemon_output && saw_helper_output) }
+' "$WORKFLOW_FILE"; then
+  echo "FAIL: nightly signers must fetch all inputs concurrently and give the large app artifact 16 ranged connections, with the step time capped"
+  exit 1
+fi
+
+for fallback in \
+  "if: steps.signing-inputs-parallel.outputs.app_ok != 'true'" \
+  "if: steps.signing-inputs-parallel.outputs.daemon_ok != 'true'" \
+  "if: steps.signing-inputs-parallel.outputs.helper_ok != 'true'"; do
+  if ! grep -Fq "$fallback" "$WORKFLOW_FILE"; then
+    echo "FAIL: nightly signing input fallback is missing: $fallback"
+    exit 1
+  fi
+done
+
 if grep -Fq 'github.rest.repos.getBranch' "$WORKFLOW_FILE"; then
   echo "FAIL: queued Nightly runs must not replace their triggering revision with a newer main HEAD"
   exit 1
 fi
 
-if ! awk -v refresh_runner="runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.MACOS_RUNNER_26 || 'blacksmith-6vcpu-macos-26' }}" '
+if ! awk -v refresh_runner="runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || contains(fromJSON('[\"blacksmith-6vcpu-macos-26\",\"blacksmith-12vcpu-macos-26\"]'), fromJSON(vars.RUNNER_POOLS || '{}').macos_26) && fromJSON(vars.RUNNER_POOLS || '{}').macos_26 || 'blacksmith-6vcpu-macos-26' }}" '
   /^  refresh-compilation-cache:/ { in_refresh=1; next }
   in_refresh && /^  [a-zA-Z0-9_-]+:/ { in_refresh=0 }
   in_refresh && /timeout-minutes: 90/ { saw_cold_build_timeout=1 }
@@ -100,7 +149,7 @@ if ! awk -v refresh_runner="runs-on: \${{ github.repository_owner != 'manaflow-a
   in_refresh && /uses: (actions\/cache\/restore@|\.\/\.github\/actions\/cache-restore$)/ { saw_restore_action=1 }
   in_refresh && /id: compilation-cache-restore/ { saw_restore_id=1 }
   in_refresh && /^      - name: Save Xcode compilation cache/ { saw_cache=1 }
-  in_refresh && /^      - name: Refresh universal nightly compilation cache/ { saw_refresh=1 }
+  in_refresh && /^      - name: Refresh nightly compilation cache \(arm64\)/ { saw_refresh=1 }
   in_refresh && /if: steps\.compilation-cache-restore\.outputs\.cache-hit != '\''true'\''/ { saw_change_gate=1 }
   in_refresh && /-showBuildTimingSummary/ { saw_timing_summary=1 }
   in_refresh && /-quiet/ { saw_quiet=1 }
@@ -110,8 +159,8 @@ if ! awk -v refresh_runner="runs-on: \${{ github.repository_owner != 'manaflow-a
   exit 1
 fi
 
-if ! grep -Fq "if: needs.decide.outputs.should_build == 'true' && (github.event_name != 'schedule' || github.event.schedule == '47 8 * * *')" "$WORKFLOW_FILE"; then
-  echo "FAIL: manual runs and the daily publish schedule must sign, notarize, and publish Nightly"
+if ! grep -Fq "if: needs.decide.outputs.should_build == 'true' && (github.event_name != 'schedule' || github.event.schedule == '2,17,32,47 * * * *' || github.event.schedule == '5 8 * * *')" "$WORKFLOW_FILE"; then
+  echo "FAIL: manual runs, the 15-minute tick and the daily 08:05 backstop must sign, notarize, and publish Nightly"
   exit 1
 fi
 
@@ -173,18 +222,20 @@ if ! awk '
   exit 1
 fi
 
-if ! awk -v helper_runner="runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'macos-15' || (needs.decide.outputs.fast_build == 'true' && 'blacksmith-6vcpu-macos-15' || vars.CI_PAID_MACOS_OVERFLOW == '1' && vars.MACOS_RUNNER_15 || 'blacksmith-6vcpu-macos-15') }}" \
-       -v app_runner="runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || needs.decide.outputs.fast_build != 'true' && github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule') && github.ref == 'refs/heads/main' && vars.CI_PR_POOL_OWNED == '1' && vars.CI_SEED_TRUSTED_POOL != '' && vars.CI_NIGHTLY_TRUSTED_RUNNER != '' && fromJSON(format('[\"{0}\", \"{1}\"]', vars.CI_SEED_TRUSTED_POOL, vars.CI_NIGHTLY_TRUSTED_RUNNER)) || (needs.decide.outputs.fast_build == 'true' && 'blacksmith-12vcpu-macos-26' || vars.CI_PAID_MACOS_OVERFLOW == '1' && vars.MACOS_RUNNER_26_LARGE || 'blacksmith-12vcpu-macos-26') }}" '
+if ! awk -v helper_runner="runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.repository == 'manaflow-ai/cmux' && vars.CI_PR_POOL_OWNED == '1' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (github.run_attempt == 1 && github.event_name != 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.CI_SEED_TRUSTED_POOL || vars.CI_BLACKSMITH_MACOS != 'on' && (github.run_attempt <= 2 || github.triggering_actor != 'github-actions[bot]') && (vars.CI_SIDE_LANE_LABELS != '' && fromJSON(vars.CI_SIDE_LANE_LABELS) || vars.CI_SIDE_LANE_RUNNER)) || needs.pick-nightly-app-runner.outputs.cloud || 'blacksmith-6vcpu-macos-26' }}" \
+       -v app_runner="runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || needs.decide.outputs.fast_build != 'true' && github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule') && github.ref == 'refs/heads/main' && vars.CI_PR_POOL_OWNED == '1' && vars.CI_SEED_TRUSTED_POOL != '' && vars.CI_NIGHTLY_TRUSTED_RUNNER != '' && needs.pick-nightly-app-runner.outputs.trusted != 'false' && fromJSON(format('[\"{0}\", \"{1}\"]', vars.CI_SEED_TRUSTED_POOL, vars.CI_NIGHTLY_TRUSTED_RUNNER)) || needs.pick-nightly-app-runner.outputs.cloud || 'blacksmith-6vcpu-macos-26' }}" '
   /^  build-nightly-ghostty-cli-helper:/ { job="helper"; next }
   /^  build-nightly-app:/ { job="app"; next }
+  /^  prepare-nightly-variant:/ { job="publish"; next }
   /^  build-sign-notarize-nightly:/ { job="publish"; next }
   /^  [a-zA-Z0-9_-]+:/ { job="" }
-  # Fast branch dogfood pins Blacksmith. Normal Nightly uses the repository
-  # override. Both must retain the macOS 15 helper lane. Match the whole
-  # expression: a `.*vars\.NAME` prefix would also accept the ungated form.
+  # The nightly helper takes an owned Mac, then Blacksmith macOS 26 (macOS 15
+  # queues stalled the nightly), never a GitHub-hosted Mac. Match the whole expression.
   job == "helper" && index($0, helper_runner) { saw_helper_runner=1 }
-  job == "helper" && /build-ghostty-cli-helper\.sh --universal/ { saw_build=1 }
-  job == "helper" && /lipo .* -verify_arch arm64 x86_64/ { saw_arch_assert=1 }
+  # Nightly ships arm64 only; the universal helper is a stable-release build.
+  job == "helper" && /build-ghostty-cli-helper\.sh --target aarch64-macos/ { saw_build=1 }
+  job == "helper" && /build-ghostty-cli-helper\.sh --universal/ { saw_universal_build=1 }
+  job == "helper" && /lipo .* -verify_arch arm64$/ { saw_arch_assert=1 }
   job == "helper" && /name: cmux-nightly-ghostty-cli-helper/ { saw_helper_artifact=1 }
   job == "app" && index($0, app_runner) { saw_app_runner=1 }
   job == "app" && /CMUX_CI_XCODE_APP_MACOS_26/ { saw_app_xcode=1 }
@@ -200,9 +251,22 @@ if ! awk -v helper_runner="runs-on: \${{ github.repository_owner != 'manaflow-ai
   job == "publish" && /path: nightly-inputs\/app/ { saw_app_download_path=1 }
   job == "publish" && /tar -C "\$products" -xzf nightly-inputs\/app\/cmux-nightly-unsigned\.tar\.gz/ { saw_app_restore=1 }
   job == "publish" && /^      - name: Upload dSYMs to Sentry/ { saw_publish_dsym_upload=1 }
-  END { exit !(saw_helper_runner && saw_build && saw_arch_assert && saw_helper_artifact && saw_app_runner && saw_app_xcode && saw_app_selection && saw_app_artifact && saw_app_only_archive && saw_app_dsym_upload && saw_publish_needs_helper && saw_publish_needs_app && saw_publish_xcode && saw_publish_selection && saw_app_download && saw_app_download_path && saw_app_restore && !saw_publish_dsym_upload) }
+  END { exit !(saw_helper_runner && saw_build && !saw_universal_build && saw_arch_assert && saw_helper_artifact && saw_app_runner && saw_app_xcode && saw_app_selection && saw_app_artifact && saw_app_only_archive && saw_app_dsym_upload && saw_publish_needs_helper && saw_publish_needs_app && saw_publish_xcode && saw_publish_selection && saw_app_download && saw_app_download_path && saw_app_restore && !saw_publish_dsym_upload) }
 ' "$WORKFLOW_FILE"; then
-  echo "FAIL: nightly must build and hand off the macOS 15 helper and Xcode 26.5 app before publishing"
+  echo "FAIL: nightly must build and hand off the arm64 helper and Xcode 26.5 app before publishing"
+  exit 1
+fi
+
+if ! awk '
+  /^  build-nightly-ghostty-cli-helper:/ { job="helper"; next }
+  /^  [a-zA-Z0-9_-]+:/ { job="" }
+  job == "helper" && /uses: actions\/checkout@/ { checkout=1; next }
+  job == "helper" && checkout && /submodules: recursive/ { recursive=1 }
+  job == "helper" && /scripts\/ci\/init-submodule\.sh ghostty/ { init_line=NR }
+  job == "helper" && /name: Install Zig/ { install_line=NR }
+  END { exit !(checkout && !recursive && init_line && install_line && init_line < install_line) }
+' "$WORKFLOW_FILE"; then
+  echo "FAIL: nightly Ghostty helper checkout must use the retrying initializer before Zig consumes Ghostty"
   exit 1
 fi
 
@@ -218,6 +282,7 @@ fi
 
 if ! awk '
   /^  build-nightly-app:/ { job="build"; next }
+  /^  prepare-nightly-variant:/ { job="publish"; next }
   /^  build-sign-notarize-nightly:/ { job="publish"; next }
   /^  [a-zA-Z0-9_-]+:/ { job="" }
   job == "build" && /^      - name: Derive Sparkle public key from private key/ { derived_in_build=1 }
@@ -230,6 +295,7 @@ if ! awk '
 fi
 
 if ! awk '
+  /^  prepare-nightly-variant:/ { job="publish"; next }
   /^  build-sign-notarize-nightly:/ { job="publish"; next }
   /^  [a-zA-Z0-9_-]+:/ { job="" }
   job == "publish" && /variant: \$\{\{ fromJSON\(needs\.decide\.outputs\.variants\) \}\}/ { saw_matrix=1 }
@@ -267,13 +333,59 @@ if ! grep -Fq "bundleId: 'com.cmuxterm.app.nightly'," "$WORKFLOW_FILE" || ! grep
   exit 1
 fi
 
-if ! grep -Fq 'cp appcast.xml appcast-universal.xml' "$WORKFLOW_FILE"; then
-  echo "FAIL: nightly workflow must keep the compatibility appcast-universal.xml feed"
-  exit 1
-fi
+# Nightly is arm64 only. The x86_64, universal and legacy feeds and the
+# x86_64, universal and plain download aliases are frozen at the last build
+# that had them, so neither publish path may write them: an Intel Mac reads only
+# appcast-x86_64.xml and must never be offered an arm64 build.
+for frozen_file in "$WORKFLOW_FILE" "$ROOT_DIR/.github/workflows/auto-resume-nightly-notarization.yml"; do
+  for frozen in 'appcast-x86_64.xml' 'appcast-universal.xml' 'nightly-out/appcast.xml' 'cp appcast.xml' \
+      'PREFIX}-x86_64.dmg' 'PREFIX}-universal.dmg' 'PREFIX}.dmg' 'x86_64-${NIGHTLY_BUILD}.dmg' 'universal-${NIGHTLY_BUILD}.dmg'; do
+    if grep -v '^ *#' "$frozen_file" | grep -v '^ *- Intel and universal' | grep -Fq -- "$frozen"; then
+      echo "FAIL: $(basename "$frozen_file") must not publish or assemble the frozen nightly asset $frozen"
+      exit 1
+    fi
+  done
+done
 
 if ! grep -Fq './scripts/sparkle_generate_appcast.sh "$NIGHTLY_DMG_IMMUTABLE" "$CHANNEL_RELEASE_TAG" "$NIGHTLY_APPCAST"' "$WORKFLOW_FILE"; then
   echo "FAIL: nightly workflow must generate one appcast per variant"
+  exit 1
+fi
+# The published nightly's Sparkle deltas come later, from auto-resume-nightly-notarization.yml
+# (generate-deltas, republish-deltas), so the first appcasts stay full-only.
+if awk '
+  /^  build-sign-notarize-nightly:/ { job="sign"; next }
+  /^  [a-zA-Z0-9_-]+:/ { job="" }
+  job == "sign" && /SPARKLE_PREVIOUS_ARCHIVES_DIR|SPARKLE_MAXIMUM_DELTAS/ { initial_delta=1 }
+  END { exit !initial_delta }
+' "$WORKFLOW_FILE"; then
+  echo "FAIL: initial appcasts must be full-only; delta generation runs after publication"
+  exit 1
+fi
+
+if ! awk '
+  /^  build-nightly-app:/ { job="app"; next }
+  /^  build-sign-notarize-nightly:/ { job="sign"; next }
+  /^  [a-zA-Z0-9_-]+:/ { job="" }
+  job == "app" && /Clear build outputs a persistent runner kept/ { in_clear=1; next }
+  in_clear && /^      - name:/ { in_clear=0 }
+  in_clear && /clear-dirs\.sh remote-daemon-assets/ { saw_clear=1 }
+  job == "app" && /^      - name: Start Release DerivedData empty/ { in_prepare=1; saw_prepare=1; next }
+  in_prepare && /^      - name:/ { in_prepare=0 }
+  in_prepare && /clear-dirs\.sh build-universal/ { saw_clear_dd=1 }
+  in_prepare && /ln -s/ { saw_link=1 }
+  job == "app" && /cmux-nightly-\$\{\{ needs\.decide\.outputs\.channel \}\}-\$\{toolchain_key\}/ { saw_key=1 }
+  job == "app" && /^      - name: Restore Xcode compilation cache/ && !saw_clear_dd { restore_first=1 }
+  job == "app" && /^      - name: Build nightly app \(Release\)/ { saw_build=1 }
+  job == "app" && !saw_build && /ln -s .*build-universal/ { saw_link=1 }
+  job == "app" && !saw_build && /persistent Release DerivedData/ { saw_persistent=1 }
+  END { exit !(saw_clear && saw_prepare && saw_clear_dd && !restore_first && !saw_link && !saw_key && !saw_persistent) }
+' "$WORKFLOW_FILE"; then
+  # An incremental build can keep stale autolink and force-load data in
+  # objects it did not recompile after an import set changed. The shipped app
+  # must start from empty DerivedData; only the content-keyed compilation
+  # cache (restored into it) and the Swift package checkouts may be warm.
+  echo "FAIL: the shipped nightly build must start from empty Release DerivedData, never a persistent tree"
   exit 1
 fi
 
@@ -290,21 +402,16 @@ if ! awk '
   exit 1
 fi
 
-if ! awk '
-  /^      - name: Assemble legacy nightly names/ { in_legacy=1; next }
-  in_legacy && /^      - name:/ { in_legacy=0 }
-  in_legacy && /cp "\$\{CHANNEL_DMG_PREFIX\}-universal\.dmg" "\$\{CHANNEL_DMG_PREFIX\}\.dmg"/ { saw_universal_legacy=1 }
-  in_legacy && /\$\{CHANNEL_DMG_PREFIX\}-x86_64\.dmg" "\$\{CHANNEL_DMG_PREFIX\}\.dmg/ { saw_intel_legacy=1 }
-  END { exit !(saw_universal_legacy && !saw_intel_legacy) }
-' "$WORKFLOW_FILE"; then
-  echo "FAIL: the legacy nightly DMG and feed must stay universal: browsers cannot pick an architecture, the app can"
+if ! grep -Fq "const variants = ['arm64'];" "$WORKFLOW_FILE"; then
+  echo "FAIL: nightly must build arm64 only; Intel and universal ship from the stable release"
   exit 1
 fi
-
-if ! grep -Fq "const variants = fastBuild ? ['arm64'] : ['arm64', 'x86_64', 'universal'];" "$WORKFLOW_FILE"; then
-  echo "FAIL: nightly must always build the universal download alongside the thin update tracks"
-  exit 1
-fi
+for frozen_matrix in 'variant: [arm64, x86_64, universal]' 'for variant in arm64 x86_64'; do
+  if grep -Fq -- "$frozen_matrix" "$ROOT_DIR/.github/workflows/auto-resume-nightly-notarization.yml"; then
+    echo "FAIL: the nightly notarization continuation must wait for and publish arm64 only"
+    exit 1
+  fi
+done
 
 if ! grep -Fq 'description: Build one arm64 dogfood DMG without Intel or Sparkle delta work' "$WORKFLOW_FILE"; then
   echo "FAIL: workflow dispatch must expose the fast arm64 dogfood build"
@@ -320,13 +427,227 @@ if ! awk '
   exit 1
 fi
 
+# Nightly runs no bundle code in the signing job. verify-signed-nightly, a job
+# without secrets, launches the signed app and drives its CLI, and both
+# publication paths wait for it (publish-nightly needs it; the notarization
+# continuation requires its success). A launch failure is found after the
+# Apple submission, never after publication.
 if ! awk '
-  /^      - name: Codesign apps/ { sign_line=NR }
-  /^      - name: Smoke launch signed app before notarization/ { smoke_line=NR }
-  /^      - name: Notarize app ticket through final DMG/ { notarize_line=NR }
-  END { exit !(sign_line && smoke_line && notarize_line && sign_line < smoke_line && smoke_line < notarize_line) }
+  /^  verify-signed-nightly:/ { job="verify"; next }
+  /^  publish-nightly:/ { job="publish"; next }
+  /^  [a-zA-Z0-9_-]+:/ { job="" }
+  job == "verify" && /^    environment:/ { verify_env=1 }
+  job == "verify" && /secrets\./ { verify_secret=1 }
+  job == "verify" && /^      - name: Smoke launch signed app$/ { smoke=1 }
+  job == "verify" && /^ +\.\/scripts\/smoke-signed-app-cli\.sh/ { cli=1 }
+  job == "publish" && /needs: .*verify-signed-nightly/ { gated=1 }
+  END { exit !(smoke && cli && gated && !verify_env && !verify_secret) }
 ' "$WORKFLOW_FILE"; then
-  echo "FAIL: nightly must smoke-launch the signed app before paying the Apple notarization wait"
+  echo "FAIL: nightly must launch the signed app and its CLI in a secret-free verify job that gates publication"
+  exit 1
+fi
+
+if ! python3 - "$WORKFLOW_FILE" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+workflow = open(sys.argv[1], encoding="utf-8").read()
+
+sign_job = re.search(
+    r"^  build-sign-notarize-nightly:\n(.*?)(?=^  [A-Za-z0-9_-]+:)",
+    workflow,
+    re.MULTILINE | re.DOTALL,
+).group(1)
+assert "setup-bun@" not in sign_job
+assert "actions/setup-node@" in sign_job
+
+def step(name):
+    match = re.search(
+        rf"^      - name: {re.escape(name)}\n(.*?)(?=^      - name:|^  [A-Za-z0-9_-]+:)",
+        workflow,
+        re.MULTILINE | re.DOTALL,
+    )
+    assert match, f"missing workflow step: {name}"
+    return match.group(1)
+
+helper = step("Start Computer Use helper notarization")
+assert "if: needs.decide.outputs.fast_build != 'true'" in helper
+
+codesign = step("Codesign apps")
+assert 'if [ "$NIGHTLY_FAST_BUILD" = "true" ]' in codesign
+assert "sign_mode=all" in codesign
+assert "sign_mode=all-except-computer-use" in codesign
+
+# Fast dogfood keeps both smokes; they run in the secret-free verify job.
+smoke = step("Smoke launch signed app")
+cli_smoke = step("Smoke bundled CLI against the signed app")
+assert "if:" not in smoke and "if:" not in cli_smoke
+
+notarize = step("Notarize app ticket through final DMG")
+assert "if: needs.decide.outputs.fast_build != 'true'" in notarize
+assert "id: notarize-nightly" in notarize
+
+recovery = step("Upload pending notarization recovery artifact")
+prepare_recovery = step("Prepare pending notarization recovery artifact")
+assert "steps.notarize-nightly.outputs.submission_pending == 'true'" in prepare_recovery
+assert "submission_id" in prepare_recovery and "dmg_sha256" in prepare_recovery
+assert "always() && steps.prepare-notarization-recovery.outcome == 'success'" in recovery
+assert "cmux-nightly-notarization-recovery-staging/*" in recovery
+assert "CHANNEL_APP_PATH" in prepare_recovery
+assert "NIGHTLY_DMG_RELEASE" in prepare_recovery
+assert ".notarization.state" in prepare_recovery
+assert ".notarization.log" in prepare_recovery
+assert "computer-use-helper" in prepare_recovery
+assert "helper_state_path" in prepare_recovery
+assert "recovery-staging" in prepare_recovery
+assert "cmux-nightly-notarization-recovery-app.tar.gz" in prepare_recovery
+assert "if-no-files-found: error" in recovery
+assert "compression-level: 0" in recovery
+metadata = step("Upload notarization polling metadata")
+assert "steps.prepare-notarization-recovery.outcome == 'success'" in metadata
+assert "-notarization-metadata-" in metadata
+assert "cmux-nightly-notarization-metadata-staging/*" in metadata
+assert "tar.gz" not in metadata and "NIGHTLY_DMG_RELEASE }}\n" not in metadata
+assert "retention-days: 14" in metadata
+
+notarize_timeout = re.search(
+    r"^      - name: Notarize app ticket through final DMG\n(.*?)(?=^      - name:)",
+    workflow,
+    re.MULTILINE | re.DOTALL,
+)
+assert notarize_timeout, "missing notarization step"
+assert "timeout-minutes: ${{ needs.decide.outputs.should_publish == 'true' && 90 || 140 }}" in notarize_timeout.group(1)
+assert "timeout-minutes: 50" not in notarize_timeout.group(1)
+assert "CMUX_NOTARY_SUBMIT_ONLY: ${{ needs.decide.outputs.should_publish }}" in notarize_timeout.group(1)
+assert "CMUX_DEFER_GATEKEEPER_ASSESSMENT: ${{ needs.decide.outputs.should_publish }}" in notarize_timeout.group(1)
+assert "CMUX_NOTARY_WAIT_TIMEOUT" not in notarize_timeout.group(1)
+
+fast_package = step("Package signed fast dogfood DMG")
+assert "if: needs.decide.outputs.fast_build == 'true'" in fast_package
+assert 'CMUX_SKIP_NOTARIZATION: "true"' in fast_package
+assert "NIGHTLY_DMG_IMMUTABLE" in fast_package
+
+syspolicy = step("Gate distribution with syspolicy_check")
+assert "if: needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.should_publish != 'true'" in syspolicy
+
+resume = Path(sys.argv[1]).with_name("resume-nightly-notarization.yml").read_text(encoding="utf-8")
+assert "workflow_dispatch:" in resume
+assert "gh run download \"$artifact_run_id\"" in resume
+assert "ARTIFACT_RUN_ID" in resume
+assert "Verify trusted source workflow run" in resume
+assert "SOURCE_HEAD_SHA" in resume
+assert "resolve-notarization-recovery.py" in resume
+assert "--extract-app" in resume
+# The manual resume continues a recovered DMG through the stapled-app wrapper,
+# which calls scripts/ci/resume-nightly-notarization.sh.
+assert "scripts/ci/resume-stapled-app-notarization.sh" in resume
+resume_script = (Path(sys.argv[1]).parents[2] / "scripts/ci/resume-nightly-notarization.sh").read_text(encoding="utf-8")
+assert "verify_computer_use_helper" in resume_script
+assert "standalone_helper" in resume_script
+assert "notarytool submit" not in resume_script
+assert "LOG_STATUS" in resume_script and "LOG_EXIT" in resume_script
+assert "run_with_timeout.py" in resume_script
+assert "CMUX_NOTARY_LOG_TIMEOUT_SECONDS" in resume_script
+assert "SYSPOLICY_TOOL" in resume_script
+assert "refusing to staple or publish" in resume_script
+resolver = (Path(sys.argv[1]).parents[2] / "scripts/ci/resolve-notarization-recovery.py").read_text(encoding="utf-8")
+assert "SHA-256 mismatch" in resolver and "submission_id" in resolver
+assert "immutable_path" in resolver and "release_tag" in resolver and "variant" in resolver
+auto = Path(sys.argv[1]).with_name("auto-resume-nightly-notarization.yml").read_text(encoding="utf-8")
+assert "resume-helper-notarization.sh" in auto
+assert "Install recovered DMG packaging tools" in auto
+assert "Import signing certificate for recovered DMG" in auto
+assert "Prepare outer DMG recovery after bounded wait" in auto
+assert "runner.temp" not in auto.split("  wait-and-staple:", 1)[1].split("  poll-outer:", 1)[0]
+assert 'outer_state="$RUNNER_TEMP/cmux-outer-dmg-notarization.state"' in auto
+assert "poll-outer:" in auto and "staple-outer:" in auto
+assert "outer-notarization-metadata-" in auto
+assert "fromJSON(needs.poll-outer.outputs.outer_variants)" in auto
+generate_deltas = re.search(
+    r"^  generate-deltas:\n(.*?)(?=^  republish-deltas:)",
+    auto,
+    re.MULTILINE | re.DOTALL,
+)
+assert generate_deltas, "missing continuation delta job"
+for key in (
+    "NIGHTLY_SPARKLE_KEY: ${{ vars.NIGHTLY_SPARKLE_KEY }}",
+    "SHARED_SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}",
+    "NIGHTLY_SPARKLE_PRIVATE_KEY: ${{ secrets.NIGHTLY_SPARKLE_PRIVATE_KEY }}",
+):
+    assert key in generate_deltas.group(1), f"continuation delta job must provide {key}"
+assert "workflow_run:" in auto
+assert "workflow_dispatch:" in auto
+assert "source_run_id:" in auto and "source_run_attempt:" in auto
+assert "poll:" in auto
+assert "poll-notary-submission.py" in auto
+assert "runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'cmux-gcp-secret-jit-x64' }}" in auto
+assert "sleep 300" in auto
+assert "exact recovery artifacts for manual continuation" in auto
+assert "needs.poll.outputs.all_accepted == 'true'" in auto
+assert "CMUX_OUTER_NOTARY_WAIT_TIMEOUT=25m" in auto
+assert "CMUX_STAPLED_APP_NOTARY_WAIT_TIMEOUT=40m" in auto
+# A recovered DMG gets the DMG around its stapled app as an outer submission.
+assert "./scripts/ci/resume-stapled-app-notarization.sh" in auto
+assert "steps.prepare-outer.outputs.prepared == 'true'" in auto
+assert "scripts/ci/stage-outer-notarization-recovery.py" in auto and "--require-stapled-app" in auto
+assert "stapled-app-notarization-recovery-" in auto
+# A pending stapled-app DMG is polled until Accepted or its 6 h fallback.
+assert "./scripts/ci/poll-outer-notarizations.sh" in auto
+assert "poll-stapled:" in auto and "staple-stapled:" in auto
+assert "fromJSON(needs.poll-stapled.outputs.outer_variants)" in auto
+assert "needs.staple-stapled.result == 'success'" in auto
+assert "--stapled-app-fallback" in auto and "--stapled-app-fallback" in resume
+poller = (Path(sys.argv[1]).parents[2] / "scripts/ci/poll-outer-notarizations.sh").read_text(encoding="utf-8")
+assert "stapled_submitted_at" in poller and "CMUX_STAPLED_APP_FALLBACK_SECONDS:-21600" in poller
+smoke = (Path(sys.argv[1]).parents[2] / "scripts/ci/smoke-dmg.sh").read_text(encoding="utf-8")
+assert '"$XCRUN_TOOL" stapler validate "$APP"' in smoke and "--stapled-app-fallback)" in smoke
+# The fallback record the wrapper writes is the one the verify jobs read.
+assert '"$DMG_IMMUTABLE.stapled-app-fallback"' in (Path(sys.argv[1]).parents[2] / "scripts/ci/resume-stapled-app-notarization.sh").read_text(encoding="utf-8")
+assert 'verified/$immutable.stapled-app-fallback' in auto and '"$dmg.stapled-app-fallback"' in resume
+assert "scripts/ci/stage-outer-notarization-recovery.py" in resume and "steps.prepare-outer.outputs.prepared == 'true'" in resume
+assert "./scripts/ci/resume-stapled-app-notarization.sh" in resume
+stapled = (Path(sys.argv[1]).parents[2] / "scripts/ci/resume-stapled-app-notarization.sh").read_text(encoding="utf-8")
+assert "CMUX_RESUME_APP_ONLY=true" in stapled and "CMUX_NOTARY_SUBMIT_ONLY=true" in stapled
+assert "stapled_app=true" in stapled
+assert "STATE_STAPLED_APP" in resume_script and "RESUME_APP_ONLY" in resume_script
+assert "wait-and-staple:" in auto
+# Nightly is arm64 only; Intel and universal ship from the stable release.
+assert "matrix:" in auto and "variant: [arm64]" in auto and "[arm64, x86_64, universal]" not in auto
+assert "needs.wait-and-staple.result == 'success'" in auto
+assert "CMUX_NOTARY_WAIT_TIMEOUT=2m" in auto
+assert "publish-release-assets.py" in auto
+assert "--replace-feeds" in auto
+assert "resolve-notarization-recovery.py" in auto
+assert "Reject stale continuation before publication" in auto
+assert "fetch-depth: 0" in auto
+assert "cmux-published-build" in auto
+assert "final_dmg_sha256" in auto
+# nightly-next continues on its own track (tests/test_nightly_resume_tracks.py).
+assert 'if branch == "nightly-next":' in auto and "nightly-next-continues-on-its-own-track" in auto
+assert "eligible=false" in auto and "source-branch-is-not-published" in auto
+assert "published: ${{ steps.publication-result.outputs.published }}" in auto
+assert "needs.publish.outputs.published == 'true'" in auto
+# The continuation closes only failures its commit includes (scripts/ci/nightly_failure_issue.mjs).
+assert "await incident.close({" in auto and "sha: process.env.SOURCE_HEAD_SHA" in auto
+assert "if (!(issue.body || '').toLowerCase().includes(process.env.SOURCE_HEAD_SHA.toLowerCase())) continue;" not in auto
+assert "--draft=false" in auto
+assert "prune_nightly_release_assets.py" in auto
+assert "cmux-${{ needs.decide.outputs.channel }}-notarization-recovery-" in workflow
+assert "reason=no-published-recovery-artifacts" in auto
+assert '"should_publish": "${{ needs.decide.outputs.should_publish }}" == "true"' in workflow
+assert "Verify immutable remote daemon assets" in auto
+assert "accepted recovery manifests disagree on build number" in auto
+assert 'cp "verified/$IMMUTABLE_NAME" "verified/$ALIAS_NAME"' not in auto
+assert "duplicate DMG alias" in auto
+assert 'cp "$dir/$immutable" "nightly-out/${DMG_PREFIX}-${variant}.dmg"' in auto
+assert 'cp "$dir/${DMG_PREFIX}-${variant}.dmg"' not in auto
+assert "  generate-deltas:" in auto
+assert "  republish-deltas:" in auto
+assert "fetch-previous-nightly-dmgs.py" in auto
+PY
+then
+  echo "FAIL: fast dogfood must skip notarization and distribution policy only after retaining signing and smoke"
   exit 1
 fi
 
@@ -368,10 +689,10 @@ if ! awk '
   job == "build-nightly-app:" && /resolve-cmux-tui-client-commit\.sh/ { in_app=1 }
   job == "resolve-nightly-cmux-tui-client:" && /^    needs: decide$/ { resolver_needs=1 }
   job == "resolve-nightly-cmux-tui-client:" && /cmux_tui_commit="\$\(\.\/scripts\/ci\/resolve-cmux-tui-client-commit\.sh --max-fallback 5\)"/ { resolver=1 }
-  job == "build-sign-notarize-nightly:" && /^    needs: .*resolve-nightly-cmux-tui-client/ { sign_needs=1 }
-  job == "build-sign-notarize-nightly:" && /^      - name: Bundle the cmux-tui client$/ { install_line=NR }
-  job == "build-sign-notarize-nightly:" && /^      - name: Thin bundle to the variant architecture$/ { thin_line=NR }
-  job == "build-sign-notarize-nightly:" && /CMUX_TUI_CLIENT_COMMIT: \$\{\{ needs\.resolve-nightly-cmux-tui-client\.outputs\.commit \}\}/ { sign_commit=1 }
+  job == "prepare-nightly-variant:" && /^    needs: .*resolve-nightly-cmux-tui-client/ { sign_needs=1 }
+  job == "prepare-nightly-variant:" && /^      - name: Bundle the cmux-tui client$/ { install_line=NR }
+  job == "prepare-nightly-variant:" && /^      - name: Thin bundle to the variant architecture$/ { thin_line=NR }
+  job == "prepare-nightly-variant:" && /CMUX_TUI_CLIENT_COMMIT: \$\{\{ needs\.resolve-nightly-cmux-tui-client\.outputs\.commit \}\}/ { sign_commit=1 }
   job == "report-nightly-failure:" && /^    needs: .*resolve-nightly-cmux-tui-client/ { reported=1 }
   END { exit !(!in_app && resolver_needs && resolver && sign_needs && sign_commit && install_line && thin_line && install_line < thin_line && reported) }
 ' "$WORKFLOW_FILE"; then
@@ -385,6 +706,19 @@ for workflow in "$WORKFLOW_FILE" "$RELEASE_WORKFLOW_FILE"; do
     exit 1
   fi
 done
+
+# The sign job installs the cmux-tui client and its SSH payloads after the build
+# job's strip, so it must run strip-release-bundle.sh again after that install.
+if ! awk '
+  /^  [a-zA-Z0-9_-]+:$/ { job=$1 }
+  job == "prepare-nightly-variant:" && /\.\/scripts\/install-cmux-tui-client\.sh/ && !install_line { install_line=NR }
+  job == "prepare-nightly-variant:" && /\.\/scripts\/strip-release-bundle\.sh "\$app"/ { strip_line=NR }
+  job == "prepare-nightly-variant:" && /^      - name: Thin bundle to the variant architecture$/ { thin_line=NR }
+  END { exit !(install_line && strip_line && thin_line && install_line < strip_line && strip_line < thin_line) }
+' "$WORKFLOW_FILE"; then
+  echo "FAIL: nightly sign job must run strip-release-bundle.sh after installing the cmux-tui client and before thinning"
+  exit 1
+fi
 
 INSTALL_TUI_SCRIPT="$ROOT_DIR/scripts/install-cmux-tui-client.sh"
 for expected in '--expected-commit' '--require-capability' 'required cmux-tui capability is missing'; do
@@ -410,13 +744,14 @@ if ! awk '
   exit 1
 fi
 
-# The launch smoke only proves the process stays alive. Both signing jobs must
-# also drive the signed app through its bundled CLI before notarization.
-for workflow in "$WORKFLOW_FILE" "$RELEASE_WORKFLOW_FILE"; do
+# release still smokes in its signing job (its split is a separate change);
+# it must also drive the signed app through its bundled CLI before notarization.
+
+for workflow in "$RELEASE_WORKFLOW_FILE"; do
   if ! awk '
     /^      - name: Smoke launch signed app before notarization/ { smoke_line=NR }
     /^      - name: Smoke bundled CLI against the signed app/ { cli_line=NR }
-    /^          \.\/scripts\/smoke-signed-app-cli\.sh/ { cli_run=NR }
+    /^ +\.\/scripts\/smoke-signed-app-cli\.sh/ { cli_run=NR }
     /^      - name: Notarize app/ { if (!notarize_line) notarize_line=NR }
     END { exit !(smoke_line && cli_line && cli_run && notarize_line && smoke_line < cli_line && cli_line < cli_run && cli_run < notarize_line) }
   ' "$workflow"; then
@@ -484,18 +819,16 @@ for expected in \
   fi
 done
 
+# The close is auto-resume-nightly-notarization.yml's publish, which publishes the nightly.
 if ! awk '
   /^  report-nightly-failure:/ { job="report"; next }
-  /^  close-nightly-failure-issue:/ { job="close"; next }
   /^  [a-zA-Z0-9_-]+:/ { job="" }
   job == "report" && /contains\(needs\.\*\.result, .failure.\)/ { saw_report_gate=1 }
   job == "report" && /issues: write/ { saw_report_perm=1 }
-  job == "report" && /\$\{channel\}-failure/ { saw_report_label=1 }
-  job == "close" && /needs\.publish-nightly\.result == .success./ { saw_close_gate=1 }
-  job == "close" && /state: .closed./ { saw_close=1 }
-  END { exit !(saw_report_gate && saw_report_perm && saw_report_label && saw_close_gate && saw_close) }
+  job == "report" && /incident\.report\(/ { saw_report_label=1 }
+  END { exit !(saw_report_gate && saw_report_perm && saw_report_label) }
 ' "$WORKFLOW_FILE"; then
-  echo "FAIL: a failing main nightly must open a nightly-failure issue and a successful publish must close it"
+  echo "FAIL: a failing main nightly must open a nightly-failure issue"
   exit 1
 fi
 
@@ -556,8 +889,7 @@ for expected in \
   'nightly-publication-marker.py' \
   'release metadata already records the exact' \
   'published, tag marker stale' \
-  "needs.publish-nightly.outputs.tag_status == 'stale'" \
-  "needs.publish-nightly.outputs.tag_status == 'updated'"; do
+  "needs.publish-nightly.outputs.tag_status == 'stale'"; do
   if ! grep -Fqi "$expected" "$WORKFLOW_FILE"; then
     echo "FAIL: nightly publication recovery contract is missing: $expected"
     exit 1
@@ -574,9 +906,11 @@ if ! awk '
   in_publish && /--immutable .*universal-.*NIGHTLY_BUILD/ { saw_immutable_universal=1 }
   in_publish && /--alias .*CHANNEL_DMG_PREFIX.*\.dmg/ { alias_count++ }
   in_publish && /--feed nightly-out\/appcast/ { feed_count++ }
-  END { exit !(saw_publish_if && saw_publisher && saw_immutable_arm && saw_immutable_intel && saw_immutable_universal && alias_count == 4 && feed_count == 4) }
+  # Nightly is arm64 only: one immutable DMG, one alias, one feed. The x86_64,
+  # universal and legacy assets stay frozen at their last build.
+  END { exit !(saw_publish_if && saw_publisher && saw_immutable_arm && !saw_immutable_intel && !saw_immutable_universal && alias_count == 1 && feed_count == 1) }
 ' "$WORKFLOW_FILE"; then
-  echo "FAIL: nightly publication must verify every architecture and publish all aliases before the four feeds"
+  echo "FAIL: nightly publication must publish the arm64 DMG, alias and feed only, leaving the frozen Intel and universal assets alone"
   exit 1
 fi
 
@@ -586,7 +920,7 @@ fi
 # never reaches the helper, signing, notarization, dSYM upload, or publication,
 # and cold_cache (skip the compilation cache restore) is only honoured there.
 for expected in \
-  'description: Measure the unsigned universal build only. Never builds the helper, signs, notarizes, uploads dSYMs, or publishes.' \
+  'description: Measure the unsigned arm64 nightly build only. Never builds the helper, signs, notarizes, uploads dSYMs, or publishes.' \
   'description: Skip the Xcode compilation cache restore so the measurement run is a cache miss. Only honoured with build_only.' \
   "const buildOnly = process.env.BUILD_ONLY === 'true';" \
   "const coldCache = buildOnly && process.env.COLD_CACHE === 'true';" \
@@ -610,12 +944,12 @@ job_if() {
     in_job && /^    if: / { print; exit }
   ' "$WORKFLOW_FILE"
 }
-PUBLISH_SCHEDULE="(github.event_name != 'schedule' || github.event.schedule == '47 8 * * *')"
-if [ "$(job_if build-nightly-app)" != "    if: needs.decide.outputs.should_build == 'true' && $PUBLISH_SCHEDULE" ] \
-  || [ "$(job_if build-nightly-ghostty-cli-helper)" != "    if: needs.decide.outputs.should_build == 'true' && $PUBLISH_SCHEDULE && needs.decide.outputs.build_only != 'true'" ] \
-  || [ "$(job_if build-sign-notarize-nightly)" != "    if: needs.decide.outputs.should_build == 'true' && $PUBLISH_SCHEDULE && needs.decide.outputs.build_only != 'true'" ] \
-  || [ "$(job_if resolve-nightly-cmux-tui-client)" != "$(job_if build-sign-notarize-nightly)" ] \
-  || [ "$(job_if publish-nightly)" != "    if: needs.decide.outputs.should_build == 'true' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true' && $PUBLISH_SCHEDULE" ]; then
+PUBLISH_SCHEDULE="(github.event_name != 'schedule' || github.event.schedule == '2,17,32,47 * * * *' || github.event.schedule == '5 8 * * *')"
+if [ "$(job_if build-nightly-app)" != "    if: \"!cancelled() && needs.decide.result == 'success' && needs.decide.outputs.should_build == 'true' && $PUBLISH_SCHEDULE\"" ] \
+  || [ "$(job_if build-nightly-ghostty-cli-helper)" != "    if: \"!cancelled() && needs.decide.result == 'success' && needs.decide.outputs.should_build == 'true' && $PUBLISH_SCHEDULE && needs.decide.outputs.build_only != 'true'\"" ] \
+  || [ "$(job_if build-sign-notarize-nightly)" != "    if: \"!cancelled() && needs.decide.result == 'success' && needs.build-nightly-app.result == 'success' && needs.prepare-nightly-variant.result == 'success' && needs.decide.outputs.should_build == 'true' && $PUBLISH_SCHEDULE && needs.decide.outputs.build_only != 'true'\"" ] \
+  || [ "$(job_if resolve-nightly-cmux-tui-client)" != "    if: needs.decide.outputs.should_build == 'true' && $PUBLISH_SCHEDULE && needs.decide.outputs.build_only != 'true'" ] \
+  || [ "$(job_if publish-nightly)" != "    if: needs.decide.outputs.should_build == 'true' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true' && needs.decide.outputs.should_publish != 'true' && $PUBLISH_SCHEDULE" ]; then
   echo "FAIL: build_only must be a conjunctive exclusion on the helper, signing, and publication jobs, and must not gate the unsigned app build"
   exit 1
 fi
@@ -640,12 +974,16 @@ if ! awk '
   /^  [a-zA-Z0-9_-]+:/ { job=""; step="" }
   job == "app" && /^      - name: Restore Xcode compilation cache/ { step="restore"; next }
   job == "app" && /^      - name: Upload dSYMs to Sentry/ { step="dsym"; next }
+  job == "app" && /^      - name: Archive unsigned nightly app/ { step="archive"; next }
+  job == "app" && /^      - name: Upload unsigned nightly app/ { step="upload"; next }
   job == "app" && /^      - name:/ { step="" }
   step == "restore" && /^        if: needs\.decide\.outputs\.cold_cache != '\''true'\''$/ { saw_cold_gate=1 }
   step == "dsym" && /^        if: needs\.decide\.outputs\.build_only != '\''true'\''$/ { saw_dsym_gate=1 }
-  END { exit !(saw_cold_gate && saw_dsym_gate) }
+  step == "archive" && /^        if: needs\.decide\.outputs\.build_only != '\''true'\''$/ { saw_archive_gate=1 }
+  step == "upload" && /^        if: needs\.decide\.outputs\.build_only != '\''true'\''$/ { saw_upload_gate=1 }
+  END { exit !(saw_cold_gate && saw_dsym_gate && saw_archive_gate && saw_upload_gate) }
 ' "$WORKFLOW_FILE"; then
-  echo "FAIL: a build-only run must be able to skip the compilation cache restore and must never upload dSYMs to Sentry"
+  echo "FAIL: build-only must allow a cold cache and skip dSYMs plus unused app archive/upload"
   exit 1
 fi
 
@@ -654,9 +992,17 @@ if ! grep -Fq "github.event.inputs.build_only == 'true' && format('nightly-measu
   exit 1
 fi
 
-# Only the six-hour cache warmup may replace an older scheduled run. The daily
-# 08:47 publication schedule and all push/manual lanes must stay serialized so
-# a newer publication cannot cancel an earlier candidate or race its aliases.
+# Every push run builds in its own group, so a newer tip never waits behind
+# (or is replaced while waiting behind) a running build. Sparkle ordering is
+# kept at publication: release-publish-<tag> serializes the writers and the
+# publish step refuses a source older than the published one.
+if ! grep -Fq "github.event_name == 'push' && format('push-{0}', github.run_id)" "$WORKFLOW_FILE"; then
+  echo "FAIL: each nightly push run must build in its own concurrency group"
+  exit 1
+fi
+
+# Every nightly lane must let an in-flight build finish. GitHub still keeps one
+# pending run per group, so a newer push replaces only an older queued run.
 if ! grep -Fq "github.event_name == 'schedule' && github.event.schedule == '17 */6 * * *' && 'cache-seed-scheduled'" "$WORKFLOW_FILE"; then
   echo "FAIL: the six-hour cache warmup must have its own replaceable concurrency group"
   exit 1
@@ -669,12 +1015,12 @@ if grep -Fq "&& 'cache-seed'" "$WORKFLOW_FILE"; then
   echo "FAIL: scheduled and manual cache seeds must not share the legacy cache-seed group"
   exit 1
 fi
-if ! grep -Fq "cancel-in-progress: \${{ github.event_name == 'schedule' && github.event.schedule == '17 */6 * * *' }}" "$WORKFLOW_FILE"; then
-  echo "FAIL: only the six-hour cache warmup may cancel an older scheduled run"
+if ! grep -Fq "cancel-in-progress: false" "$WORKFLOW_FILE"; then
+  echo "FAIL: nightly runs must never cancel an in-flight build"
   exit 1
 fi
-if grep -Fq "cancel-in-progress: \${{ github.event_name == 'schedule' }}" "$WORKFLOW_FILE"; then
-  echo "FAIL: the publishing schedule must not cancel an older nightly run"
+if grep -Eq "cancel-in-progress: \$\{\{" "$WORKFLOW_FILE"; then
+  echo "FAIL: nightly cancellation must be a literal false policy, not an event expression"
   exit 1
 fi
 
@@ -689,4 +1035,4 @@ for cache_workflow in "$WORKFLOW_FILE"; do
   fi
 done
 
-echo "PASS: nightly workflow builds once, thins per architecture, and keeps the legacy track migrating"
+echo "PASS: nightly workflow builds arm64 once and leaves the frozen Intel and universal tracks alone"

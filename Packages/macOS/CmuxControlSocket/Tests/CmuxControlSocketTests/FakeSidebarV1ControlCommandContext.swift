@@ -4,7 +4,15 @@ import Foundation
 @MainActor
 final class FakeSidebarV1ControlCommandContext: ControlCommandContext {
     var workspaceLoadingResult: ControlSidebarWorkspaceLoadingState?
+    var leftSidebarResolution: ControlSidebarLeftSidebarResolution = .ok
+    var leftSidebarTokens: [String]?
     var workspaceLoadingCall: (tabArg: String?, key: String, on: Bool)?
+    // Test-only synchronous seam: calls and reads are serial within each test.
+    var manualPullRequestAvailable = true
+    nonisolated(unsafe) var manualPullRequestCall: (
+        tabArg: String?, number: Int, label: String, url: URL, state: String, branch: String?
+    )?
+    nonisolated(unsafe) var manualPullRequestClearTab: String?
     nonisolated(unsafe) var statusClearCall: (
         target: ControlSidebarTabTarget,
         key: String,
@@ -38,6 +46,29 @@ final class FakeSidebarV1ControlCommandContext: ControlCommandContext {
         case "running": "commandRunning"
         default: nil
         }
+    }
+
+    nonisolated func controlSidebarIsValidPullRequestState(_ raw: String) -> Bool {
+        ["open", "merged", "closed"].contains(raw)
+    }
+
+    func controlSidebarAttachManualPullRequest(
+        tabArg: String?,
+        number: Int,
+        label: String,
+        url: URL,
+        statusRawValue: String,
+        branch: String?
+    ) -> Bool {
+        guard manualPullRequestAvailable else { return false }
+        manualPullRequestCall = (tabArg, number, label, url, statusRawValue, branch)
+        return true
+    }
+
+    func controlSidebarClearManualPullRequest(tabArg: String?) -> Bool {
+        guard manualPullRequestAvailable else { return false }
+        manualPullRequestClearTab = tabArg
+        return true
     }
 
     nonisolated func controlSidebarScheduleStatusUpsert(
@@ -88,5 +119,10 @@ final class FakeSidebarV1ControlCommandContext: ControlCommandContext {
     ) -> ControlSidebarWorkspaceLoadingState? {
         workspaceLoadingCall = (tabArg, key, on)
         return workspaceLoadingResult
+    }
+
+    func controlSidebarApplyLeftSidebarRemoteCommand(tokens: [String]) -> ControlSidebarLeftSidebarResolution {
+        leftSidebarTokens = tokens
+        return leftSidebarResolution
     }
 }

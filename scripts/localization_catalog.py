@@ -16,6 +16,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 LOCALES = ("en", "de", "fr", "ar", "es", "zh-Hant", "zh-Hans", "ko", "ja")
+# Pull requests write the source locales. The other locales are filled on main by
+# .github/workflows/localization-fill.yml (scripts/localization_fill.py); until it
+# runs, a missing entry falls back to the English defaultValue at runtime.
+SOURCE_LOCALES = ("en", "ja")
+BOT_LOCALES = tuple(locale for locale in LOCALES if locale not in SOURCE_LOCALES)
+PENDING_STATE = re.compile(r": state is '(?:new|needs_review)'$")
 CATEGORIES = {
     "ar": {"zero", "one", "two", "few", "many", "other"},
     "fr": {"one", "many", "other"},
@@ -95,7 +101,10 @@ def discover(root: Path) -> list[Path]:
 
 def load_metadata(name: str) -> dict:
     with (ROOT / "scripts" / name).open(encoding="utf-8") as handle:
-        return json.load(handle)
+        try:
+            return json.load(handle, object_pairs_hook=unique_object)
+        except ValueError as error:
+            raise ValueError(f"scripts/{name}: {error}") from error
 
 
 def placeholders(value: str) -> list[str]:
@@ -107,12 +116,36 @@ def substitution_name(token: str) -> str | None:
     return match[1] if match else None
 
 
-def signature(value: str, substitutions: dict | None = None) -> list[tuple[int, str]]:
-    result = []
+TOKEN = re.compile(
+    r"%(?:(?P<argument>\d+)\$)?(?P<flags>[-+ #0']*)(?P<width>\d+|\*(?:\d+\$)?)?"
+    r"(?:\.(?P<precision>\d+|\*(?:\d+\$)?))?(?P<conversion>(?:hh|ll|[hlLqjzt])?[diouxXfFeEgGaAcCsSp@])"
+)
+
+
+def tokens(value: str, substitutions: dict | None = None):
+    """Yield (arguments, canonical) for each placeholder in text order.
+
+    ``arguments`` lists the (argument, specifier) pairs the placeholder
+    consumes. A ``*`` width or precision takes an integer argument of its own,
+    before the value, so one placeholder can account for up to three; those
+    carry the specifier ``*``. ``canonical`` is the placeholder with every
+    argument position written out, so implicit and explicit numbering compare
+    equal.
+    """
+    # Foundation numbers unnumbered placeholders on their own counter, so
+    # "%1$@ %@" formats the first argument twice. Report what it formats.
     next_argument = 1
+
+    def position(explicit: str | None) -> int:
+        nonlocal next_argument
+        if explicit:
+            return int(explicit)
+        next_argument += 1
+        return next_argument - 1
+
     for token in placeholders(value):
         if token == "%%":
-            result.append((0, "%"))
+            yield [(0, "%")], "%%"
             continue
         name = substitution_name(token)
         if name is not None:
@@ -121,20 +154,37 @@ def signature(value: str, substitutions: dict | None = None) -> list[tuple[int, 
             specifier = substitution.get("formatSpecifier")
             if type(argument) is not int or argument < 1 or not isinstance(specifier, str):
                 raise ValueError(f"invalid substitution {token}")
-        else:
-            match = re.fullmatch(r"%(?:(\d+)\$)?(.*)", token)
-            argument = int(match[1]) if match[1] else next_argument
-            specifier = match[2]
-        result.append((argument, specifier))
-        next_argument += 1
-    return result
+            next_argument += 1
+            yield [(argument, specifier)], f"%{argument}${specifier}"
+            continue
+        match = TOKEN.fullmatch(token)
+        arguments = []
+        specifier = match["flags"]
+        canonical = match["flags"]
+        for prefix, field in (("", match["width"]), (".", match["precision"])):
+            if field is None:
+                continue
+            if field.startswith("*"):
+                argument = position(field[1:-1])
+                arguments.append((argument, "*"))
+                specifier += f"{prefix}*{argument}$"
+                canonical += f"{prefix}*{argument}$"
+            else:
+                specifier += prefix + field
+                canonical += prefix + field
+        argument = position(match["argument"])
+        arguments.append((argument, specifier + match["conversion"]))
+        yield arguments, f"%{argument}${canonical}{match['conversion']}"
+
+
+def signature(value: str, substitutions: dict | None = None) -> list[tuple[int, str]]:
+    return [pair for arguments, _ in tokens(value, substitutions) for pair in arguments]
 
 
 def canonical_text(value: str) -> str:
     """Compare implicit and explicit argument positions without changing their order."""
-    arguments = iter(signature(value))
-    return FORMAT.sub(lambda match: "%%" if (part := next(arguments))[0] == 0
-                      else f"%{part[0]}${part[1]}", value)
+    rendered = iter(canonical for _, canonical in tokens(value))
+    return FORMAT.sub(lambda match: next(rendered), value)
 
 
 def expand_text(value: str, substitutions: dict, category: str = "other") -> str:
@@ -262,7 +312,9 @@ def validate_localization(english: str, localization: dict, locale: str, allow_i
         referenced.update(name for token in placeholders(value) if (name := substitution_name(token)) is not None)
         try:
             actual = signature(value, substitutions)
-            if actual != expected:
+            # Numbered placeholders may appear in any order; what must match
+            # is which arguments are consumed and with which specifiers.
+            if sorted(actual) != sorted(expected):
                 errors.append(f"{location}: placeholders {actual!r} != {expected!r}")
             for category in expansion_categories:
                 expanded = expand_text(value, substitutions, category)
@@ -301,11 +353,15 @@ def validate_localization(english: str, localization: dict, locale: str, allow_i
     return list(dict.fromkeys(errors))
 
 
-def check_entry(entry: Member, locale: str, omissions: dict, counts: dict) -> list[str]:
+def check_entry(entry: Member, locale: str, omissions: dict, counts: dict, deferred: tuple[str, ...] = ()) -> list[str]:
+    """Return parity errors. A locale in ``deferred`` may be absent or awaiting review;
+    present values are still validated (placeholders, markers, plurals)."""
     english = source(entry.value)
     allowed = omission(entry.key, english, omissions)
     localization = entry.value.get("localizations", {}).get(locale)
     if localization is None:
+        if locale in deferred:
+            return []
         return [] if allowed and locale not in {"en", "ja"} else ["missing locale entry"]
     errors = validate_localization(english, localization, locale, identity_allowed(entry.key, english, locale, omissions),
                                    entry.value.get("localizations", {}).get("en"),
@@ -318,6 +374,8 @@ def check_entry(entry: Member, locale: str, omissions: dict, counts: dict) -> li
         for argument in count["arguments"]:
             if argument not in present:
                 errors.append(f"count argument {argument} has no plural variation")
+    if locale in deferred:
+        errors = [error for error in errors if not PENDING_STATE.search(error)]
     return errors
 
 
@@ -415,6 +473,8 @@ def main() -> int:
     parser.add_argument("--batch-size", type=int, default=100)
     parser.add_argument("--batch", type=int, default=0)
     parser.add_argument("--limit", type=int, default=40, help="maximum printed diagnostics; 0 prints all")
+    parser.add_argument("--strict", action="store_true",
+                        help="check also requires the bot-filled locales (extract is always strict)")
     args = parser.parse_args()
     if args.batch_size < 1 or args.batch < 0 or args.limit < 0:
         parser.error("batch size must be positive; batch and limit must be nonnegative")
@@ -433,11 +493,12 @@ def main() -> int:
         parser.error("extract requires --locale")
     rows, diagnostics = [], []
     locales = [args.locale] if args.locale else LOCALES
+    deferred = () if args.strict or args.command == "extract" else BOT_LOCALES
     for path in paths:
         entries = catalog_entries(path.read_text(encoding="utf-8"))
         for entry in entries:
             for locale in locales:
-                errors = check_entry(entry, locale, omissions, counts)
+                errors = check_entry(entry, locale, omissions, counts, deferred)
                 diagnostics.extend(f"{path}:{entry.key}:{locale}: {error}" for error in errors)
                 if errors and args.command == "extract":
                     rows.append({"catalog": str(path), "key": entry.key, "source": source(entry.value),
@@ -453,7 +514,8 @@ def main() -> int:
         return 0
     for diagnostic in diagnostics[:args.limit or None]:
         print(diagnostic, file=sys.stderr)
-    print(f"{len(paths)} catalogs, {len(locales)} locales: {len(diagnostics)} parity errors")
+    scope = "" if not deferred else f" ({', '.join(deferred)} filled on main by localization-fill)"
+    print(f"{len(paths)} catalogs, {len(locales)} locales: {len(diagnostics)} parity errors{scope}")
     return int(bool(diagnostics))
 
 

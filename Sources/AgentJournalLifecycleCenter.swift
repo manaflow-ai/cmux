@@ -92,7 +92,10 @@ final class AgentJournalLifecycleCenter: Sendable {
             }
             func reconcile(_ event: AgentJournalEvent, store: AgentJournalStore, deliver: Bool) async -> Bool {
                 guard let eventAliases = resolver(store) else { return false }
-                let canonical = Self.canonicalized(event, aliases: eventAliases)
+                guard let canonical = Self.admittingBackgroundWorkDrain(
+                    Self.canonicalized(event, aliases: eventAliases),
+                    state: state
+                ) else { return false }
                 let decision = notifications.apply(canonical)
                 if decision.disposition != .stale, decision.projectsLifecycle,
                    let application = Self.reduceIngest(notifications.lifecycleEvent(canonical), sourceKind: canonical.kind,
@@ -102,15 +105,26 @@ final class AgentJournalLifecycleCenter: Sendable {
                         Self.apply(
                             application.assignment,
                             workspaceHint: application.workspaceHint,
-                            activity: application.activity
+                            activity: application.activity,
+                            settledDrainedBackgroundWork: application.settledDrainedBackgroundWork
                         )
                     }
+                }
+                // Live events only: the startup replay folds history through
+                // its own path, so restoring a session never types `continue`.
+                if decision.disposition != .stale {
+                    await MainActor.run { AgentAutoResumeCoordinator.shared.observe(canonical.draft) }
                 }
                 Self.clearInvalidatedNotifications(canonical, decision: decision)
                 let notificationEvent = Self.canonicalized(decision.notificationEvent ?? canonical, aliases: eventAliases)
                 guard notificationEvent.draft.attention?.notification != nil else { return false }
                 guard let identity = decision.identity else {
                     Self.notificationDiagnostic(canonical.draft, reason: decision.disposition.rawValue)
+                    return false
+                }
+                if let completion = decision.remindedCompletion,
+                   await MainActor.run(body: { Self.reminderRepeatsAcknowledgedCompletion(completion) }) {
+                    Self.notificationDiagnostic(canonical.draft, reason: "completion-acknowledged", identity: identity)
                     return false
                 }
                 guard !Task.isCancelled,

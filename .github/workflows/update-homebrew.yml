@@ -19,6 +19,8 @@ permissions:
   actions: read
 
 env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
   # The file that must carry the display name in the trigger above. Renaming a
   # workflow silently stops every `workflow_run` consumer of it, so
   # tests/test_ci_workflow_run_sources.py derives the expected name from this
@@ -43,16 +45,21 @@ jobs:
     # build job succeeded.
     # `workflow_run` matches the source by display name, so a run of any
     # workflow with that name (a fork pull request's copy, for one) triggers
-    # this. Accept only the real release workflow run from a tag push in this
-    # repository; everything else about the run is attacker-controlled.
+    # this. Accept only a real release workflow run from this repository;
+    # everything else about the run is attacker-controlled.
+    #
+    # release.yml runs on both a `v*` tag push and a manual dispatch, and the
+    # dispatch is the recovery path when a tag-push run fails after the DMG
+    # publishes. Both need write access to this repository, so both are
+    # trusted; `pull_request` and the rest stay out.
     if: >-
       ${{ github.event_name == 'workflow_dispatch' || (
         github.event.workflow_run.conclusion != 'cancelled' &&
         github.event.workflow_run.path == '.github/workflows/release.yml' &&
         github.event.workflow_run.head_repository.full_name == github.repository &&
-        github.event.workflow_run.event == 'push'
+        contains(fromJSON('["push", "workflow_dispatch"]'), github.event.workflow_run.event)
       ) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.LINUX_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     outputs:
       proceed: ${{ steps.gate.outputs.proceed }}
@@ -83,14 +90,17 @@ jobs:
           fi
 
   update-cask:
+    # Production secrets: GitHub releases them only to protected refs (the
+    # environment's deployment branch policy: main, tags v*).
+    environment: release
     needs: gate
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.LINUX_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
     if: ${{ needs.gate.outputs.proceed == 'true' }}
     steps:
       - name: Get version
         id: version
         # Run metadata and the dispatch input reach the script only through
-        # env: substituted into the script text, a branch name like
+        # `env:`. Substituted into the script text, a branch name like
         # `$(cmd)` would run with this job's tap token.
         env:
           INPUT_VERSION: ${{ github.event.inputs.version }}
@@ -124,8 +134,9 @@ jobs:
       - name: Download DMG and get SHA256
         id: sha
         if: steps.version.outputs.skip != 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          VERSION="${{ steps.version.outputs.version }}"
           URL="https://github.com/manaflow-ai/cmux/releases/download/v${VERSION}/cmux-macos.dmg"
           MAX_RETRIES=5
           for i in $(seq 1 $MAX_RETRIES); do
@@ -148,7 +159,7 @@ jobs:
 
       - name: Checkout homebrew-cmux
         if: steps.version.outputs.skip != 'true'
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           repository: manaflow-ai/homebrew-cmux
           token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
@@ -168,7 +179,7 @@ jobs:
             url "https://github.com/manaflow-ai/cmux/releases/download/v#{version}/cmux-macos.dmg"
             name "cmux"
             desc "Lightweight native macOS terminal with vertical tabs for AI coding agents"
-            homepage "https://cmux.com"
+            homepage "https://cmux.com/"
 
             livecheck do
               url :url
@@ -179,6 +190,7 @@ jobs:
 
             app "cmux.app"
             binary "#{appdir}/cmux.app/Contents/Resources/bin/cmux"
+            generate_completions_from_executable "#{HOMEBREW_PREFIX}/bin/cmux", "completion"
 
             zap trash: [
               "~/Library/Application Support/cmux",

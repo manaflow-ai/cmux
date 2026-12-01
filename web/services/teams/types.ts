@@ -30,6 +30,17 @@ export type TeamInvitation = {
   readonly expiresAt: string;
 };
 
+/** An invitation addressed to the signed-in user (`GET /api/teams/invitations`). */
+export type ReceivedTeamInvitation = {
+  readonly id: string;
+  readonly teamId: string;
+  readonly teamName: string;
+  readonly email: string;
+  readonly role: TeamRole;
+  readonly invitedBy: string | null;
+  readonly expiresAt: string;
+};
+
 export type TeamInviteLink = {
   readonly id: string;
   readonly role: "member";
@@ -43,8 +54,12 @@ export type TeamInviteLink = {
 export type TeamBillingSummary = {
   readonly planId: string | null;
   readonly seats: number | null;
+  /** Roster cap of a personal (Pro/Max) plan, members included; null when uncapped. */
+  readonly memberLimit: number | null;
   readonly memberCount: number;
   readonly hasActiveSubscription: boolean;
+  /** The plan name of the team's enterprise deal, shown instead of the plan; null without one. */
+  readonly enterpriseLabel: string | null;
 };
 
 export type TeamDetail = {

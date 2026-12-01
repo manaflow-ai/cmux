@@ -30,7 +30,7 @@ afterAll(async () => {
 describe("VM alert checks", () => {
   dbTest("detects create failures, stuck provisioning VMs, and expired unrevoked leases", async () => {
     if (!sql) throw new Error("test database not initialized");
-    await sql`truncate cloud_vm_alert_states, cloud_vm_billing_grants, cloud_vm_usage_events, cloud_vm_leases, cloud_vms restart identity cascade`;
+    await sql`truncate cloud_vm_alert_states, cloud_vm_health_snapshots, cloud_vm_billing_grants, cloud_vm_usage_events, cloud_vm_leases, cloud_vms restart identity cascade`;
 
     const now = new Date("2026-07-04T12:00:00.000Z");
     const [stuckVm] = await sql<{ id: string }[]>`
@@ -140,6 +140,8 @@ describe("VM alert checks", () => {
       createFailures: { triggered: true, count: 3 },
       stuckProvisioning: { triggered: true, count: 1 },
       expiredUnrevokedLeases: { triggered: true, count: 51 },
+      health: { triggered: false, count: 0 },
+      tlsRuleCapacity: null,
       alertSink: { configured: false, droppedAlerts: 0 },
     });
     expect(alerts.map((alert) => alert.key)).toEqual([
@@ -161,7 +163,7 @@ describe("VM alert checks", () => {
 
   dbTest("retries a failed Slack delivery after the durable delivery lease expires", async () => {
     if (!sql) throw new Error("test database not initialized");
-    await sql`truncate cloud_vm_alert_states, cloud_vm_billing_grants, cloud_vm_usage_events, cloud_vm_leases, cloud_vms restart identity cascade`;
+    await sql`truncate cloud_vm_alert_states, cloud_vm_health_snapshots, cloud_vm_billing_grants, cloud_vm_usage_events, cloud_vm_leases, cloud_vms restart identity cascade`;
     const now = new Date("2026-07-04T12:00:00.000Z");
     const [vm] = await sql<{ id: string }[]>`
       insert into cloud_vms (
@@ -198,9 +200,146 @@ describe("VM alert checks", () => {
     expect(attempts).toBe(2);
   });
 
+  dbTest("alerts when a running VM's guest health heartbeat is stale", async () => {
+    if (!sql) throw new Error("test database not initialized");
+    await sql`truncate cloud_vm_alert_states, cloud_vm_health_snapshots, cloud_vm_billing_grants, cloud_vm_usage_events, cloud_vm_leases, cloud_vms restart identity cascade`;
+    const now = new Date("2026-07-04T12:00:00.000Z");
+    const [healthVm] = await sql<{ id: string }[]>`
+      insert into cloud_vms (
+        user_id, billing_team_id, billing_plan_id, provider, provider_vm_id, image_id, status, provider_metadata, updated_at
+      )
+      values (
+        'user-health', 'team-health', 'free', 'freestyle', 'provider-health', 'snapshot-health', 'running',
+        jsonb_build_object('cmuxResourceUsage', jsonb_build_object(
+          'providerVmId', 'provider-health', 'receivedAt', ${now.getTime() - 6 * 60 * 1000}::bigint
+        )), ${new Date(now.getTime() - 6 * 60 * 1000)}
+      )
+      returning id
+    `;
+    // A stopped allocation, missing heartbeat, foreign sample, malformed
+    // timestamp, and current heartbeat do not establish a frozen running guest.
+    for (const [suffix, status, sample] of [
+      ["paused", "paused", { providerVmId: "excluded-paused", receivedAt: 1 }],
+      ["missing", "running", {}],
+      ["foreign", "running", { providerVmId: "another-vm", receivedAt: 1 }],
+      ["invalid", "running", { providerVmId: "excluded-invalid", receivedAt: "unknown" }],
+      ["fresh", "running", { providerVmId: "excluded-fresh", receivedAt: now.getTime() }],
+    ] as const) {
+      await sql`
+        insert into cloud_vms (user_id, provider, provider_vm_id, image_id, status, provider_metadata)
+        values ('user-health', 'freestyle', ${`excluded-${suffix}`}, 'snapshot-health',
+          ${status}, ${sql.json({ cmuxResourceUsage: sample })})
+      `;
+    }
+    await sql`
+      insert into cloud_vms (user_id, provider, provider_vm_id, image_id, status, provider_metadata)
+      values ('user-health', 'freestyle', 'provider-foreign', 'snapshot-health', 'running',
+        ${sql.json({ cmuxResourceUsage: { providerVmId: "provider-health", receivedAt: 1 } })})
+    `;
+    const alerts: AlertInput[] = [];
+    const withoutEvidence = await runVmAlertChecks({
+      db: cloudDb(),
+      now,
+      env: { CMUX_VM_ALERT_HEALTH_STALE_MS: String(5 * 60 * 1000) },
+      sendAlert: async (input): Promise<AlertResult> => {
+        alerts.push(input);
+        return { sent: true, configured: true, status: 200 };
+      },
+    });
+    expect(withoutEvidence.health).toEqual({ triggered: false, count: 0 });
+    expect(alerts).toHaveLength(0);
+    await sql`
+      insert into cloud_vm_health_snapshots (attention_needed, report, created_at)
+      values (
+        true,
+        ${sql.json({
+          coverage: { inventoryComplete: true, skippedBudget: 0 },
+          errors: [],
+          hung: [{ confirmedThisSweep: true, vmId: "provider-health", owner: { cloudVmId: healthVm!.id } }],
+        })},
+        ${new Date(now.getTime() - 6 * 60 * 1000)}
+      )
+    `;
+    const tooOld = await runVmAlertChecks({
+      db: cloudDb(),
+      now,
+      env: { CMUX_VM_ALERT_HEALTH_STALE_MS: String(5 * 60 * 1000) },
+      sendAlert: async (input): Promise<AlertResult> => {
+        alerts.push(input);
+        return { sent: true, configured: true, status: 200 };
+      },
+    });
+    expect(tooOld.health).toEqual({ triggered: false, count: 0 });
+    await sql`
+      insert into cloud_vm_health_snapshots (attention_needed, report, created_at)
+      values (
+        true,
+        ${sql.json({
+          coverage: { inventoryComplete: true, skippedBudget: 0 },
+          errors: [],
+          hung: [{ confirmedThisSweep: true, vmId: "provider-health", owner: { cloudVmId: healthVm!.id } }],
+        })},
+        ${now}
+      )
+    `;
+    const summary = await runVmAlertChecks({
+      db: cloudDb(),
+      now,
+      env: { CMUX_VM_ALERT_HEALTH_STALE_MS: String(5 * 60 * 1000) },
+      sendAlert: async (input): Promise<AlertResult> => {
+        alerts.push(input);
+        return { sent: true, configured: true, status: 200 };
+      },
+    });
+    expect(summary.health).toEqual({ triggered: true, count: 1 });
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]).toMatchObject({ key: "vm-health-stale", severity: "critical" });
+
+    const checkAt = (time: Date) => runVmAlertChecks({
+      db: cloudDb(),
+      now: time,
+      sendAlert: async (input): Promise<AlertResult> => {
+        alerts.push(input);
+        return { sent: true, configured: true, status: 200 };
+      },
+    });
+    const inconclusiveAt = new Date(now.getTime() + 1);
+    await sql`
+      insert into cloud_vm_health_snapshots (attention_needed, report, created_at)
+      values (true, ${sql.json({
+        coverage: { inventoryComplete: true, skippedBudget: 0, probeErrors: 1 },
+        errors: [],
+        hung: [{ vmId: "provider-health", confirmedThisSweep: false }],
+      })}, ${inconclusiveAt})
+    `;
+    expect((await checkAt(inconclusiveAt)).health).toEqual({ triggered: false, count: 0 });
+    const [pending] = await sql`select active from cloud_vm_alert_states where alert_key = 'vm-health-stale'`;
+    expect(pending?.active).toBe(true);
+
+    const recheckAt = new Date(now.getTime() + 2);
+    await sql`
+      insert into cloud_vm_health_snapshots (attention_needed, report, created_at)
+      values (true, ${sql.json({
+        coverage: { inventoryComplete: true, skippedBudget: 0, probeErrors: 0 },
+        errors: [],
+        hung: [{ vmId: "provider-health", confirmedThisSweep: true, owner: { cloudVmId: healthVm!.id } }],
+      })}, ${recheckAt})
+    `;
+    expect((await checkAt(recheckAt)).health).toEqual({ triggered: true, count: 1 });
+    expect(alerts).toHaveLength(1);
+
+    // The row UUID survives replacement. The old guest's timeout belongs to its own provider ID.
+    await sql`
+      update cloud_vms set provider_vm_id = 'provider-replacement',
+        provider_metadata = ${sql.json({ cmuxResourceUsage: { providerVmId: "provider-replacement", receivedAt: 1 } })}
+      where id = ${healthVm!.id}
+    `;
+    expect((await checkAt(recheckAt)).health).toEqual({ triggered: false, count: 0 });
+  });
+
   dbTest("does not page the create-failure spike for reconciliation housekeeping", async () => {
     if (!sql) throw new Error("test database not initialized");
-    await sql`truncate cloud_vm_alert_states, cloud_vm_billing_grants, cloud_vm_usage_events, cloud_vm_leases, cloud_vms restart identity cascade`;
+    await sql`truncate cloud_vm_alert_states, cloud_vm_health_snapshots, cloud_vm_billing_grants, cloud_vm_usage_events, cloud_vm_leases, cloud_vms restart identity cascade`;
     const now = new Date("2026-07-04T12:00:00.000Z");
     const [vm] = await sql<{ id: string }[]>`
       insert into cloud_vms (

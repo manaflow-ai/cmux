@@ -261,7 +261,7 @@ class WiringTests(unittest.TestCase):
         declared = set(resolver.load_map(REAL_MAP)["capabilities"])
         used = set()
         for chunk in text.split(marker)[1:]:
-            used.add(chunk.split()[0].strip("}").strip())
+            used.add(chunk.split()[0].strip("})").strip())
         self.assertTrue(used)
         self.assertEqual(used - declared, set())
 
@@ -329,9 +329,15 @@ class TheResolverStartsAnywhere(unittest.TestCase):
 
         workflow = Path(__file__).resolve().parents[1] / ".github/workflows/resolve-runners.yml"
         jobs = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"]
+        # A fork takes GitHub-hosted Linux first; manaflow-ai a one-job secret
+        # JIT VM the reconciler boots per job (Blacksmith retired, Leo
+        # 2026-11-29), never the fleet map this job resolves.
         for name, job in jobs.items():
             with self.subTest(job=name):
-                self.assertEqual(job["runs-on"], "ubuntu-24.04")
+                self.assertEqual(
+                    job["runs-on"],
+                    "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}",
+                )
 
 
 if __name__ == "__main__":

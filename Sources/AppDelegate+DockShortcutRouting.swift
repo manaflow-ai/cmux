@@ -44,6 +44,7 @@ extension KeyboardShortcutSettings.Action {
              .moveSurfaceToPaneUp, .moveSurfaceToPaneDown,
              .selectSurfaceByNumber,
              .focusHistoryBack, .focusHistoryForward, .focusHistoryLast,
+             .focusHistoryLastSurface,
              .renameTab,
              .closeTab, .closeOtherTabsInPane,
              .reopenClosedBrowserPanel,
@@ -99,11 +100,11 @@ extension KeyboardShortcutSettings.Action {
         case .openSettings, .openTeamPicker, .reloadConfiguration,
              .showHideAllWindows, .globalSearch,
              .newWindow, .closeWindow, .toggleFullScreen, .quit,
-             .toggleSidebar, .newTab, .newBrowserWorkspace, .newCloudWorkspace, .newCloudMachine,
+             .toggleSidebar, .focusSidebar, .showWindowHints, .newTab, .newLocalWorkspace, .newBrowserWorkspace, .newCloudWorkspace, .newCloudMachine,
              .saveLayoutTemplate, .openFolder,
              .reopenPreviousSession, .goToWorkspace,
-             .commandPalette, .sendFeedback,
-             .showNotifications, .jumpToUnread, .toggleUnread,
+             .commandPalette, .agentInbox, .openChief, .sendFeedback,
+             .showNotifications, .jumpToUnread, .jumpToLastPrompt, .toggleUnread,
              .markOldestUnreadAndJumpNext,
              .markAllNotificationsRead, .clearAllNotifications,
              .focusRightSidebar,
@@ -117,6 +118,9 @@ extension KeyboardShortcutSettings.Action {
              .nextSidebarTabInGroup, .prevSidebarTabInGroup,
              .moveWorkspaceUp, .moveWorkspaceDown,
              .selectWorkspaceByNumber,
+             // The Dock's history holds one workspace, so this always
+             // resolves in the main area.
+             .focusHistoryLastWorkspace,
              .renameWorkspace, .editWorkspaceDescription,
              .markWorkspaceDone, .cycleWorkspaceStatus,
              .closeWorkspace,
@@ -137,6 +141,7 @@ extension KeyboardShortcutSettings.Action {
              .canvasDistributeHorizontally,
              .canvasDistributeVertically,
              .toggleRightSidebar,
+             .focusPaneByNumber,
              .findInDirectory,
              .openDiffViewer:
             .mainContainer
@@ -362,6 +367,25 @@ extension AppDelegate {
         }
         return activeTabManagerForCommands(preferredWindow: targetWindow)?
             .toggleFocusedTerminalCopyMode() ?? false
+    }
+
+    /// Runs Focus Last Surface from a non-keyboard entrypoint (History menu):
+    /// the focused Dock first, then the main area, matching the
+    /// `focusHistoryLastSurface` shortcut. A focused Dock with no target
+    /// doesn't fall through, so focus stays in the Dock.
+    ///
+    /// - Returns: Whether focus moved.
+    @discardableResult
+    func performFocusHistoryLastSurfaceShortcut(preferredWindow: NSWindow? = nil) -> Bool {
+        let targetWindow = preferredWindow ?? shortcutRoutingActiveWindow
+        if let dock = focusedDockStoreForShortcut(
+            action: .focusHistoryLastSurface,
+            preferredWindow: targetWindow
+        ) {
+            return dock.performShortcutCommand(.focusHistoryLastSurface)
+        }
+        let manager = activeTabManagerForCommands(preferredWindow: targetWindow) ?? tabManager
+        return manager?.navigateToLastFocusedSurface() ?? false
     }
 
     func matchesLegacyNextSurfaceShortcut(event: NSEvent) -> Bool {

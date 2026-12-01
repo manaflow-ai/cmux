@@ -22,11 +22,25 @@ WORKFLOW = ROOT / ".github" / "workflows" / "cmux-tui-testbox-warmup.yml"
 GUARD_WORKFLOW = ROOT / ".github" / "workflows" / "testbox-broker-guard.yml"
 JOB = "cmux-tui-rust"
 BEGIN_TESTBOX = "useblacksmith/begin-testbox"
+WARM_TARGET_DISKS = {
+    "cmux-tui-target-v2-main": "/home/runner/cmux-tui-target/main",
+    "cmux-tui-target-v2-next": "/home/runner/cmux-tui-target/next",
+}
 
 
 def load_job() -> dict:
     document = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
     return document, document["jobs"][JOB]
+
+
+def assert_literal_sticky_disk_keys(document: dict, path) -> None:
+    # Workflows put steps in jobs and composite actions put them in runs.
+    for container in [*document.get("jobs", {}).values(), document.get("runs", {})]:
+        for step in container.get("steps", []):
+            if str(step.get("uses", "")).startswith("useblacksmith/stickydisk@"):
+                key = step.get("with", {}).get("key")
+                if not isinstance(key, str) or not key or "${{" in key:
+                    raise AssertionError(f"{path} gives a sticky disk a missing or computed key")
 
 
 class TestboxBrokerGuardTests(unittest.TestCase):
@@ -38,6 +52,14 @@ class TestboxBrokerGuardTests(unittest.TestCase):
             for index, step in enumerate(self.steps)
             if BEGIN_TESTBOX in str(step.get("uses", ""))
         )
+
+    def test_guard_is_dispatch_only(self) -> None:
+        # The trust-boundary checks run in the routed CI guard matrix. Keep
+        # this workflow available for an explicit diagnostic run without
+        # spending a Blacksmith job on every pull request and main push.
+        guard_document = yaml.safe_load(GUARD_WORKFLOW.read_text(encoding="utf-8"))
+        triggers = guard_document[True]
+        self.assertEqual(list(triggers), ["workflow_dispatch"])
 
     def test_only_manual_dispatch_with_no_candidate_selector(self) -> None:
         # yaml.safe_load turns a bare `on:` key into True.
@@ -108,12 +130,57 @@ class TestboxBrokerGuardTests(unittest.TestCase):
         self.assertTrue(script.is_file())
         self.assertIn("/tmp/.testbox", script.read_text(encoding="utf-8"))
 
-    def test_always_on_guard_uses_runner_python_without_setup_action(self) -> None:
+    def test_only_the_testbox_job_mounts_the_warm_target_disk(self) -> None:
+        # The warm target snapshot holds build output of candidate code synced
+        # onto earlier boxes. It must never feed CI, release, or nightly
+        # builds, so this job is the only one in the repository that names
+        # the key, and it mounts the disk after the trust guards.
+        mounts = [
+            (index, step)
+            for index, step in enumerate(self.steps)
+            if "useblacksmith/stickydisk" in str(step.get("uses", ""))
+        ]
+        self.assertEqual(len(mounts), len(WARM_TARGET_DISKS))
+        for index, step in mounts:
+            self.assertGreater(index, self.begin_index)
+            self.assertEqual(step["with"]["path"], WARM_TARGET_DISKS[step["with"]["key"]])
+            # A family disk a box never used must not overwrite a newer snapshot.
+            self.assertEqual(step["with"]["commit"], "on-change")
+        self.assertEqual({step["with"]["key"] for _, step in mounts}, set(WARM_TARGET_DISKS))
+        for path in sorted((ROOT / ".github").rglob("*.y*ml")):
+            if path == WORKFLOW:
+                continue
+            text = path.read_text(encoding="utf-8")
+            self.assertNotIn(
+                "cmux-tui-target",
+                text,
+                f"{path.relative_to(ROOT)} must not mount the Testbox warm target disk",
+            )
+            # A computed key could still resolve to the Testbox key, so any
+            # other sticky disk must use a literal key.
+            if "useblacksmith/stickydisk@" in text:
+                assert_literal_sticky_disk_keys(yaml.safe_load(text), path.relative_to(ROOT))
+
+    def test_computed_keys_are_checked_on_the_action_that_uses_them(self) -> None:
+        disk = {"uses": "useblacksmith/stickydisk@sha", "with": {"key": "fast-checks"}}
+        cache = {"uses": "actions/cache@sha", "with": {"key": "deps-${{ runner.os }}"}}
+        for document in (
+            {"jobs": {"test": {"steps": [disk, cache]}}},
+            {"runs": {"using": "composite", "steps": [disk, cache]}},
+        ):
+            with self.subTest(document=document):
+                disk["with"]["key"] = "fast-checks"
+                assert_literal_sticky_disk_keys(document, "fixture")
+                disk["with"]["key"] = "${{ inputs.disk }}"
+                with self.assertRaisesRegex(AssertionError, "computed key"):
+                    assert_literal_sticky_disk_keys(document, "fixture")
+
+    def test_diagnostic_guard_uses_runner_python_without_setup_action(self) -> None:
         document = yaml.safe_load(GUARD_WORKFLOW.read_text(encoding="utf-8"))
         steps = document["jobs"]["guard"]["steps"]
         self.assertFalse(
             any("actions/setup-python" in str(step.get("uses", "")) for step in steps),
-            "the always-on guard must not download setup-python on every PR",
+            "the diagnostic guard must not download setup-python",
         )
         prepare = next(step for step in steps if step.get("name") == "Prepare guard Python")
         self.assertIn("python3 -m venv", prepare["run"])

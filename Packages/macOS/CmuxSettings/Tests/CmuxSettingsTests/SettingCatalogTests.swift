@@ -105,6 +105,7 @@ struct SettingCatalogTests {
         #expect(ids.contains("mobile.browserTunnel.allowOtherHosts"))
         #expect(ids.contains("automation.socketControlMode"))
         #expect(ids.contains("automation.socketPassword"))
+        #expect(ids.contains("automation.canonicalAgentScratch"))
     }
 
     @Test func browserCatalogIncludesDefaultZoomLevel() {
@@ -112,15 +113,24 @@ struct SettingCatalogTests {
         #expect(ids.contains("browser.defaultZoomLevel"))
     }
 
-    @Test func equalizeSplitsOnCreateDefaultsOff() {
-        #expect(!SettingCatalog().app.equalizeSplitsOnCreate.defaultValue)
+    @Test func dividerDoubleClickDefaultsOnAndPersistsOverrides() throws {
+        let entry = try #require(SettingCatalog().all.first { $0.id == "app.equalizeSplitsOnDividerDoubleClick" })
+        #expect(entry.userDefaultsDefaultValue as? Bool == true)
+        let suite = "divider-double-click-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        guard case .userDefaults(let key, _, _) = entry.kind else {
+            Issue.record("Expected a defaults setting")
+            return
+        }
+        defaults.set(false, forKey: key)
+        #expect(entry.jsonValueInUserDefaults(defaults) as? Bool == false)
+        defaults.set(true, forKey: key)
+        #expect(entry.jsonValueInUserDefaults(defaults) as? Bool == true)
     }
 
-    @Test func installUpdatesAutomaticallySharesTheUpdaterStorageKey() {
-        // The updater registers the per-channel default under this key (UpdateSettings).
-        let key = SettingCatalog().app.installUpdatesAutomatically
-        #expect(!key.defaultValue)
-        #expect(key.userDefaultsKey == "updateInstallAutomatically")
+    @Test func equalizeSplitsOnCreateDefaultsOff() {
+        #expect(!SettingCatalog().app.equalizeSplitsOnCreate.defaultValue)
     }
 
     @Test func focusHistoryDefaultsToWorkspacesOnly() {

@@ -8,7 +8,7 @@ from typing import Mapping, Optional, Tuple
 
 SCHEMA_VERSION = 2
 MUX_PROTOCOL = 12
-IR_SHA256 = '70b8e8919fd518dd5265cc8986c8a0b19416db355176a022f8ff502671d945b8'
+IR_SHA256 = '93af6692f7f686eafe3bfcb03c01e8570f8cf4dfa8a84ad93824ed07160b504d'
 
 
 @dataclass(frozen=True)
@@ -38,6 +38,17 @@ class EventMetadata:
 
 
 COMMANDS = {
+    'ack-tab-notifications': CommandMetadata(
+        'ack-tab-notifications',
+        'control',
+        12,
+        None,
+        ('control', 'frontend', 'local-admin', 'provider-authority'),
+        None,
+        {
+            'surface': CommandFieldMetadata(None, None),
+        },
+    ),
     'apply-layout': CommandMetadata(
         'apply-layout',
         'control',
@@ -455,6 +466,7 @@ COMMANDS = {
         {
             'by': CommandFieldMetadata(12, 'shared-sizing-v1'),
             'client': CommandFieldMetadata(None, None),
+            'surface': CommandFieldMetadata(12, 'shared-sizing-v1'),
         },
     ),
     'export-layout': CommandMetadata(
@@ -938,6 +950,18 @@ COMMANDS = {
             'surface': CommandFieldMetadata(None, None),
         },
     ),
+    'reattach-view': CommandMetadata(
+        'reattach-view',
+        'control',
+        12,
+        'sizing-view-detach-v1',
+        ('control', 'frontend', 'local-admin', 'provider-authority'),
+        None,
+        {
+            'counts': CommandFieldMetadata(None, None),
+            'surface': CommandFieldMetadata(None, None),
+        },
+    ),
     'register-browser-provider': CommandMetadata(
         'register-browser-provider',
         'local-admin',
@@ -1246,6 +1270,7 @@ COMMANDS = {
         None,
         {
             'capabilities': CommandFieldMetadata(None, None),
+            'device_id': CommandFieldMetadata(12, 'shared-sizing-v1'),
             'device_kind': CommandFieldMetadata(12, 'shared-sizing-v1'),
             'device_name': CommandFieldMetadata(12, 'shared-sizing-v1'),
             'display_name': CommandFieldMetadata(12, 'shared-sizing-v1'),

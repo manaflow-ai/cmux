@@ -5,10 +5,10 @@ Pull requests run a subset of the suite unless labeled `full-ci`, and the
 merge queue that used to run the full suite before landing is off. Without a
 full-suite run on main, a break outside that subset would never show.
 
-Runs are continuous, one at a time: a push to main starts one when none is in
-flight, and each run's completion starts the next on the newest HEAD. A red
-result therefore covers only the commits that landed during one run, instead
-of a three-hour window. The three-hour schedule stays as a backstop.
+Runs are batched, one at a time: a push to main starts one when none is in
+flight and the last one ended at least the batch gap (DEFAULT_GAP_MINUTES) ago,
+on the newest HEAD. A red result covers the commits that landed during one run
+and its gap. The every-30-minutes schedule is the gap's tail and a backstop.
 
 `gate` decides whether main's HEAD still needs a full-suite run. It holds when
 the run that just completed was already at HEAD, so an idle main never loops,
@@ -23,7 +23,11 @@ does not count. Any API error fails open and dispatches.
 `report` syncs the single tracking issue with a completed dispatch run on main:
 a red run opens the issue or comments on it once, and a green run closes it.
 A red report carries the "New since" section main_regression_attribution.py
-writes: which tests newly fail and the pull requests suspected of it.
+writes: which tests newly fail and the pull requests suspected of it. It also
+lists the concrete failures in the failed jobs' logs (classify_failures.py's
+extract_failures: the test and file:line, the compile error) and ends with a
+hidden data marker of them, which classify_failures.py reads to tell a pull
+request "this also fails on main, not yours".
 """
 
 from __future__ import annotations
@@ -31,10 +35,16 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
+import time
 from collections.abc import Iterable, Mapping
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+# classify_failures.py and its helpers sit next to this script.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 CI_WORKFLOW_PATH = ".github/workflows/ci.yml"
 CI_WORKFLOW_FILE = "ci.yml"
@@ -44,8 +54,17 @@ FAILED_JOB_CONCLUSIONS = frozenset({"failure", "timed_out"})
 ISSUE_LABEL = "main-full-suite-failure"
 ISSUE_TITLE = "Main full-suite CI is red"
 MAX_LISTED_JOBS = 40
+# Failed jobs whose logs are read for concrete failures, and how many are listed.
+MAX_LOGGED_JOBS = 12
+MAX_LISTED_FAILURES = 20
 # Well past a full-suite run plus a long runner queue.
 STALE_IN_FLIGHT = timedelta(hours=6)
+# Batch gap (TAP / SubmitQueue style, goal ci-min-per-pr-14; Leo: "de facto, im asking for 99% fewer minutes
+# of ci time, period."): the next full-suite run starts this many minutes after the last one finished, on the
+# newest HEAD, so one run covers every merge since. Back to back, main ran 20 full suites a day (3,299 min on
+# 2026-11-26/27). The every-30-minutes schedule is the tail that checks the newest HEAD within the gap once it
+# passes. Repository variable MAIN_FULL_SUITE_GAP_MINUTES overrides it; 0 is back to back.
+DEFAULT_GAP_MINUTES = 30
 
 
 def is_main_full_suite_run(run: Mapping[str, object], branch: str) -> bool:
@@ -122,6 +141,39 @@ def latest_tested_run(runs: Iterable[Mapping[str, object]], branch: str = "main"
     return tested[0] if tested else None
 
 
+def parse_minutes(value: str | None, default: int = DEFAULT_GAP_MINUTES) -> int:
+    try:
+        return max(0, int(str(value).strip()))
+    except (TypeError, ValueError):
+        return default
+
+
+def gap_reason(
+    runs: Iterable[Mapping[str, object]], gap_minutes: int, branch: str = "main", now: datetime | None = None,
+) -> str | None:
+    """Why the batch gap holds this dispatch, or None: the newest completed full-suite run (green, red or
+    cancelled) finished less than gap_minutes ago. No completed run in reach does not hold."""
+    if gap_minutes <= 0:
+        return None
+    done = [run for run in runs if is_main_full_suite_run(run, branch) and run.get("status") == "completed"]
+    finished = []
+    for run in done:
+        try:
+            finished.append((datetime.fromisoformat(str(run.get("updated_at") or run.get("created_at")).replace("Z", "+00:00")), run))
+        except ValueError:
+            continue
+    if not finished:
+        return None
+    end, last = max(finished, key=lambda item: item[0])
+    waited = ((now or datetime.now(timezone.utc)) - end).total_seconds() / 60
+    if waited >= gap_minutes:
+        return None
+    return (
+        f"run {last.get('id')} finished {waited:.0f} min ago, under the {gap_minutes} min batch gap; "
+        "the next push or the every-30-minutes schedule after the gap runs the newest HEAD"
+    )
+
+
 def failing_jobs(jobs: Iterable[Mapping[str, object]]) -> list[Mapping[str, object]]:
     return [job for job in jobs if job.get("conclusion") in FAILED_JOB_CONCLUSIONS]
 
@@ -137,7 +189,44 @@ def issue_plan(conclusion: str, has_open_issue: bool, already_reported: bool) ->
     return "none"
 
 
-def failure_body(run: Mapping[str, object], jobs: list[Mapping[str, object]], extra: str = "") -> str:
+SIGNATURE_PREFIX = "<!-- cmux-main-red-signature: "
+
+
+def red_signature(jobs: Iterable[Mapping[str, object]], failures: Iterable[Mapping[str, object]] | None) -> str:
+    """What failed, independent of the run: the failing job names and concrete failure keys."""
+    import hashlib
+
+    import classify_failures
+
+    keys = sorted({str(job.get("name")) for job in jobs})
+    keys += sorted({classify_failures.failure_key(item) for item in failures or ()})
+    return hashlib.sha256("\n".join(keys).encode()).hexdigest()[:16]
+
+
+def repeat_report(comments: list[Mapping[str, object]], signature: str) -> int | None:
+    """The comment to edit instead of posting again: the issue's last comment, when this workflow wrote it for
+    the same failures. Each new comment notifies everyone on the issue (and a merger it once @-mentioned), so a
+    main that stays red the same way updates its report in place; a changed failure set, or a human reply in
+    between, posts a new one."""
+    import classify_failures
+
+    if not comments:
+        return None
+    last = comments[-1]
+    if (last.get("user") or {}).get("login") != classify_failures.BOT:
+        return None
+    if f"{SIGNATURE_PREFIX}{signature} -->" not in str(last.get("body") or ""):
+        return None
+    try:
+        return int(last["id"])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def failure_body(
+    run: Mapping[str, object], jobs: list[Mapping[str, object]], extra: str = "",
+    failures: list[Mapping[str, object]] | None = None, signature: str = "",
+) -> str:
     lines = [
         f"Full-suite CI on `main` failed at {run.get('head_sha')}: {run.get('html_url')}",
         "",
@@ -150,6 +239,18 @@ def failure_body(run: Mapping[str, object], jobs: list[Mapping[str, object]], ex
             lines.append(f"- ...and {len(jobs) - MAX_LISTED_JOBS} more")
     else:
         lines.append("No individual job reported failure; see the run summary.")
+    if failures is not None:
+        import classify_failures
+
+        if failures:
+            lines += ["", "Failures in the job logs:"]
+            for item in failures[:MAX_LISTED_FAILURES]:
+                test = f" {classify_failures.code(item['test'], 100)}" if item.get("test") else ""
+                lines.append(f"- {classify_failures.describe(item, False)}{test} ({item.get('job')})")
+            if len(failures) > MAX_LISTED_FAILURES:
+                lines.append(f"- ...and {len(failures) - MAX_LISTED_FAILURES} more")
+        # Pull requests read this to tell their own failures from main's (classify_failures.main_red).
+        lines += ["", classify_failures.main_failures_marker(run, failures)]
     if extra.strip():
         lines += ["", extra.strip()]
     lines += [
@@ -157,11 +258,61 @@ def failure_body(run: Mapping[str, object], jobs: list[Mapping[str, object]], ex
         "Pull requests run a subset of the suite, so this run is the first place "
         "a regression outside that subset shows up. This issue closes itself on the next green run.",
     ]
+    if signature:
+        lines.append(f"{SIGNATURE_PREFIX}{signature} -->")
     return "\n".join(lines)
 
 
-def gh_json_lines(args: list[str]) -> list[dict]:
-    output = subprocess.run(["gh", "api", *args], check=True, capture_output=True, text=True).stdout
+def concrete_failures(repo: str, jobs: list[Mapping[str, object]]) -> list[dict]:
+    """The concrete failures in the failed jobs' logs, gate jobs left out, deduplicated."""
+    import classify_failures
+    from app_host_failure_census import _gh_api_escape_flag
+
+    found: list[dict] = []
+    for job in [j for j in jobs if j.get("name") not in classify_failures.GATE_JOBS][:MAX_LOGGED_JOBS]:
+        try:
+            log = subprocess.run(
+                ["gh", "api", *_gh_api_escape_flag(), f"repos/{repo}/actions/jobs/{job['id']}/logs"],
+                check=True, capture_output=True, text=True, errors="replace",
+            ).stdout
+        except (subprocess.CalledProcessError, KeyError) as error:
+            print(f"::warning::no log for {job.get('name')}: {error}", file=sys.stderr)
+            continue
+        found += [{**item, "job": job.get("name")} for item in classify_failures.extract_failures(log)]
+    return classify_failures.dedupe(found)
+
+
+def failed_command_message(error: subprocess.CalledProcessError) -> str:
+    """The command and what it printed on stderr: for gh, GitHub's own reason ("API rate limit exceeded
+    for installation", a missing permission), which capture_output otherwise hides (run 44010289849
+    showed only "returned non-zero exit status 1")."""
+    command = error.cmd if isinstance(error.cmd, str) else " ".join(str(part) for part in error.cmd)
+    stderr = error.stderr.decode("utf-8", "replace") if isinstance(error.stderr, bytes) else (error.stderr or "")
+    detail = " ".join(stderr.split())[-600:] or "(no stderr)"
+    return f"{command[:300]} failed with exit status {error.returncode}: {detail}"
+
+
+# gh's stderr for a GitHub 5xx or a dropped connection: the same read can succeed a few seconds later.
+# Run 46295286884 failed the issue sync on one `read: connection reset by peer` listing ci.yml's runs.
+TRANSIENT = re.compile(r"HTTP 5\d\d|bad gateway|service unavailable|gateway time-?out|timed? ?out|"
+                       r"connection (reset|refused|closed)|reset by peer|error connecting|unexpected EOF|"
+                       r"TLS handshake|temporary failure|something went wrong", re.I)
+READ_BACKOFF_S = (5, 20, 60)
+
+
+def gh_json_lines(args: list[str], sleep=time.sleep) -> list[dict]:
+    """A gh api read (every caller is a GET), retried on a transient transport or 5xx failure."""
+    for attempt, pause in enumerate((*READ_BACKOFF_S, None)):
+        try:
+            output = subprocess.run(["gh", "api", *args], check=True, capture_output=True, text=True).stdout
+            break
+        except subprocess.CalledProcessError as error:
+            stderr = error.stderr.decode("utf-8", "replace") if isinstance(error.stderr, bytes) else (error.stderr or "")
+            if pause is None or not TRANSIENT.search(stderr):
+                raise
+            print(f"::warning::gh api read failed (attempt {attempt + 1}), retrying in {pause}s: "
+                  f"{' '.join(stderr.split())[-200:]}", file=sys.stderr)
+            sleep(pause)
     return [json.loads(line) for line in output.splitlines() if line.strip()]
 
 
@@ -194,7 +345,8 @@ def command_gate(args: argparse.Namespace) -> int:
         )
     else:
         try:
-            held = in_flight_reason(list_runs(args.repo, args.branch, []), args.branch)
+            recent = list_runs(args.repo, args.branch, [])
+            held = in_flight_reason(recent, args.branch) or gap_reason(recent, args.gap_minutes, args.branch)
             if held is not None:
                 dispatch, reason = False, held
             else:
@@ -271,9 +423,15 @@ def command_report(args: argparse.Namespace) -> int:
         jobs = failing_jobs(gh_json_lines([
             f"repos/{args.repo}/actions/runs/{run['id']}/jobs", "--paginate",
             "-X", "GET", "-f", "filter=latest", "-f", "per_page=100",
-            "--jq", ".jobs[] | {name, conclusion, html_url} | tojson",
+            "--jq", ".jobs[] | {id, name, conclusion, html_url} | tojson",
         ]))
-        body = failure_body(run, jobs, read_extra_section(args.extra_section))
+        try:
+            failures: list[dict] | None = concrete_failures(args.repo, jobs)
+        except Exception as error:  # noqa: BLE001  (a report-only extra must not stop the issue sync)
+            print(f"::warning::could not read the failed jobs' failures: {error}", file=sys.stderr)
+            failures = None
+        signature = red_signature(jobs, failures)
+        body = failure_body(run, jobs, read_extra_section(args.extra_section), failures, signature)
         if plan == "open":
             ensure_label(args.repo)
             subprocess.run([
@@ -281,9 +439,20 @@ def command_report(args: argparse.Namespace) -> int:
                 "-f", f"title={ISSUE_TITLE}", "-f", f"body={body}", "-f", f"labels[]={ISSUE_LABEL}",
             ], check=True, capture_output=True, text=True)
         else:
-            subprocess.run([
-                "gh", "api", f"repos/{args.repo}/issues/{issue['number']}/comments", "-f", f"body={body}",
-            ], check=True, capture_output=True, text=True)
+            comments = gh_json_lines([
+                f"repos/{args.repo}/issues/{issue['number']}/comments", "--paginate",
+                "--jq", ".[] | {id, user: {login: .user.login}, body} | tojson",
+            ])
+            repeat = repeat_report(comments, signature)
+            if repeat is not None:
+                print(f"Same failures as comment {repeat}; editing it in place.")
+                subprocess.run([
+                    "gh", "api", "-X", "PATCH", f"repos/{args.repo}/issues/comments/{repeat}", "-f", f"body={body}",
+                ], check=True, capture_output=True, text=True)
+            else:
+                subprocess.run([
+                    "gh", "api", f"repos/{args.repo}/issues/{issue['number']}/comments", "-f", f"body={body}",
+                ], check=True, capture_output=True, text=True)
     elif plan == "close":
         subprocess.run([
             "gh", "api", f"repos/{args.repo}/issues/{issue['number']}/comments",
@@ -306,6 +475,8 @@ def main(argv: list[str]) -> int:
     gate.add_argument("--head-sha", required=True)
     gate.add_argument("--force", action="store_true")
     gate.add_argument("--completed-sha", help="head SHA of the full-suite run whose completion triggered this gate")
+    gate.add_argument("--gap-minutes", type=parse_minutes, default=parse_minutes(os.environ.get("MAIN_FULL_SUITE_GAP_MINUTES")),
+                      help=f"minutes after the last full-suite run ends before the next starts (default {DEFAULT_GAP_MINUTES})")
     gate.add_argument("--github-output", default=os.environ.get("GITHUB_OUTPUT"))
     gate.set_defaults(handler=command_gate)
 
@@ -317,7 +488,11 @@ def main(argv: list[str]) -> int:
     args = parser.parse_args(argv)
     if not args.repo:
         parser.error("--repo or GITHUB_REPOSITORY is required")
-    return args.handler(args)
+    try:
+        return args.handler(args)
+    except subprocess.CalledProcessError as error:
+        print(f"::error::{failed_command_message(error)}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

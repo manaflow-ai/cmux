@@ -46,10 +46,81 @@ struct RemoteTmuxHost: Sendable, Equatable, Identifiable {
     /// ``RemoteTmuxController`` keys its per-endpoint state.
     var id: String { connectionHash }
 
-    init(destination: String, port: Int? = nil, identityFile: String? = nil) {
+    /// Which transport carries this host's control stream.
+    ///
+    /// Part of the host rather than a global setting, because it is a property of the
+    /// endpoint: one host may be reachable over a session-preserving transport while
+    /// another is plain ssh. Defaults to ssh, so an unspecified host behaves exactly as
+    /// before.
+    let transport: RemoteTmuxTransportKind
+
+    /// The port of a non-ssh transport, when it differs from ssh's.
+    ///
+    /// Separate from ``port`` because the two are genuinely different endpoints on the same
+    /// host: one-shot discovery and mutation commands keep riding ssh even when the control
+    /// stream does not, so folding both into one field points ssh at the other transport's
+    /// port and every one-shot fails with `kex_exchange_identification`.
+    let transportPort: Int?
+
+    /// The wrapper that fronts the transport client, for a host that is not directly reachable.
+    ///
+    /// Set when reaching this host means going through a broker that resolves the route — a
+    /// tunnel, an agent socket, a short-lived credential — and then launches the client itself.
+    /// It is deliberately absent from ``connectionHash``: it describes how to reach the endpoint,
+    /// not which endpoint it is, so a host reached directly and the same host reached through a
+    /// broker are one endpoint that should share one connection rather than two competing ones.
+    let transportBroker: RemoteTmuxTransportBroker?
+
+    /// Optional transport-owned helper path. This is unset by default so the
+    /// remote transport can use its own environment-based discovery. It is a
+    /// launch setting; changing it on a live endpoint requires detaching first.
+    let transportHelperPath: String?
+
+    /// Optional tmux server name (`tmux -L <name>`). `nil` mirrors the user's default server,
+    /// which is today's behavior.
+    ///
+    /// Part of the endpoint identity, not a launch setting: two servers on one host hold
+    /// different sessions, so `alpha` and `beta` are two endpoints with two connection hashes
+    /// and two ControlMaster sockets. Every tmux command this host runs, the `-CC` control
+    /// stream included, is prefixed with `-L <name>` (see ``tmuxRemoteCommand(arguments:)``).
+    /// Validated at the CLI and socket boundaries against ``RemoteTmuxSocketName/isValid(_:)``
+    /// because the value is interpolated into a remote shell command. `default`, tmux's name
+    /// for the server the flag's absence selects, is stored as `nil` so both spellings are
+    /// one endpoint (``RemoteTmuxSocketName/normalized(_:)``).
+    let socketName: String?
+
+    /// Creates a host. Only `destination` is required; every other value defaults to what a
+    /// plain `ssh <destination>` to the default tmux server uses. `socketName` is normalized,
+    /// so `default` and `nil` build the same endpoint.
+    init(
+        destination: String,
+        port: Int? = nil,
+        identityFile: String? = nil,
+        transport: RemoteTmuxTransportKind = .ssh,
+        transportPort: Int? = nil,
+        transportBroker: RemoteTmuxTransportBroker? = nil,
+        transportHelperPath: String? = nil,
+        socketName: String? = nil
+    ) {
         self.destination = destination
         self.port = port
         self.identityFile = identityFile
+        self.transport = transport
+        self.transportPort = transportPort
+        self.transportBroker = transportBroker
+        self.transportHelperPath = transportHelperPath
+        self.socketName = RemoteTmuxSocketName.normalized(socketName)
+    }
+
+    /// Resolve launch options together so dedicated and shared connections cannot
+    /// accidentally omit an explicit host override.
+    var transportProfile: RemoteTmuxTransportProfile {
+        transport.profile(
+            port: transportPort,
+            broker: transportBroker,
+            transportHelperPath: transportHelperPath,
+            socketName: socketName
+        )
     }
 
     /// A human-readable (but lossy) slug for the destination, used only for
@@ -69,10 +140,12 @@ struct RemoteTmuxHost: Sendable, Equatable, Identifiable {
         return mapped.isEmpty ? "host" : String(mapped)
     }
 
-    /// A stable, deterministic, collision-resistant hex digest of this host's full
-    /// **connection identity** — the case-sensitive ``destination`` plus the
-    /// explicit ``port`` and ``identityFile`` — over a unit-separated fingerprint
-    /// (FNV-1a/64).
+    /// A stable, deterministic, collision-resistant hex digest of this host's endpoint identity —
+    /// the case-sensitive ``destination`` plus the explicit ``port``, ``identityFile``, transport,
+    /// resolved transport port, and ``socketName`` — over a unit-separated fingerprint (FNV-1a/64). Launch-only
+    /// route settings such as ``transportBroker`` and ``transportHelperPath`` are intentionally
+    /// excluded; a live endpoint has one route, and a conflicting launch setting is rejected
+    /// instead of creating a second connection.
     ///
     /// Two hosts that share a lossy ``slug`` (e.g. `alice@host` vs `alice.host`),
     /// *or* the same destination reached on a different port or with a different
@@ -81,21 +154,41 @@ struct RemoteTmuxHost: Sendable, Equatable, Identifiable {
     /// multiplexes destructive commands (`kill-session`, `rename-window`), so two
     /// distinct endpoints must never collapse onto one socket and risk routing a
     /// command to the wrong server.
-    var connectionHash: String {
-        let fingerprint = "\(destination)\u{1f}\(port.map(String.init) ?? "")\u{1f}\(identityFile ?? "")"
-        var hash: UInt64 = 0xcbf2_9ce4_8422_2325 // FNV offset basis
-        for byte in fingerprint.utf8 {
-            hash ^= UInt64(byte)
-            hash = hash &* 0x0000_0100_0000_01b3 // FNV prime
-        }
-        return String(format: "%016llx", hash)
+    var connectionHash: String { endpointIdentity.connectionHash }
+
+    /// This host's endpoint identity: the values ``connectionHash`` is computed from.
+    ///
+    /// The transport is part of it only when it is not ssh, and then with its resolved port, so
+    /// an unset et port and an explicit 2022 are one endpoint and a plain ssh host keeps the hash
+    /// it has always had. The fingerprint itself lives in
+    /// `CmuxFoundation.RemoteTmuxEndpointIdentity`, where it is tested without the app.
+    var endpointIdentity: RemoteTmuxEndpointIdentity {
+        RemoteTmuxEndpointIdentity(
+            destination: destination,
+            port: port,
+            identityFile: identityFile,
+            transport: transport == .ssh
+                ? nil
+                : RemoteTmuxEndpointIdentity.Transport(
+                    name: transport.rawValue,
+                    resolvedPort: transport.resolvedTransportPort(transportPort)
+                ),
+            socketName: socketName
+        )
+    }
+
+    /// FNV-1a 64-bit hex digest — a stable, dependency-free short hash used to derive
+    /// collision-resistant identifiers from a string (the host ``connectionHash`` and
+    /// the multiplexed view-session owner hash both build on it).
+    static func fnv1a64Hex(_ string: String) -> String {
+        RemoteTmuxEndpointIdentity.fnv1a64Hex(string)
     }
 
     /// The SSH ControlMaster socket path shared by every operation against this host.
     ///
     /// Namespaced under `~/.cmux/ssh/`. The filename combines the lossy
     /// human-readable ``slug`` with the collision-resistant ``connectionHash`` of
-    /// the exact connection identity (destination + port + identity file), so two
+    /// the exact endpoint identity (destination + port + identity file + transport), so two
     /// distinct endpoints never collide on one socket (which would otherwise route
     /// commands — including the destructive `kill-session` — to the wrong host
     /// through a shared master).
@@ -301,6 +394,14 @@ struct RemoteTmuxHost: Sendable, Equatable, Identifiable {
         RemoteTmuxCommandBuilder(arguments: arguments).remoteShellCommand
     }
 
+    /// The same wrapper, aimed at this host's tmux server: `-L <socketName>` goes in front of
+    /// `arguments` when the host names one. Every one-shot command and the ssh control stream
+    /// build their remote command here, so a socket-named host cannot reach the default
+    /// server by accident.
+    func tmuxRemoteCommand(arguments: [String]) -> String {
+        RemoteTmuxCommandBuilder(arguments: arguments, socketName: socketName).remoteShellCommand
+    }
+
     /// Stable stderr marker the resolver emits with exit 127 when no tmux binary is usable.
     static let tmuxNotFoundSentinel = RemoteTmuxCommandBuilder.notFoundSentinel
 
@@ -335,10 +436,10 @@ struct RemoteTmuxHost: Sendable, Equatable, Identifiable {
     ///
     /// - Parameters:
     ///   - sessionName: the tmux session to attach to (or create).
-    ///   - createIfMissing: `new-session -A -s` (attach or create) vs `attach-session -t`.
+    ///   - mode: which tmux command opens the session — see ``RemoteTmuxControlAttachMode``.
     func controlModeArguments(
         sessionName: String,
-        createIfMissing: Bool,
+        mode: RemoteTmuxControlAttachMode,
         controlPersistSeconds: Int = 180
     ) -> [String] {
         var args = ["-tt"]
@@ -346,9 +447,8 @@ struct RemoteTmuxHost: Sendable, Equatable, Identifiable {
             controlPersistSeconds: controlPersistSeconds,
             batchMode: true
         ))
-        let remoteCommand = Self.tmuxRemoteCommand(arguments: createIfMissing
-            ? ["-CC", "new-session", "-A", "-s", sessionName]
-            : ["-CC", "attach-session", "-t", sessionName])
+        let remoteCommand = tmuxRemoteCommand(
+            arguments: mode.tmuxArguments(sessionName: sessionName))
         args.append(contentsOf: ["--", destination, remoteCommand])
         return args
     }

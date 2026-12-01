@@ -29,6 +29,7 @@ export const DASHBOARD_ERRORS = {
   BAD_GATEWAY: { status: 502, data: refusal },
   NOT_IMPLEMENTED: { status: 501, data: refusal },
   UNAVAILABLE: { status: 503, data: refusal },
+  GATEWAY_TIMEOUT: { status: 504, data: refusal },
 } as const;
 
 export type DashboardErrorCode = keyof typeof DASHBOARD_ERRORS;
@@ -47,6 +48,7 @@ export const TEAM_ERROR_CODES = [
   "payload_too_large",
   "rate_limited",
   "rate_limit_unavailable",
+  "seat_limit",
   "last_admin",
   "member_not_found",
   "invitation_not_found",

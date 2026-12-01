@@ -7,6 +7,13 @@ import CmuxMobileBrowserStream
 #endif
 
 extension WorkspaceDetailView {
+    /// Cloud workspaces use the device's System VPN for private addresses.
+    /// They share the native browser chrome but do not expose a paired-Mac
+    /// browser stream or a per-host SOCKS route.
+    var isCloudWorkspace: Bool {
+        store.externalHostID(ofWorkspace: workspace.id) != nil
+    }
+
     /// The SSH computer behind this workspace, or `nil` for Mac workspaces.
     var sshHostID: UUID? {
         let computers = store.sshComputers
@@ -26,10 +33,16 @@ extension WorkspaceDetailView {
         }
     }
 
-    /// The paired Mac behind this workspace, or `nil` for SSH workspaces.
-    var browserTunnelMacID: String? {
+    /// The exact paired Mac app instance behind this workspace, or `nil`
+    /// for SSH workspaces. Only a row without a Mac identity uses the
+    /// foreground connection's identity.
+    var browserTunnelMacKey: MacPairingKey? {
         guard sshHostID == nil else { return nil }
-        return workspace.macDeviceID ?? store.connectedMacDeviceID
+        if let macID = workspace.macDeviceID {
+            return MacPairingKey(macDeviceID: macID, instanceTag: workspace.macInstanceTag)
+        }
+        guard let macID = store.connectedMacDeviceID else { return nil }
+        return MacPairingKey(macDeviceID: macID, instanceTag: store.connectedMacInstanceTag)
     }
 
     /// In a Mac workspace whose Mac serves the browser tunnel, the native
@@ -37,13 +50,13 @@ extension WorkspaceDetailView {
     /// mirrored onto the phone's, `*.localhost` names go through a SOCKS
     /// proxy to the Mac, and other hosts go through the Mac only when the Mac
     /// allows it (otherwise over the phone's own network). One data store per
-    /// Mac.
+    /// Mac app instance.
     var macBrowserRoute: BrowserServerRoute? {
-        guard let macID = browserTunnelMacID,
-              store.macBrowserTunnelAvailability(macDeviceID: macID).bindsBrowserToMac else { return nil }
+        guard let pairingKey = browserTunnelMacKey,
+              store.macBrowserTunnelAvailability(pairingKey: pairingKey).bindsBrowserToMac else { return nil }
         let store = store
-        return BrowserServerRoute.route(id: "mac:\(macID)") { loopbackPort in
-            try await store.prepareMacBrowserNetwork(macDeviceID: macID, loopbackPort: loopbackPort)
+        return BrowserServerRoute.route(id: pairingKey.browserNetworkID) { loopbackPort in
+            try await store.prepareMacBrowserNetwork(pairingKey: pairingKey, loopbackPort: loopbackPort)
         }
     }
 
@@ -71,7 +84,7 @@ extension WorkspaceDetailView {
     func onDeviceModePicker(_ browser: BrowserSurfaceState) -> MobileBrowserModePicker? {
         // A Mac workspace's native browser that is not routed through the
         // Mac (an older Mac's fallback pane) keeps no switch.
-        guard browserServerRoute != nil else { return nil }
+        guard browserServerRoute != nil || isCloudWorkspace else { return nil }
         let panels = browserStreamStore.panels(in: workspace.rpcWorkspaceID.rawValue)
         let target = panels.first { $0.panelID == browser.linkedStreamPanelID } ?? panels.first
         return MobileBrowserModePicker(
@@ -88,7 +101,7 @@ extension WorkspaceDetailView {
 
     /// Why "On iPhone" cannot be chosen in this Mac workspace, or nil.
     private var macOnDeviceUnavailableReason: String? {
-        switch store.macBrowserTunnelAvailability(macDeviceID: browserTunnelMacID) {
+        switch store.macBrowserTunnelAvailability(pairingKey: browserTunnelMacKey) {
         case .available:
             nil
         case .needsMacUpdate:
@@ -107,11 +120,13 @@ extension WorkspaceDetailView {
         let unavailable: [MobileBrowserMode: String]
         if sshHostID != nil {
             unavailable = [:]
+        } else if isCloudWorkspace {
+            unavailable = [:]
         } else {
             unavailable = macOnDeviceUnavailableReason.map { [.onDevice: $0] } ?? [:]
         }
         return MobileBrowserModePicker(current: .streamed, unavailable: unavailable) { mode in
-            guard mode == .onDevice, browserServerRoute != nil else { return }
+            guard mode == .onDevice, browserServerRoute != nil || isCloudWorkspace else { return }
             openStreamPanelOnDevice(stream.id, url: stream.url)
         }
     }
@@ -119,7 +134,8 @@ extension WorkspaceDetailView {
     /// Opens a streamed tab "On iPhone" when that was its last mode.
     /// Returns whether it did.
     func openStreamPanelOnDeviceIfPreferred(_ panelID: String) -> Bool {
-        guard browserServerRoute != nil, browserStore.prefersOnDevice(panelID: panelID) else { return false }
+        guard (browserServerRoute != nil || isCloudWorkspace),
+              browserStore.prefersOnDevice(panelID: panelID) else { return false }
         let url = browserStreamStore.panels(in: workspace.rpcWorkspaceID.rawValue)
             .first { $0.panelID == panelID }?.url
         openStreamPanelOnDevice(panelID, url: url)

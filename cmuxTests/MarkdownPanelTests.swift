@@ -979,6 +979,71 @@ final class MarkdownPanelTests: XCTestCase {
         XCTAssertEqual(rootAbsoluteImage["currentSrc"] as? String, "")
     }
 
+    func testMarkdownPanelRefreshReloadsChangedLocalImage() async throws {
+        let fileManager = FileManager.default
+        let directoryURL = fileManager.temporaryDirectory
+            .appendingPathComponent("cmux-markdown-image-refresh-\(UUID().uuidString)", isDirectory: true)
+        try fileManager.createDirectory(at: directoryURL, withIntermediateDirectories: true)
+        defer { try? fileManager.removeItem(at: directoryURL) }
+
+        let imageURL = directoryURL.appendingPathComponent("plot.png")
+        let markdownURL = directoryURL.appendingPathComponent("report.md")
+        try Self.pngData(pixelsWide: 1, pixelsHigh: 1).write(to: imageURL)
+        try "![Plot](plot.png)\n".write(to: markdownURL, atomically: true, encoding: .utf8)
+
+        let panel = MarkdownPanel(workspaceId: UUID(), filePath: markdownURL.path)
+        defer { panel.close() }
+        await panel.loadTextContent()?.value
+
+        // Mount the panel's own coordinator the way MarkdownWebRenderer does, so
+        // Refresh goes through the real render push and image scheme handler.
+        let coordinator = panel.rendererSession.coordinator(
+            panelId: panel.id,
+            workspaceId: panel.workspaceId,
+            filePath: panel.filePath
+        )
+        let frame = NSRect(x: 0, y: 0, width: 320, height: 240)
+        let configuration = WKWebViewConfiguration()
+        configuration.setURLSchemeHandler(coordinator, forURLScheme: MarkdownWebRenderer.localImageURLScheme)
+        let webView = MarkdownWebView(frame: frame, configuration: configuration)
+        webView.navigationDelegate = coordinator
+        coordinator.webView = webView
+        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = webView
+        window.orderFrontRegardless()
+        defer { window.close() }
+
+        // Give the shell the same 10 s budget as the other WebKit tests, so a
+        // slow first load fails here instead of looking like a stale image.
+        let rendered = expectation(description: "markdown shell loaded and rendered report.md")
+        let panelHandler = coordinator.onMarkdownRendered
+        coordinator.onMarkdownRendered = {
+            panelHandler?()
+            rendered.fulfill()
+        }
+        coordinator.loadShell(
+            theme: MarkdownWebTheme.resolve(backgroundColor: .windowBackgroundColor),
+            initialMarkdown: panel.content
+        )
+        await fulfillment(of: [rendered], timeout: 10)
+        coordinator.onMarkdownRendered = panelHandler
+        let original = try await waitForMarkdownImage(in: webView)
+        XCTAssertEqual(original["naturalWidth"] as? Int, 1)
+
+        // Overwrite the image the way a plotting script would. The Markdown
+        // text does not change, so only Refresh can pick up the new image.
+        try Self.pngData(pixelsWide: 2, pixelsHigh: 2).write(to: imageURL)
+        await panel.reloadFromDisk().value
+
+        let deadline = Date().addingTimeInterval(3)
+        var refreshedWidth = original["naturalWidth"] as? Int
+        while refreshedWidth != 2, Date() < deadline {
+            try await Task.sleep(nanoseconds: 100_000_000)
+            refreshedWidth = try await waitForMarkdownImage(in: webView)["naturalWidth"] as? Int
+        }
+        XCTAssertEqual(refreshedWidth, 2, "Refresh should show the image as it is on disk now")
+    }
+
     func testMarkdownRenderDeniesLocalImageWhenMarkdownPathIsMissing() async throws {
         let fileManager = FileManager.default
         let rootURL = fileManager.temporaryDirectory
@@ -1055,9 +1120,11 @@ final class MarkdownPanelTests: XCTestCase {
         let configuration = WKWebViewConfiguration()
         let coordinator = MarkdownWebRenderer.Coordinator()
         let remoteImageHandler = MarkdownRemoteImageHoldingSchemeHandler()
+        let bridge = MarkdownRecordingScriptMessageHandler()
         coordinator.filePath = markdownURL.path
         configuration.setURLSchemeHandler(coordinator, forURLScheme: MarkdownWebRenderer.localImageURLScheme)
         configuration.setURLSchemeHandler(remoteImageHandler, forURLScheme: MarkdownWebRenderer.remoteImageURLScheme)
+        configuration.userContentController.add(bridge, name: "cmuxLib")
         let webView = MarkdownWebView(frame: frame, configuration: configuration)
         coordinator.webView = webView
         let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
@@ -1255,9 +1322,13 @@ final class MarkdownPanelTests: XCTestCase {
             in: webView,
             describedAs: "open the blocked HTTP remote image URL"
         )
+        // Opening goes through the host's URL validation, never window.open.
         let openedHTTPImageURLs = try XCTUnwrap(openedHTTPImageURL as? [[String: Any]])
-        XCTAssertEqual(openedHTTPImageURLs.first?["url"] as? String, "http://images.example.com/pixel.png")
-        XCTAssertEqual(openedHTTPImageURLs.first?["target"] as? String, "_blank")
+        XCTAssertTrue(openedHTTPImageURLs.isEmpty)
+        try await bridge.waitForMessage(
+            action: "openRemoteImage",
+            url: "http://images.example.com/pixel.png"
+        )
         let linkedPlaceholderClickResult = try await evaluateJavaScript(
             """
             (function() {
@@ -1303,6 +1374,20 @@ final class MarkdownPanelTests: XCTestCase {
             """,
             in: webView,
             describedAs: "load the linked remote image"
+        )
+        // The page only asks; the host's exact-URL approval lets it load.
+        try await bridge.waitForMessage(
+            action: "approveRemoteImage",
+            url: "https://images.example.com/linked.png"
+        )
+        let unapproved = try await remoteImageSnapshot(in: webView)
+        let unapprovedImages = try XCTUnwrap(unapproved["images"] as? [[String: Any]])
+        let unapprovedLinkedImage = try XCTUnwrap(unapprovedImages.first { $0["alt"] as? String == "Linked remote" })
+        XCTAssertEqual(unapprovedLinkedImage["src"] as? String, "")
+        _ = try await evaluateJavaScript(
+            "window.__cmuxRemoteImageApproved('https://images.example.com/linked.png');",
+            in: webView,
+            describedAs: "deliver the host approval for the linked remote image"
         )
         let loading = try await remoteImageSnapshot(in: webView)
         let loadingImages = try XCTUnwrap(loading["images"] as? [[String: Any]])
@@ -1972,6 +2057,24 @@ final class MarkdownPanelTests: XCTestCase {
         return png
     }()
 
+    /// A PNG of exactly `pixelsWide` by `pixelsHigh`, whatever the display's
+    /// backing scale, so a test can tell two versions of an image apart.
+    private static func pngData(pixelsWide: Int, pixelsHigh: Int) throws -> Data {
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: pixelsWide,
+            pixelsHigh: pixelsHigh,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ))
+        return try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+    }
+
     private static let onePixelPNGDataURI = "data:image/png;base64,\(onePixelPNG.base64EncodedString())"
 }
 
@@ -2129,6 +2232,34 @@ private final class MarkdownURLSchemeTaskSpy: NSObject, WKURLSchemeTask {
             didFinish: finished,
             error: receivedError
         )
+    }
+}
+
+@MainActor
+private final class MarkdownRecordingScriptMessageHandler: NSObject, WKScriptMessageHandler {
+    private(set) var messages: [[String: String]] = []
+
+    func userContentController(
+        _ userContentController: WKUserContentController,
+        didReceive message: WKScriptMessage
+    ) {
+        guard let body = message.body as? [String: Any] else { return }
+        var record: [String: String] = [:]
+        for (key, value) in body {
+            record[key] = String(describing: value)
+        }
+        messages.append(record)
+    }
+
+    func waitForMessage(action: String, url: String) async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while !messages.contains(where: { $0["action"] == action && $0["url"] == url }) {
+            guard ContinuousClock.now < deadline else {
+                XCTFail("missing bridge message \(action) \(url)")
+                return
+            }
+            try await Task.sleep(for: .milliseconds(20))
+        }
     }
 }
 

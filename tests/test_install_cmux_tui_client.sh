@@ -23,7 +23,13 @@ CLIENT="$TEST_DIR/client"
 cat > "$CLIENT" <<'SH'
 #!/bin/sh
 [ "$1" = remote-probe ] && [ "$2" = --json ] || exit 64
-printf '%s\n' '{"app":"cmux-tui","capabilities":["wireguard-hub","test-capability"]}'
+if [ "${FAKE_SSH_MACOS_FROM_CLIENT:-0}" = 1 ]; then
+  printf '%s\n' '{"app":"cmux-tui","capabilities":["wireguard-hub","test-capability","ssh-payload-download","ssh-payload-macos-from-client"]}'
+elif [ "${FAKE_SSH_PAYLOAD_DOWNLOAD:-0}" = 1 ]; then
+  printf '%s\n' '{"app":"cmux-tui","capabilities":["wireguard-hub","test-capability","ssh-payload-download"]}'
+else
+  printf '%s\n' '{"app":"cmux-tui","capabilities":["wireguard-hub","test-capability"]}'
+fi
 SH
 chmod +x "$CLIENT"
 
@@ -82,7 +88,7 @@ cat > "$SERVE/manifest.json" <<JSON
 JSON
 cat > "$FAKEBIN/curl" <<SH
 #!/bin/bash
-url=""; out=""
+url=""; out=""; args="\$*"
 while [ \$# -gt 0 ]; do
   case "\$1" in
     -o) out="\$2"; shift ;;
@@ -90,12 +96,63 @@ while [ \$# -gt 0 ]; do
   esac
   shift
 done
+# The published Sigstore bundle (cmux-tui-attestations/) is logged to its own
+# file, so the ordering checks below read only the manifest and slices. It is
+# served only when a case put it in \$SERVE; otherwise it answers like a 404.
+if [[ "\$url" == */cmux-tui-attestations/* ]]; then
+  printf 'bundle %s\n' "\$url" >> "$EVENTS.bundle"
+  [[ -f "$SERVE/\$(basename "\$url")" ]] || exit 22
+  cp "$SERVE/\$(basename "\$url")" "\$out"
+  exit 0
+fi
 printf 'curl %s\n' "\$url" >> "$EVENTS"
+if [[ -n "\${FAKE_CURL_ARGS_LOG:-}" ]]; then printf '%s\n' "\$args" >> "\$FAKE_CURL_ARGS_LOG"; fi
+if [[ "\${FAKE_CURL_FAIL_MANIFEST:-0}" == 1 && "\$url" == */manifest.json ]]; then
+  printf 'incomplete manifest\n' > "\$out"
+  exit 22
+fi
+if [[ "\${FAKE_CURL_RESUME_RESET:-0}" == 1 && "\$url" == */cmux-tui-aarch64-apple-darwin ]]; then
+  marker="\$out.resume-reset-seen"
+  if [[ ! -e "\$marker" ]]; then
+    printf 'stale partial\n' > "\$out"
+    : > "\$marker"
+    exit 33
+  fi
+  [[ "\$args" == *'--continue-at -'* ]] || { echo 'missing resume flag' >&2; exit 99; }
+  [[ ! -s "\$out" ]] || { echo 'rejected partial was not removed' >&2; exit 99; }
+fi
+if [[ "\${FAKE_CURL_TRANSIENT_503:-0}" == 1 && "\$url" == */cmux-tui-aarch64-apple-darwin ]]; then
+  marker="\$out.transient-503-seen"
+  if [[ ! -e "\$marker" ]]; then
+    head -c 4 "$SERVE/\$(basename "\$url")" > "\$out"
+    : > "\$marker"
+    printf '503'
+    exit 22
+  fi
+  [[ "\$args" == *'--continue-at -'* && -s "\$out" ]] || { echo 'transient HTTP failure did not resume its partial' >&2; exit 99; }
+  printf 'resume-preserved\n' >> "$EVENTS"
+fi
 cp "$SERVE/\$(basename "\$url")" "\$out"
 SH
 cat > "$FAKEBIN/gh" <<SH
 #!/bin/bash
 printf 'gh %s\n' "\$*" >> "$EVENTS"
+# A verify against a downloaded bundle (--bundle) is offline: it never meets the
+# API quota. FAKE_GH_BUNDLE_EXIT is its verdict.
+if [[ " \$* " == *" --bundle "* ]]; then exit "\${FAKE_GH_BUNDLE_EXIT:-0}"; fi
+# FAKE_GH_RATE_LIMITED_FILE holds how many more calls answer like an exhausted
+# GitHub API installation quota (nightly run 37526635018) before gh recovers.
+if [ -n "\${FAKE_GH_RATE_LIMITED_FILE:-}" ]; then
+  left="\$(cat "\$FAKE_GH_RATE_LIMITED_FILE")"
+  if [ "\$left" -gt 0 ]; then
+    echo \$((left - 1)) > "\$FAKE_GH_RATE_LIMITED_FILE"
+    echo "Error: HTTP 403: API rate limit exceeded for installation." >&2
+    exit 1
+  fi
+fi
+if [[ "\${FAKE_GH_EXIT:-0}" == 0 && " \$* " == *" --format json "* ]]; then
+  printf '%s\n' '[{"attestation":{"bundle":{"mediaType":"application/vnd.dev.sigstore.bundle.v0.3+json","fake":true}}}]'
+fi
 exit "\${FAKE_GH_EXIT:-0}"
 SH
 cat > "$FAKEBIN/lipo" <<'SH'
@@ -122,22 +179,90 @@ install_remote() { # <app> [installer options]
   local app="$1"; shift
   mkdir -p "$app/Contents"
   : > "$EVENTS"
+  : > "$EVENTS.bundle"
   REMOTE_INSTALL_SEQ=$((REMOTE_INSTALL_SEQ + 1))
-  PATH="$FAKEBIN:$PATH" CMUX_TUI_CLIENT_CACHE="$TEST_DIR/cache-$REMOTE_INSTALL_SEQ" /bin/bash \
+  PATH="$FAKEBIN:$PATH" CMUX_TUI_CLIENT_CACHE="$TEST_DIR/cache-$REMOTE_INSTALL_SEQ" \
+    CMUX_TUI_ATTESTATION_CACHE="${ATTEST_CACHE:-$TEST_DIR/attest-cache-$REMOTE_INSTALL_SEQ}" \
+    CMUX_TUI_CLIENT_DOWNLOAD_MAX_SECONDS="$DOWNLOAD_BUDGET" /bin/bash \
     "$ROOT_DIR/scripts/install-cmux-tui-client.sh" "$app" \
     --manifest-url "https://files.example.test/cmux-tui/$COMMIT/manifest.json" "$@"
 }
 
+export FAKE_CURL_ARGS_LOG="$TEST_DIR/curl-args.log"
+DOWNLOAD_BUDGET=600
+: > "$FAKE_CURL_ARGS_LOG"
 ATTESTED_APP="$TEST_DIR/Attested.app"
 install_remote "$ATTESTED_APP" --expected-commit "$COMMIT" --attest-signer-workflow "$SIGNER" \
   --require-capability wireguard-hub > "$TEST_DIR/attested.log" 2>&1
 cmp "$CLIENT" "$ATTESTED_APP/Contents/Resources/bin/cmux-tui"
-grep -q "^gh attestation verify .*manifest.* --repo manaflow-ai/cmux --signer-workflow $SIGNER --source-digest $COMMIT\$" "$EVENTS"
+grep -q "^gh attestation verify .*manifest.* --repo manaflow-ai/cmux --signer-workflow $SIGNER --source-digest $COMMIT --format json\$" "$EVENTS"
 # The manifest is verified before any slice it names is fetched.
 [ "$(sed -n '1p' "$EVENTS")" = "curl https://files.example.test/cmux-tui/$COMMIT/manifest.json" ]
+# With no bundle cached or published, one short fetch of the published bundle
+# misses, then the API lookup verifies.
+[ "$(cat "$EVENTS.bundle")" = "bundle https://files.example.test/cmux-tui-attestations/sha256-$(slice_sha "$SERVE/manifest.json").sigstore.json" ]
 [ "$(sed -n '2p' "$EVENTS" | cut -d' ' -f1-3)" = "gh attestation verify" ]
 [ "$(sed -n '3p' "$EVENTS")" = "curl https://files.example.test/cmux-tui/$COMMIT/cmux-tui-aarch64-apple-darwin" ]
 echo "PASS: attested manifest is verified before slices are downloaded"
+# Manifest downloads are never resumed, while binary slices use range resumes
+# and inherit the total per-download deadline. A fast retry may receive less
+# than the full budget, but never exceeds it.
+awk -v budget="$DOWNLOAD_BUDGET" '
+  BEGIN { valid = 1 }
+  {
+    found = 0
+    for (i = 1; i < NF; i++) {
+      if ($i == "--max-time") {
+        found = 1
+        value = $(i + 1)
+        if (value !~ /^[1-9][0-9]*$/ || (value + 0) > budget) valid = 0
+      }
+    }
+    if (!found) valid = 0
+  }
+  END { exit !(valid && NR > 0) }
+' "$FAKE_CURL_ARGS_LOG"
+grep -q -- '--continue-at -' "$FAKE_CURL_ARGS_LOG"
+manifest_args="$(sed -n '1p' "$FAKE_CURL_ARGS_LOG")"
+[[ "$manifest_args" != *'--continue-at -'* ]]
+echo "PASS: manifest is atomic and slices are resumable within a bounded budget"
+
+# A rejected range must delete the stale partial before the final retry. The
+# fake server checks both the resume flag and that the second attempt starts
+# from an empty temporary file.
+RESUME_APP="$TEST_DIR/ResumeReset.app"
+FAKE_CURL_RESUME_RESET=1 install_remote "$RESUME_APP" --arch arm64 > "$TEST_DIR/resume-reset.log" 2>&1
+cmp "$CLIENT" "$RESUME_APP/Contents/Resources/bin/cmux-tui"
+echo "PASS: rejected ranges clear partial slices before retrying"
+
+# A transient HTTP error must preserve a valid partial so the next attempt can
+# resume it instead of restarting within the same bounded download budget.
+TRANSIENT_APP="$TEST_DIR/Transient503.app"
+FAKE_CURL_TRANSIENT_503=1 install_remote "$TRANSIENT_APP" --arch arm64 > "$TEST_DIR/transient-503.log" 2>&1
+cmp "$CLIENT" "$TRANSIENT_APP/Contents/Resources/bin/cmux-tui"
+grep -q '^resume-preserved$' "$EVENTS"
+echo "PASS: transient HTTP failures preserve resumable partial slices"
+
+# A manifest is published only after a complete successful download. A failed
+# manifest request must leave neither the final cache path nor a reusable temp.
+FAILED_MANIFEST_CACHE="$TEST_DIR/failed-manifest-cache"
+mkdir -p "$FAILED_MANIFEST_CACHE"
+mkdir -p "$TEST_DIR/FailedManifest.app/Contents"
+if FAKE_CURL_FAIL_MANIFEST=1 PATH="$FAKEBIN:$PATH" \
+    CMUX_TUI_CLIENT_CACHE="$FAILED_MANIFEST_CACHE" \
+    CMUX_TUI_CLIENT_DOWNLOAD_MAX_SECONDS="$DOWNLOAD_BUDGET" \
+    /bin/bash "$ROOT_DIR/scripts/install-cmux-tui-client.sh" "$TEST_DIR/FailedManifest.app" \
+    --manifest-url "https://files.example.test/cmux-tui/$COMMIT/manifest.json" --allow-unattested \
+    > "$TEST_DIR/failed-manifest.log" 2>&1; then
+  echo "FAIL: installed after a failed manifest download" >&2
+  exit 1
+fi
+if find "$FAILED_MANIFEST_CACHE" -maxdepth 1 -name 'manifest.*' -print -quit | grep -q .; then
+  echo "FAIL: failed manifest was published" >&2
+  exit 1
+fi
+echo "PASS: failed manifest downloads are never published"
+
 
 UNATTESTED_APP="$TEST_DIR/Unattested.app"
 if FAKE_GH_EXIT=1 install_remote "$UNATTESTED_APP" --expected-commit "$COMMIT" --attest-signer-workflow "$SIGNER" \
@@ -153,6 +278,138 @@ if grep -q 'apple-darwin' "$EVENTS"; then
 fi
 echo "PASS: a manifest without a valid attestation installs nothing"
 
+# An exhausted API quota is not a verdict on the attestation. The installer
+# waits and asks again instead of failing a 40-minute signed nightly leg.
+RATE_LIMITED_APP="$TEST_DIR/RateLimited.app"
+echo 2 > "$TEST_DIR/rate-limited-left"
+FAKE_GH_RATE_LIMITED_FILE="$TEST_DIR/rate-limited-left" CMUX_TUI_ATTEST_RETRY_DELAY_SECONDS=0 \
+  install_remote "$RATE_LIMITED_APP" --expected-commit "$COMMIT" --attest-signer-workflow "$SIGNER" \
+  > "$TEST_DIR/rate-limited.log" 2>&1 || {
+    echo "FAIL: a rate-limited attestation lookup failed the install instead of retrying" >&2
+    cat "$TEST_DIR/rate-limited.log" >&2
+    exit 1
+  }
+cmp "$CLIENT" "$RATE_LIMITED_APP/Contents/Resources/bin/cmux-tui"
+[ "$(grep -c '^gh attestation verify' "$EVENTS")" = 3 ]
+echo "PASS: a rate-limited attestation lookup is retried, then verified"
+
+# A spent installation quota (run 45583224796, every retry 403'd) no longer holds
+# the install: the attestation bundles are read without the token and verified
+# offline with --bundle. A bundle that does not verify admits nothing.
+manifest_digest="$(slice_sha "$SERVE/manifest.json")"
+printf '{"attestations":[{"bundle":{"mediaType":"application/vnd.dev.sigstore.bundle.v0.3+json"}}]}' \
+  > "$SERVE/sha256:$manifest_digest"
+echo 99 > "$TEST_DIR/rate-limited-left"
+FAKE_GH_RATE_LIMITED_FILE="$TEST_DIR/rate-limited-left" CMUX_TUI_ATTEST_RETRY_DELAY_SECONDS=0 \
+  install_remote "$TEST_DIR/AnonymousBundle.app" --expected-commit "$COMMIT" --attest-signer-workflow "$SIGNER" \
+  > "$TEST_DIR/anonymous-bundle.log" 2>&1 || {
+    echo "FAIL: a drained API quota failed the install although the bundle reads without a token" >&2
+    cat "$TEST_DIR/anonymous-bundle.log" >&2
+    exit 1
+  }
+cmp "$CLIENT" "$TEST_DIR/AnonymousBundle.app/Contents/Resources/bin/cmux-tui"
+grep -q "^curl https://api.github.com/repos/manaflow-ai/cmux/attestations/sha256:$manifest_digest\$" "$EVENTS"
+grep -q "^gh attestation verify .*manifest.* --bundle .*anon-0.sigstore.json --repo manaflow-ai/cmux --signer-workflow $SIGNER --source-digest $COMMIT\$" "$EVENTS"
+[ "$(grep -c '^gh attestation verify' "$EVENTS")" = 2 ]
+echo 99 > "$TEST_DIR/rate-limited-left"
+FAKE_GH_BUNDLE_EXIT=1 FAKE_GH_RATE_LIMITED_FILE="$TEST_DIR/rate-limited-left" CMUX_TUI_ATTEST_RETRY_DELAY_SECONDS=0 \
+  CMUX_TUI_ATTEST_RATE_LIMIT_RETRIES=1 install_remote "$TEST_DIR/AnonymousRejected.app" --expected-commit "$COMMIT" \
+  --attest-signer-workflow "$SIGNER" > "$TEST_DIR/anonymous-rejected.log" 2>&1 && {
+    echo "FAIL: installed from a token-less bundle that did not verify" >&2
+    exit 1
+  }
+if grep -q 'apple-darwin' "$EVENTS"; then
+  echo "FAIL: downloaded a slice after a token-less bundle did not verify" >&2
+  exit 1
+fi
+rm -f "$SERVE/sha256:$manifest_digest"
+echo "PASS: a drained API quota verifies the bundle read without the token; a bad bundle admits nothing"
+
+# A real verification failure is final on the first answer.
+FAKE_GH_EXIT=1 CMUX_TUI_ATTEST_RETRY_DELAY_SECONDS=0 install_remote "$TEST_DIR/Rejected.app" \
+  --expected-commit "$COMMIT" --attest-signer-workflow "$SIGNER" > "$TEST_DIR/rejected.log" 2>&1 && {
+    echo "FAIL: installed after a rejected attestation" >&2
+    exit 1
+  }
+[ "$(grep -c '^gh attestation verify' "$EVENTS")" = 1 ]
+echo "PASS: a rejected attestation is not retried"
+
+# The publisher uploads the manifest's Sigstore bundle under its digest
+# (cmux-tui-artifacts.yml, "Publish the manifest's Sigstore bundle"). With it the
+# attestation is verified offline, so a spent API quota holds nothing: classic
+# nightly runs 45539773839-45569593374 (2026-11-25) each slept 15 minutes in
+# "Bundle the cmux-tui client" on the nightly-only Macs, then failed on the quota.
+MANIFEST_DIGEST="$(slice_sha "$SERVE/manifest.json")"
+BUNDLE_NAME="sha256-$MANIFEST_DIGEST.sigstore.json"
+printf '{"mediaType":"application/vnd.dev.sigstore.bundle.v0.3+json"}\n' > "$SERVE/$BUNDLE_NAME"
+echo 1000 > "$TEST_DIR/bundle-rate-limited"
+FAKE_GH_RATE_LIMITED_FILE="$TEST_DIR/bundle-rate-limited" CMUX_TUI_ATTEST_RETRY_DELAY_SECONDS=0 \
+  CMUX_TUI_ATTEST_RATE_LIMIT_RETRIES=0 install_remote "$TEST_DIR/Bundled.app" \
+  --expected-commit "$COMMIT" --attest-signer-workflow "$SIGNER" > "$TEST_DIR/bundled.log" 2>&1 || {
+    echo "FAIL: a published bundle did not let the install through a spent API quota" >&2
+    cat "$TEST_DIR/bundled.log" >&2; exit 1; }
+cmp "$CLIENT" "$TEST_DIR/Bundled.app/Contents/Resources/bin/cmux-tui"
+grep -q "^bundle https://files.example.test/cmux-tui-attestations/$BUNDLE_NAME\$" "$EVENTS.bundle"
+[ "$(grep -c '^gh ' "$EVENTS")" = 1 ] || { echo "FAIL: the bundled install also asked the API" >&2; cat "$EVENTS" >&2; exit 1; }
+grep -q "^gh attestation verify .*manifest.* --bundle .* --repo manaflow-ai/cmux --signer-workflow $SIGNER --source-digest $COMMIT\$" "$EVENTS"
+# Verified before any slice is fetched.
+[ "$(grep -n '^gh attestation verify' "$EVENTS" | cut -d: -f1)" -lt "$(grep -n 'cmux-tui-aarch64-apple-darwin$' "$EVENTS" | head -1 | cut -d: -f1)" ]
+echo "PASS: a published Sigstore bundle verifies the manifest offline, through a spent API quota"
+
+# A bundle that does not verify admits nothing by itself: the API lookup decides.
+FAKE_GH_BUNDLE_EXIT=1 install_remote "$TEST_DIR/BadBundle.app" --expected-commit "$COMMIT" \
+  --attest-signer-workflow "$SIGNER" > "$TEST_DIR/bad-bundle.log" 2>&1
+cmp "$CLIENT" "$TEST_DIR/BadBundle.app/Contents/Resources/bin/cmux-tui"
+[ "$(grep -c '^gh attestation verify .* --bundle ' "$EVENTS")" = 1 ]
+[ "$(grep '^gh attestation verify' "$EVENTS" | grep -vc -- ' --bundle ')" = 1 ]
+grep -q 'did not verify; asking the GitHub attestations API' "$TEST_DIR/bad-bundle.log"
+if FAKE_GH_BUNDLE_EXIT=1 FAKE_GH_EXIT=1 install_remote "$TEST_DIR/BadBoth.app" --expected-commit "$COMMIT" \
+  --attest-signer-workflow "$SIGNER" > "$TEST_DIR/bad-both.log" 2>&1; then
+  echo "FAIL: installed with a rejected bundle and a rejected API attestation" >&2; exit 1
+fi
+[ ! -e "$TEST_DIR/BadBoth.app/Contents/Resources/bin/cmux-tui" ]
+grep -q 'no valid build-provenance attestation' "$TEST_DIR/bad-both.log"
+rm -f "$SERVE/$BUNDLE_NAME"
+echo "PASS: a bundle that does not verify falls back to the API lookup and never admits on its own"
+
+# A published bundle that verified lands in the host attestation cache, and the
+# next install of that manifest reads the cache: no fetch and no API lookup.
+OFFLINE_CACHE="$TEST_DIR/attest-cache-offline"
+printf '{"mediaType":"application/vnd.dev.sigstore.bundle.v0.3+json"}\n' > "$SERVE/$BUNDLE_NAME"
+ATTEST_CACHE="$OFFLINE_CACHE" install_remote "$TEST_DIR/Published.app" --expected-commit "$COMMIT" \
+  --attest-signer-workflow "$SIGNER" > "$TEST_DIR/published.log" 2>&1
+rm -f "$SERVE/$BUNDLE_NAME"
+[ "$(grep -c '^gh ' "$EVENTS")" = 1 ]
+[ -s "$OFFLINE_CACHE/$MANIFEST_DIGEST.sigstore.json" ]
+ATTEST_CACHE="$OFFLINE_CACHE" install_remote "$TEST_DIR/Cached.app" --expected-commit "$COMMIT" \
+  --attest-signer-workflow "$SIGNER" > "$TEST_DIR/cached.log" 2>&1
+cmp "$CLIENT" "$TEST_DIR/Cached.app/Contents/Resources/bin/cmux-tui"
+grep -q 'verified offline from cached bundle' "$TEST_DIR/cached.log"
+[ "$(grep -c '^gh ' "$EVENTS")" = 1 ]
+grep -q "^gh attestation verify .* --bundle $OFFLINE_CACHE/" "$EVENTS"
+[ ! -s "$EVENTS.bundle" ] || { echo "FAIL: a cached bundle still fetched the published one" >&2; exit 1; }
+echo "PASS: a published bundle is cached, so the next install reads no network and no API"
+
+# A cached bundle gh rejects is no verdict: it falls through to the API lookup.
+FAKE_GH_BUNDLE_EXIT=1 ATTEST_CACHE="$OFFLINE_CACHE" install_remote "$TEST_DIR/BadCache.app" \
+  --expected-commit "$COMMIT" --attest-signer-workflow "$SIGNER" > "$TEST_DIR/bad-cache.log" 2>&1
+cmp "$CLIENT" "$TEST_DIR/BadCache.app/Contents/Resources/bin/cmux-tui"
+grep -q -- "--source-digest $COMMIT --format json\$" "$EVENTS"
+echo "PASS: a rejected cached bundle falls back to the API lookup"
+
+# The bundle a successful API lookup returns is cached for the next install.
+API_CACHE="$TEST_DIR/attest-cache-api"
+ATTEST_CACHE="$API_CACHE" install_remote "$TEST_DIR/ApiFirst.app" --expected-commit "$COMMIT" \
+  --attest-signer-workflow "$SIGNER" > "$TEST_DIR/api-first.log" 2>&1
+grep -q -- '--format json$' "$EVENTS"
+ATTEST_CACHE="$API_CACHE" install_remote "$TEST_DIR/ApiSecond.app" --expected-commit "$COMMIT" \
+  --attest-signer-workflow "$SIGNER" > "$TEST_DIR/api-second.log" 2>&1
+grep -q 'verified offline from cached bundle' "$TEST_DIR/api-second.log"
+if grep -q -- '--format json$' "$EVENTS"; then
+  echo "FAIL: the bundle an API lookup verified was not reused" >&2; exit 1
+fi
+echo "PASS: an API lookup's bundle is cached, so the next install reads no API"
+
 if install_remote "$TEST_DIR/Malformed.app" --attest-signer-workflow "cmux-tui-artifacts.yml" \
     > "$TEST_DIR/malformed.log" 2>&1; then
   echo "FAIL: accepted a malformed --attest-signer-workflow" >&2
@@ -167,7 +424,7 @@ echo "PASS: a malformed signer workflow is rejected before any download"
 DEFAULT_APP="$TEST_DIR/Default.app"
 install_remote "$DEFAULT_APP" --expected-commit "$COMMIT" > "$TEST_DIR/default.log" 2>&1
 cmp "$CLIENT" "$DEFAULT_APP/Contents/Resources/bin/cmux-tui"
-grep -q "^gh attestation verify .* --signer-workflow $SIGNER --source-digest $COMMIT\$" "$EVENTS"
+grep -q "^gh attestation verify .* --signer-workflow $SIGNER --source-digest $COMMIT --format json\$" "$EVENTS"
 if FAKE_GH_EXIT=1 install_remote "$TEST_DIR/DefaultDenied.app" --expected-commit "$COMMIT" > "$TEST_DIR/default-denied.log" 2>&1; then
   echo "FAIL: a remote install without flags skipped attestation" >&2
   exit 1
@@ -214,7 +471,7 @@ for arch in arm64 x86_64; do
   install_remote "$native_app" --arch "$arch" --expected-commit "$COMMIT" \
     --require-capability wireguard-hub > "$TEST_DIR/native-$arch.log" 2>&1
   cmp "$SERVE/cmux-tui-$slice-apple-darwin" "$native_app/Contents/Resources/bin/cmux-tui"
-  grep -q "^gh attestation verify .* --source-digest $COMMIT\$" "$EVENTS"
+  grep -q "^gh attestation verify .* --source-digest $COMMIT --format json\$" "$EVENTS"
   grep -q "curl .*cmux-tui-$slice-apple-darwin\$" "$EVENTS"
   [[ "$(sed -n '2p' "$EVENTS" | cut -d' ' -f1-3)" == "gh attestation verify" ]]
   [[ "$(sed -n '3p' "$EVENTS")" == "curl https://files.example.test/cmux-tui/$COMMIT/cmux-tui-$slice-apple-darwin" ]]
@@ -228,6 +485,37 @@ for arch in arm64 x86_64; do
   fi
   grep -q "^lipo .* -verify_arch $arch\$" "$EVENTS"
   echo "PASS: $arch installs its verified client and all verified SSH companion artifacts"
+
+  # A client that downloads unbundled SSH payloads itself gets only the macOS
+  # payloads (signed with the app) plus the manifest that pins every platform.
+  ondemand_app="$TEST_DIR/OnDemand-$arch.app"
+  FAKE_SSH_PAYLOAD_DOWNLOAD=1 install_remote "$ondemand_app" --arch "$arch" --expected-commit "$COMMIT" \
+    --require-capability wireguard-hub > "$TEST_DIR/ondemand-$arch.log" 2>&1
+  ondemand_ssh="$ondemand_app/Contents/Resources/bin/cmux-tui-ssh"
+  for target in aarch64-apple-darwin x86_64-apple-darwin; do
+    cmp "$SERVE/cmux-tui-$target" "$ondemand_ssh/cmux-tui-$target"
+  done
+  for target in aarch64-unknown-linux-musl x86_64-unknown-linux-musl; do
+    if [[ -e "$ondemand_ssh/cmux-tui-$target" ]]; then
+      echo "FAIL: $arch bundled cmux-tui-$target although the client downloads it on demand" >&2; exit 1
+    fi
+  done
+  cmp "$SERVE/manifest.json" "$ondemand_ssh/manifest.json"
+  echo "PASS: $arch leaves Linux SSH payloads to a client that downloads them"
+
+  # A client that uploads its own slice to a Mac (and downloads an architecture
+  # it lacks) needs no SSH payload at all, only the manifest's pins.
+  client_app="$TEST_DIR/FromClient-$arch.app"
+  FAKE_SSH_MACOS_FROM_CLIENT=1 install_remote "$client_app" --arch "$arch" --expected-commit "$COMMIT" \
+    --require-capability wireguard-hub > "$TEST_DIR/fromclient-$arch.log" 2>&1
+  client_ssh="$client_app/Contents/Resources/bin/cmux-tui-ssh"
+  for target in aarch64-unknown-linux-musl x86_64-unknown-linux-musl aarch64-apple-darwin x86_64-apple-darwin; do
+    if [[ -e "$client_ssh/cmux-tui-$target" ]]; then
+      echo "FAIL: $arch bundled cmux-tui-$target although the client serves macOS hosts itself" >&2; exit 1
+    fi
+  done
+  cmp "$SERVE/manifest.json" "$client_ssh/manifest.json"
+  echo "PASS: $arch bundles no SSH payload for a client that serves macOS hosts itself"
 
   if FAKE_GH_EXIT=1 install_remote "$TEST_DIR/NativeDenied-$arch.app" --arch "$arch" > "$TEST_DIR/native-denied.log" 2>&1; then
     echo "FAIL: native install skipped manifest attestation" >&2; exit 1
@@ -308,15 +596,18 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
   -keyout "$STALL_DIR/key.pem" -out "$STALL_DIR/cert.pem" > "$STALL_DIR/openssl.log" 2>&1
 # The server certificate is self-signed; this test is about stalls, not trust.
 printf 'insecure\n' > "$STALL_DIR/.curlrc"
+# The server reports its port through a FIFO this shell holds open, so the
+# timed read below waits for it without polling.
+mkfifo "$STALL_DIR/port.fifo"
+exec 5<>"$STALL_DIR/port.fifo"
 python3 - "$STALL_DIR" <<'PY' &
 import os, socket, ssl, sys, threading, time
 root = sys.argv[1]
 context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 context.load_cert_chain(f"{root}/cert.pem", f"{root}/key.pem")
 listener = socket.create_server(("127.0.0.1", 0))
-with open(f"{root}/port.tmp", "w") as handle:
-    handle.write(str(listener.getsockname()[1]))
-os.rename(f"{root}/port.tmp", f"{root}/port")
+with open(f"{root}/port.fifo", "w") as handle:
+    handle.write("%d\n" % listener.getsockname()[1])
 def stall(connection):
     try:
         with context.wrap_socket(connection, server_side=True) as tls:
@@ -333,12 +624,10 @@ while True:
 PY
 STALL_SERVER_PID=$!
 trap 'kill "$STALL_SERVER_PID" 2>/dev/null || true; rm -rf "$TEST_DIR"' EXIT
-port_deadline=$((SECONDS + 10))
-while (( SECONDS < port_deadline )) && [[ ! -s "$STALL_DIR/port" ]]; do
-  sleep 0.1
-done
-[[ -s "$STALL_DIR/port" ]] || { echo "FAIL: stall server did not start" >&2; exit 1; }
-STALL_PORT="$(cat "$STALL_DIR/port")"
+STALL_PORT=""
+read -r -t 10 -u 5 STALL_PORT || true
+exec 5<&-
+[[ "$STALL_PORT" =~ ^[0-9]+$ ]] || { echo "FAIL: stall server did not start" >&2; exit 1; }
 mkdir -p "$TEST_DIR/Stalled.app/Contents"
 stall_status=0
 started=$SECONDS

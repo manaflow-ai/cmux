@@ -20,6 +20,13 @@ private let mainActorTestMainQueueSpin: TimeInterval = 0.1
 struct WorkspaceCloseTabsContextMenuTests {
     private let closeWorkspaceOnLastSurfaceKey = "closeWorkspaceOnLastSurfaceShortcut"
 
+    private func drainMainQueueForCloseTest(timeout: TimeInterval) {
+        let deadline = Date().addingTimeInterval(timeout)
+        repeat {
+            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
+        } while Date() < deadline
+    }
+
     @Test
     func closeOthersClosesAllTargetedTabsWhenEveryPanelNeedsConfirmation() throws {
         try withCleanClosedHistory {
@@ -89,11 +96,30 @@ struct WorkspaceCloseTabsContextMenuTests {
                 for: tab,
                 inPane: fixture.paneId
             )
-            drainMainQueue()
-            drainMainQueue()
+            drainMainQueueForCloseTest(timeout: mainActorTestMainQueueSpin)
+            drainMainQueueForCloseTest(timeout: mainActorTestMainQueueSpin)
 
             #expect(promptCount == 1)
             #expect(fixture.workspace.panelIdFromSurfaceId(tabId) == nil)
+        }
+    }
+
+    @Test
+    func closeTabContextActionRespectsDisabledTabClosing() throws {
+        try withCleanClosedHistory {
+            let fixture = try makeWorkspaceWithFourConfirmingTabs()
+            fixture.workspace.bonsplitController.configuration.allowCloseTabs = false
+            let tabId = fixture.tabIds[2]
+            let tab = try #require(fixture.workspace.bonsplitController.tab(tabId))
+
+            fixture.workspace.splitTabBar(
+                fixture.workspace.bonsplitController,
+                didRequestTabContextAction: .close,
+                for: tab,
+                inPane: fixture.paneId
+            )
+
+            #expect(fixture.workspace.panelIdFromSurfaceId(tabId) != nil)
         }
     }
 
@@ -126,6 +152,83 @@ struct WorkspaceCloseTabsContextMenuTests {
         }
     }
 
+    /// #52899: with every warn-before-closing toggle off, a tab running Claude
+    /// Code that is idle or waiting for input closes without asking.
+    @Test
+    func agentAtRestClosesWithoutPromptWhenCloseWarningsAreOff() throws {
+        try withCleanClosedHistory {
+            let fixture = try makeWorkspaceWithFourConfirmingTabs()
+            let catalog = SettingCatalog()
+            let defaults = fixture.manager.closeTabWarningDefaults
+            defaults.set(false, forKey: catalog.app.warnBeforeClosingTab.userDefaultsKey)
+            defaults.set(false, forKey: catalog.app.warnBeforeClosingAgentSession.userDefaultsKey)
+            defaults.set(false, forKey: catalog.app.warnBeforeClosingTabXButton.userDefaultsKey)
+            var promptCount = 0
+            fixture.manager.confirmCloseHandler = { _, _, _ in
+                promptCount += 1
+                return true
+            }
+
+            for (tabId, lifecycle) in zip(fixture.tabIds.prefix(2), [AgentHibernationLifecycleState.idle, .needsInput]) {
+                let panelId = try #require(fixture.workspace.panelIdFromSurfaceId(tabId))
+                // Claude Code stays the shell's foreground command between turns.
+                fixture.workspace.updatePanelShellActivityState(panelId: panelId, state: .commandRunning)
+                fixture.workspace.setAgentLifecycle(key: "claude_code", panelId: panelId, lifecycle: lifecycle)
+                #expect(!fixture.workspace.panelNeedsConfirmClose(panelId: panelId), "\(lifecycle)")
+                let tab = try #require(fixture.workspace.bonsplitController.tab(tabId))
+                #expect(fixture.workspace.splitTabBar(
+                    fixture.workspace.bonsplitController,
+                    shouldCloseTab: tab,
+                    inPane: fixture.paneId
+                ), "\(lifecycle)")
+            }
+            #expect(promptCount == 0)
+
+            // A working agent, or a plain command with no agent, still counts
+            // as something running that a close would lose.
+            let workingPanelId = try #require(fixture.workspace.panelIdFromSurfaceId(fixture.tabIds[2]))
+            fixture.workspace.updatePanelShellActivityState(panelId: workingPanelId, state: .commandRunning)
+            for lifecycle in [AgentHibernationLifecycleState.running, .backgroundWorkPending] {
+                fixture.workspace.setAgentLifecycle(key: "claude_code", panelId: workingPanelId, lifecycle: lifecycle)
+                #expect(fixture.workspace.panelNeedsConfirmClose(panelId: workingPanelId), "\(lifecycle)")
+            }
+            let plainPanelId = try #require(fixture.workspace.panelIdFromSurfaceId(fixture.tabIds[3]))
+            fixture.workspace.updatePanelShellActivityState(panelId: plainPanelId, state: .commandRunning)
+            #expect(fixture.workspace.panelNeedsConfirmClose(panelId: plainPanelId))
+        }
+    }
+
+    @Test
+    func middleClickUsesTheInlineCloseWarningPath() async throws {
+        try await withCleanClosedHistory {
+            let fixture = try makeWorkspaceWithFourConfirmingTabs()
+            fixture.manager.closeTabWarningDefaults.set(false, forKey: "warnBeforeClosingTabShortcut")
+            fixture.manager.closeTabWarningDefaults.set(true, forKey: "warnBeforeClosingTabXButton")
+            let tabId = fixture.tabIds[2]
+            let panelId = try #require(fixture.workspace.panelIdFromSurfaceId(tabId))
+            fixture.workspace.updatePanelShellActivityState(panelId: panelId, state: .promptIdle)
+            fixture.workspace.markTabStripMiddleClickClose(surfaceId: tabId)
+            var promptCount = 0
+            fixture.manager.confirmCloseHandler = { _, _, _ in
+                promptCount += 1
+                return true
+            }
+
+            let tab = try #require(fixture.workspace.bonsplitController.tab(tabId))
+            #expect(!fixture.workspace.splitTabBar(
+                fixture.workspace.bonsplitController,
+                shouldCloseTab: tab,
+                inPane: fixture.paneId
+            ))
+            await waitForMainActorWork(timeout: 4) {
+                promptCount == 1 || fixture.workspace.panelIdFromSurfaceId(tabId) == nil
+            }
+
+            #expect(promptCount == 1)
+            #expect(fixture.workspace.panelIdFromSurfaceId(tabId) == nil)
+        }
+    }
+
     @Test
     func sharedCloseHistoryPathRecordsDirectTabActionCloses() throws {
         try withCleanClosedHistory {
@@ -133,7 +236,7 @@ struct WorkspaceCloseTabsContextMenuTests {
             let tabId = fixture.tabIds[2]
 
             #expect(fixture.workspace.requestCloseTabRecordingHistory(tabId, force: true))
-            drainMainQueue(timeout: mainActorTestMainQueueSpin)
+            drainMainQueue()
 
             let entry = try #require(ClosedItemHistoryStore.shared.menuSnapshot().items.first)
             #expect(entry.title == "Tab 3")
@@ -155,9 +258,9 @@ struct WorkspaceCloseTabsContextMenuTests {
 
                 workspace.markTabCloseButtonClose(surfaceId: surfaceId)
                 _ = workspace.closePanel(panelId)
-                drainMainQueue(timeout: mainActorTestMainQueueSpin)
-                drainMainQueue(timeout: mainActorTestMainQueueSpin)
-                drainMainQueue(timeout: mainActorTestMainQueueSpin)
+                drainMainQueue()
+                drainMainQueue()
+                drainMainQueue()
 
                 #expect(workspace.panels[panelId] == nil)
                 #expect(workspace.panels.count == 1)
@@ -272,8 +375,8 @@ struct WorkspaceCloseTabsContextMenuTests {
             for: anchorTab,
             inPane: fixture.paneId
         )
-        drainMainQueue(timeout: mainActorTestMainQueueSpin)
-        drainMainQueue(timeout: mainActorTestMainQueueSpin)
+        drainMainQueue()
+        drainMainQueue()
 
         #expect(promptCount == 1, "Expected one confirmation prompt for \(action)")
     }
@@ -286,6 +389,15 @@ struct WorkspaceCloseTabsContextMenuTests {
                 fixture.workspace.panelIdFromSurfaceId(closedTabId) == nil,
                 "Expected targeted tab \(closedTabId) to be removed"
             )
+        }
+    }
+
+    private func drainMainQueue() {
+        var drained = false
+        DispatchQueue.main.async { drained = true }
+        let deadline = Date().addingTimeInterval(mainActorTestMainQueueSpin)
+        while !drained && Date() < deadline {
+            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
         }
     }
 
@@ -308,7 +420,7 @@ struct WorkspaceCloseTabsContextMenuTests {
         let deadline = Date().addingTimeInterval(timeout)
         repeat {
             if condition() { return }
-            drainMainQueue(timeout: mainActorTestMainQueueSpin)
+            drainMainQueue()
             RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
         } while Date() < deadline
     }

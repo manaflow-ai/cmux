@@ -6,11 +6,16 @@ import Security
 #endif
 
 extension SessionRemoteWorkspaceSnapshot {
+    /// Reconstructs a remote configuration from a persisted session descriptor.
+    /// The optional environment and liveness seam lets restore tests model a
+    /// moved agent without touching the process-wide environment.
     func workspaceConfiguration(
         localSocketPath: String? = nil,
         allowPersistentPTYRestore: Bool = true,
         preserveSSHOptions: Bool = false,
-        agentSocketPath overrideAgentSocketPath: String? = nil
+        agentSocketPath overrideAgentSocketPath: String? = nil,
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        isLiveAgent: @escaping (String) -> Bool = Self.acceptsAgentConnections(atPath:)
     ) -> WorkspaceRemoteConfiguration? {
         let normalizedDestination = destination.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !normalizedDestination.isEmpty,
@@ -44,8 +49,18 @@ extension SessionRemoteWorkspaceSnapshot {
             (1...65535).contains(port) ? port : nil
         }
 
-        if let configuration = tuiSSHConfiguration(agentSocketPath: overrideAgentSocketPath) { return configuration }
-        if let configuration = legacyTmuxSSHConfiguration(agentSocketPath: overrideAgentSocketPath) { return configuration }
+        let agentSocketPath = overrideAgentSocketPath
+            ?? restorableAgentSocketPath(environment: environment, isLiveAgent: isLiveAgent)
+        let agentSocketPathOverrideIsSet = overrideAgentSocketPath != nil
+            || agentSocketPath != nil
+            // A saved path is a route hint, not an explicit disable. If it
+            // stopped serving and no inherited agent is live, clear the bit
+            // so a later restore can adopt a newly available agent. A saved
+            // empty value remains an explicit disable.
+            || (self.agentSocketPathOverrideIsSet == true &&
+                SSHAgentSocketResolver(environment: [:]).normalizedAgentSocketPath(self.agentSocketPath) == nil)
+        if let configuration = tuiSSHConfiguration(agentSocketPath: agentSocketPath) { return configuration }
+        if let configuration = legacyTmuxSSHConfiguration(agentSocketPath: agentSocketPath) { return configuration }
         if skipDaemonBootstrap != true, (terminalTransport ?? .ssh) == .ssh,
            preserveAfterTerminalExit == true {
             // Preserve the old descriptor for recovery, but never resume its daemon
@@ -53,7 +68,10 @@ extension SessionRemoteWorkspaceSnapshot {
             var configuration = WorkspaceRemoteConfiguration(destination: normalizedDestination,
                 port: normalizedPort, identityFile: identityFile, sshOptions: sshOptions,
                 localProxyPort: nil, relayPort: nil, relayID: nil, relayToken: nil,
-                localSocketPath: nil, terminalStartupCommand: nil, preserveAfterTerminalExit: true)
+                localSocketPath: nil, terminalStartupCommand: nil,
+                agentSocketPath: agentSocketPath,
+                agentSocketPathOverrideIsSet: agentSocketPathOverrideIsSet,
+                preserveAfterTerminalExit: true)
             configuration.restoredSSHSession = self
             return configuration
         }
@@ -214,8 +232,18 @@ extension SessionRemoteWorkspaceSnapshot {
             foregroundAuthToken: foregroundAuthToken,
             agentSocketPath: WorkspaceRemoteConfiguration.resolvedAgentSocketPath(
                 sshOptions: restoredSSHOptions,
-                explicitAgentSocketPath: overrideAgentSocketPath
+                // The agent the connection authenticated with wins over a
+                // `ForwardAgent` path, as it does for cmux-tui carriers.
+                explicitAgentSocketPath: agentSocketPath,
+                explicitAgentSocketPathIsSet: agentSocketPathOverrideIsSet,
+                // `restorableAgentSocketPath` already applied the restore
+                // liveness policy (and accepts an injected test seam). Do not
+                // replace that result with a second process-wide filesystem
+                // check here. An explicit override is caller-supplied and
+                // retains the normal filesystem validation.
+                explicitAgentSocketPathAlreadyValidated: overrideAgentSocketPath == nil
             ),
+            agentSocketPathOverrideIsSet: agentSocketPathOverrideIsSet,
             daemonWebSocketEndpoint: nil,
             preserveAfterTerminalExit: preservePTYSession || restoreDefaultFreestyleSSHD,
             persistentDaemonSlot: (preservePTYSession || restoreDefaultFreestyleSSHD) ? effectivePersistentDaemonSlot : nil,
@@ -547,12 +575,6 @@ extension SessionRemoteWorkspaceSnapshot {
             "cmux_freestyle_cli=\"${CMUX_BUNDLED_CLI_PATH:-}\"",
             "if [ -z \"$cmux_freestyle_cli\" ] || [ ! -x \"$cmux_freestyle_cli\" ]; then cmux_freestyle_cli=\"$(command -v cmux 2>/dev/null || true)\"; fi",
             "if [ -z \"$cmux_freestyle_cli\" ]; then printf '%s\\n' '[cmux] bundled CLI not found for Cloud VM SSH attach.' >&2; exit 127; fi",
-            "CMUX_SSH_RECONNECT_LIMIT=\"${CMUX_SSH_RECONNECT_LIMIT:-\(SSHReconnectBudget().maximumLimit)}\"",
-            "CMUX_SSH_RECONNECT_DELAY_SECONDS=\"${CMUX_SSH_RECONNECT_DELAY_SECONDS:-2}\"",
-            "CMUX_DEFAULT_FREESTYLE_ATTACH_RETRY_LIMIT=\"${CMUX_DEFAULT_FREESTYLE_ATTACH_RETRY_LIMIT:-$CMUX_SSH_RECONNECT_LIMIT}\"",
-            "CMUX_DEFAULT_FREESTYLE_ATTACH_RETRY_DELAY_SECONDS=\"${CMUX_DEFAULT_FREESTYLE_ATTACH_RETRY_DELAY_SECONDS:-$CMUX_SSH_RECONNECT_DELAY_SECONDS}\"",
-            "export CMUX_SSH_RECONNECT_LIMIT CMUX_SSH_RECONNECT_DELAY_SECONDS",
-            "export CMUX_DEFAULT_FREESTYLE_ATTACH_RETRY_LIMIT CMUX_DEFAULT_FREESTYLE_ATTACH_RETRY_DELAY_SECONDS",
             "cmux_freestyle_attach() {",
             "  if [ -n \"${CMUX_SOCKET_PATH:-}\" ]; then",
             "    \"$cmux_freestyle_cli\" --socket \"$CMUX_SOCKET_PATH\" vm-pty-attach --id \(shellQuote(vmID)) --default-freestyle-sshd",
@@ -560,25 +582,35 @@ extension SessionRemoteWorkspaceSnapshot {
             "    \"$cmux_freestyle_cli\" vm-pty-attach --id \(shellQuote(vmID)) --default-freestyle-sshd",
             "  fi",
             "}",
-            "cmux_freestyle_retry=0",
-            "while :; do",
-            "  if [ \"$cmux_freestyle_retry\" -gt 0 ]; then",
-            "    export CMUX_CLOUD_RECONNECT_ATTEMPT=\"$cmux_freestyle_retry\"",
-            "  else",
-            "    unset CMUX_CLOUD_RECONNECT_ATTEMPT",
-            "  fi",
-            "  cmux_freestyle_attach",
-            "  cmux_freestyle_status=$?",
-            "  case \"$cmux_freestyle_status\" in 254|255) ;; *) exit \"$cmux_freestyle_status\" ;; esac",
-            "  if [ \"$cmux_freestyle_retry\" -ge \"$CMUX_SSH_RECONNECT_LIMIT\" ]; then exit \"$cmux_freestyle_status\"; fi",
-            "  cmux_freestyle_retry=$((cmux_freestyle_retry + 1))",
-            "  sleep \"$CMUX_SSH_RECONNECT_DELAY_SECONDS\"",
-            "done",
-        ]
+        ] + SSHReconnectBudget().attachRetryLoopShellLines(attachCommand: "cmux_freestyle_attach")
         return "/bin/sh -c \(shellQuote(lines.joined(separator: "\n")))"
     }
 
     private static func shellQuote(_ value: String) -> String {
         value.posixShellWord
+    }
+}
+
+extension SessionRemoteWorkspaceSnapshot {
+    /// The agent a restored carrier authenticates with. cmux keys its shared
+    /// SSH master by agent, and `cmux ssh` sends its shell's `SSH_AUTH_SOCK`,
+    /// so a restore that dropped the agent would dial a master no login opened.
+    /// The saved agent wins while it still serves; after a reboot moves it,
+    /// the app's own agent matches what a new `cmux ssh` sends, as the CLI
+    /// falls back to the same environment. A path that exists but no longer
+    /// accepts connections never beats a live agent.
+    func restorableAgentSocketPath(
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        isLiveAgent: (String) -> Bool = Self.acceptsAgentConnections(atPath:)
+    ) -> String? {
+        restoredAgentSocketPath(environment: environment, isLiveAgent: isLiveAgent)
+    }
+
+    /// Whether an agent socket has a live listener run by this user or by
+    /// launchd, which owns the macOS `SSH_AUTH_SOCK` and starts the agent on
+    /// demand. Another user's listener is refused.
+    static func acceptsAgentConnections(atPath path: String) -> Bool {
+        UnixSocketConnectProbe().acceptsConnections(atPath: path)
+            || UnixSocketConnectProbe(peerCheck: UnixSocketPeerCheck(expectedUserID: 0)).acceptsConnections(atPath: path)
     }
 }

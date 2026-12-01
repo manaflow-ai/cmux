@@ -8,6 +8,7 @@ import postgres, { type Sql } from "postgres";
 import { cloudDbConfig, cloudDbConfigKey, type CloudDbAwsRdsIamConfig } from "./config";
 import { currentCloudDbQuerySignal } from "./queryScope";
 import { tagCloudDbQuery } from "./queryTags";
+import { observePostgresJsQueryTiming, onPostgresJsQuerySent } from "./queryTiming";
 import * as schema from "./schema";
 
 function createPostgresJsDb(sql: Sql) {
@@ -19,6 +20,8 @@ type CloudDb = ReturnType<typeof createPostgresJsDb>;
 type CloudDbState = {
   db: CloudDb;
   close: () => Promise<void>;
+  /** Closes the client without waiting on its queries; see discardCloudDb. */
+  abandon: () => Promise<void>;
   /** Opens one pooled connection ahead of the first query; see preconnectCloudDb. */
   warm: () => Promise<void>;
   key: string;
@@ -28,6 +31,16 @@ const globalForDb = globalThis as typeof globalThis & {
   __cmuxCloudDb?: CloudDbState;
 };
 
+/**
+ * How long an RDS pool request waits for a connection: a new connect (IAM
+ * token fetch, TCP and TLS, auth) or a free pooled client. Without it a connect
+ * that never finished, and every request queued behind the full pool, waited
+ * until Vercel killed the function at maxDuration (960 s on the VM routes).
+ * Past it the query fails and the route answers its retryable database error.
+ * Kept inside the VM list's 20 s database budget.
+ */
+export const CLOUD_DB_CONNECT_TIMEOUT_MS = 10_000;
+
 export function createAwsRdsIamPool(
   config: CloudDbAwsRdsIamConfig,
   overrides: Partial<ConstructorParameters<typeof Pool>[0] & object> = {},
@@ -35,6 +48,7 @@ export function createAwsRdsIamPool(
   return new Pool({
     ...awsRdsConnectionOptions(config),
     max: config.poolMax,
+    connectionTimeoutMillis: CLOUD_DB_CONNECT_TIMEOUT_MS,
     ...overrides,
     Client: overrides.Client ?? CancellableRdsClient,
   });
@@ -54,6 +68,7 @@ function installPostgresJsQueryCancellation(sql: Sql): void {
     const [statement, ...rest] = args;
     const tagged = [tagCloudDbQuery(statement), ...rest] as Parameters<typeof originalUnsafe>;
     const query = currentUnsafe(...tagged) as unknown as CancellablePostgresQuery;
+    observePostgresJsQueryTiming(query);
     const signal = currentCloudDbQuerySignal();
     if (signal) watchPostgresJsQuery(query, signal);
     return query;
@@ -70,17 +85,25 @@ function installPostgresJsQueryCancellation(sql: Sql): void {
   });
 }
 
+/**
+ * Cancels a query when its signal aborts. postgres.js wedges the pooled
+ * connection when a query is cancelled before it is sent (every later query
+ * on that connection hangs), so an abort that arrives first is held until
+ * postgres.js sends the query, and only then cancels it.
+ */
 function watchPostgresJsQuery(
   query: CancellablePostgresQuery,
   signal: AbortSignal,
 ): void {
   let settled = false;
+  let sent = false;
+  let abortPending = false;
   const cleanup = () => {
     if (settled) return;
     settled = true;
     signal.removeEventListener("abort", abort);
   };
-  const abort = () => {
+  const cancel = () => {
     if (settled) return;
     try {
       void Promise.resolve(query.cancel()).catch(() => undefined);
@@ -88,9 +111,26 @@ function watchPostgresJsQuery(
       // The query may settle between the abort and cancellation call.
     }
   };
+  const abort = () => {
+    if (settled) return;
+    if (!sent) {
+      abortPending = true;
+      return;
+    }
+    cancel();
+  };
+  const observable = onPostgresJsQuerySent(query, () => {
+    sent = true;
+    // Cancelled from inside the send it would still be unsent: cancel on
+    // the next turn, once postgres.js has written it.
+    if (abortPending) setImmediate(cancel);
+  });
+  // Without a send signal there is no safe moment to cancel: the query runs.
+  if (!observable) return;
   signal.addEventListener("abort", abort, { once: true });
-  if (signal.aborted) abort();
+  // `then` hands the query to postgres.js, which sends it.
   void query.then(cleanup, cleanup);
+  if (signal.aborted) abort();
 }
 
 class CancellableRdsClient extends Client {}
@@ -249,6 +289,9 @@ export function cloudDb(): CloudDb {
     globalForDb.__cmuxCloudDb = {
       db,
       close: () => pool.end(),
+      // node-postgres has no forced end: idle clients close now, and a
+      // checked-out client closes when its query settles.
+      abandon: () => pool.end(),
       warm: coalesceWarm(async () => {
         const client = await pool.connect();
         client.release();
@@ -266,12 +309,62 @@ export function cloudDb(): CloudDb {
   globalForDb.__cmuxCloudDb = {
     db,
     close: () => sql.end(),
+    abandon: () => sql.end({ timeout: CLOUD_DB_DISCARD_GRACE_SECONDS }),
     warm: coalesceWarm(async () => {
       await sql`select 1`;
     }),
     key,
   };
   return db;
+}
+
+/**
+ * This process's database client, opened if needed, or undefined when no
+ * database is configured. For callers that only need a handle to compare
+ * against later (see discardCloudDb), where a missing database is the read's
+ * own error to report, not theirs.
+ */
+export function cloudDbIfConfigured(): CloudDb | undefined {
+  try {
+    return cloudDb();
+  } catch {
+    return undefined;
+  }
+}
+
+/** How long a discarded postgres.js client lets its in-flight queries finish before it drops their sockets. */
+const CLOUD_DB_DISCARD_GRACE_SECONDS = 5;
+
+/**
+ * How long a discarded client keeps serving the requests already using it
+ * before it is closed. Other requests' queries and transactions on the old
+ * pool get this long to finish; only connections still stuck past it are cut.
+ */
+const CLOUD_DB_DISCARD_CLOSE_AFTER_MS = 60_000;
+
+/**
+ * Drops `db`, the client a timed-out read was using, so the next query opens a
+ * new one. Does nothing if `db` is no longer this process's client: a later
+ * timeout from a read that queued on the same dead pool must not drop the
+ * fresh pool another request has opened since.
+ *
+ * For a pool that stopped answering: a query queued behind wedged
+ * connections is never sent, so no abort or deadline reaches it, and every
+ * later query on the same pool queues behind it too. New queries go to a new
+ * client at once; the old one is closed in the background after a grace
+ * (postgres.js then allows a few more seconds for in-flight queries).
+ */
+export function discardCloudDb(
+  db: CloudDb | undefined,
+  { closeAfterMs = CLOUD_DB_DISCARD_CLOSE_AFTER_MS }: { readonly closeAfterMs?: number } = {},
+): void {
+  const state = globalForDb.__cmuxCloudDb;
+  if (!db || !state || state.db !== db) return;
+  globalForDb.__cmuxCloudDb = undefined;
+  const timer = setTimeout(() => {
+    void state.abandon().catch(() => undefined);
+  }, closeAfterMs);
+  (timer as { unref?: () => void }).unref?.();
 }
 
 /**
@@ -300,12 +393,13 @@ function coalesceWarm(run: () => Promise<void>): () => Promise<void> {
  * first success a no-op for the life of the process, so calling it ahead of
  * auth cannot amplify an unauthenticated burst beyond one pooled connection.
  */
-export function preconnectCloudDb(): void {
+export function preconnectCloudDb(): Promise<void> {
   try {
     cloudDb();
-    void globalForDb.__cmuxCloudDb?.warm().catch(() => undefined);
+    return globalForDb.__cmuxCloudDb?.warm().catch(() => undefined) ?? Promise.resolve();
   } catch {
     // No database configured (tests, offline builds): the first query reports it.
+    return Promise.resolve();
   }
 }
 

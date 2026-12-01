@@ -13,6 +13,7 @@ public enum WorkstreamSource: String, Codable, Sendable, CaseIterable, Equatable
     case cursor
     case opencode
     case gemini
+    case grok
     case hermesAgent = "hermes-agent"
     case copilot
     case codebuddy
@@ -24,5 +25,25 @@ public enum WorkstreamSource: String, Codable, Sendable, CaseIterable, Equatable
     /// to surface out-of-band agents without widening this enum.
     public init?(wireName: String) {
         self.init(rawValue: wireName)
+    }
+
+    /// The agent's name as the Activity panel shows it ("Send to Codex").
+    /// Brand names, so not localized.
+    public var displayName: String {
+        switch self {
+        case .claude: return "Claude"
+        case .codex: return "Codex"
+        case .pi: return "Pi"
+        case .amp: return "Amp"
+        case .cursor: return "Cursor"
+        case .opencode: return "OpenCode"
+        case .gemini: return "Gemini"
+        case .grok: return "Grok"
+        case .hermesAgent: return "Hermes Agent"
+        case .copilot: return "Copilot"
+        case .codebuddy: return "CodeBuddy"
+        case .factory: return "Factory"
+        case .qoder: return "Qoder"
+        }
     }
 }

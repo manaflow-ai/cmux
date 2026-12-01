@@ -122,6 +122,25 @@ final class TabManagerSessionSnapshotTests: XCTestCase {
         XCTAssertEqual(restored.selectedTabId, secondWorkspace.id)
     }
 
+    func testRestoreSessionSnapshotIgnoresDuplicatePanelIDs() throws {
+        let panelID = UUID()
+        var workspace = Self.localWorkspaceSnapshot(title: "Duplicate panels", panelId: panelID)
+        workspace.panels.append(Self.terminalPanelSnapshot(id: panelID))
+        workspace.layout = .pane(SessionPaneLayoutSnapshot(
+            panelIds: [panelID, panelID],
+            selectedPanelId: panelID
+        ))
+
+        let restored = makeTabManager()
+        restored.restoreSessionSnapshot(SessionTabManagerSnapshot(
+            selectedWorkspaceIndex: 0,
+            workspaces: [workspace]
+        ))
+
+        let restoredWorkspace = try XCTUnwrap(restored.tabs.first)
+        XCTAssertEqual(restoredWorkspace.panels.count, 1)
+    }
+
     func testFocusHistoryBackFallsBackWhenRecordedPanelWasClosed() throws {
         let manager = makeTabManager()
         let firstWorkspace = try XCTUnwrap(manager.selectedWorkspace)
@@ -1335,6 +1354,125 @@ final class TabManagerSessionSnapshotTests: XCTestCase {
         XCTAssertNotEqual(entry.workspaceId, remintedWorkspace.id)
     }
 
+    /// Two saved workspaces sharing a persisted ID (an imported, edited or
+    /// corrupted session file): the Dock panel saved in the first workspace is
+    /// rebuilt through that workspace, not through the reminted second copy.
+    func testSessionRestoreRebuildsDockPanelThroughDockOwningWorkspaceForDuplicatePersistedWorkspaceId() throws {
+        let duplicateWorkspaceId = UUID()
+        let dockPanelId = UUID()
+        var firstWorkspace = Self.localWorkspaceSnapshot(title: "First", panelId: UUID())
+        var secondWorkspace = Self.localWorkspaceSnapshot(title: "Second", panelId: UUID())
+        firstWorkspace.workspaceId = duplicateWorkspaceId
+        secondWorkspace.workspaceId = duplicateWorkspaceId
+        // The Dock panel snapshot carries no directory, so the rebuilt shell
+        // starts in whichever workspace rebuilt it.
+        firstWorkspace.currentDirectory = NSHomeDirectory()
+        secondWorkspace.currentDirectory = FileManager.default.temporaryDirectory.path
+        firstWorkspace.dock = SessionSplitContainerSnapshot(
+            focusedPanelId: dockPanelId,
+            layout: .pane(SessionPaneLayoutSnapshot(
+                panelIds: [dockPanelId],
+                selectedPanelId: dockPanelId
+            )),
+            panels: [Self.terminalPanelSnapshot(id: dockPanelId)],
+            sourceWorkspaceIdsByPanelId: [dockPanelId: duplicateWorkspaceId]
+        )
+
+        let restoreManager = makeTabManager()
+        _ = restoreManager.restoreSessionSnapshot(SessionTabManagerSnapshot(
+            selectedWorkspaceIndex: 0,
+            workspaces: [firstWorkspace, secondWorkspace]
+        ))
+        XCTAssertEqual(restoreManager.tabs.count, 2)
+        let dockOwner = try XCTUnwrap(restoreManager.tabs.first)
+        let remintedWorkspace = try XCTUnwrap(restoreManager.tabs.last)
+        XCTAssertEqual(dockOwner.id, duplicateWorkspaceId)
+        XCTAssertNotEqual(remintedWorkspace.id, duplicateWorkspaceId)
+
+        let dock = try XCTUnwrap(dockOwner.dockSplit)
+        XCTAssertEqual(dock.panels.count, 1)
+        let (restoredPanelId, restoredPanel) = try XCTUnwrap(dock.panels.first)
+        let terminal = try XCTUnwrap(restoredPanel as? TerminalPanel)
+        defer { terminal.surface.killShellProcessesForTesting() }
+
+        // The transfer record names the workspace that rebuilt the panel, and
+        // the next save persists the same ownership.
+        XCTAssertEqual(
+            dock.detachedSurfaceTransfersByPanelId[restoredPanelId]?.sourceWorkspaceId,
+            duplicateWorkspaceId
+        )
+        XCTAssertEqual(
+            dock.sessionSnapshot(includeScrollback: false)
+                .sourceWorkspaceIdsByPanelId?[restoredPanelId],
+            duplicateWorkspaceId
+        )
+        XCTAssertEqual(terminal.requestedWorkingDirectory, NSHomeDirectory())
+        // The reminted copy neither grew a Dock nor kept a stray panel.
+        XCTAssertNil(remintedWorkspace._dockSplit)
+        XCTAssertEqual(remintedWorkspace.panels.count, 1)
+    }
+
+    /// The same collision with the Dock on the second copy: the Dock-owning
+    /// workspace still wins even though restore reminted its ID, so the panel
+    /// is not rebuilt through the first copy.
+    func testSessionRestoreRebuildsDockPanelThroughRemintedDockOwnerForDuplicatePersistedWorkspaceId() throws {
+        let duplicateWorkspaceId = UUID()
+        let dockPanelId = UUID()
+        var firstWorkspace = Self.localWorkspaceSnapshot(title: "First", panelId: UUID())
+        var secondWorkspace = Self.localWorkspaceSnapshot(title: "Second", panelId: UUID())
+        firstWorkspace.workspaceId = duplicateWorkspaceId
+        secondWorkspace.workspaceId = duplicateWorkspaceId
+        // The Dock panel snapshot carries no directory, so the rebuilt shell
+        // starts in whichever workspace rebuilt it.
+        firstWorkspace.currentDirectory = NSHomeDirectory()
+        secondWorkspace.currentDirectory = FileManager.default.temporaryDirectory.path
+        secondWorkspace.dock = SessionSplitContainerSnapshot(
+            focusedPanelId: dockPanelId,
+            layout: .pane(SessionPaneLayoutSnapshot(
+                panelIds: [dockPanelId],
+                selectedPanelId: dockPanelId
+            )),
+            panels: [Self.terminalPanelSnapshot(id: dockPanelId)],
+            sourceWorkspaceIdsByPanelId: [dockPanelId: duplicateWorkspaceId]
+        )
+
+        let restoreManager = makeTabManager()
+        _ = restoreManager.restoreSessionSnapshot(SessionTabManagerSnapshot(
+            selectedWorkspaceIndex: 0,
+            workspaces: [firstWorkspace, secondWorkspace]
+        ))
+        XCTAssertEqual(restoreManager.tabs.count, 2)
+        let firstCopy = try XCTUnwrap(restoreManager.tabs.first)
+        let dockOwner = try XCTUnwrap(restoreManager.tabs.last)
+        XCTAssertEqual(firstCopy.id, duplicateWorkspaceId)
+        XCTAssertNotEqual(dockOwner.id, duplicateWorkspaceId)
+
+        let dock = try XCTUnwrap(dockOwner.dockSplit)
+        XCTAssertEqual(dock.panels.count, 1)
+        let (restoredPanelId, restoredPanel) = try XCTUnwrap(dock.panels.first)
+        let terminal = try XCTUnwrap(restoredPanel as? TerminalPanel)
+        defer { terminal.surface.killShellProcessesForTesting() }
+
+        // Rebuilt through the Dock owner, whose live ID is the reminted one,
+        // and the next save persists that ownership.
+        XCTAssertEqual(
+            dock.detachedSurfaceTransfersByPanelId[restoredPanelId]?.sourceWorkspaceId,
+            dockOwner.id
+        )
+        XCTAssertEqual(
+            dock.sessionSnapshot(includeScrollback: false)
+                .sourceWorkspaceIdsByPanelId?[restoredPanelId],
+            dockOwner.id
+        )
+        XCTAssertEqual(
+            terminal.requestedWorkingDirectory,
+            FileManager.default.temporaryDirectory.path
+        )
+        // The first copy neither grew a Dock nor kept a stray panel.
+        XCTAssertNil(firstCopy._dockSplit)
+        XCTAssertEqual(firstCopy.panels.count, 1)
+    }
+
     func testRecentlyClosedWorkspaceTitleIgnoresDotDirectoryFallback() throws {
         let manager = makeTabManager()
         let workspace = try XCTUnwrap(manager.selectedWorkspace)
@@ -2262,8 +2400,11 @@ final class TabManagerSessionSnapshotTests: XCTestCase {
         let expandedIdentityFile = (identityFile as NSString).expandingTildeInPath
         let originalAgentSocketPath = "/tmp/cmux-original-restore-agent.sock"
         let restoredAgentSocketPath = "/tmp/cmux-current-restore-agent-\(UUID().uuidString).sock"
-        XCTAssertTrue(FileManager.default.createFile(atPath: restoredAgentSocketPath, contents: Data()))
-        defer { try? FileManager.default.removeItem(atPath: restoredAgentSocketPath) }
+        let restoredAgentSocketFD = try SSHStartupManualReconnectTests.bindUnixSocket(at: restoredAgentSocketPath)
+        defer {
+            Darwin.close(restoredAgentSocketFD)
+            unlink(restoredAgentSocketPath)
+        }
         let previousAgentSocketPath = getenv("SSH_AUTH_SOCK").map { String(cString: $0) }
         setenv("SSH_AUTH_SOCK", restoredAgentSocketPath, 1)
         defer {
@@ -2931,6 +3072,37 @@ final class TabManagerSessionSnapshotTests: XCTestCase {
 
         XCTAssertEqual(restoredTab.title, restoredTitle)
         XCTAssertNotEqual(restoredTab.title, "Terminal")
+    }
+
+    /// Regression for ghost port badges after app relaunch: listening ports are
+    /// ephemeral runtime state, but `applySessionPanelMetadata` restored them from
+    /// the session snapshot verbatim for any non-hibernated panel. A restored panel
+    /// running a fullscreen agent never returns to a shell prompt, so no
+    /// `report_tty`/`ports_kick` ever re-registers it with `PortScanner` — the
+    /// resurrected dead ports (e.g. Claude Code's rotated sandbox proxies) stayed on
+    /// the workspace card forever. Live listeners re-badge within the first scan
+    /// burst, so restoring nothing is strictly more accurate.
+    func testRestoreDoesNotResurrectPersistedListeningPorts() throws {
+        let manager = TabManager()
+        let workspace = try XCTUnwrap(manager.selectedWorkspace)
+        let pane = try XCTUnwrap(workspace.bonsplitController.allPaneIds.first)
+        let panelId = try XCTUnwrap(workspace.newTerminalSurface(inPane: pane, focus: true)?.id)
+
+        var snapshot = manager.sessionSnapshot(includeScrollback: false)
+        let workspaceIndex = try XCTUnwrap(snapshot.workspaces.firstIndex { $0.workspaceId == workspace.id })
+        let panelIndex = try XCTUnwrap(snapshot.workspaces[workspaceIndex].panels.firstIndex { $0.id == panelId })
+        snapshot.workspaces[workspaceIndex].panels[panelIndex].listeningPorts = [62181, 62191]
+
+        let restored = TabManager()
+        restored.restoreSessionSnapshot(snapshot)
+        drainMainQueue()
+
+        let restoredWorkspace = try XCTUnwrap(restored.selectedWorkspace)
+        XCTAssertTrue(
+            restoredWorkspace.surfaceListeningPorts.values.flatMap(\.self).isEmpty,
+            "Persisted listening ports must not be resurrected on restore"
+        )
+        XCTAssertTrue(restoredWorkspace.listeningPorts.isEmpty)
     }
 
     private static func persistentSSHWorkspaceSnapshot(

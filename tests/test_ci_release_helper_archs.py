@@ -89,6 +89,11 @@ case "$1" in
   *) exit 2 ;;
 esac
 ''')
+        # The step logs `file` on each binary; some Linux guard runners (hetzner-1-16,
+        # run 46023799545) have no `file`, so the fixture brings its own like lipo and otool.
+        self.tool('bin/file', '''#!/bin/bash
+for f in "$@"; do printf '%s: Mach-O fixture\\n' "$f"; done
+''')
         self.tool('bin/otool', '''#!/bin/bash
 case "$2" in *ghostty-cli-helper*) sdk=15.5 ;; *) sdk=26.3 ;; esac
 printf 'cmd LC_BUILD_VERSION\\n sdk %s\\n' "$sdk"
@@ -100,8 +105,8 @@ archs=""
 for arg in "$@"; do case "$arg" in ARCHS=*) archs="${arg#ARCHS=}" ;; esac; done
 [[ -n "$archs" ]] || exit 1
 app=build-universal/Build/Products/Release/cmux.app
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/bin"
-for file in Contents/MacOS/cmux Contents/Resources/bin/cmux Contents/Resources/bin/cmux-cua Contents/Resources/bin/cmux-diff-sidecar; do
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/bin" "$app/Contents/Library/cmux Computer Use.app/Contents/MacOS"
+for file in Contents/MacOS/cmux Contents/Resources/bin/cmux "Contents/Library/cmux Computer Use.app/Contents/MacOS/cmux-cua" Contents/Resources/bin/cmux-diff-sidecar; do
   printf '%s\\n' "$archs" > "$app/$file"; chmod +x "$app/$file"
 done
 ''')

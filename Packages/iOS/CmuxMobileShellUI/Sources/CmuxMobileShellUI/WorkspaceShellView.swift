@@ -50,7 +50,8 @@ extension EnvironmentValues {
 /// Geometry shared by every regular-width toolbar control. Keeping this in one
 /// contract prevents the system toolbar from giving the two-line picker a
 /// different glass height from the icon controls beside it.
-enum WorkspaceRootToolbarSizing {
+struct WorkspaceRootToolbarSizing {
+    package init() {}
     static let controlHeight: CGFloat = 44
     static let regularControlHorizontalPadding: CGFloat = 14
     static let regularControlVerticalPadding: CGFloat = 5
@@ -85,6 +86,7 @@ struct WorkspaceRootToolbarContent: ToolbarContent {
 
     let openSettings: () -> Void
     let openDevices: () -> Void
+    let openChief: (() -> Void)?
     let title: String
     let isLoading: Bool
     let selection: WorkspaceMacSelection
@@ -135,6 +137,7 @@ struct WorkspaceRootToolbarContent: ToolbarContent {
                     addDevice: showAddDevice
                 )
             )
+            .equatable()
             .frame(
                 minHeight: horizontalSizeClass == .regular
                     ? WorkspaceRootToolbarSizing.controlHeight
@@ -159,6 +162,15 @@ struct WorkspaceRootToolbarContent: ToolbarContent {
             .accessibilityLabel(L10n.string("mobile.connections.title", defaultValue: "Computers"))
             .accessibilityIdentifier("MobileWorkspaceDevicesButton")
         }
+        if let openChief {
+            ToolbarItem(id: "workspace-list-chief", placement: .topBarTrailing) {
+                Button(action: openChief) {
+                    Image(systemName: "bubble.left.and.bubble.right.fill")
+                }
+                .accessibilityLabel("Chief")
+                .accessibilityIdentifier("MobileWorkspaceChiefButton")
+            }
+        }
     }
 }
 
@@ -167,6 +179,7 @@ private struct WorkspaceRootToolbarLiveContent: ToolbarContent {
 
     let openSettings: () -> Void
     let openDevices: () -> Void
+    let openChief: (() -> Void)?
     let pendingSelection: WorkspaceMacSelection?
     let select: (WorkspaceMacSelection) -> Void
     let showAddDevice: (() -> Void)?
@@ -176,6 +189,7 @@ private struct WorkspaceRootToolbarLiveContent: ToolbarContent {
         WorkspaceRootToolbarContent(
             openSettings: openSettings,
             openDevices: openDevices,
+            openChief: openChief,
             title: renderContext.title,
             isLoading: pendingSelection != nil,
             selection: pendingSelection ?? renderContext.visibleSelection,
@@ -200,8 +214,12 @@ private struct WorkspaceShellRenderPresentation {
 #endif
 
 struct WorkspaceShellView: View {
-    #if os(iOS) && DEBUG
+    #if os(iOS)
+    #if DEBUG
     @Environment(\.releaseGateUIProbe) var releaseGateUIProbe
+    #endif
+    /// The Cloud tab's content, supplied by the composition root.
+    @Environment(\.mobileCloudTabContent) private var cloudTabContent
     #endif
     @Bindable var store: CMUXMobileShellStore
     let signOut: @MainActor @Sendable () -> Void
@@ -243,6 +261,8 @@ struct WorkspaceShellView: View {
     @State private var whatsNewWebLoads: [String: MobileWhatsNewWebPageLoad] = [:]
     @State private var showsWhatsNewSheet = false
     @State private var notificationNavigationPath: [MobileWorkspacePreview.ID] = []
+    /// Compact Feed-tab stack: workspaces opened from Feed rows push here.
+    @State private var feedNavigationPath: [MobileWorkspacePreview.ID] = []
     @State private var notificationSearchNavigationPath: [MobileWorkspacePreview.ID] = []
     @State private var workspaceSearchNavigationPath: [MobileWorkspacePreview.ID] = []
     @State private var pendingPrimarySearchWorkspaceNavigationID: MobileWorkspacePreview.ID?
@@ -329,24 +349,12 @@ struct WorkspaceShellView: View {
             compactNavigationPath: compactNavigationPath,
             notificationNavigationPath: notificationNavigationPath,
             workspaceSearchNavigationPath: workspaceSearchNavigationPath,
-            notificationSearchNavigationPath: notificationSearchNavigationPath
+            notificationSearchNavigationPath: notificationSearchNavigationPath,
+            feedNavigationPath: feedNavigationPath
         )
         #if os(iOS)
         GeometryReader { geometry in
-            Group {
-                if usesCompactStack {
-                    compactScaffold(presentation: presentation)
-                } else {
-                    // Regular-width (iPad): the NavigationSplitView is the one
-                    // navigation hierarchy. Wrapping it in the TabView renders
-                    // the iOS 26 floating tab strip on top of the split
-                    // columns' own toolbars; destinations move into the
-                    // sidebar's bottom bar instead.
-                    workspaceTabContent(
-                        presentation: presentation
-                    )
-                }
-            }
+            primaryScaffold(presentation: presentation)
             .background {
                 NotificationFeedSearchProjectionSync(
                     searchCoordinator: primarySearchCoordinator,
@@ -367,6 +375,18 @@ struct WorkspaceShellView: View {
                 )
                 if !isPresented {
                     consumePendingPrimarySearchNavigation(for: selectedPrimaryTab)
+                }
+            }
+            .onChange(of: displaySettings.feedReplacesNotifications, initial: true) { _, replaces in
+                // A hidden destination cannot stay selected; the Feed is its
+                // replacement.
+                if replaces, selectedPrimaryTab == .notifications {
+                    selectedPrimaryTab = .feed
+                }
+            }
+            .onChange(of: store.supportsChief, initial: true) { _, supported in
+                if !supported, selectedPrimaryTab == .home {
+                    selectedPrimaryTab = .workspaces
                 }
             }
             .onChange(of: selectedPrimaryTab) { oldValue, newValue in
@@ -421,13 +441,20 @@ struct WorkspaceShellView: View {
     }
 
     #if os(iOS)
-    /// The compact (iPhone-style) shell: the primary destinations live in the
-    /// system TabView with the transient search tab.
-    private func compactScaffold(presentation: WorkspaceShellRenderPresentation) -> some View {
+    /// Primary destinations retain their own navigation across tab switches.
+    /// Workspace tabs keep split navigation at regular widths.
+    private func primaryScaffold(presentation: WorkspaceShellRenderPresentation) -> some View {
         MobilePrimaryTabScaffold(
             selection: $selectedPrimaryTab,
             searchCoordinator: primarySearchCoordinator,
             notificationUnreadCount: presentation.notificationUnreadCount,
+            feedNeedsInputCountProvider: {
+                presentation.selectionScope.agentFeedNeedsInputCount(
+                    from: store.agentFeedItems
+                )
+            },
+            showsNotificationsTab: !displaySettings.feedReplacesNotifications,
+            homeContent: store.supportsChief ? AnyView(chiefHomeContent) : nil,
             taskComposerAction: usesCompactStack && !compactNavigationPath.isEmpty
                 ? nil
                 : taskComposerAction
@@ -435,7 +462,33 @@ struct WorkspaceShellView: View {
             workspaceTabContent(
                 presentation: presentation
             )
+        } feed: {
+            NavigationStack(path: $feedNavigationPath) {
+                agentFeedStoreView(
+                    for: presentation,
+                    isActive: selectedPrimaryTab == .feed
+                )
+                    .toolbar {
+                        if feedNavigationPath.isEmpty {
+                            rootToolbarContent
+                        }
+                    }
+                    .navigationDestination(for: MobileWorkspacePreview.ID.self) { workspaceID in
+                        workspaceDestination(
+                            for: workspaceID,
+                            createWorkspace: createWorkspaceInCompactStack,
+                            canCreateWorkspaceForSelection: presentation.canCreateWorkspaceForSelection
+                        )
+                        .mobileToolbarVisibility(.hidden, for: .tabBar)
+                    }
+            }
+            // The root stack owns the shared picker toolbar. Keep its title
+            // region inline so the list and Feed start directly below it.
+            .mobileInlineNavigationTitle()
         } notifications: {
+            if !usesCompactStack {
+                workspaceTabContent(presentation: presentation)
+            } else {
             NavigationStack(path: $notificationNavigationPath) {
                 NotificationFeedStoreView(
                     store: store,
@@ -458,6 +511,9 @@ struct WorkspaceShellView: View {
                         .mobileToolbarVisibility(.hidden, for: .tabBar)
                 }
             }
+            // The root stack owns the shared picker toolbar. Keep its title
+            // region inline so the list starts directly below it.
+            .mobileInlineNavigationTitle()
             .onAppear {
                 notificationsStackIsOnScreen = true
                 consumePendingPrimarySearchNavigation(for: .notifications)
@@ -468,10 +524,36 @@ struct WorkspaceShellView: View {
             .onChange(of: pendingPrimarySearchNotificationNavigationID) { _, _ in
                 consumePendingPrimarySearchNavigation(for: .notifications)
             }
+            }
+        } cloud: {
+            // Supplied by the composition root; the shell owns no Cloud code.
+            cloudTabContent?.makeView()
         } search: {
             primarySearchTabContent(presentation: presentation)
         }
     }
+
+    /// Home is a negotiated destination. Keeping the unavailable state in the
+    /// destination itself means a stale tab selection degrades to a useful
+    /// explanation during reconnect instead of leaving a blank tab.
+    private var chiefHomeContent: some View {
+        Group {
+            if let client = store.makeChiefClient() {
+                ChiefHomeView(client: client)
+                    // Chief RPC clients are bound to the selected Mac. Reset
+                    // the list/transcript state when that connection changes
+                    // so a Home view never shows the previous Mac's rows.
+                    .id("\(store.connectedMacDeviceID ?? "unknown"):\(store.connectedMacInstanceTag ?? "")")
+            } else {
+                ContentUnavailableView(
+                    "Chief unavailable",
+                    systemImage: "bubble.left.and.bubble.right",
+                    description: Text("Connect to a Mac that supports Chief.")
+                )
+            }
+        }
+    }
+
     #endif
 
     #if os(iOS)
@@ -491,9 +573,11 @@ struct WorkspaceShellView: View {
     #endif
 
     private var primarySearchNavigationPath: Binding<[MobileWorkspacePreview.ID]> {
-        primarySearchCoordinator.scope == .workspaces
-            ? $workspaceSearchNavigationPath
-            : $notificationSearchNavigationPath
+        switch primarySearchCoordinator.scope {
+        case .workspaces: $workspaceSearchNavigationPath
+        case .notifications: $notificationSearchNavigationPath
+        case .feed: .constant([])
+        }
     }
 
     private func primarySearchTabContent(
@@ -522,6 +606,8 @@ struct WorkspaceShellView: View {
                                 createWorkspaceGroupAction: createWorkspaceGroupFromSearchClosure
                             )
                         }
+                    case .feed:
+                        agentFeedStoreView(for: presentation)
                     case .notifications:
                         NotificationFeedStoreView(
                             store: store,
@@ -804,6 +890,7 @@ struct WorkspaceShellView: View {
                     .background(InteractiveSwipeBackEnabler())
             }
         }
+        .mobileInlineNavigationTitle()
         .onChange(of: store.selectedWorkspaceID) { _, selectedWorkspaceID in
             if let createdPath = compactNavigationPolicy.pathForCreatedWorkspaceSelection(
                 currentPath: compactNavigationPath,
@@ -865,8 +952,7 @@ struct WorkspaceShellView: View {
     }
 
     private var taskComposerAction: (() -> Void)? {
-        // The task composer creates workspaces through a Mac.
-        guard store.supportsTaskComposer, selectedSSHHostID == nil else { return nil }
+        guard store.supportsTaskComposer else { return nil }
         return openTaskComposer
     }
 
@@ -946,17 +1032,18 @@ struct WorkspaceShellView: View {
     #endif
 
     #if os(iOS)
-    /// The split (iPad) sidebar column: one destination surface switched by
-    /// the bottom-bar control, the shared root toolbar on top, and the native
-    /// search field scoped to the visible destination. There is no TabView in
-    /// this hierarchy, so no floating tab strip can overlap the column
-    /// toolbars.
+    /// The workspace tab's split sidebar. Top-level destination navigation is
+    /// provided by the system tab bar; this sidebar owns workspace search and
+    /// the Mac picker.
     private func splitSidebar(presentation: WorkspaceShellRenderPresentation) -> some View {
         let selectedMacDeviceIDs = presentation.selectedNotificationFeedMacDeviceIDs
         let notificationItems = presentation.notificationFeedItems
-        let unreadCount = presentation.notificationUnreadCount
         return Group {
             switch splitSidebarDestination {
+            case .home:
+                chiefHomeContent
+            case .feed:
+                agentFeedStoreView(for: presentation)
             case .notifications:
                 NotificationFeedStoreView(
                     store: store,
@@ -965,7 +1052,12 @@ struct WorkspaceShellView: View {
                     projection: notificationFeedProjection,
                     selectedMacDeviceIDs: selectedMacDeviceIDs
                 )
-            case .workspaces, .search:
+            case .cloud where cloudTabContent != nil:
+                // The sidebar column already owns a navigation container and
+                // the destination bar, so Cloud renders inside it rather than
+                // bringing a stack of its own.
+                cloudTabContent?.makeEmbeddedView()
+            case .workspaces, .cloud, .search:
                 workspaceList(
                     navigationStyle: .sidebar,
                     searchText: primarySearchCoordinator.searchDestinationText(for: .workspaces),
@@ -975,7 +1067,9 @@ struct WorkspaceShellView: View {
             }
         }
         .toolbar {
-            if splitSidebarDestination == .notifications {
+            if splitSidebarDestination == .notifications
+                || splitSidebarDestination == .feed
+                || (splitSidebarDestination == .cloud && cloudTabContent != nil) {
                 ToolbarItem(placement: .topBarTrailing) {
                     // Notifications has no WorkspaceListView toolbar, so the
                     // sidebar owns its trailing control directly in this path.
@@ -989,9 +1083,6 @@ struct WorkspaceShellView: View {
         .toolbar {
             rootToolbarContent
         }
-        .toolbar {
-            splitSidebarBottomBar(unreadCount: unreadCount)
-        }
         // Keep NavigationSplitView's synthesized control out of the toolbar.
         // The shared custom action is owned by this sidebar while open and by
         // the detail bar after the sidebar is hidden.
@@ -1004,6 +1095,8 @@ struct WorkspaceShellView: View {
         .searchScopes(splitSearchScope, activation: .onSearchPresentation) {
             Text(L10n.string("mobile.tabs.workspaces", defaultValue: "Workspaces"))
                 .tag(MobilePrimarySearchScope.workspaces)
+            Text(L10n.string("mobile.tabs.feed", defaultValue: "Feed"))
+                .tag(MobilePrimarySearchScope.feed)
             Text(L10n.string("mobile.tabs.notifications", defaultValue: "Notifications"))
                 .tag(MobilePrimarySearchScope.notifications)
         }
@@ -1043,7 +1136,15 @@ struct WorkspaceShellView: View {
             WorkspaceSidebarDestinationControl(
                 selection: splitSidebarDestinationSelection,
                 workspacesTitle: L10n.string("mobile.tabs.workspaces", defaultValue: "Workspaces"),
-                notificationsTitle: notificationsSegmentTitle(unreadCount: unreadCount)
+                homeTitle: store.supportsChief
+                    ? L10n.string("mobile.tabs.home", defaultValue: "Home")
+                    : nil,
+                feedTitle: L10n.string("mobile.tabs.feed", defaultValue: "Feed"),
+                notificationsTitle: notificationsSegmentTitle(unreadCount: unreadCount),
+                showsNotifications: !displaySettings.feedReplacesNotifications,
+                cloudTitle: cloudTabContent == nil
+                    ? nil
+                    : L10n.string("mobile.tabs.cloud", defaultValue: "Cloud")
             )
         }
         if #available(iOS 26.0, *) {
@@ -1068,20 +1169,46 @@ struct WorkspaceShellView: View {
     private struct WorkspaceSidebarDestinationControl: View {
         let selection: Binding<MobilePrimaryTab>
         let workspacesTitle: String
+        let homeTitle: String?
+        let feedTitle: String
         let notificationsTitle: String
+        let showsNotifications: Bool
+        /// Nil in a build without Cloud, which omits the destination.
+        let cloudTitle: String?
 
         var body: some View {
             HStack(spacing: 0) {
+                if let homeTitle {
+                    destinationButton(
+                        .home,
+                        title: homeTitle,
+                        accessibilityID: "MobileSplitSidebarHome"
+                    )
+                }
                 destinationButton(
                     .workspaces,
                     title: workspacesTitle,
                     accessibilityID: "MobileSplitSidebarWorkspaces"
                 )
                 destinationButton(
-                    .notifications,
-                    title: notificationsTitle,
-                    accessibilityID: "MobileSplitSidebarNotifications"
+                    .feed,
+                    title: feedTitle,
+                    accessibilityID: "MobileSplitSidebarFeed"
                 )
+                if showsNotifications {
+                    destinationButton(
+                        .notifications,
+                        title: notificationsTitle,
+                        accessibilityID: "MobileSplitSidebarNotifications"
+                    )
+                }
+                if let cloudTitle {
+                    destinationButton(
+                        .cloud,
+                        title: cloudTitle,
+                        accessibilityID: "MobileSplitSidebarCloud"
+                    )
+                }
             }
             .frame(minHeight: 44)
             .fixedSize(horizontal: true, vertical: false)
@@ -1136,10 +1263,17 @@ struct WorkspaceShellView: View {
         Binding(
             get: { splitSidebarDestination },
             set: { newValue in
-                if primarySearchCoordinator.isPresented, let scope = newValue.searchScope {
-                    // Switching destinations mid-search re-scopes the session
-                    // instead of abandoning it under the old scope.
-                    primarySearchCoordinator.beginSearch(for: scope)
+                if primarySearchCoordinator.isPresented {
+                    if let scope = newValue.searchScope {
+                        // Switching destinations mid-search re-scopes the session
+                        // instead of abandoning it under the old scope.
+                        primarySearchCoordinator.beginSearch(for: scope)
+                    } else {
+                        // Home and Cloud have no search scope. Dismiss the
+                        // split search before changing destination so the
+                        // sidebar cannot snap back to the old search scope.
+                        primarySearchCoordinator.cancelPresentedSearch()
+                    }
                 }
                 selectedPrimaryTab = newValue
             }
@@ -1198,6 +1332,8 @@ struct WorkspaceShellView: View {
 
     private var splitSearchPrompt: Text {
         switch splitSearchFieldScope {
+        case .feed:
+            Text(L10n.string("mobile.agentFeed.search.placeholder", defaultValue: "Search Feed"))
         case .workspaces:
             Text(
                 L10n.string(
@@ -1267,6 +1403,7 @@ struct WorkspaceShellView: View {
             createWorkspace: resolvedCreateWorkspace,
             createWorkspaceInGroup: resolvedCreateWorkspaceInGroup,
             createWorkspaceGroup: resolvedCreateWorkspaceGroup,
+            createWorkspaceOnCloudMachine: { createWorkspaceOnExternalHost(onHost: $0) },
             newWorkspaceComputerTargets: newWorkspaceComputerTargets,
             createWorkspaceOnComputer: { target, kind in
                 createWorkspace(on: target, kind: kind, create: resolvedCreateWorkspace)
@@ -1316,13 +1453,6 @@ struct WorkspaceShellView: View {
             filterState: workspaceListFilterState,
             searchText: searchText
         )
-        #if os(iOS)
-        .sshWorkspaceListPanel(
-            sshWorkspaceListPanel,
-            installingCmuxTUI: !store.sshComputers.installingCmuxTUIHosts.isEmpty,
-            actions: sshWorkspaceListPanelActions
-        )
-        #endif
     }
 
     #if os(iOS)
@@ -1331,6 +1461,11 @@ struct WorkspaceShellView: View {
         WorkspaceRootToolbarLiveContent(
             openSettings: showSettings,
             openDevices: showComputers,
+            // The split sidebar keeps its native search field mounted while
+            // a search is presented. Route toolbar navigation through the
+            // same transition helper as the tab bar so Home cannot be
+            // immediately replaced by the still-present search scope.
+            openChief: store.supportsChief ? { transitionPrimaryTab(to: .home) } : nil,
             pendingSelection: rootToolbarPendingSelection,
             select: handleRootToolbarSelection,
             showAddDevice: showAddDevice,
@@ -1343,16 +1478,12 @@ struct WorkspaceShellView: View {
     /// connection story: reauth and initial restore render their own chrome,
     /// transient degradation renders only this line.
     private var toolbarConnectionStatusLine: WorkspaceConnectionStatusLine? {
-        // An SSH computer reports its own connection, the same way; the Mac
-        // connection's status line would describe a different computer.
-        if selectedSSHHostID != nil {
-            return sshWorkspaceListPanel?.statusLine
-        }
-        return WorkspaceListConnectionChrome(
+        WorkspaceListConnectionChrome(
             hasStore: true,
             connectionRequiresReauth: store.connectionRequiresReauth,
             connectionRecoveryFailed: store.connectionRecoveryFailed,
-            isRecoveringConnection: store.isRecoveringConnection,
+            isRecoveringConnection: store.isRecoveringConnection
+                && store.workspaceListShowsForegroundRecovery,
             isRecoveringWorkspaceList: store.isRecoveringWorkspaceList,
             connectionStatus: listConnectionStatus,
             tailscalePairingRequired: tailscalePairingRequired,
@@ -1398,12 +1529,7 @@ struct WorkspaceShellView: View {
             names[mac.id] = mac.resolvedName
         }
         if let buildScope = MobileIOSBuildScope.current() {
-            names = names.mapValues(buildScope.computerDisplayName)
-        }
-        // After the build-scope mapping: the dev tag suffix names a cmux Mac
-        // build, and an SSH host is not one.
-        for host in store.sshComputers.hosts {
-            names[store.sshComputerDeviceID(hostID: host.id)] = host.name
+            names = buildScope.computerDisplayNames(names, isExternalHost: store.externalHostOwnsHost)
         }
 
         let buildLabelsByID = WorkspaceMacBuildLabelResolver().labels(
@@ -1425,9 +1551,22 @@ struct WorkspaceShellView: View {
             notificationFeedStatus: store.notificationFeedStatus(scopedTo: selectedMachineIDs),
             selectedNotificationFeedMacDeviceIDs: selectedMachineIDs,
             toolbarMachineSnapshots: toolbarMachineSnapshots,
-            // The shared gate also covers SSH computers and the computer
-            // menu, which the Mac-only selection scope cannot see.
-            canCreateWorkspaceForSelection: canCreateWorkspaceForMacSelection
+            canCreateWorkspaceForSelection: scope.canCreateWorkspace(
+                base: canCreateWorkspace,
+                switchPending: pendingMacSwitchID != nil
+            )
+        )
+    }
+
+    private func agentFeedStoreView(
+        for presentation: WorkspaceShellRenderPresentation,
+        isActive: Bool = true
+    ) -> AgentFeedStoreView {
+        AgentFeedStoreView(
+            store: store,
+            selectionScope: presentation.selectionScope,
+            isActive: isActive,
+            searchCoordinator: primarySearchCoordinator
         )
     }
 
@@ -1537,6 +1676,14 @@ struct WorkspaceShellView: View {
             }
             return
         }
+        if request.origin == .agentFeed,
+           selectedPrimaryTab == .feed,
+           !primarySearchCoordinator.isPresented {
+            if feedNavigationPath.last != workspaceID {
+                feedNavigationPath = [workspaceID]
+            }
+            return
+        }
         if selectedPrimaryTab == .search || primarySearchCoordinator.isPresented {
             pendingPrimarySearchWorkspaceNavigationID = workspaceID
             transitionPrimaryTab(to: .workspaces)
@@ -1553,6 +1700,8 @@ struct WorkspaceShellView: View {
     private func consumePendingPrimarySearchNavigation(for tab: MobilePrimaryTab) {
         guard !primarySearchCoordinator.isPresented else { return }
         switch tab {
+        case .home:
+            break
         case .workspaces:
             // Compact pushes must wait for the workspaces stack to be in the
             // window (its onAppear re-runs this); the split layout only writes
@@ -1561,6 +1710,9 @@ struct WorkspaceShellView: View {
             guard let workspaceID = pendingPrimarySearchWorkspaceNavigationID else { return }
             pendingPrimarySearchWorkspaceNavigationID = nil
             selectWorkspaceImmediately(workspaceID)
+        case .feed:
+            // The Feed has no search-result navigation lane yet.
+            break
         case .notifications:
             guard notificationsStackIsOnScreen else { return }
             guard let workspaceID = pendingPrimarySearchNotificationNavigationID else { return }
@@ -1568,6 +1720,8 @@ struct WorkspaceShellView: View {
             if notificationNavigationPath.last != workspaceID {
                 notificationNavigationPath = [workspaceID]
             }
+        case .cloud:
+            break
         case .search:
             break
         }
@@ -1580,7 +1734,7 @@ struct WorkspaceShellView: View {
     ) -> Bool {
         let previousTab = selectedPrimaryTab
         if (selectedPrimaryTab == .search || primarySearchCoordinator.isPresented),
-           tab.searchScope != nil {
+           tab != .search {
             primarySearchCoordinator.deactivateCurrentSearch()
         }
         beforeSelection()
@@ -1636,8 +1790,11 @@ struct WorkspaceShellView: View {
 
     private func diagnosticPrimaryTab(_ tab: MobilePrimaryTab) -> DiagnosticPrimaryTab {
         switch tab {
+        case .home: .home
         case .workspaces: .workspaces
+        case .feed: .feed
         case .notifications: .notifications
+        case .cloud: .cloud
         case .search: .search
         }
     }
@@ -1646,6 +1803,7 @@ struct WorkspaceShellView: View {
         switch primarySearchCoordinator.scope {
         case .workspaces: .workspaces
         case .notifications: .notifications
+        case .feed: .feed
         }
     }
 
@@ -1687,11 +1845,6 @@ struct WorkspaceShellView: View {
     /// reference) is what crosses into the `List`-hosting view.
     private var refreshWorkspacesClosure: @Sendable () async -> Void {
         let store = store
-        // An SSH computer's pull-to-refresh is its explicit reconnect (and
-        // relist), which also resumes automatic connects it had paused.
-        if let hostID = selectedSSHHostID {
-            return { await store.openSSHComputer(hostID: hostID) }
-        }
         // Reconnect-or-refresh: when offline, pull-to-refresh re-attempts the saved
         // active Mac or the visible unavailable workspace owner instead of
         // no-opping, so the offline list can recover itself.
@@ -1741,28 +1894,6 @@ struct WorkspaceShellView: View {
         return store.sshComputers.hosts.first?.id
     }
 
-    /// Status and empty state for the selected SSH computer.
-    private var sshWorkspaceListPanel: SSHWorkspaceListPanel? {
-        guard let hostID = selectedSSHHostID,
-              store.sshComputers.host(id: hostID) != nil else { return nil }
-        let deviceID = store.sshComputerDeviceID(hostID: hostID)
-        return SSHWorkspaceListPanel(
-            hostID: hostID,
-            status: store.sshComputers.statusByHost[hostID] ?? .idle,
-            hasWorkspaces: store.workspaces.contains { $0.macDeviceID == deviceID },
-            willAutoConnect: store.sshComputers.canAutoConnect(hostID: hostID)
-        )
-    }
-
-    private var sshWorkspaceListPanelActions: SSHWorkspaceListPanelActions {
-        let store = store
-        return SSHWorkspaceListPanelActions(
-            refresh: { hostID in await store.openSSHComputer(hostID: hostID) },
-            autoConnect: { hostID in store.autoConnectSSHComputer(hostID: hostID) },
-            refreshConnected: { store.sshComputers.refreshConnectedHosts() }
-        )
-    }
-
     @MainActor
     func switchMacFromWorkspacePicker(
         macDeviceID: String,
@@ -1800,7 +1931,6 @@ struct WorkspaceShellView: View {
             notificationFeedItems: store.notificationFeedItems,
             foregroundMacDeviceID: store.connectedMacDeviceID ?? store.activeTicket?.macDeviceID,
             foregroundInstanceTag: store.connectedMacInstanceTag,
-            locallyServedMachineIDs: Set(store.sshComputers.hosts.map { store.sshComputerDeviceID(hostID: $0.id) }),
             aliasesFor: {
                 store.pairedMacAliasIDs(for: $0, instanceTag: $1)
             }
@@ -1843,11 +1973,19 @@ struct WorkspaceShellView: View {
         toggleSidebar: (() -> Void)? = nil,
         showsSidebarToggle: Bool = false
     ) -> some View {
-        WorkspaceDetailContainer(
+        // A Cloud machine's workspace makes its new workspace on that machine,
+        // whether or not a Mac is connected.
+        let externalHostID = workspaceID.flatMap { store.externalHostID(ofWorkspace: $0) }
+        return WorkspaceDetailContainer(
             store: store,
             workspaceID: workspaceID,
-            createWorkspace: createWorkspace,
-            canCreateWorkspace: canCreateWorkspaceForSelection,
+            createWorkspace: externalHostID == nil || workspaceID == nil
+                ? createWorkspace
+                : { [workspaceID] in
+                    if let workspaceID { createWorkspaceOnExternalHost(beside: workspaceID) }
+                },
+            canCreateWorkspace: externalHostID.map { store.externalHostIsConnected($0) }
+                ?? canCreateWorkspaceForSelection,
             renameWorkspace: renameWorkspaceClosure,
             customizeWorkspace: customizeWorkspaceClosure,
             setWorkspaceUnread: setWorkspaceUnreadClosure,

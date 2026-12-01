@@ -4,7 +4,7 @@ import {
   resolveAgentPageVariant,
   variantPathForPage,
 } from "../app/lib/agent-page-paths";
-import sitemap from "../app/sitemap";
+import { sitemapEntries as sitemap } from "../app/sitemap";
 import {
   featureWorkflowContentLocales,
   featureWorkflowDocPathForRequest,
@@ -429,6 +429,15 @@ describe("agent page variants", () => {
     expect(sitemapPaths).toContain("/docs/remote-tmux");
     expect(sitemapPaths).toContain("/ja/docs/remote-tmux");
     expect(sitemapPaths).not.toContain("/de/docs/remote-tmux");
+  });
+
+  test("lists the English-only main-thread docs only in English", () => {
+    expect(resolveAgentPageVariant("/docs/main-thread.md")).not.toBeNull();
+    expect(resolveAgentPageVariant("/ja/docs/main-thread.md")).toBeNull();
+
+    const sitemapPaths = sitemap().map((entry) => new URL(String(entry.url)).pathname);
+    expect(sitemapPaths).toContain("/docs/main-thread");
+    expect(sitemapPaths).not.toContain("/ja/docs/main-thread");
   });
 
   test("limits English-only blog variants to their canonical routes", () => {

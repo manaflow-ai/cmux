@@ -36,7 +36,6 @@ use ghostty_vt::{
     Dirty, KeyAction, KeyEncoder, KeyInput, KittyReplayState, Mods, StyledRun, UnderlineStyle,
     key_input_from_chord, rows_to_runs, sys,
 };
-use regex::Regex;
 use regex::bytes::{Regex as BytesRegex, RegexBuilder as BytesRegexBuilder};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -71,6 +70,7 @@ use crate::sizing_policy::{
     TerminalDetachActor, TerminalDeviceKind, TerminalSizingPolicy, TerminalSizingState,
     detach_reason,
 };
+use crate::stream_interrupt::{InterruptSet, StreamInterrupt};
 use crate::surface::{
     AttachLifecycle, CLEAR_HISTORY_KEY_TEXT_MAX_BYTES, ClearHistoryDelivery, ClearHistoryFailure,
 };
@@ -114,6 +114,12 @@ pub const VIEW_ATTACHMENT_DETACH_CAPABILITY: &str = "view-attachment-detach-v1";
 /// sub-views on `resize-attached-view`, client identity on `set-client-info`,
 /// and `reason`/`by` on `detached`.
 pub const SHARED_SIZING_CAPABILITY: &str = "shared-sizing-v1";
+/// A client that lists this in `set-client-info` survives losing its own
+/// view of a terminal: `detach-client` naming that view's participant
+/// detaches the view only (event `detached` with `scope:"view"`) and keeps
+/// the connection and its relay sub-views; `reattach-view` restores it. The
+/// daemon advertises it in `identify`.
+pub const SIZING_VIEW_DETACH_CAPABILITY: &str = "sizing-view-detach-v1";
 pub const TERMINAL_COLOR_OVERRIDES_CAPABILITY: &str = "terminal-color-overrides-v1";
 /// Byte viewers that write their own sequences after a replay advertise this
 /// to receive the replay's incomplete sequence as a separate `pending` field.
@@ -139,6 +145,21 @@ pub const MACHINE_LISTENING_TCP_CAPABILITY: &str = "machine-listening-tcp-v1";
 /// Advertises `set-terminal-idle-policy` and the owner-side reaper that
 /// closes a terminal once it has had no attached view for its policy.
 pub const TERMINAL_IDLE_CLOSE_CAPABILITY: &str = "terminal-idle-close-v1";
+/// `identify` lists it while this owner's unplaced-terminal reaper runs (an
+/// owner started with `--terminal-reap-grace-seconds`): a terminal whose last
+/// tab closed then ends after the reap grace instead of running until the
+/// session ends. Not in the static set, because the reaper is started per owner.
+pub const TERMINAL_REAPER_ACTIVE_CAPABILITY: &str = "terminal-reaper-active-v1";
+/// `terminal.screen.read` takes `unwrap` (soft wraps joined into logical
+/// lines) and `lines` (the last N lines of scrollback and screen), and
+/// `terminal.copy` takes `unwrap`.
+pub const TERMINAL_READ_UNWRAP_CAPABILITY: &str = "terminal-read-unwrap-v1";
+/// `terminal.wait` takes `new`: only text printed below the cursor's line as
+/// the wait starts can match, so a typed command's echo and older output never do.
+pub const TERMINAL_WAIT_NEW_CAPABILITY: &str = "terminal-wait-new-v1";
+/// Terminal records carry `extra.last_command` (`exit_code`, `finished_at_ms`,
+/// `started_at_ms`): the last command the shell finished (OSC 133 `D`).
+pub const TERMINAL_EXIT_STATUS_CAPABILITY: &str = "terminal-exit-status-v1";
 const INITIAL_BROWSER_RESIZE_TIMEOUT: Duration = Duration::from_secs(10);
 pub const STABLE_SPLIT_IDS_PROTOCOL_VERSION: u32 = 8;
 pub const STACK_LAYOUT_PROTOCOL_VERSION: u32 = 9;
@@ -243,6 +264,7 @@ fn advertised_capabilities(bounded_clear_history_fallback_writes: bool) -> Vec<&
         VIEW_ATTACHMENT_LEASE_CAPABILITY,
         VIEW_ATTACHMENT_DETACH_CAPABILITY,
         SHARED_SIZING_CAPABILITY,
+        SIZING_VIEW_DETACH_CAPABILITY,
         TERMINAL_COLOR_OVERRIDES_CAPABILITY,
         TERMINAL_PENDING_SEQUENCE_CAPABILITY,
         CREATION_RECEIPTS_CAPABILITY,
@@ -255,12 +277,25 @@ fn advertised_capabilities(bounded_clear_history_fallback_writes: bool) -> Vec<&
         MACHINE_LISTENING_TCP_CAPABILITY,
         SERVER_STATS_CAPABILITY,
         TERMINAL_IDLE_CLOSE_CAPABILITY,
+        TERMINAL_READ_UNWRAP_CAPABILITY,
+        TERMINAL_WAIT_NEW_CAPABILITY,
+        TERMINAL_EXIT_STATUS_CAPABILITY,
     ];
     if bounded_clear_history_fallback_writes {
         capabilities.push(CLEAR_HISTORY_KEY_CAPABILITY);
     }
     #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
     capabilities.push(crate::image_paste::CAPABILITY);
+    capabilities
+}
+
+/// `identify`'s capabilities: [`advertised_capabilities`] plus
+/// [`TERMINAL_REAPER_ACTIVE_CAPABILITY`] while the unplaced-terminal reaper runs.
+fn identify_capabilities(mux: &Mux) -> Vec<&'static str> {
+    let mut capabilities = advertised_capabilities(cfg!(unix));
+    if mux.terminal_reaper_advertised() {
+        capabilities.push(TERMINAL_REAPER_ACTIVE_CAPABILITY);
+    }
     capabilities
 }
 
@@ -726,6 +761,9 @@ struct ClientIdentityWire {
     device_kind: Option<String>,
     #[serde(default)]
     device_name: Option<String>,
+    /// Stable per-install device id; tells two devices of one user apart.
+    #[serde(default)]
+    device_id: Option<String>,
 }
 
 impl ClientIdentityWire {
@@ -734,6 +772,7 @@ impl ClientIdentityWire {
             && self.display_name.is_none()
             && self.device_kind.is_none()
             && self.device_name.is_none()
+            && self.device_id.is_none()
     }
 
     fn into_identity(self) -> ClientSizingIdentity {
@@ -745,6 +784,7 @@ impl ClientIdentityWire {
                 .as_deref()
                 .map_or(TerminalDeviceKind::Unknown, TerminalDeviceKind::parse),
             device_name: self.device_name.map(clamp_client_label),
+            device_id: self.device_id.map(clamp_client_label),
         }
     }
 }
@@ -788,6 +828,24 @@ fn detached_event_json(surface: SurfaceId, notice: &DetachNotice, view: Option<&
         event["view"] = json!(view);
     }
     event
+}
+
+/// The connection's own view that a `detach-client` target names, when that
+/// connection opted into [`SIZING_VIEW_DETACH_CAPABILITY`]: the view leaves
+/// and the connection stays. `None` keeps the whole-client kick.
+fn own_view_detach_target(
+    mux: &Mux,
+    target: &DetachClientTarget,
+    surface: Option<SurfaceId>,
+) -> Option<(u64, SurfaceId)> {
+    let DetachClientTarget::Participant(participant) = target else { return None };
+    let (client, placement, view) = match surface {
+        Some(surface) => mux.terminal_participant_member_on(surface, participant)?,
+        None => mux.terminal_participant_member(participant)?,
+    };
+    (view.is_none()
+        && mux.control_clients.supports_capability(client, SIZING_VIEW_DETACH_CAPABILITY))
+    .then_some((client, placement))
 }
 
 fn size_state_event_json(
@@ -880,6 +938,8 @@ enum Command {
         device_kind: Option<String>,
         #[serde(default)]
         device_name: Option<String>,
+        #[serde(default)]
+        device_id: Option<String>,
     },
     ListClients,
     /// Read the machine-level model spend readout hosted by this daemon.
@@ -924,6 +984,17 @@ enum Command {
         client: DetachClientTarget,
         #[serde(default)]
         by: Option<TerminalDetachActor>,
+        /// Resolves a participant id on this terminal only (participant ids
+        /// are per terminal).
+        #[serde(default)]
+        surface: Option<SurfaceId>,
+    },
+    /// Restore the caller's own view of a terminal after a view detach.
+    /// `counts:false` reattaches as a viewer.
+    ReattachView {
+        surface: SurfaceId,
+        #[serde(default)]
+        counts: Option<bool>,
     },
     /// Set the shared sizing policy of one terminal (override) or the default
     /// of one workspace. `policy:null` clears it.
@@ -1089,6 +1160,11 @@ enum Command {
         surface: Option<SurfaceId>,
         #[serde(default)]
         state: Option<String>,
+    },
+    /// Clear one tab's unread marker without selecting or focusing it: the
+    /// frontend showed the tab to the person (done-until-seen).
+    AckTabNotifications {
+        surface: SurfaceId,
     },
     ReportAgent {
         surface: SurfaceId,
@@ -1627,6 +1703,7 @@ impl Command {
             | Self::SendKey { surface, .. }
             | Self::Copy { surface, .. }
             | Self::ReportAgent { surface, .. }
+            | Self::AckTabNotifications { surface }
             | Self::VtState { surface }
             | Self::MintTerminalRenderer { surface, .. }
             | Self::BrowserFramePresented { surface, .. }
@@ -1654,6 +1731,7 @@ impl Command {
             | Self::DetachAttachedView { surface, .. }
             | Self::SetSizeCounts { surface, .. }
             | Self::GetSizeState { surface }
+            | Self::ReattachView { surface, .. }
             | Self::NoteSizeActivity { surface, .. }
             | Self::ScrollSurface { surface, .. } => Some(*surface),
             Self::AttachSurface { surface, .. }
@@ -1788,7 +1866,14 @@ impl std::error::Error for DeliveryClassifiedError {
     }
 }
 
-const STREAM_DISCONNECT_POLL: Duration = Duration::from_millis(100);
+/// Re-check bound for a writer blocked on a full stream queue. It runs only
+/// while a stream is backpressured (active output), never while idle: the
+/// writer thread notifies after every pop, and this bound covers a stream
+/// closed by another thread while its queue stays full.
+const BACKPRESSURE_RECHECK: Duration = Duration::from_millis(100);
+/// First and longest pause after an accept error that can persist.
+const ACCEPT_RETRY_INITIAL: Duration = Duration::from_millis(10);
+const ACCEPT_RETRY_MAX: Duration = Duration::from_secs(1);
 const STREAM_WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 const SHUTDOWN_ACK_FLUSH_TIMEOUT: Duration = Duration::from_secs(5);
 #[cfg(not(test))]
@@ -2022,11 +2107,34 @@ struct ConnectionSurfaceState {
     closed: bool,
 }
 
+/// Set when a connection's request scheduler closes. Request handlers that
+/// wait (wait-for) register an interrupt instead of polling the flag.
+#[derive(Default)]
+struct ConnectionCancellation {
+    flag: AtomicBool,
+    interrupts: InterruptSet,
+}
+
+impl ConnectionCancellation {
+    fn cancel(&self) {
+        self.flag.store(true, Ordering::Release);
+        self.interrupts.fire();
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.flag.load(Ordering::Acquire)
+    }
+
+    fn register_interrupt(&self, interrupt: &Arc<StreamInterrupt>) {
+        self.interrupts.register(interrupt);
+    }
+}
+
 struct ConnectionSurfaceScheduler {
     state: Mutex<ConnectionSurfaceState>,
     changed: Condvar,
     admission: Arc<ServerSurfaceOperationAdmission>,
-    cancelled: AtomicBool,
+    cancelled: ConnectionCancellation,
     dispatcher: Mutex<Option<JoinHandle<()>>>,
     connection_permit: Mutex<Option<ConnectionPermit>>,
 }
@@ -2058,7 +2166,7 @@ impl ConnectionSurfaceScheduler {
             state: Mutex::new(ConnectionSurfaceState::default()),
             changed: Condvar::new(),
             admission,
-            cancelled: AtomicBool::new(false),
+            cancelled: ConnectionCancellation::default(),
             dispatcher: Mutex::new(None),
             connection_permit: Mutex::new(connection_permit),
         }
@@ -2539,6 +2647,8 @@ struct OutboundStream {
     open: Arc<AtomicBool>,
     terminal_enqueued: Arc<AtomicBool>,
     overflow_text: Arc<Mutex<Arc<BudgetedText>>>,
+    /// Fired by `close`, so stream loops block instead of polling `is_open`.
+    closed: InterruptSet,
 }
 
 impl OutboundStream {
@@ -2548,7 +2658,12 @@ impl OutboundStream {
             open: Arc::new(AtomicBool::new(true)),
             terminal_enqueued: Arc::new(AtomicBool::new(false)),
             overflow_text: Arc::new(Mutex::new(overflow_text)),
+            closed: InterruptSet::default(),
         }
+    }
+
+    fn register_interrupt(&self, interrupt: &Arc<StreamInterrupt>) {
+        self.closed.register(interrupt);
     }
 
     fn is_open(&self) -> bool {
@@ -2557,6 +2672,7 @@ impl OutboundStream {
 
     fn close(&self) {
         self.open.store(false, Ordering::Release);
+        self.closed.fire();
     }
 
     fn update_overflow(&self, text: Arc<BudgetedText>) {
@@ -2610,6 +2726,9 @@ struct MessageWriter {
     next_stream_id: Arc<AtomicU64>,
     render_service: Arc<RenderService>,
     wait_wakeups: Arc<Mutex<Vec<Weak<ResourceWaitWake>>>>,
+    /// Fired when the writer closes, so stream loops block instead of
+    /// polling `is_open`.
+    closed: InterruptSet,
 }
 
 impl MessageWriter {
@@ -2634,6 +2753,7 @@ impl MessageWriter {
             next_stream_id: Arc::new(AtomicU64::new(1)),
             render_service,
             wait_wakeups: Arc::new(Mutex::new(Vec::new())),
+            closed: InterruptSet::default(),
         }
     }
 
@@ -2828,6 +2948,14 @@ impl MessageWriter {
         result
     }
 
+    /// Fires `interrupt` when this writer closes (at once if it is closed).
+    fn register_interrupt(&self, interrupt: &Arc<StreamInterrupt>) {
+        self.closed.register(interrupt);
+        if !self.is_open() {
+            interrupt.fire();
+        }
+    }
+
     fn register_wait_wakeup(&self, wake: &Arc<ResourceWaitWake>) {
         let mut wakeups = self.wait_wakeups.lock().unwrap();
         wakeups.retain(|registered| registered.strong_count() > 0);
@@ -2845,6 +2973,7 @@ impl MessageWriter {
             for wake in wakeups.into_iter().filter_map(|wake| wake.upgrade()) {
                 wake.notify();
             }
+            self.closed.fire();
             if preserve_control {
                 self.sink.close_after_control();
             } else {
@@ -2859,6 +2988,7 @@ impl MessageWriter {
             for wake in wakeups.into_iter().filter_map(|wake| wake.upgrade()) {
                 wake.notify();
             }
+            self.closed.fire();
         }
         self.sink.abort();
     }
@@ -3017,7 +3147,7 @@ impl ConnectionSurfaceScheduler {
     }
 
     fn close(&self) {
-        self.cancelled.store(true, Ordering::Release);
+        self.cancelled.cancel();
         let mut state = self.state.lock().unwrap();
         state.closed = true;
         state.requests.clear();
@@ -3311,7 +3441,7 @@ impl BoundedOutbound {
                 self.changed.notify_all();
                 return result;
             }
-            let (next, _) = self.changed.wait_timeout(state, STREAM_DISCONNECT_POLL).unwrap();
+            let (next, _) = self.changed.wait_timeout(state, BACKPRESSURE_RECHECK).unwrap();
             state = next;
         }
     }
@@ -3490,7 +3620,7 @@ impl BoundedOutbound {
                 self.changed.notify_all();
                 return Ok(());
             }
-            let (next, _) = self.changed.wait_timeout(state, STREAM_DISCONNECT_POLL).unwrap();
+            let (next, _) = self.changed.wait_timeout(state, BACKPRESSURE_RECHECK).unwrap();
             state = next;
         }
     }
@@ -4135,6 +4265,9 @@ struct ClientRegistryState {
 }
 
 pub(crate) struct ClientRegistry {
+    /// Called when a surface loses its last attached client (the idle-close
+    /// reaper starts that terminal's unattached period).
+    detach_waker: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
     url_opens: url_open::URLRequests,
     next_id: AtomicU64,
     resource_stream_admission: Arc<ResourceWorkerAdmission>,
@@ -4145,6 +4278,7 @@ pub(crate) struct ClientRegistry {
 impl ClientRegistry {
     pub(crate) fn new() -> Self {
         Self {
+            detach_waker: Mutex::new(None),
             next_id: AtomicU64::new(1),
             url_opens: url_open::URLRequests::default(),
             resource_stream_admission: ResourceWorkerAdmission::new(
@@ -4383,6 +4517,7 @@ impl ClientRegistry {
                     || capability == VIEW_ATTACHMENT_LEASE_CAPABILITY
                     || capability == VIEW_ATTACHMENT_DETACH_CAPABILITY
                     || capability == SHARED_SIZING_CAPABILITY
+                    || capability == SIZING_VIEW_DETACH_CAPABILITY
                     || capability == TERMINAL_COLOR_OVERRIDES_CAPABILITY
                     || capability == TERMINAL_PENDING_SEQUENCE_CAPABILITY
                     || capability == CREATION_RECEIPTS_CAPABILITY
@@ -4409,6 +4544,9 @@ impl ClientRegistry {
         }
         if identity.device_name.is_some() {
             current.device_name = identity.device_name;
+        }
+        if identity.device_id.is_some() {
+            current.device_id = identity.device_id;
         }
     }
 
@@ -5082,6 +5220,7 @@ impl ClientRegistry {
                 clients.remove(&client);
                 if clients.is_empty() {
                     state.attached_by_surface.remove(&surface);
+                    self.notify_detach();
                 }
             }
             return DetachedSurface {
@@ -5185,13 +5324,19 @@ impl ClientRegistry {
         if state.daemon_handoff == Some(DaemonHandoffReservation::Pending(client)) {
             state.daemon_handoff = None;
         }
+        let mut detached = false;
         for surface in record.attached.keys() {
             if let Some(clients) = state.attached_by_surface.get_mut(surface) {
                 clients.remove(&client);
                 if clients.is_empty() {
                     state.attached_by_surface.remove(surface);
+                    detached = true;
                 }
             }
+        }
+        drop(state);
+        if detached {
+            self.notify_detach();
         }
         Some(record)
     }
@@ -5231,6 +5376,16 @@ impl ClientRegistry {
 
     /// Whether any client holds an attach stream on one of `surfaces`, and
     /// the newest attach epoch among them (0 when none was ever attached).
+    pub(crate) fn set_detach_waker(&self, waker: impl Fn() + Send + Sync + 'static) {
+        *self.detach_waker.lock().unwrap() = Some(Box::new(waker));
+    }
+
+    fn notify_detach(&self) {
+        if let Some(waker) = self.detach_waker.lock().unwrap().as_ref() {
+            waker();
+        }
+    }
+
     pub(crate) fn attach_observation(&self, surfaces: &[SurfaceId]) -> (bool, u64) {
         let state = self.state.lock().unwrap();
         let attached =
@@ -5440,9 +5595,12 @@ fn verify_private_socket_directory(dir: &Path) -> std::io::Result<()> {
 /// atomic, so two unserialized starts can both classify a socket as stale,
 /// and the second unlink disconnects the first starter's freshly bound
 /// socket while its process keeps running unreachably. The lock file lives
-/// next to the socket and is left in place: unlinking it would reopen the
-/// very race it exists to close. The OS releases the lock when the holder
-/// exits, so a crashed starter never wedges the session.
+/// next to the socket. Only [`remove_socket_start_lock`] unlinks it, while it
+/// holds the lock; a starter that locked a file which is no longer the one at
+/// the path (it was unlinked or replaced after the starter opened it) opens
+/// the path again, so an unlink never lets two starters in at once. The OS
+/// releases the lock when the holder exits, so a crashed starter never wedges
+/// the session.
 pub struct SocketStartLock {
     _file: std::fs::File,
 }
@@ -5465,9 +5623,36 @@ fn socket_start_lock_timeout() -> std::io::Error {
 
 impl SocketStartLock {
     pub fn acquire(socket: &Path, deadline: Instant) -> std::io::Result<Self> {
-        let mut name = socket.file_name().unwrap_or_default().to_os_string();
-        name.push(".spawn-lock");
-        let path = socket.with_file_name(name);
+        Self::acquire_with(&socket_start_lock_path(socket), deadline, &mut || {}, &still_at_path)
+    }
+
+    /// [`Self::acquire`] on the lock file `path`. `before_lock` runs after each open and
+    /// check of the path and before the lock; `at_path` tells whether a locked file is still
+    /// the one at the path. Tests use both to make an unlink race happen at a known step.
+    fn acquire_with(
+        path: &Path,
+        deadline: Instant,
+        before_lock: &mut dyn FnMut(),
+        at_path: &dyn Fn(&std::fs::File, &Path) -> bool,
+    ) -> std::io::Result<Self> {
+        let mut reopens = 0_u32;
+        loop {
+            // `None`: unlinked between the open and the checks; open the path again.
+            if let Some(file) = Self::checked_lock_file(Self::open_lock_file(path)?)? {
+                before_lock();
+                Self::lock(&file, deadline)?;
+                if at_path(&file, path) {
+                    return Ok(Self { _file: file });
+                }
+                // Unlinked or replaced while this start waited: drop that file (and its
+                // lock), then lock the file at the path.
+            }
+            reopens += 1;
+            reopen_pause(reopens, deadline)?;
+        }
+    }
+
+    fn open_lock_file(path: &Path) -> std::io::Result<std::fs::File> {
         let mut options = std::fs::OpenOptions::new();
         options.create(true);
         #[cfg(windows)]
@@ -5487,7 +5672,13 @@ impl SocketStartLock {
             use std::os::unix::fs::OpenOptionsExt as _;
             options.custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK).mode(0o600);
         }
-        let file = options.open(&path)?;
+        options.open(path)
+    }
+
+    /// Checks an opened lock file: a private regular file of this user with one link.
+    /// `Ok(None)` when it has no link: [`remove_socket_start_lock`] unlinked it after the
+    /// open, so the caller opens the path again.
+    fn checked_lock_file(file: std::fs::File) -> std::io::Result<Option<std::fs::File>> {
         #[cfg(unix)]
         {
             use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
@@ -5497,6 +5688,9 @@ impl SocketStartLock {
                     std::io::ErrorKind::PermissionDenied,
                     "session-server start lock is not a regular file",
                 ));
+            }
+            if metadata.nlink() == 0 {
+                return Ok(None);
             }
             if metadata.nlink() != 1 {
                 return Err(std::io::Error::new(
@@ -5521,9 +5715,13 @@ impl SocketStartLock {
                 ));
             }
         }
+        Ok(Some(file))
+    }
+
+    fn lock(file: &std::fs::File, deadline: Instant) -> std::io::Result<()> {
         loop {
-            match fs4::FileExt::try_lock(&file) {
-                Ok(()) => return Ok(Self { _file: file }),
+            match fs4::FileExt::try_lock(file) {
+                Ok(()) => return Ok(()),
                 Err(fs4::TryLockError::WouldBlock) => {}
                 Err(fs4::TryLockError::Error(error)) => return Err(error),
             }
@@ -5536,6 +5734,68 @@ impl SocketStartLock {
             }
         }
     }
+}
+
+/// The pause before the `reopens`-th open of a replaced lock file. One unlink is the
+/// normal case, so the first reopen is at once; later ones wait the retry interval, so a
+/// path that keeps changing (or a file system whose fstat and lstat disagree) cannot spin
+/// until `deadline`. A timeout error when `deadline` passed.
+fn reopen_pause(reopens: u32, deadline: Instant) -> std::io::Result<()> {
+    if reopens <= 1 {
+        return if Instant::now() >= deadline { Err(socket_start_lock_timeout()) } else { Ok(()) };
+    }
+    let delay = socket_start_lock_retry_delay(Instant::now(), deadline)
+        .ok_or_else(socket_start_lock_timeout)?;
+    std::thread::sleep(delay);
+    Ok(())
+}
+
+/// The start lock file of `socket`: `<socket>.spawn-lock` beside it.
+pub fn socket_start_lock_path(socket: &Path) -> PathBuf {
+    let mut name = socket.file_name().unwrap_or_default().to_os_string();
+    name.push(".spawn-lock");
+    socket.with_file_name(name)
+}
+
+/// Whether `file` is still the file at `path` (same device and inode).
+#[cfg(unix)]
+fn still_at_path(file: &std::fs::File, path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    match (file.metadata(), std::fs::symlink_metadata(path)) {
+        (Ok(open), Ok(linked)) => open.dev() == linked.dev() && open.ino() == linked.ino(),
+        _ => false,
+    }
+}
+
+/// Windows cannot unlink an open file, so the open lock file is the one at the path.
+#[cfg(not(unix))]
+fn still_at_path(_file: &std::fs::File, _path: &Path) -> bool {
+    true
+}
+
+/// Removes the start lock file of `socket` after its owner stopped (`server stop`), so a
+/// stopped session leaves no `.spawn-lock` behind. It takes the lock first (waiting at most
+/// until `deadline` for a starter that holds it) and unlinks the file while it holds it; a
+/// starter that waits on the unlinked file opens the path again ([`SocketStartLock`]).
+/// `Ok(false)` when there was no lock file. A running owner does not hold the lock (only a
+/// bind does), so call it once the owner of `socket` closed its socket.
+/// Windows cannot unlink an open file, so the lock file stays there (`Ok(false)`).
+#[cfg(unix)]
+pub fn remove_socket_start_lock(socket: &Path, deadline: Instant) -> std::io::Result<bool> {
+    let path = socket_start_lock_path(socket);
+    if std::fs::symlink_metadata(&path).is_err() {
+        return Ok(false);
+    }
+    let lock = SocketStartLock::acquire(socket, deadline)?;
+    let removed = std::fs::remove_file(&path).map(|()| true);
+    drop(lock);
+    removed
+}
+
+/// See the unix [`remove_socket_start_lock`]: Windows keeps the file.
+#[cfg(not(unix))]
+pub fn remove_socket_start_lock(_socket: &Path, _deadline: Instant) -> std::io::Result<bool> {
+    Ok(false)
 }
 
 /// How long a server start may wait for a concurrent starter of the same
@@ -5578,8 +5838,27 @@ pub fn serve_paused(mux: Arc<Mux>, path: Option<PathBuf>) -> anyhow::Result<Pend
     let server_mux = mux.clone();
 
     let server = std::thread::Builder::new().name("mux-server".into()).spawn(move || {
+        // Resource exhaustion (EMFILE, ENFILE, ENOBUFS) persists across
+        // accepts, and an immediate retry ran this thread at 100% CPU until
+        // descriptors freed up. Space those retries; per-connection errors
+        // need none because the next accept blocks.
+        let mut backoff = crate::backoff::Backoff::new(ACCEPT_RETRY_INITIAL, ACCEPT_RETRY_MAX);
         loop {
-            let Ok(stream) = listener.accept() else { continue };
+            let stream = match listener.accept() {
+                Ok(stream) => {
+                    backoff.reset();
+                    stream
+                }
+                Err(error) => {
+                    if server_shutdown.load(Ordering::Acquire) {
+                        break;
+                    }
+                    if crate::backoff::accept_error_needs_backoff(&error) {
+                        backoff.sleep();
+                    }
+                    continue;
+                }
+            };
             if server_shutdown.load(Ordering::Acquire) {
                 break;
             }
@@ -5664,16 +5943,21 @@ pub fn serve_websocket(
     let thread_connections = connections.clone();
     let render_service = Arc::new(RenderService::new());
     let thread = std::thread::Builder::new().name("mux-ws-server".into()).spawn(move || {
+        let mut backoff = crate::backoff::Backoff::new(ACCEPT_RETRY_INITIAL, ACCEPT_RETRY_MAX);
         while !thread_shutdown.load(Ordering::Acquire) {
             let (stream, peer) = match listener.accept() {
-                Ok(connection) => connection,
-                Err(_) => {
+                Ok(connection) => {
+                    backoff.reset();
+                    connection
+                }
+                Err(error) => {
                     if thread_shutdown.load(Ordering::Acquire) {
                         break;
                     }
                     // Accept errors can persist (for example, after resource exhaustion).
-                    // A short backoff prevents a hot retry loop while still recovering promptly.
-                    std::thread::sleep(STREAM_DISCONNECT_POLL);
+                    if crate::backoff::accept_error_needs_backoff(&error) {
+                        backoff.sleep();
+                    }
                     continue;
                 }
             };
@@ -6108,17 +6392,39 @@ fn complete_daemon_shutdown_after_ack(
     requester_notice_sent
 }
 
+/// Detaches `owner`'s own view of `placement` and tells it with
+/// `detached {scope:"view"}`; its connection and relay sub-views stay.
+fn detach_own_view(mux: &Mux, owner: u64, placement: SurfaceId, by: TerminalDetachActor) {
+    mux.detach_terminal_own_view(placement, owner);
+    let notice = DetachNotice { reason: detach_reason::DISCONNECTED_BY, by: Some(by) };
+    let mut event = detached_event_json(placement, &notice, None);
+    event["scope"] = json!("view");
+    mux.control_clients.send_surface_event(owner, placement, None, &event);
+}
+
 /// Disconnects one shared-sizing participant on behalf of `requester` (the
 /// in-process frontend's `detach-client {client: <participant>}`): a relay
-/// sub-view leaves alone and its relay forwards the notice; any other
-/// participant's whole client is kicked with `disconnected-by`.
+/// sub-view leaves alone and its relay forwards the notice; the own view of
+/// a client with [`SIZING_VIEW_DETACH_CAPABILITY`] leaves alone and that
+/// client stays; any other participant's whole client is kicked with
+/// `disconnected-by`.
 pub fn detach_size_participant(
     mux: &Arc<Mux>,
     requester: u64,
     participant: &str,
+    surface: Option<SurfaceId>,
 ) -> anyhow::Result<()> {
     let by = detach_actor(mux, requester, None);
-    let Some((client, placement, view)) = mux.terminal_participant_member(participant) else {
+    let target = DetachClientTarget::Participant(participant.to_string());
+    if let Some((owner, placement)) = own_view_detach_target(mux, &target, surface) {
+        detach_own_view(mux, owner, placement, by);
+        return Ok(());
+    }
+    let member = match surface {
+        Some(surface) => mux.terminal_participant_member_on(surface, participant),
+        None => mux.terminal_participant_member(participant),
+    };
+    let Some((client, placement, view)) = member else {
         anyhow::bail!("unknown participant {participant}");
     };
     if let Some(view) = view {
@@ -6861,7 +7167,7 @@ fn run_terminal_resource_wait(
 ) -> Result<Option<Value>, ResourceError> {
     let (_, surface) = resource_terminal_surface(mux, &request.selectors)?;
     let pattern = request.fields["pattern"].as_str().expect("catalog validates wait pattern");
-    let regex = Regex::new(pattern).map_err(|_| {
+    let regex = crate::wait_pattern::compile(pattern).map_err(|_| {
         ResourceError::validation_invalid(
             None,
             "terminal wait pattern is not a valid regular expression",
@@ -6878,12 +7184,10 @@ fn run_terminal_resource_wait(
             })
         })
         .transpose()?;
-    let check = || -> Result<String, ResourceError> {
-        surface
-            .try_with_terminal(|terminal| terminal.viewport_text())
-            .map_err(resource_wait_runtime_error)?
-            .map_err(resource_wait_runtime_error)
-    };
+    // `new` (`terminal-wait-new-v1`): only text printed below the cursor's
+    // line as the wait starts can match, never a typed command's echo.
+    let wait_text = crate::resource_router::WaitText::start(&surface, &request.fields)?;
+    let check = || wait_text.read();
     loop {
         if resource_wait_stopped(canceled, writer) {
             return Ok(None);
@@ -8000,6 +8304,19 @@ fn send_resource_uncursored_stream_item(
         .is_ok()
 }
 
+/// One interrupt for a resource attach loop: its connection writer, its
+/// outbound stream (closed with `canceled`) and its attach lifecycle.
+fn resource_attach_interrupt(
+    writer: &MessageWriter,
+    start: &ResourceSurfaceAttachStart,
+) -> Arc<StreamInterrupt> {
+    let interrupt = StreamInterrupt::new();
+    writer.register_interrupt(&interrupt);
+    start.outbound.register_interrupt(&interrupt);
+    start.lifecycle.register_interrupt(&interrupt);
+    interrupt
+}
+
 fn finish_resource_surface_attach(
     mux: &Mux,
     client: u64,
@@ -8059,12 +8376,14 @@ fn start_terminal_resource_attach(
             sequence = sequence.saturating_add(1);
             let mut render_state =
                 RenderClientState::new(worker_writer.render_service.clone(), &start.attach.initial);
+            let interrupt = resource_attach_interrupt(&worker_writer, &start.common);
+            start.attach.stream.wake_on(&interrupt);
             while worker_writer.is_open()
                 && start.common.outbound.is_open()
                 && !start.common.canceled.load(Ordering::Acquire)
                 && !start.common.lifecycle.is_canceled()
             {
-                let item = match start.attach.stream.recv_timeout(STREAM_DISCONNECT_POLL) {
+                let item = match start.attach.stream.recv_until_interrupted(&interrupt) {
                     Ok(RenderAttachFrame::Frame(frame)) => {
                         terminal_resource_patch(&start.terminal_id, &mut render_state, &frame)
                     }
@@ -8293,12 +8612,14 @@ fn start_browser_resource_attach(
                 }
                 sequence = sequence.saturating_add(1);
             }
+            let interrupt = resource_attach_interrupt(&worker_writer, &start.common);
+            start.frames.notify.wake_on(&interrupt);
             while worker_writer.is_open()
                 && start.common.outbound.is_open()
                 && !start.common.canceled.load(Ordering::Acquire)
                 && !start.common.lifecycle.is_canceled()
             {
-                match start.frames.notify.recv_timeout(STREAM_DISCONNECT_POLL) {
+                match start.frames.notify.recv_until_interrupted(&interrupt) {
                     Ok(()) => {}
                     Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
                     Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
@@ -8450,11 +8771,16 @@ fn start_sidebar_resource_attach(
             }
             sequence = sequence.saturating_add(1);
             let mut render_state = SidebarRenderClientState::new(&start.attachment.initial);
+            // `canceled` is only set together with closing `outbound`.
+            let interrupt = StreamInterrupt::new();
+            worker_writer.register_interrupt(&interrupt);
+            start.outbound.register_interrupt(&interrupt);
+            start.attachment.stream.wake_on(&interrupt);
             while worker_writer.is_open()
                 && start.outbound.is_open()
                 && !start.canceled.load(Ordering::Acquire)
             {
-                let item = match start.attachment.stream.recv_timeout(STREAM_DISCONNECT_POLL) {
+                let item = match start.attachment.stream.recv_until_interrupted(&interrupt) {
                     Ok(RenderAttachFrame::Frame(frame)) => {
                         render_state.patch(&start.attachment.sidebar_view_id, &frame)
                     }
@@ -8773,11 +9099,22 @@ fn run_session_event_stream(
         stream.next_sequence = stream.next_sequence.saturating_add(1);
     }
 
+    // `canceled` is only set together with closing `outbound`, but the
+    // outbound can also close alone (a victim of a full connection queue):
+    // the loops check all three, or a fired interrupt would spin. The stream
+    // used to wake every second to re-check them.
+    let interrupt = StreamInterrupt::new();
+    writer.register_interrupt(&interrupt);
+    stream.outbound.register_interrupt(&interrupt);
+    mux.wake_journal_waiters_on(&interrupt);
     'stream: loop {
-        if stream.canceled.load(Ordering::Acquire) || !writer.is_open() {
+        if stream.canceled.load(Ordering::Acquire)
+            || !writer.is_open()
+            || !stream.outbound.is_open()
+        {
             break;
         }
-        let epoch = mux.wait_for_resource_event(stream.epoch, Duration::from_secs(1));
+        let epoch = mux.wait_for_journal_event_until_interrupted(stream.epoch, &interrupt);
         if epoch == stream.epoch {
             continue;
         }
@@ -9332,6 +9669,11 @@ fn run_session_journal_stream(
     writer: &MessageWriter,
     mut stream: SessionJournalStreamStart,
 ) {
+    // `canceled` is only set together with closing `outbound`.
+    let interrupt = StreamInterrupt::new();
+    writer.register_interrupt(&interrupt);
+    stream.outbound.register_interrupt(&interrupt);
+    mux.wake_journal_waiters_on(&interrupt);
     'stream: loop {
         if stream.canceled.load(Ordering::Acquire) || !writer.is_open() {
             break;
@@ -9495,13 +9837,16 @@ fn run_session_journal_stream(
             }
         }
         loop {
-            if stream.canceled.load(Ordering::Acquire) || !writer.is_open() {
+            if stream.canceled.load(Ordering::Acquire)
+                || !writer.is_open()
+                || !stream.outbound.is_open()
+            {
                 break 'stream;
             }
             let epoch = if stream.shared_fanout && stream.reader.is_none() {
-                mux.wait_for_shared_journal(stream.epoch, Duration::from_secs(1))
+                mux.wait_for_shared_journal_until_interrupted(stream.epoch, &interrupt)
             } else {
-                mux.wait_for_journal_event(stream.epoch, Duration::from_secs(1))
+                mux.wait_for_journal_event_until_interrupted(stream.epoch, &interrupt)
             };
             if epoch != stream.epoch {
                 stream.epoch = epoch;
@@ -9675,7 +10020,7 @@ fn handle_request_with_cancellation(
     client: u64,
     request: Request,
     writer: &MessageWriter,
-    cancellation: Option<&AtomicBool>,
+    cancellation: Option<&ConnectionCancellation>,
 ) -> bool {
     let Request { id, cmd } = request;
     if let Command::UrlOpen { terminal_id, url } = cmd {
@@ -9694,7 +10039,10 @@ fn handle_request_with_cancellation(
     }
 
     let detach_self = match &cmd {
-        Command::DetachClient { client: target, by } if target.whole_client() == Some(client) => {
+        Command::DetachClient { client: target, by, surface }
+            if target.whole_client() == Some(client)
+                && own_view_detach_target(mux, target, *surface).is_none() =>
+        {
             Some(detach_actor(mux, client, by.clone()))
         }
         _ => None,
@@ -10788,10 +11136,14 @@ fn parse_notification_level(level: &str) -> anyhow::Result<NotificationLevel> {
     }
 }
 
+/// A roster state word. The older CLI words are aliases: `busy` is
+/// `working`, `waiting-for-input` is `blocked` and `ended` is `done` (the
+/// roster's word for an ended session).
 fn parse_agent_state(state: &str) -> anyhow::Result<AgentState> {
     match state {
-        "working" => Ok(AgentState::Working),
-        "blocked" => Ok(AgentState::Blocked),
+        "working" | "busy" => Ok(AgentState::Working),
+        "blocked" | "waiting-for-input" => Ok(AgentState::Blocked),
+        "ended" => Ok(AgentState::Done),
         "idle" => Ok(AgentState::Idle),
         "done" => Ok(AgentState::Done),
         "unknown" => Ok(AgentState::Unknown),
@@ -10807,10 +11159,15 @@ fn parse_agent_source(source: &str) -> anyhow::Result<AgentSource> {
     }
 }
 
-fn agent_json(record: &AgentRecord) -> Value {
+/// One `list-agents` row. `state` is the roster state (`done` there is an
+/// ended session); `status` is what the person sees (`working`, `blocked`,
+/// `done` for a finished turn not yet seen, `idle`, `unknown`), `null` for an
+/// ended session.
+fn agent_json(record: &AgentRecord, status: Option<crate::AgentStatus>) -> Value {
     json!({
         "surface": record.surface,
         "state": record.state.as_str(),
+        "status": status.map(crate::AgentStatus::as_str),
         "source": record.source.as_str(),
         "session": record.session,
         "agent": record.agent,
@@ -11439,8 +11796,13 @@ fn spawn_attach_notification_stream(
     std::thread::Builder::new()
         .name("mux-attach-notifications".into())
         .spawn(move || {
+            let interrupt = StreamInterrupt::new();
+            writer.register_interrupt(&interrupt);
+            outbound_stream.register_interrupt(&interrupt);
+            lifecycle.register_interrupt(&interrupt);
+            events.wake_on(&interrupt);
             while writer.is_open() && outbound_stream.is_open() && !lifecycle.is_canceled() {
-                let event = match events.recv_timeout(STREAM_DISCONNECT_POLL) {
+                let event = match events.recv_until_interrupted(&interrupt) {
                     Ok(event) => event,
                     Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
                     Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
@@ -11831,6 +12193,7 @@ fn terminal_renderer_grant_json(
         "token": grant.token,
         "rights": grant.rights.bits(),
         "protocol_version": grant.protocol_version,
+        "supports_viewer_size_priority": grant.supports_viewer_size_priority,
         "ttl_ms": ttl_ms,
     })
 }
@@ -11840,7 +12203,7 @@ fn handle_command_with_cancellation(
     client: u64,
     cmd: Command,
     writer: &MessageWriter,
-    cancellation: Option<&AtomicBool>,
+    cancellation: Option<&ConnectionCancellation>,
 ) -> anyhow::Result<Value> {
     match cmd {
         Command::UrlOpenSubscribe { terminal_ids } => {
@@ -11892,7 +12255,7 @@ fn handle_command_with_cancellation(
                 "build_commit": stamped_build_commit(),
                 "ghostty_commit": stamped_ghostty_commit(),
                 "protocol": PROTOCOL_VERSION,
-                "capabilities": advertised_capabilities(cfg!(unix)),
+                "capabilities": identify_capabilities(mux),
                 "session": mux.session,
                 "pid": std::process::id(),
                 "registry_id": registry_id,
@@ -11929,8 +12292,10 @@ fn handle_command_with_cancellation(
             display_name,
             device_kind,
             device_name,
+            device_id,
         } => {
-            let identity = ClientIdentityWire { user_id, display_name, device_kind, device_name };
+            let identity =
+                ClientIdentityWire { user_id, display_name, device_kind, device_name, device_id };
             let identity_changed = !identity.is_empty();
             let (name, kind) = mux.control_clients.set_info(client, name, kind, capabilities)?;
             if identity_changed {
@@ -12063,11 +12428,19 @@ fn handle_command_with_cancellation(
             }
             Ok(json!({}))
         }
-        Command::DetachClient { client: target, by } => {
+        Command::DetachClient { client: target, by, surface } => {
             let by = detach_actor(mux, client, by);
+            if let Some((owner, placement)) = own_view_detach_target(mux, &target, surface) {
+                // The view leaves; the connection, its stream and its relay
+                // sub-views stay (docs/shared-terminal-sizing.md).
+                detach_own_view(mux, owner, placement, by);
+                return Ok(json!({"scope": "view"}));
+            }
             if let DetachClientTarget::Participant(participant) = &target
-                && let Some((relay, placement, Some(view))) =
-                    mux.terminal_participant_member(participant)
+                && let Some((relay, placement, Some(view))) = match surface {
+                    Some(surface) => mux.terminal_participant_member_on(surface, participant),
+                    None => mux.terminal_participant_member(participant),
+                }
             {
                 // A relay sub-view leaves alone; its relay stays attached and
                 // forwards the notice to that leaf only.
@@ -12167,6 +12540,14 @@ fn handle_command_with_cancellation(
                 .note_terminal_activity(surface, client, view.as_deref())
                 .ok_or_else(|| anyhow::anyhow!("unknown participant {participant}"))?;
             Ok(json!({"participant": participant, "changed": changed}))
+        }
+        Command::ReattachView { surface, counts } => {
+            get_surface(mux, surface)?;
+            let participant = mux.reattach_terminal_own_view(surface, client, counts)?;
+            let state = mux
+                .terminal_size_state(surface)
+                .ok_or_else(|| anyhow::anyhow!("surface {surface} is not a terminal"))?;
+            Ok(json!({"participant": participant, "state": state}))
         }
         Command::GetSizeState { surface } => {
             get_surface(mux, surface)?;
@@ -12326,13 +12707,14 @@ fn handle_command_with_cancellation(
             Ok(sidebar_plugin_status_json(mux.ensure_sidebar_plugin(cols, rows, relaunch)))
         }
         Command::WaitFor { surface, pattern, timeout_ms } => {
-            let cancelled = || cancellation.is_some_and(|flag| flag.load(Ordering::Acquire));
+            let cancelled = || cancellation.is_some_and(ConnectionCancellation::is_cancelled);
             if cancelled() {
                 anyhow::bail!("connection closed while waiting for pattern");
             }
             let surface = get_surface(mux, surface)?;
             require_pty(&surface)?;
-            let regex = Regex::new(&pattern).map_err(|err| anyhow::anyhow!("bad regex: {err}"))?;
+            let regex = crate::wait_pattern::compile(&pattern)
+                .map_err(|err| anyhow::anyhow!("bad regex: {err}"))?;
             let start = Instant::now();
             let check = || -> anyhow::Result<Option<String>> {
                 let text = surface.try_with_terminal(|t| t.viewport_text())??;
@@ -12350,6 +12732,13 @@ fn handle_command_with_cancellation(
             }
             let deadline = start + Duration::from_millis(timeout_ms);
             let attach = surface.attach_stream()?;
+            // The wait ends on output, the deadline, or the connection
+            // closing; it used to wake every 100 ms to check the last.
+            let interrupt = StreamInterrupt::new();
+            if let Some(cancellation) = cancellation {
+                cancellation.register_interrupt(&interrupt);
+            }
+            attach.stream.wake_on(&interrupt);
             if let Some(text) = check()? {
                 return Ok(json!({
                     "matched": true,
@@ -12365,8 +12754,7 @@ fn handle_command_with_cancellation(
                 if now >= deadline {
                     anyhow::bail!("timeout waiting for pattern");
                 }
-                let remaining = deadline.saturating_duration_since(now);
-                match attach.stream.recv_timeout(remaining.min(STREAM_DISCONNECT_POLL)) {
+                match attach.stream.recv_interruptible(&interrupt, Some(deadline)) {
                     Ok(_) => {
                         if let Some(text) = check()? {
                             return Ok(json!({
@@ -12490,8 +12878,17 @@ fn handle_command_with_cancellation(
                 Some(state) => Some(parse_agent_state(&state)?),
                 None => None,
             };
-            let agents = mux.list_agents(surface, state).iter().map(agent_json).collect::<Vec<_>>();
+            let agents = mux
+                .list_agents(surface, state)
+                .iter()
+                .map(|record| agent_json(record, mux.agent_status(record)))
+                .collect::<Vec<_>>();
             Ok(json!({ "agents": agents }))
+        }
+        Command::AckTabNotifications { surface } => {
+            get_surface(mux, surface)?;
+            let cleared = mux.clear_surface_notification(surface);
+            Ok(json!({ "surface": surface, "cleared": cleared }))
         }
         Command::ReportAgent { surface, state, source, session } => {
             get_surface(mux, surface)?;
@@ -13552,8 +13949,12 @@ fn handle_command_with_cancellation(
                         break;
                     }
                 }
+                let interrupt = StreamInterrupt::new();
+                writer.register_interrupt(&interrupt);
+                outbound_stream.register_interrupt(&interrupt);
+                events.wake_on(&interrupt);
                 while writer.is_open() && outbound_stream.is_open() {
-                    let event = match events.recv_timeout(STREAM_DISCONNECT_POLL) {
+                    let event = match events.recv_until_interrupted(&interrupt) {
                         Ok(event) => event,
                         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
                         Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
@@ -13732,30 +14133,35 @@ fn handle_command_with_cancellation(
                         }
                         let mut state =
                             RenderClientState::new(writer.render_service.clone(), &attach.initial);
+                        let interrupt = StreamInterrupt::new();
+                        writer.register_interrupt(&interrupt);
+                        outbound_stream.register_interrupt(&interrupt);
+                        lifecycle.register_interrupt(&interrupt);
+                        attach.stream.wake_on(&interrupt);
                         while writer.is_open()
                             && outbound_stream.is_open()
                             && !lifecycle.is_canceled()
                         {
-                            let send_result =
-                                match attach.stream.recv_timeout(STREAM_DISCONNECT_POLL) {
-                                    Ok(RenderAttachFrame::Frame(frame)) => {
-                                        let message = state.delta_message(surface_id, &frame);
-                                        writer.send_stream_backpressured(&message, &outbound_stream)
-                                    }
-                                    Ok(RenderAttachFrame::ScrollChanged { offset, at_bottom }) => {
-                                        writer.send_stream_backpressured(
-                                            &json!({
-                                                "event": "scroll-changed",
-                                                "surface": surface_id,
-                                                "offset": offset,
-                                                "at_bottom": at_bottom,
-                                            }),
-                                            &outbound_stream,
-                                        )
-                                    }
-                                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
-                                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
-                                };
+                            let send_result = match attach.stream.recv_until_interrupted(&interrupt)
+                            {
+                                Ok(RenderAttachFrame::Frame(frame)) => {
+                                    let message = state.delta_message(surface_id, &frame);
+                                    writer.send_stream_backpressured(&message, &outbound_stream)
+                                }
+                                Ok(RenderAttachFrame::ScrollChanged { offset, at_bottom }) => {
+                                    writer.send_stream_backpressured(
+                                        &json!({
+                                            "event": "scroll-changed",
+                                            "surface": surface_id,
+                                            "offset": offset,
+                                            "at_bottom": at_bottom,
+                                        }),
+                                        &outbound_stream,
+                                    )
+                                }
+                                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                            };
                             if let Err(error) = send_result {
                                 handle_attach_send_error(&lifecycle, &error);
                                 break;
@@ -13887,11 +14293,16 @@ fn handle_command_with_cancellation(
                         if worker_committed.recv().is_err() {
                             return;
                         }
+                        let interrupt = StreamInterrupt::new();
+                        writer.register_interrupt(&interrupt);
+                        outbound_stream.register_interrupt(&interrupt);
+                        lifecycle.register_interrupt(&interrupt);
+                        frames.notify.wake_on(&interrupt);
                         while writer.is_open()
                             && outbound_stream.is_open()
                             && !lifecycle.is_canceled()
                         {
-                            match frames.notify.recv_timeout(STREAM_DISCONNECT_POLL) {
+                            match frames.notify.recv_until_interrupted(&interrupt) {
                                 Ok(()) => {}
                                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
                                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
@@ -14026,11 +14437,16 @@ fn handle_command_with_cancellation(
                     if worker_committed.recv().is_err() {
                         return;
                     }
+                    let interrupt = StreamInterrupt::new();
+                    writer.register_interrupt(&interrupt);
+                    outbound_stream.register_interrupt(&interrupt);
+                    attach.lifecycle.register_interrupt(&interrupt);
+                    attach.stream.wake_on(&interrupt);
                     while writer.is_open()
                         && outbound_stream.is_open()
                         && !attach.lifecycle.is_canceled()
                     {
-                        let frame = match attach.stream.recv_timeout(STREAM_DISCONNECT_POLL) {
+                        let frame = match attach.stream.recv_interruptible(&interrupt, None) {
                             Ok(frame) => frame,
                             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
                             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
@@ -14251,6 +14667,24 @@ fn subscription_overflow_json() -> Value {
     })
 }
 
+#[cfg(test)]
+impl ClientRegistry {
+    /// Tests outside `server`: a new local client with an attach stream on
+    /// `surface`. Returns the client id.
+    pub(crate) fn attach_test_stream(&self, surface: SurfaceId) -> u64 {
+        let writer = MessageWriter::new(QueuedSink {
+            outbound: Arc::new(BoundedOutbound::default()),
+            control: None,
+        });
+        let client = self.register(ClientTransport::Unix, writer.clone());
+        let stream = writer
+            .start_stream(&attach_overflow_json(surface))
+            .expect("start the test attach stream");
+        self.attach_surface(client, surface, stream).expect("attach the test stream");
+        client
+    }
+}
+
 fn attach_overflow_json(surface: SurfaceId) -> Value {
     json!({
         "event": "overflow",
@@ -14373,6 +14807,105 @@ mod tests {
             ),
             None
         );
+    }
+
+    /// W3-H: `server stop` removes the start lock. A removal leaves no file,
+    /// and a second one finds none.
+    #[cfg(unix)]
+    #[test]
+    fn w3h_socket_start_lock_removal_unlinks_the_lock_file() {
+        let dir = TestSocketDir::create("start-lock-remove");
+        let socket = dir.path().join("mux.sock");
+        let lock = dir.path().join("mux.sock.spawn-lock");
+        drop(SocketStartLock::acquire(&socket, Instant::now()).unwrap());
+        assert!(lock.is_file());
+
+        let deadline = Instant::now() + Duration::from_secs(1);
+        assert!(remove_socket_start_lock(&socket, deadline).unwrap());
+        assert!(!lock.exists());
+        assert!(!remove_socket_start_lock(&socket, deadline).unwrap());
+        // The next start makes a new lock file.
+        drop(SocketStartLock::acquire(&socket, Instant::now()).unwrap());
+        assert!(lock.is_file());
+    }
+
+    /// A starter that waited on a lock file that was unlinked meanwhile does
+    /// not take the unlinked file's lock: it locks the file now at the path,
+    /// so it still waits for the starter that holds that one. The race
+    /// happens at a known step (before the waiter's first lock), not after a
+    /// sleep.
+    #[cfg(unix)]
+    #[test]
+    fn w3h_socket_start_lock_waiter_follows_an_unlinked_lock_file() {
+        let dir = TestSocketDir::create("start-lock-unlinked");
+        let socket = dir.path().join("mux.sock");
+        let lock = dir.path().join("mux.sock.spawn-lock");
+        let mut first = Some(SocketStartLock::acquire(&socket, Instant::now()).unwrap());
+        let mut newer = None;
+        let mut opens = 0;
+        let mut race = || {
+            opens += 1;
+            if opens == 1 {
+                // The waiter opened and checked the first file; a stop unlinks
+                // it, a newer start locks a new file, and the first starter ends.
+                std::fs::remove_file(&lock).unwrap();
+                newer = Some(SocketStartLock::acquire(&socket, Instant::now()).unwrap());
+                first = None;
+            }
+        };
+        let outcome = SocketStartLock::acquire_with(
+            &lock,
+            Instant::now() + Duration::from_millis(300),
+            &mut race,
+            &still_at_path,
+        );
+        let error = outcome.map(drop).expect_err("the waiter must wait for the newer starter");
+        assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+        assert!(first.is_none() && newer.is_some());
+        drop(newer);
+        SocketStartLock::acquire(&socket, Instant::now()).map(drop).unwrap();
+    }
+
+    /// W3-H review: a lock file that is unlinked between the open and its
+    /// checks (no link left) is a replaced file, not a refused one: the check
+    /// asks for a new open instead of an "unexpected hard links" error.
+    #[cfg(unix)]
+    #[test]
+    fn w3h_socket_start_lock_check_asks_for_a_new_open_of_an_unlinked_file() {
+        let dir = TestSocketDir::create("start-lock-nlink-zero");
+        let lock = dir.path().join("mux.sock.spawn-lock");
+        drop(
+            SocketStartLock::acquire_with(&lock, Instant::now(), &mut || {}, &still_at_path)
+                .unwrap(),
+        );
+        let opened = std::fs::OpenOptions::new().append(true).open(&lock).unwrap();
+        std::fs::remove_file(&lock).unwrap();
+        let checked = SocketStartLock::checked_lock_file(opened);
+        assert!(matches!(checked, Ok(None)), "an unlinked file was refused: {:?}", checked.err());
+    }
+
+    /// W3-H review: when the locked file is never the one at the path, the
+    /// start opens it again only after a pause, so it does not spin until its
+    /// deadline.
+    #[cfg(unix)]
+    #[test]
+    fn w3h_socket_start_lock_pauses_between_reopens_of_a_changing_path() {
+        let dir = TestSocketDir::create("start-lock-backoff");
+        let lock = dir.path().join("mux.sock.spawn-lock");
+        let checks = std::cell::Cell::new(0_u32);
+        let outcome = SocketStartLock::acquire_with(
+            &lock,
+            Instant::now() + Duration::from_millis(200),
+            &mut || {},
+            &|_, _| {
+                checks.set(checks.get() + 1);
+                false
+            },
+        );
+        let error = outcome.map(drop).expect_err("a path that keeps changing must time out");
+        assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+        // 200 ms at one reopen per 25 ms, plus the first reopen at once.
+        assert!(checks.get() <= 12, "{} reopens in 200 ms", checks.get());
     }
 
     #[test]
@@ -14685,6 +15218,44 @@ mod tests {
 
     fn test_mux() -> Arc<Mux> {
         Mux::new_for_test("test", SurfaceOptions::default())
+    }
+
+    /// A client decides from `identify` whether a closed tab's terminal ends
+    /// after the reap grace: the capability is listed only while the reaper runs.
+    #[test]
+    fn terminal_reap_identify_advertises_the_reaper_only_while_it_runs() {
+        let mux = test_mux();
+        assert!(!identify_capabilities(&mux).contains(&TERMINAL_REAPER_ACTIVE_CAPABILITY));
+        let reaper = crate::start_terminal_reaper(&mux).unwrap();
+        assert!(
+            identify_capabilities(&mux).contains(&TERMINAL_REAPER_ACTIVE_CAPABILITY),
+            "identify does not advertise the running terminal reaper"
+        );
+        reaper.stop();
+        assert!(!identify_capabilities(&mux).contains(&TERMINAL_REAPER_ACTIVE_CAPABILITY));
+    }
+
+    /// The socket answers `identify` as soon as it is bound, and the owner
+    /// started its reaper only later: a client that identified in between
+    /// saw an owner without a reaper (restart_host_leak.rs:87 on macOS,
+    /// main #39586). A reaper held from before the bind lists the capability
+    /// from the start; a stopped reaper ends it.
+    #[test]
+    fn terminal_reap_identify_lists_a_held_reaper_before_it_is_released() {
+        let mux = test_mux();
+        let held = crate::prepare_terminal_reaper(&mux).unwrap();
+        assert!(
+            identify_capabilities(&mux).contains(&TERMINAL_REAPER_ACTIVE_CAPABILITY),
+            "an owner that starts its reaper once bound answered identify without \
+             terminal-reaper-active-v1 before the reaper thread ran"
+        );
+        let reaper = held.release();
+        assert!(identify_capabilities(&mux).contains(&TERMINAL_REAPER_ACTIVE_CAPABILITY));
+        reaper.stop();
+        assert!(
+            !identify_capabilities(&mux).contains(&TERMINAL_REAPER_ACTIVE_CAPABILITY),
+            "a stopped reaper is still advertised"
+        );
     }
 
     fn sizing_browser(mux: &Arc<Mux>, size: (u16, u16)) -> Arc<crate::Surface> {
@@ -15903,6 +16474,124 @@ mod tests {
         assert_eq!(response["id"], "coalesced-wait");
         assert_eq!(response["ok"], true, "{response}");
         assert_eq!(response["result"]["matched"], true, "{response}");
+        disconnect_client(&mux, client, false);
+    }
+
+    /// `screen wait --pattern '^READY$'` (bench round 3, T2): a wait pattern
+    /// is matched line by line, so `^` and `$` anchor at each line without
+    /// `(?m)`; `(?-m)` still asks for the whole text.
+    #[test]
+    fn w4j_connection_terminal_wait_pattern_anchors_match_at_each_line() {
+        let mux = test_mux();
+        let (writer, outbound) = captured_writer();
+        let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+        let scheduler =
+            Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
+        let create = resource_request(
+            "create-for-line-wait",
+            "workspace.create",
+            json!({"machine":"current", "session":"current", "initial_content":"terminal"}),
+            Some("create-for-line-wait"),
+        );
+        assert!(handle_connection_message(&mux, client, &create, &writer, &scheduler));
+        let created = pop_json(&outbound);
+        let terminal_id =
+            TerminalPublicId::parse(created["result"]["value"]["terminal_id"].as_str().unwrap())
+                .unwrap();
+        let surface = mux
+            .resource_surface_for_terminal(&terminal_id)
+            .and_then(|surface| mux.surface(surface))
+            .expect("created terminal surface");
+        surface.apply_stream_output_for_test(b"step 1\r\nREADY\r\nstep 3\r\n$ ").unwrap();
+        let wait = |id: &str, pattern: &str| {
+            resource_request(
+                id,
+                "terminal.wait",
+                json!({
+                    "machine":"current",
+                    "session":"current",
+                    "terminal":terminal_id,
+                    "pattern":pattern,
+                    "timeout_ms":"300",
+                }),
+                None,
+            )
+        };
+        assert!(handle_connection_message(
+            &mux,
+            client,
+            &wait("line-wait", "^READY$"),
+            &writer,
+            &scheduler
+        ));
+        let response = pop_json(&outbound);
+        assert_eq!(response["id"], "line-wait");
+        assert_eq!(response["result"]["matched"], true, "{response}");
+        assert!(handle_connection_message(
+            &mux,
+            client,
+            &wait("whole-wait", "(?-m)^READY$"),
+            &writer,
+            &scheduler
+        ));
+        let response = pop_json(&outbound);
+        assert_eq!(response["id"], "whole-wait");
+        assert_ne!(response["result"]["matched"], true, "(?-m) is the whole text: {response}");
+        disconnect_client(&mux, client, false);
+    }
+
+    #[test]
+    fn read_run_connection_terminal_wait_new_matches_only_output_after_the_call() {
+        let mux = test_mux();
+        let (writer, outbound) = captured_writer();
+        let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+        let scheduler =
+            Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
+        let create = resource_request(
+            "create-for-new-wait",
+            "workspace.create",
+            json!({"machine":"current", "session":"current", "initial_content":"terminal"}),
+            Some("create-for-new-wait"),
+        );
+        assert!(handle_connection_message(&mux, client, &create, &writer, &scheduler));
+        let created = pop_json(&outbound);
+        let terminal_id =
+            TerminalPublicId::parse(created["result"]["value"]["terminal_id"].as_str().unwrap())
+                .unwrap();
+        let surface = mux
+            .resource_surface_for_terminal(&terminal_id)
+            .and_then(|surface| mux.surface(surface))
+            .expect("created terminal surface");
+        // Older output and the typed command's echo, on the cursor's line, both
+        // match the pattern; a `new` wait must not.
+        surface.apply_stream_output_for_test(b"\r\nREADY\r\n$ echo READY").unwrap();
+        let wait = resource_request(
+            "new-wait",
+            "terminal.wait",
+            json!({
+                "machine":"current",
+                "session":"current",
+                "terminal":terminal_id,
+                "pattern":"(?m)^READY$",
+                "timeout_ms":"2000",
+                "new":true,
+            }),
+            None,
+        );
+        assert!(handle_connection_message(&mux, client, &wait, &writer, &scheduler));
+        let waiting_deadline = Instant::now() + Duration::from_secs(1);
+        while surface.terminal_stream_waiter_count_for_test() != Some(1) {
+            assert!(Instant::now() < waiting_deadline, "terminal wait did not subscribe");
+            std::thread::yield_now();
+        }
+        surface.apply_stream_output_for_test(b"\r\nREADY\r\n").unwrap();
+
+        let response = pop_json(&outbound);
+        assert_eq!(response["id"], "new-wait");
+        assert_eq!(response["result"]["matched"], true, "{response}");
+        let text = response["result"]["text"].as_str().unwrap();
+        assert!(text.lines().any(|line| line == "READY"), "{response}");
+        assert!(!text.contains("echo"), "the typed command's echo is not new output: {response}");
         disconnect_client(&mux, client, false);
     }
 
@@ -18013,6 +18702,7 @@ mod tests {
                 display_name: None,
                 device_kind: None,
                 device_name: None,
+                device_id: None,
             },
             &owner_writer,
         )
@@ -20134,7 +20824,11 @@ mod tests {
         handle_command(
             &mux,
             initiator,
-            Command::DetachClient { client: DetachClientTarget::Client(target), by: None },
+            Command::DetachClient {
+                client: DetachClientTarget::Client(target),
+                by: None,
+                surface: None,
+            },
             &initiator_writer,
         )
         .unwrap();
@@ -20146,7 +20840,11 @@ mod tests {
         let error = handle_command(
             &mux,
             initiator,
-            Command::DetachClient { client: DetachClientTarget::Client(target), by: None },
+            Command::DetachClient {
+                client: DetachClientTarget::Client(target),
+                by: None,
+                surface: None,
+            },
             &initiator_writer,
         )
         .unwrap_err();
@@ -20397,6 +21095,132 @@ mod tests {
         assert!(error.to_string().contains("unknown participant"));
     }
 
+    /// docs/shared-terminal-sizing.md: disconnecting a relay Mac's own view
+    /// (for example from the phone it relays) detaches that view only. The
+    /// connection, its byte stream and the phones it relays stay; Reattach
+    /// restores the view without reconnecting.
+    #[test]
+    fn detaching_a_relay_macs_own_view_keeps_its_connection_and_phones() {
+        let mux = test_mux();
+        let surface = mux.new_workspace(None, Some((80, 24))).unwrap();
+        mux.pin_latest_size_policy_for_test(surface.id);
+        let (writer, outbound) = captured_writer();
+        let relay = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+        handle_command(
+            &mux,
+            relay,
+            json_command(json!({
+                "cmd": "set-client-info", "kind": "mac",
+                "capabilities": [SHARED_SIZING_CAPABILITY, SIZING_VIEW_DETACH_CAPABILITY],
+                "user_id": "u1", "display_name": "Maya", "device_kind": "mac",
+                "device_name": "Maya's MacBook Pro", "device_id": "laptop",
+            })),
+            &writer,
+        )
+        .unwrap();
+        attach_test_view(&mux, relay, surface.id, &writer);
+        mux.resize_surface_for_client(surface.id, relay, 150, 42).unwrap();
+        handle_command(
+            &mux,
+            relay,
+            json_command(json!({
+                "cmd": "resize-attached-view", "surface": surface.id, "view": "mobile:p1",
+                "identity": {"user_id": "u1", "device_kind": "iphone", "device_id": "p1"},
+                "cols": 54, "rows": 26,
+            })),
+            &writer,
+        )
+        .unwrap();
+        let mac = format!("c{relay}");
+        let phone = format!("c{relay}/mobile:p1");
+        let state = mux.terminal_size_state(surface.id).unwrap();
+        assert_eq!(state.participant(&mac).unwrap().priority_key, "u1/mac/laptop");
+        assert_eq!(surface.size(), (150, 42));
+        drain_json(&outbound);
+
+        // The phone asks its own Mac to disconnect the Mac: the Mac forwards
+        // detach-client for its own participant, scoped to this terminal.
+        assert!(handle_message(
+            &mux,
+            relay,
+            &json!({
+                "id": 1, "cmd": "detach-client", "client": mac, "surface": surface.id,
+                "by": {"display_name": "Maya", "device_name": "Maya's iPhone"},
+            })
+            .to_string(),
+            &writer,
+        ));
+        assert!(mux.control_clients.contains(relay), "the relay connection stays");
+        let events = drain_json(&outbound);
+        let detached = events.iter().find(|event| event["event"] == "detached").unwrap();
+        assert_eq!(
+            *detached,
+            json!({
+                "event": "detached", "surface": surface.id, "reason": "disconnected-by",
+                "by": {"display_name": "Maya", "device_name": "Maya's iPhone"}, "scope": "view",
+            })
+        );
+        let state = mux.terminal_size_state(surface.id).unwrap();
+        assert!(state.participant(&mac).is_none());
+        assert!(state.participant(&phone).unwrap().counts, "the phone no longer defers");
+        assert_eq!(state.owners, [phone]);
+        assert_eq!(surface.size(), (54, 26));
+
+        // The detached view's own reports and activity do not count.
+        mux.resize_surface_for_client(surface.id, relay, 160, 50).unwrap();
+        assert!(mux.terminal_size_state(surface.id).unwrap().participant(&mac).is_none());
+        assert_eq!(surface.size(), (54, 26));
+
+        // Reattach as a viewer: back without reconnecting, not counting.
+        let reattached = handle_command(
+            &mux,
+            relay,
+            json_command(json!({"cmd": "reattach-view", "surface": surface.id, "counts": false})),
+            &writer,
+        )
+        .unwrap();
+        assert_eq!(reattached["participant"], mac);
+        let state = mux.terminal_size_state(surface.id).unwrap();
+        let row = state.participant(&mac).unwrap();
+        assert_eq!(row.participant.counts_override, Some(false));
+        assert_eq!(
+            row.participant.viewport,
+            Some(crate::sizing_policy::TerminalGridSize::new(160, 50))
+        );
+        assert_eq!(surface.size(), (54, 26));
+        let again = handle_command(
+            &mux,
+            relay,
+            json_command(json!({"cmd": "reattach-view", "surface": surface.id})),
+            &writer,
+        )
+        .unwrap_err();
+        assert!(again.to_string().contains("not detached"));
+    }
+
+    /// A client that did not opt into view detach is still kicked whole, the
+    /// tmux `detach-client` behavior older Macs and TUIs expect.
+    #[test]
+    fn detach_client_kicks_a_client_without_view_detach() {
+        let mux = test_mux();
+        let surface = mux.new_workspace(None, Some((80, 24))).unwrap();
+        let kicker_writer = test_writer();
+        let kicker = mux.control_clients.register(ClientTransport::Unix, kicker_writer.clone());
+        let target_writer = test_writer();
+        let target = mux.control_clients.register(ClientTransport::Unix, target_writer.clone());
+        attach_test_view(&mux, target, surface.id, &target_writer);
+        handle_command(
+            &mux,
+            kicker,
+            json_command(json!({
+                "cmd": "detach-client", "client": format!("c{target}"), "surface": surface.id,
+            })),
+            &kicker_writer,
+        )
+        .unwrap();
+        assert!(!mux.control_clients.contains(target));
+    }
+
     #[test]
     fn relay_forwarded_input_counts_as_the_phone_sub_view_activity() {
         let mux = test_mux();
@@ -20469,7 +21293,11 @@ mod tests {
         let error = handle_command(
             &mux,
             client,
-            Command::DetachClient { client: DetachClientTarget::Client(0), by: None },
+            Command::DetachClient {
+                client: DetachClientTarget::Client(0),
+                by: None,
+                surface: None,
+            },
             &writer,
         )
         .unwrap_err();
@@ -20573,6 +21401,60 @@ mod tests {
             identity["protocol"].as_u64(),
             Some(u64::from(TERMINAL_LIFECYCLE_PROTOCOL_VERSION) + 1)
         );
+    }
+
+    /// Done-until-seen: a finished turn lists as `status: done` (the roster
+    /// `state` stays `idle`) until a frontend acknowledges the tab; reading the
+    /// list again does not clear it, and the next turn is `working` again.
+    #[test]
+    fn agent_status_done_until_seen_survives_reads_and_clears_on_ack() {
+        let mux = test_mux();
+        let tab = mux.new_workspace(None, None).unwrap();
+        let report = |state: AgentState| {
+            mux.report_agent(tab.id, state, AgentSource::Hook, Some("done-until-seen".into()))
+                .unwrap();
+        };
+        let listed = || {
+            let command = Command::ListAgents { surface: Some(tab.id), state: None };
+            let listed = handle_command(&mux, 0, command, &test_writer()).unwrap();
+            let agent = listed["agents"].as_array().unwrap().first().cloned().unwrap_or_default();
+            (
+                agent["state"].as_str().map(str::to_owned),
+                agent["status"].as_str().map(str::to_owned),
+            )
+        };
+        let pair = |state: &str, status: &str| (Some(state.to_owned()), Some(status.to_owned()));
+
+        report(AgentState::Idle);
+        assert_eq!(listed(), pair("idle", "idle"), "a new session has nothing unseen");
+        report(AgentState::Working);
+        assert_eq!(listed(), pair("working", "working"));
+        report(AgentState::Idle);
+        mux.post_notification(
+            "Claude finished".into(),
+            String::new(),
+            NotificationLevel::Info,
+            Some(tab.id),
+        )
+        .unwrap();
+        assert_eq!(listed(), pair("idle", "done"), "the finished turn is not seen yet");
+        assert_eq!(listed(), pair("idle", "done"), "a read must not clear done");
+
+        let ack = |expected: bool| {
+            let command = Command::AckTabNotifications { surface: tab.id };
+            let result = handle_command(&mux, 0, command, &test_writer()).unwrap();
+            assert_eq!(result["cleared"], expected, "{result}");
+            assert_eq!(result["surface"], tab.id, "{result}");
+        };
+        ack(true);
+        assert_eq!(listed(), pair("idle", "idle"), "viewing the tab clears done");
+        ack(false);
+
+        report(AgentState::Working);
+        assert_eq!(listed(), pair("working", "working"));
+        let busy = Command::ListAgents { surface: Some(tab.id), state: Some("busy".into()) };
+        let busy = handle_command(&mux, 0, busy, &test_writer()).unwrap();
+        assert_eq!(busy["agents"].as_array().map(Vec::len), Some(1), "`busy` is `working`: {busy}");
     }
 
     #[test]
@@ -21201,6 +22083,7 @@ mod tests {
                     display_name: None,
                     device_kind: None,
                     device_name: None,
+                    device_id: None,
                 },
                 writer,
             )
@@ -21306,6 +22189,7 @@ mod tests {
                 display_name: None,
                 device_kind: None,
                 device_name: None,
+                device_id: None,
             },
             &writer,
         )
@@ -21397,6 +22281,7 @@ mod tests {
                     display_name: None,
                     device_kind: None,
                     device_name: None,
+                    device_id: None,
                 },
                 writer,
             )
@@ -21760,6 +22645,7 @@ mod tests {
                 display_name: None,
                 device_kind: None,
                 device_name: None,
+                device_id: None,
             },
             &owner_writer,
         )
@@ -21824,6 +22710,7 @@ mod tests {
                 display_name: None,
                 device_kind: None,
                 device_name: None,
+                device_id: None,
             },
             &owner_writer,
         )
@@ -21864,6 +22751,7 @@ mod tests {
                 display_name: None,
                 device_kind: None,
                 device_name: None,
+                device_id: None,
             },
             &late_writer,
         )
@@ -22090,6 +22978,7 @@ mod tests {
                 display_name: None,
                 device_kind: None,
                 device_name: None,
+                device_id: None,
             },
             &writer,
         )
@@ -22108,6 +22997,7 @@ mod tests {
                 display_name: None,
                 device_kind: None,
                 device_name: None,
+                device_id: None,
             },
             &writer,
         )
@@ -22123,6 +23013,7 @@ mod tests {
                 display_name: None,
                 device_kind: None,
                 device_name: None,
+                device_id: None,
             },
             &writer,
         )
@@ -23341,6 +24232,7 @@ mod tests {
                 display_name: None,
                 device_kind: None,
                 device_name: None,
+                device_id: None,
             },
             &writer,
         )
@@ -23588,6 +24480,7 @@ mod tests {
                 display_name: None,
                 device_kind: None,
                 device_name: None,
+                device_id: None,
             },
             &writer,
         )
@@ -23659,6 +24552,7 @@ mod tests {
                 display_name: None,
                 device_kind: None,
                 device_name: None,
+                device_id: None,
             },
             &writer,
         )
@@ -24278,6 +25172,9 @@ mod tests {
             CREATION_RECEIPTS_CAPABILITY,
             CREATION_SELECTOR_FALLBACKS_CAPABILITY,
             PROVIDER_MANAGED_WORKSPACE_GUARD_CAPABILITY,
+            "terminal-read-unwrap-v1",
+            "terminal-wait-new-v1",
+            "terminal-exit-status-v1",
         ] {
             assert!(capabilities.iter().any(|value| value.as_str() == Some(expected)));
         }

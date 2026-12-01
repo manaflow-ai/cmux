@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, mock, test } from "bun:test";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { createTranslator, type AbstractIntlMessages } from "use-intl/core";
 
-import { stripeCustomers, stripeSubscriptions } from "../db/schema";
+import { appleSubscriptions, stripeCustomers, stripeSubscriptions } from "../db/schema";
 import baseEnMessages from "../messages/en.json";
 import jaMessages from "../messages/ja.json";
 import { withAccountMutationLeaseSupport } from
@@ -21,9 +21,12 @@ const realCreateAwsRdsIamPool = dbClientModule.createAwsRdsIamPool;
 
 let stackConfigured = true;
 let currentUser: typeof proUser | null = null;
+/** Server-side teams (with server metadata) the Stack server app returns from getTeam. */
+let serverTeams = new Map<string, unknown>();
 let subscriptionRows: Array<Record<string, unknown>> = [];
 let subscriptionResults: Array<Array<Record<string, unknown>>> = [];
 let customerRows: Array<Record<string, unknown>> = [];
+let appleRows: Array<Record<string, unknown>> = [];
 
 const proUser = {
   id: "user-pro",
@@ -71,8 +74,13 @@ mock.module("next-intl", () => ({
     }),
 }));
 
+// bun's mock.module is process-global: carry every real export so a later
+// suite file in the same shard (dashboard-layout imports the purchase
+// service) still finds promoteStackUserFromAnonymousViaApi and the rest.
+const realStack = await import("../app/lib/stack");
 mock.module("../app/lib/stack", () => ({
-  getStackServerApp: () => ({ getUser: async () => currentUser }),
+  ...realStack,
+  getStackServerApp: () => ({ getUser: async () => currentUser, getTeam: async (teamId: string) => serverTeams.get(teamId) ?? null }),
   isStackConfigured: () => stackConfigured,
   stackServerApp: stackConfigured ? { getUser: async () => currentUser } : null,
 }));
@@ -103,9 +111,11 @@ const { sessionQuery } = await import("../dashboard-app/lib/session");
 function resetFixtures() {
   stackConfigured = true;
   currentUser = proUser;
+  serverTeams = new Map();
   subscriptionRows = [];
   subscriptionResults = [];
   customerRows = [];
+  appleRows = [];
   proUser.clientReadOnlyMetadata = {};
   proUser.selectedTeam = null;
   proUser.listTeams.mockClear();
@@ -133,7 +143,7 @@ describe("dashboard.account.billing", () => {
     const body = await response.json();
     expect(body.selectedTeamId).toBe("user-pro");
     expect(body.team).toBeNull();
-    expect(body.personal.planStatus).toEqual({ isPro: true, planId: "pro", billingManagement: "stripe" });
+    expect(body.personal.planStatus).toEqual({ isPro: true, planId: "pro", billingManagement: "stripe", billingSource: "stripe", manageUrl: null, foundersEdition: false });
     expect(body.personal.subscription).toEqual({
       plan: "pro",
       status: "active",
@@ -218,6 +228,75 @@ describe("dashboard.teams.billing", () => {
     expect(html).toContain("6 of 4 used");
     expect(html).toContain("Only team admins can change the plan.");
     expect(html).not.toContain("/api/billing/portal");
+  });
+});
+
+describe("dashboard.teams.billing enterprise deal", () => {
+  beforeEach(resetFixtures);
+
+  function enterpriseTeam() {
+    const team = teamWithMembers("team-ent", "Tecorien", 8, {
+      cmuxVmPlan: "team",
+      cmuxEntitlementOverride: { maxActiveVms: 40, poolVcpus: 320, poolMemoryMb: 640 * 1024, maxMemoryMb: 65536 },
+    });
+    serverTeams.set("team-ent", {
+      ...team,
+      serverMetadata: { cmuxEntitlementDealTerms: { planLabel: null, monthlyPriceCents: 80_000 } },
+    });
+    mockImplementation(proUser.listTeams, async () => [team]);
+  }
+
+  async function renderTeamPanel() {
+    const response = await teamBillingGET(
+      new Request("https://cmux.test/api/teams/team-ent/billing"),
+      { params: Promise.resolve({ teamId: "team-ent" }) },
+    );
+    const body = await response.json();
+    const queryClient = createScreenQueryClient();
+    queryClient.setQueryData(teamBillingQuery("team-ent").queryKey, body);
+    const html = await renderDashboardScreen({
+      url: "/dashboard/teams/team-ent/billing",
+      queryClient,
+      render: () => <TeamPanelFromQuery teamId="team-ent" />,
+    });
+    return { body, html };
+  }
+
+  test("an admin sees the Enterprise plan, its price and its limits instead of the Team picker", async () => {
+    enterpriseTeam();
+    const { body, html } = await renderTeamPanel();
+    expect(body.enterprise).toEqual({
+      label: "Enterprise",
+      monthlyPriceUsd: 800,
+      maxActiveVms: 40,
+      poolVcpus: 320,
+      poolMemoryMb: 640 * 1024,
+      maxMemoryMb: 65536,
+      maxVcpus: 32,
+    });
+    expect(html).toContain("Enterprise");
+    expect(html).toContain("$800/month");
+    expect(html).toContain("320 vCPU / 640 GB");
+    expect(html).toContain("32 vCPU / 64 GB");
+    expect(html).not.toContain("Upgrade this team");
+  });
+
+  test("a member sees the plan and limits but not the price", async () => {
+    enterpriseTeam();
+    mockImplementation(proUser.hasPermission, async () => false);
+    const { body, html } = await renderTeamPanel();
+    expect(body.enterprise.monthlyPriceUsd).toBeNull();
+    expect(html).toContain("Enterprise");
+    expect(html).not.toContain("$800");
+  });
+
+  test("a team without a deal keeps the Team plan view", async () => {
+    const team = teamWithMembers("team-ent", "Plain", 2, { cmuxVmPlan: "team" });
+    serverTeams.set("team-ent", { ...team, serverMetadata: {} });
+    mockImplementation(proUser.listTeams, async () => [team]);
+    const { body, html } = await renderTeamPanel();
+    expect(body.enterprise).toBeNull();
+    expect(html).not.toContain("Enterprise");
   });
 });
 
@@ -329,6 +408,91 @@ describe("dashboard billing screen", () => {
     expect(html).not.toContain("Cancel plan");
   });
 
+  test("an App Store-only subscriber gets the App Store notice and no Stripe portal", async () => {
+    appleRows = [appleMaxRow()];
+
+    const html = await renderBillingPage();
+
+    expect(html).toContain("Billed through the App Store");
+    expect(html).toContain('href="https://apps.apple.com/account/subscriptions"');
+    expect(html).not.toContain('href="/api/billing/portal"');
+  });
+
+  test("keeps Stripe management beside the App Store notice when both bill the user", async () => {
+    // Apple Max outranks the Stripe Pro plan, but Stripe still charges for Pro.
+    appleRows = [appleMaxRow()];
+    subscriptionRows = [stripeSubscriptionRow({ cancelAtPeriodEnd: false, status: "past_due" })];
+    customerRows = [{ id: "cus_123" }];
+
+    const html = await renderBillingPage();
+
+    expect(html).toContain("Billed through the App Store");
+    expect(html).toContain(
+      "Your latest payment failed. Update your payment method to keep your plan active.",
+    );
+    expect(html).toContain('href="/api/billing/portal"');
+  });
+
+  test("a past-due subscriber is asked to fix the payment instead of offered a switch", async () => {
+    subscriptionRows = [stripeSubscriptionRow({ cancelAtPeriodEnd: false, status: "past_due" })];
+    customerRows = [{ id: "cus_123" }];
+
+    const html = await renderBillingPage();
+
+    expect(html).not.toContain("Switch to Max");
+    // Cancelling does not need the payment fixed first.
+    expect(html).toContain("Cancel plan");
+    expect(html).toContain("Update your payment method before changing plans.");
+    expect(html).toContain('href="/api/billing/portal"');
+  });
+
+  test("a granted Pro account is offered Max checkout", async () => {
+    proUser.clientReadOnlyMetadata = { cmuxVmPlan: "pro" };
+
+    const html = await renderBillingPage();
+
+    expect(html).toMatch(/data-plan="pro"[^>]*aria-current="true"/);
+    expect(html).toMatch(/href="[^"]*\/api\/billing\/checkout\?plan=max[^"]*"[^>]*>Upgrade to Max/);
+    expect(html).not.toContain("Granted by cmux. There is nothing to change.");
+    expect(html).toContain("Granted by cmux, so there is nothing to cancel.");
+  });
+
+  // A Founder's Edition purchase is stored as an active Pro row, but it is
+  // not a subscription: the dashboard must not offer to switch or cancel it.
+  test("a lifetime Founder is offered Max checkout, not a switch of the purchase", async () => {
+    subscriptionRows = [{
+      id: "founders_cs_1", status: "active", plan: "pro", scope: "user", cancelAtPeriodEnd: false,
+      currentPeriodEnd: null, raw: { metadata: { founders_edition: "true" }, items: { data: [] } },
+    }];
+    customerRows = [{ id: "cus_founder" }];
+
+    const html = await renderBillingPage();
+
+    expect(html).toMatch(/data-plan="pro"[^>]*aria-current="true"/);
+    expect(html).toMatch(/href="[^"]*\/api\/billing\/checkout\?plan=max[^"]*"[^>]*>Upgrade to Max/);
+    expect(html).not.toContain("Switch to Max");
+    expect(html).not.toContain("Cancel plan");
+    expect(html).toContain("Founder&#x27;s Edition includes Pro for life.");
+  });
+
+  test("a Founder on Max is offered Pro by ending Max, not a paid Pro switch", async () => {
+    subscriptionRows = [
+      stripeSubscriptionRow({ cancelAtPeriodEnd: false, plan: "max", lookupKey: "cmux-max-monthly-200", unitAmount: 20000 }),
+      {
+        id: "founders_cs_1", status: "active", plan: "pro", scope: "user", cancelAtPeriodEnd: false,
+        currentPeriodEnd: null, raw: { metadata: { founders_edition: "true" }, items: { data: [] } },
+      },
+    ];
+    customerRows = [{ id: "cus_founder" }];
+
+    const html = await renderBillingPage();
+
+    expect(html).toMatch(/data-plan="max"[^>]*aria-current="true"/);
+    expect(html).toMatch(/data-plan="pro"[\s\S]*?<button[^>]*>Switch to Pro<\/button>/);
+    expect(html).toContain("Founder&#x27;s Edition includes Pro for life.");
+    expect(html).not.toContain("Cancel plan");
+  });
+
   test("renders a past-due banner that links to the Stripe portal", async () => {
     subscriptionRows = [stripeSubscriptionRow({
       cancelAtPeriodEnd: false,
@@ -423,7 +587,7 @@ describe("dashboard billing screen", () => {
     expect(await renderBillingPage({ team: "team-pro" })).toContain(">$28</span> <span class=\"text-xs text-muted\">per seat per month, billed annually<");
   });
 
-  test("nudges admins when members exceed paid seats without blocking", async () => {
+  test("explains a seat count that has not caught up with the members", async () => {
     const team = teamWithMembers("team-pro", "Team Pro", 6);
     proUser.selectedTeam = team;
     subscriptionRows = [stripeSubscriptionRow({ cancelAtPeriodEnd: false, plan: "team", scope: "team", seats: 4 })];
@@ -431,8 +595,12 @@ describe("dashboard billing screen", () => {
     const html = await renderBillingPage({ team: "team-pro" });
 
     expect(html).toContain("6 of 4 used");
-    expect(html).toContain("Team Pro has 6 members and 4 paid seats.");
-    expect(html).toContain("Add seats");
+    // Seats follow the member count, so there is nothing for an admin to add
+    // here: the line says the subscription catches up on its own, and no
+    // add-seats link is offered.
+    expect(html).toContain("Team Pro has 6 members and 4 paid seats. Seats follow the member count, so the subscription updates on its own.");
+    expect(html).not.toContain("Add seats");
+    expect(html).not.toContain("add seats to cover everyone");
   });
 
   test("shows team members a read-only Team plan without billing actions", async () => {
@@ -515,7 +683,7 @@ describe("dashboard billing screen", () => {
   for (const [billing, message] of [
     ["cancelled", "Your plan will cancel at the end of the current billing period."],
     ["resumed", "Your plan has been resumed and will renew normally."],
-    ["nosub", "No active Stripe subscription was found for this account."],
+    ["nosub", "No active web subscription was found for this account."],
     ["error", "Billing could not be updated. Try again shortly."],
   ] as const) {
     test(`renders ${billing} banner`, async () => {
@@ -526,10 +694,138 @@ describe("dashboard billing screen", () => {
   }
 });
 
+describe("cmux NEXT Cloud on Plan & billing", () => {
+  beforeEach(() => {
+    resetFixtures();
+    delete process.env.STRIPE_PRICE_NEXT_PLUS_MONTHLY;
+    delete process.env.STRIPE_PRICE_NEXT_PRO_MONTHLY;
+    delete process.env.STRIPE_PRICE_NEXT_MAX_MONTHLY;
+  });
+
+  async function billingBody() {
+    return await (await dashboardBillingGET(new Request("https://cmux.test/api/dashboard/billing"))).json();
+  }
+
+  test("the procedure reports the NEXT plan, its source, and which plans checkout can sell", async () => {
+    expect((await billingBody()).next).toEqual({
+      planId: null,
+      source: null,
+      checkoutAvailable: { next_plus: false, next_pro: false, next_max: false },
+    });
+    proUser.clientReadOnlyMetadata = { cmuxVmPlan: "next_max", cmuxPlan: "pro" };
+    process.env.STRIPE_PRICE_NEXT_PRO_MONTHLY = "price_configured_pro";
+    expect((await billingBody()).next).toEqual({
+      planId: "next_max",
+      source: "grant",
+      checkoutAvailable: { next_plus: false, next_pro: true, next_max: false },
+    });
+    proUser.clientReadOnlyMetadata = { cmuxPlan: "pro", cmuxNextPlan: "next_pro" };
+    const body = await billingBody();
+    expect(body.next).toMatchObject({ planId: "next_pro", source: "subscription" });
+    // The configured Price id itself never reaches the wire.
+    expect(JSON.stringify(body)).not.toContain("price_configured_pro");
+  });
+
+  test("with no Price configured every plan shows its terms and Coming soon", async () => {
+    const html = await renderBillingPage();
+
+    expect(html).toContain('data-testid="next-cloud-plans"');
+    expect(html).toContain("Current cmux NEXT plan: None");
+    expect(html).toContain("cmux NEXT Plus");
+    expect(html).toContain("cmux NEXT Pro");
+    expect(html).toContain("cmux NEXT Max");
+    expect(html).toMatch(/data-next-plan="next_plus"[\s\S]*?\$20[\s\S]*?30,000 machine minutes included each month[\s\S]*?Up to 8 machines running at once[\s\S]*?Up to 20 machines kept, running or paused[\s\S]*?Up to 20 saved snapshots[\s\S]*?4 vCPU and 16 GiB RAM[\s\S]*?64 GiB per machine[\s\S]*?data-next-plan="next_pro"/);
+    expect(html).toMatch(/data-next-plan="next_pro"[\s\S]*?\$50[\s\S]*?75,000 machine minutes included each month[\s\S]*?Up to 32 machines running at once[\s\S]*?Up to 50 machines kept, running or paused[\s\S]*?Up to 50 saved snapshots[\s\S]*?8 vCPU and 32 GiB RAM[\s\S]*?128 GiB per machine/);
+    expect(html).toMatch(/data-next-plan="next_max"[\s\S]*?\$200[\s\S]*?300,000 machine minutes included each month[\s\S]*?Up to 64 machines running at once[\s\S]*?Up to 300 machines kept[\s\S]*?Up to 300 saved snapshots[\s\S]*?32 vCPU and 64 GiB RAM[\s\S]*?256 GiB per machine/);
+    expect(html.match(/<button[^>]*disabled[^>]*>Coming soon<\/button>/g)).toHaveLength(3);
+    expect(html).toContain("A machine minute is one vCPU for one minute while a machine is awake");
+    // People see machine minutes, not the dollar figure behind them.
+    expect(html).not.toContain("$92.50");
+    expect(html).not.toContain("$92.5");
+    expect(html).not.toContain("$370");
+    expect(html).not.toContain("plan=next_");
+    // The classic picker is unchanged.
+    expect(html).toMatch(/data-plan="free"[^>]*aria-current="true"/);
+  });
+
+  test("with Prices configured a team with no plan can subscribe to either plan", async () => {
+    process.env.STRIPE_PRICE_NEXT_PRO_MONTHLY = "price_configured_pro";
+    process.env.STRIPE_PRICE_NEXT_MAX_MONTHLY = "price_configured_max";
+    const html = await renderBillingPage();
+
+    expect(html).toContain(
+      'href="/api/billing/checkout?plan=next_pro&amp;cmux_external_browser=1&amp;cmux_source=dashboard_billing&amp;returnTo=%2Fdashboard%2Fbilling"',
+    );
+    expect(html).toContain(
+      'href="/api/billing/checkout?plan=next_max&amp;cmux_external_browser=1&amp;cmux_source=dashboard_billing&amp;returnTo=%2Fdashboard%2Fbilling"',
+    );
+    expect(html).toContain("Subscribe to cmux NEXT Pro");
+    expect(html).toContain("Subscribe to cmux NEXT Max");
+    // NEXT Plus has no Price configured here: it alone is not for sale.
+    expect(html.match(/<button[^>]*disabled[^>]*>Coming soon<\/button>/g)).toHaveLength(1);
+    expect(html).not.toContain("plan=next_plus");
+  });
+
+  test("with its Price configured NEXT Plus can be subscribed to, and a subscriber upgrades from it", async () => {
+    process.env.STRIPE_PRICE_NEXT_PLUS_MONTHLY = "price_configured_plus";
+    process.env.STRIPE_PRICE_NEXT_PRO_MONTHLY = "price_configured_pro";
+    const html = await renderBillingPage();
+    expect(html).toContain(
+      'href="/api/billing/checkout?plan=next_plus&amp;cmux_external_browser=1&amp;cmux_source=dashboard_billing&amp;returnTo=%2Fdashboard%2Fbilling"',
+    );
+    expect(html).toContain("Subscribe to cmux NEXT Plus");
+
+    proUser.clientReadOnlyMetadata = { cmuxPlan: "next_plus", cmuxNextPlan: "next_plus" };
+    const subscribed = await renderBillingPage();
+    expect(subscribed).toContain("Current cmux NEXT plan: cmux NEXT Plus");
+    expect(subscribed).toMatch(/data-next-plan="next_plus"[^>]*aria-current="true"/);
+    expect(subscribed).toContain("Upgrade to cmux NEXT Pro");
+    expect(subscribed).not.toContain("plan=next_plus");
+  });
+
+  test("a NEXT Pro subscriber sees it current and can upgrade to Max, while classic stays Free", async () => {
+    process.env.STRIPE_PRICE_NEXT_MAX_MONTHLY = "price_configured_max";
+    proUser.clientReadOnlyMetadata = { cmuxPlan: "next_pro", cmuxNextPlan: "next_pro" };
+    const html = await renderBillingPage();
+
+    expect(html).toContain("Current cmux NEXT plan: cmux NEXT Pro");
+    expect(html).toMatch(/data-next-plan="next_pro"[^>]*aria-current="true"/);
+    expect(html).toContain("Upgrade to cmux NEXT Max");
+    expect(html).toContain("plan=next_max");
+    expect(html).not.toContain("plan=next_pro");
+    expect(html).toMatch(/data-plan="free"[^>]*aria-current="true"/);
+  });
+
+  test("a NEXT Max grant has nothing to buy and says it was granted", async () => {
+    process.env.STRIPE_PRICE_NEXT_PRO_MONTHLY = "price_configured_pro";
+    process.env.STRIPE_PRICE_NEXT_MAX_MONTHLY = "price_configured_max";
+    proUser.clientReadOnlyMetadata = { cmuxVmPlan: "next_max" };
+    const html = await renderBillingPage();
+
+    expect(html).toContain("Current cmux NEXT plan: cmux NEXT Max (granted by cmux)");
+    expect(html).toMatch(/data-next-plan="next_max"[^>]*aria-current="true"/);
+    expect(html).not.toContain("plan=next_");
+  });
+
+  test("renders the plan_unavailable banner a NEXT checkout returns with", async () => {
+    const html = await renderBillingPage({ billing: "plan_unavailable" });
+    expect(html).toContain("That plan is not available yet.");
+  });
+});
+
+function appleMaxRow() {
+  return {
+    originalTransactionId: "otx-apple", planId: "max", status: "active", environment: "Production",
+    bundleId: "com.cmux.app", expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000), gracePeriodExpiresAt: null,
+    autoRenewEnabled: true,
+  };
+}
+
 function selectableResult(table: unknown) {
   const rows = () => {
     if (table === stripeSubscriptions) return subscriptionResults.length ? subscriptionResults.shift()! : subscriptionRows;
     if (table === stripeCustomers) return customerRows;
+    if (table === appleSubscriptions) return appleRows;
     return [];
   };
   return {

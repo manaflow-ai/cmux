@@ -126,6 +126,33 @@ class GateTests(unittest.TestCase):
         # An unreadable timestamp still holds: better one late run than a duplicate.
         self.assertIsNotNone(MODULE.in_flight_run([run(status="queued", conclusion=None, created_at=None)], now=NOW))
 
+    def test_the_batch_gap_holds_until_the_last_run_ended_long_enough_ago(self):
+        now = datetime(2026, 9, 22, 1, 0, tzinfo=timezone.utc)
+        ended = lambda minute, **kw: run(head_sha=OTHER, updated_at=f"2026-09-22T00:{minute:02d}:00Z", **kw)
+        self.assertIn("under the 30 min batch gap", MODULE.gap_reason([ended(40)], 30, now=now))
+        self.assertIn("under the 30 min batch gap", MODULE.gap_reason([ended(40, conclusion="cancelled")], 30, now=now))
+        self.assertIsNone(MODULE.gap_reason([ended(30)], 30, now=now))
+        # The newest ending counts, not the first listed.
+        self.assertIsNotNone(MODULE.gap_reason([ended(10), ended(50)], 30, now=now))
+        self.assertIsNone(MODULE.gap_reason([ended(40)], 0, now=now))
+        self.assertIsNone(MODULE.gap_reason([], 30, now=now))
+        self.assertIsNone(MODULE.gap_reason([ended(40, event="push")], 30, now=now))
+
+    def test_gap_minutes_parse(self):
+        self.assertEqual(MODULE.parse_minutes(None), MODULE.DEFAULT_GAP_MINUTES)
+        self.assertEqual(MODULE.parse_minutes(""), MODULE.DEFAULT_GAP_MINUTES)
+        self.assertEqual(MODULE.parse_minutes("45"), 45)
+        self.assertEqual(MODULE.parse_minutes("-3"), 0)
+
+    def test_a_recent_run_holds_the_gate(self):
+        recent = {**run(head_sha=OTHER), "updated_at": "2999-01-01T00:00:00Z"}
+        with tempfile.TemporaryDirectory() as directory:
+            fake_gh(directory, f"cat <<'JSON'\n{json.dumps(recent)}\nJSON\n")
+            result, output = gate(directory)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(output, "dispatch=false")
+        self.assertIn("batch gap", result.stdout)
+
     def test_a_busy_main_holds_the_gate(self):
         busy = {**run(status="in_progress", conclusion=None, head_sha=OTHER), "created_at": "2999-01-01T00:00:00Z"}
         with tempfile.TemporaryDirectory() as directory:
@@ -161,6 +188,42 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(MODULE.latest_tested_run(runs)["id"], 2)
         self.assertIsNone(MODULE.latest_tested_run([run(conclusion="cancelled")]))
 
+    def test_a_transient_gh_read_failure_is_retried(self):
+        # Run 46295286884: one `connection reset by peer` failed the whole issue sync.
+        calls, pauses = [], []
+        reset = subprocess.CalledProcessError(1, ["gh"], stderr='Get "https://api.github.com/...": read tcp: read: connection reset by peer')
+        real = MODULE.subprocess.run
+
+        def fake(cmd, **kwargs):
+            calls.append(cmd)
+            if len(calls) < 3:
+                raise reset
+            return subprocess.CompletedProcess(cmd, 0, stdout='{"id": 7}\n', stderr="")
+
+        MODULE.subprocess.run = fake
+        try:
+            self.assertEqual(MODULE.gh_json_lines(["x"], sleep=pauses.append), [{"id": 7}])
+        finally:
+            MODULE.subprocess.run = real
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(pauses, list(MODULE.READ_BACKOFF_S[:2]))
+
+    def test_a_permanent_gh_read_failure_is_not_retried(self):
+        calls = []
+        real = MODULE.subprocess.run
+
+        def fake(cmd, **kwargs):
+            calls.append(cmd)
+            raise subprocess.CalledProcessError(1, cmd, stderr="gh: Not Found (HTTP 404)")
+
+        MODULE.subprocess.run = fake
+        try:
+            with self.assertRaises(subprocess.CalledProcessError):
+                MODULE.gh_json_lines(["x"], sleep=lambda _s: None)
+        finally:
+            MODULE.subprocess.run = real
+        self.assertEqual(len(calls), 1)
+
     def test_issue_plan(self):
         plan = MODULE.issue_plan
         self.assertEqual(plan("failure", False, False), "open")
@@ -170,6 +233,23 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(plan("success", True, False), "close")
         self.assertEqual(plan("success", False, False), "none")
         self.assertEqual(plan("cancelled", True, False), "none")
+
+    def test_a_repeat_red_run_edits_its_last_report(self):
+        jobs = [{"name": "macos / packages"}]
+        failures = [{"kind": "test", "file": "Foo.swift", "line": 3, "test": "FooTests.testBar"}]
+        signature = MODULE.red_signature(jobs, failures)
+        body = MODULE.failure_body(run(), jobs, "", failures, signature)
+        bot = {"id": 5, "user": {"login": "github-actions[bot]"}, "body": body}
+        self.assertEqual(MODULE.repeat_report([bot], signature), 5)
+        # Different failures, a human reply after it, or a lookalike from someone else post anew.
+        other = MODULE.red_signature(jobs, [{**failures[0], "test": "FooTests.testBaz"}])
+        self.assertNotEqual(other, signature)
+        self.assertIsNone(MODULE.repeat_report([bot], other))
+        self.assertIsNone(MODULE.repeat_report([bot, {"id": 6, "user": {"login": "leo"}, "body": "on it"}], signature))
+        self.assertIsNone(MODULE.repeat_report([{**bot, "user": {"login": "someone"}}], signature))
+        self.assertIsNone(MODULE.repeat_report([], signature))
+        # The signature ignores the run, so the next run of the same failures matches.
+        self.assertEqual(MODULE.red_signature(list(jobs), list(failures)), signature)
 
     def test_failure_body_lists_failing_jobs_and_run(self):
         jobs = MODULE.failing_jobs([
@@ -183,6 +263,28 @@ class ReportTests(unittest.TestCase):
         self.assertIn("macos / app-host (1)", body)
         self.assertIn("macos / packages", body)
         self.assertNotIn("app-host (2)", body)
+
+    def test_failure_body_lists_concrete_failures_and_the_data_prs_read(self):
+        sys.path.insert(0, str(SCRIPT.parent))
+        import classify_failures
+
+        failures = [
+            {**classify_failures.failure("compile", "Sources/AppDelegate.swift", 20553,
+                                         message="cannot find type 'UpdateRelaunchBlockers' in scope"),
+             "job": "macos / macOS compile admission"},
+            {**classify_failures.failure("test", "CloudTreeOneMachineManyWorkspacesTests.swift", 212, "keeps rows",
+                                         "Expectation failed"), "job": "macos / app-host unit tests (2/7)"},
+        ]
+        body = MODULE.failure_body(run(html_url="https://run/1"), [], "", failures)
+        self.assertIn("Failures in the job logs:", body)
+        self.assertIn("- compile error in `Sources/AppDelegate.swift:20553` "
+                      "`cannot find type 'UpdateRelaunchBlockers' in scope` (macos / macOS compile admission)", body)
+        self.assertIn("- `CloudTreeOneMachineManyWorkspacesTests.swift:212` `keeps rows`", body)
+        data = classify_failures.parse_main_failures([body])
+        self.assertEqual(data["keys"], sorted(classify_failures.failure_key(f) for f in failures))
+        # A red run whose logs named nothing still records that, so a PR does not match a stale list.
+        self.assertEqual(classify_failures.parse_main_failures([MODULE.failure_body(run(), [], "", [])])["keys"], [])
+        self.assertNotIn("cmux-main-failures", MODULE.failure_body(run(), []))
 
     def test_failure_body_carries_the_attribution_section(self):
         body = MODULE.failure_body(run(), [], "### New since `abc`\n\nrow\n")
@@ -205,14 +307,53 @@ class SuiteSelectionTests(unittest.TestCase):
 class WorkflowWiringTests(unittest.TestCase):
     text = WORKFLOW.read_text(encoding="utf-8")
 
+    def test_a_dispatch_never_replaces_a_pending_full_suite_run(self):
+        # GitHub keeps one pending run per concurrency group and cancels it when
+        # a newer one queues. Two gates that each missed the other's pending run
+        # cancelled main's full suite before it started a job (45844217549,
+        # 45845203890, 45845498645 on 2026-11-26), so every dispatch has a group
+        # of its own, while pushes and pull requests keep theirs.
+        import yaml
+        sys.path.insert(0, str(ROOT / "tests"))
+        from test_ci_pr_runs_cancel_superseded import resolve
+
+        group = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))["concurrency"]["group"]
+
+        def resolved(event, run_id):
+            context = {"github": {"workflow": "CI", "ref": "refs/heads/main", "event_name": event,
+                                  "run_id": run_id, "event": {"action": None}}}
+            return resolve(group, context)
+
+        self.assertNotEqual(resolved("workflow_dispatch", 1), resolved("workflow_dispatch", 2))
+        self.assertEqual(resolved("push", 1), resolved("push", 2))
+        self.assertEqual(resolved("push", 1), "CI-refs/heads/main")
+
+    def test_the_gate_reads_on_the_app_token(self):
+        # The job token's hour ran out and the 15:25Z schedule gate on
+        # 2026-11-26 failed open into a dispatch.
+        gate = self.text.split("        id: gate\n", 1)[1].split("        run: |\n", 1)[0]
+        self.assertIn("GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}", gate)
+        self.assertLess(self.text.index("id: app-token"), self.text.index("id: gate"))
+
     def test_push_completion_schedule_and_manual_triggers(self):
         self.assertRegex(self.text, r'(?m)^  push:\n    branches: \[main\]$')
         self.assertRegex(self.text, r'(?m)^  schedule:\n    - cron: "23 \*/3 \* \* \*"$')
+        # The batch gap's 30-minute tail: every hour at :23 and :53, the report only on the three-hourly entry.
+        crons = re.findall(r'(?m)^    - cron: "([^"]+)"$', self.text)
+        minutes = set()
+        for cron in crons:
+            minute, hours = cron.split()[:2]
+            spans = [range(24)] if hours == "*" else [range(0, 24, 3)] if hours == "*/3" else [
+                range(int(a), int(b) + 1) for a, b in (part.split("-") for part in hours.split(","))]
+            minutes |= {hour * 60 + int(minute) for span in spans for hour in span}
+        self.assertEqual(minutes, {hour * 60 + m for hour in range(24) for m in (23, 53)})
+        self.assertIn("github.event.schedule == '23 */3 * * *'", self.text)
         self.assertIn("\n  workflow_dispatch:\n", self.text)
         self.assertIn("workflows: [CI]", self.text)
 
     def test_dispatches_ci_on_main(self):
-        self.assertIn("gh workflow run ci.yml --repo \"$GITHUB_REPOSITORY\" --ref main", self.text)
+        self.assertIn('gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/dispatches"', self.text)
+        self.assertIn("-f ref=main -F return_run_details=true", self.text)
         self.assertIn("steps.gate.outputs.dispatch == 'true'", self.text)
 
     def test_a_completed_full_suite_run_dispatches_the_next(self):
@@ -224,15 +365,11 @@ class WorkflowWiringTests(unittest.TestCase):
         self.assertIn("COMPLETED_SHA: ${{ github.event.workflow_run.head_sha }}", dispatch)
         self.assertIn('--completed-sha "$COMPLETED_SHA"', dispatch)
 
-    def dispatch_step(self, newest):
+    def dispatch_step(self, answer):
         step = self.text.split("      - name: Dispatch CI on main\n", 1)[1].split("\n  report:\n", 1)[0]
         script = textwrap.dedent(step.split("        run: |\n", 1)[1])
         with tempfile.TemporaryDirectory() as directory:
-            listing = f'echo "{newest}"' if newest else "exit 1"
-            fake_gh(directory, f'[ "$1" = workflow ] && exit 0\n{listing}\n')
-            sleep = pathlib.Path(directory) / "sleep"
-            sleep.write_text("#!/bin/sh\n")
-            sleep.chmod(0o755)
+            fake_gh(directory, f'echo "{answer}"\n' if answer is not None else "exit 1\n")
             return subprocess.run(
                 ["bash", "-euo", "pipefail", "-c", script],
                 env={**os.environ, "PATH": directory + os.pathsep + os.environ["PATH"],
@@ -240,14 +377,17 @@ class WorkflowWiringTests(unittest.TestCase):
                 capture_output=True, text=True, timeout=10,
             )
 
-    def test_the_dispatch_step_waits_until_its_run_is_listed(self):
-        self.assertEqual(self.dispatch_step("2999-01-01T00:00:00Z").returncode, 0)
-        # An older run, or a lookup that keeps failing, never passes for the new one.
-        for newest in ("2020-01-01T00:00:00Z", None):
-            with self.subTest(newest=newest):
-                result = self.dispatch_step(newest)
-                self.assertEqual(result.returncode, 1)
-                self.assertIn("was not listed", result.stdout)
+    def test_the_dispatch_step_needs_the_run_it_created(self):
+        self.assertEqual(self.dispatch_step("https://github.com/test/repo/actions/runs/1").returncode, 0)
+        # A dispatch that names no run, or fails, never passes for a run in flight.
+        result = self.dispatch_step("")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("returned no run", result.stdout)
+        self.assertNotEqual(self.dispatch_step(None).returncode, 0)
+
+    def test_the_dispatch_step_does_not_poll(self):
+        step = self.text.split("      - name: Dispatch CI on main\n", 1)[1].split("\n  report:\n", 1)[0]
+        self.assertNotIn("sleep", step)
 
     def test_branch_lookup_failure_still_dispatches(self):
         gate = self.text.split("        id: gate\n", 1)[1].split("      - name: Dispatch CI", 1)[0]
@@ -285,6 +425,8 @@ class WorkflowWiringTests(unittest.TestCase):
 
     def test_actions_are_pinned_by_sha(self):
         for ref in re.findall(r"uses:\s*(\S+)", self.text):
+            if ref.startswith("./"):
+                continue  # an action in this repo, read at the checked-out commit
             self.assertRegex(ref, r"@[0-9a-f]{40}$")
 
     def test_report_only_follows_dispatched_ci_on_main(self):

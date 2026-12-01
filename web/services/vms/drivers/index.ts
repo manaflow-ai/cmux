@@ -1,4 +1,4 @@
-import { FreestyleProvider } from "./freestyle";
+import { FreestyleProvider, normalizeFreestyleExecTimeout } from "./freestyle";
 import {
   isProviderId,
   type AttachTransport,
@@ -39,6 +39,14 @@ export function volumeCapableProviderId(): ProviderId | null {
   return null;
 }
 
+/**
+ * The command timeout the provider actually applies to an exec that asked for
+ * `timeoutMs` (Freestyle caps each exec at 5 minutes).
+ */
+export function providerExecTimeoutMs(_id: ProviderId, timeoutMs: number): number {
+  return normalizeFreestyleExecTimeout(timeoutMs);
+}
+
 export function defaultProviderId(): ProviderId {
   const configured = process.env.CMUX_VM_DEFAULT_PROVIDER;
   if (isProviderId(configured)) return configured;
@@ -73,6 +81,7 @@ export function vmCapabilitiesOf(provider: VMProvider): VmCapabilities {
     fork: declared.fork ?? typeof provider.fork === "function",
     exec: declared.exec ?? true,
     stats: declared.stats ?? typeof provider.getStats === "function",
+    restart: declared.restart ?? typeof provider.restart === "function",
     ports: declared.ports ?? typeof provider.openPort === "function",
     desktop: declared.desktop ?? false,
     sizing: declared.sizing ?? false,
