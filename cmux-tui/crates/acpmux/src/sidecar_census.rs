@@ -1068,7 +1068,7 @@ pub(crate) fn unknowns<'a>(
             who.as_ref().is_some_and(|who| sidecars.iter().any(|s| runs(who, s)))
         };
         let below: Vec<u32> = found.iter().filter(|p| p.ppid == only.pid).map(|p| p.pid).collect();
-        if agent && !below.is_empty() && below.into_iter().all(|pid| server(pid)) {
+        if agent && !below.is_empty() && below.into_iter().all(server) {
             harness.push(only.pid);
         }
     }
