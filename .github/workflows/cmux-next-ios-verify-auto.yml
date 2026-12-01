@@ -274,6 +274,22 @@ jobs:
         # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now. ios_verify.py stops a slot
         # test before it, so the job falls back to the fleet and detaches instead of being cancelled at 150 min.
         run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 150 * 60 ))" >> "$GITHUB_ENV"'
+      # The pool secrets are pushed by the key home every 15 min with 40 min to go; when its pushes stop, both answer
+      # 401 and a spent job-token hour leaves no one to post (2026-11-30 04:20Z-06:41Z: 7 ios fast verdict status
+      # reds, rerun green). The cmux-bot App's own hour, minted here, is the spare that needs no push.
+      - name: Mint the cmux-bot spare token
+        id: read-spare-token
+        if: ${{ vars.CMUX_BOT_APP_ID != '' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: read
+          permission-pull-requests: read
       - name: Check the pull request
         id: resolve
         env:
@@ -283,7 +299,7 @@ jobs:
           SHA: ${{ inputs.sha }}
           # The job token's pool is the repository's one installation hour, shared by every workflow; the pool App
           # tokens are hours of their own. Read with each until one answers.
-          TOKENS: ${{ github.token }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          TOKENS: ${{ github.token }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ steps.read-spare-token.outputs.token }}
           IOS_VERIFY_READ_TRIES: '3'
         run: |
           set -uo pipefail
