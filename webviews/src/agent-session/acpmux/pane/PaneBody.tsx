@@ -343,7 +343,7 @@ export type PaneBodyDeps = NewTabShown &
     setReplaying: React.Dispatch<React.SetStateAction<string | undefined>>;
     folds: Folds;
     minimapVisible: boolean;
-    columnEndReserve: 0 | 204;
+    columnEndReserve: number;
     noDismissRegistry: {
       recap: React.NamedExoticComponent<RowProps>;
       memoryOffer: React.NamedExoticComponent<RowProps>;
@@ -423,6 +423,8 @@ export type PaneBodyDeps = NewTabShown &
     sandboxView: SandboxRun | undefined;
     sandboxHoldsChat: boolean;
     tourOffer: TourOfferActions | undefined;
+    /** A chat New Tab just started: its composer is still gliding home (composer/composerHandover.ts). */
+    composerLanding: boolean;
     chatTones: Map<string, number> | undefined;
     chatAgentNames: ReadonlyMap<string, string>;
     chatAgentOpen: { views: ReadonlyMap<string, string>; open: (id: string) => undefined };
@@ -728,6 +730,7 @@ export function drawPaneBody({
   sandboxView,
   sandboxHoldsChat,
   tourOffer,
+  composerLanding,
   chatTones,
   chatAgentNames,
   chatAgentOpen,
@@ -1639,9 +1642,6 @@ export function drawPaneBody({
                   onMove={held("computerUse.move", (_session: string, move: ComputerUsePreviewMove) =>
                     ignoreFailure(callNative("chat.computerUsePreview", { action: "place", ...move })),
                   )}
-                  onShow={held("computerUse.show", () =>
-                    ignoreFailure(callNative("chat.computerUsePreview", { action: "show" })),
-                  )}
                 />
                 {environmentCardNode}
                 {underHeader.watching &&
@@ -1746,6 +1746,10 @@ export function drawPaneBody({
                     // Once per chat: the empty state remounted by this chat (picker, reconnect) is at rest.
                     entranceKey={snapshot.sessionId ?? "new-chat"}
                   />
+                ) : composerLanding ? (
+                  // The composer glides home from New Tab's place; the chat draws once it is there
+                  // (composer/composerHandover.ts), so nothing in it moves after it shows.
+                  <div className="acpmux-landing" aria-busy="true" />
                 ) : (
                   <AgentTonesContext.Provider value={chatTones}>
                     <AgentNamesContext.Provider value={chatAgentNames}>

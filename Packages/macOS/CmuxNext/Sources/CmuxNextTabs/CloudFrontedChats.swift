@@ -13,7 +13,13 @@ public import Observation
 public final class CloudFrontedChats {
     public typealias Front = AgentTabCloudFront
 
-    private struct Entry: Codable { let machine: String; let key: String; let front: Front }
+    private nonisolated struct Entry: Codable, Sendable { let machine: String; let key: String; let front: Front }
+
+    /// The kept list, encoded and decoded off the main actor's isolation (a JSON round trip is not main-actor work).
+    private nonisolated enum Kept {
+        static func entries(_ data: Data) -> [Entry]? { try? JSONDecoder().decode([Entry].self, from: data) }
+        static func data(_ entries: [Entry]) -> Data? { try? JSONEncoder().encode(entries) }
+    }
 
     public static let defaultsKey = "cmux.cloud.frontedChats"
 
@@ -62,6 +68,12 @@ public final class CloudFrontedChats {
     public func fronts(onMachine machine: String) -> [(mac: AgentTabKey, front: Front)] {
         fronts.compactMap { $0.value.machine == machine ? ($0.key, $0.value) : nil }
             .sorted { ($0.mac.machine, $0.mac.key) < ($1.mac.machine, $1.mac.key) }
+    }
+
+    /// The Cloud tab keys fronted on `machine`, each once: two Mac tabs can front the same Cloud tab (a retried
+    /// start, a stale kept entry), so a per-front list repeats keys and a dictionary built from it would trap.
+    public func cloudTabKeys(onMachine machine: String) -> Set<String> {
+        Set(fronts.values.lazy.filter { $0.machine == machine }.map(\.key))
     }
 
     /// Claims the one automatic tab-show retry for `machine` (returns true once until ``clearAutoRetry(machine:)``).
@@ -127,13 +139,13 @@ public final class CloudFrontedChats {
 
     /// The fronts kept by the last run.
     public func restore() {
-        guard let data = defaults()?.data(forKey: Self.defaultsKey), let entries = try? JSONDecoder().decode([Entry].self, from: data) else { return } // main-actor-ok: one small list (an entry per agent tab with a Cloud front), read once at launch.
+        guard let data = defaults()?.data(forKey: Self.defaultsKey), let entries = Kept.entries(data) else { return }
         for entry in entries { fronts[AgentTabKey(machine: entry.machine, key: entry.key)] = entry.front }
     }
 
     private func persist() {
         guard let defaults = defaults() else { return }
         let entries = fronts.map { Entry(machine: $0.key.machine, key: $0.key.key, front: $0.value) }.sorted { ($0.machine, $0.key) < ($1.machine, $1.key) }
-        if entries.isEmpty { defaults.removeObject(forKey: Self.defaultsKey) } else if let data = try? JSONEncoder().encode(entries) { defaults.set(data, forKey: Self.defaultsKey) }
+        if entries.isEmpty { defaults.removeObject(forKey: Self.defaultsKey) } else if let data = Kept.data(entries) { defaults.set(data, forKey: Self.defaultsKey) }
     }
 }
