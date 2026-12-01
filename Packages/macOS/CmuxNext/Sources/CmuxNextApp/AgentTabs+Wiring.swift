@@ -497,7 +497,7 @@ extension AgentTabStore {
             }
             if host.cloudMachineID != nil, let ownerLink = links?.ownerLink {
                 host.restoreCloudCredential = { [weak tabs, weak daemon] surface, session, allowReconnect in
-                    let connected = await daemon?.connection != nil; guard allowReconnect || connected else { return false } // no `await` in `||`'s autoclosure
+                    if !allowReconnect, await daemon?.connection == nil { return false }
                     return await tabs?.restoreModelConnection(tab: key.key, machine: key.machine, surface: surface, sessionID: session, ownerLink: ownerLink, reconnect: allowReconnect ? reconnect : nil, endpoint: endpoint) ?? false
                 }
             }

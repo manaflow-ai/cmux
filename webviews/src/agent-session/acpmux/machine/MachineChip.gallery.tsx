@@ -119,10 +119,13 @@ function Stage({ machine, place, offloads, targets, card, resources, placement =
         padding: "0 12px 12px",
       }}
     >
-      <div className="acpmux-composer" style={{ display: "flex", flexDirection: "column", gap: 6, padding: 8 }}>
-        <div style={{ ...fake, padding: "6px 8px" }}>Ask anything</div>
+      <div
+        className="acpmux-composer"
+        style={{ display: "flex", flexDirection: "column", gap: "var(--ds-space-1)", padding: "var(--ds-space-2)" }}
+      >
+        <div style={{ ...fake, padding: "var(--ds-space-1) var(--ds-space-2)" }}>Ask anything</div>
         {placement === "below-field" && <div style={{ display: "flex" }}>{chip}</div>}
-        <div style={{ position: "relative", display: "flex", alignItems: "center", gap: 6 }}>
+        <div style={{ position: "relative", display: "flex", alignItems: "center", gap: "var(--ds-space-1)" }}>
           <span style={fake}>+</span>
           <span style={fake}>Opus 4.5</span>
           {placement === "after-model" && chip}
