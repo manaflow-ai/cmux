@@ -124,6 +124,7 @@ impl Peer {
             host_key_refused: AtomicBool::new(false),
             remote_listen: StdMutex::new(None),
             link_timed_out: AtomicBool::new(false),
+            silence_ended: AtomicBool::new(false),
             admitting: AtomicBool::new(false),
             attached: StdMutex::new(HashMap::new()),
             marks: AtomicU64::new(0),
@@ -370,6 +371,8 @@ impl Peer {
             return Err(self.unreachable_error());
         }
         let peer: &Self = self;
+        // retry-prompt-ok: the label of this automatic retry (Patience), not a prompt
+        // retry-prompt-ok: the label of this automatic wait (it reconnects by itself); it asks the person for nothing.
         Patience::new(format!("{} to reconnect", self.name), wait)
             .quiet()
             .spaced(Duration::from_millis(50), Duration::from_millis(500))
@@ -413,8 +416,8 @@ impl Peer {
         // Stores a permit when `serve` is not waiting yet.
         self.stop_signal.notify_one();
         if let Ok(mut t) = self.tunnel.try_lock() {
-            if let Some(child) = t.as_mut() {
-                let _ = child.start_kill();
+            if let Some(tunnel) = t.as_mut() {
+                tunnel.end();
             }
             *t = None;
         }
@@ -432,19 +435,11 @@ impl Peer {
         Some((t.destination, t.port))
     }
 
-    /// Open an `ssh -W` stdio channel to the peer's WebSocket port. The
-    /// connection runs over ssh's stdin and stdout, so there is no local port
-    /// to wait for: the WebSocket handshake itself says whether it works.
+    /// Open a stream to the peer's WebSocket port (`spawn_tunnel`). The WebSocket handshake
+    /// itself says whether it works.
     pub(super) async fn open_tunnel(
         &self,
-    ) -> Result<
-        (
-            tokio::io::Join<tokio::process::ChildStdout, tokio::process::ChildStdin>,
-            u16,
-            ssh_errors::Capture,
-        ),
-        String,
-    > {
+    ) -> Result<(crate::peer::carriers::BoxDuplex, u16, ssh_errors::Capture), String> {
         let (_, remote_port) = self.ssh_parts().ok_or_else(|| "not an ssh peer".to_owned())?;
         // Under the tunnel lock, which `stop` takes to end the tunnel: a stop before this point
         // spawns nothing, and one while this holds the lock is seen below once the child is in.
@@ -452,35 +447,33 @@ impl Peer {
         if self.stop.load(Ordering::SeqCst) {
             return Err("peer stopped".to_owned());
         }
-        let (child, stream, _, errors) = self.spawn_tunnel().await?;
-        // Replacing the previous channel ends its ssh process.
-        *tunnel = Some(child);
+        let (carrier, stream, _, errors) = self.spawn_tunnel().await?;
+        // Replacing the previous channel ends it (and its ssh process, for `-W`).
+        *tunnel = carrier;
         if self.stop.load(Ordering::SeqCst) {
-            if let Some(mut child) = tunnel.take() {
-                let _ = child.start_kill();
+            if let Some(mut carrier) = tunnel.take() {
+                carrier.end();
             }
             return Err("peer stopped".to_owned());
         }
         Ok((stream, remote_port, errors))
     }
 
-    /// Spawn an `ssh -W` stdio channel to the peer's WebSocket port, owned by the caller (it
-    /// ends when dropped). `open_tunnel` keeps the link's in `tunnel`; a path probe keeps its own.
+    /// A stream to the peer's WebSocket port and its carrier (a master channel, else `ssh -W`),
+    /// owned by the caller (it ends when dropped). `open_tunnel` keeps the link's in `tunnel`.
     #[allow(clippy::type_complexity)]
     pub(super) async fn spawn_tunnel(
         &self,
     ) -> Result<
-        (
-            tokio::process::Child,
-            tokio::io::Join<tokio::process::ChildStdout, tokio::process::ChildStdin>,
-            u16,
-            ssh_errors::Capture,
-        ),
+        (Option<wanted::Tunnel>, crate::peer::carriers::BoxDuplex, u16, ssh_errors::Capture),
         String,
     > {
         let (host, url_port) = self.ssh_parts().ok_or_else(|| "not an ssh peer".to_owned())?;
         let to = tunnel_target(url_port, *self.remote_listen.lock_or_recover());
         let remote_port = to.port();
+        if let Some((carrier, stream, errors)) = self.channel_tunnel(to).await {
+            return Ok((carrier, stream, remote_port, errors));
+        }
         let mut command = self.ssh_command();
         command
             .args(tunnel_argv_to(&host, to, self.ssh_connect_secs()))
@@ -496,13 +489,18 @@ impl Peer {
         if let Some(login) = login {
             login.wait(self, &mut child).await.map_err(|e| format!("spawn ssh: {e}"))?;
         }
-        Ok((child, tokio::io::join(stdout, stdin), remote_port, errors))
+        Ok((
+            Some(wanted::Tunnel::Process(child)),
+            Box::new(tokio::io::join(stdout, stdin)),
+            remote_port,
+            errors,
+        ))
     }
 
-    /// End the owned ssh tunnel process, if any.
+    /// End the owned tunnel (its ssh process, for `-W`), if any.
     pub(super) async fn end_tunnel(&self) {
-        if let Some(mut child) = self.tunnel.lock().await.take() {
-            let _ = child.start_kill();
+        if let Some(mut carrier) = self.tunnel.lock().await.take() {
+            carrier.end();
         }
     }
 
@@ -972,6 +970,9 @@ impl Peer {
             "health": health,
             "healthAt": health_at,
             "paths": paths, "linkStats": link_stats,
+            // It re-arms a moved session's waits (`server/bg_rearm.rs`): rebalance moves a
+            // session with running waits only to a peer that does.
+            "bgRearm": self.lists(crate::server::bg_rearm::FEATURE),
             // The ping bar: null while the link is down or before its first pong.
             "quality": if link.is_ready() { self.with_quality(|q| q.view()) } else { Value::Null },
             "received": self.received.split(),
