@@ -3027,6 +3027,11 @@ class MergedTreeCompile(unittest.TestCase):
                          {"swift": "false", "rust": "false", "locks": "true", "ts_workspaces": ""})
         self.assertEqual(route(["Packages/macOS/CmuxNext/Sources/A.swift"]),
                          {"swift": "true", "rust": "false", "locks": "false", "ts_workspaces": ""})
+        # The packages' ObjC/C/C++ targets compile in the same app build (cmux#68565: a CEFShim .mm break).
+        for path in ("Packages/macOS/CmuxNext/CEFShim/src/shim_history_actor.mm", "Packages/macOS/X/Sources/C/a.c",
+                     "Packages/macOS/X/Sources/C/include/a.h", "Packages/macOS/X/Sources/C/module.modulemap"):
+            self.assertEqual(route([path])["swift"], "true", path)
+        self.assertEqual(route(["Packages/macOS/CmuxNext/README.md"])["swift"], "false")
         # webviews/ has its own typecheck (the fast-gates job's webviews checks): no TypeScript route.
         self.assertEqual(route(["webviews/src/a.ts", "docs/x.md"]),
                          {"swift": "false", "rust": "false", "locks": "false", "ts_workspaces": ""})

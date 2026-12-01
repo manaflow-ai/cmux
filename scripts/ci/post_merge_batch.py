@@ -750,6 +750,19 @@ def suite_verdicts(jobs: list[dict], suites: dict[str, Suite]) -> dict[str, tupl
     return out
 
 
+def suite_keys(value: str) -> set[str]:
+    return {k.strip() for k in (value or "").split(",") if k.strip()}
+
+
+def judged_suites(verdicts: dict[str, tuple[str, str]], only: str = "", skip: str = "") -> dict[str, tuple[str, str]]:
+    """A batch judge's share of the run's verdicts. only: the suite keys judge-early judges, the fast suites, so their
+    reds are bisected about 40 min into the batch instead of after pr-pipeline-linux's ~105 min (cmux#71098: a red's
+    range narrowed a median 7.1 h after its culprit landed). skip: the suite keys the final judge leaves out because
+    judge-early already judged them (it passes them only when judge-early succeeded). Empty: every suite."""
+    keep, drop = suite_keys(only), suite_keys(skip)
+    return {name: v for name, v in verdicts.items() if (not keep or v[0] in keep) and v[0] not in drop}
+
+
 def parse_time(value: str) -> datetime:
     return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
 
@@ -2049,6 +2062,8 @@ def cmd_judge(args: argparse.Namespace) -> int:
     reuse = str(getattr(args, "reuse", "") or "") if args.mode == PROBE else ""
     jobs = run_jobs(args.repo, int(reuse) if reuse.isdigit() else args.run_id)
     verdicts = suite_verdicts(jobs, suites)
+    if args.mode != PROBE:
+        verdicts = judged_suites(verdicts, getattr(args, "suites", ""), getattr(args, "skip_suites", ""))
     out: dict[str, str] = {"culprit": "", "job": "", "good": "", "origin": "", "pieces": "", "piece": ""}
     memo: dict[int, tuple[dict[str, tuple[str, str]], bool]] = {}
     def log(job_id: int) -> str | None:
@@ -2671,6 +2686,8 @@ def main(argv: list[str] | None = None) -> int:
     common(p)
     probe_args(p)
     p.add_argument("--run-id", type=int, required=True)
+    p.add_argument("--suites", default="", help="batch: judge only these suite keys (comma-joined; judge-early's fast suites)")
+    p.add_argument("--skip-suites", default="", help="batch: leave these suite keys out (comma-joined; what judge-early judged)")
     p.set_defaults(func=cmd_judge)
 
     p = sub.add_parser("revert")

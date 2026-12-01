@@ -1,4 +1,4 @@
-// What the composer status dot shows (ComposerStatusDot.tsx), and nothing it draws. acpmux decides the
+// What acpmux says of a chat's status (the composer status dot that drew it was removed, Leo 2026-11-30). acpmux decides the
 // session's items and facts (`summary.composerStatus`, cmux-tui/crates/acpmux/src/protocol/
 // composer_status.rs) and the machine link's item (`status` on a peer's link); the pane adds only what
 // it alone knows (its own connection to acpmux, a send it holds). Everything here is pure: the dot's
