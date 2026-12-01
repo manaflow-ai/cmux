@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46567042727",
+  "recorded_at": "2026-12-01T03:32:32Z",
+  "reason": "image inputs changed in d5b881ef80f2a55e7ac333b66c1b0fd4a5e46edb..f00400c402b96e46cf155b30e6e98337af5c4452; cmux-tui cd8d5fb00778, the commit the Cloud machine channel serves (pinned a1c431a8b083)",
+  "dry_run": false,
+  "cmux_tui": "cd8d5fb0077846c77a6c321fd23ead53c627241a",
+  "fixes": [
+    {
+      "sha": "f00400c402b96e46cf155b30e6e98337af5c4452",
+      "mergedAt": "2026-12-01T03:14:16Z",
+      "subject": "cloud image probe: a red browser call keeps the VM's browser facts; cold-Chrome first-call bench (#44175)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-01T03:32:32Z",
+    "snapshot_id": "sh-29adad6b351d4d0fa28aac6a03b71a82",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46567042727): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "678bcd83f693ccc61113a2d108eeaee8446867eb",
+    "image": "cloud-native-auto-cd8d5fb0-46567042727-1",
+    "revision": "ci-46567042727-1",
+    "at": "2026-12-01T03:32:32Z"
+  },
+  "rolled_back": false
+}
