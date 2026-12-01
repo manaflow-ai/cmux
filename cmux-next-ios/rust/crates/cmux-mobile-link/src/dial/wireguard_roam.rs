@@ -2356,7 +2356,17 @@ async fn run_relay_watch(session: Weak<Session>) {
                 // was asked, or that has no other path, keeps it.
                 // An asked join is dropped the same way once a route elsewhere is
                 // confirmed both ways: the peer no longer needs it.
-                if !plan.now && shared.heard_after(decided) && (!asked || shared.confirmed_elsewhere()) {
+                // Not with `warm_relay`: that keeps the relay beside a direct path on
+                // purpose (RFD 0229 Next 4), and a direct handshake that beat the join
+                // (a loaded host, a slow relay) would leave the session with no warm
+                // relay and nothing to join it later (`due` stays quiet while the
+                // direct path is heard). The leave rule still lets it go when TURN or
+                // a hop leg could take over instead.
+                if !plan.now
+                    && !session.options.warm_relay
+                    && shared.heard_after(decided)
+                    && (!asked || shared.confirmed_elsewhere())
+                {
                     tracing::debug!(
                         session = session.session_id,
                         "the peer answered meanwhile; leaving cmux's relay unused"
