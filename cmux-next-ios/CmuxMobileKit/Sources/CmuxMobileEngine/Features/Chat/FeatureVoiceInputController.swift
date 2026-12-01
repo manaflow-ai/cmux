@@ -151,8 +151,9 @@ final class FeatureVoiceInputController {
     @ObservationIgnored private var operationTask: Task<Void, Never>?
     @ObservationIgnored private var recordingLimitTask: Task<Void, Never>?
 
-    init(adapter: any FeatureVoiceInputAdapter = FeatureVoiceInputAdapterFactory.make()) {
-        self.adapter = adapter
+    // The default is made inside the init: a default argument runs outside the main actor.
+    init(adapter: (any FeatureVoiceInputAdapter)? = nil) {
+        self.adapter = adapter ?? FeatureVoiceInputAdapterFactory.make()
     }
 
     var isSupported: Bool { adapter.isSupported }

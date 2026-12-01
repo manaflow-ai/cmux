@@ -27,7 +27,7 @@ struct CmuxMobileApp: App {
     /// Push registration and notification taps (CmuxMobileShell).
     @UIApplicationDelegateAdaptor(CmuxMobileAppDelegate.self) private var appDelegate
     @State private var auth: CmuxMobileAuthModel
-    @Environment(\.scenePhase) private var scenePhase
+    @SwiftUI.Environment(\.scenePhase) private var scenePhase
     #if DEBUG
     /// Swift live code in the simulator (scripts/live-code/ios-sim.sh) and in cmux Dev on a device (ios-device.sh).
     @State private var liveCode: LiveCodeRedraw
