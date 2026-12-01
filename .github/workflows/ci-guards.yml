@@ -259,6 +259,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_cloud_journey_prod_oidc_sign_in.py
 
+      - name: Validate a failed cmux-tui build makes the production Cloud journey run a published one or report not run
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_cloud_journey_prod_not_run.py
+
       - name: Validate each Cloud journey cron starts only its own rows
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_cloud_journey_prod_schedule_rows.py
@@ -1754,6 +1758,10 @@ jobs:
       - name: Validate newest-wins classic publication
         if: ${{ matrix.group == 'release-notary' }}
         run: python3 tests/test_classic_publish_lease.py
+
+      - name: Validate Cloud design internals stay private
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_cloud_internals_stay_private.py
 
       - name: Validate the Linux DEV signer (stock rcodesign, fake-rcodesign fixture)
         if: ${{ matrix.group == 'release-notary' }}

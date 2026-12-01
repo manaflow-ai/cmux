@@ -153,18 +153,29 @@ word() { case $1 in *[!a-z-]* | "") echo "?" ;; *) echo "$1" ;; esac; }
 # more than the pace line allows, sleeps until it is on pace: the same line as github_token_pace.py, 4% at the open,
 # then an even share of the rest each minute, plus 0-30 s of jitter. Bounded: at most one read per token every 30 s
 # or 25 calls, at most 120 s a call and 600 s a job. A read that fails is on pace. API_CALL_LOG_PACE=off skips it.
+# Only a bulk caller is paced: a job's first API_CALL_LOG_PACE_FROM (40) core calls never read or sleep. A sleep
+# bills the runner for every second of it and only moves a few calls later in the same hour, so it buys nothing for
+# a job that makes a handful; a loop of hundreds is what drains the hour, and it is still paced from its 41st call.
+# Risk evidence slept 120 s of a 162 s job for about ten calls (cmux#70814, #70872; cmuxterm-hq
+# docs/handbook/billed-runner-sleeps-for-pace.md).
 # It changes only when a call starts, never its argv, output or status. One `job-token-pace:` line per wait.
 if [ "${API_CALL_LOG_PACE:-}" != off ] && [ -n "${API_CALL_LOG_DIR:-}" ] && [ "${meth:-}" != GRAPHQL ] &&
   [ "${ep:-}" != /rate_limit ] && [ -d "$API_CALL_LOG_DIR" ]; then
   {
     st="$API_CALL_LOG_DIR/pace-$fp"
     now=$(date +%s)
-    last=0 calls=0 spent=0
-    [ -f "$st" ] && read -r last calls spent <"$st"
+    last=0 calls=0 spent=0 total=0
+    [ -f "$st" ] && read -r last calls spent total <"$st"
     case "$last$calls$spent" in *[!0-9]* | "") last=0 calls=0 spent=0 ;; esac
-    calls=$((calls + 1))
-    if [ $((now - last)) -lt 30 ] && [ "$calls" -lt 25 ]; then
-      printf '%s %s %s\n' "$last" "$calls" "$spent" >"$st"
+    case $total in "" | *[!0-9]*) total=0 ;; esac
+    calls=$((calls + 1)) total=$((total + 1))
+    from=${API_CALL_LOG_PACE_FROM:-40}
+    case $from in "" | *[!0-9]*) from=40 ;; esac
+    if [ "$total" -le "$from" ]; then
+      # Not a bulk caller yet: no read, no sleep (see the note above).
+      printf '%s %s %s %s\n' "$last" "$calls" "$spent" "$total" >"$st"
+    elif [ $((now - last)) -lt 30 ] && [ "$calls" -lt 25 ]; then
+      printf '%s %s %s %s\n' "$last" "$calls" "$spent" "$total" >"$st"
     else
       left=$((600 - spent))
       [ "$left" -gt 120 ] && left=120
@@ -198,7 +209,7 @@ if [ "${API_CALL_LOG_PACE:-}" != off ] && [ -n "${API_CALL_LOG_DIR:-}" ] && [ "$
             ;;
         esac
       fi
-      printf '%s 0 %s\n' "$(date +%s)" "$((spent + waited))" >"$st"
+      printf '%s 0 %s %s\n' "$(date +%s)" "$((spent + waited))" "$total" >"$st"
     fi
   } >/dev/null 2>&1 </dev/null
 fi
