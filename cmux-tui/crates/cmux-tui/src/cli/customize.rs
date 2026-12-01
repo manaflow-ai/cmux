@@ -14,10 +14,10 @@
 
 mod ask;
 mod dir;
-mod github;
 mod docs;
 mod doctor;
 mod expire;
+mod github;
 mod go;
 mod library;
 pub(super) mod pr;
