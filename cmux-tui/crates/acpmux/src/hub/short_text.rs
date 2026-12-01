@@ -34,6 +34,9 @@ pub(crate) fn short_text(s: &str, max: usize) -> String {
 /// each live row's preview (`Hub::row_inputs`), most of them already folded: 7% of a list read at
 /// 25 sessions (run 46318562748). None: a run, a tab or a newline, or a space at an end.
 fn folded_already(s: &str, max: usize) -> Option<String> {
+    if max < usize::MAX {
+        return None;
+    }
     let (mut chars, mut spaced, mut cut) = (0usize, true, None);
     for (at, c) in s.char_indices() {
         if c.is_whitespace() {
