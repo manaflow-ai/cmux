@@ -56,6 +56,13 @@ struct CmuxMobileApp: App {
         // Settings and account saved under the pre-rename (cnx) names move first.
         LegacyStorage.migrate()
         LaunchMarks.shared.mark("init_legacy_storage")
+        #if DEBUG
+        // `-cmux-mobile-seed-projection-era` (TerminalOriginalResetUITests): a phone that stored
+        // Fit to Phone Off while projection was the default and has not run the reset yet.
+        if CommandLine.arguments.contains("-cmux-mobile-seed-projection-era") {
+            TerminalOriginalReset.seedProjectionEraForTesting()
+        }
+        #endif
         // Projection-era terminal choices give way to the original terminal, once.
         TerminalOriginalReset.runIfDue()
         // Agent Chats restores the last page from the phone's read-first store before refreshing.
