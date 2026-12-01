@@ -226,6 +226,7 @@ FULL_CARRY_LABELS = frozenset({"full-ci", "ready-to-land"})
 IDLE_HOURS = 24
 LAND_AFFECTED_REASON = "landing on the affected tier"
 LAND_ASK_REASON = "land tier at the land's ask (CI_LAND_TIER_AT_ASK)"
+PEOPLE_FULL_REASON = "a person's pull request: normal CI runs every check on every head (scripts/ci/pr_author.py)"
 LAND_ASK_VAR = "CI_LAND_TIER_AT_ASK"  # the hourly full tier rule's reason prefix
 # Conclusions of a previous head's runs that count as green for the green-head base merge rule.
 GREEN = frozenset({"success", "skipped", "neutral"})
@@ -736,6 +737,19 @@ def land_ask_rule_applies(event: dict, switch: str | None = None) -> bool:
     return (on or "1").strip() != "0" and event.get("action") == "synchronize" and LAND_LABEL in labels_of(event)
 
 
+def people_full(event: dict) -> bool:
+    """Whether EVENT is a person's ready pull request, which runs the full tier on every head. The land rule's cheap
+    tier waits for `ready-to-land` or `full-ci`, labels only agents add; since cmux/land-tier went `success` for people
+    (cmux#67787) a person's head merged with no heavy job ever run: cmux#68879 changed cmux-mobile-host's policy.rs,
+    rust workspaces never ran, and `mirrors_the_swift_allowlist` broke feat-cmux-next (cmux#69089). Leo, 2026-11-29:
+    "for everybody else, just keep shit normal". The workflows' land tier expression carries the same clause
+    (`!pr_author.AGENT_PR_EXPR`)."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import pr_author  # noqa: PLC0415 - loaded as the module's other helpers load their neighbours
+    pr = event.get("pull_request")
+    return isinstance(pr, dict) and pr.get("draft") is not True and not pr_author.agent_pr(event)
+
+
 def land_handoff(event: dict) -> bool:
     """Heavy-at-land rule (CI_HEAVY_AT_LAND, default on; cmux#ci-min-per-pr-30): whether EVENT is the one event
     that hands a ready pull request to land, `ready-to-land` or `full-ci` being added. Only that event keeps the
@@ -758,6 +772,8 @@ def tier(event_name: str, event: dict, switch: str = "1", facts: dict | None = N
     request from this repository is `cheap` unless its event is the land handoff itself (see heavy_at_land)."""
     if event_name not in ("pull_request", "pull_request_target"):
         return "full", f"event {event_name or 'unknown'} is not a pull request"
+    if people_full(event):
+        return "full", PEOPLE_FULL_REASON
     if (heavy_at_land_switch or "0").strip() not in ("0", "") and same_repo(event) and not land_handoff(event):
         decided = tier(event_name, event, switch, facts, now, idle_switch, land_switch, sync_switch, green_switch,
                        carry_switch, land_full_switch, labelled_switch, rerun_switch, full_carry_switch,
