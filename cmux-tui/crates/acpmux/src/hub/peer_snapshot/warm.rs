@@ -437,14 +437,16 @@ impl Hub {
                 && !s.stale()
                 && s.last_seq().is_some_and(|seq| seq > 0)
                 && s.updated_ms().saturating_add(WARM_WITHIN_MS) >= now;
-            open.then(|| WarmRow {
+            if !open {
+                return None;
+            }
+            Some(WarmRow {
                 session_id: s.session_id()?.into(),
                 created_at,
                 updated_at: s.updated_ms(),
                 last_seq: s.last_seq(),
                 in_turn: s.in_turn(),
             })
-            .flatten()
         }));
     }
 
@@ -476,6 +478,7 @@ impl Hub {
         let Some(covers) = self.peer_snapshots.covers(name) else {
             return Some(after(Instant::now(), WARM_EVERY));
         };
+        let started = Instant::now();
         let mut rows = Vec::new();
         self.peer_rows_into(name, &mut rows);
         // Planned off the lock (it walks every row): only this peer's reads are copied out.
@@ -488,6 +491,10 @@ impl Hub {
             .collect();
         let (asks, planned, later) =
             plan(name, keeps_copies(peer), &rows, &covers, &read_at, (now_ms(), Instant::now()));
+        let gauges = crate::gauges::peer_notices();
+        gauges.warm_rounds.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let took = started.elapsed().as_micros() as u64;
+        gauges.warm_plan_us.fetch_add(took, std::sync::atomic::Ordering::Relaxed);
         warm.state().read_at.retain(|k, _| k.0 != name || planned.contains(&k.1));
         let mut later = later;
         // Read again after the interval: a chat refused or not read to its end.
