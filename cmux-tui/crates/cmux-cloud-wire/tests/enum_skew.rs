@@ -4,7 +4,7 @@
 //! The reply must still decode, the new value must round-trip verbatim, and a
 //! known field of the wrong shape must still fail.
 //!
-//! Count (N+1 fixtures below): refused before this change 5 of 5, after 0 of 5.
+//! Count (N+1 fixtures below): refused before this change 4 of 5, after 0 of 5.
 
 use cmux_cloud_wire::{FirewallListResult, PublicJwk, PublicJwkCrv};
 use serde_json::{Value, json};
@@ -20,9 +20,15 @@ fn firewall(action: &str, extra: Value) -> Value {
 fn n_plus_one() -> Vec<(&'static str, Value)> {
     vec![
         ("jwk with a new curve", json!({"kty": "EC", "crv": "P-384", "x": "a", "y": "b"})),
-        ("jwk with a new key type and a new field", json!({"kty": "OKP", "crv": "Ed25519", "x": "a", "y": "b", "use": "sig"})),
+        (
+            "jwk with a new key type and a new field",
+            json!({"kty": "OKP", "crv": "Ed25519", "x": "a", "y": "b", "use": "sig"}),
+        ),
         ("firewall action widened", firewall("log", json!({}))),
-        ("firewall action widened and a new field", firewall("log", json!({"priority": 7, "labels": ["a"]}))),
+        (
+            "firewall action widened and a new field",
+            firewall("log", json!({"priority": 7, "labels": ["a"]})),
+        ),
         ("firewall known action, only a new field", firewall("allow", json!({"priority": 7}))),
     ]
 }
@@ -60,12 +66,19 @@ fn every_n_plus_one_reply_decodes() {
 
 #[test]
 fn a_new_value_is_kept_not_collapsed() {
-    let jwk: PublicJwk = serde_json::from_value(json!({"kty": "EC", "crv": "P-384", "x": "a", "y": "b"})).unwrap();
+    let jwk: PublicJwk =
+        serde_json::from_value(json!({"kty": "EC", "crv": "P-384", "x": "a", "y": "b"})).unwrap();
     assert_eq!(jwk.crv, PublicJwkCrv::Unknown("P-384".to_owned()));
 }
 
 #[test]
 fn a_known_field_of_the_wrong_shape_still_fails() {
-    assert!(serde_json::from_value::<PublicJwk>(json!({"kty": "EC", "crv": 5, "x": "a", "y": "b"})).is_err());
-    assert!(serde_json::from_value::<PublicJwk>(json!({"kty": "EC", "crv": "P-256", "x": "a"})).is_err());
+    assert!(
+        serde_json::from_value::<PublicJwk>(json!({"kty": "EC", "crv": 5, "x": "a", "y": "b"}))
+            .is_err()
+    );
+    assert!(
+        serde_json::from_value::<PublicJwk>(json!({"kty": "EC", "crv": "P-256", "x": "a"}))
+            .is_err()
+    );
 }
