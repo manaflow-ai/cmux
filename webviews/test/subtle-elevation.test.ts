@@ -84,8 +84,28 @@ const atRules = (text: string, index: number) => {
   return open.filter((prelude) => prelude.startsWith("@"));
 };
 
+// Rules that apply only under an arm that is off by default, as the composer climbs' arms are
+// (CLIMB_ARMS below): each is a look tried in the gallery or by a person who turns it on, and the
+// guard is over what ships. A rule names its arm in its selector:
+//   [data-hover-look]   experiments.hoverLook, off by default (ui/hoverLook.ts, #51587)
+//   [data-menu-style=]  menu-style-v2, defaultArm "off" (ui/menuStyleV2.experiment.ts)
+//   [data-composer-edge=] the composer edge's gallery arms (bottomStack.css, composerStates.css)
+// Before this, every arm's --glass-elevation counted as one of .ui-glass's own definitions, so the
+// off arms' wide drops (0 10px 30px) read as what every glass surface casts.
+const OFF_ARMS = [/\[data-hover-look\b/, /\[data-menu-style=/, /\[data-composer-edge=/];
+
+// The composer stack's seam (bottomStack.css `.acpmux-dock`, 95bb75f4ae93 #37276 "soften composer
+// glass stack seam"): where a tray joins the composer the two read as one surface, so the join casts
+// a seam softer than the scale's first step (0 1px 2px at 4%, under --elevation-1's 0 1px 2px at 7%),
+// not a step of its own. Before this, that seam was the first --acpmux-composer-shadow the guard
+// read, so it took the joined composer's seam for the resting composer's drop. The seam is held
+// under --elevation-1 by its own test below.
+const isSeam = (property: string, value: string) =>
+  property === "--acpmux-stack-shadow" ||
+  (property === "--acpmux-composer-shadow" && value === "var(--acpmux-stack-shadow)");
+
 // Every declaration of a shadow: `box-shadow`, and a custom property that holds one.
-const declarations = css.flatMap(({ file, text }) =>
+const allDeclarations = css.flatMap(({ file, text }) =>
   [...text.matchAll(/(box-shadow|--[\w-]*(?:shadow|elevation|-drop)[\w-]*)\s*:\s*([^;{}]+)/g)].map((match) => {
     const open = text.lastIndexOf("{", match.index);
     const start = Math.max(text.lastIndexOf("}", open), text.lastIndexOf(";", open)) + 1;
@@ -98,6 +118,9 @@ const declarations = css.flatMap(({ file, text }) =>
       at: () => atRules(text, open),
     };
   }),
+);
+const declarations = allDeclarations.filter(
+  ({ selector, property, value }) => !OFF_ARMS.some((arm) => arm.test(selector)) && !isSeam(property, value),
 );
 
 // The definitions of each custom property, across every sheet but the composer look climbs' arms,
@@ -210,6 +233,25 @@ describe("one subtle elevation scale", () => {
         .map((layer) => `${declaration.file} ${declaration.selector}: ${layer}`),
     );
     expect(loose).toEqual([]);
+  });
+
+  test("the composer stack's seam stays under the scale's first step", () => {
+    const seams = allDeclarations.filter(
+      ({ property, selector, value }) =>
+        property === "--acpmux-stack-shadow" && !OFF_ARMS.some((arm) => arm.test(selector)) && !tokenCall(value),
+    );
+    expect(seams.length).toBeGreaterThan(0);
+    for (const { file, selector, value } of seams)
+      for (const layer of layers(value)) {
+        if (/\binset\b/.test(layer)) continue;
+        const [, y, blur] = lengths(layer);
+        expect({ file, selector, layer, under: y <= 1 && blur <= 2 && alpha(layer) < 0.07 }).toEqual({
+          file,
+          selector,
+          layer,
+          under: true,
+        });
+      }
   });
 
   test("no filter drop-shadow blurs past the scale", () => {
