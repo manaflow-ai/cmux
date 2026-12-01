@@ -2207,6 +2207,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_api_call_log_blind_spots.py
 
+      - name: Validate one pace for every GITHUB_TOKEN spender
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_github_token_pace.py
+
       - name: Validate the API call log loads in a sparse checkout and switches off cleanly
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_api_call_log_bootstrap.py
