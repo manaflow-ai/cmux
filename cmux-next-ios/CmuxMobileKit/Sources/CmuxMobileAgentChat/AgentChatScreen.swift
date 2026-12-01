@@ -562,13 +562,6 @@ public struct AgentChatTranscript: View {
                 context.attachmentLoader = AttachmentLoader(load: { [weak source = store.source] attachment in
                     await source?.attachmentData(attachment)
                 }, files: store.source.artifactSource)
-                // A file link in an answer opens its preview, a cmux link what it names; web links open as before.
-                context.openURL = OpenURLAction { url in
-                    if CmuxLinkOpener.shared.open(url) { return .handled }
-                    guard let link = FileLink(url: url) else { return .systemAction }
-                    openFile(link.reference, line: link.line)
-                    return .handled
-                }
             },
             empty: AnyView(AgentChatEmptyState(store: store)),
             dock: placement == .owned ? AnyView(AgentChatBottomStack(store: store, surface: surface, bottomPadding: 0)) : nil,

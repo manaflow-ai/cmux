@@ -20,6 +20,8 @@ mod omnibar_ink;
 mod plus_button;
 #[path = "tokens/settings.rs"]
 mod settings;
+#[path = "tokens/settings_live.rs"]
+mod settings_live;
 #[path = "tokens/sidebar_toggle.rs"]
 mod sidebar_toggle;
 #[path = "tokens/text.rs"]

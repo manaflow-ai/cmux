@@ -115,7 +115,9 @@ const framesAfterScroll = async () => {
 /// The rail's ticks drawn (support/railFrame.ts), then the frames in which it places its list at the band.
 const railFrame = async () => {
   await drawRailTicks();
-  await act(async () => void (await framesAfterScroll()));
+  await act(async () => {
+    await framesAfterScroll();
+  });
 };
 const withRail = async (acted: PromiseLike<unknown>) => {
   await acted;

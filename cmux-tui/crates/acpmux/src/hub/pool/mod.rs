@@ -264,6 +264,9 @@ pub struct PrewarmRequest {
     pub cwd: Option<PathBuf>,
     /// Answer once the hinted entry is ready or failed (tests, benchmarks).
     pub wait: bool,
+    /// Skip `pool.debounce_ms` and start warming immediately (committed Cloud chat prewarms
+    /// where `agent-session-start` follows within milliseconds and would otherwise miss the pool).
+    pub immediate: bool,
     /// Take the hint back instead (the person cleared a new chat's prompt or
     /// closed it unsent): the entry ends unless another role wants it.
     pub release: bool,
@@ -365,7 +368,7 @@ fn tool_servers(
     names.join(",")
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "suggestions_tests.rs"]
 mod suggestions_tests;
 
@@ -385,14 +388,14 @@ pub(super) fn started_on(
     (model, set(current_effort(draft)))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "key_tests.rs"]
 mod key_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "model_tests.rs"]
 mod model_tests;
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_hub, unix))]
 mod prewarm_tests;
 
 /// The pool's one-reaper claim (`PoolState::reaper`), held by the running reaper task. Dropping
@@ -722,7 +725,11 @@ impl Hub {
             return Ok(json!({"accepted": false, "reason": reason}));
         }
         let generation = self.pool.hint_gen.fetch_add(1, Ordering::SeqCst) + 1;
-        let debounce = Duration::from_millis(self.config.read().await.pool.debounce_ms);
+        let debounce = if req.immediate {
+            Duration::ZERO
+        } else {
+            Duration::from_millis(self.config.read().await.pool.debounce_ms)
+        };
         let hub = self.clone();
         let PrewarmRequest { harness, preset, wait, trust_gate, trust_web, shape, .. } = req;
         let task = tokio::spawn(async move {
@@ -1640,7 +1647,7 @@ async fn end_pooled_host_only(record: &HostRecord) {
     agent_host::remove_artifacts(&dir, record);
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "reaper_claim_tests.rs"]
 mod reaper_claim_tests;
 

@@ -481,3 +481,4 @@ scripts/cmux-next/autocloud-sync-probe.ts	join(home, "bin", "cmux")	1	keep	dev h
 scripts/cmux-next/update-e2e.py	/tmp/cmux-nightly.sock	2	keep	dev harness: the installed NIGHTLY's ControlSocketPath link (scripts ship in no build)
 cmux-tui/crates/cmux-window-rules/src/onboarding_first_run.rs	com.cmuxterm.app"	1	keep	the Classic importer lists Classic's shipping bundle ids (Rust port of AppOnboardingServices+ClassicMigration.swift)
 scripts/cmux-next/cloud-journey.ts	.config/cmux/	5	move	lane A: harness assumes the shared state root; changes with the roots (lane/next-own-state-roots)
+cmux-tui/crates/acpmux/src/agent_tools.rs	join("cmux")	1	keep	the bundled cmux CLI binary beside this executable (cmux_cli), a file name in the app bundle, not a state root
