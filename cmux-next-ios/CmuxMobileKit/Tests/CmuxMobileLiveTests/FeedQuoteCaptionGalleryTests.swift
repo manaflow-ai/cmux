@@ -61,13 +61,17 @@ import UIKit
         return image
     }
 
-    @Test func gallery() {
+    /// Async with a yield per render: the 72 renders are synchronous main-actor work (47 s under the
+    /// parallel kit run), and without the yields every other @MainActor test in the run (LinkPark,
+    /// AcpmuxListPages) was starved for the whole time and timed out with one poll.
+    @Test func gallery() async {
         for (authorName, author) in Self.authors {
             for (textName, text) in Self.texts {
                 for width in Self.widths {
                     for (sizeName, category) in Self.sizes {
                         let layout = Self.layout(Self.item(text, author), width: width, category: category)
                         for dark in [false, true] {
+                            await Task.yield()
                             let image = Self.render(layout, width: width, category: category, dark: dark)
                             let name = "feedquote_\(authorName)_\(textName)_\(width)_\(sizeName)_\(dark ? "dark" : "light").png"
                             if let png = image.pngData() { Attachment.record(png, named: name) }

@@ -32,6 +32,15 @@ import test_ci_edit_events_start_no_runner as gh_expr  # noqa: E402  (its GitHub
 KIT = "cmux-next-ios/CmuxMobileKit/"
 
 
+
+def kit_test_verify_dirs() -> list[str]:
+    """The cmux-next-ios/verify/ subdirectories CmuxMobileKit's tests open at run time (`"verify/DIR/..."`)."""
+    found: set[str] = set()
+    for path in (ROOT / "cmux-next-ios/CmuxMobileKit/Tests").rglob("*.swift"):
+        for match in re.finditer(r'appendingPathComponent\("verify/([A-Za-z0-9_.-]+)/', path.read_text(errors="replace")):
+            found.add(match.group(1))
+    return sorted(found)
+
 class PlanTest(unittest.TestCase):
     def plan(self, *paths: str) -> dict:
         return fv.plan(list(paths))
@@ -767,9 +776,16 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("CI_IOS_FAST_SPARSE_CHECKOUT", hosted["if"])
         self.assertEqual(owned["if"], "${{ !(" + hosted["if"][4:-3] + ") }}")
         self.assertEqual(hosted["with"]["filter"], "blob:none")
-        # Kit tests read verify/agent-cli-hybrid/ from disk (AgentCLIHybridProofTests), so it stays in (#66070).
-        self.assertEqual(hosted["with"]["sparse-checkout"].split(),
-                         ["/*", "!/cmux-next-ios/verify/", "/cmux-next-ios/verify/agent-cli-hybrid/"])
+        patterns = hosted["with"]["sparse-checkout"].split()
+        self.assertEqual(patterns[:2], ["/*", "!/cmux-next-ios/verify/"])
+        # Every verify/ directory a kit test reads at run time is put back (cmux#64037: the agent-cli-hybrid
+        # fixtures were left out, and five CmuxMobileLiveTests failed on "no such file"); nothing else is.
+        self.assertEqual(sorted(patterns[2:]), [f"/cmux-next-ios/verify/{d}/" for d in kit_test_verify_dirs()])
+        seed = yaml.safe_load((ROOT / ".github/workflows/ios-fast-verdict-seed.yml").read_text())
+        seed_steps = [s for job in seed["jobs"].values() for s in job.get("steps", []) if "hosted Mac" in s.get("name", "")]
+        self.assertTrue(seed_steps)
+        for step in seed_steps:
+            self.assertEqual(step["with"]["sparse-checkout"].split(), patterns)
         names = [s.get("name") for s in job["steps"]]
         run = next(s for s in job["steps"] if "ios_fast_verdict.sh" in s.get("run", ""))
         # owned_pool_rescue.py reads "Select Xcode" by name; the run needs the selected Xcode.
