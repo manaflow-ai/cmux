@@ -591,7 +591,7 @@ function settle(thread: HTMLElement): { ms: number; easing: string } {
 /// The turn-end fold's clock at the house settle token (ms). Leo, 2026-11-29: "when your stream your
 /// reply and tool calls fold that animation i think needs to be faster. it's jarring right now"; on
 /// the settle's 180 ms the work's rows kept moving for a beat after the reply had landed.
-export const TURN_END_PACE_MS = 120;
+export const TURN_END_PACE_MS = 120; // motion-allow: the fold's own pace, deliberately faster than the 180 ms settle (Leo, 2026-11-29)
 /// Sets the fold's pace (ms) on the transcript or any element over it (the gallery's pace variants).
 export const TURN_END_PACE_ATTR = "data-turn-end-pace";
 

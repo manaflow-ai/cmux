@@ -185,6 +185,7 @@ impl ModelLists {
 
     /// Writes the ACP list `harness` reported, read since `written`. True when it differs from
     /// the list served before (none, the disk copy, an earlier report).
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn put_acp(
         &self,
         harness: &str,
@@ -318,6 +319,6 @@ fn tags(harness: &str, binary: Option<CacheKey>) -> Vec<ListTag> {
     tags
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "model_lists_tests.rs"]
 mod tests;

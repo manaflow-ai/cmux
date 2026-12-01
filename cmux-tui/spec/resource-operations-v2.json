@@ -3425,6 +3425,40 @@
           },
           "description": "Client ids that acknowledged this notification through notification.ack. Sorted, unique. Per-client read state; the shared unread marker is unaffected."
         },
+        "delivery": {
+          "required": false,
+          "type": {
+            "kind": "object",
+            "fields": {
+              "desktop": {
+                "required": true,
+                "type": {
+                  "kind": "enum",
+                  "values": ["shown", "suppressed"]
+                }
+              },
+              "reason": {
+                "required": true,
+                "type": {
+                  "kind": "nullable",
+                  "value": {
+                    "kind": "primitive",
+                    "name": "string"
+                  }
+                }
+              },
+              "at_ms": {
+                "required": true,
+                "type": {
+                  "kind": "primitive",
+                  "name": "decimal"
+                }
+              }
+            },
+            "extra": false
+          },
+          "description": "The app's desktop banner receipt, when available from notification.list in the current daemon run. at_ms is Unix epoch milliseconds."
+        },
         "extra": {
           "required": false,
           "type": {

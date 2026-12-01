@@ -49,6 +49,9 @@ FIELDS = {
 # cannot see the run that published, whose own failed build (a recovered build published after it) reports.
 RUN_FIELDS = ("source_run", "source_attempt", "source_sha", "publish_result", "push_clean")
 NAMES = RUN_FIELDS + tuple(prefix + name for prefix, names in FIELDS.values() for name in names)
+# one_pkg: nightly-next-one built and uploaded the .pkg itself, so the tail's nightly-next-pkg job does not run.
+# Optional: a record written before it existed is still valid and reads "" (the tail job builds the .pkg).
+OPTIONAL = ("one_pkg",)
 # A record written before the sign stage was deleted may still carry sign_stage; nothing reads it.
 LEGACY = {"sign_stage"}
 SHA = re.compile(r"[0-9a-f]{40}")
@@ -70,6 +73,7 @@ def record(needs: dict, run_id: str, attempt: str, sha: str) -> dict[str, str]:
         outputs = (needs.get(job) or {}).get("outputs") or {}
         for name in names:
             out[prefix + name] = str(outputs.get(name) or "")
+    out["one_pkg"] = str(((needs.get(ONE_JOB) or {}).get("outputs") or {}).get("pkg") or "")
     # nightly-next-one's notes start from the live feed's published commit (publish-prepare-release-notes.sh):
     # the next run's decide can read the release body before the previous run's tail rewrote it.
     from_feed = str(((needs.get("publish-nightly") or {}).get("outputs") or {}).get("published_sha") or "")
@@ -87,7 +91,7 @@ def comments(rec: dict[str, str]) -> bool:
 
 
 def valid(rec: dict) -> bool:
-    return (isinstance(rec, dict) and set(NAMES) <= set(rec) <= set(NAMES) | LEGACY and all(isinstance(v, str) for v in rec.values())
+    return (isinstance(rec, dict) and set(NAMES) <= set(rec) <= set(NAMES) | LEGACY | set(OPTIONAL) and all(isinstance(v, str) for v in rec.values())
             and rec["source_run"].isdigit() and rec["source_attempt"].isdigit() and bool(SHA.fullmatch(rec["source_sha"])))
 
 
@@ -176,7 +180,7 @@ def write_outputs() -> int:
     else:
         rec, cross_run = from_env(), ""
         comment = comments(rec)  # nightly-next comments its PRs from the run that published
-    values = {name: rec.get(name, "") for name in NAMES}
+    values = {name: rec.get(name, "") for name in NAMES + OPTIONAL}
     values.update(cross_run=cross_run, comment="true" if comment else "false")
     # publish-nightly's downloads is a Markdown list: a value with a newline goes in a delimited block.
     delimiter = f"EOF_{secrets.token_hex(16)}"

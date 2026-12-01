@@ -1795,7 +1795,7 @@ body[data-status-only="true"] #status-text {
 .diff-hunk-actions {
   right: 12px;
   z-index: var(--layer-overlay);
-  border-radius: 999px;
+  border-radius: var(--ds-radius-full, 999px);
   transform: translateY(-50%);
 }
 .diff-bulk-bar {
@@ -1834,7 +1834,7 @@ body[data-status-only="true"] #status-text {
   justify-content: center;
   width: 28px;
   padding: 0;
-  border-radius: 999px;
+  border-radius: var(--ds-radius-full, 999px);
   color: var(--cmux-diff-text-muted);
 }
 .diff-hunk-action:hover {
@@ -2947,7 +2947,7 @@ button.file-header-open:focus-visible {
   gap: var(--ds-space-fixed-1);
   height: 20px;
   padding: 0 var(--ds-space-fixed-2);
-  border-radius: 999px;
+  border-radius: var(--ds-radius-full, 999px);
   background: var(--cmux-diff-accent-tint);
   color: var(--cmux-diff-fg);
   font-variant-numeric: tabular-nums;
@@ -2955,7 +2955,7 @@ button.file-header-open:focus-visible {
 .review-brief-count-dot {
   width: 6px;
   aspect-ratio: 1;
-  border-radius: 999px;
+  border-radius: var(--ds-radius-full, 999px);
   background: var(--cmux-diff-accent);
 }
 .review-brief-chevron {
@@ -3136,7 +3136,9 @@ button.review-brief-spot:hover {
   position: relative;
   width: 100%;
 }
-.plain-english-file {
+/* Only the windowed list's sections are placed at an offset; a section drawn elsewhere (the gallery's
+   prose design) stays in flow. */
+.plain-english-space > .plain-english-file {
   position: absolute;
   top: 0;
   inset-inline-start: 0;

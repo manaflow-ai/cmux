@@ -25,6 +25,12 @@ import urllib.request
 from pathlib import Path
 
 here, out, work, keylat, claude, route, rounds, per_round, gap_ms, turns, duress_list, claude_version, dmg = sys.argv[1:14]
+SAMPLE = len(sys.argv) > 14 and sys.argv[14] == "1"
+# chatperf=1: the chat page's own capture (`agent.chat.perf`, webviews chatPerfCapture.ts) runs while the composer's
+# keys are typed under a streaming duress: each key's Event Timing phases joined to the long animation frames they
+# waited behind and painted in, from inside Chromium, where `sample` sees only stacks (ask-1105ee4cc6 p5).
+CHATPERF = len(sys.argv) > 15 and sys.argv[15] == "1"
+CHATPERF_SECONDS = 60
 sys.path.insert(0, os.path.join(here, "scripts", "ci"))
 import fresh_home_launch_smoke as smoke  # noqa: E402
 
@@ -253,6 +259,10 @@ class Cmux:
             say(f"agent.openSessionWorkspace {session}: {json.dumps(opened)[:300]}")
             return None
         shown = action(self.socket, "goToWorkspace", focus=True, workspace=workspace)
+        # The open answers the chat's tab (AgentSessionOpenAnswer `tab`), at the top or in the action's result.
+        answer = opened if isinstance(opened, dict) else {}
+        inner = answer.get("result") if isinstance(answer.get("result"), dict) else {}
+        CHAT_TAB["id"] = answer.get("tab") or inner.get("tab") or created(opened, "tab_")
         say(f"cmux chat {session} in {workspace}: {json.dumps(shown)[:200]}")
         return workspace
 
@@ -262,6 +272,8 @@ class Cmux:
 
 
 HISTORY_SESSION: dict = {}
+CHAT_TAB: dict = {}  # the shown chat's tab id (agent.openSessionWorkspace's created tab), for chatperf=1
+SOCKET: dict = {}
 APP_ENV: dict = {}
 
 
@@ -280,10 +292,102 @@ def prepare(env):
     APP_ENV.update(env)
 
 
+def start_samples(part: str, app_pid: int) -> list[tuple[str, subprocess.Popen]]:
+    """`sample` (30 s, 1 ms) of the app, its Chromium helpers (the chat page may draw in Chromium: its
+    renderer and GPU process) and each WebContent process, started as the keys start (sample=1)."""
+    found = subprocess.run(["pgrep", "-f", "com.apple.WebKit.WebContent"], capture_output=True, text=True).stdout.split()
+    targets = [("app", app_pid)] + [(f"webcontent-{pid}", int(pid)) for pid in found]
+    for row in subprocess.run(["ps", "-A", "-o", "pid=,ppid=,comm="], capture_output=True, text=True).stdout.splitlines():
+        pid, ppid, comm = (row.split(None, 2) + ["", "", ""])[:3]
+        kind = next((k for k in ("Renderer", "GPU") if f"Helper ({k})" in comm), None)
+        if kind and ppid == str(app_pid):
+            targets.append((f"{kind.lower()}-{pid}", int(pid)))
+    started = []
+    for name, pid in targets:
+        path = str(Path(out) / f"sample-{part}-{name}.txt")
+        started.append((path, subprocess.Popen(["/usr/bin/sample", str(pid), "30", "1", "-mayDie", "-file", path],
+                                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)))
+    say(f"sampling {part}: {', '.join(f'{n} {p}' for n, p in targets)}")
+    return started
+
+
+# Leaf frames of a waiting thread: `sample`'s top-of-stack list is mostly these, and they name no cost.
+SAMPLE_WAITS = ("mach_msg2_trap", "__workq_kernreturn", "__psynch_cvwait", "kevent", "semaphore_wait_trap", "poll  (",
+                "read  (", "__select", "__semwait_signal", "__psynch_mutexwait", "__ulock_wait")
+
+
+def report_samples(started: list[tuple[str, subprocess.Popen]]):
+    """Prints each sample's busiest leaf frames that are not a wait (its 'Sort by top of stack' list less
+    SAMPLE_WAITS): the work each process did while the keys were typed."""
+    for path, process in started:
+        try:
+            process.wait(timeout=120)
+        except subprocess.TimeoutExpired:
+            process.kill()
+        try:
+            text = Path(path).read_text(errors="replace")
+        except OSError:
+            print(f"KEYLAT-SAMPLE {Path(path).name}: no report", flush=True)
+            continue
+        tail = text.split("Sort by top of stack", 1)
+        rows = tail[1].split("Binary Images", 1)[0].splitlines()[1:] if len(tail) > 1 else []
+        lines = [line.strip() for line in rows if line.strip() and not any(w in line for w in SAMPLE_WAITS)]
+        for line in lines[:20]:
+            print(f"KEYLAT-SAMPLE {Path(path).name}: {line[:220]}", flush=True)
+
+
+def start_chatperf(part: str):
+    """`agent.chat.perf` on the shown chat's tab for CHATPERF_SECONDS, in a thread, as the keys start (chatperf=1)."""
+    import threading
+    tab, sock = CHAT_TAB.get("id"), SOCKET.get("path")
+    if not tab or not sock:
+        print(f"KEYLAT-CHATPERF {part}: no chat tab to capture ({tab=})", flush=True)
+        return None
+    got: dict = {}
+
+    def capture():
+        got["report"] = rpc(sock, "agent.chat.perf", {"tab": tab, "seconds": CHATPERF_SECONDS},
+                            timeout=CHATPERF_SECONDS + 30)
+    thread = threading.Thread(target=capture, daemon=True)
+    thread.start()
+    say(f"chat perf {part}: tab {tab} for {CHATPERF_SECONDS} s")
+    return part, thread, got
+
+
+def report_chatperf(started):
+    """Prints the capture's key phases (p50/p95 of each), the stalled-key count each phase explains, and every
+    stalled key with what held it; the whole report goes to chatperf-<part>.json."""
+    if not started:
+        return
+    part, thread, got = started
+    thread.join(timeout=CHATPERF_SECONDS + 40)
+    report = got.get("report") or {"error": "no reply"}
+    (Path(out) / f"chatperf-{part}.json").write_text(json.dumps(report, indent=2, sort_keys=True))
+    if not isinstance(report, dict) or report.get("error"):
+        print(f"KEYLAT-CHATPERF {part}: {json.dumps(report)[:300]}", flush=True)
+        return
+    phases = report.get("key_phases") or {}
+    print(f"KEYLAT-CHATPERF {part} keys {phases.get('count')} stalled(>={phases.get('stalled_ms')}ms) "
+          f"{phases.get('stalled_count')} explains {json.dumps(phases.get('explains'))} "
+          f"keydown {json.dumps(report.get('keydown'))}", flush=True)
+    for phase, got_phase in (phases.get("phases") or {}).items():
+        print(f"KEYLAT-CHATPERF {part} phase {phase} p50 {got_phase.get('p50_ms')} p95 {got_phase.get('p95_ms')}", flush=True)
+    for key in phases.get("stalled") or []:
+        print(f"KEYLAT-CHATPERF {part} stalled {json.dumps(key, sort_keys=True)[:900]}", flush=True)
+    print(f"KEYLAT-CHATPERF {part} long_tasks {json.dumps(report.get('long_tasks'))[:900]}", flush=True)
+
+
 def run_keys(part: str, specs: list[str], duress: str, want_streams: int) -> int:
     before = route_state()
+    sampled = []
+    composer_typed = duress != "idle" and any(spec.startswith("cmux-composer") for spec in specs)
+    if SAMPLE and composer_typed:
+        sampled = start_samples(part, int(next(s for s in specs if s.startswith("cmux-composer")).split("|")[1]))
+    chatperf = start_chatperf(part) if CHATPERF and composer_typed else None
     done = subprocess.run([keylat, str(Path(out) / f"keylat-{part}.json"), str(Path(out) / "shots"), rounds, per_round,
                            gap_ms, *specs], timeout=1500)
+    report_samples(sampled)
+    report_chatperf(chatperf)
     after = route_state()
     live = "n/a" if duress == "idle" else f"{after.get('streams_live')} of {want_streams}"
     print(f"KEYLAT-DURESS {duress} {part} streams {live} chunks {before.get('chunks')} -> {after.get('chunks')}", flush=True)
@@ -297,7 +401,15 @@ def journey(process, socket_path, env, app, run_out, report):
     print(f"KEYLAT version cmux {info.get('CFBundleShortVersionString')} ({info.get('CFBundleVersion')}) "
           f"{info.get('CFBundleIdentifier')}", flush=True)
     cmux = Cmux(process, socket_path, APP_ENV or env, app)
+    SOCKET["path"] = socket_path
     say(f"acpmux {cmux.acpmux}; harnesses {cmux.acp('--json', 'harness', 'ls', timeout=60)[1][:400] if cmux.acpmux else ''}")
+    if cmux.acpmux:
+        # The daemon the app started does not carry the route (a new chat ended "The agent is not signed in" on
+        # cmux12, step d881b809): restart it from this CLI, whose environment does, as local_chat_first_reply.py does.
+        code, text, err = cmux.acp("daemon", "restart", timeout=90)
+        if code != 0:
+            code, text, err = cmux.acp("daemon", "start", timeout=90)
+        say(f"acpmux daemon with the route: exit {code} {(err or text).strip()[-200:]}")
     codes = {}
     for duress in duress_list.split(","):
         suffix = SUFFIX[duress]

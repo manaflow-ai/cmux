@@ -167,7 +167,7 @@ import Testing
     @Test func offlineBannerOffersNoRetryAndNoInertActionInText() {
         #expect(ConnectionBannerState.connectionFailed.text == "Offline")
         #expect(!ConnectionBannerState.connectionFailed.offersRetry)
-        #expect(!ConnectionBannerState.offline.offersRetry)
+        #expect(ConnectionBannerState.offline.offersRetry, "Offline has Retry again (cmux#66923, the #46665 undo)")
         #expect(!ConnectionBannerState.macOffline("Studio").offersRetry)
         #expect(!ConnectionBannerState.connected.offersRetry)
         #expect(!ConnectionBannerState.refreshFailed().offersRetry)
