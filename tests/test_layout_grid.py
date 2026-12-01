@@ -51,7 +51,7 @@ class LayoutGridTests(unittest.TestCase):
     def test_swift_drift_is_reported_not_written(self):
         swift = (ROOT / grid.SWIFT_FILE).read_text()
         changed = swift.replace('let base: CGFloat = 4\n', 'let base: CGFloat = 8\n')
-        self.assertEqual(['base is 8.0, expected 4'], grid.swift_drift(self.data, changed))
+        self.assertEqual(['base is 8, expected 4'], grid.swift_drift(self.data, changed))
         self.assertEqual(swift, (ROOT / grid.SWIFT_FILE).read_text())
 
     def test_cycles_and_duplicate_names_are_rejected(self):
