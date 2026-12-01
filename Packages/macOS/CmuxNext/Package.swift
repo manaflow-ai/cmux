@@ -263,6 +263,8 @@ let uiLayerPreviewProducts: [Product] = [
     .library(name: "CmuxNextUiAccountsModules", targets: ["CmuxNextAccounts"]),
     // The extension scene host (cmux-ui-apps --shoot): AppSceneHostingView over a fixed scene tree.
     .library(name: "CmuxNextUiAppsModules", targets: ["CmuxNextApps"]),
+    // The Dock menu host (cmux-ui-agentlanes --shoot): DockMenuBuilder's menu over sample chats, laid out by MenuSheetView.
+    .library(name: "CmuxNextUiAgentLanesModules", targets: ["CmuxNextAgentLanes"]),
 ]
 
 // Debug-only: the preview leaf and its tests share this one condition.

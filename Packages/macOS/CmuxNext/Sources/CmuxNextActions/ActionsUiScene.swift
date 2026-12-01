@@ -57,11 +57,11 @@ public struct ActionsUiScene {
 /// symbol, title, shortcut (modifier glyphs then the key) and submenu chevron; a disabled row in the tertiary label
 /// color; separators; section headers; an item's own `view` (the profile card, an extension row) in place.
 @MainActor
-final class MenuSheetView: NSView {
+public final class MenuSheetView: NSView {
     private static let width: CGFloat = 320
     private static let rowHeight: CGFloat = 22
 
-    init(menu: NSMenu) {
+    public init(menu: NSMenu) {
         super.init(frame: .zero)
         let stack = NSStackView()
         stack.orientation = .vertical
@@ -84,7 +84,7 @@ final class MenuSheetView: NSView {
     }
 
     @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+    public required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     private static func row(for item: NSMenuItem) -> NSView {
         if item.isSeparatorItem {

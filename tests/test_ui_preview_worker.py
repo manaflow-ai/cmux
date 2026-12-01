@@ -77,6 +77,18 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(w.plan(["Prototypes/UiLayerHost/Sources/UiActionsHost/UiActionsHostMain.swift"])["swift"],
                          ["action-menus"])
 
+    def test_the_agent_lanes_module_shoots_its_dock_menu_host(self):
+        # CmuxNextAgentLanes was 29 of the needs-app-build misses in the 11-29 receipts; its Dock menu is the
+        # module's own drawn surface, so a push to any of its files gets that menu's before and after.
+        for f in ("Packages/macOS/CmuxNext/Sources/CmuxNextAgentLanes/DockMenuBuilder.swift",
+                  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentLanes/SidebarLaneFixture.swift",
+                  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentLanes/Resources/Localizable.xcstrings"):
+            p = w.plan([f])
+            self.assertEqual((p["swift"], p["needs_build"]), (["dock-menu"], []), f)
+        self.assertEqual(w.HEAVY_SCENES["dock-menu"], "cmux-ui-agentlanes")
+        self.assertEqual(w.plan(["Prototypes/UiLayerHost/Sources/UiAgentLanesHost/UiAgentLanesHostMain.swift"])["swift"],
+                         ["dock-menu"])
+
     def test_the_apps_module_shoots_its_extension_scene_host(self):
         # CmuxNextApps was 62 of the needs-app-build misses in the 11-29 receipts: every extension view draws through
         # its native scene renderer, so one fixed scene shows a push to any of its files.

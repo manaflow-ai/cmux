@@ -2818,6 +2818,10 @@ name = "swift:UiActionsHost"
 paths = ["Prototypes/UiLayerHost/Sources/UiActionsHost/**"]
 
 [[unit]]
+name = "swift:UiAgentLanesHost"
+paths = ["Prototypes/UiLayerHost/Sources/UiAgentLanesHost/**"]
+
+[[unit]]
 name = "swift:UiAgentPaneHost"
 paths = ["Prototypes/UiLayerHost/Sources/UiAgentPaneHost/**"]
 
