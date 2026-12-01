@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Same-host A/B of `_acpmux/status` under a storm of askers (cmux#68908). On Leo's Mac (2026-11-29) one app pane
-# asked status 548 times in 10 min, each on a new connection, each a ~650 ms build: 358 s of daemon time per 10 min.
+# Same-host A/B of `_acpmux/status` under a storm of askers (cmux#68908). A real app pane asks status hundreds of
+# times per 10 min, each on a new connection, each a full build: most of the daemon's busy time.
 # Builds a release acpmux at HEAD (A) and with PATCH applied (B), starts each in a scratch HOME/ACPMUX_HOME/socket,
 # and has CALLERS loops each open a new connection, initialize, ask `_acpmux/status`, close, for SECONDS. Alternates
 # A B / B A per round on this one host. Reads the daemon's own CPU from /proc/PID/stat and, where the build has it,
