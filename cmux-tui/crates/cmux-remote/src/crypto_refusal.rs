@@ -80,7 +80,7 @@ impl fmt::Display for HandshakeRefusal {
 /// link itself failed (nothing would arrive).
 pub(crate) fn refusal_for(error: &CryptoError) -> Option<HandshakeRefusal> {
     match error {
-        CryptoError::LinkError(_) | CryptoError::UnexpectedEof => None,
+        CryptoError::LinkError(_) | CryptoError::UnexpectedEof { .. } => None,
         CryptoError::Refused(refusal) => Some(refusal.clone()),
         CryptoError::VersionIncompatible(refusal) => Some(HandshakeRefusal::terminal(format!(
             "{}: {}",

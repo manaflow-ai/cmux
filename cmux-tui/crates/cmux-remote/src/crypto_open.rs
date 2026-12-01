@@ -109,7 +109,7 @@ pub(super) async fn read_first_handshake(
     handshake: &mut snow::HandshakeState,
 ) -> Result<Vec<u8>, CryptoError> {
     let message =
-        link.receive().await.map_err(CryptoError::LinkError)?.ok_or(CryptoError::UnexpectedEof)?;
+        link.receive().await.map_err(CryptoError::LinkError)?.ok_or_else(|| handshake_eof(link))?;
     if let Some(refusal) = HandshakeRefusal::decode(&message) {
         return Err(CryptoError::Refused(refusal));
     }

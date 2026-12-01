@@ -51,7 +51,7 @@ impl ConnectionError {
             Self::Crypto(CryptoError::LinkError(
                 LinkError::Closed | LinkError::Transport(_) | LinkError::Refused(_),
             ))
-            | Self::Crypto(CryptoError::UnexpectedEof)
+            | Self::Crypto(CryptoError::UnexpectedEof { .. })
             | Self::Crypto(CryptoError::HandshakeTimeout { .. })
             | Self::Link(LinkError::Closed | LinkError::Transport(_) | LinkError::Refused(_))
             | Self::Session(SessionError::Link(

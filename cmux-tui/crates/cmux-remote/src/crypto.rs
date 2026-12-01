@@ -588,6 +588,10 @@ impl FrameLink for SecureLink {
     async fn close(&self) -> Result<(), LinkError> {
         self.inner.close().await
     }
+
+    fn closed_by(&self) -> Option<String> {
+        self.inner.closed_by()
+    }
 }
 
 impl SecureLink {
@@ -1018,7 +1022,7 @@ async fn read_handshake(
     handshake: &mut snow::HandshakeState,
 ) -> Result<Vec<u8>, CryptoError> {
     let message =
-        link.receive().await.map_err(CryptoError::LinkError)?.ok_or(CryptoError::UnexpectedEof)?;
+        link.receive().await.map_err(CryptoError::LinkError)?.ok_or_else(|| handshake_eof(link))?;
     read_handshake_message(handshake, &message)
 }
 
@@ -1027,6 +1031,12 @@ fn handshake_remote_static(handshake: &snow::HandshakeState) -> Result<[u8; 32],
         .get_remote_static()
         .and_then(|key| key.try_into().ok())
         .ok_or(CryptoError::MissingRemoteStatic)
+}
+
+/// The link ended mid-handshake: [`CryptoError::UnexpectedEof`], naming who ended it when the
+/// transport says ([`FrameLink::closed_by`]: a relay's close code and reason).
+fn handshake_eof<L: FrameLink + ?Sized>(link: &L) -> CryptoError {
+    CryptoError::UnexpectedEof { closed_by: link.closed_by() }
 }
 
 async fn send_bytes(link: &dyn FrameLink, encoded: Bytes) -> Result<(), CryptoError> {
@@ -1038,7 +1048,7 @@ async fn send_bytes(link: &dyn FrameLink, encoded: Bytes) -> Result<(), CryptoEr
 
 async fn receive_bytes(link: &dyn FrameLink) -> Result<Bytes, CryptoError> {
     let encoded =
-        link.receive().await.map_err(CryptoError::LinkError)?.ok_or(CryptoError::UnexpectedEof)?;
+        link.receive().await.map_err(CryptoError::LinkError)?.ok_or_else(|| handshake_eof(link))?;
     if encoded.len() > HANDSHAKE_PAYLOAD_MAX {
         return Err(CryptoError::PayloadTooLarge(encoded.len()));
     }
@@ -1054,7 +1064,7 @@ async fn receive_secure_json<T: for<'de> Deserialize<'de>>(
     link: &SecureLink,
 ) -> Result<T, CryptoError> {
     let encoded =
-        link.receive().await.map_err(CryptoError::LinkError)?.ok_or(CryptoError::UnexpectedEof)?;
+        link.receive().await.map_err(CryptoError::LinkError)?.ok_or_else(|| handshake_eof(link))?;
     serde_json::from_slice(&encoded).map_err(CryptoError::Json)
 }
 
@@ -1068,7 +1078,11 @@ pub enum CryptoError {
     BadPrelude(String),
     PayloadTooLarge(usize),
     MissingRemoteStatic,
-    UnexpectedEof,
+    /// The link ended before the handshake did; `closed_by` names who ended it when the
+    /// transport says (a relay circuit's close code and reason).
+    UnexpectedEof {
+        closed_by: Option<String>,
+    },
     DaemonKeyMismatch {
         expected: String,
         actual: String,
@@ -1105,7 +1119,12 @@ impl fmt::Display for CryptoError {
             Self::MissingRemoteStatic => {
                 formatter.write_str("Noise handshake omitted remote static key")
             }
-            Self::UnexpectedEof => formatter.write_str("link closed during handshake"),
+            Self::UnexpectedEof { closed_by: None } => {
+                formatter.write_str("link closed during handshake")
+            }
+            Self::UnexpectedEof { closed_by: Some(who) } => {
+                write!(formatter, "link closed during handshake: {who}")
+            }
             Self::DaemonKeyMismatch { expected, actual } => {
                 write!(formatter, "daemon key mismatch: expected {expected}, got {actual}")
             }
