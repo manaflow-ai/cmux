@@ -4,7 +4,7 @@
  * paused past the threshold gives its private-network address back (it holds none in the census); a member VM awake
  * with no network is put back at its recorded address, or a fresh one when that address was taken.
  */
-import { Effect, Redacted } from "effect";
+import { Effect, Redacted, Schema } from "effect";
 import { expect, it } from "vitest";
 import { parseAddressRelease, releasePausedAddresses, type MemberNetwork } from "../../src/upstream/address-release.ts";
 import { orphanSlug } from "../../src/upstream/orphan-sweep.ts";
@@ -13,6 +13,7 @@ const NOW = Date.parse("2026-12-01T08:00:00Z");
 const minutesAgo = (m: number) => new Date(NOW - m * 60_000).toISOString();
 const id = (n: number) => `vm_${String(n).padStart(26, "0")}`;
 const NET = "vpc-mesh-a";
+const PutBody = Schema.Struct({ networks: Schema.Array(Schema.Struct({ vpc: Schema.String, ipv4: Schema.optional(Schema.String) })) });
 
 interface Attachment { vpc: string; ipv4: string | null }
 interface Listed {
@@ -52,7 +53,7 @@ const provider = (vms: Listed[]) => {
       const vmId = decodeURIComponent(nets[1]!);
       const vm = live.get(vmId);
       if (!vm) return Response.json({ code: "NOT_FOUND" }, { status: 404 });
-      const body = (await request.json()) as { networks: Array<{ vpc: string; ipv4?: string }> };
+      const body = Schema.decodeUnknownSync(PutBody)(await request.json());
       puts.push({ id: vmId, body });
       const first = body.networks[0];
       if (first === undefined) {
