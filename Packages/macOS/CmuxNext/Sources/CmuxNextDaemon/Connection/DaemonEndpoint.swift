@@ -66,8 +66,8 @@ extension DaemonCapability {
     /// `terminal-reaper-active-v1`, plus `personalOnHome` once the local daemon keeps personal state. Built once:
     /// the sidebar asks per machine on every pass (field hang e12cbaa3ce).
     public static func remoteNotNeeded(personalOnHome: Bool) -> Set<String> { personalOnHome ? remoteNotNeededPersonal : remoteNotNeededBase }
-    private static let remoteNotNeededBase = Set(homeOnly).union([terminalReaperActive.rawValue])
-    private static let remoteNotNeededPersonal = remoteNotNeededBase.union(personalOnHome)
+    private static let remoteNotNeededBase: Set<String> = Set(homeOnly).union([terminalReaperActive.rawValue])
+    private static let remoteNotNeededPersonal: Set<String> = remoteNotNeededBase.union(personalOnHome)
 
     /// Whether the bundled daemon (this tree's cmux-tui) serves `capability`:
     /// a daemon without it is an older build, and restarting cmux updates it.
