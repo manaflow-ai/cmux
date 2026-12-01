@@ -23,6 +23,7 @@ import type { BoardStore, RowView } from "./store";
 import { doingText, ROW_HEIGHT, windowOf } from "./rows";
 import { Button } from "../../ui/Button";
 import { Tooltip } from "../../ui/Tooltip";
+import { useAutoRetry } from "../../agent-session/acpmux/autoRetry";
 
 const FILTERS: BoardFilter[] = ["all", "running", "waiting", "unowned"];
 
@@ -42,6 +43,9 @@ export function BoardPage({
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const { t, format } = strings;
   const money = useMoney(strings.language);
+  // A read that failed is read again on its own (Leo, 2026-11-22: a "try again" is a vacuous
+  // decision); only one still failing past the house deadline shows one quiet line, with no button.
+  const { stillTrying } = useAutoRetry(state.failure, () => void store.refresh());
   const back = onBack && (
     <Button bare type="button" className="board-button board-back" onClick={onBack}>
       {t("board.back")}
@@ -93,12 +97,9 @@ export function BoardPage({
           />
         </div>
       </header>
-      {state.failure && (
-        <div className="board-notice" role="alert">
+      {state.failure && stillTrying && (
+        <div className="board-notice" role="status">
           <span>{format("board.failed", state.failure)}</span>
-          <Button bare type="button" className="board-button" onClick={() => void store.refresh()}>
-            {t("board.retry")}
-          </Button>
         </div>
       )}
       <div className="board-columns" aria-hidden="true">
