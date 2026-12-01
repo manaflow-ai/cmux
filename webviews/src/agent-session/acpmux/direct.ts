@@ -1893,6 +1893,11 @@ export class AcpmuxDirectClient {
   private pausedReply?: { row: string; messageId: string };
   /// Newest chunk seq per reply row; chunks at or below it are refolds and add nothing.
   private replyChunkSeq = new Map<string, number>();
+  /// Chunks appended to each reply row (seq + text), so `turn_result.errorChunkSeqs` can hide
+  /// echoed harness error chunks without dropping earlier legitimate reply text.
+  private replyChunks = new Map<string, Array<{ seq: number; text: string }>>();
+  private chunkSeqRow = new Map<number, string>();
+  private suppressedErrorChunkSeqs = new Set<number>();
   private streamingActivity?: string;
   /// Last "still compacting" per row; one within COMPACTION_REPEAT_WINDOW is the same, even past
   /// a turn start or forced Stop.
@@ -3219,6 +3224,9 @@ export class AcpmuxDirectClient {
     this.personCut = false;
     this.pausedReply = undefined;
     this.replyChunkSeq.clear();
+    this.replyChunks.clear();
+    this.chunkSeqRow.clear();
+    this.suppressedErrorChunkSeqs.clear();
     this.streamingActivity = undefined;
     this.optimisticPromptRows.clear();
     this.promptRowKeys.clear();
@@ -8059,6 +8067,8 @@ export class AcpmuxDirectClient {
       for (const rowId of gone) {
         this.toolRowScopes.delete(rowId);
         this.replyChunkSeq.delete(rowId);
+        for (const chunk of this.replyChunks.get(rowId) ?? []) this.chunkSeqRow.delete(chunk.seq);
+        this.replyChunks.delete(rowId);
         this.supersededRowIds.delete(rowId);
         this.runChangeRows.delete(rowId);
         this.compactionHeardAt.delete(rowId);
@@ -9007,8 +9017,22 @@ export class AcpmuxDirectClient {
     this.personCut = false;
     this.pausedReply = undefined;
     // Only refolded rows retake chunks.
-    if (frozenBefore === undefined) this.replyChunkSeq.clear();
-    else for (const [row, seq] of this.replyChunkSeq) if (seq >= frozenBefore) this.replyChunkSeq.delete(row);
+    if (frozenBefore === undefined) {
+      this.replyChunkSeq.clear();
+      this.replyChunks.clear();
+      this.chunkSeqRow.clear();
+      this.suppressedErrorChunkSeqs.clear();
+    } else {
+      for (const [row, seq] of this.replyChunkSeq) if (seq >= frozenBefore) this.replyChunkSeq.delete(row);
+      for (const [row, chunks] of this.replyChunks) {
+        const kept = chunks.filter((chunk) => chunk.seq < frozenBefore);
+        for (const chunk of chunks) if (chunk.seq >= frozenBefore) this.chunkSeqRow.delete(chunk.seq);
+        if (kept.length === 0) this.replyChunks.delete(row);
+        else if (kept.length !== chunks.length) this.replyChunks.set(row, kept);
+      }
+      for (const seq of this.suppressedErrorChunkSeqs)
+        if (seq >= frozenBefore) this.suppressedErrorChunkSeqs.delete(seq);
+    }
     this.streamingActivity = undefined;
     if (frozenBefore === undefined) {
       this.supersededMessageIds.clear();
@@ -10773,6 +10797,12 @@ export class AcpmuxDirectClient {
         // The summary the turn's end drew, if any: the result takes its place and start.
         const endDrawn = event.kind === "turn_result" ? this.rows.get(summaryId) : undefined;
         const resultStartedAtMs = turnStartedAtMs ?? endDrawn?.turnStartedAtMs;
+        if (event.kind === "turn_result" && Array.isArray(msg.errorChunkSeqs)) {
+          const seqs = msg.errorChunkSeqs.filter(
+            (seq): seq is number => typeof seq === "number" && Number.isFinite(seq),
+          );
+          if (seqs.length > 0) this.hideErrorChunks(seqs);
+        }
         if (event.kind === "turn_result")
           this.rows.set(summaryId, {
             id: summaryId,
@@ -10833,6 +10863,7 @@ export class AcpmuxDirectClient {
     const phase = update._meta?.codex?.phase;
     const assistantPhase = phase === "commentary" || phase === "final_answer" ? phase : undefined;
     if (event.kind === "agent_message_chunk" && (text || assistantPhase)) {
+      if (event.seq >= 1 && this.suppressedErrorChunkSeqs.has(event.seq)) return;
       const messageId = typeof update.messageId === "string" ? update.messageId : undefined;
       if (messageId && this.supersededMessageIds.has(messageId)) return;
       const priorRows = messageId ? this.messageRows.get(messageId) : undefined;
@@ -10923,6 +10954,12 @@ export class AcpmuxDirectClient {
       const taken = this.replyChunkSeq.get(id);
       if (taken !== undefined && event.seq <= taken) return;
       this.replyChunkSeq.set(id, event.seq);
+      if (text) {
+        const chunks = this.replyChunks.get(id) ?? [];
+        chunks.push({ seq: event.seq, text });
+        this.replyChunks.set(id, chunks);
+        if (event.seq >= 1) this.chunkSeqRow.set(event.seq, id);
+      }
       this.streamGrew = sameMessage;
       // A message after the reply streaming when the steer went: the agent read it.
       if (!sameMessage) this.landSteer();
@@ -17786,6 +17823,13 @@ export class AcpmuxDirectClient {
       this.rows.mergeChanges(from, into, this.rows.orderOf(from));
       this.rows.delete(from);
       this.replyChunkSeq.delete(from);
+      const fromChunks = this.replyChunks.get(from);
+      if (fromChunks) {
+        const intoChunks = this.replyChunks.get(into) ?? [];
+        this.replyChunks.set(into, [...fromChunks, ...intoChunks]);
+        for (const chunk of fromChunks) this.chunkSeqRow.set(chunk.seq, into);
+        this.replyChunks.delete(from);
+      }
       if (this.lastReplyRow === from) this.lastReplyRow = into;
       for (const [messageId, rowIds] of this.messageRows)
         if (rowIds.includes(from)) {
@@ -17793,6 +17837,54 @@ export class AcpmuxDirectClient {
           if (rest.length > 0) this.messageRows.set(messageId, rest);
           else this.messageRows.delete(messageId);
         }
+    }
+  }
+
+  /// Hides trailing `agent_message_chunk` records named by `turn_result.errorChunkSeqs`: drops
+  /// an assistant row when every chunk belonged to the error, or trims only those trailing chunks
+  /// when earlier legitimate text preceded them in the same segment.
+  private hideErrorChunks(seqs: number[]): void {
+    const hide = new Set<number>(seqs);
+    const affected = new Set<string>();
+    for (const seq of hide) {
+      this.suppressedErrorChunkSeqs.add(seq);
+      const rowId = this.chunkSeqRow.get(seq);
+      if (rowId !== undefined) affected.add(rowId);
+      this.chunkSeqRow.delete(seq);
+    }
+    for (const rowId of affected) {
+      const chunks = this.replyChunks.get(rowId);
+      if (!chunks) continue;
+      const remaining = chunks.filter((chunk) => !hide.has(chunk.seq));
+      if (remaining.length === 0) {
+        this.rows.delete(rowId);
+        this.replyChunkSeq.delete(rowId);
+        this.replyChunks.delete(rowId);
+        if (this.lastReplyRow === rowId) this.lastReplyRow = undefined;
+        if (this.streamingAssistant === rowId) {
+          this.streamingAssistant = undefined;
+          this.streamingAssistantMessageId = undefined;
+        }
+        if (this.streamingSegment?.row === rowId) this.streamingSegment = undefined;
+        if (this.pausedReply?.row === rowId) this.pausedReply = undefined;
+        for (const [messageId, rowIds] of this.messageRows) {
+          if (!rowIds.includes(rowId)) continue;
+          const rest = rowIds.filter((id) => id !== rowId);
+          if (rest.length > 0) this.messageRows.set(messageId, rest);
+          else this.messageRows.delete(messageId);
+        }
+      } else {
+        this.replyChunks.set(rowId, remaining);
+        const existing = this.rows.get(rowId);
+        if (existing?.kind === "assistant") {
+          this.rows.set(rowId, {
+            ...existing,
+            version: existing.version + 1,
+            text: remaining.map((chunk) => chunk.text).join(""),
+            streaming: false,
+          });
+        }
+      }
     }
   }
 

@@ -1175,33 +1175,27 @@ impl Hub {
                         // A cut turn goes on by itself as a live one does (`auto_resume.rs`):
                         // census 2026-11-24, 22 chats a 503/529/502 cut while their daemon
                         // restarted sat idle 12 to 366 min because this end continued nothing.
-                        let cut_by = match &result {
-                            Err(e) if carried.is_none() && goes_on => Some((
-                                super::turn_errors::continuation_error(
-                                    Some(e.message.as_str()),
-                                    &e.message,
-                                )
-                                .to_owned(),
-                                super::auto_resume::reset_hint::error_reset_at(
-                                    e.data.as_ref(),
-                                    now_ms(),
-                                ),
-                            )),
-                            _ => None,
-                        };
+                        let agent_error = result.as_ref().err().map(|e| e.message.clone());
                         let mut result = hub
                             .finish_turn(
-                                &s,
-                                &c,
-                                result,
-                                &prompt_id,
-                                &turn_id,
-                                turn_seq,
-                                None,
-                                work.turn_trigger,
-                                next,
+                                &s, &c, result, &prompt_id, &turn_id, turn_seq, None,
+                                work.turn_trigger, next,
                             )
                             .await;
+                        let cut_by = match &result {
+                            Err(e) if carried.is_none() && goes_on => {
+                                let err = super::turn_errors::continuation_error(
+                                    agent_error.as_deref(),
+                                    &e.message,
+                                );
+                                let reset = super::auto_resume::reset_hint::error_reset_at(
+                                    e.data.as_ref(),
+                                    now_ms(),
+                                );
+                                Some((err.to_owned(), reset))
+                            }
+                            _ => None,
+                        };
                         if let Ok(value) = &mut result {
                             super::merge_mux_meta(
                                 value,
