@@ -377,6 +377,16 @@ def daemon_socket_for_home(home: str | None, rows=None, read_env=None) -> str | 
     return None
 
 
+def dev_reapers(bundle: str, rows=None) -> list:
+    """The pids of the bundle's `cmux-tui __dev-reaper` processes. A tagged DEV build starts one at launch unless
+    CMUX_DEV_KEEP_HELPERS=1 is in its environment (DevBuildReaper.swift); once the app's process is gone it ends every
+    process of the bundle: the acpmux daemon, the terminal owner, the agents. A run that quits the app and measures
+    what the next launch finds still running then measures the reaper, which no shipped build has. `rows` stands in
+    for the process table in tests."""
+    return [pid for pid, _ppid, cmd in (process_table() if rows is None else rows)
+            if in_bundle(cmd, bundle) is not None and " __dev-reaper" in cmd]
+
+
 STAGED_BIND = re.compile(r"^(?P<dir>/.*)/\.b[0-9a-f]+/s$")
 
 
@@ -1395,7 +1405,10 @@ class FakeChats:
     chat, as one is after its reply. Its sessions stay in that acpmux's
     store (the app's tag under ~/.acpmux)."""
 
-    def __init__(self, app: App, bundle: str, script: str):
+    def __init__(self, app: App, bundle: str, script: str, home: str | None = None):
+        # `home`: the ACPMUX_HOME the caller launched the app with, when it gave one. Without it the socket is a guess
+        # from the bundle id and from lsof names, and a daemon in the caller's own home is found by neither: the
+        # relaunch bench then waited 90 s beside a daemon that was up (step fad038902d09, 2026-11-29).
         self.app = app
         # The app splits `args` into words like a shell: a fleet step's checkout is under
         # "/Library/Application Support/...", so the path is quoted or the agent never starts.
@@ -1411,7 +1424,7 @@ class FakeChats:
             added = {}  # five timeouts: the work went on in the app; a missing harness fails `acp new` below
         if added.get("error") or added.get("code"):
             raise SystemExit(f"bench-memory: agent.harness.add: {added.get('message') or added.get('error')}")
-        self.env = acpmux_cli_env(self.acpmux_socket(bundle))
+        self.env = acpmux_cli_env(self.acpmux_socket(bundle, home), home=home)
 
     @staticmethod
     def acpmux_socket(bundle: str, home: str | None = None) -> str:
