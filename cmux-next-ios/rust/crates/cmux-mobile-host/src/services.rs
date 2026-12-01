@@ -810,6 +810,12 @@ async fn splice(
     let socket = UnixStream::connect(path)
         .await
         .map_err(|e| Refusal::new("unavailable", format!("cmux-tui session {label}: {e}")))?;
+    // Bytes back per request method (request_bytes.rs).
+    let account = Arc::new(crate::request_bytes::RequestBytes::new(
+        if reply_phone.is_some() { "daemon" } else { "chief" },
+        reply_phone.as_deref().unwrap_or(""),
+    ));
+    let requests = Arc::clone(&account);
     let (daemon_read, mut daemon_write) = socket.into_split();
     let (lines_tx, mut lines_rx) = mpsc::channel::<Vec<u8>>(256);
     // The daemon lane: the phone's terminal size claims, released when it
@@ -996,6 +1002,7 @@ async fn splice(
                 if line.iter().all(u8::is_ascii_whitespace) {
                     continue;
                 }
+                requests.request(&line);
                 let (checked, verdict) = daemon_line_verdict(&policy, line, request_exposure.as_ref());
                 line = checked;
                 if let Some(trim) = &personal_trim
@@ -1094,6 +1101,7 @@ async fn splice(
                 Some(line) => {
                     let Some(line) = exposed_daemon_line(line, exposure.as_ref()) else { continue };
                     let mark = crate::paint_latency::flush_mark(&line);
+                    account.reply(&line, line.len());
                     if sender.send_marked(Bytes::from(line), mark).await.is_err() {
                         // The phone is gone (its close frame, a removed phone). Its
                         // close reaches the phone-to-daemon task, which releases its
@@ -1669,6 +1677,9 @@ async fn acpmux(
     // phone names chats by canonical id, so its later requests skip the per-request trusted
     // side socket and `_acpmux/info`; an alias (an older phone) still resolves every time.
     let mut canonical_ids = CanonicalIds::default();
+    // Bytes back per request method (request_bytes.rs).
+    let account = crate::request_bytes::RequestBytes::new("acpmux", &peer.device_id);
+    let account = &account;
     // Two independent halves (contract point 5, input never head-of-line blocked behind
     // bulk): a big frame waiting for room toward the phone (`downstream`) no longer stops
     // `upstream` reading the phone's next prompt. When either half ends, the other is
@@ -1679,6 +1690,7 @@ async fn acpmux(
             match event {
                 Some(ChannelEvent::Data(bytes)) => {
                     let Some(text) = message.push(&bytes)? else { continue };
+                    account.request(text.as_bytes());
                     match relay.upstream(&mut side, &mut canonical_ids, &text).await {
                         Upstream::Send(text) => {
                             if ws_sink.send(Message::Text(text.into())).await.is_err() {
@@ -1707,6 +1719,7 @@ async fn acpmux(
                         Downstream::Skip => continue,
                         Downstream::Close => break,
                     };
+                    let tag = account.tag(filtered.as_bytes());
                     let frame = match &zstd {
                         // A lost stream can't skip a message: the channel ends and the phone reopens it.
                         Some(zstd) => match zstd.frame(filtered).await {
@@ -1715,6 +1728,7 @@ async fn acpmux(
                         },
                         None => crate::link_deflate::frame(deflate, &filtered).await,
                     };
+                    account.count(tag, frame.len());
                     if sender.send(frame).await.is_err() {
                         break;
                     }
