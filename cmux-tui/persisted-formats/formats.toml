@@ -38,7 +38,7 @@
 # unreviewed than this, when it is raised, and when fewer are (lower it to the new count in the same change).
 # An unreviewed entry may already say its `downgrade` (with a `downgrade_note`), reviewed but not yet
 # fixture-tested as migrate.
-unreviewed_max = 18
+unreviewed_max = 16
 
 [[format]]
 file = "crates/acpmux/src/agent_host/mod.rs"

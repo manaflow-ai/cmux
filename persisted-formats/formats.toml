@@ -312,6 +312,9 @@ key = "cmux.acpmux.transcriptView"
 key = "cmux.agent.dismissedFailures"
 
 [[storage_key]]
+key = "cmux.agentChat.headerLook"
+
+[[storage_key]]
 key = "cmux.agentActivity."
 
 [[storage_key]]
