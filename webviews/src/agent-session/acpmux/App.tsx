@@ -630,6 +630,7 @@ import {
   type RunOutput,
   type RunPlan,
   RunElsewhereStore,
+  useRunElsewhereOn,
 } from "./conversation/runElsewhereModel";
 import { NewestSteerContext, SteerChatContext } from "./conversation/pendingSteerModel";
 import { CapacityWaitContext } from "./capacityWait";
@@ -6495,9 +6496,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // "Run on a bigger machine" on this chat's slow commands (conversation/RunElsewhere.tsx): only for a
   // chat on this machine (a Cloud chat's commands already run on its machine; Quick Chat has no rows).
   // One store per chat, so other chats' runs never show here.
+  // Off by default (theme `runElsewhere`): Leo, 2026-11-30, "STOP FUCKING SHOWING THIS LINE IT'S NOT USEFUL".
   const runChat = snapshot.sessionId;
+  const runElsewhereOn = useRunElsewhereOn();
   const runElsewhere = useMemo<RunElsewhere | undefined>(() => {
-    if (quick || cloudPreviewChat || !runChat) return undefined;
+    if (!runElsewhereOn || quick || cloudPreviewChat || !runChat) return undefined;
     const call = <T,>(use: (c: NonNullable<typeof directClient.current>) => Promise<unknown>) => {
       const c = directClient.current;
       // retry-prompt-ok: "Try again in a moment": running elsewhere starts a machine and runs it there.
@@ -6518,7 +6521,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       },
     };
     // The client is read at each call, so a reconnect keeps the chat's runs and their rows.
-  }, [quick, cloudPreviewChat, runChat]);
+  }, [runElsewhereOn, quick, cloudPreviewChat, runChat]);
   // The running line's dot signature asks acpmux for the pane's chat (`session/signature`), only while
   // appearance.agentSignature is on (conversation/agentSignatureModel.ts); the client is read at the
   // call, so a reconnect keeps it.
@@ -7811,7 +7814,16 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // While the chat shows, the page keeps its drawn copy for the next launch (chatSnapshot/live.ts),
   // written when it goes quiet and on hide. Only the shared page host keeps copies
   // (`chat.snapshot.put`); the legacy WebKit host lacks the op and would count each write as a touch.
-  const snapshotSession = showsWhatItIs && newTab === undefined && hostError === undefined ? shownSessionId : undefined;
+  // Not while it shows a subagent or background tasks: the copy is the chat's, keyed by its session,
+  // and the chat's next page would draw the subagent's view.
+  const snapshotSession =
+    showsWhatItIs &&
+    newTab === undefined &&
+    hostError === undefined &&
+    shownSubagentId === undefined &&
+    !ownBackgroundPane
+      ? shownSessionId
+      : undefined;
   useEffect(() => {
     if (!snapshotSession || !pageHostClient()) return;
     return watchChatSnapshot(snapshotSession, (params) => {
@@ -10517,7 +10529,12 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                   loading={transcriptLoading(
                                                                     snapshot,
                                                                     transcriptRows.length,
-                                                                    Boolean(childRows),
+                                                                    childRows
+                                                                      ? {
+                                                                          reading:
+                                                                            !workflowTranscript.rows && ownLoading,
+                                                                        }
+                                                                      : undefined,
                                                                   )}
                                                                   afterLatest={
                                                                     childRows || snapshot.canLoadNewer
