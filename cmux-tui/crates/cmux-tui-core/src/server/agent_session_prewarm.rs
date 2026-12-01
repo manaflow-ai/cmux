@@ -70,7 +70,9 @@ const PREWARM_PATIENCE: Duration = Duration::from_secs(20);
 /// acpmux's trust answer checked: the start's harness, model, workspace and credential, as the
 /// start's own `session/new` names them (`start_and_bind`).
 fn prewarm_body(params: &StartParams, cwd: &str, workspace: Option<String>) -> Value {
-    let mut body = json!({"cwd": cwd});
+    // Committed Cloud start: skip acpmux's picker debounce so `agent-session-start` sees the
+    // warming entry instead of missing the pool and spawning a duplicate cold agent.
+    let mut body = json!({"cwd": cwd, "immediate": true});
     if let Some(harness) = &params.harness {
         body.insert("harness", json!(harness));
     }
@@ -125,7 +127,7 @@ pub(in crate::server::agent_session_attach) fn prewarm(
     {
         return super::super::bad_field::refuse_field(writer, id, Some("claude_team_route"));
     }
-    if params.claude_machine_login && mux.control_clients.agent_sessions.starts.is_team_vm() {
+    if params.claude_machine_login && mux.control_clients().agent_sessions.starts.is_team_vm() {
         return refuse(writer, id, Refusal::PersonalConnectionOnTeamVm);
     }
     // Cloud opt-out and Disconnect withdraw by connection binding, and acpmux ends the pooled

@@ -259,6 +259,7 @@ enum V4 {
 #[derive(Clone, Copy, Debug)]
 struct Site {
     name: &'static str,
+    #[allow(dead_code, reason = "the matrix names each site's IPv4 mapping; its Debug prints it")]
     v4: V4,
     /// The router grants a PCP or NAT-PMP mapping of the punch port.
     portmap: bool,

@@ -16,7 +16,9 @@ pub enum HereDeviceKind {
     Vm,
     Phone,
     Web,
-    /// Also any kind a newer client sends that this daemon doesn't know.
+    // Also any kind a newer client sends that this daemon doesn't know. A plain comment, not a
+    // doc one: schemars lists a documented variant apart, which turned the wire enum into a
+    // union (an ABI break by protocol_abi_breaks_have_rules) though no value changed.
     #[serde(other)]
     Other,
 }
@@ -208,6 +210,6 @@ pub struct HereSyncPeer {
     pub unacknowledged_edits: u64,
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "here_tolerant_tests.rs"]
 mod tolerant_tests;

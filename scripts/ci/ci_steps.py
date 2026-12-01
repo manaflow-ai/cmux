@@ -127,6 +127,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 TABLE = ROOT / "ci" / "steps.toml"
+# One file per step beside the table (RFD 0212, conflict-free by construction): `ci/steps.d/NAME.toml` holds the one
+# table `[step.NAME]`, and `load` merges them into the table's steps. Two pull requests that each add a step add two
+# files and never conflict; tests/test_ci_step_table.py refuses a new step in ci/steps.toml itself.
+ENTRIES = "steps.d"
+ENTRY_NAME = re.compile(r"[A-Za-z0-9_-]+")
 MAX_JOBS = 8
 SETUP_TIMEOUT = 600
 # Each `[tools]` command, all started together after the setup: a download and a checksum, not a build.
@@ -330,8 +335,51 @@ def parse(doc: dict) -> Table:
     return Table(jobs=dict(jobs), steps=steps, setup=dict(setup), tools=dict(tools))
 
 
+def merge_entries(doc: dict, entries: Mapping[str, str]) -> dict:
+    """The table's document with each `steps.d/NAME.toml` text (ENTRIES) merged in as its step NAME."""
+    steps = dict(doc.get("step") or {})
+    for name, text in sorted(entries.items()):
+        where = f"ci/{ENTRIES}/{name}.toml"
+        if not ENTRY_NAME.fullmatch(name):
+            raise TableError(f"{where}: a step file is named NAME.toml, NAME of letters, digits, `-` and `_`")
+        try:
+            raw = tomllib.loads(text)
+        except tomllib.TOMLDecodeError as error:
+            raise TableError(f"{where}: {error}") from error
+        if set(raw) != {"step"} or not isinstance(raw["step"], dict) or set(raw["step"]) != {name}:
+            raise TableError(f"{where}: holds the one table [step.{name}] and nothing else")
+        if name in steps:
+            raise TableError(f"step {name}: in both ci/steps.toml and {where}")
+        steps[name] = raw["step"][name]
+    return {**doc, "step": steps}
+
+
+def entry_texts(path: Path = TABLE) -> dict[str, str]:
+    """NAME -> text of each step file beside the table at PATH (none when it has no ENTRIES directory)."""
+    entries = path.parent / ENTRIES
+    if not entries.is_dir():
+        return {}
+    return {f.stem: f.read_text(encoding="utf-8") for f in sorted(entries.glob("*.toml"))}
+
+
+def raw_steps(path: Path = TABLE) -> dict:
+    """Every step's TOML table, the table's and its step files' (`tomllib.loads(...)["step"]`, merged)."""
+    return merge_entries(tomllib.loads(path.read_text(encoding="utf-8")), entry_texts(path))["step"]
+
+
+def table_texts(path: Path = TABLE) -> list[str]:
+    """The table's text and each step file's: what a reader that greps the step table for a command reads."""
+    return [path.read_text(encoding="utf-8"), *entry_texts(path).values()]
+
+
 def load(path: Path = TABLE) -> Table:
-    return parse(tomllib.loads(path.read_text(encoding="utf-8")))
+    return parse(merge_entries(tomllib.loads(path.read_text(encoding="utf-8")), entry_texts(path)))
+
+
+def step_file(path: str) -> str | None:
+    """The step a `ci/steps.d/NAME.toml` path defines, else None."""
+    match = re.fullmatch(rf"ci/{re.escape(ENTRIES)}/({ENTRY_NAME.pattern})\.toml", path)
+    return match.group(1) if match else None
 
 
 def named_input(glob: str) -> bool:
@@ -345,6 +393,9 @@ def routed(step: Step, paths: list[str] | None, pr_scope: bool = False) -> bool:
     named inputs route it, and a change to the pipeline does not route every step (see the module's `--pr-scope`)."""
     narrow = pr_scope and step.pr_scope and not step.nightly and not step.land_gate
     if not step.inputs or paths is None or (not narrow and any(p in PIPELINE_PATHS for p in paths)):
+        return True
+    # A step's own file routes that step, and only it: a change to one step reruns that step, not the table.
+    if any(step_file(p) == step.name for p in paths):
         return True
     patterns = [glob_pattern(g) for g in step.inputs if not narrow or named_input(g)]
     ignored = [(g.startswith("!"), glob_pattern(g.lstrip("!"))) for g in reversed(step.ignore)]
@@ -615,7 +666,45 @@ def audited(key: str, env: dict[str, str]) -> bool:
     return int(hashlib.sha256(seed).hexdigest()[:8], 16) % 100 < AUDIT_PERCENT
 
 
+# Steps a job runs once more after they exited non-zero on an infra failure (infra_failure.py: the network, GitHub's
+# 5xx, a killed rustc, a busy cache or git lock) with no compile error or failed test in their output. Goal
+# ci-false-reds-under-half-pct: 182 rerun-green reds in the 24 h to 2026-11-30 12Z fell over about 70 signatures,
+# most of five or fewer, which a whole-job rerun cleared; this clears them inside the job, where the attempt stays green.
+INFRA_RETRY_MAX = int(os.environ.get("CI_INFRA_RETRY_MAX", "3"))
+INFRA_RETRY_PAUSE_S = 10.0
+_infra_retry_lock = threading.Lock()
+_infra_retries = [0]
+
+
 def run_step(step: Step, env: dict[str, str] | None = None, stop: threading.Event | None = None) -> Result:
+    """Run the step to its end or its timeout (run_step_once); once more after an exit whose output infra_failure.py
+    calls a retryable infra failure, up to INFRA_RETRY_MAX steps a job. A stopped step and a timeout are not retried
+    here (contended_retries owns a timeout)."""
+    result = run_step_once(step, env, stop)
+    if result.code in (0, None) or (stop is not None and stop.is_set()):
+        return result
+    try:
+        import infra_failure  # scripts/ci, beside this file
+    except ImportError:
+        return result
+    p = infra_failure.retryable(result.output)
+    if p is None:
+        return result
+    with _infra_retry_lock:
+        if _infra_retries[0] >= INFRA_RETRY_MAX:
+            return result
+        _infra_retries[0] += 1
+    print(infra_failure.warning(step.name, "step", p, f"running it once more in {INFRA_RETRY_PAUSE_S:.0f} s"),
+          flush=True)
+    time.sleep(INFRA_RETRY_PAUSE_S)
+    second = run_step_once(step, env, stop)
+    print(infra_failure.warning(step.name, "step", p, "it passed on the second try" if second.code == 0
+                                else f"it failed again (exit {second.code})"), flush=True)
+    return Result(step, second.code, result.seconds + second.seconds,
+                  f"{result.output}\n[infra retry: {p.name}]\n{second.output}")
+
+
+def run_step_once(step: Step, env: dict[str, str] | None = None, stop: threading.Event | None = None) -> Result:
     """Run the step to its end or its timeout. STOP, once set, ends it as a timeout does (code None)."""
     start = time.monotonic()
     proc = subprocess.Popen(
@@ -715,6 +804,45 @@ def report(results: list[Result], job: str, out=sys.stdout, logs: bool = True) -
     return "\n".join(rows) + "\n"
 
 
+# One job's steps across N machines (`--shard I/N`, CI_RUN_SHARD): the post-merge linux batch ran about 84 steps at
+# once on one 16-vCPU pool VM, then its 24 alone steps one after another. In job 141446000189 (11-29 18:21-20:22Z) 11
+# steps ran past their bounds in the first 15 minutes, among them tooling-tests-1..5, egress-scan-guards 600 s,
+# diff-sidecar-check 300 s and cmux-next-daemon-crates 360 s (contention, not the steps). The alone cargo steps were
+# SIGKILLed at CARGO_BUILD_JOBS=1, and the job before it ran out of disk (141198680755). Each shard takes a disjoint
+# part of the job's steps, balanced by bound (longest first onto the lightest shard, parallel, alone and remote steps
+# each balanced on their own). The split reads the job's whole table, not the route, so a step stays on its shard
+# whatever a commit routes, and a bisect probe of one shard (`only` linux-I) runs the step that went red.
+SHARD_RE = re.compile(r"^(\d+)/(\d+)$")
+
+
+def parse_shard(text: str | None) -> tuple[int, int] | None:
+    """`I/N` (1 <= I <= N) as (I, N); empty or `1/1` is no shard. Anything else is refused."""
+    text = (text or "").strip()
+    if not text:
+        return None
+    m = SHARD_RE.match(text)
+    if not m or not 1 <= int(m.group(1)) <= int(m.group(2)):
+        raise ValueError(f"shard {text!r} is not I/N with 1 <= I <= N")
+    index, count = int(m.group(1)), int(m.group(2))
+    return None if count == 1 else (index, count)
+
+
+def shard_of(table: Table, job: str, count: int) -> dict[str, int]:
+    """Each of job's steps to its shard, 1..count: longest bound first onto the shard with the least bound so far
+    (ties: the lower shard), parallel, alone and remote steps each balanced on their own. Deterministic."""
+    steps = [s for s in table.steps.values() if s.job == job]
+    out: dict[str, int] = {}
+    for kind in ("parallel", "alone", "remote"):
+        group = [s for s in steps if (s.remote and kind == "remote") or (not s.remote and s.alone and kind == "alone")
+                 or (not s.remote and not s.alone and kind == "parallel")]
+        load_s = [0] * count
+        for s in sorted(group, key=lambda s: (-s.timeout, s.name)):
+            i = min(range(count), key=lambda k: (load_s[k], k))
+            load_s[i] += s.timeout
+            out[s.name] = i + 1
+    return out
+
+
 def parse_only(text: str | None) -> list[str]:
     """`--only`'s names, comma or space separated, in order; empty means no filter."""
     return [name for name in re.split(r"[\s,]+", text or "") if name]
@@ -768,8 +896,13 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
             workers: int | None = None, only: list[str] | None = None, store: StepResults | None = None,
             root: Path = ROOT, pr_scope: bool = False, tier: str = "full", tools_only: bool = False,
             alone_on_red: bool = False, strict: bool = False, alone_deadline: float | None = None,
-            alone_turn: int = 0, fail_fast: bool = False) -> int:
+            alone_turn: int = 0, fail_fast: bool = False, shard: tuple[int, int] | None = None) -> int:
     names = route(table, paths, label, pr_scope=pr_scope, tier=tier).get(job, [])
+    if shard is not None:
+        index, count = shard
+        owner = shard_of(table, job, count)
+        names = [n for n in names if owner.get(n) == index]
+        print(f"Shard {index}/{count}: {len(names)} routed step(s) of job {job} are this shard's.", file=out)
     if pr_scope:
         deferred = [n for n in route(table, paths, label, tier=tier).get(job, []) if n not in names]
         if deferred:
@@ -1052,6 +1185,8 @@ def main(argv: list[str] | None = None) -> int:
     x.add_argument("--fail-fast", action="store_true", default=os.environ.get("CI_RUN_FAIL_FAST") == "1",
                    help="after a blocking step fails, start no further step (running ones finish); "
                         "CI_RUN_FAIL_FAST=1 says the same")
+    x.add_argument("--shard", default=os.environ.get("CI_RUN_SHARD", ""),
+                   help="I/N: run only shard I of the job's steps split N ways by bound (CI_RUN_SHARD; see shard_of)")
     args = parser.parse_args(argv)
     table = load(Path(args.table))
     paths = read_paths(getattr(args, "paths_file", None))
@@ -1062,12 +1197,20 @@ def main(argv: list[str] | None = None) -> int:
         return run_named_step(table, args.name, workers=args.workers or None, root=Path.cwd())
     if args.job not in table.jobs:
         parser.error(f"--job {args.job!r} is not one of {sorted(table.jobs)}")
+    try:
+        shard = parse_shard(args.shard)
+    except ValueError as err:
+        parser.error(str(err))
+    # The shard is this run's alone: a step's own `ci/run` (a test of the runner) would read it and split its job too
+    # (batch 46332777249: tooling-tests-5 lost the steps of its fixture job to "Shard 1/6").
+    os.environ.pop("CI_RUN_SHARD", None)
     # A label event runs only the steps that name the label: those read the event, so none is reused.
     store = None if args.label or args.tools_only else StepResults.from_env(dict(os.environ))
     return run_job(table, args.job, paths, args.label or None, workers=args.workers or None,
                    only=parse_only(args.only), store=store, root=Path.cwd(), pr_scope=args.pr_scope, tier=args.tier,
                    tools_only=args.tools_only, alone_on_red=args.alone_on_red,
-                   alone_deadline=args.alone_deadline, alone_turn=args.alone_turn, fail_fast=args.fail_fast)
+                   alone_deadline=args.alone_deadline, alone_turn=args.alone_turn, fail_fast=args.fail_fast,
+                   shard=shard)
 
 
 if __name__ == "__main__":

@@ -828,14 +828,14 @@ impl LocalStore {
         rehydrate_pause(id);
         // From here on, read in the held home (`home_fs`), where the rehydrate writes and
         // removes: the archive it decodes and removes is the held home's (#41462 review F1).
-        let offloaded = crate::home_fs::try_exists_nofollow(&stub)?;
-        if !crate::home_fs::try_exists_nofollow(&archive)? && !offloaded {
+        let offloaded = crate::home_fs::try_exists_nofollow(stub)?;
+        if !crate::home_fs::try_exists_nofollow(archive)? && !offloaded {
             return Ok(false);
         }
         let _sealed = self.unsealed(id)?;
         let mut packed = None;
         if offloaded
-            && !crate::home_fs::try_exists_nofollow(&archive)?
+            && !crate::home_fs::try_exists_nofollow(archive)?
             && !self.held_has_segment(id)?
         {
             // Under the cold lock, so two reads fetch once and an offload cannot remove the
@@ -861,8 +861,7 @@ impl LocalStore {
         let header = if let Some(cloud) = &packed {
             self.thaw_packed(id, cloud, &thaw)?
         } else {
-            decode(&archive, &mut |entry| Ok(Some(open_private_append(&thaw.join(&entry.name))?)))?
-                .0
+            decode(archive, &mut |entry| Ok(Some(open_private_append(&thaw.join(&entry.name))?)))?.0
         };
         sync_directory(&thaw)?;
         let events = dir.join("events");
@@ -879,10 +878,10 @@ impl LocalStore {
         if packed.is_some() {
             self.remove_packed_cache(id);
         } else {
-            crate::home_fs::remove_file(&archive)?;
+            crate::home_fs::remove_file(archive)?;
         }
         if offloaded {
-            crate::home_fs::remove_file(&stub)?;
+            crate::home_fs::remove_file(stub)?;
             // The log is back and searched from its segments again.
             let _ = crate::home_fs::remove_file(dir.join(SEARCH_COPY));
         }
@@ -901,6 +900,6 @@ impl LocalStore {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "cold_tests.rs"]
 mod tests;

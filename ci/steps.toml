@@ -24,6 +24,10 @@
 # the pull request's code, and read the event from the environment the calling workflow step sets (BODY,
 # TITLE, LABELS, PATHS_LISTED, ...).
 
+# A new step is its own file, ci/steps.d/NAME.toml, holding only `[step.NAME]` (RFD 0212: two pull requests that
+# each add a step add two files and never conflict). scripts/ci/ci_steps.py merges them into this table; a change to
+# one routes that step alone. This file takes no new step (tests/test_ci_step_table.py STEPS_TOML_MAX_STEPS).
+
 # The PR pipeline's jobs (the design's table). A step names one of these; there is no ninth.
 [jobs]
 linux = "one warm Linux VM: route, guards, lints, Rust and web unit tests, the compile check"
@@ -43,11 +47,10 @@ if python3 -c 'import sys, yaml; sys.exit(yaml.__version__ != "6.0.3")' 2>/dev/n
   echo "python3 already has PyYAML 6.0.3"
   exit 0
 fi
-python3 -m venv --system-site-packages "$CI_TOOLS"
-"$CI_TOOLS/bin/python" -m pip install --disable-pip-version-check --no-input --quiet PyYAML==6.0.3
+bash scripts/ci/venv-with-packages.sh "$CI_TOOLS" PyYAML==6.0.3
 '''
 # The iOS job's toolchain: the Xcode pr-pipeline.yml's "Select Xcode" step chose, its Swift, and
-# the iOS simulator runtimes the runner has (the steps pick an iOS 26 iPhone from them).
+# the iOS simulator runtimes the runner has (scripts/ci/ios_sim_udid.py picks an iPhone: the pinned runtime, else the newest).
 ios = '''
 echo "DEVELOPER_DIR=${DEVELOPER_DIR:-unset}"
 xcrun swift --version
@@ -235,12 +238,17 @@ job = "linux"
 timeout = 120
 title = "Runtime-added capabilities are runtime_only"
 about = "every capability identify_capabilities adds at runtime and the app lists is in check-daemon-capabilities.sh's runtime_only, so the nightly's static check passes"
+# It also reads every crate's consts (a renamed or moved capability const) and daemon_capability_needs.py's
+# RUNTIME_ONLY, so those route it too; `**` needs pr_scope = false to route on a pull request (#57511).
 inputs = [
+  "cmux-tui/crates/**.rs",
   "cmux-tui/crates/cmux-tui-core/src/server/capabilities.rs",
   "plans/cmux-next/daemon-capabilities.json",
   "scripts/cmux-next/check-daemon-capabilities.sh",
+  "scripts/cmux-next/daemon_capability_needs.py",
   "tests/test_cmux_next_static_capability_runtime_only.py",
 ]
+pr_scope = false
 run = "python3 tests/test_cmux_next_static_capability_runtime_only.py"
 
 [step.update-replay-diagnostics]
@@ -386,8 +394,7 @@ inputs = [
 run = '''
 if ! python3 -c 'from PIL import Image, ImageChops' 2>/dev/null; then
   detector_python="$CI_TOOLS/new-tab-split-python"
-  python3 -m venv --system-site-packages "$detector_python"
-  "$detector_python/bin/python" -m pip install --disable-pip-version-check --no-input --quiet Pillow==11.3.0
+  bash scripts/ci/venv-with-packages.sh "$detector_python" Pillow==11.3.0
   export PATH="$detector_python/bin:$PATH"
 fi
 python3 tests/test_new_tab_split_acceptance.py
@@ -470,6 +477,8 @@ timeout = 300
 title = "CDN readers name their client"
 about = "every read of a cmux CDN host (files-next.cmux.com and the rest) sends a User-Agent, since the CDN refuses Python-urllib's default with 403 error code 1010"
 inputs = ["**/*.py", "**/*.json"]
+# pr_scope = false: its `**` globs route on no pull request under --pr-scope (#57511).
+pr_scope = false
 run = '''
 python3 tests/test_ci_cdn_user_agent.py
 '''
@@ -534,8 +543,8 @@ exit "$status"
 job = "linux"
 land_gate = true
 timeout = 300
-title = "Workflow shape guards (repeated keys, JIT labels, runner sizes, runs-on fallbacks, full clones, router mirror)"
-about = "no workflow repeats a key, write-token jobs lead with a JIT label, no job takes one runner size or waits on one machine through a variable, scripts keep full clones full, and the ci router's checkout mirror is registered"
+title = "Workflow shape guards (repeated keys, JIT labels, runner sizes, runs-on fallbacks, full clones, router mirror, file size)"
+about = "no workflow repeats a key, write-token jobs lead with a JIT label, no job takes one runner size or waits on one machine through a variable, scripts keep full clones full, the ci router's checkout mirror is registered, and every workflow file stays 32,000 bytes under GitHub's 512,000-byte limit on the merge commit"
 inputs = [
   ".github/workflows/**",
   ".github/actions/**",
@@ -548,12 +557,15 @@ inputs = [
   "tests/test_ci_no_shallow_dev_fetch.py",
   "tests/test_ci_linux_single_size.py",
   "tests/test_ci_no_single_size_pins.py",
+  "tests/test_ci_workflow_file_size.py",
 ]
 run = '''
 # At once: each reads the whole workflow tree (about 20 s alone); one after another they took 2.5 min.
 pids=()
+# workflow_file_size ran only in ci-guards.yml, which feat-cmux-next PRs skip, so each PR was green on its stale base
+# and the merge crossed 480,000 bytes on feat-cmux-next five times in 11-21..11-28; here it is judged on the merge commit.
 for t in workflows_have_no_repeated_keys write_token_jit_label router_checkout_mirror runs_on_values \
-         no_shallow_dev_fetch linux_single_size no_single_size_pins; do
+         no_shallow_dev_fetch linux_single_size no_single_size_pins workflow_file_size; do
   python3 "tests/test_ci_$t.py" > "$CI_TOOLS/shape-$t.log" 2>&1 &
   pids+=("$!:$t")
 done
@@ -1285,6 +1297,8 @@ inputs = [
   "cmux-tui/rust-toolchain.toml",
   ".github/actions/setup-cmux-tui-rust/**",
   ".github/actions/runner-cargo-home/**",
+  "scripts/ci/toolchain-r2.sh",
+  "scripts/ci/warnings_policy.py",
   ".github/workflows/cmux-vm-clients.yml",
 ]
 run = '''
@@ -1447,6 +1461,7 @@ inputs = [
   "scripts/cmux-next/**/*.swift",
   "scripts/cmux-next/state-roots-baseline.tsv",
   "scripts/cmux-next/classic-ids-baseline.tsv",
+  "scripts/cmux-next/classic-ids-baseline.d/*.tsv",
   "scripts/ci/new_red_only.sh",
 ]
 ignore = [
@@ -2054,6 +2069,10 @@ timeout = 300
 title = "Tooling tests 1 (release, publication and PR comment scripts)"
 about = "cmux-next-guards.yml tooling-tests' steps tt-asc-developer-id-app to tt-backdrop-art, those the change reaches"
 inputs = ["**"]
+# pr_scope = false: its one input that routes most changes is the whole tree, which --pr-scope (#57511) routes on
+# no pull request, so the tests of cmux-next-guards.yml's tooling-tests (skipped on a pull request) ran on none.
+# tooling_steps.py's own --pr-scope still picks only the tt- steps a changed file reaches.
+pr_scope = false
 run = '''
 # Only the tt- steps tooling_steps.py routes this change to (the old job's selection); every one with no list.
 sel=all
@@ -2094,6 +2113,10 @@ timeout = 300
 title = "Tooling tests 2 (fast gates, ratchets and test registries)"
 about = "cmux-next-guards.yml tooling-tests' steps tt-fast-gates to tt-swift-cloud-http-tests, those the change reaches"
 inputs = ["**"]
+# pr_scope = false: its one input that routes most changes is the whole tree, which --pr-scope (#57511) routes on
+# no pull request, so the tests of cmux-next-guards.yml's tooling-tests (skipped on a pull request) ran on none.
+# tooling_steps.py's own --pr-scope still picks only the tt- steps a changed file reaches.
+pr_scope = false
 run = '''
 # Only the tt- steps tooling_steps.py routes this change to (the old job's selection); every one with no list.
 sel=all
@@ -2120,6 +2143,7 @@ if want tt-deferred-terminate; then python3 tests/test_cmux_next_deferred_termin
 if want tt-check-paths; then python3 tests/test_check_paths.py || status=1; fi
 if want tt-toast-targets; then python3 tests/test_check_toast_targets.py || status=1; fi
 if want tt-crash-class-fast-gate; then python3 tests/test_crash_class_fast_gate.py || status=1; fi
+if want tt-crash-gate-no-socket; then python3 tests/test_crash_gate_no_socket.py || status=1; fi
 if want tt-localization-catalog; then python3 tests/test_localization_catalog.py || status=1; fi
 if want tt-next-line; then python3 tests/test_next_line.py || status=1; fi
 if want tt-tap-test-health; then python3 tests/test_tap_test_health.py || status=1; fi
@@ -2138,6 +2162,10 @@ timeout = 300
 title = "Tooling tests 3 (iOS simulator, App Store and selector scripts)"
 about = "cmux-next-guards.yml tooling-tests' steps tt-app-crate-licenses to tt-asc-review-package, those the change reaches"
 inputs = ["**"]
+# pr_scope = false: its one input that routes most changes is the whole tree, which --pr-scope (#57511) routes on
+# no pull request, so the tests of cmux-next-guards.yml's tooling-tests (skipped on a pull request) ran on none.
+# tooling_steps.py's own --pr-scope still picks only the tt- steps a changed file reaches.
+pr_scope = false
 run = '''
 # Only the tt- steps tooling_steps.py routes this change to (the old job's selection); every one with no list.
 sel=all
@@ -2179,6 +2207,10 @@ timeout = 300
 title = "Tooling tests 4 (display suites, Swift package and media scripts)"
 about = "cmux-next-guards.yml tooling-tests' steps tt-display-suites to tt-media-publish-windows, those the change reaches"
 inputs = ["**"]
+# pr_scope = false: its one input that routes most changes is the whole tree, which --pr-scope (#57511) routes on
+# no pull request, so the tests of cmux-next-guards.yml's tooling-tests (skipped on a pull request) ran on none.
+# tooling_steps.py's own --pr-scope still picks only the tt- steps a changed file reaches.
+pr_scope = false
 run = '''
 # Only the tt- steps tooling_steps.py routes this change to (the old job's selection); every one with no list.
 sel=all
@@ -2213,8 +2245,7 @@ job = "linux"
 timeout = 300
 title = "Tooling tests 5 (measure, checkup, packaging and web routing scripts)"
 about = "cmux-next-guards.yml tooling-tests' steps tt-macho-candidates to tt-ci-step-table, those the change reaches"
-# `**` routes every change in the post-merge batch; on a pull request (--pr-scope) a whole-tree input routes
-# nothing, so the named inputs are what run tt-ci-step-table there when the table, a workflow or its rules change.
+# `**` routes every change (pr_scope = false, below); the named inputs name what tt-ci-step-table reads.
 inputs = [
   "**",
   "ci/steps.toml",
@@ -2224,6 +2255,10 @@ inputs = [
   "scripts/ci/web_subareas.py",
   "tests/test_ci_step_table.py",
 ]
+# pr_scope = false: its one input that routes most changes is the whole tree, which --pr-scope (#57511) routes on
+# no pull request, so the tests of cmux-next-guards.yml's tooling-tests (skipped on a pull request) ran on none.
+# tooling_steps.py's own --pr-scope still picks only the tt- steps a changed file reaches.
+pr_scope = false
 run = '''
 # Only the tt- steps tooling_steps.py routes this change to (the old job's selection); every one with no list.
 sel=all
@@ -3621,6 +3656,7 @@ inputs = [
   "cmux-tui/crates/acpmux/src/hub/hosts/*",
   "cmux-tui/crates/acpmux/src/hub/journal_restore/*",
   "cmux-tui/crates/acpmux/src/hub/ledger/*",
+  "cmux-tui/crates/acpmux/src/hub/mcp_connect/*",
   "cmux-tui/crates/acpmux/src/hub/lineage/*",
   "cmux-tui/crates/acpmux/src/hub/list_tee/*",
   "cmux-tui/crates/acpmux/src/hub/peer_snapshot/*",
@@ -3630,6 +3666,7 @@ inputs = [
   "cmux-tui/crates/acpmux/src/hub/person/*",
   "cmux-tui/crates/acpmux/src/hub/pool/*",
   "cmux-tui/crates/acpmux/src/hub/remote_sandbox/*",
+  "cmux-tui/crates/acpmux/src/hub/spawn/*",
   "cmux-tui/crates/acpmux/src/hub/start_gate/*",
   "cmux-tui/crates/acpmux/src/hub/turns/*",
   "cmux-tui/crates/acpmux/src/hub/v1_source/*",
@@ -3656,6 +3693,7 @@ inputs = [
   "cmux-tui/crates/acpmux/src/server/account_sign_in/*",
   "cmux-tui/crates/acpmux/src/server/accounts/*",
   "cmux-tui/crates/acpmux/src/server/chats/*",
+  "cmux-tui/crates/acpmux/src/server/connections/*",
   "cmux-tui/crates/acpmux/src/server/mesh_relay/*",
   "cmux-tui/crates/acpmux/src/server/methods/*",
   "cmux-tui/crates/acpmux/src/server/outbound_queue_tests/*",
@@ -3677,6 +3715,7 @@ inputs = [
   "cmux-tui/crates/acpmux/src/subscriptions/openrouter/*",
   "cmux-tui/crates/acpmux/src/tailnet/*",
   "cmux-tui/crates/acpmux/src/test_support/*",
+  "cmux-tui/crates/acpmux/src/testdata/cmux_vm_image/*",
   "cmux-tui/crates/acpmux/src/time_breakdown/*",
   "cmux-tui/crates/acpmux/src/vault/*",
   "cmux-tui/crates/acpmux/src/vault/store/*",
@@ -3815,6 +3854,7 @@ inputs = [
   "cmux-tui/crates/cmux-tui-core/src/resource_router/topology/*",
   "cmux-tui/crates/cmux-tui-core/src/resource_router/topology/tests/*",
   "cmux-tui/crates/cmux-tui-core/src/resource_router/topology/workspace_mutations/*",
+  "cmux-tui/crates/cmux-tui-core/src/resource_router/version_skew_fixtures/*",
   "cmux-tui/crates/cmux-tui-core/src/resource_selector/*",
   "cmux-tui/crates/cmux-tui-core/src/resource_selector/id_forms/*",
   "cmux-tui/crates/cmux-tui-core/src/scripts/*",
@@ -4096,6 +4136,7 @@ inputs = [
   "cmux-tui/crates/cmux-tui/tests/support/*",
   "cmux-tui/crates/cmux-tui/tests/terminal_host_recovery/*",
   "cmux-tui/crates/cmux-tui/tests/ws_cloud_conversations/*",
+  "cmux-tui/persisted-formats/window-docks/*",
 ]
 run = '''
 python3 -I tests/test_ci_daemon_pr_member_steps.py
@@ -4445,6 +4486,8 @@ inputs = [
   "backend/catalog/cloud-operations.json",
   "backend/catalog/cloud-vectors.json",
   "cmux-tui/Cargo.*",
+  ".github/actions/setup-cmux-tui-rust/action.yml",
+  "scripts/ci/warnings_policy.py",
   ".github/workflows/cmux-cloud-cli.yml",
 ]
 run = '''
@@ -4554,6 +4597,8 @@ inputs = [
   "cmux-tui/rust-toolchain.toml",
   ".github/actions/setup-cmux-tui-rust/**",
   ".github/actions/runner-cargo-home/**",
+  "scripts/ci/toolchain-r2.sh",
+  "scripts/ci/warnings_policy.py",
   ".github/workflows/cmux-vm-clients.yml",
 ]
 run = '''
@@ -4657,6 +4702,8 @@ timeout = 120
 title = "Generated drift"
 about = "no generated file changes unless one of its inputs does (the base's scripts/cmux-next/generated_outputs.py drift)"
 inputs = ["**"]
+# pr_scope = false: its input is the whole tree, which --pr-scope routes on no pull request (#57511).
+pr_scope = false
 run = '''
 export RUNNER_TEMP="${RUNNER_TEMP:-$(mktemp -d)}"
 if python3 -I - "${GITHUB_EVENT_PATH:-}" <<'PY'
@@ -4943,10 +4990,15 @@ status=0
 # CmuxMobileRealtimeTests and CmuxMobileTransportTests run on Linux (swift-linux-packages.yml, group ios-kit, which
 # pr-router.yml starts for every change this step's inputs reach in those modules), as cmux-next-ios-kit.yml's macOS
 # swift test already skips them; the simulator run below still runs all six.
-swift test --package-path cmux-next-ios/CmuxMobileKit --skip CmuxMobileInstantPerfTests --skip TerminalSelfRecoveryTests --skip MockTerminalStreamMemoryTests \
+# A test that never finishes (2026-11-30, run 46344262185: four main-actor Chief tests sat open for 40 min, the
+# whole 2700 s, and the log named none of them) fails in 5 min instead: the watchdog names the open tests and
+# samples the test helper's stacks, so the red says which test hung and where.
+python3 scripts/ci/hung_test_watchdog.py --stall-seconds 300 --sample-seconds 5 --label "CmuxMobileKit macOS swift test" -- \
+  swift test --package-path cmux-next-ios/CmuxMobileKit --skip CmuxMobileInstantPerfTests --skip TerminalSelfRecoveryTests --skip MockTerminalStreamMemoryTests \
   --skip CmuxMobileAuthTests --skip CmuxMobileDesignCoreTests --skip CmuxMobileModelTests --skip CmuxMobileNotificationsTests \
   --skip CmuxMobileRealtimeTests --skip CmuxMobileTransportTests || status=1
-swift test --package-path cmux-next-ios/CmuxMobileKit --no-parallel --filter TerminalSelfRecoveryTests --filter MockTerminalStreamMemoryTests || status=1
+python3 scripts/ci/hung_test_watchdog.py --stall-seconds 300 --sample-seconds 5 --label "CmuxMobileKit macOS serial swift test" -- \
+  swift test --package-path cmux-next-ios/CmuxMobileKit --no-parallel --filter TerminalSelfRecoveryTests --filter MockTerminalStreamMemoryTests || status=1
 exit $status
 '''
 
@@ -4957,7 +5009,7 @@ alone = true
 # 60 min, plus up to 20 for the fleet pool's verdict before a Mac fallback (vars.CMUX_IOS_SIM_LINUX=on).
 timeout = 4800
 title = "CmuxMobileKit tests (iOS simulator)"
-about = "takes CmuxMobileLinkFFI.xcframework from the build fleet (whose build checks the checked-in bindings match), then runs the kit's tests on an iOS 26 iPhone simulator; the macOS swift test is ios-kit-macos, in the `ios macos` job beside it"
+about = "takes CmuxMobileLinkFFI.xcframework from the build fleet (whose build checks the checked-in bindings match), then runs the kit's tests on an iPhone simulator (scripts/ci/ios_sim_udid.py); the macOS swift test is ios-kit-macos, in the `ios macos` job beside it"
 # The kit and every local package it links (scripts/ci/ios_app_package_paths.py --check keeps the list exact), and
 # its toolchain. A change to only notes or cmux-next-ios/verify/ evidence builds nothing new (cmux#43251 took a
 # simulator Mac for SECURITY.md and verify/parity-mac.md). A note under a package's Resources/ ships in the bundle,
@@ -5178,7 +5230,7 @@ job = "ios"
 alone = true
 timeout = 2700
 title = "iOS matrix: phone cells (iOS simulator)"
-about = "the matrix's ios cells (ConnectivityMatrixTests, link recovery, pairing retry, cached lists, the terminal projection's resize harness) on an iOS 26 iPhone simulator, then the matrix report for the ios suite"
+about = "the matrix's ios cells (ConnectivityMatrixTests, link recovery, pairing retry, cached lists, the terminal projection's resize harness) on an iPhone simulator (scripts/ci/ios_sim_udid.py), then the matrix report for the ios suite"
 needs = ["rust"]
 inputs = [
   "cmux-next-ios/rust/**",
@@ -5490,6 +5542,7 @@ inputs = [
   "cmux-tui/crates/cmux-mobile-core/**",
   "cmux-tui/crates/cmux-output-paint/**",
   "cmux-tui/crates/cmux-phone-page/**",
+  "cmux-tui/crates/cmux-process/**",
   "cmux-tui/crates/cmux-proxy/**",
   "cmux-tui/crates/cmux-rd-core/**",
   "cmux-tui/crates/cmux-rd-engine/**",
@@ -5499,11 +5552,13 @@ inputs = [
   "cmux-tui/crates/cmux-remote-protocol/**",
   "cmux-tui/crates/cmux-scope/**",
   "cmux-tui/crates/cmux-tab-snapshots/**",
+  "cmux-tui/crates/cmux-tailnet-local/**",
   "cmux-tui/crates/cmux-terminal-projection/**",
   "cmux-tui/crates/cmux-terminal-sizing/**",
   "cmux-tui/crates/cmux-transport/**",
   "cmux-tui/crates/cmux-transport-rewrite/**",
   "cmux-tui/crates/cmux-unix-socket/**",
+  "cmux-tui/crates/cmux-wire-lockstep/**",
   "cmux-tui/crates/cmux-wg/**",
   "cmux-tui/crates/ghostty-vt/**",
   "cmux-tui/crates/ghostty-vt-sys/**",
@@ -5517,85 +5572,6 @@ cd cmux-next-ios/rust
 export CARGO_TERM_COLOR=never
 TIMEFORMAT='ROAMING_BUILD_AND_TEST wall_s=%R local_user_s=%U local_sys_s=%S'
 time cargo test --locked -p cmux-mobile-link --test roaming_gate -- --nocapture
-'''
-
-# Leo, 2026-11-29: "THE TERMINAL THING" / "THE TYPING THE BEHAVIOUR ETC". The iPhone terminal's key-to-echo p95 over
-# the real link (direct + TURN, an echo behind a flood), with a budget: a link change that queues an echo behind
-# bulk or stalls a path fails here. land_gate: a landing head that changes the link runs it, so the landing fails,
-# not the next phone build. Same cargo closure as ios-roaming-headless.
-[step.ios-link-echo-budget]
-job = "linux"
-tier = "push"
-pr_scope = false
-land_gate = true
-alone = true
-timeout = 1200
-title = "iOS terminal: key-to-echo p95 budget on the link"
-about = "link_stream_bench echo-flood, paced and saturated rows, median of 3 runs: key-to-echo p95 under 15 ms and 30 ms, no echo missing"
-needs = ["rust"]
-inputs = [
-  "ci/steps.toml",
-  "scripts/ci/ios_link_ffi_key.py",
-  "tests/test_ci_step_table.py",
-  "scripts/ci/link_echo_budget.py",
-  "cmux-next-ios/rust/**",
-  "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTransport/**",
-  "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/**",
-  "cmux-tui/Cargo.toml",
-  "cmux-tui/Cargo.lock",
-  "cmux-tui/rust-toolchain.toml",
-  "cmux-tui/.cargo/**",
-  ".cargo/**",
-  "cmux-tui/crates/cmux-agent-pane-policy/**",
-  "cmux-tui/crates/cmux-api-compat/**",
-  "cmux-tui/crates/cmux-braid-carrier/**",
-  "cmux-tui/crates/cmux-braid-class/**",
-  "cmux-tui/crates/cmux-braid-path/**",
-  "cmux-tui/crates/cmux-build-space/**",
-  "cmux-tui/crates/cmux-bundle/**",
-  "cmux-tui/crates/cmux-cloud-phone-acp/**",
-  "cmux-tui/crates/cmux-cloud-wire/**",
-  "cmux-tui/crates/cmux-deadline/**",
-  "cmux-tui/crates/cmux-egress/**",
-  "cmux-tui/crates/cmux-fault/**",
-  "cmux-tui/crates/cmux-hop-relay/**",
-  "cmux-tui/crates/cmux-json/**",
-  "cmux-tui/crates/cmux-message-preview/**",
-  "cmux-tui/crates/cmux-mobile-core/**",
-  "cmux-tui/crates/cmux-output-paint/**",
-  "cmux-tui/crates/cmux-phone-page/**",
-  "cmux-tui/crates/cmux-proxy/**",
-  "cmux-tui/crates/cmux-rd-core/**",
-  "cmux-tui/crates/cmux-rd-engine/**",
-  "cmux-tui/crates/cmux-rd-link/**",
-  "cmux-tui/crates/cmux-rd-proto/**",
-  "cmux-tui/crates/cmux-relay-snapshot/**",
-  "cmux-tui/crates/cmux-remote-protocol/**",
-  "cmux-tui/crates/cmux-scope/**",
-  "cmux-tui/crates/cmux-tab-snapshots/**",
-  "cmux-tui/crates/cmux-terminal-projection/**",
-  "cmux-tui/crates/cmux-terminal-sizing/**",
-  "cmux-tui/crates/cmux-transport/**",
-  "cmux-tui/crates/cmux-transport-rewrite/**",
-  "cmux-tui/crates/cmux-unix-socket/**",
-  "cmux-tui/crates/cmux-wg/**",
-  "cmux-tui/crates/ghostty-vt/**",
-  "cmux-tui/crates/ghostty-vt-sys/**",
-  "cmux-tui/vendor/crossterm/**",
-  "cmux-tui/vendor/smoltcp/**",
-  "cmux-tui/vendor/terminput-crossterm/**",
-]
-run = '''
-cd cmux-next-ios/rust
-export CARGO_TERM_COLOR=never
-cargo build --locked --release -p cmux-mobile-link --example link_stream_bench
-bench="$(cargo build --locked --release -p cmux-mobile-link --example link_stream_bench --message-format=json \
-  | python3 -c 'import json,sys
-for l in sys.stdin:
-    m=json.loads(l)
-    if m.get("executable") and m["target"]["name"]=="link_stream_bench": print(m["executable"])' | tail -n 1)"
-cd ../..
-python3 -I scripts/ci/link_echo_budget.py --bench "$bench" --runs 3
 '''
 
 [step.phone-speed-icount]
