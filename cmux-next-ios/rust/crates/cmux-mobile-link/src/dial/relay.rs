@@ -187,11 +187,33 @@ impl<'a> RelayRung<'a> {
     /// [`Carrier::open`] on this rung's own endpoint, with the failure as the relay's own (the
     /// session's retries read [`RelayFailure::is_final`]).
     pub async fn join(&self) -> Result<RelayCarrier, RelayFailure> {
-        if !self.endpoint.alternates.is_empty() {
-            return self.join_racing().await.map(|(carrier, _)| carrier);
+        self.join_preferring(None).await.map(|(carrier, _)| carrier)
+    }
+
+    /// [`Self::join`], answering which of our own relays carried it (`None`: the endpoint's,
+    /// the service's). `prefer`, when it is one of [`RelayEndpoint::alternates`], is raced
+    /// first and the endpoint's own after it: the relay the peer named in its `wg-relay` cue
+    /// (RFD 0164 CF3), so both ends meet there when one of them cannot reach the service's.
+    /// A URL not on this side's own list is ignored: a cue never makes this side dial a host
+    /// it was not configured with.
+    pub async fn join_preferring(
+        &self,
+        prefer: Option<&str>,
+    ) -> Result<(RelayCarrier, Option<String>), RelayFailure> {
+        if self.endpoint.alternates.is_empty() {
+            let endpoint = self.endpoint.carrier_endpoint();
+            return self.open(&endpoint).await.map(|carrier| (carrier, None)).map_err(RelayFailure::from_io);
         }
-        let endpoint = self.endpoint.carrier_endpoint();
-        self.open(&endpoint).await.map_err(RelayFailure::from_io)
+        let mut targets = Vec::with_capacity(1 + self.endpoint.alternates.len());
+        let prefer = prefer.filter(|url| self.endpoint.alternates.iter().any(|own| own == url));
+        if let Some(url) = prefer {
+            targets.push(url.to_owned());
+        }
+        targets.push(self.endpoint.base_url.clone());
+        targets.extend(self.endpoint.alternates.iter().filter(|own| Some(own.as_str()) != prefer).cloned());
+        let (carrier, index) = self.race_targets(&targets).await?;
+        let won = &targets[index];
+        Ok((carrier, (*won != self.endpoint.base_url).then(|| won.clone())))
     }
 
     /// [`Self::join`] with alternates (RFD 0164 CF3): the endpoint's own relay first, then each
@@ -203,6 +225,12 @@ impl<'a> RelayRung<'a> {
         let mut targets = Vec::with_capacity(1 + self.endpoint.alternates.len());
         targets.push(self.endpoint.base_url.clone());
         targets.extend(self.endpoint.alternates.iter().cloned());
+        self.race_targets(&targets).await
+    }
+
+    /// The race behind [`Self::join_racing`] and [`Self::join_preferring`], over `targets` in
+    /// order; answers the winner's index in `targets`.
+    async fn race_targets(&self, targets: &[String]) -> Result<(RelayCarrier, usize), RelayFailure> {
         let policy = cmux_braid_path::race::RacePolicy {
             stagger: ALTERNATE_STAGGER,
             attempt_timeout: JOIN_WAIT,
@@ -210,7 +238,7 @@ impl<'a> RelayRung<'a> {
             max_in_flight: targets.len(),
             max_attempts: targets.len(),
         };
-        let won = cmux_braid_path::race::race(&targets, policy, |base_url: String| async move {
+        let won = cmux_braid_path::race::race(targets, policy, |base_url: String| async move {
             let primary = base_url == self.endpoint.base_url;
             let mut endpoint = self.endpoint.clone();
             endpoint.base_url = base_url;

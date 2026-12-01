@@ -217,7 +217,7 @@ async fn a_join_is_admitted_by_the_session_its_first_signal_bound() {
         .send_signal(
             &mac_id,
             &session,
-            cmux_mobile_link::signaling::SignalPayload::WgRelay { peer_relay: None },
+            cmux_mobile_link::signaling::SignalPayload::WgRelay { peer_relay: None, relay_url: None },
         )
         .unwrap();
     tokio::time::sleep(Duration::from_millis(100)).await;
@@ -1182,7 +1182,7 @@ async fn early_cue_alone(
         .send_signal(
             &mac_id,
             &session_id,
-            cmux_mobile_link::signaling::SignalPayload::WgRelay { peer_relay: None },
+            cmux_mobile_link::signaling::SignalPayload::WgRelay { peer_relay: None, relay_url: None },
         )
         .unwrap();
     // An answer that never opened (the cue was dropped) never ends.

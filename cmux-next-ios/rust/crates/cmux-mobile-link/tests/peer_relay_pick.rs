@@ -85,7 +85,7 @@ async fn the_dial_picks_a_settled_same_owner_peer_only_with_the_switch_on() {
     }
     assert!(median(off.clone()) < Duration::from_millis(1), "off must time nothing: {off:?}");
     assert_eq!(peer_relay::adopt(&book, PHONE, MAC, Some("vm"), peer_relay::now_ms()), RelayChoice::Pop);
-    let cue = serde_json::to_value(SignalPayload::WgRelay { peer_relay: None }).unwrap();
+    let cue = serde_json::to_value(SignalPayload::WgRelay { peer_relay: None, relay_url: None }).unwrap();
     assert!(cue.get("peerRelay").is_none(), "off: the cue is byte-for-byte the old one: {cue}");
 
     // On: the near VM, and the Mac adopts the same one from its own book.
