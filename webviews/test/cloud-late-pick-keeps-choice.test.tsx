@@ -288,8 +288,7 @@ test("a GitHub repository picked while the remembered folder's grant is out is t
 test("a choice made on This Mac before Cloud was picked does not hold off Cloud's late default", async () => {
   const pane = await mount("github:acme/api", { cloud: false });
   await chooseNoFolder();
-  // Cloud from the Where menu, as the person picks it. The strip's Where control is the Computer
-  // picker (ComposerContext labels it composer.computer; no control is named Environment now).
+  // Cloud from the Where menu, as the person picks it. The Where control is the Computer chip (#51769).
   const where = () =>
     host.querySelector<HTMLButtonElement>(`.acpmux-composer-context button[aria-label^="${t("composer.computer")}"]`);
   await until(() => where() !== null, "the composer has its Where control");

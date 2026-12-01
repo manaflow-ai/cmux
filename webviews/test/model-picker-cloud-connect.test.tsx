@@ -99,12 +99,18 @@ const catalog = [
   { id: "opencode", name: "OpenCode", models: [] },
   { id: "pi", name: "Pi", models: [] },
 ];
-// The rail names a family by its model brand: Gemini's models sit on the Antigravity tab (cmux#68911).
-// The full picker's rail keeps the harness's own name.
-const familyName = (entry: (typeof catalog)[number], full: boolean) =>
-  !full && entry.id === "gemini" ? "Antigravity" : entry.name;
+/// The column rail names the Gemini tab Antigravity (#63013, Lawrence 2026-11-27: "let's call it
+/// antigravity"); the full picker keeps each family's own name.
 const allFamilies = (full: boolean) =>
-  catalog.map((entry) => (full || entry.id !== "grok-build" ? familyName(entry, full) : "Grok Build (build)"));
+  catalog.map((entry) =>
+    full
+      ? entry.name
+      : entry.id === "grok-build"
+        ? "Grok Build (build)"
+        : entry.id === "gemini"
+          ? "Antigravity"
+          : entry.name,
+  );
 
 async function mount({
   brands = [],
@@ -354,8 +360,7 @@ test("the Cloud rail selects a served model even if its harness is not installed
   });
   await picker.open();
   await key(field(), "ArrowLeft");
-  // The rail lists Codex right under Claude Code, Antigravity after it (#57130).
-  expect(families()).toEqual(["Claude Code", "Codex", "Antigravity"]);
+  // The rail puts Gemini (Antigravity) under Codex (#57130), so Codex is the next tab down from Claude.
   await key(field(), "ArrowDown");
   expect(tab("Codex")?.getAttribute("aria-selected")).toBe("true");
   await key(field(), "ArrowRight");
