@@ -21,6 +21,8 @@ on:
       - "cmux-tui/crates/acpmux/tests/transfer_cli/**"
       - "cmux-tui/crates/acpmux/tests/support/daemon_env.rs"
       - "cmux-tui/crates/acpmux/tests/fake_agent.py"
+      - "scripts/measure/move-matrix.sh"
+      - "scripts/measure/move_matrix/**"
       - "cmux-tui/Cargo.lock"
       - "cmux-tui/rust-toolchain.toml"
       - ".github/workflows/session-move-tests.yml"
@@ -43,6 +45,8 @@ on:
       - "cmux-tui/crates/acpmux/tests/transfer_cli/**"
       - "cmux-tui/crates/acpmux/tests/support/daemon_env.rs"
       - "cmux-tui/crates/acpmux/tests/fake_agent.py"
+      - "scripts/measure/move-matrix.sh"
+      - "scripts/measure/move_matrix/**"
       - "cmux-tui/Cargo.lock"
       - "cmux-tui/rust-toolchain.toml"
       - ".github/workflows/session-move-tests.yml"
@@ -51,6 +55,13 @@ on:
       - ".github/actions/setup-cmux-tui-rust/action.yml"
       - "scripts/ci/cargo_target_strip.py"
   workflow_dispatch:
+    inputs:
+      matrix_set:
+        description: "folder-shape matrix: cheap (the small shapes, one run) or all (plus the big folders, 3 runs)"
+        required: false
+        default: "cheap"
+        type: choice
+        options: [cheap, all]
 
 permissions:
   contents: read
@@ -136,6 +147,35 @@ jobs:
             grep -E 'has been running for over' "$RUNNER_TEMP/transfer_cli.log" | tee -a "$GITHUB_STEP_SUMMARY" || true
           fi
           grep -E '^test result:' "$RUNNER_TEMP/transfer_cli.log" >> "$GITHUB_STEP_SUMMARY" || true
+          exit "$rc"
+
+      # The folder-shape matrix (scripts/measure/move-matrix.sh): `acpmux session move` to another machine and
+      # back between two sandboxed homes over a private sshd, for each folder shape (a branch, the default branch,
+      # uncommitted work, no origin, not a git folder, over the pack bound, a worktree, a submodule, a monorepo
+      # subfolder, symlinks out of the folder). A cell that differs from scripts/measure/move_matrix/expected.json
+      # is red. Leo: "if github/non github are different annd if big folders are different and if folders with
+      # multiple .git things or worktrees are different".
+      - name: Session move over folder shapes
+        if: ${{ !cancelled() }}
+        timeout-minutes: 25
+        env:
+          MATRIX_SET: ${{ inputs.matrix_set || 'cheap' }}
+        run: |
+          set -o pipefail
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          command -v bwrap >/dev/null && [ -x /usr/sbin/sshd ] || {
+            sudo apt-get update -q && sudo apt-get install -y -q bubblewrap openssh-server
+          }
+          # Ubuntu 24.04 keeps unprivileged user namespaces from programs with no AppArmor profile.
+          bwrap --ro-bind / / true 2>/dev/null || sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          rc=0
+          scripts/measure/move-matrix.sh "set=$MATRIX_SET" 2>&1 | tee "$RUNNER_TEMP/move-matrix.log" || rc=$?
+          {
+            echo "### Session move over folder shapes ($MATRIX_SET, exit $rc)"
+            echo '```'
+            grep -E '^MOVE-MATRIX' "$RUNNER_TEMP/move-matrix.log" || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
           exit "$rc"
 
       # Only a feat-cmux-next push writes it; the next-cache-writer environment holds the R2 credentials.

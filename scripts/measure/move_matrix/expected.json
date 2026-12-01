@@ -1,0 +1,34 @@
+{
+  "gh_main": {
+    "differs": [
+      "new-folder",
+      "branch:main->None"
+    ],
+    "why": "a chat on the default branch arrives detached at a snapshot commit, so nothing is pushed to the shared branch"
+  },
+  "gh_dirty": {
+    "differs": [
+      "new-folder",
+      "missing:.env,build/out.bin,debug.log,docs/"
+    ],
+    "why": "ignored files and an emptied folder stay behind; the stash stays in the source checkout"
+  },
+  "over_bound_plain": {
+    "outcome": "to_cloud_failed:folder_too_large",
+    "why": "a folder that is not a checkout goes as one pack of at most 64 MiB; refused before the freeze"
+  },
+  "worktree": {
+    "differs": [
+      "new-folder",
+      "missing:.git"
+    ],
+    "why": "a worktree of another checkout arrives as its own clone: .git is a folder there, not the worktree's file"
+  },
+  "nested": {
+    "differs": [
+      "new-folder",
+      "missing:tools/inner/inner.txt,vendor/sub/.git,vendor/sub/SEED.md"
+    ],
+    "why": "an untracked nested repository is left out, and a submodule is not initialised on the target"
+  }
+}
