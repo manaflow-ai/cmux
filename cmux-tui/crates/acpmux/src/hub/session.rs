@@ -1275,6 +1275,9 @@ fn preview_head(s: &str, max: usize) -> &str {
 /// `s` with its whitespace runs folded to one space, cut to `max` characters (and "…"). It reads
 /// only as far as it keeps, so a long text costs no more than a short one.
 pub(crate) fn short_text(s: &str, max: usize) -> String {
+    if let Some(kept) = folded_already(s, max) {
+        return kept;
+    }
     let mut out = String::new();
     let mut count = 0usize;
     for (i, word) in s.split_whitespace().enumerate() {
@@ -1296,6 +1299,40 @@ pub(crate) fn short_text(s: &str, max: usize) -> String {
         }
     }
     out
+}
+
+/// [`short_text`] of `s` when `s` has nothing to fold (no whitespace but single spaces between
+/// words): its head copied at once, not pushed a character at a time. Every list read gathers
+/// each live row's preview (`Hub::row_inputs`), most of them already folded: 7% of a list read at
+/// 25 sessions (run 46318562748). None: a run, a tab or a newline, or a space at an end.
+fn folded_already(s: &str, max: usize) -> Option<String> {
+    let (mut chars, mut spaced, mut cut) = (0usize, true, None);
+    for (at, c) in s.char_indices() {
+        if c.is_whitespace() {
+            if c != ' ' || spaced {
+                return None;
+            }
+            spaced = true;
+        } else {
+            spaced = false;
+        }
+        if chars == max && cut.is_none() {
+            cut = Some(at);
+        }
+        chars += 1;
+    }
+    if spaced && !s.is_empty() {
+        return None;
+    }
+    Some(match cut {
+        None => s.to_owned(),
+        Some(at) => {
+            let mut out = String::with_capacity(at + '…'.len_utf8());
+            out.push_str(&s[..at]);
+            out.push('…');
+            out
+        }
+    })
 }
 
 /// The person's text of a prompt: its text blocks, without the hidden context acpmux added
