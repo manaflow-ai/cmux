@@ -1388,7 +1388,10 @@ export function ComposerContext({
           )}
           {started && placeControl}
           {!started && newTabPlaceControl}
-          {cloudOptionsShown && runMode?.cloudOptions && <CloudOptionsMenu {...runMode.cloudOptions} />}
+          {cloudOptionsShown && runMode?.cloudOptions && (
+            // This Mac's folder going to Cloud: the variables section reads its .env names.
+            <CloudOptionsMenu {...runMode.cloudOptions} cwd={localOnCloud ? pickedFolder : undefined} />
+          )}
         </div>
         {/* retry-prompt-ok: BrowseFailure's Retry opens the folder chooser again (BrowseFailure.tsx). */}
         {browseError && browseRetry.current && (

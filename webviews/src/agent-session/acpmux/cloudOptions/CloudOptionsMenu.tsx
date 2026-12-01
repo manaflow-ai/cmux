@@ -23,8 +23,9 @@ export function CloudOptionsMenu({
   value,
   onChange,
   disabled = false,
+  cwd,
   call = postNative,
-}: CloudOptionsPick & { disabled?: boolean; call?: Call }) {
+}: CloudOptionsPick & { disabled?: boolean; cwd?: string; call?: Call }) {
   const t = useT();
   const newTab = useContext(OnNewTab);
   const [open, setOpen] = useState(false);
@@ -62,7 +63,8 @@ export function CloudOptionsMenu({
           <MachineSizeSection {...section} plan={plan} onUpgrade={upgrade} />
           <MenuSeparator />
           <SnapshotSection {...section} load={() => call("cloud.snapshot.list", {})} onLoaded={setSnapshots} />
-          <EnvVarsSection {...section} />
+          <MenuSeparator />
+          <EnvVarsSection {...section} cwd={cwd} />
           <McpSection {...section} />
         </MenuPopup>
       </Menu>

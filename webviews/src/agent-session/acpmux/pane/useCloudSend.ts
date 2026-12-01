@@ -239,9 +239,10 @@ export function sendToCloudWith(
   // send, so a same-prompt Retry uses the card's target instead of silently provisioning another.
   const retryEnvironment =
     cloudStart?.state === "failed" && cloudStart.task === text ? cloudStart.environment : undefined;
-  const environment = cloudEnvironment.forSend(start.environment, retryEnvironment);
+  // The Cloud options' environment section, when it picked one, names the start's environment over the chip.
+  const { team: optionsTeam, environment: optionsEnvironment, ...options } = cloudOptions.forSend();
+  const environment = cloudEnvironment.forSend(start.environment ?? optionsEnvironment, retryEnvironment);
   const machine = cloudDraftMachineID.current;
-  const { team: optionsTeam, ...options } = cloudOptions.forSend();
   const team = cloudSwitchTeam.forSend() ?? optionsTeam;
   const unreserved: CloudStart = {
     task: text,

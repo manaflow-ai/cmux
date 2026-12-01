@@ -54,21 +54,27 @@ test("the send names the team only when it is not the active one, and a size the
   expect(cloudOptionsForSend({ mcpServers: [] }, plus, teams)).toEqual({ mcpServers: [] });
 });
 
-test("only variables with a valid name and a value or secret go, one per name and scope", () => {
+test("only variables with a valid name go, one per name and scope; folder entries by secretRef only", () => {
   expect(
     sendableEnvVars([
-      { name: "API_URL", value: "https://x", scope: "folder" },
-      { name: "API_URL", value: "https://y", scope: "folder" },
-      { name: "API_URL", value: "db", scope: "dependency" },
-      { name: "1BAD", value: "x", scope: "folder" },
-      { name: "EMPTY", scope: "folder" },
-      { name: " TOKEN ", secretRef: "vault/token", scope: "dependency" },
+      { name: "API_URL", secretRef: "folder:.env#API_URL", value: "leak", scope: "folder" },
+      { name: "API_URL", secretRef: "folder:.env.local#API_URL", scope: "folder" },
+      { name: "PLAIN", value: "no-ref", scope: "folder" },
+      { name: "API_URL", value: "db", secretRef: "env:e1", scope: "dependency" },
+      { name: "1BAD", value: "x", scope: "dependency" },
+      { name: "EMPTY", scope: "dependency" },
+      { name: " TOKEN ", secretRef: "env:e2", scope: "dependency" },
     ]),
   ).toEqual([
-    { name: "API_URL", scope: "folder", value: "https://y" },
-    { name: "API_URL", scope: "dependency", value: "db" },
-    { name: "TOKEN", scope: "dependency", secretRef: "vault/token" },
+    { name: "API_URL", scope: "folder", secretRef: "folder:.env.local#API_URL" },
+    { name: "API_URL", scope: "dependency", value: "db", secretRef: "env:e1" },
+    { name: "TOKEN", scope: "dependency", secretRef: "env:e2" },
   ]);
+});
+
+test("the environment section's pick goes with the send; Auto names none", () => {
+  expect(cloudOptionsForSend({ environment: "env_1" }, plus, teams).environment).toBe("env_1");
+  expect(cloudOptionsForSend({ environment: "auto" }, plus, teams).environment).toBeUndefined();
 });
 
 test("the chip names the picked team, size and snapshot, or nothing when nothing is picked", () => {

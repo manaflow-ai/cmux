@@ -13,6 +13,7 @@ import {
   type CloudSize,
 } from "../cloudPlans";
 import type { CloudEnvVar, CloudOptionsState } from "./types";
+import { environmentForStart } from "../cloudEnvironmentChoice";
 
 /// The ladder's short names on the chip and rows (sizes, never translated).
 const SIZE_SHORT: Record<CloudSize, string> = { sm: "S", md: "M", lg: "L", xl: "XL", "2xl": "2XL" };
@@ -90,40 +91,56 @@ export function cloudSnapshotsFromReply(reply: unknown): CloudSnapshotRow[] {
 
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
-/// Variables that can go: a valid name, a value or a secret name, one per name and scope (the last wins).
+/// Variables that can go: a valid name, one per name and scope (the last wins). A folder entry goes as its
+/// `secretRef` only (`folder:<file>#<NAME>`): the app reads the value on this Mac at delivery, so a value a
+/// folder entry holds never leaves the page. A dependency entry keeps its plain value and its `env:<id>` ref.
 export function sendableEnvVars(vars: readonly CloudEnvVar[] | undefined): CloudEnvVar[] {
   const kept = new Map<string, CloudEnvVar>();
   for (const entry of vars ?? []) {
     const name = entry.name.trim();
     if (!ENV_NAME.test(name)) continue;
-    if (entry.value === undefined && !entry.secretRef) continue;
-    const scope = entry.scope === "dependency" ? "dependency" : "folder";
-    kept.set(`${scope}:${name}`, {
-      name,
-      scope,
-      ...(entry.secretRef ? { secretRef: entry.secretRef } : { value: entry.value ?? "" }),
-    });
+    if (entry.scope === "dependency") {
+      if (entry.value === undefined && !entry.secretRef) continue;
+      kept.set(`dependency:${name}`, {
+        name,
+        scope: "dependency",
+        ...(entry.value !== undefined ? { value: entry.value } : {}),
+        ...(entry.secretRef ? { secretRef: entry.secretRef } : {}),
+      });
+    } else {
+      if (!entry.secretRef) continue;
+      kept.set(`folder:${name}`, { name, scope: "folder", secretRef: entry.secretRef });
+    }
   }
   return [...kept.values()];
 }
 
 /// What a Cloud send names from the options: the team only when it is not the active one (the host switches
-/// to it first), a size the plan allows, the snapshot, variables that can go, the MCP servers picked. The
-/// environment stays the environment chip's (`useChatCloudEnvironment`), which this does not replace.
+/// to it first), a size the plan allows, the snapshot, the environment section's pick (Auto: none; the send
+/// prefers it over the environment chip's), variables that can go, the MCP servers picked.
 export function cloudOptionsForSend(
   value: CloudOptionsState,
   plan: CloudPlanView,
   teams: readonly CloudTeamRow[],
-): { team?: string; size?: CloudSize; snapshot?: string; envVars?: CloudEnvVar[]; mcpServers?: string[] } {
+): {
+  team?: string;
+  size?: CloudSize;
+  snapshot?: string;
+  environment?: string;
+  envVars?: CloudEnvVar[];
+  mcpServers?: string[];
+} {
   const activeTeam = teams.find((row) => row.active)?.id;
   const team = value.team && value.team !== activeTeam ? value.team : undefined;
   const size = allowedSize(value.size, plan);
+  const environment = environmentForStart(value.environment);
   const envVars = sendableEnvVars(value.envVars);
   const mcpServers = value.mcpServers?.filter((id) => typeof id === "string" && id.length > 0);
   return {
     ...(team ? { team } : {}),
     ...(size ? { size } : {}),
     ...(value.snapshot ? { snapshot: value.snapshot } : {}),
+    ...(environment ? { environment } : {}),
     ...(envVars.length > 0 ? { envVars } : {}),
     ...(mcpServers !== undefined ? { mcpServers } : {}),
   };

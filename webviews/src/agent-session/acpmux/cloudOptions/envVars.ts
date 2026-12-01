@@ -11,6 +11,7 @@
 ///   routes them by host.
 import type { CloudEnvironment } from "../../../pages/cloud/environmentModel";
 import type { CloudOptionsState } from "./types";
+import { sendableEnvVars } from "./cloudOptionsModel";
 
 export type CloudEnvVar = NonNullable<CloudOptionsState["envVars"]>[number];
 
@@ -101,13 +102,9 @@ export function withDependency(
   ];
 }
 
-/// What `cloud.startChat` sends as `envVars`: folder entries never with a value, whatever held them; none
-/// when nothing is picked.
+/// What `cloud.startChat` sends as `envVars` (cloudOptionsModel.ts `sendableEnvVars`, the one sanitizer):
+/// folder entries never with a value; none when nothing is picked.
 export function envVarsForStart(vars: readonly CloudEnvVar[] | undefined): CloudEnvVar[] | undefined {
-  if (!vars?.length) return undefined;
-  return vars.map((v) =>
-    v.scope === "folder"
-      ? { name: v.name, scope: "folder", ...(v.secretRef ? { secretRef: v.secretRef } : {}) }
-      : { ...v },
-  );
+  const kept = sendableEnvVars(vars);
+  return kept.length > 0 ? kept : undefined;
 }
