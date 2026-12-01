@@ -41,8 +41,15 @@ xcb() {  # xcb DD ACTION LOG: one xcodebuild of the suite; its seconds go in $se
 }
 
 rows=() split=() plain=() status=0 rc=0 secs=0
-xcb "$tmp/dd-split" build-for-testing "$out/split-build.log"; s=$secs; [[ $rc == 0 ]] || status=1
+xcb "$tmp/dd-split" build-for-testing "$out/split-build.log"; s=$secs
 rows+=("split | build-for-testing | $s s | exit $rc"); split+=("$s")
+if [[ $rc != 0 ]]; then
+  # No products, so test-without-building has nothing to run: each run would only wait out the runner's connect timeout
+  # (about 360 s, "The test runner hung before establishing connection", run 46591026873) and time a hang.
+  echo "no number: build-for-testing failed (exit $rc, log $out/split-build.log); neither way was timed" | tee "$out/split.md" >&2
+  xcrun simctl shutdown "$udid" >/dev/null 2>&1 || true
+  exit 1
+fi
 for i in $(seq 1 "$runs"); do
   xcb "$tmp/dd-split" test-without-building "$out/split-test-$i.log"; s=$secs; [[ $rc == 0 ]] || status=1
   rows+=("split | test-without-building $i | $s s | exit $rc"); split+=("$s")
@@ -58,6 +65,7 @@ total_split=$(sum ${split[@]+"${split[@]}"}) total_test=$(sum ${plain[@]+"${plai
   echo "|---|---|---|---|"
   for r in ${rows[@]+"${rows[@]}"}; do echo "| $r |"; done
   echo
+  [[ $status == 0 ]] || echo "no number: a run failed (exit column); the times below are not a comparison"
   echo "split total ${total_split} s (build-for-testing ${split[0]} s + ${runs} test-without-building), test total ${total_test} s (${runs} x test); first run: split $((split[0] + split[1])) s, test ${plain[0]} s"
 } | tee "$out/split.md"
 python3 -I -c 'import json,sys; a=sys.argv; print(json.dumps({"suite": a[1], "runs": int(a[2]), "split_s": [int(x) for x in a[3].split()], "test_s": [int(x) for x in a[4].split()], "host": a[5]}))' \
