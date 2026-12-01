@@ -292,6 +292,7 @@ import {
 } from "./conversation/promptCoach";
 import { promptCoachDismissed, rememberPromptCoachDismissed } from "./conversation/promptCoachDismissed";
 import { promptCoachEnabled } from "./chatDisplay";
+import { keyFrame } from "./schedule/keyFrame";
 import { afterNextPaint } from "./afterNextPaint";
 import { PromptHeads, REPLY_HEAD_CHARS, type PromptHead } from "./promptHeads";
 import { ADMISSION_WAITING_METHOD, PLACE_CHAT_METHOD } from "./autoWhereModel";
@@ -423,6 +424,8 @@ export {
 } from "./direct/records";
 /// Grace before a prompt with no turn_started (`promptAwaitsStart`) lets the chat go idle;
 /// turn_started follows a wake within ms.
+/// A prompt that is the harness's /compact, with or without instructions (conversation/turns.ts `compactPrompt`).
+const COMPACT_PROMPT = /^\/compact(?:\s|$)/;
 const PROMPT_START_GRACE_MS = 3_000;
 export type { EventRecord } from "./direct/records";
 export {
@@ -1108,9 +1111,12 @@ function drawShown(): void {
 /// Hidden pages wait until shown, then draw all that landed (`emitInFrame` holds one
 /// snapshot). Waits share one listener; cancel works in any state. Frame and fallback
 /// cancel each other, else idle wakeups after every frame (CMUX-571).
+/// The first frame after a key draws the key alone: the stream's work waits one frame, once
+/// (schedule/keyFrame.ts), so the composer's echo never waits behind the transcript's commit.
 export const nextFrame = (run: () => void): (() => void) => {
   let done = false;
   let stopPending: (() => void) | undefined;
+  let yielded = false;
   const frame = () => {
     if (done) return;
     if (!pageShown()) return waitForShow(frame);
@@ -1122,8 +1128,13 @@ export const nextFrame = (run: () => void): (() => void) => {
       if (fallback !== undefined) clearTimeout(fallback);
       stopPending = undefined;
     };
-    const once = () => {
+    const once = (frameTime?: number) => {
       if (ran || done) return;
+      if (!yielded && typeof frameTime === "number" && keyFrame(frameTime)) {
+        yielded = true;
+        drawn = requestAnimationFrame(once);
+        return;
+      }
       ran = true;
       stop();
       if (!pageShown()) return waitForShow(frame);
@@ -1640,6 +1651,8 @@ export class AcpmuxDirectClient {
   private turnOpener?: EventRecord;
   /// Open turn's root prompt (`P~resume-n`→`P`, hub/auto_resume.rs), scoping a kept Stop (stopThroughReconnect.ts).
   private turnPrompt?: string;
+  /// The open turn's prompt is a `/compact` (`compactTurnRunning`).
+  private turnCompacts = false;
   private lastSeq = 0;
   /// Newest held surge (conversation/surgeHold.ts), drawn by session-info/agentSide.ts; survives refold.
   private surge?: SurgeHold;
@@ -3087,6 +3100,7 @@ export class AcpmuxDirectClient {
     this.splits.clear();
     this.turnOpener = undefined;
     this.turnPrompt = undefined;
+    this.turnCompacts = false;
     this.historyExhausted = false;
     this.newerLeft = undefined;
     this.loadingNewer = undefined;
@@ -8065,6 +8079,7 @@ export class AcpmuxDirectClient {
       turnStartedAtMs: undefined,
       turnPromptAtMs: undefined,
       turnPrompt: undefined,
+      turnCompacts: false,
       turnTokens: undefined,
       turnTokenSplit: undefined,
       runningTurnId: undefined,
@@ -8193,6 +8208,7 @@ export class AcpmuxDirectClient {
         this.turnStartedAtMs = undefined;
         this.turnPromptAtMs = undefined;
         this.turnPrompt = undefined;
+        this.turnCompacts = false;
         this.turnTokens = undefined;
         this.turnTokenSplit = undefined;
         this.runningTurnId = undefined;
@@ -8692,6 +8708,11 @@ export class AcpmuxDirectClient {
     return listed === undefined || listed.status === "running";
   }
 
+  /// Whether the open turn is a `/compact` (with or without instructions): it ends with its compaction.
+  private compactTurnRunning(): boolean {
+    return this.turnOpen && this.turnCompacts;
+  }
+
   /// The snapshot's `isWorking`.
   private workingNow(summary = this.summary): boolean {
     return (
@@ -8925,6 +8946,7 @@ export class AcpmuxDirectClient {
     this.autoResumedAttempt = undefined;
     this.cacheCompactPrompt = false;
     this.turnPrompt = undefined;
+    this.turnCompacts = false;
     this.turnTokens = undefined;
     this.turnTokenSplit = undefined;
     this.lastReplyRow = undefined;
@@ -10500,6 +10522,7 @@ export class AcpmuxDirectClient {
         this.stoppingOpens(event);
         // A prompt opens its turn; a steer joins the open one.
         if (promptId && msg.steer !== true) this.turnPrompt = promptRoot(promptId);
+        if (msg.steer !== true) this.turnCompacts = !untyped && COMPACT_PROMPT.test(raw.trimStart());
         if (msg.steer !== true)
           this.currentToolScope =
             typeof promptId === "string" && promptId ? `prompt:${promptRoot(promptId)}` : `event:${event.seq}`;
@@ -10541,6 +10564,7 @@ export class AcpmuxDirectClient {
         // A prompt opens its turn (user_message); one opening with none open and naming no turn is a turn
         // the agent started itself, never the previous turn's.
         const agentStarted = !this.turnOpen && startedTurnId === undefined;
+        if (agentStarted) this.turnCompacts = false;
         if (!this.turnOpen) this.turnOpenedSeq = event.seq;
         this.stoppingOpens(event);
         this.stopSeesTurnOpen(event, startedTurnId, agentStarted);
@@ -10627,6 +10651,7 @@ export class AcpmuxDirectClient {
         this.turnStartedAtMs = undefined;
         this.turnPromptAtMs = undefined;
         this.turnPrompt = undefined;
+        this.turnCompacts = false;
         this.turnTokens = undefined;
         this.turnTokenSplit = undefined;
         this.settleCompactions(event.seq, event.kind === "turn_result" && msg.cancelForced === true);
@@ -11483,6 +11508,7 @@ export class AcpmuxDirectClient {
     this.turnStartedAtMs = undefined;
     this.turnPromptAtMs = undefined;
     this.turnPrompt = undefined;
+    this.turnCompacts = false;
     this.turnTokens = undefined;
     this.turnTokenSplit = undefined;
     this.pauseAssistantSegment();
@@ -12661,8 +12687,12 @@ export class AcpmuxDirectClient {
     }
     // Behind a running turn (`isWorking`): queue row from the send, no bubble first (Leo,
     // 2026-11-05: "it "sends" at least the picture and then it shoots up into the queue").
-    // Behind a compaction: transcript from the send (`afterCompaction`; Leo, 2026-11-29).
-    const compacting = this.rows.compactionRows().some((row) => row.compaction?.state === "running");
+    // Behind a compaction: transcript from the send (`afterCompaction`; Leo, 2026-11-29). A /compact
+    // turn counts before its compaction is heard, as acpmux's rule does (hub/queue_after_compaction.rs):
+    // the line reads Compacting from the send, and a prompt sent then drew a queue row that left at the
+    // turn's end and moved the composer (snappy-bench `mid-compaction`).
+    const compacting =
+      this.rows.compactionRows().some((row) => row.compaction?.state === "running") || this.compactTurnRunning();
     const waits = !steer && shown === sessionId && this.workingNow() && !compacting;
     const generation = this.selectionGeneration;
     // Delivery (composer-delivery-DESIGN.md).
@@ -17575,6 +17605,7 @@ export class AcpmuxDirectClient {
       turnPromptAtMs: this.turnPromptAtMs,
       // Live prompt stays the held one.
       turnPrompt: this.turnPrompt,
+      turnCompacts: this.turnCompacts,
       turnTokens: this.turnTokens,
       turnTokenSplit: this.turnTokenSplit,
       streamingAssistant: this.streamingAssistant,
@@ -17624,6 +17655,7 @@ export class AcpmuxDirectClient {
     this.turnStartedAtMs = undefined;
     this.turnPromptAtMs = undefined;
     this.turnPrompt = undefined;
+    this.turnCompacts = false;
     this.turnTokens = undefined;
     this.turnTokenSplit = undefined;
     this.lastReplyRow = undefined;
