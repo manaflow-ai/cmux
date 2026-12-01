@@ -111,7 +111,7 @@ pub(super) fn resolve(spec: &Spec) -> Result<String, Unresolved> {
 /// The PR a commit came from, as GitHub's commit-to-PR index lists it: its number and, once it
 /// merged, the commit it landed as on the base (which CI builds; a PR branch's own commits it never
 /// does). `merged` is `None` for an open PR, and for a commit that is the landing itself.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Landing {
     pub pull: u64,
     pub open: bool,

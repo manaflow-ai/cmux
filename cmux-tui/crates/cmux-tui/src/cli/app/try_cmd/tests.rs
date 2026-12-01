@@ -726,7 +726,11 @@ fn app_try_landing_names_the_merged_pr_commit_or_the_open_pr() {
     .to_string();
     assert_eq!(
         resolve::landing_in(COMMIT, 200, answer.as_bytes()),
-        Ok(Some(resolve::Landing { pull: 71655, open: false, merged: Some(merged.into()) }))
+        Ok(Some(resolve::Landing {
+            pull: 71655,
+            merged: Some(merged.into()),
+            ..Default::default()
+        }))
     );
     // An open PR's test merge is not a landing.
     let open = json!([{"number": 7, "state": "open", "merged_at": null,
@@ -734,7 +738,7 @@ fn app_try_landing_names_the_merged_pr_commit_or_the_open_pr() {
     .to_string();
     assert_eq!(
         resolve::landing_in(COMMIT, 200, open.as_bytes()),
-        Ok(Some(resolve::Landing { pull: 7, open: true, merged: None }))
+        Ok(Some(resolve::Landing { pull: 7, open: true, ..Default::default() }))
     );
     // The landing itself names its PR but nothing further to follow, so a try never loops.
     let itself = json!([{"number": 71655, "state": "closed", "merged_at": "2026-12-01T10:09:34Z",
