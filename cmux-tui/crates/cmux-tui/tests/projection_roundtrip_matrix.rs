@@ -1088,9 +1088,6 @@ fn nested_commit_fast_forwards(t: &Trip) {
 /// A machine paused under a live agent and resumed (`projection_roundtrip_matrix/pause.rs`).
 #[path = "projection_roundtrip_matrix/pause.rs"]
 mod pause;
-
-/// The shapes people start chats in, pushed harder: worktrees, many `.git`, each agent's files,
-/// remotes, attachments, abuse and a big folder (`projection_roundtrip_matrix/stress.rs`).
 #[path = "projection_roundtrip_matrix/stress.rs"]
 mod stress;
 
