@@ -164,17 +164,30 @@ FEAT_ALWAYS = ("ci",)
 # pull request: about 200,000 runner-minutes in 14 days, and none of its 18 PR failures in that window was the
 # change's own (cmuxterm-hq plans/ci/baggage-2026-11-05.md). A pull request now runs it when it changes what the
 # group reads: a path a release-notary step reads, an unknown path outside FEAT_PRODUCT_AREAS (top-level
-# entitlements, Resources/, Config/, the Xcode project: every routed group), or one of RELEASE_NOTARY_EXTRA.
+# entitlements, Resources/, Config/, the Xcode project: every routed group), or one under RELEASE_NOTARY_WALKS.
 #
-# What the group reads is generated, not listed by hand: ci/release-notary-reads.txt (scripts/ci/guard_read_paths.py
-# --write, drift-checked by tests/test_guard_read_paths.py), every path its steps' sources name, import, run or read.
-# The hand list it replaced named folders and missed others: cmux#60636 (scripts/ci/linux-release-sign.sh) and
-# cmux#60912 (cmux-next-hot-verify.yml) each broke a release-notary guard that their routes left skipped
-# (hosted#1651). An unreadable list runs the group (fail open).
+# The files the group reads are generated, not listed by hand: ci/release-notary-reads.txt
+# (scripts/ci/guard_read_paths.py --write, drift-checked by tests/test_guard_read_paths.py), every file and glob its
+# steps' sources name, import, run or read. The hand list missed them: cmux#60912 changed cmux-next-hot-verify.yml,
+# which test_gh_budget_wait.py reads, and merged with that guard skipped (hosted#1651). An unreadable list runs the
+# group (fail open).
 RELEASE_NOTARY_READS = "ci/release-notary-reads.txt"
-# What the group reads that no source text shows: a submodule its tests clone, and the entitlements files the
-# signing tests find by suffix.
-RELEASE_NOTARY_EXTRA = ("ghostty", "ghostty-next")
+# What the group walks or finds by name, which no route can take from source text: the folders its tests rglob
+# (workflows, CI scripts, release notes, the updaters, the tree's notices and dist), the ghostty submodules, and the
+# entitlements files the signing tests find by suffix. A prefix ending in "/" is a folder; any other is a path or
+# a folder of that name.
+RELEASE_NOTARY_WALKS = (
+    ".github/",
+    "scripts/ci/",
+    "ghostty",
+    "ghostty-next",
+    "release-notes/",
+    "Packages/macOS/CmuxUpdater/",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/",
+    "cmux-tui/dist/",
+    "cmux-tui/build-support/notices/",
+    "skills/cmux-cloud-vm/references/commands.md",
+)
 RELEASE_NOTARY_SUFFIXES = (".entitlements",)
 
 
@@ -219,8 +232,10 @@ def release_notary_input(path: str) -> bool:
     """Whether a feat-cmux-next pull request that changes path runs the release-notary group."""
     if _RELEASE_NOTARY_MATCH is None:
         return True
-    return (bool(_RELEASE_NOTARY_MATCH.match(path)) or path.endswith(RELEASE_NOTARY_SUFFIXES)
-            or path.startswith(tuple(extra + "/" for extra in RELEASE_NOTARY_EXTRA)) or path in RELEASE_NOTARY_EXTRA)
+    if path.endswith(RELEASE_NOTARY_SUFFIXES) or bool(_RELEASE_NOTARY_MATCH.match(path)):
+        return True
+    return any(path.startswith(walk) if walk.endswith("/") else path == walk or path.startswith(walk + "/")
+               for walk in RELEASE_NOTARY_WALKS)
 
 
 # Guards main's iOS release path only (ios-testflight.yml, ios-appstore-upload.yml and the

@@ -453,8 +453,13 @@ python3 tests/test_r2_upload_requests.py
 # #54859 added nightly.yml jobs and #55067 a cmux-tui-artifacts.yml one without the guard lists naming them, and
 # the guards went red only on the feat-cmux-next push. A change to a nightly or cmux-tui workflow, the step
 # coverage list or one of the guard tests now runs the release-notary steps it reaches before the merge.
+# Routed by what the release-notary steps read (ci/release-notary-reads.txt, scripts/ci/guard_read_paths.py --write),
+# not only the nightly and cmux-tui workflow globs: cmux#60912 changed cmux-next-hot-verify.yml, which
+# test_gh_budget_wait.py reads, and merged with that guard skipped (hosted#1651). land_gate keeps the list's `**`
+# globs under --pr-scope.
 [step.nightly-guards]
 job = "linux"
+land_gate = true
 # Alone: its steps run at once on every CPU (8 on the pool, 175-359 s for the whole guard group there).
 alone = true
 timeout = 1200
@@ -469,7 +474,9 @@ inputs = [
   "tests/test_ci_recovery_runs_after_a_timeout.py",
   "scripts/ci/nightly_guard_steps.py",
   "tests/test_nightly_guard_steps.py",
+  "scripts/ci/guard_read_paths.py",
 ]
+inputs_from = "ci/release-notary-reads.txt"
 run = '''
 python3 tests/test_nightly_guard_steps.py
 python3 scripts/ci/nightly_guard_steps.py
@@ -683,6 +690,9 @@ inputs = [
   "scripts/*",
   "tests/*",
 ]
+# Every file and glob a ci-guards.yml step reads (scripts/ci/guard_read_paths.py --write), so a change outside these
+# folders that a guard reads (a workflow's composite action, a cmux-tui manifest) still runs the steps it reaches.
+inputs_from = "ci/guard-reads.txt"
 run = "scripts/ci/guards_reached.sh"
 
 # The privacy and egress registries (docs/privacy.md, config/network/allowlist.json, tests/egress_ungated.json,
