@@ -7,12 +7,13 @@ import "../shared/desktop";
 import "../shared/transientMaterial";
 import { createRoot } from "react-dom/client";
 import { createPageClient, type PageClient } from "../shared/pageClient";
-import { createStrings } from "../shared/i18n";
+import { renderLocalized } from "../shared/localizedRoot";
 import { CloudPage } from "./CloudPage";
 import table from "./generated/strings.json";
 import { MockCloudProvider } from "./mockProvider";
 import { parseLayout } from "./model";
 import { PAGE_COMMAND } from "./ops";
+import { pageStorage } from "./machineCache";
 import { CloudStore, parseView } from "./store";
 import { followAccount, StartTraceStore } from "./startTraceStore";
 import { sampleTraceList, sampleTraces } from "./startTraceFixtures";
@@ -26,7 +27,8 @@ import { appPopupHost } from "../shared/pagePopupHost";
 export function mountCloudPage(root: HTMLElement, client: PageClient | null = defaultClient()): CloudStore {
   const params = new URLSearchParams(location.search);
   const layout = parseLayout(document.documentElement.dataset.cloudMachinesLayout ?? params.get("layout"));
-  const store = new CloudStore(client, { layout, view: parseView(location.hash) });
+  // The page keeps its last machine list (machineCache.ts), so the next open draws it at once.
+  const store = new CloudStore(client, { layout, view: parseView(location.hash), cache: pageStorage() });
   // Cloud start timings (DEV and NIGHTLY): read once the person is signed in; a build whose server
   // does not serve them answers unsupported, and the page shows no entry (startTraceStore.ts).
   const timings = new StartTraceStore(client);
@@ -40,16 +42,24 @@ export function mountCloudPage(root: HTMLElement, client: PageClient | null = de
   });
   // A sign-out, another user or team forgets the timings read for the previous account.
   followAccount(store, timings);
+  // A failed payment may be fixed in the browser meanwhile: the billing state is read again each
+  // time the page is shown or the app becomes active, never on a timer.
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") void store.refreshBilling();
+  });
+  window.addEventListener("focus", () => void store.refreshBilling());
   // The page has no find or search field yet; it answers page commands as not handled so the
   // dispatcher can fall back. It never reads Cmd or Ctrl chords itself.
   client?.handle(PAGE_COMMAND, () => ({ handled: false }));
-  const strings = createStrings(table);
-  document.documentElement.lang = strings.language;
-  document.title = strings.t("page.title");
-  createRoot(root).render(
-    <UiProvider container={root} popupHost={appPopupHost(client)} dir={languageDirection(strings.language)}>
-      <CloudPage store={store} strings={strings} timings={timings} />
-    </UiProvider>,
+  renderLocalized(
+    createRoot(root),
+    table,
+    (strings) => (
+      <UiProvider container={root} popupHost={appPopupHost(client)} dir={languageDirection(strings.language)}>
+        <CloudPage store={store} strings={strings} timings={timings} />
+      </UiProvider>
+    ),
+    (strings) => strings.t("page.title"),
   );
   return store;
 }
