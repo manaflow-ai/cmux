@@ -610,6 +610,9 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             // A send's rows glide up into that place (`sendSettled`).
             let target = sendSettled(bottomOffset)
             if scrollView.contentOffset != target { scrollView.contentOffset = target }
+            #if DEBUG
+            if sendSettle != nil { settleOffsets.insert(Int(target.y.rounded())) }
+            #endif
         } else if positionedInitially {
             // A reader scrolled up keeps the bottom of what they see on the
             // stack too (Telegram): the stack rising covers the top instead.
@@ -659,6 +662,14 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     private var settleClock: CFTimeInterval { settleLink?.targetTimestamp ?? CACurrentMediaTime() }
     /// Whether a send glide is running (tests).
     var isSettlingSend: Bool { sendSettle != nil }
+    #if DEBUG
+    /// The glide's display frames (`ChatSendTrace`): ticks, the longest wait between two, and the
+    /// distinct offsets it drew, so a recording that shows no frames says whether the app drew any.
+    private var settleTicks = 0
+    private var settleLastTick: CFTimeInterval?
+    private var settleMaxGap: CFTimeInterval = 0
+    private var settleOffsets: Set<Int> = []
+    #endif
 
     /// A send drew `ids` and they are about to be laid out: where the transcript is now is where
     /// the glide starts. Only a reader resting on the newest row glides (one scrolled up keeps
@@ -717,6 +728,12 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// A display frame of the glide: the offset (and the bubble, for A and B) at this frame's time.
     fileprivate func settleFrame() {
         guard let settle = sendSettle else { return endSendSettle() }
+        #if DEBUG
+        let tick = settleLink?.timestamp ?? CACurrentMediaTime()
+        if let last = settleLastTick { settleMaxGap = max(settleMaxGap, tick - last) }
+        settleLastTick = tick
+        settleTicks += 1
+        #endif
         if settle.isDone(at: settleClock) || !surface.following || scrollView.isTracking {
             endSendSettle()
             UIView.performWithoutAnimation { updateInsets() }
@@ -757,7 +774,11 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         settleLink = nil
         if let settle = sendSettle {
             let started = settle.start.map { "after \(Int((settleClock - $0) * 1000)) ms" } ?? "before it began"
+            #if DEBUG
+            noteSend("end \(started), reach \(Int(settle.reach)), ticks \(settleTicks), max gap \(Int(settleMaxGap * 1000)) ms, offsets \(settleOffsets.count)")
+            #else
             noteSend("end \(started), reach \(Int(settle.reach))")
+            #endif
             for id in settle.rowIDs {
                 guard let view = list.cell(for: id)?.contentView else { continue }
                 view.transform = .identity
@@ -766,6 +787,12 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         }
         sendSettle = nil
         list.settlingRowIDs = []
+        #if DEBUG
+        settleTicks = 0
+        settleLastTick = nil
+        settleMaxGap = 0
+        settleOffsets = []
+        #endif
     }
 
     // MARK: Disclosures
