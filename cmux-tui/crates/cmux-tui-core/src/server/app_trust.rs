@@ -121,7 +121,7 @@ pub fn read_frontend_key(reader: impl Read) -> std::io::Result<FrontendKey> {
 /// Gives the daemon the app's install key. Only the first call wins; the
 /// daemon keeps the key in memory only. Returns false when a key was set.
 pub fn install_frontend_key(mux: &crate::Mux, key: FrontendKey) -> bool {
-    mux.control_clients.app_trust.install_key.set(key).is_ok()
+    mux.control_clients().app_trust.install_key.set(key).is_ok()
 }
 
 /// The daemon side of `verified_app` (one per daemon, in the registry).
