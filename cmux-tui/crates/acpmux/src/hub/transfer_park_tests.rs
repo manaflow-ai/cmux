@@ -212,9 +212,6 @@ async fn only_the_prepares_target_tells_its_stage() {
     assert!(note_staged("", &told).is_err());
     let unplain = json!({"transferId": "t-not-a-prepare", "stageId": params["stageId"]});
     assert!(note_staged(PEER, &unplain).is_err(), "a move id is not a stage's");
-    let elsewhere = staged_over_circuit(&prepare_id, "someone-else");
-    assert!(tokio::time::timeout(Duration::from_millis(50), elsewhere).await.is_err());
-
     note_staged(PEER, &told).unwrap();
     let answer =
         tokio::time::timeout(Duration::from_millis(50), staged_over_circuit(&prepare_id, PEER))
@@ -222,6 +219,14 @@ async fn only_the_prepares_target_tells_its_stage() {
             .expect("told before the wait: answered at once");
     assert_eq!(answer["stageId"], params["stageId"]);
     assert_eq!(answer["pullSteps"]["totalMs"], 990);
+    let _ = std::fs::remove_dir_all(dir);
+
+    // Told by its target, a stage is never taken by a wait naming another machine.
+    let (params, dir) = prepared();
+    let prepare_id = params["transferId"].as_str().unwrap().to_owned();
+    note_staged(PEER, &json!({"transferId": prepare_id, "stageId": params["stageId"]})).unwrap();
+    let elsewhere = staged_over_circuit(&prepare_id, "someone-else");
+    assert!(tokio::time::timeout(Duration::from_millis(50), elsewhere).await.is_err());
     let _ = std::fs::remove_dir_all(dir);
 }
 
