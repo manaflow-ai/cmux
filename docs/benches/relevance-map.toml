@@ -4998,6 +4998,10 @@ name = "docs:investigations"
 paths = ["docs/investigations/**"]
 
 [[unit]]
+name = "docs:lifecycle"
+paths = ["docs/lifecycle/**"]
+
+[[unit]]
 name = "docs:mdm"
 paths = ["docs/mdm/**"]
 
