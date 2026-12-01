@@ -149,9 +149,9 @@ public struct TerminalTabPage: View {
                                             heldFrame: model.coldFrame != nil)
                 let stage = cover ? TerminalLoadWatch.stage(model.connectionState, waited: coverOverdue ? TerminalLoadWatch.bound : .zero)
                     : .loading
-                // A saved copy (the Mac's screen text or the page's last still) stays up past the
-                // bound; the title pill says the Mac is offline and how old it is.
-                let hasSavedCopy = model.cardScreenText?.isEmpty == false || model.coldFrame != nil
+                // A saved copy (the page's last Ghostty still) stays up past the bound; the title
+                // pill says the Mac is offline and how old it is. The Mac's screen text is not one.
+                let hasSavedCopy = Self.hasSavedCopy(coldFrame: model.coldFrame)
                 Group {
                     if cover {
                         // One view from connecting to live (R2-5): a tab back from the warm
@@ -160,15 +160,14 @@ public struct TerminalTabPage: View {
                         // cut, never a fade over live rows at other positions (R3-4). A warm
                         // surface keeps its own rows: only a kept frame goes over them. Its rows
                         // are laid out for the page as it is now (keyboard up or down).
-                        // This draws the Mac's screen text, else the page's last still, and keeps
-                        // drawing it past the bound (Leo, 2026-11-25: "be able to still like
+                        // This draws the page's last still, never the Mac's plain screen text, and
+                        // keeps drawing it past the bound (Leo, 2026-11-25: "be able to still like
                         // interact with the rest of the app with that saved copy"). Only with no
                         // saved copy at all does the page, past its bound, draw no gray bars:
                         // words and Retry instead.
                         TerminalConnectingView(topInset: insets.top,
-                                               lastFrame: Self.coverFrame(coldFrame: model.coldFrame, screenText: model.cardScreenText),
+                                               lastFrame: model.coldFrame,
                                                showsPlaceholder: !warm && (stage == .loading || hasSavedCopy),
-                                               screenText: model.cardScreenText,
                                                rowsLift: rowsLift,
                                                theme: model.hostTheme ?? CmuxMobileTerminalThemes.shared.theme(for: model.hostMacID))
                             .ignoresSafeArea()
@@ -226,15 +225,12 @@ extension TerminalTabPage {
     /// (its kept frame) until the Mac's rows are drawn; else, while not attached, the Mac's
     /// screen text or a skeleton. A warm surface (reattaching, its Mac offline) keeps its own
     /// rows under nothing but a kept frame.
-    /// The frame the cover draws: the page's own last frame whenever it has one. That frame is a
-    /// Ghostty render of this page, in its Mac's terminal theme, font and grid; the Mac's screen
-    /// as plain text (`read-screen`) only stands in where the page has none
-    /// (``TerminalConnectingView/content(hasLastFrame:showsPlaceholder:hasScreenText:)``).
-    /// #56636 passed nil here whenever the screen text existed, so a page waiting on its Mac drew
-    /// that uncolored text in place of its real terminal (Leo, 2026-11-30: "this is still the
-    /// fucked up version of the terminal though").
-    static func coverFrame(coldFrame: UIImage?, screenText: String?) -> UIImage? {
-        coldFrame
+    /// Whether the page has a copy to keep showing past the bound: only its own last Ghostty frame
+    /// (the Mac's theme, font and grid). The Mac's screen as plain text is not drawn on the page
+    /// (Leo, 2026-12-01: "the text symbols are literally what's on the mac / resized to phone
+    /// width / not just this"), so with only that text the page says so with Retry.
+    static func hasSavedCopy(coldFrame: UIImage?) -> Bool {
+        coldFrame != nil
     }
 
     static func showsCover(attached: Bool, keepsWarmFrame: Bool, heldFrame: Bool) -> Bool {

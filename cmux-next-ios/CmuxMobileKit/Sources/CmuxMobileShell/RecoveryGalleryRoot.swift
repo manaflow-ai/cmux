@@ -111,23 +111,11 @@ public struct RecoveryGalleryRoot: View {
 
     /// A terminal page with no rows of its own yet (Leo, 2026-11-25: "the placeholder's also bad"):
     /// `terminal` (or `terminal-loading`), the skeleton inside ``TerminalLoadWatch/bound``;
-    /// `terminal-saved`, the Mac's screen as last kept, drawn as it is; `terminal-stalled`, no
+    /// `terminal-stalled`, no
     /// saved copy past the bound: Retry; `terminal-offline`, the Mac offline, with the link's
     /// own line as the reason.
     @ViewBuilder private var terminalCover: some View {
-        let saved = """
-        ~/Projects $ git status
-        On branch main
-        Your branch is up to date with 'origin/main'.
-
-        nothing to commit, working tree clean
-        ~/Projects $ claude
-        ✻ Waiting for 5 background agents to finish
-        ❯
-        """
         switch variant {
-        case "saved":
-            TerminalConnectingView(topInset: 60, screenText: saved).background(Color.black)
         case "stalled":
             TerminalLoadStalledPanel(state: .reattaching(mac: "Mac Studio"), retry: {}).background(Color.black)
         case "offline":

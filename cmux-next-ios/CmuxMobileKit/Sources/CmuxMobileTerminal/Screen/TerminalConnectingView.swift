@@ -21,23 +21,19 @@ public struct TerminalConnectingView: View {
     /// Whether a page with no frame draws the skeleton (a warm surface that
     /// keeps its own live rows draws nothing over them).
     let showsPlaceholder: Bool
-    /// The Mac's screen as text, as its `tabs` service last pushed it: drawn dimmed where
-    /// there is no frame, for a tab not opened on this phone yet. Real rows, not live yet.
-    let screenText: String?
-
     /// How far above this view's bottom edge the page's rows end now (the composer's top as it
     /// rests, keyboard up or down): the cover ends there (``coverBottom(height:rowsLift:)``). Nil:
     /// the view does not know (a grid card), and draws to its bottom.
     let rowsLift: CGFloat?
-    /// The tab's Mac's terminal theme: ``screenText`` draws in its colors and font.
+    /// The tab's Mac's terminal theme: a page with no kept frame draws its background, so the
+    /// cover is the terminal's own ground, not a guess at its rows.
     let theme: CmuxMobileTerminalTheme?
 
     public init(topInset: CGFloat = 0, lastFrame: UIImage? = nil, showsPlaceholder: Bool = true,
-                screenText: String? = nil, rowsLift: CGFloat? = nil, theme: CmuxMobileTerminalTheme? = nil) {
+                rowsLift: CGFloat? = nil, theme: CmuxMobileTerminalTheme? = nil) {
         self.topInset = topInset
         self.lastFrame = lastFrame
         self.showsPlaceholder = showsPlaceholder
-        self.screenText = screenText
         self.rowsLift = rowsLift
         self.theme = theme
     }
@@ -46,21 +42,23 @@ public struct TerminalConnectingView: View {
     /// cache at all.
     enum Content: Equatable {
         case lastFrame
-        case screenText
         case skeleton
         case nothing
     }
 
-    /// Where a cover with no kept frame (the Mac's screen text or the skeleton) ends: the
+    /// Where a cover with no kept frame (the skeleton) ends: the
     /// composer's top as it rests (`rowsLift` above the view's bottom), never below it.
     static func coverBottom(height: CGFloat, rowsLift: CGFloat?) -> CGFloat {
         max(0, height - max(0, rowsLift ?? 0))
     }
 
-    static func content(hasLastFrame: Bool, showsPlaceholder: Bool, hasScreenText: Bool = false) -> Content {
+    /// No text stand-in: the Mac's screen as plain text (`read-screen`), re-wrapped on the phone in a
+    /// guessed face, is not the terminal (Leo, 2026-12-01: "we wanted the old behaviour / the text
+    /// symbols are literally what's on the mac / resized to phone width / not just this"). A page
+    /// with no Ghostty frame of its own draws the skeleton on its theme's ground until the Mac's
+    /// rows come.
+    static func content(hasLastFrame: Bool, showsPlaceholder: Bool) -> Content {
         if hasLastFrame { return .lastFrame }
-        // Only where the skeleton would be: a warm surface keeps its own live rows.
-        if hasScreenText, showsPlaceholder { return .screenText }
         return showsPlaceholder ? .skeleton : .nothing
     }
 
@@ -88,8 +86,7 @@ public struct TerminalConnectingView: View {
 
     public var body: some View {
         ZStack(alignment: .top) {
-            switch Self.content(hasLastFrame: lastFrame != nil, showsPlaceholder: showsPlaceholder,
-                                hasScreenText: screenText?.isEmpty == false) {
+            switch Self.content(hasLastFrame: lastFrame != nil, showsPlaceholder: showsPlaceholder) {
             case .lastFrame:
                 if let lastFrame {
                     GeometryReader { proxy in
@@ -108,25 +105,14 @@ public struct TerminalConnectingView: View {
                     // R1: the page drawn from this phone's own frame cache (LaunchMarks.firstContent).
                     .onAppear { LaunchMarks.shared.firstContent("terminal", cached: true) }
                 }
-            case .screenText:
-                GeometryReader { proxy in
-                    // Ends at the composer's top, as the skeleton and a kept frame do: the Mac's
-                    // rows never run on under the composer bar (Aziz, 2026-11-26: "the loading
-                    // terminal placeholder shouldnt leak under the composer bar").
-                    let bottom = Self.coverBottom(height: proxy.size.height, rowsLift: rowsLift)
-                    TerminalCardScreenText(text: screenText ?? "", topInset: topInset, width: proxy.size.width,
-                                           visibleHeight: rowsLift == nil ? nil : bottom, theme: theme,
-                                           textOpacity: 0.55)
-                        .frame(width: proxy.size.width, height: bottom, alignment: .top)
-                        .clipped()
-                        .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)
-                }
-                .accessibilityHidden(true)
             case .skeleton:
                 GeometryReader { proxy in
-                    skeleton
-                        .frame(width: proxy.size.width, height: Self.coverBottom(height: proxy.size.height, rowsLift: rowsLift), alignment: .top)
-                        .clipped()
+                    ZStack(alignment: .top) {
+                        if let ground = theme?.backgroundColor { Color(uiColor: ground) }
+                        skeleton
+                    }
+                    .frame(width: proxy.size.width, height: Self.coverBottom(height: proxy.size.height, rowsLift: rowsLift), alignment: .top)
+                    .clipped()
                 }
                 .accessibilityHidden(true)
             case .nothing:
