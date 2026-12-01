@@ -83,7 +83,10 @@ await requireBrowserLane("summary-header-surface.test.ts", async () => {
               after: getComputedStyle(counts, "::after").content,
             };
           });
-          expect(actual.text).toContain("2 commands · 1 failed");
+          // Failed leads (Leo, #51164: "Session Info: failed count right after waiting"; the summary card
+          // reads SUBAGENT_COUNT_ORDER), so the row's ellipsis never hides it; the commands follow running.
+          expect(actual.text).toStartWith("1 failed · ");
+          expect(actual.text).toContain("2 commands");
           expect(actual.top).toBeGreaterThanOrEqual(height);
           expect(actual.intersectsTabRow).toBe(false);
           expect(actual.bottom).toBeLessThanOrEqual(0);
