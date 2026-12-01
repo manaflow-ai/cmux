@@ -474,6 +474,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-control-rules"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "cmux-cookie-sync"
 version = "0.1.0"
 dependencies = [
@@ -684,6 +691,7 @@ dependencies = [
  "cmux-cloud-machine",
  "cmux-cloud-start-core",
  "cmux-cloud-tasks",
+ "cmux-control-rules",
  "cmux-error-journal",
  "cmux-feed-push-core",
  "cmux-focus-core",

@@ -31,7 +31,7 @@ extension ControlRouter {
         try check(.featureDisabled(feature), action: name)
     }
 
-    /// Checks target and arguments against the schema.
+    /// Checks target and arguments against the schema (Rust `control_rules_validate`, ``ControlRules``).
     /// `connection` decides whether the caller may name the user
     /// (``ControlOrigin``): a socket caller never may.
     static func validatedRequest(for action: ControlActionInfo, params: [String: JSONValue], knownKinds: [String],
@@ -40,156 +40,47 @@ extension ControlRouter {
         if let origin = try ControlOrigin().validated(params["origin"], connection: connection) {
             request.origin = origin
         }
-        if let focus = params["focus"], !focus.isNull {
-            guard let value = focus.boolValue else {
-                throw ControlError.invalidParams(ControlStrings.text("control.error.focusShape", "focus must be true or false"))
-            }
-            request.focus = value
-        }
-        if let background = params["background"], !background.isNull {
-            guard let value = background.boolValue else {
-                throw ControlError.invalidParams(ControlStrings.text("control.error.backgroundShape", "background must be true or false"))
-            }
-            request.background = value
-        }
-        request.besideTargetChat = params["beside_chat"]?.boolValue ?? false
-        if let rawTarget = params["target"], !rawTarget.isNull {
-            request.target = try target(from: rawTarget, allowedKinds: action.targets, knownKinds: knownKinds, action: action.id)
-        }
-        let rawArguments: [String: JSONValue]
-        switch params["args"] ?? params["arguments"] {
-        case .object(let members): rawArguments = members
-        case nil, .null: rawArguments = [:]
-        default: throw ControlError.invalidParams(ControlStrings.text("control.error.argsShape", "args must be an object of name: value"))
-        }
-        let schema = Dictionary(action.arguments.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
-        let folded = Dictionary(action.arguments.map { (Self.foldedArgumentName($0.name), $0.name) }, uniquingKeysWith: { first, _ in first })
-        // The spelling that named each argument: two spellings of one argument (`promptId` and `prompt-id`) are refused,
-        // never one silently overwriting the other.
-        var givenAs: [String: String] = [:]
-        for (given, raw) in rawArguments.sorted(by: { $0.key < $1.key }) {
-            // Rooms became Spaces: `--room` still names the `space` argument. A spelling the schema does not use
-            // (`prompt-id`, `prompt_id` or `promptId` for one named another way) names the argument it folds to:
-            // the CLI sends `--prompt-id` as `promptId`, and one drifted name failed `cmux cloud start-chat`.
-            let name = schema[given] != nil ? given
-                : Self.renamedArguments[given].flatMap { schema[$0] == nil ? nil : $0 } ?? folded[Self.foldedArgumentName(given)] ?? given
-            guard let argument = schema[name] else {
-                throw ControlError.invalidParams(
-                    ControlStrings.format("control.error.noSuchArgument", "%1$@ has no argument '%2$@'", action.id, name),
-                    data: ["valid": .array(action.arguments.map { .string($0.name) })]
-                )
-            }
-            if let earlier = givenAs[name] {
-                throw ControlError.invalidParams(
-                    ControlStrings.format("control.error.argumentGivenTwice", "%1$@ argument '%2$@' is given twice, as '%3$@' and '%4$@'",
-                                          action.id, name, earlier, given),
-                    data: ["argument": .string(name), "given": .array([.string(earlier), .string(given)])]
-                )
-            }
-            givenAs[name] = given
-            request.arguments.updateValue(try value(raw, for: argument, action: action.id, knownKinds: knownKinds), forKey: name)
-        }
-        let interactive = params["interactive"]?.boolValue ?? false
-        let missing = action.arguments.filter { $0.isRequired && request.arguments.index(forKey: $0.name) == nil && !$0.isSupplied(by: request.target) }.map(\.name)
-        if !missing.isEmpty, !interactive {
-            throw ControlError.invalidParams(
-                ControlStrings.format("control.error.missingArguments", "%1$@ requires %2$@", action.id, missing.map { "--\($0)" }.joined(separator: ", ")),
-                data: ["missing": .array(missing.map(JSONValue.string))]
-            )
+        let reply = try ControlRules.call("control_rules_validate", [
+            "action": .object(["id": .string(action.id), "targets": .array(action.targets.map(JSONValue.string)),
+                               "arguments": .array(action.arguments.map(\.rulesJSON))]),
+            "params": .object(params), "known_kinds": .array(knownKinds.map(JSONValue.string)),
+        ])
+        let given = reply["request"]
+        if let focus = given?["focus"]?.boolValue { request.focus = focus }
+        if let background = given?["background"]?.boolValue { request.background = background }
+        request.besideTargetChat = given?["beside_chat"]?.boolValue ?? false
+        request.target = ControlRules.target(given?["target"])
+        for (name, value) in given?["arguments"]?.objectValue ?? [:] {
+            request.arguments[name] = ControlRules.value(value)
         }
         return request
     }
 
-    /// Old argument names and the ones that replaced them (data-model.md 3.4).
-    static let renamedArguments = ["room": "space", "machine": "host"]
+    /// Parses `kind:id`, `{kind, id}`, or a bare id (the kind its public-id prefix names, else the first allowed
+    /// kind), as `validatedRequest` reads `target`.
+    static func target(from raw: JSONValue, allowedKinds: [String], knownKinds: [String], action: String) throws -> ControlTargetRef {
+        let reply = try ControlRules.call("control_rules_validate", [
+            "action": .object(["id": .string(action), "targets": .array(allowedKinds.map(JSONValue.string))]),
+            "params": .object(["target": raw]), "known_kinds": .array(knownKinds.map(JSONValue.string)),
+        ])
+        guard let target = ControlRules.target(reply["request"]?["target"]) else { throw ControlRules.refusal(["id": "target_shape"]) }
+        return target
+    }
 
     /// An argument name with case, `-` and `_` folded away: `prompt-id`, `prompt_id` and `promptId` are one name.
-    static func foldedArgumentName(_ name: String) -> String {
-        String(name.lowercased().filter { $0 != "-" && $0 != "_" })
-    }
+    static func foldedArgumentName(_ name: String) -> String { normalizedKind(name) }
 
-    static func value(_ raw: JSONValue, for argument: ControlArgumentInfo, action: String, knownKinds: [String]) throws -> ControlValue {
-        func fail(_ expected: String) -> ControlError {
-            .invalidParams(ControlStrings.format("control.error.argumentExpects", "%1$@ argument '%2$@' expects %3$@", action, argument.name, expected), data: ["argument": .string(argument.name)])
-        }
-        switch argument.kind {
-        case .string:
-            switch raw {
-            case .string(let text): return .string(text)
-            case .number, .bool: return .string(raw.compactText)
-            default: throw fail("a string")
-            }
-        case .int:
-            let number = raw.intValue ?? raw.stringValue.flatMap { Int($0.trimmingCharacters(in: .whitespaces), radix: 10) }
-            guard let number else { throw fail("an integer") }
-            if let range = argument.range, !range.contains(number) { throw fail("an integer in \(range.lowerBound)...\(range.upperBound)") }
-            return .int(number)
-        case .bool:
-            if let flag = raw.boolValue { return .bool(flag) }
-            switch raw.stringValue?.lowercased() ?? raw.intValue.map(String.init) {
-            case "true", "yes", "on", "1": return .bool(true)
-            case "false", "no", "off", "0": return .bool(false)
-            default: throw fail("true or false")
-            }
-        case .enumeration:
-            guard let text = raw.stringValue?.trimmingCharacters(in: .whitespaces),
-                  let choice = argument.choices.first(where: { $0.value.lowercased() == text.lowercased() }) else {
-                throw fail("one of \(argument.choices.map(\.value).joined(separator: ", "))")
-            }
-            return .string(choice.value)
-        case .target:
-            let kind = argument.targetKind.map { [$0] } ?? []
-            return .target(try target(from: raw, allowedKinds: kind, knownKinds: knownKinds, action: action))
-        }
-    }
-
-    /// Parses `kind:id`, `{kind, id}`, or a bare id (the first allowed kind).
-    /// Kinds match after dropping case, `-`, and `_`, so `workspaceGroup`,
-    /// `workspace_group`, and `workspace-group` name the same kind.
-    static func target(from raw: JSONValue, allowedKinds: [String], knownKinds: [String], action: String) throws -> ControlTargetRef {
-        let kindText: String?
-        let id: String
-        switch raw {
-        case .string(let text):
-            let trimmed = text.trimmingCharacters(in: .whitespaces)
-            let parts = trimmed.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
-            let prefix = parts.count == 2 ? String(parts.first ?? "") : ""
-            if parts.count == 2, knownKinds.contains(where: { normalizedKind($0) == normalizedKind(prefix) })
-                || allowedKinds.contains(where: { normalizedKind($0) == normalizedKind(prefix) }) {
-                kindText = prefix
-                id = String(parts.last ?? "")
-            } else {
-                kindText = nil
-                id = trimmed
-            }
-        case .object(let members):
-            kindText = members["kind"]?.stringValue
-            id = members["id"]?.stringValue ?? ""
-        default:
-            throw ControlError.invalidParams(ControlStrings.text("control.error.targetShape", "target must be kind:id"))
-        }
-        guard !id.isEmpty else { throw ControlError.invalidParams(ControlStrings.text("control.error.targetIDEmpty", "target id is empty")) }
-        guard !allowedKinds.isEmpty else {
-            throw ControlError.invalidParams(ControlStrings.format("control.error.noTarget", "%@ does not take a target", action))
-        }
-        guard let kindText else {
-            // A bare public id names its kind by its prefix (`tab_…`, `pane_…`, `ws_…`): an action that
-            // takes more than one kind (a pane or a tab) resolves it as that kind, not as its first.
-            let named = allowedKinds.first { kind in
-                id.hasPrefix(normalizedKind(kind) == "workspace" ? "ws_" : "\(normalizedKind(kind))_")
-            }
-            return ControlTargetRef(kind: named ?? allowedKinds[0], id: id)
-        }
-        guard let kind = allowedKinds.first(where: { normalizedKind($0) == normalizedKind(kindText) }) else {
-            throw ControlError.invalidParams(
-                ControlStrings.format("control.error.wrongTargetKind", "%1$@ takes a target of kind %2$@, not %3$@", action, allowedKinds.joined(separator: "|"), kindText),
-                data: ["targets": .array(allowedKinds.map(JSONValue.string))]
-            )
-        }
-        return ControlTargetRef(kind: kind, id: id)
-    }
-
+    /// Case, `-` and `_` dropped, so `workspaceGroup`, `workspace_group`, and `workspace-group` name the same kind.
     static func normalizedKind(_ kind: String) -> String {
         kind.lowercased().filter { $0 != "-" && $0 != "_" }
+    }
+}
+
+extension ControlArgumentInfo {
+    /// The argument as `control_rules_validate` reads it: ``json`` and whether a target supplies it.
+    var rulesJSON: JSONValue {
+        guard case .object(var members) = json else { return json }
+        members["supplied_by_target"] = .bool(isSuppliedByTarget)
+        return .object(members)
     }
 }

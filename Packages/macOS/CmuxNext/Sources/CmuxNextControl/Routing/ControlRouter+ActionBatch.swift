@@ -64,23 +64,10 @@ extension ControlRouter {
         }
     }
 
-    /// `params.ops`: each op an object without the batch-level members.
+    /// `params.ops`: each op an object without the batch-level members (Rust `control_rules_batch_ops`).
     static func batchOps(_ params: [String: JSONValue]) throws -> [[String: JSONValue]] {
-        guard case .array(let items)? = params["ops"], !items.isEmpty else {
-            throw ControlError.invalidParams(ControlStrings.text("control.error.batchOpsShape", "params.ops must be a non-empty array of action.run params"))
-        }
-        return try items.enumerated().map { index, item in
-            guard case .object(let op) = item else {
-                throw ControlError.invalidParams(ControlStrings.text("control.error.batchOpsShape", "params.ops must be a non-empty array of action.run params"))
-                    .atBatchOp(index)
-            }
-            for member in batchLevelMembers where op.index(forKey: member) != nil {
-                throw ControlError.invalidParams(ControlStrings.format("control.error.batchMemberPerOp",
-                                                                       "%@ applies to the whole action.batch, not to one op", member))
-                    .atBatchOp(index)
-            }
-            return op
-        }
+        _ = try ControlRules.call("control_rules_batch_ops", ["params": .object(params)])
+        return params["ops"]?.arrayValue?.compactMap(\.objectValue) ?? []
     }
 
     /// The actions a batch's ops name (the ones that resolve), for its deadline and limit.
@@ -88,9 +75,6 @@ extension ControlRouter {
         guard case .array(let items)? = params["ops"] else { return [] }
         return items.compactMap { item in item.objectValue.flatMap { try? resolveAction($0, in: catalog) } }
     }
-
-    /// Members that apply to the whole batch: an op that carries one is refused.
-    static let batchLevelMembers = ["wait", "idempotency_key", "after", "caller", "atomic"]
 
     static func batchAtomic(_ params: [String: JSONValue]) throws -> Bool {
         guard let value = params["atomic"], !value.isNull else { return true }

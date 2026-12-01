@@ -30,32 +30,11 @@ struct ControlCaller: Sendable, Equatable {
     }
 
     /// The request's `caller`, nil when it names none. A malformed one is
-    /// refused, never ignored.
+    /// refused, never ignored (Rust `control_rules_caller`, ``ControlRules``).
     init?(_ params: [String: JSONValue]) throws {
-        guard let raw = params["caller"], !raw.isNull else { return nil }
-        guard case .object(let members) = raw else {
-            throw ControlError.invalidParams(ControlStrings.text("control.error.expectedJSONObject", "Expected JSON object"),
-                                             data: ["param": "caller"])
-        }
-        func text(_ name: String) throws -> String? {
-            guard let value = members[name], !value.isNull else { return nil }
-            guard let text = value.stringValue else {
-                throw ControlError.invalidParams(ControlStrings.format("control.error.mustBeString", "%@ must be a string", "caller." + name))
-            }
-            return text.isEmpty ? nil : text
-        }
-        agentSession = try text("agent_session")
-        terminalID = try text("terminal_id")
-        workspaceKey = try text("workspace")
-        if let flag = members["home_chat"], !flag.isNull {
-            guard case .bool(let on) = flag else {
-                throw ControlError.invalidParams(ControlStrings.format("control.error.mustBeBoolean", "%@ must be true or false", "caller.home_chat"))
-            }
-            homeChat = on
-        }
-        guard agentSession != nil || terminalID != nil || homeChat else {
-            throw ControlError.invalidParams("caller must name agent_session, terminal_id, or home_chat")
-        }
+        guard case .object(let caller)? = try ControlRules.call("control_rules_caller", ["params": .object(params)])["caller"] else { return nil }
+        self.init(agentSession: caller["agent_session"]?.stringValue, terminalID: caller["terminal_id"]?.stringValue,
+                  homeChat: caller["home_chat"]?.boolValue ?? false, workspaceKey: caller["workspace"]?.stringValue)
     }
 }
 

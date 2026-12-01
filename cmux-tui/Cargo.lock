@@ -2037,6 +2037,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-control-rules"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "cmux-conversation"
 version = "0.1.0"
 dependencies = [

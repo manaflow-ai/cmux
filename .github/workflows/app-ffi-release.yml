@@ -75,6 +75,7 @@ on:
       - "cmux-tui/crates/cmux-app-workspace-creation/**"
       - "cmux-tui/crates/cmux-cloud-tasks/**"
       - "cmux-tui/crates/cmux-config/**"
+      - "cmux-tui/crates/cmux-control-rules/**"
       - "cmux-tui/crates/cmux-home-rules/**"
       - "cmux-tui/crates/cmux-cookie-sync/**"
       - "cmux-tui/crates/cmux-daemon-conn-core/**"
