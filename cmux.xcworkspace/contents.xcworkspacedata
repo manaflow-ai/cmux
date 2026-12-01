@@ -62,16 +62,10 @@
          location = "group:CmuxInstallAuthCore">
       </FileRef>
       <FileRef
-         location = "group:CmuxLiveCode">
-      </FileRef>
-      <FileRef
          location = "group:CmuxMessagesLab">
       </FileRef>
       <FileRef
          location = "group:CMUXMobileCore">
-      </FileRef>
-      <FileRef
-         location = "group:CmuxMobileFFI">
       </FileRef>
       <FileRef
          location = "group:CmuxPagePushBound">
@@ -139,9 +133,6 @@
       </FileRef>
       <FileRef
          location = "group:CmuxMobileTunnel">
-      </FileRef>
-      <FileRef
-         location = "group:CmuxPushRegistration">
       </FileRef>
       <FileRef
          location = "group:CmuxTabsKit">

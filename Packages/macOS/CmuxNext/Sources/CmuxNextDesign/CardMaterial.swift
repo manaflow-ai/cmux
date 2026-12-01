@@ -44,14 +44,10 @@ public nonisolated struct CardMaterial: Hashable, Sendable {
     ///   - inks: Every text color the card carries (primary and secondary).
     ///   - minimumOpacity: The least opacity (clamped to 0...1).
     ///   - isDark: Whether the theme is dark (a dark rim is a little denser).
-    /// cmux-design-core `theme.card_material` (`theme/colors/card.rs`) picks the opacity and the rim.
     public init(fill: ThemeRGB, inks: [ThemeRGB], minimumOpacity: Double, isDark: Bool) {
-        let reply: Reply = ThemeColorsRequest(fill: WireColor(fill), inks: inks.map(WireColor.init), isDark: isDark,
-                                              minimumOpacity: minimumOpacity)
-            .run("card_material", else: Reply(fill: WireColor(fill.withAlpha(1)), opacity: 1, rim: WireColor(fill.withAlpha(1))))
-        self.fill = reply.fill.rgb
-        opacity = reply.opacity
-        rim = reply.rim.rgb
+        self.fill = fill.withAlpha(1)
+        opacity = Self.opacity(fill: self.fill, inks: inks.map { $0.withAlpha(1) }, minimumOpacity: minimumOpacity)
+        rim = (inks.first ?? fill).withAlpha(isDark ? 0.18 : 0.14)
     }
 
     /// The card material for a theme.
@@ -65,9 +61,17 @@ public nonisolated struct CardMaterial: Hashable, Sendable {
                   minimumOpacity: minimumOpacity, isDark: tokens.isDark)
     }
 
-    private struct Reply: Decodable {
-        let fill: WireColor
-        let opacity: Double
-        let rim: WireColor
+    /// The least alpha from `minimumOpacity` (in 1% steps) at which every ink
+    /// keeps 4.5:1 over `fill` laid on black and on white; 1 when none does.
+    public static func opacity(fill: ThemeRGB, inks: [ThemeRGB], minimumOpacity: Double) -> Double {
+        let start = Int((min(max(minimumOpacity, 0), 1) * 100).rounded())
+        for percent in start..<100 {
+            let alpha = Double(percent) / 100
+            let tint = fill.withAlpha(alpha)
+            if inks.allSatisfy({ TooltipSurface.worstContrast(ink: $0, tint: tint) >= ThemeTokens.minimumTextContrast }) {
+                return alpha
+            }
+        }
+        return 1
     }
 }

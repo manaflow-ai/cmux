@@ -943,6 +943,6 @@ async fn execute(client: &Artifacts, name: &str, args: &Value) -> Result<Value> 
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "acpmux_mcp_artifacts_tests.rs"]
 mod tests;

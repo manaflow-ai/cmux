@@ -35,12 +35,6 @@ export function trackPressRelease(start: PressStart, handlers: PressReleaseHandl
   const doc = trigger.ownerDocument;
   const startedAt = Date.now();
   let moved = false;
-  // On an item-aligned popup, the currently checked radio item lands directly over the trigger.
-  // Until the pointer actually drags onto a different row (or off it), releasing over that same
-  // checked item is a click to open the menu, not a drag-pick that immediately closes it.
-  let leftAlignedChecked = false;
-  const isAlignedChecked = (row: HTMLElement | null) =>
-    row != null && row.getAttribute("aria-checked") === "true" && row.closest("[data-item-aligned]") != null;
   const rowAt = (event: PointerEvent) => {
     const target = doc.elementFromPoint?.(event.clientX, event.clientY);
     // Any element: a row's icon (an SVG) picks its row too.
@@ -53,7 +47,6 @@ export function trackPressRelease(start: PressStart, handlers: PressReleaseHandl
     if (!moved) moved = Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY) >= SLOP;
     if (!moved) return;
     const row = rowAt(event);
-    if (!isAlignedChecked(row)) leftAlignedChecked = true;
     if (row) handlers.hover?.(row);
   };
   const up = (event: PointerEvent) => {
@@ -61,10 +54,6 @@ export function trackPressRelease(start: PressStart, handlers: PressReleaseHandl
     const onTrigger = target != null && trigger.contains(target);
     const held = Date.now() - startedAt >= PRESS_CLICK_MS;
     const row = moved || held ? rowAt(event) : null;
-    if (row && isAlignedChecked(row) && !leftAlignedChecked) {
-      handlers.end?.(true);
-      return;
-    }
     if (row) {
       (handlers.pick ?? clickRow)(row, event);
       handlers.picked?.(row);

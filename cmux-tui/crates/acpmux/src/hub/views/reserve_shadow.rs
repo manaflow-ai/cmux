@@ -157,6 +157,6 @@ pub(crate) fn judge_now(
     Some(shadow.get_or_insert_with(Shadow::default).judge(person, &input, log.as_deref()))
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "reserve_shadow_tests.rs"]
 mod tests;

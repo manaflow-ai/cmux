@@ -188,3 +188,12 @@ export function paneFrameQuery(
   if (params.get("layout")) out.set("layout", params.get("layout")!);
   return out.toString();
 }
+
+/** The axes as a Markdown table (ENTRIES.md and the judge's docs are written from it). */
+export function axesTable(): string {
+  const rows = AXES.map(
+    (axis) =>
+      `| \`${axis.key}\` | ${axis.to} | ${axis.values ? axis.values.map((value) => `\`${value}\``).join(", ") : "text"} | ${axis.default ? `\`${axis.default}\`` : ""} | ${axis.note} |`,
+  );
+  return ["| Key | Applies to | Values | Default | What it sets |", "|---|---|---|---|---|", ...rows].join("\n");
+}

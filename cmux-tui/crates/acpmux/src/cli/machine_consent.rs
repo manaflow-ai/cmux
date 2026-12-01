@@ -455,6 +455,6 @@ pub(crate) fn account_home() -> Result<PathBuf> {
     Ok(path)
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "machine_consent_tests.rs"]
 mod tests;

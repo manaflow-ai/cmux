@@ -4,7 +4,7 @@
 # scripts/ci/launch_tti_check.py does the driving: 120 workspaces, cold and warm relaunches, process start to the
 # front's first paint and to a typed key taken (the terminal's echo, a Chromium browser tab, the agent chat composer's
 # agent_pane.input_echoed).
-#   cmux-ci run --class exclusive --measurement --label measure --display [--build-first] \
+#   cmux-ci run --class exclusive --measurement --label measure --display \
 #     --script scripts/measure/launch-tti.sh --ref <landed sha> [--arg=dmg=nightly|URL|build] [--arg=build=SHA] \
 #     [--arg=config=bench|Release|Debug] [--arg=input=auto|posted|in_app] [--arg=plan=warm:terminal,warm:browser,warm:chat] \
 #     [--arg=repeat=N] [--arg=load=none|busy|X] [--arg=min_quiet=N] [--arg=chats=6] [--arg=workspaces=120] \
@@ -38,13 +38,6 @@
 #   session=     whose GUI session runs the app (console-session.sh's CONSOLE_SESSION): auto hops into the console
 #                user's session with sudo; own runs in the invoking user's own GUI login with no sudo (a person's Mac
 #                whose console is an agent screen account, e.g. air-blue)
-#   --build-first (cmux-ci; dmg=build): the controller runs this script twice (CMUX_MEASURE_PHASE, controller
-#                measure_build_first.go). `build` runs at light class with no Mac held: it builds the app and keeps it,
-#                pinned 13 h, in $CI_SHARED_CACHE_DIR/launch-tti-apps/<sha>-<config>, then exits 80 ("built, ready to
-#                measure"). `measure` runs under the exclusive hold on that same worker: it copies the kept app and only
-#                launches and measures, so the hold no longer spends its time compiling (2026-12-01: two cold_install A/B
-#                steps of cmux#70971 queued 2 h+ behind exclusive holds while split-spring steps that build first started
-#                within 9 min). A measure phase that finds no kept app builds, as before. Unset: one run, as before.
 # A non-zero exit ends with one TTI-FAIL line: the exit code and the reason (a CONSOLE-SESSION-FAIL, sudo refusal,
 # traceback or the log's last line), so a bare "exit 1" never comes back.
 set -uo pipefail
@@ -87,40 +80,8 @@ case "$config" in
   bench) configuration=(--config bench) ;;
   Release) configuration=(--release) ;;
 esac
-# CMUX_MEASURE_PHASE (--build-first, see above): build keeps the app in the app cache and exits 80; measure takes it.
-measure_phase="${CMUX_MEASURE_PHASE:-}"
-case "$measure_phase" in
-  build|measure|"") ;;
-  *) echo "launch-tti: unknown CMUX_MEASURE_PHASE=$measure_phase (build or measure)" >&2; exit 2 ;;
-esac
-if [[ "$measure_phase" == build && "$dmg" != build ]]; then
-  echo "TTI build phase: dmg=$dmg builds nothing; the measure phase downloads it"
-  exit 80
-fi
-app_cache="" app_key="" cache_dir="" cached_app=""
-if [[ -n "$measure_phase" && "$dmg" == build && -n "${CI_SHARED_CACHE_DIR:-}" ]]; then
-  app_cache="$CI_SHARED_CACHE_DIR/launch-tti-apps"
-  app_key="${build_sha:-$(git rev-parse HEAD)}-$config"
-fi
 source_args=()
-if [[ "$measure_phase" == measure && -n "$app_cache" && -f "$app_cache/$app_key/ok" ]]; then
-  cache_dir="$(mktemp -d)"
-  name="$(cd "$app_cache/$app_key" && find . -maxdepth 1 -name '*.app' | head -n 1)"
-  name="${name#./}"
-  if [[ -n "$name" ]] && ditto "$app_cache/$app_key/$name" "$cache_dir/$name"; then
-    echo "TTI build $app_key from the app cache (built in the build phase)"
-    app="$cache_dir/$name" cached_app="$cache_dir/$name"
-  else
-    echo "TTI app cache $app_key unreadable: building under the hold" >&2
-    rm -rf "$cache_dir"; cache_dir=""
-  fi
-elif [[ "$measure_phase" == measure && "$dmg" == build ]]; then
-  echo "TTI app cache has no ${app_key:-entry} (no CI_SHARED_CACHE_DIR or no build phase on this worker): building under the hold" >&2
-fi
-if [[ -n "$cached_app" ]]; then
-  trap 'python3 scripts/cmux-next/tag_teardown.py "$app" >/dev/null 2>&1; rm -rf "$cache_dir"' EXIT
-  source_args=(--app "$app")
-elif [[ -n "$build_sha" ]]; then
+if [[ -n "$build_sha" ]]; then
   echo "TTI build $build_sha config $config"
   echo "TTI driver $(git rev-parse HEAD)"
   . scripts/measure/app-at-commit.sh
@@ -160,7 +121,7 @@ elif [[ "$dmg" == build ]]; then
   # The tagged app's processes end with the step, also when the check is stopped mid-run.
   trap 'python3 scripts/cmux-next/tag_teardown.py "$app" >/dev/null 2>&1' EXIT
   source_args=(--app "$app")
-elif [[ "$measure_phase" != build ]]; then
+else
   if [[ "$dmg" == nightly ]]; then
     feed="https://files-next.cmux.com/nightly-next/appcast-arm64.xml"
     curl -fsSL --proto '=https' --retry 3 --retry-all-errors -A cmux-launch-tti/1 -H "Cache-Control: no-cache" -o "$out/feed.xml" "$feed" || { echo "TTI feed download failed"; exit 3; }
@@ -171,26 +132,6 @@ elif [[ "$measure_phase" != build ]]; then
   echo "TTI dmg $dmg"
   curl -fsSL --proto '=https' --retry 3 --retry-all-errors -A cmux-launch-tti/1 -o "$out/in.dmg" "$dmg" || { echo "TTI download failed"; exit 3; }
   source_args=(--dmg "$out/in.dmg")
-fi
-if [[ "$measure_phase" == build ]]; then
-  # Keep the app for the measure phase on this worker: pinned 13 h (780 min); the 4 newest kept besides.
-  [[ -n "$app_cache" ]] || { echo "TTI build phase needs CI_SHARED_CACHE_DIR to keep the app" >&2; exit 3; }
-  mkdir -p "$app_cache"
-  rm -rf "${app_cache:?}/$app_key.tmp" && mkdir -p "$app_cache/$app_key.tmp"
-  if ! ditto "$app" "$app_cache/$app_key.tmp/$(basename "$app")"; then
-    rm -rf "${app_cache:?}/$app_key.tmp"
-    echo "TTI build phase: could not keep the app in $app_cache" >&2
-    exit 3
-  fi
-  rm -rf "${app_cache:?}/$app_key" && mv "$app_cache/$app_key.tmp" "$app_cache/$app_key"
-  touch "$app_cache/$app_key/ok" "$app_cache/$app_key/pin"
-  ls -1t "$app_cache"/*/ok 2>/dev/null | tail -n +5 | while read -r ok; do
-    dir="$(dirname "$ok")"
-    [[ -f "$dir/pin" && -n "$(find "$dir/pin" -mmin -780 2>/dev/null)" ]] && continue
-    rm -rf "$dir"
-  done
-  echo "TTI build phase: kept $app_key, ready to measure"
-  exit 80
 fi
 python3 -I -c 'import json, os, shutil, socket; print("TTI-HOST " + json.dumps({"name": socket.gethostname().split(".")[0], "cpus": os.cpu_count(), "load_at_launch": round(os.getloadavg()[0], 2), "free_disk_gb": round(shutil.disk_usage(os.path.expanduser("~")).free / 1e9, 1)}))' | tee "$out/run.log"
 tti() {  # tti OUT [ARGS...]: one run of the check's plan into OUT

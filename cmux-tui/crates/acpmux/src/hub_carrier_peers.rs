@@ -8,7 +8,6 @@ use super::*;
 /// (it registered a second later) is otherwise refused until this one re-registers.
 const PEER_REFRESH_EVERY: Duration = Duration::from_secs(5);
 /// The longest such an ask is waited for (capped at half the handshake's own bound).
-// timeout: capped at half the handshake's own bound; past it the circuit is refused as before the refresh.
 const PEER_REFRESH_WAIT: Duration = Duration::from_secs(5);
 
 impl HubCarrier {

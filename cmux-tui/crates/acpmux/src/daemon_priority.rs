@@ -316,6 +316,6 @@ mod imp {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "daemon_priority_tests.rs"]
 mod tests;

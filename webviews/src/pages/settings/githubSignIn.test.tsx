@@ -27,7 +27,7 @@ const github: GitHubConnectionState = {
   signIn: "Sign In",
 };
 
-test("signed out, the GitHub card hides GitHub App without a duplicate Sign In button; signed in offers Connect GitHub", async () => {
+test("signed out, the GitHub card offers Sign In instead of Connect GitHub", async () => {
   const page = await renderPage({
     path: "/settings/accounts",
     setup: (provider) => {
@@ -35,9 +35,12 @@ test("signed out, the GitHub card hides GitHub App without a duplicate Sign In b
     },
   });
   const card = page.container.querySelector<HTMLElement>('[data-card="github-connection"]')!;
-  expect(card.querySelector("[data-github-app]")).toBeNull();
-  expect(card.querySelector('[data-action="sign-in"]')).toBeNull();
+  const button = card.querySelector<HTMLButtonElement>('[data-action="sign-in"]');
+  expect(button?.textContent).toBe("Sign In");
   expect(card.querySelector('[data-github-action="connect"]')).toBeNull();
+  await act(async () => button!.click());
+  await settle();
+  expect(page.provider.accountRuns.at(-1)).toMatchObject({ action: "signIn" });
   page.unmount();
 
   const signedIn = await renderPage({
@@ -52,7 +55,7 @@ test("signed out, the GitHub card hides GitHub App without a duplicate Sign In b
   signedIn.unmount();
 });
 
-test("the App connection and personal CLI login live inside the single GitHub card", async () => {
+test("the App connection leads and the personal CLI login stays an explicit option", async () => {
   let release!: () => void;
   const page = await renderPage({
     path: "/settings/accounts",
@@ -66,7 +69,9 @@ test("the App connection and personal CLI login live inside the single GitHub ca
     },
   });
   const appCard = page.container.querySelector<HTMLElement>('[data-card="github-connection"]')!;
-  expect(page.container.querySelector('[data-card="account-sign-in"]')).toBeNull();
+  const signInSection = page.container.querySelector<HTMLElement>('[data-card="account-sign-in"]')!;
+  expect(appCard.compareDocumentPosition(signInSection) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+  expect(signInSection.querySelector('[data-sign-in-add="github"]')).toBeNull();
   const cli = appCard.querySelector<HTMLButtonElement>('[data-github-action="cli-sign-in"]')!;
   expect(cli.textContent).toBe("Use GitHub CLI");
   expect(cli.disabled).toBe(false);
@@ -74,7 +79,8 @@ test("the App connection and personal CLI login live inside the single GitHub ca
   await settle();
   expect(page.provider.accountRuns.at(-1)).toMatchObject({ action: "signInFinish" });
   expect(page.container.querySelectorAll(".signin").length).toBe(1);
-  expect(appCard.querySelector('[data-sign-in-account="github-2"] .signin')).not.toBeNull();
+  expect(appCard.querySelector(".signin")).toBeNull();
+  expect(page.container.querySelector('[data-sign-in-account="github-2"] .signin')).not.toBeNull();
   release();
   await settle();
   page.unmount();

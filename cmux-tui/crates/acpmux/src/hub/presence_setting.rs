@@ -76,6 +76,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "presence_setting_tests.rs"]
 mod tests;

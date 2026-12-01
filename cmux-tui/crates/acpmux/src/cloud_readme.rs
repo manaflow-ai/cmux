@@ -22,8 +22,7 @@ pub fn text() -> String {
         "{MARK}\n\
 # This is a cmux Cloud machine
 
-A Linux VM that runs your cmux agents. `cmux machine info` (or the `machine_info` tool) shows
-its size now and its Cloud record: name, size, state and when it pauses.
+A Linux VM that runs your cmux agents. `nproc` and `free -g` show its size now.
 
 ## Need more capacity?
 
@@ -83,6 +82,6 @@ pub fn ensure(home: &Path) -> std::io::Result<bool> {
     Ok(true)
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "cloud_readme_tests.rs"]
 mod tests;

@@ -229,7 +229,7 @@ Done when: a tagged build answers in Home with no `CMUX_NEXT_MUX_HOST`; the corp
 - Name: the wire ids stay `agent_mux`, acpmux session `mux` and `$MUX_HOME` so that the corpus and
   the state carry over. Product copy says Chief (IOS4). A rename of wire ids needs its own decision.
 - Compaction keeps the acpmux summarizer session (`MUX_COMPACT_HARNESS`, model `haiku`). Model
-  calls in tests go through the account gateway only.
+  calls in tests go through the subrouter only.
 - PATH for the Chief's tools stays the phase A stand-in until D26 (daemon login environment).
 
 ## 9. Chief records in UserDO (for the backend lead)

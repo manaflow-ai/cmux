@@ -154,7 +154,8 @@ extension PageWebView {
 
     /// Starts a navigation of the Chromium page (`navigate` loads or reloads it) through the bridge,
     /// which turns the Runtime domain on first (``ChromiumPageHostBridge/navigate(_:)``):
-    /// the new document gets the page host binding when it is made. A session that ended meanwhile does not navigate.
+    /// the new document gets the page host binding when it is made. A session that ended meanwhile
+    /// does not navigate.
     func navigateChromium(_ session: PageChromiumSession, _ navigate: @escaping (any PageChromiumPage) -> Void) {
         session.bridge.navigate { [weak self, weak session] in
             guard let self, let session, self.chromiumSession === session else { return }
@@ -173,6 +174,7 @@ extension PageWebView {
         #endif
         webView.isHidden = true
         chromiumFocusHost = hosting
+        let scripts = PageChromiumDocumentScripts(controller: webView.configuration.userContentController)
         let descriptor = descriptor
         #if DEBUG || CMUX_BENCH_HOOKS
         let traced = ChatOpenTrace.shared.isTraced(page: self)
@@ -197,11 +199,11 @@ extension PageWebView {
             #if DEBUG || CMUX_BENCH_HOOKS
             traceMark(.browserCreated)
             #endif
-            await self.attachChromium(page)
+            await self.attachChromium(page, scripts: scripts)
         }
     }
 
-    private func attachChromium(_ page: any PageChromiumPage) async {
+    private func attachChromium(_ page: any PageChromiumPage, scripts: PageChromiumDocumentScripts) async {
         let handlers = Self.chromiumFireAndForget + chromiumMessageHandlers.keys.sorted()
         let bridge = ChromiumPageHostBridge(page: page, fireAndForget: handlers)
         let session = PageChromiumSession(page: page, bridge: bridge, clock: chromiumClock)
@@ -237,7 +239,7 @@ extension PageWebView {
         var questionKeys: ChromiumQuestionKeyChannel?
         var documentGuard: (@MainActor () async throws -> Void)?
         do {
-            awaitSetUp = try bridge.startSetUp(documentScripts: currentChromiumDocumentScripts().sources)
+            awaitSetUp = try bridge.startSetUp(documentScripts: scripts.sources)
         } catch {
             session.end()
             guard chromiumStart?.isCancelled == false else { return }
@@ -266,12 +268,12 @@ extension PageWebView {
         scriptTarget.bridge = bridge
         bridge.evaluate(chromiumZoomScript + DesignSettings.shared.interfaceScaleScript(pageZoom: pageZoom))
         page.setZoom(pageZoom)
+        // The WebKit page draws no background (`drawsBackground` off): the Chromium page neither.
+        page.setSeeThrough(true)
         page.setAnswersFileChooser(onFilesChosen != nil)
         page.contentView.frame = bounds
         page.contentView.autoresizingMask = [.width, .height]
         addSubview(page.contentView)
-        // The WebKit page draws no background (`drawsBackground` off): the Chromium page neither.
-        page.setSeeThrough(true)
         applyNativeRects()
         setChromiumVisibility(true)
         #if DEBUG || CMUX_BENCH_HOOKS
@@ -300,7 +302,6 @@ extension PageWebView {
         }
         guard chromiumStart?.isCancelled == false, chromiumSession === session else { return }
         if let questionKeys { session.questionKeys = questionKeys }
-        chatLaunchMark("setup_done")
         #if DEBUG || CMUX_BENCH_HOOKS
         traceMark(.setupDone)
         #endif

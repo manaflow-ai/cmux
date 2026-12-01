@@ -39,6 +39,7 @@ struct NewTabContextPartsTests {
         page.startsRemote = true
         page.inputToken = "input-token"
         page.focusesField = true
+        page.openTabs = [tab]
         page.history = true
         page.harnessHintDismissed = true
         page.privateChatLists = true

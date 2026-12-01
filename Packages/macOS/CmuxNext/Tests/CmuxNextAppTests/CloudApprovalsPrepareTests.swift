@@ -100,55 +100,6 @@ struct CloudApprovalsPrepareTests {
         #expect(await starts.read() == 1)
     }
 
-    /// A sign-out, account change or deleted machine disconnects this session. The next
-    /// person to view the shared-team machine must not inherit the creator's signer.
-    @MainActor
-    @Test func disconnectRevokesTheCloudMachineApprovalSigner() throws {
-        let session = CloudLinkEndedHeaderTests.session(status: .paused)
-        defer { session.disconnect() }
-        let key = try #require(AcpmuxSecretKey())
-        let instance = "creator-daemon"
-        AcpmuxRemotePersonKeys.shared.bind(machine: session.machineID, instance: instance, key: key)
-        #expect(AcpmuxRemotePersonKeys.shared.key(machine: session.machineID, instance: instance) === key)
-
-        session.disconnect() // the same session retirement used on Cloud account teardown
-        #expect(AcpmuxRemotePersonKeys.shared.key(machine: session.machineID, instance: instance) == nil)
-    }
-
-    /// The backend can finish keyed-start and person_holds *after* the Cloud account switched.
-    /// A second switch back to the same account must also reject that earlier in-flight work.
-    @MainActor
-    @Test func anOldAccountOrAnOldEpochCannotBindAnApprovalKey() throws {
-        let machine = "cloud-approvals-scope-\(UUID().uuidString)"
-        let instance = "creator-daemon"
-        let key = try #require(AcpmuxSecretKey())
-        defer { AcpmuxRemotePersonKeys.shared.drop(machine: machine) }
-        let originalAccount: [String?] = ["creator", "shared-team"]
-        var currentAccount = originalAccount
-        var epoch = 1
-        let epochAtStart = epoch
-        var connected = true
-        let stillCurrent = {
-            currentAccount == originalAccount && epoch == epochAtStart && connected
-        }
-
-        currentAccount = ["teammate", "shared-team"]
-        #expect(!AcpmuxRemotePersonKeys.shared.bind(machine: machine, instance: instance, key: key, if: stillCurrent))
-        #expect(AcpmuxRemotePersonKeys.shared.key(machine: machine, instance: instance) == nil)
-
-        currentAccount = originalAccount
-        epoch += 1 // the original person came back after the other account
-        #expect(!AcpmuxRemotePersonKeys.shared.bind(machine: machine, instance: instance, key: key, if: stillCurrent))
-        #expect(AcpmuxRemotePersonKeys.shared.key(machine: machine, instance: instance) == nil)
-
-        epoch = epochAtStart
-        connected = false // the originating machine session was retired
-        #expect(!AcpmuxRemotePersonKeys.shared.bind(machine: machine, instance: instance, key: key, if: stillCurrent))
-        connected = true
-        #expect(AcpmuxRemotePersonKeys.shared.bind(machine: machine, instance: instance, key: key, if: stillCurrent))
-        #expect(AcpmuxRemotePersonKeys.shared.key(machine: machine, instance: instance) === key)
-    }
-
     /// A start turning approvals on ahead of its chat, on a machine whose run already holds this app's key: nothing restarts.
     @Test func aMachineThatHoldsTheKeyIsNotRestartedAgain() async {
         let machine = "cloud-approvals-held-\(UUID().uuidString)"

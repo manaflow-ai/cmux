@@ -752,17 +752,26 @@ public final class ScreenStreamHost: @unchecked Sendable {
             session.source = state
             return true
         }
-        guard changed, let text = Self.sourceMessage(state, rules: rules) else { return }
+        guard changed, let data = try? JSONEncoder().encode(ScreenHostMessage(source: state)) else { return }
         log("source: \(state.rawValue)")
-        _ = session.link.sendText(text)
+        _ = session.link.sendText(String(decoding: data, as: UTF8.self))
     }
 
-    /// The host's source state message (cmux-rd-screen `screen_stream_source_message`); none without the rules.
-    static func sourceMessage(_ state: ScreenSourceState, rules: ScreenRules) -> String? {
-        struct Request: Encodable { var locked: Bool, asleep: Bool }
-        struct Answer: Decodable { var text: String }
-        return rules.ask("screen_stream_source_message", Request(locked: state == .locked, asleep: state == .asleep),
-                         as: Answer.self)?.text
+    /// The viewer's display rate from its `fps` report; nil for any other
+    /// message or a rate no display has.
+    static func reportedFrameRate(_ input: ScreenInput) -> Int? {
+        guard input.t == ScreenStreamViewer.frameRateMessage, let fps = input.i, (1 ... 1000).contains(fps) else { return nil }
+        return fps
+    }
+
+    /// What a viewer's `caps` message says it draws: pointers, and the Mac's
+    /// cursor image (cmux-rd-screen `screen_cursor_caps`; neither without
+    /// the rules, so the cursor stays in the picture).
+    static func viewerDraws(_ input: ScreenInput, rules: ScreenRules) -> (pointers: Bool, shapes: Bool) {
+        struct Request: Encodable { var t: String, s: String? }
+        struct Answer: Decodable { var pointers: Bool, shapes: Bool }
+        let answer = rules.ask("screen_cursor_caps", Request(t: input.t, s: input.s), as: Answer.self)
+        return (answer?.pointers ?? false, answer?.shapes ?? false)
     }
 
     /// `point` (global display coordinates) as a fraction of `display`;
@@ -886,33 +895,12 @@ public final class ScreenStreamHost: @unchecked Sendable {
         }
     }
 
-    /// The host's reading of one viewer message (cmux-rd-screen `screen_stream_input_read`, with its
-    /// tests): the input, where it goes (the display choice always; input only when the session is
-    /// not view-only, a scroll only in a unit the backend advertised), whether it ends the session,
-    /// the viewer's display rate and what the viewer draws itself.
-    struct InputReading: Decodable {
-        enum Delivery: String, Decodable { case drop, selectDisplay, handle }
-        var input: ScreenInput
-        var delivery: Delivery
-        var endsSession: Bool
-        var reportedFrameRate: Int?
-        var drawsPointers: Bool
-        var drawsCursorShapes: Bool
-    }
-
-    /// One viewer message as the rules read it; nil for a message that is not one, and for every
-    /// message without the rules (no input reaches the Mac without them).
-    static func read(_ data: Data, viewOnly: Bool, backendCapabilities: [String], rules: ScreenRules) -> InputReading? {
-        struct Request: Encodable { var text: String, viewOnly: Bool, backendCapabilities: [String] }
-        let request = Request(text: String(decoding: data, as: UTF8.self), viewOnly: viewOnly, backendCapabilities: backendCapabilities)
-        return rules.ask("screen_stream_input_read", request, as: InputReading.self)
-    }
+    /// Whether a viewer message ends its session (the viewer left: `bye`).
+    static func endsSession(_ input: ScreenInput) -> Bool { input.t == "bye" }
 
     private func handleInput(_ data: Data, session: Session) {
-        guard let reading = Self.read(data, viewOnly: viewOnly, backendCapabilities: session.backend.inputCapabilities,
-                                      rules: rules) else { return }
-        let input = reading.input
-        if reading.endsSession {
+        guard let input = try? JSONDecoder().decode(ScreenInput.self, from: data) else { return }
+        if Self.endsSession(input) {
             // The viewer left (closed its tab, disconnected): end now, view-only sessions too.
             log("the viewer left")
             endSession(ifCurrent: session)
@@ -926,10 +914,11 @@ public final class ScreenStreamHost: @unchecked Sendable {
         }
         if input.t == ScreenHostMessage.capabilitiesType {
             // The viewer's own capabilities, not input: view-only sessions too.
-            guard reading.drawsPointers, !session.lock.withLock({ session.telepointers }) else { return }
+            let (draws, shapes) = Self.viewerDraws(input, rules: rules)
+            guard draws, !session.lock.withLock({ session.telepointers }) else { return }
             session.lock.withLock {
                 session.telepointers = true
-                session.cursorShapes = reading.drawsCursorShapes
+                session.cursorShapes = shapes
             }
             log("viewer draws pointers: cursor left out of the picture")
             session.backend.setDrawsCursor(false)
@@ -954,23 +943,28 @@ public final class ScreenStreamHost: @unchecked Sendable {
         }
         if input.t == ScreenStreamViewer.frameRateMessage {
             // The viewer's display, not input: view-only sessions too.
-            guard let fps = reading.reportedFrameRate else { return }
+            guard let fps = Self.reportedFrameRate(input) else { return }
             session.lock.withLock { session.viewerFrameRate = fps }
             log("viewer display: \(fps) Hz")
             if applyQuality(session) { sendDisplays(session) }
             return
         }
         if input.t == ScreenStreamViewer.refreshMessage { refreshSoon(session) } // and the backend's own refresh below (VNC asks for a full update)
-        Self.deliver(reading, to: session.backend)
+        deliver(input, to: session.backend)
     }
 
-    /// Hands one viewer message to the backend where the rules sent it.
-    static func deliver(_ reading: InputReading, to backend: any ScreenBackend) {
-        switch reading.delivery {
-        case .drop: return
-        case .selectDisplay: if let index = reading.input.i { backend.select(display: index) }
-        case .handle: backend.handle(reading.input)
+    /// Hands one viewer message to the backend: the display choice always,
+    /// input only when the session is not view-only.
+    func deliver(_ input: ScreenInput, to backend: any ScreenBackend) {
+        if input.t == "display" {
+            if let index = input.i { backend.select(display: index) }
+            return
         }
+        guard !viewOnly || Self.viewOnlyMessages.contains(input.t) else { return }
+        // A scroll in a unit the backend did not advertise never reaches it (40 px is not 40 lines).
+        if input.t == "scroll", let unit = input.u,
+           unit != ScreenInput.pixelUnit || !backend.inputCapabilities.contains(ScreenHostMessage.pixelScrollCapability) { return }
+        backend.handle(input)
     }
 
     /// One `paste-image` chunk: kept until the image is whole, then pasted
@@ -990,22 +984,23 @@ public final class ScreenStreamHost: @unchecked Sendable {
         }
     }
 
+    /// What a view-only viewer may still send: a request for a fresh frame (no input reaches the Mac).
+    static let viewOnlyMessages: Set<String> = ["refresh"]
+
+    /// The `caps` message for a backend's input capabilities.
+    /// None for a view-only session (it takes no input) or a backend with none.
+    static func capabilitiesMessage(for capabilities: [String], viewOnly: Bool) -> ScreenHostMessage? {
+        guard !viewOnly, !capabilities.isEmpty else { return nil }
+        return ScreenHostMessage(t: ScreenHostMessage.capabilitiesType, s: capabilities.joined(separator: ","))
+    }
+
     /// Tells the viewer what input this host understands, once, as its
     /// channel opens: before the first displays message, so an older viewer
     /// that reads any host message as displays shows the real ones last.
-    /// None for a view-only session or a backend with none (cmux-rd-screen
-    /// `screen_stream_capabilities_message`), and none without the rules.
     private func sendCapabilities(_ session: Session) {
-        guard let text = Self.capabilitiesMessage(for: session.backend.inputCapabilities, viewOnly: viewOnly, rules: rules) else { return }
-        _ = session.link.sendText(text)
-    }
-
-    /// The `caps` message's text for a backend's input capabilities; nil when there is none to send.
-    static func capabilitiesMessage(for capabilities: [String], viewOnly: Bool, rules: ScreenRules) -> String? {
-        struct Request: Encodable { var capabilities: [String], viewOnly: Bool }
-        struct Answer: Decodable { var text: String? }
-        return rules.ask("screen_stream_capabilities_message", Request(capabilities: capabilities, viewOnly: viewOnly),
-                         as: Answer.self)?.text
+        guard let message = Self.capabilitiesMessage(for: session.backend.inputCapabilities, viewOnly: viewOnly),
+              let data = try? JSONEncoder().encode(message) else { return }
+        _ = session.link.sendText(String(decoding: data, as: UTF8.self))
     }
 
     /// Takes a viewer's `view` report: once a new size held long enough

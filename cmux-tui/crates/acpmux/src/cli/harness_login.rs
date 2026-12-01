@@ -559,6 +559,6 @@ pub async fn run_cmd(
     Ok(())
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "harness_login_tests.rs"]
 mod tests;

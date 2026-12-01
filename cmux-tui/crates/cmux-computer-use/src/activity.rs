@@ -44,13 +44,11 @@ pub struct App {
 
 impl App {
     fn fields(&self) -> Value {
-        let mut fields = serde_json::Map::new();
-        fields.insert("id".into(), json!(self.id));
-        fields.insert("name".into(), json!(self.name));
+        let mut fields = json!({"id": self.id, "name": self.name});
         if let Some(pid) = self.pid {
-            fields.insert("pid".into(), json!(pid));
+            fields["pid"] = json!(pid);
         }
-        Value::Object(fields)
+        fields
     }
 }
 
@@ -140,18 +138,17 @@ impl ActivityReporter {
         entry.sent_label.clone_from(&entry.label);
         entry.sent_app.clone_from(&entry.app);
         entry.sent_stopped = entry.stopped;
-        let mut line = serde_json::Map::new();
-        line.insert("type".into(), json!("activity"));
-        line.insert("session".into(), json!(session));
-        line.insert("label".into(), json!(entry.label));
-        line.insert("at_ms".into(), json!(entry.acted_ms.unwrap_or(now)));
+        let mut line = json!({
+            "type": "activity", "session": session, "label": entry.label,
+            "at_ms": entry.acted_ms.unwrap_or(now),
+        });
         if let Some(app) = &entry.app {
-            line.insert("app".into(), app.fields());
+            line["app"] = app.fields();
         }
         if entry.stopped {
-            line.insert("stopped".into(), json!(true));
+            line["stopped"] = json!(true);
         }
-        Some(Value::Object(line))
+        Some(line)
     }
 
     fn send(&self, line: Option<Value>) {
@@ -261,18 +258,6 @@ impl ActivityReporter {
         self.send(line);
     }
 
-    /// Ends every tracked session (e.g. `revoke_sessions` / Stop Computer Use),
-    /// emitting an `ended: true` line for each.
-    pub fn clear(&self) {
-        let ended: Vec<String> = {
-            let mut state = self.state();
-            state.sessions.drain().map(|(session, _)| session).collect()
-        };
-        for session in ended {
-            (self.emit)(&json!({"type": "activity", "session": session, "ended": true}));
-        }
-    }
-
     /// The window `session` worked in last and its app's process (Show Window).
     pub fn window_of(&self, session: &str) -> Option<(String, Option<u32>)> {
         let state = self.state();
@@ -313,10 +298,6 @@ impl CursorSink for ActivityCursor {
     fn show(&self, event: CursorEvent) {
         self.reporter.note_cursor(&event);
         self.inner.show(event);
-    }
-
-    fn set_target_window(&self, session: &str, window_id: Option<&str>) {
-        self.inner.set_target_window(session, window_id);
     }
 }
 

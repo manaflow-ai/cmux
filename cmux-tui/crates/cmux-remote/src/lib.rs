@@ -24,7 +24,6 @@ mod mux_client;
 mod mux_codec;
 mod mux_input;
 mod mux_lanes;
-mod mux_resume_order;
 pub mod observability;
 mod owner_lock;
 mod per_lane;
@@ -52,7 +51,7 @@ mod ssh_payload_proxy;
 #[cfg(unix)]
 pub mod unix_socket;
 pub mod update_need;
-#[cfg(all(feature = "wireguard-transport", unix))]
+#[cfg(feature = "wireguard-transport")]
 pub mod wireguard_hub;
 #[cfg(all(feature = "wireguard-transport", unix))]
 pub mod wireguard_hub_control;

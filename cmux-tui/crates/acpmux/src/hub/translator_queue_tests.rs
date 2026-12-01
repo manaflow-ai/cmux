@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_hub)]
 //! The chat book's translator keeps a chat's queue as v1 does: the hub's own enqueue, holds and
 //! send-now run here, and after each step the queue the translator reads from the session's log
 //! (ids in order, held flags) is the hub's. Then a restart: the hub's restored queue against the

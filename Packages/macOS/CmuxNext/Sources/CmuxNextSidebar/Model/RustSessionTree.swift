@@ -7,16 +7,4 @@ nonisolated enum RustSessionTree {
     struct Reply: Decodable { var openable: Bool?; var repository: String? }
 
     static func call(_ request: Request) -> Reply? { RustSidebarClient.call("sidebar_session_tree", request, as: Reply.self) }
-
-    /// A `toggle` or `reveal` of the person's folds; the reply is the folds after it.
-    struct Folds: Codable {
-        var op: String?
-        var id: String?
-        var folded: Bool?
-        var collapsed: [String] = [], opened: [String] = []
-        var parents: [String: String]?
-        var lists: [[String]]?
-    }
-
-    static func folds(_ request: Folds) -> Folds? { RustSidebarClient.call("sidebar_session_tree", request, as: Folds.self) }
 }

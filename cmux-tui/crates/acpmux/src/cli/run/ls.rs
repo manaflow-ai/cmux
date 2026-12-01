@@ -801,7 +801,7 @@ fn outbox_line(status: &Value) -> Option<String> {
     ))
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 mod outbox_line_tests {
     use super::*;
 
@@ -816,7 +816,7 @@ mod outbox_line_tests {
     }
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 mod timeout_tests {
     use super::*;
 
@@ -1030,6 +1030,6 @@ pub(super) fn is_live(row: &Value) -> bool {
     row["status"].as_str() != Some("closed")
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "ls_tests.rs"]
 mod tests;

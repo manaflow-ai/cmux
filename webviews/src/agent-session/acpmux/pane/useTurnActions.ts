@@ -3,7 +3,6 @@
 import type { AnswerBlock } from "../subagents/restart";
 import type { RefObject } from "react";
 import type { AccessOffer } from "../accessOffer";
-import { agentName } from "../agents";
 import { callNative } from "../callNative";
 import type { HarnessCatalog } from "../catalog";
 import type { HunkReview } from "../changes/hunkReview";
@@ -11,6 +10,7 @@ import type { Presentation } from "../chatDisplay";
 import { type CloudSignIn, terminalSignIn } from "../cloudAgentLogin";
 import type { ComposerHandle } from "../Composer";
 import { PICKER_LABELS } from "../composerPickerModel";
+import type { MessageBranch } from "../conversation/branches";
 import { chatAfterRewind, type ChatMarks } from "../conversation/cloudTurnCheckpoints";
 import { projectInboxRows } from "../conversation/laneNoticeBatches";
 import { detailRows, showsThoughts } from "../chatDetail";
@@ -123,11 +123,14 @@ export interface TurnActionsDeps {
   /// Why the shown chat takes no answer when `restartChat` is undefined (subagents/restart.ts).
   answerBlock?: AnswerBlock;
   queuedMessageActionsRef: RefObject<QueuedMessageActionsValue | undefined>;
+  stableBranches: Map<string, MessageBranch>;
+  runningBranchSessions: ReadonlySet<string>;
   turnForkable: boolean;
   forkAny: boolean;
   stablePromptSeqs: Map<string, number>;
   forkSeq: number | undefined;
   cloudMachineID: string | undefined;
+  tryAnotherApproachInFlight: RefObject<Promise<void> | undefined>;
   cloudTurnRewind: ChatMarks | undefined;
   rewindReady: ReadonlySet<string>;
   rewindInFlight: RefObject<boolean>;
@@ -405,11 +408,14 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
     restartChat,
     answerBlock,
     queuedMessageActionsRef,
+    stableBranches,
+    runningBranchSessions,
     turnForkable,
     forkAny,
     stablePromptSeqs,
     forkSeq,
     cloudMachineID,
+    tryAnotherApproachInFlight,
     cloudTurnRewind,
     rewindReady,
     rewindInFlight,
@@ -450,13 +456,39 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
     showCall,
     canSendPromptAgain: restartChat !== undefined,
     queuedMessages: () => queuedMessageActionsRef.current,
+    ...(stableBranches.size > 0 && {
+      branches: {
+        of: stableBranches,
+        running: runningBranchSessions,
+        open: (sessionId: string) => void callNative("chat.select", { sessionId }).catch(() => undefined),
+      },
+    }),
     ...(turnForkable && {
       fork: (throughSeq: number) => void callNative("chat.fork", { throughSeq }).catch(() => undefined),
       forkAny,
       promptTurns: stablePromptSeqs,
     }),
+    // Cloud's latest-turn action is available even without the ordinary transcript fork capability: ForkRuns supplies the machine copy, and the child acpmux bridge the transcript.
     forkSeq,
-    // Back to before this turn: the host restores the Cloud machine to the checkpoint before the prompt's turn and answers how long it took. Straight to native: callNative would pick a page action of the same name.
+    ...(cloudMachineID &&
+      forkSeq !== undefined && {
+        tryAnotherApproach: async (throughSeq: number) => {
+          if (tryAnotherApproachInFlight.current) return tryAnotherApproachInFlight.current;
+          // Straight to native: callNative would pick the page action of the same name.
+          const task = postNative("chat.tryAnotherApproach", { throughSeq });
+          const settled = task.then(
+            () => undefined,
+            () => undefined,
+          );
+          tryAnotherApproachInFlight.current = settled;
+          try {
+            await task;
+          } finally {
+            if (tryAnotherApproachInFlight.current === settled) tryAnotherApproachInFlight.current = undefined;
+          }
+        },
+      }),
+    // Back to before this turn: the host restores the Cloud machine to the checkpoint before the prompt's turn and answers how long it took. Straight to native, like Try another approach.
     ...(cloudMachineID &&
       cloudTurnRewind && {
         rewind: {
@@ -659,7 +691,6 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
       ...(cloudMachineID && cloudTeamMachine && { teamMachine: true }),
       ...(terminalLogin.onCloud && { terminalSignIn: true }),
     },
-    harnessName: (harness: string) => agentName(harness, catalog.find((entry) => entry.id === harness)?.name),
     switchModel: () => void openPicker(translate(PICKER_LABELS.model)),
     access,
   };

@@ -1,8 +1,8 @@
 import { isStackConfigured } from "@/app/lib/stack";
 import {
-  isModelPoolAuthorizationError,
+  isSubrouterAuthorizationError,
   verifyBrowserSessionRequest,
-  withModelPoolAuthorizationDeadline,
+  withSubrouterAuthorizationDeadline,
 } from "@/services/vms/auth";
 
 export type DashboardSessionRouteUser = NonNullable<
@@ -22,11 +22,11 @@ export async function resolveDashboardSessionUser(request: Request): Promise<Das
   if (!isStackConfigured()) return { ok: false, status: 404, reason: "not_configured" };
   let user: Awaited<ReturnType<typeof verifyBrowserSessionRequest>>;
   try {
-    user = await withModelPoolAuthorizationDeadline((signal) =>
+    user = await withSubrouterAuthorizationDeadline((signal) =>
       verifyBrowserSessionRequest(request, signal)
     );
   } catch (error) {
-    if (isModelPoolAuthorizationError(error)) {
+    if (isSubrouterAuthorizationError(error)) {
       return { ok: false, status: 503, reason: "authorization_unavailable" };
     }
     throw error;

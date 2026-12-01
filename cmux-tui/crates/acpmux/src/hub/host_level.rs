@@ -259,6 +259,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "creation_priority_tests.rs"]
 mod creation_priority_tests;

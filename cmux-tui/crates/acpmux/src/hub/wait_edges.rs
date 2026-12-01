@@ -118,6 +118,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "wait_edges_tests.rs"]
 mod tests;

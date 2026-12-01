@@ -15,7 +15,7 @@ import {
   type HarnessBlock,
   isTrustRefusal,
 } from "../direct";
-import { observeHostTail } from "../tailCache";
+import { readHostTail } from "../tailCache";
 import { failedRowOf, failedRowTrustRetry } from "../failedRowTrustRetry";
 import { postNative } from "../native";
 import { resendToastAvoidance } from "../toastAvoidance";
@@ -55,15 +55,13 @@ import { paneContext } from "../paneContext";
 import { followHarnessChanges, type HarnessCatalogSource, type useHarnessCatalog } from "../catalog";
 import { reloadModelCatalog } from "../modelCatalogHost";
 import { type HarnessSwitch, lastOfferedModel, type SwitchPort, type SwitchView } from "../harnessSwitch";
-import { cloudLastPick } from "../cloudLastPick";
-import { lastPick } from "../lastPick";
-import { newChatModeFor } from "../newChatMode";
 import type { NewChatPrewarm } from "../newChatPrewarm";
 import type { CloudTypingPrewarm } from "../cloudTypingPrewarm";
 import { harnessProfiles } from "../harnessProfiles";
 import { setStartModeSource } from "../startMode";
 import { setAttachmentView } from "../composerSettings";
 import { setStartRecoveryPreview } from "../startRecoveryPreview";
+import { setComputerUsePreviewControls } from "../computerUse/computerUsePreview";
 import { setPromptSurfaces } from "../surfaces/promptSurface";
 import { preparedMockTransport } from "../mockTransport";
 import { BridgeSocket } from "../bridgeSocket";
@@ -124,6 +122,7 @@ import type { ChatFind } from "../conversation/chatFind";
 import {
   forkRefusal,
   forkToTarget,
+  latestForkSeq,
   messageMenuSessionMatches,
   messageMenuTarget,
   openReportedImage,
@@ -288,6 +287,7 @@ export type PaneSnapshotArgs = {
   setLocalMachineName: React.Dispatch<React.SetStateAction<string | undefined>>;
   setAutoCloudStartKey: React.Dispatch<React.SetStateAction<string | undefined>>;
   setCloudMachineID: React.Dispatch<React.SetStateAction<string | undefined>>;
+  cloudMachineIDRef: React.RefObject<string | undefined>;
   setCloudRepositoryAvailable: React.Dispatch<React.SetStateAction<boolean>>;
   setCloudChatIdentity: React.Dispatch<React.SetStateAction<CloudChatIdentity | undefined>>;
   cloudIdentityBound: React.RefObject<boolean>;
@@ -482,6 +482,7 @@ export function paneSnapshotEffect({
   setLocalMachineName,
   setCloudMachineID,
   setAutoCloudStartKey,
+  cloudMachineIDRef,
   setCloudRepositoryAvailable,
   setCloudChatIdentity,
   cloudIdentityBound,
@@ -787,7 +788,7 @@ export function paneSnapshotEffect({
       // allowance, a signed-in account and an explicit pick; nothing creates a paid VM without one.
       setPromptSurfaces(on === true);
       setStartRecoveryPreview(on === true);
-      // Computer Use preview dragging/full-size/chip is on by default (no longer behind Labs).
+      setComputerUsePreviewControls(on === true);
       // Workflows no longer follow Advanced > Labs; only applyWorkflowLabs switches them.
     },
     applyLiveTree(on) {
@@ -1128,9 +1129,6 @@ export function paneSnapshotEffect({
   /// never stays open stops being a bare "Reconnecting…" past SELF_RETRY_SAID_MS.
   let troubleSince: number | undefined;
   let connecting = false;
-  /// Stops the pane-level host tail observer (`observeHostTail`): draws a late saved-chat answer
-  /// (`CloudSavedChat`) even when `connect()` already failed and rested on a paused Cloud machine.
-  let stopHostTail: (() => void) | undefined;
   /// The loop's slow spell (hostRetry.ts `hostRetryStep` `slow`): its timer asks at most every
   /// REFUSED_RETRY_MAX_MS, an event (`HOST_WAKE_EVENTS`) asks now. Never stops.
   let stopped = false;
@@ -1373,28 +1371,7 @@ export function paneSnapshotEffect({
       }
       if (!reconnect && host.sessionId) {
         // Ask for the chat's kept tail now, beside the reading place: the client draws it while its socket connects and waits on this read (#32735, tailCache.ts).
-        // Observe the same read here too: on a paused Cloud machine `RemoteAcpmuxWire` fails before `CloudSavedChat` answers over HTTP and `restAsleep()` stops retrying, so the client is already closed when the tail arrives.
-        if (host.transport !== "mock") {
-          const tailSession = host.sessionId;
-          stopHostTail?.();
-          stopHostTail = observeHostTail(tailSession, (tail) => {
-            if (
-              cancelled ||
-              directClient.current !== undefined ||
-              snapshotRef.current?.openRefusal !== undefined ||
-              (snapshotRef.current?.rows.length ?? 0) > 0 ||
-              (snapshotRef.current?.sessionId !== undefined && snapshotRef.current.sessionId !== tailSession)
-            )
-              return;
-            const retained = AcpmuxDirectClient.retainedSnapshot(tailSession, tail);
-            if (!retained?.rows.length) return;
-            const next = chrome.keep(snapshotRef.current ?? firstShown.current, retained);
-            rowsRef.current = next.rows;
-            snapshotRef.current = next;
-            trustRouteSnapshot.current = next;
-            drawRecord(next);
-          });
-        }
+        if (host.transport !== "mock") void readHostTail(host.sessionId).catch(() => undefined);
         // The released page's place is newer than the kept one (a scroll settled while hidden went unreported). Keep it for relaunch too.
         const woken = wake?.scrollAnchor;
         if (woken !== undefined) postScrollAnchor(host.sessionId, woken);
@@ -1584,8 +1561,6 @@ export function paneSnapshotEffect({
       acpmuxPerf.markLaunch("connected");
       connectingClient = client;
       directClient.current = client;
-      stopHostTail?.();
-      stopHostTail = undefined;
       // Perf watch (perfReporter.ts): one status read on the page's first connect; off, nothing runs.
       perfReporter.attach((params) => client.perf(params));
       // Always-on frame tally (conversation/frameTally.ts): visible chat's frame gaps, to the daemon.
@@ -1889,34 +1864,29 @@ export function paneSnapshotEffect({
         const started = client.startedSession;
         // The agent this send starts, read before another chat can be selected.
         const startHarness = client.shownSession()?.harness ?? client.startHarness;
-        // A chat already open answers now: no await stands between the click and the prompt's row,
-        // so the frame that clears the composer draws the sent message too. An await here let
-        // React's render of the click (the composer clearing, ~50 ms) run before the row was drawn.
-        const sessionId =
-          started ??
-          (await untilHostAnswers(() => client.ensureSession(), {
-            stop: () => movedOn() || !ownsSession(),
-            waiting: () => {
-              unhold ??= sendsHeldForHost.hold();
-            },
-          })
-            .finally(() => unhold?.())
-            .catch((error: unknown) => {
-              // A folder harness waiting for Enable or Trust says so on its own card.
-              const block = harnessBlock(error);
-              setBlockedHarness(block);
-              // A refused start (a chat on another machine, cx-k21v) says why in this page's view: the
-              // host's localized typed refusal under "Not sent".
-              if (isStartRefusal(error)) client.notice(failedSendText(error, false));
-              // Any other failed start says why too, and its cause goes to the log (#44964). Not when
-              // its card says it (Enable, Trust), it was cancelled, or another chat was selected while
-              // it was out (`superseded`): the notice would land in that chat.
-              else if (!block && !isTrustRefusal(error) && !isStartCancelled(error) && !isStartSuperseded(error)) {
-                const line = startFailureNotice(translate, startHarness, error);
-                if (line) client.notice(line);
-              }
-              return refused(error, Boolean(accepted));
-            }));
+        const sessionId = await untilHostAnswers(() => client.ensureSession(), {
+          stop: () => movedOn() || !ownsSession(),
+          waiting: () => {
+            unhold ??= sendsHeldForHost.hold();
+          },
+        })
+          .finally(() => unhold?.())
+          .catch((error: unknown) => {
+            // A folder harness waiting for Enable or Trust says so on its own card.
+            const block = harnessBlock(error);
+            setBlockedHarness(block);
+            // A refused start (a chat on another machine, cx-k21v) says why in this page's view: the
+            // host's localized typed refusal under "Not sent".
+            if (isStartRefusal(error)) client.notice(failedSendText(error, false));
+            // Any other failed start says why too, and its cause goes to the log (#44964). Not when
+            // its card says it (Enable, Trust), it was cancelled, or another chat was selected while
+            // it was out (`superseded`): the notice would land in that chat.
+            else if (!block && !isTrustRefusal(error) && !isStartCancelled(error) && !isStartSuperseded(error)) {
+              const line = startFailureNotice(translate, startHarness, error);
+              if (line) client.notice(line);
+            }
+            return refused(error, Boolean(accepted));
+          });
 
         // ensureSession may create/select the New Tab's first chat. Transfer the send owner only
         // after that handoff; a later navigation must not rewrite it.
@@ -2307,34 +2277,10 @@ export function paneSnapshotEffect({
                     ),
                   )
                 : {};
-            // Remembered effort, Fast and mode from the selected chat carry into the new start
-            // without overriding anything explicitly picked on this page (`defaultMode`/`defaultOptions`).
-            const origin = snapshotRef.current?.origin;
-            const onOwnerCloud = origin === "remote" && snapshotRef.current?.ownerCloud === true;
-            const onLocal = origin !== "remote" && origin !== "peer";
-            const remembered = onOwnerCloud ? cloudLastPick() : onLocal ? lastPick(folder) : undefined;
-            const matchedRemembered = remembered?.harness === String(harness) ? remembered : undefined;
-            const rememberedFast =
-              matchedRemembered && "fast" in matchedRemembered && typeof matchedRemembered.fast === "string"
-                ? matchedRemembered.fast
-                : undefined;
-            const defaultOptions: Record<string, string> = {
-              ...(matchedRemembered?.effort && matchedRemembered.effort !== start?.effort
-                ? { [HELD_EFFORT_ID]: matchedRemembered.effort }
-                : {}),
-              ...(rememberedFast ? { [HELD_FAST_ID]: rememberedFast } : {}),
-            };
-            const defaultMode = onOwnerCloud
-              ? newChatModeFor("cloud", String(harness))
-              : onLocal
-                ? newChatModeFor("local", String(harness))
-                : undefined;
             return harnessSwitch.switchTo(String(harness), chosen, {
               deferred: deferred === true,
               ...(picked ? { model: picked } : {}),
               ...(Object.keys(held).length > 0 ? { options: held } : {}),
-              ...(defaultMode ? { defaultMode } : {}),
-              ...(Object.keys(defaultOptions).length > 0 ? { defaultOptions } : {}),
             });
           }
           harnessSwitch.cancel();
@@ -2620,6 +2566,14 @@ export function paneSnapshotEffect({
             persist: persistSession,
             focus: () => focusComposer(),
           });
+        },
+        // Cloud's Try another approach is native-owned: it snapshots the machine, then asks the
+        // child acpmux to fork its latest transcript before opening a sibling. postNative, never
+        // callNative, which would pick this same page action again.
+        "chat.tryAnotherApproach": async ({ throughSeq }) => {
+          if (!cloudMachineIDRef.current || Number(throughSeq) !== latestForkSeq(snapshotRef.current?.rows ?? []))
+            return undefined;
+          return postNative("chat.tryAnotherApproach", { throughSeq: Number(throughSeq) });
         },
         // Edit and resend (cx-ncc.60): fork through the turn before the prompt, then send the edited
         // text with the prompt's attachments; the original chat is unchanged.
@@ -3195,8 +3149,6 @@ export function paneSnapshotEffect({
         acpWire.lifecycle("handshake failed", { message: String(error) });
         const refusal = chatOpenRefusal(error);
         if (requestedSession && refusal) {
-          stopHostTail?.();
-          stopHostTail = undefined;
           const refused = {
             ...emptySnapshot(),
             connection: "failed",
@@ -3226,10 +3178,6 @@ export function paneSnapshotEffect({
         troubleSince ??= failingSince;
         setHostTroubleSince(troubleSince);
         const recovering = hostIsReconnecting(error);
-        if (!recovering && cloudAsleep.current !== true) {
-          stopHostTail?.();
-          stopHostTail = undefined;
-        }
         // A sleeping Cloud machine is never "Can't reach"; an SSH peer of the same name still is.
         const asleep = (peer: string | undefined) =>
           peer !== undefined && snapshotRef.current?.peerKinds?.[peer] !== "ssh" && cloudMachineAsleep(peer);
@@ -3329,8 +3277,6 @@ export function paneSnapshotEffect({
   void connectHost();
   return () => {
     cancelled = true;
-    stopHostTail?.();
-    stopHostTail = undefined;
     unregisterLineFlush();
     pendingPaneDraw.forget();
     unregisterHiddenFlush();

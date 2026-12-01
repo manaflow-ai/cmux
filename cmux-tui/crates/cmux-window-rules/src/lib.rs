@@ -60,5 +60,4 @@ pub mod tabs;
 pub mod targets;
 pub mod update_idle;
 pub mod walk_split;
-pub mod workspace_blueprint;
 pub mod workspaces;

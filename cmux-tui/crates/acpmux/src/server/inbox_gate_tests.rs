@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_server)]
 //! Who reads a chat's held messages (`_acpmux/inbox_threads`, `_acpmux/inbox_thread`): the
 //! person, on the app's own pane too. The pane (`Origin::LocalApp`) never sends
 //! `_acpmux/person_prove`, so a gate on `is_person` alone refused its held messages panel, and it

@@ -8,8 +8,7 @@ import { act } from "react";
 import { afterAll, afterEach, expect, test } from "bun:test";
 import { installDom } from "./testDom";
 import type { Rendered } from "./testing";
-import { importWithDom } from "../../../test/support/importWithDom";
-const { rowRenders } = await importWithDom(() => import("../../../test/support/commitRenders"));
+import { rowRenders } from "../../../test/support/commitRenders";
 
 const restore = installDom();
 afterAll(() => restore());

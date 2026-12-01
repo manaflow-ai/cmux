@@ -388,14 +388,6 @@ jobs:
         run: |
           bun test tests/vm-image-cmux-vm-lock.test.ts
 
-      # Storage first: VMs killed or cancelled runs left (cmuxnp-dev-vmimg-*, over 6 h old) hold their disk on the
-      # account's hosts. On 2026-11-30 a smoke was refused placement by Freestyle's storage admission (run 46389753506).
-      - name: Delete image VMs earlier runs left
-        if: inputs.mode == 'bake'
-        env:
-          FREESTYLE_API_KEY: ${{ secrets.FREESTYLE_API_KEY }}
-        run: bun ../images/cmux-vm/gc-stale-vms.ts --older-hours 6 || echo "::warning title=Stale VM GC::some leftover image VMs were not deleted"
-
       - name: Bake
         if: inputs.mode == 'bake'
         id: bake

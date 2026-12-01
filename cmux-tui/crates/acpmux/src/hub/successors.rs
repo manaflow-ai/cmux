@@ -338,6 +338,6 @@ impl Hub {
 #[path = "start_roles.rs"]
 mod start_roles;
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "successors_tests.rs"]
 mod tests;

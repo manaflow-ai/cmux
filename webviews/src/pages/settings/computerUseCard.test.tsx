@@ -51,21 +51,6 @@ test("Computer Use is its own category, and Agents no longer draws it", async ()
   const element = card(page.container)!;
   expect(element).not.toBeNull();
   expect(element.querySelector("[data-builtin]")!.textContent).toContain("no install needed");
-  // Core rows show by default; advanced rows expand on click.
-  for (const key of [
-    "computerUse.mode",
-    "computerUse.allowOwnMachines",
-    "computerUse.pauseOnTakeover",
-    "computerUse.showCursor",
-    "computerUse.livePreview",
-    "computerUse.whileLocked",
-  ]) {
-    expect(page.container.querySelectorAll(`[data-row-key="${key}"]`)).toHaveLength(1);
-  }
-  expect(page.container.querySelector('[data-row-key="computerUse.settle"]')).toBeNull();
-  expect(page.container.querySelector('[data-row-key="computerUse.cursorTag"]')).toBeNull();
-  await act(async () => element.querySelector<HTMLButtonElement>("[data-computer-use-more-toggle]")!.click());
-  await settle();
   for (const key of [
     "computerUse.mode",
     "computerUse.deniedApps",
@@ -73,13 +58,13 @@ test("Computer Use is its own category, and Agents no longer draws it", async ()
     "computerUse.allowOwnMachines",
     "computerUse.pauseOnTakeover",
     "computerUse.showCursor",
+    "computerUse.cursorTag",
     "computerUse.settle",
     "computerUse.livePreview",
     "computerUse.allowForeground",
   ]) {
     expect(page.container.querySelectorAll(`[data-row-key="${key}"]`)).toHaveLength(1);
   }
-  expect(page.container.querySelector('[data-row-key="computerUse.cursorTag"]')).toBeNull();
   // The retired keys never show.
   expect(page.container.querySelector('[data-row-key="computerUse.enabled"]')).toBeNull();
   expect(page.container.querySelector('[data-row-key="computerUse.driver"]')).toBeNull();
@@ -93,8 +78,6 @@ test("the status shows the engine, each grant and the worker, and follows a chan
   const element = card(page.container)!;
   expect(element.textContent).toContain("cmux Computer Use 1.0");
   expect(grants(element)).toEqual(["true", "false"]);
-  await act(async () => element.querySelector<HTMLButtonElement>("[data-computer-use-more-toggle]")!.click());
-  await settle();
   expect(element.querySelector('[data-worker="running"]')).not.toBeNull();
   // Only a missing grant offers Grant Access.
   expect(element.querySelector('[data-action="palette.computerUse.accessibility"]')).toBeNull();
@@ -160,8 +143,6 @@ test("the denied apps editor removes, adds by id or running app, and restores th
   );
   await settle();
   const element = card(page.container)!;
-  await act(async () => element.querySelector<HTMLButtonElement>("[data-computer-use-more-toggle]")!.click());
-  await settle();
   const listed = () =>
     [...element.querySelectorAll<HTMLElement>("[data-denied-app]")].map((row) => row.dataset.deniedApp);
   expect(listed()).toEqual(["com.apple.Terminal", "com.1password.*"]);
@@ -225,10 +206,6 @@ test("saved approvals change between Always Allow and Never, and Forget runs its
 
 test("the switches are schema rows and write their keys", async () => {
   const page = await renderPage({ path: PATH });
-  await settle();
-  await act(async () =>
-    card(page.container)!.querySelector<HTMLButtonElement>("[data-computer-use-more-toggle]")!.click(),
-  );
   await settle();
   const toggle = card(page.container)!.querySelector<HTMLButtonElement>(
     '[data-row-key="computerUse.allowForeground"] [role="switch"]',

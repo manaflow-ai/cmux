@@ -54,7 +54,6 @@ pub mod exec_conformance;
 pub mod exec_conformance_report;
 pub mod exec_conformance_tree;
 pub mod exec_router;
-pub mod fork_merge;
 pub mod local_share;
 pub(crate) mod move_targets;
 pub mod reach;
@@ -1171,9 +1170,6 @@ pub fn place_demoting(
 #[path = "placement_cost.rs"]
 mod cost;
 
-#[path = "placement_sign_in.rs"]
-pub mod sign_in;
-
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "placement_tests.rs"]
 mod tests;

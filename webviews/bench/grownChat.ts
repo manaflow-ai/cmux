@@ -48,7 +48,7 @@ export async function servePane(): Promise<{
   return {
     origin: `http://127.0.0.1:${statics.port}`,
     stop: () => {
-      void statics.stop(true);
+      statics.stop(true);
       fs.rmSync(out, { recursive: true, force: true });
     },
   };
@@ -240,6 +240,6 @@ export function grownChatDaemon() {
         },
       };
     },
-    stop: () => void server.stop(true),
+    stop: () => server.stop(true),
   };
 }

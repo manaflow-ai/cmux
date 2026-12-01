@@ -385,6 +385,6 @@ again",
     Route::Handoff { why: "restarts and failovers used up".into(), after: Ending::UsedUp }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "death_route_tests.rs"]
 mod tests;

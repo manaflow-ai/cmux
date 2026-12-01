@@ -1115,6 +1115,6 @@ pub fn machine() -> &'static Poller<GhFetch> {
     &POLLER
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "pr_poller_tests.rs"]
 mod tests;

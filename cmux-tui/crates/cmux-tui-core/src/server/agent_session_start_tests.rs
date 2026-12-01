@@ -752,39 +752,3 @@ fn an_unavailable_start_names_its_step() {
         "this daemon has no acpmux to attach to at trust"
     );
 }
-
-/// `hosted_mcp_servers` is a list of plain ids, at most 64: anything else makes the whole start a bad request.
-#[test]
-fn a_hosted_mcp_pick_is_a_list_of_plain_ids() {
-    let params = |servers: Value| -> StartParams {
-        serde_json::from_value(
-            json!({"surface": 1, "cwd": "/home/u/work", "hosted_mcp_servers": servers}),
-        )
-        .expect("params parse")
-    };
-    assert!(params(json!([])).valid());
-    assert!(params(json!(["cmux-hosted", "mcps_linear0000000000"])).valid());
-    for bad in [json!(["has space"]), json!(["a,b"]), json!([""])] {
-        assert_eq!(params(bad.clone()).invalid_field(), Some("hosted_mcp_servers"), "{bad}");
-    }
-    let many: Vec<String> = (0..65).map(|i| format!("mcps_{i}")).collect();
-    assert_eq!(params(json!(many)).invalid_field(), Some("hosted_mcp_servers"));
-}
-
-/// The pick reaches acpmux as the session's env only on the caller's own Cloud VM, never a phone's start:
-/// elsewhere the chat keeps every server. An empty pick is sent as empty (no `cmux-hosted`), not dropped.
-#[test]
-fn a_hosted_mcp_pick_becomes_session_env_only_on_the_callers_own_cloud_vm() {
-    let picked = vec!["cmux-hosted".to_owned(), "mcps_linear".to_owned()];
-    assert_eq!(
-        hosted_mcp_env(Some(&picked), true, false),
-        Some(json!({"CMUX_HOSTED_MCP_SERVERS": "cmux-hosted,mcps_linear"}))
-    );
-    assert_eq!(
-        hosted_mcp_env(Some(&[]), true, false),
-        Some(json!({"CMUX_HOSTED_MCP_SERVERS": ""}))
-    );
-    assert_eq!(hosted_mcp_env(None, true, false), None);
-    assert_eq!(hosted_mcp_env(Some(&picked), false, false), None);
-    assert_eq!(hosted_mcp_env(Some(&picked), true, true), None);
-}

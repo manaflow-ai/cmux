@@ -199,6 +199,6 @@ impl HypervisorDriver for Box<dyn HypervisorDriver> {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "tests.rs"]
 mod tests;

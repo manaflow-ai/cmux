@@ -3,8 +3,6 @@
 //! can never set or change it.
 
 use super::*;
-use crate::server::remote_relay::MuxRemoteRelayExt;
-use crate::server::remote_relay::revocation::MuxRevocationExt;
 
 fn create(key: &str) -> Value {
     v2(

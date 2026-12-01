@@ -61,8 +61,7 @@ export function runJourney(fixture: JourneyFixture): { steps: Step[]; probe: any
     const script = join(dir, "journey.ts");
     const out = join(dir, "out");
     const probe = join(dir, "probe.json");
-    // scroll: the fake cmux-tui (--preclaim-login) serves no carrier, so the probe would wait out its 30 s ready line.
-    const args = ["--api", "https://fixture.invalid", "--model", "real", "--skip", fixture.cold === undefined ? "lifecycle,keys,pause,scroll,cold" : "lifecycle,keys,pause,scroll", "--out", out, "--probe-out", probe];
+    const args = ["--api", "https://fixture.invalid", "--model", "real", "--skip", fixture.cold === undefined ? "lifecycle,keys,pause,cold" : "lifecycle,keys,pause", "--out", out, "--probe-out", probe];
     if (fixture.preclaim) {
       // warm-spare: a spare and a copy generation; ready and installed: an empty answer; loginReceipt: the fixture's.
       const cmux = join(dir, "cmux-tui");
@@ -102,14 +101,12 @@ const exec = (command: string) => {
   // The guest's boot 10 minutes ago and its bind 5 s before create was sent: a claimed spare.
   if (command.includes("guest_now")) return answer("guest_now " + Date.now() + " 600000\\nwall bound.json " + (createdAt - 5000) + "\\n");
   if (command.includes("CMUX_FIRST_TEXT")) return answer("@@first-text\\n");
-  // The owner read (OWNER_KIND_PROGRAM): the fixture's machine is an owner machine from its first exec. A start gated
-  // behind it (ownerKindGated) is one exec: the read's lines, then the start's own answer, as the guest prints them.
-  const kind = command.includes("cmux-vm-kind-sync") ? "vm-kind=owner\\n" + (command.includes("@@kind_ms") ? "@@kind_ms 1\\n" : "") : "";
+  // waitOwnerKind (OWNER_KIND_PROGRAM): the fixture's machine is an owner machine from its first exec.
+  if (command.includes("cmux-vm-kind-sync")) return answer("vm-kind=owner\\n");
   // A later turn: history lists the last sent prompt's marker, so the turn reads as started.
   if (command.includes("acp send")) agentSent = true;
   // A Claude start with its first prompt on the start's own link (launchCredentialStartProgram): one exec, both done.
-  if (command.includes("CMUX_JOURNEY_START")) { agentSent = true; return answer(kind + "@@session fixture-session\\n@@prompted\\n"); }
-  if (kind) return answer(kind);
+  if (command.includes("CMUX_JOURNEY_START")) { agentSent = true; return answer("@@session fixture-session\\n@@prompted\\n"); }
   if (command.includes("acp send")) lastMarker = /\\[journey turn [^\\]]+\\]/.exec(command)?.[0] ?? lastMarker;
   if (command.includes("acp --json history")) return answer(JSON.stringify({ turns: lastMarker ? [{ prompt: lastMarker + " ..." }] : [] }));
   const script = fixture.github?.script;

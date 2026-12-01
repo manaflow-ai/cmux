@@ -22,11 +22,6 @@
 //! fork that would collide with the server shows at its start; a fork into another folder
 //! carries none. `manifestPorts` shows counts only, never a port number.
 //!
-//! The working set is carried the same way (step 19): the files in its folder a turn's prefetch
-//! attached (`hub/prefetch.rs`) are kept in the manifest, so a same-folder fork shows the same
-//! count in `manifestPrefetch` without a prompt naming them again, and a fork into another folder
-//! carries none. A count only, never a path; a file outside the folder is never kept.
-//!
 //! Leo, 2026-11-25: "Ok well we can't be letting important rfds like that take breaks unless I
 //! put in fleet wide pauses, esp when this is stuff that materially improves the app"
 use super::session_move::prompt;
@@ -228,68 +223,4 @@ async fn a_fork_beside_its_parents_dev_server_carries_the_port_and_finds_it_held
         "a start with no port recorded checked one: {none}"
     );
     drop(server);
-}
-
-/// Chat `id`'s `manifestPrefetch` once it records `n` files, waited for up to 20 s.
-async fn prefetch_recorded(rpc: &mut Rpc, id: &str, n: u64) -> Value {
-    let deadline = std::time::Instant::now() + Duration::from_secs(20);
-    loop {
-        let set = info(rpc, id).await["manifestPrefetch"].clone();
-        if set["recorded"].as_u64() == Some(n) {
-            return set;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "chat {id} never recorded {n} working-set files: {set}"
-        );
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-}
-
-#[tokio::test]
-async fn a_same_folder_fork_carries_the_working_set_and_another_folder_does_not() {
-    let own = json!({NAME: "a-plain-value"});
-    let daemon = Daemon::with_env("fmw", None, own, &[SWITCH], "approve-all").await;
-    let make = |name: &str| {
-        let dir = daemon.home.join(name);
-        std::fs::create_dir(&dir).unwrap();
-        dir.canonicalize().unwrap()
-    };
-    let folder = make("project");
-    let other = make("other-checkout");
-    std::fs::write(folder.join("notes.md"), "alpha\nbeta\n").unwrap();
-    std::fs::write(folder.join("plan.md"), "one\ntwo\n").unwrap();
-    // A file the prompt names outside the chat's folder: never kept in the working set.
-    let outside = daemon.home.join("outside.md");
-    std::fs::write(&outside, "elsewhere\n").unwrap();
-
-    let mut rpc = Rpc::connect(&daemon.socket).await;
-    let made = rpc.call("session/new", json!({"cwd": folder, "mcpServers": []})).await;
-    let parent = made["sessionId"].as_str().unwrap().to_owned();
-    // The first start records the manifest; a later prompt's cued files are then kept in it.
-    rpc.call("session/prompt", prompt(&parent, "p-hi", "hi")).await;
-    manifest_with_env(&mut rpc, &parent).await;
-    let said = format!("read notes.md, plan.md and {}", outside.display());
-    rpc.call("session/prompt", prompt(&parent, "p-read", &said)).await;
-    let shown = prefetch_recorded(&mut rpc, &parent, 2).await;
-    let text = shown.to_string();
-    assert!(!text.contains("notes.md") && !text.contains("plan.md"), "no path shown: {text}");
-
-    // A fork into the same folder carries the working set without a prompt naming the files.
-    let forked = rpc
-        .call("session/fork", json!({"sessionId": parent, "cwd": folder, "mcpServers": []}))
-        .await;
-    let child = forked["sessionId"].as_str().expect("the fork's id").to_owned();
-    rpc.call("session/prompt", prompt(&child, "c-hi", "hi")).await;
-    assert_eq!(prefetch_recorded(&mut rpc, &child, 2).await, shown, "the fork kept the set");
-
-    // A fork into another folder carries none: its manifest is its own.
-    let forked = rpc
-        .call("session/fork", json!({"sessionId": parent, "cwd": other, "mcpServers": []}))
-        .await;
-    let away = forked["sessionId"].as_str().expect("the fork's id").to_owned();
-    rpc.call("session/prompt", prompt(&away, "a-hi", "hi")).await;
-    manifest_with_env(&mut rpc, &away).await;
-    let none = info(&mut rpc, &away).await["manifestPrefetch"].clone();
-    assert_eq!(none["recorded"], 0, "a fork into another folder carried the working set: {none}");
 }
