@@ -71,6 +71,8 @@ export type TranscriptShellDeps = {
   canLoadOlder: boolean;
   /** The room that seats a short first page at the view's foot: not older room. */
   footRoom: number;
+  /** The open's rows wait out of sight for the older fill read (openHold.ts). */
+  openHeld: boolean;
   /// The chat is still reading its rows.
   loading: boolean;
   later: MinimapProps["later"];
@@ -145,6 +147,7 @@ export function drawTranscriptShell({
   canLoadNewer,
   canLoadOlder,
   footRoom,
+  openHeld,
   loading,
   later,
   promptCount,
@@ -199,6 +202,8 @@ export function drawTranscriptShell({
             data-live-line={liveLineMounted || undefined}
             // A read-only transcript's right-clicks are reported to no host (conversation/messageMenu.ts).
             data-read-only-transcript={readOnly ? "" : undefined}
+            // A short cut chat waiting out of sight for the older fill read (transcript/openHold.ts).
+            data-open-hold={openHeld || undefined}
             // Its place comes back after a web update's reload (reportAnchor, pages/shared/webSwap.ts).
             {...(onAnchor ? { [WEB_SWAP_KEPT_SCROLL]: "kept" } : {})}
             aria-label={t("transcript.label")}
@@ -334,6 +339,11 @@ export function drawTranscriptShell({
               </div>
             </TranscriptContext>
           </div>
+          {openHeld && (
+            <output className="acpmux-transcript-loading" aria-label={t("transcript.loading")}>
+              <WaitSpinner size={20} loading />
+            </output>
+          )}
           {afterLatest && (
             <div
               className="acpmux-transcript-after-latest"
