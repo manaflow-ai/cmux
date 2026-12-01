@@ -462,8 +462,8 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
     (
         "machine broker-forward",
         &[(
-            "Reach build-box's lane-gh broker over the carrier for lane-gh here",
-            "acpmux machine broker-forward build-box --socket ~/.cache/lane-gh/carrier.sock",
+            "Reach huge-blue's lane-gh broker over the carrier for lane-gh here",
+            "acpmux machine broker-forward huge-blue --socket ~/.cache/lane-gh/carrier.sock",
         )],
     ),
     (

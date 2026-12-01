@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_server)]
 //! ACP's `session/list` on a daemon that mirrors a fleet: one daemon's list was 5241 rows with
 //! tools, 17 MB (2026-10-30), over the 15 MiB message limit, so the whole list came back as
 //! `message.too_large`. A list too large for one message goes in pages (ACP's `cursor` and

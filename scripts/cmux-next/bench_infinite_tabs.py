@@ -119,14 +119,12 @@ def settled(pid: int, bundle: str, sock: str, label: str, limit_s: float, want=N
 
 
 RENDERER_RSS: dict = {}
-APP_MEM: dict = {}  # step -> (rss_mb, footprint_mb) of the app (Chromium's browser process) at the same read
 
 
 def renderer_footprints(pid: int, bundle: str, step: str = "") -> list[float]:
     """Every Chromium renderer's footprint now (MB), largest first: no window, one read per process. Its resident
-    sizes at the same read go to RENDERER_RSS[step], the app's to APP_MEM[step]."""
+    sizes at the same read go to RENDERER_RSS[step]."""
     rows = bm.sample(pid, bundle, "chat-heap", 0)["processes"]
-    APP_MEM[step] = next(((r["rss_mb"], r["footprint_mb"]) for r in rows if r["kind"] == "app"), None)
     RENDERER_RSS[step] = sorted((r["rss_mb"] for r in rows if r["kind"] == "cef-renderer"), reverse=True)
     return sorted((r["footprint_mb"] for r in rows if r["kind"] == "cef-renderer"), reverse=True)
 
@@ -242,10 +240,6 @@ def chat_heap(app: bm.App, pid: int, bundle: str, label: str, away: str | None =
           + " ".join(f"{step}={json.dumps(values[:4])}" for step, values in steps.items()), flush=True)
     print(f"INFTABS-CHATHEAP label={label} renderer_rss_mb "
           + " ".join(f"{step}={json.dumps(RENDERER_RSS.get(step, [])[:4])}" for step in steps), flush=True)
-    # The app is Chromium's browser process: its PartitionAlloc (vmmap tag 253) is most of its growth at 500 tabs,
-    # much of it freed but resident; this says whether the critical purge gives it back.
-    print(f"INFTABS-CHATHEAP label={label} app_rss_footprint_mb "
-          + " ".join(f"{step}={json.dumps(APP_MEM.get(step))}" for step in steps), flush=True)
     return out
 
 

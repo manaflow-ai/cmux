@@ -17,9 +17,9 @@
 // {action: "place", x?, y?, size?}` (`close` hides, `show` restores). Until the host agrees the page
 // shows the move at once (`moveComputerUsePreview`); a host sending no place keeps the page's.
 //
-// Moving, full size and the chip are on by default (`setComputerUsePreviewControls`); when
-// explicitly turned off (tests/gallery), the card stays top right: a click enlarges it, close hides
-// it for the session, and a daemon place or hidden is ignored.
+// Moving, full size and the chip are behind Settings > Advanced > Labs > Show Preview Features
+// (`labs.previewFeatures`, off by default; `setComputerUsePreviewControls`). Off, the card stays top
+// right: a click enlarges it, close hides it for the session, and a daemon place or hidden is ignored.
 //
 // The agent's cursor and the person's pointer arrive as telepointers: window fractions with a visible
 // flag and age, metadata beside the frame, never drawn into it. Ported from Petal's telepointers
@@ -134,8 +134,8 @@ const sameTelepointers = (a?: ComputerUsePreviewTelepointers, b?: ComputerUsePre
 
 // One card per pane view (paneViewStore.ts); the page is the null view.
 const cards = viewStore<ComputerUsePreview | null>(null);
-/// Moving, full size and chip; on by default so the person can drag the preview anywhere in the pane.
-let controls = true;
+/// Moving, full size and chip (Labs > Show Preview Features); off, top right only.
+let controls = false;
 /// The session closed in a view: hidden at once, before the host's push.
 const closedBy = viewStore<string | undefined>(undefined);
 /// The person's moves the host has not echoed, by view and session: drawn in that view until its push agrees.

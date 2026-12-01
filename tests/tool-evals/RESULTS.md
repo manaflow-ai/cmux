@@ -62,7 +62,7 @@ answer; a tab where a terminal is needed; `.catch` on calls; function-shaped scr
 record where its id goes; and these sheet lines: "next to X" means a new tab in X's pane,
 `pane_neighbor_get` / `terminal_process_get`, and a terminal tab that stays open.
 
-Not run in this round: GPT 6 Astra. The account gateway paused gpt-6-astra admission
+Not run in this round: GPT 6 Astra. The subrouter paused gpt-6-astra admission
 (`admission_paused`) for the whole round.
 
 ## Rounds 3 to 8 (2026-10-30): GPT 6 Astra, and a shell that meets the build under test

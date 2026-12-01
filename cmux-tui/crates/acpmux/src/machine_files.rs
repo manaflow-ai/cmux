@@ -134,6 +134,6 @@ pub(crate) async fn run_from(params: &Value) -> Result<Value, RpcError> {
     .await
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "machine_files_tests.rs"]
 mod tests;

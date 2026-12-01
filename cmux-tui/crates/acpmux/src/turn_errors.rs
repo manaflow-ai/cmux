@@ -304,6 +304,6 @@ pub fn route_refused_text() -> String {
     )
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "turn_errors_tests.rs"]
 mod tests;

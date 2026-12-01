@@ -241,6 +241,6 @@ pub async fn sign_out(cli: &Cli, agent: Agent) -> Result<SignedOut, LoginError> 
     Ok(SignedOut { provider: agent.name(), signed_in: false, cli_logout: logout, removed })
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "machine_sign_out_tests.rs"]
 mod tests;

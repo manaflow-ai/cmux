@@ -340,6 +340,6 @@ pub(super) fn check(
     if found.is_empty() { Ok(()) } else { Err(refused(&found)) }
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "github_write_leaks_tests.rs"]
 mod tests;

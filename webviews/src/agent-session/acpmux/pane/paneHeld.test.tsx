@@ -6,8 +6,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { act, memo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { importWithDom } from "../../../../test/support/importWithDom";
-const { usePaneHeld } = await importWithDom(() => import("./paneHeld"));
+import { usePaneHeld } from "./paneHeld";
 import { teardownDom } from "../../../../test/support/domTeardown";
 
 const scope = globalThis as Record<string, unknown>;

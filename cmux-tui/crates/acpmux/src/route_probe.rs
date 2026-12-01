@@ -238,6 +238,6 @@ pub fn auto_probe_allowed(route: &str) -> bool {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "route_probe_tests.rs"]
 mod tests;

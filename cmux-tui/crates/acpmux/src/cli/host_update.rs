@@ -1469,6 +1469,6 @@ pub(crate) async fn update(
     Ok(())
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "host_update_tests.rs"]
 mod tests;

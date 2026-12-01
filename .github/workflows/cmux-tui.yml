@@ -510,15 +510,10 @@ jobs:
         working-directory: cmux-tui
         run: |
           # A crate whose tests/ files are modules of one `it` binary (tests/it/main.rs, #56677) reaches
-          # them through a generated list cargo fmt cannot follow, so they are named to rustfmt. They
-          # go to rustfmt on their own, as edition 2024: appended to `cargo fmt`, they were parsed
-          # with every package's edition, and the 2021 packages refused their let chains.
+          # them through a generated list cargo fmt cannot follow, so they are named to rustfmt.
           fmt_tests=()
           for it_main in crates/*/tests/it/main.rs; do [[ -f "$it_main" ]] && fmt_tests+=("${it_main%/it/main.rs}"/*.rs); done
-          formatted=true
-          cargo fmt --check || formatted=false
-          if (( ${#fmt_tests[@]} )); then rustfmt --edition 2024 --check "${fmt_tests[@]}" || formatted=false; fi
-          if [[ "$formatted" != true ]]; then
+          if ! cargo fmt --check ${fmt_tests[@]+-- "${fmt_tests[@]}"}; then
             echo "unformatted=true" >> "$GITHUB_OUTPUT"
             echo "::warning title=cmux-tui rustfmt::cmux-tui is not rustfmt-clean; run cargo fmt in cmux-tui"
             [[ "$CMUX_NEXT_STYLE_GUARDS" == warn ]] || exit 1
@@ -530,8 +525,7 @@ jobs:
         run: |
           fmt_tests=()
           for it_main in crates/*/tests/it/main.rs; do [[ -f "$it_main" ]] && fmt_tests+=("${it_main%/it/main.rs}"/*.rs); done
-          cargo fmt
-          if (( ${#fmt_tests[@]} )); then rustfmt --edition 2024 "${fmt_tests[@]}"; fi
+          cargo fmt ${fmt_tests[@]+-- "${fmt_tests[@]}"}
           git diff --binary -- . > "$RUNNER_TEMP/rustfmt.patch"
           # The later lint and test steps check the commit as pushed, not the reformatted tree.
           git checkout -- .
@@ -1729,14 +1723,6 @@ jobs:
           # cmux-cas (acpmux's content store) on its own, tests included:
           # its Unix inode/block reads stay behind cfg(unix).
           cargo check --locked --target x86_64-pc-windows-gnu -p cmux-cas --all-targets
-          # Screen Sharing's Open Terminal and Run Command on a Windows PC (Leo, 2026-11-29: "mac
-          # or linux or windows"): the hub carrier's session circuit reaches only this user's own
-          # daemon socket, its gate refuses without the person's consent, and an admitted circuit
-          # opens a workspace whose PowerShell runs the command (ConPTY) and prints its output.
-          cargo test --locked --target x86_64-pc-windows-gnu -p acpmux --features hub-carrier \
-            --lib -- --test-threads=1 session_service::tests:: hub_carrier_session_windows::
-          cargo test --locked --target x86_64-pc-windows-gnu -p acpmux --features hub-carrier \
-            --test windows_session_circuit -- --test-threads=1 --nocapture
           # acpmux on Windows through its CLI and socket: daemon run, status,
           # the start lock, the saved token, shutdown.
           cargo test --locked --target x86_64-pc-windows-gnu -p acpmux \

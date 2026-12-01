@@ -86,6 +86,6 @@ pub fn scrub() -> Result<Scrubbed, String> {
     scrub_paths(&paths)
 }
 
-#[cfg(all(test, acpmux_tests_rest, unix))]
+#[cfg(all(test, unix))]
 #[path = "work_vm_login_tests.rs"]
 mod tests;

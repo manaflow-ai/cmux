@@ -321,18 +321,14 @@ export function ComposerStatusDot({
     machineAtRest === "on" && arm !== "strip"
       ? facts.find((fact) => fact.kind === "machine" && fact.atRest && fact.text)?.text
       : undefined;
-  // A link that is up is no news: alone it shows no dot and the card no "Connected to <machine>" row
-  // (Leo, 2026-11-30, on that card: "anyways this is weird to show"). It still tints a dot something else shows.
-  const shows = worst !== undefined || factsOn || restingMachine !== undefined;
+  const shows = worst !== undefined || connectedTo !== undefined || factsOn || restingMachine !== undefined;
   const tone = worst ?? (connectedTo !== undefined ? "connected" : "resting");
   const first = visible.find(lightsDot) ?? visible[0];
   const firstWords = first ? itemWords(first, t, lang) : undefined;
   const label = firstWords ?? t("composerStatus.details");
   const problem = visible.find((item) => item.level === "problem");
   const announce = problem ? itemWords(problem, t, lang) : undefined;
-  // The machine's name at rest (an opt-in switch) opens a card that names the link; nothing else does.
-  const linkRow = visible.length === 0 && connectedTo !== undefined && restingMachine !== undefined;
-  const statusRows = visible.length > 0 || linkRow;
+  const statusRows = visible.length > 0 || connectedTo !== undefined;
   const sessionRows = factsOn ? facts.flatMap((fact) => (factValue(fact, turn ? now : clock, lang) ? [fact] : [])) : [];
 
   // With nothing left to say, the card goes.
@@ -506,7 +502,7 @@ export function ComposerStatusDot({
           ) : null}
           {statusRows ? (
             <ul className="acpmux-status-list">
-              {linkRow ? (
+              {visible.length === 0 && connectedTo !== undefined ? (
                 <li className="acpmux-status-row" data-tone="connected">
                   <span className="acpmux-status-row-dot" aria-hidden="true" />
                   <span className="acpmux-status-row-words">

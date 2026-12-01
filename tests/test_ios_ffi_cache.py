@@ -131,23 +131,6 @@ class FFICacheTest(FFIRepoCase):
         self.assertEqual((self.checkout / SWIFT).read_text(), "// generated built\n")
         self.assertTrue((entry / "used").exists())
 
-    def test_a_simulator_only_build_is_never_stored(self):
-        # build-xcframework.sh --simulator-only (the ios fast verdict's Mac fallback) builds one slice under the same
-        # input key as the full framework; stored, a worker, the fleet store or the R2 seed would hand it to a reader
-        # that needs the device slice too.
-        key = self.key()
-        self.build()
-        write(self.checkout / XCF / "simulator-only", "ios-arm64-simulator only\n")
-        p = self.probe_and_store()
-        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-        self.assertIn("not stored, a simulator-only build", p.stdout)
-        self.assertFalse((self.cache / "ios-ffi" / key).exists())
-        # The full build of the same inputs is stored as before.
-        (self.checkout / XCF / "simulator-only").unlink()
-        p = self.probe_and_store()
-        self.assertIn("stored", p.stdout, p.stdout + p.stderr)
-        self.assertTrue((self.cache / "ios-ffi" / key / "manifest.json").is_file())
-
     def test_key_follows_inputs_and_toolchain_only(self):
         key = self.key()
         write(self.checkout / "cmux-tui/crates/unrelated/src/lib.rs", "pub fn u2() {}\n")

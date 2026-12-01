@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_server)]
 //! `_acpmux/attach {hold:true}` keeps a chat attached without reading its log.
 
 use crate::config::{Config, StoreMode};

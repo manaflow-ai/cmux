@@ -1468,39 +1468,6 @@ class CloudMachineRolloutStep(unittest.TestCase):
         # Any ring failing starts both at their first share.
         self.assertEqual(first("internal", self.rings(customer=(1, 1))), 1)
 
-    def test_with_the_internal_ring_ours_start_first_and_customers_wait_for_each_build(self):
-        """Internal-first on every build: a one-ring file (the ring was off) seeds the internal share at its first
-        share, never its 100%; customers start each new build at 0, whatever share the previous build reached."""
-        new = "e" * 40
-        def first(ring, first, inventory, internal_ring=False, commit=new):
-            argv = ["cmux-machine-channel.py", "first-pct", "--first", str(first), "--commit", commit, "--ring", ring,
-                    "--keys", str(self.repo / KEYS_PATH), "--current", str(self.current())]
-            argv += ["--internal-ring"] if internal_ring else []
-            inv = self.tmp / f"wait-inv-{len(list(self.tmp.iterdir()))}.json"
-            inv.write_text(json.dumps(inventory))
-            argv += ["--inventory", str(inv)]
-            with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
-                self.assertEqual(channel.main(argv), 0)
-            return int(out.getvalue()), err.getvalue()
-        # The ring turned on over a one-ring file at every machine.
-        self.assert_ok(self.point(self.build(pct=100)))
-        pct, err = first("internal", 10, self.ok())
-        self.assertEqual(pct, 10)
-        self.assertIn("has no internal ring", err)
-        self.assertEqual(first("customer", 0, self.ok(), internal_ring=True)[0], 0)
-        # Without the internal ring the customer share still inherits, as before.
-        self.assertEqual(first("customer", 0, self.ok())[0], 100)
-        # A build fully rolled out in both rings: ours inherit 100, customers still start the next build at 0.
-        self.assert_ok(self.point(self.ring_build(100, 100, commit="d" * 40, committed_at=COMMITTED_AT + 60,
-                                                  key="2" * 64), run_id="60"))
-        inventory = self.rings(customer=(3, 0)) | {"commit": "d" * 40}
-        self.assertEqual(first("internal", 10, inventory)[0], 100)
-        pct, err = first("customer", 0, inventory, internal_ring=True)
-        self.assertEqual(pct, 0)
-        self.assertIn("customers wait", err)
-        # The same commit (point-linux adding aarch64) keeps its own share in either ring.
-        self.assertEqual(first("customer", 0, inventory, internal_ring=True, commit="d" * 40)[0], 100)
-
     def test_the_stepper_and_first_share_stay_off_unless_the_variable_is_set(self):
         """Never flipped on here: the scheduled job and both first-share points run only with
         vars.CLOUD_MACHINE_FIRST_PCT set, and the inventory stub writes no file without its URL."""

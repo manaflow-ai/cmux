@@ -1267,6 +1267,6 @@ pub fn state_label(peer: &Value, now: u64) -> String {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "peer_link_tests.rs"]
 mod tests;

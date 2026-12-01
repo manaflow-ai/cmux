@@ -8,15 +8,6 @@ use std::path::PathBuf;
 #[allow(clippy::large_enum_variant)]
 #[derive(Subcommand)]
 pub enum HarnessCmd {
-    /// Prints `team` when a session of harness ID here takes the team's model route (a machine
-    /// joined to the cmux hub, or a cmux Cloud machine, whose choice for it is `team`), else
-    /// `own`. `acpmux machine agents`' probe reads it, so a host signed in only through that
-    /// route reads as usable rather than signed out.
-    #[command(hide = true)]
-    Route {
-        /// claude or codex.
-        id: String,
-    },
     /// Install a coding agent's CLI through its vendor's own installer (claude: Claude Code's
     /// official installer; codex: the pinned official Codex release), then reload the daemon.
     /// Runs only when asked; with --json each step is a JSON line, the last one the result.

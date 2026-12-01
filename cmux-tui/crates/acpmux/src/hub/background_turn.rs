@@ -470,6 +470,6 @@ impl Drop for AdoptedTurn<'_> {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "background_turn_tests.rs"]
 mod tests;

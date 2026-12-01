@@ -370,9 +370,6 @@ pub enum GroupBy {
 pub struct Grouping {
     #[serde(default)]
     pub by: GroupBy,
-    /// `sidebar.folderlessUngrouped`: Group by Folder draws the "no folder" rows with no header.
-    #[serde(default)]
-    pub folderless_ungrouped: bool,
     #[serde(default)]
     pub by_status: bool,
     #[serde(default)]
@@ -799,8 +796,6 @@ pub struct MakeRequest {
 #[serde(tag = "rule", rename_all = "snake_case")]
 pub enum Request {
     Make(Box<MakeRequest>),
-    /// `make`, with its rows as numbers that name the request's places (`sidebar_layout_pack`).
-    MakePacked(Box<MakeRequest>),
 }
 
 /// The answer to one [`Request`].
@@ -808,26 +803,12 @@ pub enum Request {
 #[serde(untagged)]
 pub enum Reply {
     Make(Box<Layout>),
-    Packed(Box<crate::sidebar_layout_pack::Packed>),
-    Refused(Refusal),
-}
-
-/// A rule's refusal: the reply would name something the request does not hold.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Refusal {
-    pub refused: String,
 }
 
 /// The op's answer.
 pub fn respond(request: &Request) -> Reply {
     match request {
         Request::Make(r) => Reply::Make(Box::new(make(&r.sections, &r.metrics, &r.options))),
-        Request::MakePacked(r) => match crate::sidebar_layout_pack::make_packed(r) {
-            Some(packed) => Reply::Packed(Box::new(packed)),
-            None => Reply::Refused(Refusal {
-                refused: "a row names an id the request does not hold".to_owned(),
-            }),
-        },
     }
 }
 
@@ -2214,9 +2195,7 @@ pub fn make(sections: &[Section], base: &Metrics, o: &Options) -> Layout {
                 sid.clone(),
             );
             header.child_count = indices.len();
-            if !(folder.is_empty() && o.grouping.folderless_ungrouped) {
-                b.push(header);
-            }
+            b.push(header);
             if o.settled.is_empty() && o.automatic.is_empty() {
                 for index in indices {
                     if let Some(entry) = nodes.get(index) {

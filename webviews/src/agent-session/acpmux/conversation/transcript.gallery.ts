@@ -1969,17 +1969,49 @@ export default agentPaneEntry({
         );
       },
     },
-    "fork-cloud-chat": {
-      note: "Play: a Cloud chat's footer offers the same Fork as any chat, and no separate Cloud-only action.",
+    "try-another-approach-cloud": {
+      note: "Cloud's latest completed turn offers Try another approach. It snapshots the machine now, copies the transcript through that turn, and opens one sibling labelled with its parent; the parent stays selected.",
+      // This action is host-owned; keep the preview transport so the fixture's transcript remains
+      // the selected parent's latest turn while the native call is recorded by the gallery bridge.
       ready: { cloudMachineID: "vm_gallery_cloud" },
+      native: {
+        "chat.tryAnotherApproach": {
+          childId: "child-gallery",
+          parentLabel: "Try another approach · Add retries to the fetch helper",
+        },
+      },
       snapshot: forkTurns(undefined),
       play: async (ctx) => {
+        const page = ctx.document.defaultView as unknown as { cmuxGalleryLog: GalleryCall[] };
         await ctx.focus({ selector: "[contenteditable='true']" });
         await ctx.waitFor(
-          () => ctx.document.querySelectorAll('.cv-turn-actions button[aria-label="Fork from here"]').length === 1,
+          () =>
+            ctx.document.querySelectorAll('.cv-turn-actions button[aria-label="Try another approach"]').length === 1,
         );
-        if (ctx.document.querySelector('.cv-turn-actions button[aria-label="Try another approach"]'))
-          throw new Error("a Cloud-only fork action is still drawn");
+        const buttons = ctx.document.querySelectorAll<HTMLButtonElement>(
+          '.cv-turn-actions button[aria-label="Try another approach"]',
+        );
+        buttons[0]!.click();
+        await ctx.waitFor(() =>
+          page.cmuxGalleryLog.some(
+            ({ method, params }) => method === "chat.tryAnotherApproach" && params?.throughSeq === 6,
+          ),
+        );
+        // The button says it is working until the snapshot call answers, then offers itself again.
+        await ctx.waitFor(() => ctx.document.querySelector('.cv-turn-try-another[data-try-state="idle"]'));
+        if (ctx.document.querySelectorAll('.cv-turn-actions button[aria-label="Try another approach"]').length !== 1)
+          throw new Error("parent action changed");
+      },
+    },
+    "try-another-approach-child": {
+      note: "Sibling chat opened by Try another approach, with the parent label visible in its title.",
+      ready: { cloudMachineID: "vm_gallery_cloud" },
+      snapshot: forkTurns(undefined, "Try another approach · Add retries to the fetch helper"),
+      play: async (ctx) => {
+        await ctx.focus({ selector: "[contenteditable='true']" });
+        await ctx.waitFor(() =>
+          ctx.document.querySelector('[aria-label="Try another approach · Add retries to the fetch helper"]'),
+        );
       },
     },
     "mark-unread-menu": {

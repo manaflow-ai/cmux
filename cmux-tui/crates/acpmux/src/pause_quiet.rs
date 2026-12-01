@@ -46,8 +46,6 @@ struct State {
 }
 
 fn state() -> &'static State {
-    // test-hook-allow: holds no hook; the daemon's registry of hub clients (QuietClient) a VM pause
-    // quiets, each registered by its own HttpHub and dropped with it (Weak)
     static STATE: OnceLock<State> = OnceLock::new();
     STATE.get_or_init(|| State {
         quiet: watch::channel(false).0,
@@ -150,7 +148,7 @@ fn watch_resume() {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

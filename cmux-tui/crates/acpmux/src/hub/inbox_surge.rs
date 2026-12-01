@@ -340,6 +340,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "inbox_surge_tests.rs"]
 mod tests;

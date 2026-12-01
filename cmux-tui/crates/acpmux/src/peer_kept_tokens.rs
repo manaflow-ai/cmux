@@ -206,6 +206,6 @@ impl KeptTokens {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "peer_kept_tokens_tests.rs"]
 mod tests;

@@ -1181,14 +1181,14 @@ fn open_saved(path: &Path) -> Option<(Arc<map::Map>, Meta, usize)> {
 #[doc(hidden)]
 pub static SAVE_CHECKED: std::sync::OnceLock<fn(bool)> = std::sync::OnceLock::new();
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "text_tests.rs"]
 mod tests;
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "text_scale_bench_tests.rs"]
 mod text_scale_bench;
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "follow_tests.rs"]
 mod follow_tests;

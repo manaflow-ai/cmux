@@ -1628,9 +1628,6 @@ class PresenceConditionTests(unittest.TestCase):
                         'needs.decide.outputs.track': 'nightly-next',
                         'vars.CI_NIGHTLY_MINI': mini,
                         'vars.CI_NIGHTLY_SIGN_RUNNER': 'glaeda-trusted-next-signing',
-                        # republish-nightly-deltas's signer route sits behind this switch (#69145); off, it takes the
-                        # one-job JIT VM (test_nightly_next_republish_off_signer.py checks that arm).
-                        'vars.NIGHTLY_NEXT_REPUBLISH_ON_SIGNER': 'on',
                     })
                     if isinstance(route, list):
                         self.assertEqual(route, ['glaeda-trusted-next-signing', 'glaeda-nightly-mini'])

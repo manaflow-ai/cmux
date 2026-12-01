@@ -116,7 +116,6 @@ fn head(mux: &str) -> Head {
     }
 }
 
-#[cfg(acpmux_tests_hub)]
 #[test]
 fn record_size_includes_its_line_terminator_without_building_a_vec() {
     let value = json!({"sessionId": "m1", "seq": 1, "msg": "🙂"});
@@ -127,7 +126,6 @@ fn record_size_includes_its_line_terminator_without_building_a_vec() {
     assert_eq!(allocations, 0, "record_bytes allocated {allocations} times");
 }
 
-#[cfg(acpmux_tests_hub)]
 #[test]
 fn names_are_lowercase_hex_so_ids_that_differ_in_case_never_share_a_file() {
     let root = Path::new("/r");
@@ -144,7 +142,6 @@ fn names_are_lowercase_hex_so_ids_that_differ_in_case_never_share_a_file() {
     assert!(path(root, &key("")).is_none());
 }
 
-#[cfg(acpmux_tests_hub)]
 #[test]
 fn a_copy_reads_back_whole_or_not_at_all() {
     let dir = cmux_unix_socket::short_test_dir("acpmux-psd");
@@ -176,7 +173,6 @@ fn a_copy_reads_back_whole_or_not_at_all() {
 
 // Symlinks are made with the Unix call; the scan's code is the same on Windows.
 #[cfg(unix)]
-#[cfg(acpmux_tests_hub)]
 #[test]
 fn a_scan_finds_copies_and_reports_everything_else_as_stray() {
     let dir = cmux_unix_socket::short_test_dir("acpmux-psd");
@@ -207,7 +203,6 @@ fn a_scan_finds_copies_and_reports_everything_else_as_stray() {
     assert!(scan(&dir.path().join("missing")).unwrap().copies.is_empty());
 }
 
-#[cfg(acpmux_tests_hub)]
 #[test]
 fn a_file_or_head_past_its_bound_is_not_written_scanned_or_read() {
     let dir = cmux_unix_socket::short_test_dir("acpmux-psd");
@@ -238,7 +233,6 @@ fn a_file_or_head_past_its_bound_is_not_written_scanned_or_read() {
     assert_eq!(seq_of(&json!({"seq": (1u64 << 53) - 1})), Some((1 << 53) - 1));
 }
 
-#[cfg(acpmux_tests_hub)]
 #[test]
 fn a_head_reads_only_within_the_bound_the_writer_holds_it_to() {
     let dir = cmux_unix_socket::short_test_dir("acpmux-psd");

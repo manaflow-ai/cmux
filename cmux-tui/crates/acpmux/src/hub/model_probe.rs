@@ -731,6 +731,6 @@ pub(super) fn asker(wait: bool) -> crate::background_cli::Asker {
 /// (`wait_kept_list_probe`).
 pub(super) const KEPT_LIST_PROBE_DEFER: std::time::Duration = std::time::Duration::from_secs(60);
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "model_probe_tests.rs"]
 mod tests;

@@ -64,21 +64,6 @@ const openWorked: Play = async (ctx) => {
   });
 };
 
-/// One replied turn whose Worked fold knows only what `meta` gives it. With no time and no count (history
-/// paged in mid-turn) it once drew a bare chevron with an empty label (Leo, 2026-11-29: "your response
-/// here had no worked for just bare chevron"); its toggle is the themed button ("well like it just needs
-/// to be the themed interactable thing").
-function lone(meta: { durationMs?: number; toolCount?: number }, tools: boolean): AgentPaneVariant["snapshot"] {
-  const rows: AcpmuxRow[] = [
-    user("Check whether the build is green", 6),
-    ...(tools ? [activity([run("Checked the build", "gh run list --limit 3")], 5.9)] : []),
-    assistant("The build is green.", 5.5),
-    summary(5.4, { status: "completed", ...meta }),
-  ];
-  const base = chat(rows, { title: "One turn", harness: "claude" });
-  return { ...base, summary: { ...base.summary!, family: "claude" } };
-}
-
 const variant = (note: string, family: string, play?: Play): AgentPaneVariant => ({
   note,
   snapshot: snapshot(family),
@@ -97,14 +82,5 @@ export default agentPaneEntry({
     codex: variant("Austin's five wakes in a Codex chat: one Worked for 3m 22s under the reply.", "codex"),
     claude: variant("The same wakes in a Claude chat.", "claude"),
     open: variant("Opened: each wake's own Worked for and its command, all closing together.", "codex", openWorked),
-    "no-time": {
-      note: 'A replied turn with no time and no count: "Worked ›" on the themed toggle.',
-      snapshot: lone({}, false),
-    },
-    "time-only": { note: 'Time alone: "Worked for 12s ›".', snapshot: lone({ durationMs: 12_000 }, false) },
-    "time-tools": {
-      note: "Time and a command: the fold opens to it.",
-      snapshot: lone({ durationMs: 12_000, toolCount: 1 }, true),
-    },
   },
 });

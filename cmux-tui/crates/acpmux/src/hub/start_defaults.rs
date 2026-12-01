@@ -523,7 +523,7 @@ pub(super) fn offers(reported: &[String], curated: &[String], model: &str) -> bo
     reported.iter().any(|r| names(r, model))
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 mod pending_effort_tests {
     use super::*;
 

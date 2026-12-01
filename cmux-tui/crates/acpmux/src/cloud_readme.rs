@@ -82,6 +82,6 @@ pub fn ensure(home: &Path) -> std::io::Result<bool> {
     Ok(true)
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "cloud_readme_tests.rs"]
 mod tests;

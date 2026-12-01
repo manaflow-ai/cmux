@@ -179,6 +179,6 @@ impl OwnerSignIn for AppSignIn {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "sign_in_tests.rs"]
 mod tests;

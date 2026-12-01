@@ -18,17 +18,12 @@ import OSLog
 /// no chat yet (a New Tab page or a parked spare): Leo's opens are `seen=true` with a session. The
 /// first NIGHTLY read (air-blue, 2026-11-29) had 10 of its 11 lines from such pages, its one
 /// `not loaded` among them, so a count over every line said nothing about the chats he opened.
-/// `launch_ms` is how long after the app's process started the open began (`unknown` when the
-/// kernel would not say): the 11-30 read had every open cold and painted in 6.4 s, all within
-/// moments, so a relaunch's restored tabs and the chats he opens later are told apart by it.
 public struct AgentPaneOpenTiming: Sendable {
     public static let notLoadedAfter: Duration = .seconds(10)
     static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "chat-open")
 
     public let started: ContinuousClock.Instant
     public let kind: Kind
-    /// Milliseconds from the app process's start to this open's start; nil when unread.
-    public let launchMs: Int?
     public private(set) var reportedNotLoaded = false
 
     public enum Kind: String, Sendable {
@@ -40,29 +35,10 @@ public struct AgentPaneOpenTiming: Sendable {
         case spare
     }
 
-    /// An open now, its launch time read from the process start. (A public default argument can't call
-    /// `msSinceProcessStart`: it reads Foundation and the process table, which this module imports internally.)
     public init(kind: Kind, started: ContinuousClock.Instant = .now) {
-        self.init(kind: kind, started: started, launchMs: Self.msSinceProcessStart())
-    }
-
-    public init(kind: Kind, started: ContinuousClock.Instant = .now, launchMs: Int?) {
         self.kind = kind
         self.started = started
-        self.launchMs = launchMs
     }
-
-    /// Milliseconds since this process started (`kinfo_proc.p_starttime`, one sysctl per open), by the
-    /// wall clock; nil when the start is unread.
-    static func msSinceProcessStart(now: Date = Date(),
-                                    startUs: UInt64? = EventSourceProcesses.startTime(getpid())) -> Int? {
-        guard let startUs else { return nil }
-        let nowUs = now.timeIntervalSince1970 * 1_000_000
-        guard nowUs >= Double(startUs) else { return 0 }
-        return Int((nowUs - Double(startUs)) / 1000)
-    }
-
-    private var launchField: String { launchMs.map(String.init) ?? "unknown" }
 
     public func elapsedMs(at now: ContinuousClock.Instant = .now) -> Int {
         let d = now - started
@@ -78,16 +54,14 @@ public struct AgentPaneOpenTiming: Sendable {
     public func paintedLine(ms: Int, waits: AgentPaneOpenWaits, keptTail: Bool, engine: String, session: String?,
                            seen: Bool) -> String {
         "chat-open painted ms=\(ms) kind=\(kind.rawValue) steps=\(waits.steps.map(\.rawValue).joined(separator: ",")) "
-            + "kept_tail=\(keptTail) late=\(reportedNotLoaded) engine=\(engine) session=\(session ?? "none") seen=\(seen) "
-            + "launch_ms=\(launchField)"
+            + "kept_tail=\(keptTail) late=\(reportedNotLoaded) engine=\(engine) session=\(session ?? "none") seen=\(seen)"
     }
 
     /// The 10 s line's text (tested).
     public func notLoadedLine(waits: AgentPaneOpenWaits, handshake: Bool, documentDrew: Bool?, engine: String, session: String?,
                               seen: Bool) -> String {
         "chat-open not loaded in 10s kind=\(kind.rawValue) last_step=\(Self.lastStep(waits)) handshake=\(handshake) "
-            + "document_drew=\(documentDrew.map(String.init) ?? "unknown") engine=\(engine) session=\(session ?? "none") seen=\(seen) "
-            + "launch_ms=\(launchField)"
+            + "document_drew=\(documentDrew.map(String.init) ?? "unknown") engine=\(engine) session=\(session ?? "none") seen=\(seen)"
     }
 
     mutating func markReportedNotLoaded() { reportedNotLoaded = true }

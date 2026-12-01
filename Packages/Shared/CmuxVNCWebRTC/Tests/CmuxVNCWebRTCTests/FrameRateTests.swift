@@ -45,22 +45,23 @@ struct FrameRateTests {
 
     /// The viewer reports its display's rate on the input channel; the host
     /// reads it (and ignores anything that is not a sane rate).
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_RD_SCREEN_DYLIB"] != nil)) func theViewerReportsItsDisplayRate() throws {
+    @Test func theViewerReportsItsDisplayRate() throws {
         let input = ScreenStreamViewer.frameRateInput(120)
         let json = try #require(String(data: JSONEncoder().encode(input), encoding: .utf8))
         let decoded = try JSONDecoder().decode(ScreenInput.self, from: Data(json.utf8))
-        #expect(StreamRules.reading(decoded)?.reportedFrameRate == 120)
-        #expect(StreamRules.reading(ScreenInput(t: "fps", i: 0))?.reportedFrameRate == nil)
-        #expect(StreamRules.reading(ScreenInput(t: "fps"))?.reportedFrameRate == nil)
-        #expect(StreamRules.reading(ScreenInput(t: "fps", i: 100_000))?.reportedFrameRate == nil)
-        #expect(StreamRules.reading(ScreenInput(t: "display", i: 120))?.reportedFrameRate == nil)
+        #expect(ScreenStreamHost.reportedFrameRate(decoded) == 120)
+        #expect(ScreenStreamHost.reportedFrameRate(ScreenInput(t: "fps", i: 0)) == nil)
+        #expect(ScreenStreamHost.reportedFrameRate(ScreenInput(t: "fps")) == nil)
+        #expect(ScreenStreamHost.reportedFrameRate(ScreenInput(t: "fps", i: 100_000)) == nil)
+        #expect(ScreenStreamHost.reportedFrameRate(ScreenInput(t: "display", i: 120)) == nil)
     }
 
     /// The report is never input to the Mac: a view-only host's input path
     /// passes none of it to the source (the session reads it before that path).
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_RD_SCREEN_DYLIB"] != nil)) func aViewOnlyHostPassesNoReportAsInput() {
+    @Test func aViewOnlyHostPassesNoReportAsInput() {
         let backend = RecordingBackend()
-        StreamRules.deliver(ScreenStreamViewer.frameRateInput(120), to: backend, viewOnly: true)
+        let host = ScreenStreamHost(name: "Studio", viewOnly: true, backend: { backend }, log: { _ in })
+        host.deliver(ScreenStreamViewer.frameRateInput(120), to: backend)
         #expect(backend.handled.isEmpty, "a view-only host passes no unknown message to the Mac")
         #expect(backend.selected.isEmpty)
     }

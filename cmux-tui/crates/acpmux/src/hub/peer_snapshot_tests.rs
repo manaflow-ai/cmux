@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_hub)]
 //! `peer_snapshot.rs`: the store's bounds, a full disk, refused removals, a restart, and a
 //! directory that does not read; then which copy may grow: generations, joins, links, lags;
 //! purges, removed peers and the queue's losses; the hub's taps (the files: `disk_tests.rs`). The tests drive the store's thread body directly; `keep` puts a
