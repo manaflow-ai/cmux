@@ -529,6 +529,9 @@ elif args[:2] == ["api", "rate_limit"]:
     emit({"resources": {"core": {"remaining": remaining, "reset": int(time.time()) + reset_in}}})
 elif args[0] == "api":
     endpoint = next(a for a in args if a.startswith("repos/"))
+    if not os.environ.get("GH_TOKEN"):
+        print("gh: To use GitHub CLI in a GitHub Actions workflow, set the GH_TOKEN environment variable.",
+              file=sys.stderr); sys.exit(4)
     if "PATCH" in args and "/pulls/" in endpoint:
         # The re-pin's title and body edit (REST, not `gh pr edit`: run 44655157417).
         state.setdefault("edits", []).append(endpoint.rsplit("/", 1)[1])
@@ -660,7 +663,7 @@ class RePinPublication(unittest.TestCase):
                   unpinned_age_min=None, staged_on=None, base_checks=(), base_checks_read="ok", checks_read="ok",
                   rate_limits=(), wait_bound=None, pr_read="ok", fleet_verdict=None, fast_tier_verdict=None, head_runs=(),
                   head_runs_read="ok", mergeable=None, behind=0, input_walk_hangs=False, env_extra=None, core_limit=None,
-                  pr_labels=()):
+                  pr_labels=(), pr_token="pr-token"):
         step = pin_step(yaml.safe_load(workflow.read_text())["jobs"]["repin"])
         with tempfile.TemporaryDirectory() as temp:
             work = Path(temp)
@@ -749,6 +752,8 @@ class RePinPublication(unittest.TestCase):
                        GITHUB_RUN_ID=RUN_ID, GITHUB_RUN_ATTEMPT="2", GITHUB_SERVER_URL="https://github.com",
                        RUNNER_TEMP=temp, **({} if wait_bound is None else {"REPIN_RATE_LIMIT_WAIT_S": str(wait_bound)}),
                        **(env_extra or {}))
+            if pr_token is None:
+                env.pop("GH_TOKEN")
             result = subprocess.run(["bash", "-e", "-c", step["run"]], cwd=work,
                                     # 10 s timed out twice on a loaded PR-CI runner (8 cargo jobs beside it).
                                     env=env, capture_output=True, text=True, timeout=60)
@@ -1135,6 +1140,23 @@ class RePinPublication(unittest.TestCase):
                 self.assertEqual(state["refs"], {"app-ffi-repin": "c" * 40})
                 self.assertEqual(state["writes"], 0)
 
+    def test_the_hold_holds_without_the_pull_request_token(self):
+        # #39645 F1: the hold read the open PR with the pull-request token, so a
+        # failed mint of that token turned the hold off and every publish moved
+        # the head again. The hold reads with the job token.
+        result, state = self.run_repin(head_age_min=20, checks=("success",), pr_token=None)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("kept #1 at cccccccccccc", result.stdout)
+        self.assertEqual(state["published"], [])
+        self.assertEqual(state["writes"], 0)
+
+    def test_a_missing_pull_request_token_fails_loud_after_the_push(self):
+        result, state = self.run_repin(pr_token=None)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("::error title=Open the re-pin pull request::", result.stderr)
+        self.assertEqual(state["refs"]["app-ffi-repin"], "b" * 40)
+        self.assertNotIn("verified open", result.stdout)
+
     def test_a_head_past_the_hold_or_with_a_failed_check_is_moved(self):
         cases = {
             "past the hold": {"head_age_min": 95},
@@ -1191,7 +1213,7 @@ class RePinPublication(unittest.TestCase):
         self.assertNotIn("needs", job)
         self.assertEqual(workflow_jobs.resolve(job).environment, {"name": "ffi-release"})
         self.assertEqual(job["concurrency"], {"group": "app-ffi-repin-v2", "cancel-in-progress": False})
-        self.assertEqual(job["permissions"], {"actions": "write", "contents": "read", "checks": "read", "statuses": "read"})
+        self.assertEqual(job["permissions"], {"actions": "write", "contents": "read", "pull-requests": "read", "checks": "read", "statuses": "read"})
         self.assertEqual(release["permissions"], job["permissions"])
         self.assertEqual(pin_step(job)["env"]["READ_TOKEN"], "${{ steps.bot-token.outputs.token || github.token }}")
         self.assertEqual(pin_step(release)["env"]["READ_TOKEN"], "${{ steps.bot-token.outputs.token || github.token }}")
