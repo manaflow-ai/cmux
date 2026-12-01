@@ -8,6 +8,7 @@ use super::agent_session_attach_tests::{
 };
 use super::*;
 use crate::server::AgentStartHost;
+use crate::server::agent_session_attach::MuxAgentSessionAttachExt;
 use serde_json::{Value, json};
 
 const TOKEN: &str = "sk-ant-api03-owner-key";
