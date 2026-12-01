@@ -734,7 +734,10 @@ export async function reconnectMidStream(options: ScenarioOptions): Promise<Grow
   const heldBefore = heldByPath(client);
   const growth = await measure(
     "reconnect-mid-stream",
-    options,
+    // Eight warm samples (80 ops), not three: at 30 the held log was exactly its weight per op (events +5,
+    // the reply's text +320 chars) and the 650 B/op past the band was JSC still compiling the reconnect path
+    // (FunctionCodeBlock +0.7/op, 2026-12-01), as chat-reopen's warm-up found.
+    { warm: 8, ...options },
     run,
     async () => {
       daemon.push([say(chunk), say(chunk)]);

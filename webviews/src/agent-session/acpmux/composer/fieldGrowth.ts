@@ -405,6 +405,25 @@ export function fieldGrowth(external: () => boolean): Plugin {
         if (target?.tagName === "IMG" && target.closest("[data-inline-attachment]")) shaped();
       };
       view.dom.addEventListener("load", pictured, true);
+      // Anything else a tile changes on its own render (a pasted picture's size read from its header, its
+      // thumbnail arriving) re-renders only the chip, so no TILE_SHAPE_EVENT fires and the tiles' observer
+      // saw it after layout: the frame drew the end height (70.8 -> 100 px, composer-geometry-stable).
+      // A mutation inside a tile is told in a microtask, before that frame's layout: the move starts there.
+      const retiled =
+        typeof MutationObserver === "function"
+          ? new MutationObserver((records) => {
+              for (const record of records) {
+                const at = record.target instanceof Element ? record.target : record.target.parentElement;
+                if (at?.closest("[data-inline-attachment]")) return shaped();
+              }
+            })
+          : undefined;
+      retiled?.observe(view.dom, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        attributeFilter: ["style", "class", "src"],
+      });
       return {
         update(next, previous) {
           if (!scroller) attach();
@@ -446,6 +465,7 @@ export function fieldGrowth(external: () => boolean): Plugin {
         destroy() {
           view.dom.removeEventListener(TILE_SHAPE_EVENT, shaped);
           view.dom.removeEventListener("load", pictured, true);
+          retiled?.disconnect();
           tileObserver?.disconnect();
           endEditWait();
           restObserver?.disconnect();
