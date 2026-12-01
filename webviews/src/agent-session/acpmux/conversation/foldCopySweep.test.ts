@@ -145,6 +145,7 @@ test("settleTurnFold and endTurnFold remove copies even when animation.finish() 
     moving: new Map(),
     copies: new Map([["progress-5", copy]]),
     animations: new Set([broken]),
+    moved: [],
   };
 
   settleTurnFold(host, fold, ghosts);
