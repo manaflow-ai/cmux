@@ -38,16 +38,30 @@ fn cpu_s() -> f64 {
     t(u.ru_utime) + t(u.ru_stime)
 }
 
-/// This process's thread count: /proc on Linux, `ps -M` elsewhere (macOS).
+/// This process's thread count: /proc on Linux, the kernel's task info on macOS.
 fn threads() -> usize {
     if let Ok(d) = std::fs::read_dir("/proc/self/task") {
         return d.count();
     }
-    std::process::Command::new("ps")
-        .args(["-M", "-p", &std::process::id().to_string()])
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).lines().count().saturating_sub(1))
-        .unwrap_or(0)
+    #[cfg(target_os = "macos")]
+    {
+        // SAFETY: proc_pidinfo writes at most `size` bytes into the struct it is given.
+        let mut info: libc::proc_taskinfo = unsafe { std::mem::zeroed() };
+        let size = std::mem::size_of::<libc::proc_taskinfo>() as libc::c_int;
+        let got = unsafe {
+            libc::proc_pidinfo(
+                std::process::id() as libc::c_int,
+                libc::PROC_PIDTASKINFO,
+                0,
+                (&raw mut info).cast(),
+                size,
+            )
+        };
+        if got == size {
+            return info.pti_threadnum as usize;
+        }
+    }
+    0
 }
 
 /// Every host waited on at once with `budget`; the count that came back dead.
@@ -98,11 +112,8 @@ fn main() {
     .unwrap();
     assert_eq!(line.trim(), "ready");
 
-    let rt = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(4)
-        .enable_all()
-        .build()
-        .unwrap();
+    let rt =
+        tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().build().unwrap();
     let threads_idle = threads();
     let result = rt.block_on(async {
         let sampler = tokio::spawn(async move {
