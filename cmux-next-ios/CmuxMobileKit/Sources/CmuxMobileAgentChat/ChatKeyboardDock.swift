@@ -183,7 +183,12 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             self?.keyboardWasReconciledHidden(frame)
         }
         list.collectionView.didLayout = { [weak self] in self?.transcriptLaidOut() }
-        list.collectionView.boundsMayAnimate = { [weak self] in (self?.offsetGlides ?? 0) > 0 }
+        // A held disclosure's pass places the content on the disclosure's spring (`holdFoldLine`,
+        // `transcriptLaidOut`): the hold is one of the transcript's own glides.
+        list.collectionView.boundsMayAnimate = { [weak self] in
+            guard let self else { return false }
+            return self.offsetGlides > 0 || self.foldHolding
+        }
         // A tapped disclosure in a row holds its line while it opens or closes (DisclosureReveal).
         list.context.foldHold = TranscriptFoldHold(
             begin: { [weak self] in self?.holdForDisclosure() },

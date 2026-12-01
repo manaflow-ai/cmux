@@ -110,11 +110,11 @@ trap linux_stop EXIT
 linux_start
 
 # --- CmuxMobileLinkFFI.xcframework -------------------------------------------------------------------------------
-# The kit tests need an iOS 26 iPhone simulator. A Mac without one failed the kit at once, but the job still fetched
+# The kit tests need an iPhone simulator (scripts/ci/ios_sim_udid.py: the pinned runtime, else the newest). A Mac without one failed the kit at once, but the job still fetched
 # the FFI and built the app cold until its 40 min limit cancelled it, a cancel, not a red (jobs 141164860816,
 # 141182027021, 2026-11-29). With tests planned, the verdict fails here, in seconds, with the cause.
 if [[ -n "$tests" ]] && ! python3 -I scripts/ci/ios_sim_udid.py >/dev/null; then
-  echo "::error title=iOS fast verdict::no available iOS 26 iPhone simulator on ${RUNNER_NAME:-this Mac}; the kit tests ($tests) cannot run here"
+  echo "::error title=iOS fast verdict::no available iPhone simulator on ${RUNNER_NAME:-this Mac}; the kit tests ($tests) cannot run here"
   exit 1
 fi
 

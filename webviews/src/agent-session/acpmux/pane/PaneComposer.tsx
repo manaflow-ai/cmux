@@ -258,6 +258,8 @@ export type PaneComposerDeps = {
   hatQuestionActions: HatQuestionActions;
   trayPlacement: SubagentTrayPlacement;
   trayTucked: boolean;
+  /// Tucked in a chat that can have a hat: its band is kept with nothing running (App.tsx `hatBandKept`).
+  hatBandKept: boolean;
   trayNode: React.JSX.Element | null;
   trayList: TrayItem[];
   waitingAgents: Set<string>;
@@ -523,6 +525,7 @@ export function drawPaneComposer({
   hatQuestionActions,
   trayPlacement,
   trayTucked,
+  hatBandKept,
   trayNode,
   trayList,
   waitingAgents,
@@ -998,6 +1001,9 @@ export function drawPaneComposer({
               side={hatHandle}
               quiet={hatPillQuiet(hatPillArm) && (hatHandle !== trayHandle || hatPillInMiddle(hatPillArm))}
             />
+          ) : trayTucked && hatBandKept ? (
+            // Nothing runs: the band stays, with no pill, so the pill's return moves nothing.
+            <div className="acpmux-tray-pull" data-empty="" aria-hidden="true" />
           ) : (
             trayNode
           ))}
@@ -1028,7 +1034,7 @@ export function drawPaneComposer({
             // folder and environment strip.
             chatKnown={paneKnowsNewChat({ handshaken, newSession }, composerSnapshot)}
             stackAbove={
-              (trayPlacement === "tray" && trayNode !== null) ||
+              (trayPlacement === "tray" && (trayNode !== null || (trayTucked && hatBandKept))) ||
               goalNode !== null ||
               approvedPlanNode !== null ||
               customizeBarNode !== null ||
