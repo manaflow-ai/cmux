@@ -405,14 +405,14 @@ extension CloudStartChat {
             openSignInPage: { [weak services] url in services?.windows.active?.focusedPane == nil ? nil : services?.linkOpener.openSignInPage(url, beside: nil) })
         connector.onConnections = { [weak services] in services?.cloud.setup.connectionsChanged() }; connector.onSignInFailed = { [weak services] family, code in services?.cloud.setup.signInFailed(code, family: family) }
         services.cloud.setup.connectInPlace = { action in await connector.connectInPlace(action.rawValue) }
+        services.cloud.defaultMachineShape = { [weak services] in services?.settings.flatMap { CloudNewWorkspaceSetting().defaultMachineShape(in: $0.snapshot.root) } }
         services.cloud.signedIn = { [weak services] in if let services { warmSpare(services) } } // a sign-in in front, as an activation signed in: an activation before the sign-in (signed out) warmed nothing
     }
 
-    /// Warms the person's spare (``CloudSpareWarm``, no login copied), never awaited by the caller; the spare it names is keyed and linked ahead of its claim.
     @MainActor static func warmSpare(_ services: AppServices) {
         let cloud = services.cloud
         guard !services.registry.disabledFeatures.contains(.cloud), cloud.mayCallCloud, let binary = cloud.move.cli, let platform = cloud.configuration.artifactsAPIBaseURL() else { return }
-        CloudSpareWarm(auth: cloud.auth, cli: CloudMoveCLI(binary: binary), platform: platform, installIdentity: cloud.installIdentity).start(gate: cloud.spareReadiness.warmGate) { [weak cloud, account = cloud.account] machine, team in if let cloud, cloud.account == account { cloud.spareReadiness.prime(machine, team: team, dials: true) } } // the spare's team as the platform names it; the reserve and the wire read the install token's (the same team), so one link is held and dialed, and the claim's record takes it
+        CloudSpareWarm(auth: cloud.auth, cli: CloudMoveCLI(binary: binary), platform: platform, installIdentity: cloud.installIdentity).start(gate: cloud.spareReadiness.warmGate, size: services.settings.flatMap { CloudNewWorkspaceSetting().defaultMachineShape(in: $0.snapshot.root) }) { [weak cloud, account = cloud.account] machine, team in if let cloud, cloud.account == account { cloud.spareReadiness.prime(machine, team: team, dials: true) } } // the spare's team as the platform names it; the reserve and the wire read the install token's (the same team), so one link is held and dialed, and the claim's record takes it
     }
 
     /// ``CloudSpareReadiness``'s App side: the start's own keyed restart, only on a daemon that says it is idle (no agent runs) and with `keepBusy` off, so a daemon not up yet marks nothing busy for the start's own check; the carrier the session would make.

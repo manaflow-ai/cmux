@@ -1,6 +1,21 @@
+public import CmuxNextCloud
 public import CmuxNextPages
 public import CmuxNextSettings
 public import Foundation
+
+/// JSON payload for `cmux.settings.cloud.plan.get` (Settings > Cloud > Default Machine Size).
+public enum CloudSettingsPlanPage {
+    public nonisolated static func json(_ limits: CloudMachineLimits?) -> JSONValue {
+        guard let limits else { return .object(["plan_id": .null]) }
+        let maxCpu = limits.vcpusByMemoryMb.values.max()
+        return .object([
+            "plan_id": limits.planId.map(JSONValue.string) ?? .null,
+            "max_cpu": maxCpu.map { .int($0) } ?? .null,
+            "memory_options_mb": .array(limits.memoryOptionsMb.map { .int($0) }),
+            "locked_memory_options_mb": .array((limits.lockedMemoryOptionsMb ?? []).map { .int($0) }),
+        ])
+    }
+}
 
 /// What the Settings page's Cloud cards ask the app (`cmux.settings.environments.*`,
 /// `cmux.settings.cloud.allotment.get`), answered here so the app target only routes the op.
