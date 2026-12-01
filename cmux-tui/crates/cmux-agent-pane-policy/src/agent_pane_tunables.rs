@@ -115,7 +115,7 @@ pub const CHOICES: [(&str, &[(&str, &str)]); 9] = [
 ];
 
 /// Every declaration but `harnessPlacement`, whose label, help and titles are localized in Swift.
-pub const TUNABLES: [Declaration; 18] = [
+pub const TUNABLES: [Declaration; 19] = [
     Declaration {
         name: "pageHost",
         key: "agent.pageHost",

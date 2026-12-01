@@ -52,7 +52,7 @@ function fakeDaemon(capabilities: string[]) {
     const seq = Number(cursor.slice(3));
     const all = history.filter((event) => event.seq < seq);
     let start = all.length;
-    for (let seen = 0; start > 0 && seen < turns; ) if (all[--start]!.kind === "user_message") seen++;
+    for (let seen = 0; start > 0 && seen < turns;) if (all[--start]!.kind === "user_message") seen++;
     const events = all.slice(start);
     return { events, hasMore: start > 0, lastSeq, turns, cursor: start > 0 ? `w1.${events[0]!.seq}` : null };
   };

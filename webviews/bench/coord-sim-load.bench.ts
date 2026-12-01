@@ -30,7 +30,7 @@ import path from "node:path";
 import type { ServerWebSocket } from "bun";
 import type { Page } from "playwright";
 import { chromium } from "./browsers";
-import { newestPage } from "./daemonPage";
+import { newestPage, newestWindow } from "./daemonPage";
 import { perfRow, TARGET_MS } from "./perfRow";
 import { cpuTicks, pssMB, renderers, TICK_HZ } from "./procStats";
 
@@ -49,6 +49,9 @@ const SWITCHES = Math.min(COORDS - 1, Number(process.env.SWITCHES ?? 5));
 const SESSIONS = (process.env.COORD_SIM_SESSIONS ?? "").split(",").filter(Boolean);
 const TAIL_RECORDS = Number(process.env.TAIL_RECORDS ?? 20_000);
 const STREAM = process.env.STREAM !== "0";
+// TURN_WINDOW=1: the stand-in serves `turn-window-v1` (older pages as whole-turn windows) and every page turns on the
+// pane's bounded chat window (`agent.boundedChatWindow`), so one harness reads both arms.
+const TURN_WINDOW = process.env.TURN_WINDOW === "1";
 const PROMPT = ".acpmux-composer-prompt[contenteditable='true'], .acpmux-composer-prompt [contenteditable='true']";
 if (process.platform !== "linux") {
   console.error("coord-sim-load: Linux only (renderer CPU and memory from /proc)");
@@ -218,12 +221,23 @@ try {
   });
   const watchers = new Map<string, Set<ServerWebSocket<undefined>>>();
   const attachAnswered: { id: string; at: number }[] = [];
+  const olderReads: { id: string; at: number; turns?: number }[] = [];
   const answer = (ws: ServerWebSocket<undefined>, method: string, params: Record<string, unknown>): unknown => {
     const id = String(params.sessionId ?? sessions[0]!.sessionId);
     const list = records.get(id) ?? [];
     switch (method) {
       case "initialize":
-        return { protocolVersion: 1, _meta: { acpmux: { origin: "local", extensions: [], operations: [] } } };
+        return {
+          protocolVersion: 1,
+          _meta: {
+            acpmux: {
+              origin: "local",
+              extensions: [],
+              operations: [],
+              ...(TURN_WINDOW ? { capabilities: ["turn-window-v1"] } : {}),
+            },
+          },
+        };
       case "_acpmux/watch":
         return { sessions: sessions.map((s) => summaryOf(s.sessionId)) };
       case "_acpmux/attach": {
@@ -240,7 +254,24 @@ try {
           const prompts = list.filter((r) => r.kind === "user_message" && r.seq < before);
           return { events: prompts, hasMore: false, lastSeq: lastSeqOf(id) };
         }
+        if (params.turns !== undefined) {
+          olderReads.push({ id, at: performance.now(), turns: Number(params.turns) });
+          const window = newestWindow(list, {
+            turns: Number(params.turns),
+            cursor: params.cursor,
+            limit: Number(params.limit ?? 400),
+            maxBytes: params.maxBytes,
+          });
+          return {
+            events: window.page,
+            hasMore: window.hasMore,
+            turns: window.turns,
+            cursor: window.cursor,
+            lastSeq: lastSeqOf(id),
+          };
+        }
         if (params.beforeSeq !== undefined) {
+          olderReads.push({ id, at: performance.now() });
           const { page, hasMore } = newestPage(list, {
             limit: Number(params.limit ?? 400),
             beforeSeq: Number(params.beforeSeq),
@@ -339,6 +370,12 @@ try {
     const began = performance.now();
     const answeredBefore = attachAnswered.length;
     await page.goto(urlFor(id));
+    if (TURN_WINDOW)
+      await page.evaluate(() =>
+        (window as unknown as { cmuxAcpmuxComposer?: (value: unknown) => void }).cmuxAcpmuxComposer?.({
+          boundedChatWindow: true,
+        }),
+      );
     await page.waitForFunction(() => (window as unknown as { __firstRow?: number }).__firstRow, undefined, {
       timeout: 120_000,
       polling: 100,
@@ -379,6 +416,8 @@ try {
 
   // Scroll the newest page while it streams.
   const shown = pages.at(-1)!;
+  // Older reads are counted for the scrolled chat only; the other readers page in on their own clock.
+  const shownId = manifest.chats[pages.length - 1]!.sessionId;
   await shown.bringToFront();
   await shown.locator(".acpmux-scroll").first().hover();
   await shown.evaluate(() => {
@@ -393,6 +432,8 @@ try {
     };
     requestAnimationFrame(step);
   });
+  const olderBefore = olderReads.length;
+  const scrollBegan = performance.now();
   for (let i = 0; i < SCROLL_STEPS; i++) {
     await shown.mouse.wheel(0, -40);
     await shown.evaluate(() => new Promise((done) => requestAnimationFrame(done)));
@@ -409,6 +450,10 @@ try {
   row("scroll_fps", [span > 0 ? intervals.length / span : 0], "fps");
   row("scroll_long_frames", [intervals.filter((ms) => ms > 50).length], "count");
   row("scroll_jank_frames", [intervals.filter((ms) => ms > 25).length], "count");
+  const olderDuring = olderReads.slice(olderBefore).filter((read) => read.id === shownId);
+  row("scroll_older_reads", [olderDuring.length], "count");
+  row("scroll_turn_window_reads", [olderDuring.filter((read) => read.turns !== undefined).length], "count");
+  if (olderDuring.length) row("scroll_first_older_read_ms", [olderDuring[0]!.at - scrollBegan], "ms");
   row("scroll_long_task_ms", [scroll.longTasks.reduce((a, b) => a + b, 0)], "ms");
 
   // Find in Chat for a word the filler always has.
