@@ -81,6 +81,7 @@ final class CEFPageChromiumPage: PageChromiumPage, BrowserTabDelegate {
     func devTools(_ method: String, params: [String: any Sendable]) async throws -> String { try await tab.devTools(method: method, params: params) }
     func devTools(_ method: String, params: [String: any Sendable], timeout: Duration) async throws -> String { try await tab.devTools(method: method, params: params, timeout: timeout) }
     func startDevTools(_ method: String, params: [String: any Sendable]) -> @MainActor () async throws -> String { tab.startDevTools(method: method, params: params) }
+    func pageCall(_ declaration: String, texts: [String]) async throws -> Bool { try await tab.pageCall(declaration: declaration, texts: texts) }
 
     #if DEBUG || CMUX_BENCH_HOOKS
     func debugPress(at point: NSPoint) -> Bool {
