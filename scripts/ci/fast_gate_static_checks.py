@@ -210,7 +210,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     # The base runs beside the merge, not after it: the base has been red on most of these guards for days, so nearly
     # every run needed the base pass anyway, and running it second doubled the job (2026-12-01, job 142475969178: the
-    # step took 178 s, its slowest merge guard 57 s; about 4,000 runs a day). A base result is read only for a guard
+    # step took 178 s, its slowest merge guard 57 s). A base result is read only for a guard
     # red on the merge, as before; one green on the merge is computed and dropped. Detector:
     # test_ci_fast_gate_static_checks.BaseBesideMerge
     with tempfile.TemporaryDirectory(prefix="static-checks-base-") as tmp, \
