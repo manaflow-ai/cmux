@@ -264,3 +264,77 @@ fn limits_sign_in_bad_requests_and_refusals_are_never_continued() {
     assert!(!is_refused_request("check your inference gateway (127.0.0.1:4016)"));
     assert!(!is_refused_request("retry after 4003s"));
 }
+
+/// The SR2 gateway's own 529s (RFD 0205 §3.3, subrouter-internal#89 and #185), as Claude Code
+/// shows them: each is a capacity wait whose time is the gateway's `retry after`, so the chat
+/// reads "Waiting for capacity, about 1m" and never the raw text.
+#[test]
+fn the_gateway_shed_and_budget_529s_wait_for_capacity_until_their_retry_after() {
+    for m in [
+        r#"API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded: upstream is overloaded and background requests are shed; retry after 60s (set X-Subrouter-Priority: interactive for a chat)"}}"#,
+        r#"API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded: the pool's forecast budget for background work is spent until the people's reserve is safe; retry after 60s (set X-Subrouter-Priority: interactive for a chat)"}}"#,
+    ] {
+        assert_eq!(resume_cause(m, m), Some("capacity"), "{m}");
+        assert_eq!(crate::hub::retry_after_ms(m), Some(60_000), "{m}");
+    }
+}
+
+/// Probe cloud-chat-replies-production, 2026-11-29: the gateway refused with a 429 because its
+/// whole Claude pool was spent. That is capacity (waited out and continued), not the account's
+/// rate limit, so a Cloud chat's turn is continued instead of ending `chat.turn_failed`.
+#[test]
+fn a_pool_exhausted_429_is_capacity_not_a_rate_limit() {
+    let m = "API Error: Request rejected (429) \u{b7} no non-exhausted claude accounts available";
+    assert!(!is_limit_error(m), "{m}");
+    assert_eq!(transient_cause(m), Some("capacity"));
+    assert_eq!(resume_cause(m, m), Some("capacity"));
+    let own = "API Error: Request rejected (429) \u{b7} This request would exceed your account's rate limit";
+    assert_eq!(resume_cause(own, own), Some("rate_limit"));
+}
+
+#[test]
+fn a_route_account_needing_reauth_is_waited_out_as_transport_not_capacity_or_sign_in() {
+    // scw-1 2026-12-01: every "paused: capacity" chat was this 503 (detector `route_account_signed_out`).
+    let e = "unexpected status 503 Service Unavailable: refresh selected account: token refresh previously failed (401): refresh_token_invalidated: Your session has ended. Please log in again.: reauth required; recorded at 2026-10-29T02:06:19Z, url: http://100.89.225.106:31415/v1/responses";
+    assert!(is_route_account_signed_out(e));
+    assert_eq!(resume_cause(e, e), Some("transport"));
+    assert_eq!(transient_cause(e), Some("transport"));
+    // Not a 5xx: the chat's own sign-in, which this detector leaves to `auth_kind`.
+    assert!(!is_route_account_signed_out("401 Unauthorized: reauth required"));
+    // A plain pool 503 is still capacity.
+    let pool = "API Error: 503 no non-exhausted claude accounts available (retry after 60s)";
+    assert!(!is_route_account_signed_out(pool));
+    assert_eq!(resume_cause(pool, pool), Some("capacity"));
+}
+
+#[test]
+fn antigravity_network_and_transient_entity_not_found_errors_are_continued() {
+    let net = "There was a network issue connecting to the server, please try again.";
+    assert!(is_transport_error(net));
+    assert_eq!(transient_cause(net), Some("transport"));
+    assert_eq!(resume_cause(net, net), Some("transport"));
+
+    let entity_404 = "NOT_FOUND (code 404): Requested entity was not found.";
+    assert!(is_transient_not_found(entity_404));
+    assert!(!is_refused_request(entity_404));
+    assert_eq!(transient_cause(entity_404), Some("transport"));
+    assert_eq!(resume_cause(entity_404, entity_404), Some("transport"));
+
+    // Ordinary 404s and model-not-found errors remain non-retryable refused/model errors.
+    for m in [
+        "HTTP 404 Not Found",
+        "API Error: 404 not_found_error",
+        "NOT_FOUND (code 404): model not found",
+        "agent executor error: generating and executing: unknown model key MODEL_PLACEHOLDER_M532: model not found",
+        "failed to construct executor: unknown model key MODEL_PLACEHOLDER_M532: model not found",
+    ] {
+        assert!(!is_transient_not_found(m), "{m}");
+        assert_eq!(resume_cause(m, m), None, "{m}");
+    }
+    assert!(model_not_available(
+        "agent executor error: generating and executing: unknown model key MODEL_PLACEHOLDER_M532: model not found"
+    ));
+    assert!(model_not_available(
+        "failed to construct executor: unknown model key MODEL_PLACEHOLDER_M532: model not found"
+    ));
+}
