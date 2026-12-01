@@ -85,6 +85,39 @@ import Testing
                 "a pass with nothing to do writes no line")
     }
 
+    /// Page-sync arm A: a window step's end-of-layout hook (``ResizeStepTimes/stepDidLayOut``, where the CEF host runs
+    /// the pump's due work) runs once per step, after the frame change and the layout inside it gave each page its
+    /// size, timed or not; never outside a live resize, never for a step inside a pass.
+    @Test func aWindowStepRunsItsEndHookOnceAfterItsLayout() {
+        ResizeStepTimes.live.reset()
+        ResizeStepLog.reset()
+        defer {
+            ResizeStepTimes.live.stepDidLayOut = nil
+            ResizeStepTimes.recordingOverride = nil
+            ResizeStepLog.reset()
+            ResizeStepTimes.live.reset()
+        }
+        var events: [String] = []
+        ResizeStepTimes.live.stepDidLayOut = { kind in events.append("end.\(kind.rawValue)") }
+        for timed in [false, true] {
+            ResizeStepTimes.recordingOverride = timed
+            ResizeStepTimes.windowStep(live: true, input: nil, detail: "") { events.append("layout") }
+        }
+        #expect(events == ["layout", "end.window", "layout", "end.window"],
+                "each window step's end hook runs once, after its layout, timed or not: \(events)")
+        #expect(ResizeStepTimes.live.report()["set_frame"]?["steps"] as? Int == 1, "the timed step's frame change")
+
+        events = []
+        ResizeStepTimes.windowStep(live: false, input: nil, detail: "") { events.append("layout") }
+        #expect(events == ["layout"], "a frame change out of a live resize is no step")
+
+        ResizeStepTimes.pass("cef_pump") {
+            ResizeStepTimes.windowStep(live: true, input: nil, detail: "") { events.append("layout") }
+            return nil
+        }
+        #expect(events == ["layout", "layout"], "a step inside a pass ran the end hook: \(events)")
+    }
+
     /// A divider drag's step is its frame tick and what its turn lays out until the commit: a pane laid out in it is
     /// timed with no live resize, under `divider.`, and the step ends after the commit. With steps not timed (a Release
     /// build nobody streams) no step begins and its condition is never read.

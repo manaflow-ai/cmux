@@ -39,6 +39,11 @@ public nonisolated struct CEFPumpStats: Equatable, Sendable {
     public var stepDeferredMs = 0.0
     public var stepDeferTimeouts = 0
     public var stepDeferFlushes = 0
+    /// Page-sync arm A (``CEFMessagePump/runIfDueAtStepEnd()``): passes run at the end of a window step's layout, steps
+    /// whose end had no due work, and ends reached inside a pass (skipped).
+    public var stepEndRuns = 0
+    public var stepEndNotDue = 0
+    public var stepEndSkippedInPass = 0
 
     public init() {}
 
@@ -55,6 +60,8 @@ public nonisolated struct CEFPumpStats: Equatable, Sendable {
          "step_skipped_in_pass": Double(stepSkippedInPass),
          "step_deferred": Double(stepDeferred), "step_deferred_ms": stepDeferredMs,
          "step_defer_timeouts": Double(stepDeferTimeouts), "step_defer_flushes": Double(stepDeferFlushes),
+         "step_end_runs": Double(stepEndRuns), "step_end_not_due": Double(stepEndNotDue),
+         "step_end_skipped_in_pass": Double(stepEndSkippedInPass),
          "work_ms": workSeconds * 1_000, "fallback_ms": fallbackInterval * 1_000]
     }
 }
