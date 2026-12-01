@@ -211,7 +211,7 @@ fn hello_needs_the_secret_and_gets_the_bundle() {
 }
 
 /// Runs one handshake with RAW as the provider's `hello` JSON.
-fn handshake_raw(raw: serde_json::Value) -> Result<ProviderInfo, DriverError> {
+fn handshake_raw(raw: Value) -> Result<ProviderInfo, DriverError> {
     let (mut app, host) = UnixStream::pair().unwrap();
     let body = serde_json::to_vec(&raw).unwrap();
     app.write_all(&(body.len() as u32).to_be_bytes()).unwrap();
@@ -220,7 +220,7 @@ fn handshake_raw(raw: serde_json::Value) -> Result<ProviderInfo, DriverError> {
     accept(&mut r, &mut w, &ProviderSecret::new("right"), "agent();")
 }
 
-fn raw_hello(version: u32, version_min: Option<u32>) -> serde_json::Value {
+fn raw_hello(version: u32, version_min: Option<u32>) -> Value {
     let mut hello = serde_json::to_value(hello("right")).unwrap();
     hello["version"] = json!(version);
     if let Some(min) = version_min {
