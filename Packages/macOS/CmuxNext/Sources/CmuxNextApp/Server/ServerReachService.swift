@@ -299,12 +299,8 @@ final class ServerReachService {
         }
         session.close()
         logger.info("server \(session.reach.name, privacy: .public) removed")
-        guard let sessionID, sessionID != machines.local.identity?.sessionID, machines.local.supports(DaemonCapability.profiles.rawValue), let home = machines.local.connection else { return }
-        do {
-            _ = try await home.forgetSession(sessionID, force: true)
-        } catch {
-            logger.error("forget-session \(sessionID, privacy: .public) failed: \(String(describing: error), privacy: .public)")
-        }
+        guard let sessionID, sessionID != machines.local.identity?.sessionID else { return }
+        await machines.local.forgetRecord(sessionID)
     }
 
     /// Sign-out: the servers belong to the account; their records stay for

@@ -36,9 +36,7 @@ extension SSHService {
         }
     }
 
-    func forgetSavedHost(_ machineID: String) {
-        writeSavedHosts("forget") { $0.remove(id: machineID) }
-    }
+    func forgetSavedHost(_ machineID: String) async -> Bool { await writeSavedHosts("forget") { $0.remove(id: machineID) }.value }
 
     /// Adds saved hosts the registry does not hold and drops those it does.
     func restoreSavedHosts(registered records: [SessionRecord]) {
@@ -60,16 +58,14 @@ extension SSHService {
         }
     }
 
-    private func writeSavedHosts(_ what: String, _ change: @escaping @Sendable (inout SavedHostsDocument) -> Void) {
-        guard let store = savedHostsStore() else { return }
+    @discardableResult
+    private func writeSavedHosts(_ what: String, _ change: @escaping @Sendable (inout SavedHostsDocument) -> Void) -> Task<Bool, Never> {
+        guard let store = savedHostsStore() else { return Task { false } }
         // task-owner: one CAS write (bounded retries inside the store)
-        Task { [weak self] in
-            do {
-                try await store.load()
-                try await store.update(change)
-            } catch {
-                self?.logger.error("saved hosts: \(what, privacy: .public) failed: \(String(describing: error), privacy: .public)")
-            }
+        return Task { [weak self] in
+            guard let error = await store.write(change) else { return true }
+            self?.logger.error("saved hosts: \(what, privacy: .public) failed: \(String(describing: error), privacy: .public)")
+            return false
         }
     }
 }

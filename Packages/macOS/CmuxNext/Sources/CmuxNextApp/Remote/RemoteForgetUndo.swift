@@ -20,8 +20,12 @@ enum RemoteForgetUndo {
         handle.onAction = { [weak ssh] in ssh?.unhide(pending) }
         handle.onDismiss = { [weak ssh] reason in
             guard reason != .action, let ssh else { return }
-            // task-owner: one home-daemon write, bounded by the request timeout
-            Task { await ssh.commitForget(pending) }
+            // task-owner: home-daemon writes, each bounded by the request timeout
+            Task { @MainActor [weak window] in
+                guard !(await ssh.commitForget(pending)) else { return }
+                ssh.unhide(pending)
+                CmuxToastCenter.shared.showNotice(RemoteStrings.forgetFailed(pending.label), id: toastID, in: window)
+            }
         }
     }
 }

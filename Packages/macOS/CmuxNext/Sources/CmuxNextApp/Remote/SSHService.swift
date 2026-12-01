@@ -36,7 +36,8 @@ final class SSHService {
     /// A written Forget's acpmux peer removal (HQ #4877 break 8); tests replace its `remove`.
     @ObservationIgnored let peerForgets: SSHPeerForgets
     /// Forgotten machines, so a stale registry echo does not bring them back.
-    @ObservationIgnored private var forgotten: Set<String> = []
+    @ObservationIgnored private(set) var forgotten: Set<String> = []
+    @ObservationIgnored var forgetWrites: (@MainActor (SSHPeerForgets.Pending) async -> Bool)? // tests: the home writes
     /// Saved hosts on the home daemon's current connection (`SSHService+SavedHosts`).
     @ObservationIgnored var savedHosts: (connection: ObjectIdentifier, store: SavedHostsStore)?
     /// Machines with an install (and its handoffs) running from this app: one at a time (cx-3r9mt).
@@ -247,10 +248,13 @@ final class SSHService {
         logger.info("disconnected \(session.host.destination.description, privacy: .public)")
     }
 
-    /// Disconnects and removes the machine from the saved list, with its
-    /// personal organization (order, groups, pins) in the home session.
-    func forget(_ session: SSHMachineSession) async {
-        await commitForget(hide(session))
+    /// Disconnects and removes the machine from the saved list, with its personal organization
+    /// (order, groups, pins) in the home session; false, the machine back, when not written.
+    @discardableResult
+    func forget(_ session: SSHMachineSession) async -> Bool {
+        let pending = hide(session), written = await commitForget(pending)
+        if !written { unhide(pending) }
+        return written
     }
 
     /// Disconnects the machine and takes it out of this run at once; the
@@ -273,21 +277,13 @@ final class SSHService {
         restore(pending.fields)
     }
 
-    /// Writes a hidden Forget: the saved list entry and the home session's
-    /// record with its personal organization go.
-    func commitForget(_ pending: SSHPeerForgets.Pending) async {
+    /// Writes a hidden Forget: the home session's record with its personal organization, then the saved list
+    /// entry; false (the peer stays, the caller brings the machine back) when one did not land; true when undone.
+    func commitForget(_ pending: SSHPeerForgets.Pending) async -> Bool {
         // A connect to the same machine while the toast showed took it back.
         peerForgets.ended(pending)
-        guard stillForgotten(pending) else { return }
-        forgetSavedHost(pending.machineID)
-        if let sessionID = pending.sessionID, machines.local.supports(DaemonCapability.profiles.rawValue),
-           let home = machines.local.connection {
-            do {
-                try await home.forgetSession(sessionID, force: true)
-            } catch {
-                logger.error("forget-session \(sessionID, privacy: .public) failed: \(String(describing: error), privacy: .public)")
-            }
-        }
+        guard stillForgotten(pending) else { return true }
+        guard await writeForget(pending) else { return false }
         // Last, after every write: the peer goes only while the Forget still holds and no other
         // session reaches its route (checked again before each `host rm`).
         let route = pending.destination
@@ -295,6 +291,14 @@ final class SSHService {
             guard let self else { return false }
             return stillForgotten(pending) && !machines.ssh.contains { SSHPeerForgets.sameRoute($0.host.destination, route) }
         }
+        return true
+    }
+
+    /// Record first: a record or a saved entry left behind brings the machine back at launch.
+    private func writeForget(_ pending: SSHPeerForgets.Pending) async -> Bool {
+        if let forgetWrites { return await forgetWrites(pending) }
+        if let id = pending.sessionID, await !machines.local.forgetRecord(id) { return false }
+        return await forgetSavedHost(pending.machineID)
     }
 
     /// A connect to the same machine (while the toast showed, or during a write) takes it back.
