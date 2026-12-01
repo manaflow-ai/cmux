@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46540782351",
+  "recorded_at": "2026-12-01T00:13:46Z",
+  "reason": "cmux-tui 3e057fc31fed changes the image's cmux-tui (pinned 3bda315a7700)",
+  "dry_run": false,
+  "cmux_tui": "3e057fc31fed59f501e42b77f198e8209593c411",
+  "fixes": [
+    {
+      "sha": "261051bc9aaef08bc566613b6dfb73db05614d1c",
+      "mergedAt": "2026-11-30T15:18:08-08:00",
+      "subject": "Cloud chats: Fork from here replaces Try another approach (#70486)"
+    },
+    {
+      "sha": "cb1926ca4292dcbc77d3624cdf5eabbd687ce720",
+      "mergedAt": "2026-11-30T23:14:20Z",
+      "subject": "acpmux: an outage's retry horizon counts from the subagent's first failure (#70016)"
+    },
+    {
+      "sha": "9ec4b946b9500eae125bbd25f51b1533491ff9d4",
+      "mergedAt": "2026-11-30T15:11:51-08:00",
+      "subject": "acpmux: gh-merged gets its help example and skill line; the hint test follows #69805"
+    },
+    {
+      "sha": "369db95e5923740ea8548ce65d2681f06e2abaa3",
+      "mergedAt": "2026-11-30T15:09:38-08:00",
+      "subject": "acpmux: a refused Connect ticket ask holds that machine's asks (and every machine's, for a platform 5xx), and a repeated renewal failure is said once a minute (#70396)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-01T00:13:46Z",
+    "snapshot_id": "sh-162cfe28c142433d8dff70a0d0e01fa3",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46540782351): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "3fa2c8a7cb6db6bec5d09f3adaf4fed4d37a70da",
+    "image": "cloud-native-auto-3e057fc3-46540782351-1",
+    "revision": "ci-46540782351-1",
+    "at": "2026-12-01T00:13:46Z"
+  },
+  "rolled_back": false
+}
