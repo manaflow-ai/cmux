@@ -2744,6 +2744,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-move"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "cmux-nat-probe"
 version = "0.1.0"
 dependencies = [

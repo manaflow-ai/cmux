@@ -64,6 +64,7 @@ members = [
     "crates/cmux-git-cache",
     "crates/cmux-transport-rewrite",
     "crates/cmux-worktree-care",
+    "crates/cmux-move",
     "crates/cmux-conductor-import",
     "crates/cmux-migrate",
     "crates/cmux-classic-import",
@@ -287,6 +288,7 @@ default-members = [
     "crates/cmux-git-cache",
     "crates/cmux-transport-rewrite",
     "crates/cmux-worktree-care",
+    "crates/cmux-move",
     "crates/cmux-conductor-import",
     "crates/cmux-migrate",
     "crates/cmux-classic-import",
@@ -525,6 +527,7 @@ cmux-tier-caps = { path = "crates/cmux-tier-caps" }
 cmux-place-cost = { path = "crates/cmux-place-cost" }
 cmux-no-checkout = { path = "crates/cmux-no-checkout" }
 cmux-worktree-care = { path = "crates/cmux-worktree-care" }
+cmux-move = { path = "crates/cmux-move" }
 cmux-conductor-import = { path = "crates/cmux-conductor-import" }
 cmux-migrate = { path = "crates/cmux-migrate" }
 cmux-browser-import = { path = "crates/cmux-browser-import" }
