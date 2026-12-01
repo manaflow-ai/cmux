@@ -17,12 +17,12 @@ const INFO_BOUND: Duration = Duration::from_secs(5);
 pub(super) fn tool() -> Value {
     json!({
         "name": NAME,
-        "description": "A second checkout of this chat's repository on its own branch, in seconds (a git worktree; node_modules, .venv and target shared copy-on-write where the disk can). Returns its path.",
+        "description": "A second checkout of this chat's repository on its own branch, in seconds (a git worktree; installed dependencies shared where the disk can). Returns its path.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "name": {"type": "string", "description": "Folder name; the branch is cmux/<name>."},
-                "base": {"type": "string", "description": "Ref a new branch starts at (default: the current branch)."}
+                "base": {"type": "string", "description": "Start ref (default: the current branch)."}
             },
             "required": ["name"]
         }
