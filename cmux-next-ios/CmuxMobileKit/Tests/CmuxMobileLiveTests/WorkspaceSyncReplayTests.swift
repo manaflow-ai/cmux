@@ -3,6 +3,8 @@ import CmuxMobileFeed
 import CmuxMobileModel
 import CmuxMobileTransport
 import Foundation
+import Observation
+import Synchronization
 import Testing
 @testable import CmuxMobileLive
 
@@ -308,6 +310,53 @@ import Testing
         #expect(replaced.isClosed, "the replaced bind left its channel open")
         #expect(replaced.listWorkspaceRequests == 0, "the replaced bind set up its channel after the unbind")
         #expect(sync.daemon == nil, "the bind the unbind replaced bound its channel")
+    }
+
+    /// Review M1 of #66704: the edit rights (`canManage`, and the tab, pane, screen and group rights
+    /// on it) read `isBound`, which turns true when a bound line's setup answers. A page that read
+    /// them while the setup was out redraws when it answers. Before, the setup state was ignored by
+    /// observation and the channel was already set, so a page that read only the rights (panes,
+    /// screens, tab groups, tab order) stayed read-only after every redial until something else it
+    /// read changed (the link's next RTT, about 10 s; never on a link that reports none).
+    @Test(.timeLimit(.minutes(1))) func editRightsRedrawWhenTheSetupAnswers() async throws {
+        let mac = "mac-rights-\(UUID().uuidString.prefix(8).lowercased())"
+        defer { WorkspaceSync.noteHeld(nil, macID: mac) }
+        let controller = LinkController(transport: .wireGuard, dialer: MockDialer(fail: false), accessToken: { _ in "t" })
+        controller.endpoint = { LinkEndpoint(baseURL: URL(string: "https://x")!, teamID: "t", deviceID: "d", macDeviceID: $0) }
+        controller.send(.target(LinkMachine.Target(macID: mac, name: "Mac", isOnline: true)))
+        for _ in 0..<200 where !controller.phase.isConnected { await Task.yield() }
+        try #require(controller.phase.isConnected)
+        let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
+        let backend = LiveWorkspaceCreationBackend(sync: sync, link: controller)
+
+        // The line binds; its setup's list is held, so the line is bound and setting up.
+        let (listed, listedContinuation) = AsyncStream<Void>.makeStream()
+        defer { listedContinuation.finish() }
+        let line = ReplayDaemonChannel(snapshotBody: ReplayDaemonChannel.snapshot(title: "line"), holdSnapshotRequests: [1],
+                                       onSnapshotHeld: { listedContinuation.yield(()) })
+        defer { line.finish() }
+        let prepared = await WorkspaceSync.prepare(line, deviceID: "test", deviceName: "iPhone", macID: mac, sendsKnown: false)
+        let binding = Task { await sync.bind(prepared, macID: mac) }
+        _ = try await replayValue(listed) { _ in true }
+        for _ in 0..<200 where !(sync.daemon != nil && sync.isSettingUp) { await Task.yield() }
+        try #require(sync.daemon != nil && sync.isSettingUp)
+        #expect(!backend.canManage(on: mac), "edits went to a setup the Mac had not answered")
+
+        // A page reads the rights now, as a view's body does.
+        let redrawn = Mutex(false)
+        let before = withObservationTracking {
+            backend.canManage(on: mac)
+        } onChange: {
+            redrawn.withLock { $0 = true }
+        }
+        #expect(!before)
+
+        line.releaseHeldSnapshot()
+        await binding.value
+        #expect(!sync.isSettingUp)
+        #expect(backend.canManage(on: mac))
+        #expect(redrawn.withLock { $0 }, "the setup answered and a page that read the edit rights was not told")
+        await sync.bind(nil, macID: mac)
     }
 
     /// A redial binds the next line while the line that went still has a list in hand: the list
@@ -936,6 +985,59 @@ extension WorkspaceSyncReplayTests {
             #expect(fullPublications == 2, "a whole tree went out as the line went")
         }
 
+        /// The same ask, waiting in the session's frame when the Mac closes the bound channel (its
+        /// daemon dropped the phone's connection; the link stays up). The loss goes through the same
+        /// path as the line's own unbind (`channelClosed` → `stopUpdates`): the ask is handed on once,
+        /// as rows without the agent flag, and no whole tree goes out for the line that went
+        /// (review M2 of #66704: the Mac-side close is a new way into the hand-on).
+        @Test func aChatsAskInTheLastFrameReachesItsRowWhenTheMacClosesTheChannel() async throws {
+            let team = Self.team()
+            defer { UserDefaults.standard.removeObject(forKey: "cmuxMobile.live.mac.\(team)") }
+            let channel = ReplayDaemonChannel(snapshotBody: Self.chatSnapshot)
+            let store = AppStore(teams: [], activeTeamID: "", workspaces: [], feed: [], tabMemory: .inMemory())
+            let live = Self.coordinator(store: store, channel: channel, team: team)
+            defer { live.stop() }
+            let (ready, readyContinuation) = AsyncStream<Void>.makeStream()
+            let (lost, lostContinuation) = AsyncStream<Void>.makeStream()
+            defer {
+                readyContinuation.finish()
+                lostContinuation.finish()
+                channel.finish()
+            }
+            var fullPublications = 0
+            var rows: [Bool] = []
+            let session = try Self.observe(live) { whole, agentChanged in
+                guard whole else { return rows.append(agentChanged) }
+                fullPublications += 1
+                if fullPublications == 2 { readyContinuation.yield(()) }
+            }
+            let sync = session.workspaces
+            let consumeLoss = sync.onChannelLost
+            sync.onChannelLost = {
+                consumeLoss?()
+                lostContinuation.yield(())
+            }
+            _ = try await replayValue(ready) { _ in true }
+            await sync.waitForUpdates()
+            let chatTab = { store.workspaces.first { $0.macID == "m1" }?.tabs.first { $0.id == "s3" } }
+            #expect(chatTab()?.kind == .agent, "the store has no chat tab")
+            #expect(chatTab()?.agentStatus != .waiting)
+            var frames: [@MainActor () -> Void] = []
+            session.nextFrame = { frames.append($0) }
+            rows = []
+            session.acpmux.sessions["sess-1"] = try #require(AcpmuxSession(.object(
+                ["sessionId": .string("sess-1"), "harness": .string("claude"), "pendingPermissions": .number(1)])))
+            session.schedulePendingSync(chats: ["sess-1"])
+            #expect(frames.count == 1, "the chat's ask waits for the session's frame")
+            channel.finish()
+            _ = try await replayValue(lost) { _ in true }
+            #expect(sync.daemon == nil, "the closed channel stayed bound")
+            await sync.waitForUpdates()
+            #expect(chatTab()?.agentStatus == .waiting, "the chat's ask never reached its row after the Mac closed the channel")
+            #expect(rows == [false], "the chat's rows: \(rows) (once, never with the agent flag, after the line went)")
+            #expect(fullPublications == 2, "a whole tree went out for the line the Mac closed")
+        }
+
         /// The same chat ask, waiting in the session's frame as a redial replaces the line (a
         /// probe that failed, a long background: make before break, `bind(prepared)` to the same Mac
         /// while bound). The new line holds the Mac's rows from its first step, so the line that
@@ -1164,7 +1266,7 @@ extension WorkspaceSyncReplayTests {
                 let start = try #require(await sync.catchUpStart())
                 let applied = await sync.applyCatchUp(Data(ReplayDaemonChannel.snapshot(title: "caught-up").utf8),
                                                       unchanged: replacement == "catch-up unchanged",
-                                                      coveredThrough: start.coveredThrough)
+                                                      coveredThrough: start.coveredThrough, line: start.line)
                 #expect(applied)
             }
             #expect(Self.storeTab(store)?.agentStatus == .working, "the \(replacement) left the store without the frame's agent change")
