@@ -731,6 +731,10 @@
         "ty": "string",
         "nullable": true
       },
+      "/session/pendingEffort": {
+        "ty": "string",
+        "nullable": true
+      },
       "/session/pendingPermissions": {
         "ty": "uint64",
         "required": true
@@ -1050,6 +1054,9 @@
       "/session/tags/*": {
         "ty": "string"
       },
+      "/session/taint": {
+        "ty": "string"
+      },
       "/session/timeBreakdown": {
         "ty": "object",
         "nullable": true
@@ -1206,6 +1213,29 @@
       },
       "/session/turn/turnSeq": {
         "ty": "uint64",
+        "required": true
+      },
+      "/session/turn/wchan": {
+        "ty": "object",
+        "required": true,
+        "nullable": true
+      },
+      "/session/turn/wchan/boundMs": {
+        "ty": "uint64",
+        "required": true,
+        "nullable": true
+      },
+      "/session/turn/wchan/startedAt": {
+        "ty": "uint64",
+        "required": true
+      },
+      "/session/turn/wchan/title": {
+        "ty": "string",
+        "required": true,
+        "nullable": true
+      },
+      "/session/turn/wchan/toolCallId": {
+        "ty": "string",
         "required": true
       },
       "/session/turnCount": {
@@ -4613,7 +4643,40 @@
         "ty": "object"
       },
       "/entity/columns/*/dock": {
-        "ty": "json"
+        "ty": "object"
+      },
+      "/entity/columns/*/dock/allow_tabs": {
+        "ty": "boolean"
+      },
+      "/entity/columns/*/dock/edge": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "bottom",
+          "left",
+          "right",
+          "top"
+        ]
+      },
+      "/entity/columns/*/dock/mode": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "docked",
+          "overlay"
+        ]
+      },
+      "/entity/columns/*/dock/permanent": {
+        "ty": "boolean"
+      },
+      "/entity/columns/*/dock/pinned": {
+        "ty": "boolean"
+      },
+      "/entity/columns/*/dock/role": {
+        "ty": "enum",
+        "values": [
+          "agent_chat"
+        ]
       },
       "/entity/columns/*/id": {
         "ty": "uint64",
@@ -4744,7 +4807,30 @@
         "required": true
       },
       "/entity/floating": {
-        "ty": "json"
+        "ty": "array"
+      },
+      "/entity/floating/*": {
+        "ty": "object"
+      },
+      "/entity/floating/*/h": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/floating/*/pane": {
+        "ty": "uint64",
+        "required": true
+      },
+      "/entity/floating/*/w": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/floating/*/x": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/floating/*/y": {
+        "ty": "float64",
+        "required": true
       },
       "/entity/group": {
         "ty": "string",
@@ -5265,7 +5351,40 @@
         "ty": "object"
       },
       "/entity/columns/*/dock": {
-        "ty": "json"
+        "ty": "object"
+      },
+      "/entity/columns/*/dock/allow_tabs": {
+        "ty": "boolean"
+      },
+      "/entity/columns/*/dock/edge": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "bottom",
+          "left",
+          "right",
+          "top"
+        ]
+      },
+      "/entity/columns/*/dock/mode": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "docked",
+          "overlay"
+        ]
+      },
+      "/entity/columns/*/dock/permanent": {
+        "ty": "boolean"
+      },
+      "/entity/columns/*/dock/pinned": {
+        "ty": "boolean"
+      },
+      "/entity/columns/*/dock/role": {
+        "ty": "enum",
+        "values": [
+          "agent_chat"
+        ]
       },
       "/entity/columns/*/id": {
         "ty": "uint64",
@@ -5396,7 +5515,30 @@
         "required": true
       },
       "/entity/floating": {
-        "ty": "json"
+        "ty": "array"
+      },
+      "/entity/floating/*": {
+        "ty": "object"
+      },
+      "/entity/floating/*/h": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/floating/*/pane": {
+        "ty": "uint64",
+        "required": true
+      },
+      "/entity/floating/*/w": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/floating/*/x": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/floating/*/y": {
+        "ty": "float64",
+        "required": true
       },
       "/entity/group": {
         "ty": "string",
@@ -5917,7 +6059,40 @@
         "ty": "object"
       },
       "/entity/columns/*/dock": {
-        "ty": "json"
+        "ty": "object"
+      },
+      "/entity/columns/*/dock/allow_tabs": {
+        "ty": "boolean"
+      },
+      "/entity/columns/*/dock/edge": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "bottom",
+          "left",
+          "right",
+          "top"
+        ]
+      },
+      "/entity/columns/*/dock/mode": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "docked",
+          "overlay"
+        ]
+      },
+      "/entity/columns/*/dock/permanent": {
+        "ty": "boolean"
+      },
+      "/entity/columns/*/dock/pinned": {
+        "ty": "boolean"
+      },
+      "/entity/columns/*/dock/role": {
+        "ty": "enum",
+        "values": [
+          "agent_chat"
+        ]
       },
       "/entity/columns/*/id": {
         "ty": "uint64",
@@ -6048,7 +6223,30 @@
         "required": true
       },
       "/entity/floating": {
-        "ty": "json"
+        "ty": "array"
+      },
+      "/entity/floating/*": {
+        "ty": "object"
+      },
+      "/entity/floating/*/h": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/floating/*/pane": {
+        "ty": "uint64",
+        "required": true
+      },
+      "/entity/floating/*/w": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/floating/*/x": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/floating/*/y": {
+        "ty": "float64",
+        "required": true
       },
       "/entity/group": {
         "ty": "string",
@@ -6583,7 +6781,40 @@
         "ty": "object"
       },
       "/entity/columns/*/dock": {
-        "ty": "json"
+        "ty": "object"
+      },
+      "/entity/columns/*/dock/allow_tabs": {
+        "ty": "boolean"
+      },
+      "/entity/columns/*/dock/edge": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "bottom",
+          "left",
+          "right",
+          "top"
+        ]
+      },
+      "/entity/columns/*/dock/mode": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "docked",
+          "overlay"
+        ]
+      },
+      "/entity/columns/*/dock/permanent": {
+        "ty": "boolean"
+      },
+      "/entity/columns/*/dock/pinned": {
+        "ty": "boolean"
+      },
+      "/entity/columns/*/dock/role": {
+        "ty": "enum",
+        "values": [
+          "agent_chat"
+        ]
       },
       "/entity/columns/*/id": {
         "ty": "uint64",
@@ -6714,7 +6945,30 @@
         "required": true
       },
       "/entity/floating": {
-        "ty": "json"
+        "ty": "array"
+      },
+      "/entity/floating/*": {
+        "ty": "object"
+      },
+      "/entity/floating/*/h": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/floating/*/pane": {
+        "ty": "uint64",
+        "required": true
+      },
+      "/entity/floating/*/w": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/floating/*/x": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/floating/*/y": {
+        "ty": "float64",
+        "required": true
       },
       "/entity/group": {
         "ty": "string",
@@ -9296,7 +9550,40 @@
         "ty": "object"
       },
       "/entity/screens/*/columns/*/dock": {
-        "ty": "json"
+        "ty": "object"
+      },
+      "/entity/screens/*/columns/*/dock/allow_tabs": {
+        "ty": "boolean"
+      },
+      "/entity/screens/*/columns/*/dock/edge": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "bottom",
+          "left",
+          "right",
+          "top"
+        ]
+      },
+      "/entity/screens/*/columns/*/dock/mode": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "docked",
+          "overlay"
+        ]
+      },
+      "/entity/screens/*/columns/*/dock/permanent": {
+        "ty": "boolean"
+      },
+      "/entity/screens/*/columns/*/dock/pinned": {
+        "ty": "boolean"
+      },
+      "/entity/screens/*/columns/*/dock/role": {
+        "ty": "enum",
+        "values": [
+          "agent_chat"
+        ]
       },
       "/entity/screens/*/columns/*/id": {
         "ty": "uint64",
@@ -9427,7 +9714,30 @@
         "required": true
       },
       "/entity/screens/*/floating": {
-        "ty": "json"
+        "ty": "array"
+      },
+      "/entity/screens/*/floating/*": {
+        "ty": "object"
+      },
+      "/entity/screens/*/floating/*/h": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/screens/*/floating/*/pane": {
+        "ty": "uint64",
+        "required": true
+      },
+      "/entity/screens/*/floating/*/w": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/screens/*/floating/*/x": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/screens/*/floating/*/y": {
+        "ty": "float64",
+        "required": true
       },
       "/entity/screens/*/group": {
         "ty": "string",
@@ -10090,7 +10400,40 @@
         "ty": "object"
       },
       "/entity/screens/*/columns/*/dock": {
-        "ty": "json"
+        "ty": "object"
+      },
+      "/entity/screens/*/columns/*/dock/allow_tabs": {
+        "ty": "boolean"
+      },
+      "/entity/screens/*/columns/*/dock/edge": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "bottom",
+          "left",
+          "right",
+          "top"
+        ]
+      },
+      "/entity/screens/*/columns/*/dock/mode": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "docked",
+          "overlay"
+        ]
+      },
+      "/entity/screens/*/columns/*/dock/permanent": {
+        "ty": "boolean"
+      },
+      "/entity/screens/*/columns/*/dock/pinned": {
+        "ty": "boolean"
+      },
+      "/entity/screens/*/columns/*/dock/role": {
+        "ty": "enum",
+        "values": [
+          "agent_chat"
+        ]
       },
       "/entity/screens/*/columns/*/id": {
         "ty": "uint64",
@@ -10221,7 +10564,30 @@
         "required": true
       },
       "/entity/screens/*/floating": {
-        "ty": "json"
+        "ty": "array"
+      },
+      "/entity/screens/*/floating/*": {
+        "ty": "object"
+      },
+      "/entity/screens/*/floating/*/h": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/screens/*/floating/*/pane": {
+        "ty": "uint64",
+        "required": true
+      },
+      "/entity/screens/*/floating/*/w": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/screens/*/floating/*/x": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/screens/*/floating/*/y": {
+        "ty": "float64",
+        "required": true
       },
       "/entity/screens/*/group": {
         "ty": "string",
@@ -10884,7 +11250,40 @@
         "ty": "object"
       },
       "/entity/screens/*/columns/*/dock": {
-        "ty": "json"
+        "ty": "object"
+      },
+      "/entity/screens/*/columns/*/dock/allow_tabs": {
+        "ty": "boolean"
+      },
+      "/entity/screens/*/columns/*/dock/edge": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "bottom",
+          "left",
+          "right",
+          "top"
+        ]
+      },
+      "/entity/screens/*/columns/*/dock/mode": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "docked",
+          "overlay"
+        ]
+      },
+      "/entity/screens/*/columns/*/dock/permanent": {
+        "ty": "boolean"
+      },
+      "/entity/screens/*/columns/*/dock/pinned": {
+        "ty": "boolean"
+      },
+      "/entity/screens/*/columns/*/dock/role": {
+        "ty": "enum",
+        "values": [
+          "agent_chat"
+        ]
       },
       "/entity/screens/*/columns/*/id": {
         "ty": "uint64",
@@ -11015,7 +11414,30 @@
         "required": true
       },
       "/entity/screens/*/floating": {
-        "ty": "json"
+        "ty": "array"
+      },
+      "/entity/screens/*/floating/*": {
+        "ty": "object"
+      },
+      "/entity/screens/*/floating/*/h": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/screens/*/floating/*/pane": {
+        "ty": "uint64",
+        "required": true
+      },
+      "/entity/screens/*/floating/*/w": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/screens/*/floating/*/x": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/screens/*/floating/*/y": {
+        "ty": "float64",
+        "required": true
       },
       "/entity/screens/*/group": {
         "ty": "string",
@@ -11678,7 +12100,40 @@
         "ty": "object"
       },
       "/entity/screens/*/columns/*/dock": {
-        "ty": "json"
+        "ty": "object"
+      },
+      "/entity/screens/*/columns/*/dock/allow_tabs": {
+        "ty": "boolean"
+      },
+      "/entity/screens/*/columns/*/dock/edge": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "bottom",
+          "left",
+          "right",
+          "top"
+        ]
+      },
+      "/entity/screens/*/columns/*/dock/mode": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "docked",
+          "overlay"
+        ]
+      },
+      "/entity/screens/*/columns/*/dock/permanent": {
+        "ty": "boolean"
+      },
+      "/entity/screens/*/columns/*/dock/pinned": {
+        "ty": "boolean"
+      },
+      "/entity/screens/*/columns/*/dock/role": {
+        "ty": "enum",
+        "values": [
+          "agent_chat"
+        ]
       },
       "/entity/screens/*/columns/*/id": {
         "ty": "uint64",
@@ -11809,7 +12264,30 @@
         "required": true
       },
       "/entity/screens/*/floating": {
-        "ty": "json"
+        "ty": "array"
+      },
+      "/entity/screens/*/floating/*": {
+        "ty": "object"
+      },
+      "/entity/screens/*/floating/*/h": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/screens/*/floating/*/pane": {
+        "ty": "uint64",
+        "required": true
+      },
+      "/entity/screens/*/floating/*/w": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/screens/*/floating/*/x": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/screens/*/floating/*/y": {
+        "ty": "float64",
+        "required": true
       },
       "/entity/screens/*/group": {
         "ty": "string",
@@ -12472,7 +12950,40 @@
         "ty": "object"
       },
       "/entity/screens/*/columns/*/dock": {
-        "ty": "json"
+        "ty": "object"
+      },
+      "/entity/screens/*/columns/*/dock/allow_tabs": {
+        "ty": "boolean"
+      },
+      "/entity/screens/*/columns/*/dock/edge": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "bottom",
+          "left",
+          "right",
+          "top"
+        ]
+      },
+      "/entity/screens/*/columns/*/dock/mode": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "docked",
+          "overlay"
+        ]
+      },
+      "/entity/screens/*/columns/*/dock/permanent": {
+        "ty": "boolean"
+      },
+      "/entity/screens/*/columns/*/dock/pinned": {
+        "ty": "boolean"
+      },
+      "/entity/screens/*/columns/*/dock/role": {
+        "ty": "enum",
+        "values": [
+          "agent_chat"
+        ]
       },
       "/entity/screens/*/columns/*/id": {
         "ty": "uint64",
@@ -12603,7 +13114,30 @@
         "required": true
       },
       "/entity/screens/*/floating": {
-        "ty": "json"
+        "ty": "array"
+      },
+      "/entity/screens/*/floating/*": {
+        "ty": "object"
+      },
+      "/entity/screens/*/floating/*/h": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/screens/*/floating/*/pane": {
+        "ty": "uint64",
+        "required": true
+      },
+      "/entity/screens/*/floating/*/w": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/screens/*/floating/*/x": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/screens/*/floating/*/y": {
+        "ty": "float64",
+        "required": true
       },
       "/entity/screens/*/group": {
         "ty": "string",
@@ -13244,7 +13778,40 @@
         "ty": "object"
       },
       "/entity/screens/*/columns/*/dock": {
-        "ty": "json"
+        "ty": "object"
+      },
+      "/entity/screens/*/columns/*/dock/allow_tabs": {
+        "ty": "boolean"
+      },
+      "/entity/screens/*/columns/*/dock/edge": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "bottom",
+          "left",
+          "right",
+          "top"
+        ]
+      },
+      "/entity/screens/*/columns/*/dock/mode": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "docked",
+          "overlay"
+        ]
+      },
+      "/entity/screens/*/columns/*/dock/permanent": {
+        "ty": "boolean"
+      },
+      "/entity/screens/*/columns/*/dock/pinned": {
+        "ty": "boolean"
+      },
+      "/entity/screens/*/columns/*/dock/role": {
+        "ty": "enum",
+        "values": [
+          "agent_chat"
+        ]
       },
       "/entity/screens/*/columns/*/id": {
         "ty": "uint64",
@@ -13375,7 +13942,30 @@
         "required": true
       },
       "/entity/screens/*/floating": {
-        "ty": "json"
+        "ty": "array"
+      },
+      "/entity/screens/*/floating/*": {
+        "ty": "object"
+      },
+      "/entity/screens/*/floating/*/h": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/screens/*/floating/*/pane": {
+        "ty": "uint64",
+        "required": true
+      },
+      "/entity/screens/*/floating/*/w": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/screens/*/floating/*/x": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/screens/*/floating/*/y": {
+        "ty": "float64",
+        "required": true
       },
       "/entity/screens/*/group": {
         "ty": "string",
@@ -13902,6 +14492,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -13951,6 +14544,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/cliHost": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/cloudRegistryId": {
         "ty": "json"
       },
       "/_meta/acpmux/compression": {
@@ -14026,6 +14622,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/machine": {
         "ty": "json"
       },
       "/_meta/acpmux/mcpServers": {
@@ -14121,6 +14720,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -14179,6 +14781,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -14278,6 +14883,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -14327,6 +14935,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/cliHost": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/cloudRegistryId": {
         "ty": "json"
       },
       "/_meta/acpmux/compression": {
@@ -14402,6 +15013,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/machine": {
         "ty": "json"
       },
       "/_meta/acpmux/mcpServers": {
@@ -14497,6 +15111,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -14555,6 +15172,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -14586,6 +15206,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -14635,6 +15258,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/cliHost": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/cloudRegistryId": {
         "ty": "json"
       },
       "/_meta/acpmux/compression": {
@@ -14710,6 +15336,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/machine": {
         "ty": "json"
       },
       "/_meta/acpmux/mcpServers": {
@@ -14805,6 +15434,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -14863,6 +15495,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -14891,6 +15526,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -14940,6 +15578,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/cliHost": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/cloudRegistryId": {
         "ty": "json"
       },
       "/_meta/acpmux/compression": {
@@ -15015,6 +15656,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/machine": {
         "ty": "json"
       },
       "/_meta/acpmux/mcpServers": {
@@ -15110,6 +15754,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -15168,6 +15815,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -15306,6 +15956,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -15355,6 +16008,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/cliHost": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/cloudRegistryId": {
         "ty": "json"
       },
       "/_meta/acpmux/compression": {
@@ -15430,6 +16086,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/machine": {
         "ty": "json"
       },
       "/_meta/acpmux/mcpServers": {
@@ -15525,6 +16184,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -15583,6 +16245,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -15611,6 +16276,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -15660,6 +16328,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/cliHost": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/cloudRegistryId": {
         "ty": "json"
       },
       "/_meta/acpmux/compression": {
@@ -15735,6 +16406,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/machine": {
         "ty": "json"
       },
       "/_meta/acpmux/mcpServers": {
@@ -15830,6 +16504,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -15888,6 +16565,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -15925,6 +16605,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -15974,6 +16657,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/cliHost": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/cloudRegistryId": {
         "ty": "json"
       },
       "/_meta/acpmux/compression": {
@@ -16049,6 +16735,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/machine": {
         "ty": "json"
       },
       "/_meta/acpmux/mcpServers": {
@@ -16144,6 +16833,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -16202,6 +16894,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -16242,6 +16937,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -16291,6 +16989,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/cliHost": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/cloudRegistryId": {
         "ty": "json"
       },
       "/_meta/acpmux/compression": {
@@ -16366,6 +17067,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/machine": {
         "ty": "json"
       },
       "/_meta/acpmux/mcpServers": {
@@ -16461,6 +17165,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -16519,6 +17226,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -16553,6 +17263,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -16602,6 +17315,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/cliHost": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/cloudRegistryId": {
         "ty": "json"
       },
       "/_meta/acpmux/compression": {
@@ -16677,6 +17393,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/machine": {
         "ty": "json"
       },
       "/_meta/acpmux/mcpServers": {
@@ -16772,6 +17491,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -16830,6 +17552,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -16981,6 +17706,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -17030,6 +17758,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/cliHost": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/cloudRegistryId": {
         "ty": "json"
       },
       "/_meta/acpmux/compression": {
@@ -17105,6 +17836,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/machine": {
         "ty": "json"
       },
       "/_meta/acpmux/mcpServers": {
@@ -17200,6 +17934,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -17258,6 +17995,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -17301,6 +18041,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -17350,6 +18093,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/cliHost": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/cloudRegistryId": {
         "ty": "json"
       },
       "/_meta/acpmux/compression": {
@@ -17425,6 +18171,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/machine": {
         "ty": "json"
       },
       "/_meta/acpmux/mcpServers": {
@@ -17520,6 +18269,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -17578,6 +18330,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -17619,6 +18374,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -17668,6 +18426,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/cliHost": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/cloudRegistryId": {
         "ty": "json"
       },
       "/_meta/acpmux/compression": {
@@ -17743,6 +18504,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/machine": {
         "ty": "json"
       },
       "/_meta/acpmux/mcpServers": {
@@ -17838,6 +18602,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -17896,6 +18663,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -17982,6 +18752,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -18031,6 +18804,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/cliHost": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/cloudRegistryId": {
         "ty": "json"
       },
       "/_meta/acpmux/compression": {
@@ -18106,6 +18882,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/machine": {
         "ty": "json"
       },
       "/_meta/acpmux/mcpServers": {
@@ -18201,6 +18980,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -18259,6 +19041,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -18355,6 +19140,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -18404,6 +19192,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/cliHost": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/cloudRegistryId": {
         "ty": "json"
       },
       "/_meta/acpmux/compression": {
@@ -18479,6 +19270,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/machine": {
         "ty": "json"
       },
       "/_meta/acpmux/mcpServers": {
@@ -18574,6 +19368,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -18632,6 +19429,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -18666,6 +19466,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -18715,6 +19518,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/cliHost": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/cloudRegistryId": {
         "ty": "json"
       },
       "/_meta/acpmux/compression": {
@@ -18790,6 +19596,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/machine": {
         "ty": "json"
       },
       "/_meta/acpmux/mcpServers": {
@@ -18885,6 +19694,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -18943,6 +19755,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -18977,6 +19792,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -19026,6 +19844,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/cliHost": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/cloudRegistryId": {
         "ty": "json"
       },
       "/_meta/acpmux/compression": {
@@ -19101,6 +19922,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/machine": {
         "ty": "json"
       },
       "/_meta/acpmux/mcpServers": {
@@ -19196,6 +20020,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -19254,6 +20081,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -19288,6 +20118,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -19337,6 +20170,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/cliHost": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/cloudRegistryId": {
         "ty": "json"
       },
       "/_meta/acpmux/compression": {
@@ -19412,6 +20248,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/machine": {
         "ty": "json"
       },
       "/_meta/acpmux/mcpServers": {
@@ -19507,6 +20346,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -19565,6 +20407,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -19599,6 +20444,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -19648,6 +20496,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/cliHost": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/cloudRegistryId": {
         "ty": "json"
       },
       "/_meta/acpmux/compression": {
@@ -19723,6 +20574,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/machine": {
         "ty": "json"
       },
       "/_meta/acpmux/mcpServers": {
@@ -19818,6 +20672,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -19876,6 +20733,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -19910,6 +20770,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -19959,6 +20822,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/cliHost": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/cloudRegistryId": {
         "ty": "json"
       },
       "/_meta/acpmux/compression": {
@@ -20034,6 +20900,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/machine": {
         "ty": "json"
       },
       "/_meta/acpmux/mcpServers": {
@@ -20129,6 +20998,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -20187,6 +21059,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -20218,6 +21093,9 @@
       "/_meta/acpmux/abi": {
         "ty": "json"
       },
+      "/_meta/acpmux/abiMin": {
+        "ty": "json"
+      },
       "/_meta/acpmux/adopt": {
         "ty": "json"
       },
@@ -20267,6 +21145,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/cliHost": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/cloudRegistryId": {
         "ty": "json"
       },
       "/_meta/acpmux/compression": {
@@ -20342,6 +21223,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/machine": {
         "ty": "json"
       },
       "/_meta/acpmux/mcpServers": {
@@ -20437,6 +21321,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -20495,6 +21382,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -24315,6 +25205,10 @@
       "/data/session/pending/*": {
         "ty": "json"
       },
+      "/data/session/pendingEffort": {
+        "ty": "string",
+        "nullable": true
+      },
       "/data/session/pendingPermissions": {
         "ty": "uint64",
         "required": true
@@ -24637,6 +25531,9 @@
       "/data/session/tags/*": {
         "ty": "string"
       },
+      "/data/session/taint": {
+        "ty": "string"
+      },
       "/data/session/timeBreakdown": {
         "ty": "object",
         "nullable": true
@@ -24793,6 +25690,29 @@
       },
       "/data/session/turn/turnSeq": {
         "ty": "uint64",
+        "required": true
+      },
+      "/data/session/turn/wchan": {
+        "ty": "object",
+        "required": true,
+        "nullable": true
+      },
+      "/data/session/turn/wchan/boundMs": {
+        "ty": "uint64",
+        "required": true,
+        "nullable": true
+      },
+      "/data/session/turn/wchan/startedAt": {
+        "ty": "uint64",
+        "required": true
+      },
+      "/data/session/turn/wchan/title": {
+        "ty": "string",
+        "required": true,
+        "nullable": true
+      },
+      "/data/session/turn/wchan/toolCallId": {
+        "ty": "string",
         "required": true
       },
       "/data/session/turnCount": {
@@ -25969,6 +26889,10 @@
         "ty": "string",
         "nullable": true
       },
+      "/data/sessions/*/pendingEffort": {
+        "ty": "string",
+        "nullable": true
+      },
       "/data/sessions/*/pendingPermissions": {
         "ty": "uint64",
         "required": true
@@ -26288,6 +27212,9 @@
       "/data/sessions/*/tags/*": {
         "ty": "string"
       },
+      "/data/sessions/*/taint": {
+        "ty": "string"
+      },
       "/data/sessions/*/timeBreakdown": {
         "ty": "object",
         "nullable": true
@@ -26444,6 +27371,29 @@
       },
       "/data/sessions/*/turn/turnSeq": {
         "ty": "uint64",
+        "required": true
+      },
+      "/data/sessions/*/turn/wchan": {
+        "ty": "object",
+        "required": true,
+        "nullable": true
+      },
+      "/data/sessions/*/turn/wchan/boundMs": {
+        "ty": "uint64",
+        "required": true,
+        "nullable": true
+      },
+      "/data/sessions/*/turn/wchan/startedAt": {
+        "ty": "uint64",
+        "required": true
+      },
+      "/data/sessions/*/turn/wchan/title": {
+        "ty": "string",
+        "required": true,
+        "nullable": true
+      },
+      "/data/sessions/*/turn/wchan/toolCallId": {
+        "ty": "string",
         "required": true
       },
       "/data/sessions/*/turnCount": {
@@ -27260,6 +28210,10 @@
         "ty": "string",
         "nullable": true
       },
+      "/data/sessions/*/pendingEffort": {
+        "ty": "string",
+        "nullable": true
+      },
       "/data/sessions/*/pendingPermissions": {
         "ty": "uint64",
         "required": true
@@ -27579,6 +28533,9 @@
       "/data/sessions/*/tags/*": {
         "ty": "string"
       },
+      "/data/sessions/*/taint": {
+        "ty": "string"
+      },
       "/data/sessions/*/timeBreakdown": {
         "ty": "object",
         "nullable": true
@@ -27735,6 +28692,29 @@
       },
       "/data/sessions/*/turn/turnSeq": {
         "ty": "uint64",
+        "required": true
+      },
+      "/data/sessions/*/turn/wchan": {
+        "ty": "object",
+        "required": true,
+        "nullable": true
+      },
+      "/data/sessions/*/turn/wchan/boundMs": {
+        "ty": "uint64",
+        "required": true,
+        "nullable": true
+      },
+      "/data/sessions/*/turn/wchan/startedAt": {
+        "ty": "uint64",
+        "required": true
+      },
+      "/data/sessions/*/turn/wchan/title": {
+        "ty": "string",
+        "required": true,
+        "nullable": true
+      },
+      "/data/sessions/*/turn/wchan/toolCallId": {
+        "ty": "string",
         "required": true
       },
       "/data/sessions/*/turnCount": {
@@ -29456,7 +30436,40 @@
         "ty": "object"
       },
       "/data/changed/*/screens/*/columns/*/dock": {
-        "ty": "json"
+        "ty": "object"
+      },
+      "/data/changed/*/screens/*/columns/*/dock/allow_tabs": {
+        "ty": "boolean"
+      },
+      "/data/changed/*/screens/*/columns/*/dock/edge": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "bottom",
+          "left",
+          "right",
+          "top"
+        ]
+      },
+      "/data/changed/*/screens/*/columns/*/dock/mode": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "docked",
+          "overlay"
+        ]
+      },
+      "/data/changed/*/screens/*/columns/*/dock/permanent": {
+        "ty": "boolean"
+      },
+      "/data/changed/*/screens/*/columns/*/dock/pinned": {
+        "ty": "boolean"
+      },
+      "/data/changed/*/screens/*/columns/*/dock/role": {
+        "ty": "enum",
+        "values": [
+          "agent_chat"
+        ]
       },
       "/data/changed/*/screens/*/columns/*/id": {
         "ty": "uint64",
@@ -29587,7 +30600,30 @@
         "required": true
       },
       "/data/changed/*/screens/*/floating": {
-        "ty": "json"
+        "ty": "array"
+      },
+      "/data/changed/*/screens/*/floating/*": {
+        "ty": "object"
+      },
+      "/data/changed/*/screens/*/floating/*/h": {
+        "ty": "float64",
+        "required": true
+      },
+      "/data/changed/*/screens/*/floating/*/pane": {
+        "ty": "uint64",
+        "required": true
+      },
+      "/data/changed/*/screens/*/floating/*/w": {
+        "ty": "float64",
+        "required": true
+      },
+      "/data/changed/*/screens/*/floating/*/x": {
+        "ty": "float64",
+        "required": true
+      },
+      "/data/changed/*/screens/*/floating/*/y": {
+        "ty": "float64",
+        "required": true
       },
       "/data/changed/*/screens/*/group": {
         "ty": "string",
@@ -30296,7 +31332,40 @@
         "ty": "object"
       },
       "/data/workspaces/*/screens/*/columns/*/dock": {
-        "ty": "json"
+        "ty": "object"
+      },
+      "/data/workspaces/*/screens/*/columns/*/dock/allow_tabs": {
+        "ty": "boolean"
+      },
+      "/data/workspaces/*/screens/*/columns/*/dock/edge": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "bottom",
+          "left",
+          "right",
+          "top"
+        ]
+      },
+      "/data/workspaces/*/screens/*/columns/*/dock/mode": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "docked",
+          "overlay"
+        ]
+      },
+      "/data/workspaces/*/screens/*/columns/*/dock/permanent": {
+        "ty": "boolean"
+      },
+      "/data/workspaces/*/screens/*/columns/*/dock/pinned": {
+        "ty": "boolean"
+      },
+      "/data/workspaces/*/screens/*/columns/*/dock/role": {
+        "ty": "enum",
+        "values": [
+          "agent_chat"
+        ]
       },
       "/data/workspaces/*/screens/*/columns/*/id": {
         "ty": "uint64",
@@ -30427,7 +31496,30 @@
         "required": true
       },
       "/data/workspaces/*/screens/*/floating": {
-        "ty": "json"
+        "ty": "array"
+      },
+      "/data/workspaces/*/screens/*/floating/*": {
+        "ty": "object"
+      },
+      "/data/workspaces/*/screens/*/floating/*/h": {
+        "ty": "float64",
+        "required": true
+      },
+      "/data/workspaces/*/screens/*/floating/*/pane": {
+        "ty": "uint64",
+        "required": true
+      },
+      "/data/workspaces/*/screens/*/floating/*/w": {
+        "ty": "float64",
+        "required": true
+      },
+      "/data/workspaces/*/screens/*/floating/*/x": {
+        "ty": "float64",
+        "required": true
+      },
+      "/data/workspaces/*/screens/*/floating/*/y": {
+        "ty": "float64",
+        "required": true
       },
       "/data/workspaces/*/screens/*/group": {
         "ty": "string",

@@ -10,9 +10,10 @@ import Testing
 /// The chat zoom of Lawrence's 2026-11-23 film (a Chief chat beside a browser pane): the chat's page on the Chromium
 /// engine draws in Chromium's child window, which the pane's moving clip does not cut. A pane that shows that chat does
 /// not ride: a zoom or an unzoom of it shows in one frame, so the panes under it never show through it. The same chat
-/// on WebKit (in its own layer) rides. A browser pane's page needs no such rule: it is layer hosted
-/// (`CEFLayerHosting`), so the clip cuts it. Nor does a chat that Chromium draws in the pane's view tree (in-tree pages):
-/// the clip cuts it as it cuts the WebKit chat, so its pane rides.
+/// on WebKit (in its own layer) rides, and so does the chat on Chromium once its page is layer hosted (`CEFLayerHosting`,
+/// as a browser pane's page): the clip cuts it (Lawrence 2026-11-28, ask-a9b8547676: "animation is missing when i cmd
+/// shift enter on a chat thread?"). So does a chat that Chromium draws in the pane's view tree (in-tree pages): the clip
+/// cuts it as it cuts the WebKit chat.
 @MainActor @Suite(.closesItsWindows, .serialized)
 struct PaneContentRidesChatInChromiumTests {
     private actor NoHost: AgentPaneHostProviding {
@@ -20,8 +21,10 @@ struct PaneContentRidesChatInChromiumTests {
     }
 
     /// A pane content's area that shows a chat on the Chromium engine (`chromium` true) or on WebKit, laid out.
-    private func chatPane(chromium: Bool) async throws -> (content: NSView, chat: AgentPaneView, folder: URL) {
-        try await chatPane(hosting: chromium ? FakeChromiumHosting() : nil)
+    private func chatPane(chromium: Bool, hosted: Bool = false) async throws -> (content: NSView, chat: AgentPaneView, folder: URL) {
+        let engine = FakeChromiumHosting()
+        engine.onMade = { $0.drawsInHostLayer = hosted }
+        return try await chatPane(hosting: chromium ? engine : nil)
     }
 
     /// A pane content's area that shows a chat on `hosting`'s Chromium pages, or on WebKit when nil, laid out.
@@ -74,5 +77,12 @@ struct PaneContentRidesChatInChromiumTests {
         let (content, chat, folder) = try await chatPane(chromium: false)
         defer { chat.close(); try? FileManager.default.removeItem(at: folder) }
         #expect(content.paneRidesCommitMotion, "a pane that shows a chat on WebKit does not ride")
+    }
+
+    @Test func aPaneWhoseChatIsLayerHostedInChromiumRides() async throws {
+        let (content, chat, folder) = try await chatPane(chromium: true, hosted: true)
+        defer { chat.close(); try? FileManager.default.removeItem(at: folder) }
+        #expect(content.paneRidesCommitMotion,
+                "a pane that shows a layer hosted Chromium chat does not ride: its Cmd-Shift-Enter zoom shows in one frame")
     }
 }

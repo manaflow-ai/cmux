@@ -42,6 +42,8 @@ struct TerminalFrameOwnership {
     /// The presenter's refresh in which this view's last grid went to the PTY owner (``TerminalGridReporter``): a grid
     /// the coalescer held to a later refresh than its request's starts the hold's bound there (RESIZE P0 23).
     var gridSentEpoch: UInt64?
+    /// What waits for the frame drawn at the size a reveal gave it (``TerminalSurfaceView/whenRedrawn(_:)``).
+    var revealWaiters: [() -> Void] = []
 }
 
 /// FRAME OWNER REFACTOR S4, cmux-ad m18, m19 (no switch) and m26 (draw ahead): a terminal's bounds change only in the
@@ -281,6 +283,13 @@ extension TerminalSurfaceView {
     func frameDidLand() {
         copyMode.syncCursor()
         updateSurfaceSize()
+        resolveRevealRedraws()
+    }
+
+    /// A size went to Ghostty whose frame has not shown yet: its window's commit waits for it (``place(_:anchor:)``,
+    /// ``requestPresentIfNeeded()``).
+    var awaitsSizedFrame: Bool {
+        isShown && (frameOwnership.inFlight != nil || framePresenter?.isWaiting(self) == true)
     }
 
     /// Shown again while Ghostty leaves new sizes to cmux: its commit is reported once its frame shows.

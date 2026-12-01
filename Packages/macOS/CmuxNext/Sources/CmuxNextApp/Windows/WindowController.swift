@@ -376,7 +376,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
     // MARK: NSWindowDelegate
 
     func windowDidBecomeKey(_ notification: Notification) {
-        services.windows.didActivate(self)
+        DebugTimings.markLaunch("window.present.did_become_key_start"); defer { DebugTimings.markLaunch("window.present.did_become_key_done") }; services.windows.didActivate(self) // startup-tti split (first only)
         services.hoverCards.windowOrderChanged() // this window came front: the card's cached top window may be under it
         reservedContent.fill { [weak self] in self?.services.windows.controllers.map(\.reservedContent) ?? [] } // follows the key main window
         let snapshots = services.sidebarSnapshots, id = state.id
@@ -584,7 +584,9 @@ final class ShellWindow: NSWindow, FocusRouting, OverlayPlaneHosting, BrowserWin
         #endif
         let layouts = LayoutPassGuard.shared.viewLayoutCalls // AppKit runs this pass before every display (each key): one that laid out no view moved no traffic light
         overlayLayer.windowWillLayout()
+        DebugTimings.markLaunch("window.present.layout_start") // startup-tti: the first layout pass (markLaunch keeps the first only)
         windowControlsAvoiders.batching(in: self) { super.layoutIfNeeded() } // the avoiders asked in the pass re-check once, at its end
+        DebugTimings.markLaunch("window.present.layout_done")
         // The outermost pass only, and before the overlay layer's own after-pass work, so an occluder change it causes joins that work.
         if overlayLayer.layoutDepth == 1 {
             (contentView as? WindowRootView)?.windowDidLayout(placesTrafficLights: !LayoutPassGuard.shared.isInstalled || LayoutPassGuard.shared.viewLayoutCalls != layouts)
@@ -634,7 +636,7 @@ final class ShellWindow: NSWindow, FocusRouting, OverlayPlaneHosting, BrowserWin
         responderMoveDepth += 1
         defer { responderMoveDepth -= 1 }
         if gate.refuses(responder, or: { if refusesInTreePage(responder, routeTarget: routeTarget) { return true }; if let controller = windowController as? WindowController, AgentPaneView.refusesSelfFocus(responder, inInputEvent: gate.inInputEvent, focusModelApplies: controller.focus.isApplying, focusedPane: { controller.focus.currentState().pane }, pane: { if case .content(let pane) = FocusResponderClassifier.classify($0, in: controller) { pane } else { nil } }) { return true }; return false }) { return false }
-        let accepted = holdingResponderReports { () -> Bool in let moved = BenchSpans.measure("window.makeFirstResponder") { super.makeFirstResponder(responder) }; editTeardown.pending = editTeardown.pending || moved; return moved }
+        let accepted = holdingResponderReports { () -> Bool in DebugTimings.markLaunch("window.present.first_responder_start"); let moved = BenchSpans.measure("window.makeFirstResponder") { super.makeFirstResponder(responder) }; DebugTimings.markLaunch("window.present.first_responder_done"); editTeardown.pending = editTeardown.pending || moved; return moved }
         if accepted { cursorRectHold?.firstResponderDidChange(in: self); (windowController as? WindowController)?.chiefPanelView?.firstResponderDidChange(); gate.moved(to: firstResponder) }
         return accepted
     }

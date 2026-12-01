@@ -212,6 +212,8 @@ public final class SettingsHarnesses {
         try await typeLine(line)
     }
 
+    static let antigravity = "antigravity"
+
     /// `line` in a new terminal tab on this Mac; fails when none opened (no local pane, no daemon).
     func typeLine(_ line: String) async throws {
         guard await openTerminal(line) else { throw PageError.unavailable("no terminal tab could be opened on this Mac") }
@@ -245,6 +247,16 @@ public final class SettingsHarnesses {
                 health = read
                 healthAnswered = true
             }
+        case "signIn" where params["id"]?.stringValue == Self.antigravity
+            && !rows.contains(where: { $0.id == Self.antigravity && $0.problem == nil }):
+            // Antigravity's CLI isn't here yet (Leo, 2026-11-30: "cmux needs to be able to install agy for you"):
+            // acpmux installs agy (Google's installer, `harness_install.rs`), then agy's own sign-in, in one tab.
+            guard let environment = environment() else { throw PageError(code: "cmux.page.unavailable", message: "no acpmux") }
+            guard let install = environment.shellLine(["harness", "install", Self.antigravity]),
+                  let login = environment.shellLine(["harness", "login", "--", Self.antigravity]) else {
+                throw PageError.invalidParams("this acpmux path cannot be typed into a shell")
+            }
+            try await typeLine(install + " && " + login)
         case "signIn", "check":
             guard let id = params["id"]?.stringValue, rows.contains(where: { $0.id == id && $0.kind != "terminal" }) else { throw PageError.invalidParams("id must be a listed harness") }
             guard let environment = environment() else { throw PageError(code: "cmux.page.unavailable", message: "no acpmux") }

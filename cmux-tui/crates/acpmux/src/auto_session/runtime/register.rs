@@ -7,6 +7,9 @@
 //! - The store took the chat: the row.
 //! - The store refused: its refusal. One that would be the same next time (anything but a 408,
 //!   425, 429 or 5xx) also ends the tries: Auto is off for the chat again, as its row then says.
+//! - Not sent, for want of a cmux sign-in on this computer: a request for the Cloud now hears
+//!   that, as `auto.signed_out`; Auto on alone the row. The loop registers again every period,
+//!   as for no answer.
 //! - No answer in the time a registration is given, which is under one renewal period: the row
 //!   as it is, Auto on and not in the Cloud yet. The loop registers again every period.
 //!
@@ -52,6 +55,9 @@ impl<C: AutoCloud + 'static> Loop<C> {
         self.step(id, event).await;
 
         let refused = result.as_ref().err().filter(|error| refusal(error));
+        // Not sent for want of a sign-in: whoever waits hears that, not the row as if the store
+        // were only slow. The chat keeps registering every period, as for no answer.
+        let signed_out = result.as_ref().err().filter(|error| error.sign_in_problem().is_some());
         let registering = self
             .chats
             .get(id)
@@ -63,7 +69,10 @@ impl<C: AutoCloud + 'static> Loop<C> {
         // Whether the chat stays in the Cloud, as the store has it now.
         let kept = result.as_ref().ok().filter(|view| view.auto).map(|view| view.keep_in_cloud);
         for Opening { reply, keep } in waiting {
-            match (refused, kept, keep) {
+            // Auto on alone runs the chat here meanwhile, as asked; only a request for the
+            // Cloud now (`keep`) is a request this computer could not send.
+            let failed = refused.or(signed_out.filter(|_| keep == Some(true)));
+            match (failed, kept, keep) {
                 (Some(error), _, _) => answer(Some(reply), Err(cloud_error(error))),
                 // The registration that was answered said otherwise: ask now, and answer then.
                 (None, Some(kept), Some(keep)) if kept != keep => {
