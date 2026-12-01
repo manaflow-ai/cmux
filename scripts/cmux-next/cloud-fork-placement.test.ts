@@ -3,6 +3,7 @@ import {
   RISKY_STEP,
   checkpointKept,
   notFound,
+  retryableFork,
   dirtyCommand,
   facts,
   parity,
@@ -78,6 +79,13 @@ describe("cloud fork placement", () => {
     expect(notFound(404, { _tag: "MachineNotFound", code: "machine.not_found" })).toBe(true);
     expect(notFound(404, { code: "route.not_found" })).toBe(false);
     expect(notFound(401, { code: "machine.not_found" })).toBe(false);
+  });
+  test("a fork that answers a retryable 503 is asked again with the same key; a 503 of another code is not", () => {
+    expect(retryableFork(503, { _tag: "MachineUnavailable", code: "mutation.indeterminate", message: "the machine is still pending; retry with the same client key" })).toBe(true);
+    expect(retryableFork(503, { _tag: "MachineUnavailable", code: "machine.unavailable", message: "machine service unavailable" })).toBe(true);
+    expect(retryableFork(404, { code: "machine.not_found" })).toBe(true);
+    expect(retryableFork(503, { code: "quota.exceeded" })).toBe(false);
+    expect(retryableFork(500, { code: "machine.unavailable" })).toBe(false);
   });
   test("divergence: billed as diverged only when the paused copy is cheaper than its parent", () => {
     const parent = { paused_hourly_rate_usd: 0.002 };
