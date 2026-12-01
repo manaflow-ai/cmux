@@ -188,6 +188,10 @@ path = "tests/test_nightly_next_fix_forward.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_nightly_next_gates.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_nightly_next_guard.py"
 lane = "linux-guard"
 
