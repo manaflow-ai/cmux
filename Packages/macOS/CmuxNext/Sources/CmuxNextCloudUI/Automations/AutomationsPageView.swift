@@ -1,3 +1,4 @@
+public import AppKit
 public import SwiftUI
 import CmuxNextDesign
 
@@ -291,5 +292,12 @@ public struct AutomationsPageView: View {
             ? .dateTime.hour().minute()
             : .dateTime.weekday(.abbreviated).hour().minute()
         return date.formatted(style)
+    }
+}
+
+extension AutomationsPageView {
+    /// The page as drawn at `now` in `palette`, in an AppKit view (a test window; the app uses `AutomationsHostingView`).
+    static func hosted(page: AutomationsPage, palette: AutomationsPalette, now: Date) -> NSView {
+        NSHostingView(rootView: AutomationsPageView(page: page, palette: palette, now: now))
     }
 }

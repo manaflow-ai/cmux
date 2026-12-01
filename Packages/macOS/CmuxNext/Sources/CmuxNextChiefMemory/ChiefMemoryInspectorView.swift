@@ -1,3 +1,4 @@
+public import AppKit
 public import CmuxNextDesign
 public import SwiftUI
 
@@ -233,4 +234,9 @@ private struct AutoRetryWindowSight: NSViewRepresentable {
 
     func makeNSView(context: Context) -> AutoRetrySightView { AutoRetrySightView(changed: changed) }
     func updateNSView(_ view: AutoRetrySightView, context: Context) { view.changed = changed }
+}
+
+extension ChiefMemoryInspectorView {
+    /// The inspector in the AppKit view a tab or a test window shows.
+    public static func hosted(model: ChiefMemoryInspectorModel) -> NSView { NSHostingView(rootView: ChiefMemoryInspectorView(model: model)) }
 }

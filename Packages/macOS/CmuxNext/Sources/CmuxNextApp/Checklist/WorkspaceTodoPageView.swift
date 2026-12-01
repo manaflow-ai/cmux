@@ -1,3 +1,4 @@
+import AppKit
 import CmuxNextChecklist
 import CmuxNextDaemon
 import CmuxNextDesign
@@ -53,4 +54,9 @@ struct WorkspaceTodoPageView: View {
             attachImages: { model.attachImages($0) },
             remove: { model.remove($0) })
     }
+}
+
+extension WorkspaceTodoPageView {
+    /// The page in the AppKit view a tab or a test window shows.
+    static func hosted(model: WorkspaceTodoPageModel) -> NSView { NSHostingView(rootView: WorkspaceTodoPageView(model: model)) }
 }

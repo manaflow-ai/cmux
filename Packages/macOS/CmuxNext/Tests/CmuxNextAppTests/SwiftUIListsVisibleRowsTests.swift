@@ -9,7 +9,6 @@ import CmuxVisibleRows
 import CmuxVisibleRowsTesting
 import Foundation
 import QuartzCore
-import SwiftUI
 import Testing
 
 /// Leo 2026-11-18 (ask-1105ee4cc6): "we draw the visible area, right?" Three lazy SwiftUI lists: the Automations list
@@ -99,7 +98,7 @@ struct SwiftUIListsVisibleRowsTests {
         let workspace = try #require(store.workspace(id: "w1"))
         workspace.checklist = (0..<items).map { WorkspaceChecklistItem(id: "vr-\($0)", text: "item \($0)") }
         let model = WorkspaceTodoPageModel(workspaceID: "w1", workspace: { store.workspace(id: $0) }, perform: { _, _ in })
-        let window = hostWindow(NSHostingView(rootView: WorkspaceTodoPageView(model: model)), width: 640, height: 2_400)
+        let window = hostWindow(WorkspaceTodoPageView.hosted(model: model), width: 640, height: 2_400)
         defer { window.close() }
         await showFrames(window)
         let mounted = model.listWork.take()
@@ -214,8 +213,8 @@ private actor AutomationsSource {
         self.source = source
         page = AutomationsPage(local: { await source.json() }, cloud: { Data(#"{"automations": []}"#.utf8) })
         await page.reload(now: AutomationsSource.now)
-        let view = AutomationsPageView(page: page, palette: AutomationsPalette(tokens: ThemeScope.app.tokens), now: AutomationsSource.now)
-        window = hostWindow(NSHostingView(rootView: view), width: 900, height: 600)
+        let view = AutomationsPageView.hosted(page: page, palette: AutomationsPalette(tokens: ThemeScope.app.tokens), now: AutomationsSource.now)
+        window = hostWindow(view, width: 900, height: 600)
         reader = ListScroll(window: window, rows: rows)
         await showFrames(window)
     }
@@ -290,7 +289,7 @@ private actor MemorySource: ChiefMemorySource {
         self.source = source
         model = ChiefMemoryInspectorModel(source: source, confirmDelete: { _, _ in true })
         await model.reload()
-        window = hostWindow(NSHostingView(rootView: ChiefMemoryInspectorView(model: model)), width: 900, height: 600)
+        window = hostWindow(ChiefMemoryInspectorView.hosted(model: model), width: 900, height: 600)
         reader = ListScroll(window: window, rows: rows)
         await showFrames(window) // the view's own reload on appear
         await showFrames(window)

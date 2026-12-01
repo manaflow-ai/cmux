@@ -15,9 +15,9 @@ public enum VisibleRowsBaseline {
 
     public static let knownFailures: [String: Known] = [
         "automations list": Known("a change comes as a reload of both sources' whole lists, indexed and sorted again "
-            + "(macOS AutomationsPage.reload; fix: visible-only-macos-lists)", only: "items walked"),
+            + "(macOS AutomationsPage's reload; fix: visible-only-macos-lists)", only: "items walked"),
         "memory inspector": Known("a change comes as a reload of the whole view (/api/view answers every line) "
-            + "(macOS ChiefMemoryInspectorModel.reload; fix: visible-only-macos-lists)", only: "items walked"),
+            + "(macOS ChiefMemoryInspectorModel's reload; fix: visible-only-macos-lists)", only: "items walked"),
         "notifications panel": Known("the daemon answers each change with the whole ledger (up to 256 entries), and the panel reads "
             + "all of it to find what changed (macOS NotificationsPanelList.show; fix: visible-only-macos-lists)", only: "items walked"),
         "page popup": Known("rows are windowed and kept by id, but the page sends the whole model each revision, so the diff "
