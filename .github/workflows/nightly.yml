@@ -5423,6 +5423,23 @@ jobs:
         if: steps.recheck.outputs.already_published != 'true' && !env.LEFT_SLOT
         run: bash .publish-tooling/scripts/ci/nightly-steps/publish-assemble-legacy-names.sh
 
+      - &private-names-token
+        name: Mint the private-names read token
+        id: names-token
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: *a-app-token
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID || vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: cmuxterm-hq
+          permission-contents: read
+      - &private-names-fetch
+        name: Fetch the private-names checker for the notes
+        env:
+          PRIVATE_NAMES_TOKEN: ${{ steps.names-token.outputs.token }}
+        run: f=.publish-tooling/scripts/ci/nightly-steps/fetch-private-names.sh; [ -f $f ] || f=${f#.publish-tooling/}; [ ! -f $f ] || bash $f
       - &x85
         name: Prepare nightly release notes and appcast summaries
         id: notes
@@ -7182,6 +7199,8 @@ jobs:
       - *x82
       - *x83
       - *x84
+      - *private-names-token
+      - *private-names-fetch
       - *x85
       - *x86
       - *x87
@@ -8217,6 +8236,8 @@ jobs:
           echo "::add-mask::$auth"
           GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
             ./scripts/cmux-next/fetch-release-notes-span.sh origin "$HEAD_SHA" nightly-next ${SPAN_SINCE:+"$SPAN_SINCE"}
+      - *private-names-token
+      - *private-names-fetch
       - name: Build and sign the release notes
         env:
           CONTENT_SIGNING_ED25519_PEM: ${{ secrets.CONTENT_SIGNING_ED25519_PEM }}

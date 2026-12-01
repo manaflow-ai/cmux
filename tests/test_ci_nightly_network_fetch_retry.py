@@ -64,6 +64,8 @@ NO_RETRY_NEEDED = {
         "BASH_ENV's api_call_log copy: 5 s per file, a miss loads nothing (unset BASH_ENV), never fails a step",
     (".github/workflows/nightly.yml", "- name: Read the preflight without a git fetch"):
         "a step name, not a fetch",
+    ("scripts/ci/nightly-steps/fetch-private-names.sh", "clone --quiet --bare --depth=1 --filter=blob:none"):
+        "best effort, each git call bounded at 60 s: a miss leaves CMUX_RELEASE_PRIVATE_NAMES unset and the release is never held on it",
     ("scripts/ci/nightly-steps/warm-checkout.sh", "submodule update --init --force --no-fetch"):
         "--no-fetch with https disallowed: local objects only",
     ("scripts/ci/nightly-steps/warm-checkout.sh", 'fetch -q --no-tags --no-recurse-submodules "$mirror" "$BUILD_SHA"'):
