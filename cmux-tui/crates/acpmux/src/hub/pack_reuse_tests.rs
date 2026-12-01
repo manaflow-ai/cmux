@@ -224,7 +224,7 @@ fn the_pack_lines_are_pinned_to_their_rules() {
     let hash = crate::sha256::sha256_hex(pinned.as_bytes());
     assert_eq!(
         (pack_trust::PACK_LINE_RULES, hash.as_str()),
-        (1, "PIN"),
+        (1, "65f2d7571b55be4c2d8645b9f42413f5b773a345af6bafbd252a1db249a95c77"),
         "the pack lines changed: bump PACK_LINE_RULES, then pin the new hash\n{pinned}"
     );
 }
