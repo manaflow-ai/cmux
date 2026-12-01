@@ -130,7 +130,9 @@ export function rekey(event: EventRecord, sessionId: string): EventRecord {
 function ofKinds(kinds: unknown): (event: EventRecord) => boolean {
   if (!Array.isArray(kinds)) return () => true;
   return (event) =>
-    kinds.some((kind) => kind === "all" || kind === "transcript" || (kind === "mux" ? event.dir === "mux" : event.kind === kind));
+    kinds.some(
+      (kind) => kind === "all" || kind === "transcript" || (kind === "mux" ? event.dir === "mux" : event.kind === kind),
+    );
 }
 
 /// acpmux over a fake socket, holding any number of sessions. The list pages as acpmux pages it (`limit`,

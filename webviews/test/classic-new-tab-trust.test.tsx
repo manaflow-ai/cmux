@@ -389,9 +389,8 @@ test("App message-menu Retry cannot bypass a pending folder choice or duplicate 
   expect(retries).toBe(1);
   // The failed row draws no Retry of its own (PromptDelivery.tsx, #53458; Leo, 2026-11-24: "these 4 buttons
   // are really bad tho"): Retry is the message menu's, which runs `chat.retryPrompt` with the row's id.
-  const failedRow = host
-    .querySelector(".cv-user__status--failed")
-    ?.closest<HTMLElement>("[data-row-id]")?.dataset.rowId;
+  const failedRow = host.querySelector(".cv-user__status--failed")?.closest<HTMLElement>("[data-row-id]")
+    ?.dataset.rowId;
   expect(failedRow).toBeDefined();
   await act(async () => {
     await Promise.resolve(actions["chat.retryPrompt"]!({ rowId: failedRow })).catch(() => undefined);
