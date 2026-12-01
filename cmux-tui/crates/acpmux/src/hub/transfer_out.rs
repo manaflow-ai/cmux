@@ -1314,3 +1314,7 @@ mod fencing_tests;
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "transfer_out_after_turn_wait_tests.rs"]
 mod after_turn_wait_tests;
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "transfer_out_after_turn_wake_tests.rs"]
+mod after_turn_wake_tests;

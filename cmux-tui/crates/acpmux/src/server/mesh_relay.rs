@@ -1652,8 +1652,9 @@ const FORWARD_WAIT: Duration = Duration::from_secs(30);
 /// Exactly once: a message this copy took before it moved (its log names the prompt id) is acked
 /// as taken, never posted again; a tombstone runs nothing else; the forward is one hub message per
 /// (message, destination); and the destination dedupes that message's id as its prompt id
-/// (`resend`, `hub/prompt_ledger.rs`), whose log moves with the chat. A chain of moves is followed one hop per
-/// daemon, each tombstone pointing at the next; the live copy has none, so the chain ends there.
+/// (`resend`, `hub/prompt_ledger.rs`), whose log moves with the chat. A chain of moves is followed: by
+/// each tombstone pointing at the next, and, where a hop's copy is closed and the hub lists it no
+/// more, by the hub's book, which lists the live copy under the same id.
 async fn forward_moved(
     hub: &Arc<Hub>,
     session: &Arc<crate::hub::Session>,
@@ -1677,48 +1678,81 @@ async fn forward_moved(
         Some(Ack { prompt_id: Some(prompt_id.to_owned()), ..Ack::refused(detail) })
     };
     let moved = || gone_reason(why, &super::outbox::Next::Moved(to.to_owned()));
-    let (Some((host, session)), Some(mesh)) = (to.split_once('/'), hub.mesh.get()) else {
+    let (Some(_), Some(mesh)) = (to.split_once('/'), hub.mesh.get()) else {
         return refuse(moved());
     };
-    let post = crate::mesh::OutMessage {
-        to: crate::mesh::Target {
-            session_id: Some(session.to_owned()),
-            host: Some(host.to_owned()),
-            ..Default::default()
-        },
-        from: message.from.clone(),
-        kind: Kind::Prompt,
-        op: None,
-        body: message.body.clone(),
-        mode: message.mode,
-        idempotency_key: forward_key(prompt_id, to),
-    };
-    let posted = tokio::time::timeout(FORWARD_WAIT, mesh.send(&post)).await.unwrap_or_else(|_| {
-        Err(HubError::unavailable(format!("no answer within {}s", FORWARD_WAIT.as_secs())))
-    });
-    match posted {
-        Ok(receipt) => {
-            tracing::info!(
-                "mesh relay: {prompt_id} for a chat that moved, forwarded to {to} as {}",
-                receipt.message_id
-            );
-            Some(Ack::delivered(
-                prompt_id,
-                Some(format!(
-                    "forwarded: the chat moved to {to}; hub message {}",
+    // A chain of moves: `to` may have moved on too, and closed its copy, which the hub lists no
+    // more (`404 mesh.unknown_recipient`). The book lists the chat, same id, where it is now:
+    // the forward goes there, up to `FORWARD_HOPS` times, rather than refused at the first hop
+    // the chat left (the ring probe's sends bounced at lane-4, 2026-11-30 23:41Z).
+    let mut dest = to.to_owned();
+    let mut hops = 0;
+    loop {
+        let Some((host, session)) = dest.split_once('/') else { return refuse(moved()) };
+        let post = crate::mesh::OutMessage {
+            to: crate::mesh::Target {
+                session_id: Some(session.to_owned()),
+                host: Some(host.to_owned()),
+                ..Default::default()
+            },
+            from: message.from.clone(),
+            kind: Kind::Prompt,
+            op: None,
+            body: message.body.clone(),
+            mode: message.mode,
+            idempotency_key: forward_key(prompt_id, &dest),
+        };
+        let posted =
+            tokio::time::timeout(FORWARD_WAIT, mesh.send(&post)).await.unwrap_or_else(|_| {
+                Err(HubError::unavailable(format!("no answer within {}s", FORWARD_WAIT.as_secs())))
+            });
+        match posted {
+            Ok(receipt) => {
+                tracing::info!(
+                    "mesh relay: {prompt_id} for a chat that moved, forwarded to {dest} as {}",
                     receipt.message_id
-                )),
-            ))
+                );
+                return Some(Ack::delivered(
+                    prompt_id,
+                    Some(format!(
+                        "forwarded: the chat moved to {dest}; hub message {}",
+                        receipt.message_id
+                    )),
+                ));
+            }
+            Err(e) if crate::mesh_retry::unlisted(&e) && hops < FORWARD_HOPS => {
+                match super::outbox::moved_on(hub, &dest).await {
+                    Some(next) => {
+                        tracing::info!(
+                            "mesh relay: {prompt_id}: {dest} is not listed; the chat moved on to {next}"
+                        );
+                        dest = next;
+                        hops += 1;
+                    }
+                    // Not listed and not elsewhere either: a machine between heartbeats. Its
+                    // lease brings it back.
+                    None => {
+                        tracing::info!(
+                            "mesh relay: {prompt_id} not forwarded to {dest} yet ({e}); its lease brings it back"
+                        );
+                        return None;
+                    }
+                }
+            }
+            Err(e) if crate::mesh_retry::transient(&e, true) => {
+                tracing::info!(
+                    "mesh relay: {prompt_id} not forwarded to {dest} yet ({e}); its lease brings it back"
+                );
+                return None;
+            }
+            Err(e) => return refuse(format!("{}; the forward was refused: {e}", moved())),
         }
-        Err(e) if crate::mesh_retry::transient(&e, true) => {
-            tracing::info!(
-                "mesh relay: {prompt_id} not forwarded to {to} yet ({e}); its lease brings it back"
-            );
-            None
-        }
-        Err(e) => refuse(format!("{}; the forward was refused: {e}", moved())),
     }
 }
+
+/// How many further moves one forward follows through the hub's book (`forward_moved`), as an
+/// outbox delivery does (`MAX_MOVES_FOLLOWED`).
+const FORWARD_HOPS: u32 = 16;
 
 /// Whether `message` names no sender at all: no session, no name, no relay record, no team
 /// address. A plain `acpmux send` outside any agent and session, which a peer link carries as a

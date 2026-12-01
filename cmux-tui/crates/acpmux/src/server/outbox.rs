@@ -1412,6 +1412,16 @@ async fn relay_attempt(
     let unlisted = outcome.as_ref().err().is_some_and(|e| {
         e.code.as_deref() == Some("mesh.unknown_recipient") && hub_only(hub, &delivery.target)
     });
+    // The chat moved on: the machine it was sent to closed its copy, which the hub lists no
+    // more, and the book lists it, same id, on another machine. Followed there now
+    // (`follow_move`), not bounced: the ring probe's lane-1 bounced every send to a chat that
+    // had left lane-4 this way (`404 mesh.unknown_recipient`, 2026-11-30 23:41Z).
+    if unlisted && let Some(to) = moved_on(hub, &delivery.target).await {
+        // The hub refused the post (a 4xx holds nothing): the next one is made for `to`.
+        hub.outbox.update(&delivery.id, |d| d.relay_post = None);
+        let why = format!("the hub no longer lists {}; the chat is on {to}", delivery.target);
+        return Some((Err((why, Next::Moved(to))), false));
+    }
     let outcome = outcome.map_err(|e| {
         let held =
             matches!(e.code.as_deref(), Some("mesh.idempotency_conflict" | "mesh.not_found"));
@@ -1471,7 +1481,7 @@ async fn relay_or_direct(
         other => other.map(|(outcome, _)| outcome),
     };
     let Some(Err((why, next))) = &outcome else { return outcome };
-    if *next == Next::Fail {
+    if matches!(next, Next::Fail | Next::Moved(_)) {
         return outcome;
     }
     // Read after the post: a first one recorded its message and whether it left.
@@ -1839,11 +1849,18 @@ fn follow_move(hub: &Hub, id: &str, to: &str, followed: u32) -> bool {
 /// Where the chat `target` (`HOST/ID`) names is now, by the mesh hub's book: the one live
 /// session with that id, when it is on another `HOST/ID`. None without the relay, when the book
 /// does not answer within [`BOOK_WAIT`], or lists no such session or several.
-async fn moved_on(hub: &Hub, target: &str) -> Option<String> {
-    let (_, id) = target.split_once('/').filter(|(h, id)| !h.is_empty() && !id.is_empty())?;
+pub(super) async fn moved_on(hub: &Hub, target: &str) -> Option<String> {
+    let (host, key) = target.split_once('/').filter(|(h, k)| !h.is_empty() && !k.is_empty())?;
+    // A chat sent to by name (`HOST/NAME`): the id its row had in this daemon's last read of the
+    // book. A name is never matched on another machine: another chat may carry it there.
+    let id = match uuid::Uuid::parse_str(key) {
+        Ok(_) => key.to_owned(),
+        Err(_) => hub.mesh_book_resolve(target)?,
+    };
     let mesh = hub.mesh.get()?;
     let book = tokio::time::timeout(BOOK_WAIT, mesh.sessions()).await.ok()?.ok()?;
-    super::send_check::qualified(&book, id).filter(|to| to != target)
+    let here = format!("{host}/{id}");
+    super::send_check::qualified(&book, &id).filter(|to| *to != here)
 }
 
 /// How long a delivery that found no session waits for the hub's book (`moved_on`).
