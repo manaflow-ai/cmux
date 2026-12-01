@@ -631,11 +631,10 @@ fn build_harness_command(
             cmd.env(crate::subrouter_session::HEADERS_ENV, headers);
         }
         // The base URL Claude Code will use: a settings file's wins over the launch env
-        // (`subrouter_priority::settings_base_url`), so the gateway checks below see a route
-        // a lane VM names only in `~/.claude/settings.json`.
+        // (`claude_base_url.rs`), so the routing checks below see a route named only there.
         let launch_env: std::collections::BTreeMap<String, String> =
             command_env_with(&cmd, !remote_environment).into_iter().collect();
-        let settings_url = crate::subrouter_priority::settings_base_url(&launch_env, cwd);
+        let settings_url = crate::claude_base_url::from_settings(&launch_env, cwd);
         let routed = |env: &[(String, String)], k: &str| -> Option<String> {
             if k == "ANTHROPIC_BASE_URL"
                 && let Some(url) = &settings_url
