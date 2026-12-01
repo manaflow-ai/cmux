@@ -1079,7 +1079,9 @@
         "CmuxNextSettings",
         "CmuxNextWakeups"
       ],
-      "packages": []
+      "packages": [
+        "CmuxVisibleRows"
+      ]
     },
     "CmuxNextCloudUITests": {
       "kind": "test",
@@ -1095,7 +1097,9 @@
         "CmuxNextTestSupport",
         "CmuxNextWakeupsTestSupport"
       ],
-      "packages": [],
+      "packages": [
+        "CmuxVisibleRows"
+      ],
       "reads": []
     },
     "CmuxNextCodeRouter": {
