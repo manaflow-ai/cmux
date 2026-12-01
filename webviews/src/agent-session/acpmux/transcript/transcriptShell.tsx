@@ -32,11 +32,7 @@ import {
 import { type ScrollAnchor } from "./scrollAnchors";
 import { THREAD_TOP } from "./RowFrame";
 import { WaitSpinner } from "../conversation/WaitSpinner";
-import { OlderLoadingMark } from "./OlderLoadingMark";
-
-/// The box of the spinner over the loaded rows while older ones load (`.acpmux-older-loading`): it
-/// shows only where the room held for them has this much space above the first loaded row.
-const OLDER_SPINNER_BOX = 32;
+import { OLDER_SPINNER_BOX, OlderLoadingMark, showsOlderLoadingMark } from "./OlderLoadingMark";
 
 type MinimapProps = React.ComponentProps<typeof ThreadMinimap>;
 
@@ -308,8 +304,15 @@ export function drawTranscriptShell({
                   </output>
                 )}
                 {/* Older history still to load: a spinner just above the first loaded row, in the room held
-                    for that history, so a reader who scrolls up to the loaded top sees the next page is coming. */}
-                {canLoadOlder && rows.length > 0 && (layout.origin ?? 0) >= OLDER_SPINNER_BOX && (
+                    for that history, shown only when scrolled up so a short/collapsed live tail never floats
+                    a spinner in the empty space above it. */}
+                {showsOlderLoadingMark({
+                  canLoadOlder,
+                  rowCount: rows.length,
+                  origin: layout.origin ?? 0,
+                  footRoom,
+                  following: renderFollowing,
+                }) && (
                   <OlderLoadingMark
                     label={t("transcript.loadingOlder")}
                     style={{ top: lift + topInset + THREAD_TOP + (layout.origin ?? 0) - OLDER_SPINNER_BOX }}

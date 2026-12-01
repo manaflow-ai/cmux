@@ -267,12 +267,12 @@ extension PageWebView {
         scriptTarget.bridge = bridge
         bridge.evaluate(chromiumZoomScript + DesignSettings.shared.interfaceScaleScript(pageZoom: pageZoom))
         page.setZoom(pageZoom)
-        // The WebKit page draws no background (`drawsBackground` off): the Chromium page neither.
-        page.setSeeThrough(true)
         page.setAnswersFileChooser(onFilesChosen != nil)
         page.contentView.frame = bounds
         page.contentView.autoresizingMask = [.width, .height]
         addSubview(page.contentView)
+        // The WebKit page draws no background (`drawsBackground` off): the Chromium page neither.
+        page.setSeeThrough(true)
         applyNativeRects()
         setChromiumVisibility(true)
         #if DEBUG || CMUX_BENCH_HOOKS
