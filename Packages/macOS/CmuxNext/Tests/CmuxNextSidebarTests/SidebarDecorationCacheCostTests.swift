@@ -53,13 +53,14 @@ import Testing
                 switch rng.next() % 6 {
                 case 0: // a row patch: new title or status
                     let id = "wl-\(rng.next() % 60)"
+                    let retitle = rng.next() % 2 == 0, title = "w\(rng.next() % 10)", status = "s\(rng.next())"
                     sections = sections.map { section in
                         var section = section
                         section.nodes = section.nodes.map { node in
                             func patch(_ ws: SidebarWorkspace) -> SidebarWorkspace {
                                 guard ws.id.rawValue == id else { return ws }
                                 var ws = ws
-                                if rng.next() % 2 == 0 { ws.title = "w\(rng.next() % 10)" } else { ws.status = "s\(rng.next())" }
+                                if retitle { ws.title = title } else { ws.status = status }
                                 return ws
                             }
                             switch node {
@@ -77,7 +78,8 @@ import Testing
                     decorations["title:w\(rng.next() % 10)"] = SidebarRowDecoration(icon: rng.next() % 2 == 0 ? "star" : "bolt")
                     version += 1
                 case 3: // an entry removed
-                    if let key = decorations.keys.sorted().first(where: { _ in rng.next() % 3 == 0 }) {
+                    let keys = decorations.keys.sorted()
+                    if !keys.isEmpty, case let key = keys[Int(rng.next() % UInt64(keys.count))] {
                         decorations[key] = nil
                         version += 1
                     }
