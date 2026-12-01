@@ -155,6 +155,21 @@ jobs:
       # Every workflow shares the installation's hourly API limit. A request that meets it waits for the reset and
       # tries again rather than failing: run 46170141626 (2026-11-28 17:24Z), dispatched to publish the tree the NEXT
       # nightly's signing step needs, got HTTP 403 on its first runs listing (core 0 left) and requested nothing.
+      # CI_POOL_FIRST: the calls go out on a CI pool App first (quota-goblin-N, each its own installation hour), then
+      # github.token, and gh_budget_wait.sh moves a rate-limited call to the next pool at once. On github.token alone a
+      # request that met the spent hour slept on its runner until the reset: 23 of 86 requests in the 24 h to
+      # 2026-11-30 22:30Z held a cmux-gcp-nightly-x64 runner 617 min doing nothing, then all re-ran their artifacts runs
+      # in one burst at :56 (runs 46493779628, 46494824640 at 19:56Z). No pool, a refused mint: github.token, as before.
+      - name: Mint the CI pool's tokens
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          CI_POOL_APPS: ${{ vars.CMUX_CI_POOL_APPS }}
+          CI_POOL_KEYS: ${{ secrets.CMUX_CI_POOL_KEYS }}
+          CI_POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          CI_POOL_PERMISSIONS: '{"actions":"write","contents":"read"}'
+        run: python3 scripts/ci/ci_pool_tokens.py
+
       - name: Wait out the API limit on every gh call
         run: bash scripts/ci/gh_budget_wait.sh --install --job-minutes 70
 
@@ -165,7 +180,8 @@ jobs:
           GH_BUDGET_WAIT_MAX_SECONDS: 3600
           COMMIT: ${{ inputs.commit }}
           TIP: ${{ github.sha }}
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ env.CI_POOL_GH_TOKEN || github.token }}
+          GH_TOKEN_SPARES: ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
           SERVER_URL: ${{ github.server_url }}
         run: |
@@ -192,10 +208,11 @@ jobs:
           # source.json without its binaries. The query string bypasses a 404
           # the CDN edge cached.
           base="https://files.cmux.com/cmux-tui/tree/$key"
-          if curl --fail --silent --show-error --connect-timeout 5 --max-time 15 \
-              "$base/source.json?request=$GITHUB_RUN_ID" -o "$RUNNER_TEMP/source.json" \
+          tree_published() {
+            curl --fail --silent --show-error --connect-timeout 5 --max-time 15 \
+              "$base/source.json?request=$GITHUB_RUN_ID-$(date +%s)" -o "$RUNNER_TEMP/source.json" \
             && curl --fail --silent --show-error --connect-timeout 5 --max-time 15 \
-              "$base/completion.json?request=$GITHUB_RUN_ID" -o "$RUNNER_TEMP/completion.json" \
+              "$base/completion.json?request=$GITHUB_RUN_ID-$(date +%s)" -o "$RUNNER_TEMP/completion.json" \
             && python3 - "$key" "$RUNNER_TEMP/source.json" "$RUNNER_TEMP/completion.json" <<'PY'
           import json, re, sys
           key, source_path, completion_path = sys.argv[1:]
@@ -211,7 +228,8 @@ jobs:
               re.fullmatch(r"[0-9a-f]{64}", str(binaries.get(name, ""))) for name in names)
           sys.exit(0 if ok else 1)
           PY
-          then
+          }
+          if tree_published; then
             report published
             exit 0
           fi
@@ -370,6 +388,16 @@ jobs:
           # failed jobs, so the legs that passed are not built again; at 3 failed attempts it stops
           # (scripts/ci/cmux_tui_tree_request_rerun.py).
           # A run whose build leg failed on a Rust compile error is not re-run: the same source fails the same way.
+          # PUBLISHED_AFTER_WAIT: the check above ran before the first gh call, and gh_budget_wait.sh can hold that
+          # call up to an hour (every request queued in one API hour fires at its reset, about :56). On 2026-11-30
+          # run 46525583135 checked at 22:21Z, waited 2,075 s, and requests of that burst re-ran runs whose tree
+          # had been published in between (7e3a3405a2 at 22:34Z, re-run 46517677637 at 22:56Z). One more pair of
+          # CDN reads (no API) before any re-run.
+          if tree_published; then
+            echo "cmux-tui tree $key was published while this request waited; nothing to re-run."
+            report published
+            exit 0
+          fi
           how="$(RUN_ID="$run_id" python3 scripts/ci/cmux_tui_tree_request_rerun.py --attempt "${run_attempt:-1}" --conclusion "${run_conclusion:-}")"
           # Another request for this key may have re-run it first: then it is publishing, not a failure, and not a
           # second build.
