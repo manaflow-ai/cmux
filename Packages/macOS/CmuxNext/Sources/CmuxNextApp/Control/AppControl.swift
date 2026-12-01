@@ -4,6 +4,7 @@ import CmuxNextAgentPane
 import CmuxNextBridge
 import CmuxNextBrowser
 import CmuxNextBrowserImport
+import CmuxNextCompat
 public import CmuxNextControl
 import CmuxNextDaemon
 import CmuxNextDesign
@@ -140,6 +141,11 @@ final class AppControl {
             .mainActor("browser.extensions") { [weak services] _ in .value(services.map { ExtensionControl.report($0) } ?? .null) }, // installed Chrome extensions, shortcuts, toolbar badges
             // `browser.import_offer`: where the Chrome import card stands, read-only (a NIGHTLY read-back; BrowserImportOfferReadout).
             .mainActor("browser.import_offer") { [weak services] _ in .value(services?.onboarding.browserImportOffer.readout() ?? .null) },
+            // `children.launches`: child processes this app started, by what they run (`cmux cloud api`), since launch or
+            // the last `reset`; NIGHTLY too: two reads 10 s apart are its idle spawn count (perf-gate.py idle).
+            .async("children.launches") { call in
+                .object(ChildLaunches.shared.snapshot(reset: call.params["reset"]?.boolValue == true).mapValues { .number(Double($0)) })
+            },
             .mainActor("themes.reloads") { [weak services] _ in .value(.object(["reload": services?.settings?.reloadTimeline.report ?? .array([])])) }, // ThemeReloadTimeline, read-only, NIGHTLY too (debug.themes is DEV only)
             // `apps.views`: each open extension view and the words it shows now (read-only).
             .mainActor("apps.views") { [weak services] call in .value(services?.apps.client.viewsReport(app: call.params["app"]?.stringValue) ?? .null) },
