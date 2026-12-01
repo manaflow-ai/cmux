@@ -1131,7 +1131,7 @@ impl Session {
         if asked > 0 && self.control.send(Control::Gather { stun, reflexive: reflexive_tx }).is_err() {
             return;
         }
-        let (stun_side, turn_side) = stun_turn_link();
+        let (stun_side, turn_side) = stun_turn_link(false);
         let reflexive = async {
             let mut clock = StunClock::new(asked > 0, Some(stun_side));
             let mut found: Vec<SocketAddr> = Vec::new();
@@ -2148,6 +2148,8 @@ pub async fn network_changed() -> Vec<(String, Timeline)> {
     crate::egress::network_changed();
     // Relay placement's netcheck is measured again on the new network.
     crate::netcheck::network_changed();
+    // And whether it carries UDP is not known yet.
+    crate::dial::udp_memory::network_changed();
     let sessions = live();
     let roams =
         sessions.iter().map(|session| async move { (session.session_id.clone(), session.roam().await) });
