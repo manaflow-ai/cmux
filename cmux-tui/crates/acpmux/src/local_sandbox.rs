@@ -337,10 +337,10 @@ pub(crate) const FLAG_ORIGIN: &str = "ACPMUX_LOCAL_SETTINGS_ORIGIN";
 pub(crate) fn capture_launch_origin(
     remote_origin: bool,
     p: &mut crate::config::HarnessProfile,
-    cwd: &str,
+    cwd: &Path,
 ) {
     if !remote_origin && p.kind == crate::config::HarnessKind::ClaudeStdio {
-        capture_flag_origin(&p.argv, Path::new(cwd), &mut p.env);
+        capture_flag_origin(&p.argv, cwd, &mut p.env);
     }
 }
 
