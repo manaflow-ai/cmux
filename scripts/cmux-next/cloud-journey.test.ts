@@ -4786,6 +4786,35 @@ describe("stubSettingsKeepProgram: the start reads the stub's base URL (incident
   });
 });
 
+describe("stubManagedRouteProgram: the image's managed edge route outranks the stub (prod run 46594030523)", () => {
+  const run = (text: string | null) => {
+    const dir = mkdtempSync(join(tmpdir(), "claude-managed-"));
+    const file = join(dir, "managed-settings.json");
+    if (text !== null) writeFileSync(file, text);
+    const r = spawnSync("sh", ["-c", journey.stubManagedRouteProgram("4321", file, "")], { encoding: "utf8" });
+    const after = text === null ? null : JSON.parse(readFileSync(file, "utf8"));
+    rmSync(dir, { recursive: true, force: true });
+    return { said: journey.stubManagedRouteDetail(r.stdout, "4321"), after };
+  };
+  test("the image's edge route is pointed at the stub, the rest kept", () => {
+    const { said, after } = run(JSON.stringify({ cleanupPeriodDays: 99999, env: { ANTHROPIC_BASE_URL: "https://coderouter.cmux.internal" }, apiKeyHelper: "printf %s 'cmux-vm-edge-placeholder'" }));
+    expect(said.ok).toBe(true);
+    expect(said.detail).toContain("routed Claude to coderouter.cmux.internal");
+    expect(after).toEqual({ cleanupPeriodDays: 99999, env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:4321" }, apiKeyHelper: "printf %s 'cmux-vm-edge-placeholder'" });
+  });
+  test("no managed file, or one with no base URL, is left alone and says nothing", () => {
+    expect(run(null).said).toEqual({ ok: true, detail: null });
+    const plain = run(JSON.stringify({ cleanupPeriodDays: 99999 }));
+    expect(plain.said).toEqual({ ok: true, detail: null });
+    expect(plain.after).toEqual({ cleanupPeriodDays: 99999 });
+  });
+  test("already the stub passes; a write that does not take fails the step", () => {
+    expect(run(JSON.stringify({ env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:4321" } })).said.detail).toContain("already name the stub");
+    expect(journey.stubManagedRouteDetail("@@managed-stuck coderouter.cmux.internal", "4321").ok).toBe(false);
+    expect(journey.stubManagedRouteDetail("sudo: a password is required", "4321").ok).toBe(false);
+  });
+});
+
 describe("daemon restart step: where the killed daemon ran (staging chaos run 46312014298)", () => {
   test("a daemon in acpmux.service, one outside it, and a gone pid read apart", () => {
     const unit = "ActiveState=active SubState=running Result=success MainPID=20901 NRestarts=1";
