@@ -106,7 +106,7 @@ impl Translator {
                         // The files the hub's prefetch attached are in the context from now
                         // on: a later Read of them is stubbed (dedupe.rs, RFD 0160).
                         self.dedupe_prefetch(&blocks).await;
-                        let content: Vec<Value> = blocks
+                        let mut content: Vec<Value> = blocks
                             .iter()
                             .map(|b| match b.get("type").and_then(Value::as_str) {
                                 // `cache_control` passes through unchanged: Claude
@@ -144,6 +144,11 @@ impl Translator {
                                 _ => json!({"type": "text", "text": b.get("text").and_then(Value::as_str).unwrap_or("")}),
                             })
                             .collect();
+                        // A call acpmux stopped was worded to the model as the person's
+                        // rejection: this line says what happened first (`stop_note`).
+                        if let Some(note) = self.take_stop_note() {
+                            content.insert(0, json!({"type": "text", "text": note}));
+                        }
                         if steer {
                             // Claude Code reads it at its next tool boundary and echoes it; the
                             // echo answers this request. Another session's message may join the
@@ -170,6 +175,7 @@ impl Translator {
                         self.prompt_queued.store(false, Ordering::SeqCst);
                         self.cancelled.store(false, Ordering::SeqCst);
                         self.step_stopped.store(false, Ordering::SeqCst);
+                        *lock(&self.acpmux_stop) = None;
                         let mut pending = self.pending.lock().await;
                         *self.abandoned.lock().await = pending
                             .iter()
@@ -467,6 +473,9 @@ impl Translator {
                                 json!({"interrupted": false}),
                             ));
                         }
+                        // The steer was written already, so it carries no note: a call this
+                        // stop cuts off gets one on the next line (`stop_note`).
+                        *lock(&self.acpmux_stop) = Some(STEP_NOW_STOP.to_owned());
                         Outbound::Lines(vec![self.step_interrupt(Some(id))])
                     }
                     method::SESSION_FORK => {
@@ -483,7 +492,12 @@ impl Translator {
             }
             Message::Notification { method: m, params, .. } => {
                 if m == method::SESSION_CANCEL {
-                    self.cancelled.store(true, Ordering::SeqCst);
+                    let by = params
+                        .as_ref()
+                        .and_then(|p| p.pointer("/_meta/acpmux/stopBy"))
+                        .and_then(Value::as_str);
+                    let again = self.cancelled.swap(true, Ordering::SeqCst);
+                    self.stopped_by(by, again);
                     if self.is_compacting()
                         || params
                             .as_ref()
@@ -535,7 +549,7 @@ impl Translator {
                     && outcome.get("outcome").and_then(Value::as_str) != Some("cancelled")
                     && matches!(selected, "allow_once" | "allow_always");
                 let response = if !allowed {
-                    json!({"behavior": "deny", "message": "The user rejected this action."})
+                    json!({"behavior": "deny", "message": deny_message(error.is_some(), &outcome, selected)})
                 } else {
                     // allow / allow_always: pass the input back, as the hub
                     // answered it (AskUserQuestion) or else as Claude sent it.
@@ -587,6 +601,35 @@ impl Translator {
     /// it leaves `cancelled` unset, and the stopped step's result ends the turn and carries the
     /// steer, which runs as a turn of its own (`carry.rs`). Its ack answers `answer`
     /// (`MUX_STEP_NOW`), when one waits for it.
+    /// Who a `session/cancel` came from: `stopBy` (`hub/cancel.rs` `auto_cancel`) names acpmux's
+    /// own stop and why; unmarked is the person's Stop. A second cancel of the same stop (`again`:
+    /// the hub's escalation) keeps the first one's word, so an unmarked escalation of acpmux's stop
+    /// stays acpmux's, and acpmux's cancel after the person's Stop stays the person's.
+    pub(super) fn stopped_by(&self, by: Option<&str>, again: bool) {
+        let mut stop = lock(&self.acpmux_stop);
+        match by {
+            Some(why) if !again || stop.is_some() => *stop = Some(why.to_owned()),
+            None if !again => *stop = None,
+            _ => {}
+        }
+    }
+
+    /// The note owed after a call acpmux stopped (`stop_note`), taken: one line says it once.
+    pub(super) fn take_stop_note(&self) -> Option<String> {
+        lock(&self.stop_note).take()
+    }
+
+    /// A rejection Claude Code wrote for a tool call (`REJECTED_CALL`): after acpmux's own stop it
+    /// is not the person's, and the next line says so (`stop_note`).
+    pub(super) fn rejection_seen(&self, text: &str) {
+        if !text.contains(REJECTED_CALL) {
+            return;
+        }
+        if let Some(why) = lock(&self.acpmux_stop).clone() {
+            *lock(&self.stop_note) = Some(stop_note(&why));
+        }
+    }
+
     pub(super) fn step_interrupt(&self, answer: Option<&Id>) -> Value {
         self.step_stopped.store(true, Ordering::SeqCst);
         let request_id = match answer {
@@ -595,6 +638,46 @@ impl Translator {
         };
         json!({"type": "control_request", "request_id": request_id, "request": {"subtype": "interrupt"}})
     }
+}
+
+/// The words Claude Code answers a tool call with when an interrupt cuts it off (or a hook's
+/// cancel): "The user doesn't want to proceed with this tool use. The tool use was rejected ...
+/// STOP what you are doing and wait for the user to tell you how to proceed." It says so whoever
+/// stopped it.
+pub(super) const REJECTED_CALL: &str = "The user doesn't want to proceed with this tool use";
+
+/// Why a step stopped for a steer (`MUX_STEP_NOW`), as `stop_note` says it.
+pub(super) const STEP_NOW_STOP: &str = "a message for you was delivered at once";
+
+/// What the model reads after Claude Code worded a call acpmux stopped (`why`) as the person's
+/// rejection.
+pub(super) fn stop_note(why: &str) -> String {
+    format!(
+        "[acpmux] The tool call just before this message was cancelled by acpmux ({why}), not \
+         rejected by the person. No one asked you to stop or to wait for the user: if that call \
+         still matters, run it again, then go on with your work."
+    )
+}
+
+/// What a permission request's denial tells the model: the person's Reject is theirs; a request
+/// acpmux withdrew (the turn stopped, a message sent now) or could not ask is not.
+pub(super) fn deny_message(error: bool, outcome: &Value, selected: &str) -> &'static str {
+    if error {
+        "acpmux could not ask the person about this action, so it did not run; no person \
+         rejected it."
+    } else if outcome.get("outcome").and_then(Value::as_str) == Some("cancelled") {
+        "acpmux withdrew this permission request (the turn was stopped or a message arrived), so \
+         the action did not run; no person rejected it."
+    } else if selected.starts_with("reject") {
+        "The user rejected this action."
+    } else {
+        "acpmux did not get an allow for this action, so it did not run; no person rejected it."
+    }
+}
+
+/// A std lock past poisoning: what it guards is a plain value.
+fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// An ACP `resource` or `resource_link` block as prompt text, so embedded

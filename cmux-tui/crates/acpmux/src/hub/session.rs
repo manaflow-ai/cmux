@@ -574,6 +574,10 @@ pub struct Session {
     /// Bumps on every sign of the model and every new or held count (`stalled_turn.rs`): a
     /// stalled end decided at one value is not carried out at another.
     pub(super) stalled_gen: AtomicU64,
+    /// Set while the person's Stop sends its cancel (`Hub::person_stop`): every other cancel is
+    /// acpmux's own, and says so (`cancel.rs` `auto_cancel`), so the agent never words it to
+    /// the model as the person's rejection.
+    pub(super) person_stop: AtomicBool,
     /// The turn a forced retry end is scheduled for (`turn_retry.rs`: a refused sign-in, a route
     /// that never answered): its later retries schedule no second end.
     pub(super) sign_in_refused_turn: StdMutex<Option<String>>,

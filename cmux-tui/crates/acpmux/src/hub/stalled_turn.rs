@@ -351,7 +351,7 @@ impl Hub {
                             (child, session.read_meta(|m| m.agent_session_id.clone()))
                     {
                         let _ =
-                            child.notify(method::SESSION_CANCEL, json!({"sessionId": sid})).await;
+                            child.notify(method::SESSION_CANCEL, super::cancel::auto_cancel(&sid, "acpmux ended a turn that showed no sign of work for too long")).await;
                     }
                 })
                 .await;
