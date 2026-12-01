@@ -1196,8 +1196,6 @@ public final class LiveCoordinator {
         let kept = session.terminals.filter { $0.session != nil }
         if !kept.isEmpty { parkedTerminals[id] = kept }
         session.pairingRetry?.cancel()
-        for relay in session.cloudChats.values { relay.retire() }
-        session.cloudChats.removeAll()
         session.link.send(.target(nil))
         // Its data on screen is last-known now, and nothing says it is connected.
         if session.fedData { store.handleMacData(.disconnected(at: Date()), macID: id) }

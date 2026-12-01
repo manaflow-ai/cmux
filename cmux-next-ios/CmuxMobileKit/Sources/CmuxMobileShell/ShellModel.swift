@@ -150,17 +150,6 @@ final class ShellModel {
     var shareURL: ShareItem?
     /// Connected Devices for the terminal on screen (its title menu).
     var connectedDevices: ConnectedDevicesItem?
-    var cloudChats: CloudChatsPresentation? {
-        didSet { if cloudChats == nil { cloudMacID = nil } }
-    }
-    var cloudMacID: String? { didSet { updateShownMacs() } }
-
-    struct CloudChatsPresentation: Identifiable {
-        let id = UUID()
-        let attention: CloudChatAttention?
-        /// A New Task on a Cloud machine: its chat starts with this first message.
-        var task: CloudChatTask? = nil
-    }
     /// A Mac screen link being opened: Screen Sharing as a sheet, that device's share asked for.
     var macScreenLink: MacScreenLinkPresentation?
     /// The ``macScreenLink`` Screen Sharing already opened: the sheet's page appears again when
@@ -352,7 +341,6 @@ final class ShellModel {
         creator.onTaskNotDelivered = { [weak self] workspace, task, failure in
             self?.taskNotDelivered(workspace, task: task, failure: failure)
         }
-        wireCloudTasks()
         creator.onManageFailure = { [weak self] _, what, message in
             self?.toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: what)
             theme.haptics.error()
@@ -604,14 +592,6 @@ final class ShellModel {
     /// Mac inside it, every Mac on the Workspaces list and the Feed, none on
     /// Home and Settings (their links close after `MacLinkPolicy.idleAfter`).
     func updateShownMacs() {
-        if cloudChats != nil {
-            // The Cloud sheet may be opened while Workspaces or the Feed has
-            // links to other Macs. Keep the full directory shown while the
-            // sheet is up; narrowing this to the selected Cloud Mac makes the
-            // link policy evict the other Macs from its bounded set.
-            live?.showing(macIDs: nil)
-            return
-        }
         guard let live else { return }
         switch tab {
         case .workspaces:

@@ -21,8 +21,6 @@ final class MacSession {
     /// silence on it, not by a fixed time (Leo, 2026-11-24: "if it's making good progress, it
     /// shiukd be allowed to keep going?").
     let progress = LinkProgress()
-    /// Separate ACP clients: VM-local session ids never collide with this Mac's.
-    var cloudChats: [String: CloudChatRelay] = [:]
     let feed: LiveFeed
     let terminalFeed: TerminalFeed
     #if canImport(CmuxMobileLinkFFI)

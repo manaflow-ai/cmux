@@ -70,10 +70,10 @@ extension ShellModel {
     /// tab. Returns false while the Mac's tree has not arrived, so the shell
     /// tries again when it does.
     func openRoute(_ route: NotificationRoute) -> Bool {
-        if let cloud = route.cloud {
+        if route.cloud != nil {
+            // A Cloud machine's chat: agent chats are gone from this app, so it opens on Home.
             cancelRestore()
             tab = .home
-            cloudChats = CloudChatsPresentation(attention: cloud)
             return true
         }
         // Signed in, but the live link is not attached yet (a cold launch while
