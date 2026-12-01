@@ -56,6 +56,17 @@ pub mod mount;
 #[cfg(test)]
 mod test_mac;
 
+/// The git settings a repository read through a projection needs: the Mac's `.git/index` holds
+/// the Mac's inode, owner and ctime for each file, which the mount cannot serve (it serves its
+/// own), so git's default stat check finds every entry changed and reads every tracked file to
+/// hash it, fetching the whole tree from the Mac (the start matrix's Big Mac folder row: minutes
+/// before a first turn on microsoft/vscode). `minimal` compares size, mode and the mtime's
+/// seconds, which the manifest carries from the Mac; `trustctime` off drops ctime. The swapped
+/// repository sets them in its config (`git_swap`); a `.git` that stays projected gets them from
+/// whoever starts git there (acpmux `projected_git_env`).
+pub const GIT_STAT_CONFIG: [(&str, &str); 2] =
+    [("core.checkStat", "minimal"), ("core.trustctime", "false")];
+
 /// Why a fetch of a file's bytes from the Mac failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FetchError {

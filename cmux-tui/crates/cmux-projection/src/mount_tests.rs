@@ -766,3 +766,71 @@ fn a_file_changed_on_the_mac_after_the_manifest_reads_its_new_bytes_through_the_
     assert_eq!(std::fs::read_to_string(at.path().join("src/b.txt")).unwrap(), "short\n");
     mounted.unmount();
 }
+
+/// The Big Mac folder row of the start matrix (microsoft/vscode, about 22,000 files): the first
+/// `git status` on a projected checkout whose `.git` stayed projected (a shallow clone is never
+/// swapped, `git_swap::UNSWAPPABLE`) found every index entry changed, because the Mac's index
+/// holds the Mac's inode, owner and ctime and the mount serves its own. Git then read every
+/// tracked file to hash it: every byte of the tree fetched from the Mac before Claude Code's
+/// first turn, minutes on a big folder. Under [`crate::GIT_STAT_CONFIG`] (size, mode and the
+/// mtime's seconds, the fields the manifest carries from the Mac) it reads none.
+#[test]
+fn git_status_on_a_projected_index_reads_no_worktree_bytes_under_the_projections_stat_config() {
+    if !fuse_here() {
+        println!("skipping: no FUSE here (no /dev/fuse or no fusermount3)");
+        return;
+    }
+    const FILES: usize = 300;
+    let home = tempfile::tempdir().unwrap();
+    let mac = tempfile::tempdir().unwrap();
+    let repo = mac.path();
+    assert!(git(repo, home.path(), &["init", "-q", "-b", "main"]).status.success());
+    for n in 0..FILES {
+        let dir = repo.join(format!("src/d{}", n % 10));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(format!("f{n}.txt")), format!("file {n}\n")).unwrap();
+    }
+    assert!(git(repo, home.path(), &["add", "."]).status.success());
+    assert!(git(repo, home.path(), &["commit", "-q", "-m", "one"]).status.success());
+    // Past the racy window: no entry is as new as the index.
+    std::thread::sleep(Duration::from_millis(1100));
+    assert!(git(repo, home.path(), &["update-index", "-q", "--really-refresh"]).status.success());
+
+    let status_reads = |config: &[(&str, &str)]| {
+        let (manifest, source) = crate::test_mac::FolderMac::list(repo);
+        let state = tempfile::tempdir().unwrap();
+        let at = tempfile::tempdir().unwrap();
+        let owner = {
+            let meta = std::fs::metadata(state.path()).unwrap();
+            (meta.uid(), meta.gid())
+        };
+        let overlay =
+            Arc::new(Overlay::open(manifest, state.path(), source.linked(), owner).unwrap());
+        let mounted = match mount(overlay, at.path()) {
+            Ok(mounted) => mounted,
+            Err(error) => {
+                println!("skipping: no FUSE here (mount failed: {error:#})");
+                return None;
+            }
+        };
+        let mut args: Vec<String> = Vec::new();
+        for (key, value) in config {
+            args.extend(["-c".to_owned(), format!("{key}={value}")]);
+        }
+        args.extend(["status".to_owned(), "--porcelain".to_owned()]);
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let started = Instant::now();
+        let status = git(at.path(), home.path(), &args);
+        let took = started.elapsed();
+        assert!(status.status.success(), "{}", String::from_utf8_lossy(&status.stderr));
+        assert_eq!(String::from_utf8_lossy(&status.stdout), "", "the projection is clean");
+        let reads = source.worktree_reads.load(std::sync::atomic::Ordering::Relaxed);
+        println!("git status {config:?}: {reads} worktree reads of {FILES} in {took:?}");
+        mounted.unmount();
+        Some(reads)
+    };
+    let Some(before) = status_reads(&[]) else { return };
+    assert!(before >= FILES / 2, "git's own stat check refetches the tree: {before}");
+    let Some(after) = status_reads(&crate::GIT_STAT_CONFIG) else { return };
+    assert_eq!(after, 0, "under the projection's stat config git reads no worktree bytes");
+}
