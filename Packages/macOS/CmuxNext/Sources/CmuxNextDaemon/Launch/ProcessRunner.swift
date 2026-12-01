@@ -49,11 +49,13 @@ public struct ProcessRunner {
         // before anything launched).
         try Task.checkCancellation()
         // Each stdout or stderr read is a progress event for `progressIdle`.
-        let progress = progressIdle.map { _ in ProgressCount(onWrite: progressed) }
+        let progress: ProgressCount? = progressIdle == nil ? nil : ProgressCount(onWrite: progressed)
+        let noteWrite: (@Sendable () -> Void)? = progress.map { counter in { @Sendable in counter.note() } }
         let stdoutPipe = try PipeOutput(tailBytes: outputTailBytes, label: "cmux.process.stdout", onLine: stdoutLine,
-                                        onWrite: progress.map { counter in { counter.note() } })
+                                        onWrite: noteWrite)
         let stderrPipe = try PipeOutput(tailBytes: outputTailBytes, label: "cmux.process.stderr", onLine: stderrLine,
-                                        onWrite: progress.map { counter in { counter.note() } })
+                                        onWrite: noteWrite)
+        let readCount: (@Sendable () -> Int)? = progress.map { counter in { @Sendable in counter.count } }
         let process = Process()
         process.executableURL = executable
         process.arguments = arguments
@@ -122,7 +124,7 @@ public struct ProcessRunner {
                 if timeout != nil || progressIdle != nil {
                     group.addTask {
                         try await waitForDeadline(timeout: timeout, progressIdle: progressIdle, clock: clock,
-                                                  progress: progress.map { counter in { @Sendable in counter.count } })
+                                                  progress: readCount)
                         return Int32.min
                     }
                 }
