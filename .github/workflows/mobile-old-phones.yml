@@ -35,6 +35,16 @@ on:
         description: Also a Mac host built at this commit or ref (a fix stack under test), column "extra"
         type: string
         default: ""
+    secrets:
+      CMUX_BOT_APP_KEY:
+        description: The bot App's key; its token reads the phone list on the App's own quota
+        required: false
+      # The dial job's environment holds the test account and its value wins over a passed one, but a declared secret
+      # a caller does not pass reads empty there (run 46199225010), so callers pass both.
+      CMUX_DOGFOOD_STACK_EMAIL:
+        required: false
+      CMUX_DOGFOOD_STACK_PASSWORD:
+        required: false
   workflow_dispatch:
     inputs:
       api:
@@ -54,6 +64,8 @@ on:
       - scripts/ci/mobile_old_phones.py
       - cmux-next-ios/rust/crates/cmux-mobile-link/**
       - cmux-next-ios/rust/crates/cmux-mobile-host/**
+      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
+      - scripts/ci/apt-retry.sh
 
 permissions:
   contents: read
@@ -62,12 +74,16 @@ concurrency:
   group: mobile-old-phones-${{ github.workflow }}-${{ inputs.api || 'both' }}
   cancel-in-progress: false
 
+env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
 jobs:
   phones:
     name: The last 3 TestFlight phone builds
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
-    # resolve may wait up to 20 min for the token quota to reset (RESET_WAIT_MAX_S in mobile_old_phones.py).
-    timeout-minutes: 30
+    # resolve may wait out a whole hour's quota window for the reset (RESET_WAIT_MAX_S in mobile_old_phones.py).
+    timeout-minutes: 75
     permissions:
       contents: read
       actions: read
@@ -85,16 +101,33 @@ jobs:
       # The repo token's hourly quota is shared by every workflow and runs out (46116606886, 46125947911):
       # resolve then answers with the last list it read, carried here between runs. The repo's caches sit at GitHub's
       # 10 GB limit, so a list this small is evicted within the hour (46137212890's was gone for 46141489174);
-      # without one it waits for the reset.
+      # without one it waits for the reset. The entry is keyed by the newest build's commit (the list only moves
+      # forward) and saved from feat-cmux-next alone: a cache saved on a lane branch or pull request is read only by
+      # that ref again (tests/test_ci_no_run_scoped_cache_keys.py). Each restore counts as a use, which keeps it.
       - name: The last phone list read
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: .old-phones-list
-          key: mobile-old-phones-list-${{ github.run_id }}-${{ github.run_attempt }}
+          key: mobile-old-phones-list-
           restore-keys: mobile-old-phones-list-
-      - id: resolve
+      # The bot App's token has its own quota, as in ios-internal-nightly-trigger.yml: resolve reads with it first and
+      # switches to the workflow token at once when one is spent. Run 46185856595 died on the workflow token's spent
+      # quota with the cache evicted and the reset 20+ min away. No App or key: the workflow token alone.
+      - name: Mint the phone list reader's own token
+        id: app-token
+        if: vars.CMUX_BOT_APP_ID != ''
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          permission-actions: read
+      - name: Read the last 3 phone builds
+        id: resolve
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+          GH_FALLBACK_TOKEN: ${{ github.token }}
           API: ${{ inputs.api || 'both' }}
         run: |
           python3 -I scripts/ci/mobile_old_phones.py resolve --repo "$GITHUB_REPOSITORY" --count 3 \
@@ -107,11 +140,11 @@ jobs:
             *) echo 'apis=["staging","prod"]' >> "$GITHUB_OUTPUT" ;;
           esac
       - name: Keep this phone list for the next run
-        if: ${{ steps.resolve.outputs.fresh == 'true' }}
+        if: ${{ steps.resolve.outputs.fresh == 'true' && steps.resolve.outputs.sha1 != '' && github.ref == 'refs/heads/feat-cmux-next' }}
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: .old-phones-list
-          key: mobile-old-phones-list-${{ github.run_id }}-${{ github.run_attempt }}
+          key: mobile-old-phones-list-${{ steps.resolve.outputs.sha1 }}
 
   dial:
     name: Shipped iPhones vs ${{ matrix.api }} API
@@ -211,3 +244,4 @@ jobs:
           name: old-phones-${{ matrix.api }}
           path: ${{ runner.temp }}/old-phones
           if-no-files-found: ignore
+          retention-days: 3  # retention-class: report

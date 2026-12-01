@@ -47,8 +47,6 @@ def resolved(runs_on: str, owner: str, linux_runner: str, overflow: str, trusted
             "CI_CLOUD_OVERFLOW_SAVED": [overflow],
             "CI_TRUSTED_RUNNER": [trusted],
             "LINUX_RUNNER_DARWIN_CROSS": [darwin_cross],
-            # The overflow switch (scripts/ci/one_linux_label.py OVERFLOW): unset until a failover writes it.
-            "CI_OVERFLOW_LINUX": [""],
         },
         silent=("needs",),
     )
@@ -69,6 +67,7 @@ NIGHTLY = "cmux-gcp-nightly-x64"
 NIGHTLY_JIT = "cmux-gcp-nightly-jit-x64"
 # Every x64 pool leads with our own one-job fleet label (#47803); its Blacksmith members follow in size order.
 FLEET = "cmux-fleet-linux-x64"
+LANE_BUILD = "cmux-gcp-lane-build-x64"
 LINUX_LABEL_JOBS = {"tree-preflight", "tree-owner-wait", "darwin-fallback-plan", "cmux-next-daemon-tests"}
 # The one-label tail scripts/ci/one_linux_label.py writes (Leo, 2026-11-20: "Just send it somewhere"): after its fork
 # branch, every own-branch run takes cmux-linux.
@@ -84,6 +83,11 @@ NIGHTLY_CONTROL_JOBS = ("reject-untrusted-pin-ref", "push-gate", "tree-preflight
                         "darwin-fallback-plan", "verify-publish", "adopt-commit-manifest", "verify-cdn-publication")
 NIGHTLY_PINNED_JOBS = NIGHTLY_TREE_JOBS + NIGHTLY_CONTROL_JOBS
 NIGHTLY_ARM = "github.run_attempt == 1 && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-x64' || "
+# cmux_next_ daemon tests: a nightly rerun leaves the pool that failed it (#64136), and the push that saves the test
+# target follows the overflow switch to where pr-pipeline.yml's linux job restores it (scripts/ci/cmux-tui-test-target.sh).
+# #66718: the nightly path takes the nightly's one-job JIT VM on every attempt (a cmux-linux slot's 14 GiB OOMs it).
+DAEMON_TESTS_ARM = ("(github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' "
+                    "|| github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-jit-x64' || ")
 OVERFLOW_RECORD = '{"probe":"blacksmith-4vcpu-ubuntu-2404"}'
 # The short jobs that sat queued on 2026-10-30; each must stay in the set.
 SHORT_JOBS = (
@@ -149,7 +153,8 @@ class CmuxTuiArtifactsLinuxRunnerSetTest(unittest.TestCase):
         jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
         for job in sorted(LINUX_LABEL_JOBS):
             with self.subTest(job=job):
-                arm = NIGHTLY_ARM if job in NIGHTLY_CONTROL_JOBS else ""
+                arm = (NIGHTLY_ARM if job in NIGHTLY_CONTROL_JOBS
+                       else DAEMON_TESTS_ARM if job == "cmux-next-daemon-tests" else "")
                 self.assertEqual(jobs[job]["runs-on"],
                                  "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || " + arm + "'cmux-linux' }}")
         for job in ("build", "build-linux"):
@@ -184,14 +189,21 @@ class CmuxTuiArtifactsLinuxRunnerSetTest(unittest.TestCase):
             if one_label(name, runs_on):
                 with self.subTest(job=name):
                     # A nightly tree job's attempt-1 pin keeps its place before the one label.
-                    self.assertEqual(labels - ({NIGHTLY} if name in NIGHTLY_PINNED_JOBS else set()), {"cmux-linux"})
+                    pinned = name in NIGHTLY_PINNED_JOBS or name == "cmux-next-daemon-tests"
+                    # #66718: the daemon tests take the nightly's one-job JIT VM on the nightly path (a pool slot's
+                    # 14 GiB OOMs the acpmux lib test); PR runs never reach that arm.
+                    whole_vm = {NIGHTLY_JIT} if name == "cmux-next-daemon-tests" else set()
+                    self.assertEqual(labels - ({NIGHTLY} if pinned else set()) - whole_vm, {"cmux-linux"})
                 continue
             allowed = (blacksmith_set(name) | ({linux_runner} if linux_runner in (POOL, HOSTED) else set())
+                       # #64561 pins the shadow cross build to the lane build VM by label.
+                       | ({LANE_BUILD} if name == DARWIN_CROSS_JOB else set())
                        | ({PERSISTENT} if runs_on.rstrip().endswith(f"'{PERSISTENT}' }}}}") else set())
                        | ({NIGHTLY} if name in NIGHTLY_PINNED_JOBS else set()))
             with self.subTest(job=name, linux_runner=linux_runner, overflow=bool(overflow), trusted=trusted):
                 self.assertTrue(labels <= allowed, labels - allowed)
                 self.assertNotIn(NIGHTLY_JIT, labels)
+
 
     def test_the_overflow_switch_moves_every_linux_job_to_the_other_size(self) -> None:
         for name, runs_on in linux_routes():
