@@ -193,7 +193,7 @@ final class CloudService {
             tokens: { try await auth.tokens() },
             teamID: { await auth.teamID })
         let configuration = self.configuration, paths = self.paths, deviceName = Self.deviceName
-        let clientVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String, machineIO = auth.runningPersonCalls(on: CloudMachineIO(bundleResources: Bundle.main.resourceURL, cloudRoot: paths.root, work: work))
+        let clientVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String, machineIO = auth.runningPersonCalls(on: CloudMachineIO(bundleResources: Bundle.main.resourceURL, cloudRoot: paths.root, work: work, daemonLink: machines.local.cloudAPILink))
         let install = { @Sendable (api: URL, folder: String) in
             MacInstallIdentity(
                 store: .forApp(directory: paths.root.appendingPathComponent(folder, isDirectory: true),
@@ -551,7 +551,7 @@ final class CloudService {
     func planRead(_ answer: JSONValue) {
         let limits = CloudMachineLimits(nextPlan: answer)
         machines.cloudLimits = limits
-        logger.info("plan: \(limits?.planId ?? "unreadable", privacy: .public) pays=\(limits?.paysForCloud == true, privacy: .public)")
+        logger.info("plan: \(limits?.planId ?? "unreadable", privacy: .public) state=\(answer["plan_state"]?.stringValue ?? "absent", privacy: .public) pays=\(limits?.paysForCloud == true, privacy: .public)") // the Cloud MVP readback reads state=
         if let limits { planObserved(limits.planId) }
     }
 
