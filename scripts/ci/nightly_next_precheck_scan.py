@@ -34,6 +34,23 @@ then asks every commit, as before).
 The pass and fail verdicts it reads go into the script's own per-run cache
 (RUNNER_TEMP/nightly-next-precheck-RUN-ATTEMPT/<sha>), so the asked commits' prechecks read nothing
 again.
+
+The cmux-tui tree, read the same way (2026-12-01). An asked commit's script first resolves the
+commit's own tree (pin-cmux-tui.sh resolve-newest-published over one commit), about 10 s, and
+refuses a commit whose tree is not published. Tick 46637644924 (11:35Z) walked 349 waiting commits:
+86 asked ones were refused "the nightly cannot resolve a published cmux-tui tree for it yet", one
+after the other, the 900 s walk budget ran out at the 122nd commit, and the newest commit with a
+published tree was never reached (5 of the 92 distinct trees above nightly-next were published, the
+newest 86 commits down; the feed stood on one build for 4.7 h and moved only on a dispatch by
+hand). So for every commit the precheck would ask, except the walk's first (the script starts
+that tip's missing tree), this reads whether its tree is published: the sha256 object of its v2,
+v2-legacy and v1 keys, one GET each, in parallel. All three a confirmed 404 is a skip with the
+script's own refusal; a published key, a read that is not a 404, a key that cannot be computed, a
+commit whose key script or resolver is not the one this read stands for, or a tree not read within
+CMUX_NIGHTLY_NEXT_TREE_SCAN_SECONDS (90, and never past what the tick's TICK_SCAN_SECONDS leaves) asks, as
+before; the newest commits are read first. The object is the first read of the
+resolver's own check (verify_published_key), so a skip is only ever a commit its script refuses.
+CMUX_NIGHTLY_NEXT_TREE_SCAN=0 turns the tree read off.
 """
 from __future__ import annotations
 
@@ -44,6 +61,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -57,6 +75,22 @@ SCRIPT = "scripts/cmux-next/request-nightly-next.sh"
 PENDING_PROMOTES = "NIGHTLY_NEXT_PRECHECK_PENDING_DEFAULT=promote"
 # The compile-results CDN rejects urllib's and curl's default user agents; the script sends this one.
 USER_AGENT = "cmux-ci-fleet-compile-result/1"
+# The tree read (module docstring). A commit is passed over on its tree only when its own scripts are the ones
+# this read stands for: its request script resolves the commit's own tree and nothing else (TREE_RESOLVE; no
+# channel look), refuses with TREE_REFUSAL, its pin-cmux-tui.sh reads the object below from the default base
+# (TREE_OBJECT_READ, TREE_BASE_LINE), and its tree key script is the walked checkout's own.
+DEFAULT_TREE_BASE = "https://files.cmux.com/cmux-tui"
+TREE_TARGET = "aarch64-apple-darwin"
+TREE_KEY_SCRIPT = "scripts/ci/cmux_tui_tree_key.py"
+TREE_KEY_VERSIONS = ("v2", "v2-legacy", "v1")
+PIN_SCRIPT = "scripts/cmux-next/pin-cmux-tui.sh"
+TREE_RESOLVE = 'CMUX_TUI_TREE_SEARCH_COMMITS=1 bash "$script_dir/pin-cmux-tui.sh" resolve-newest-published'
+TREE_REFUSAL = "the nightly cannot resolve a published cmux-tui tree for it yet"
+TREE_NOT_STOOD_FOR = ("CMUX_TUI_TREE_CHANNEL_LOOK",)
+TREE_OBJECT_READ = 'download "$BASE/tree/$key/cmux-tui-$TARGET.sha256'
+TREE_BASE_LINE = 'BASE="${CMUX_TUI_PIN_BASE:-https://files.cmux.com/cmux-tui}"'
+TREE_USER_AGENT = "cmux-ci-nightly-next-tree-scan/1"
+TREE_SCAN_MARGIN = 20  # seconds kept for the reads in flight at the bound and for printing the plan
 
 
 def git(*args: str, cwd: Path, stdin: str | None = None) -> subprocess.CompletedProcess:
@@ -105,10 +139,101 @@ class Scan:
         self.has_precheck: dict[str, bool] = {}
         self.pending_promotes: dict[str, bool] = {}
         self.classifier = None
+        self.tree_base = (os.environ.get("CMUX_NIGHTLY_NEXT_TREE_BASE") or DEFAULT_TREE_BASE).rstrip("/")
+        self.blob_answers: dict[tuple, bool] = {}
+        self.own_key_script: str | None = None
         # HEAD's first-parent chain, newest first, once (set by main): a walked commit's
         # ancestors and later tips are slices of it, not a git call each.
         self.chain: list[str] = []
         self.position: dict[str, int] = {}
+
+    # The tree read. Every answer that is not "all of the commit's keys are a confirmed 404" asks.
+
+    def blobs(self, sha: str, paths: tuple[str, ...]) -> tuple[str, ...] | None:
+        """The object ids of paths at sha, from one git call; None when sha lacks one of them."""
+        out = git("rev-parse", *(f"{sha}:{path}" for path in paths), cwd=self.workspace)
+        ids = tuple(out.stdout.split())
+        return ids if out.returncode == 0 and len(ids) == len(paths) and all(len(i) == 40 for i in ids) else None
+
+    def blob_has(self, oid: str, needles: tuple[str, ...], absent: tuple[str, ...] = ()) -> bool:
+        kept = (oid, needles, absent)
+        if kept not in self.blob_answers:
+            shown = git("cat-file", "blob", oid, cwd=self.workspace)
+            self.blob_answers[kept] = (
+                shown.returncode == 0
+                and all(needle in shown.stdout for needle in needles)
+                and not any(needle in shown.stdout for needle in absent)
+            )
+        return self.blob_answers[kept]
+
+    def tree_read_stands_for(self, sha: str) -> bool:
+        """The commit's own scripts answer as this read does (the constants above)."""
+        if self.own_key_script is None:
+            own = self.blobs("HEAD", (TREE_KEY_SCRIPT,))
+            self.own_key_script = own[0] if own else ""
+        ids = self.blobs(sha, (TREE_KEY_SCRIPT, SCRIPT, PIN_SCRIPT))
+        if ids is None or not self.own_key_script or ids[0] != self.own_key_script:
+            return False
+        return self.blob_has(ids[1], (TREE_RESOLVE, TREE_REFUSAL), TREE_NOT_STOOD_FOR) and self.blob_has(
+            ids[2], (TREE_OBJECT_READ, TREE_BASE_LINE)
+        )
+
+    def tree_keys(self, sha: str) -> list[str] | None:
+        """The commit's v2, v2-legacy and v1 keys, as its resolver tries them; None when one cannot be computed."""
+        keys = []
+        for version in TREE_KEY_VERSIONS:
+            try:
+                out = subprocess.run(
+                    [sys.executable, str(self.workspace / TREE_KEY_SCRIPT), "--version", version, sha],
+                    cwd=self.workspace, capture_output=True, text=True, timeout=20,
+                )
+            except (OSError, subprocess.SubprocessError):
+                return None
+            key = out.stdout.strip()
+            if out.returncode != 0 or len(key) != 40 or any(c not in "0123456789abcdef" for c in key):
+                return None
+            keys.append(key)
+        self.keys.setdefault(sha, keys[0])
+        return keys
+
+    def tree_key_state(self, key: str) -> str:
+        """published, absent (a 404) or unknown, for one key's sha256 object: verify_published_key's first read."""
+        url = f"{self.tree_base}/tree/{key}/cmux-tui-{TREE_TARGET}.sha256?t={int(time.time())}"
+        request = urllib.request.Request(url, headers={"User-Agent": TREE_USER_AGENT})
+        try:
+            with urllib.request.urlopen(request, timeout=20) as response:
+                return "published" if response.status == 200 else "unknown"
+        except urllib.error.HTTPError as error:
+            return "absent" if error.code == 404 else "unknown"
+        except (urllib.error.URLError, OSError, ValueError):
+            return "unknown"
+
+    def trees_unpublished(self, shas: list[str], seconds: float) -> dict[str, str]:
+        """The commits of shas whose every tree key is a confirmed 404, with the v2 key: the ones the walk passes
+        over. A commit not read within `seconds` is left out, and so asked."""
+        deadline = time.monotonic() + seconds
+
+        def keys_of(sha: str) -> list[str] | None:
+            if time.monotonic() >= deadline or not self.tree_read_stands_for(sha):
+                return None
+            return self.tree_keys(sha)
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            keyed = dict(zip(shas, pool.map(keys_of, shas)))
+            wanted = list(dict.fromkeys(key for keys in keyed.values() if keys for key in keys))
+
+            def state_of(key: str) -> str:
+                return "unknown" if time.monotonic() >= deadline else self.tree_key_state(key)
+
+            states = dict(zip(wanted, pool.map(state_of, wanted)))
+            missing = {sha: keys[0] for sha, keys in keyed.items()
+                       if keys and all(states.get(key) == "absent" for key in keys)}
+            # A 404 is read once more before a commit is passed over on it: the edge can answer a tree published a
+            # moment ago with the miss it kept (the query string asks past it).
+            again = list(dict.fromkeys(missing.values()))
+            still = dict(zip(again, pool.map(state_of, again)))
+            absent = {sha: key for sha, key in missing.items() if still.get(key) == "absent"}
+        return absent
 
     def read_verdict(self, sha: str) -> str:
         if self.cache is not None:
@@ -290,6 +415,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--promoted", default="", help="nightly-next's commit, when it is in this history")
     parser.add_argument("--published", default="", help="the commit the nightly-next tag points at (its feed's last publish)")
     args = parser.parse_args(argv)
+    started = time.monotonic()
     workspace = Path(args.workspace).resolve()
     depth_raw = os.environ.get("CMUX_NIGHTLY_NEXT_PRECHECK_DEPTH", "30")
     depth = int(depth_raw) if depth_raw.isdigit() else 30
@@ -318,11 +444,31 @@ def main(argv: list[str]) -> int:
     scan.prefetch(scan.chain or shas)
     promoted = args.promoted if len(args.promoted) == 40 else ""
     published = args.published if len(args.published) == 40 else ""
+    plan: list[tuple[str, str, str]] = []
     for sha in shas:
         if promoted and git("merge-base", "--is-ancestor", sha, promoted, cwd=workspace).returncode == 0:
-            print(f"{sha} stop it is already on nightly-next ({promoted[:12]})")
+            plan.append((sha, "stop", f"it is already on nightly-next ({promoted[:12]})"))
             break
-        verdict, reason = scan.decide(sha, tip, published, promoted)
+        plan.append((sha, *scan.decide(sha, tip, published, promoted)))
+    # The tree, for the commits the walk would ask (module docstring). Never the walk's first commit: its script
+    # starts a missing tree's publisher for the branch tip.
+    unpublished: dict[str, str] = {}
+    seconds_raw = os.environ.get("CMUX_NIGHTLY_NEXT_TREE_SCAN_SECONDS", "90")
+    seconds = float(seconds_raw) if seconds_raw.isdigit() else 90.0
+    # Inside the tick's bound on this whole scan (TICK_SCAN_SECONDS, its `timeout`): a scan the tick stops is a
+    # scan that answered nothing, so the tree read takes only what the precheck left, less TREE_SCAN_MARGIN.
+    whole_raw = os.environ.get("TICK_SCAN_SECONDS", "")
+    if whole_raw.isdigit():
+        seconds = min(seconds, int(whole_raw) - (time.monotonic() - started) - TREE_SCAN_MARGIN)
+    if os.environ.get("CMUX_NIGHTLY_NEXT_TREE_SCAN", "1") != "0" and seconds > 0:
+        asked = [sha for sha, verdict, _ in plan[1:] if verdict == "ask"]
+        try:
+            unpublished = scan.trees_unpublished(asked, seconds)
+        except Exception as error:  # noqa: BLE001 - a failed tree read never skips a commit
+            print(f"warning: the tree read failed ({error}); every prechecked commit is asked", file=sys.stderr)
+    for sha, verdict, reason in plan:
+        if sha in unpublished:
+            verdict, reason = "skip", f"{TREE_REFUSAL} (its tree {unpublished[sha][:12]} is not published)"
         print(f"{sha} {verdict} {reason}")
     return 0
 
