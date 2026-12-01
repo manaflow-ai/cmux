@@ -246,7 +246,17 @@ pub struct WireFrame {
 }
 
 impl WireFrame {
+    /// Encodes at this build's newest version. A link that negotiated a version (hq RFD 0224)
+    /// encodes with [`WireFrame::encode_at`] instead.
     pub fn encode(&self) -> Result<Vec<u8>, FrameDecodeError> {
+        self.encode_at(REMOTE_PROTOCOL_VERSION)
+    }
+
+    /// Encodes at `version`, the one the link negotiated; any version this build speaks.
+    pub fn encode_at(&self, version: u8) -> Result<Vec<u8>, FrameDecodeError> {
+        if !crate::ProtocolRange::ours().contains(version) {
+            return Err(FrameDecodeError::UnsupportedVersion(version));
+        }
         if self.payload.len() > MAX_FRAME_PAYLOAD {
             return Err(FrameDecodeError::PayloadTooLarge(self.payload.len()));
         }
@@ -258,7 +268,7 @@ impl WireFrame {
 
         let mut encoded = Vec::with_capacity(HEADER_BYTES + self.payload.len());
         encoded.extend_from_slice(&MAGIC);
-        encoded.push(REMOTE_PROTOCOL_VERSION);
+        encoded.push(version);
         encoded.push(self.lane as u8);
         encoded.extend_from_slice(&self.flags.bits().to_be_bytes());
         encoded.extend_from_slice(&self.session.0);
