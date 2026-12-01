@@ -93,7 +93,7 @@ def hosted_route(name: str, attempt: object) -> str:
 HOSTED_PREFLIGHT_JOBS: tuple[str, ...] = ()
 # On our minis for nightly-next only; classic and RC take the ephemeral JIT nightly label, as their release uploads may wait out
 # the rate limit for 360 min (test_nightly_owned_minis_only.NIGHTLY_NEXT_ONLY_OWNED).
-NIGHTLY_NEXT_ONLY_OWNED = ()
+NIGHTLY_NEXT_ONLY_OWNED = ('republish-nightly-deltas',)
 # Every other nightly.yml job that holds a secret (holds_secret) runs on our own runners. HOSTED_SECRET_JOBS is a
 # route choice, so it stays a hand list; this is the other half of it: job -> why it is not hosted. A new secret job
 # must be named in one of the two (test_every_secret_job_is_hosted_or_named_owned), so none escapes the route check.
@@ -130,9 +130,8 @@ OWNED_SECRET_JOBS = {
     'recover-nightly-next-notarization': "signing keys; the signer's label alone (test_nightly_sign_runner.py SECRET_JOBS)",
     'generate-nightly-deltas': "Sparkle keys; the signer's label alone (test_nightly_sign_runner.py SECRET_JOBS)",
     'publish-nightly': 'release and feed credentials; isolated one-job Linux VM',
-    'keep-published-dsyms': 'release credentials; isolated one-job Linux VM',
     'nightly-next-pkg': "the .pkg's Installer identity (RFD 0134 cut 2, #54859); the signer's label, after publish",
-    'republish-nightly-deltas': 'upload-only release credentials; isolated one-job Linux VM on every track',
+    'republish-nightly-deltas': "the signer's label on nightly-next, the JIT nightly label for classic and RC (NIGHTLY_NEXT_ONLY_OWNED)",
 }
 # Parser anchors: a regression in holds_secret that empties the derived sets would empty the checks with them.
 SECRET_ANCHORS = {'decide', 'build-sign-notarize-nightly', 'publish-nightly', 'publish-nightly-next-github'}
@@ -1141,6 +1140,11 @@ def control_select(doc, job, pool='', attempt=1, owner='manaflow-ai', variable='
     })
 
 
+# The base's credentialed nightly-only routes this PR keeps: they hold the CI pool tokens or the helper lookup token.
+NIGHTLY_ONLY_CONTROLS = frozenset({'resolve-nightly-cmux-tui-client', 'resolve-nightly-ghostty-cli-helper',
+                                   'published-build'})
+
+
 def control_route_failures(doc):
     """Each credentialed control whose route can leave the nightly-only pool, with the reason."""
     failures = {}
@@ -1161,7 +1165,8 @@ def control_route_failures(doc):
                 for attempt in (1, 2, 3):
                     for variable in ('', NIGHTLY_ONLY):
                         got = control_select(doc, job, pool, attempt, variable=variable, runs_on=runs_on)
-                        if got != JIT_LABEL and job not in failures:
+                        want = NIGHTLY_ONLY if job in NIGHTLY_ONLY_CONTROLS else JIT_LABEL
+                        if got != want and job not in failures:
                             failures[job] = f'attempt {attempt} with RUNNER_POOLS={pool!r} takes {got!r}'
             got = control_select(doc, job, 'not json', owner='someone', runs_on=runs_on)
             if got != HOSTED and job not in failures:

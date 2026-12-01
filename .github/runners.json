@@ -633,7 +633,6 @@
     "nightly-pr-build.yml#swift-fleet": {"class": "apple-app-build", "picker_followup": "runs-on names a fixed RFD 0185 mac-* label; take it from a picker job's output"},
     "nightly.yml#resolve-nightly-ghostty-cli-helper": {"class": "portable-checks"},
     "nightly.yml#resolve-nightly-cmux-tui-client": {"class": "portable-checks"},
-    "nightly.yml#report-nightly-shelf-red": {"class": "portable-checks"},
     "nightly.yml#nightly-next-hedge": {"class": "apple-signing-release"},
     "nightly.yml#nightly-next-deltas": {"class": "apple-signing-release"},
     "nightly.yml#published-build": {"class": "portable-checks"},

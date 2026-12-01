@@ -303,6 +303,10 @@ class NightlyPooledRoutingTests(unittest.TestCase):
                     self.assertEqual(runs_on, NIGHTLY_PINNED_CREDENTIALED_RUNS_ON)
                 elif name in CMUX_LINUX_JOBS:
                     self.assertEqual(runs_on, NIGHTLY_PINNED_RUNS_ON if name in NIGHTLY_PINNED_JOBS else CMUX_LINUX_RUNS_ON)
+                elif name == "resolve-nightly-ghostty-cli-helper":
+                    # Its helper lookup token keeps decide's nightly-only route (#60803).
+                    expected_tail = "|| vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}"
+                    self.assertTrue(runs_on.endswith(expected_tail), runs_on)
                 else:
                     self.assertEqual(runs_on, JIT_RUNS_ON)
                 self.assertNotIn("blacksmith", runs_on)
