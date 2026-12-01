@@ -937,57 +937,8 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             )
             .await
         }
-        Command::MoveSessions(crate::cli::command::MoveSessionsArgs {
-            sessions,
-            host,
-            all_idle,
-            interrupt,
-            after_turn,
-            timeout,
-            leave_dirty,
-            carry_changes,
-            cwd,
-            dry_run,
-            from,
-            slow_ok,
-            abort,
-            take_back,
-            from_snapshot,
-            as_harness,
-            send_env,
-        }) => {
-            if abort {
-                return super::session_move::end_stale(
-                    &sessions,
-                    from.as_deref(),
-                    take_back,
-                    json_out,
-                )
-                .await;
-            }
-            let args = super::session_move::MoveArgs {
-                sessions,
-                host: host.unwrap_or_default(),
-                all_idle,
-                interrupt,
-                after_turn,
-                turn_timeout: std::time::Duration::from_secs(timeout),
-                leave_dirty,
-                carry_changes,
-                cwd,
-                dry_run,
-                resume_there: false,
-                from,
-                slow_ok,
-                from_snapshot,
-                as_harness,
-                send_env,
-            };
-            super::session_move::run(args, json_out).await
-        }
-        Command::MoveLeftovers { remove, dirs } => {
-            super::session_move::leftovers::run(remove, dirs, json_out).await
-        }
+        Command::MoveSessions(a) => super::session_move::run_parsed(a, json_out).await,
+        Command::MoveLeftovers(a) => super::session_move::leftovers::run(a, json_out).await,
         Command::Transfer { session, to, cwd, name, interrupt, after_turn } => {
             super::transfer::run(&session, &to, cwd, name, interrupt, after_turn, json_out).await
         }

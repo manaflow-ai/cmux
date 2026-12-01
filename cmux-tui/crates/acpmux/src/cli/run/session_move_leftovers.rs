@@ -174,7 +174,11 @@ pub(crate) fn sweep(
     out
 }
 
-pub(crate) async fn run(remove: bool, extra: Vec<PathBuf>, json_out: bool) -> Result<()> {
+pub(crate) async fn run(
+    parsed: crate::cli::command::MoveLeftoversArgs,
+    json_out: bool,
+) -> Result<()> {
+    let crate::cli::command::MoveLeftoversArgs { remove, dirs: extra } = parsed;
     let client = connect(true).await?;
     let list = client.whole_list(method::MUX_SESSIONS, json!({})).await?;
     let rows = list.get("sessions").and_then(Value::as_array).cloned().unwrap_or_default();

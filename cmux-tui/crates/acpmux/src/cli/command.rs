@@ -8,8 +8,9 @@ pub use crate::cli::command_harness::{CodexRuntimeCmd, HarnessCmd, SecretCmd};
 pub use crate::cli::command_host::{PeerCmd, TicketCmd};
 pub use crate::cli::command_new::NewArgs;
 pub use crate::cli::command_session::{
-    AutoSettleMode, InboxArgs, InboxCmd, LastMessageArgs, ListenCmd, SendNotice, SendRelay,
-    SendThread, SessionCmd, SessionInboxOpts, SessionInboxTarget,
+    AutoSettleMode, InboxArgs, InboxCmd, LastMessageArgs, ListenCmd, MoveLeftoversArgs,
+    RebalanceArgs, SendNotice, SendRelay, SendThread, SessionCmd, SessionInboxOpts,
+    SessionInboxTarget,
 };
 pub use crate::cli::task::BriefsCmd;
 
@@ -50,31 +51,6 @@ pub struct PlaceSessionArgs {
     /// Say where each chat is pinned and where a move stands; change nothing.
     #[arg(long, conflicts_with = "mode")]
     pub status: bool,
-}
-
-/// `session rebalance`: one pass of the lane rebalancer on this host (`crate::rebalance`).
-#[derive(Args, Debug, Clone, PartialEq, Eq)]
-pub struct RebalanceArgs {
-    /// Say what would move and where, and change nothing.
-    #[arg(long)]
-    pub dry_run: bool,
-    /// Move even while the registry's lane_overflow.rebalance.enabled is off.
-    #[arg(long, conflicts_with = "dry_run")]
-    pub force: bool,
-    /// The most sessions this pass moves (the registry's max_moves, else 4).
-    #[arg(long, value_name = "N")]
-    pub max_moves: Option<usize>,
-    /// The longest each move waits for a turn that started meanwhile to end, in seconds.
-    #[arg(long, value_name = "SECS", default_value_t = 60)]
-    pub timeout: u64,
-    /// Move a receipt's session back where it came from (the id a pass printed, in
-    /// rebalance.jsonl).
-    #[arg(long, value_name = "RECEIPT", conflicts_with_all = ["dry_run", "force", "max_moves"])]
-    pub undo: Option<String>,
-    /// Run the pass for a peer host from this hub: its sessions read with `session info`, each
-    /// moved with `session move HOST/ID` (the registry switch is read for that host).
-    #[arg(long, value_name = "HOST", conflicts_with = "undo")]
-    pub machine: Option<String>,
 }
 
 /// `session move` (and its flat spelling `move-sessions`): which chats move, and where.
@@ -1252,14 +1228,8 @@ pub enum Command {
     /// `session rebalance`'s flat form.
     #[command(hide = true)]
     Rebalance(RebalanceArgs),
-    /// `session move-leftovers`'s flat form.
     #[command(hide = true)]
-    MoveLeftovers {
-        #[arg(long)]
-        remove: bool,
-        #[arg(long = "in", value_name = "DIR")]
-        dirs: Vec<PathBuf>,
-    },
+    MoveLeftovers(MoveLeftoversArgs),
     #[command(hide = true)]
     Transfer {
         session: String,
@@ -1676,7 +1646,7 @@ pub fn flatten(c: Command) -> Command {
                 Command::Transfer { session, to, cwd, name, interrupt, after_turn }
             }
             SessionCmd::Move(args) => Command::MoveSessions(args),
-            SessionCmd::MoveLeftovers { remove, dirs } => Command::MoveLeftovers { remove, dirs },
+            SessionCmd::MoveLeftovers(args) => Command::MoveLeftovers(args),
             SessionCmd::Rebalance(args) => Command::Rebalance(args),
             SessionCmd::LastMessage(a) => Command::LastMessage(a),
             SessionCmd::Tail { session, last, follow, since } => {
