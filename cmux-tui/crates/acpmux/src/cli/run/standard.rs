@@ -386,13 +386,13 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                             interactive,
                             args.host.is_none(),
                             &[],
-                            args.model
-                                .as_deref()
-                                .map(|s| orchestrate::split_target_raw(s).0)
-                                .as_deref(),
                             args.host
                                 .as_deref()
                                 .is_some_and(|host| host.eq_ignore_ascii_case("auto")),
+                            crate::cli::place::Agent {
+                                model: args.model.as_deref(),
+                                preset: args.preset.as_deref(),
+                            },
                         ),
                     )
                     .await?
@@ -613,13 +613,13 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                                 interactive,
                                 args.host.is_none(),
                                 &refused_here,
-                                args.model
-                                    .as_deref()
-                                    .map(|s| orchestrate::split_target_raw(s).0)
-                                    .as_deref(),
                                 args.host
                                     .as_deref()
                                     .is_some_and(|host| host.eq_ignore_ascii_case("auto")),
+                                crate::cli::place::Agent {
+                                    model: args.model.as_deref(),
+                                    preset: args.preset.as_deref(),
+                                },
                             ),
                         )
                         .await
@@ -960,6 +960,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             notice,
             gather,
             within,
+            fanout_ok,
         } => {
             if let Some(delivery) = status {
                 let client = before_deadline(deadline, &delivery, connect(true)).await?;
@@ -1035,6 +1036,8 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                 }
                 prompt_id.gather = true;
             }
+            // A tag picks its sessions on purpose; a script past the limit says so.
+            prompt_id.fanout_ok = fanout_ok || tag.is_some();
             let no_wait = send_queues(SendWait {
                 no_wait: no_wait || gather,
                 wait: wait || quiet || timeout.is_some(),
@@ -1885,7 +1888,13 @@ pub(crate) async fn pending_output(
 ) -> Result<String> {
     let source = via.open(client).await?;
     let sessions = match source {
-        Some(mut source) => source.rows(acpmux_client::wire::ListView::Live, &|_| true).await?,
+        Some(mut source) => {
+            // Only the rows that wait on a permission or hold a message are fetched: the
+            // whole live view's rows cost the daemon as much as every chat on each call.
+            let may_keep =
+                |s: &_| crate::cli::list_read::pending(s) || crate::cli::list_read::held(s);
+            source.rows(acpmux_client::wire::ListView::Live, &may_keep).await?
+        }
         None => {
             let v = client.whole_list(method::MUX_SESSIONS, json!({})).await?;
             v.get("sessions").and_then(Value::as_array).cloned().unwrap_or_default()
