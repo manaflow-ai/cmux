@@ -249,6 +249,8 @@ pub use joined_model_plane::install_github_source;
 pub mod chat_secrets;
 pub(crate) mod create_phases;
 pub mod exit_record;
+/// When git on a Cloud machine cannot reach GitHub, told to the agent that starts or arrives there.
+pub mod github_arrival;
 /// Hot paths for the instruction-count bench (`benches/icount.rs`); not an API.
 #[doc(hidden)]
 pub mod icount;
@@ -287,6 +289,7 @@ pub(crate) mod machine_record;
 /// A local route to each of the person's other machines' cmux-tui session (`machine_routes.rs`).
 #[cfg(feature = "hub-carrier")]
 pub mod machine_routes;
+pub mod machine_self;
 pub mod machine_tunnel;
 pub mod machine_wake;
 pub mod mailbox;
