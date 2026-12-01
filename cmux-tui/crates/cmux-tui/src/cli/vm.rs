@@ -1088,21 +1088,27 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     Some(code)
 }
 
-/// `cmux vm pool …`: the CI runner pool's surge, idle pause and scheduler (crate cmux-vm-pool). It talks to
-/// Freestyle, GCE and GitHub with their own credentials (`cmux vm pool --help`), not the VM API's.
-fn run_pool(tail: &[String], output: OutputMode, env: &dyn Fn(&str) -> Option<String>) -> i32 {
-    let runtime = match client_runtime() {
-        Ok(runtime) => runtime,
-        Err(error) => {
-            eprintln!("cmux: cannot start the pool client: {error}");
-            return 1;
-        }
-    };
+/// `cmux vm pool …`: the CI runner pool's surge, idle pause and scheduler. The pool tool is private
+/// (manaflow-ai/cmux-platform crates/cmux-vm-pool); this runs its `cmux-vm-pool` binary from PATH with the
+/// same words, and says so when it is not installed.
+fn run_pool(tail: &[String], output: OutputMode, _env: &dyn Fn(&str) -> Option<String>) -> i32 {
     let mut words = tail.to_vec();
     if output == OutputMode::Json {
         words.push("--json".to_owned());
     }
-    runtime.block_on(cmux_vm_pool::cli::run(&words, env, &mut std::io::stdout().lock()))
+    match std::process::Command::new("cmux-vm-pool").args(&words).status() {
+        Ok(status) => status.code().unwrap_or(1),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            eprintln!(
+                "cmux: `cmux vm pool` needs the cmux-vm-pool tool on PATH (built from the private platform repository)"
+            );
+            127
+        }
+        Err(error) => {
+            eprintln!("cmux: cannot start cmux-vm-pool: {error}");
+            1
+        }
+    }
 }
 
 /// Headless `vm new` with a bootstrap, a machine config or `--wait`: the create's plan with
