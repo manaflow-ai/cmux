@@ -291,6 +291,8 @@ public extension PageDescriptor {
                   "computerUse.approval.forget", "computerUse.approval.set",
                   // Settings › Import's cards (CmuxNextImportCards): a card's button, and Import from Browser.
                   "import.card", "importFromBrowser",
+                  // Settings › Accounts › Billing: Manage Billing (portal) and Choose Plan / Upgrade (checkout).
+                  "billing.openPortal", "palette.pro.upgrade",
                   // A search no setting matches: Ask cmux to do this opens the Customize chat with the words.
                   "customize.open"])
             .union(settingsSectionActions),

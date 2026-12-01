@@ -17,17 +17,6 @@ export type FileTreeRefreshPlan =
       kind: "reset";
     };
 
-export type FileTreeGitStatusSource = {
-  gitStatus: readonly unknown[];
-  gitStatusPatch?: unknown;
-  statsChanged?: boolean;
-};
-
-export type PierreFileTreeGitStatusModel = {
-  applyGitStatusPatch?: (patch: unknown) => void;
-  setGitStatus: (gitStatus: readonly unknown[]) => void;
-};
-
 export type PierreFileTreeSelectionModel = {
   getItem?: (path: string) => { select: () => void; deselect?: () => void } | null;
   getSelectedPaths?: () => readonly string[];

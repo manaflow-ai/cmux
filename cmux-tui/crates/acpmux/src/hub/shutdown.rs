@@ -46,7 +46,7 @@ impl Hub {
     /// (`restart_resume.rs`). The shutdown ends or detaches agents only after `started` is set, so
     /// an end it caused reads this true. One read true may also have come on its own just before:
     /// that turn was cut too, and the next daemon continues it as this one would have.
-    pub(super) fn hands_off(&self, session: &Session) -> bool {
+    pub(crate) fn hands_off(&self, session: &Session) -> bool {
         let plan = self.shutdown_plan.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         plan.started && (!plan.end_agents || plan.keep.contains(&session.id))
     }

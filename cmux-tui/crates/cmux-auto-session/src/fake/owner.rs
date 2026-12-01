@@ -62,8 +62,8 @@ impl Store {
         waiting.sort();
         for (_, id) in waiting {
             // The rule refuses nothing, and the chat is there: there is no error to pass on.
-            let _moved = self.apply(&id, |chat, _| {
-                Ok(match rules::machine_set(&chat.rec, setting) {
+            let _moved = self.apply(&id, |chat, now| {
+                Ok(match rules::machine_set(&chat.rec, setting, now) {
                     Some(next) => Step::loud((), next),
                     None => Step::same(()),
                 })

@@ -3,7 +3,7 @@ import type { CloudEnvironment } from "../../../pages/cloud/environmentModel";
 import { Button } from "../../../ui/Button";
 import { Switch } from "../../../ui/Switch";
 import { openCloudEnvironment } from "../cloudEnvironment";
-import { AUTO_ENVIRONMENT } from "../cloudEnvironmentChoice";
+import { AUTO_ENVIRONMENT, autoEditEnvironment } from "../cloudEnvironmentChoice";
 import { useT } from "../i18n";
 import { postNative } from "../native";
 import {
@@ -30,6 +30,8 @@ export type EnvVarsSectionProps = CloudOptionsSectionProps & {
   post?: Post;
   /// Omit the redundant section heading when rendered inside the Environment variables submenu.
   bare?: boolean;
+  /// Called before opening the Cloud Environment editor sheet (e.g. to close the parent menu).
+  onOpenEditor?: () => void;
 };
 
 type FolderState =
@@ -48,6 +50,7 @@ export function EnvVarsSection({
   environments,
   post = postNative,
   bare = false,
+  onOpenEditor,
 }: EnvVarsSectionProps) {
   const t = useT();
   const id = useId();
@@ -119,8 +122,12 @@ export function EnvVarsSection({
         <Button
           variant="ghost"
           size="sm"
-          disabled={disabled || !own}
-          onClick={() => own && openCloudEnvironment({ environmentId: own, section: "variables" })}
+          disabled={disabled}
+          onClick={() => {
+            onOpenEditor?.();
+            const target = own ?? autoEditEnvironment(listed ?? []);
+            openCloudEnvironment({ ...(target ? { environmentId: target } : {}), section: "variables" });
+          }}
         >
           {t("environment.edit")}
         </Button>

@@ -29,15 +29,16 @@ impl Engine {
         }
     }
 
-    /// Refreshes the session's preview window frame before pointer events emit,
-    /// after policy authorization has succeeded, so cursor fractions use the
-    /// window's current bounds without restarting an unchanged stream.
+    /// Pins the agent cursor to the resolved numeric window id and refreshes the
+    /// session's preview window frame before pointer events emit, after policy
+    /// authorization has succeeded.
     pub(super) fn sync_preview_window(
         &self,
         ctx: &CallContext,
         window: &Window,
         app: &TargetApp,
     ) {
+        self.cursor.set_target_window(&ctx.session, Some(&window.id));
         if self.preview.enabled() {
             self.preview.sync_window(
                 &ctx.session,

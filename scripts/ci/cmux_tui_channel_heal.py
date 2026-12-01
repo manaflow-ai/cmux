@@ -43,11 +43,19 @@ reads its jobs once, and reruns its failed jobs when a build-machine-channel job
 None while a rerun (attempt > 1) is in flight, so reruns never stack. The point stays forward-only, so a rerun of
 an older commit never moves the channel back. Two GitHub reads a tick at most.
 
+MAC_LIVE: the same tick also reads files.cmux.com/cmux-tui/channels/mac-live.json, the signed file the NIGHTLY's live
+update and `cmux app try` read (cmux-tui-artifacts.yml's point-mac-live-channel job moves it, after publish and a wait
+for the Screen Sharing helper). Nothing watched it: on 2026-12-01 it named dc3cf1be (committed 08:03Z) at 10:30Z, over
+two hours behind a branch landing several commits a minute, while a merged composer change waited for a tryable build
+(Leo: "we defo need to just merge that tbh and get a dev build (aka a tryable build with that change) asap"). The
+tick acts on the larger of the two lags, so a Mac live file stuck behind a moving acpmux channel (its job failed or
+timed out) dispatches too, and past MAC_LIVE_ALARM_MIN (default 180) it prints its own ::error and the run goes red.
+
 Usage: cmux_tui_channel_heal.py [--dry-run] [--cloud-machine]
 Env: GH_TOKEN (actions: write), GITHUB_REPOSITORY, CHANNEL_URL, BRANCH (default feat-cmux-next),
      HEAL_LAG_MIN (default 45), HEAL_RERUN_MAX_AGE_H (default 6), HEAL_MAX_ATTEMPT (default 3),
      HEAL_STARVE_MIN (default 120: past it only an in-flight dispatch holds a tick),
-     HEAL_ALARM_MIN (default 180; 0 turns the alarm off).
+     HEAL_ALARM_MIN (default 180; 0 turns the alarm off), MAC_LIVE_URL, MAC_LIVE_ALARM_MIN (default 180; 0 off).
 """
 
 from __future__ import annotations
@@ -70,6 +78,7 @@ from cmux_tui_tree_handoff import compile_error_failure  # noqa: E402
 WORKFLOW = "cmux-tui-artifacts.yml"
 
 
+MAC_LIVE_URL = "https://files.cmux.com/cmux-tui/channels/mac-live.json"
 CLOUD_WORKFLOW = "cmux-machine-channel.yml"
 CLOUD_CHANNEL_URL = "https://files.cmux.com/cmux-tui/channels/cloud-machine.json"
 # The Cloud channel's lag is the NOW metric's (cmuxterm-hq tools/fleet-reconcilers/now_deploy_lag.py, cloud-channel):
@@ -175,6 +184,22 @@ def alarm(lag_min: float | None, runs: list[Run], alarm_min: float) -> str | Non
     return (f"::error title=feat-cmux-next channel stalled::the channel lacks commits up to {lag_min / 60:.1f} h old "
             f"(alarm at {alarm_min / 60:.1f} h){where}. A rerun does not fix a red the merged code causes: read that "
             f"run's failed job and fix base.")
+
+
+def worst_lag(*lags: float | None) -> float | None:
+    """The largest known lag: the tick acts for whichever channel is furthest behind. None only when none is known
+    (an unread Mac live file never hides the acpmux channel's own lag)."""
+    known = [lag for lag in lags if lag is not None]
+    return max(known) if known else None
+
+
+def mac_live_alarm(lag_min: float | None, runs: list[Run], alarm_min: float) -> str | None:
+    """The Mac live file's own ::error past ALARM_MIN minutes: `cmux app try` and the NIGHTLY's live update read it."""
+    line = alarm(lag_min, runs, alarm_min)
+    if not line:
+        return None
+    return line.replace("feat-cmux-next channel stalled", "Mac live channel stalled").replace(
+        "the channel lacks", "cmux-tui/channels/mac-live.json lacks")
 
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -285,7 +310,15 @@ def main() -> int:
     url = os.environ.get("CHANNEL_URL", f"https://files.cmux.com/cmux-tui/channels/{branch}.json")
     now = time.time()
     commit = channel_commit(url)
-    lag = lag_minutes(commit, branch, now)
+    feat_lag = lag_minutes(commit, branch, now)
+    try:
+        mac_commit = channel_commit(os.environ.get("MAC_LIVE_URL", MAC_LIVE_URL))
+        mac_lag = lag_minutes(mac_commit, branch, now)
+    except Exception as err:  # noqa: BLE001 - an unread Mac live file must not stop the acpmux channel's heal
+        print(f"::warning title=Mac live channel unread::{err}")
+        mac_commit, mac_lag = "", None
+    # An unknown acpmux lag stays unknown (its commit left the fetched history: act), whatever the Mac file says.
+    lag = None if feat_lag is None else worst_lag(feat_lag, mac_lag)
     runs = parse_runs(gh("GET", f"repos/{repo}/actions/workflows/{WORKFLOW}/runs?branch={branch}&per_page=20"))
     action, run_id, why = decide(lag, runs, now,
                                  lag_bound=float(os.environ.get("HEAL_LAG_MIN", "45")),
@@ -293,8 +326,13 @@ def main() -> int:
                                  max_attempt=int(os.environ.get("HEAL_MAX_ATTEMPT", "3")),
                                  starve_min=float(os.environ.get("HEAL_STARVE_MIN", "120")),
                                  compile_red=lambda run_id: failed_on_compile_error(repo, run_id))
-    print(f"channel-heal: channel {commit[:12] or '?'} action={action} {why}")
-    line = alarm(lag, runs, float(os.environ.get("HEAL_ALARM_MIN", "180")))
+    mac_txt = "unknown" if mac_lag is None else f"{mac_lag:.0f} min"
+    print(f"channel-heal: channel {commit[:12] or '?'} mac-live {mac_commit[:12] or '?'} (lag {mac_txt}) "
+          f"action={action} {why}")
+    lines = [found for found in (alarm(feat_lag, runs, float(os.environ.get("HEAL_ALARM_MIN", "180"))),
+                                 mac_live_alarm(mac_lag, runs, float(os.environ.get("MAC_LIVE_ALARM_MIN", "180"))))
+             if found]
+    line = "\n".join(lines) or None
     if dry or action in ("fresh", "waiting", "hold"):
         if line:
             print(line)
