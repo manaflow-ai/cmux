@@ -146,5 +146,36 @@ class Wiring(unittest.TestCase):
         self.assertIn("statuses: write", text)
 
 
+class ReviewHandOff(unittest.TestCase):
+    """cmux-next-ios/scripts/review.sh builds the union of the PR and feat-cmux-next and records its iPhone build."""
+    TEXT = (ROOT / "cmux-next-ios/scripts/review.sh").read_text()
+
+    def test_it_merges_the_base_before_anything_builds(self):
+        main = self.TEXT[self.TEXT.index("main() {"):]
+        self.assertLess(main.index("review_sync_base"), main.index("review_run"))
+        self.assertIn("ios_dev_build_gate.py\" sync-base --pr", self.TEXT)
+
+    def test_it_records_the_build_only_once_the_iphone_build_is_ready(self):
+        run = self.TEXT[self.TEXT.index("review_run() {"):]
+        self.assertLess(run.index("read_ios_artifact"), run.index("record_ios_dev_build"))
+        self.assertIn("[[ $ios_ok -eq 0 ]] || record_ios_dev_build", run)
+        self.assertIn('ios_dev_build_gate.py" record --sha "$SHA"', self.TEXT)
+
+    def test_both_steps_have_an_off_switch(self):
+        self.assertIn("CNX_REVIEW_SYNC_BASE", self.TEXT)
+        self.assertIn("CNX_REVIEW_RECORD_DEV_BUILD", self.TEXT)
+
+
+class PostMergeFlows(unittest.TestCase):
+    def test_flows_run_on_feat_cmux_next_and_a_red_is_bisected(self):
+        flows = (ROOT / ".github/workflows/cmux-next-ios-flows-postmerge.yml").read_text()
+        self.assertIn("branches: [feat-cmux-next]", flows)
+        self.assertIn("cancel-in-progress: false", flows)
+        self.assertIn("select_flows.py --base", flows)
+        bisect = (ROOT / ".github/workflows/ios-base-bisect.yml").read_text()
+        self.assertIn('"cmux-next-ios flows (post-merge)"', bisect)
+        self.assertIn(".github/workflows/cmux-next-ios-flows-postmerge.yml", bisect)
+
+
 if __name__ == "__main__":
     unittest.main()

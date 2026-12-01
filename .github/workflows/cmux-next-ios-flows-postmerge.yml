@@ -1,0 +1,81 @@
+name: cmux-next-ios flows (post-merge)
+# The iOS UI flows (cmux-next-ios/FlowSuite/flows.json) on feat-cmux-next after merge, now that pull requests land on a
+# dev build of their head instead (scripts/ci/ios_dev_build_gate.py). Aziz, 2026-11-30: "then we can move all checks
+# to our CI which produces cmux INTERNAL". The kit and the reliability matrix already run after merge in the
+# post-merge batch (cmux-next-post-merge.yml, suite pr-pipeline-ios); the flows ran only on PR heads (`cmux ios
+# verify`), so this runs them on the merged tree.
+#
+# Batched by GitHub: one run in flight per branch, and only the newest push waits (cancel-in-progress false keeps
+# the running one; a newer queued run replaces an older queued one), so each run covers every merge since the last
+# green run. It selects the flows every iOS-affecting change since that green commit can reach (select_flows.py
+# --base GOOD --head SHA) and runs them as fleet simulator steps through scripts/ci/ios_sim_run.py, as
+# ios_base_bisect.py does. A red run triggers ios-base-bisect.yml, which names the merge that broke it.
+# vars.CI_IOS_FLOWS_POSTMERGE=0 turns it off.
+on:
+  push:
+    branches: [feat-cmux-next]
+    paths:
+      - "cmux-next-ios/**"
+      - "Packages/**"
+      - "cmux-tui/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "scripts/ci/cmux-next-ios-sim.sh"
+      - ".github/workflows/cmux-next-ios-flows-postmerge.yml"
+      - "!**/*.md"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: cmux-next-ios-flows-postmerge-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  flows:
+    name: iOS flows on the merged tree
+    if: ${{ github.repository == 'manaflow-ai/cmux' && vars.CI_EVAL_STEP_GATEWAY != '' && (vars.CI_IOS_FLOWS_POSTMERGE || '1') != '0' }}
+    runs-on: mac-gateway # frozen-label: CI_EVAL_STEP_GATEWAY (#54437)
+    timeout-minutes: 300
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+      - name: Pick the flows every merge since the last green run can reach
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          wf="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .workflow_id)"
+          good="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$wf/runs?branch=feat-cmux-next&status=success&per_page=10" \
+            --jq '[.workflow_runs[].head_sha][0] // ""')"
+          if ! [[ "$good" =~ ^[0-9a-f]{40}$ ]] || ! git merge-base --is-ancestor "$good" "$SHA"; then
+            good="$(git rev-parse "$SHA~1")"
+          fi
+          python3 -I cmux-next-ios/FlowSuite/select_flows.py --base "$good" --head "$SHA" --sim-args --shards 2 \
+            | grep -v '^$' > "$RUNNER_TEMP/shards.txt" || true
+          echo "good=$good" >> "$GITHUB_OUTPUT"
+          { echo "### iOS flows since ${good:0:12}"; echo; sed 's/^/- `/; s/$/`/' "$RUNNER_TEMP/shards.txt"; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Run them on the fleet simulators
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          set -uo pipefail
+          [ -s "$RUNNER_TEMP/shards.txt" ] || { echo "No iOS flow reaches these merges."; exit 0; }
+          rc=0; n=0
+          while IFS= read -r line; do
+            n=$((n+1))
+            read -r -a words <<< "$line"
+            args=(); for w in "${words[@]}"; do args+=(--arg "$w"); done
+            python3 -I scripts/ci/ios_sim_run.py --ref "$SHA" --timeout 7200 \
+              --key "ios-flows-postmerge-${SHA:0:12}-$n" "${args[@]}" &
+          done < "$RUNNER_TEMP/shards.txt"
+          for job in $(jobs -p); do wait "$job" || rc=1; done
+          exit "$rc"
