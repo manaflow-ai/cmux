@@ -66,23 +66,41 @@ const PAINT = new Set([
   "visibility",
 ]);
 const kebab = (name: string) => name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
+const TIMING_KEYS = new Set(["offset", "computedOffset", "easing", "composite"]);
+/// `paintsOnly` by a CSS animation's name: its keyframes are the stylesheet's `@keyframes` rule of that name, the same
+/// for every animation that plays it. `getKeyframes` builds a fresh array of objects each call, and the judge read it
+/// for each motion of each changed row every frame: a streamed reply taller than the view is never wholly in it, so
+/// each token paid it for every word's fade (0.39 ms a token at 2,775 rows, bench/transcript-replay.bench.ts PROFILE=1,
+/// `getKeyframes <- paintsOnly <- finishable <- judge`).
+const paintsByName = new Map<string, boolean>();
 function paintsOnly(animation: Animation): boolean {
   const transition = (animation as Animation & { transitionProperty?: string }).transitionProperty;
   if (typeof transition === "string") return PAINT.has(transition);
+  const name = (animation as Animation & { animationName?: string }).animationName;
+  if (typeof name === "string") {
+    const known = paintsByName.get(name);
+    if (known !== undefined) return known;
+  }
   const effect = animation.effect as KeyframeEffect | null;
   const frames = effect?.getKeyframes?.() ?? [];
-  for (const frame of frames)
-    for (const name of Object.keys(frame))
-      if (!["offset", "computedOffset", "easing", "composite"].includes(name) && !PAINT.has(kebab(name))) return false;
-  return true;
+  let paints = true;
+  outer: for (const frame of frames)
+    for (const key of Object.keys(frame))
+      if (!TIMING_KEYS.has(key) && !PAINT.has(kebab(key))) {
+        paints = false;
+        break outer;
+      }
+  // A CSS animation whose keyframes are not resolved yet (no frames) is not cached: its rule may still be loading.
+  if (typeof name === "string" && frames.length > 0) paintsByName.set(name, paints);
+  return paints;
 }
 
 /// Whether `animation` has a finite end, is still to play and paints only: one this module ends.
 function finishable(animation: Animation): boolean {
   if (animation.playState === "finished" || animation.playState === "idle") return false;
-  if (!paintsOnly(animation)) return false;
   const end = animation.effect?.getComputedTiming?.().endTime;
-  return end !== undefined && Number.isFinite(Number(end));
+  if (end === undefined || !Number.isFinite(Number(end))) return false;
+  return paintsOnly(animation);
 }
 
 /// Finishes each of `animations` that `finishable` names.
