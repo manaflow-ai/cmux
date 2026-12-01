@@ -9,7 +9,7 @@ public import Foundation
 ///
 /// Which read comes next and the tail it makes are Rust's (cmux-cloud-machine `saved_chat.rs`, FFI
 /// `cloud_machine_saved_chat_next`); this only sends each read and hands its answer back.
-public struct CloudSavedChat {
+public nonisolated struct CloudSavedChat {
     public init() {}
     /// One POST to the API Worker as the person (path, JSON body): its status and body.
     public typealias Post = @Sendable (_ path: String, _ body: Data) async throws -> (status: Int, body: Data)
@@ -39,7 +39,7 @@ public struct CloudSavedChat {
 
     /// The chat pane's tail of chat `session` on machine `machine` (`tailCache.ts` `tailFromHost`'s shape), or nil
     /// when cmux Cloud keeps no copy of it, or a read fails. At most ten requests.
-    public static func tail(machine: String, session: String, post: Post) async -> Data? {
+    @concurrent public static func tail(machine: String, session: String, post: Post) async -> Data? {
         guard machine.hasPrefix("vm_"), !machine.contains("/"), !session.isEmpty, !session.contains("/") else { return nil }
         var reads = Reads()
         for _ in 0..<reads.limit {
@@ -60,5 +60,5 @@ public struct CloudSavedChat {
 
 extension CloudSavedChat.Reads {
     /// The head, the tail's pages (cmux-cloud-machine `MAX_PAGES`, 8) and the answer that ends them.
-    var limit: Int { 10 }
+    nonisolated var limit: Int { 10 }
 }

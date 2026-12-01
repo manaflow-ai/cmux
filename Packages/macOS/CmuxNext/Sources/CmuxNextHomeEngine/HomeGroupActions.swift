@@ -180,16 +180,18 @@ public struct HomeGroupActions: Sendable {
         request.list = list
         request.purpose = purpose
         request.lookups = [:]
-        while true {
-            let step = HomeGroupActionsRules.group("namedPeople", request, fallback: HomeGroupActionsRules.NamedStep.refused)
-            guard step.kind == "lookup", let email = step.email else { return step }
+        var step = HomeGroupActionsRules.group("namedPeople", request, fallback: HomeGroupActionsRules.NamedStep.refused)
+        // Each round looks up one email not asked before (a repeat is refused), so the rounds end.
+        while step.kind == "lookup", let email = step.email {
             guard request.lookups?[email] == nil else { return .refused }
             if case .member(let person)? = try? await store.resolve(.email(email)) {
                 request.lookups?[email] = .some(person.id.rawValue)
             } else {
                 request.lookups?[email] = .some(nil)
             }
+            step = HomeGroupActionsRules.group("namedPeople", request, fallback: HomeGroupActionsRules.NamedStep.refused)
         }
+        return step
     }
 
     /// Asks `group.gate` whether `change` may go, then opens `id` for the op (a Cloud op needs its
