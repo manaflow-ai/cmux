@@ -1,0 +1,19 @@
+# cmux-next-guards' static-checks or own-change-checks runs this, a job a feat-cmux-next pull request skips, so a change
+# that broke it merged with it skipped (hosted#1651's class). It runs here on the pull request whose change it reads;
+# a `**` input routes on a pull request only with pr_scope = false (#57511).
+[step.sans-io-guard]
+job = "linux"
+timeout = 120
+title = "cmux-next sans-IO guard"
+about = "check-sans-io.py: a sans-IO Rust module takes time, I/O and tasks from its caller; and the guard's own tests"
+inputs = [
+  "cmux-tui/crates/**.rs",
+  "scripts/cmux-next/check-sans-io.py",
+  "scripts/cmux-next/rust_test_modules.py",
+  "tests/test_sans_io_guard.py",
+]
+pr_scope = false
+run = '''
+python3 -I scripts/cmux-next/check-sans-io.py "$PWD"
+python3 tests/test_sans_io_guard.py
+'''

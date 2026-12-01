@@ -3,7 +3,7 @@
     {"prefix": "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/", "python": ["tests/test_short_timeout_guard.py"]},
     {"prefix": "Packages/macOS/CmuxNext/Sources/CmuxNextApp/", "python": ["tests/test_short_timeout_guard.py"]},
     {"prefix": "Packages/macOS/CmuxNext/Sources/CmuxNextApps/", "python": ["tests/test_short_timeout_guard.py"]},
-    {"prefix": "cmux-tui/crates/acpmux/src/", "python": ["tests/test_short_timeout_guard.py", "tests/test_cmux_next_bench_cli_calls.py"]},
+    {"prefix": "cmux-tui/crates/acpmux/src/", "python": ["tests/test_short_timeout_guard.py", "tests/test_cmux_next_bench_cli_calls.py", "tests/test_ci_acpmux_test_shards.py"]},
     {"prefix": "cmux-tui/crates/cmux-tui/src/acp.rs", "python": ["tests/test_cmux_next_bench_cli_calls.py"]},
     {"prefix": "cmux-tui/crates/cmux-tui/src/cli/", "python": ["tests/test_short_timeout_guard.py"]},
     {"prefix": "cmux-tui/crates/cmux-tui/src/main.rs", "python": ["tests/test_cmux_next_bench_cli_calls.py"]},

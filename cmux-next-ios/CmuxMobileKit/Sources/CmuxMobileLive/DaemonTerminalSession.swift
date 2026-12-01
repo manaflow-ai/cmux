@@ -74,6 +74,10 @@ public final class DaemonTerminalSession: TerminalSession {
     private var reportedRows: Int?
     /// The Mac's grid changed since the screen was last told (``TerminalSessionEvent/hostGrid(columns:rows:)``).
     private var hostGridChanged = false
+    /// An attach succeeded and its reset is not shown yet: it goes to the
+    /// screen with the replay's grid (`showAttachReset`), so the screen feeds
+    /// it for the Mac's rows, not the grid it had before the attach.
+    private var attachResetPending = false
     /// The Mac terminal's columns the screen was shown (`vt-state`,
     /// `resized`); nil before the first grid reaches the screen. The screen
     /// renders this grid when it is not the phone's.
@@ -2048,8 +2052,8 @@ public final class DaemonTerminalSession: TerminalSession {
         case .output, .alternateScreen, .resetMirror, .detached:
             // An attach's first event for the screen: its reset goes first.
             showAttachReset()
-        case .columns, .rows, .historyRowsOmitted, .historyRowsSkipped, .hybridFrame, .hybridFallback, .sameGridResize, .sizeState,
-             .openLink, .stamped, .streamPosition, .replayBytes:
+        case .stamped, .columns, .rows, .historyRowsOmitted, .historyRowsSkipped, .hybridFrame, .streamPosition,
+             .replayBytes, .hybridFallback, .sameGridResize, .sizeState, .openLink:
             break
         }
         switch event {
