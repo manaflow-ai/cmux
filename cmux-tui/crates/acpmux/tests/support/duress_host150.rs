@@ -353,10 +353,7 @@ fn cpu_secs(pid: u32) -> Option<f64> {
 }
 
 fn rss_kib(pid: u32) -> Option<u64> {
-    std::fs::read_to_string(format!("/proc/{pid}/status"))
-        .ok()?
-        .lines()
-        .find_map(|l| l.strip_prefix("VmRSS:")?.trim().trim_end_matches("kB").trim().parse().ok())
+    super::host_os::rss_kib(pid)
 }
 
 fn meminfo_kib(key: &str) -> Option<u64> {
@@ -1039,8 +1036,11 @@ pub(super) fn close(
 /// calls without running a process, so this is the bench's stand-in for one.
 pub(super) fn tool_call(cwd: &Path) -> Ran {
     let mut cmd = Command::new("/bin/sh");
-    cmd.args(["-c", "ls -a . | head -n 5 >/dev/null && cat /proc/loadavg >/dev/null"])
-        .current_dir(cwd);
+    cmd.args([
+        "-c",
+        &format!("ls -a . | head -n 5 >/dev/null && {} >/dev/null", super::host_os::LOAD_READ),
+    ])
+    .current_dir(cwd);
     run_command(cmd)
 }
 
@@ -1155,41 +1155,5 @@ pub(super) fn markdown(report: &Value) -> String {
 }
 
 #[cfg(test)]
-mod unit {
-    use super::*;
-
-    #[test]
-    fn frames_are_counted_after_the_upgrade() {
-        let wire = Wire::default();
-        let mut c = FrameCounter::default();
-        // Upgrade, then a masked ping with 4 bytes, then an unmasked 300-byte text frame split.
-        let mut bytes = b"GET / HTTP/1.1\r\nUpgrade: websocket\r\n\r\n".to_vec();
-        bytes.extend([0x89, 0x84, 1, 2, 3, 4, 9, 9, 9, 9]);
-        bytes.extend([0x81, 126, 0x01, 0x2c]);
-        bytes.extend(vec![b'x'; 300]);
-        bytes.extend([0x8a, 0x00]);
-        for chunk in bytes.chunks(7) {
-            c.feed(chunk, &wire);
-        }
-        assert_eq!(wire.frames.load(Ordering::Relaxed), 3);
-        assert_eq!(wire.pings.load(Ordering::Relaxed), 1);
-        assert_eq!(wire.pongs.load(Ordering::Relaxed), 1);
-        assert_eq!(wire.data.load(Ordering::Relaxed), 1);
-    }
-
-    #[test]
-    fn base64_matches() {
-        assert_eq!(base64_encode(b"hello"), "aGVsbG8=");
-        assert_eq!(base64_encode(b"hi!"), "aGkh");
-        assert_eq!(base64_encode(b"a"), "YQ==");
-    }
-
-    #[test]
-    fn peerscale_expands() {
-        let legs = expand(vec!["baseline".into(), "peerscale".into()]);
-        assert_eq!(legs, ["baseline", "peerscale1", "peerscale10", "peerscale20", "peerscale40"]);
-        assert_eq!(peers_for("peerscale20", 2), 20);
-        assert_eq!(peers_for("host150", 2), 40);
-        assert_eq!(peers_for("cpu", 2), 2);
-    }
-}
+#[path = "duress_host150_unit_tests.rs"]
+mod unit;

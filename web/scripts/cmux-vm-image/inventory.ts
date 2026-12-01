@@ -12,6 +12,7 @@ import path from "node:path";
 import { collectInventory } from "./bake";
 import { argValue, createVm, deleteVm, firstExec, freestyleClient, Ledger, run, StepLog, type Vm, wakeVm } from "./guest";
 import { SELF_UPDATE_OFF } from "./host-agent";
+import { guestShape, type GuestShape } from "./large-image";
 import { DEFAULT_LOCK_PATH, readInputsLock } from "./lock";
 
 /** Tries of the whole collect: a connection the provider cut (run 42410303540: ECONNRESET on the file manifest's
@@ -30,6 +31,72 @@ export function retriesInventory(error: unknown, attempt: number): boolean {
   if ((error as { name?: unknown } | null)?.name === "TimeoutError" || /\bTimeoutError\b/.test(text)) return true;
   return /ECONNRESET|socket connection was closed|socket hang up|ETIMEDOUT|EPIPE|ECONNREFUSED|fetch failed|UND_ERR|\b50[234]\b/i.test(text);
 }
+
+/**
+ * The shape the SBOM scan and file manifest run at. The builder is left at the base size (2 vCPU, 3.9 GiB) the image
+ * boots at, and both read the whole tree at once beside the cmux daemon: the scan took 442 s of its 600 s budget in
+ * roll 46085354594 and ran past it in roll 46090412457 (file manifest 153 s, then 253 s), on a tree of the same size
+ * (33179 components). syft 1.52.0 peaked at 680 MB for 1530 packages on a lane VM, so the image's 33179 want GiB, not
+ * MB, of a 3.9 GiB guest; on 2 CPUs with a hasher beside it the scan took 10.4/9.9 s, on 4 CPUs 8.1/7.9 s. The snapshot
+ * is already taken and the builder is deleted after this, so growing it changes no image. vCPU and memory only (one
+ * provider call, 114 ms in the smoke's resize-sm-to-md): the scan writes only its outputs under /tmp.
+ */
+export const INVENTORY_SHAPE = { cpu: 4, memoryMb: 8192 } as const;
+
+/** How long the inventory waits for the guest to see the size it was resized to. The provider's resize call returns
+ * before the guest does: roll 46230316940 read the shape 407 ms after the call, still {cpu 2, 3915 MB}, and its SBOM
+ * step ran at base size past its 600 s budget. The smoke's resize-sm-to-md and large-image.ts growToShape poll the
+ * same way. */
+export const INVENTORY_GROW_WAIT_MS = 60_000;
+
+/** The guest sees a little less memory than it was given (3915 MB of 4096 at base size). */
+function grownForInventory(s: GuestShape): boolean {
+  return s.cpu >= INVENTORY_SHAPE.cpu && s.memoryMb >= INVENTORY_SHAPE.memoryMb * 0.85;
+}
+
+/** Grows the inventory target to INVENTORY_SHAPE unless it is already that size (a large-image bake leaves its builder
+ * grown, and resize only grows), then waits up to INVENTORY_GROW_WAIT_MS for the guest to see it. A refused or failed
+ * resize, or a guest that never shows the new size, is logged as a WARN and the scan runs as it is. */
+export async function growForInventory(
+  vm: Vm,
+  log: (line: string) => void,
+  shape: (vm: Vm) => Promise<GuestShape> = guestShape,
+  deps: { sleep?: (ms: number) => Promise<unknown>; now?: () => number; waitMs?: number } = {},
+): Promise<void> {
+  const now = deps.now ?? Date.now;
+  const pause = deps.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
+  const t0 = now();
+  try {
+    const before = await shape(vm);
+    if (grownForInventory(before)) {
+      log(`INVENTORY shape ${JSON.stringify(before)} kept`);
+      return;
+    }
+    await vm.resize({ cpu: Math.max(before.cpu, INVENTORY_SHAPE.cpu), memory: Math.max(Math.ceil(before.memoryMb / 1024) * 1024, INVENTORY_SHAPE.memoryMb) });
+    let after: GuestShape | "unread" = await shape(vm).catch(() => "unread" as const);
+    while (!(after !== "unread" && grownForInventory(after)) && now() - t0 < (deps.waitMs ?? INVENTORY_GROW_WAIT_MS)) {
+      await pause(1000);
+      after = await shape(vm).catch(() => "unread" as const);
+    }
+    const grown = after !== "unread" && grownForInventory(after);
+    log(`${grown ? "" : "WARN "}INVENTORY shape ${JSON.stringify(before)} -> ${JSON.stringify(after)} in ${now() - t0} ms${grown ? "" : ": the guest did not show the new size; scanning as it is"}`);
+  } catch (error) {
+    log(`WARN inventory resize to ${INVENTORY_SHAPE.cpu} vCPU / ${INVENTORY_SHAPE.memoryMb} MB failed, scanning as it is: ${String(error)}`);
+  }
+}
+
+/**
+ * A step that ran out of its budget on the guest (status 124), as against one that failed: the builder's own speed,
+ * not a verdict on the tree. The same tree's file manifest took 40.5 s in roll 46244050158, 121.9 s in 46254450007 and
+ * 375.1 s in 46230316940 (2026-11-29), and the two slow builders ran the SBOM scan past its 600 s budget where the fast
+ * one took 88 s. Such a step is retried once, on a fresh clone of the snapshot (another VM), never on the slow builder.
+ */
+export function budgetTimedOut(error: unknown): boolean {
+  return /\bstep \S+ failed \(status 124, timed out\)/.test(String(error));
+}
+
+/** Retries on a clone for a step that ran out of its budget (budgetTimedOut), besides INVENTORY_TRIES' cut connections. */
+export const INVENTORY_BUDGET_RETRIES = 1;
 
 /** How long a retry waits for the builder to answer a trivial exec before it moves to a clone of the snapshot. */
 export const BUILDER_PROBE_MS = 60_000;
@@ -54,6 +121,7 @@ export async function collectWithRetries(
   },
 ): Promise<void> {
   let target = builder;
+  let budgetRetries = 0;
   for (let attempt = 1; ; attempt++) {
     try {
       await deps.collect(target.vm, attempt);
@@ -61,6 +129,13 @@ export async function collectWithRetries(
       return;
     } catch (error) {
       inventory.error = String(error);
+      if (deps.clone !== undefined && budgetTimedOut(error) && budgetRetries < INVENTORY_BUDGET_RETRIES) {
+        budgetRetries++;
+        log(`INVENTORY RETRY on a clone: ${target.vmId} ran a step out of its budget (${inventory.error}); a fresh VM of the same snapshot scans again`);
+        target = await deps.clone(attempt + 1);
+        inventory.inventoryClone = target.vmId;
+        continue;
+      }
       if (!retriesInventory(error, attempt)) throw error;
       log(`INVENTORY RETRY ${attempt}/${INVENTORY_TRIES - 1}: ${inventory.error}`);
     }
@@ -100,6 +175,7 @@ export async function main(argv = process.argv): Promise<number> {
         // #63475: the provider pauses an idle builder; read its state and start it before each try and on failed polls.
         const wakeTarget = () => wakeVm(target, (line) => L.log(line), target === vm ? `${record.name} (inventory)` : `${record.name} (inventory clone)`);
         await wakeTarget().catch((error: unknown) => L.log(`WARN inventory wake before try ${attempt}: ${String(error)}`));
+        await growForInventory(target, (line) => L.log(line));
         await collectInventory(target, L, { devTree: false, outDir }, lock, inventory, record.name, attempt === 1 ? undefined : `/tmp/cmux-out-${attempt}`, wakeTarget);
       },
       // Woken first (#63475), so a paused builder is started, not replaced; only one that still does not answer is.

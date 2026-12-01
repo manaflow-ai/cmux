@@ -1,5 +1,5 @@
 use super::{
-    CODEX_AGENT_CHAT_STOP_CONDITION, on_target_words, parse_new, session_meta, take_attach,
+    CODEX_AGENT_CHAT_STOP_CONDITION, no_app, on_target_words, parse_new, session_meta, take_attach,
 };
 use serde_json::json;
 
@@ -46,6 +46,21 @@ fn a_peer_chat_names_the_peer_and_carries_no_env() {
     assert_eq!(meta.get("env"), None);
     assert!(parse_new(&["--peer"]).is_err());
     assert!(parse_new(&["--peer="]).is_err());
+}
+
+/// `--role topic:T` (repeatable, `cmux chat --topic`) goes in `_meta.acpmux.roles`, here and on
+/// a peer alike, so the daemon that starts it claims the address at the start.
+#[test]
+fn chat_new_roles_go_in_the_session_meta_on_every_route() {
+    let key = "0123456789abcdef0123456789abcdef";
+    let here = parse_new(&["--role", "topic:lane-x", "--role=goal:ci", "--", "go"]).unwrap();
+    assert_eq!(here.roles, ["topic:lane-x", "goal:ci"]);
+    assert_eq!(session_meta(&here, key).get("roles"), Some(&json!(["topic:lane-x", "goal:ci"])));
+    let there = parse_new(&["--peer", "studio", "--role", "topic:lane-x", "--", "go"]).unwrap();
+    assert_eq!(session_meta(&there, key).get("roles"), Some(&json!(["topic:lane-x"])));
+    let none = parse_new(&["--", "go"]).unwrap();
+    assert_eq!(session_meta(&none, key).get("roles"), None);
+    assert!(parse_new(&["--role"]).is_err());
 }
 
 #[test]
@@ -116,4 +131,16 @@ fn a_chat_on_a_target_is_the_chat_start() {
     }
     let top = strings(&["agents", "chat", "new", "--top", "--on", "cloud", "go"]);
     assert!(on_target_words(&top).unwrap().is_err());
+}
+
+#[test]
+fn a_chat_started_with_no_app_stays_and_an_app_refusal_ends_it() {
+    // A fleet host or lane VM has no app: the new chat stays, reachable by id (RFD 0183).
+    for code in ["app.not_found", "app.unreachable", "socket.no_app"] {
+        assert!(no_app(&json!({"code": code})), "{code}");
+    }
+    // An app that is there and refused the open still ends a chat no workspace holds.
+    for code in ["not_found", "action.failed", "timeout"] {
+        assert!(!no_app(&json!({"code": code})), "{code}");
+    }
 }
