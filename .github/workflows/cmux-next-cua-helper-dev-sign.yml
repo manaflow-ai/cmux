@@ -65,11 +65,12 @@ permissions: {}
 env:
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
-  # The gh shim's read spill off the 5,000/h GITHUB_TOKEN hour (scripts/ci/api_call_log/gh). Never on pull_request_target.
-  CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
 
 jobs:
   sdk:
+    env:
+      # The gh shim's read spill (scripts/ci/api_call_log/gh); only in a job that already holds a secret.
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     name: Resolve the commit and fetch the SDK
     if: github.ref == 'refs/heads/main'
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
@@ -313,6 +314,9 @@ jobs:
           retention-days: 3
 
   sign:
+    env:
+      # The gh shim's read spill (scripts/ci/api_call_log/gh); only in a job that already holds a secret.
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     name: Sign and publish the helper
     needs: build
     environment: release
@@ -426,6 +430,9 @@ jobs:
           retention-days: 14
 
   publish:
+    env:
+      # The gh shim's read spill (scripts/ci/api_call_log/gh); only in a job that already holds a secret.
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     name: Publish the helper
     needs: sign
     # Holds no concurrency group, since an environment wait never times out: a
@@ -490,6 +497,9 @@ jobs:
           done
 
   pin-pr:
+    env:
+      # The gh shim's read spill (scripts/ci/api_call_log/gh); only in a job that already holds a secret.
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     name: Open the ancestor pin bump
     # An unmerged source PR owns its tree and must carry its own pin update;
     # only an ancestor build may open a separate pin PR into feat-cmux-next.

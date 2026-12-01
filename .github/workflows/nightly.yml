@@ -132,8 +132,6 @@ permissions: {}
 env:
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
-  # The gh shim's read spill off the 5,000/h GITHUB_TOKEN hour (scripts/ci/api_call_log/gh). Never on pull_request_target.
-  CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
   CREATE_DMG_VERSION: 8.0.0
   CI_CACHE_R2_PUBLIC_URL: ${{ vars.CI_CACHE_R2_PUBLIC_URL || 'https://ci-cache.cmux.com' }}
 
@@ -192,6 +190,7 @@ jobs:
       entitlements: ${{ steps.decide.outputs.entitlements }}
       icon_name: ${{ steps.decide.outputs.icon_name }}
     env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       GH_BUDGET_WAIT_MAX_SECONDS: "3900"
     steps:
       # This commit's GitHub API wait (scripts/ci/gh_budget_wait.sh): every later gh call, and
@@ -927,6 +926,7 @@ jobs:
       dry_run: ${{ steps.decide.outputs.dry_run }}
       scan_failed: ${{ steps.decide.outputs.scan_failed }}
     env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       # A nightly delivery job waits through one whole hourly API reset (3600s + 300s) rather
       # than lose the night's build; then it fails loud (scripts/ci/gh_budget_wait.sh).
       GH_BUDGET_WAIT_MAX_SECONDS: "3900"
@@ -1180,6 +1180,7 @@ jobs:
       group: nightly-next-promote-ack-${{ github.run_id }}
       cancel-in-progress: false
     env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       # A nightly delivery job waits through one whole hourly API reset (3600s + 300s) rather
       # than lose the night's build; then it fails loud (scripts/ci/gh_budget_wait.sh).
       GH_BUDGET_WAIT_MAX_SECONDS: "3900"
@@ -1353,6 +1354,7 @@ jobs:
     # by design; scheduled run 35134963192 was cancelled at 45 minutes.
     timeout-minutes: 90
     env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       CMUX_CI_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: ${{ contains(vars.CMUX_CI_XCODE_APP_MACOS_26, 'Xcode_27') && '27' || '26' }}
     steps:
@@ -1545,6 +1547,7 @@ jobs:
     environment: ${{ github.ref == 'refs/heads/main' && 'ci-cache-writer' || '' }}
     timeout-minutes: 75
     env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       # As seed-derived-data.yml: the macOS 15 pool's own Xcode, else the lane's.
       CMUX_CI_XCODE_APP: ${{ endsWith(matrix.pool, 'vcpu-macos-15') && vars.CMUX_CI_XCODE_APP_MACOS_15 || vars.CMUX_CI_XCODE_APP_PR || vars.CMUX_CI_XCODE_APP_MACOS_15 }}
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: ${{ contains((endsWith(matrix.pool, 'vcpu-macos-15') && vars.CMUX_CI_XCODE_APP_MACOS_15 || vars.CMUX_CI_XCODE_APP_PR || vars.CMUX_CI_XCODE_APP_MACOS_15), 'Xcode_27') && '27' || '26' }}
@@ -1763,6 +1766,9 @@ jobs:
   # key may go there; pick-classic-prepare-runner too). On Blacksmith this job waited 56 min behind about 2,500
   # PR runs (run 44627211268). The key-free Linux control jobs take cmux-gcp-nightly-x64. A re-run takes Blacksmith.
   pick-nightly-app-runner:
+    env:
+      # The gh shim's read spill (scripts/ci/api_call_log/gh); only in a job that already holds a secret.
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     needs: decide
     if: needs.decide.outputs.should_build == 'true' && (github.event_name != 'schedule' || github.event.schedule == '2,17,32,47 * * * *' || github.event.schedule == '5 8 * * *')
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'cmux-gcp-secret-jit-x64' }}
@@ -1903,6 +1909,7 @@ jobs:
     # build, not only a warm one.
     timeout-minutes: 90
     env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       CMUX_CI_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: ${{ contains(vars.CMUX_CI_XCODE_APP_MACOS_26, 'Xcode_27') && '27' || '26' }}
       NIGHTLY_FAST_BUILD: ${{ needs.decide.outputs.fast_build }}
@@ -2580,6 +2587,9 @@ jobs:
   # (the one mini that already builds the shipped app); anything else, an unreadable runner list
   # included, keeps Blacksmith. Signing and verify stay on Blacksmith (pick-classic-sign-runner).
   pick-classic-prepare-runner:
+    env:
+      # The gh shim's read spill (scripts/ci/api_call_log/gh); only in a job that already holds a secret.
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     needs: [decide, build-nightly-app]
     if: needs.decide.outputs.should_build == 'true' && (github.event_name != 'schedule' || github.event.schedule == '2,17,32,47 * * * *' || github.event.schedule == '5 8 * * *') && needs.decide.outputs.build_only != 'true'
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'cmux-gcp-secret-jit-x64' }}
@@ -2953,6 +2963,7 @@ jobs:
       matrix:
         variant: ${{ fromJSON(needs.decide.outputs.variants) }}
     env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       CMUX_CI_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: ${{ contains(vars.CMUX_CI_XCODE_APP_MACOS_26, 'Xcode_27') && '27' || '26' }}
       NIGHTLY_VARIANT: ${{ matrix.variant }}
@@ -3877,6 +3888,7 @@ jobs:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'cmux-gcp-secret-jit-x64' }}
     timeout-minutes: 30
     env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       NIGHTLY_LEGACY_VARIANT: ${{ needs.decide.outputs.legacy_variant }}
       NIGHTLY_BUILD: ${{ needs.build-nightly-app.outputs.daemon_build }}
       CHANNEL: ${{ needs.decide.outputs.channel }}

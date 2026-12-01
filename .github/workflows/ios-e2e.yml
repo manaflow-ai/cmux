@@ -124,6 +124,9 @@ jobs:
           echo "route: run_e2e=$run_e2e web_changed=$web_changed backend_tag=$backend_tag"
 
   backend:
+    env:
+      # The gh shim's read spill (scripts/ci/api_call_log/gh); only in a job that already holds a secret.
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     # A fresh backend for this run (scripts/e2e/backend-up.sh): iroh-v2 and
     # presence in local workerd, Postgres, and iroh-relay, published on the
     # tailnet by Tailscale Serve. Nothing is compiled, so bring-up is process
@@ -315,6 +318,7 @@ jobs:
       contents: read
       id-token: write
     env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       CMUX_E2E_TAG: ${{ needs.route.outputs.backend_tag }}
       CMUX_IROH_V2_FORCE_RELAY: "1"
       # Read by scripts/mobile-dev-launch.sh, which forwards them to the

@@ -37,6 +37,9 @@ env:
 
 jobs:
   step:
+    env:
+      # The gh shim's read spill (scripts/ci/api_call_log/gh); only in a job that already holds a secret.
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     name: step the Cloud machine channel's rollout share
     if: github.repository == 'manaflow-ai/cmux' && vars.CLOUD_MACHINE_FIRST_PCT != ''
     environment:

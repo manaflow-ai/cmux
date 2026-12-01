@@ -27,6 +27,9 @@ env:
 
 jobs:
   claude:
+    env:
+      # The gh shim's read spill (scripts/ci/api_call_log/gh); only in a job that already holds a secret.
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     name: Claude request
     # Webhook events cannot filter on comment text. Admit only human-authored
     # mentions so bot chatter never reaches the secret-bearing action.

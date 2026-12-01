@@ -46,6 +46,7 @@ jobs:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: holds the App Store Connect key
     timeout-minutes: 15
     env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       ASC_APP_ID: ${{ vars.IOS_APPSTORE_APP_ID }}
       MODE: ${{ inputs.mode }}
     steps:

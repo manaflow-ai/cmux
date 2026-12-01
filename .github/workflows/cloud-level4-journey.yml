@@ -44,6 +44,9 @@ env:
 
 jobs:
   journey:
+    env:
+      # The gh shim's read spill (scripts/ci/api_call_log/gh); only in a job that already holds a secret.
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     # Only main's own copy gets the production account (cloud-journey-prod.yml's rule).
     if: github.repository_owner == 'manaflow-ai' && github.ref == 'refs/heads/main'
     # A job holding secrets runs where no variable can move it (tests/test_ci_fork_runner_routing.py).

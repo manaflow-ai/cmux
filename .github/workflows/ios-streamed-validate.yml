@@ -42,6 +42,7 @@ jobs:
       contents: read
       id-token: write # The tailnet join for the Claude login pool (.github/actions/claude-pool).
     env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       CMUX_PORT: "3000"
       # GhosttyKit comes prebuilt; skip the ghostty CLI helper zig build.
       CMUX_SKIP_ZIG_BUILD: "1"

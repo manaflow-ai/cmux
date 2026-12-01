@@ -350,12 +350,15 @@ class ShimPace(unittest.TestCase):
 
 
 class ReadSpillWiring(unittest.TestCase):
-    """Every workflow that spends the job token and loads the log hands the shim the CI read pool; a
-    pull_request_target workflow never does (it may run a fork's code with this repository's secrets)."""
+    """On main the read pool goes only into jobs that already hold a secret (tests/test_ci_secret_jobs_secret_jit.py's
+    SECRET; an ad hoc signing job holds none), so it never makes a job secret-bearing and never moves one onto another runner: each such job of a
+    workflow that loads the log sets CI_READ_POOL_TOKENS in its own env. A pull_request_target workflow never gets it
+    (it may run a fork's code with this repository's secrets), nor a top-level env (every job would hold it)."""
 
-    def test_job_token_workflows_set_the_read_pool_and_pull_request_target_ones_never(self) -> None:
-        import re
+    def test_secret_jobs_set_the_read_pool_and_pull_request_target_ones_never(self) -> None:
         import yaml  # noqa: PLC0415
+        sys.path.insert(0, str(ROOT / "tests"))
+        from test_ci_secret_jobs_secret_jit import SECRET  # noqa: PLC0415
 
         missing, leaked = [], []
         for path in sorted((ROOT / ".github" / "workflows").glob("*.y*ml")):
@@ -367,11 +370,23 @@ class ReadSpillWiring(unittest.TestCase):
             if "pull_request_target" in triggers:
                 if "CI_READ_POOL_TOKEN" in text:
                     leaked.append(path.name)
-            elif "BASH_ENV" in env and re.search(r"github\.token|secrets\.GITHUB_TOKEN", text) and \
-                    "CI_READ_POOL_TOKENS" not in env:
-                missing.append(path.name)
-        self.assertEqual(leaked, [], "a pull_request_target workflow must not get CI_READ_POOL_TOKEN_*")
-        self.assertEqual(missing, [], "set the top-level CI_READ_POOL_TOKENS the others set (copy it from ci.yml)")
+                continue
+            if "CI_READ_POOL_TOKEN" in yaml.safe_dump(env):
+                leaked.append(f"{path.name} (top-level env)")
+            if "BASH_ENV" not in env or "workflow_call" in triggers:
+                continue
+            top = yaml.safe_dump(env)
+            for job_id, job in (doc.get("jobs") or {}).items():
+                if not isinstance(job, dict) or "uses" in job:
+                    continue
+                body = yaml.safe_dump(job)
+                if (SECRET.search(body) or SECRET.search(top)) and \
+                        "CI_READ_POOL_TOKENS" not in (job.get("env") or {}):
+                    missing.append(f"{path.name} {job_id}")
+        self.assertEqual(leaked, [], "CI_READ_POOL_TOKEN_* goes in no pull_request_target workflow and no top-level env")
+        self.assertEqual(missing, [], "a secret-bearing job of a workflow that loads the log sets CI_READ_POOL_TOKENS "
+                                      "in its env (copy it from ci.yml)")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -45,6 +45,9 @@ env:
 
 jobs:
   resolve:
+    env:
+      # The gh shim's read spill (scripts/ci/api_call_log/gh); only in a job that already holds a secret.
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     name: Check the release
     if: github.ref == 'refs/heads/main' && github.repository == 'manaflow-ai/cmux'
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
@@ -127,6 +130,9 @@ jobs:
           { echo "Release $TAG: manaflow-ai/cef $commit on $branch"; echo; echo '```'; cat "$work/SHA256SUMS"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
   publish:
+    env:
+      # The gh shim's read spill (scripts/ci/api_call_log/gh); only in a job that already holds a secret.
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     name: Publish to R2
     needs: resolve
     # Holds no concurrency group: an environment wait never times out.

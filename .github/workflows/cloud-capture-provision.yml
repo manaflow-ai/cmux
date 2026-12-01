@@ -43,6 +43,9 @@ env:
 
 jobs:
   provision:
+    env:
+      # The gh shim's read spill (scripts/ci/api_call_log/gh); only in a job that already holds a secret.
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     # The staging server key is handed only to main's own code: cloud-vm-staging deploys only to protected
     # branches, and main is the one this workflow runs from.
     if: github.ref == 'refs/heads/main'

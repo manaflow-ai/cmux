@@ -61,6 +61,7 @@ jobs:
     permissions:
       contents: read
     env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       NIGHTLY_NEXT_R2_BUCKET: cmux-nightly-next
       NIGHTLY_NEXT_R2_PREFIX: nightly-next/stable/
       NIGHTLY_NEXT_FEED_BASE: https://files-next.cmux.com/nightly-next/stable
