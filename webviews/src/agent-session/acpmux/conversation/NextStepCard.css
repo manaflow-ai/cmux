@@ -209,10 +209,11 @@
   display: block;
   box-sizing: border-box;
   padding: var(--ds-space-3, 12px) var(--ds-space-4, 16px);
-  /* The hairline drawn inside the box, not as a border: it takes no room, so the transcript's estimate
-     (cardHeight.ts nextStepCardHeight) is the drawn height in every engine. */
+  /* The hairline drawn inside the box, not as a border: an inset outline takes no room, so the
+     transcript's estimate (cardHeight.ts nextStepCardHeight) is the drawn height in every engine. */
   border: 0;
-  box-shadow: inset 0 0 0 var(--cmux-hairline, 0.5px) var(--acpmux-question-edge);
+  outline: var(--cmux-hairline, 0.5px) solid var(--acpmux-question-edge);
+  outline-offset: calc(-1 * var(--cmux-hairline, 0.5px));
   border-radius: 12px;
   background: var(--acpmux-question-bg);
   font-size: var(--text-body);
@@ -234,9 +235,11 @@
   letter-spacing: normal;
   line-height: var(--text-caption--line-height);
   text-overflow: ellipsis;
-  vertical-align: 1px;
+  vertical-align: 3px;
   white-space: nowrap;
   /* The chip sits in its line without growing it: its own line box is taller than the 1 px it rides
-     up, and an answered card's 18 px line drew 19 (the estimate, cardHeight.ts, holds the line). */
-  margin-block: -2px;
+     up, and an answered card's 18 px line drew 19 (the estimate, cardHeight.ts, holds the line). The
+     box's baseline is its bottom margin edge, so the 4 px margin and the 3 px raise draw it where a
+     1 px raise does, 1 px under the text's baseline. */
+  margin-block: calc(-1 * var(--ds-space-1, 4px));
 }
