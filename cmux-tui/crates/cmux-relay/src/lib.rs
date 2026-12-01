@@ -22,7 +22,7 @@ mod ticket;
 
 pub use admission::AdmissionListener;
 pub use config::{ConfigError, RelayCommand, RelayConfig};
-pub use relay::{HealthSnapshot, Relay};
+pub use relay::{HealthSnapshot, LINK_SUBPROTOCOL, LINK_TICKET_HEADER, Relay, issue_link_ticket};
 pub use ticket::{TicketAuthority, TicketError};
 
 pub fn version_string() -> String {

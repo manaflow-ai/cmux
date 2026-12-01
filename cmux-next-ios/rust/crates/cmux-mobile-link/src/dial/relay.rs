@@ -75,6 +75,10 @@ pub struct RelayEndpoint {
     /// (`CONNECT`, PAC included) and the OS trust store, as signaling. The
     /// dial sets it from [`super::DialOptions::egress`].
     pub egress: crate::egress::Egress,
+    /// Relays a join races after [`Self::base_url`] (RFD 0164 CF3, [`crate::own_relay`]): our
+    /// own `cmux-relay`s serving the same join. Empty (the default) leaves one dial to
+    /// `base_url`, as before.
+    pub alternates: Vec<String>,
     token: Arc<dyn Fn() -> TokenFuture + Send + Sync>,
 }
 
@@ -83,6 +87,7 @@ impl std::fmt::Debug for RelayEndpoint {
         f.debug_struct("RelayEndpoint")
             .field("base_url", &self.base_url)
             .field("device_id", &self.device_id)
+            .field("alternates", &self.alternates)
             .finish_non_exhaustive()
     }
 }
@@ -100,6 +105,7 @@ impl RelayEndpoint {
             build_space,
             device_id: device_id.into(),
             egress: crate::egress::Egress::default(),
+            alternates: crate::own_relay::urls(),
             token: Arc::new(token),
         }
     }
@@ -167,14 +173,71 @@ impl Carrier for RelayRung<'_> {
     }
 }
 
-impl RelayRung<'_> {
+impl<'a> RelayRung<'a> {
+    /// The rung joining `session_id` as `endpoint`'s device, taking `peer_device`'s frames.
+    pub fn new(
+        endpoint: &'a RelayEndpoint,
+        session_id: &'a str,
+        peer_device: &'a str,
+        ticket: Option<&'a str>,
+    ) -> Self {
+        Self { endpoint, session_id, peer_device, ticket }
+    }
+
     /// [`Carrier::open`] on this rung's own endpoint, with the failure as the relay's own (the
     /// session's retries read [`RelayFailure::is_final`]).
     pub async fn join(&self) -> Result<RelayCarrier, RelayFailure> {
+        if !self.endpoint.alternates.is_empty() {
+            return self.join_racing().await.map(|(carrier, _)| carrier);
+        }
         let endpoint = self.endpoint.carrier_endpoint();
         self.open(&endpoint).await.map_err(RelayFailure::from_io)
     }
+
+    /// [`Self::join`] with alternates (RFD 0164 CF3): the endpoint's own relay first, then each
+    /// of [`RelayEndpoint::alternates`] [`ALTERNATE_STAGGER`] after the one before, each given
+    /// the join's whole wait; the first relay to admit the device wins and the others are
+    /// dropped. A refusal from one (Cloudflare's relay off, `503`) does not stop the rest. The
+    /// error, when none admits, is the last one's. Answers which relay won (0: the endpoint's).
+    pub async fn join_racing(&self) -> Result<(RelayCarrier, usize), RelayFailure> {
+        let mut targets = Vec::with_capacity(1 + self.endpoint.alternates.len());
+        targets.push(self.endpoint.base_url.clone());
+        targets.extend(self.endpoint.alternates.iter().cloned());
+        let policy = cmux_braid_path::race::RacePolicy {
+            stagger: ALTERNATE_STAGGER,
+            attempt_timeout: JOIN_WAIT,
+            last_attempt_timeout: JOIN_WAIT,
+            max_in_flight: targets.len(),
+            max_attempts: targets.len(),
+        };
+        let won = cmux_braid_path::race::race(&targets, policy, |base_url: String| async move {
+            let primary = base_url == self.endpoint.base_url;
+            let mut endpoint = self.endpoint.clone();
+            endpoint.base_url = base_url;
+            endpoint.alternates.clear();
+            let result = if primary {
+                RelayCarrier::join(&endpoint, self.session_id, self.peer_device, self.ticket).await
+            } else {
+                // Our relay places nothing: no netcheck.
+                RelayCarrier::join_with(&endpoint, self.session_id, self.peer_device, self.ticket, None).await
+            };
+            result.map_err(std::io::Error::other)
+        })
+        .await
+        .map_err(RelayFailure::from_io)?;
+        if won.target_index != 0 {
+            tracing::info!(
+                relay = won.target_index,
+                elapsed_ms = won.elapsed.as_millis() as u64,
+                "link relay joined through an alternate"
+            );
+        }
+        Ok((won.value, won.target_index))
+    }
 }
+
+/// How long the endpoint's own relay has alone before an alternate starts ([`RelayRung::join_racing`]).
+pub const ALTERNATE_STAGGER: Duration = Duration::from_millis(250);
 
 /// `https://host` → `wss://host/v1/relay/<session>?deviceId=<id>`.
 pub fn relay_url(base_url: &str, session_id: &str, device_id: &str) -> Option<String> {
@@ -613,6 +676,11 @@ impl RelayCarrier {
 
     /// Queue one datagram to the peer, in `class` (dropped past its class's
     /// bound; WireGuard and TCP retransmit).
+    /// The next datagram from the peer (`None`: the socket ended).
+    pub async fn recv(&mut self) -> Option<Bytes> {
+        self.inbound.recv().await
+    }
+
     pub fn send(&self, datagram: &[u8], class: SendClass) {
         self.queue.push(Queued { datagram: Bytes::copy_from_slice(datagram), to: RELAY_PEER }, class);
     }
