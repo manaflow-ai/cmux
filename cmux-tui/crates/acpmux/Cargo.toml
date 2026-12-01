@@ -43,6 +43,12 @@ harness = false
 name = "stderr_clean"
 harness = false
 
+# Log bytes and lines a minute under a replayed daemon log, repeat limiter off and on
+# (benches/log_volume.rs).
+[[bench]]
+name = "log_volume"
+harness = false
+
 [features]
 default = ["build-id"]
 # The stamped build id (acpmux-build-id) as the default of `hub::build()`.
@@ -379,6 +385,8 @@ turmoil = "0.7.2"
 # The native relay the hub carrier's integration test runs in process (tests/hub_carrier.rs).
 cmux-relay = { path = "../cmux-relay" }
 axum.workspace = true
+# A ConPTY PowerShell behind the Windows session circuit test (tests/windows_session_circuit.rs).
+cmux-pty.workspace = true
 # The Remote and Cloud fault harness (tests/rc_faults.rs: disk-full mid-turn).
 cmux-fault.workspace = true
 # The one chat send queue the send bench's attachment leg sends through (tests/mobile_link_conditions.rs).
@@ -421,7 +429,13 @@ name = "hub_carrier_rehome"
 path = "tests/hub_carrier_rehome.rs"
 required-features = ["hub-carrier"]
 
+# Open Terminal and Run Command on a Windows PC: the session circuit end to end, ConPTY PowerShell.
+
 # RFD 0181 B7: a manifest chat's `session move --send-env` over the team hub, two hubs and a relay.
+[[test]]
+name = "windows_session_circuit"
+path = "tests/windows_session_circuit.rs"
+required-features = ["hub-carrier"]
 [[test]]
 name = "hub_move_manifest_e2e"
 path = "tests/hub_move_manifest_e2e.rs"

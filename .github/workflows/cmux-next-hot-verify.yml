@@ -1188,6 +1188,21 @@ jobs:
       # need to be fixing reds as they come instead of just waving them off". Now every result run whose look gave
       # no record posts cmux/ui-proof failure with the look's reason (a later passing record reruns the gate, which
       # turns it to success; a gate rerun with no record keeps it). A merge look has no gate to answer.
+      # The pool secrets are pushed by the key home every 15 min with 40 min to go; when its pushes stop, both answer
+      # 401 and a spent job-token hour leaves no one to post (2026-11-30 04:20Z-06:41Z: 7 ios fast verdict status
+      # reds, rerun green). The cmux-bot App's own hour, minted here, is the spare that needs no push.
+      - name: Mint the cmux-bot spare token
+        id: status-spare-token
+        if: ${{ always() && vars.CMUX_BOT_APP_ID != '' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-statuses: write
       - name: Post cmux/ui-proof for a look that could not run
         if: ${{ always() && steps.check.outputs.ok == 'true' && inputs.kind != 'merge' && (steps.result.outcome == 'failure' || steps.result.outputs.tar == 'false' || steps.stage.outcome == 'failure' || steps.stage.outputs.again == 'true' || steps.stage.outputs.nothing == 'true' || steps.stage.outputs.needs_build == 'true') }}
         continue-on-error: true
@@ -1198,7 +1213,7 @@ jobs:
           # #63593, #38624, #62740, #63639, #62075, #63669, #63367) was refused three rounds running and the status
           # stayed pending for the sweep's 6 h. The sweep's pool secrets post it (ui-proof-stale-sweep.yml), so they
           # follow github.token (ui_proof_verdict.py post_status tries each token in turn).
-          TOKENS: ${{ github.token }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          TOKENS: ${{ github.token }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ steps.status-spare-token.outputs.token }}
           REPO: ${{ github.repository }}
           SHA: ${{ inputs.head }}
           PR: ${{ inputs.pr }}
