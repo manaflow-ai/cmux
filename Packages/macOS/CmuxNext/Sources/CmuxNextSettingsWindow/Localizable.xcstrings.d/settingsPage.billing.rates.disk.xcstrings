@@ -20,13 +20,13 @@
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Disk"
+            "value" : "Prostor na disku"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Disk"
+            "value" : "Disklager"
           }
         },
         "de" : {
@@ -74,7 +74,7 @@
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Disk"
+            "value" : "Disklagring"
           }
         },
         "pl" : {
@@ -104,7 +104,7 @@
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Disk"
+            "value" : "Disk alanı"
           }
         },
         "uk" : {
