@@ -652,6 +652,9 @@ jobs:
             /plans/cmux-next/
             /cmux.xcodeproj/project.pbxproj
             /tests/workflow_jobs.py
+            # The static capabilities gate runs this test (cmux_next_fast_gates.py gates()); without it the gate failed
+            # with ENOENT on every pull request after #70786 (run 46608509254).
+            /tests/test_cmux_next_static_capability_runtime_only.py
             # The egress gate (scripts/ci/egress_new_sites.py) imports these, directly or through each other; without
             # one, every pull request's fast gates went red on ModuleNotFoundError (cmux#57582, run 45880398424;
             # guard_delta.py after #61088, run 45997666983).

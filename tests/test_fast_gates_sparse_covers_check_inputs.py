@@ -121,6 +121,18 @@ class SparseCoversCheckInputs(unittest.TestCase):
         self.assertGreater(scanned, 0, "no INPUTS read: the detector is not looking at anything")
         self.assertEqual(missing, [], "add these to &gates-sparse in %s" % WORKFLOW.relative_to(ROOT))
 
+    def test_every_gate_script_is_checked_out(self):
+        # Each gate in cmux_next_fast_gates.py gates() runs a script by its repo path; one outside &gates-sparse
+        # fails with ENOENT on every run, the base's too (static capabilities after #70786, run 46608509254).
+        source = (ROOT / "scripts/ci/cmux_next_fast_gates.py").read_text()
+        start = source.index("def gates(")
+        body = source[start:source.index("\ndef ", start + 1)]
+        scripts = sorted(set(re.findall(r'"((?:scripts|tests)/[^"\s]+\.(?:py|sh))"', body)))
+        self.assertIn("tests/test_cmux_next_static_capability_runtime_only.py", scripts)
+        patterns = sparse_patterns()
+        missing = [path for path in scripts if not covered(path, patterns)]
+        self.assertEqual(missing, [], "add these to &gates-sparse in %s" % WORKFLOW.relative_to(ROOT))
+
     def test_the_matcher_follows_the_lists_rules(self):
         patterns = ["/*", "!/*/", "/webviews/", "/agent-chat/bun.lock", "*.xcstrings"]
         self.assertTrue(covered("package.json", patterns))
