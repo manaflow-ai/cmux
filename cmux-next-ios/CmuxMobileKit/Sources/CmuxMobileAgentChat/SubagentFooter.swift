@@ -1,7 +1,10 @@
+import CmuxMobileDesign
 import Foundation
 
 /// A subagent transcript's footer: what the subagent is doing or how it ended, or, while it runs
-/// and its Mac can't be reached, that the Mac is offline (nothing more can come, so no spinner).
+/// and its Mac has been unreachable for ``QuietStatusGate/threshold``, that the Mac is offline
+/// (nothing more can come, so no spinner). A shorter drop (a phone network blip, a reattach after
+/// the app comes back) keeps the running footer.
 struct SubagentFooter: Equatable, Sendable {
     var state: AgentSubagent.State
     /// Its latest tool call's title (shown while it runs).
@@ -22,5 +25,12 @@ struct SubagentFooter: Equatable, Sendable {
         state = agent.state
         action = agent.action
         self.offline = offline
+    }
+
+    /// The footer for a link that is `offline` now: it says so only once `quiet` (the chat's
+    /// ``QuietStatusGate``) has held the outage past its bound.
+    @MainActor
+    init(_ agent: AgentSubagent, offline: Bool, quiet: QuietStatusGate) {
+        self.init(agent, offline: offline && quiet.isShown)
     }
 }
