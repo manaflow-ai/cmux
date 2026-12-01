@@ -30,7 +30,7 @@ fn run_beating(
             }
         }
         while let Some(at) = h.next_tick_ms().filter(|&at| at <= t) {
-            out.extend(h.tick(at).into_iter().map(|a| (at, a.id, a.action, a.attempt)));
+            out.extend(tick_hung(h, at).into_iter().map(|a| (at, a.id, a.action, a.attempt)));
         }
     }
     out
@@ -100,8 +100,8 @@ fn a_page_silent_while_its_siblings_beat_is_still_a_hung_page() {
     let mut h = model();
     chats(&mut h, &[A, B]);
     assert_eq!(
-        run_beating(&mut h, 0, 40_000, &[B]),
-        vec![(10_000, A.into(), ReloadPage, 1), (40_000, A.into(), RestartRenderer, 2)]
+        run_beating(&mut h, 0, 90_000, &[B]),
+        vec![(60_000, A.into(), ReloadPage, 1), (90_000, A.into(), RestartRenderer, 2)]
     );
 }
 
@@ -110,7 +110,7 @@ fn a_resting_sibling_is_no_sign_of_a_shared_stall() {
     let mut h = model();
     chats(&mut h, &[A, B]);
     h.rest(B, 1_000);
-    assert_eq!(run(&mut h, 10_000), vec![(10_000, ReloadPage, 1)]);
+    assert_eq!(run(&mut h, 60_000), vec![(60_000, ReloadPage, 1)]);
 }
 
 /// A page reloaded alone whose siblings then go silent too: the stall is shared after all, so the
@@ -119,9 +119,9 @@ fn a_resting_sibling_is_no_sign_of_a_shared_stall() {
 fn a_page_reloaded_alone_is_not_escalated_once_its_siblings_stall_too() {
     let mut h = model();
     chats(&mut h, &[A, B]);
-    // B beats until 8 s, then stalls with A.
-    assert_eq!(run_beating(&mut h, 0, 8_000, &[B]), vec![]);
-    assert_eq!(run_beating(&mut h, 8_500, 119_999, &[]), vec![(10_000, A.into(), ReloadPage, 1)]);
+    // B beats until 58 s, then stalls with A (A is held as busy after its unanswered probe until 60 s).
+    assert_eq!(run_beating(&mut h, 0, 58_000, &[B]), vec![]);
+    assert_eq!(run_beating(&mut h, 58_500, 119_999, &[]), vec![(60_000, A.into(), ReloadPage, 1)]);
     assert_eq!(part(&h, A).map(|p| p.state), Some(State::Slow));
     assert_eq!(
         run_beating(&mut h, 120_000, 120_000, &[]),

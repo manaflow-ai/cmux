@@ -106,6 +106,7 @@ def leg(target: str, conclusion: str | None, failed_step: str | None = None, job
 @unittest.skipIf(shutil.which("jq") is None, "jq runs the step's --jq filters (GitHub's runners have it)")
 class FallbackIgnoresALostLinuxLeg(unittest.TestCase):
     def run_plan(self, built, jobs=None, build_result="failure", logs=None, attempt="1", base_stubs=None) -> tuple[dict, str, str]:
+        """built=None: the artifacts read fails (the fake gh answers an unrouted path with exit 1)."""
         step = plan_step()
         with tempfile.TemporaryDirectory() as temp:
             temp_path = Path(temp)
@@ -114,7 +115,7 @@ class FallbackIgnoresALostLinuxLeg(unittest.TestCase):
             gh = bin_dir / "gh"
             gh.write_text(FAKE_GH, encoding="utf-8")
             gh.chmod(gh.stat().st_mode | stat.S_IEXEC)
-            routes = {f"repos/{REPO}/actions/runs/100/artifacts": artifacts(built)}
+            routes = {} if built is None else {f"repos/{REPO}/actions/runs/100/artifacts": artifacts(built)}
             if jobs is not None:
                 routes[f"repos/{REPO}/actions/runs/100/attempts/{attempt}/jobs"] = {"total_count": len(jobs), "jobs": jobs}
             for job_id, text in (logs or {}).items():
@@ -215,6 +216,19 @@ class FallbackIgnoresALostLinuxLeg(unittest.TestCase):
             leg("x86_64-unknown-linux-musl", "failure", "Build cmux-tui (Linux cross)"),
         ])
         self.assertEqual(values.get("target_set"), "", out)
+
+    def test_an_unreadable_artifacts_list_still_plans_the_macos_fallback(self) -> None:
+        # Run 46179078616 (job 141107781708): the artifacts read hit "API rate limit exceeded for
+        # installation" and the plan exited 1, so the tree got no macOS build. Unread, every macOS
+        # target builds on a Mac; the Linux-leg refusal it cannot read is skipped (publish waits on build-linux).
+        for jobs in (None, [leg("x86_64-unknown-linux-musl", "failure", "Build cmux-tui (Linux cross)")]):
+            values, out, log = self.run_plan(None, jobs)
+            self.assertEqual(values.get("target_set"), "macos-arm64", out)
+            self.assertEqual(values.get("recovered"), "false")
+            self.assertEqual(values.get("builder"), "mac", out)
+            self.assertIn("macOS fallback without the artifacts read", out)
+            self.assertNotIn("build failed too", out)
+            self.assertNotIn("build-linux /", log)
 
     def test_every_linux_target_built_never_reads_the_jobs(self) -> None:
         values, out, log = self.run_plan(list(LINUX))
