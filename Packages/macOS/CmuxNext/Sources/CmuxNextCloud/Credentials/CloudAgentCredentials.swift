@@ -520,7 +520,9 @@ public final class CloudAgentCredentials {
         }
         let connection = await setup?.launchConnection(picked)
         if connection?.endpointCredentials == true || connection?.kind == CloudAgentCredential.chatGPTPlan {
-            return try await credentialOrSignInOnMachine(picked, model: model, harness: harness)
+            // No other route serves an endpoint or ChatGPT plan pick: a read this Mac's acpmux did not answer
+            // for a moment (``retryingUnavailable(_:)``) is read again before the start is refused.
+            return try await Self.retryingUnavailable { try await self.credentialOrSignInOnMachine(picked, model: model, harness: harness) }
         }
         return try? await credential(forConnection: picked, model: model, harness: harness)
     }
@@ -544,8 +546,15 @@ public final class CloudAgentCredentials {
     /// before). Since #64262 only a chat no start chose for fell back; every CLI and app start records its pick, so
     /// its read still refused the start: "The connection is temporarily unavailable"
     /// (production probe, 2026-11-28 06Z to 21Z). The read's failure is logged with the connection and its reason.
+    ///
+    /// A pick with no fallback (Gemini, Grok, a chosen connection with no saved instance) is read within the same bound
+    /// before its start is refused: one `.unavailable` read (this Mac's acpmux restarting, its person line not open
+    /// yet) refused the start, and the start deleted its new machine (production probe, 2026-11-29 16Z to 20Z:
+    /// "started but its agent didn't (The connection is temporarily unavailable)"; goal cloud-errors-self-recover).
     package func launchCredentialOrMachineRoute(for choice: CloudSetup.Choice, harness: String?, model: String?) async throws -> CloudAgentCredential? {
-        guard choice.requiresCredentialInstance, !choice.hasNoOtherRoute else { return try await launchCredential(for: choice, harness: harness, model: model) }
+        guard choice.requiresCredentialInstance, !choice.hasNoOtherRoute else {
+            return try await Self.retryingUnavailable { try await self.launchCredential(for: choice, harness: harness, model: model) }
+        }
         do {
             return try await Self.retryingUnavailable { try await self.launchCredential(for: choice, harness: harness, model: model) }
         } catch is CancellationError {
@@ -562,11 +571,11 @@ public final class CloudAgentCredentials {
     nonisolated static let unavailableRetries = 2
 
     /// Runs `read`, again after a backoff each time it throws `.unavailable`, up to ``unavailableRetries`` more
-    /// times; a refusal or the last failure is thrown as is.
+    /// times; a refusal, an instance mismatch (a read again gives the same) or the last failure is thrown as is.
     static func retryingUnavailable<T>(_ read: () async throws -> T) async throws -> T {
         var backoff = Backoff(initial: .milliseconds(250), maximum: .milliseconds(750), multiplier: 3, jitter: 0.2)
         for _ in 0..<unavailableRetries {
-            do { return try await read() } catch Failure.unavailable(_, _) {
+            do { return try await read() } catch let failure as Failure where failure.unavailableSource.map({ $0 != Failure.Source.instanceMismatch }) == true {
                 // concurrency-allow: Backoff.wait is an async sleep after a failed read, not a blocking wait.
                 try await backoff.wait(owner: "cloud-credentials.launch-read")
             }

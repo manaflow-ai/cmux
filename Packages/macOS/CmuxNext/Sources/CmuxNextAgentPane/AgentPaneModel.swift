@@ -108,6 +108,8 @@ public final class AgentPaneModel {
     @ObservationIgnored public var cloudPick: @MainActor () -> String? = { NewTabChoiceMemory().cloudStartedProject }
     /// Cloud's own agent pick as the app keeps it (``NewTabChoiceMemory/cloudAgent``, the same defaults).
     @ObservationIgnored public var cloudAgentPick: @MainActor () -> AgentPaneLastPicks.Pick? = { NewTabChoiceMemory().cloudAgent }
+    /// The permission modes last picked for new chats (``AgentPaneLastPicks/newChatModes``), for a chat page's `newTab.cloudPick`.
+    @ObservationIgnored public var newChatModes: @MainActor () -> [String: [String: String]]? = { NewTabChoiceMemory().newChatModes }
     /// The new tab page's style switch picked a template.
     @ObservationIgnored public var onEditNewTab: ((AgentPaneNewTabEdit) -> Void)?
     /// The location bar picked an open tab or workspace (`tab.jump`).
@@ -376,6 +378,12 @@ public final class AgentPaneModel {
     /// of the tab gets it (`subagentPane`), so a page built again while it shows (a crash, a reload)
     /// never comes back as the chat. ``pendingRevealTurn`` is one page's.
     @ObservationIgnored public var shownSubagent: AgentPaneShownSubagent?
+    /// Whether this tab's next page opens on a subagent: the tab was opened on one (``pendingRevealTurn``),
+    /// its last page showed one (``shownSubagent``), or the page it wakes from did (``pendingWake``).
+    public var opensOnSubagent: Bool {
+        AgentPaneShownSubagent(reveal: pendingRevealTurn, session: sessionId) != nil || shownSubagent?.subagent(of: sessionId) != nil
+            || AgentPaneShownSubagent(subagent: pendingWake?.subagentPane, session: sessionId) != nil
+    }
     /// What this chat's last page held when it let go (hibernation); the next handshake
     /// carries it (`wake`) and clears it.
     @ObservationIgnored public var pendingWake: AgentPaneWakeState?
@@ -386,7 +394,7 @@ public final class AgentPaneModel {
     @ObservationIgnored public internal(set) var handedWake: AgentPaneWakeState?
     /// Whether the page has asked for a handshake, so its bridge is up and
     /// a turn can be revealed through it directly.
-    @ObservationIgnored public internal(set) var hasHandshake = false
+    @ObservationIgnored public internal(set) var hasHandshake = false { didSet { if hasHandshake, !oldValue { onHandshake?() } } }; @ObservationIgnored var onHandshake: (() -> Void)? // a kept loading cover's wait (`armPaintGiveUp`)
     /// A tab took this New Tab page before its handshake (``AgentPaneView/adoptNewTab(_:)``): that can be unheard. Read with no page host only.
     @ObservationIgnored var newTabAdoptUnheard = false
     /// The New Tab context came from the spare pool's prepare (the tab a Cmd-T would make), not from a tab: the
@@ -527,9 +535,10 @@ public final class AgentPaneModel {
 
     /// `newTab.cloudPick`'s answer: Cloud's last folder (`cloudStarted`) and its own agent pick (`cloudAgent`:
     /// harness, model, effort), each when there is one.
-    nonisolated static func cloudPickReply(folder: String?, agent: AgentPaneLastPicks.Pick?) -> [String: Any] {
+    nonisolated static func cloudPickReply(folder: String?, agent: AgentPaneLastPicks.Pick?, modes: [String: [String: String]]? = nil) -> [String: Any] {
         var reply: [String: Any] = [:]
         if let folder { reply["cloudStarted"] = folder }
+        if let modes, !modes.isEmpty { reply["newChatModes"] = modes }
         if let agent {
             var pick: [String: Any] = ["harness": agent.harness]
             if agent.model != AgentPaneLastPicks.defaultModel { pick["model"] = agent.model }
@@ -548,6 +557,8 @@ public final class AgentPaneModel {
     @ObservationIgnored public var neverPooled = false
     /// Its page was closed (``AgentPaneView/close()``): it is no longer a live page (``AgentPageLiveness``).
     @ObservationIgnored public internal(set) var pageClosed = false
+    /// When this tab's page got each step of opening (``AgentPageStamps``), reported by `agent.chat.perf` as `page_stamps`.
+    public var pageStamps = AgentPageStamps()
     /// What a new chat inherits from the tab it was opened from.
     @ObservationIgnored private(set) var seed: AgentPaneSeedSource?
 
@@ -601,6 +612,8 @@ public final class AgentPaneModel {
     /// Runs when the account's active team changes (``AgentPaneCloudMachines/publishTeamChange()``): the view tells its page.
     @ObservationIgnored var onCloudTeamChange: (() -> Void)?
     @ObservationIgnored public var onCloudEnvironment: (@MainActor (AgentPaneCloudEnvironmentRequest) async -> [String: Any])?
+    /// `cloud.snapshot.list` for the composer's Cloud options (``AgentPaneCloudSnapshotRequest``); nil refuses it.
+    @ObservationIgnored public var onCloudSnapshotList: (@MainActor (AgentPaneCloudSnapshotRequest) async -> [String: Any])?
     @ObservationIgnored public var onIMessage: (@MainActor (AgentPaneIMessageAction) async -> [String: Any])?
     /// Asks the user to confirm a config option that is not free (the view's native sheet).
     @ObservationIgnored public var onConfirmMode: (@MainActor (_ asked: AgentPaneModeConfirmation, _ answer: @escaping @MainActor (Bool) -> Void) -> Void)?
@@ -684,6 +697,8 @@ public final class AgentPaneModel {
         case .reply(let reply) where reply.isPassive: break
         case .cloudReservation: break
         case .cloudEnvironment(let request) where request.action != "update": break
+        case .cloudSnapshotList: break
+        case .cloudFolderEnv: break
         case .imessage(let action) where action.isPassive: break
         default:
             let name = String(String(describing: request).prefix { $0 != "(" })
@@ -741,6 +756,7 @@ public final class AgentPaneModel {
             // composer on that empty frame; the page reports again after the screen mounts.
             if newTab != nil, newTabDrawn == false { return AgentPaneReply.success() }
             AgentPaneLaunchTimings.shared.mark(newTab != nil ? "agent_pane.newtab_painted" : "agent_pane.painted")
+            if newTab == nil { pageStamps.mark("first_frame") }
             if settled, newTab == nil { AgentPaneLaunchTimings.shared.mark("agent_pane.painted_settled") }
             // The page's own app drew the chat (not the inert saved copy): what the relaunch bench times as
             // the chat drawn live (scripts/ci/relaunch_restore_check.py `page_painted_ms`, goal restart-to-chat).
@@ -781,7 +797,7 @@ public final class AgentPaneModel {
             guard sessionId == nil, let newTab = newTabForPage, let object = newTabReply(newTab, always: true) else { return AgentPaneReply.success() }
             return AgentPaneReply.success(["newTab": object])
         // Cloud's last pick names a folder of this Mac or a repository: a chat on another machine gets none.
-        case .newTabCloudPick: return AgentPaneReply.success(remoteChat ? [:] : Self.cloudPickReply(folder: cloudPick(), agent: cloudAgentPick()))
+        case .newTabCloudPick: return AgentPaneReply.success(remoteChat ? [:] : Self.cloudPickReply(folder: cloudPick(), agent: cloudAgentPick(), modes: newChatModes()))
         // Another machine's chats are not this Mac's: only a local page's list warms the next page.
         case .newTabWarm(let warm): if !remoteChat { AgentPaneNewTab.warmed = warm }; return AgentPaneReply.success()
         case .newTabInputReady(let token): guard newTab?.inputToken == token else { return Self.unsupported("newTab.inputReady") }; onNewTabInputReady?(token); return AgentPaneReply.success()
@@ -984,6 +1000,12 @@ public final class AgentPaneModel {
                 return Self.transportFailure(.gestureRequired)
             }
             return await onCloudEnvironment(request)
+        case .cloudSnapshotList(let request):
+            guard let onCloudSnapshotList else { return Self.unsupported("cloud.snapshot.list") }
+            return await onCloudSnapshotList(request)
+        case .cloudFolderEnv(let request):
+            // Names only, never a value (AgentPaneCloudFolderEnv); two small files at most.
+            return await request.reply()
         case .imessage(let action):
             guard let onIMessage else { return Self.unsupported("imessage") }
             guard action.isPassive || userGesture || transport.gestures.consume() else {

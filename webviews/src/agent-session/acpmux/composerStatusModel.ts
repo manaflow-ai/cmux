@@ -1,4 +1,4 @@
-// What the composer status dot shows (ComposerStatusDot.tsx), and nothing it draws. acpmux decides the
+// What acpmux says of a chat's status (the composer status dot that drew it was removed, Leo 2026-11-30). acpmux decides the
 // session's items and facts (`summary.composerStatus`, cmux-tui/crates/acpmux/src/protocol/
 // composer_status.rs) and the machine link's item (`status` on a peer's link); the pane adds only what
 // it alone knows (its own connection to acpmux, a send it holds). Everything here is pure: the dot's
@@ -94,6 +94,36 @@ const WORDS: Record<string, StringKey> = {
   "status.restoringSessions.restoring": "status.restoringSessions.restoring",
   "status.sendsHeld.held": "status.sendsHeld.held",
 };
+
+/// The words key a machine's concrete offline reason draws, for the chat-unavailable state's title
+/// (ChatUnavailableState): the dot's words stay named here, in the dot's own files (RFD 0128).
+export function offlineWhyWordsKey(
+  why:
+    | "authFailed"
+    | "updateRequired"
+    | "credentialUnavailable"
+    | "machineStopped"
+    | "loginNeeded"
+    | "restartBudgetExceeded"
+    | "diskFull",
+): StringKey {
+  switch (why) {
+    case "authFailed":
+      return "status.machineLink.authFailed";
+    case "updateRequired":
+      return "status.machineLink.updateRequired";
+    case "credentialUnavailable":
+      return "status.machineLink.offline.credentialUnavailable";
+    case "machineStopped":
+      return "status.machineLink.offline.machineStopped";
+    case "loginNeeded":
+      return "status.machineLink.offline.loginNeeded";
+    case "restartBudgetExceeded":
+      return "status.machineLink.offline.restartBudgetExceeded";
+    case "diskFull":
+      return "status.machineLink.offline.diskFull";
+  }
+}
 
 /// A link coming back on its own: silent, from the dot as from the machine row (Leo, 2026-11-24:
 /// "let's just keep optimistically connecting and reinforcing the connection"). acpmux sends none of

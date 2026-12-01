@@ -22,6 +22,11 @@ public final class LaunchShell {
     public static let backstop: Duration = .seconds(5)
 
     private let prepared: Prepared?
+    /// Where the real launch window opens even when stage 0 draws nothing: the plan's saved frame (or
+    /// the layout cache's front window). `presented` sets it before the real window's first commit, as
+    /// the plain shell did before #62017, so dropping the cover does not let the window draw at its own
+    /// initial frame and move after (relaunch-shift: window_moves 0 at 7e6f92ff, 1 at 673ea3fe).
+    private let plannedFrame: CGRect?
     /// The layout cache this launch read, gated by `usable` (cmux-layout-cache): the real windows'
     /// frames, sidebars and splits as they last drew, so the first frame is the final one. Read in
     /// `prepare`, before the first commit; nil when there is none or nothing in it applies.
@@ -53,8 +58,10 @@ public final class LaunchShell {
     /// The real launch window, once ordered in: a hold that reaches its swap point swaps to it.
     private weak var real: NSWindow?
 
-    private init(prepared: Prepared?, layoutCache: LayoutCacheLaunch? = nil, mark: @escaping @Sendable (String) -> Void) {
+    private init(prepared: Prepared?, plannedFrame: CGRect? = nil, layoutCache: LayoutCacheLaunch? = nil,
+                 mark: @escaping @Sendable (String) -> Void) {
         self.prepared = prepared
+        self.plannedFrame = prepared?.frame ?? plannedFrame
         self.layoutCache = layoutCache
         self.mark = mark
     }
@@ -111,16 +118,25 @@ public final class LaunchShell {
         mark("launch_shell.plan_ready")
         let layoutCache = LayoutCacheLaunch.read(support: support, build: build)
         mark(layoutCache == nil ? "layout_cache.none" : "layout_cache.read")
-        guard read, plan.shows_window else { return LaunchShell(prepared: nil, layoutCache: layoutCache, mark: mark) }
+        let cachedFrame = layoutCache?.front.flatMap { layoutCache?.frame(for: $0.id) }
+        // No stage-0 window, but a restored frame is still known: the real window takes it first.
+        // Not across a display change (the saved frame may be off every screen) or into full screen
+        // (cmux-launch-shell `Reason` 4 LayoutDiffers, 9 FullScreen): there the real window places itself.
+        let trustsFrame = read && plan.reason != 4 && plan.reason != 9
+        let restoredFrame: CGRect? = !trustsFrame ? nil : plan.uses_default_frame ? cachedFrame
+            : CGRect(x: plan.frame_x, y: plan.frame_y, width: plan.frame_width, height: plan.frame_height)
+        guard read, plan.shows_window else {
+            return LaunchShell(prepared: nil, plannedFrame: restoredFrame, layoutCache: layoutCache, mark: mark)
+        }
         // A plan with no saved window carries no colours (all zero): stage 0 then paints the layout
         // cache's last theme, and with neither it makes no window, since a guessed colour (opaque black)
         // flashed to the real theme on the first frame (startup video at e77af242).
         let cachedLook = layoutCache?.front.map { LaunchShellLook(cached: $0) }
         guard Prepared.hasLook(plan) || cachedLook != nil else {
             mark("launch_shell.none_unknown_look")
-            return LaunchShell(prepared: nil, layoutCache: layoutCache, mark: mark)
+            return LaunchShell(prepared: nil, plannedFrame: restoredFrame, layoutCache: layoutCache, mark: mark)
         }
-        let prepared = Prepared(plan: plan, cachedFrame: layoutCache?.front.flatMap { layoutCache?.frame(for: $0.id) }, cachedLook: cachedLook)
+        let prepared = Prepared(plan: plan, cachedFrame: cachedFrame, cachedLook: cachedLook)
         if let path = prepared.imagePath { prepared.decode(path, mark: mark) }
         return LaunchShell(prepared: prepared, layoutCache: layoutCache, mark: mark)
     }
@@ -211,6 +227,14 @@ public final class LaunchShell {
         self.real = real
         // Stage 0 went first (the backstop): what it held goes to this window now.
         guard let frame, let window else {
+            // No stage-0 window (no picture in time, or the backstop closed it): the real window
+            // still takes the planned frame before its first commit, so it never draws at its own
+            // initial frame and moves after (relaunch-shift window_moves 1 at 673ea3fe; Leo,
+            // 2026-11-27: "look like as it was asap").
+            if let plannedFrame, plannedFrame.width > 0, plannedFrame.height > 0, real.frame != plannedFrame {
+                real.setFrame(plannedFrame, display: false)
+                mark("launch_shell.frame_pinned")
+            }
             if keyLeftForReal, NSApp.keyWindow == nil {
                 FocusRoute(.system, "stage 0 closed at the backstop holding key; the real launch window takes it").makeKey(real)
             }

@@ -58,6 +58,14 @@ const ACTIVITY_RETRY_MAX_MS: u64 = 5_000;
 /// came up (or was swapped) later stayed `blind_report`, never paused.
 const ACTIVITY_UNSUPPORTED_RETRY_MS: u64 = 30_000;
 
+/// What the Auto mode socket runs when `_acpmux/watchdog_hold` says the VM is about to pause: every Cloud poster's
+/// idle keep-alive closes while the guest still runs, every request in flight fails, and none goes out until the
+/// resume ([`cmux_server::cloud_http::pausing_now`], cmux#68285). It was `network_changed`, which fails only the
+/// requests in flight: the idle pools (carrier ticket asks, reports, the heartbeat sender) stayed open, and the far
+/// end's answer or idle close woke the paused VM (cmuxterm-hq run 46583327754, 1 h round: `lastrcv=4` on this
+/// process's socket to `:443` at the 05:04:39Z wake).
+pub(crate) const PAUSE_HOOK: fn() = cmux_server::cloud_http::pausing_now;
+
 fn log(line: &str) {
     eprintln!("cmux-host: cloud: {line}");
 }
@@ -653,11 +661,8 @@ impl Worker {
             .and_then(|l| {
                 // Before a pause every request in flight fails at once, so none is answered into
                 // the paused VM and wakes it (`auto_session_server.rs`, "A pause").
-                let hooks = super::auto_session_server::Hooks {
-                    now: wall_ms,
-                    log,
-                    pausing: cmux_server::cloud_http::network_changed,
-                };
+                let hooks =
+                    super::auto_session_server::Hooks { now: wall_ms, log, pausing: PAUSE_HOOK };
                 super::auto_session_server::AutoSessions::spawn(
                     l,
                     hooks,
@@ -1588,6 +1593,9 @@ fn agent_ask(line: &str, paths: &Paths) -> Option<Ask> {
     if let Some(ask) = msg.get(super::github_repos::REQUEST_KEY) {
         return Some(super::github_repos::ReposAsk::from_json(ask).into());
     }
+    if let Some(ask) = msg.get(super::preview::REQUEST_KEY) {
+        return Some(Ask::Preview(super::preview::PreviewAsk::from_json(ask)));
+    }
     if let Some(ask) = msg.get(super::github_status::REQUEST_KEY) {
         return Some(Ask::GithubStatus(super::github_status::check_ask(ask)));
     }
@@ -1599,6 +1607,9 @@ fn agent_ask(line: &str, paths: &Paths) -> Option<Ask> {
     }
     if let Some(ask) = msg.get(super::apps_call::CALL_KEY) {
         return Some(Ask::AppsCall(Box::new(super::apps_call::check_call(ask))));
+    }
+    if let Some(ask) = msg.get(super::keep_warm::REQUEST_KEY) {
+        return Some(Ask::MachineKeepWarm(Box::new(super::keep_warm::check_ask(ask))));
     }
     if let Some(ask) = msg.get(super::machine_request::REQUEST_KEY) {
         let ask = super::machine_request::check_ask(ask);

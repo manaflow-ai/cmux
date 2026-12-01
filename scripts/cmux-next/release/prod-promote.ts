@@ -464,6 +464,36 @@ export const pageStaleIssue = async (page: StalePage): Promise<string> => {
   }
 }
 
+/**
+ * G2's open regression issues (labelled cmux-next-regression and P0 or P1, pull requests left out), by number. A spent
+ * REST hour reads them over GraphQL at once: in backend.yml run 46340625799 (2026-11-30 02:17Z) this read got "API
+ * rate limit exceeded for installation" right after the prod-stale fallback, promote-gates failed, and no deploy
+ * went out for over an hour (incident hosted#1677, reopened 01:26Z). Any other error still throws.
+ */
+export const openRegressions = async (): Promise<Array<{ number: number }>> => {
+  try {
+    const out: Array<{ number: number }> = []
+    for (const p of ["P0", "P1"]) {
+      const found = (await gh(`/issues?state=open&labels=cmux-next-regression,${p}&per_page=50`, {}, GH_RETRY_DELAYS_MS, NO_WAIT)) as Array<{ number: number; pull_request?: unknown }>
+      out.push(...found.filter((i) => !i.pull_request).filter((i) => !out.some((o) => o.number === i.number)))
+    }
+    return out
+  } catch (e) {
+    if (!(e instanceof GitHubHourSpent)) throw e
+    console.error(`prod-promote: ${e.message}; reading the open regression issues over GraphQL instead`)
+    const [owner, name] = (process.env.GITHUB_REPOSITORY ?? "manaflow-ai/cmux").split("/")
+    const out: Array<{ number: number }> = []
+    for (const p of ["P0", "P1"]) {
+      // GraphQL's labels filter is OR, so ask for one label and keep issues that also carry the other.
+      const repo = (await ghGraphql(`query($owner: String!, $name: String!, $label: String!) { repository(owner: $owner, name: $name) { issues(states: OPEN, labels: [$label], first: 50) { nodes { number labels(first: 30) { nodes { name } } } } } }`, { owner, name, label: p })).repository as {
+        issues: { nodes: Array<{ number: number; labels: { nodes: Array<{ name: string }> } }> }
+      }
+      for (const i of repo.issues.nodes) if (i.labels.nodes.some((l) => l.name === "cmux-next-regression") && !out.some((o) => o.number === i.number)) out.push({ number: i.number })
+    }
+    return out
+  }
+}
+
 /** backend.yml's workflow node (GET /repos/manaflow-ai/cmux/actions/workflows/backend.yml .node_id; fixed while the file keeps its name). */
 export const BACKEND_WORKFLOW_NODE = "W_kwDORDHQWM4WOJGc"
 
@@ -680,11 +710,7 @@ export const main = async (argv: ReadonlyArray<string>): Promise<number> => {
     }
     if (!isPromotableLineage(prodSha, cand.sha)) return hold("lineage", `${cand.sha.slice(0, 12)} does not descend from production ${prodSha.slice(0, 12)}`)
     // G2: an open regression issue (P0/P1) blocks; the chief applies the label or the hold.
-    const blocking: Array<{ number: number }> = []
-    for (const p of ["P0", "P1"]) {
-      const found = (await gh(`/issues?state=open&labels=cmux-next-regression,${p}&per_page=50`)) as Array<{ number: number; pull_request?: unknown }>
-      blocking.push(...found.filter((i) => !i.pull_request))
-    }
+    const blocking = await openRegressions()
     if (blocking.length) return hold("G2", `open P0/P1 regression issues: ${blocking.map((i) => `#${i.number}`).join(", ")}`)
     const approvals = loadApprovals(cand.sha)
     const prodEnv = productionEnv(fileAt(prodSha, WRANGLER))

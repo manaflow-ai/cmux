@@ -6,14 +6,19 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 
 /// One Chief of the directory's `chief.list` (`HomeChiefRecord`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Record {
     pub id: String,
+    #[serde(default)]
     pub name: String,
+    #[serde(default)]
     pub is_default: bool,
+    #[serde(default)]
     pub rev: i64,
+    #[serde(default)]
     pub main_conversation: Option<String>,
+    #[serde(default)]
     pub placed: bool,
 }
 
