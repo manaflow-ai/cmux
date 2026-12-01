@@ -679,6 +679,62 @@ impl Store for ForkView {
         }
         self.inner.scan_strict(id, after.max(r.through_seq), visit)
     }
+    fn turn_offsets_before(
+        &self,
+        id: &str,
+        before: u64,
+        max_turns: usize,
+    ) -> Result<Vec<TurnOffset>> {
+        let _held = self.shared();
+        if self.reference(id)?.is_none() {
+            return self.inner.turn_offsets_before(id, before, max_turns);
+        }
+        if max_turns == 0 {
+            return Ok(Vec::new());
+        }
+        let mut out = Vec::new();
+        let skip = |dir: &[u8], kind: &[u8]| dir != b"mux" || kind != b"user_message";
+        self.scan_back_indexed(id, 0, before, &skip, &mut |rec| {
+            if rec.seq >= before || rec.dir != "mux" || rec.kind != "user_message" {
+                return true;
+            }
+            if rec.msg.get("steer") == Some(&Value::Bool(true)) {
+                return true;
+            }
+            out.push(TurnOffset { seq: rec.seq, segment: 0, offset: 0 });
+            out.len() < max_turns
+        })?;
+        out.reverse();
+        Ok(out)
+    }
+    fn turn_offset_at_or_before(&self, id: &str, seq: u64) -> Result<Option<TurnOffset>> {
+        let _held = self.shared();
+        if self.reference(id)?.is_none() {
+            return self.inner.turn_offset_at_or_before(id, seq);
+        }
+        Ok(self.turn_offsets_before(id, seq.saturating_add(1), 1)?.pop())
+    }
+    fn scan_from_offset(
+        &self,
+        id: &str,
+        segment: u32,
+        offset: u64,
+        after: u64,
+        before: u64,
+        may_match: Option<&dyn Fn(&[u8]) -> bool>,
+        visit: &mut dyn FnMut(EventRecord) -> bool,
+    ) -> Result<()> {
+        let _held = self.shared();
+        if self.reference(id)?.is_none() {
+            return self
+                .inner
+                .scan_from_offset(id, segment, offset, after, before, may_match, visit);
+        }
+        match may_match {
+            Some(f) => self.scan_matching(id, after, f, &mut |rec| rec.seq < before && visit(rec)),
+            None => self.scan(id, after, &mut |rec| rec.seq < before && visit(rec)),
+        }
+    }
     fn scan_back(
         &self,
         id: &str,

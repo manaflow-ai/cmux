@@ -33,12 +33,14 @@ mod kind_index;
 mod sealed_segments;
 mod segment_kinds;
 mod segment_starts;
+mod turn_index;
 #[cfg(test)]
 pub(crate) use kind_heads::KEYED_KINDS;
 mod segment_table;
 pub use kind_heads::KindHead;
 pub use kind_index::{DIR as KIND_INDEX_DIR, INDEXED_KINDS, carry_copy as carry_kind_index};
 use segment_table::SegmentList;
+pub use turn_index::{DIR as TURN_INDEX_DIR, TurnOffset};
 mod fork_view;
 pub use fork_view::{
     ForkView, HISTORY_KINDS, HistoryFence, HistoryRef, HistoryWriter, fence_history,
@@ -358,6 +360,58 @@ pub trait Store: Send + Sync {
         visit: &mut dyn FnMut(EventRecord) -> bool,
     ) -> Result<()> {
         self.scan_back(id, after, before, skip, visit)
+    }
+    /// Up to `max_turns` newest turn-opening prompts (`dir == "mux"`, `kind == "user_message"`,
+    /// not `steer: true`) with `seq < before`, oldest first, with each turn's segment and byte
+    /// offset on the old NDJSON log (`store/turn_index.rs`). Stores without a byte-offset log
+    /// return `segment = 0, offset = 0` from `scan_back`.
+    fn turn_offsets_before(
+        &self,
+        id: &str,
+        before: u64,
+        max_turns: usize,
+    ) -> Result<Vec<TurnOffset>> {
+        if max_turns == 0 {
+            return Ok(Vec::new());
+        }
+        let mut out = Vec::new();
+        let skip = |dir: &[u8], kind: &[u8]| dir != b"mux" || kind != b"user_message";
+        self.scan_back_indexed(id, 0, before, &skip, &mut |rec| {
+            if rec.seq >= before || rec.dir != "mux" || rec.kind != "user_message" {
+                return true;
+            }
+            if rec.msg.get("steer") == Some(&Value::Bool(true)) {
+                return true;
+            }
+            out.push(TurnOffset { seq: rec.seq, segment: 0, offset: 0 });
+            out.len() < max_turns
+        })?;
+        out.reverse();
+        Ok(out)
+    }
+    /// The newest turn-opening prompt with `turn.seq <= seq` (the turn containing `seq`), with its
+    /// segment and byte offset (`store/turn_index.rs`).
+    fn turn_offset_at_or_before(&self, id: &str, seq: u64) -> Result<Option<TurnOffset>> {
+        Ok(self.turn_offsets_before(id, seq.saturating_add(1), 1)?.pop())
+    }
+    /// Reads records with `after < seq < before` starting from a [`TurnOffset`] hint `(segment,
+    /// offset)`. A file store seeks directly to `offset` in `segment` (falling back safely if the
+    /// segment was compacted); other stores scan past `after`.
+    #[allow(clippy::too_many_arguments)]
+    fn scan_from_offset(
+        &self,
+        id: &str,
+        _segment: u32,
+        _offset: u64,
+        after: u64,
+        before: u64,
+        may_match: Option<&dyn Fn(&[u8]) -> bool>,
+        visit: &mut dyn FnMut(EventRecord) -> bool,
+    ) -> Result<()> {
+        match may_match {
+            Some(f) => self.scan_matching(id, after, f, &mut |rec| rec.seq < before && visit(rec)),
+            None => self.scan(id, after, &mut |rec| rec.seq < before && visit(rec)),
+        }
     }
     /// Visit records with `after < seq < before` newest first until `visit`
     /// returns false: the reverse of `scan`, for pages taken from the end.
@@ -964,6 +1018,8 @@ pub struct LocalStore {
     kind_heads: kind_heads::KindHeads,
     /// The copies of segments' indexed kinds the reads checked (`store/kind_index.rs`).
     kind_index_checks: kind_index::Checked,
+    /// Per-segment turn-to-byte-offset index cache (`store/turn_index.rs`).
+    turn_index: turn_index::TurnIndexCache,
     /// Each segment's first seq, once read (`store/segment_starts.rs`).
     pub(crate) segment_starts: segment_starts::SegmentStarts,
     /// The kinds of the segments a read back walked whole (`store/segment_kinds.rs`).
@@ -1010,6 +1066,7 @@ impl LocalStore {
             parts: Default::default(),
             kind_heads: Default::default(),
             kind_index_checks: Default::default(),
+            turn_index: Default::default(),
             segment_starts: Default::default(),
             segment_kinds: Default::default(),
             segment_table: Default::default(),
@@ -1879,6 +1936,32 @@ impl Store for LocalStore {
     /// costs its own bytes, not its segment's (perf100: every older page of a
     /// scroll to the first message read and parsed its whole 8 MiB segment,
     /// and opening a chat read the log once for each of its three reads).
+    fn turn_offsets_before(
+        &self,
+        id: &str,
+        before: u64,
+        max_turns: usize,
+    ) -> Result<Vec<TurnOffset>> {
+        self.turn_offsets_before_in(id, before, max_turns)
+    }
+
+    fn turn_offset_at_or_before(&self, id: &str, seq: u64) -> Result<Option<TurnOffset>> {
+        Ok(self.turn_offsets_before_in(id, seq.saturating_add(1), 1)?.pop())
+    }
+
+    fn scan_from_offset(
+        &self,
+        id: &str,
+        segment: u32,
+        offset: u64,
+        after: u64,
+        before: u64,
+        may_match: Option<&dyn Fn(&[u8]) -> bool>,
+        visit: &mut dyn FnMut(EventRecord) -> bool,
+    ) -> Result<()> {
+        self.scan_from_offset_in(id, segment, offset, after, before, may_match, visit)
+    }
+
     fn scan_back(
         &self,
         id: &str,
@@ -2135,6 +2218,7 @@ impl Store for LocalStore {
         }
         self.kind_heads.forget(id);
         self.kind_index_checks.forget(id);
+        self.turn_index.forget(id);
         self.segment_starts.forget(id);
         self.segment_kinds.forget(id);
         self.segment_table.forget(id);
@@ -2322,14 +2406,23 @@ impl LocalStore {
         // The segment that holds `after + 1`, found from the segments' kept first seqs: the read
         // opens only the segments it reads (`store/segment_starts.rs`).
         let start = self.segment_starts.start(id, &segments, after)?;
-        for (n, (_, path)) in segments.get(start..).unwrap_or_default().iter().enumerate() {
+        for (n, (seg_index, path)) in segments.get(start..).unwrap_or_default().iter().enumerate() {
             let mut file = cold_segments::open_segment(path)?;
-            // The segment that holds `after + 1` is read from a line at or before it, found by a
-            // search, not from its start: a read near the log's end (a settled attach's records
-            // since its view) cost the whole segment being written (`log_line::start_of_seq`).
+            // The segment that holds `after + 1` is read from a line at or before it, narrowed by
+            // the turn-offset index when available (`store/turn_index.rs`), then `start_of_seq`.
             // A cold segment is read from its start, as before.
             if n == 0 && after > 0 && file.local().is_some() {
-                let from = start_of_seq(&mut file, after.saturating_add(1))?;
+                let target = after.saturating_add(1);
+                let hint = kind_index::Stamp::of_segment(&file)
+                    .ok()
+                    .and_then(|stamp| self.forward_seek_hint(id, *seg_index, &stamp, target));
+                let from = match hint {
+                    Some(turn_index::SeekHint::Exact(off)) => off,
+                    Some(turn_index::SeekHint::Range(lo, hi)) => {
+                        log_line::start_of_seq_between(&mut file, target, lo, hi)?
+                    }
+                    None => start_of_seq(&mut file, target)?,
+                };
                 std::io::Seek::seek(&mut file, std::io::SeekFrom::Start(from))?;
             }
             let mut reader = BufReader::with_capacity(256 * 1024, file);

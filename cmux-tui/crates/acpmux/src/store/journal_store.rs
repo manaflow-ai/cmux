@@ -962,6 +962,41 @@ impl Store for JournalStore {
             Store::scan_back_matching(&self.inner.local, id, after, before, skip, may_match, visit)
         })
     }
+    fn turn_offsets_before(
+        &self,
+        id: &str,
+        before: u64,
+        max_turns: usize,
+    ) -> Result<Vec<TurnOffset>> {
+        self.inner
+            .fenced(id, || Store::turn_offsets_before(&self.inner.local, id, before, max_turns))
+    }
+    fn turn_offset_at_or_before(&self, id: &str, seq: u64) -> Result<Option<TurnOffset>> {
+        self.inner.fenced(id, || Store::turn_offset_at_or_before(&self.inner.local, id, seq))
+    }
+    fn scan_from_offset(
+        &self,
+        id: &str,
+        segment: u32,
+        offset: u64,
+        after: u64,
+        before: u64,
+        may_match: Option<&dyn Fn(&[u8]) -> bool>,
+        visit: &mut dyn FnMut(EventRecord) -> bool,
+    ) -> Result<()> {
+        self.inner.fenced(id, || {
+            Store::scan_from_offset(
+                &self.inner.local,
+                id,
+                segment,
+                offset,
+                after,
+                before,
+                may_match,
+                visit,
+            )
+        })
+    }
     fn scan_back_indexed(
         &self,
         id: &str,

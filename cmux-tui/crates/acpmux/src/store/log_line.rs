@@ -195,6 +195,16 @@ pub(super) fn offset_of_seq<F: Read + std::io::Seek + ?Sized>(
     file: &mut F,
     before: u64,
 ) -> Result<u64> {
+    offset_of_seq_between(file, before, 0, u64::MAX)
+}
+
+/// [`offset_of_seq`] restricted to `[range_lo, range_hi]` (e.g., narrowed by the turn-offset index).
+pub(super) fn offset_of_seq_between<F: Read + std::io::Seek + ?Sized>(
+    file: &mut F,
+    before: u64,
+    range_lo: u64,
+    range_hi: u64,
+) -> Result<u64> {
     use std::io::SeekFrom;
     // The search narrows to a 64 KiB window, but a probe needs only one line's header: it reads
     // [`HEAD`] bytes first, and the whole window only when no line starts in them (a line over
@@ -260,7 +270,12 @@ pub(super) fn offset_of_seq<F: Read + std::io::Seek + ?Sized>(
         }
         Ok(Some((pos + start as u64, seq)))
     };
-    let (mut lo, mut hi, mut end) = (0u64, len, len);
+    let hi0 = range_hi.min(len);
+    let lo0 = range_lo.min(hi0);
+    if lo0 == hi0 {
+        return Ok(hi0);
+    }
+    let (mut lo, mut hi, mut end) = (lo0, hi0, hi0);
     while hi - lo > PROBE as u64 {
         let mid = lo + (hi - lo) / 2;
         match line_at(mid)? {
@@ -292,13 +307,26 @@ pub(super) fn start_of_seq<F: Read + std::io::Seek + ?Sized>(
     file: &mut F,
     from: u64,
 ) -> Result<u64> {
+    start_of_seq_between(file, from, 0, u64::MAX)
+}
+
+/// [`start_of_seq`] restricted to `[range_lo, range_hi]` (e.g., narrowed by the turn-offset index).
+pub(super) fn start_of_seq_between<F: Read + std::io::Seek + ?Sized>(
+    file: &mut F,
+    from: u64,
+    range_lo: u64,
+    range_hi: u64,
+) -> Result<u64> {
     use std::io::SeekFrom;
     const PROBE: usize = 16 * 1024;
     const LONGEST: usize = 1 << 20;
     // `{"seq":` and 19 digits and a comma.
     const HEAD: usize = 32;
     let len = file.seek(SeekFrom::End(0))?;
-    if len <= FORWARD_SEEK_BYTES || from <= 1 {
+    if from <= 1 {
+        return Ok(0);
+    }
+    if range_lo == 0 && range_hi >= len && len <= FORWARD_SEEK_BYTES {
         return Ok(0);
     }
     let mut buf = Vec::with_capacity(PROBE);
@@ -331,7 +359,9 @@ pub(super) fn start_of_seq<F: Read + std::io::Seek + ?Sized>(
     };
     // `lo`: a line start whose record is before `from` (or the file's start); `hi`: an offset
     // past which the first line holds `from` or later.
-    let (mut lo, mut hi) = (0u64, len);
+    let hi0 = range_hi.min(len);
+    let lo0 = range_lo.min(hi0);
+    let (mut lo, mut hi) = (lo0, hi0);
     while hi.saturating_sub(lo) > PROBE as u64 {
         let mid = lo + (hi - lo) / 2;
         match line_after(mid)? {
