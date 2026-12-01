@@ -438,7 +438,11 @@ pub(super) fn layout(before: &Value, after: &Value, frames: u64, top: usize) -> 
         .flatten()
         .filter_map(|(site, count)| {
             let now = count.as_u64()?;
-            let was = before.pointer("/sources").and_then(|s| s.get(site)).and_then(Value::as_u64).unwrap_or(0);
+            let was = before
+                .pointer("/sources")
+                .and_then(|s| s.get(site))
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
             let delta = now.checked_sub(was).unwrap_or(now);
             (delta > 0).then(|| (site.clone(), delta))
         })
