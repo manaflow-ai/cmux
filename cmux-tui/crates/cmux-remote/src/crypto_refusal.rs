@@ -42,14 +42,20 @@ impl HandshakeRefusal {
     }
 
     pub(crate) fn encode(&self) -> Bytes {
-        let mut end = self.reason.len().min(REFUSAL_REASON_MAX_BYTES);
-        while !self.reason.is_char_boundary(end) {
-            end -= 1;
-        }
-        let mut frame = Vec::with_capacity(REFUSAL_HEADER.len() + 1 + end);
+        // The longest prefix of whole characters that fits the cap.
+        let reason: String = self
+            .reason
+            .char_indices()
+            .take_while(|(start, c)| {
+                start.checked_add(c.len_utf8()).is_some_and(|end| end <= REFUSAL_REASON_MAX_BYTES)
+            })
+            .map(|(_, c)| c)
+            .collect();
+        let mut frame =
+            Vec::with_capacity(REFUSAL_HEADER.len().saturating_add(1).saturating_add(reason.len()));
         frame.extend_from_slice(&REFUSAL_HEADER);
         frame.push(if self.retryable { REFUSAL_RETRYABLE } else { 0 });
-        frame.extend_from_slice(&self.reason.as_bytes()[..end]);
+        frame.extend_from_slice(reason.as_bytes());
         Bytes::from(frame)
     }
 
