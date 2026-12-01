@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "build": "4673367909401",
+  "notes": "notes/4673367909401.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 72022,
+      "title": "acpmux: a machine start asks whenever the chat's Mode asks",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 71985,
+      "title": "Cloud page: \"See plans\" runs the plan's classic cmux.com checkout",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/71985/hv-e4e07b6b0655-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 71139,
+      "title": "acpmux: AutoCloud tier caps at a run VM's start, and vm-usage (WIP)",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 71738,
+      "title": "acpmux: placement cost comes from the cmux-place-cost program; drop the crate",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 63463,
+      "title": "egress seeded: 5 more gate sites covered (web pieces, ext search, sync store, acpmux peer, share room)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 47360,
+      "title": "ci: a superseded run's cancel ends it; a newer run never cancels a release",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72226,
+      "title": "pair-e2e: --flaps declared once (argparse refused every run since #68157)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72187,
+      "title": "Nightly accepts an older cmux-tui only behind a client contract; lost build legs retry in the run; compile errors end waits at once",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/72187/hv-960a81ffa6e8-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
