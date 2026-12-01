@@ -155,7 +155,10 @@
     },
     "dock::HomeReq": {
       "swift": "HomeRules.DockRequest",
-      "access": "internal"
+      "access": "internal",
+      "fields": {
+        "capabilities": "HomeRules.DockCapabilities"
+      }
     },
     "dock::home_dock::Capabilities": {
       "swift": "HomeRules.DockCapabilities",
