@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { MenuGroup, MenuItem, MenuRadioGroup, MenuRadioItem } from "../../../ui/Menu";
 import { useT } from "../i18n";
 import { cloudSnapshotsFromReply, type CloudSnapshotRow } from "./cloudOptionsModel";
@@ -24,14 +24,21 @@ export function SnapshotSection({
 }) {
   const t = useT();
   const [rows, setRows] = useState<CloudSnapshotRow[] | undefined>(undefined);
+  const loadRef = useRef(load);
+  const onLoadedRef = useRef(onLoaded);
+  useEffect(() => {
+    loadRef.current = load;
+    onLoadedRef.current = onLoaded;
+  });
+  // mount-read: snapshot list is read once each time the menu popup opens.
   useEffect(() => {
     let live = true;
-    load().then(
+    loadRef.current().then(
       (reply) => {
         if (!live) return;
         const read = cloudSnapshotsFromReply(reply);
         setRows(read);
-        onLoaded?.(read);
+        onLoadedRef.current?.(read);
       },
       () => {
         if (live) setRows([]);
@@ -40,7 +47,6 @@ export function SnapshotSection({
     return () => {
       live = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- one read per open; the section mounts with the popup
   }, []);
   const shown = (rows ?? []).slice(0, SHOWN);
   const listed = value.snapshot !== undefined && (rows === undefined || rows.some((row) => row.id === value.snapshot));
