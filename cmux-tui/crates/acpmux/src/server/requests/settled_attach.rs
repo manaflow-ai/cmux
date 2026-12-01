@@ -76,11 +76,15 @@ pub(super) fn reply(
     let mut page = crate::hub::EventPage { events: view.records, has_more: view.has_more };
     page.events.extend(delta.events);
     let opener = turn_opener::turn_opener(hub, &s.id, &page);
+    let turn_end = turn_opener::turn_end(hub, &s.id, &page, opener.as_ref());
     hub.lane_report_events_read(conn.caller(), &s.id, &page.events);
     let has_more = page.has_more;
     let events: Vec<Value> = events::values(&s.id, page.events);
     let presence = hub.presence.snapshot(&s.id);
     let mut reply = json!({"session": detail, "events": events, "hasMore": has_more, "lastSeq": last, "pageThrough": last, "presence": presence, "turnOpener": opener, "settled": settled});
+    if let Some(end) = turn_end {
+        reply["turnEnd"] = end;
+    }
     crate::hub::fit_reply(&mut reply);
     Ok(Some(reply))
 }

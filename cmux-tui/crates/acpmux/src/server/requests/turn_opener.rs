@@ -31,6 +31,32 @@ pub(super) fn turn_opener(
     Some(into_event_value(session_id, opener))
 }
 
+/// The newest turn end (`turn_end`, `turn_result`, `turn_error`) between the page's opener and the
+/// page (`_acpmux/attach`'s `turnEnd`), for a page that holds neither a turn's start nor its end:
+/// `Some(Null)` when the opener's turn did not end before the page, `None` when the page needs no
+/// answer or names no opener to bound the read by. The pane opening such a page draws the ended
+/// turn folded on its first frame (direct.ts `wholeEndedTurn`, cmux#68961); it asked this with a
+/// read of its own, one more round trip before the first frame (`chatOpenTrips.test.ts`).
+pub(super) fn turn_end(
+    hub: &Hub,
+    session_id: &str,
+    page: &crate::hub::EventPage,
+    opener: Option<&Value>,
+) -> Option<Value> {
+    let opened = opener?.get("seq")?.as_u64()?;
+    let first = page.events.first()?;
+    if !page.has_more || page.events.iter().any(|rec| starts_turn(rec) || ends_turn(rec)) {
+        return None;
+    }
+    let end = hub.newest_turn_end_between(session_id, opened, first.seq).ok()?;
+    Some(end.map_or(Value::Null, |rec| into_event_value(session_id, rec)))
+}
+
+/// A turn's end as the pane reads one (direct.ts `TURN_END_KINDS`).
+fn ends_turn(rec: &crate::store::EventRecord) -> bool {
+    rec.dir == "mux" && crate::hub::TURN_END_KINDS.contains(&rec.kind.as_str())
+}
+
 /// A prompt that starts a turn: acpmux's own `user_message`, not a steer into a running turn.
 fn starts_turn(rec: &crate::store::EventRecord) -> bool {
     rec.dir == "mux"

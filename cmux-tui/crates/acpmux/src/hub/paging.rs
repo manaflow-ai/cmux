@@ -372,6 +372,9 @@ pub(super) fn record_bytes(rec: &EventRecord) -> usize {
 /// page still grew the daemon by 95 MB. A longer read takes more pages through `hasMore`;
 /// the app's pages are 128 and 256 KiB. A page also goes out as one message, under
 /// `rpc::MAX_MESSAGE_BYTES`: 5000 records of a chat with long tool outputs were 32.8 MB.
+/// The `mux` records that end a turn (the pane's direct.ts `TURN_END_KINDS`).
+pub const TURN_END_KINDS: &[&str] = &["turn_end", "turn_result", "turn_error"];
+
 pub const DEFAULT_PAGE_BYTES: usize = 1 << 20;
 pub const MAX_PAGE_BYTES: usize = 4 << 20;
 
@@ -928,6 +931,33 @@ impl Hub {
                 return false;
             }
             seen < read
+        })?;
+        Ok(found)
+    }
+
+    /// The newest turn end ([`TURN_END_KINDS`]) of a session's log after `after` and before
+    /// `before`: one turn's records read back, by kind, from the page to the turn's opener
+    /// (`server/requests/turn_opener.rs` `turn_end`).
+    pub fn newest_turn_end_between(
+        &self,
+        id: &str,
+        after: u64,
+        before: u64,
+    ) -> Result<Option<EventRecord>> {
+        let skip = |dir: &[u8], kind: &[u8]| {
+            dir != b"mux" || !TURN_END_KINDS.iter().any(|end| end.as_bytes() == kind)
+        };
+        let mut found = None;
+        self.store.scan_back(id, after, before, &skip, &mut |rec| {
+            if rec.seq >= before
+                || rec.seq <= after
+                || rec.dir != "mux"
+                || !TURN_END_KINDS.contains(&rec.kind.as_str())
+            {
+                return true;
+            }
+            found = Some(rec);
+            false
         })?;
         Ok(found)
     }
