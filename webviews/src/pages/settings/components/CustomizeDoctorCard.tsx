@@ -6,38 +6,36 @@
 // card lists the findings with their fixes and runs the doctor verbs through the host's bundled CLI
 // on the person's click only. Remove, Restore and Recover ask first, inline, and say what is kept.
 // With nothing left that is not dismissed the card draws nothing, and so does the one-line notice
-// (DoctorNotice): the end state is the start state. Opened at this card by
+// (DoctorNotice.tsx): the end state is the start state. Opened at this card by
 // `#/settings/personalization?focus=card.customizeDoctor` (`.recover`: with Recover's question open).
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Button } from "../../../ui/Button";
 import { DismissButton } from "../../../ui/DismissButton";
-import { Notice, type NoticeAction } from "../../../ui/Notice";
 import { focusRoute } from "../../../ui/focusRoute";
-import { useSettingsRouter, useStore } from "../context";
+import { useStore } from "../context";
 import {
   DOCTOR_FOCUS,
   DOCTOR_RECOVER_FOCUS,
   asksFirst,
   doctorShown,
   doctorTreatment,
-  openFindings,
   orderedFindings,
   removeName,
   runnableFixes,
   type DoctorTreatment,
 } from "../customizeDoctor";
 import type { DoctorFinding, DoctorFix, DoctorReport, DoctorRun } from "../ops";
-import { sectionHref } from "../router";
 import { DOCTOR_KEY, doctorQuery } from "../sectionQueries";
 import { t } from "../strings";
+import { DoctorNotice } from "./DoctorNotice";
 
 /** The question that is open: a finding's Remove or Restore, or the report's Recover. */
 export type DoctorAsking = { finding: string; fix: "remove" | "restore" } | { recover: true } | null;
 
 /** The card's gestures. */
 export type DoctorActions = {
-  /** A fix button: `open`, `off` and `follow-default` run at once; `remove` and `restore` ask first. */
+  /** A fix button: `open` and `off` run at once; `remove` and `restore` ask first. */
   onFix: (finding: DoctorFinding, fix: DoctorFix) => void;
   onDismiss: (id: string) => void;
   /** Recover…: asks first. */
@@ -90,7 +88,6 @@ export function CustomizeDoctorCard({ focus = null }: { focus?: string | null })
       if (asked && asksFirst(fix)) setAsking({ finding: finding.id, fix: asked });
       else if (fix.kind === "open") void run({ verb: "doctor-open", id: finding.id });
       else if (fix.kind === "off") void run({ verb: "doctor-fix", id: finding.id, fix: "off" });
-      else if (fix.kind === "follow-default") void run({ verb: "doctor-fix", id: finding.id, fix: "follow-default" });
     },
     onDismiss: (id) => void run({ verb: "doctor-dismiss", id }),
     onRecover: () => setAsking({ recover: true }),
@@ -123,7 +120,7 @@ export function CustomizeDoctorView({
   refusal = null,
   said = null,
   reveal = false,
-  treatment = "chip",
+  treatment = "inline",
   actions,
 }: {
   report: DoctorReport;
@@ -338,94 +335,5 @@ function DoctorConfirm({
         </Button>
       </div>
     </div>
-  );
-}
-
-/** The one-line notice: the CLI's `line`, Review that opens the card, and Recover… while the report
- * has a way back (it opens the card with Recover's question, so it is still asked first). `chip`: a
- * dot and the line on one small button (the app-health footer's look); `banner`: a warning Notice
- * across the top of the Settings column; `inline`: the count and the line in the card's header
- * (already at the card, whose own Recover… is beside it). Draws nothing while `line` is null. */
-export function DoctorNotice({
-  treatment,
-  report,
-  onReview,
-  onRecover,
-}: {
-  treatment: DoctorTreatment;
-  report: DoctorReport | null | undefined;
-  onReview?: () => void;
-  onRecover?: () => void;
-}) {
-  const line = report?.line ?? null;
-  const count = openFindings(report).length;
-  if (!line || count === 0) return null;
-  const warning = openFindings(report).some((finding) => finding.level === "warning");
-  const recover = report?.recover ? onRecover : undefined;
-  if (treatment === "banner") {
-    const actions: NoticeAction[] = [
-      { id: "review", label: t("settingsPage.customizeDoctor.review"), onSelect: onReview },
-    ];
-    if (recover) actions.push({ id: "recover", label: t("settingsPage.customizeDoctor.recover"), onSelect: recover });
-    return (
-      <div className="doctor-banner" data-doctor-notice="banner">
-        <Notice kind="warning" placement="banner" message={line} actions={actions} />
-      </div>
-    );
-  }
-  if (treatment === "inline")
-    return (
-      <div className="doctor-inline" data-doctor-notice="inline">
-        <span className="doctor-count" data-count={count}>
-          {count}
-        </span>
-        <span className="row-help doctor-line">{line}</span>
-      </div>
-    );
-  return (
-    <div className="doctor-chip" data-doctor-notice="chip">
-      <Button
-        variant="ghost"
-        size="sm"
-        className="doctor-chip-open"
-        aria-label={`${line}. ${t("settingsPage.customizeDoctor.review")}`}
-        data-doctor-action="review"
-        onClick={onReview}
-      >
-        <span className="doctor-dot" data-level={warning ? "warning" : "info"} aria-hidden="true" />
-        <span className="doctor-line">{line}</span>
-      </Button>
-      {recover && (
-        <Button
-          variant="ghost"
-          size="sm"
-          className="doctor-chip-recover"
-          data-doctor-action="recover"
-          onClick={recover}
-        >
-          {t("settingsPage.customizeDoctor.recover")}
-        </Button>
-      )}
-    </div>
-  );
-}
-
-/** The notice where the page draws it (SettingsApp): `place` is the treatment this slot holds, so
- * only the chosen one draws, and another treatment's slot reads nothing. */
-export function DoctorNoticeSlot({ place }: { place: "banner" | "chip" }) {
-  return doctorTreatment() === place ? <DoctorNoticeRead place={place} /> : null;
-}
-
-function DoctorNoticeRead({ place }: { place: "banner" | "chip" }) {
-  const store = useStore();
-  const router = useSettingsRouter();
-  const query = useQuery(doctorQuery(store));
-  return (
-    <DoctorNotice
-      treatment={place}
-      report={query.data}
-      onReview={() => router.history.push(sectionHref("personalization", DOCTOR_FOCUS))}
-      onRecover={() => router.history.push(sectionHref("personalization", DOCTOR_RECOVER_FOCUS))}
-    />
   );
 }

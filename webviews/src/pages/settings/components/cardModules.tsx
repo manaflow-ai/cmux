@@ -13,7 +13,12 @@ import { text } from "../strings";
 
 /** How a card draws: `focus` is the route's focused key, `workspace` the workspace the page was
  * opened for, `reveal` whether the route opens the page on this card. */
-export type CardRender = (focus: string | null, workspace: string | null, reveal: boolean) => ReactNode;
+export type CardRender = (
+  focus: string | null,
+  workspace: string | null,
+  reveal: boolean,
+  embedded?: boolean,
+) => ReactNode;
 
 const machinesTitle = () => text(sections.find((section) => section.id === "machines")?.title);
 
@@ -61,19 +66,25 @@ const LOADERS: Record<CategoryCard, () => Promise<CardRender>> = {
   mobile: () =>
     import("./MobileCard").then(({ MobileCard }) => () => <MobileCard />),
   devices: () =>
-    import("./DevicesCard").then(({ DevicesCard }) => () => <DevicesCard />),
+    import("./DevicesCard").then(({ DevicesCard }) => (focus) => <DevicesCard focus={focus} />),
   chiefPet: () =>
     import("./ChiefPetCard").then(({ ChiefPetCard }) => (focus) => <ChiefPetCard focus={focus} />),
   density: () =>
     import("./DensityCard").then(({ DensityCard }) => (focus) => <DensityCard focus={focus} />),
   textSize: () =>
-    import("./TextSizeCard").then(({ TextSizeCard }) => () => <TextSizeCard />),
+    import("./TextSizeCard").then(({ TextSizeCard }) => (_focus, _workspace, _reveal, embedded) => (
+      <TextSizeCard embedded={embedded} />
+    )),
+  replayIntro: () =>
+    import("./ReplayIntroCard").then(({ ReplayIntroCard }) => () => <ReplayIntroCard />),
   importSuggestions: () =>
     import("./ImportSuggestionsCard").then(({ ImportSuggestionsCard }) => () => <ImportSuggestionsCard />),
   channels: () =>
     import("./ChannelsCard").then(({ ChannelsCard }) => (focus) => <ChannelsCard focus={focus} />),
   appUpdate: () =>
-    import("./AppUpdateCard").then(({ AppUpdateCard }) => () => <AppUpdateCard />),
+    import("./AppUpdateCard").then(({ AppUpdateCard }) => (_focus, _workspace, _reveal, embedded) => (
+      <AppUpdateCard embedded={embedded} />
+    )),
   webUpdates: () =>
     import("./WebUpdatesCard").then(({ WebUpdatesCard }) => () => <WebUpdatesCard />),
   voiceInput: () =>
@@ -84,11 +95,21 @@ const LOADERS: Record<CategoryCard, () => Promise<CardRender>> = {
     import("./ServerCard").then(({ ServerCard }) => () => <ServerCard />),
   cloudEnvironments: () =>
     import("./CloudEnvironmentsCard").then(({ CloudEnvironmentsCard }) => () => <CloudEnvironmentsCard />),
+  cloudCompute: () =>
+    import("./CloudComputeCard").then(({ CloudComputeCard }) => () => <CloudComputeCard />),
+  billing: () =>
+    import("./BillingCard").then(({ BillingCard }) => () => <BillingCard />),
   cloudModels: () =>
-    import("./CloudModelsCard").then(({ CloudModelsCard }) => (focus) => <CloudModelsCard focus={focus} />),
+    import("./ModelsCard").then(({ CloudModelsCard }) => (focus, _workspace, reveal) => (
+      <CloudModelsCard focus={focus} reveal={reveal} />
+    )),
   sharedLinks: () =>
     import("./SharedLinksCard").then(({ SharedLinksCard }) => (_focus, _workspace, reveal) => (
       <SharedLinksCard reveal={reveal} />
+    )),
+  archivedWorkspaces: () =>
+    import("./ArchivedWorkspacesCard").then(({ ArchivedWorkspacesCard }) => (_focus, _workspace, reveal) => (
+      <ArchivedWorkspacesCard reveal={reveal} />
     )),
   // Customization Problems draws above the library in its slot; `focus=card.customizeDoctor` opens on it.
   customizeLibrary: () =>
@@ -101,6 +122,14 @@ const LOADERS: Record<CategoryCard, () => Promise<CardRender>> = {
           </>
         ),
     ),
+  accountDelete: () =>
+    import("./AccountDeleteCard").then(({ AccountDeleteCard }) => () => <AccountDeleteCard />),
+  looksGallery: () =>
+    import("./LooksGalleryCard").then(({ LooksGalleryCard }) => (_focus, _workspace, reveal) => (
+      <LooksGalleryCard reveal={reveal} />
+    )),
+  customizeProgress: () =>
+    import("./CustomizeProgressCard").then(({ CustomizeProgressCard }) => () => <CustomizeProgressCard />),
   customizeChecklist: () =>
     import("./CustomizeChecklist").then(({ CustomizeChecklistCard }) => () => <CustomizeChecklistCard />),
   keys: () =>
@@ -109,6 +138,10 @@ const LOADERS: Record<CategoryCard, () => Promise<CardRender>> = {
     import("./McpServersCard").then(({ McpServersCard }) => () => <McpServersCard />),
   integrationsHub: () =>
     import("./IntegrationsHubCard").then(({ IntegrationsHubCard }) => () => <IntegrationsHubCard />),
+  developerTokens: () =>
+    import("./DeveloperTokensCard").then(({ DeveloperTokensCard }) => () => <DeveloperTokensCard />),
+  automationsCloud: () =>
+    import("./AutomationsCard").then(({ AutomationsCard }) => () => <AutomationsCard />),
   tailnet: () =>
     import("./TailnetCard").then(({ TailnetCard }) => () => <TailnetCard />),
   models: () =>
@@ -170,9 +203,9 @@ export async function loadCards(cards: Iterable<CategoryCard>): Promise<void> {
   await Promise.all([...cards].map(loadCard));
 }
 
-function LoadedCard({ card, focus, workspace, reveal }: CardProps) {
+function LoadedCard({ card, focus, workspace, reveal, embedded }: CardProps) {
   const load: Promise<CardRender> = loadCard(card);
-  return use(load)(focus, workspace, reveal);
+  return use(load)(focus, workspace, reveal, embedded);
 }
 
 type CardProps = {
@@ -180,6 +213,7 @@ type CardProps = {
   focus: string | null;
   workspace: string | null;
   reveal: boolean;
+  embedded?: boolean;
 };
 
 /** Draws `card`. Its section's ensure loaded it, so it draws in the same frame as the section; a

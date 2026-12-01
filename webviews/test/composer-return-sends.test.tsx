@@ -10,17 +10,20 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import { noChat, user } from "../src/gallery/fixtures/acpmux";
 import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
 import type { ComposerHandle } from "../src/agent-session/acpmux/Composer";
-import {
-  cmuxCommandRefusal,
-  type CmuxCommand,
-  type CmuxCommandResult,
-  mergedCommands,
-} from "../src/agent-session/acpmux/cmuxCommands";
-import { translate } from "../src/agent-session/acpmux/i18n";
+import type { CmuxCommand, CmuxCommandResult } from "../src/agent-session/acpmux/cmuxCommands";
 import { teardownDom } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
+
+const { noChat, user } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
+const { cmuxCommandRefusal, mergedCommands } = await importWithDom(
+  () => import("../src/agent-session/acpmux/cmuxCommands"),
+);
+const { translate } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
+// These tests read a pending attachment's chip at its place in the text: the inline view. The strip
+// view (the default since #55723) draws no chip in the text's hidden nodes since #65738.
+const { setComposerSettings } = await importWithDom(() => import("../src/agent-session/acpmux/composerSettings"));
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -92,6 +95,7 @@ beforeAll(() => {
     },
   });
   host = window.document.getElementById("root")!;
+  setComposerSettings({ attachmentView: "inline" });
 });
 
 afterEach(() => {
@@ -102,6 +106,7 @@ afterEach(() => {
 });
 
 afterAll(async () => {
+  setComposerSettings({ attachmentView: "strip" });
   await teardownDom(saved, { window: dom.window, scope });
 });
 
@@ -283,7 +288,6 @@ test("Return in the outcome field leaves multiline and IME input to the textarea
 const refuseCommand = (command: CmuxCommand, args?: string) => {
   const reason = cmuxCommandRefusal(command, args, {
     summary: true,
-    forkable: false,
     sideAvailable: false,
     canContinue: false,
     sideSessions: false,
@@ -300,7 +304,8 @@ test("a refused cmux-owned command keeps its draft and shows the inline reason",
   await dispatch(field, key({ key: "Enter", keyCode: 13 }));
   expect(sent).toEqual([]);
   expect(field.textContent).toContain("/fork");
-  expect(host.querySelector(".acpmux-attachment-note")?.textContent).toContain("Fork is unavailable");
+  // /fork is /side by another name (cmux#65863): it refuses with /side's reason.
+  expect(host.querySelector(".acpmux-attachment-note")?.textContent).toContain("Use /side in a chat on this Mac");
 });
 
 test("a cmux-owned command with an invalid target keeps its draft and explains the refusal", async () => {
@@ -679,13 +684,60 @@ for (const inputType of ["insertParagraph", "insertLineBreak"]) {
   }
 }
 
-test("a paragraph the input method inserts on its own sends instead", async () => {
+// Leo: "wait that message got split up and queued". Dictation's "new paragraph" (or a voice tool
+// typing a message) inserts a paragraph with no Return key behind it; sending there split one
+// spoken message into queued pieces.
+test("a paragraph the input method inserts with no Return key behind it adds a line and sends nothing", async () => {
   const { field, sent } = await composer(working(), "What is Spotlight?");
   const inserted = await dispatch(
     field,
     new window.InputEvent("beforeinput", { inputType: "insertParagraph", bubbles: true, cancelable: true }),
   );
-  expect({ sent, inserted }).toEqual({ sent: [{ text: "What is Spotlight?", steer: true }], inserted: false });
+  expect({ sent, inserted, lines: lines(field) }).toEqual({ sent: [], inserted: false, lines: 2 });
+});
+
+test("a dictated message with paragraphs stays one draft until Return sends it once", async () => {
+  const { field, sent } = await composer(chat(), "First paragraph");
+  for (const inputType of ["insertParagraph", "insertLineBreak"])
+    await dispatch(field, new window.InputEvent("beforeinput", { inputType, bubbles: true, cancelable: true }));
+  expect({ sent, lines: lines(field) }).toEqual({ sent: [], lines: 3 });
+  await dispatch(field, key({ key: "Enter", keyCode: 13 }));
+  expect(sent.length).toBe(1);
+  expect(sent[0]!.text.startsWith("First paragraph")).toBe(true);
+});
+
+test("a busy chat sends both screenshots and its words together after a paragraph break", async () => {
+  const page = await composer(working(), "Compare these screenshots");
+  const files = [
+    new File([PNG], "before.png", { type: "image/png" }),
+    new File([PNG, Uint8Array.of(1)], "after.png", { type: "image/png" }),
+  ];
+  const paste = new window.Event("paste", { bubbles: true, cancelable: true });
+  Object.defineProperty(paste, "clipboardData", { value: { files, types: ["Files"], getData: () => "" } });
+  await dispatch(page.field, paste);
+  await dispatch(
+    page.field,
+    new window.InputEvent("beforeinput", { inputType: "insertParagraph", bubbles: true, cancelable: true }),
+  );
+  expect(page.sent).toEqual([]);
+  await dispatch(page.field, key({ key: "Enter", keyCode: 13 }));
+  expect(page.sent).toHaveLength(1);
+  expect(page.sent[0]!.text).toContain("Compare these screenshots");
+  expect(page.sentAttachments).toEqual([["before.png", "after.png"]]);
+});
+
+test("a dictated Return (keyCode 229) still sends, once, with the paragraph input that follows it", async () => {
+  const { field, sent } = await composer(chat(), "日本語");
+  await dispatch(field, new window.CompositionEvent("compositionstart", { bubbles: true }), 1_000);
+  await dispatch(field, new window.CompositionEvent("compositionend", { bubbles: true }), 2_000);
+  // Past the commit window this 229 Return is taken and sends; its paragraph input is the same Return.
+  await dispatch(field, key({ key: "Enter", keyCode: 229 }), 6_000);
+  await dispatch(
+    field,
+    new window.InputEvent("beforeinput", { inputType: "insertParagraph", bubbles: true, cancelable: true }),
+    6_001,
+  );
+  expect(sent).toEqual([{ text: "日本語", steer: false }]);
 });
 
 test("Return with the command menu closed sends the typed /word", async () => {
@@ -695,6 +747,23 @@ test("Return with the command menu closed sends the typed /word", async () => {
   expect(host.querySelector("#acpmux-slash-menu")).toBeNull();
   const proceeded = await dispatch(field, key({ key: "Enter", keyCode: 13 }));
   expect({ sent, proceeded }).toEqual({ sent: [{ text: "/rev", steer: false }], proceeded: false });
+});
+
+// Review of #48024 (Return sends the unfinished prompt): a `$word` is often a price or a variable, so
+// Return picks its row only once the arrows chose it (slashCommands.ts returnPicks); the arrows must
+// mark the row chosen, else Return sent the half-typed prompt.
+test("Return picks the $ row the arrows chose instead of sending the half-typed prompt", async () => {
+  const commands = [
+    // A skill: since #65999 the `/` and `$` menus list no tool rows (those come after `@`).
+    { name: "browser-notes", description: "Browser notes", source: "skill" as const },
+  ];
+  const { field, sent } = await composer(chat({ commands }), "open it with $brow");
+  expect(host.querySelector("#acpmux-slash-menu")).not.toBeNull();
+  await dispatch(field, key({ key: "ArrowDown" }));
+  const proceeded = await dispatch(field, key({ key: "Enter", keyCode: 13 }));
+  expect({ sent, proceeded }).toEqual({ sent: [], proceeded: false });
+  expect(field.textContent).toContain("browser-notes");
+  expect(field.textContent).not.toContain("$brow ");
 });
 
 test("Shift-Return adds a line and sends nothing", async () => {

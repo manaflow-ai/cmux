@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextPages
+import CmuxNextWakeups
 import Foundation
 import os
 
@@ -14,6 +15,10 @@ let cefEventCallback: CEFShimLibrary.EventFn = { context, kind, browser, request
         s1: s1.map { String(cString: $0) } ?? "", s2: s2.map { String(cString: $0) } ?? ""
     )
     let address = UInt(bitPattern: context)
+    #if DEBUG || CMUX_BENCH_HOOKS
+    // What each main-thread wake from Chromium was for (`debug.wakeups`): a page's DevTools session among them.
+    WakeupLedger.shared.record("CEF.event", reason: event.ledgerReason)
+    #endif
     // The shim emits on the CEF UI thread, which is the main thread. If a
     // future shim path emits elsewhere, hop instead of trapping in
     // assumeIsolated (the strings are already copied into `event`).
@@ -174,57 +179,6 @@ extension CEFRuntime {
         }
     }
 
-    /// App content shortcuts first (through the host's key router, which
-    /// also runs extension shortcuts), then, for Option chords the router
-    /// does not see, the profile's extension shortcuts (`chrome.commands`),
-    /// which Chromium would dispatch from the Chromium toolbar cmux hides.
-    func routeKey(_ event: NSEvent, browser: Int32) -> Bool {
-        guard event.type == .keyDown, let tab = tabsByBrowser[browser] else { return false }
-        // A paste is about to reach the page: a cmux page records it first (`pagePasted`). A picture
-        // the pasteboard holds as TIFF only gets its PNG first, off the main thread, and the same key
-        // goes on once it is there: Chromium's own TIFF to PNG encode held the page 300 ms and more
-        // for a 5K screenshot (#41016). It goes on only where it was pressed: the person who moved
-        // to another window or field meanwhile does not get the paste there.
-        if Self.isPaste(event), tab.pagePasted != nil, let window = event.window {
-            let responder = window.firstResponder
-            if pastedImagePNG.hold(resume: { _ in
-                guard window.isKeyWindow, window.firstResponder === responder else { return }
-                NSApp.sendEvent(event)
-            }) { return true }
-        }
-        if Self.isPaste(event) { tab.pagePasted?() }
-        if !event.modifierFlags.isDisjoint(with: [.command, .control]), let router = tab.keyRouter,
-           router.browserTab(tab, keyEquivalent: event) == .handledByHost {
-            return true
-        }
-        guard !event.modifierFlags.isDisjoint(with: [.command, .control, .option]),
-              tab.keyRouter?.pageOwnsAllKeys(tab) != true else { return false }
-        let store = extensionStores.readyStore(for: tab.profileID)
-        guard let command = store.command(matching: event) else { return false }
-        return store.run(command, in: tab)
-    }
-
-    /// Whether `event` is Cmd-V (Paste): Command alone of the chord modifiers (Caps Lock aside).
-    /// Cmd-Shift-V is Paste and Match Style, plain text only.
-    nonisolated static func isPaste(_ event: NSEvent) -> Bool {
-        event.type == .keyDown && event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command
-            && event.charactersIgnoringModifiers?.lowercased() == "v"
-    }
-
-    /// The page left a Command or Control chord unhandled: the host runs the shortcut it held
-    /// back for the page (Find after a page without its own search), else Chromium goes on.
-    func routeUnhandledKey(_ event: NSEvent, browser: Int32) -> Bool {
-        guard event.type == .keyDown, !event.modifierFlags.isDisjoint(with: [.command, .control]),
-              let tab = tabsByBrowser[browser], let router = tab.keyRouter else { return false }
-        return router.browserTab(tab, unhandledKeyEquivalent: event)
-    }
-
-    func routeDevToolsKey(_ event: NSEvent, inspected browser: Int32) -> Bool {
-        guard event.type == .keyDown, !event.modifierFlags.isDisjoint(with: [.command, .control]),
-              let tab = tabsByBrowser[browser], let router = tab.keyRouter else { return false }
-        return router.browserTab(tab, devToolsKeyEquivalent: event) == .handledByHost
-    }
-
     // MARK: Browser lifetime
 
     /// Keeps `host` and its view until Chromium's creation of its window has returned. Chromium holds the host
@@ -267,10 +221,11 @@ extension CEFRuntime {
     }
 
     func register(_ tab: CEFTab, browser: Int32) {
-        windowRequests.linkClicks.onGesture = { [weak self] browser in
+        windowRequests.linkClicks.onGesture = { [weak self] browser, press in
             guard let tab = self?.tabsByBrowser[browser] else { return }
             tab.automaticDownloads.userGesture()
-            tab.pageUserInput?(ProcessInfo.processInfo.systemUptime)
+            tab.refusesDownloadsUntilGesture = false
+            tab.pageUserInput?(ProcessInfo.processInfo.systemUptime, press)
         }
         windowRequests.linkClicks.onPersonInput = { [weak self] browser in self?.tabsByBrowser[browser]?.allowWebAuthnForPerson() }
         windowRequests.linkClicks.startRecordingClicks { [weak self] in self?.windowRequests.clickTargets() ?? [] }
@@ -279,6 +234,8 @@ extension CEFRuntime {
         tab.attach(browser: browser)
         accessibility.attached(browser)
         signInCallbacks.attached(tab)
+        // A web page live again keeps (or asks back) the web spare window and page.
+        spareWindow.webPagesChanged(runtime: self)
         // An import's unpacked extensions, once the profile has a browser to load them through (after this callback).
         if extensionStores.hasPendingUnpacked(tab.profileID) {
             let profile = tab.profileID
@@ -299,6 +256,8 @@ extension CEFRuntime {
             orphans.closedUnregistered(browser)
             spareWindow.browserClosed(browser)
         }
+        // The last live web page gone (closed or hibernated): the web spare's quiet period starts.
+        if shutdownSequence == nil { spareWindow.webPagesChanged(runtime: self) }
         devToolsCalls.failAll(where: { $0.browser == browser }, with: BrowserTabError.closed)
         unawaitedDevTools = unawaitedDevTools.filter { $0.key.browser != browser }
         siteReplies.failAll(where: { siteReplyBrowsers[$0] == browser }, with: BrowserTabError.closed)
@@ -396,7 +355,9 @@ extension CEFRuntime {
         await shutdown(timeout: timeout, beforeEngineStop: {})
     }
 
-    func shutdown(timeout: Duration, beforeEngineStop: @MainActor () async -> Void) async {
+    /// `stopsEngine` false (an update's relaunch, ask-ad4a68e740): the pages close and the cookies reach disk as on any
+    /// quit, then the process ends without CefShutdown (the path a timed-out close already takes), not 1 to 3.4 s later.
+    func shutdown(timeout: Duration, stopsEngine: Bool = true, beforeEngineStop: @MainActor () async -> Void) async {
         if state == .loading {
             // The library is still mapping: never initialize after quit began.
             state = .shutDown
@@ -439,6 +400,11 @@ extension CEFRuntime {
             return
         }
         await beforeEngineStop()
+        guard stopsEngine else {
+            logger.notice("CEF pages closed; exiting without CefShutdown for an update's relaunch")
+            state = .shutDown
+            return
+        }
         let stopping = ContinuousClock.now
         shim.shutdown()
         state = .shutDown
@@ -487,7 +453,7 @@ extension CEFShimEvent {
              .devToolsWillOpen(let b), .devToolsOpened(let b, _, _), .devToolsClosed(let b, _),
              .renderTerminated(let b, _, _, _), .renderUnresponsive(let b), .renderResponsive(let b),
              .navigationReroute(let b, _, _), .localFileHandoff(let b, _), .externalURL(let b, _, _), .keyUnhandled(let b, _, _), .installPrompt(let b, _, _), .takeFocus(let b, _),
-             .devToolsMessage(let b, _), .authCallback(let b, _), .permissionPrompt(let b, _, _, _), .permissionDismissed(let b, _), .passwordPrompt(let b, _, _),
+             .devToolsMessage(let b, _), .authCallback(let b, _), .permissionPrompt(let b, _, _, _), .permissionDismissed(let b, _), .passwordPrompt(let b, _, _), .authPrompt(let b, _, _, _, _),
              .beforeUnloadDialog(let b, _, _), .beforeUnloadDismissed(let b), .pageResource(let b, _, _, _), .pageDragEnter(let b, _),
              .fileDialog(let b, _, _, _, _),
              .pageMessage(let b, _, _, _), .statusMessage(let b, _):

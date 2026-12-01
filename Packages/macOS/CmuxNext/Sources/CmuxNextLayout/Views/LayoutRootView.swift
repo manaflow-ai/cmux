@@ -108,6 +108,11 @@ public final class LayoutRootView: NSView, FrameNoticeReadersHosting {
     /// layout takes no link drops. Links dragged out of a Home chat track the mouse themselves and
     /// use ``updateTabDrag(_:locationInWindow:removing:edgeDwell:)`` instead.
     public var linkDropHandler: ((_ url: URL, _ target: DropTarget, _ perform: Bool) -> Bool)?
+    /// What the current AppKit drag carries, read once per drag (`draggingSequenceNumber`): its
+    /// pasteboard never changes mid-drag, and AppKit waits for every `draggingUpdated`, so the
+    /// pasteboard server is asked once, not on every move of a Finder drag over the window.
+    /// `answers`: the App's yes or no per target in this drag.
+    var appKitDrag: LayoutAppKitDrag?
     /// Overlay sync observers by id (`observeOverlaySync`).
     var overlaySyncObservers: [Int: () -> Void] = [:]
     var nextOverlaySyncObserver = 0
@@ -131,8 +136,9 @@ public final class LayoutRootView: NSView, FrameNoticeReadersHosting {
     var layoutMotionObservers: [Int: (Bool) -> Void] = [:]
     /// Work waiting for the layout to be still (``whenStill(_:on:_:)``), by key, with the queue it runs on.
     var stillWork: [String: (queue: FrameBatchQueue, work: @MainActor () -> Void)] = [:]
-    /// Work waiting for its changes to settle (``whenSettled(_:after:on:_:)``), by key, with its timer.
-    var settlingWork: [String: (timer: DemandTimer, queue: FrameBatchQueue, work: @MainActor () -> Void)] = [:]
+    /// Work waiting for its changes to settle (``whenSettled(_:after:on:_:)``), by key, with its timer, its delay and
+    /// whether the timer runs (a request during a layout motion arms it when the motion lands).
+    var settlingWork: [String: SettlingWork] = [:]
 
     /// A split or a pane close is springing on some screen: the panes it resizes change size every
     /// frame, and their terminals keep their grids (the PTY resizes once, at rest) until it lands
@@ -154,6 +160,11 @@ public final class LayoutRootView: NSView, FrameNoticeReadersHosting {
         get { context.dividerMenu }
         set { context.dividerMenu = newValue }
     }
+    /// Times each divider drag's first frame (``TransitionFrameLog``); nil times nothing.
+    public var frameTiming: TransitionFrameLog? {
+        get { context.frameTiming }
+        set { context.frameTiming = newValue }
+    }
     /// Whether a split or a pane close holds the terminals' grids now (``onTerminalGridHold``).
     public var holdsTerminalGrids: Bool { !context.gridHoldScreens.isEmpty }
 
@@ -170,6 +181,9 @@ public final class LayoutRootView: NSView, FrameNoticeReadersHosting {
         var revealRequest: ColumnCenterRequest?
         var centerMode: CenterFocusedColumn
         var attention: [PaneID: AttentionMark]
+        /// ``LayoutModel/holdsAttentionUntilShown``: the rings take ``LayoutModel/attentionWhileHeld`` (a ring the switch read
+        /// stays, so it blinks out when the hold ends, in a frame that shows it) but draw nothing yet (cmux#46908, cmux#56125).
+        var holdsAttention: Bool
         var scrollbar: StripScrollbarMode
         var rowOps: Bool
         var canvases: [ScreenID: CanvasScreen]
@@ -368,6 +382,7 @@ public final class LayoutRootView: NSView, FrameNoticeReadersHosting {
     /// ``sync(_:)``'s body (`LayoutRootView+AvoiderBatch`).
     func syncBatched(_ snapshot: Snapshot) {
         let previous = lastSnapshot
+        var snapshot = snapshot
         lastSnapshot = snapshot
         // A newly earned ring, or the ring moving to another pane by key, measures pointer travel from
         // zero (``handlePointerTravel(_:)``).
@@ -543,6 +558,11 @@ public final class LayoutRootView: NSView, FrameNoticeReadersHosting {
         }
         updateVisibility()
         overlayIsStale = true
+        // A layout just shown draws its rings from the frame that shows its content, not over the one before (cmux#46908).
+        // Released after the chrome took its rings above: a blink starts in the same transaction that shows it.
+        if snapshot.holdsAttention || previous?.holdsAttention == true {
+            for host in context.hosts.values { host.chrome.holdsAttention = snapshot.holdsAttention }
+        }
         flushOverlaySync()
         // Pane padding or corners changed: pages drawn as child windows
         // re-read their clip shape (their frames may not have moved).
@@ -675,6 +695,9 @@ public final class LayoutRootView: NSView, FrameNoticeReadersHosting {
     override public func layout() {
         super.layout()
         Self.layoutPasses &+= 1
+        // A window edge drag runs in AppKit's tracking loop, which the app's event monitor does not see:
+        // each live-resize pass notes the drag, so low background work waits until it ends.
+        if window?.inLiveResize == true { Interactivity.note(.drag) }
         fitScreensToBounds()
         updateVisibility()
         if overlayPlane.syncFrame() { overlayIsStale = true }
@@ -775,7 +798,7 @@ extension LayoutRootView.Snapshot {
         self.init(screens: model.screens, activeScreen: model.activeScreenID, focused: model.focusedPane,
                   focusRingEarned: model.focusRingEarned, dimsInactive: model.dimsInactivePanes,
                   style: model.style, gestureActive: model.isGestureActive, centerRequest: model.centerRequest,
-                  revealRequest: model.revealRequest, centerMode: model.centerFocusedColumn, attention: model.attention,
+                  revealRequest: model.revealRequest, centerMode: model.centerFocusedColumn, attention: model.holdsAttentionUntilShown ? model.attentionWhileHeld : model.attention, holdsAttention: model.holdsAttentionUntilShown,
                   scrollbar: model.stripScrollbar, rowOps: model.acceptsRowOps, canvases: model.canvases)
     }
 }

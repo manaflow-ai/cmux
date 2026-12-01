@@ -696,19 +696,91 @@ fn the_prompt_index_holds_every_prompt_cut_short_oldest_first() {
     for rec in &log {
         hub.store.append("c", rec).unwrap();
     }
-    let all = hub.prompt_index("c", None).unwrap();
+    let all = hub.prompt_index("c", None, 5000, None).unwrap().events;
     assert_eq!(all.len(), 32);
     assert!(all.windows(2).all(|pair| pair[0].seq < pair[1].seq), "oldest first");
-    assert_eq!(all[0].msg, json!({"text": "prompt 0"}));
+    assert_eq!(all[0].msg, json!({"text": "prompt 0", "reply": "answer 0"}));
     let cut = &all[30].msg;
     assert_eq!(cut["promptId"], "p-long");
     assert_eq!(cut["text"].as_str().unwrap().chars().count(), PROMPT_INDEX_TEXT_CHARS);
     assert!(cut.get("images").is_none() && cut.get("pasted").is_none());
     assert_eq!(all[31].msg["steer"], true);
     // `before` bounds it, as the pane asks for what precedes its open page.
-    let older = hub.prompt_index("c", Some(all[10].seq)).unwrap();
+    let older = hub.prompt_index("c", Some(all[10].seq), 5000, None).unwrap().events;
     assert_eq!(older.len(), 10);
     assert_eq!(older.last().unwrap().seq, all[9].seq);
+}
+
+/// The prompt index marks a prompt the person did not type `others` (a notice, another agent's
+/// message, a line Claude Code queued by itself), so the scroll rail ticks only the person's.
+/// Leo, 2026-11-27: "honestly non-user messages shouldnt appear in the scroll rail anymore."
+#[test]
+fn the_prompt_index_marks_prompts_the_person_did_not_type() {
+    let person =
+        json!({"text": "fix the rail", "_meta": {"origin": {"actor": "person", "verified": true}}});
+    let notice = json!({
+        "text": "[notice from glaeda-land · WARN] glaeda land: https://github.com/x",
+        "_meta": {"provenance": {"kind": "notice", "to": "c"}},
+    });
+    let agent = json!({"text": "done", "_meta": {"provenance": {"kind": "agent_message", "from": "a", "to": "c"}}});
+    let queued = json!({"text": "<task-notification>\n<task-id>t</task-id>"});
+    assert!(prompt_index_msg(&person).get("others").is_none());
+    assert!(prompt_index_msg(&json!({"text": "typed"})).get("others").is_none());
+    for other in [notice, agent, queued] {
+        assert_eq!(prompt_index_msg(&other)["others"], true, "{other}");
+    }
+}
+
+/// The prompt index goes in bounded pages, newest first and oldest first within each, so its
+/// cost is a page's however long the chat (goal infinite-chats: one reply of a 1 GB chat's 4,577
+/// prompts took 113 ms against 0.2 ms at 1 MB). Walking `hasMore` from each page's first prompt,
+/// as the rail does (direct.ts `readPromptIndex`), reads every prompt once.
+#[test]
+fn the_prompt_index_pages_newest_first_and_the_pages_hold_every_prompt() {
+    let hub = hub(Box::new(crate::store::MemoryStore::default()));
+    hub.store.save(&meta("c")).unwrap();
+    for rec in codex_chat(30, 4, 64, false) {
+        hub.store.append("c", &rec).unwrap();
+    }
+    let all = hub.prompt_index("c", None, 5000, None).unwrap();
+    assert!(!all.has_more);
+    assert_eq!(all.events.len(), 30);
+
+    // By count: the newest 7, oldest first.
+    let newest = hub.prompt_index("c", None, 7, None).unwrap();
+    assert!(newest.has_more);
+    let seqs = |page: &EventPage| page.events.iter().map(|r| r.seq).collect::<Vec<_>>();
+    assert_eq!(seqs(&newest), seqs(&all)[23..].to_vec());
+
+    // By size: a page past `maxBytes` stops before the prompt that would pass it, and always
+    // holds one.
+    let one = record_bytes(&all.events[29]);
+    let sized = hub.prompt_index("c", None, 5000, Some(one * 3 + one / 2)).unwrap();
+    assert!(sized.has_more);
+    assert_eq!(sized.events.len(), 3);
+    let tiny = hub.prompt_index("c", None, 5000, Some(1)).unwrap();
+    assert_eq!(tiny.events.len(), 1);
+    assert!(tiny.has_more);
+
+    // The rail's walk: each older page from the first prompt of the last, until `hasMore` ends.
+    let mut walked = Vec::new();
+    let mut before = None;
+    loop {
+        let page = hub.prompt_index("c", before, 4, None).unwrap();
+        let mut ids = seqs(&page);
+        ids.extend(walked);
+        walked = ids;
+        if !page.has_more {
+            break;
+        }
+        before = page.events.first().map(|r| r.seq);
+    }
+    assert_eq!(walked, seqs(&all));
+
+    // A page that ends exactly at the oldest prompt says there is no more.
+    let last = hub.prompt_index("c", Some(all.events[4].seq), 4, None).unwrap();
+    assert_eq!(seqs(&last), seqs(&all)[..4].to_vec());
+    assert!(!last.has_more);
 }
 
 /// The prompt index reads the log's copies of its prompts (`store/kind_index.rs`), not the log: a
@@ -728,7 +800,7 @@ fn the_prompt_index_reads_the_logs_copies_of_its_prompts() {
     }
     store.flush().unwrap();
     let hub = hub(Box::new(store));
-    let all = hub.prompt_index("c", None).unwrap();
+    let all = hub.prompt_index("c", None, 5000, None).unwrap().events;
     assert_eq!(all.len(), 40);
     // A daemon's log load makes the copies (`hub/log_load.rs`); this scan stands for it.
     hub.store.scan_kinds("c", &["user_message"], &mut |_| true).unwrap();
@@ -746,16 +818,174 @@ fn the_prompt_index_reads_the_logs_copies_of_its_prompts() {
             .write_all(blank.as_bytes())
             .unwrap();
     }
-    let read = hub.prompt_index("c", None).unwrap();
+    let read = hub.prompt_index("c", None, 5000, None).unwrap().events;
     assert_eq!(
         read.iter().map(|r| r.seq).collect::<Vec<_>>(),
         all.iter().map(|r| r.seq).collect::<Vec<_>>()
     );
-    assert_eq!(read[0].msg, json!({"text": "prompt 0"}));
+    assert_eq!(read[0].msg["text"], "prompt 0");
     // `before` still bounds it.
-    let older = hub.prompt_index("c", Some(all[10].seq)).unwrap();
+    let older = hub.prompt_index("c", Some(all[10].seq), 5000, None).unwrap().events;
     assert_eq!(older.len(), 10);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+fn prompt(seq: u64, text: &str) -> EventRecord {
+    EventRecord {
+        seq,
+        at: seq,
+        dir: "mux".into(),
+        kind: "user_message".into(),
+        msg: json!({"text": text}),
+        host_seq: None,
+    }
+}
+
+fn chunk(seq: u64, message: &str, text: &str) -> EventRecord {
+    agent(
+        seq,
+        "agent_message_chunk",
+        json!({"sessionUpdate": "agent_message_chunk", "messageId": message, "content": {"type": "text", "text": text}}),
+    )
+}
+
+/// Each prompt of the index carries the start of its turn's first agent message (`msg.reply`), its
+/// chunks joined: the rail's card for an older turn shows its reply without the turn's page held
+/// (RFD 0199 §1: older turns were built with `reply: []`, so their cards never opened). A tool
+/// call or another message ends it, a subagent's text is not the turn's, and a prompt the agent
+/// never answered in text carries no `reply`.
+#[test]
+fn the_prompt_index_carries_each_turns_first_reply() {
+    let hub = hub(Box::new(crate::store::MemoryStore::default()));
+    hub.store.save(&meta("c")).unwrap();
+    let long = "y".repeat(5_000);
+    let mut log = vec![
+        prompt(1, "first"),
+        chunk(2, "m1", "Looking "),
+        chunk(3, "m1", "at it."),
+        agent(
+            4,
+            "tool_call",
+            json!({"sessionUpdate": "tool_call", "toolCallId": "t", "title": "ls"}),
+        ),
+        chunk(5, "m2", "Done."),
+        prompt(6, "second"),
+        agent(
+            7,
+            "tool_call",
+            json!({"sessionUpdate": "tool_call", "toolCallId": "u", "title": "ls"}),
+        ),
+        prompt(8, "no reply"),
+        update_of(9, Some("sub-1"), "a subagent's words"),
+        prompt(10, "long"),
+        chunk(11, "m3", &long),
+        chunk(12, "m3", "tail"),
+    ];
+    log.push(chunk(13, "m4", "later message"));
+    for rec in &log {
+        hub.store.append("c", rec).unwrap();
+    }
+    let all = hub.prompt_index("c", None, 5000, None).unwrap().events;
+    assert_eq!(all.len(), 4);
+    assert_eq!(all[0].msg["reply"], "Looking at it.");
+    assert!(all[1].msg.get("reply").is_none(), "only a tool call: {}", all[1].msg);
+    assert!(all[2].msg.get("reply").is_none(), "only a subagent's text: {}", all[2].msg);
+    assert_eq!(all[3].msg["reply"].as_str().unwrap().chars().count(), PROMPT_INDEX_REPLY_CHARS);
+    // An older page reads its own prompts' replies, not the newer ones'.
+    let older = hub.prompt_index("c", Some(6), 5000, None).unwrap().events;
+    assert_eq!(older.len(), 1);
+    assert_eq!(older[0].msg["reply"], "Looking at it.");
+}
+
+/// The replies keep a page within the bytes the rail asks for (direct.ts `PROMPT_INDEX_BYTES`,
+/// 256 KiB) on a 10,000-turn chat: the page holds fewer, newer prompts and says an older page
+/// remains, and walking `hasMore` still reads every prompt once. And the replies' read is bounded
+/// by [`PROMPT_INDEX_REPLY_SCAN_BYTES`], not by the log: on a log past it the newest prompts carry
+/// theirs and the read stops.
+#[test]
+fn the_prompt_index_with_replies_stays_within_its_page_bytes() {
+    const PAGE: usize = 256 * 1024;
+    let root =
+        std::env::temp_dir().join(format!("acpmux-prompt-index-replies-{}", uuid::Uuid::now_v7()));
+    let store = LocalStore::new(root.clone(), 8 << 20).unwrap();
+    store.save(&meta("c")).unwrap();
+    let mut seq = 0;
+    let reply = "r".repeat(2_000);
+    let output = "o".repeat(1_000);
+    for turn in 0..10_000u64 {
+        seq += 1;
+        store.append("c", &prompt(seq, &format!("prompt {turn}"))).unwrap();
+        seq += 1;
+        store
+            .append("c", &agent(seq, "tool_call_update", json!({"sessionUpdate": "tool_call_update", "toolCallId": "t", "content": [{"type": "content", "content": {"type": "text", "text": output}}]})))
+            .unwrap();
+        seq += 1;
+        store.append("c", &chunk(seq, &format!("m{turn}"), &reply)).unwrap();
+    }
+    store.flush().unwrap();
+    let hub = hub(Box::new(store));
+    let mut before = None;
+    let mut seen = 0;
+    let mut pages = 0;
+    loop {
+        let page = hub.prompt_index("c", before, 5000, Some(PAGE)).unwrap();
+        let bytes: usize = page.events.iter().map(record_bytes).sum();
+        assert!(bytes <= PAGE, "page {pages}: {bytes} bytes");
+        seen += page.events.len();
+        pages += 1;
+        if pages == 1 {
+            let newest = page.events.last().unwrap();
+            assert_eq!(newest.msg["reply"].as_str().unwrap().len(), PROMPT_INDEX_REPLY_CHARS);
+        }
+        if !page.has_more {
+            break;
+        }
+        before = page.events.first().map(|r| r.seq);
+    }
+    assert_eq!(seen, 10_000);
+    // The whole log is ~31 MB, past the replies' budget: one unpaged read stops there.
+    let all = hub.prompt_index("c", None, 20_000, None).unwrap().events;
+    assert_eq!(all.len(), 10_000);
+    let with = all.iter().filter(|r| r.msg.get("reply").is_some()).count();
+    assert!(with > 0 && with < 10_000, "{with} replies");
+    assert!(all.last().unwrap().msg.get("reply").is_some(), "the newest are read first");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The prompt index's cost with its replies, on a 10,000-turn chat (RFD 0199 §1): one rail page
+/// (256 KiB) and the rail's whole walk.
+#[test]
+#[ignore = "a measurement, not a check"]
+fn prompt_index_replies_perf() {
+    let root = std::env::temp_dir()
+        .join(format!("acpmux-prompt-index-replies-perf-{}", uuid::Uuid::now_v7()));
+    let store = LocalStore::new(root.clone(), 8 << 20).unwrap();
+    store.save(&meta("c")).unwrap();
+    for rec in codex_chat(10_000, 8, 200, false) {
+        store.append("c", &rec).unwrap();
+    }
+    store.flush().unwrap();
+    let hub = hub(Box::new(store));
+    hub.store.scan_kinds("c", &["user_message"], &mut |_| true).unwrap();
+    let mut first = f64::INFINITY;
+    let mut walk = f64::INFINITY;
+    let mut pages = 0;
+    for _ in 0..3 {
+        let started = std::time::Instant::now();
+        let mut page = hub.prompt_index("c", None, 5000, Some(256 * 1024)).unwrap();
+        first = first.min(started.elapsed().as_secs_f64() * 1000.0);
+        pages = 1;
+        while page.has_more {
+            let before = page.events.first().map(|r| r.seq);
+            page = hub.prompt_index("c", before, 5000, Some(256 * 1024)).unwrap();
+            pages += 1;
+        }
+        walk = walk.min(started.elapsed().as_secs_f64() * 1000.0);
+    }
+    println!(
+        "prompt index of 10000 turns: first page {first:.1} ms; walk of {pages} pages {walk:.1} ms"
+    );
+    std::fs::remove_dir_all(&root).ok();
 }
 
 /// How long the rail waits for a long chat's every prompt: paging the transcript back (the pane's
@@ -795,7 +1025,7 @@ fn prompt_index_perf() {
         paged.push(started.elapsed().as_secs_f64() * 1000.0);
         pages_read = pages;
         let started = std::time::Instant::now();
-        assert_eq!(hub.prompt_index("c", None).unwrap().len(), 1000);
+        assert_eq!(hub.prompt_index("c", None, 5000, None).unwrap().events.len(), 1000);
         indexed.push(started.elapsed().as_secs_f64() * 1000.0);
     }
     let best = |runs: &[f64]| runs.iter().copied().fold(f64::INFINITY, f64::min);
@@ -921,6 +1151,105 @@ fn subagent_page_perf() {
     }
 }
 
+/// The subagent pane's open as `readSubagentLog` makes it: the newest page of one subagent's own
+/// records, behind a long chat of the parent's and other subagents' lines. Before the newest read
+/// took the forward read's byte search it parsed every line back to the subagent's records. Prints
+/// p50 and p95 over `RUNS` opens per chat length and holds the newest open to its p95 budget. Run
+/// with `cargo test -p acpmux --release --lib -- --ignored --nocapture subagent_newest_page_perf`.
+#[test]
+#[ignore = "a measurement, not a check"]
+fn subagent_newest_page_perf() {
+    const RUNS: usize = 40;
+    // p95 budget for one newest-page open, ms: (later parent lines, budget). Release build, with
+    // headroom for a loaded runner (the PR's duress table: 100k lines p95 ~117 ms with every core busy).
+    const BUDGET_MS: [(usize, f64); 3] = [(2_000, 25.0), (20_000, 100.0), (100_000, 250.0)];
+    let pct = |runs: &[f64], p: f64| {
+        let rank = ((runs.len() as f64 * p).ceil() as usize).clamp(1, runs.len());
+        runs.get(rank.saturating_sub(1)).copied().unwrap_or(f64::NAN)
+    };
+    let mut over = Vec::new();
+    for (later, budget) in BUDGET_MS {
+        let root = std::env::temp_dir()
+            .join(format!("acpmux-subagent-newest-perf-{}", uuid::Uuid::now_v7()));
+        let sessions = root.join("sessions");
+        let mut seq = 0;
+        {
+            let writer = LocalStore::new(sessions.clone(), 8 << 20).unwrap();
+            writer.save(&meta("c")).unwrap();
+            for n in 0..40 {
+                seq += 1;
+                writer
+                    .append("c", &update_of(seq, (n % 2 == 1).then_some("sub-old"), "early"))
+                    .unwrap();
+            }
+            let text = "x".repeat(900);
+            for n in 0..later {
+                seq += 1;
+                let sub = (n % 7 == 0).then_some("sub-new");
+                writer.append("c", &update_of(seq, sub, &text)).unwrap();
+            }
+        }
+        let hub = hub(Box::new(LocalStore::new(sessions.clone(), 8 << 20).unwrap()));
+        let filter = transcript(true).of_subagent(Some("sub-old"));
+        let mut runs = Vec::new();
+        for _ in 0..RUNS {
+            let started = std::time::Instant::now();
+            let page = hub
+                .events_page("c", 0, Some(seq + 1), OPEN_LIMIT, Some(256 * 1024), true, &filter)
+                .unwrap();
+            runs.push(started.elapsed().as_secs_f64() * 1000.0);
+            assert_eq!(page.events.len(), 20);
+        }
+        runs.sort_by(f64::total_cmp);
+        let (p50, p95) = (pct(&runs, 0.50), pct(&runs, 0.95));
+        println!(
+            "subagent newest page after {later} later lines: p50 {p50:.1} ms p95 {p95:.1} ms (n {RUNS}, budget p95 {budget:.0} ms)"
+        );
+        if p95 > budget {
+            over.push(format!("{later} lines: p95 {p95:.1} ms > {budget:.0} ms"));
+        }
+        std::fs::remove_dir_all(&root).ok();
+    }
+    assert!(over.is_empty(), "subagent newest-page open over its p95 budget: {over:?}");
+}
+
+/// A subagent's newest page skips the chat's other lines unparsed and still holds exactly that
+/// subagent's records, oldest first, as the forward page does.
+#[test]
+fn subagent_newest_page_matches_forward_page() {
+    let root =
+        std::env::temp_dir().join(format!("acpmux-subagent-newest-{}", uuid::Uuid::now_v7()));
+    let sessions = root.join("sessions");
+    let mut seq = 0;
+    {
+        let writer = LocalStore::new(sessions.clone(), 8 << 20).unwrap();
+        writer.save(&meta("c")).unwrap();
+        for n in 0..200 {
+            seq += 1;
+            let sub = match n % 3 {
+                0 => Some("sub-a"),
+                1 => Some("sub-b"),
+                _ => None,
+            };
+            writer.append("c", &update_of(seq, sub, "t")).unwrap();
+        }
+    }
+    let hub = hub(Box::new(LocalStore::new(sessions.clone(), 8 << 20).unwrap()));
+    for omit in [false, true] {
+        let filter = transcript(omit).of_subagent(Some("sub-a"));
+        let forward = hub.events_page("c", 0, None, 5000, None, false, &filter).unwrap();
+        let parsed_before = PARSED_LINES.with(std::cell::Cell::get);
+        let newest = hub.events_page("c", 0, Some(seq + 1), 5000, None, true, &filter).unwrap();
+        let parsed = PARSED_LINES.with(std::cell::Cell::get) - parsed_before;
+        // Its own 67 lines, never the other subagent's or the parent's 133.
+        assert!(parsed <= 67, "the newest page parsed {parsed} lines for 67 records");
+        let seqs = |p: &EventPage| p.events.iter().map(|e| e.seq).collect::<Vec<_>>();
+        assert_eq!(seqs(&newest), seqs(&forward));
+        assert_eq!(newest.events.len(), 67);
+    }
+    std::fs::remove_dir_all(&root).ok();
+}
+
 /// A Codex chat as the app server logs it: per turn a prompt, an answer, and the app server's
 /// raw lines (`codex_app_server::tap_kind`): a `codex.response` of `raw_bytes` (a resumed
 /// thread's answer holds its whole history) and a notification.
@@ -1019,4 +1348,143 @@ fn codex_raw_open_perf() {
         runs[0]
     );
     std::fs::remove_dir_all(&root).ok();
+}
+
+/// The turn opener an attach reads (`server/requests/turn_opener.rs`) costs the newest turn, not
+/// the 16 newest: it stops at the first prompt that opens a turn, with copies or without
+/// (goal infinite-chats, `chat_size_sweep` `/attachUs/p50` grew 1M→100M 1.59x).
+#[test]
+fn the_turn_opener_reads_one_turn_back_not_sixteen() {
+    let root = std::env::temp_dir().join(format!("acpmux-turn-opener-{}", uuid::Uuid::now_v7()));
+    let sessions = root.join("sessions");
+    let mut log = codex_chat(20, 200, 85, false);
+    let log_bytes = write_chat(&sessions, &mut log, 64 << 10);
+    let opener = log.iter().rev().find(|r| r.kind == "user_message").cloned().unwrap();
+    let before = log.last().unwrap().seq;
+    let hub = deferred_hub(&sessions, 64 << 10);
+    let opens = |r: &EventRecord| r.msg.get("steer") != Some(&Value::Bool(true));
+    let read = |state: &str| {
+        let r0 = read_bytes();
+        let found = hub.newest_prompt_where("c", before, 16, &opens).unwrap();
+        let read = read_bytes() - r0;
+        assert_eq!(found.as_ref(), Some(&opener), "{state}");
+        if cfg!(target_os = "linux") {
+            // A turn is a twentieth of the log; 16 of them were four fifths of it.
+            assert!(read < log_bytes / 6, "{state}: the opener read {read} of {log_bytes} bytes");
+        }
+    };
+    std::fs::remove_dir_all(sessions.join("c").join(crate::store::KIND_INDEX_DIR)).unwrap();
+    read("no copies");
+    hub.store.scan_kinds("c", crate::store::INDEXED_KINDS, &mut |_| true).unwrap();
+    read("good copies");
+    // None of the newest `read` opens a turn: none, and the read stops there.
+    assert_eq!(hub.newest_prompt_where("c", before, 16, &|_| false).unwrap(), None);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A chat of `before` parent lines of `text`, then a subagent `sub-late` that starts and writes
+/// every 7th of `span` more lines. Its last seq.
+fn late_subagent_chat(sessions: &std::path::Path, before: usize, span: usize, text: &str) -> u64 {
+    let writer = LocalStore::new(sessions.to_path_buf(), 8 << 20).unwrap();
+    writer.save(&meta("c")).unwrap();
+    let mut seq = 0;
+    for _ in 0..before {
+        seq += 1;
+        writer.append("c", &update_of(seq, None, text)).unwrap();
+    }
+    for n in 0..span {
+        seq += 1;
+        writer.append("c", &update_of(seq, (n % 7 == 0).then_some("sub-late"), text)).unwrap();
+    }
+    seq
+}
+
+/// The pane's read of a subagent (webviews `readSubagentLog`): its newest page, then its pages
+/// forward from the log's start. The seqs it got.
+fn read_pane(hub: &Hub, last: u64) -> Vec<u64> {
+    let filter = transcript(true).of_subagent(Some("sub-late"));
+    let newest =
+        hub.events_page("c", 0, Some(last + 1), 10, Some(OPEN_BYTES), true, &filter).unwrap();
+    let mut seqs: Vec<u64> = newest.events.iter().map(|e| e.seq).collect();
+    if newest.has_more {
+        let newest_start = seqs[0];
+        let mut after = 0;
+        let mut older = Vec::new();
+        loop {
+            let page = hub
+                .events_page("c", after, None, OPEN_LIMIT, Some(OPEN_BYTES), false, &filter)
+                .unwrap();
+            older.extend(page.events.iter().map(|e| e.seq).filter(|s| *s < newest_start));
+            match page.events.last() {
+                Some(last) if page.has_more && last.seq < newest_start => after = last.seq,
+                _ => break,
+            }
+        }
+        older.extend(seqs);
+        seqs = older;
+    }
+    seqs
+}
+
+/// Once a read proved where a subagent's records start, its next read starts there: a subagent
+/// that began late in a long chat reads its own span, not the chat before it, and gets the same
+/// records (ask-4646da8b19).
+#[test]
+fn a_late_subagents_second_read_starts_at_its_first_record() {
+    let root = std::env::temp_dir().join(format!("acpmux-subagent-late-{}", uuid::Uuid::now_v7()));
+    let sessions = root.join("sessions");
+    let last = late_subagent_chat(&sessions, 3_000, 700, "parent line");
+    let hub = hub(Box::new(LocalStore::new(sessions.clone(), 8 << 20).unwrap()));
+    let read = |hub: &Hub| {
+        crate::store::FORWARD_READ_BYTES.with(|n| n.set(0));
+        let seqs = read_pane(hub, last);
+        (seqs, crate::store::FORWARD_READ_BYTES.with(std::cell::Cell::get))
+    };
+    let (first, first_bytes) = read(&hub);
+    let (again, again_bytes) = read(&hub);
+    assert_eq!(first.len(), 100);
+    assert_eq!(first[0], 3_001);
+    assert_eq!(again, first, "the bounded read gets the same records");
+    assert!(
+        again_bytes * 4 < first_bytes,
+        "the second read read {again_bytes} bytes, the first {first_bytes}"
+    );
+    // A log whose lines read differently (a fork's history, a cut) is read whole again.
+    hub.store.bump_log_stamp("c", 1).unwrap();
+    let (stamped, stamped_bytes) = read(&hub);
+    assert_eq!(stamped, first);
+    assert!(stamped_bytes >= first_bytes / 2, "a changed log read {stamped_bytes} bytes");
+    std::fs::remove_dir_all(&root).ok();
+}
+
+/// A subagent that started late in a long chat, read as the pane reads it: its first read (no
+/// start known: as every read was before `subagent_starts.rs`) and a read after it. Run with
+/// `cargo test -p acpmux --release --lib -- --ignored --nocapture late_subagent_read_perf`.
+#[test]
+#[ignore = "a measurement, not a check"]
+fn late_subagent_read_perf() {
+    let text = "x".repeat(900);
+    for before in [20_000usize, 100_000, 200_000] {
+        let root = std::env::temp_dir()
+            .join(format!("acpmux-subagent-late-perf-{}", uuid::Uuid::now_v7()));
+        let sessions = root.join("sessions");
+        let last = late_subagent_chat(&sessions, before, 2_100, &text);
+        let (mut cold, mut warm) = (Vec::new(), Vec::new());
+        for _ in 0..5 {
+            let hub = hub(Box::new(LocalStore::new(sessions.clone(), 8 << 20).unwrap()));
+            let started = std::time::Instant::now();
+            assert_eq!(read_pane(&hub, last).len(), 300);
+            cold.push(started.elapsed().as_secs_f64() * 1000.0);
+            let started = std::time::Instant::now();
+            assert_eq!(read_pane(&hub, last).len(), 300);
+            warm.push(started.elapsed().as_secs_f64() * 1000.0);
+        }
+        cold.sort_by(f64::total_cmp);
+        warm.sort_by(f64::total_cmp);
+        println!(
+            "late subagent after {before} parent lines: unknown start median {:.1} ms, known start median {:.1} ms",
+            cold[2], warm[2]
+        );
+        std::fs::remove_dir_all(&root).ok();
+    }
 }

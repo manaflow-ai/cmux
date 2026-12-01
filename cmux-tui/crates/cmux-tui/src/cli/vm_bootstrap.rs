@@ -112,8 +112,12 @@ pub(super) fn parse(tail: &[String], home: &str) -> Result<Headless, String> {
         }
     }
     if let Some(size) = size {
-        let (vcpus, memory) = cmux_cloud_handlers::args::create_size(&size)
-            .ok_or_else(|| format!("--size {size}: one of small, medium, large or xlarge"))?;
+        let (vcpus, memory) = cmux_cloud_handlers::args::create_size(&size).ok_or_else(|| {
+            format!("--size {size}: one of {}", cmux_cloud_handlers::args::size_words())
+        })?;
+        if let Some(note) = cmux_cloud_handlers::args::size_note(&size) {
+            eprintln!("cmux: {note}");
+        }
         create.extend([
             "--vcpus".into(),
             vcpus.to_string(),
@@ -377,10 +381,10 @@ pub(super) fn set_up(guest: &mut dyn Guest, setup: &Setup) -> (Value, bool) {
 }
 
 /// The VM API as a [`Guest`] for one VM, each call on `runtime`.
-struct ApiGuest<'a> {
-    runtime: &'a tokio::runtime::Runtime,
-    guest: cmux_vm::guest::Guest,
-    vm_id: String,
+pub(super) struct ApiGuest<'a> {
+    pub(super) runtime: &'a tokio::runtime::Runtime,
+    pub(super) guest: cmux_vm::guest::Guest,
+    pub(super) vm_id: String,
 }
 
 impl Guest for ApiGuest<'_> {
