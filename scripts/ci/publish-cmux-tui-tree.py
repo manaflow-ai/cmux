@@ -117,6 +117,9 @@ ZSTD_WIRE_NAMES = tuple(
     name
     for name in COMPANION_NAMES + ACPMUX_NAMES + RELEASE_NAMES
     if "-linux-" in name and not name.endswith(".md")
+    # acpmux's own `<name>.zst` (and patch-from) come from scripts/cas/acpmux_update_files.py later in the
+    # same publish (RFD 0166); the store is write-once, so writing it here too would refuse that one.
+    and not name.startswith("cmux-tui-acpmux-")
 )
 ZSTD_WIRE_LEVEL = 19
 ZSTD_WIRE_WINDOW_LOG = 27

@@ -522,7 +522,11 @@ def test_linux_binaries_get_a_wire_only_zst_sibling_outside_every_completion(tmp
     lines = [json.loads(line) for line in (tmp_path / "contents.jsonl").read_text().splitlines()]
     keys = [item["key"].rsplit("/", 1)[-1] for item in lines]
     by_key = {key: item["text"] for key, item in zip(keys, lines)}
-    linux = [name for name in digests if "-linux-" in name and not name.endswith(".md")]
+    linux = [name for name in digests if "-linux-" in name and not name.endswith(".md")
+             and not name.startswith("cmux-tui-acpmux-")]
+    # acpmux's `.zst` is acpmux_update_files.py's (write-once): never written here.
+    assert any(name.startswith("cmux-tui-acpmux-") for name in digests)
+    assert not [name for name in publisher.ZSTD_WIRE_NAMES if name.startswith("cmux-tui-acpmux-")]
     assert linux and set(linux) <= set(publisher.ZSTD_WIRE_NAMES)
     assert sorted(k[:-4] for k in keys if k.endswith(".zst")) == sorted(linux)
     for name in linux:
