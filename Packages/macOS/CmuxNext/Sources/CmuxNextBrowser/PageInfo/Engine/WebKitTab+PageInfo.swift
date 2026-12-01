@@ -85,9 +85,21 @@ extension WebKitTab: PageInfoProviding {
     /// Answers a permission request (camera and microphone, location,
     /// notifications) from the stored decisions, asking only when the site
     /// has none (`SitePermissionRequest`).
+    /// A camera or microphone the site may use also needs macOS's grant for cmux
+    /// (`BrowserSystemCaptureGate`): asked the first time, and the prompt bar says how to turn it
+    /// on when it is off.
     func decidePermission(_ kind: BrowserPermissionKind, origin: String, granted: @escaping @MainActor (Bool) -> Void) {
         pageInfoActivity.recordRequest(kind.siteKinds)
-        SitePermissionRequest(kind: kind, origin: origin, store: sitePermissions).decide(ask: enqueuePrompt) { granted($0 == .grant) }
+        SitePermissionRequest(kind: kind, origin: origin, store: sitePermissions).decide(ask: enqueuePrompt) { [weak self] outcome in
+            guard outcome == .grant, let self else { return granted(false) }
+            BrowserSystemCaptureGate.shared.prepareDevices(
+                for: kind, pending: { [weak self] in self?.pendingPrompts ?? [] },
+                notify: { [weak self] notice, answer in
+                    guard let self else { return answer(.cancel) }
+                    enqueuePrompt(notice, origin: origin, completion: answer)
+                }
+            ) { granted(true) }
+        }
     }
 
     /// JavaScript on or off for the document a navigation loads.

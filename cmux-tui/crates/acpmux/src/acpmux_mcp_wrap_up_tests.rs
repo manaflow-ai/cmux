@@ -43,7 +43,8 @@ fn a_long_recap_is_kept_whole_or_cut_at_a_sentence_and_said_so() {
     let longer = "This sentence is forty characters long. ".repeat(40);
     let result = call(&json!({"recap": longer}));
     assert_eq!(result["isError"], false, "{result}");
-    let recap = result["structuredContent"]["recap"].as_str().unwrap();
+    let drawn = box_of(&json!({"recap": longer})).unwrap();
+    let recap = drawn["recap"].as_str().unwrap();
     assert!(recap.ends_with("long.") && recap.chars().count() <= RECAP_CEILING, "{recap}");
     let text = result["content"][0]["text"].as_str().unwrap();
     let note = format!(
@@ -135,7 +136,11 @@ fn the_ask_rules_out_clicking_tabs_and_asking_again() {
 fn a_string_where_a_list_goes_is_read_as_a_list_and_said_so() {
     let one = call(&json!({"recap": "Done.", "learned": "Use pnpm, not npm."}));
     assert_eq!(one["isError"], false, "{one}");
-    assert_eq!(one["structuredContent"]["learned"], json!(["Use pnpm, not npm."]), "{one}");
+    assert_eq!(one["structuredContent"]["facts"], 1, "{one}");
+    assert_eq!(
+        shown(json!({"recap": "Done.", "learned": "Use pnpm, not npm."}))["learned"],
+        json!(["Use pnpm, not npm."])
+    );
     let text = one["content"][0]["text"].as_str().unwrap();
     assert!(text.contains("learned given as one string; read as a list of it"), "{text}");
     let lines = shown(json!({"recap": "Done.", "learned": "Use pnpm.\n\n  Rebase first.\n"}));
@@ -153,8 +158,8 @@ fn summary_and_other_aliases_are_taken_as_their_field_and_said_so() {
     let summary = "The scheduler grant works end to end. In smoke run 44913484985, both Mac jobs ran on cmux18 under per-run labels the scheduler granted.";
     let result = call(&json!({"summary": summary}));
     assert_eq!(result["isError"], false, "{result}");
-    assert_eq!(result["structuredContent"]["recap"], summary);
-    assert!(result["structuredContent"].get("trimmed").is_none());
+    assert_eq!(box_of(&json!({"summary": summary})).unwrap()["recap"], summary);
+    assert!(shown(json!({"summary": summary})).get("trimmed").is_none());
     let text = result["content"][0]["text"].as_str().unwrap();
     assert!(text.contains("summary taken as recap"), "{text}");
     assert_eq!(
@@ -166,6 +171,64 @@ fn summary_and_other_aliases_are_taken_as_their_field_and_said_so() {
     // The field itself wins over an alias sent beside it.
     assert_eq!(shown(json!({"recap": "Done.", "summary": "Other."}))["recap"], "Done.");
     assert!(check(&json!({"summary": "  "})).is_err());
+}
+
+/// RFD 0087 (cmuxterm-hq#22593), measured over 2,884 wrap_up calls: 91% of the answer's bytes
+/// were a copy of the call's own input. The answer says the box was drawn and with what in it,
+/// and carries not one word of the recap, ask, actions or facts back to the agent; `box_of`
+/// still builds the whole box for the one drawer that reads a result (`code_mode.rs`).
+#[test]
+fn the_answer_says_the_box_was_drawn_and_echoes_none_of_it() {
+    let recap = "Landed the echo cut. The suite is green; the row on hq#15832 is not posted yet.";
+    let ask = "Post the row now?";
+    let args = json!({
+        "recap": recap,
+        "ask": ask,
+        "actions": ["Yes, post it", "Not now"],
+        "learned": ["A wrap-up answer echoed its own input."],
+    });
+    let result = call(&args);
+    assert_eq!(result["isError"], false, "{result}");
+    assert_eq!(
+        result["structuredContent"],
+        json!({"drawn": true, "question": true, "answers": 2, "facts": 1})
+    );
+    let answer = result.to_string();
+    for echoed in [recap, ask, "Yes, post it", "A wrap-up answer echoed its own input."] {
+        assert!(!answer.contains(echoed), "echoed {echoed}: {answer}");
+    }
+    // The cut is in the structured answer — the part a session's context keeps — and its
+    // cost is now constant: a 4-field receipt that does not grow with the input. (The
+    // `content` sentence is the same fixed text either way, so for a very short call the
+    // whole answer can still outweigh the call; what used to scale with the input no longer
+    // does.)
+    let structured = result["structuredContent"].to_string();
+    assert!(structured.len() < 64, "{structured}");
+    let bigger = call(&json!({
+        "recap": format!("{recap} {}", recap.repeat(6)),
+        "ask": ask,
+        "actions": ["Yes, post it", "Not now"],
+        "learned": ["A wrap-up answer echoed its own input."],
+    }));
+    assert_eq!(
+        bigger["structuredContent"].to_string(),
+        structured,
+        "the receipt grew with the input"
+    );
+    assert!(result["content"][0]["text"].as_str().unwrap().contains("End your turn now"));
+    // Without an ask the answer says so, and a refusal still refuses.
+    let plain = call(&json!({"recap": "Done."}));
+    assert_eq!(
+        plain["structuredContent"],
+        json!({"drawn": true, "question": false, "answers": 0, "facts": 0})
+    );
+    assert_eq!(call(&json!({}))["isError"], true);
+    // The box itself is whole for `code_mode.rs`, aliases and trims applied.
+    assert_eq!(
+        box_of(&json!({"summary": " Done. ", "question": "Open?", "options": ["Yes"]})).unwrap(),
+        json!({"recap": "Done.", "ask": "Open?", "actions": ["Yes"]})
+    );
+    assert!(box_of(&json!({})).is_none());
 }
 
 #[test]
@@ -215,7 +278,7 @@ fn the_schema_says_what_a_typed_action_is() {
     assert_eq!(items[0]["type"], "string");
     assert_eq!(
         items[1]["properties"]["run"]["properties"]["customize"]["enum"],
-        json!(["try", "keep", "revert"])
+        json!(["try", "keep", "revert", "go"])
     );
     assert!(
         tool["inputSchema"]["properties"]["actions"]["description"]
@@ -225,11 +288,86 @@ fn the_schema_says_what_a_typed_action_is() {
     );
 }
 
+fn gated<R>(f: impl FnOnce() -> R) -> R {
+    let env = std::collections::HashMap::from([(ask_gate::SWITCH_ENV.to_owned(), "1".to_owned())]);
+    crate::tool_env::sync_scope(env, f)
+}
+
+/// Asks that hand the person a reversible decision, paraphrased from agent asks that drew a
+/// correction (2026-11-28/29).
+const OURS: &[&str] = &[
+    "Should I merge the fix now or wait for the nightly?",
+    "May we restart the gateway on the second host?",
+    "Should CI run the full suite on every push?",
+    "Want me to open the follow-up PR?",
+    "Which option do you prefer: the cached read or a fresh one?",
+    "OK to roll the beta to the new image?",
+    "Still yours to decide: keep the old route or drop it.",
+    "I can move the lane to the cloud machine if you'd rather.",
+    "Choices: ship it behind the flag, or hold until Monday",
+    "Merge #4512 now?",
+    "Approve the rerun on the failed job?",
+    "Should the key get a second holder?",
+];
+
+/// Asks only the person can answer: irreversible, money, outward, physical, or a fact.
+const THEIRS: &[&str] = &[
+    "Should I delete the 40 GB of old builds on the shared disk?",
+    "OK to erase the test phone and reinstall?",
+    "Should we buy the larger plan for the team?",
+    "Can you plug the Mac mini back in at the office?",
+    "Merge it? The migration can't be undone.",
+    "Should I post this publicly on the forum?",
+    "Which Apple ID is the test account on that phone?",
+    "Restart now? [irreversible] it drops the live call.",
+];
+
 #[test]
-fn the_call_answers_with_what_it_showed() {
-    let result = call(&json!({"recap": "Done.", "ask": "Open a PR?"}));
-    assert_eq!(result["isError"], false);
-    assert_eq!(result["structuredContent"]["ask"], "Open a PR?");
-    assert!(result["content"][0]["text"].as_str().unwrap().contains("End your turn now"));
-    assert_eq!(call(&json!({}))["isError"], true);
+fn the_gate_refuses_a_reversible_decision_and_keeps_the_persons_asks() {
+    assert!(ask_gate::compiles());
+    gated(|| {
+        for ask in OURS {
+            let err = check(&json!({"recap": "Done.", "ask": ask, "actions": ["Yes", "No"]}))
+                .expect_err(ask);
+            assert!(err.starts_with("ask refused: decide it yourself"), "{ask}: {err}");
+            assert_eq!(call(&json!({"recap": "Done.", "ask": ask}))["isError"], true, "{ask}");
+            assert!(box_of(&json!({"recap": "Done.", "ask": ask})).is_none(), "{ask}");
+        }
+        for ask in THEIRS {
+            assert_eq!(shown(json!({"recap": "Done.", "ask": ask}))["ask"], *ask, "{ask}");
+        }
+        // No ask: nothing to gate.
+        assert_eq!(shown(json!({"recap": "Done."}))["ask"], Value::Null);
+    });
+}
+
+#[test]
+fn the_gate_is_off_unless_its_switch_is_on() {
+    // Not on() itself: a fleet host's settings file may turn it on (agents.wrapUpAskGate.enabled).
+    assert!(!ask_gate::on_in(None, None));
+    let off = std::collections::HashMap::from([(ask_gate::SWITCH_ENV.to_owned(), "0".to_owned())]);
+    crate::tool_env::sync_scope(off, || {
+        assert!(!ask_gate::on());
+        for ask in OURS {
+            assert_eq!(shown(json!({"recap": "Done.", "ask": ask}))["ask"], *ask, "{ask}");
+        }
+    });
+}
+
+#[test]
+fn the_gate_turns_on_from_the_settings_file_and_the_env_wins() {
+    let on = json!({"agents": {"wrapUpAskGate": {"enabled": true}}});
+    let flat = json!({"agents.wrapUpAskGate.enabled": true});
+    let off = json!({"agents": {"wrapUpAskGate": {"enabled": false}}});
+    assert!(ask_gate::on_in(Some(&on), None));
+    assert!(ask_gate::on_in(Some(&flat), None), "a flat key counts too");
+    assert!(!ask_gate::on_in(Some(&off), None));
+    assert!(!ask_gate::on_in(None, None), "off with neither");
+    assert!(!ask_gate::on_in(Some(&json!({})), None));
+    assert!(!ask_gate::on_in(Some(&on), Some("0")), "the env's off wins over the setting");
+    assert!(ask_gate::on_in(Some(&off), Some("1")), "the env's on wins over the setting");
+    assert!(
+        ask_gate::on_in(Some(&on), Some("maybe")),
+        "an env that is neither falls to the setting"
+    );
 }

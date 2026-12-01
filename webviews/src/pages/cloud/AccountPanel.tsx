@@ -8,6 +8,8 @@
 // This month (`cloud.usage.current`): the total and each meter with the billing owner's dollars, when it was
 // counted, uncounted spans, the card on file ("Add payment method" runs the checkout; "Change" opens billing),
 // and "Test mode" while payments run in test mode. A server that does not serve it shows nothing.
+// Its `plan` (the plan's machine minutes: used, left, released so far, past the plan and what that costs) shows
+// under the head behind the spend-limit switch (pool.ts), unless the pool panel already shows the pool.
 import { useState } from "react";
 import type { Strings } from "../shared/i18n";
 import { Switch } from "../../ui/Switch";
@@ -16,8 +18,20 @@ import { poolOf, spendLimitEnabled } from "./pool";
 import { PoolPanel } from "./PoolPanel";
 import { AccountOps, CloudOps, type CloudRetention, type RetentionOverrides } from "./ops";
 import { RETENTION_FIELDS, retentionLimit, type RetentionField } from "./retention";
-import { clockTime, usd } from "./spendCap";
-import { cardBrand, hasGaps, meterAmount, monthTotal, quantity, ratePrice, testMode, type UsageMeter } from "./usage";
+import { clockTime, day, usd } from "./spendCap";
+import {
+  cardBrand,
+  hasGaps,
+  meterAmount,
+  minutes,
+  monthTotal,
+  quantity,
+  ratePrice,
+  testMode,
+  usageAllowance,
+  type UsageAllowance,
+  type UsageMeter,
+} from "./usage";
 import type { CloudState, CloudStore } from "./store";
 import { format, L } from "./strings";
 import { intl } from "../../ui/intl";
@@ -46,6 +60,7 @@ function finite(value: number | string | null | undefined): number | undefined {
 /** The failed-payment line with Manage Billing (the app's `billing.openPortal`). */
 function PaymentPastDue({ store, t }: { store: CloudStore; t: (key: string) => string }) {
   return (
+    // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a live notice with a button, not a computed output.
     <div className="cloud-past-due" role="status">
       <span className="cloud-past-due-text">{t(L.planPastDue)}</span>
       <button type="button" className="cloud-button cloud-manage-billing" onClick={() => void store.manageBilling()}>
@@ -62,7 +77,47 @@ const METERS: { meter: UsageMeter; label: string; unit: string; rate: string }[]
 ];
 
 /** This month's usage and its cost, and the payment method on file. */
-function MonthUsage({ store, state, strings }: { store: CloudStore; state: CloudState; strings: Strings }) {
+/** The plan's machine minutes this month, as the server counted them (`cloud.usage.current` `plan`). */
+function Allowance({ allowance, strings }: { allowance: UsageAllowance; strings: Strings }) {
+  const { t, language } = strings;
+  const m = (value: number) => minutes(value, language);
+  const { included, used, remaining, released, nextReleaseAt, endsAt, overageMinutes, overageUsd } = allowance;
+  return (
+    <div className="cloud-month-allowance">
+      <UsageRow
+        label={t(L.allowance)}
+        used={used}
+        limit={included}
+        text={format(t(L.allowanceUsed), { used: m(used), included: m(included), left: m(remaining) })}
+      />
+      {released < included && nextReleaseAt !== null && (
+        <p className="cloud-muted cloud-month-released">
+          {format(t(L.allowanceReleased), { released: m(released), date: day(nextReleaseAt, language) })}
+        </p>
+      )}
+      {allowance.kind === "pass" && endsAt !== null && (
+        <p className="cloud-muted cloud-month-ends">{format(t(L.allowanceEnds), { date: day(endsAt, language) })}</p>
+      )}
+      {overageMinutes > 0 && (
+        <p className="cloud-month-overage">
+          {format(t(L.allowanceOverage), { minutes: m(overageMinutes), price: usd(overageUsd, language) })}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function MonthUsage({
+  store,
+  state,
+  strings,
+  showAllowance,
+}: {
+  store: CloudStore;
+  state: CloudState;
+  strings: Strings;
+  showAllowance: boolean;
+}) {
   const { t, language } = strings;
   const { usage } = state;
   if (state.unavailable.includes(CloudOps.usageCurrent)) return null;
@@ -89,6 +144,7 @@ function MonthUsage({ store, state, strings }: { store: CloudStore; state: Cloud
       </section>
     );
   }
+  const allowance = showAllowance ? usageAllowance(usage) : undefined;
   const brand = cardBrand(usage.payment_method.brand);
   const digits = usage.payment_method.last4 ?? undefined;
   return (
@@ -98,6 +154,7 @@ function MonthUsage({ store, state, strings }: { store: CloudStore; state: Cloud
         {testMode(usage) && <span className="cloud-month-test">{t(L.usageTestMode)}</span>}
         <span className="cloud-month-total">{usd(monthTotal(usage), language)}</span>
       </div>
+      {allowance && <Allowance allowance={allowance} strings={strings} />}
       <dl className="cloud-month-lines">
         {METERS.map(({ meter, label, unit, rate: rateLabel }) => {
           const { amount, usd: dollars, rate } = meterAmount(usage, meter);
@@ -243,7 +300,7 @@ export function AccountPanel({ store, state, strings }: { store: CloudStore; sta
               />
             )}
           </div>
-          <MonthUsage store={store} state={state} strings={strings} />
+          <MonthUsage store={store} state={state} strings={strings} showAllowance={spendLimitEnabled() && !pool} />
           {pool && <PoolPanel store={store} state={state} pool={pool} strings={strings} />}
           {plan.retention && !unavailable.includes(CloudOps.retentionSet) && (
             <CleanupSettings store={store} state={state} retention={plan.retention} strings={strings} />

@@ -9,6 +9,79 @@ fn ended(script: &str) -> std::process::ExitStatus {
         .unwrap()
 }
 
+#[test]
+fn a_keepalive_launchd_job_exits_after_readiness_without_starting_a_successor() {
+    let label = "com.cmux.acpmux.daemon.077f602dcb3c3936";
+    for domain in ["system", "gui/501"] {
+        let restart = launchd_restart_plan(label, 501, 420, |job| {
+            (job == format!("{domain}/{label}"))
+                .then(|| "state = running\npid = 420\nproperties = keepalive | runatload\n".into())
+        });
+        assert_eq!(restart, ServiceRestart::ExitForLaunchd);
+        // Only --version succeeds; any attempt to invoke this program as a daemon fails.
+        let dir = tempfile::tempdir().unwrap();
+        let installed = dir.path().join("acpmux");
+        std::fs::write(&installed, "#!/bin/sh\n[ \"$1\" = --version ]\n").unwrap();
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&installed, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut steps = ExeSwap { installed, args: Vec::new(), restart };
+        assert!(matches!(
+            cmux_supervise_core::make_before_break(&mut steps, READY_WITHIN),
+            Swapped::New
+        ));
+    }
+}
+
+#[test]
+fn a_one_shot_aqua_job_needs_its_manager_to_restart_it() {
+    let label = "com.cmux.acpmux.daemon.077f602dcb3c3936";
+    let plan = launchd_restart_plan(label, 501, 420, |job| {
+        (job == format!("gui/501/{label}"))
+            .then(|| "\tpid = 420\n\t\tproperties = keepalive\n\tproperties = runatload\n".into())
+    });
+    assert_eq!(
+        plan,
+        ServiceRestart::Command(vec![
+            "launchctl".into(),
+            "kickstart".into(),
+            "-k".into(),
+            format!("gui/501/{label}")
+        ])
+    );
+}
+
+#[test]
+fn only_acpmux_launchd_labels_are_supervised() {
+    assert!(is_acpmux_launchd_label("com.acpmux.daemon"));
+    assert!(is_acpmux_launchd_label("com.cmux.acpmux.daemon.077f602dcb3c3936"));
+    assert!(!is_acpmux_launchd_label("0"));
+    assert!(!is_acpmux_launchd_label("application.com.cmux.cmux"));
+}
+
+#[test]
+fn a_launchagent_with_unusable_gui_output_uses_its_stable_label() {
+    let label = "com.acpmux.daemon";
+    let command = launchd_restart_plan(label, 501, 420, |_| None);
+    assert_eq!(
+        command,
+        ServiceRestart::Command(vec![
+            "launchctl".into(),
+            "kickstart".into(),
+            "-k".into(),
+            format!("gui/501/{label}"),
+        ])
+    );
+}
+
+#[test]
+fn a_launchd_job_with_no_matching_pid_is_not_restarted_as_a_takeover() {
+    let label = "com.cmux.acpmux.daemon.077f602dcb3c3936";
+    let plan =
+        launchd_restart_plan(label, 501, 420, |_| Some("state = running\npid = 419\n".into()));
+    assert_eq!(plan, ServiceRestart::SupervisedButUnresolved { label: label.into(), pid: 420 });
+    assert!(!matches!(plan, ServiceRestart::Unmanaged | ServiceRestart::Command(_)));
+}
+
 /// The restart child killed by the stop it issued (signal 15) handed over; one that exited
 /// non-zero or died of another signal did not.
 #[test]
@@ -65,9 +138,120 @@ fn the_successor_gets_this_daemons_flags_but_not_its_fds() {
         "--memory",
         "--person-key-fd=4",
         "--take-over",
+        "--handoff-unix-fd",
+        "8",
+        "--handoff-count=2",
         "--dev",
     ]
     .map(String::from)
     .to_vec();
     assert_eq!(handover_args(&args), ["acp", "daemon", "run", "--take-over", "--memory", "--dev"]);
+}
+
+/// The swap names its caller from the record the updater left (`update_caller.rs`), in its log
+/// words and in the host's restart ledger file; with none (an older updater), "caller unknown".
+#[test]
+fn the_swap_names_who_asked_in_its_line_and_ledger_row_or_caller_unknown() {
+    let home = tempfile::tempdir().unwrap();
+    let installed = Path::new("/home/u/.local/bin/acpmux");
+    let now = std::time::SystemTime::now();
+    let older = caller_of_swap(
+        home.path(),
+        &home.path().join(".acpmux"),
+        "the installed path was replaced",
+        installed,
+        now,
+    );
+    assert_eq!(older, "caller unknown");
+
+    let asker = crate::update_caller::UpdateCaller {
+        host: "host-a".into(),
+        tool: "host update".into(),
+        session: None,
+        from: Some("b1".into()),
+        to: Some("b2".into()),
+    };
+    let stamp = cmux_process::Command::new("sh")
+        .args(["-c", &asker.stamp_script()])
+        .env("HOME", home.path())
+        .status()
+        .unwrap();
+    assert!(stamp.success());
+    let asked = caller_of_swap(
+        home.path(),
+        &home.path().join(".acpmux"),
+        "the installed path was replaced",
+        installed,
+        now,
+    );
+    assert_eq!(asked, "asked by host-a host update, from b1 to b2");
+
+    let ledger = std::fs::read_to_string(crate::update_caller::ledger_path(home.path())).unwrap();
+    let rows: Vec<serde_json::Value> =
+        ledger.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    assert_eq!(rows.len(), 2, "{ledger}");
+    assert_eq!(rows[0]["who"], "caller unknown");
+    assert_eq!(rows[1]["who"], "host-a host update");
+    assert_eq!(rows[1]["step"], "exe swap");
+    let why = rows[1]["why"].as_str().unwrap();
+    assert!(why.contains("/home/u/.local/bin/acpmux") && why.ends_with("from b1 to b2"), "{why}");
+}
+
+/// The update watch holds a swap while chat starts are in flight, and swaps at the bound.
+#[tokio::test(start_paused = true)]
+async fn a_swap_holds_for_chat_starts_up_to_its_bound() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let none = AtomicUsize::new(0);
+    assert!(hold_for_starts(&none, START_HOLD).await, "no start in flight held the swap");
+
+    let starts = std::sync::Arc::new(AtomicUsize::new(1));
+    let ends = starts.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        ends.fetch_sub(1, Ordering::Relaxed);
+    });
+    let began = tokio::time::Instant::now();
+    assert!(hold_for_starts(&starts, START_HOLD).await, "the start ended but the hold did not");
+    assert!(began.elapsed() < Duration::from_secs(6));
+
+    let stuck = AtomicUsize::new(1);
+    let began = tokio::time::Instant::now();
+    assert!(!hold_for_starts(&stuck, START_HOLD).await, "a stuck start held the swap forever");
+    assert!(began.elapsed() >= START_HOLD && began.elapsed() < START_HOLD + Duration::from_secs(1));
+}
+
+#[test]
+fn a_start_guard_counts_while_it_lives() {
+    let before = STARTS.load(std::sync::atomic::Ordering::Relaxed);
+    let guard = start_in_flight();
+    assert!(STARTS.load(std::sync::atomic::Ordering::Relaxed) >= 1);
+    drop(guard);
+    let _ = before;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_swap_holds_for_a_calm_host_up_to_its_bound() {
+    let look = Duration::from_secs(5);
+    assert!(hold_for_calm(|| false, LOAD_HOLD, look).await, "a calm host held the swap");
+
+    let mut looks = 0;
+    let began = tokio::time::Instant::now();
+    let calm = hold_for_calm(
+        || {
+            looks += 1;
+            looks < 4
+        },
+        LOAD_HOLD,
+        look,
+    )
+    .await;
+    assert!(calm, "the load fell but the hold did not end");
+    assert_eq!(began.elapsed(), look * 3);
+
+    let began = tokio::time::Instant::now();
+    assert!(
+        !hold_for_calm(|| true, LOAD_HOLD, look).await,
+        "a host that never calms held it forever"
+    );
+    assert!(began.elapsed() >= LOAD_HOLD && began.elapsed() < LOAD_HOLD + look);
 }

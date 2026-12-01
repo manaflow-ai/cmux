@@ -6,9 +6,9 @@ use super::*;
 fn resource_clients_use_opaque_ids_and_preserve_exact_nullable_metadata() {
     let mux = test_mux();
     let (first_writer, first_outbound) = captured_writer();
-    let first = mux.control_clients.register(ClientTransport::Unix, first_writer.clone());
+    let first = mux.control_clients().register(ClientTransport::Unix, first_writer.clone());
     let (second_writer, second_outbound) = captured_writer();
-    let second = mux.control_clients.register(ClientTransport::WebSocket, second_writer.clone());
+    let second = mux.control_clients().register(ClientTransport::WebSocket, second_writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
 
@@ -285,7 +285,7 @@ fn terminal_resource_attach_acknowledges_before_styled_snapshot_and_cancels() {
         snapshot["terminals"][0]["id"].as_str().expect("created terminal id").to_string();
 
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     let stream_id = "stream_00000000000000000000000000000021";
@@ -368,7 +368,7 @@ fn sidebar_resource_attach_acknowledges_before_styled_snapshot_and_cancels() {
         cwd: None,
     }));
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     let ensure = resource_request(
@@ -460,7 +460,7 @@ fn session_event_stream_replays_covered_cursor_and_rejects_ahead_cursor() {
     assert_eq!(created["result"]["revision"], "1");
 
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     let stream_id = "stream_00000000000000000000000000000002";
@@ -508,7 +508,7 @@ fn session_event_stream_replays_covered_cursor_and_rejects_ahead_cursor() {
 fn generation_mismatch_resets_one_stream_without_interrupting_another() {
     let mux = test_mux();
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     let first_id = "stream_00000000000000000000000000000004";
@@ -791,7 +791,7 @@ fn read_only_terminal_attach_never_drives_terminal_size() {
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     let attach = |name: &str, stream: &str, extra: Value| {
         let (writer, outbound) = captured_writer();
-        let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+        let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
         let mut params = json!({
             "machine":"current","session":"current","terminal":terminal_id,"stream_id":stream,
         });

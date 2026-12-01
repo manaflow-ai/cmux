@@ -505,10 +505,11 @@ fn hold_seam(session_id: &str) {
     let _ = std::fs::remove_file(release);
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "meta_save_tests.rs"]
 mod tests;
 
-#[cfg(test)]
+// Times CPU with getrusage, which windows-gnu libc lacks.
+#[cfg(all(test, acpmux_tests_hub, unix))]
 #[path = "meta_save_bench.rs"]
 mod bench;

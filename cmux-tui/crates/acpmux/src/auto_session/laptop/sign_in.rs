@@ -23,8 +23,14 @@ const MINT_TIMEOUT: Duration = Duration::from_secs(35);
 /// A token is asked for again this long before it expires.
 const REFRESH_EARLY: Duration = Duration::from_secs(60);
 
-/// How long a refusal is kept before the app is asked again.
+/// How long a refusal is kept before the app is asked again: an app that did not answer.
 const REFUSED_FOR: Duration = Duration::from_secs(20);
+
+/// How long a quick "not signed in" is kept. The app answers it at once, and right after it
+/// starts it is often still trading its stored sign-in for a token: 20 s held a refusal past
+/// the sign-in (chat-move readback passes 4 and 5, runs 46320921323 and 46331554035, whose
+/// first move came within a second of the copy's token).
+const SIGNED_OUT_FOR: Duration = Duration::from_secs(2);
 
 /// The most the CLI's answer may be.
 const MAX_ANSWER: usize = 64 << 10;
@@ -132,9 +138,10 @@ async fn mint(cmux: &OsString, dev_build: bool) -> Held {
     match tokio::time::timeout(MINT_TIMEOUT, run).await {
         Err(_) => refused("the cmux app did not answer the sign-in request"),
         Ok(Err(_)) => refused("the cmux app is not reachable to sign the request"),
-        Ok(Ok(output)) if !output.status.success() || output.stdout.len() > MAX_ANSWER => {
-            refused("cmux is not signed in")
-        }
+        Ok(Ok(output)) if !output.status.success() || output.stdout.len() > MAX_ANSWER => Held {
+            answer: Err("cmux is not signed in".to_owned()),
+            until: Instant::now() + SIGNED_OUT_FOR,
+        },
         Ok(Ok(output)) => parse(&output.stdout, Instant::now(), dev_build),
     }
 }
@@ -172,46 +179,6 @@ impl OwnerSignIn for AppSignIn {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_token_goes_only_to_the_api_that_issued_it() {
-        let now = Instant::now();
-        let issuer = Backend::Production.owner_api();
-        let good = format!(
-            r#"{{"access_token":"tok","expires_in":600,"api_origin":"{issuer}/","team":"t1"}}"#
-        );
-        let held = parse(good.as_bytes(), now, false);
-        let signed_in = held.answer.unwrap();
-        assert_eq!(signed_in.api, issuer);
-        assert_eq!(signed_in.team.as_deref(), Some("t1"));
-        assert_eq!(held.until, now + Duration::from_secs(540));
-
-        let elsewhere = r#"{"access_token":"tok","api_origin":"https://example.com"}"#;
-        assert!(parse(elsewhere.as_bytes(), now, true).answer.is_err());
-        // A pull request's preview of the API is cmux's own; a look-alike host is not.
-        let preview = "https://cmux-api-preview-42.debussy.workers.dev";
-        let at_preview = format!(r#"{{"access_token":"tok","api_origin":"{preview}/"}}"#);
-        assert_eq!(parse(at_preview.as_bytes(), now, false).answer.unwrap().api, preview);
-        for other in [
-            "https://cmux-api-preview-42.debussy.workers.dev.example.com",
-            "https://cmux-api-preview-x.debussy.workers.dev",
-            "http://127.0.0.1:8787",
-            "preview-42",
-            "dev",
-        ] {
-            let json = format!(r#"{{"access_token":"tok","api_origin":"{other}"}}"#);
-            assert!(parse(json.as_bytes(), now, true).answer.is_err(), "{other}");
-        }
-        // A tag's own stack on the dev VM: a DEV build's daemon only.
-        let stack = "https://cmux-dev-backend-1.tail137216.ts.net:4321";
-        let at_stack = format!(r#"{{"access_token":"tok","api_origin":"{stack}/"}}"#);
-        assert_eq!(parse(at_stack.as_bytes(), now, true).answer.unwrap().api, stack);
-        assert!(parse(at_stack.as_bytes(), now, false).answer.is_err());
-        let none = r#"{"access_token":"","api_origin":"x"}"#;
-        assert!(parse(none.as_bytes(), now, false).answer.is_err());
-        assert!(parse(b"not json", now, false).answer.is_err());
-    }
-}
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "sign_in_tests.rs"]
+mod tests;

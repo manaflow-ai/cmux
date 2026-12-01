@@ -111,7 +111,7 @@ async fn a_stable_link_that_restarts_starts_its_backoff_over() {
 /// daemon that updates does.
 async fn answer(stream: tokio::net::TcpStream, mut restart: tokio::sync::watch::Receiver<u32>) {
     use tokio_tungstenite::tungstenite::protocol::{CloseFrame, frame::coding::CloseCode};
-    let Ok(mut ws) = tokio_tungstenite::accept_async(stream).await else { return };
+    let Ok(mut ws) = crate::server::accept_ws(stream).await else { return };
     restart.borrow_and_update();
     loop {
         let frame = tokio::select! {
@@ -309,7 +309,7 @@ async fn answer_pages(
     mut restart: tokio::sync::watch::Receiver<u32>,
     pages: mpsc::UnboundedSender<(usize, usize)>,
 ) {
-    let Ok(mut ws) = tokio_tungstenite::accept_async(stream).await else { return };
+    let Ok(mut ws) = crate::server::accept_ws(stream).await else { return };
     restart.borrow_and_update();
     let gap = if conn == 0 { Duration::ZERO } else { PAGE_GAP };
     loop {
@@ -349,6 +349,10 @@ async fn answer_pages(
     }
     let close = CloseFrame { code: CloseCode::Restart, reason: "update".into() };
     let _ = ws.send(Frame::Close(Some(close))).await;
+    // Reads on until the link answers the close, as a daemon's WebSocket does: a socket dropped
+    // with the link's ping (every 500 ms since #54786) still unread is reset, and the link sees
+    // "Connection reset by peer" instead of the restart.
+    while let Ok(Some(Ok(_))) = tokio::time::timeout(Duration::from_secs(5), ws.next()).await {}
 }
 
 /// A far daemon on a loopback port whose watch list comes in pages ([`answer_pages`]), slowly

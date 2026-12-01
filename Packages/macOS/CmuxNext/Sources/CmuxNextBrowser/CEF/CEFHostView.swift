@@ -51,6 +51,8 @@ final class CEFHostView: NSView {
     let fileDrag = CEFFileDragRelay()
     /// Layer hosting (fork API 26) of the page window over this view (`CEFLayerHosting`).
     let layerHosting = CEFLayerHosting()
+    /// At most one geometry post a display frame while the page is detached for a drag (``postGeometryChange()``).
+    private(set) lazy var postCoalescer = CEFGeometryPostCoalescer(view: self)
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -58,6 +60,8 @@ final class CEFHostView: NSView {
         updateBackground()
         fileDrag.view = self
         layerHosting.view = self
+        // An owed post goes before the page window attaches again: the landing places it at the final geometry.
+        layerHosting.willAttach = { [weak self] in self?.postCoalescer.flush() }
         #if DEBUG || CMUX_BENCH_HOOKS
         Self.registerMotionSampler()
         #endif
@@ -289,6 +293,7 @@ final class CEFHostView: NSView {
         // keeps the pane views' notices for its end (`FrameNoticeHold`): a move they did not post reaches the fork
         // here, once (the window's page update in the same frame then finds the fork's read current).
         enclosingFrameNoticeReaders?.add(self) { [weak self] in self?.pagesNeedUpdate(force: false) }
+        postCoalescer.flush()
         if let windowObserver { NotificationCenter.default.removeObserver(windowObserver) }
         windowObserver = nil
         cardClipArea?.chromeClipReaders.remove(self)
@@ -329,6 +334,15 @@ final class CEFHostView: NSView {
     func pagesNeedUpdate(force: Bool, geometryOnly: Bool = false) { // perf-hot: 0.05ms cef-geometry (every page, every motion frame)
         // A page parked away comes back when its view does (`CEFLayerHosting.isParkedAway`): its geometry no fork reads.
         if layerHosting.isParkedAway { layerHosting.placementChanged() }
+        // A page the fork last read hidden that is still hidden has nothing new, whatever moved: a hidden workspace's
+        // pages stay in the window (`WindowRootView.withdraw`) and hear every motion frame of the shown one. Without
+        // this each built its whole key per frame, so a 9-pane divider drag cost O(pages of every workspace)
+        // (instant-splits: s9-browser-w30 divider_drag 1520 ms against 820 ms at w1). Shown again, the key it last
+        // read (hidden) differs and it works out its geometry in full.
+        if !force, readPlacement?.hidden == true, readGeometry?.hidden == true, isHiddenOrHasHiddenAncestor {
+            Self.trackerStats.geometrySkips += 1
+            return
+        }
         let key = PlacementKey(of: self)
         if geometryOnly, !force, readGeometry != nil, key == readPlacement {
             Self.trackerStats.geometrySkips += 1
@@ -361,6 +375,7 @@ final class CEFHostView: NSView {
         var windowOcclusion: [CGRect]
 
         init(of view: CEFHostView) {
+            CEFHostView.trackerStats.placementKeys += 1
             let window = view.window
             let inWindow = view.convert(view.bounds, to: nil)
             self.inWindow = inWindow
@@ -377,24 +392,9 @@ final class CEFHostView: NSView {
     }
 
     /// The ``PlacementKey`` of the geometry the fork last read (or was told); nil when unknown.
-    private var readPlacement: PlacementKey?
+    var readPlacement: PlacementKey?
 
-    /// Tells the tracker about moves AppKit does not report (layer
-    /// transforms, manual frame animation in an ancestor).
-    func postGeometryChange() { // perf-hot: 0.2ms cef-geometry (each post makes the fork re-place one page window)
-        // A drag's first move of this page detaches its window before the fork re-places it (``pageWillMoveInMotion()``).
-        (superview as? CEFTabContentView)?.pageWillMoveInMotion()
-        // Before the fork's update: a view now wholly outside its window detaches its page, so the fork never orders
-        // a page window in 100,000 points off the window (a window share of it then gets no frame).
-        layerHosting.placementChanged()
-        invalidateOcclusionMemo()
-        // Something the key does not see may have changed (an own occlusion, a direct post): the next frame builds in full.
-        readPlacement = nil
-        Self.trackerStats.geometryPosts += 1
-        NotificationCenter.default.post(name: CEFHostView.geometryDidChange, object: self)
-    }
-
-    private func invalidateOcclusionMemo() {
+    func invalidateOcclusionMemo() {
         occlusionMemo = nil
     }
 
@@ -437,10 +437,16 @@ final class CEFTabContentView: NSView, PaneMotionSettling, PaneResizeGestureFoll
     /// A divider drag began and this container's page has not moved in it yet: its window detaches at its first move
     /// (``pageWillMoveInMotion()``), so a page whose pane the drag never moves is never detached and attached again.
     var paneMotionAwaitsMove = false
+    /// The page's rect in its window at the drag's press: a geometry post detaches the page only once it differs.
+    var paneMotionStartRect: CGRect?
     /// A split's, close's or zoom's spring found the page holding the keys: its window stays a page window through the
     /// motion, and the page waits at the size it rests at instead of laying out at every frame's size
     /// (``CEFTabContentView/paneMotionWillRest(sizeChange:)``). True from the spring's start to its landing or first retarget.
     var pageRestHold = false
+    /// The sidebar's slide (``ContentAreaMotionHosting``) found this page at rest, with `DesignSettings.sideSlidePageHold`
+    /// on: the page keeps the size it had when the slide began and lays out once at the landing
+    /// (``holdPageForContentAreaMotion()``, ``paneMotionDidSettle()``). True from the slide's first layout to its landing.
+    var pageSlideHold = false
     /// The size the page took ahead of its pane's next layout commit, on an engine with no resize fence
     /// (`CEFTabContentView+PaneCommit`); nil otherwise. The page holds it (``heldPageSize``) until this view takes a
     /// new size (the commit showed), the change goes, or its wait lets it go.
@@ -554,6 +560,7 @@ final class CEFTabContentView: NSView, PaneMotionSettling, PaneResizeGestureFoll
         refreshSyncedDrag()
         // DevTools docked, a side panel or a device fit came up mid-drag: they lay out as before.
         if heldPageSize != nil, !pageCanHold { dropHold() }
+        holdPageForContentAreaMotion()
         let frames = tab?.devToolsController.frames(in: bounds)
             ?? CEFDevToolsLayout.Frames(page: bounds, devTools: .zero, line: .zero, grab: .zero)
         let devToolsHost = tab?.devToolsController.views?.host
@@ -612,6 +619,7 @@ final class CEFTabContentView: NSView, PaneMotionSettling, PaneResizeGestureFoll
     /// The pane's layout spring landed (a split's new pane grown in, a close, a zoom): the page's spring motion ends
     /// (``endPaneSpring()``) and the shown page is placed and clipped at the landed frame (`CEFPaneHost.paneMotionSettled`).
     func paneMotionDidSettle() {
+        endSlideHold()
         endPaneSpring()
         guard let tab, tab.host.hostView.superview === self else { return }
         tab.host.paneMotionSettled(tab)
@@ -644,8 +652,30 @@ final class CEFTabContentView: NSView, PaneMotionSettling, PaneResizeGestureFoll
         endRestHold()
         // The detach waits for this page's first move in the drag (``pageWillMoveInMotion()``): with 9 panes a drag
         // moves 2 to 6, and the press detached all 9 page windows and the landing attached all 9 again.
-        if motionHosting == nil { paneMotionAwaitsMove = true }
+        if motionHosting == nil {
+            paneMotionAwaitsMove = true
+            paneMotionStartRect = tab?.host.hostView.convert(tab?.host.hostView.bounds ?? .zero, to: nil)
+        }
         beginPageSync(.drag)
+    }
+
+    /// The sidebar slides (its window's ``ContentAreaMotionHosting``), and every frame of it resizes this pane: with
+    /// `DesignSettings.sideSlidePageHold` on, a page in no motion of its own keeps the size it has now, top-left on its
+    /// pane and clipped, as a drag hold does, so Chromium lays out once at the landing and not in each slide frame (a
+    /// page window resize and a relayout each: nightly c6ff12463 s9-browser-w30 side_open 739 ms, 42 resizes of 9
+    /// pages). A page already holding, syncing or in a spring's rest hold is left as it is.
+    func holdPageForContentAreaMotion() {
+        guard DesignSettings.shared.sideSlidePageHold, !pageSlideHold, heldPageSize == nil, pageSyncReasons.isEmpty,
+              (window as? any ContentAreaMotionHosting)?.isContentAreaInMotion == true, startPageHold() else { return }
+        pageSlideHold = true
+    }
+
+    /// The slide landed (``paneMotionDidSettle()``): the page lays out once at its pane's final page area.
+    func endSlideHold() {
+        guard pageSlideHold else { return }
+        pageSlideHold = false
+        dropHold()
+        layoutContent()
     }
 
     /// The page keeps the size it has now; false when it cannot (not a plain page here, no size, out of a window).
@@ -694,6 +724,7 @@ final class CEFTabContentView: NSView, PaneMotionSettling, PaneResizeGestureFoll
         if !keepingKeyHold { pageMotionHold = nil }
         // A hide or reparent drops a spring's rest hold too: the page's next spring decides afresh.
         pageRestHold = false
+        pageSlideHold = false
         guard heldPageSize != nil else { return }
         heldPageSize = nil
         layer?.masksToBounds = false

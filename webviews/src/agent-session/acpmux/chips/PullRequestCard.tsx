@@ -10,11 +10,14 @@
 // Nothing here calls GitHub. The host answers from its own cache and reads gh in the background
 // (pullRequestStore.ts, AgentReplyPullRequests); when its answer is not fresh the card prints how
 // old it is instead of an error.
-import { useState, type CSSProperties, type ReactNode } from "react";
+import { useState, type CSSProperties, type ReactNode, useEffect, useRef } from "react";
 import { FILE_KINDS, kindTotals, type FileKind } from "../../../fileKinds";
 import { usePaneLanguage, useT, type PaneLanguage, type StringKey, type Translate } from "../i18n";
 import { Icon } from "../icons/Icon";
-import { CopyButton } from "../conversation/CopyButton";
+import { Button } from "../../../ui/Button";
+import { copyTextResult } from "../conversation/clipboard";
+import { COPIED_MS } from "../conversation/copyButtonModel";
+import { Check, Copy } from "../conversation/icons";
 import { relativeTime } from "../conversation/relativeTime";
 import { usePullRequestAnswer, type LinkedPullRequest } from "./pullRequestStore";
 import { githubItemRef } from "./pullRequestCardModel";
@@ -101,7 +104,7 @@ export function PullRequestCardBody({
     status: live && (!!read?.checks || read?.mergeable === "conflicting"),
     who: !!read?.author,
     changes: hasChanges(read),
-    branches: !!(read?.baseRef && read.headRef),
+    branches: !!read?.headRef,
     labels: !!(read && ((read.review && REVIEWS[read.review]) || (read.labels?.length ?? 0) > 0)),
   };
   const now = Date.now();
@@ -169,12 +172,9 @@ export function PullRequestCardBody({
               <div className="acpmux-pr-card__facts">
                 {!head && !title && glyph}
                 {link ? (
-                  <>
-                    <a className="acpmux-pr-card__ref" href={link} rel="noreferrer">
-                      {reference}
-                    </a>
-                    <CopyButton text={link} label={t("turn.copy")} className="acpmux-pr-card__copyBtn" size={12} />
-                  </>
+                  <a className="acpmux-pr-card__ref" href={link} rel="noreferrer">
+                    {reference}
+                  </a>
                 ) : (
                   <span className="acpmux-pr-card__ref">{reference}</span>
                 )}
@@ -330,19 +330,49 @@ function Slot({
 }
 
 function Branches({ read, t }: { read: LinkedPullRequest | undefined; t: Translate }) {
-  if (!read?.baseRef || !read.headRef) return null;
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<number | undefined>(undefined);
+  // The latest click owns the feedback: an older clipboard write that settles late, or one that
+  // settles after the card closed, changes nothing.
+  const latest = useRef(0);
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      if (timer.current !== undefined) window.clearTimeout(timer.current);
+    };
+  }, []);
+  if (!read?.headRef) return null;
   const headRef = read.headRef;
   return (
-    <div className="acpmux-pr-card__branches">
-      <span className="acpmux-pr-card__branchChip">
-        <span className="acpmux-pr-card__branch">{read.baseRef}</span>
-        <span className="acpmux-pr-card__branchArrow" aria-hidden="true">
-          ←
-        </span>
-        <span className="acpmux-pr-card__branch acpmux-pr-card__branchHead">{headRef}</span>
+    <Button
+      bare
+      className="acpmux-pr-card__branches"
+      aria-label={`${t("turn.copy")}: ${headRef}`}
+      data-copied={copied || undefined}
+      onClick={async (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        const click = ++latest.current;
+        const done = await copyTextResult(headRef);
+        if (!alive.current || click !== latest.current) return;
+        window.clearTimeout(timer.current);
+        setCopied(done);
+        if (done) timer.current = window.setTimeout(() => setCopied(false), COPIED_MS);
+      }}
+    >
+      <span className="acpmux-pr-card__branchIcon" aria-hidden="true">
+        <Icon name="git.branch" size={12} />
       </span>
-      <CopyButton text={headRef} label={t("turn.copy")} className="acpmux-pr-card__copyBtn" size={12} />
-    </div>
+      <span className="acpmux-pr-card__branch">{headRef}</span>
+      <span className="acpmux-pr-card__branchCopy" aria-hidden="true">
+        {copied ? <Check size={12} /> : <Copy size={12} />}
+      </span>
+      <span className="acpmux-pr-card__sr" role="status">
+        {copied ? t("code.copied") : ""}
+      </span>
+    </Button>
   );
 }
 
@@ -408,8 +438,9 @@ function Checks({ read, t, conflicts }: { read: LinkedPullRequest | undefined; t
         </span>
         {failing > 0 ? (
           hasDrawer ? (
-            <button
+            <Button
               type="button"
+              bare
               className="acpmux-pr-card__checksToggle"
               data-kind={allOnBase ? "base" : "fail"}
               aria-expanded={expanded}
@@ -426,7 +457,7 @@ function Checks({ read, t, conflicts }: { read: LinkedPullRequest | undefined; t
               <span className="acpmux-pr-card__checksChev" aria-hidden="true">
                 <Icon name="disclosure.expanded" size={12} />
               </span>
-            </button>
+            </Button>
           ) : (
             <span className="acpmux-pr-card__checksBadge" data-kind={allOnBase ? "base" : "fail"}>
               <span className="acpmux-pr-card__failed" aria-hidden="true">
@@ -441,8 +472,9 @@ function Checks({ read, t, conflicts }: { read: LinkedPullRequest | undefined; t
           )
         ) : pending > 0 ? (
           hasDrawer ? (
-            <button
+            <Button
               type="button"
+              bare
               className="acpmux-pr-card__checksToggle"
               data-kind="pending"
               aria-expanded={expanded}
@@ -454,7 +486,7 @@ function Checks({ read, t, conflicts }: { read: LinkedPullRequest | undefined; t
               <span className="acpmux-pr-card__checksChev" aria-hidden="true">
                 <Icon name="disclosure.expanded" size={12} />
               </span>
-            </button>
+            </Button>
           ) : (
             <span className="acpmux-pr-card__pending" aria-hidden="true">
               <span className="acpmux-pr-card__count">{pending}</span> {t("prCard.checksRunning")}
@@ -486,7 +518,7 @@ function CheckRow({ name, url, state }: { name: string; url?: string; state: "fa
   const body = (
     <>
       <span className="acpmux-pr-card__checkIcon" aria-hidden="true">
-        {state === "pending" ? <span className="acpmux-pr-card__checkSpin" /> : <Icon name="status.error" size={12} />}
+        {state === "pending" ? <span className="acpmux-pr-card__checkDot" /> : <Icon name="status.error" size={12} />}
       </span>
       <span className="acpmux-pr-card__checkName">{name}</span>
       {url && (
