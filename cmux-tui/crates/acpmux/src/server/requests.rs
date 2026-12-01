@@ -2795,6 +2795,16 @@ async fn dispatch_method(
             ))
         }
         method::MUX_PLACE_CHAT => Ok(super::place::place_chat(&params).await),
+        // Merge-back (`fork_merge.rs`): writes a chat's checkout, so this machine's socket or
+        // the person's own app only.
+        method::MUX_FORK_MERGE if !super::fork_merge::allowed(conn.origin, conn.is_person()) => {
+            Err(RpcError::invalid_params(
+                "_acpmux/fork_merge answers on this machine's unix socket and the person's app only",
+            ))
+        }
+        method::MUX_FORK_MERGE => {
+            super::fork_merge::handle(hub, &params, crate::placement::auto_cloud_on()).await
+        }
         "_acpmux/move_targets" if conn.origin != Origin::Local => Err(RpcError::invalid_params(
             "_acpmux/move_targets answers on this machine's unix socket only",
         )),
