@@ -71,8 +71,6 @@ public final class ControlWorkspaceInfoCache {
     public var tabCount: Int { lists.values.reduce(0) { $0 + $1.tabCount } }
     /// Memo values built (not reused) since the cache was made (tests read the per-publish delta).
     private(set) var memoBuilds = 0
-    /// Hops to `onStale` queued since the cache was made (tests read the delta).
-    var staleHops: Int { hop.queued }
 
     public init() {}
 

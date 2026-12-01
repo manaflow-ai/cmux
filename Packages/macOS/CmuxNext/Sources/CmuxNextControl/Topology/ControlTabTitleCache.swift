@@ -79,7 +79,4 @@ public final class ControlTabTitleCache {
         }
         return Entry(model: model, titles: titles, generation: generation)
     }
-
-    /// Hops to `onStale` queued since the cache was made (tests read the delta).
-    var staleHops: Int { hop.queued }
 }

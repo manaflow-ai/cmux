@@ -10,10 +10,6 @@ import CmuxNextCompat
 /// NIGHTLY). Fires before the hop runs now share it; a fire after it starts queues the next one.
 final class StaleHop: Sendable {
     private let pending = Mutex(false)
-    /// Hops queued since the hop was made (tests read the delta).
-    private let queuedCount = Mutex(0)
-
-    init() {}
 
     /// Queues `run` on the main actor unless a hop is already queued. Safe to call from inside
     /// the mutation that fired the tracking (any thread).
@@ -23,13 +19,10 @@ final class StaleHop: Sendable {
             return !pending
         }
         guard first else { return }
-        queuedCount.withLock { $0 += 1 }
         // task-owner: none needed; a one-shot hop whose closure holds its cache weakly and ends after one publish.
         Task { @MainActor in
             self.pending.withLock { $0 = false } // before `run`: a fire during the publish queues the next hop
             run()
         }
     }
-
-    var queued: Int { queuedCount.withLock { $0 } }
 }
