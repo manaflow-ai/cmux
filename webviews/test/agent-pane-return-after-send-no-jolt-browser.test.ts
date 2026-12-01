@@ -22,7 +22,7 @@ import { chromium, webkit, type Browser, type BrowserType, type Page } from "pla
 import { papercutPane } from "./support/papercutChat";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { COMPOSER_EDITOR, MAIN_DOCK } from "../src/agent-session/acpmux/composerSelectors";
-import { TRANSCRIPT_ROW } from "../src/agent-session/acpmux/transcriptSelectors";
+import { JUMP_LATEST_SHOWN, TRANSCRIPT_ROW } from "../src/agent-session/acpmux/transcriptSelectors";
 
 await requireBrowserLane("agent-pane-return-after-send-no-jolt-browser.test.ts", async () => {
   setDefaultTimeout(600_000);
@@ -128,73 +128,100 @@ await requireBrowserLane("agent-pane-return-after-send-no-jolt-browser.test.ts",
     await page.mouse.wheel(0, deltaY);
   };
 
-  for (const [engine, type] of engines) {
-    test(`${engine}: a prompt sent while scrolled up; back at the end by the wheel, nothing jolts up`, async () => {
-      const browser = await type.launch({ headless: true });
-      browsers.push(browser);
-      const pane = await papercutPane(() => browser, { turns: 40, running: false });
-      try {
-        const page = await pane.open({ width: 900, height: 760 });
-        await settle(page);
-        // A tall draft, so the room held when the reader scrolls up is taller than the stack after the send.
-        await page.locator(COMPOSER_EDITOR).first().click();
-        for (let line = 0; line < 7; line++) {
-          await page.keyboard.type(`A long prompt, line ${line + 1}`);
-          await page.keyboard.press("Shift+Enter");
-        }
-        await page.keyboard.type("and its last line");
-        await settle(page);
-        for (let moved = 0; moved < 1200; moved += STEP) await wheel(page, -STEP);
-        await settle(page);
-        expect((await view(page)).fromEnd).toBeGreaterThan(400);
-
-        // Sent from up there: the view stays where the reader is.
-        const before = pane.prompts.length;
-        await page.locator(COMPOSER_EDITOR).first().focus();
-        await page.keyboard.press("Enter");
-        for (let wait = 0; wait < 200 && pane.prompts.length === before; wait++) await page.waitForTimeout(50);
-        const promptId = pane.prompts[before]?._meta?.acpmux?.promptId as string;
-        pane.record("user_message", { text: "A long prompt", promptId, turnId: `turn-${promptId}` });
-        pane.record("turn_started", {});
-        await settle(page);
-        // fixed-wait: past the page's arrival holds (FLOOR_HOLD_MS 1000 ms), so what is kept is what they left.
-        await page.waitForTimeout(1200);
-        await settle(page);
-        expect((await view(page)).fromEnd).toBeGreaterThan(100);
-
-        // Back down to the end by the wheel, and on past it; every frame from here is watched.
-        const falls = await watchFalls(page);
-        let atEnd: View | undefined;
-        let pastEnd = 0;
-        for (let step = 0; step < 200 && pastEnd < 3; step++) {
-          await wheel(page, STEP);
-          const after = await view(page, 3);
-          if (after.fromEnd <= 0.5) {
-            atEnd ??= after;
-            pastEnd++;
+  // Leo's "and you start thinking": the turn's thinking streams in while the reader is up and on the way back.
+  const thought = (text: string) => ({
+    method: "session/update",
+    params: { sessionId: "agent-1", update: { sessionUpdate: "agent_thought_chunk", content: { type: "text", text } } },
+  });
+  const RETURNS = ["wheel", "button"] as const;
+  for (const [engine, type] of engines)
+    for (const by of RETURNS) {
+      test(`${engine}: a prompt sent while scrolled up, thinking streams; back at the end by the ${by}, nothing jolts up`, async () => {
+        const browser = await type.launch({ headless: true });
+        browsers.push(browser);
+        const pane = await papercutPane(() => browser, { turns: 40, running: false });
+        try {
+          const page = await pane.open({ width: 900, height: 760 });
+          await settle(page);
+          // Leo's condition: "my messages dont auto scroll me to the bottom" (`agentPane.scrollToBottomOnSend`
+          // off; on by default, composerSettings.ts).
+          await page.evaluate(() => window.cmuxAcpmuxComposer?.({ scrollToBottomOnSend: false }));
+          await settle(page);
+          // A tall draft, so the room held when the reader scrolls up is taller than the stack after the send.
+          await page.locator(COMPOSER_EDITOR).first().click();
+          for (let line = 0; line < 7; line++) {
+            await page.keyboard.type(`A long prompt, line ${line + 1}`);
+            await page.keyboard.press("Shift+Enter");
           }
+          await page.keyboard.type("and its last line");
+          await settle(page);
+          for (let moved = 0; moved < 1200; moved += STEP) await wheel(page, -STEP);
+          await settle(page);
+          expect((await view(page)).fromEnd).toBeGreaterThan(400);
+
+          // Sent from up there: the view stays where the reader is.
+          const before = pane.prompts.length;
+          await page.locator(COMPOSER_EDITOR).first().focus();
+          await page.keyboard.press("Enter");
+          for (let wait = 0; wait < 200 && pane.prompts.length === before; wait++) await page.waitForTimeout(50);
+          const promptId = pane.prompts[before]?._meta?.acpmux?.promptId as string;
+          pane.record("user_message", { text: "A long prompt", promptId, turnId: `turn-${promptId}` });
+          pane.record("turn_started", {});
+          let thoughts = 0;
+          const think = () =>
+            pane.record("agent_thought_chunk", thought(`Reading the relay, step ${++thoughts}. `), "in");
+          think();
+          await settle(page);
+          // fixed-wait: past the page's arrival holds (FLOOR_HOLD_MS 1000 ms), so what is kept is what they left.
+          await page.waitForTimeout(1200);
+          await settle(page);
+          expect((await view(page)).fromEnd).toBeGreaterThan(100);
+
+          // Back down to the end, thinking still streaming; every frame from here is watched.
+          const falls = await watchFalls(page);
+          let atEnd: View | undefined;
+          let pastEnd = 0;
+          if (by === "button") {
+            think();
+            await page.locator(JUMP_LATEST_SHOWN).first().click();
+            for (let wait = 0; wait < 120 && !atEnd; wait++) {
+              if (wait % 4 === 0) think();
+              const after = await view(page, 3);
+              if (after.fromEnd <= 0.5) atEnd = after;
+            }
+          } else {
+            for (let step = 0; step < 200 && pastEnd < 3; step++) {
+              if (step % 3 === 0) think();
+              await wheel(page, STEP);
+              const after = await view(page, 3);
+              if (after.fromEnd <= 0.5) {
+                atEnd ??= after;
+                pastEnd++;
+              }
+            }
+          }
+          think();
+          expect(atEnd).toBeDefined();
+          await settle(page);
+          // fixed-wait: past FLOOR_HOLD_MS, so a room cut late would show.
+          await page.waitForTimeout(1200);
+          await settle(page);
+          const rested = await view(page);
+          const fall = await falls();
+          const moved = movedDown(atEnd!, rested);
+          console.log(
+            `return-after-send ${engine} by ${by}: rows moved ${moved.toFixed(1)} px after reaching the end, ` +
+              `largest offset fall ${fall.toFixed(1)} px, rests ${rested.fromEnd.toFixed(1)} px from the end`,
+          );
+          expect({
+            moved: Math.abs(moved) <= 1 ? 0 : moved,
+            fall: fall <= 1 ? 0 : fall,
+            atEnd: rested.fromEnd <= 1,
+          }).toEqual({ moved: 0, fall: 0, atEnd: true });
+          await page.close();
+        } finally {
+          await pane.close();
         }
-        expect(atEnd).toBeDefined();
-        await settle(page);
-        // fixed-wait: past FLOOR_HOLD_MS, so a room cut late would show.
-        await page.waitForTimeout(1200);
-        await settle(page);
-        const rested = await view(page);
-        const fall = await falls();
-        const moved = movedDown(atEnd!, rested);
-        console.log(
-          `return-after-send ${engine}: rows moved ${moved.toFixed(1)} px after reaching the end, ` +
-            `largest offset fall ${fall.toFixed(1)} px, rests ${rested.fromEnd.toFixed(1)} px from the end`,
-        );
-        expect({
-          moved: Math.abs(moved) <= 1 ? 0 : moved,
-          fall: fall <= 1 ? 0 : fall,
-          atEnd: rested.fromEnd <= 1,
-        }).toEqual({ moved: 0, fall: 0, atEnd: true });
-        await page.close();
-      } finally {
-        await pane.close();
-      }
-    });
-  }
+      });
+    }
 });

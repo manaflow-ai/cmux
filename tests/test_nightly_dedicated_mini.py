@@ -21,7 +21,9 @@ BUILDER = "glaeda-nightly-only-m4pro-builder"
 BUILDER_VARIABLE = "vars.CI_NIGHTLY_ONLY_BUILDER_RUNNER"
 EARLY = ("build-nightly-inputs", "build-nightly-ghostty-cli-helper")
 # The early controls decide no longer places: the two that read the routing App key stay on the
-# reservation pool, the two that hold no key take cmux-linux.
+# reservation pool. The two resolvers read NIGHTLY_HELPER_LOOKUP_TOKEN in the ci-routing-agent environment since
+# #60803, so they are credentialed controls on that pool too, never cmux-linux, which pull request jobs share
+# (test_nightly_trusted_routing.py); the cmux-tui client's first attempt still takes the GCP nightly pool.
 RESERVED_CONTROLS = ("find-nightly-next-recovery", "pick-nightly-build-runner")
 LINUX_CONTROLS = ("resolve-nightly-cmux-tui-client", "resolve-nightly-ghostty-cli-helper")
 DOC = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())
@@ -80,7 +82,7 @@ class DedicatedMini(unittest.TestCase):
                 with self.subTest(job=job, changes=changes):
                     gcp = first and job == "resolve-nightly-cmux-tui-client"
                     self.assertEqual(selected(job, context(**changes)),
-                                     "cmux-gcp-nightly-x64" if gcp else "cmux-linux")
+                                     "cmux-gcp-nightly-x64" if gcp else LABEL)
         for job in RESERVED_CONTROLS + LINUX_CONTROLS:
             with self.subTest(job=job, fork=True):
                 self.assertEqual(selected(job, context(**{"github.repository": "other/cmux",
