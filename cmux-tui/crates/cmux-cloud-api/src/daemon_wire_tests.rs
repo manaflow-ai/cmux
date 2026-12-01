@@ -57,9 +57,15 @@ fn a_request_that_is_not_one_is_refused_with_an_answer_line() {
 #[test]
 fn a_read_answers_its_result_and_a_mutation_its_value() {
     let read = answer(&input("vm.domains"), Ok(json!({"domains": []})));
-    assert_eq!(serde_json::from_str::<Value>(&read).expect("json"), json!({"ok": true, "body": {"domains": []}}));
+    assert_eq!(
+        serde_json::from_str::<Value>(&read).expect("json"),
+        json!({"ok": true, "body": {"domains": []}})
+    );
     let mutation = answer(&input("machine.io"), Ok(json!({"revision": 0, "value": {"exit": 0}})));
-    assert_eq!(serde_json::from_str::<Value>(&mutation).expect("json"), json!({"ok": true, "body": {"exit": 0}}));
+    assert_eq!(
+        serde_json::from_str::<Value>(&mutation).expect("json"),
+        json!({"ok": true, "body": {"exit": 0}})
+    );
 }
 
 #[test]
@@ -70,6 +76,23 @@ fn a_refusal_is_the_librarys_failure_with_no_credential() {
     let line = answer(&input("vm.domains"), Err(error));
     assert!(line.contains("\"kind\":\"transport\""));
     assert!(!line.contains("secret-access") && !line.contains("secret-refresh"), "{line}");
-    let plain = answer(&input("vm.domains"), Err(json!({"message": "auth is stack, owner or worker"})));
+    let plain =
+        answer(&input("vm.domains"), Err(json!({"message": "auth is stack, owner or worker"})));
     assert!(plain.contains("auth is stack, owner or worker"));
+}
+
+#[test]
+fn an_answer_body_carries_its_request_as_base64_bytes() {
+    use base64::Engine;
+    let input = serde_json::json!({"call": "vm.domains", "api": "https://cmux.com", "auth": "owner",
+        "credential": "tok", "args": {}})
+    .to_string();
+    let body = serde_json::json!({
+        "input": base64::engine::general_purpose::STANDARD.encode(&input),
+        "result": {"domains": []},
+    });
+    let line: serde_json::Value =
+        serde_json::from_str(&answer_body(body.to_string().as_bytes())).expect("json");
+    assert_eq!(line, serde_json::json!({"ok": true, "body": {"domains": []}}));
+    assert!(answer_body(b"{\"input\":\"%%\"}").contains("\"ok\":false"));
 }

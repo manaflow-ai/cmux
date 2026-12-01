@@ -256,6 +256,10 @@ fn the_shared_wire_keys_exactly_the_daemons_mutations() {
     for call in cmux_cloud_api::CALLS {
         let operation: ResourceOperation =
             serde_json::from_value(json!(format!("cloud.{call}"))).expect("a cloud operation");
-        assert_eq!(cmux_cloud_api::daemon_wire::is_mutation(call), operation.is_mutation(), "{call}");
+        assert_eq!(
+            cmux_cloud_api::daemon_wire::is_mutation(call),
+            operation.is_mutation(),
+            "{call}"
+        );
     }
 }
