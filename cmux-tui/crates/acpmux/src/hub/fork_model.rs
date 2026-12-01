@@ -177,7 +177,7 @@ impl Hub {
         Box::pin(self.set_model(fork, model)).await.map_err(|e| {
             RpcError::invalid_params(format!(
                 "model {model:?} for {}: {}",
-                fork.meta().harness,
+                fork.read_meta(|m| m.harness.clone()),
                 e.message
             ))
         })?;
@@ -185,6 +185,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "fork_model_tests.rs"]
 mod tests;

@@ -343,7 +343,8 @@ fn the_gate_refuses_a_reversible_decision_and_keeps_the_persons_asks() {
 
 #[test]
 fn the_gate_is_off_unless_its_switch_is_on() {
-    assert!(!ask_gate::on() || std::env::var(ask_gate::SWITCH_ENV).is_ok());
+    // Not on() itself: a fleet host's settings file may turn it on (agents.wrapUpAskGate.enabled).
+    assert!(!ask_gate::on_in(None, None));
     let off = std::collections::HashMap::from([(ask_gate::SWITCH_ENV.to_owned(), "0".to_owned())]);
     crate::tool_env::sync_scope(off, || {
         assert!(!ask_gate::on());
@@ -351,4 +352,22 @@ fn the_gate_is_off_unless_its_switch_is_on() {
             assert_eq!(shown(json!({"recap": "Done.", "ask": ask}))["ask"], *ask, "{ask}");
         }
     });
+}
+
+#[test]
+fn the_gate_turns_on_from_the_settings_file_and_the_env_wins() {
+    let on = json!({"agents": {"wrapUpAskGate": {"enabled": true}}});
+    let flat = json!({"agents.wrapUpAskGate.enabled": true});
+    let off = json!({"agents": {"wrapUpAskGate": {"enabled": false}}});
+    assert!(ask_gate::on_in(Some(&on), None));
+    assert!(ask_gate::on_in(Some(&flat), None), "a flat key counts too");
+    assert!(!ask_gate::on_in(Some(&off), None));
+    assert!(!ask_gate::on_in(None, None), "off with neither");
+    assert!(!ask_gate::on_in(Some(&json!({})), None));
+    assert!(!ask_gate::on_in(Some(&on), Some("0")), "the env's off wins over the setting");
+    assert!(ask_gate::on_in(Some(&off), Some("1")), "the env's on wins over the setting");
+    assert!(
+        ask_gate::on_in(Some(&on), Some("maybe")),
+        "an env that is neither falls to the setting"
+    );
 }

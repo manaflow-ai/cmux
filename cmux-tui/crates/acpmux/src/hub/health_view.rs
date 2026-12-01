@@ -160,7 +160,7 @@ impl Hub {
     pub async fn auto_update_harnesses(self: &Arc<Self>) -> Vec<String> {
         let ran = self.health.run_auto_updates().await;
         if !ran.is_empty() {
-            let rows = self.health.check(self.health_subjects().await, false).await;
+            let rows = self.health.check_in_background(self.health_subjects().await).await;
             let changed: std::collections::BTreeSet<_> = rows
                 .iter()
                 .filter(|row| {
@@ -258,7 +258,8 @@ impl Hub {
         every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             every.tick().await;
-            self.health.check(self.health_subjects().await, false).await;
+            // Nobody waits on it: its CLIs go through the background CLI slots (`background_cli`).
+            self.health.check_in_background(self.health_subjects().await).await;
             self.announce_harnesses().await;
             self.auto_update_harnesses().await;
         }

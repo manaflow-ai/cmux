@@ -16,6 +16,13 @@ impl Translator {
         let kind = line.get("type").and_then(Value::as_str).unwrap_or("");
         let sub = line.get("subtype").and_then(Value::as_str).unwrap_or("");
         let main_line = line.get("parent_tool_use_id").and_then(Value::as_str).is_none();
+        // A hook run's report (`--include-hook-events`): counted, never shown (hook_bytes.rs).
+        if hook_bytes::unlogged(line) {
+            if let Some(counted) = hook_bytes::response_bytes(line) {
+                self.hook_bytes.add(counted);
+            }
+            return Vec::new();
+        }
         let compaction_fenced = self.compaction_metadata_fenced.load(Ordering::SeqCst);
         if main_line && kind == "system" && sub == "status" {
             if line.get("status").and_then(Value::as_str) == Some("compacting") {
@@ -830,8 +837,7 @@ impl Translator {
                 self.foreground_ended().await;
                 // The window Claude Code reports for the chat's model: the pane's
                 // context ring fills by used over it (cx-ncc.79).
-                if let Some(window) = self.result_context_window(line).await {
-                    self.context_window.store(window, Ordering::SeqCst);
+                if let Some(window) = self.result_ring_window(line, parent.is_none()).await {
                     let used = self.context_used.load(Ordering::SeqCst);
                     if used > 0 && parent.is_none() {
                         let mut usage =
@@ -985,6 +991,8 @@ impl Translator {
                     Some(self.path_rules.turn_ended()).filter(|_| path_rules::enabled());
                 let dir_rule_counts =
                     Some(self.dir_rules.turn_ended()).filter(|_| dir_rules::enabled());
+                // The bytes hooks added to the turn's context (RFD 0179 build 10).
+                let hook_bytes = self.hook_bytes.turn_ended();
                 // The turn's cache misses by cause (RFD 0158 §1); the hub drops them when the
                 // alarm is off (`hub/cache_alarm.rs`).
                 let cache_misses = self.cache.take_turn_misses().to_json();
@@ -1018,6 +1026,9 @@ impl Translator {
                     }
                     if let Some(next) = &carried {
                         claude.set("carried", next.clone());
+                    }
+                    if let Some(bytes) = &hook_bytes {
+                        claude.set("hookBytes", bytes.clone());
                     }
                     let mut meta = json!({"claude": claude});
                     let mut hm = serde_json::Map::new();
@@ -1140,19 +1151,6 @@ impl Translator {
             _ => {}
         }
         out
-    }
-
-    /// A result's context window for the chat's model (`modelUsage`, keyed by
-    /// model id and cumulative over the session): the entry of the model the
-    /// main loop last ran, else of the configured one. None keeps the last
-    /// window: another entry may be a subagent's or an earlier model's.
-    async fn result_context_window(&self, line: &Value) -> Option<u64> {
-        let usage = line.get("modelUsage")?.as_object()?;
-        let window =
-            |entry: &Value| entry.get("contextWindow").and_then(Value::as_u64).filter(|w| *w > 0);
-        let looped = self.loop_model.lock().await.clone();
-        let configured = self.model.lock().await.clone();
-        usage.get(&looped).and_then(window).or_else(|| usage.get(&configured).and_then(window))
     }
 
     /// Claude's task events for a subagent: `task_started` or `task_updated`
@@ -1456,6 +1454,6 @@ pub(super) fn relabel_auto_background(text: &str) -> String {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "inbound_relabel_tests.rs"]
 mod relabel_tests;

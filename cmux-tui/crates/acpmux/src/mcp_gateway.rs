@@ -91,6 +91,10 @@ const MAX_HEAD: usize = 64 * 1024;
 const MAX_BODY: usize = 32 * 1024 * 1024;
 /// The id of the `initialize` the gateway replays to a server it started for a later request.
 const REPLAY_ID: &str = "acpmux-gateway-initialize";
+/// The id of the `tools/list` a new chat's server is started with ([`Gateway::prestart`]).
+const PRESTART_ID: &str = "acpmux-gateway-prestart";
+/// `0` starts a new chat's server on its harness's first request, as before ([`Gateway::prestart`]).
+pub const PRESTART_ENV: &str = "ACPMUX_MCP_GATEWAY_PRESTART";
 
 // test-hook-allow: holds no hook; only the daemon's start sets it, once, and tests bind their own Gateway
 static GATEWAY: OnceLock<Arc<Gateway>> = OnceLock::new();
@@ -466,6 +470,8 @@ fn forget_on(gateway: Option<&Gateway>, home: &Path, session: &str) {
     let _ = crate::home_fs::remove_file(launch_path(home, session));
     // Its Computer Use session ends on the worker, as the stdio bridge's ended with its pipe.
     crate::computer_use::served::end(session);
+    #[cfg(unix)]
+    crate::mcp_pool::hub::forget(session);
     if let Some(gateway) = gateway {
         gateway.forget_chat(session);
     }
@@ -804,7 +810,39 @@ impl Gateway {
         self.keep(session, launch)
             .map_err(|e| tracing::warn!("mcp gateway: {session}: {e:#}"))
             .ok()?;
+        self.prestart(session);
         Some(self.endpoint(session))
+    }
+
+    /// A new chat whose start no kept or shared answer covers: its harness's `tools/list` would
+    /// start its `cmux mcp serve`, and that server's first list starts each of its other servers
+    /// (the hosted one is a round trip to the platform) and asks the app for its actions. Claude
+    /// Code's first turn waits on that list (its `system/init` waits for every MCP server's
+    /// `tools/list`): on a fresh Cloud VM most of the 1.6 s between the prompt and init. The
+    /// server starts now, while the harness boots, and lists once, so the harness's own list
+    /// finds its other servers started. The answer is not kept: it was asked with the replayed
+    /// `initialize`, not the harness's. A chat that would have answered from what it kept starts
+    /// nothing, so no chat holds a server it would not have had.
+    fn prestart(&self, session: &str) {
+        if std::env::var(PRESTART_ENV).is_ok_and(|v| v.trim() == "0")
+            || tokio::runtime::Handle::try_current().is_err()
+        {
+            return;
+        }
+        let Some(chat) =
+            self.chats.lock().unwrap_or_else(PoisonError::into_inner).get(session).cloned()
+        else {
+            return;
+        };
+        if chat.has_start_list() {
+            return;
+        }
+        let scope = chat.scope.clone();
+        scope.spawn_named("mcp gateway prestart", async move {
+            if let Err(e) = chat.prestart().await {
+                tracing::debug!("mcp gateway: prestart {}: {e:#}", chat.id);
+            }
+        });
     }
 
     /// The env the chat's `acpmux tools-mcp` would have had, for its servers run here: the
@@ -840,6 +878,14 @@ impl Gateway {
             crate::person_tokens::caller_token(session),
         );
         env.insert(crate::person_tokens::CALLER_SOCKET_ENV.to_owned(), socket);
+        // The chat's own folder: what `acpmux tools-mcp` ran in, so a child (`acpmux new`) starts
+        // there and not in the daemon's state directory (`tool_env::CALLER_CWD_ENV`).
+        if let Some(cwd) = launch.cwd.as_deref().filter(|cwd| cwd.is_absolute()) {
+            env.insert(
+                crate::tool_env::CALLER_CWD_ENV.to_owned(),
+                cwd.to_string_lossy().into_owned(),
+            );
+        }
         for key in [
             crate::acpmux_mcp_names::SESSION_ENV,
             crate::secret_mcp::SESSION_ENV,
@@ -1067,6 +1113,41 @@ impl Chat {
         slot.as_ref().filter(|(asked, _)| asked == params).map(|(_, result)| result.clone())
     }
 
+    /// Whether a `tools/list` of the harness may be answered from a kept or shared list.
+    fn has_start_list(&self) -> bool {
+        let launch = {
+            let kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+            let own = kept.answers.as_ref().filter(|a| a.stamp == stamp(&kept.launch));
+            if own.is_some_and(|a| a.list.is_some()) {
+                return true;
+            }
+            kept.launch.clone()
+        };
+        let shape = self.shape(&launch);
+        let by_shape = self.shared.by_shape.lock().unwrap_or_else(PoisonError::into_inner);
+        by_shape.get(&shape).is_some_and(|(at, a)| at.elapsed() < SHARED_FOR && a.list.is_some())
+    }
+
+    /// [`Gateway::prestart`]: the server, started with the replayed `initialize`, lists once.
+    async fn prestart(self: &Arc<Self>) -> Result<()> {
+        self.inflight.fetch_add(1, Ordering::SeqCst);
+        let listed = async {
+            let server = self.server(false).await?;
+            let ask =
+                json!({"jsonrpc": "2.0", "id": PRESTART_ID, "method": "tools/list", "params": {}});
+            let (reply, ()) = server.send(&ask, None).await?;
+            tokio::time::timeout(START_TIMEOUT, reply)
+                .await
+                .map_err(|_| anyhow!("the server did not answer tools/list"))?
+                .map_err(|_| anyhow!("the server ended before it answered tools/list"))?;
+            Ok(())
+        }
+        .await;
+        self.inflight.fetch_sub(1, Ordering::SeqCst);
+        self.touch();
+        listed
+    }
+
     /// [`Chat::kept_answer`], else another chat's of the same shape ([`Shared`]), which is then
     /// this chat's own kept answer too (its wakes get the same list).
     fn start_answer(&self, method: &str, params: &Value) -> Option<Value> {
@@ -1152,9 +1233,10 @@ impl Chat {
                 chat.forget_list();
             }
         });
-        let server = Arc::new(Server::spawn(&kept.launch, &self.scope, on_list_changed).with_context(|| {
-            format!("starting {} for {}", kept.launch.command.display(), self.id)
-        })?);
+        let server =
+            Arc::new(Server::spawn(&kept.launch, &self.scope, on_list_changed).with_context(
+                || format!("starting {} for {}", kept.launch.command.display(), self.id),
+            )?);
         if !for_initialize {
             let params = kept.initialize.unwrap_or_else(|| {
                 json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "acpmux", "version": env!("CARGO_PKG_VERSION")}})
@@ -1412,6 +1494,10 @@ async fn connection(gateway: Arc<Gateway>, mut stream: TcpStream) {
     }
     let path = request.path.split_once('?').map_or(request.path.as_str(), |(p, _)| p);
     let rest = path.strip_prefix("/mcp/").unwrap_or_default();
+    #[cfg(unix)]
+    if let Some((session, key)) = rest.split_once("/pool/") {
+        return pool_route::serve(&gateway, session, key, &request, &mut stream).await;
+    }
     // `/mcp/<session>/tools/<server>`: one of acpmux's own servers, named by the path, for a
     // harness that has it as its own entry (no `cmux` server to name it in `_meta`).
     let (session, tools, server) = match rest.split_once("/tools/") {
@@ -1540,6 +1626,7 @@ async fn tool_answer(
     chat.touch();
     // `initialized` and the like carry no id: the servers here keep no state for them.
     message.get("id")?;
+    let asked = per_server::Asked::new(&message);
     let launch = chat.kept.lock().unwrap_or_else(PoisonError::into_inner).launch.clone();
     let env = gateway.tools_env(&chat.id, &launch);
     let servers = chat.tools(&launch, &env);
@@ -1554,26 +1641,8 @@ async fn tool_answer(
     .await;
     chat.inflight.fetch_sub(1, Ordering::SeqCst);
     chat.touch();
+    asked.note(&chat.id, server.unwrap_or("cmux"), "live", answer.as_ref());
     answer
-}
-
-/// `message` for server `name` of a chat's tool servers: its params' `_meta` names it
-/// ([`crate::tools_mcp::SERVER_META`]) as the `cmux` server's request would, whatever the
-/// harness put there.
-pub(crate) fn for_server(message: &mut Value, name: &str) {
-    let Some(fields) = message.as_object_mut() else { return };
-    let params = fields.entry("params").or_insert_with(|| json!({}));
-    if !params.is_object() {
-        *params = json!({});
-    }
-    let Some(params) = params.as_object_mut() else { return };
-    let meta = params.entry("_meta").or_insert_with(|| json!({}));
-    if !meta.is_object() {
-        *meta = json!({});
-    }
-    if let Some(meta) = meta.as_object_mut() {
-        meta.insert(crate::tools_mcp::SERVER_META.to_owned(), json!(name));
-    }
 }
 
 /// What one relayed message gets back.
@@ -1620,6 +1689,7 @@ async fn post(chat: &Arc<Chat>, request: &Request, stream: &mut TcpStream) {
 /// call that carries a progress token streams its progress there as it comes.
 async fn relay_answer(chat: &Arc<Chat>, message: Value, sse: Option<&mut TcpStream>) -> Reply {
     chat.touch();
+    let asked = per_server::Asked::new(&message);
     let method = message.get("method").and_then(Value::as_str).unwrap_or("").to_owned();
     let Some(id) = message.get("id").cloned() else {
         // A notification, or an answer to a request the server never sends. `initialized` and
@@ -1644,6 +1714,7 @@ async fn relay_answer(chat: &Arc<Chat>, message: Value, sse: Option<&mut TcpStre
         let kept =
             if method == "ping" { Some(json!({})) } else { chat.start_answer(&method, &params) };
         if let Some(result) = kept {
+            asked.note(&chat.id, "cmux", "kept", Some(&result));
             return Reply::Json(json!({"jsonrpc": "2.0", "id": id, "result": result}));
         }
     }
@@ -1665,6 +1736,7 @@ async fn relay_answer(chat: &Arc<Chat>, message: Value, sse: Option<&mut TcpStre
         chat.share_answer(&launch, &method, &params, result);
         chat.keep_answer(&method, params, result.clone());
     }
+    asked.note(&chat.id, "cmux", "live", answer.as_ref().ok());
     let answer = answer.unwrap_or_else(|e| {
         json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32603, "message": format!("cmux MCP server: {e:#}")}})
     });
@@ -1803,22 +1875,16 @@ fn valid_session(s: &str) -> bool {
         && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
-fn encode_hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
+#[path = "mcp_gateway_hex.rs"]
+mod hex;
+#[path = "mcp_gateway_per_server.rs"]
+mod per_server;
+pub(crate) use per_server::for_server;
+#[cfg(unix)]
+#[path = "mcp_gateway_pool_route.rs"]
+mod pool_route;
+use hex::{decode_hex, encode_hex};
 
-fn decode_hex(text: &str) -> Option<Vec<u8>> {
-    text.len()
-        .is_multiple_of(2)
-        .then(|| {
-            (0..text.len())
-                .step_by(2)
-                .map(|i| u8::from_str_radix(text.get(i..i + 2)?, 16).ok())
-                .collect()
-        })
-        .flatten()
-}
-
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "mcp_gateway_tests.rs"]
 mod tests;

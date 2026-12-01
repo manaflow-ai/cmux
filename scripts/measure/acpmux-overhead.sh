@@ -114,7 +114,8 @@ done
 [[ "$crate" =~ ^[a-z0-9_-]{1,64}$ ]] || { echo "acpmux-overhead.sh: crate= is a cmux-tui package name" >&2; exit 2; }
 [[ "$bench" != build-turn || "$harness" == claude ]] || { echo "acpmux-overhead.sh: bench=build-turn runs harness=claude only" >&2; exit 2; }
 # Every tool this bench always calls, checked before anything runs, so a worker without one says
-# which at once instead of failing after a build (cmux20-bench had no npm). Build tools are checked
+# which at once instead of failing after a build. npm is not one: a worker without it (cmux20-bench, ultra2) gets
+# a pinned Node from measure_ensure_npm (scripts/measure/pinned-node.sh), which needs curl, shasum and tar. Build tools are checked
 # where a build happens: cargo for the cmux fallback below, cargo and rustup in build-acpmux.sh when
 # no acpmux is cached, so a worker with cached builds is never refused for lacking them.
 need_tools() {  # need_tools WHAT TOOL...: exit 2 naming every TOOL not on PATH.
@@ -129,12 +130,12 @@ if [[ "$bench" == daemon ]]; then
   need_tools "bench=daemon" git sysctl sw_vers cargo
 elif [[ "$bench" == build-turn ]]; then
   # The turn's build runs cargo and perl (its clock); ps reads its shell's priority.
-  need_tools "bench=build-turn" git sysctl sw_vers curl shasum awk python3 npm ps cargo perl
+  need_tools "bench=build-turn" git sysctl sw_vers curl shasum tar awk python3 ps cargo perl
 elif [[ "$bench" == hibernate || "$bench" == procs ]]; then
   # Hibernation counts the agent's processes with ps (acpmux-overhead-bench.py).
-  need_tools "bench=$bench" git sysctl sw_vers curl shasum awk python3 npm ps
+  need_tools "bench=$bench" git sysctl sw_vers curl shasum tar awk python3 ps
 else
-  need_tools "bench=$bench" git sysctl sw_vers curl shasum awk python3 npm
+  need_tools "bench=$bench" git sysctl sw_vers curl shasum tar awk python3
 fi
 root="$(git rev-parse --show-toplevel)"
 cd "$root"
@@ -177,7 +178,7 @@ if [[ "$bench" == daemon ]]; then
   if [[ -n "$before" ]]; then
     depth=()
     [[ "$(git rev-parse --is-shallow-repository)" == true ]] && depth=(--depth 1)
-    git fetch -q ${depth[@]+"${depth[@]}"} "$fetch_url" "$before"
+    git fetch --no-recurse-submodules -q ${depth[@]+"${depth[@]}"} "$fetch_url" "$before"
     git worktree add -q --detach "$work/before-src" "$before"
     trap 'git -C "$root" worktree remove --force "$work/before-src" 2>/dev/null || true' EXIT
     perf before "$work/before-src" || before_rc=$?
@@ -218,13 +219,15 @@ if [[ -n "$before" ]]; then
   # --depth only in an already-shallow checkout; it would make a full clone shallow.
   depth=()
   [[ "$(git rev-parse --is-shallow-repository)" == true ]] && depth=(--depth 1)
-  git fetch -q ${depth[@]+"${depth[@]}"} "$fetch_url" "$before"
+  git fetch --no-recurse-submodules -q ${depth[@]+"${depth[@]}"} "$fetch_url" "$before"
   git worktree add -q --detach "$work/before-src" "$before"
   trap 'git -C "$root" worktree remove --force "$work/before-src" 2>/dev/null || true' EXIT
   (cd "$work/before-src" && git submodule update --init --depth 1 ghostty-next && scripts/cmux-next/build-acpmux.sh --output "$work/before/acpmux")
 fi
 
-# The harnesses at pinned versions, under the step only.
+# The harnesses at pinned versions, under the step only; a worker without npm gets a pinned Node first.
+. "$root/scripts/measure/pinned-node.sh"
+measure_ensure_npm "$work/node" ACPMUX-OVERHEAD
 npm install --prefix "$work/tools" --no-fund --no-audit \
   "@anthropic-ai/claude-code@$claude_version" "@openai/codex@$codex_version" "opencode-ai@$opencode_version" \
   "@google/gemini-cli@$gemini_version" "@earendil-works/pi-coding-agent@$pi_version" "pi-acp@$pi_acp_version" >/dev/null
@@ -354,7 +357,9 @@ for h, s in d.items():
         continue
     if s["errors"]:
         bad.append(f"{h}: {len(s['errors'])} failed runs, first: {s['errors'][0]}")
-    for m in ("ready", "first", "end", "warm_first", "warm_end", "tool_rt", "tool_end", "requests", "request_kb"):
+    # request_kb_each, not request_kb: the run's total scales with its request count (tool_calls),
+    # so the gate reads what acpmux adds to each model request (cmux#65869).
+    for m in ("ready", "first", "end", "warm_first", "warm_end", "tool_rt", "tool_end", "requests", "request_kb_each"):
         delta = s["delta_p50"][m]
         raw = sorted(r[m] for r in s["runs"]["raw"] if r.get(m) is not None)
         # Noise: the standard error of the raw median (1.25 IQR / sqrt n), so a cold start
