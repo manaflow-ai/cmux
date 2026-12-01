@@ -259,6 +259,17 @@ pub trait PageSource: Send {
         method: &'a str,
         params: Value,
     ) -> BoxFuture<'a, Result<Value, RpcError>>;
+
+    /// [`Self::call`], its answer waited for up to `wait` where the source bounds it (a
+    /// `moveOut` runs a whole move, past one page's bound: `transfer_move_out.rs`).
+    fn call_within<'a>(
+        &'a mut self,
+        method: &'a str,
+        params: Value,
+        _wait: std::time::Duration,
+    ) -> BoxFuture<'a, Result<Value, RpcError>> {
+        self.call(method, params)
+    }
 }
 
 /// How this daemon reaches the source of a hub move, by the source's hub `daemonId`.
@@ -1008,6 +1019,18 @@ impl Hub {
         let wait = MOVE_WAIT
             .saturating_add(super::transfer_hub_precopy::STAGE_WAIT)
             .saturating_add(std::time::Duration::from_secs(turn_wait));
+        // The holder first over the pair's circuit (`transfer_move_out.rs`): no hub legs and no
+        // relay inbox poll. Whatever it did not take goes to the hub below.
+        if let Some(dial) = self.transfer_dial() {
+            use super::transfer_move_out::{Asked, ask};
+            match ask(dial.as_ref(), source, &body, wait).await {
+                Asked::Answered(row) => return Ok(row),
+                Asked::Unknown(e) => return Err(e),
+                Asked::ToHub(why) => {
+                    tracing::debug!(holder = source, "move_out: asked through the hub: {why}");
+                }
+            }
+        }
         match self
             .hub_control(source, crate::mesh_relay_config::MOVE_OUT_OP, body, key, wait)
             .await?

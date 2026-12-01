@@ -471,13 +471,17 @@ pub(super) async fn run(mut args: MoveArgs, json_out: bool) -> Result<()> {
     let here = crate::pairing::machine_name();
     // `--from MACHINE` of a machine this one reaches only through the team hub: its chats move
     // as `MACHINE/ID` does, asked of the machine that holds them (`hub::ask_holder`).
+    // Its machine as the hub resolved it here, so each `MACHINE/ID` it names is not resolved
+    // again (`hub::holder`).
+    let mut resolved: Option<(String, Value)> = None;
     if let Some(from) = args.from.clone()
         && !args.all_idle
         && !names_here(&from, &here)
         && peer_ssh(&peers, &from).is_none()
-        && hub::resolve(&local, &from).await.is_ok()
+        && let Ok(machine) = hub::resolve(&local, &from).await
     {
         from_hub_machine(&mut args, &from);
+        resolved = Some((from, machine));
     }
     // `--from`: the chats' daemon is the peer's, reached through a forward of its local socket.
     let (mut src, source, home, _src_forward) = match &args.from {
@@ -511,7 +515,7 @@ pub(super) async fn run(mut args: MoveArgs, json_out: bool) -> Result<()> {
     let mut holders = Vec::with_capacity(ids.len());
     for key in &ids {
         holders.push(if matches!(source, Source::Here) && !args.all_idle {
-            hub::holder(&local, key, &here, &peers).await?
+            hub::holder(&local, key, &here, &peers, resolved.as_ref()).await?
         } else {
             None
         });

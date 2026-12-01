@@ -501,6 +501,7 @@ mod transfer_authority;
 mod transfer_guard;
 mod transfer_hub_precopy;
 mod transfer_in;
+pub mod transfer_move_out;
 mod transfer_out;
 pub mod transfer_park;
 pub mod transfer_pull;
@@ -3544,9 +3545,9 @@ impl Hub {
                 list_seq: 0,
                 peer_batch: false,
             };
-            // A live chat's streamed text changes only its own row, which is never cached, so the
-            // closed rows keep their bytes while agents stream. Read after the metadata update
-            // above: a close that follows appends its own `status` record, which marks them stale.
+            // A live chat's streamed text changes only its own uncached row, so closed rows keep
+            // their bytes while agents stream. Read after the metadata update: a later close
+            // appends its own `status` record, which marks them stale.
             let _ = if list_guard::streamed_chunk(&record.dir, &record.kind)
                 && session.status() != SessionStatus::Closed
             {
