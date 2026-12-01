@@ -62,7 +62,7 @@ import WebKit
     }
 
     @Test func leavesAPageWithNoPasskeyControlAlone() async throws {
-        let (result, hit) = try await run(#"<button id="next">Next</button><a id="help" href="#">Help with passkeys</a><input id="pw" type="password">"#)
+        let (result, hit) = try await run(##"<button id="next">Next</button><a id="help" href="#">Help with passkeys</a><input id="pw" type="password">"##)
         #expect(hit == nil)
         #expect(result["value"] == .bool(false))
         #expect(result["control"] == "none")
