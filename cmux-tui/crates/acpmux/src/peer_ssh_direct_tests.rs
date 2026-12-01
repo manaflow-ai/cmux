@@ -165,15 +165,27 @@ impl Sshd {
     }
 }
 
-impl Drop for Sshd {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        // The masters the before-run left.
+impl Sshd {
+    /// End every ssh on this test's config (the masters a before-run left) and wait them out.
+    fn end_masters(&self) {
         let _ = std::process::Command::new("pkill")
             .arg("-f")
             .arg(self.dir.path().join("ssh_config"))
             .status();
+        for _ in 0..100 {
+            if self.ssh_processes() == 0 {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+}
+
+impl Drop for Sshd {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        self.end_masters();
     }
 }
 
@@ -247,8 +259,17 @@ async fn an_unknown_host_key_goes_to_openssh_which_refuses_it() {
     let echo = echo().await;
     let p = peer(0, echo, sshd.mux(true));
     assert!(p.ssh_direct_exec("true", std::time::Duration::from_secs(10)).await.is_none());
-    // OpenSSH (StrictHostKeyChecking yes) refuses it too: the person sees its error.
-    assert!(p.open_tunnel().await.is_err());
+    // OpenSSH (StrictHostKeyChecking yes) refuses it too: the `-W` fallback spawns, then ends
+    // with the refusal, so no byte reaches the machine's port (the person sees ssh's error).
+    if let Ok((mut stream, _, _)) = p.open_tunnel().await {
+        let _ = stream.write_all(b"ping").await;
+        let mut back = [0u8; 4];
+        let read =
+            tokio::time::timeout(std::time::Duration::from_secs(10), stream.read_exact(&mut back))
+                .await
+                .expect("ssh ends within 10s");
+        assert!(read.is_err(), "no echo through a refused host key");
+    }
     let _ = sshd.port;
 }
 
@@ -270,6 +291,9 @@ async fn ssh_processes_at_n_peers_before_and_after() {
     for p in &before {
         p.stop();
     }
+    // Their masters outlive them by `ControlPersist` (a restarted daemon's reuse); end them, so
+    // the after count is the after peers' own.
+    sshd.end_masters();
 
     let started = std::time::Instant::now();
     // The same n hosts, as new peers.
