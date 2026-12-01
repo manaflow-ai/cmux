@@ -239,9 +239,6 @@
   "cmux_vm_pool::http": {
    "test": "cmux-tui/crates/cmux-vm-pool/src/http_seeded_tests.rs::the_pool_key_rides_only_in_authorization"
   },
-  "cmux_vmd::provider": {
-   "test": "cmux-tui/crates/cmux-vmd/tests/seeded_secret.rs::the_vmd_token_rides_only_in_authorization"
-  },
   "cmux_weft::admin": {
    "test": "cmux-tui/crates/cmux-weft/src/admin_seeded_tests.rs::the_admin_token_rides_only_in_authorization"
   },

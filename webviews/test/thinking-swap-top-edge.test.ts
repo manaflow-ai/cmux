@@ -15,54 +15,54 @@ import { requireBrowserLane } from "./support/requireBrowserLane";
 import { recordSwap, SWAP_ARM_QUERY, SWAP_PAGE, swapFrameGate } from "./support/thinkingToolSwap";
 import { warmViteServer } from "./support/warmDevServer";
 
-/// One frame's top edge: where the leaving words are clipped, how far their glyphs reach over it, and
-/// the soft edge's ink there (runs in the page).
-function readTopEdge() {
-  const line = document.querySelector<HTMLElement>('.acpmux-row[data-row-id="thinking-live"] .cv-worked--live');
-  const out = line?.querySelector<HTMLElement>(".cv-roll-out");
-  if (!line || !out) return undefined;
-  const host = line.getBoundingClientRect();
-  // The highest clip over the words: each ancestor up to the line that clips its block axis.
-  let clipTop = Number.NEGATIVE_INFINITY;
-  for (let at: HTMLElement | null = out.parentElement; at; at = at.parentElement) {
-    const style = getComputedStyle(at);
-    if (style.overflowY !== "visible") clipTop = Math.max(clipTop, at.getBoundingClientRect().top);
-    if (at === line) break;
-  }
-  // The glyphs' own top: the pseudo text has no range, so the text's ascent is the font's, read from
-  // the words' box (their line box is the row's, the glyphs sit centred in it).
-  const words = out.getBoundingClientRect();
-  const style = getComputedStyle(out);
-  const font = Number.parseFloat(style.fontSize);
-  const lineHeight = Number.parseFloat(style.lineHeight) || words.height;
-  const glyphTop = words.top + (lineHeight - font) / 2;
-  const glyphBottom = glyphTop + font;
-  const edge = Number.parseFloat(getComputedStyle(line).getPropertyValue("--ui-text-roll-edge")) || 0;
-  // The line's soft edge (motion.css `data-text-roll`): a mask from transparent at the line's top to
-  // full ink `edge`% down it. Read from the roll's state, not the computed mask: the page strips the
-  // scroller's masks so its edge fade never covers the line (thinkingToolSwap.ts `recordSwap`).
-  const masked = line.hasAttribute("data-text-roll");
-  const fadePx = (edge / 100) * host.height;
-  const inkAt = (y: number) => {
-    if (!masked) return 1;
-    if (y <= host.top) return 0;
-    if (fadePx <= 0) return 1;
-    return Math.min(1, (y - host.top) / fadePx);
-  };
-  const crossing = glyphTop < clipTop && glyphBottom > clipTop;
-  const opacity = Number.parseFloat(getComputedStyle(out).opacity);
-  return {
-    clipTop: Math.round((clipTop - host.top) * 100) / 100,
-    glyphTop: Math.round((glyphTop - host.top) * 100) / 100,
-    edge,
-    crossing,
-    opacity,
-    // The ink of the first whole pixel row under the clip: how hard the cut reads.
-    cutInk: crossing ? Math.round(inkAt(clipTop + 1) * opacity * 1000) / 1000 : 0,
-  };
-}
-
 await requireBrowserLane("thinking-swap-top-edge.test.ts", async () => {
+  /// One frame's top edge: where the leaving words are clipped, how far their glyphs reach over it, and
+  /// the soft edge's ink there (runs in the page).
+  function readTopEdge() {
+    const line = document.querySelector<HTMLElement>('.acpmux-row[data-row-id="thinking-live"] .cv-worked--live');
+    const out = line?.querySelector<HTMLElement>(".cv-roll-out");
+    if (!line || !out) return undefined;
+    const host = line.getBoundingClientRect();
+    // The highest clip over the words: each ancestor up to the line that clips its block axis.
+    let clipTop = Number.NEGATIVE_INFINITY;
+    for (let at: HTMLElement | null = out.parentElement; at; at = at.parentElement) {
+      const style = getComputedStyle(at);
+      if (style.overflowY !== "visible") clipTop = Math.max(clipTop, at.getBoundingClientRect().top);
+      if (at === line) break;
+    }
+    // The glyphs' own top: the pseudo text has no range, so the text's ascent is the font's, read from
+    // the words' box (their line box is the row's, the glyphs sit centred in it).
+    const words = out.getBoundingClientRect();
+    const style = getComputedStyle(out);
+    const font = Number.parseFloat(style.fontSize);
+    const lineHeight = Number.parseFloat(style.lineHeight) || words.height;
+    const glyphTop = words.top + (lineHeight - font) / 2;
+    const glyphBottom = glyphTop + font;
+    const edge = Number.parseFloat(getComputedStyle(line).getPropertyValue("--ui-text-roll-edge")) || 0;
+    // The line's soft edge (motion.css `data-text-roll`): a mask from transparent at the line's top to
+    // full ink `edge`% down it. Read from the roll's state, not the computed mask: the page strips the
+    // scroller's masks so its edge fade never covers the line (thinkingToolSwap.ts `recordSwap`).
+    const masked = line.hasAttribute("data-text-roll");
+    const fadePx = (edge / 100) * host.height;
+    const inkAt = (y: number) => {
+      if (!masked) return 1;
+      if (y <= host.top) return 0;
+      if (fadePx <= 0) return 1;
+      return Math.min(1, (y - host.top) / fadePx);
+    };
+    const crossing = glyphTop < clipTop && glyphBottom > clipTop;
+    const opacity = Number.parseFloat(getComputedStyle(out).opacity);
+    return {
+      clipTop: Math.round((clipTop - host.top) * 100) / 100,
+      glyphTop: Math.round((glyphTop - host.top) * 100) / 100,
+      edge,
+      crossing,
+      opacity,
+      // The ink of the first whole pixel row under the clip: how hard the cut reads.
+      cutInk: crossing ? Math.round(inkAt(clipTop + 1) * opacity * 1000) / 1000 : 0,
+    };
+  }
+
   setDefaultTimeout(180_000);
   const look = process.env.CMUX_SWAP_LOOK ?? "";
   const edgeLook = process.env.CMUX_EDGE_LOOK ?? "";

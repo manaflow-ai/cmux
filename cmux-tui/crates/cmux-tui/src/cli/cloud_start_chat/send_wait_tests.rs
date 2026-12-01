@@ -16,6 +16,7 @@ fn existing(wait: bool) -> Request {
         environment: None,
         provider: None,
         account: None,
+        connection: None,
         machine: Machine::Target("vm-1".into()),
         wait,
         timeout: Duration::from_secs(60),
@@ -26,6 +27,7 @@ fn existing(wait: bool) -> Request {
         allow_large: false,
         timings: false,
         no_focus: false,
+        repo: None,
         chat_name: None,
     }
 }

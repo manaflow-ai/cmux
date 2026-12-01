@@ -7,12 +7,11 @@
 # copy of a daemon home with ACPMUX_HEAP_SAMPLE_BYTES set (sampling from start), then
 # `acpmux daemon heap-dump --top 20`. LTO is off for build time: allocation sites do not change.
 set -euo pipefail
+. "$(dirname "$0")/../lib/rust-targets.sh"
 cd "$(dirname "$0")/../../cmux-tui"
 out=${FAST_CHECKS_OUT:?FAST_CHECKS_OUT (cmux-ci sets it)}
 target=x86_64-unknown-linux-musl
-if ! rustup target list --installed 2>/dev/null | grep -qx "$target"; then
-  rustup target add "$target" >/dev/null 2>&1 || target=x86_64-unknown-linux-gnu
-fi
+ensure_rust_targets "$target" >/dev/null 2>&1 || target=x86_64-unknown-linux-gnu
 if [ "$target" = x86_64-unknown-linux-musl ] && ! command -v musl-gcc >/dev/null 2>&1; then
   # mimalloc's C build needs a musl C compiler; without one, gnu keeps glibc's malloc.
   target=x86_64-unknown-linux-gnu
