@@ -285,11 +285,11 @@ class FrontStillRunning(unittest.TestCase):
     def make(self, answer, shown):
         inst = mock.Mock()
         inst.cmux.return_value = answer
-        made = {"workspace_b": "ws-b", "chat_tab": "tab-c"}
+        made = {"workspace_a": "ws-a", "terminal_tab": "tab-t"}
         with mock.patch.object(M.rr, "fronted", lambda front, which, made: shown), \
                 mock.patch.object(M.rr, "front", lambda topology: []), \
                 mock.patch.object(M.rr, "wait", lambda pred, timeout, step: pred()):
-            return M.rr.put_front(inst, "chat", made)
+            return M.rr.put_front(inst, "terminal", made)
 
     def test_a_slow_focus_that_lands_passes(self):
         self.assertIsNone(self.make({"error": self.STUCK}, True))
@@ -298,7 +298,7 @@ class FrontStillRunning(unittest.TestCase):
         self.assertIn("never showed in the front window", self.make({"error": self.STUCK}, False))
 
     def test_a_refused_focus_still_fails_at_once(self):
-        self.assertIn("putting chat in front failed", self.make({"error": "cmux: no such tab"}, True))
+        self.assertIn("putting terminal in front failed", self.make({"error": "cmux: no such tab"}, True))
 
 
 if __name__ == "__main__":

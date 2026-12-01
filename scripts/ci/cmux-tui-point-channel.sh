@@ -1,15 +1,12 @@
 #!/usr/bin/env bash
 # Point cmux-tui/channels/<channel>.json at a published, daemon-tested tree:
-# {"key", "commit", "binaries": {"cmux-tui-acpmux-<target>": sha256, and
-# "cmux-tui-rd-<gnu target>": sha256 when the tree carries cmux-rd}}. Linux
-# hosts read it to keep their daemon on the newest build by themselves
-# (`acpmux host self-update`, run by their acpmux-update.timer). A tree without
-# the daemon-tests.json marker is not pointed at.
+# {"key", "commit", "binaries": {"cmux-tui-rd-<gnu target>": sha256 when the
+# tree carries cmux-rd}}. A tree without the daemon-tests.json marker is not
+# pointed at.
 #
-# A windows-<name> channel names the tree's Windows acpmux instead, from the
-# tree's completion-windows.json (only a dispatch with include_windows builds
-# it): the Windows join line (cmux-tui/scripts/machine-join.ps1) installs from
-# it.
+# A windows-<name> channel named the tree's Windows acpmux, from the tree's
+# completion-windows.json. acpmux was removed, so no Windows tree has anything
+# for it to name and it stays where it is (exit 0).
 #
 # The pointer only moves forward, and fails closed: it moves when GitHub's
 # compare says this commit is ahead of the one it names (or, when the API never
@@ -87,7 +84,7 @@ committed_at() {
 COMMITTED_AT="$(committed_at)"
 export COMMITTED_AT
 
-# Exit 10 from the reader: a windows-* tree with no acpmux (its companion build is optional).
+# Exit 10 from the reader: a windows-* tree, which has nothing left to name.
 status=0
 python3 - "$key" "$tmp/completion.json" "$channel" > "$tmp/channel.json" <<'PY' || status=$?
 import json, os, re, sys
@@ -99,13 +96,11 @@ if completion.get("key") != key or not isinstance(completion.get("binaries"), di
 binaries = {
     name: digest
     for name, digest in completion["binaries"].items()
-    if (name.startswith("cmux-tui-acpmux-") or re.fullmatch(r"cmux-tui-rd-(x86_64|aarch64)-unknown-linux-gnu", name))
+    if re.fullmatch(r"cmux-tui-rd-(x86_64|aarch64)-unknown-linux-gnu", name)
     and isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest)
 }
-if not any(name.startswith("cmux-tui-acpmux-") for name in binaries) and channel.startswith("windows-"):
+if channel.startswith("windows-"):
     sys.exit(10)
-if not any(name.startswith("cmux-tui-acpmux-") for name in binaries):
-    raise SystemExit(f"error: tree {key} lists no acpmux binaries")
 doc = {"key": key, "commit": os.environ["GITHUB_SHA"], "binaries": binaries}
 at = os.environ.get("COMMITTED_AT", "").strip()
 try:
@@ -116,7 +111,7 @@ except ValueError:
 print(json.dumps(doc, indent=2, sort_keys=True))
 PY
 if [[ "$status" == 10 ]]; then
-  echo "Tree $key's Windows build has no acpmux (an optional companion); the $channel channel stays where it is."
+  echo "Tree $key's Windows build has nothing for the $channel channel to name (acpmux was removed); it stays where it is."
   exit 0
 fi
 [[ "$status" == 0 ]] || exit "$status"

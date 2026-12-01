@@ -183,12 +183,12 @@ def web_lint_runs_webviews(repo: Path, base: str, merge: str) -> bool:
 # tree's `Cannot find name 'foldsPrompt'` failed 13 of 23 Nightly runs (cmuxterm-hq#19108). About 1-2 minutes.
 # schemas/: the generated-block drift checks' sources (fast_gate_webviews_checks.py GENERATED_DRIFT), so a schema
 # edit without its regeneration fails here too.
-CHECK_INPUTS = re.compile(r"^webviews/|\.xcstrings$|^cmux-tui/crates/acpmux/spec/|^schemas/")
+CHECK_INPUTS = re.compile(r"^webviews/|\.xcstrings$|^schemas/")
 
 
 def checks_needed(repo: Path, event: str, base: str, merge: str) -> bool:
     """Whether the webviews checks gate runs: on a dispatch, or a pull request that changes one of their inputs
-    (CHECK_INPUTS: webviews/, a string catalog, the acpmux protocol spec, schemas/)."""
+    (CHECK_INPUTS: webviews/, a string catalog, schemas/)."""
     if event == "workflow_dispatch":
         return True
     changed = git(repo, "diff", "--name-only", base, merge).stdout.split()
@@ -933,7 +933,7 @@ TS_WORKSPACES: dict[str, tuple[str, tuple[str, ...], str, tuple[str, ...]]] = {
     "backend": ("backend", ("bun install --frozen-lockfile",), "bun run typecheck",
                 ("clients/ts/", "workers/cmux-vm/sdk/", "workers/cmux-vm/src/", "cmux-next-ios/backend/src/",
                  "libs/integrations-core/", "libs/svix-webhook/", "libs/vm-instance-identity/",
-                 "cmux-tui/crates/cmux-transport/tests/vectors/", "cmux-tui/crates/cmux-auto-session/fixtures/")),
+                 "cmux-tui/crates/cmux-transport/tests/vectors/")),
     "cmux-next-ios-backend": ("cmux-next-ios/backend", ("bun install --frozen-lockfile",), "bun run typecheck",
                               ("cmux-tui/crates/cmux-transport/tests/vectors/",)),
     "cmux-tui-bindings-ts": ("cmux-tui/bindings/typescript", ("npm ci --no-audit --no-fund",),
@@ -944,7 +944,7 @@ TS_WORKSPACES: dict[str, tuple[str, tuple[str, ...], str, tuple[str, ...]]] = {
                                "npm run typecheck", ("cmux-tui/bindings/typescript/", "config/vite-plus/")),
     "mux": ("mux", ("bun install --frozen-lockfile",), "bun run typecheck", ()),
     "release-rails": ("scripts/cmux-next/release", ("bun install --frozen-lockfile",), "bun run typecheck",
-                      ("workers/cmux-vm/src/", "images/cmux-vm/promote.ts")),
+                      ("workers/cmux-vm/src/",)),
     "ci-artifacts": ("workers/ci-artifacts", ("npm ci --no-audit --no-fund --ignore-scripts",), "npm run typecheck", ()),
     "cmux-actions": ("workers/cmux-actions", ("bun install --frozen-lockfile",), "bun run typecheck", ()),
     "cmux-vm": ("workers/cmux-vm", ("bun install --frozen-lockfile",), "bun run typecheck",

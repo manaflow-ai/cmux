@@ -121,7 +121,7 @@ restore() {
   # 140315082442, 2026-11-27). Set it aside, take the R2 target, and put it back only on a miss.
   local aside=""
   if [[ -d "$target/debug" ]]; then
-    if compgen -G "$target/debug/.fingerprint/acpmux-*" >/dev/null; then
+    if compgen -G "$target/debug/.fingerprint/cmux-tui-core-*" >/dev/null; then
       say "cmux-tui/target already holds a workspace build; kept, nothing restored"
       return 0
     fi

@@ -2,10 +2,9 @@
 """Relaunch restore (cmuxterm-hq#7149 row L5): quit cmux NEXT, open it again, and everything is back.
 
 Leo, 2026-11-05: "It's like a binary. Like, did you hit it? Did you not fucking hit it?" The row passes when,
-after Quit and Keep Sessions and a relaunch, every workspace, terminal and chat is back: the terminal's own
+after Quit and Keep Sessions and a relaunch, every workspace and terminal is back: the terminal's own
 process is the same pid and still alive (the cmux-tui daemon kept it), its scrollback hashes the same
-(sha256), the chat is bound to its tab again with the same messages, and the app is usable less than
---budget-ms (3000) after the quit was asked for.
+(sha256), and the app is usable less than --budget-ms (3000) after the quit was asked for.
 
 Two halves, one file:
 
@@ -13,32 +12,26 @@ Two halves, one file:
   Both read the instance from CMUX_TRY_SOCKET (its control socket) and CMUX_TRY_APP (its bundle):
     relaunch_restore_check.py seed    two workspaces `l5-a` and `l5-b`; in l5-a a terminal running one
                                       long-lived process (its pid in a file) under SCROLLBACK_LINES numbered
-                                      lines; in l5-b an agent chat on the acpmux test agent (harness `l5fake`,
-                                      a profile in the instance's HOME, CMUX_TRY_HOME), one turn answered.
-                                      What it made goes to <socket>.l5-seed.json.
+                                      lines; l5-b a second workspace. What it made goes to
+                                      <socket>.l5-seed.json.
     relaunch_restore_check.py state   one JSON line: {"workspaces": N, "terminal_pid": PID,
-                                      "scrollback_sha256": HEX, "chat": "<id>:<messages>:<tab|no-tab>"}; a
-                                      field it cannot read is left out, so the compare says "not proven"
+                                      "scrollback_sha256": HEX}; a field it cannot read is left out, so the
+                                      compare says "not proven"
   The instance's HOME is CMUX_TRY_HOME, else the HOME of the app process CMUX_TRY_PID (`ps eww`); never the
-  caller's own HOME, which would put the harness profile in the account's real home.
+  caller's own HOME.
 
   The check, on a fresh home (fresh_home_launch_smoke.py launches it, as the nightly gate does):
-    relaunch_restore_check.py (--app APP | --dmg DMG) [--rounds 3] [--fronts terminal,chat] [--budget-ms 3000]
-        [--out DIR] [--fake-agent PATH]
+    relaunch_restore_check.py (--app APP | --dmg DMG) [--rounds 3] [--fronts terminal] [--budget-ms 3000]
+        [--out DIR]
   seeds, reads the state, then each round: puts the round's front in the front window (--fronts, cycled over
-  the rounds: `terminal` l5-a's terminal tab, `chat` l5-b's chat tab, `home` Home on its home-dock tab,
+  the rounds: `terminal` l5-a's terminal tab, `home` Home on its home-dock tab,
   `first-run` the fresh home's first-run Home with no tab selected, round 1 only), Quit and Keep Sessions
   (`action.run quitKeepSessions`), waits for the process to end, starts the same app with the same
   environment, and polls every POLL_S until it is usable: the control socket answers snapshot.get with the
-  topology loaded, both l5 workspaces and the chat's tab back, the front window showing what it showed at
+  topology loaded, both l5 workspaces back, the front window showing what it showed at
   the quit (workspace and selected tabs), the state probe equal to before, and the launch settled (the app's
   `reveal.pane` launch mark: its control socket also opens at a 4 s backstop when the launch never settles,
-  cmux#36274). A `chat` round also needs the shown chat page drawn (`agent_pane.painted`), and after it is
-  usable a new turn sent to the chat must be answered (live_ms), so the chat is reattached to its agent, not
-  only bound to its tab; where the build serves `debug.agent_pane` (a DEV build; a NIGHTLY's release router
-  drops `debug.*`), the shown page must also report a live event (`liveEvent`, as bench_relaunch_reconnect.py
-  reads it). A `chat` round also records `page_painted_ms`: when the page's own app drew the chat
-  (`agent_pane.page_painted`, ms since the process started), not its inert saved copy; not budgeted. `first-run` (the #36274 case) stays out of the default until cmux#36306 (its fix) lands. Each round prints
+  cmux#36274). `first-run` (the #36274 case) stays out of the default until cmux#36306 (its fix) lands. Each round prints
   `L5-ROUND {json}` (quit_ms: quit asked to process gone; quit_to_usable_ms: quit asked to the end of the
   poll that found it usable, the budgeted number; ready_ms: to the start of that poll, a lower bound), and the
   run prints `L5 {json}` with the verdict. Exit 0 only when every round restored everything within budget.
@@ -71,14 +64,7 @@ sys.path.insert(0, str(HERE))
 
 SCROLLBACK_LINES = 2000
 POLL_S = 0.05
-HARNESS = "l5fake"
-# The folders under ~/.config a Mac build reads harness profiles from: NEXT's own `cmux-next` (cmux_config::NEXT_DIR
-# since #56195) and `cmux` (builds before it, which a base= bench can be). With only `cmux` every chat round
-# answered "unknown harness l5fake" and the restart-to-chat bench reported no row.
-HARNESS_DIRS = ("cmux-next", "cmux")
-KEYS = ("workspaces", "terminal_pid", "scrollback_sha256", "chat")
-PROMPT = "l5 hello"
-DEFAULT_FAKE_AGENT = HERE.parent.parent / "cmux-tui" / "crates" / "acpmux" / "tests" / "fake_agent.py"
+KEYS = ("workspaces", "terminal_pid", "scrollback_sha256")
 
 
 def log(message: str) -> None:
@@ -170,11 +156,6 @@ def workspace_named(topo: dict | None, name: str) -> dict | None:
     return next((w for w in (topo or {}).get("workspaces") or [] if isinstance(w, dict) and w.get("name") == name), None)
 
 
-def tabs_of(workspace: dict | None) -> list[dict]:
-    return [t for s in (workspace or {}).get("screens") or [] for p in (s or {}).get("panes") or []
-            for t in (p or {}).get("tabs") or [] if isinstance(t, dict)]
-
-
 def wait(probe, seconds: float, every: float = 0.25):
     end = time.monotonic() + seconds
     while True:
@@ -186,18 +167,7 @@ def wait(probe, seconds: float, every: float = 0.25):
 
 # ---- seed -----------------------------------------------------------------------------------
 
-def write_harness(home: str, fake_agent: str) -> None:
-    """The acpmux test agent as harness `l5fake`, a profile in the instance's own HOME (cmux reads it live)."""
-    for name in HARNESS_DIRS:
-        folder = Path(home) / ".config" / name / "harnesses"
-        folder.mkdir(parents=True, exist_ok=True)
-        profile = folder / f"{HARNESS}.toml"
-        profile.write_text(f'schema = 1\nid = "{HARNESS}"\nname = "L5 test agent"\nprotocol = "acp"\n'
-                           f'command = "/usr/bin/python3"\nargs = [{json.dumps(str(fake_agent))}]\n')
-        profile.chmod(0o600)
-
-
-def seed(inst: Instance, fake_agent: str, work: str, front_terminal: bool = True) -> dict:
+def seed(inst: Instance, work: str, front_terminal: bool = True) -> dict:
     """Makes the probed state and records it; raises RuntimeError naming the step that failed."""
     os.makedirs(work, exist_ok=True)
     pidfile = os.path.join(work, "l5-terminal.pid")
@@ -229,30 +199,11 @@ def seed(inst: Instance, fake_agent: str, work: str, front_terminal: bool = True
     ws_b = b.get("workspace_id") if isinstance(b, dict) else None
     if not ws_b:
         raise RuntimeError(f"workspace l5-b was not made: {b}")
-    write_harness(inst.home, fake_agent)
-    inst.cmux("harness", "reload")
-    inst.cmux("setup", "trust", work)
-    chat = unwrap(inst.cmux("agents", "chat", "new", "--workspace", ws_b, "--harness", HARNESS, "--cwd", work,
-                            "--name", "l5-chat", "--", PROMPT, timeout=90))
-    chat_id = None
-    if isinstance(chat, dict):
-        chat_id = chat.get("chat")  # chat.new's result names the chat, its acpmux session id
-    if not chat_id:
-        raise RuntimeError(f"agents chat new made no chat: {json.dumps(chat)[:400]}")
-    made["chat"] = str(chat_id)
-    inst.cmux("agents", "wait", "--until", "idle", "--target", str(chat_id), "--timeout", "60", timeout=75)
-    # The fake agent echoes the prompt: the turn is in when the reply is.
-    if not wait(lambda: chat_messages(inst, made["chat"]) >= 2, 30, 0.5):
-        raise RuntimeError(f"the chat's first turn was never answered: {json.dumps(inst.cmux('agents', 'chat', 'read', made['chat']))[:400]}")
-    if not wait(lambda: chat_tab(inst.topology(), made["chat"]), 15, 0.25):
-        raise RuntimeError(f"no tab is bound to chat {made['chat']} 15 s after it was made: {json.dumps(chat_tabs(inst.topology()))[:600]}; "
-                           f"chat new answered {json.dumps(chat)[:600]}")
     # The front window shows l5-a, as a person leaves the workspace they worked in. Left alone it shows the fresh
     # home's first-run Home, whose pane has no selected tab; that relaunch never settles its launch (no pane
     # content), so the control socket opens only at its 4 s backstop (nightly 4191131679101: 5.3-5.6 s).
     made["front_workspace"] = a.get("workspace_id")
-    made.update(workspace_a=a.get("workspace_id"), terminal_tab=a.get("tab_id"), workspace_b=ws_b,
-                chat_tab=chat_tab_id(inst.topology(), made["chat"]))
+    made.update(workspace_a=a.get("workspace_id"), terminal_tab=a.get("tab_id"), workspace_b=ws_b)
     # The check sets each round's front itself (put_front), so a `first-run` round can find the first-run Home.
     if front_terminal:
         focused = inst.cmux("workspace", a["workspace_id"], "focus")
@@ -295,40 +246,6 @@ def scrollback_sha256(inst: Instance, term: str) -> str | None:
     return hashlib.sha256("".join("".join(rows).split()).encode()).hexdigest()
 
 
-def chat_messages(inst: Instance, chat: str) -> int:
-    read = unwrap(inst.cmux("agents", "chat", "read", chat, "--limit", "200"))
-    items = read.get("items") if isinstance(read, dict) else read if isinstance(read, list) else None
-    if not isinstance(items, list):
-        return -1
-    # chat read's items carry a role: user, assistant or tool (cli/agents/chat.rs); the messages are the first two.
-    return sum(1 for item in items if isinstance(item, dict) and item.get("role") in ("user", "assistant"))
-
-
-def chat_tab(topo: dict | None, chat: str) -> str | None:
-    """Where the chat is reattached: the name of the workspace whose tab is bound to its session (`agent_session`,
-    ControlTopology+JSON), or None. The name is part of the probe, so a chat back in another workspace is a change."""
-    for workspace in (topo or {}).get("workspaces") or []:
-        if isinstance(workspace, dict) and any(str(t.get("agent_session") or "") == chat for t in tabs_of(workspace)):
-            return str(workspace.get("name") or workspace.get("id"))
-    return None
-
-
-def chat_tab_id(topo: dict | None, chat: str) -> str | None:
-    """The id of the tab bound to the chat's session, or None."""
-    for workspace in (topo or {}).get("workspaces") or []:
-        for tab in tabs_of(workspace if isinstance(workspace, dict) else None):
-            if str(tab.get("agent_session") or "") == chat:
-                return tab.get("id")
-    return None
-
-
-def chat_tabs(topo: dict | None) -> list[dict]:
-    """Every conversation-like tab with its workspace, for a failure's evidence."""
-    return [{"workspace": w.get("name"), **{k: t.get(k) for k in ("kind", "page", "agent_session")}}
-            for w in (topo or {}).get("workspaces") or [] if isinstance(w, dict) for t in tabs_of(w)
-            if t.get("agent_session") or t.get("kind") not in ("terminal", "browser")]
-
-
 def state(inst: Instance, topo: dict | None = None) -> dict:
     """The probe set's JSON. A field that cannot be read is left out: a null on both sides would compare equal."""
     try:
@@ -338,7 +255,7 @@ def state(inst: Instance, topo: dict | None = None) -> dict:
         made = {}
     topo = topo if topo is not None else inst.topology()
     workspaces = len([w for w in (topo or {}).get("workspaces") or [] if isinstance(w, dict)]) if topo else None
-    term, chat = made.get("terminal"), made.get("chat")
+    term = made.get("terminal")
     pid = None
     if made.get("pidfile") and os.path.exists(made["pidfile"]):
         try:
@@ -346,12 +263,10 @@ def state(inst: Instance, topo: dict | None = None) -> dict:
             os.kill(pid, 0)
         except (OSError, ValueError):
             pid = None
-    messages = chat_messages(inst, chat) if chat else -1
     found = {
         "workspaces": workspaces,
         "terminal_pid": pid,
         "scrollback_sha256": scrollback_sha256(inst, term) if term else None,
-        "chat": f"{chat}:{messages}:{chat_tab(topo, chat) or 'no-tab'}" if chat and messages >= 0 else None,
     }
     return {k: v for k, v in found.items() if v is not None}
 
@@ -418,15 +333,9 @@ def launch(app: Path, env: dict, out_log: Path) -> tuple[subprocess.Popen, int, 
     return process, marks_read, marks_write
 
 
-# The page's own app drew the shown chat (AgentPaneModel `.painted` without `copy`), in ms since the process started.
-PAGE_PAINTED_MARK = "agent_pane.page_painted"
-PAGE_PAINT_WAIT_S = 10.0
-
-
-def usable(inst: Instance, before: dict, chat: str, shown_before: list[dict], which: str,
-           marks: dict) -> tuple[bool, dict | None, str]:
-    """(usable, state, why not): topology loaded, both l5 workspaces and the chat tab back, the front window showing
-    what it showed at the quit, the state equal, and the launch settled (and the shown chat drawn, for `chat`)."""
+def usable(inst: Instance, before: dict, shown_before: list[dict], marks: dict) -> tuple[bool, dict | None, str]:
+    """(usable, state, why not): topology loaded, both l5 workspaces back, the front window showing what it showed
+    at the quit, the state equal, and the launch settled."""
     topo = inst.topology()
     if not topo:
         return False, None, "no snapshot"
@@ -434,8 +343,6 @@ def usable(inst: Instance, before: dict, chat: str, shown_before: list[dict], wh
         return False, None, "topology not loaded"
     if not (workspace_named(topo, "l5-a") and workspace_named(topo, "l5-b")):
         return False, None, "l5 workspaces not back"
-    if not chat_tab(topo, chat):
-        return False, None, f"chat tab not bound (tabs {json.dumps(chat_tabs(topo))[:400]})"
     shown = front(topo)
     if shown != shown_before:
         return False, None, f"front window differs ({json.dumps(shown)[:300]})"
@@ -445,35 +352,7 @@ def usable(inst: Instance, before: dict, chat: str, shown_before: list[dict], wh
         return False, now, "changed: " + ", ".join(changed)
     if "reveal.pane" not in marks:
         return False, now, "launch not settled (no reveal.pane mark)"
-    if which == "chat" and "agent_pane.painted" not in marks:
-        return False, now, "shown chat not drawn (no agent_pane.painted mark)"
     return True, now, ""
-
-
-def live_turn(inst: Instance, chat: str, n: int, seconds: float = 30.0) -> tuple[int | None, str]:
-    """(ms from send to answer, why not): a new turn through the reattached chat, answered by the test agent."""
-    had = chat_messages(inst, chat)
-    if had < 0:
-        return None, "the chat could not be read before the live turn"
-    started = time.monotonic()
-    sent = inst.cmux("agents", "chat", "send", chat, "--", f"{PROMPT} live {n}", timeout=30)
-    if isinstance(sent, dict) and sent.get("error"):
-        return None, f"chat send failed: {sent['error']}"
-    if not wait(lambda: chat_messages(inst, chat) >= had + 2, seconds, 0.1):
-        return None, f"the live turn was not answered within {seconds:.0f} s ({chat_messages(inst, chat)} messages, had {had})"
-    return round((time.monotonic() - started) * 1000), ""
-
-
-def page_live_event(inst: Instance, seconds: float = 20.0) -> tuple[bool | None, str]:
-    """(the shown chat page reported a live event, detail); None when the build does not serve debug.agent_pane."""
-    first = call(inst.sock, "debug.agent_pane", {"action": "perf_stats"}, timeout=10)
-    if first.get("error"):
-        return None, f"not served by this build ({str(first['error'])[:120]})"
-    def live():
-        stats = call(inst.sock, "debug.agent_pane", {"action": "perf_stats"}, timeout=10)
-        launch = stats.get("launch") if isinstance(stats, dict) else None
-        return isinstance(launch, dict) and "liveEvent_epoch_ms" in launch
-    return bool(wait(live, seconds, 0.25)), ""
 
 
 SHIFT_PT = 1.0  # a row that moves or resizes more than this between two display frames shifted
@@ -538,21 +417,6 @@ def layout_film(report: dict | None, launch_ms: float | None = None) -> dict:
     return out
 
 
-def page_marks(inst: Instance) -> dict[str, int]:
-    """The shown chat page's own launch marks (perf.ts `launchTimeline`: page origin, handshake asked and answered,
-    connect, first event) in ms since the app process started, beside the app's marks. Without them the ~300 ms from
-    `chat_page.setup_done` to `agent_pane.transport_open_start` could not be split (2026-11-22). Empty when the build
-    serves neither."""
-    stats = call(inst.sock, "debug.agent_pane", {"action": "perf_stats"}, timeout=10)
-    launch = stats.get("launch") if isinstance(stats, dict) else None
-    timings = call(inst.sock, "debug.timings", timeout=10)
-    zero = timings.get("process_start_epoch_ms") if isinstance(timings, dict) else None
-    if not isinstance(launch, dict) or not isinstance(zero, (int, float)):
-        return {}
-    return {f"page.{name.removesuffix('_epoch_ms')}": round(at - zero) for name, at in launch.items()
-            if name.endswith("_epoch_ms") and isinstance(at, (int, float))}
-
-
 def front(topo: dict | None) -> list[dict]:
     """What each visible window shows: its workspace (name, kind) and every pane's selected tab (kind, page, session).
     Ids are left out: a relaunch keeps them, but the compare is about what a person sees."""
@@ -568,16 +432,14 @@ def front(topo: dict | None) -> list[dict]:
     return shown
 
 
-FRONTS = ("terminal", "chat", "home", "first-run")
+FRONTS = ("terminal", "home", "first-run")
 
 
 def fronted(shown: list[dict], which: str, made: dict) -> bool:
-    """`shown` (front()) has the round's front in a visible window: l5-a on its terminal, l5-b on the chat, or Home."""
+    """`shown` (front()) has the round's front in a visible window: l5-a on its terminal, or Home."""
     for window in shown:
         selected = window.get("selected") or []
         if which == "terminal" and window.get("workspace") == "l5-a" and any(t.get("kind") == "terminal" for t in selected):
-            return True
-        if which == "chat" and window.get("workspace") == "l5-b" and any(t.get("agent_session") == made["chat"] for t in selected):
             return True
         # Home's workspace has no kind in the topology (null on nightly 4191131679101): its name and page say it.
         home = window.get("kind") == "home" or window.get("workspace") == "Home"
@@ -611,7 +473,7 @@ def put_front(inst: Instance, which: str, made: dict) -> str | None:
     elif which == "home":
         steps = [lambda: call(inst.sock, "action.run", {"action": "home.show", "focus": True}, timeout=15)]
     else:
-        ws, tab = (made["workspace_a"], made["terminal_tab"]) if which == "terminal" else (made["workspace_b"], made["chat_tab"])
+        ws, tab = made.get("workspace_a"), made.get("terminal_tab")
         if not (ws and tab):
             return f"no {which} tab recorded at seed"
         steps = [lambda: inst.cmux("workspace", ws, "focus"), lambda: inst.cmux("tab", tab, "focus")]
@@ -658,7 +520,7 @@ def launch_stalls(inst: "Instance", spawned_ns: int, window_ms: float = 6000) ->
 
 
 def round_once(n: int, process, inst: Instance, app: Path, env: dict, before: dict, made: dict, args, out: Path):
-    """One quit and relaunch; returns (row, the new process). `before` takes the chat's state after a live turn."""
+    """One quit and relaunch; returns (row, the new process)."""
     which = args.fronts[(n - 1) % len(args.fronts)]
     row: dict = {"round": n, "front": which, "pid_before": process.pid}
     failed = put_front(inst, which, made)
@@ -726,7 +588,7 @@ def round_once(n: int, process, inst: Instance, app: Path, env: dict, before: di
         # own reads, so its start would undercount. ready_ms keeps the start as the lower bound.
         drain()
         polled = time.monotonic()
-        ok, now, why = usable(inst, before, made["chat"], row["front_before"], which, marks)
+        ok, now, why = usable(inst, before, row["front_before"], marks)
         reason = why.split(" (")[0] if not ok else "usable"
         if not timeline or timeline[-1][1] != reason:
             timeline.append([round((polled - asked) * 1000), reason])
@@ -736,25 +598,10 @@ def round_once(n: int, process, inst: Instance, app: Path, env: dict, before: di
             break
         time.sleep(POLL_S)
     drain()
-    # The chat drawn live: the page's own app painted it (`agent_pane.page_painted`), not the inert saved copy that
-    # `agent_pane.painted` also counts (a usable round can come ~500 ms before it, bench fc27ac4f, 2026-11-23). Not
-    # budgeted; a build without the mark reads None after PAGE_PAINT_WAIT_S.
-    if ok and which == "chat":
-        until = time.monotonic() + PAGE_PAINT_WAIT_S
-        while PAGE_PAINTED_MARK not in marks and time.monotonic() < until and process.poll() is None:
-            time.sleep(POLL_S)
-            drain()
     os.close(marks_read)
     row["marks"] = marks
     if process.poll() is None:
         row["stalls"] = launch_stalls(inst, spawned_ns)
-    if which == "chat":
-        row["page_painted_ms"] = marks.get(PAGE_PAINTED_MARK)
-        # A round that never got usable still drew its chat: the page's own marks split its paint time (a usable
-        # round reads them after its live turn, below). Every chat round of run 2 failed on "l5 workspaces not
-        # back", so `page.*` never landed and the ~1 s from transport_open to page_painted could not be split.
-        if not ok and process.poll() is None:
-            marks.update(page_marks(inst))
     row["front_after"] = front(inst.topology())
     row["usable"] = ok
     row["quit_to_usable_ms"] = round((done - asked) * 1000) if ok else None
@@ -785,21 +632,6 @@ def round_once(n: int, process, inst: Instance, app: Path, env: dict, before: di
     if not ok or not row["terminal_alive_while_quit"]:
         diagnosis = daemon_diagnosis(inst.home, out, ps_before, ps_after)
         safe_print("L5-DAEMON-DIAG " + json.dumps({"round": n, **diagnosis}, default=str), flush=True)
-    if ok and which == "chat":
-        # After the budgeted time: the chat answers through the relaunched app's reattached session.
-        row["live_ms"], why_not = live_turn(inst, made["chat"], n)
-        if row["live_ms"] is None:
-            failures.append(why_not)
-        row["page_live_event"], detail = page_live_event(inst)
-        if row["page_live_event"] is False:
-            failures.append("the shown chat page reported no live event within 20 s (debug.agent_pane perf_stats)")
-        elif detail:
-            row["page_live_event_detail"] = detail
-        marks.update(page_marks(inst))
-        # The next rounds compare against the chat with its new turn.
-        after = state(inst)
-        if "chat" in after:
-            before["chat"] = after["chat"]
     safe_print("L5-ROUND " + json.dumps(row, default=str), flush=True)
     return row, process
 
@@ -813,15 +645,14 @@ def check(args) -> int:
         out = Path(out) if out else Path(env["HOME"]).parent
         inst = Instance(str(socket_path), str(app), env["HOME"])
         try:
-            made = seed(inst, args.fake_agent, os.path.join(env["HOME"], "l5-work"), front_terminal=False)
+            made = seed(inst, os.path.join(env["HOME"], "l5-work"), front_terminal=False)
         except RuntimeError as error:
             result["seed_error"] = str(error)
             return [f"seed: {error}"]
         before = state(inst)
         result["before"] = before
         rows_before = list(inst.last_rows)
-        missing = [k for k in KEYS if k not in before or (k == "workspaces" and before[k] < 2)
-                   or (k == "chat" and before[k].endswith(":no-tab"))]
+        missing = [k for k in KEYS if k not in before or (k == "workspaces" and before[k] < 2)]
         if missing:
             return [f"seed: the state probe cannot read {', '.join(missing)} before the quit: {before}"]
         failures = []
@@ -853,12 +684,6 @@ def check(args) -> int:
     smoke.AFTER_RENDER = journey
     def prepare(env):
         smoke.login_keychain(env)  # this smoke's own CannotRun, which its main reports (ui loads its own copy)
-        # Before the launch: the app's acpmux reads the harness folder when it starts, and on a NIGHTLY
-        # `cmux harness reload` after the launch did not reach it ("unknown harness l5fake", nightly 4191131679101).
-        # A DEV build (dmg=build) reads harnesses from its own acpmux build home unless the run names its config
-        # root (acpmux ProfileSources::current), so the run names ~/.config, the folder write_harness fills.
-        env["XDG_CONFIG_HOME"] = str(Path(env["HOME"]) / ".config")
-        write_harness(env["HOME"], args.fake_agent)
 
     smoke.PREPARE_HOME = prepare
     argv = ["--seconds", "1", *(["--dmg", args.dmg] if args.dmg else ["--app", args.app]), *(["--out", args.out] if args.out else [])]
@@ -892,9 +717,8 @@ def main(argv: list[str] | None = None) -> int:
         if argv[0] == "state":
             print(json.dumps(state(inst)))
             return 0
-        fake = os.environ.get("CMUX_TRY_FAKE_AGENT") or str(DEFAULT_FAKE_AGENT)
         try:
-            seed(inst, fake, os.path.join(os.path.dirname(inst.record) or "/tmp", "l5-work"))
+            seed(inst, os.path.join(os.path.dirname(inst.record) or "/tmp", "l5-work"))
         except RuntimeError as error:
             log(f"seed: {error}")
             return 1
@@ -904,11 +728,10 @@ def main(argv: list[str] | None = None) -> int:
     source.add_argument("--app")
     source.add_argument("--dmg")
     parser.add_argument("--rounds", type=int, default=3)
-    parser.add_argument("--fronts", default="terminal,chat",
+    parser.add_argument("--fronts", default="terminal",
                         help="what each round leaves in front at the quit, cycled over the rounds: " + ", ".join(FRONTS))
     parser.add_argument("--budget-ms", type=int, default=3000)
     parser.add_argument("--settle", type=float, default=30.0, help="seconds a relaunch may take to become usable")
-    parser.add_argument("--fake-agent", default=str(DEFAULT_FAKE_AGENT))
     parser.add_argument("--out")
     parser.add_argument("--layout-film", action="store_true",
                         help="film the relaunched sidebar per display frame (a bench-hooks build) and report its shifts "

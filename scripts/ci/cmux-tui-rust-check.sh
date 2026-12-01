@@ -40,14 +40,11 @@
 # channel: the feat-cmux-next channel candidate, built and tested by our scheduler with no Actions
 # job (civ2-channel-roll; Leo, 2026-11-23: "but why is it a job. we own/should own the in-between.
 # like ci v2. we own the end to end."). The cmux_next_ daemon tests (the targets of
-# cmux-tui-artifacts.yml "cargo test cmux_next_") and, beside them, acpmux for x86_64-unknown-linux-musl
-# as the machine channel builds it (acpmux-standalone with the shipping features, thin profile: LTO
-# off, 16 codegen units), with incremental off so sccache serves unchanged workspace crates, and
-# .build/artifacts/channel/{acpmux-x86_64-unknown-linux-musl,candidate.json} (commit, tree key,
-# sha256, test summary). The hq controller's channel roll (build-fleet/cmd/controller/channel_roll.go)
-# runs it at each feat-cmux-next tip on our own Linux workers; its pass is the channel marker lane
-# hosts install from (`acpmux host self-update`), with the Actions-written R2 channel as fallback.
-# A failed or timed-out run writes no marker. Linux only. No TEST_FILTER.
+# cmux-tui-artifacts.yml "cargo test cmux_next_"), with incremental off so sccache serves unchanged
+# workspace crates, and .build/artifacts/channel/candidate.json (commit, tree key, test summary;
+# `binaries` is empty: the acpmux musl binary it once carried no longer exists). The hq controller's
+# channel roll (build-fleet/cmd/controller/channel_roll.go) runs it at each feat-cmux-next tip on our
+# own Linux workers. A failed or timed-out run writes no marker. Linux only. No TEST_FILTER.
 # app-ffi: cargo check --all-targets and clippy -D warnings of cmux-tui/crates/cmux-app-ffi (its own
 # workspace and lockfile, the static library the macOS app links), so its macOS-only code is
 # compiled before an app build needs it. No TEST_FILTER.
@@ -95,7 +92,7 @@ if [[ ( "$mode" == api-compat* || "$mode" == panic || "$mode" == channel || "$mo
   exit 2
 fi
 if [[ "$mode" == channel && "$(uname -s)" != Linux ]]; then
-  echo "error: the channel mode runs only on Linux (it builds the Linux musl acpmux the lane hosts install)" >&2
+  echo "error: the channel mode runs only on Linux (the lane hosts' daemon tests)" >&2
   exit 2
 fi
 if [[ "$mode" == panic && "$(uname -s)" != Linux ]]; then
@@ -970,7 +967,6 @@ if [[ "$mode" == rd-bench ]]; then
   finish
 fi
 # channel (see the mode list at the top). cwd is cmux-tui.
-channel_triple=x86_64-unknown-linux-musl
 channel_out="$root/.build/artifacts/channel"
 channel_daemon_tests() {
   local members status=0
@@ -979,39 +975,20 @@ channel_daemon_tests() {
   cargo test "${members[@]}" --locked cmux_next_ 2>&1 | tee "$channel_out/daemon-tests.txt" || status=$?
   return "$status"
 }
-channel_build_acpmux() {
-  local features cargo_build=(cargo build)
-  # shellcheck source=scripts/lib/rust-targets.sh
-  source "$root/scripts/lib/rust-targets.sh"
-  ensure_rust_targets "$channel_triple" >/dev/null || return 1
-  # cargo-zigbuild where the worker has it (as cmux-tui-build-package.yml builds the leg), else
-  # cargo with the musl target and musl-gcc.
-  if cargo zigbuild --version >/dev/null 2>&1; then cargo_build=(cargo zigbuild); fi
-  features="$(../scripts/ci/acpmux-build-features.sh crates/acpmux-standalone/Cargo.toml "$channel_triple")"
-  CMUX_TUI_BUILD_COMMIT="$(git -C "$root" rev-parse HEAD)" \
-    CMUX_TUI_GHOSTTY_COMMIT="$(git -C "$root/ghostty-next" rev-parse HEAD 2>/dev/null || echo unknown)" \
-    CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 \
-    "${cargo_build[@]}" --release --locked --target "$channel_triple" \
-      --config profile.release.package.acpmux.codegen-units=16 \
-      -p acpmux-standalone --bin acpmux-standalone ${features:+"$features"} || return 1
-  cp "$CARGO_TARGET_DIR/$channel_triple/release/acpmux-standalone" "$channel_out/acpmux-$channel_triple"
-}
 channel_candidate() {
-  python3 - "$root" "$channel_out" "$channel_triple" <<'PY'
-import hashlib, json, os, re, subprocess, sys, time
-root, out, triple = sys.argv[1:4]
+  python3 - "$root" "$channel_out" <<'PY'
+import json, os, re, subprocess, sys, time
+root, out = sys.argv[1:3]
 commit = subprocess.check_output(["git", "-C", root, "rev-parse", "HEAD"], text=True).strip()
 key = subprocess.check_output([sys.executable, os.path.join(root, "scripts/ci/cmux_tui_tree_key.py"), commit],
                               cwd=root, text=True).strip()
-binary = os.path.join(out, "acpmux-" + triple)
-digest = hashlib.sha256(open(binary, "rb").read()).hexdigest()
 passed = failed = 0
 for line in open(os.path.join(out, "daemon-tests.txt"), errors="replace"):
     m = re.match(r"test result: \w+\. (\d+) passed; (\d+) failed", line)
     if m:
         passed += int(m.group(1)); failed += int(m.group(2))
 doc = {"schema": "cmux-channel-candidate/v1", "channel": "feat-cmux-next", "commit": commit, "key": key,
-       "binaries": {"acpmux": {triple: {"sha256": digest, "size": os.path.getsize(binary)}}},
+       "binaries": {},
        "tests": {"filter": "cmux_next_", "passed": passed, "failed": failed},
        "built_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
 open(os.path.join(out, "candidate.json"), "w").write(json.dumps(doc, indent=1) + "\n")
@@ -1023,37 +1000,12 @@ if [[ "$mode" == channel ]]; then
   rm -rf "$channel_out"
   mkdir -p "$channel_out"
   warm_target_guard
-  # The roll lands on a fresh pool worker, so the slot's target is cold (step 8a2104ca at
-  # 3edfb62c4, 2026-11-25: 2.2 GiB kept, 1201 s: daemon tests 784 s, of which the test build
-  # 11m21s, then the musl build 348 s, run one after the other at a mean 4.8 of 32 cores).
-  # Two changes, neither touching what the binary does:
-  #  - No incremental compile here. sccache cannot cache an incremental unit ("429 not
-  #    cacheable (incremental workspace crates...)"), so every workspace crate compiled from
-  #    nothing on each roll; without it the crates this commit did not change come from the
-  #    shared cache like the registry crates do.
-  #  - The musl release build runs beside the daemon tests: different profile and target
-  #    directories (cargo locks each apart), and the box was mostly idle. The candidate is
-  #    still written only when both passed.
+  # No incremental compile here. sccache cannot cache an incremental unit ("429 not cacheable
+  # (incremental workspace crates...)"), so every workspace crate compiled from nothing on each roll;
+  # without it the crates this commit did not change come from the shared cache like the registry crates do.
   export CARGO_INCREMENTAL=0
   step go ensure_go
-  channel_build_t0=$SECONDS
-  channel_build_log="$channel_out/acpmux-build.txt"
-  # Its own target dir: one cargo target dir is one lock, so a shared one would make the build wait for the
-  # tests instead of running beside them (ci-v2.md step 10b).
-  channel_musl_target="$root/.build/cmux-tui-channel-musl-target"
-  (export CARGO_TARGET_DIR="$channel_musl_target"; channel_build_acpmux) >"$channel_build_log" 2>&1 &
-  channel_build_pid=$!
   step "channel daemon tests" channel_daemon_tests
-  channel_build_rc=0
-  wait "$channel_build_pid" || channel_build_rc=$?
-  echo "=== step channel acpmux $channel_triple: channel_build_acpmux (beside the daemon tests)"
-  cat "$channel_build_log"
-  if [[ "$channel_build_rc" -eq 0 ]]; then
-    step_rows+=("channel acpmux $channel_triple"$'\t'"pass"$'\t'"$((SECONDS - channel_build_t0))")
-  else
-    step_rows+=("channel acpmux $channel_triple"$'\t'"FAIL (exit $channel_build_rc)"$'\t'"$((SECONDS - channel_build_t0))")
-    [[ "$first_rc" -ne 0 ]] || first_rc=$channel_build_rc
-  fi
   [[ "$first_rc" -ne 0 ]] || step "channel candidate" channel_candidate
   finish
 fi

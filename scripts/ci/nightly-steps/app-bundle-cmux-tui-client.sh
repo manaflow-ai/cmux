@@ -264,7 +264,6 @@ install_client() {
     --manifest-url "https://files.cmux.com/cmux-tui/${cmux_tui_commit}/manifest.json" \
     --expected-commit "$cmux_tui_commit" \
     --require-capability wireguard-hub \
-    --require-acpmux \
     --require-companions
 }
 static_capabilities() {
@@ -300,8 +299,8 @@ elif [[ "$tree_used" != fallback ]]; then
   install_client
 fi
 # The client and its SSH payloads arrive after the strip above, so
-# strip again; already-stripped binaries are unchanged. bin/cmux-tui and
-# bin/acpmux are symlinks to bin/cmux.
+# strip again; already-stripped binaries are unchanged. bin/cmux-tui is a
+# symlink to bin/cmux.
 ./scripts/strip-release-bundle.sh "$app"
 ./scripts/cmux-next/write-cmux-tui-version.sh "$app" "$cmux_tui_commit" "$client_key"
 static_capabilities

@@ -24,9 +24,9 @@ fail() { echo "FAIL: $*"; exit 1; }
 
 # 1. A 14 GiB cmux-linux slot: -j2 and the lock.
 out=$(source "$env_sh" >/dev/null; echo "$CARGO_BUILD_JOBS|${RUSTC_WRAPPER:-}|${CARGO_GROUPS_GIANTS:-}")
-[[ "$out" == "2|$here/../cargo-giant-lock.sh|acpmux cmux_tui cmux_tui_core" || "$out" == "2|$(cd "$here/.." && pwd)/cargo-giant-lock.sh|acpmux cmux_tui cmux_tui_core" ]] || fail "capped slot: $out"
+[[ "$out" == "2|$here/../cargo-giant-lock.sh|cmux_tui cmux_tui_core" || "$out" == "2|$(cd "$here/.." && pwd)/cargo-giant-lock.sh|cmux_tui cmux_tui_core" ]] || fail "capped slot: $out"
 
-# 2. The lock serializes two giants: fake rustc records start/end; acpmux and cmux_tui must not overlap.
+# 2. The lock serializes two giants: fake rustc records start/end; cmux_tui_core and cmux_tui must not overlap.
 cat > "$tmp/bin/fake-rustc" <<'R'
 #!/bin/sh
 for a; do [ "$p" = --crate-name ] && c=$a; p=$a; done
@@ -36,13 +36,13 @@ chmod +x "$tmp/bin/fake-rustc"
 export LOG="$tmp/log"; : > "$LOG"
 (
   source "$env_sh" >/dev/null
-  "$RUSTC_WRAPPER" fake-rustc --crate-name acpmux & "$RUSTC_WRAPPER" fake-rustc --crate-name cmux_tui & wait
+  "$RUSTC_WRAPPER" fake-rustc --crate-name cmux_tui_core & "$RUSTC_WRAPPER" fake-rustc --crate-name cmux_tui & wait
 )
 order=$(tr '\n' ' ' < "$LOG")
-[[ "$order" == "start acpmux end acpmux start cmux_tui end cmux_tui " || "$order" == "start cmux_tui end cmux_tui start acpmux end acpmux " ]] || fail "giants overlapped: $order"
+[[ "$order" == "start cmux_tui_core end cmux_tui_core start cmux_tui end cmux_tui " || "$order" == "start cmux_tui end cmux_tui start cmux_tui_core end cmux_tui_core " ]] || fail "giants overlapped: $order"
 # A small crate does not wait.
 : > "$LOG"
-( source "$env_sh" >/dev/null; "$RUSTC_WRAPPER" fake-rustc --crate-name acpmux & sleep 0.2; "$RUSTC_WRAPPER" fake-rustc --crate-name serde & wait )
+( source "$env_sh" >/dev/null; "$RUSTC_WRAPPER" fake-rustc --crate-name cmux_tui_core & sleep 0.2; "$RUSTC_WRAPPER" fake-rustc --crate-name serde & wait )
 [[ "$(sed -n 2p "$LOG")" == "start serde" ]] || fail "small crate waited: $(tr '\n' ' ' < "$LOG")"
 
 # 3. Memory to spare: no cap, no lock.
@@ -60,6 +60,6 @@ out=$(CARGO_GROUPS_NO_GIANT_LOCK=1; source "$env_sh" >/dev/null; echo "$CARGO_BU
 # 5. A caller's RUSTC_WRAPPER still runs, inside the lock.
 printf '#!/bin/sh\necho inner >> "$LOG"\nexec "$@"\n' > "$tmp/bin/inner"; chmod +x "$tmp/bin/inner"
 : > "$LOG"
-( RUSTC_WRAPPER="$tmp/bin/inner"; source "$env_sh" >/dev/null; "$RUSTC_WRAPPER" fake-rustc --crate-name acpmux )
+( RUSTC_WRAPPER="$tmp/bin/inner"; source "$env_sh" >/dev/null; "$RUSTC_WRAPPER" fake-rustc --crate-name cmux_tui_core )
 [[ "$(head -1 "$LOG")" == inner ]] || fail "inner wrapper: $(tr '\n' ' ' < "$LOG")"
 echo "cargo-mem-env: ok"

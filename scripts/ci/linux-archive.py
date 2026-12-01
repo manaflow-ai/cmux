@@ -9,7 +9,7 @@ repository indexes cannot disagree with it.
 
   nfpm-config --release R --keys K --target T --binaries-dir D --out YAML
       check every binary of target T in D against R's sha256 and size, then write the nfpm config of the
-      `cmux` package: /usr/bin/cmux, /usr/bin/cmux-tui-hook, /usr/bin/acpmux, /usr/bin/cmux-app-host and
+      `cmux` package: /usr/bin/cmux, /usr/bin/cmux-tui-hook, /usr/bin/cmux-app-host and
       /usr/bin/cmux-agent-screen-detection (each one R names) and a cmux-host systemd unit, disabled.
   packages --payload P --binaries-dir D --nfpm NFPM --work W --out P2
       before signing: build the .deb and .rpm of each musl target of this run's unsigned release payload P
@@ -55,7 +55,6 @@ LINUX_RELEASE = "cmux-linux-release"
 INSTALLED = {
     "cmux-tui": "/usr/bin/cmux",
     "cmux-tui-hook": "/usr/bin/cmux-tui-hook",
-    "cmux-tui-acpmux": "/usr/bin/acpmux",
     "cmux-tui-app-host": "/usr/bin/cmux-app-host",
     "cmux-tui-agent-screen-detection": "/usr/bin/cmux-agent-screen-detection",
 }
@@ -350,7 +349,7 @@ def rpm_repo(args):
 APPRUN = """#!/bin/sh
 # cmux AppImage entry (scripts/ci/linux-archive.py appdir). Running cmux-<version>-<arch>.AppImage installs
 # that version's binaries to ${XDG_DATA_HOME:-~/.local/share}/cmux/appimage/bin (each one replaced by rename,
-# so a running daemon keeps its file) and runs cmux from there. Named acpmux, cmux-tui-hook, cmux-app-host or
+# so a running daemon keeps its file) and runs cmux from there. Named cmux-tui-hook, cmux-app-host or
 # cmux-agent-screen-detection (a symlink to the AppImage), it runs that binary instead.
 set -eu
 here=$(dirname "$(readlink -f "$0")")
@@ -367,7 +366,7 @@ fi
 name=$(basename "${ARGV0:-$0}")
 name=${name%.AppImage}
 case "$name" in
-  acpmux|cmux-tui-hook|cmux-app-host|cmux-agent-screen-detection) ;;
+  cmux-tui-hook|cmux-app-host|cmux-agent-screen-detection) ;;
   *) name=cmux ;;
 esac
 exec "$bin/$name" "$@"

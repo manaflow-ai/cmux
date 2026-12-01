@@ -19,8 +19,8 @@ APP_PATH="$1" APP_ENTITLEMENTS="$2"
 work="$(mktemp -d "${TMPDIR:-/tmp}/cmux-signed-app-check.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 
-# The cmux CLI is one Mach-O: bin/cmux-tui and bin/acpmux must stay links to it.
-for alias in cmux-tui acpmux; do
+# The cmux CLI is one Mach-O: bin/cmux-tui must stay a link to it.
+for alias in cmux-tui; do
   alias_path="$APP_PATH/Contents/Resources/bin/$alias"
   if [[ -e "$alias_path" || -L "$alias_path" ]] && [[ "$(readlink "$alias_path" || true)" != cmux ]]; then
     echo "error: bin/$alias is not a symlink to cmux" >&2

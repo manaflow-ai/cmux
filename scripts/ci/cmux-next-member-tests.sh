@@ -111,7 +111,7 @@ export CARGO_BUILD_JOBS
 # A wrapper leaves flags and outputs as they were, so the saved target's fingerprints still hold. CARGO_GROUPS_GIANTS
 # overrides the crates; CARGO_GROUPS_NO_GIANT_LOCK=1 turns it off.
 if [[ -z "${CARGO_GROUPS_NO_GIANT_LOCK:-}" ]] && command -v flock >/dev/null 2>&1; then
-  export CARGO_GROUPS_GIANTS="${CARGO_GROUPS_GIANTS:-acpmux cmux_tui_core cmux_tui}"
+  export CARGO_GROUPS_GIANTS="${CARGO_GROUPS_GIANTS:-cmux_tui_core cmux_tui}"
   export CARGO_GROUPS_GIANT_LOCK="$(mktemp -d /tmp/cmux-next-giant.XXXXXX)/giant.lock"
   export CARGO_GROUPS_INNER_WRAPPER="${RUSTC_WRAPPER:-}"
   export RUSTC_WRAPPER="$repo/scripts/ci/cargo-giant-lock.sh"
@@ -128,8 +128,6 @@ if [[ "$fit" =~ ^[0-9]+$ ]] && ((fit < CARGO_BUILD_JOBS)); then
 fi
 unset CMUX_ZIG ZIG
 ../scripts/ci/cmux-tui-test-target.sh restore
-home="$(mktemp -d /tmp/acpmux-home.XXXXXX)"
-export ACPMUX_HOME="$home" ACPMUX_SOCKET=""
 log="$(mktemp /tmp/cmux-next-member-tests.XXXXXX.txt)"
 echo "cmux_next_ tests of $member: ${args[*]}"
 start=$SECONDS
@@ -183,8 +181,5 @@ echo "cmux_next_ tests of $member: cargo test took $((SECONDS - start)) s (exit 
 case "$(head -c 300 "$(command -v cargo)" 2>/dev/null | tr -d '\0')" in
   *RUSTC_WRAPPER*sccache*|*sccache*RUSTC_WRAPPER*) sccache --show-stats || true ;;
 esac
-# End the daemon of this home and its agents, then delete the home (a path this script made).
-acpmux="$(command -v acpmux || true)"
-[ -z "$acpmux" ] || env -u ACPMUX_SOCKET ACPMUX_HOME="$home" "$acpmux" daemon shutdown --end-agents || true
-rm -rf "$home" "$log"
+rm -rf "$log"
 exit "$status"

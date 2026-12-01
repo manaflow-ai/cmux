@@ -12,7 +12,7 @@
 set -euo pipefail
 rustc="$1"
 shift
-heavy=" ${RUSTC_HEAVY_CRATES:-acpmux cmux_tui_core cmux_tui} "
+heavy=" ${RUSTC_HEAVY_CRATES:-cmux_tui_core cmux_tui} "
 crate=""
 prev=""
 for arg in "$@"; do

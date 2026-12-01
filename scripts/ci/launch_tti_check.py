@@ -4,17 +4,18 @@ realistic session list, cold and warm.
 
 Leo, 2026-11-19: "startup times and time to first interaction".
 
-    launch_tti_check.py (--app APP | --dmg DMG) [--workspaces 120] [--chats 6] [--plan KIND:FRONT,...]
+    launch_tti_check.py (--app APP | --dmg DMG) [--workspaces 120] [--plan KIND:FRONT,...]
                         [--load none|busy] [--launch open|exec] [--out DIR]
 
 On a fresh home (fresh_home_launch_smoke.py launches it, as the nightly gate does) it seeds the session list: the
-relaunch-restore pair (relaunch_restore_check.seed: `l5-a` with a terminal under 2,000 lines of scrollback, `l5-b`
-with an agent chat on the acpmux test agent, one turn answered), then workspaces `tti-NNN` up to --workspaces in all,
---chats - 1 more of them with a chat of their own and every tenth with 500 lines in its terminal. Then each round of
---plan (KIND:FRONT, in order):
+relaunch-restore pair (relaunch_restore_check.seed: `l5-a` with a terminal under 2,000 lines of scrollback, and
+`l5-b`), then workspaces `tti-NNN` up to --workspaces in all, every tenth with 500 lines in its terminal. Then each
+round of --plan (KIND:FRONT, in order):
 
-  FRONT    what the front window shows at the quit and so after the relaunch: `chat` (l5-b's chat tab, typed into
-           its composer) or `terminal` (l5-a's terminal, typed into its shell's tty, which echoes).
+  FRONT    what the front window shows at the quit and so after the relaunch: `terminal` (l5-a's terminal, typed
+           into its shell's tty, which echoes) or `browser` (below). `chat` (an agent chat's composer) is still read
+           by the round code, but nothing seeds an agent chat any more (`cmux agents chat` is gone), so a `chat`
+           round fails at put_front and no default plan names it.
   KIND     `cold_install`: the copy is deleted and copied again (ditto) from the one kept at the start, so the launch
            is the first exec of new files, as a fresh install; `cold_after_update`: a fresh copy after the updater's
            StagedUpdatePrewarm sequence, run in a staging folder that is then renamed into place (updated_copy, as
@@ -127,11 +128,9 @@ KEY_EVERY_S = 0.04
 KEY_X = 7  # kVK_ANSI_X
 KINDS = ("cold_install", "cold_after_update", "warm", "warm60")
 FRONTS = ("chat", "terminal", "browser")
-DEFAULT_FRONTS = ("chat", "terminal")  # the default plan's fronts; `browser` runs when a plan names it
-DEFAULT_PLAN = ("cold_install:chat,cold_install:terminal,cold_after_update:chat,cold_after_update:terminal,"
-                "warm:chat,warm:terminal,warm60:chat,warm60:terminal,"
-                "cold_install:chat,cold_install:terminal,cold_after_update:chat,cold_after_update:terminal,"
-                "warm:chat,warm:terminal,warm60:chat,warm60:terminal")
+DEFAULT_FRONTS = ("terminal",)  # the default plan's fronts; `browser` runs when a plan names it
+DEFAULT_PLAN = ("cold_install:terminal,cold_after_update:terminal,warm:terminal,warm60:terminal,"
+                "cold_install:terminal,cold_after_update:terminal,warm:terminal,warm60:terminal")
 PRERUN_S = 60.0
 # The load bound (startup-matrix, a fixed-slot harness): a round launches only once the Mac's 1-minute load per core is
 # at most LOAD_BOUND_PER_CORE, waiting up to LOAD_WAIT_S for it; a round launched over it is kept but left out of the
@@ -457,6 +456,8 @@ def browser_fronted(shown: list[dict]) -> bool:
 
 def put_front(inst: rr.Instance, which: str, made: dict) -> str | None:
     """The round's front in the front window before the quit; None, or why it failed."""
+    if which == "chat":
+        return "no chat front: nothing seeds an agent chat (agent chats are not available in this build)"
     if which != "browser":
         return rr.put_front(inst, which, made)
     ws, tab = made.get("browser_workspace"), made.get("browser_tab")
@@ -707,11 +708,11 @@ def split(input_ms, main_ms) -> dict:
 
 # ---- seed -----------------------------------------------------------------------------------
 
-def seed_list(inst: rr.Instance, made: dict, workspaces: int, chats: int, work: str) -> dict:
-    """Workspaces tti-NNN up to `workspaces` in all (the l5 pair counts), chats - 1 more chats, every tenth terminal
-    with 500 lines; returns what it made. Raises RuntimeError naming the step that failed."""
+def seed_list(inst: rr.Instance, workspaces: int) -> dict:
+    """Workspaces tti-NNN up to `workspaces` in all (the l5 pair counts), every tenth terminal with 500 lines; returns
+    what it made. Raises RuntimeError naming the step that failed."""
     have = len([w for w in (inst.topology() or {}).get("workspaces") or [] if isinstance(w, dict)])
-    n, extra_chats, filled = 0, 0, 0
+    n, filled = 0, 0
     while have < workspaces:
         made_ws = rr.unwrap(inst.cmux("workspace", "create", "--name", f"tti-{n:03d}", timeout=30))
         if not isinstance(made_ws, dict) or not made_ws.get("workspace_id"):
@@ -720,15 +721,9 @@ def seed_list(inst: rr.Instance, made: dict, workspaces: int, chats: int, work: 
         if term and n % 10 == 0:
             inst.cmux("terminal", term, "write", "--text", "seq 1 500\n")
             filled += 1
-        if extra_chats < chats - 1 and n % 20 == 5:
-            chat = rr.unwrap(inst.cmux("agents", "chat", "new", "--workspace", made_ws["workspace_id"], "--harness",
-                                       rr.HARNESS, "--cwd", work, "--name", f"tti-chat-{n:03d}", "--",
-                                       f"{rr.PROMPT} {n}", timeout=90))
-            if isinstance(chat, dict) and chat.get("chat"):
-                extra_chats += 1
         have += 1
         n += 1
-    return {"workspaces": have, "chats": 1 + extra_chats, "filled_terminals": 1 + filled}
+    return {"workspaces": have, "filled_terminals": 1 + filled}
 
 
 # ---- one round ------------------------------------------------------------------------------
@@ -1225,8 +1220,8 @@ def check(args) -> int:
         env = interactive_env(env)  # every launch from here takes the front, as a person's does
         started = time.monotonic()
         try:
-            made = rr.seed(inst, args.fake_agent, work, front_terminal=False)
-            made["list"] = seed_list(inst, made, args.workspaces, args.chats, work)
+            made = rr.seed(inst, work, front_terminal=False)
+            made["list"] = seed_list(inst, args.workspaces)
         except RuntimeError as error:
             result["seed_error"] = str(error)
             return [f"seed: {error}"]
@@ -1294,7 +1289,6 @@ def check(args) -> int:
     def prepare(env):
         keep_helpers(env)
         smoke.login_keychain(env)
-        rr.write_harness(env["HOME"], args.fake_agent)
 
     smoke.PREPARE_HOME = prepare
     argv = ["--seconds", "1", *(["--dmg", args.dmg] if args.dmg else ["--app", args.app]),
@@ -1365,10 +1359,9 @@ def main(argv: list[str] | None = None) -> int:
     source.add_argument("--app")
     source.add_argument("--dmg")
     parser.add_argument("--workspaces", type=int, default=120)
-    parser.add_argument("--chats", type=int, default=6)
     parser.add_argument("--plan", default=DEFAULT_PLAN, help="KIND:FRONT rounds in order; KIND cold_install, "
-                                                             "cold_after_update, warm or warm60, FRONT chat, terminal "
-                                                             "or browser")
+                                                             "cold_after_update, warm or warm60, FRONT terminal or "
+                                                             "browser")
     parser.add_argument("--deadline-s", type=float, default=DEADLINE_S,
                         help="start no round that would end past this many seconds after the check began")
     parser.add_argument("--settle", type=float, default=30.0, help="seconds a launch may take to take a key")
@@ -1390,7 +1383,6 @@ def main(argv: list[str] | None = None) -> int:
                         help="seconds the whole plan's rounds may wait for the load bound; once spent, rounds launch at once")
     parser.add_argument("--min-quiet", type=int, default=MIN_QUIET_ROUNDS,
                         help="a KIND_FRONT cell with fewer quiet measured rounds posts no p50/p95 (refused)")
-    parser.add_argument("--fake-agent", default=str(rr.DEFAULT_FAKE_AGENT))
     parser.add_argument("--out")
     args = parser.parse_args(argv)
     try:

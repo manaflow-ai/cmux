@@ -26,6 +26,5 @@ if [[ "${CMUX_TUI_CLIENT_COMMIT:-}" =~ ^[0-9a-f]{40}$ && -n "${CMUX_TUI_CLIENT_C
     --manifest-url "https://files.cmux.com/cmux-tui/${CMUX_TUI_CLIENT_COMMIT}/manifest.json" \
     --expected-commit "$CMUX_TUI_CLIENT_COMMIT" \
     --require-capability wireguard-hub \
-    --require-acpmux \
     || echo "::warning title=cmux-tui prefetch::could not start; Bundle the cmux-tui client downloads it"
 fi

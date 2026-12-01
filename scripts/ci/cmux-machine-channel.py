@@ -38,8 +38,7 @@ than the channel's current sequence, when the clock would not exceed it), and a 
    "version": "<cmux-tui Cargo version>+<sequence>.<commit[:12]>", "sequence": 20261122110500,
    "commit": "<sha>", "committed_at": T, "published_at": T, "expires_at": T,
    "targets": {"x86_64-unknown-linux-gnu": {"cmux-tui": {"url", "sha256", "size"},
-                                             "cmux-tui-hook": {...}, "cmux-tui-acpmux": {...},
-                                             "cmux-tui-app-host": {...}}, ...}}
+                                             "cmux-tui-hook": {...}, "cmux-tui-app-host": {...}}, ...}}
 
 With --purpose mac-live it makes the Mac live update file instead (cmuxterm-hq
 docs/design/nightly-live-updates.md): cmux-tui/<commit>/mac-live.json, written once, which `cmux app try`
@@ -163,11 +162,10 @@ LINUX_RELEASE_CHANNELS = ("stable", "nightly", "feat-cmux-next")
 LINUX_RELEASE_TARGETS = ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu",
                          "x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl")
 # Every file an installer fetches (cmuxterm-hq docs/design/linux-signed-packages.md section 2): the CLI and
-# daemon, the hook, acpmux (machine join installs it as acpmux), the app host, and on the musl targets the
+# daemon, the hook, the app host, and on the musl targets the
 # agent screen detector (cmux-tui-build-package.yml "Stage binary" requires it there; its glibc-named copy
 # goes in when the build has it).
-LINUX_RELEASE_NAMES = ("cmux-tui", "cmux-tui-hook", "cmux-tui-acpmux", "cmux-tui-app-host",
-                       "cmux-tui-agent-screen-detection")
+LINUX_RELEASE_NAMES = ("cmux-tui", "cmux-tui-hook", "cmux-tui-app-host", "cmux-tui-agent-screen-detection")
 LINUX_RELEASE_MUSL_ONLY = ("cmux-tui-agent-screen-detection",)
 
 

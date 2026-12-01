@@ -58,7 +58,6 @@ bash scripts/cmux-next/tests/generated-ownership.test.sh
 bash scripts/cmux-next/tests/godfiles-grower.test.sh
 bash scripts/cmux-next/tests/judge-action-exports.test.sh
 bash scripts/cmux-next/tests/nightly-tree-at-install.test.sh
-bash scripts/cmux-next/tests/pin-cmux-tui-acpmux-only.test.sh
 bash scripts/cmux-next/tests/pin-cmux-tui-dispatch.test.sh
 bash scripts/cmux-next/tests/pin-cmux-tui-fallback-key.test.sh
 bash scripts/cmux-next/tests/pin-cmux-tui-host-target.test.sh
@@ -83,7 +82,6 @@ bash scripts/cmux-next/tests/scheme-compile-browser-import.test.sh
 bash scripts/cmux-next/tests/scheme-compile-derived-data.test.sh
 bash scripts/cmux-next/tests/stamp-app-ffi-mtimes.test.sh
 bash scripts/cmux-next/tests/swift-test-summary.test.sh
-bash scripts/cmux-next/tests/tagged-launch-acpmux-env.test.sh
 bash scripts/cmux-next/tests/tree-key-embeds.test.sh
 bash scripts/cmux-next/tests/tree-key-v2.test.sh
 bash scripts/cmux-next/tests/tree-publish-v2.test.sh

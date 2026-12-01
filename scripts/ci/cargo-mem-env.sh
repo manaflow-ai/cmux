@@ -18,7 +18,7 @@ if [[ -n "$CARGO_BUILD_JOBS" ]]; then
   export CARGO_BUILD_JOBS
   echo "CARGO_BUILD_JOBS=$CARGO_BUILD_JOBS"
   if [[ -z "$__cargo_mem_caller" && -z "${CARGO_GROUPS_NO_GIANT_LOCK:-}" ]] && command -v flock >/dev/null 2>&1; then
-    export CARGO_GROUPS_GIANTS="${CARGO_GROUPS_GIANTS:-acpmux cmux_tui cmux_tui_core}"
+    export CARGO_GROUPS_GIANTS="${CARGO_GROUPS_GIANTS:-cmux_tui cmux_tui_core}"
     export CARGO_GROUPS_GIANT_LOCK="${CARGO_GROUPS_GIANT_LOCK:-$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/cargo-giant.XXXXXX")}"
     if [[ "${RUSTC_WRAPPER:-}" != "$__cargo_mem_dir/cargo-giant-lock.sh" ]]; then
       export CARGO_GROUPS_INNER_WRAPPER="${RUSTC_WRAPPER:-}"

@@ -70,7 +70,7 @@ SHARED = (
     "webviews/src/styles.css", "webviews/src/protocol/*", "webviews/src/kit/*", "webviews/src/ui/*",
     "webviews/src/theme/*", "webviews/src/layout/*", "webviews/src/motion/*", "webviews/src/scrollers.ts",
 )
-CHAT = ("webviews/src/agent-session/*", "webviews/test/support/papercutChat*")
+CHAT = ("webviews/src/chat/*", "webviews/test/support/papercutChat*")
 # {interaction: (web-ui-suite bench name, the person's words for it, its own globs besides SHARED)}. `*` crosses `/`.
 # A bench file (webviews/bench/<name>.bench.ts) touches only its own interaction; the other webviews/bench/*.ts files
 # are the shared harness and helpers (SHARED).

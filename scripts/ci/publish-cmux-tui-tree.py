@@ -24,7 +24,7 @@ import tempfile
 from typing import Any
 
 
-# Every binary a tree carries. The macOS arm64 three come first: the cmux-next
+# Every binary a tree carries. The macOS arm64 two come first: the cmux-next
 # app bundles them, and the tree completeness checks in cmux-tui-artifacts.yml
 # read only them (trees published before the Linux targets stay complete).
 # Linux daemon mode fetches the musl daemon and its app host
@@ -36,17 +36,16 @@ UPLOAD_WORKERS = 8
 COMPANION_NAMES = (
     "cmux-tui-aarch64-apple-darwin",
     "cmux-tui-app-host-aarch64-apple-darwin",
-    "cmux-tui-cloud-server-aarch64-apple-darwin",
     "cmux-tui-x86_64-unknown-linux-musl",
     "cmux-tui-aarch64-unknown-linux-musl",
     "cmux-tui-app-host-x86_64-unknown-linux-musl",
     "cmux-tui-app-host-aarch64-unknown-linux-musl",
 )
-# completion.json attests these (unchanged since before the Linux targets, so a
-# republication of an older tree writes byte-identical immutable metadata);
+# completion.json attests these (the Cloud server that was the third one is gone with
+# Cloud machines; a republication of an older tree keeps its published completion.json);
 # completion-linux.json attests the rest. An older tree gains its Linux
 # binaries on its next republication without an immutable conflict.
-GATE_NAMES = COMPANION_NAMES[:3]
+GATE_NAMES = COMPANION_NAMES[:2]
 # The Windows daemon (GPUI Windows daemon mode; unsigned, sha256-pinned, decision
 # of 2026-10-08), fetched by pin-cmux-tui.sh on Windows hosts. It has its own
 # attestation, completion-windows.json, because a tree published before the
@@ -60,30 +59,20 @@ WINDOWS_NAMES = ("cmux-tui-x86_64-pc-windows-gnu.exe",)
 # published when the Windows commit manifest attests it, skipped when that
 # manifest predates it, so republishing an older tree writes the same
 # completion-windows.json bytes. --list-windows-optional-companions lists it.
-# acpmux for GPUI on Windows (cx-ephhf; scripts/fetch-acpmux.sh in cmux-gpui)
-# is optional the same way: its own build job may fail, and Windows builds
-# from before it have none.
 WINDOWS_OPTIONAL_NAMES = (
     "cmux-tui-host-x86_64-pc-windows-gnu.exe",
-    "cmux-tui-acpmux-x86_64-pc-windows-gnu.exe",
 )
-# acpmux for GPUI on Linux and macOS (hq-1f; the Windows build is a Windows
-# companion above). The cmux-tui build makes it for every Unix target and the
-# commit manifest attests it, so a tree carries each one that manifest attests
-# (a pull request tree's manifest, built from its downloaded artifacts, has
-# none). completion.json attests them: a new tree's completion.json lists
-# them beside GATE_NAMES. A republication of a tree whose completion.json
-# exists keeps that file's names (existing_completion_file), so a tree
-# published before acpmux writes the same immutable bytes and gets no acpmux.
+# Optional Unix companions (the list keeps its old name, ACPMUX_NAMES, and its flag,
+# --list-acpmux-companions; acpmux itself is gone). A tree carries each one the
+# commit manifest attests (a pull request tree's manifest, built from its
+# downloaded artifacts, has none). completion.json attests them: a new tree's
+# completion.json lists them beside GATE_NAMES. A republication of a tree whose
+# completion.json exists keeps that file's names (existing_completion_file).
 # cmux-rd, the screen host a joined Linux machine's join line installs from the
 # channel (the shipped build's Linux legs, build_cmux_rd; glibc, so the gnu targets), and its notices ride along
 # the same way: optional, carried when the commit manifest attests them.
 # The workflow reads this list with --list-acpmux-companions.
 ACPMUX_NAMES = (
-    "cmux-tui-acpmux-x86_64-unknown-linux-musl",
-    "cmux-tui-acpmux-aarch64-unknown-linux-musl",
-    "cmux-tui-acpmux-aarch64-apple-darwin",
-    "cmux-tui-acpmux-x86_64-apple-darwin",
     "cmux-tui-rd-x86_64-unknown-linux-gnu",
     "cmux-tui-rd-aarch64-unknown-linux-gnu",
     "cmux-tui-rd-notices-x86_64-unknown-linux-gnu.md",
@@ -104,7 +93,7 @@ RELEASE_NAMES = tuple(
     f"{name}-{target}"
     for target in ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu",
                    "x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl")
-    for name in ("cmux-tui", "cmux-tui-hook", "cmux-tui-acpmux", "cmux-tui-app-host",
+    for name in ("cmux-tui", "cmux-tui-hook", "cmux-tui-app-host",
                  "cmux-tui-agent-screen-detection")
     if f"{name}-{target}" not in COMPANION_NAMES + ACPMUX_NAMES
 )
@@ -227,7 +216,7 @@ def publish_tree(
     in completion.json. ``existing_completion_file`` is the tree's published
     completion.json, when there is one: completion.json is write-once, so the
     publication then lists exactly that file's names again (and publishes no
-    acpmux that it does not list).
+    optional companion that it does not list).
     """
     if len(key) != 40 or any(character not in "0123456789abcdef" for character in key):
         raise PublicationError(f"invalid tree key {key!r}")
@@ -471,7 +460,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--list-windows-optional-companions", action="store_true",
                         help="print the optional Windows companion names, one per line, and exit")
     parser.add_argument("--list-acpmux-companions", action="store_true",
-                        help="print the acpmux companion names, one per line, and exit")
+                        help="print the optional Unix companion names, one per line, and exit")
     parser.add_argument("--list-release-companions", action="store_true",
                         help="print the Linux release file's other names, one per line, and exit")
     parser.add_argument("--key", required=True)

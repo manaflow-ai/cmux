@@ -41,12 +41,11 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-# Every path build-web-bundles.sh --from requires (its PANE, PAGES, ACTIVITY,
+# Every path build-web-bundles.sh --from requires (its PAGES, ACTIVITY,
 # APP, the palette ranker and the inspector page). The inspector page stays
 # committed, but --from compares the handed-off copy with it (#25755), so a
 # hand-off without it is refused and every nightly-next built the bundles again.
 WEB_OUTPUTS = (
-    "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/Resources/agent-pane",
     "Packages/macOS/CmuxNext/Sources/CmuxNextPages/Resources/pages",
     "Packages/macOS/CmuxNext/Sources/CmuxNextAgentActivity/Resources/agent-activity",
     "Resources/markdown-viewer/webviews-app",

@@ -26,9 +26,8 @@ PATH_PREFIXES = (
     "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/",
     "Packages/macOS/CmuxNext/Sources/CmuxNextApp/",
     "Packages/macOS/CmuxNext/Sources/CmuxNextApps/",
-    "cmux-tui/crates/acpmux/src/",
     "cmux-tui/crates/cmux-tui/src/cli/",
-    "webviews/src/agent-session/",
+    "webviews/src/chat/",
 )
 SOURCE_SUFFIXES = {".swift", ".rs", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"}
 CANDIDATE = re.compile(r"seconds|milliseconds|from_secs|from_millis|timeout|deadline|SO_(?:SNDTIMEO|RCVTIMEO)", re.I)

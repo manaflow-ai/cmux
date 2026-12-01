@@ -169,7 +169,6 @@ SWIFT_JOB_INPUTS = (
     # sidebar layout reducer's cargo test.
     "cmux-tui/crates/cmux-app-ffi/",
     "cmux-tui/crates/cmux-focus-core/",
-    "cmux-tui/crates/cmux-cloud-start-core/",
     "cmux-tui/crates/cmux-tab-discard/",
     "cmux-tui/crates/cmux-browser-rules/",
     "cmux-tui/crates/cmux-app-closed-tabs/",
@@ -177,9 +176,6 @@ SWIFT_JOB_INPUTS = (
     "cmux-tui/crates/cmux-cloud-config/",
     "cmux-tui/crates/cmux-cloud-environment/",
     "cmux-tui/crates/cmux-build-space/",
-    "cmux-tui/crates/cmux-cloud-handlers/",
-    "cmux-tui/crates/cmux-cloud-machine/",
-    "cmux-tui/crates/cmux-cloud-tasks/",
     "cmux-tui/crates/cmux-cookie-sync/",
     "cmux-tui/crates/cmux-daemon-conn-core/",
     "cmux-tui/crates/cmux-daemon-launch-core/",
@@ -190,7 +186,6 @@ SWIFT_JOB_INPUTS = (
     "cmux-tui/crates/cmux-pane-pictures/",
     "cmux-tui/crates/cmux-design-core/",
     "cmux-tui/crates/cmux-chat-markdown/",
-    "cmux-tui/crates/cmux-acpmux-remote-wire/",
     "cmux-tui/crates/cmux-screenshots/",
     "cmux-tui/crates/cmux-screen-stream/",
     "cmux-tui/crates/cmux-local-auth/",
@@ -376,13 +371,11 @@ BUNDLE_INPUTS = (
     # The upstream-error copy the agent pane's failure card imports (src/agent-session/acpmux/failureCopy.ts).
     "web/services/upstreamError.ts",
 )
-BUNDLE_TARGETS = ("CmuxNextAgentPane", "CmuxNextPages", "CmuxNextAgentActivity")
+BUNDLE_TARGETS = ("CmuxNextPages", "CmuxNextAgentActivity")
 BUNDLE_SWIFT_TEST_REASON = "(no swift test suite reads a built bundle; only the tests that read this file run)"
 # Committed web bundles that ci-web rebuilds and compares (`--check`) on every pull request,
 # and that the app takes as a `.copy` resource: a change to them needs no compile.
-CHECKED_WEB_BUNDLES = (
-    PACKAGE + "Sources/CmuxNextAgentPane/Resources/agent-pane/*",
-)
+CHECKED_WEB_BUNDLES: tuple[str, ...] = ()
 
 # CI-only files: workflows, CI scripts, the router and gh-merge-green, the warm-sources table
 # (tests/test_ci_warm_sources.py), and their tests. actionlint and the CI unit tests (ci.yml's
@@ -451,8 +444,6 @@ NATIVE_SCRIPT_INPUTS = (
     # The app's daemon capability list, which a build phase checks the bundled daemon against (also a
     # daemon input), and the Rust cache helper the Chief build phase runs.
     "plans/cmux-next/daemon-capabilities.json", "scripts/ci/fleet-rust-cache.sh",
-    # The Go toolchain helper the daemon build sources.
-    "scripts/ci/tailnet-go.sh",
     # The Screen Sharing helper identity check sign-cmux-bundle.sh runs, and the stall bound
     # ensure-cef.sh wraps its CEF download in.
     "scripts/ci/check-screen-share-identity.sh", "scripts/ci/timeout.sh",
@@ -466,10 +457,6 @@ NATIVE_SCRIPT_INPUTS = (
     "scripts/ci/swiftpm_prefetch_binary_artifacts.py",
     # build-screen-sharing-helper.sh reads the helper's release (and its machine channel) to bundle it.
     "scripts/ci/screen_sharing_helper_release.py", "scripts/ci/cmux-machine-channel.py",
-    # The daemon build initializes ghostty-next (init-submodule.sh, its R2 cache) and installs its Zig
-    # (install-zig-ci.sh, its pinned tarballs and R2 fetch) for libghostty-vt (#69122).
-    "scripts/ci/init-submodule.sh", "scripts/ci/r2-cache.sh",
-    "scripts/ci/zig-tarball-r2.sh", "scripts/ci/zig-tarballs.sha256",
 )
 # The CI files that route themselves (the router reads them; the replay checks them).
 CI_SELF = (".github/workflows/cmux-next.yml", "scripts/ci/cmux_next_route.py", "scripts/ci/select_package_tests.py")

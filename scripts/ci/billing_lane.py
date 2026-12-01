@@ -40,8 +40,6 @@ LANE_PATTERNS = (
 WEB_PATTERNS = (
     "docs/billing/**",
     "web/services/billing/**",
-    "web/services/vms/entitlements.ts",
-    "web/services/vms/planUsage.ts",
     "web/app/api/billing/**",
     "web/app/api/stripe/**",
     "web/app/api/admin/subscriptions/**",

@@ -61,8 +61,8 @@ if [[ "$CHANNEL_RELEASE_TAG" == "nightly-next" ]]; then
     fi
   done
 fi
-# bin/cmux is the cmux-tui binary; cmux-tui and acpmux are symlinks to it.
-for alias in cmux-tui acpmux; do
+# bin/cmux is the cmux-tui binary; cmux-tui is a symlink to it.
+for alias in cmux-tui; do
   [ "$(readlink "$APP/Contents/Resources/bin/$alias")" = cmux ] || {
     echo "bin/$alias is not a symlink to cmux" >&2; exit 1; }
 done

@@ -31,9 +31,6 @@ export GITHUB_STEP_SUMMARY="${GITHUB_STEP_SUMMARY:-$work/summary.md}"
 : >>"$GITHUB_ENV"; : >>"$GITHUB_OUTPUT"
 export SWIFT_TARGETS="${SWIFT_TARGETS:-}" SWIFT_FILTER="${SWIFT_FILTER:-}" SWIFT_PRIORITY_FILTER="${SWIFT_PRIORITY_FILTER:-}"
 export CMUX_NEXT_MAIN_THREAD_HEAVY="${CMUX_NEXT_MAIN_THREAD_HEAVY:-}"
-# The job's own acpmux home, so a test's daemon never meets the host's.
-export ACPMUX_HOME="$work/acpmux-home" ACPMUX_SOCKET=""
-rm -rf "$ACPMUX_HOME" && mkdir -m 700 "$ACPMUX_HOME"
 # A GUI session on this Mac: the job asked for it on a mini (CMUX_TEST_REQUIRE_GUI=1), so do the same when
 # the step's user has one; without one the GUI suites skip, as on a hosted runner.
 if launchctl print "gui/$(id -u)" >/dev/null 2>&1; then
@@ -129,16 +126,6 @@ if [[ -n "$SWIFT_TARGETS" ]]; then
   fi
 fi
 
-# The tests' daemon records its PID in its home (acpmux daemon.rs writes daemon.pid): end it and its
-# children by that PID, not by a name match that could reach another job's daemon.
-if [[ -s "$ACPMUX_HOME/daemon.pid" ]]; then
-  acpmux_pid="$(tr -dc '0-9' < "$ACPMUX_HOME/daemon.pid")"
-  if [[ -n "$acpmux_pid" ]]; then
-    pkill -P "$acpmux_pid" 2>/dev/null || true
-    kill "$acpmux_pid" 2>/dev/null || true
-  fi
-fi
-rm -rf "$ACPMUX_HOME"
 echo "cmux-next swift test (fleet step):"
 printf -- '- %s\n' "${results[@]}"
 exit "$failed"

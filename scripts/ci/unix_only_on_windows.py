@@ -53,7 +53,6 @@ LIBC_LIST = os.path.join(HERE, "libc_windows_gnu.txt")
 # The crates the Windows check builds whose own sources are scanned. acpmux first: every red of
 # the Windows check since 2026-11-21 was in it.
 DEFAULT_CRATES = [
-    "cmux-tui/crates/acpmux",
     "cmux-tui/crates/cmux-fault",  # an acpmux dev-dependency that --all-targets builds
     "cmux-tui/crates/cmux-tui-core",
     "cmux-tui/crates/cmux-tui",

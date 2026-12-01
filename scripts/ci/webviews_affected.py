@@ -122,18 +122,10 @@ NAME_MIN = 10
 NARROW = os.environ.get("CI_WEBVIEWS_NARROW_SELECTION", "1") != "0"
 # Reviewed loads the import graph cannot follow that read nothing a test or its change controls. Pinned
 # to the reviewed content: any edit puts the file back among the untracked modules, so every test that
-# reaches it runs again until it is reviewed again. On 2026-11-22's tree these two made 835 of the 2,101
-# always-run tests, and with frameOwners' table consumers 18 of the 42 red files a shard 1 job (137100131913)
-# then retried alone.
-#   - frameOwners.ts imports the built pane's own chunks/frame-sites.js, beside document.baseURI. Only
-#     `bundle.mjs --frame-sites` writes one; a test with no such bundle beside its document gets null. The
-#     one test that writes a table (agent-pane-frame-sites.test.ts) reads files, and a browser test that
-#     loads a built page uses Playwright: both stay always-run on their own.
+# reaches it runs again until it is reviewed again.
 #   - domTeardown.ts requires the npm package `scheduler` from react-dom's folder: bun.lock, a build input,
 #     decides what it loads. It is in the preload's imports too, so its own edit runs everything.
 RUNTIME_LOADS = {
-    WEB + "src/agent-session/acpmux/frameOwners.ts":
-        "99c31528e5b7e676cb9aee8e069cd77f8cee5feb8af52119801287a48cd6c37e",
     WEB + "test/support/domTeardown.ts":
         "bc39e128441ba75445140da45a75078d5f2659612ca1be66c36cb6730e9b1ec5",
 }
@@ -151,8 +143,7 @@ GALLERY_EDGES = NARROW and os.environ.get("CI_WEBVIEWS_GALLERY_EDGES", "1") != "
 GALLERY_CONFIG = WEB + "vite.config.gallery-dev.ts"
 # What every stage loads besides its entry: the Vite config (and its plugins), the frame's script (frame.html's
 # only module) and the pane stylesheet galleryHost builds by running bundle.mjs over the pane's dev entry.
-GALLERY_ROOTS = (GALLERY_CONFIG, WEB + "src/gallery/frame/main.ts", WEB + "scripts/agent-pane/bundle.mjs",
-                 WEB + "src/agent-session/acpmux/dev.tsx")
+GALLERY_ROOTS = (GALLERY_CONFIG, WEB + "src/gallery/frame/main.ts")
 # Files outside webviews/ the gallery server reads (galleryHost.ts, goldenLooks.ts, firstPartyPreviews.ts, plugins'
 # fs.allow): themes, the Swift design tunables and web theme, the pane build script, the fixture index and the
 # schemas it serves, first-party previews, example looks. The fixture index's roots are added at run time.
@@ -164,7 +155,6 @@ GALLERY_OUTSIDE = re.compile(r"^(Resources/|Packages/macOS/CmuxNext/Sources/Cmux
 # Pinned like RUNTIME_LOADS: an edit to one puts every gallery stage test back in the always-run set (the edit
 # selects them all anyway) until the pin is renewed (a reviewer recomputes its sha256).
 GALLERY_HARNESS = {
-    "webviews/dev-server/agentGitHost.ts": "33a6bae12270443476a0a86432534b9593801edc59c3913131906acba020a449",
     "webviews/dev-server/diffHost.ts": "04fa1052aa2bb63296dbc89e82a31c2bd3590f04238be054a3b64f8c75a94bca",
     "webviews/dev-server/diffLanguages.ts": "6c6dd22dc1f9005954b4a43a5bfce3e44f9b480f01bcf35477ab3525496fc6ec",
     "webviews/dev-server/editorHost.ts": "775ebfb6949361f9783d5b9a66c2bc6ca3c3951a448cfb7e087cbe15cf1c1e39",
@@ -178,7 +168,6 @@ GALLERY_HARNESS = {
     "webviews/dev-server/viewerEmptyHost.ts": "00d07085fc72ae42a23409117789a397b23e18fd51fa7884dc7c520f07b5a772",
     "webviews/reactCompiler.mjs": "cf69080f14637c1d71ef8defe0b2373072c85ac554eb0e766f628783a396f38d",
     "webviews/scripts/agent-pane/artifactRuntimePlugin.mjs": "3d0b42f53ce581e23083ffeacbdfcce6850563096dacf272e029265abc5e6302",
-    "webviews/scripts/agent-pane/frameSites.mjs": "c9bf51c01da0196c88d0044e5ae06f82eece1a17ba911d3e259ca0479ce4e913",
     "webviews/scripts/agent-pane/jsonParsePlugin.mjs": "42cfa8b6f0fb61a98a49ccbb3644c20e7ca7fc75964578d19a0033ade435086e",
     "webviews/scripts/agent-pane/katexStylePlugin.mjs": "ac55c5b747f9baa4db25e2a23d4407d336c390499f7f93bdff7c2e453540f9c2",
     "webviews/scripts/agent-pane/reactCompilerPlugin.mjs": "a293c15161984bf6d32a14b865b9859ce46a85fac68c5f20ee93763af21a508d",
@@ -196,15 +185,9 @@ GALLERY_HARNESS = {
     "webviews/test/support/galleryFrame.ts": "1f9eb44639c07f42cd34050c8a02454537c52be5152f778904f8a9ed7d0ab3c0",
     "webviews/test/support/requireBrowserLane.ts": "150ec45c9b3aeb1e9781442bbfc85f44ec5ff65e06babe0c429da4efe94a3890",
     "webviews/test/support/systemChrome.ts": "0507f6cb924086aa87d15a541c3bec4387e0ecddf70544e6d2505e3d56b9961b",
-    "webviews/vite.config.acpmux-pane.mjs": "b693a61ac81f7bdd2a2fd23c7852d1fab11cfaf18fcee75f9a7eae21b0f345c3",
     "webviews/vite.config.settings-page.mjs": "2f522df32899cae1068eef1085ad3309fdeebf08cf9b38d35875c67d74f8b077",
-    "webviews/scripts/agent-pane/paneLocales.mjs": "9cc8c34c48d1da374160cf266a19134cd32f67c593e0a803753fa6d356202093",
     "webviews/scripts/pages/split-strings.mjs": "58c8e95e8abcc440e30a36fdb4ab44da20cc203a4c7f5f2a6dd20b063930de5b",
-    # GALLERY_ROOTS' closure modules the graph cannot follow: bundle.mjs reads only its own outputs (outfile and
-    # its chunks/); frameOwners.ts's dynamic import is chunks/frame-sites.js beside the document (none in the gallery);
-    # customizeLooks.ts's import.meta.glob reads examples/looks/*/cmux-setup.json (GALLERY_OUTSIDE).
-    "webviews/scripts/agent-pane/bundle.mjs": "87c755f96e7e58d80ee81bfe5a047b26f2b3de221f7e7795cc2497fc9e506f6a",
-    "webviews/src/agent-session/acpmux/frameOwners.ts": "99c31528e5b7e676cb9aee8e069cd77f8cee5feb8af52119801287a48cd6c37e",
+    # GALLERY_ROOTS' closure modules the graph cannot follow: customizeLooks.ts's import.meta.glob reads examples/looks/*/cmux-setup.json (GALLERY_OUTSIDE).
     "webviews/src/pages/settings/customizeLooks.ts": "a363b52647f381cb53ced55783fddd32e0e82716bdcdaaae2f0926efaeed2cfa",
 }
 # galleryFrame.ts's own test for the file that defines an entry id (galleryEntryPath).
@@ -232,7 +215,6 @@ STAGE_REFUSED = re.compile(r"\.html\b|(?:127\.0\.0\.1|localhost):\$\{[\w.()!]+\}
 # over-approximation of what the test opens. (vite.config.ts serves every page under webviews/,
 # among them modules that glob fixtures: not here yet.)
 VITE_PAGES = {
-    WEB + "vite.config.acpmux-pane.mjs": WEB + "src/agent-session/acpmux",
     WEB + "vite.config.settings-page.mjs": WEB + "src/pages/settings",
 }
 HTML_SCRIPT = re.compile(r"""<script\b([^>]*)>([\s\S]*?)</script>""", re.I)

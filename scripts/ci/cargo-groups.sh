@@ -210,7 +210,7 @@ if [[ -z "${CARGO_BUILD_JOBS:-}" ]]; then
   # compiles once) and lock only the two bins' fat-LTO rustc (cmux_tui, acpmux_standalone), so the two never link at once.
   if { [[ -n "$capped$giants_tight" && -z "${CARGO_GROUPS_HEAVY:-}" ]] || [[ -n "${CARGO_GROUPS_LOCK_GIANTS:-}" ]]; } &&
     [[ -z "${CARGO_GROUPS_NO_GIANT_LOCK:-}" ]] && command -v flock >/dev/null; then
-    export CARGO_GROUPS_GIANTS="${CARGO_GROUPS_GIANTS:-acpmux cmux_tui_core cmux_tui acpmux_standalone}"
+    export CARGO_GROUPS_GIANTS="${CARGO_GROUPS_GIANTS:-cmux_tui_core cmux_tui}"
     export CARGO_GROUPS_GIANT_LOCK="$logs/giant.lock"
     export CARGO_GROUPS_INNER_WRAPPER="${RUSTC_WRAPPER:-}"
     RUSTC_WRAPPER="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/cargo-giant-lock.sh"

@@ -34,7 +34,7 @@
           "name": "carrier simulation (seeds)",
           "crates": ["cmux-tui/crates/cmux-remote", "cmux-tui/crates/cmux-link", "cmux-tui/crates/cmux-relay"],
           "inputs": [
-            "cmux-tui/crates/cmux-tui/src/carrier/", "ghostty-next", "scripts/install-zig-ci.sh",
+            "ghostty-next", "scripts/install-zig-ci.sh",
             "scripts/ci/init-submodule.sh", "scripts/ci/apt-ensure.sh"
           ]
         },
@@ -148,8 +148,7 @@
             "scripts/cmux-next/private-bun.sh"
           ],
           "key_only": [
-            "schemas/link-token/native.json", "schemas/link-token/vectors.json", "scripts/cmux-next/run-v2-gates.sh",
-            "scripts/cmux-next/tests/run-v2-gates.test.sh", "scripts/cmux-next/v2-gates.d/"
+            "schemas/link-token/native.json", "schemas/link-token/vectors.json"
           ]
         }
       }

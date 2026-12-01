@@ -13,6 +13,5 @@ local_client="$GITHUB_WORKSPACE/cmux-tui/target/aarch64-apple-darwin/release/cmu
 test -x "$local_client"
 CMUX_TUI_CLIENT_LOCAL="$local_client" \
   ./scripts/install-cmux-tui-client.sh "$app" \
-  --require-capability wireguard-hub \
-  --require-acpmux
+  --require-capability wireguard-hub
 ./scripts/cmux-next/check-daemon-capabilities.sh --static-only --binary "$app/Contents/Resources/bin/cmux-tui"

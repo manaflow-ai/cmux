@@ -29,9 +29,6 @@ export RUNNER_TEMP="$work"
 export GITHUB_ENV="${GITHUB_ENV:-$work/github-env}" GITHUB_OUTPUT="${GITHUB_OUTPUT:-$work/github-output}"
 export GITHUB_STEP_SUMMARY="${GITHUB_STEP_SUMMARY:-$work/summary.md}"
 : >>"$GITHUB_ENV"; : >>"$GITHUB_OUTPUT"
-# The job's own acpmux home, so a test's daemon never meets the host's.
-export ACPMUX_HOME="$work/acpmux-home" ACPMUX_SOCKET=""
-rm -rf "$ACPMUX_HOME" && mkdir -m 700 "$ACPMUX_HOME"
 # The job asks for a GUI session on a mini (CMUX_TEST_REQUIRE_GUI=1); do the same when the step's user has
 # one; without one the GUI suites skip, as on a hosted runner.
 if launchctl print "gui/$(id -u)" >/dev/null 2>&1; then
@@ -68,8 +65,6 @@ step() {
 timeout_cmd=(bash "$root/scripts/ci/timeout.sh" --kill-after=30)
 
 finish() {
-  pkill -u "$(id -u)" -f "$ACPMUX_HOME" 2>/dev/null || true
-  rm -rf "$ACPMUX_HOME"
   echo "cmux-next daemon tests (fleet step):"
   printf -- '- %s\n' "${results[@]}"
   exit "$failed"

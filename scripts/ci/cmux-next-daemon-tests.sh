@@ -82,7 +82,7 @@ if [[ -z "${CARGO_BUILD_JOBS:-}" && -n "$budget" ]]; then
   fi
 fi
 if [[ -n "$giant_lock" ]]; then
-  export CARGO_GROUPS_GIANTS="${CARGO_GROUPS_GIANTS:-acpmux cmux_tui_core}"
+  export CARGO_GROUPS_GIANTS="${CARGO_GROUPS_GIANTS:-cmux_tui_core}"
   export CARGO_GROUPS_GIANT_LOCK="$log_dir/cmux-next-tests-giant.lock"
   export CARGO_GROUPS_INNER_WRAPPER="${RUSTC_WRAPPER:-}"
   RUSTC_WRAPPER="$root/scripts/ci/cargo-giant-lock.sh"

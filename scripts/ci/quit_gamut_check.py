@@ -1,25 +1,17 @@
 #!/usr/bin/env python3
-"""Quit gamut (CMUX-630): every way cmux NEXT ends, crossed with what its agents are doing, on a published build.
+"""Quit gamut (CMUX-630): every way cmux NEXT ends, on a published build.
 
-Leo, 2026-11-16: "What about this? Have we ran the gamut? Tested settled ui fast?" and "Agents stay alive if they
-need to. Idle ones can obviously die". One fresh home per run (fresh_home_launch_smoke.py's environment); each
-round sets up one STATE, ends the app by one PATH, opens it again into the same HOME and reads three things:
+Leo, 2026-11-16: "What about this? Have we ran the gamut? Tested settled ui fast?". One fresh home per run
+(fresh_home_launch_smoke.py's environment); each round sets up one STATE, ends the app by one PATH, opens it again
+into the same HOME and reads three things:
 
-  survives   an agent with work in flight (a turn, a queued message, a running tool) keeps its process (the same
-             pid, read from the agent's own answer to `whoami`) and loses no output: after the reopen the turn's
-             gate is released through its FIFO and the chat must then hold the turn's text before and after the
-             gate, the queued message's answer, the tool's completion. An idle chat must come back bound to its tab
-             with its messages and answer a new turn; its agent process may have ended.
+  survives   the state's workspaces come back after the reopen.
   first      ms from the relaunched process's start to its first window frame (`first_window_frame_committed`).
-  settled    ms from the process's start to the last launch region shown (`reveal.sidebar`, `reveal.tabs`,
-             `reveal.pane` or `reveal.home`, and `agent_pane.painted` when a chat is in front). A region shown by its
-             deadline instead of its data (`reveal.<region>.by_deadline`) is pop-in: the round says so.
-  prior chat live   Leo, 21:24Z: "when i restart/re-launch... im expecting my prior workspace and the probable agent
-             chat session that i had running. so THAT's the importtnt one". ms from the process's start until the
-             front window shows the workspace and chat that were in front at the quit (snapshot.get, polled), its
-             page is drawn (`agent_pane.painted`) and its stream transport is open (`agent_pane.transport_open`);
-             `stream` also checks the reply goes on growing. Beside it, `warm switch`: the median of three switches
-             back to that workspace in the running app before the quit, timed the same way (request to shown).
+  settled    ms from the process's start to the last launch region shown (`reveal.sidebar`, `reveal.tabs` and
+             `reveal.pane`). A region shown by its deadline instead of its data (`reveal.<region>.by_deadline`) is
+             pop-in: the round says so.
+The agent-chat states (stream, idle, midturn, queued, tool, long) and their prior-chat-live number are gone with the
+agent chats they drove (`cmux agents chat` is not available in this build).
 
 PATHs (only release control methods and the OS, so a NIGHTLY runs it):
   dock       the quit Apple event NSRunningApplication.terminate sends, as the Dock's Quit and Cmd-Q reach
@@ -37,7 +29,7 @@ PATHs (only release control methods and the OS, so a NIGHTLY runs it):
              newest) is opened by the harness, never by Sparkle. The round keeps the updater log's "launch pre-warm"
              lines (prewarm_log). A second round of the same STATE then quits and reopens that build the same way
              with no update (launch "second"), and the first round's first_over_second holds first/second for
-             first_window_ms, settled_ms, prior_chat_front_ms and prior_chat_live_ms
+             first_window_ms and settled_ms
   kill       SIGKILL of the app (a crash)
   term       SIGTERM (origin .signal)
 Startup paths (startup_paths.py; Leo, 2026-11-17: "i mean across all startups we shoudl be fast ofc"):
@@ -49,16 +41,9 @@ Startup paths (startup_paths.py; Leo, 2026-11-17: "i mean across all startups we
   after-run      the app left running AFTER_RUN_S (60 s) from its start, the scripted quit, the reopen: a launch after
                  a full run, whose executable pages may have been dropped (back-to-back launches hide this)
 STATEs:
-  stream     a chat whose reply streams a word 8 times a second through the quit and after it, in front
-  idle       a chat with one answered turn, in front
-  midturn    a chat whose turn streams "before-gate" and waits on a FIFO, in front
-  queued     midturn plus a second message sent while the turn runs (queued in acpmux)
-  tool       a turn with a plan step and a tool call in progress, waiting on a FIFO
-  long       a chat of --long-turns answered turns of about 4 KB each, in front
-  many       --many workspaces with a terminal each (made once), a midturn chat in another workspace, the newest
-             terminal in front
+  many       --many workspaces with a terminal each (made once), the newest terminal in front
 
-  quit_gamut_check.py --dmg DMG [--update-dmg DMG] [--paths dock,scripted,kill,term,update] [--states ...]
+  quit_gamut_check.py --dmg DMG [--update-dmg DMG] [--paths dock,scripted,kill,term,update] [--states many]
       [--out DIR] [--video STATE,...]
 Prints one GAMUT-ROUND {json} per round (and GAMUT-RATIO {json} per sparkle-update state) and GAMUT {json} at
 the end; writes gamut.json and gamut.md to --out. sparkle-update is not in the default paths (each round downloads
@@ -72,7 +57,6 @@ Exit 0 when every counted round passed, 1 when one failed, 3 when the run could 
 from __future__ import annotations
 
 import argparse
-import errno
 import json
 import os
 import plistlib
@@ -103,12 +87,8 @@ SPARKLE_SETTINGS = {"app": {"quitBehavior": "keep"}, "updates": {"installOnQuit"
 STAGE_S = 900.0
 PREWARM_S = 120.0
 INSTALL_S = 300.0
-RATIO_KEYS = ("first_window_ms", "settled_ms", "prior_chat_front_ms", "prior_chat_live_ms")
-STATES = ("stream", "idle", "midturn", "queued", "tool", "long", "many")
-IN_FLIGHT = ("stream", "midturn", "queued", "tool", "many")
-GATED = ("midturn", "queued", "tool", "many")
-STREAM_PROMPT = "stream: 900 8"  # idle_cost_agent.py: a word 8 times a second for 15 min, until cancelled
-HARNESS = "gamutfake"
+RATIO_KEYS = ("first_window_ms", "settled_ms")
+STATES = ("many",)
 REOPEN_S = 45.0
 SAMPLE_S = 9  # --sample: seconds of /usr/bin/sample after the reopen (the dock gap ends near 8 s)
 
@@ -395,99 +375,6 @@ def self_test() -> int:
     return 0
 
 
-# ---- chats -----------------------------------------------------------------------------------
-
-def chat_items(app: App, chat: str) -> list[dict]:
-    """Every transcript item, paged by item id (`chat read --after ID`)."""
-    items, after = [], 0
-    for _ in range(50):
-        read = app.cli("agents", "chat", "read", chat, "--limit", "200", "--after", str(after))
-        page = read.get("items") if isinstance(read, dict) else None
-        if not isinstance(page, list) or not page:
-            break
-        items += page
-        last = page[-1].get("id")
-        # A short page is not the end: a page may stop at a byte budget before 200 items (the long chat's 4 KB
-        # turns read back as 19 of 40 answers in every pass, startup-matrix gamut 2026-11-28); only an empty
-        # page or no newer id ends it.
-        if not isinstance(last, int) or last <= after:
-            break
-        after = last
-    return items
-
-
-def assistant_text(app: App, chat: str) -> str:
-    return "\n".join(str(i.get("text") or "") for i in chat_items(app, chat) if i.get("role") == "assistant")
-
-
-def chat_state(app: App, chat: str) -> dict:
-    state = app.cli("agents", "chat", "state", chat, timeout=15)
-    return state if isinstance(state, dict) else {}
-
-
-def new_chat(app: App, workspace: str, name: str, work: str) -> tuple[str, int | None]:
-    """A chat on the test agent in WORKSPACE; its first turn is `whoami`, so its answer names the agent's pid."""
-    made = app.cli("agents", "chat", "new", "--workspace", workspace, "--harness", HARNESS, "--cwd", work,
-                   "--name", name, "--", "whoami", timeout=90)
-    chat = made.get("chat") if isinstance(made, dict) else None
-    if not chat:
-        raise RuntimeError(f"chat new made no chat: {json.dumps(made)[:300]}")
-    chat = str(chat)
-    pid = None
-    for _ in range(120):
-        text = assistant_text(app, chat)
-        if "pid=" in text:
-            pid = int(text.split("pid=", 1)[1].split()[0].strip(".,"))
-            break
-        time.sleep(0.25)
-    return chat, pid
-
-
-def tool_status(app: App, chat: str) -> str | None:
-    """The newest tool item's status (a read's tool items carry kind and status, never the title)."""
-    tools = [i for i in chat_items(app, chat) if i.get("role") == "tool"]
-    return ((tools[-1].get("tool") or {}).get("status") or tools[-1].get("status")) if tools else None
-
-
-def count(value) -> int:
-    """A queued field as a number: acpmux info gives a count or a list."""
-    if isinstance(value, list):
-        return len(value)
-    return value if isinstance(value, int) else 0
-
-
-def send(app: App, chat: str, text: str) -> str | None:
-    """None, or why the send failed. The mailbox limits every sender, the person too (agent_message_policy.rs: 5
-    sends in 10 s, 20 a minute to one chat): a rate-limited send waits and goes again, for at most 75 s."""
-    deadline = time.monotonic() + 75
-    while True:
-        sent = app.inst.cmux("agents", "chat", "send", chat, "--", text, timeout=30)
-        error = sent.get("error") if isinstance(sent, dict) and sent.get("error") else None
-        reason = ((error or {}).get("details") or {}).get("reason") if isinstance(error, dict) else None
-        if reason != "rate_limited" and "rate_limited" not in str(error or ""):
-            return error
-        if time.monotonic() > deadline:
-            return error
-        time.sleep(2)
-
-
-def release(fifo: str) -> str | None:
-    """Writes to the FIFO a turn waits on; None, or why not (ENXIO: no process holds it open, the turn is gone)."""
-    try:
-        fd = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)
-    except OSError as error:
-        return "no reader: the waiting turn's process is gone" if error.errno == errno.ENXIO else str(error)
-    try:
-        os.write(fd, b"go\n")
-    finally:
-        os.close(fd)
-    return None
-
-
-def alive(pid: int | None) -> bool:
-    return bool(pid) and smoke.alive(pid)
-
-
 SETUP_OWNER_WAIT_S = 60
 
 
@@ -532,19 +419,6 @@ def wait_for(probe, seconds: float, every: float = 0.2):
 class Gamut:
     def __init__(self, args, root: Path, out: Path):
         self.args, self.root, self.out = args, root, out
-        self.work = root / "h" / "gamut-work"
-        self.work.mkdir(parents=True, exist_ok=True)
-        # The agent is idle_cost_agent.py (fake_agent.py plus "stream:"), copied under ROOT in the repository's own
-        # layout (it loads fake_agent.py from ../../cmux-tui/...), so own_pids finds every agent this run started.
-        agents = root / "a"
-        (agents / "scripts" / "cmux-next").mkdir(parents=True)
-        (agents / "cmux-tui" / "crates" / "acpmux" / "tests").mkdir(parents=True)
-        shutil.copyfile(args.fake_agent, agents / "cmux-tui" / "crates" / "acpmux" / "tests" / "fake_agent.py")
-        shutil.copyfile(HERE.parent / "cmux-next" / "idle_cost_agent.py",
-                        agents / "scripts" / "cmux-next" / "idle_cost_agent.py")
-        # quit_gamut_agent.py wraps it: it finds the fixture command in a delivery the mailbox framed.
-        self.fake = agents / "scripts" / "cmux-next" / "quit_gamut_agent.py"
-        shutil.copyfile(HERE / "quit_gamut_agent.py", self.fake)
         self.app: App | None = None
         self.many_made = False
         self.rounds: list[dict] = []
@@ -584,151 +458,20 @@ class Gamut:
             for i in range(self.args.many):
                 app.cli("workspace", "create", "--name", f"many-{i:02d}")
             self.many_made = True
-        chat, pid = new_chat(app, ws, f"g{n}-{state}", str(self.work))
-        case.update(chat=chat, agent_pid=pid)
-        if state == "long":
-            filler = "x" * 4000
-            def quiet():
-                st = chat_state(app, chat)
-                return not st.get("running") and not count(st.get("queued"))
-            for t in range(self.args.long_turns):
-                why = send(app, chat, f"long turn {t} {filler}")
-                if why:
-                    raise RuntimeError(f"long chat turn {t}: {why}")
-                wait_for(quiet, 30, 0.05)
-            if not wait_for(lambda: assistant_text(app, chat).count("long turn") >= self.args.long_turns, 60, 0.5):
-                items = chat_items(app, chat)
-                roles = {}
-                for item in items:
-                    roles[str(item.get("role"))] = roles.get(str(item.get("role")), 0) + 1
-                raise RuntimeError(f"the long chat has {assistant_text(app, chat).count('long turn')} of "
-                                   f"{self.args.long_turns} answers ({len(items)} items read, by role {roles}; "
-                                   f"state {json.dumps(chat_state(app, chat))[:200]})")
-            case["long_messages"] = len(chat_items(app, chat))
-        if state == "stream":
-            why = send(app, chat, STREAM_PROMPT)
-            if why:
-                raise RuntimeError(f"send: {why}")
-            if not wait_for(lambda: assistant_text(app, chat).count("word") >= 8, 30, 0.25):
-                raise RuntimeError(f"the stream never started: {json.dumps(chat_state(app, chat))[:300]}")
-        if state in GATED:
-            fifo = str(self.work / f"g{n}.fifo")
-            if os.path.exists(fifo):
-                os.remove(fifo)
-            os.mkfifo(fifo)
-            case["fifo"] = fifo
-            prompt = f"work-gate: {fifo} | Run cargo test" if state == "tool" else f"gate: {fifo}"
-            why = send(app, chat, prompt)
-            if why:
-                raise RuntimeError(f"send: {why}")
-            # A read hides a running turn's unfinished words (visible_text) and never shows a tool's title, so the
-            # turn has started when the chat says it runs (and, for `tool`, has a tool item in progress).
-            def started():
-                if not chat_state(app, chat).get("running"):
-                    return False
-                return state != "tool" or tool_status(app, chat) in ("pending", "in_progress")
-            if not wait_for(started, 30):
-                raise RuntimeError(f"the {state} turn never started: {json.dumps(chat_state(app, chat))[:300]}")
-            if state == "queued":
-                why = send(app, chat, "queued-echo-7")
-                if why or not wait_for(lambda: count(chat_state(app, chat).get("queued")) >= 1, 10):
-                    case["queued_note"] = (f"the second message was not seen queued: {why or ''} "
-                                           f"{json.dumps(chat_state(app, chat))[:200]}")
-        case["state_before"] = chat_state(app, chat)
         topo = app.inst.topology()
-        case["chat_tab"] = l5.chat_tab_id(topo, chat)
-        if state == "many":
-            term_ws = l5.workspace_named(topo, f"many-{self.args.many - 1:02d}")
-            self.put_front(term_ws["id"] if term_ws else ws, None)
-        else:
-            self.put_front(ws, case["chat_tab"])
-            # The baseline Leo's target is set against: a warm switch back to this workspace, from another, in the
-            # running app, timed the same way the reopen's front is (until the snapshot shows it in front).
-            case["warm_switch_ms"] = self.warm_switch(ws, case["chat_tab"], chat)
+        term_ws = l5.workspace_named(topo, f"many-{self.args.many - 1:02d}")
+        case["front_name"] = term_ws.get("name") if term_ws else f"g{n}-{state}"
+        self.put_front(term_ws["id"] if term_ws else ws, None)
         case["workspaces"] = len((topo or {}).get("workspaces") or [])
         return case
 
-    def shows(self, chat: str, topo: dict | None = None) -> bool:
-        """The front window shows CHAT's workspace with the chat's tab selected."""
-        topo = topo if topo is not None else self.app.inst.topology()
-        return any(t.get("agent_session") == chat for w in l5.front(topo) for t in w.get("selected") or [])
-
-    def warm_switch(self, ws: str, tab: str | None, chat: str) -> float | None:
-        """Median ms of three switches to WS (its chat tab in front) from another workspace, request to shown."""
-        other = next((w.get("id") for w in (self.app.inst.topology() or {}).get("workspaces") or []
-                      if w.get("id") != ws and w.get("kind") != "home"), None)
-        if not other:
-            return None
-        samples = []
-        for _ in range(3):
-            self.app.cli("workspace", other, "focus")
-            wait_for(lambda: not self.shows(chat), 5, 0.02)
-            asked = time.monotonic()
-            self.put_front(ws, tab)
-            if wait_for(lambda: self.shows(chat), 5, 0.01):
-                samples.append((time.monotonic() - asked) * 1000)
-        return round(sorted(samples)[len(samples) // 2]) if samples else None
-
     def check(self, state: str, case: dict, row: dict) -> list[str]:
-        """After the reopen: the chat back, in-flight work finished with nothing lost."""
-        app, chat, failures = self.app, case["chat"], []
-        if not wait_for(lambda: l5.chat_tab(app.inst.topology(), chat), 20):
-            failures.append("the chat's tab is not back")
-        # The history before the quit is all there: the first turn's `whoami` answer (its pid) in every chat, and
-        # every answer in the long one, in order.
-        text = assistant_text(app, chat)
-        if case.get("agent_pid") and f"pid={case['agent_pid']}" not in text:
-            failures.append("the chat's history before the quit is gone (its first answer is missing)")
-        before_items = case.get("long_messages")
-        if before_items is not None:
-            now = len(chat_items(app, chat))
-            row["long_messages_after"] = now
-            answers = [int(line.split()[2]) for line in text.splitlines() if line.startswith("long turn ")]
-            if now < before_items or answers[:self.args.long_turns] != list(range(self.args.long_turns)):
-                failures.append(f"the long chat lost history: {now} items (had {before_items}), "
-                                f"{len(answers)} of {self.args.long_turns} answers in order")
-        in_flight = state in IN_FLIGHT
-        row["agent_pid_before"] = case.get("agent_pid")
-        row["agent_alive_after"] = alive(case.get("agent_pid"))
-        if in_flight and not row["agent_alive_after"]:
-            failures.append(f"the agent with work in flight (pid {case.get('agent_pid')}) ended")
-        if state == "stream":
-            # Still streaming: the reply grows over the next 2 s, then the turn is cancelled.
-            before = assistant_text(app, chat).count("word")
-            time.sleep(2)  # sleep-ok: the 2 s measurement window for stream_words_in_2s
-            after = assistant_text(app, chat).count("word")
-            row["stream_words_in_2s"] = after - before
-            if after <= before:
-                failures.append(f"the reply stopped streaming after the reopen ({before} words, then {after})")
-            app.cli("agents", "chat", "interrupt", chat)
-        elif in_flight:
-            row["state_after_reopen"] = chat_state(app, chat)
-            why = release(case["fifo"])
-            if why:
-                failures.append(f"releasing the turn: {why}")
-            want = ["worked"] if state == "tool" else ["before-gate", "after-gate"]
-            if state == "queued":
-                want.append("queued-echo-7")
-            def finished():
-                text = assistant_text(app, chat)
-                st = chat_state(app, chat)
-                return all(w in text for w in want) and not st.get("running") and not count(st.get("queued"))
-            if not wait_for(finished, 30, 0.25):
-                text = assistant_text(app, chat)
-                failures.append(f"output lost: missing {[w for w in want if w not in text]} "
-                                f"(state {json.dumps(chat_state(app, chat))[:200]})")
-            if state == "tool":
-                row["tool_status"] = tool_status(app, chat)
-                if row["tool_status"] != "completed":
-                    failures.append(f"the running tool ended {row['tool_status']}, not completed")
-        else:
-            started = time.monotonic()
-            send(app, chat, "after-reopen-echo")
-            if wait_for(lambda: "after-reopen-echo" in assistant_text(app, chat), 30, 0.1):
-                row["idle_answer_ms"] = round((time.monotonic() - started) * 1000)
-            else:
-                failures.append("the idle chat did not answer a new turn within 30 s")
-        return failures
+        """After the reopen: the state's workspaces back."""
+        topo = self.app.inst.topology()
+        row["workspaces_after"] = len((topo or {}).get("workspaces") or [])
+        if not wait_for(lambda: l5.workspace_named(self.app.inst.topology(), case["front_name"]), 20):
+            return [f"workspace {case['front_name']} is not back"]
+        return []
 
     def record_start(self, name: str) -> subprocess.Popen | None:
         if not self.args.video or not any(name.endswith(s) for s in self.args.video):
@@ -780,9 +523,6 @@ class Gamut:
             failures.append(f"setup: {error}")
             return row
         row["workspaces"] = case["workspaces"]
-        row["state_before"] = case.get("state_before")
-        if case.get("queued_note"):
-            row["queued_note"] = case["queued_note"]
         if path == "after-run":
             # The condition is the app's age itself: it has run AFTER_RUN_S before it is quit.
             row["ran_s"] = round(max(AFTER_RUN_S, time.monotonic() - self.app.started_at), 1)
@@ -802,7 +542,6 @@ class Gamut:
             row["not_run"] = why
             if self.app.process.poll() is None:
                 return row
-        row["agent_alive_while_quit"] = alive(case.get("agent_pid"))
         gone = smoke.own_pids(self.root)
         row["processes_ended_with_app"] = len(processes_before - set(gone) - {self.app.process.pid})
         if path == "update" and update_bundle is not None:
@@ -824,39 +563,20 @@ class Gamut:
         started = self.app.start()
         sampler = self.sample_start(name)
         row["timeline"] = []
-        settled_at = front_ms = None
-        chat_front = state != "many"
+        settled_at = None
         while time.monotonic() - started < REOPEN_S and self.app.process.poll() is None:
             marks = self.app.drain()
-            # Leo's number (2026-11-16 21:24Z): the prior workspace selected with its chat in front. The snapshot
-            # answers once the control socket is up; the first poll that shows the chat in front is its time.
-            if chat_front and front_ms is None and self.shows(case["chat"]):
-                front_ms = round((time.monotonic() - started) * 1000)
-            # Settled: the window, the sidebar, the tab strips and what the front pane shows (the chat drawn, or the
-            # terminal's first frame) are all in. Each mark is ms since the process started.
-            content = marks.get("agent_pane.painted") if chat_front else marks.get("reveal.pane")
-            needed = [marks.get("first_window_frame_committed"), marks.get("reveal.sidebar"), marks.get("reveal.tabs"), content]
-            if all(v is not None for v in needed) and (front_ms is not None or not chat_front):
+            # Settled: the window, the sidebar, the tab strips and what the front pane shows (the terminal's first
+            # frame) are all in. Each mark is ms since the process started.
+            needed = [marks.get("first_window_frame_committed"), marks.get("reveal.sidebar"), marks.get("reveal.tabs"),
+                      marks.get("reveal.pane")]
+            if all(v is not None for v in needed):
                 settled_at = max(needed)
                 break
             time.sleep(0.05)
         if load is not None:
             row["load"].update(load.stop())  # the load lasts until the reopen settled (or REOPEN_S)
         marks = self.app.drain()
-        # The chat draws from the launch snapshot before its stream connects (first fleet runs: painted at 1664 ms,
-        # no transport_open_start yet), so live waits on past settled, for the transport mark.
-        while (chat_front and "agent_pane.transport_open" not in marks and time.monotonic() - started < REOPEN_S
-               and self.app.process.poll() is None):
-            time.sleep(0.05)
-            marks = self.app.drain()
-        if chat_front:
-            # The chat back and live: in front, its page drawn and its stream transport open (agent_pane marks).
-            parts = [front_ms, marks.get("agent_pane.painted"), marks.get("agent_pane.transport_open")]
-            row["prior_chat_front_ms"] = front_ms
-            row["prior_chat_live_ms"] = max(parts) if all(p is not None for p in parts) else None
-            row["warm_switch_ms"] = case.get("warm_switch_ms")
-            if row["prior_chat_live_ms"] and row["warm_switch_ms"]:
-                row["live_over_warm_switch"] = round(row["prior_chat_live_ms"] / max(row["warm_switch_ms"], 1), 1)
         if recorder:
             time.sleep(8)  # sleep-ok: the video's recording tail after the quit
             recorder.terminate()
@@ -1072,16 +792,14 @@ def swap_bundle(bundle: Path, source: Path) -> None:
 
 
 def table(rows: list[dict]) -> str:
-    lines = ["| quit | state | survives | first window (ms) | settled (ms) | prior chat live (ms) | warm switch (ms) | "
-             "quit (ms) | notes |", "|---|---|---|---|---|---|---|---|---|"]
+    lines = ["| quit | state | survives | first window (ms) | settled (ms) | quit (ms) | notes |",
+             "|---|---|---|---|---|---|---|"]
     for r in rows:
         if r.get("not_run"):
-            lines.append(f"| {r['path']} | {r['state']} | not run | | | | | | {r['not_run']} |")
+            lines.append(f"| {r['path']} | {r['state']} | not run | | | | {r['not_run']} |")
             continue
         ok = "yes" if not r.get("failures") else "NO"
         notes = "; ".join(r.get("failures") or [])
-        if r.get("state") in IN_FLIGHT and not r.get("failures"):
-            notes = f"agent pid {r.get('agent_pid_before')} kept"
         if r.get("path") == "fresh-install":
             gate = r.get("gate") or {}
             notes = (f"from open: spawn {r.get('open_to_spawn_ms')}, first window {r.get('open_to_first_window_ms')}, "
@@ -1099,7 +817,7 @@ def table(rows: list[dict]) -> str:
             notes = (f"{r['launch']} launch of {r.get('installed_build') or 'this build'}"
                      + (f", first/second {json.dumps(ratio)}" if ratio else "") + (f"; {notes}" if notes else ""))
         lines.append(f"| {r['path']} | {r['state']} | {ok} | {r.get('first_window_ms')} | {r.get('settled_ms')} | "
-                     f"{r.get('prior_chat_live_ms')} | {r.get('warm_switch_ms')} | {r.get('quit_ms')} | {notes[:300]} |")
+                     f"{r.get('quit_ms')} | {notes[:300]} |")
     lines += ["", DEFAULTS_NOTE]
     return "\n".join(lines) + "\n"
 
@@ -1119,10 +837,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--paths", default="dock,cmdq,scripted,kill,term,update")
     parser.add_argument("--states", default=",".join(STATES))
     parser.add_argument("--many", type=int, default=32)
-    parser.add_argument("--long-turns", type=int, default=40)  # the mailbox takes 20 a minute to one chat
     parser.add_argument("--video", default="")
     parser.add_argument("--sample", default="", help="states whose reopen is sampled (/usr/bin/sample, SAMPLE_S)")
-    parser.add_argument("--fake-agent", default=str(l5.DEFAULT_FAKE_AGENT))
     parser.add_argument("--fresh-rounds", type=int, default=3, help="fresh-install: installs and first launches")
     parser.add_argument("--out", required=True)
     args = parser.parse_args(argv)
@@ -1172,18 +888,7 @@ def main(argv: list[str] | None = None) -> int:
                 env = smoke.fresh_env(root, root / "s.sock", -1, updater="sparkle-update" in args.paths)
                 env.pop("CMUX_NEXT_LAUNCH_MARKS_FD", None)
                 ui.login_keychain(env)
-                # A DEV build's acpmux reads harnesses from its own build home, not ~/.config/cmux, unless the run
-                # names its config root (acpmux ProfileSources::current): without this a tagged build (quit-gamut.sh
-                # head=) answered "unknown harness" to every round.
-                env["XDG_CONFIG_HOME"] = str(Path(env["HOME"]) / ".config")
-                for name in l5.HARNESS_DIRS:  # NEXT's own `cmux-next`, and `cmux` for builds before #56195
-                    folder = Path(env["XDG_CONFIG_HOME"]) / name / "harnesses"
-                    folder.mkdir(parents=True, exist_ok=True)
-                    (folder / f"{HARNESS}.toml").write_text(
-                        f'schema = 1\nid = "{HARNESS}"\nname = "Gamut test agent"\nprotocol = "acp"\n'
-                        f'command = "/usr/bin/python3"\nargs = [{json.dumps(str(gamut.fake))}]\n')
                 gamut.boot(bundle, env)
-                gamut.app.cli("setup", "trust", str(gamut.work))
                 gamut.run(bundle, env, newer, previous)
                 if gamut.app.process and gamut.app.process.poll() is None:
                     l5.call(gamut.app.sock, "action.run", {"action": "quitEndEverything"}, timeout=10)

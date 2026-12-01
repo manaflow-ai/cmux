@@ -216,14 +216,8 @@ _NON_RUNNING_FILES = frozenset({
     ".github/change-classes.json",
     ".github/checkout-lean.json",
     ".github/cloud-backend-paths.json",
-    ".github/cloud-harness-matrix/request",
-    ".github/cloud-machine-count-probe/request",
-    ".github/cloud-staging-test-sweep/request",
-    ".github/cloud-surge-proof/request",
-    ".github/cloud-vm-image-graduate/request",
     ".github/cold-tier/cmux-lawrence-cold-recipient.crt",
     ".github/design-surfaces.json",
-    ".github/gateway-e2e/request",
     ".github/github-token-budget.json",
     ".github/golden-inputs.json",
     ".github/hourly-full-tier.json",
@@ -1497,7 +1491,6 @@ SHARED_WEB_WORKFLOW_EXACT = frozenset({
 })
 
 RELAY_PARAMS_RULE = frozenset({
-    "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AcpmuxPaneMethods.swift",
     "cmux-tui/crates/cmux-agent-pane-policy/policy.json",
 })
 

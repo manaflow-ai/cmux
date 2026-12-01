@@ -35,8 +35,7 @@ case "${1:-}" in
       --arch "$client_arch" \
       --manifest-url "https://files.cmux.com/cmux-tui/${commit}/manifest.json" \
       --expected-commit "$commit" \
-      --require-capability wireguard-hub \
-      --require-acpmux
+      --require-capability wireguard-hub
     ;;
   *) echo "usage: $0 start | run" >&2; exit 2 ;;
 esac

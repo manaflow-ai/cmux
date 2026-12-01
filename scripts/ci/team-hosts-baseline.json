@@ -6,6 +6,5 @@
  "cmux-tui/crates/cmux-chief/src/policy.rs": 4,
  "cmux-tui/crates/cmux-cloud-environment/src/client_config.rs": 11,
  "cmux-tui/crates/cmux-cloud-environment/src/lib.rs": 16,
- "cmux-tui/crates/cmux-tui/src/cli/inference_gateway.rs": 2,
  "cmux-tui/crates/cmux-url-input/src/typed_corpus.rs": 2
 }

@@ -41,7 +41,6 @@ config/vite-plus/*
 # the protocol types' generator, which typecheck runs
 webviews/package.json
 scripts/cmux-next/run-check-pieces.py
-webviews/scripts/acpmux-protocol-codegen.ts
 webviews/src/protocol/codegen/*
 
 # the fast gates and every script a gate runs (tests/test_check_paths.py keeps them covered)

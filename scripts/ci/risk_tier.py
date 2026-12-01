@@ -219,7 +219,6 @@ RULES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         "cmux-tui/crates/*/.gitignore", "cmux-tui/relays/*/.gitignore",
         # Moving a Chief or a setup between hosts: no stored schema is rewritten.
         "Native/OptChat/optchat-chief/src/migrate*.rs", "cmux-tui/crates/cmux-migrate/*",
-        "cmux-tui/crates/cmux-tui/src/cli/migrate.rs",
     )),
     # Who may sign in, and where tokens live. A bug here leaks or loses credentials, and a revert
     # doesn't un-leak a token.
@@ -251,12 +250,10 @@ RULES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     # downloaded browser runtime. A wrong time or anchor here lets another process take the socket
     # (#29072 changed which time a signing chain is valid at and graded normal).
     ("high", "peer identity or code-signature trust", (
-        "Native/OptChat/optchat-chief/src/acpmux_peer.rs", NEXT + "CmuxNextAgentPane/AcpmuxServerPeer.swift",
+        "Native/OptChat/optchat-chief/src/acpmux_peer.rs",
         "cmux-tui/crates/cmux-link/src/caller.rs", "cmux-tui/crates/cmux-link/src/caller_macos.rs",
         "cmux-tui/crates/cmux-link/src/app_caller.rs",
         NEXT + "CmuxNextApp/AgentTabs+PaneSource.swift",
-        NEXT + "CmuxNextAgentPane/AcpmuxEnvironment+Resolve.swift",
-        NEXT + "CmuxNextAgentPane/AcpmuxEnvironment+DebugOverride.swift",
         # The Computer Use worker socket's admission (same uid, then the per-launch secret).
         "cmux-tui/crates/cmux-computer-use/src/server.rs",
         NEXT + "CmuxNextServerHelper/ServerHelperListener.swift", NEXT + "CmuxNextServerHelper/ServerHelperProtocol.swift",
@@ -273,17 +270,13 @@ RULES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     # and reached a peer daemon until review caught it. A new op edits AgentPageProvider.swift's list.
     # Pane UI stays normal.
     ("high", "agent pane host op or allowlist", (
-        NEXT + "CmuxNextAgentPane/AgentPageProvider.swift", NEXT + "CmuxNextAgentPane/AcpmuxPaneMethods*.swift",
+        NEXT + "CmuxNextAgentPane/AgentPageProvider.swift",
         NEXT + "CmuxNextAgentPane/AgentPaneEnvironmentRequest.swift",
         NEXT + "CmuxNextAgentPane/AgentPaneReplyRequest.swift",
-        NEXT + "CmuxNextAgentPane/AgentPaneTransport+Check.swift", NEXT + "CmuxNextAgentPane/AcpmuxPathPolicy.swift",
-        NEXT + "CmuxNextAgentPane/AgentPanePendingAsks.swift", NEXT + "CmuxNextAgentPane/AgentPaneTransport+Frames.swift",
+        NEXT + "CmuxNextAgentPane/AcpmuxPathPolicy.swift",
         NEXT + "CmuxNextAgentPane/AgentPaneGestureIntent.swift",
         NEXT + "CmuxNextAgentPane/AgentPaneUserGestures.swift", NEXT + "CmuxNextAgentPane/AgentPaneModel+Actions.swift",
-        NEXT + "CmuxNextAgentPane/AgentPaneTransport+RelayedAllow.swift",
-        NEXT + "CmuxNextAgentPane/AgentPaneTransport+PickedFolder.swift",
-        NEXT + "CmuxNextAgentPane/AgentPaneTransport+FullAccess.swift",
-        "cmux-tui/crates/cmux-agent-pane-policy/*", "cmux-tui/crates/acpmux/src/server/remote_guard*",
+        "cmux-tui/crates/cmux-agent-pane-policy/*",
     )),
     # Stored data other builds read back: a bad migration loses user data on every machine that
     # runs it, and a revert doesn't bring the data back.

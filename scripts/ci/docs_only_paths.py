@@ -98,8 +98,6 @@ DOCS_ONLY_PATHS: tuple[str, ...] = (
     # Compiled in by include_str! (the detector lists any new one).
     "docs/remote-agents-and-cloud.md",
     "docs/cmux-next/customize-recipes.md",
-    "cmux-tui/crates/acpmux/README.md",
-    "cmux-tui/crates/acpmux/docs/**",
     "cmux-tui/crates/cmux-browser-host/js/guide.md",
     "cmux-tui/crates/cmux-extension-sdk/README.md",
     "cmux-tui/vendor/terminput-crossterm/README.md",

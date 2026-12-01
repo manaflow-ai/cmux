@@ -48,7 +48,8 @@ import git_batch  # noqa: E402  (scripts/cmux-next: one cat-file, one fetch for 
 
 POLICY = "cmux-tui/crates/cmux-agent-pane-policy/policy.json"
 PARAMS_RS = "cmux-tui/crates/cmux-agent-pane-policy/src/params.rs"
-PAGE = "webviews/src/agent-session/"
+# The chat page: webviews/src/chat/ now, webviews/src/agent-session/ in builds from before the move (an OLD ref).
+PAGE = ("webviews/src/chat/", "webviews/src/agent-session/")
 RESOURCE_SPEC = "cmux-tui/spec/resource-operations-v2.json"
 # The frames a chat sends before it shows anything: a refusal of one fails the chat, not one control.
 OPEN_PATH = ("initialize", "session/new", "session/load", "session/resume", "_acpmux/attach",
@@ -96,7 +97,7 @@ def page_text(ref: str) -> str:
     key = (named[0], sha)
     if key in _PAGES:
         return _PAGES[key]
-    listing = git("ls-tree", "-r", "-z", "--full-tree", sha, "--", PAGE, check=False).stdout
+    listing = git("ls-tree", "-r", "-z", "--full-tree", sha, "--", *PAGE, check=False).stdout
     specs = [f"{sha}:{entry.split(chr(9), 1)[1]}" for entry in listing.split("\0")
              if entry and entry.split()[1] == "blob"]
     top = git("rev-parse", "--show-toplevel", check=False).stdout.strip() or "."

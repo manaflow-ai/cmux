@@ -26,23 +26,22 @@ overlapped() { # 0 when the two named calls ran at the same time
 
 # 1. The heavy crates never overlap (cmux_tui beside acpmux: run 46162259817).
 : > "$LOG"
-"$wrapper" "$tmp/rustc" --crate-name acpmux --edition=2024 & p1=$!
 "$wrapper" "$tmp/rustc" --crate-name cmux_tui_core --edition=2024 & p2=$!
 "$wrapper" "$tmp/rustc" --crate-name cmux_tui --edition=2024 & p3=$!
-wait "$p1" "$p2" "$p3"
-for pair in "acpmux cmux_tui_core" "acpmux cmux_tui" "cmux_tui_core cmux_tui"; do
+wait "$p2" "$p3"
+for pair in "cmux_tui_core cmux_tui"; do
   # shellcheck disable=SC2086
   if overlapped $pair; then echo "FAIL: $pair overlapped"; cat "$LOG"; exit 1; fi
 done
 
 # 2. Other crates still run at once, beside a heavy one too.
 : > "$LOG"
-"$wrapper" "$tmp/rustc" --crate-name acpmux & p1=$!
+"$wrapper" "$tmp/rustc" --crate-name cmux_tui_core & p1=$!
 "$wrapper" "$tmp/rustc" --crate-name tokio & p2=$!
 "$wrapper" "$tmp/rustc" --crate-name naga & p3=$!
 wait "$p1" "$p2" "$p3"
 overlapped tokio naga || { echo "FAIL: tokio and naga were serialized"; cat "$LOG"; exit 1; }
-overlapped acpmux tokio || { echo "FAIL: tokio waited on acpmux"; cat "$LOG"; exit 1; }
+overlapped cmux_tui_core tokio || { echo "FAIL: tokio waited on cmux_tui_core"; cat "$LOG"; exit 1; }
 
 # 3. rustc's exit status and cargo's version probe (no --crate-name) pass through.
 set +e
