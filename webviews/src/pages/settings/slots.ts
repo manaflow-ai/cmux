@@ -117,9 +117,17 @@ export function slotsModel(read: SlotsStanding, language: string): SlotsModel {
     // Hours the server counted but did not attribute fold into the rest, so the segments always sum to the bar.
     const other = rest + Math.max(0, used - named - rest);
     for (const agent of shown)
-      segments.push({ name: agent.name, fraction: agent.hours / pool, label: `${agent.name}: ${hours(agent.hours, language)} h` });
+      segments.push({
+        name: agent.name,
+        fraction: agent.hours / pool,
+        label: `${agent.name}: ${hours(agent.hours, language)} h`,
+      });
     if (other >= 1 && shown.length > 0)
-      segments.push({ name: "Other agents", fraction: other / pool, label: `Other agents: ${hours(other, language)} h` });
+      segments.push({
+        name: "Other agents",
+        fraction: other / pool,
+        label: `Other agents: ${hours(other, language)} h`,
+      });
     // Never past a full bar.
     let room = 1;
     for (const segment of segments) {
@@ -138,7 +146,10 @@ export function slotsModel(read: SlotsStanding, language: string): SlotsModel {
     poolHelp:
       "Awake hours in Cloud, pooled across your slots. Agents running on your machine and paused agents spend none.",
     choice,
-    choiceOptions: (Object.keys(CHOICE_LABELS) as CeilingChoice[]).map((value) => ({ value, label: CHOICE_LABELS[value] })),
+    choiceOptions: (Object.keys(CHOICE_LABELS) as CeilingChoice[]).map((value) => ({
+      value,
+      label: CHOICE_LABELS[value],
+    })),
     choiceHelp:
       choice === "move_local"
         ? "At the ceiling, the busiest agents move to your machine while it is awake and the rest pause until the pool resets. No agent is deleted."
