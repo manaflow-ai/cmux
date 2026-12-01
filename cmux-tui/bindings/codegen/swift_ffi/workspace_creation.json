@@ -1,0 +1,19 @@
+{
+  "rust_src": "cmux-tui/crates/cmux-app-workspace-creation/src",
+  "sources_root": "Packages/macOS/CmuxNext/Sources/CmuxNextApp",
+  "output": "WorkspaceCreationWire.generated.swift",
+  "imports": [],
+  "types": {
+    "request::CreatePlan": {"swift": "WorkspaceCreation.CreatePlan", "access": "internal", "conforms": ["Decodable", "Sendable"]},
+    "ops::CreatePlanRequest": {"swift": "WorkspaceCreation.CreatePlanRequest", "access": "internal", "conforms": ["Encodable", "Sendable"]},
+    "ops::TabKeyRequest": {"swift": "WorkspaceCreation.TabKeyRequest", "access": "internal", "conforms": ["Encodable", "Sendable"]},
+    "ops::SessionTabStartRequest": {"swift": "WorkspaceCreation.SessionTabStartRequest", "access": "internal", "conforms": ["Encodable", "Sendable"]},
+    "session_tab::SessionTabFacts": {"swift": "WorkspaceCreation.SessionTabFacts", "access": "internal", "conforms": ["Encodable", "Sendable"]},
+    "session_tab::SessionTabRefusal": {"swift": "WorkspaceCreation.SessionTabRefusal", "access": "internal", "conforms": ["Decodable", "Sendable"]},
+    "session_tab::SessionTabStart": {"swift": "WorkspaceCreation.SessionTabStart", "access": "internal", "conforms": ["Decodable", "Sendable"]},
+    "new_workspace::NewWorkspaceFocus": {"swift": "NewWorkspaceFocus", "access": "internal", "conforms": ["Equatable", "Decodable", "Sendable"]},
+    "new_workspace::NewWorkspaceDecision": {"swift": "NewWorkspaceDecision", "access": "internal", "conforms": ["Decodable", "Sendable"], "init": false},
+    "new_workspace::NewWorkspaceFacts": {"swift": "NewWorkspaceDecision.Facts", "access": "internal", "conforms": ["Encodable", "Sendable"]},
+    "spawn::AgentTabFacts": {"swift": "NewWorkspaceDecision.TabFacts", "access": "internal", "conforms": ["Encodable", "Sendable"], "init": false}
+  }
+}
