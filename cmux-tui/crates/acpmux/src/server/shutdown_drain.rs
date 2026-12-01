@@ -73,6 +73,15 @@ pub(crate) fn holding_a_restart(hub: &Hub) -> Vec<String> {
     methods
 }
 
+/// `_acpmux/status`'s answer: the hub's status, its pending update, and [`REQUESTS_IN_FLIGHT`].
+pub(crate) async fn status(hub: &Hub) -> Value {
+    let mut status = crate::update_pending::with(hub.status().await).await;
+    if let Some(fields) = status.as_object_mut() {
+        fields.insert(REQUESTS_IN_FLIGHT.to_owned(), json!(holding_a_restart(hub)));
+    }
+    status
+}
+
 /// What [`drain_in_flight`] did.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Drained {

@@ -52,6 +52,9 @@ pub mod first_ready;
 #[cfg(unix)]
 pub mod gate;
 pub mod look;
+#[cfg(all(test, unix))]
+#[path = "requests_in_flight_tests.rs"]
+mod requests_in_flight_tests;
 #[cfg(target_os = "linux")]
 mod resolve;
 #[cfg(all(test, target_os = "linux"))]
