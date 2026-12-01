@@ -944,6 +944,10 @@ class ClippyRun(NamedTuple):
     lint_errors: int  # error diagnostics that are lints (a level --cap-lints did not reach)
 
 
+# The JSON lines that name a unit Cargo built or found fresh (its 16-hex hash is in the paths).
+UNIT_REASONS = ("compiler-artifact", "build-script-executed")
+
+
 def run_clippy(command: list[str], cwd: Path, repo: Path, text: list[str] | None = None,
                hidden: frozenset[str] = frozenset()) -> ClippyRun:
     """Run clippy (`--message-format=json`) with each diagnostic's rendered text and cargo's own lines
@@ -956,6 +960,10 @@ def run_clippy(command: list[str], cwd: Path, repo: Path, text: list[str] | None
     seen: set[tuple] = set()
     lock = None
     compile_errors = lint_errors = 0
+    # CMUX_CARGO_UNITS_OUT (the clippy seed writer): append Cargo's artifact lines, fresh units included, so
+    # cargo-target-delta.sh pack can tell the units this run used from the ones it only carried (CARGO_DELTA_UNITS).
+    units_path = os.environ.get("CMUX_CARGO_UNITS_OUT")
+    units = open(units_path, "a", encoding="utf-8") if units_path else None
     process = subprocess.Popen(command, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                text=True, errors="replace")
     assert process.stdout is not None
@@ -968,6 +976,8 @@ def run_clippy(command: list[str], cwd: Path, repo: Path, text: list[str] | None
                 item = json.loads(line)
             except ValueError:
                 item = None
+        if units is not None and isinstance(item, dict) and item.get("reason") in UNIT_REASONS:
+            units.write(line if line.endswith("\n") else line + "\n")
         if not isinstance(item, dict):
             sys.stderr.write(line)
             if (path := red_file(line)) and path not in files:
@@ -1004,6 +1014,8 @@ def run_clippy(command: list[str], cwd: Path, repo: Path, text: list[str] | None
                 seen.add(key)
                 lints.append(lint)
     sys.stderr.flush()
+    if units is not None:
+        units.close()
     return ClippyRun(process.wait(), files, lock, lints, compile_errors, lint_errors)
 
 
