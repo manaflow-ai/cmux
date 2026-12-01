@@ -359,6 +359,22 @@ fn mac_screens_reads_the_release_mac_screen_state() {
     assert!(parse(&args(&["app", "mac-screens", "--input", "x"])).is_err());
 }
 
+/// `cmux app clicks` reads the app's release click trace, all of it or the
+/// newest `--limit`; it takes no other word and no zero or negative limit.
+#[test]
+fn clicks_reads_the_release_click_trace() {
+    let (method, params) = call(parse(&args(&["app", "clicks"])).unwrap().unwrap());
+    assert_eq!(method, "input.clicks");
+    assert_eq!(params, json!({}));
+    let (method, params) =
+        call(parse(&args(&["app", "clicks", "--limit", "20"])).unwrap().unwrap());
+    assert_eq!(method, CLICKS_METHOD);
+    assert_eq!(params, json!({ "limit": 20 }));
+    assert!(parse(&args(&["app", "clicks", "clear"])).is_err());
+    assert!(parse(&args(&["app", "clicks", "--limit", "0"])).is_err());
+    assert!(parse(&args(&["app", "clicks", "--limit", "x"])).is_err());
+}
+
 /// `cmux app machines` and `cmux app join-line` call the app's every-build
 /// `machine.list` and `device.join_line`, never `app call` (debug builds only)
 /// and never an `action.run`.
@@ -711,6 +727,8 @@ fn catalog_and_dialog_reads_do_not_wait_for_the_daemon() {
     assert_eq!(with_read_barrier("action.describe", describe.clone()), describe);
     let dialogs = json!({ "pending_only": false });
     assert_eq!(with_read_barrier("feed.list", dialogs.clone()), dialogs);
+    // `cmux agents chat new` asks where the app's acpmux listens before every start (cmux#59876).
+    assert_eq!(with_read_barrier("agent.acpmux", json!({})), json!({}));
     // A dialog answer changes the app: it keeps the barrier.
     assert_eq!(with_read_barrier("feed.permission.reply", json!({})), json!({ "after": "sync" }));
 }
@@ -1211,14 +1229,23 @@ fn only_a_confirmed_settings_write_waits_without_a_deadline() {
         | AppCommand::Renderers { .. }
         | AppCommand::RendererProfile { .. }
         | AppCommand::ChatPerf { .. }
+        | AppCommand::MacScreenReplay(_)
+        | AppCommand::ChatMemory { .. }
+        | AppCommand::ChatPageSource { .. }
         | AppCommand::Settings(_)
         | AppCommand::Nightly(_)
+        | AppCommand::Health(_)
+        | AppCommand::MachinePorts(_)
         | AppCommand::Live(_)
         | AppCommand::Try(_)
         | AppCommand::Share(_)
         | AppCommand::Published(_)
         | AppCommand::LaunchTimes(_)
+        | AppCommand::Record(_)
         | AppCommand::WebPieces(_)
+        | AppCommand::Phone { .. }
+        | AppCommand::WebCas(_)
+        | AppCommand::PerfDoctor(_)
         | AppCommand::Version => {
             panic!("expected a call")
         }
@@ -1614,7 +1641,7 @@ fn on_is_the_default_chat_target_key() {
         assert!(cmux_config::Schema::embedded().row(alias).is_none(), "{alias} is a key");
         assert_eq!(super::super::command::resolve_alias(alias), *key);
         // The key is in the embedded export (settings-schema.json), which the CLI's list and
-        // validate and MCP's settings_* tools read; agents may set it (agent-policy.json).
+        // validate and MCP's settings_* tools read; agents may set it (schemas/settings/source/agent-policy/).
         let row = cmux_config::Schema::embedded().row(key);
         assert!(row.is_some_and(|row| row.agent_settable), "{key} is not an agent-settable key");
     }
@@ -1681,6 +1708,18 @@ fn settings_validate_reports_what_the_owner_would() {
     let ok = validate("// my rice\n{ \"sidebar\": { \"side\": \"right\", }, \"actions\": {} }\n")
         .unwrap();
     assert_eq!(ok["valid"], true);
+    assert_eq!(ok.get("deprecated"), None);
+
+    // A key the file names the old way: valid (it still applies), with the new name.
+    let old = validate("{ \"sidebar\": { \"showCounts\": false } }").unwrap();
+    assert_eq!(old["valid"], true);
+    assert_eq!(old["deprecated"][0]["from"], "sidebar.showCounts");
+    assert_eq!(old["deprecated"][0]["to"], "sidebar.workspaceRow.tabCount");
+    let message = old["deprecated"][0]["message"].as_str().unwrap();
+    assert!(
+        message.starts_with("sidebar.showCounts is now sidebar.workspaceRow.tabCount"),
+        "{message}"
+    );
 
     let error = validate(
         "{ \"sidebar\": { \"side\": \"top\" }, \"appearance\": { \"glassTransparency\": 9 } }",
@@ -2266,7 +2305,7 @@ fn a_not_run_refusal_that_never_passes_ends_at_the_deadline() {
 
 /// A person's `cmux machine new` / `cloud new-machine` opens the machine it made, so the window's
 /// new-terminal button opens there; a script's JSON or quiet run, a machine still starting, and
-/// every other action open nothing. The open is `cloud open-machine` on that machine.
+/// every other action open nothing. The open is `cloud new-terminal-on-machine` on that machine.
 #[test]
 fn a_persons_new_machine_opens_the_machine_it_made() {
     let params = json!({ "action": "cloud new-machine" });
@@ -2282,7 +2321,8 @@ fn a_persons_new_machine_opens_the_machine_it_made() {
 
     let (method, open) = call(open_created_command("machine:vm_1".to_owned()).unwrap());
     assert_eq!(method, "action.run");
-    assert_eq!(open["action"], "cloud open-machine");
+    assert_eq!(open["action"], "cloud new-terminal-on-machine");
+    assert_eq!(open["cli"], true, "named by its CLI name: {open}");
     assert!(open.to_string().contains("machine:vm_1"), "{open}");
     assert_eq!(open["focus"], true, "a CLI run shows the workspace only when it asks to: {open}");
 }
@@ -2438,4 +2478,36 @@ fn no_focus_asks_the_app_to_leave_the_view_alone() {
     // `cmux vm start-session --help` lists it.
     let help = super::super::cloud_help::verb_help("start-session", false).unwrap();
     assert!(help.contains("[--no-focus]"), "{help}");
+}
+
+/// `cmux app hangs` reads the app's every-build `app.hangs` (never `app call`, which is debug
+/// only, and never an `action.run`); `--limit` must be a count.
+#[test]
+fn hangs_reads_the_release_stall_counts() {
+    let (method, params) = call(parse(&args(&["app", "hangs"])).unwrap().unwrap());
+    assert_eq!(method, APP_HANGS_METHOD);
+    assert_eq!(method, "app.hangs");
+    assert_eq!(params, json!({}));
+    let (_, params) = call(parse(&args(&["app", "hangs", "--limit", "5"])).unwrap().unwrap());
+    assert_eq!(params, json!({ "limit": 5 }));
+    assert!(parse(&args(&["app", "hangs", "--limit", "many"])).is_err());
+    assert!(parse(&args(&["app", "hangs", "--limit", "0"])).is_err());
+    assert!(parse(&args(&["app", "hangs", "--clear"])).is_err());
+    assert!(parse(&args(&["app", "hangs", "reset"])).is_err());
+}
+
+/// `cmux apps install REF` waits up to 200 s for the person's click on the App Store's consent
+/// card; a terminal is told so instead of sitting silent (ask-b6bc62ad66), a pipe is not.
+#[test]
+fn apps_install_tells_a_terminal_it_waits_for_the_person() {
+    let words: Vec<String> = ["--app", "github.com/manaflow-ai/cmux-extension-sample"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let command = run_action("apps install", &words, ActionName::Cli).expect("apps install parses");
+    let notice = person_wait_notice("apps install", &command, true).expect("a terminal is told");
+    assert!(notice.contains("apps install") && notice.contains("200 s"), "{notice}");
+    assert_eq!(person_wait_notice("apps install", &command, false), None);
+    let list = run_action("apps reload", &[], ActionName::Cli).expect("apps reload parses");
+    assert_eq!(person_wait_notice("apps reload", &list, true), None);
 }
