@@ -10,7 +10,8 @@
 #     registry), the path the ios-kit step builds the kit in; its SourcePackages are the resolved SwiftPM checkouts,
 #     so a warm slot skips the package update (-skipPackageUpdates) and reads only Package.resolved's versions.
 #   - CmuxMobileLinkFFI.xcframework (gitignored): reused when its stamp names this tree's FFI key and the framework
-#     was not rewritten since; else scripts/ci/ios_link_ffi.sh (the build fleet's copy, or this Mac builds it).
+#     was not rewritten since; else scripts/ci/ios_link_ffi.sh --simulator-only (the build fleet's full copy, or this
+#     Mac builds the simulator slice alone: every test and build here is for the simulator).
 #   - xcodegen: the pinned release cmux-next-ios-sim.sh uses, checksum-verified, in the runner's tool cache.
 #
 #   PLAN='{"tests":["CmuxMobileShellTests"],"build":false,"app":false}' bash scripts/ci/ios_fast_verdict.sh
@@ -109,11 +110,11 @@ trap linux_stop EXIT
 linux_start
 
 # --- CmuxMobileLinkFFI.xcframework -------------------------------------------------------------------------------
-# The kit tests need an iOS 26 iPhone simulator. A Mac without one failed the kit at once, but the job still fetched
+# The kit tests need an iPhone simulator (scripts/ci/ios_sim_udid.py: the pinned runtime, else the newest). A Mac without one failed the kit at once, but the job still fetched
 # the FFI and built the app cold until its 40 min limit cancelled it, a cancel, not a red (jobs 141164860816,
 # 141182027021, 2026-11-29). With tests planned, the verdict fails here, in seconds, with the cause.
 if [[ -n "$tests" ]] && ! python3 -I scripts/ci/ios_sim_udid.py >/dev/null; then
-  echo "::error title=iOS fast verdict::no available iOS 26 iPhone simulator on ${RUNNER_NAME:-this Mac}; the kit tests ($tests) cannot run here"
+  echo "::error title=iOS fast verdict::no available iPhone simulator on ${RUNNER_NAME:-this Mac}; the kit tests ($tests) cannot run here"
   exit 1
 fi
 
@@ -128,7 +129,9 @@ if [[ -n "$key" && -f "$xcf/Info.plist" && -f "$stamp" && "$(cat "$stamp")" == "
 else
   rm -f "$stamp"
   (cd cmux-next-ios/rust && rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal) || exit 1
-  bash scripts/ci/ios_link_ffi.sh 8 || exit 1
+  # The simulator slice is all this verdict runs: a Mac fallback skips the device slice and the host library build
+  # (run 46454351608 built all four in 22 min and hit the job limit before its tests finished).
+  bash scripts/ci/ios_link_ffi.sh 8 --simulator-only || exit 1
   # A Mac build rewrites the bindings, and they still typecheck when stale, so check them against the checked-in
   # copy here as ci/steps.toml's ios-kit steps do. Without this, a PR whose full ios job is skipped passes with stale
   # bindings and turns base red (cmux#62170: pane_filter_default checksum 6491 vs 37152, fixed by #64446).
