@@ -1,5 +1,5 @@
 import CmuxNextBridge
-import CmuxNextDaemon
+@testable import CmuxNextDaemon
 import Observation
 import Testing
 
