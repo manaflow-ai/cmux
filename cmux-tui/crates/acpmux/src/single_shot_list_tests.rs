@@ -158,7 +158,7 @@ const V1_LIST_USES: &[(&str, &str, usize, &str)] = &[
     ("rpc.rs", "\"session/list\"", 1, "the method's name"),
     ("rpc.rs", "\"_acpmux/sessions\"", 1, "the method's name"),
     ("rpc.rs", "\"_acpmux/watch\"", 1, "the method's name"),
-    ("capabilities.rs", "method::MUX_SESSIONS", 5, "the capability ids, no read"),
+    ("capabilities.rs", "method::MUX_SESSIONS", 7, "the capability ids, no read"),
     ("capabilities.rs", "method::MUX_WATCH", 3, "the capability ids and the batch wire, no read"),
     ("pairing/read_only.rs", "method::SESSION_LIST", 1, "a paired device's read-only methods"),
     ("pairing/read_only.rs", "method::MUX_SESSIONS", 1, "a paired device's read-only methods"),
@@ -171,7 +171,7 @@ const V1_LIST_USES: &[(&str, &str, usize, &str)] = &[
     // The peer link's reads: row 8's, which moves them to the list stream on the link.
     ("peer.rs", "method::MUX_SESSIONS", 1, "row 8: the peer link's watch pages"),
     ("peer_list_read.rs", "method::MUX_SESSIONS", 1, "row 8: the peer link's watch pages"),
-    ("peer.rs", "method::MUX_WATCH", 4, "row 8: the peer link's watch"),
+    ("peer.rs", "method::MUX_WATCH", 3, "row 8: the peer link's watch"),
     ("peer_runtime_io.rs", "method::MUX_WATCH", 1, "row 8: the link's watch, page by page"),
     // `deliver::sessions` has no caller outside its own test.
     ("deliver.rs", "method::MUX_SESSIONS", 3, "`deliver::sessions` and its test; no caller"),

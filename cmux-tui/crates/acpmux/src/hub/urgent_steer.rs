@@ -10,7 +10,8 @@
 //! into, stops the agent's step as Send now does (`queue_edit.rs` `step_now`): the agent reads
 //! it at once and the turn runs on. It looks again every [`UNREAD_AFTER`], [`MAX_STEPS`] times
 //! at most. Stop condition: the steer was read or answered, the turn ended or changed, or the
-//! agent went. Cleanup: the task holds only the session, which the hub holds anyway.
+//! agent went. Cleanup: the hub's scope owns the task, so it ends with the hub; it holds only
+//! the session, which the hub holds anyway.
 
 use super::*;
 use std::time::Duration;
@@ -20,6 +21,7 @@ pub(super) const UNREAD_AFTER: Duration = Duration::from_secs(120);
 /// The most times one steer stops the step.
 const MAX_STEPS: usize = 5;
 /// The longest the agent's answer to a stop of its step is waited for.
+// timeout: a stop that goes unanswered only logs stopped=false; the steer stays queued and is looked at again after UNREAD_AFTER.
 const STEP_NOW_WAIT: Duration = Duration::from_secs(5);
 
 /// Whether an inbox notice's provenance carries a blocker in any of its threads.
@@ -55,7 +57,7 @@ impl Hub {
                     return;
                 }
                 let child = session.child.lock().await.clone();
-                let (Some(child), Some(sid)) = (child, session.meta().agent_session_id) else {
+                let (Some(child), Some(sid)) = (child, session.read_meta(|m| m.agent_session_id.clone())) else {
                     return;
                 };
                 let ask = child.request(method::MUX_STEP_NOW, json!({"sessionId": sid}));
@@ -75,21 +77,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::carries_blocker;
-    use serde_json::json;
-
-    #[test]
-    fn a_notice_with_a_blocker_thread_is_urgent() {
-        let p = json!({"kind": "inbox_notice", "threads": [{"blocker": false}, {"blocker": true}]});
-        assert!(carries_blocker(Some(&p)));
-    }
-
-    #[test]
-    fn a_notice_without_one_is_not() {
-        let p = json!({"kind": "inbox_notice", "threads": [{"blocker": false}]});
-        assert!(!carries_blocker(Some(&p)));
-        assert!(!carries_blocker(None));
-    }
-}
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "urgent_steer_tests.rs"]
+mod tests;

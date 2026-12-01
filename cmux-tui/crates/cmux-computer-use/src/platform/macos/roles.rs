@@ -1,11 +1,9 @@
-//! Accessibility roles and actions as plain names (`AXButton` -> `button`,
-//! `AXShowMenu` -> `show_menu`) and back, plus the small geometry helpers the
-//! desktop needs. Pure, so it is unit tested.
+//! AX roles, actions <-> names (`AXShowMenu` -> `show_menu`); geometry.
+//! Pure.
 
 use crate::desktop::{Point, Rect};
 
-/// `AXFooBarBaz` -> `foo_bar_baz`. Text without the `AX` prefix (custom
-/// action names) is lowercased the same way.
+/// `AXFooBar` -> `foo_bar`; no-`AX` names too.
 pub fn snake(ax: &str) -> String {
     let name = ax.strip_prefix("AX").unwrap_or(ax);
     let mut out = String::with_capacity(name.len() + 4);
@@ -45,8 +43,7 @@ pub fn pascal_ax(plain: &str) -> String {
     out
 }
 
-/// Subroles that say more than their role (a secure field is still an
-/// `AXTextField`).
+/// Subroles more telling than their role.
 const MEANINGFUL_SUBROLES: &[&str] = &[
     "AXSecureTextField",
     "AXSearchField",
@@ -92,10 +89,8 @@ pub fn is_text_input(role: &str) -> bool {
     matches!(role, "AXTextField" | "AXTextArea" | "AXComboBox" | "AXSearchField")
 }
 
-/// Whether a press (`AXPress`, `AXIncrement`, `AXDecrement`) on an element
-/// of `role` must show in its value: a checkbox, radio button, switch,
-/// disclosure triangle, stepper or slider. A plain button, `AXConfirm`,
-/// `AXCancel`, `AXShowMenu` or a custom action may act where nothing shows.
+/// Whether a press must change the value (checkbox, radio, switch,
+/// disclosure, stepper, slider); buttons, menus, custom actions may not.
 pub fn press_shows_value(role: &str, subrole: Option<&str>, action: &str) -> bool {
     let value_role = matches!(
         role,
@@ -113,30 +108,24 @@ pub fn single_digit(title: &str) -> Option<char> {
     }
 }
 
-/// Whether a press finds its effect already done: a radio button already on
-/// (value 1) stays on.
+/// A radio button already on (1) stays on.
 pub fn press_already_done(role: &str, action: &str, before: &str) -> bool {
     role == "AXRadioButton" && action == "AXPress" && before.trim() == "1"
 }
 
-/// Whether a plain click in a text element may place the caret through
-/// accessibility: not when the element is denied (`blocked`), not in a
-/// table or list row (a click there selects the row, an editable cell does
-/// not start editing), and not in the app the person is using (it would
-/// move their caret).
+/// Whether a click may place the caret via AX: not if `blocked`, not in a
+/// row (it selects the row), not in the person's app (moves their caret).
 pub fn caret_click_allowed(blocked: bool, in_row: bool, persons_app: bool) -> bool {
     !blocked && !in_row && !persons_app
 }
 
-/// A slider about as tall as it is wide: a circular one (its value follows
-/// the angle, not a track).
+/// Square slider: circular, value by angle.
 pub fn looks_circular(frame: &Rect) -> bool {
     let ratio = frame.width / frame.height;
     (0.8..=1.25).contains(&ratio)
 }
 
-/// How near a slider's read value must be to the wanted one: 2% of its range
-/// (a slider with tick marks snaps to the nearest one).
+/// Slider match: 2% of range (tick marks snap).
 pub fn slider_tolerance(min: f64, max: f64) -> f64 {
     ((max - min) * 0.02).max(f64::EPSILON)
 }
@@ -146,19 +135,16 @@ pub fn slider_tolerance(min: f64, max: f64) -> f64 {
 pub enum InsertRoute {
     /// Insert through accessibility (AXSelectedText), never followed by keys.
     Ax,
-    /// Posted keys, gated as always, read back at the caret: web content and
-    /// browser fields accept an AX write and ignore it.
+    /// Gated posted keys, read back: web ignores AX writes.
     Keys,
 }
 
-/// [`InsertRoute`] for an element inside web content (an AXWebArea
-/// ancestor) or in a browser app.
+/// [`InsertRoute`]: keys for web or browser.
 pub fn insert_route(in_web_content: bool, browser_app: bool) -> InsertRoute {
     if in_web_content || browser_app { InsertRoute::Keys } else { InsertRoute::Ax }
 }
 
-/// Browser engines by bundle id prefix (any case): their text fields
-/// accept AX writes without applying them.
+/// Id prefixes (any case); fields ignore AX writes.
 pub const BROWSERS: &[&str] = &[
     "com.apple.Safari",
     "com.google.Chrome",
@@ -182,8 +168,7 @@ pub fn is_browser(bundle_id: Option<&str>) -> bool {
     })
 }
 
-/// Which engine draws an app's web content, for how a web field is given
-/// its page's focus in the background ([`web_focus_write`]).
+/// Web engine, for background focus ([`web_focus_write`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WebEngine {
     /// Chromium (Chrome, Edge, Brave, Arc, Opera, Vivaldi, Chromium).
@@ -212,16 +197,13 @@ pub fn web_engine(bundle_id: Option<&str>) -> WebEngine {
     if chromium { WebEngine::Chromium } else { WebEngine::Other }
 }
 
-/// Apps that draw Chromium pages inside their own windows and build those
-/// pages' accessibility trees only while a client asks, by bundle id: an
-/// exact id, or a prefix ending in `.` (any case). cmux draws its agent
-/// chats in Chromium (CEF): until `AXManualAccessibility` or
-/// `AXEnhancedUserInterface` is set on its application element
-/// (`CmuxApplication`, `CEFAccessibility` in the app), a chat page shows
-/// nothing to accessibility, so get_ui_tree saw no message or composer.
+/// Chromium embedders building page AX trees only on request (id or
+/// `.`-prefix, any case). cmux's CEF chats are empty to AX until
+/// `AXManualAccessibility`/`AXEnhancedUserInterface` is set
+/// (`CmuxApplication`, `CEFAccessibility`).
 pub const CHROMIUM_EMBEDDERS: &[&str] = &["com.cmuxterm.app", "com.cmuxterm.app."];
 
-/// Whether the app with `bundle_id` embeds Chromium pages ([`CHROMIUM_EMBEDDERS`]).
+/// In [`CHROMIUM_EMBEDDERS`]?
 pub fn embeds_chromium(bundle_id: Option<&str>) -> bool {
     bundle_id.is_some_and(|id| {
         let id = id.to_ascii_lowercase();
@@ -232,15 +214,10 @@ pub fn embeds_chromium(bundle_id: Option<&str>) -> bool {
     })
 }
 
-/// The app attribute that makes an app show its web content to
-/// accessibility, if it needs one. A Chromium browser builds its pages'
-/// accessibility trees only for an assistive client that sets
-/// `AXEnhancedUserInterface` (Chrome 157 on macOS 26.6 and 27.0.1: no page
-/// elements without it, the page within 2 s with it; it refuses
-/// `AXManualAccessibility`). An app that embeds Chromium
-/// ([`embeds_chromium`]: cmux) takes `AXManualAccessibility`, the automation
-/// driver's attribute, which leaves the app's own behavior for screen readers
-/// alone. WebKit shows its pages to any client.
+/// Attribute an app needs to expose web content to AX. Chromium browsers:
+/// `AXEnhancedUserInterface` (Chrome 157, macOS 26.6/27.0.1: page in 2 s;
+/// refuses `AXManualAccessibility`). Embedders ([`embeds_chromium`]: cmux):
+/// `AXManualAccessibility`, sparing screen readers. WebKit: none.
 pub fn web_accessibility_attribute(bundle_id: Option<&str>) -> Option<&'static str> {
     if embeds_chromium(bundle_id) {
         return Some("AXManualAccessibility");
@@ -254,15 +231,11 @@ pub fn web_accessibility_attribute(bundle_id: Option<&str>) -> Option<&'static s
 /// How a web field is given its page's focus in a background app.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WebFocusWrite {
-    /// `AXFocused`: Chromium moves the page's focus and never activates
-    /// itself for it (macOS 26.6 and 27.0.1, Chrome after the person used it
-    /// and with its address bar focused: the person's app stayed in front).
+    /// Chromium moves page focus, never activating (macOS 26.6/27.0.1:
+    /// the person's app stayed front).
     Focused,
-    /// A caret at the end of the field's text (`AXSelectedTextRange`), which
-    /// moves the page's focus with it. WebKit answers an `AXFocused` write
-    /// by focusing its page, and Safari then activates itself whenever it may
-    /// (it was the active app before: the person lost their focus, live on
-    /// 27.0.1), so it is never written there.
+    /// End-of-text caret (`AXSelectedTextRange`) moves page focus. An
+    /// `AXFocused` write makes Safari activate (27.0.1), stealing focus.
     Caret,
 }
 
@@ -273,20 +246,16 @@ pub fn web_focus_write(engine: WebEngine) -> WebFocusWrite {
     }
 }
 
-/// Whether the caret of a web field is written again after keys typed into
-/// it ([`WebEngine::Other`]: WebKit keeps an autocorrection pending on the
-/// last word and applies it at a later caret write into another field).
+/// WebKit ([`WebEngine::Other`]): its pending autocorrection would apply
+/// at a later caret write.
 pub fn settles_caret_after_keys(engine: WebEngine) -> bool {
     engine == WebEngine::Other
 }
 
-/// The caret writes made after keys typed into a WebKit page's field, in
-/// order, as UTF-16 (location, length) pairs: `at` is the field's selection
-/// read once the typed text shows, `typed` the text's UTF-16 length. The
-/// caret goes to where the typing began, then back to `at`, so the typing
-/// context of the last word ends and WebKit offers no autocorrection for it
-/// (it would otherwise accept that correction at the next focus move into
-/// another field, after this call said confirmed).
+/// Caret writes (UTF-16 location, length) after keys in a WebKit field:
+/// to the typing start, then back to `at` (selection once shown; `typed`:
+/// UTF-16 length). Ends the last word's context so no correction lands
+/// later, post-confirm.
 pub fn settle_caret_writes(at: (isize, isize), typed: isize) -> Vec<(isize, isize)> {
     if typed <= 0 {
         return Vec::new();
@@ -295,19 +264,14 @@ pub fn settle_caret_writes(at: (isize, isize), typed: isize) -> Vec<(isize, isiz
     vec![(began, 0), at]
 }
 
-/// Whether WebKit may offer to autocorrect text typed with keys: its last
-/// word must end the text (live, Safari on macOS 26.6: text ending in a
-/// space or punctuation was never corrected later).
+/// Only text ending in a letter gets autocorrected (Safari, macOS 26.6).
 pub fn may_be_autocorrected(text: &str) -> bool {
     text.chars().last().is_some_and(char::is_alphabetic)
 }
 
-/// Whether a window of the app is WebKit's autocorrection bubble for the
-/// field at `field` (global points): untitled, small, on screen, layer 0,
-/// new since the keys (`new`), and near the field. Live, Safari on macOS
-/// 26.6: two untitled windows, about 97x49 and 81x22 points, appeared at
-/// the field 0.3 s after the call while a correction was pending, and went
-/// away when it was accepted or dismissed.
+/// Whether a window is WebKit's correction bubble for `field` (global
+/// points): untitled, small, on screen, layer 0, `new`, near the field.
+/// Safari 26.6: two (~97x49, 81x22) showed 0.3 s on while pending.
 pub fn is_correction_bubble(
     title: &str,
     layer: i64,
@@ -335,9 +299,7 @@ pub fn is_correction_bubble(
         && frame.intersects(&near)
 }
 
-/// The largest a correction bubble window is (width, height in points): the
-/// bubble grows with the suggested word, and a long suggestion is still far
-/// smaller than this.
+/// Max correction bubble size (pt); long suggestions stay well under.
 pub const BUBBLE_MAX: (f64, f64) = (400.0, 80.0);
 
 /// What the settle found about WebKit's autocorrection of the typed text.
@@ -351,8 +313,7 @@ pub enum Autocorrection {
     StillOffered,
 }
 
-/// [`Autocorrection`] from whether a bubble was seen and whether it was
-/// still there after the dismissal.
+/// From bubble seen, and still there after dismissal.
 pub fn autocorrection(seen: bool, still_there: bool) -> Autocorrection {
     match (seen, still_there) {
         (false, _) => Autocorrection::NoneOffered,
@@ -364,24 +325,20 @@ pub fn autocorrection(seen: bool, still_there: bool) -> Autocorrection {
 /// The note when WebKit still offers to correct the typed text.
 pub const AUTOCORRECTION_PENDING: &str = "the browser is offering to autocorrect the last word typed and the offer could not be dismissed; the text reads back as typed now, but the browser may replace that word when focus moves to another field";
 
-/// Where a background app's focused element (`AXFocusedUIElement`) is,
-/// relative to the field keys are meant for.
+/// `AXFocusedUIElement` relative to the keys' field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AppFocus {
-    /// The app names no focused element (a background WebKit app whose
-    /// keyboard focus is its web view).
+    /// None named (background WebKit: its web view).
     Nothing,
     /// The field itself.
     Target,
     /// An element of the field's own web content (its web area).
     InPage,
-    /// An element outside the field's web content: the address bar, a find
-    /// bar, a sidebar, another web view. Keys posted to the app go there.
+    /// Outside the web content (address bar, inspector); keys go there.
     Outside,
 }
 
-/// What the web keys guard reads after the field was given focus
-/// ([`web_keys_guard`]). Every read is strict: `None` is unread.
+/// [`web_keys_guard`] reads after focusing; `None` is unread.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WebKeyFacts {
     /// The field's own AXFocused.
@@ -390,26 +347,19 @@ pub struct WebKeyFacts {
     pub app_focus: Option<AppFocus>,
     /// Web areas between the field and its window (more than one: an iframe).
     pub web_areas: usize,
-    /// Whether the window holds a web area other than the field's own and
-    /// those inside it (a docked web inspector, another web view).
+    /// Another web area (docked inspector, other web view).
     pub other_web_views: Option<bool>,
-    /// The app reports no focused window, and then whether it has a sheet or
-    /// another window keys could reach.
+    /// No focused window; if so, a sheet/window keys reach?
     pub no_focused_window: bool,
     pub other_targets: bool,
 }
 
-/// Whether keys posted to a background app reach this web field (live,
-/// Safari and Chrome on macOS 26.6 and 27.0.1: with the field holding its
-/// page's focus, keys posted to the app's process type into it, with the
-/// page's own keydown, beforeinput and input events, and the person's front
-/// app, key window and input source unchanged). Keys go wherever the app's
-/// window has its keyboard focus: they are posted only when that is this
-/// page (the app names the field, an element of its page, or nothing, as a
-/// background WebKit app does for its web view), the field holds the page's
-/// focus, the field is not in an iframe, the window has no other web view
-/// (a docked inspector names nothing either) and no sheet or second window
-/// could take them. The reason otherwise.
+/// Whether keys posted to a background app reach this web field (Safari,
+/// Chrome, macOS 26.6/27.0.1: page gets keydown/beforeinput/input;
+/// person's front app, key window, input source unchanged). Requires: app
+/// names the field, its page or nothing; field has page focus, no iframe;
+/// no other web view (inspectors name nothing), sheet or window.
+/// Else the reason.
 pub fn web_keys_guard(f: &WebKeyFacts) -> Result<(), &'static str> {
     if f.own != Some(true) {
         return Err("the field did not take its page's focus");
@@ -441,16 +391,13 @@ pub fn web_keys_guard(f: &WebKeyFacts) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// The UTF-16 caret at the end of a field's text (where the caret write
-/// puts it): its length.
+/// UTF-16 length: the end caret.
 pub fn caret_at_end(value: &str) -> isize {
     value.encode_utf16().count() as isize
 }
 
-/// The value a set_value request writes, as `value_for` maps it: on an
-/// element whose value is a number, "true"/"on" is 1 and "false"/"off" is
-/// 0, and a number is that number (written out as AX reads it back);
-/// `None` when the request is no number there (the write is refused).
+/// set_value's write per `value_for`: on a number, "true"/"on" is 1,
+/// "false"/"off" 0, a number as is (as AX reads it); else `None` (refused).
 pub fn requested_value(current_is_number: bool, value: &str) -> Option<String> {
     if !current_is_number {
         return Some(value.to_string());
@@ -463,9 +410,8 @@ pub fn requested_value(current_is_number: bool, value: &str) -> Option<String> {
     Some(if n.fract() == 0.0 && n.abs() < 1e15 { format!("{}", n as i64) } else { format!("{n}") })
 }
 
-/// Whether an element is in web content, from the roles from it up to its
-/// window (`None`: a read failed or the walk ran past its bound). Callers
-/// choose the safe side for `Unknown` themselves.
+/// From roles up to the window; `Unknown` (read failed, bound hit): callers
+/// pick the safe side.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Web {
     In,
@@ -486,36 +432,29 @@ pub fn web_content(roles: Option<Vec<String>>) -> Web {
     }
 }
 
-/// Whether the native AX routes (caret, text drag, slider, scroll, the AX
-/// insert) may run: only outside web content, known; unknown takes the
-/// events or the keys.
+/// Native AX routes (caret, drag, slider, scroll, insert) only when `Out`.
 pub fn native_route(web: Web) -> bool {
     web == Web::Out
 }
 
-/// Whether the menu gate treats an element as web content (which narrows
-/// the roles that open a menu to a pop-up with one). Unknown is not web:
-/// the full gate applies, so nothing that could open a menu passes
-/// ungated.
+/// Web narrows the menu gate to pop-ups; unknown is not web, so the full
+/// gate applies.
 pub fn menu_gate_web(web: Web) -> bool {
     web == Web::In
 }
 
-/// The tolerance a stepper's read-back allows around its target: half a
-/// step (so stopping one step short does not reach it, and one step moved
-/// from one step away is not "already"), and a hair more for rounding.
+/// Half a step (one short misses; one away isn't "already"), plus rounding.
 pub fn step_tolerance(step: f64) -> f64 {
     step.abs() / 2.0 + 1e-9
 }
 
 /// The refusal when an element that may open a menu cannot be read.
-pub const MENU_UNREAD_REFUSAL: &str = "this element could not be read well enough to tell whether it opens a menu, so nothing was done; try again, or take a screenshot and use another element";
+pub const MENU_UNREAD_REFUSAL: &str = "this element's role or menu did not answer for over a second, so whether it opens a menu is unknown and nothing was done; take a screenshot and use another element";
 
 /// What the focus guard reads after an AX focus write ([`focus_guard`]).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FocusFacts {
-    /// The app's focused element: `Some(true)` the target, `Some(false)`
-    /// another, `None` none reported.
+    /// Focus: target/other, `None` unreported.
     pub app_names_target: Option<bool>,
     /// The target's own AXFocused before and after the write.
     pub own_before: Option<bool>,
@@ -525,20 +464,15 @@ pub struct FocusFacts {
     pub web_areas: usize,
     /// The web area's host view (the element just outside it) AXFocused.
     pub host_focused: Option<bool>,
-    /// The app reports no focused window, and then whether it has a sheet
-    /// or more than one window keys could reach.
+    /// No window focused; if so, sheet or 2+ key windows?
     pub no_focused_window: bool,
     pub other_targets: bool,
 }
 
-/// Whether keys may follow an AX focus write. The app naming the target
-/// posts keys; naming another element posts none. Naming none (a background
-/// app; Safari's background web field on macOS 27.0.1), the target's own
-/// focus must have turned false to true across the write (document-level
-/// focus alone could be another web view's, an inspector's), in web content
-/// its host view must be focused and the walk must pass one web area only
-/// (an iframe is refused), and with no focused window the app must have no
-/// sheet and only one window keys could reach.
+/// May keys follow an AX focus write? App names target: yes; other: no.
+/// None (background; Safari web field, 27.0.1): own focus false->true
+/// (document focus may be an inspector's), in web the host view focused
+/// and one web area (no iframe), no focused window: no sheet, one window.
 pub fn focus_guard(f: &FocusFacts) -> bool {
     match f.app_names_target {
         Some(same) => same && f.web_areas <= 1,
@@ -552,8 +486,7 @@ pub fn focus_guard(f: &FocusFacts) -> bool {
     }
 }
 
-/// `before` with `text` inserted at the UTF-16 range (`location`, `length`)
-/// it replaces; `None` when the range lies outside `before`.
+/// `before` with UTF-16 range replaced by `text`; `None` if out.
 pub fn insert_at(before: &str, text: &str, location: isize, length: isize) -> Option<String> {
     let b: Vec<u16> = before.encode_utf16().collect();
     let (start, len) = (usize::try_from(location).ok()?, usize::try_from(length).ok()?);
@@ -577,8 +510,7 @@ pub struct WebField {
     /// Its frame overlaps its window.
     pub on_screen: bool,
     pub hidden: bool,
-    /// It exposes a length limit (AXMaxLength), which a value write does
-    /// not apply.
+    /// AXMaxLength, which writes ignore.
     pub limited: bool,
     pub center: Point,
 }
@@ -590,31 +522,28 @@ pub enum WebKind {
     Plain,
     /// A text field with children: rich content (`role="textbox"`).
     Rich,
-    /// A text area: a native `<textarea>` or a contenteditable, which
-    /// Safari shows alike.
+    /// `<textarea>` or contenteditable (alike).
     Area,
+    /// `<input type="range">` (thumb child): set_value writes the number.
+    Range,
     /// Anything else (a combobox, a group).
     Other,
 }
 
-/// From the element's role and how many children it has. Live in Safari
-/// (macOS 27.0.1): an `<input>` has none; a native `<textarea>` and a
-/// one-paragraph contenteditable (an empty ProseMirror `<p><br></p>`, a
-/// one-paragraph Quill, a one-line CodeMirror 6) are both an AXTextArea with
-/// one AXGroup child, with the same attributes, settable attributes,
-/// parameterized attributes and actions, so no text area counts as plain.
+/// From role and child count. Safari 27.0.1: `<input>` has none; a
+/// `<textarea>` and one-paragraph contenteditable (ProseMirror, Quill,
+/// CodeMirror 6) match: AXTextArea, one AXGroup. So no text area is plain.
 pub fn web_kind(role: &str, kids: usize) -> WebKind {
     match role {
         "AXTextField" | "AXSearchField" if kids == 0 => WebKind::Plain,
         "AXTextField" | "AXSearchField" => WebKind::Rich,
         "AXTextArea" => WebKind::Area,
+        "AXSlider" => WebKind::Range,
         _ => WebKind::Other,
     }
 }
 
-/// Whether the gate lets a password field through: typing into one by its
-/// value would replace it with what it shows; set_value replaces it by
-/// design (read back by its length).
+/// Typing would replace a password with its dots; set_value checks length.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SecureField {
     Refuse,
@@ -622,18 +551,14 @@ pub enum SecureField {
 }
 
 /// The refusal when a web field's facts cannot be read.
-pub const WEB_FIELD_UNREAD: &str = "this web field could not be read well enough to write its value safely, so nothing was written; try again";
+pub const WEB_FIELD_UNREAD: &str = "this web field's role, frame or state did not answer for over a second, so its value cannot be written safely and nothing was written; take a screenshot (the page may still be loading) or use another element";
 
-/// The smallest a field may be, wide and high, for its value to be its
-/// content: input helpers of terminals and code editors are styled 1 pt or
-/// hidden (WebKit pads a 1x1 textarea to 12x6 pt), and a text field one can
-/// read is taller than 10 pt.
+/// Min field size (pt): terminal/editor input helpers are 1 pt or hidden
+/// (WebKit pads 1x1 to 12x6); real fields are taller.
 pub const WEB_FIELD_MIN: f64 = 10.0;
 
-/// Whether a value write may be made into a web field: a plain text input
-/// (see [`web_kind`]), not tiny, off screen or hidden (an input helper, whose
-/// value is not the content), and not a password field unless `secure`
-/// allows it.
+/// Value write gate: plain ([`web_kind`]), not tiny/offscreen/hidden, no
+/// password unless `secure`; sliders only via set_value ([`SecureField::Allow`]).
 pub fn web_value_gate(f: Option<&WebField>, secure: SecureField) -> Result<(), &'static str> {
     let Some(f) = f else { return Err(WEB_FIELD_UNREAD) };
     if f.secure && secure == SecureField::Refuse {
@@ -643,6 +568,12 @@ pub fn web_value_gate(f: Option<&WebField>, secure: SecureField) -> Result<(), &
     }
     match f.kind {
         WebKind::Plain => {}
+        WebKind::Range if secure == SecureField::Allow => {}
+        WebKind::Range => {
+            return Err(
+                "this web element is a slider; text is not typed into it. Set its number with set_value",
+            );
+        }
         WebKind::Rich => {
             return Err(
                 "this web text field holds rich content (a rich editor), so its value is not written through accessibility; use delivery foreground",
@@ -667,26 +598,28 @@ pub fn web_value_gate(f: Option<&WebField>, secure: SecureField) -> Result<(), &
     Ok(())
 }
 
-/// Whether a web field the gate refuses only for being out of its window
-/// is first scrolled into view (a field the page is scrolled past): every
-/// other rule of the gate holds first ([`web_value_gate_but_view`]), so a
-/// tiny, hidden, rich or password field is refused without scrolling; an
-/// input placed off the page cannot be scrolled into view.
+/// Scroll a field into view first if off screen is the only gate refusal
+/// ([`web_value_gate_but_view`]); one placed off the page can't scroll.
 pub fn scroll_into_view_first(f: &WebField, secure: SecureField) -> bool {
     !f.on_screen && web_value_gate_but_view(f, secure).is_ok()
 }
 
-/// Whether a web field may take a value write: only while it holds its
-/// page's focus (read strictly, `None` unread). Live in Safari (macOS
-/// 27.0.1): an AXValue write on an `<input>` lands in whichever field holds
-/// the page's focus, whichever one was addressed, and returns success.
+/// Value writes need page focus (`Some(true)`): in Safari 27.0.1 an
+/// `<input>` AXValue write lands in the focused field, reporting success.
 pub fn holds_page_focus(focused: Option<bool>) -> bool {
     focused == Some(true)
 }
 
-/// Whether a failed value write certainly wrote nothing: the app refused
-/// the argument or the attribute. Any other error (no answer in time, an
-/// element gone, a generic failure) may have come after the write applied.
+/// Whether a set_value write must wait for the element to hold its page's
+/// focus ([`holds_page_focus`]): text inputs only, as the page routes text
+/// into the focused field. A slider's write sets the slider (WebKit's
+/// AccessibilitySlider::setValue, Chromium's set-value) and takes no caret.
+pub fn web_write_needs_page_focus(kind: Option<WebKind>) -> bool {
+    kind != Some(WebKind::Range)
+}
+
+/// Refused argument or attribute: nothing was written. Other errors
+/// may follow an applied write.
 pub fn write_not_applied(e: super::sys::AXError) -> bool {
     matches!(
         e,
@@ -696,16 +629,14 @@ pub fn write_not_applied(e: super::sys::AXError) -> bool {
     )
 }
 
-/// The note of a web value write at UTF-16 position `at` that replaced
-/// `replaced` selected characters.
+/// Note for a web value write (`at`: UTF-16).
 pub fn web_value_note(at: isize, replaced: isize, limited: bool, scrolled: bool) -> String {
     let what = match replaced {
         0 => String::new(),
         1 => ", replacing the 1 selected character,".into(),
         n => format!(", replacing the {n} selected characters,"),
     };
-    // macOS 27.0.1, Safari: the value write fires the page's input event
-    // (not change, which comes when the field loses focus).
+    // Safari (macOS 27.0.1) fires input, not change, here.
     let mut note = format!(
         "web content: the text was written into the field's value at position {at} (its selection then){what} through accessibility, with no keystrokes, so the page's key handlers did not run (its input event did)"
     );
@@ -718,16 +649,13 @@ pub fn web_value_note(at: isize, replaced: isize, limited: bool, scrolled: bool)
     note
 }
 
-/// The gate's rules except being in view, which scrolling can fix: every
-/// other rule refuses before anything is scrolled.
+/// The gate minus being in view, which scrolling fixes.
 pub fn web_value_gate_but_view(f: &WebField, secure: SecureField) -> Result<(), &'static str> {
     web_value_gate(Some(&WebField { on_screen: true, ..f.clone() }), secure)
 }
 
-/// Where background typing into web content goes once the focus write was
-/// tried: keys when the guard proved focus; else the value route when the
-/// field is eligible for it; else the reason it is not (no keys, nothing
-/// written).
+/// Web typing after the focus write: keys if focus proven, else the
+/// value route if eligible, else why not.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WebTyping {
     Keys,
@@ -743,9 +671,8 @@ pub fn web_typing(focused: bool, eligible: Result<(), &'static str>) -> WebTypin
     }
 }
 
-/// Where the person's caret is relative to a field a targeted write goes
-/// into, in the app the person is using (#13742: targeted writes into a
-/// field that is not where the person's caret is stay allowed).
+/// Person's caret vs a targeted write's field (#13742: off-caret writes
+/// stay allowed).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Caret {
     /// The app's focused element is another element, unrelated to the field.
@@ -756,11 +683,9 @@ pub enum Caret {
     Unread,
 }
 
-/// One step of the walk up to the menu bar: `Some(true)` at the menu bar,
-/// `Some(false)` at the window or the application (the element is not in
-/// the menu bar), `None` to keep walking. Any other role keeps walking: a
-/// subview inside a menu item's custom view (a search field, a slider, a
-/// button) has a role of its own and is still in the menu bar.
+/// One menu-bar walk step: `Some(true)` at the menu bar, `Some(false)` at
+/// a window or the app, else `None` (a menu item's custom subview keeps
+/// walking).
 pub fn menu_bar_walk_step(role: &str) -> Option<bool> {
     match role {
         "AXMenuBar" => Some(true),
@@ -769,15 +694,11 @@ pub fn menu_bar_walk_step(role: &str) -> Option<bool> {
     }
 }
 
-/// How many levels the walk follows before it gives up: deep enough for
-/// any window's content (Electron and web pages run past 20 levels; the
-/// old cap of 16 refused them).
+/// Walk depth cap: Electron and web pages run past 20 (16 refused them).
 pub const MENU_WALK_MAX: usize = 128;
 
-/// Whether an element is in the menu bar, from `role_at(n)`, the role of
-/// its `n`-th ancestor (0: the element itself; `None`: unreadable). `None`
-/// when a role could not be read, or the walk passed [`MENU_WALK_MAX`]
-/// levels without reaching the menu bar, a window or the application.
+/// In the menu bar? `role_at(n)`: `n`-th ancestor's role (0: itself).
+/// `None`: unreadable role or past [`MENU_WALK_MAX`].
 pub fn menu_bar_walk(mut role_at: impl FnMut(usize) -> Option<String>) -> Option<bool> {
     for depth in 0..MENU_WALK_MAX {
         let role = role_at(depth)?;
@@ -788,49 +709,38 @@ pub fn menu_bar_walk(mut role_at: impl FnMut(usize) -> Option<String>) -> Option
     None
 }
 
-/// The refusal when an element's place (in the menu bar or not) cannot be
-/// read, before a press that the menu bar's checks would gate.
-pub const MENU_PLACE_UNREAD: &str = "Computer Use could not read whether this element is in the menu bar, so it does not act on it (the menu checks could not be applied); try again";
+/// Refusal when the element's menu-bar place cannot be read.
+pub const MENU_PLACE_UNREAD: &str = "whether this element is in the menu bar did not answer for over a second, so the menu checks cannot be applied and nothing was done; take a screenshot and use another element";
 
-/// Whether a focused element that contains the field may hold the
-/// person's caret on it: a web area, a group or a scroll area may (the caret
-/// sits in a field inside it); a window or the application itself is focused
-/// when no element in it has the caret (live: a fixture window on macOS
-/// 27.0.1 reports its window as the focused element).
+/// A focused container may hold the caret (web area, group, scroll area);
+/// a window or app is focused when nothing is (macOS 27.0.1).
 pub fn container_holds_caret(role: &str) -> bool {
     !matches!(role, "AXWindow" | "AXApplication")
 }
 
-/// Whether a targeted value write may go into a field of the person's app:
-/// only when their caret is elsewhere (an unreadable one fails closed).
+/// Write only when the caret is elsewhere (unreadable fails closed).
 pub fn caret_allows_write(caret: Caret) -> bool {
     caret == Caret::Elsewhere
 }
 
-/// The refusal when the person's caret is on (or cannot be told apart
-/// from) the field.
+/// Refusal: caret on the field.
 pub const CARET_ON_TARGET: &str = "this field is where the person's caret is in the app they are using (or their focus could not be read), so its value is not written; use delivery foreground";
 
-/// Whether a web field still held the page's focus after a value write:
-/// its own AXFocused read true, and the web area's focused element, where
-/// it could be read, is the field. Otherwise the write may have gone into
-/// another field.
+/// Focus kept after a write: own AXFocused true and the area's focused
+/// element, if read, is the field.
 pub fn kept_focus(own: Option<bool>, area_names_target: Option<bool>) -> bool {
     own == Some(true) && area_names_target != Some(false)
 }
 
-/// How a posted press is aimed, from the two readings of the front app
-/// taken right before the post.
+/// Press aiming, from two front-app readings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Aiming {
     /// The target is the front app by both readings: name its window.
     Addressed,
-    /// Another app is front by both readings: a background press, not
-    /// addressed (an addressed one would raise the target's window).
+    /// Another app is front: unaddressed (addressing would raise).
     Unaddressed,
-    /// The readings disagree about the target, or one cannot be read: an
-    /// unaddressed press could land as if in the target's menu bar (the
-    /// Apple menu), an addressed one could raise it. Nothing is posted.
+    /// Readings disagree or unreadable: a press could open the Apple menu
+    /// or raise. Nothing posted.
     Refuse,
 }
 
@@ -843,9 +753,7 @@ pub fn press_aiming(active: Option<i32>, keyboard: Option<i32>, target: i32) -> 
     }
 }
 
-/// The two readings agreed on, for "the person's front app" where one pid
-/// is needed (`None`: they disagree or one cannot be read; callers fail
-/// closed on it).
+/// The front pid both readings agree on (`None` fails closed).
 pub fn agreed_front(active: Option<i32>, keyboard: Option<i32>) -> Option<i32> {
     match (active, keyboard) {
         (Some(a), Some(k)) if a == k => Some(a),
@@ -854,7 +762,7 @@ pub fn agreed_front(active: Option<i32>, keyboard: Option<i32>) -> Option<i32> {
 }
 
 /// The refusal when the front app cannot be read consistently.
-pub const FRONT_UNSURE: &str = "which app is in front could not be read consistently (a panel such as Spotlight may hold the keyboard), so the click was not posted; try again, or use an element_id";
+pub const FRONT_UNSURE: &str = "which app is in front read differently from the accessibility and workspace sides for over a second (a panel such as Spotlight may hold the keyboard), so the click was not posted; use an element_id, or close the panel";
 
 /// Command-A alone: Select All.
 pub fn is_select_all(combo: &crate::keys::KeyCombo) -> bool {
@@ -866,30 +774,23 @@ pub fn is_secure(role: &str, subrole: Option<&str>) -> bool {
     subrole == Some("AXSecureTextField") || role == "AXSecureTextField"
 }
 
-/// AX actions never offered to agents in the background: `AXRaise` brings a
-/// window in front of the person's work. (`AXShowMenu` opens a context menu,
-/// which `computerUse.menus` decides; see [`crate::menus`].)
+/// Never in background: `AXRaise` covers the person's work (`AXShowMenu`:
+/// [`crate::menus`]).
 pub fn is_foreground_action(ax: &str) -> bool {
     ax == "AXRaise"
 }
 
-/// Menu bar items and menu extras: their menus are the frontmost app's menu
-/// bar, never opened in the background in any `computerUse.menus` mode.
+/// Their menus are the front app's: never opened in the background.
 pub fn is_menu_bar(role: &str) -> bool {
     matches!(role, "AXMenuBarItem" | "AXMenuExtra")
 }
 
-/// The AX action that opens an element's menu: its press, else its
-/// show-menu action.
 pub fn open_action(available: &[String]) -> Option<&'static str> {
     ["AXPress", "AXShowMenu"].into_iter().find(|a| available.iter().any(|x| x == a))
 }
 
-/// Whether pressing, clicking or keyboard-activating an element of `role`
-/// opens a menu or list pop-up that takes the person's pointer and keyboard
-/// while it is open. Inside web content (`in_web`) only a pop-up button with
-/// a menu of its own (an HTML `<select>`, drawn as a native menu) does; an
-/// ARIA menu button opens DOM content in the page.
+/// Whether activating `role` opens a menu that grabs pointer and keys. In
+/// web content only a `<select>` pop-up does; ARIA menus are DOM.
 pub fn opens_menu(role: &str, in_web: bool, has_menu: bool) -> bool {
     if in_web {
         return role == "AXPopUpButton" && has_menu;
@@ -900,8 +801,7 @@ pub fn opens_menu(role: &str, in_web: bool, has_menu: bool) -> bool {
     )
 }
 
-/// Keys that open a focused pop-up or menu button (an editable combo box
-/// only types them).
+/// Pop-up opening keys; combo boxes type them.
 pub fn key_opens_menu(key: &crate::keys::Key) -> bool {
     use crate::keys::Key;
     matches!(key, Key::Space | Key::Return | Key::Up | Key::Down) || *key == Key::Char(' ')
@@ -912,8 +812,7 @@ pub fn text_opens_menu(text: &str) -> bool {
     text.contains([' ', '\n', '\r'])
 }
 
-/// Why a menu-opening element is refused in the background, and what to
-/// use instead.
+/// Menu opener refusal, with an alternative.
 pub fn menu_refusal(role: &str) -> String {
     let name = role_name(role, None);
     let instead = match role {
@@ -928,17 +827,15 @@ pub fn menu_refusal(role: &str) -> String {
     )
 }
 
-/// Why a context menu (right click, control-click) is refused in the background.
+/// Context menu refusal.
 pub const CONTEXT_MENU_REFUSAL: &str = "a right click, control-click or show_menu opens a context menu, and Computer Use is set not to open menus in the background (computerUse.menus is \"refuse\"); use perform_action with the element's own actions (get_ui_tree lists them), or click with delivery foreground";
 
-/// Whether the case-insensitive, trimmed titles match (a menu item for a
-/// `set_value` on a pop-up).
+/// Menu item match for a pop-up `set_value`.
 pub fn same_title(a: &str, b: &str) -> bool {
     a.trim().eq_ignore_ascii_case(b.trim())
 }
 
-/// An AX action name as the plain name agents see. Custom actions
-/// (`Name:Reply\nTarget:...`) keep their name part.
+/// Plain action name; custom actions keep their name part.
 pub fn action_name(ax: &str) -> String {
     if let Some(rest) = ax.strip_prefix("Name:") {
         let name = rest.split('\n').next().unwrap_or(rest);
@@ -947,8 +844,7 @@ pub fn action_name(ax: &str) -> String {
     snake(ax)
 }
 
-/// Actions that are attribute writes rather than AX actions: the plain
-/// name, the attribute and the value written.
+/// Attribute-write actions: attribute and value written.
 pub fn attribute_action(plain: &str) -> Option<(&'static str, bool)> {
     Some(match plain {
         "expand" => ("AXExpanded", true),
@@ -959,8 +855,7 @@ pub fn attribute_action(plain: &str) -> Option<(&'static str, bool)> {
     })
 }
 
-/// The AX action an agent's name refers to among the element's actions:
-/// exact AX name, the plain name, or a custom action's name.
+/// Match by exact AX name, plain name or custom action name.
 pub fn resolve_action<'a>(requested: &str, available: &'a [String]) -> Option<&'a String> {
     let wanted = requested.trim();
     available.iter().find(|ax| {
@@ -975,8 +870,7 @@ pub fn center(r: &Rect) -> Point {
     Point { x: r.x + r.width / 2.0, y: r.y + r.height / 2.0 }
 }
 
-/// Whether a global point lies in a rect (edges included, half a point of
-/// slack for rounding of screenshot pixels).
+/// Point in rect, edges in, half-point slack for pixel rounding.
 pub fn contains(r: &Rect, p: Point) -> bool {
     const SLACK: f64 = 0.5;
     p.x >= r.x - SLACK
@@ -993,9 +887,8 @@ pub fn clamp_into(r: &Rect, p: Point) -> Point {
     }
 }
 
-/// Roles a plain click presses: what AXPress does is what the click does.
-/// Pop-ups, menu buttons and combo boxes open menus (handled before), text
-/// inputs take a caret, and containers hold what was meant.
+/// Roles a click presses. Excludes menu openers, text inputs (caret)
+/// and containers.
 const PRESS_ROLES: &[&str] = &[
     "AXButton",
     "AXCheckBox",
@@ -1030,10 +923,8 @@ pub enum HitClick {
     Events,
 }
 
-/// A text field in a row that is not selected counts as the row: a click in
-/// a row selects it first (Finder's file name is a text field; AppKit tables
-/// edit a cell only on a click in a row already selected, which gets the
-/// events).
+/// A text field in an unselected row is the row: a click selects it
+/// first (Finder file names).
 pub fn hit_click(role: &str, has_press: bool, in_unselected_row: bool, blocked: bool) -> HitClick {
     if blocked {
         HitClick::Refuse
@@ -1046,33 +937,23 @@ pub fn hit_click(role: &str, has_press: bool, in_unselected_row: bool, blocked: 
     }
 }
 
-/// Whether the element a point hits may be acted on through accessibility:
-/// the window is on screen (an off-screen window keeps refusing point
-/// clicks) and the element is inside the target window (the app's hit test
-/// can return a sibling window's element at an overlapping point).
+/// The hit's window must be on screen and hold the element (hit tests
+/// can return a sibling window's element where windows overlap).
 pub fn hit_usable(on_screen: bool, in_target_window: bool) -> bool {
     on_screen && in_target_window
 }
 
-/// After a hit-test AXPress that returned `code`: fall back to the mouse
-/// events only when the element did not take the press at all (unsupported
-/// action or attribute, illegal argument). A timeout or "cannot complete"
-/// may come back after the press ran (a modal loop, a menu that popped), so
-/// posting a click too could act twice: that is reported as delivered.
+/// Fall back to a click only if the press was refused outright; a timeout
+/// or "cannot complete" may follow a press that ran (acting twice).
 pub fn press_error_falls_back(code: i32) -> bool {
     matches!(code, -25201 | -25205 | -25206)
 }
 
-/// Why a disabled background menu item must not be made available, if it
-/// must not (pure, for tests): its place is in a launch list (Services,
-/// Open With, Share, Recent Items, Quick Actions, in AppKit's languages) or
-/// could not be read; a menu above it is an open command (Open Recent's
-/// documents); its title is an open or reveal command (`open_titles`,
-/// English and AppKit's languages); its key equivalent is AppKit's Open
-/// (Command-O) or Finder's Open (Command-Down), which holds in any language;
-/// or its title or key equivalent could not be read (fail closed). The
-/// title list is best effort: an app's own open command under another name
-/// is caught only by its place or its Command-O key equivalent.
+/// Why a disabled background menu item must not be made available (pure):
+/// in a launch list (Services, Open With, Share, Recent Items, Quick
+/// Actions) or unplaced; under an open command (Open Recent); titled open
+/// or reveal (`open_titles`, best effort); Command-O or Command-Down key
+/// equivalent (any language); or title or key unreadable (fail closed).
 pub fn prime_block(
     title: Option<&str>,
     ancestors: Option<&[String]>,
@@ -1109,11 +990,8 @@ pub struct MenuNode {
 /// How far up a menu item's place is walked.
 pub const MENU_PLACE_DEPTH: usize = 10;
 
-/// A menu item's place (pure, for tests): the titles of the menu items and
-/// menu bar items above it, from its parents read one at a time, or None
-/// when the walk does not reach the menu bar: a role or title that cannot be
-/// read, the walk ending elsewhere (the application), deeper than
-/// [`MENU_PLACE_DEPTH`], or `live` turning false (the scope ended).
+/// Titles above a menu item up to the menu bar (pure). None if unreadable,
+/// ended elsewhere, past [`MENU_PLACE_DEPTH`] or no longer `live`.
 pub fn menu_place(
     parents: impl Iterator<Item = MenuNode>,
     live: &dyn Fn() -> bool,
@@ -1133,8 +1011,7 @@ pub fn menu_place(
     None
 }
 
-/// Whether a menu item's key equivalent is AppKit's Open (Command-O) or
-/// Finder's Open (Command-Down): Command alone (no Shift, Option, Control).
+/// Command-O or Command-Down, Command alone.
 pub fn is_open_key_equivalent(key: &super::keymap::MenuItemKey, menu_mods: i64) -> bool {
     use super::keymap::{MENU_CONTROL, MENU_NO_COMMAND, MENU_OPTION, MENU_SHIFT};
     if menu_mods & (MENU_SHIFT | MENU_OPTION | MENU_CONTROL | MENU_NO_COMMAND) != 0 {
@@ -1143,10 +1020,8 @@ pub fn is_open_key_equivalent(key: &super::keymap::MenuItemKey, menu_mods: i64) 
     key.printable.is_some_and(|c| c.eq_ignore_ascii_case(&'o')) || key.codes.contains(&125)
 }
 
-/// Whether a menu item is still the one checked before the scope opened
-/// (pure, for tests): its title, read again inside the scope, is the same.
-/// Validation can retitle an item (Undo X, Show/Hide); a changed or
-/// unreadable title is not pressed.
+/// Same title inside the scope (pure). Validation retitles (Undo X);
+/// changed or unreadable is not pressed.
 pub fn same_item(before: Option<&str>, now: Option<&str>) -> Result<(), &'static str> {
     match (before, now) {
         (Some(b), Some(n)) if b == n => Ok(()),
@@ -1156,9 +1031,66 @@ pub fn same_item(before: Option<&str>, now: Option<&str>) -> Result<(), &'static
     }
 }
 
-/// What a click may do inside a key-in-app scope (pure, for tests): only
-/// the item's own press. Without a press action read (it may have timed
-/// out) nothing happens: no row select, no click at its center.
+/// Refusal: a retitle reaches a denied app.
+pub const REFUSE_RETITLED_BLOCKED: &str = "the menu item changed its title while it was being made available, and the new title would reach an app on the Computer Use deny list, so nothing was pressed";
+
+/// Refusal for a disallowed retitle; Unknown/Unplaced keep theirs.
+fn retitle_refusal(check: ItemCheck) -> &'static str {
+    match check {
+        ItemCheck::Unknown => crate::menus::APP_NAMES_LOADING,
+        ItemCheck::Unplaced => crate::menus::UNREADABLE_ITEM_REFUSAL,
+        _ => REFUSE_RETITLED_BLOCKED,
+    }
+}
+
+/// [`same_item`] for items retitled on validation (TextEdit's "Make Rich
+/// Text"): a readable new title passes if `check` allows; unreadable
+/// is refused. Pure.
+pub fn same_or_allowed(
+    before: Option<&str>,
+    now: Option<&str>,
+    check: impl FnOnce(&str) -> ItemCheck,
+) -> Result<(), &'static str> {
+    match (before, now) {
+        (Some(b), Some(n)) if b == n => Ok(()),
+        (Some(_), Some(n)) => match check(n) {
+            ItemCheck::Allowed => Ok(()),
+            other => Err(retitle_refusal(other)),
+        },
+        _ => same_item(before, now),
+    }
+}
+
+/// A key-equivalent match re-read after validation: a new readable title
+/// goes through `check`; a retitle never unblocks. Unreadable is blocked,
+/// saying so. Pure.
+pub fn retitled_match(
+    m0: &ShortcutMatch,
+    now: Option<&str>,
+    check: impl FnOnce(&str) -> ItemCheck,
+) -> ShortcutMatch {
+    let mut m = m0.clone();
+    match now {
+        Some(n) if n == m0.title => {}
+        Some(n) => {
+            let c = check(n);
+            m.title = n.to_string();
+            if c != ItemCheck::Allowed {
+                m.blocked = true;
+                m.unknown = m0.unknown || c == ItemCheck::Unknown;
+                m.unplaced = m0.unplaced || c == ItemCheck::Unplaced;
+            }
+        }
+        None => {
+            m.blocked = true;
+            m.unplaced = true;
+        }
+    }
+    m
+}
+
+/// In a key-in-app scope only the item's own press acts (pure); no press
+/// read, nothing.
 pub fn primed_click(scope_open: bool, has_press: bool) -> Result<(), &'static str> {
     if scope_open && !has_press {
         return Err(
@@ -1168,11 +1100,8 @@ pub fn primed_click(scope_open: bool, has_press: bool) -> Result<(), &'static st
     Ok(())
 }
 
-/// Whether an item may be pressed inside a key-in-app scope (pure, for
-/// tests): the scope is still live (not stopped, within its bound, the
-/// person did not switch to the app), the app still reports the target as
-/// its focused window, and the item is not one that is never made available
-/// ([`prime_block`]: launch lists, Services, open and reveal commands).
+/// Press allowed in a key-in-app scope (pure): scope live, target still
+/// the app's focused window, item not [`prime_block`]ed.
 pub fn primed_press(
     live: bool,
     focus_on_target: bool,
@@ -1196,11 +1125,9 @@ pub fn primed_press(
     Ok(())
 }
 
-/// Text split into chunks of about `n` characters, never inside a
-/// user-perceived character (pure, for tests): a chunk does not end before a
-/// combining mark, variation selector, zero-width joiner, emoji modifier or
-/// tag character, nor right after a joiner, nor between the two regional
-/// indicators of a flag. (A conservative rule instead of full UAX #29.)
+/// Chunks of about `n` chars, never splitting a perceived character
+/// (combining marks, ZWJ, emoji modifiers, tags, flags). Pure; not full
+/// UAX #29.
 pub fn text_chunks(text: &str, n: usize) -> Vec<String> {
     let extends = |c: char| {
         matches!(c as u32,
@@ -1232,9 +1159,7 @@ pub fn text_chunks(text: &str, n: usize) -> Vec<String> {
     out
 }
 
-/// Combining marks outside the ranges above that scripts commonly use
-/// (Devanagari and other Indic vowel signs, Hangul jamo medials and finals,
-/// Thai and Arabic marks): kept with their base.
+/// Common script marks beyond those ranges (Indic, Hangul, Thai, Arabic).
 fn unicode_category_mark(c: char) -> bool {
     matches!(c as u32,
         0x0483..=0x0489 | 0x0591..=0x05BD | 0x0610..=0x061A | 0x064B..=0x065F | 0x0670
@@ -1252,10 +1177,8 @@ pub fn partial_typing_refusal(sent: usize, total: usize, why: &str) -> String {
     }
 }
 
-/// What a pid-routed mouse event carries to reach its window: the window
-/// number (field 51) and the point inside the window (top-left origin),
-/// when the window's origin is known. AppKit drops a posted mouse event
-/// without both.
+/// A pid-routed mouse event's window number (field 51) and top-left
+/// point; AppKit drops one without both.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PidMouseStamp {
     pub window_number: i64,
@@ -1269,8 +1192,7 @@ pub fn pid_mouse_stamp(window: u32, at: Point, origin: Option<Point>) -> PidMous
     }
 }
 
-/// Points along a drag, excluding `from` and including `to`: one per ~8
-/// points of distance, at least 4 and at most 60.
+/// Drag points after `from` through `to`.
 pub fn drag_path(from: Point, to: Point) -> Vec<Point> {
     let distance = ((to.x - from.x).powi(2) + (to.y - from.y).powi(2)).sqrt();
     let steps = ((distance / 8.0).ceil() as usize).clamp(4, 60);
@@ -1287,9 +1209,8 @@ pub fn scale_of(pixels: usize, points: f64) -> f64 {
     if points <= 0.0 { 1.0 } else { pixels as f64 / points }
 }
 
-/// Lines to scroll-wheel deltas: CG's positive wheel moves content toward
-/// the top (scrolls up), so `dy > 0` (down) is a negative wheel. A nonzero
-/// fraction rounds away from zero to at least one line.
+/// CG positive wheel scrolls up, so `dy > 0` is negative; fractions
+/// round to a line.
 pub fn wheel_deltas(dx: f64, dy: f64) -> (i32, i32) {
     let lines = |v: f64| -> i32 {
         if v == 0.0 || !v.is_finite() {
@@ -1312,8 +1233,7 @@ pub fn parse_element_id(id: &str) -> Option<(u64, usize)> {
     Some((g.parse().ok()?, i.parse().ok()?))
 }
 
-/// The number `value` asks a stepping element for: its own unit ("0.25",
-/// "12") or a percentage of its range ("25%"). None for anything else.
+/// Target from units ("12") or percent of range ("25%").
 pub fn step_target(value: &str, min: f64, max: f64) -> Option<f64> {
     let text = value.trim();
     let target = if let Some(percent) = text.strip_suffix('%') {
@@ -1325,35 +1245,28 @@ pub fn step_target(value: &str, min: f64, max: f64) -> Option<f64> {
     target.is_finite().then(|| target.clamp(min.min(max), max.max(min)))
 }
 
-/// Whether a stepped value is as close to the target as one step allows:
-/// within 2% of the range.
+/// Within one step: 2% of the range.
 pub fn step_reached(read: f64, target: f64, min: f64, max: f64) -> bool {
     (read - target).abs() <= ((max - min).abs() * 0.02).max(f64::EPSILON)
 }
 
-/// Where a menu item sits in an app's menu bar, for the deny list. Built from
-/// structure, never from titles, so it holds in every language.
+/// Menu item place for the deny list; structural, any language.
 #[derive(Clone, Debug, Default)]
 pub struct MenuItemContext<'a> {
     /// The item's title.
     pub title: &'a str,
-    /// Index of the menu bar item it is under (0: the Apple menu, 1: the
-    /// app's own menu, which holds Services).
+    /// Top index: 0 Apple menu, 1 app menu (Services).
     pub top_index: Option<usize>,
-    /// How many menus it is inside: 1 for an item of a menu bar menu, 2 or
-    /// more inside a submenu.
+    /// Menu nesting: 1 in a bar menu, 2+ in submenus.
     pub depth: usize,
     /// The titles of the items in the same menu (the item's own included).
     pub siblings: &'a [String],
-    /// Whether its menu is a launch list by its items, when the caller
-    /// worked that out once for the whole menu (else from `siblings`).
+    /// Precomputed launch-list verdict, else from `siblings`.
     pub launch: Option<bool>,
 }
 
-/// An item title as an app name: without a trailing "…" or "...", and
-/// without a trailing " (…)" ("TextEdit (default)"). The second value says
-/// whether that suffix was a version ("Xcode (16.4)"), which names one of
-/// several installed copies.
+/// Title as app name, minus trailing "…"/"..." and " (…)"; true when
+/// that suffix was a version ("Xcode (16.4)").
 pub fn menu_app_name(title: &str) -> (&str, bool) {
     let mut t = title.trim();
     t = t.strip_suffix('\u{2026}').or_else(|| t.strip_suffix("...")).unwrap_or(t).trim_end();
@@ -1367,9 +1280,7 @@ pub fn menu_app_name(title: &str) -> (&str, bool) {
     (t, false)
 }
 
-/// The app names a menu item title could start with: the whole title, and
-/// the title cut at each "…", "...", ", ", " (" and " – " (one to four
-/// candidates, longest first, each trimmed).
+/// Whole title, then cut at each "…", "...", ", ", " (", " – " (longest first).
 pub fn menu_name_candidates(title: &str) -> Vec<&str> {
     let t = title.trim();
     let mut out = vec![menu_app_name(t).0];
@@ -1407,8 +1318,7 @@ pub fn key_with_open_menu(combo: &crate::keys::KeyCombo) -> OpenMenuKey {
     }
 }
 
-/// A submenu title as [`super::workspace::launch_submenu_titles`] keeps it:
-/// trimmed, lower case, no trailing ellipsis, no-break spaces as spaces.
+/// Key as [`super::workspace::launch_submenu_titles`] keeps it.
 pub fn submenu_title_key(title: &str) -> String {
     let t = title.replace('\u{a0}', " ");
     let t = t.trim();
@@ -1416,11 +1326,8 @@ pub fn submenu_title_key(title: &str) -> String {
     t.trim().to_lowercase()
 }
 
-/// Whether an item of a menu the desktop opened (a context menu, a pop-up)
-/// sits in a launch list: some item above it is titled as one of AppKit's
-/// launch submenus (Services, Quick Actions, Share, Open With, Recent
-/// Items, in any language). `path` is None when a title above it could not
-/// be read: that counts as a launch list (fail closed).
+/// Whether a desktop-opened menu's item has a launch submenu above it
+/// (Services, Share, Open With..., any language); unreadable (`None`) counts.
 pub fn in_opened_launch_list(path: Option<&[String]>, launch_titles: &[String]) -> bool {
     match path {
         None => true,
@@ -1428,9 +1335,7 @@ pub fn in_opened_launch_list(path: Option<&[String]>, launch_titles: &[String]) 
     }
 }
 
-/// Whether a submenu is a launch list: under the Apple menu (Recent Items:
-/// apps, documents, servers) or the app menu (Services), or one where most
-/// items name installed apps (Open With in any app and any language).
+/// Launch list: under the Apple or app menu, or most items name apps.
 pub fn is_launch_list(
     ctx: &MenuItemContext,
     resolve: &dyn Fn(&str) -> Option<Vec<String>>,
@@ -1447,10 +1352,8 @@ pub fn is_launch_list(
     siblings_name_apps(ctx.siblings, resolve)
 }
 
-/// Whether a menu counts as a launch list by its items: by what its titles
-/// name, or, when a title could not be read (unknown siblings), whenever
-/// something is denied (fail closed: the rule then wants an item to name an
-/// allowed app). Pure, for tests.
+/// Launch list by its titles; unknown titles count whenever anything is
+/// denied (fail closed). Pure.
 pub fn launch_by_items(
     titles: Option<&[String]>,
     denies_any: bool,
@@ -1462,8 +1365,7 @@ pub fn launch_by_items(
     }
 }
 
-/// Whether most of a menu's items name installed apps (Open With in any
-/// app and any language): once per menu.
+/// Most items name installed apps; once per menu.
 pub fn siblings_name_apps(
     siblings: &[String],
     resolve: &dyn Fn(&str) -> Option<Vec<String>>,
@@ -1476,15 +1378,10 @@ pub fn siblings_name_apps(
     named.len() >= 2 && apps * 2 >= named.len()
 }
 
-/// Whether the deny list hides and refuses a menu item. `resolve` gives the
-/// bundle ids of every installed app with a display name (in any language),
-/// several for a shared name, none for an unknown one.
-/// - In any menu, an item whose title names an app is blocked when any app
-///   of that name is denied or protected ("System Settings…", "Terminal",
-///   "Benutzte Objekte > Terminal").
-/// - In a launch list (Recent Items, Services, Open With), while any app is
-///   denied, an item that names no app, names it only by version, or is a
-///   document or service is blocked too: it could reach a denied app.
+/// Whether the deny list blocks a menu item; `resolve` maps a display name
+/// to installed bundle ids. Any menu: blocked if a named app is denied or
+/// protected. In a launch list while anything is denied, an item naming no
+/// app, only a version, a document or a service is blocked too.
 pub fn menu_item_blocked(
     guard: &dyn crate::desktop::MenuGuard,
     ctx: &MenuItemContext,
@@ -1499,11 +1396,9 @@ pub enum ItemCheck {
     Allowed,
     /// It reaches a denied or protected app.
     Blocked,
-    /// A name it shows could not be resolved yet (the app names are still
-    /// loading): blocked, and a refusal says the names are loading.
+    /// Names still loading: blocked, refusal says so.
     Unknown,
-    /// Its place in the menus could not be read while something is denied:
-    /// blocked, and a refusal says an item above it cannot be read.
+    /// Place unreadable while something is denied: blocked.
     Unplaced,
 }
 
@@ -1517,15 +1412,13 @@ pub fn menu_item_check(
     if name.is_empty() {
         return ItemCheck::Allowed;
     }
-    // Menus add text after an app's name ("System Settings…, 1 update"):
-    // every leading part of the title is checked, so none hides an app.
+    // Check every leading part ("System Settings…, 1 update").
     for candidate in menu_name_candidates(ctx.title) {
         if guard.app_blocked("", candidate) {
             return ItemCheck::Blocked;
         }
         match resolve(candidate) {
-            // The name cannot be resolved yet: fail closed (the protected
-            // apps always apply, whatever the deny list).
+            // Unresolved: fail closed (protected apps apply).
             None => return ItemCheck::Unknown,
             Some(ids) if ids.iter().any(|id| guard.app_blocked(id, candidate)) => {
                 return ItemCheck::Blocked;
@@ -1544,16 +1437,13 @@ pub fn menu_item_check(
     }
 }
 
-/// The refusal a chord gets: when the menu item that blocks it is blocked
-/// only because a name it shows could not be resolved yet, it says the
-/// names are loading, not "the deny list"; a real block keeps its refusal.
-/// Pure, for tests.
+/// A chord blocked only by unresolved names says they are loading, not
+/// "the deny list". Pure.
 pub fn loading_instead(why: &str, blocked_unknown: bool) -> Option<&'static str> {
     (why == REFUSE_BLOCKED && blocked_unknown).then_some(crate::menus::APP_NAMES_LOADING)
 }
 
-/// Why pressing a menu-bar element is refused, if it is: one that opens a
-/// submenu would open a menu over the person's screen.
+/// A submenu opener would open a menu over the screen.
 pub fn submenu_refusal(role: &str, has_submenu: bool) -> Option<&'static str> {
     (role == "AXMenuItem" && has_submenu).then_some(
         "this menu item opens a submenu; press one of the submenu's items (they are in the tree under it)",
@@ -1566,14 +1456,10 @@ pub struct ShortcutMatch {
     pub title: String,
     pub enabled: bool,
     pub blocked: bool,
-    /// Its title was read and held to the deny list and the protected apps.
-    /// An unchecked match (its title could not be read) is blocked while
-    /// something is denied; with nothing denied it is never pressed and the
-    /// key is posted, as Codex does (a posted chord does not leave a menu
-    /// under the person's keys).
+    /// Title read and checked. Unchecked: blocked while anything is denied,
+    /// else the key is posted unpressed, as Codex does.
     pub checked: bool,
-    /// It is blocked only because a name it shows could not be resolved yet
-    /// (the app names are still loading).
+    /// Blocked only while app names load.
     pub unknown: bool,
     /// It is blocked because an item above it could not be read.
     pub unplaced: bool,
@@ -1592,9 +1478,7 @@ pub enum ShortcutPick {
     None,
 }
 
-/// AppKit runs the first enabled item with the key equivalent; disabled
-/// ones are passed over. A blocked first enabled match refuses the shortcut
-/// (a later item must not run in its place).
+/// AppKit runs the first enabled match; if blocked, refuse (no fallback).
 pub fn pick_shortcut(matches: &[ShortcutMatch]) -> ShortcutPick {
     if let Some((i, m)) = matches.iter().enumerate().find(|(_, m)| m.enabled) {
         return if m.blocked {
@@ -1609,10 +1493,8 @@ pub fn pick_shortcut(matches: &[ShortcutMatch]) -> ShortcutPick {
     }
 }
 
-/// Every value of each NSKeyEquivalent dictionary in `pbs -dump` output
-/// (default and localized ones), keeping those that are a key equivalent:
-/// modifier marks ($ ^ ~ @) and one key, which may be a function-key
-/// character such as \Uf704 (written that way in the dump).
+/// NSKeyEquivalent values (default and localized) in `pbs -dump` that are
+/// key equivalents; a key may read \Uf704.
 pub fn service_equivalents(dump: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut rest = dump;
@@ -1634,9 +1516,8 @@ pub fn service_equivalents(dump: &str) -> Vec<String> {
     out
 }
 
-/// The values of one old-style plist dictionary body (after its "{"), with
-/// quoted strings read whole (";", "}" and escapes inside them), and how
-/// many bytes it took up to and including the closing "}".
+/// One old-style plist dict body's values (quoted strings whole) and
+/// bytes used through "}".
 fn dump_dict_values(body: &str) -> (Vec<String>, usize) {
     let mut values = Vec::new();
     let mut in_value = false;
@@ -1736,18 +1617,14 @@ fn dump_dict_values(body: &str) -> (Vec<String>, usize) {
     (values, body.len())
 }
 
-/// Modifier marks and exactly one key. When every character is a mark
-/// ("@$"), the last one is the key ("$" with Command).
+/// Marks plus one key; all marks: the last is the key.
 pub fn is_key_equivalent(value: &str) -> bool {
     let keys = value.chars().filter(|c| !matches!(c, '$' | '^' | '~' | '@')).count();
-    // One key; or marks only, the last being the key (a single "@" is the
-    // "@" key, Command implied).
+    // Lone "@" is the "@" key with Command.
     keys == 1 || (keys == 0 && !value.is_empty())
 }
 
-/// Whether background keys may go to the target window: it is the key
-/// window, or the app's only standard window while no other unminimized
-/// window (a dialog, a panel) is the key window.
+/// Target is key, or the only standard window with no other unminimized key window.
 pub fn keys_reach_target(
     is_key: bool,
     standard_windows: usize,
@@ -1757,13 +1634,10 @@ pub fn keys_reach_target(
     is_key || (standard_windows <= 1 && target_is_standard && !other_key_window)
 }
 
-/// The app's focused text element when it sits in no window of its own: an
-/// inline editor (Finder's rename field, a table cell being edited) that
-/// AppKit draws as a small window of its own over its window. Measured with
-/// Finder on macOS 27.0: while the rename field is open the app reports no
-/// focused window, its main window is the Finder window, its windows list
-/// the text field itself (role AXTextField, parent the app, a CG window of
-/// its own), and keys posted to the app go into the field.
+/// Focused inline editor (Finder rename field, edited table cell), drawn
+/// as a small window over its window. Finder, macOS 27.0: no focused
+/// window, main is Finder's, windows list the AXTextField (own CG window),
+/// keys go to it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct OverlayEditor {
     /// The focused element's role.
@@ -1774,13 +1648,10 @@ pub struct OverlayEditor {
     pub frame: Option<Rect>,
 }
 
-/// Whether background keys meant for `target` go to an inline editor lying
-/// over it, which is where the person's keys would go: the app has no
-/// focused window (the editor took it), its main window is the target, and
-/// the focused element is a text input in no other window whose frame lies
-/// inside the target's. A sheet, an alert or another document's window as
-/// focused window never passes (those are the cases the key-window rule
-/// guards).
+/// Keys for `target` go to an inline editor over it: no focused window,
+/// main is the target, the focused text input is in no other window and
+/// lies inside its frame. A focused sheet, alert or other window never
+/// passes.
 pub fn keys_reach_overlay_editor(
     focused_window_present: bool,
     main_is_target: bool,
@@ -1795,8 +1666,7 @@ pub fn keys_reach_overlay_editor(
         && editor.frame.as_ref().is_some_and(|f| rect_within(f, target))
 }
 
-/// Whether `inner` lies inside `outer` (one point of slack for rounding),
-/// and is smaller than it (an editor, not a second window over it).
+/// `inner` inside `outer` (1 pt slack) and smaller (an editor).
 pub fn rect_within(inner: &Rect, outer: &Rect) -> bool {
     const SLACK: f64 = 1.0;
     inner.width > 0.0
@@ -1808,8 +1678,7 @@ pub fn rect_within(inner: &Rect, outer: &Rect) -> bool {
         && inner.width * inner.height < outer.width * outer.height
 }
 
-/// The answer for a window id that names an inline editor (see
-/// [`OverlayEditor`]) instead of a window: where keys for it go.
+/// Where keys go for an id naming an [`OverlayEditor`].
 pub fn overlay_editor_window_hint(id: u32, role: &str, over: Option<u32>) -> String {
     // "AXTextField" -> "text field".
     let mut what = String::new();
@@ -1829,15 +1698,11 @@ pub fn overlay_editor_window_hint(id: u32, role: &str, over: Option<u32>) -> Str
     }
 }
 
-/// Whether set_value gives a native text field the focus before writing
-/// it. An AppKit field that is not being edited takes an AXValue write as
-/// its text, but the app's end-of-editing handler never runs, so a value
-/// the app applies when editing ends (Finder's Get Info name) is never
-/// applied, and even AXConfirm afterwards does nothing; measured on macOS
-/// 27.0. Focused first, the write lands in the field's editor, and
-/// AXConfirm, Return or Tab then applies it. Never in web content (its own
-/// focus rule), never in the person's app (it would move their caret), only
-/// for a field that is not focused and offers AXConfirm.
+/// Whether set_value focuses a native text field first: an unedited
+/// AppKit field takes AXValue but skips its end-of-editing handler, so
+/// e.g. Finder's Get Info name never applies, even via AXConfirm (macOS
+/// 27.0). Not for web content or the person's app; only unfocused fields
+/// offering AXConfirm.
 pub fn focus_before_value_write(
     role: &str,
     web: bool,
@@ -1858,8 +1723,7 @@ pub enum Step {
     Continue,
     /// The value did not move: the end of the range.
     AtEnd,
-    /// The step passed the target; `back` says whether to step back (the
-    /// previous value was nearer).
+    /// Overshot; `back`: previous value was nearer.
     Passed { back: bool },
     /// The step moved away from the target.
     Away,
@@ -1879,8 +1743,7 @@ pub fn step_outcome(current: f64, next: f64, target: f64, going_up: bool) -> Ste
     Step::Continue
 }
 
-/// Whether a stepped value is reported confirmed: the stepping ended on its
-/// own (not at the step cap) within one step of the target.
+/// Stepping ended uncapped within one step of the target.
 pub fn step_confirmed(capped: bool, read: f64, target: f64, min: f64, max: f64) -> bool {
     !capped && step_reached(read, target, min, max)
 }
@@ -1891,10 +1754,8 @@ pub struct BfsSlot<N> {
     pub parent: Option<usize>,
 }
 
-/// Breadth-first from `root`, keeping at most `budget` nodes and not
-/// expanding below `max_depth` levels. `visit` returns a node's children
-/// (kept) or None (left out with everything under it). The bool says whether
-/// the budget or the depth cut the walk short.
+/// BFS within `budget` nodes, `max_depth`; `visit` returns children or
+/// None (prune). The bool: the walk was cut short.
 pub fn breadth_first<N>(
     root: N,
     budget: usize,
@@ -1932,16 +1793,14 @@ pub fn breadth_first<N>(
 pub enum Layout {
     /// Every character key (U.S., ABC and their variants).
     Ansi,
-    /// The letters and the unshifted digits; punctuation and the shifted
-    /// digits differ (British: Shift-3 is £, # is Option-3).
+    /// Letters and unshifted digits only (British Shift-3 is £).
     LettersDigits,
     /// Unknown, or letters elsewhere (German, French, Dvorak).
     Other,
 }
 
-/// The layout from its input source ID. With no current layout recorded,
-/// only a default install (no enabled input sources recorded either) counts
-/// as U.S.; anything else is unknown and fails closed.
+/// No ID: U.S. only on a default install (no enabled sources);
+/// else unknown (fails closed).
 pub fn layout_of(input_source_id: Option<&str>, enabled_sources_recorded: bool) -> Layout {
     match input_source_id {
         None if !enabled_sources_recorded => Layout::Ansi,
@@ -1964,10 +1823,44 @@ pub fn layout_of(input_source_id: Option<&str>, enabled_sources_recorded: bool) 
     }
 }
 
-/// Whether the Services check can place `key` on `layout`: arrows, function
-/// keys, Return, Tab, Space, Escape, Delete and the navigation keys have the
-/// same codes on every layout; letters and unshifted digits need their ANSI
-/// positions; other characters need the whole ANSI layout.
+/// An `AppleSelectedInputSources`/`AppleEnabledInputSources` entry.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct InputSourceEntry {
+    pub kind: Option<String>,
+    pub layout_name: Option<String>,
+}
+
+/// Layout ID when HIToolbox lacks `AppleCurrentKeyboardLayoutInputSourceID`
+/// (written only after a switch): the one selected layout, else the one
+/// enabled. None (fails closed) on any input method or several layouts. A
+/// name unlike its ID's last part (`U.S.` vs `US`) fails in `layout_of`.
+pub fn layout_id_from_sources(
+    selected: &[InputSourceEntry],
+    enabled: &[InputSourceEntry],
+) -> Option<String> {
+    let layout = |e: &InputSourceEntry| e.kind.as_deref() == Some("Keyboard Layout");
+    // Emoji & Symbols and other palettes do not type keys.
+    let method =
+        |e: &InputSourceEntry| !layout(e) && e.kind.as_deref() != Some("Non Keyboard Input Method");
+    if selected.iter().chain(enabled).any(method) {
+        return None;
+    }
+    let list = if selected.iter().any(layout) { selected } else { enabled };
+    let mut layouts = list.iter().filter(|e| layout(e));
+    let only = layouts.next()?;
+    if layouts.next().is_some() {
+        return None;
+    }
+    let name = only.layout_name.as_deref()?;
+    let id = match name {
+        "U.S." => "US",
+        other => other,
+    };
+    Some(format!("com.apple.keylayout.{id}"))
+}
+
+/// Arrows, F-keys, Return etc. match every layout; letters and unshifted
+/// digits need ANSI positions; the rest the full ANSI layout.
 pub fn layout_places(key: &crate::keys::Key, shift: bool, layout: Layout) -> bool {
     use crate::keys::Key;
     match key {
@@ -1980,8 +1873,7 @@ pub fn layout_places(key: &crate::keys::Key, shift: bool, layout: Layout) -> boo
     }
 }
 
-/// What to do with a key chord (any with Command, Control or Option, or a
-/// function key) after the menu search, for either delivery.
+/// Action for a Cmd/Ctrl/Option or F-key chord after menu search.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ChordAction {
     /// Press the matched menu item (its index) through AX; no key is posted.
@@ -1992,21 +1884,17 @@ pub enum ChordAction {
     Refuse(&'static str),
 }
 
-/// Facts the chord decision needs (the menu search, the deny list, the
-/// keyboard layout and the Services shortcuts), so it is one tested place.
-/// The layout and Services facts are read only when the rule gets to them
-/// (`needs_key_checks`).
+/// Inputs to the chord decision, one tested place; layout and Services
+/// facts are read only if `needs_key_checks`.
 #[derive(Clone, Debug)]
 pub struct ChordFacts<'a> {
-    /// Matches in menu order: every one in the foreground, up to and
-    /// including the first enabled one in the background.
+    /// Menu order; background stops at the first enabled one.
     pub matches: &'a [ShortcutMatch],
     /// The menu search saw every item (no AX error, no branch cut).
     pub complete: bool,
     pub background: bool,
     pub denies_any: bool,
-    /// The Services check can place this chord's key on the current layout
-    /// (`layout_places`).
+    /// `layout_places` holds for the key.
     pub layout_known: bool,
     /// Whether the chord is a registered Services shortcut.
     pub is_service: ServiceCheck,
@@ -2014,39 +1902,24 @@ pub struct ChordFacts<'a> {
 
 pub const REFUSE_TOO_DEEP: &str = "this app's menus could not all be read to check this shortcut against the Computer Use deny list; use the app's menu items in the tree";
 pub const REFUSE_LAYOUT: &str = "this shortcut cannot be checked against the Computer Use deny list on this keyboard layout; use the app's menu items in the tree";
-pub const REFUSE_SERVICES_UNREAD: &str = "the Services shortcuts could not be read yet; try again in a moment, or use the app's menu items in the tree";
+pub const REFUSE_SERVICES_UNREAD: &str = "the Services shortcuts (`pbs -dump`) could not be read within 7 s, so this chord, which a Service might take, was not posted; use the app's menu items in the tree";
 pub const REFUSE_SERVICE: &str = "this shortcut runs a Service, which can hand the selection to an app on the Computer Use deny list; use the app's menu items in the tree";
 pub const REFUSE_BLOCKED: &str =
     "the menu item for this shortcut would reach an app on the Computer Use deny list";
 
-/// AppKit's routing, held to the deny list. AppKit offers a key to the key
-/// view's performKeyEquivalent first (web content, editors), then to the
-/// menus (the first enabled item with the equivalent, revalidated at key
-/// time), then to Services. A posted chord keeps its Shift on every route
-/// (see press_keys).
-/// - Foreground: post the key, as the person's key would go, when posting is
-///   safe: no match is blocked and, while something is denied, the walk was
-///   complete, the layout places the key and no Services shortcut has it.
-///   Otherwise fall through to the rules below, which press the app's item
-///   instead when one can be pressed (so a Service on the same chord cannot
-///   run).
-/// - The first enabled match is not blocked: press that item through AX
-///   (disabled matches before it, blocked or not, do not run). No key is
-///   posted, so no Service, other item or key-time revalidation can take it.
-///   The background always does this: a background window's key view does
-///   not handle key equivalents the way the key window's does.
-/// - The first enabled match is blocked: refuse.
-/// - No enabled match, but a disabled one is blocked: refuse (it may be
-///   revalidated at key time). This holds with nothing denied too (protected
-///   apps: sign-in, security prompts, cmux Remote).
-/// - Otherwise the key is posted: as typed with nothing denied; while
-///   something is denied only after a complete walk, when the layout places
-///   the key, and when it is no Services shortcut (read).
+/// AppKit tries the key view's performKeyEquivalent, then the menus
+/// (first enabled item, revalidated at key time), then Services;
+/// posted chords keep Shift (press_keys). Held to the deny list:
+/// - Foreground: post when nothing is blocked and, if anything is denied,
+///   the walk was complete, the key is placed and no Service has it.
+/// - Else, first enabled match unblocked: press it via AX (always in the
+///   background: its key view skips key equivalents); no Service runs.
+/// - First enabled match blocked, or only disabled ones and one blocked:
+///   refuse, even with nothing denied (protected apps).
+/// - Otherwise post (same checks while anything is denied).
 ///
-/// With nothing denied an incomplete walk is posted: what it may miss is a
-/// protected app's item (sign-in, security prompts, cmux Remote) deep in a
-/// menu with a key equivalent of its own; none is known, and refusing would
-/// refuse every unmatched chord in an app with deep menus.
+/// With nothing denied an incomplete walk posts; refusing would block
+/// unmatched chords in deep-menu apps.
 pub fn decide_chord(f: &ChordFacts) -> ChordAction {
     let any_blocked = f.matches.iter().any(|m| m.blocked);
     let checks_pass = |f: &ChordFacts| {
@@ -2080,17 +1953,13 @@ pub fn decide_chord(f: &ChordFacts) -> ChordAction {
     }
 }
 
-/// Whether a background chord's menu matches need the app to validate its
-/// menus first: there are matches, none is blocked and none is enabled (an
-/// app with no key window disables every item that acts on one).
+/// Matches exist, none blocked or enabled (no key window disables all).
 pub fn needs_menu_validation(matches: &[ShortcutMatch]) -> bool {
     !matches.is_empty() && !matches.iter().any(|m| m.blocked || m.enabled)
 }
 
-/// Whether the rule reads the layout and the Services shortcuts: while
-/// something is denied and no match is blocked, for a foreground chord
-/// (which is posted when they pass) and for a background one with no
-/// enabled match (pressed otherwise).
+/// Something denied, nothing blocked, and foreground or no enabled
+/// match: the chords posted if the checks pass.
 pub fn needs_key_checks(matches: &[ShortcutMatch], denies_any: bool, background: bool) -> bool {
     denies_any
         && !matches.iter().any(|m| m.blocked)

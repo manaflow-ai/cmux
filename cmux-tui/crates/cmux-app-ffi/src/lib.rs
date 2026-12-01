@@ -44,6 +44,8 @@
 //! (cmux-sdk-ffi, include/cmux_sdk_ffi.h): the app reaches the daemon through it.
 //! `terminal_prediction` is predictive local echo for a terminal whose shell runs
 //! on another machine (cmux-terminal-prediction, include/cmux_terminal_prediction.h).
+//! `sign_clone_sweep` removes the Chromium code-sign clones that cmux apps
+//! left in the per-user temp folder (include/cmux_sign_clone_sweep.h).
 //! `url_input` is the typed address-bar policy: what the omnibox, the New Tab
 //! field and newTab.submit load or search (cmux-url-input, include/cmux_url_input.h).
 
@@ -65,8 +67,13 @@
 //! draws it already placed (cmux-layout-cache, include/cmux_layout_cache.h).
 //! `background_ready` owns the background ready copy's decisions (app.backgroundReady;
 //! cmux-background-ready, include/cmux_background_ready.h).
+//! `screen_stream` is the screen stream's protocol and policy without WebRTC: data channel
+//! messages, quality settings, the viewer's demand, image paste and cursor shapes
+//! (cmux-screen-stream, include/cmux_screen_stream.h).
 //! `agent_client` is the no-I/O agent list client (acpmux-client,
 //! include/acpmux_client.h); the app owns and drives its byte connection.
+//! `updater` is the macOS app updater's decisions, as JSON ops (the install
+//! gate over Sparkle's flow first; include/cmux_updater.h).
 
 /// cbindgen:ignore
 pub mod files_lister;
@@ -79,9 +86,14 @@ pub mod interactivity;
 pub mod motion;
 /// cbindgen:ignore
 pub mod settings;
+/// Its own header (include/cmux_sign_clone_sweep.h), not the motion one:
+/// cbindgen:ignore
+pub mod sign_clone_sweep;
 /// cbindgen:ignore
 pub mod system_calendar;
 pub mod terminal_selection;
+/// cbindgen:ignore
+pub mod updater;
 /// cbindgen:ignore
 /// Live wallpapers: its own header (include/cmux_wallpaper_ffi.h, cbindgen-wallpaper.toml),
 /// so it stays out of cmux_motion_ffi.h.
@@ -96,6 +108,7 @@ pub use cmux_chat_markdown::ffi as chat_markdown;
 pub use cmux_cookie_sync::ffi as cookie_sync;
 pub use cmux_daemon_conn_core::ffi as daemon_conn;
 pub use cmux_daemon_launch_core::ffi as daemon_launch;
+pub use cmux_design_core::ffi as design;
 pub use cmux_health_core::ffi as health;
 pub use cmux_keymap::ffi as keymap;
 pub use cmux_launch_image::ffi as launch_image;
@@ -106,6 +119,7 @@ pub use cmux_layout_reducer_ffi as layout_reducer;
 pub use cmux_palette_ranker::ffi as palette_ranker;
 pub use cmux_pane_pictures::ffi as pane_pictures;
 pub use cmux_rd_ffi as rd;
+pub use cmux_screen_stream::ffi as screen_stream;
 pub use cmux_screenshots::ffi as screenshots;
 pub use cmux_sdk_ffi as sdk;
 pub use cmux_terminal_prediction::ffi as terminal_prediction;

@@ -88,7 +88,7 @@ select {
 /* The classic migration banner: one row, text then actions. */
 .cloud-migration {
   display: flex;
-  gap: 12px;
+  gap: var(--ds-space-fixed-3);
   align-items: center;
   justify-content: space-between;
   margin: 10px 18px 0;
@@ -100,17 +100,17 @@ select {
 
 /* A plan refusal is the shared notice's warning (ui/notice.css); the page only places it. */
 .cloud-plan-notice {
-  margin: 12px 16px 0;
+  margin: var(--ds-space-fixed-3) var(--ds-space-fixed-4) 0;
 }
 
 .cloud-create-sheet .cloud-plan-notice {
-  margin: 12px 0 0;
+  margin: var(--ds-space-fixed-3) 0 0;
 }
 
 .cloud-migration-text {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--grid-half-step);
   min-width: 0;
   font-size: 12px;
   color: var(--cloud-text-2);
@@ -126,13 +126,13 @@ select {
 }
 
 .cloud-classic-note {
-  margin: 4px 0 0;
+  margin: var(--ds-space-fixed-1) 0 0;
   font-size: 12px;
 }
 
 .cloud-error {
   display: flex;
-  gap: 12px;
+  gap: var(--ds-space-fixed-3);
   align-items: center;
   justify-content: space-between;
   margin: 10px 18px 0;
@@ -146,8 +146,8 @@ select {
   display: grid;
   place-content: center;
   justify-items: center;
-  gap: 8px;
-  padding: 32px 24px;
+  gap: var(--ds-space-fixed-2);
+  padding: var(--ds-space-fixed-6) var(--ds-space-fixed-5);
   color: var(--cloud-text-2);
   text-align: center;
 }
@@ -176,7 +176,7 @@ select {
   display: flex;
   align-items: flex-start;
   flex-wrap: nowrap;
-  gap: 0 24px;
+  gap: 0 var(--ds-space-fixed-5);
   overflow-y: auto;
   padding: 0 18px 24px;
   min-width: 0;
@@ -220,7 +220,7 @@ select {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 4px 12px;
+  gap: var(--ds-space-fixed-1) var(--ds-space-fixed-3);
 }
 
 .cloud-section-header {
@@ -288,7 +288,7 @@ select {
 .cloud-machine-list.layout-cards {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 8px;
+  gap: var(--ds-space-fixed-2);
 }
 
 .cloud-machine {
@@ -301,7 +301,7 @@ select {
 }
 
 .cloud-machine.layout-rows {
-  padding: 4px 8px;
+  padding: var(--ds-space-fixed-1) var(--ds-space-fixed-2);
 }
 
 .cloud-machine.layout-cards {
@@ -592,8 +592,8 @@ select {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 12px;
-  margin-top: 4px;
+  gap: var(--ds-space-fixed-1) var(--ds-space-fixed-3);
+  margin-top: var(--ds-space-fixed-1);
 }
 
 .cloud-past-due-text {
@@ -632,7 +632,7 @@ select {
 
 .cloud-inline-form {
   display: inline-flex;
-  gap: 4px;
+  gap: var(--ds-space-fixed-1);
 }
 
 .cloud-stats {
@@ -671,14 +671,14 @@ select {
 /* This month: the total beside the title, one line per meter (amount and its dollars), as-of, the card. */
 .cloud-month {
   display: grid;
-  gap: 8px;
-  margin-top: 12px;
+  gap: var(--ds-space-fixed-2);
+  margin-top: var(--ds-space-fixed-3);
 }
 
 .cloud-month-head {
   display: flex;
   align-items: baseline;
-  gap: 8px;
+  gap: var(--ds-space-fixed-2);
 }
 
 .cloud-month-title {
@@ -701,14 +701,14 @@ select {
 
 .cloud-month-lines {
   display: grid;
-  gap: 4px;
+  gap: var(--ds-space-fixed-1);
   margin: 0;
 }
 
 .cloud-month-line {
   display: grid;
   grid-template-columns: minmax(0, 70px) minmax(0, 1fr) minmax(0, max-content);
-  gap: 8px;
+  gap: var(--ds-space-fixed-2);
   font-size: var(--text-caption);
   color: var(--cloud-text-2);
   font-variant-numeric: tabular-nums;
@@ -723,6 +723,17 @@ select {
   color: var(--cloud-text);
 }
 
+.cloud-month-allowance {
+  display: grid;
+  gap: var(--grid-half-step);
+}
+
+.cloud-month-allowance p {
+  margin: 0;
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+}
+
 .cloud-month-asof,
 .cloud-month-loading {
   margin: 0;
@@ -734,7 +745,7 @@ select {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
+  gap: var(--ds-space-fixed-1);
 }
 
 .cloud-month-card {
@@ -751,8 +762,8 @@ select {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px 10px;
-  padding: 4px 0;
+  gap: var(--grid-half-step) 10px;
+  padding: var(--ds-space-fixed-1) 0;
   border-bottom: 1px solid var(--cloud-separator);
 }
 
@@ -765,7 +776,7 @@ select {
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
-  gap: 2px;
+  gap: var(--grid-half-step);
   min-width: 0;
   max-width: 100%;
   margin-left: auto;
@@ -776,7 +787,7 @@ select {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 4px 8px;
+  gap: var(--ds-space-fixed-1) var(--ds-space-fixed-2);
 }
 
 .cloud-account-email {
@@ -790,7 +801,7 @@ select {
 .cloud-field {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--ds-space-fixed-1);
   margin: 10px 0 0;
   min-width: 0;
   border: 0;
@@ -819,7 +830,7 @@ select {
 }
 
 .cloud-sheet-title {
-  margin: 0 0 4px;
+  margin: 0 0 var(--ds-space-fixed-1);
   font-size: 15px;
   font-weight: 600;
 }
@@ -828,7 +839,7 @@ select {
   display: grid;
   grid-template-columns: auto minmax(0, max-content) minmax(0, 1fr) auto;
   align-items: center;
-  gap: 8px;
+  gap: var(--ds-space-fixed-2);
   padding: 3px 0;
 }
 
@@ -857,7 +868,7 @@ select {
 }
 
 .cloud-plan-limit {
-  margin: 12px 0 0;
+  margin: var(--ds-space-fixed-3) 0 0;
   font-size: 12px;
   color: var(--cloud-text-2);
 }
@@ -868,15 +879,15 @@ select {
 }
 
 .cloud-sheet-error {
-  margin: 8px 0 0;
+  margin: var(--ds-space-fixed-2) 0 0;
   font-size: 12px;
 }
 
 .cloud-sheet-actions {
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
-  margin-top: 16px;
+  gap: var(--ds-space-fixed-2);
+  margin-top: var(--ds-space-fixed-4);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -890,8 +901,8 @@ select {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 8px;
-  padding-bottom: 4px;
+  gap: var(--ds-space-fixed-1) var(--ds-space-fixed-2);
+  padding-bottom: var(--ds-space-fixed-1);
 }
 
 .cloud-files-path {
@@ -922,7 +933,7 @@ select {
   box-sizing: border-box;
   width: 100%;
   max-height: 320px;
-  margin: 4px 0 0;
+  margin: var(--ds-space-fixed-1) 0 0;
   padding: 6px 8px;
   overflow: auto;
   border: 1px solid var(--cloud-separator);
@@ -943,7 +954,7 @@ select {
 
 .cloud-browser-route {
   display: grid;
-  gap: 2px;
+  gap: var(--grid-half-step);
   padding-top: 6px;
 }
 
@@ -979,7 +990,7 @@ select {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--ds-space-fixed-3);
 }
 
 /* The storefront (Storefront.tsx): a hero with the offload art, three benefits, the plan's sizes as
@@ -997,7 +1008,7 @@ select {
 .cloud-store-hero {
   display: flex;
   align-items: center;
-  gap: 24px;
+  gap: var(--ds-space-fixed-5);
   padding: 24px 28px;
   border-radius: 14px;
   border: 1px solid var(--cloud-separator);
@@ -1011,7 +1022,7 @@ select {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--ds-space-fixed-2);
 }
 
 .cloud-store-eyebrow {
@@ -1043,9 +1054,9 @@ select {
 }
 
 .cloud-store-cta {
-  margin-top: 8px;
+  margin-top: var(--ds-space-fixed-2);
   display: flex;
-  gap: 8px;
+  gap: var(--ds-space-fixed-2);
 }
 
 .cloud-store-cta .cloud-button {
@@ -1172,7 +1183,7 @@ select {
   flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: 4px 12px;
+  gap: var(--ds-space-fixed-1) var(--ds-space-fixed-3);
   margin-bottom: 10px;
 }
 
@@ -1209,7 +1220,7 @@ select {
 .cloud-store-tier {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--grid-half-step);
   padding: 14px 14px 12px;
   border-radius: 10px;
   border: 1px solid var(--cloud-separator);
@@ -1248,11 +1259,11 @@ select {
 }
 
 .cloud-store-tier-footer {
-  margin-top: 8px;
+  margin-top: var(--ds-space-fixed-2);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--ds-space-fixed-2);
 }
 
 .cloud-store-tier-footer .cloud-button {
@@ -1343,9 +1354,9 @@ select {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 4px 8px;
-  margin-top: 4px;
-  padding: 4px 8px;
+  gap: var(--ds-space-fixed-1) var(--ds-space-fixed-2);
+  margin-top: var(--ds-space-fixed-1);
+  padding: var(--ds-space-fixed-1) var(--ds-space-fixed-2);
   border-radius: 6px;
   background: var(--cloud-hover);
   font-size: var(--text-caption);
@@ -1358,7 +1369,7 @@ select {
 }
 
 .cloud-archives {
-  margin-top: 12px;
+  margin-top: var(--ds-space-fixed-3);
 }
 
 .cloud-archive-list {
@@ -1370,8 +1381,8 @@ select {
 .cloud-archive {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 4px 8px;
+  gap: var(--ds-space-fixed-2);
+  padding: var(--ds-space-fixed-1) var(--ds-space-fixed-2);
   border-bottom: 1px solid var(--cloud-separator);
 }
 
@@ -1390,22 +1401,22 @@ select {
 }
 
 .cloud-create-offer {
-  margin: 8px 0 0;
+  margin: var(--ds-space-fixed-2) 0 0;
 }
 
 .cloud-check {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--ds-space-fixed-2);
   font-size: var(--text-detail);
 }
 
 .cloud-cleanup-policy {
-  margin: 0 0 8px;
+  margin: 0 0 var(--ds-space-fixed-2);
 }
 
 .cloud-cleanup-team {
-  margin-top: 8px;
+  margin-top: var(--ds-space-fixed-2);
   font-size: var(--text-detail);
 }
 
@@ -1416,8 +1427,8 @@ select {
 
 .cloud-cleanup-fields {
   display: grid;
-  gap: 8px;
-  margin: 8px 0;
+  gap: var(--ds-space-fixed-2);
+  margin: var(--ds-space-fixed-2) 0;
 }
 
 .cloud-cleanup-field .cloud-input {
@@ -1428,7 +1439,7 @@ select {
 .cloud-cleanup-admin,
 .cloud-create-waiting {
   display: block;
-  margin: 8px 0;
+  margin: var(--ds-space-fixed-2) 0;
 }
 
 /* The plan's hours and the spend limit past them (PoolPanel.tsx, RFD 0081). */
@@ -1466,19 +1477,19 @@ select {
 
 .cloud-pool-used {
   margin: 6px 0 0;
-  font-size: 12px;
+  font-size: var(--text-detail);
   font-variant-numeric: tabular-nums;
 }
 
 .cloud-pool-alert {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  margin-top: 8px;
+  gap: var(--grid-half-step);
+  margin-top: var(--ds-space-fixed-2);
   padding: 6px 8px;
   border-radius: 6px;
   border: 1px solid var(--cloud-warn);
-  font-size: 12px;
+  font-size: var(--text-detail);
 }
 
 .cloud-pool-alert strong {

@@ -1,12 +1,12 @@
-// A text field with suggestions over Base UI Autocomplete (a popup listbox under the field). The
-// caller computes the suggestions (they may arrive asynchronously) from `onQuery`. Return submits
-// the highlighted suggestion or the typed text, Tab completes, Escape cancels; Base UI owns the
-// combobox role, aria-activedescendant and the arrows.
+// A text field with suggestions over Base UI Autocomplete (popup listbox under the field). The caller
+// computes suggestions (possibly async) from `onQuery`. Return submits the highlighted suggestion or
+// the typed text, Tab completes, Escape cancels; Base UI owns the combobox role,
+// aria-activedescendant and arrows.
 //
-// A list of more than COMBOBOX_VIRTUAL_AFTER rows mounts only the rows near its scroller's viewport
-// (VirtualRows), with or without pinned actions, so a picker over thousands draws and filters as one
-// over a menu's worth. Each row is a memoized ComboboxOption with stable handlers and style: a
-// caller's re-render (a highlight preview, a live update) re-renders only the rows it changed.
+// A list of more than COMBOBOX_VIRTUAL_AFTER scrolling rows mounts only rows near the scroller's
+// viewport (VirtualRows), with or without pinned actions or `virtualRows`, so thousands of rows cost
+// as much as a menu's worth. Rows are memoized ComboboxOption with stable handlers and style, so a
+// caller's re-render re-renders only changed rows.
 import {
   useCallback,
   useEffect,
@@ -35,30 +35,28 @@ import { virtualRowStyle } from "./VirtualList";
 import { useNativePopup, type NativePopupDescription } from "./nativePopup";
 import type { NativePopupEvent } from "./popupProtocol";
 import { popupAction, popupActionByValue, popupSearchId } from "./popupDescriptors";
+import { watchPress } from "./pressRelease";
 
 type BaseUIKeyEvent = KeyboardEvent<HTMLInputElement> & { preventBaseUIHandler?: () => void };
 
-/** Up to this many scrolling rows all mount (a menu's worth); past it only those near the viewport. */
+/** Up to this many scrolling rows all mount; past it only those near the viewport. */
 export const COMBOBOX_VIRTUAL_AFTER = 50;
-/** A row's height before one is measured, when the caller gives no `virtualRows.estimate`. */
+/** Row height before one is measured, absent `virtualRows.estimate`. */
 const ESTIMATED_ROW_PX = 28;
 
 export interface ComboboxProps {
   /** The field's text when it opens. */
   defaultValue?: string;
   suggestions: readonly string[];
-  /** Actions that stay put while the remaining suggestions scroll: below the field, or with
-   * `pinnedPlacement: "bottom"` under the list (the arrows reach them after the last row either way). */
+  /** Actions that stay put while other suggestions scroll: below the field, or with
+   * `pinnedPlacement: "bottom"` under the list (arrows reach them after the last row). */
   pinnedSuggestions?: readonly string[];
   pinnedPlacement?: "top" | "bottom";
-  /** A line in the list's place (a list's "nothing here yet"): with `pinnedSuggestions`, after the
-   * scrolling rows and before bottom-pinned actions, so it never lands under them; without, after the
-   * list. Not a row: the arrows never reach it. With `pinnedSuggestions` it sits inside the listbox
-   * (the pinned actions are options of the same list), in a `role="presentation"` wrapper, so it takes
-   * non-interactive text only: no buttons, links or live regions (an action belongs in
-   * `pinnedSuggestions`). The native popup (`native`, when the host draws the list) does not draw it. */
+  /** A line in the list's place ("nothing here yet"): with `pinnedSuggestions`, after the scrolling
+   * rows and before bottom-pinned actions; otherwise after the list. Not a row: arrows never reach it.
+   * With `pinnedSuggestions` it sits inside the listbox in a `role="presentation"` wrapper, so only
+   * non-interactive text (no buttons, links, live regions). The `native` popup does not draw it. */
   listEnd?: ReactNode;
-  /** The text changed (typing, completion): compute new suggestions. */
   onQuery(value: string): void;
   /** Return: the highlighted suggestion, else the text. */
   onSubmit(value: string): void;
@@ -73,49 +71,47 @@ export interface ComboboxProps {
   listClassName?: string;
   itemClassName?: string;
   inputRef?: React.Ref<HTMLInputElement>;
-  /** Render the suggestions under the field in place (inside a popover) instead of in a popup. */
+  /** Render suggestions in place (inside a popover) instead of a popup. */
   inline?: boolean;
-  /** With `inline`: the list keeps its tallest height while mounted (until the window resizes), so
-   * narrowing it never resizes the popover and a field above it never moves under the caret
-   * (cx-6k6cg). For a list with no empty-state message of its own after it. */
+  /** With `inline`: the list keeps its tallest height while mounted (until window resize), so
+   * narrowing never resizes the popover or moves a field above it under the caret (cx-6k6cg).
+   * For lists with no empty-state message after them. */
   keepHeight?: boolean;
   /** Keep a multi-control panel open when focus moves to its buttons. */
   cancelOnBlur?: boolean;
-  /** Disabled rows remain visible but cannot be highlighted or submitted. */
+  /** Disabled rows stay visible but cannot be highlighted or submitted. */
   isItemDisabled?(value: string): boolean;
-  /** true: the first row highlights while filtering; "always": also before any typing. */
+  /** true: first row highlights while filtering; "always": also before typing. */
   autoHighlight?: boolean | "always";
-  /** Handle a shortcut while the Base UI input owns focus. `preventDefault` skips the Combobox's own
+  /** Handle a shortcut while the Base UI input has focus. `preventDefault` skips the Combobox's own
    * handling; `preventBaseUIHandler` also skips Base UI's (Return clicking the highlighted row). */
   onCommand?(event: BaseUIKeyEvent): void;
-  /** Class for the Base UI root when the field and list are laid out together. */
+  /** Base UI root class when field and list are laid out together. */
   rootClassName?: string;
-  /** A row's content (a name over a path); default: the suggestion text. The row still submits
-   * and completes its suggestion string. */
+  /** A row's content (e.g. name over path); default: the suggestion text. The row still submits
+   * its suggestion string. */
   renderItem?(value: string): ReactNode;
-  /** A rich row's accessible name; its identity remains the stable suggestion string. */
+  /** A rich row's accessible name; identity stays the suggestion string. */
   itemLabel?(value: string): string | undefined;
-  /** The committed choice, distinct from the transient keyboard highlight. */
+  /** The committed choice, distinct from the keyboard highlight. */
   isItemCurrent?(value: string): boolean;
-  /** Readable Tab completion for suggestions identified by an opaque key. */
+  /** Readable Tab completion for opaque-key suggestions. */
   completionText?(value: string): string;
-  /** Set false when Tab should move focus to the next control. */
+  /** Set false to let Tab move focus on. */
   completeOnTab?: boolean;
-  /** The highlighted suggestion changed; undefined when none is. `by` says whether the arrow keys
-   * ("keyboard") or the pointer ("pointer") moved it, so a caller can treat a passing pointer as
-   * less deliberate than a key press. */
+  /** The highlighted suggestion changed (undefined: none). `by` says whether arrow keys ("keyboard")
+   * or the pointer moved it, so callers can treat a passing pointer as less deliberate. */
   onHighlight?(value: string | undefined, by: "keyboard" | "pointer" | "none"): void;
-  /** Only the scrolling rows near the viewport are in the DOM (TanStack Virtual over the list's
-   * scroller), so a list of thousands (the Projects picker, Leo 2026-11-04: "opening the project
-   * picker lags like shit since we have so many") opens in a frame. With `pinnedSuggestions` this
-   * windows at any length; any list windows past COMBOBOX_VIRTUAL_AFTER rows without it. `estimate`
-   * is a row's height in pixels before it is measured (default 28). `sizeKey` is a string that
-   * differs whenever a row's outer size can differ without its border box changing (a section
-   * heading drawn in the row's margin): a row whose `sizeKey` changes remounts and is measured
-   * again, and its size for one value is never reused for another. */
+  /** Only scrolling rows near the viewport are in the DOM (TanStack Virtual over the list's scroller),
+   * so thousands of rows (Projects picker, Leo 2026-11-04: "opening the project picker lags like shit
+   * since we have so many") open in a frame. With `pinnedSuggestions` it windows at any length;
+   * without, past COMBOBOX_VIRTUAL_AFTER rows. `estimate` is a row's pre-measure height in px
+   * (default 28). `sizeKey` differs whenever a row's outer size can change without its border box (a
+   * heading drawn in the margin): a changed `sizeKey` remounts and re-measures the row, and sizes are
+   * never reused across values. */
   virtualRows?: { estimate: number; sizeKey?(item: string): string };
-  /** The line shown when there are no suggestions ("No matches"). It is Base UI's live Empty part
-   * (`role="status"`, polite), so a screen reader hears it as the list empties. */
+  /** Line shown with no suggestions ("No matches"). It is Base UI's live Empty part
+   * (`role="status"`, polite), so screen readers hear it as the list empties. */
   empty?: ReactNode;
   emptyClassName?: string;
   /** Declarative native rows. When the host is available the web list is not mounted. */
@@ -164,7 +160,7 @@ export function Combobox({
 }: ComboboxProps) {
   const container = usePortalContainer();
   // A popup list with no room above or below its field: past the window's edge (popupHost.ts).
-  // The field keeps the focus; the list's highlight is Base UI's data-highlighted.
+  // The field keeps focus; highlight is Base UI's data-highlighted.
   const host = usePopupHost();
   const [field, setField] = useState<HTMLInputElement | null>(null);
   const [popup, setPopup] = useState<HTMLElement | null>(null);
@@ -197,15 +193,15 @@ export function Combobox({
     anchor: native?.anchor ?? (() => field),
     onEvent: (event) => {
       const action = nativeModel && popupAction(nativeModel, event.id);
-      // Suggestions carry an explicit domain value. Auxiliary action IDs are protocol
-      // identities and may spell the same word without selecting that suggestion.
+      // Suggestions carry an explicit domain value; auxiliary action IDs are protocol identities and may
+      // spell the same word without selecting that suggestion.
       const suggestion = action?.value;
       const query = nativeModel?.search;
       if (event.type === "submit") {
         if (!query?.submitOnReturn || query.disabled || event.value === undefined) return;
         if (action && (suggestion === undefined || !suggestions.includes(suggestion))) {
-          // Search owns Return in the native host. A selected auxiliary action still
-          // activates through the same pick callback as its pointer counterpart.
+          // Search owns Return in the native host. A selected auxiliary action still activates via the same
+          // pick callback as its pointer counterpart.
           native?.onEvent?.({ ...event, type: "pick", value: undefined, reason: undefined });
           if (!action.keepOpen) setNativeSessionOpen(false);
           return;
@@ -264,32 +260,34 @@ export function Combobox({
     pick: "click",
     shell: "parent",
   });
-  // Only Return and Tab read the highlighted row, so it is a ref, not state: a highlight change
-  // (every row the pointer crosses) must not re-render the whole list. Base UI marks the row
-  // itself (data-highlighted).
+  // Only Return and Tab read the highlight, so it is a ref, not state: highlight changes (every row
+  // the pointer crosses) must not re-render the list. Base UI marks the row (data-highlighted).
   const highlightedRef = useRef<string | undefined>(undefined);
   const completionRef = useRef<{ text: string; key: string } | undefined>(undefined);
   const pressActivatedRef = useRef<string | undefined>(undefined);
   const listRef = useRef<HTMLDivElement>(null);
   const pressingList = useRef(false);
   useEffect(() => {
-    // Native scrollbar presses may blur the input with no relatedTarget. Treat that gesture as
-    // inside the list, just like an option press; a real outside press or Tab still closes it.
-    const press = (event: PointerEvent) => {
-      pressingList.current = !!listRef.current?.contains(event.target as Node);
-    };
+    // Native scrollbar presses may blur the input with no relatedTarget; treat them as inside the list,
+    // like an option press. A real outside press or Tab still closes it. The press ends on pointerup or
+    // pointercancel, window blur, or a move with no button down (released where the page never heard).
+    let stopPress: (() => void) | undefined;
     const end = () => {
+      stopPress?.();
+      stopPress = undefined;
       pressingList.current = false;
     };
+    const press = (event: PointerEvent) => {
+      end();
+      pressingList.current = !!listRef.current?.contains(event.target as Node);
+      if (pressingList.current) stopPress = watchPress(document, { end });
+    };
     document.addEventListener("pointerdown", press, true);
-    document.addEventListener("pointerup", end, true);
-    document.addEventListener("pointercancel", end, true);
     document.addEventListener("keydown", end, true);
     return () => {
       document.removeEventListener("pointerdown", press, true);
-      document.removeEventListener("pointerup", end, true);
-      document.removeEventListener("pointercancel", end, true);
       document.removeEventListener("keydown", end, true);
+      stopPress?.();
     };
   }, []);
   const keep = inline && keepHeight;
@@ -308,24 +306,14 @@ export function Combobox({
   }, [keep]);
   const held = keep && tallest > 0;
   const hasPinned = Boolean(pinnedSuggestions?.length);
-  // A pinned list, or one whose caller asked for virtual rows, scrolls inside a ScrollArea; a long
-  // plain list windows inside the list itself (`virtualized` below).
-  const hasScroller = hasPinned || virtualRows !== undefined;
   const edges = useScrollEdges();
   const pinnedEdges = useScrollEdges();
-  const attachList = useCallback(
-    (node: HTMLDivElement | null) => {
-      listRef.current = node;
-      edges(hasScroller ? null : node);
-    },
-    [edges, hasScroller],
-  );
   const deliberatelyHighlighted = useRef(false);
   const virtualizer = useRef<Virtualizer<HTMLElement, Element> | null>(null);
   // The row the arrows moved to stays mounted in the commit that highlights it, before the scroll
-  // that brings it into view lands, so aria-activedescendant never names a missing row.
+  // into view, so aria-activedescendant never names a missing row.
   const [keyboardIndex, setKeyboardIndex] = useState(-1);
-  // Whether the list has opened on its current row (or the person typed first, which moves the list).
+  // Whether the list has opened on its current row (or the person typed first, moving the list).
   const revealedCurrent = useRef(false);
   const changeQuery = (next: string) => {
     revealedCurrent.current = true;
@@ -338,8 +326,8 @@ export function Combobox({
     update(next);
   };
   const availableSuggestions = suggestions.filter((item) => !isItemDisabled?.(item));
-  // Base UI highlights item zero for an empty query too. Put destinations first in its collection
-  // while the pinned actions remain visually fixed above the scrolling results.
+  // Base UI highlights item zero even for an empty query. Put destinations first in its collection;
+  // pinned actions stay visually fixed above the scrolling results.
   const pinnedSet = new Set(pinnedSuggestions);
   const enabledSuggestions = hasPinned
     ? [
@@ -347,18 +335,27 @@ export function Combobox({
         ...availableSuggestions.filter((item) => pinnedSet.has(item)),
       ]
     : availableSuggestions;
-  // The scrolling rows (every enabled suggestion but the pinned actions), whose collection index is
-  // their position here: destinations come first in Base UI's collection.
+  // Scrolling rows (enabled suggestions minus pinned actions); collection index is the position here,
+  // as destinations come first in Base UI's collection.
   const scrollingCount = hasPinned
     ? enabledSuggestions.length - availableSuggestions.filter((item) => pinnedSet.has(item)).length
     : enabledSuggestions.length;
   const disabledSuggestions = suggestions.filter((item) => isItemDisabled?.(item) && !pinnedSet.has(item));
   const scrollingRows = hasPinned ? scrollingCount : enabledSuggestions.length;
-  // Once a list has windowed it stays windowed while mounted: a query that narrows it to a few rows
-  // and back must not rebuild the window (and measure its rows again) on each key.
-  const [windowing, setWindowing] = useState(false);
-  if (!windowing && scrollingRows > COMBOBOX_VIRTUAL_AFTER) setWindowing(true);
-  const virtualized = virtualRows !== undefined || windowing || scrollingRows > COMBOBOX_VIRTUAL_AFTER;
+  // Once windowed, a list stays windowed while mounted: narrowing and re-widening must not rebuild
+  // the window and re-measure per key. A list opening long windows at first render; one growing past
+  // the bound switches on then.
+  const [windowing, setWindowing] = useState(() => scrollingCount > COMBOBOX_VIRTUAL_AFTER);
+  if (!windowing && scrollingCount > COMBOBOX_VIRTUAL_AFTER) setWindowing(true);
+  const virtualized = virtualRows !== undefined || windowing || scrollingCount > COMBOBOX_VIRTUAL_AFTER;
+  const hasScroller = hasPinned || virtualized;
+  const attachList = useCallback(
+    (node: HTMLDivElement | null) => {
+      listRef.current = node;
+      edges(hasScroller ? null : node);
+    },
+    [edges, hasScroller],
+  );
   // The list opens scrolled to its current row, not its top (Leo, 2026-11-12, on the theme picker:
   // "shouldn't the opened thing be jumped already to the proper place?"). Once per mount, when the
   // current row first renders (suggestions may arrive late); the highlight stays where it was, so a
@@ -439,8 +436,8 @@ export function Combobox({
     }
   };
   const renderItemContent = (item: string) => (renderItem ? renderItem(item) : item);
-  // The rows' handlers are stable, so a memoized row does not re-render for a new closure; they
-  // read the latest `submit` and `isItemDisabled` when they run.
+  // Row handlers are stable so memoized rows skip re-render; they read the latest `submit` and
+  // `isItemDisabled` when run.
   const latest = useRef({ submit, isItemDisabled });
   useLayoutEffect(() => {
     latest.current = { submit, isItemDisabled };
@@ -460,13 +457,13 @@ export function Combobox({
     latest.current.submit(item);
   }, []);
   const click = useCallback((item: string, event: React.MouseEvent) => {
-    // A real mouse click follows the primary press and must not submit twice. Keyboard and
-    // synthetic detail=0 clicks remain independent even if a press was cancelled outside.
+    // A real mouse click follows the primary press and must not submit twice. Keyboard and synthetic
+    // detail=0 clicks stay independent even if a press was cancelled outside.
     const pressed = pressActivatedRef.current;
     pressActivatedRef.current = undefined;
     if (pressed === item && event.detail > 0) return;
-    // Base UI cancels pointerdown to retain input focus. Browsers then omit the
-    // compatibility mousedown, so a primary click must also activate on its own.
+    // Base UI cancels pointerdown to keep input focus, so browsers omit the compatibility mousedown:
+    // a primary click must also activate on its own.
     if (event.button === 0) latest.current.submit(item);
   }, []);
   const renderOption = (item: string, index = enabledSuggestions.indexOf(item), placed?: VirtualPlacement) => (
@@ -504,7 +501,7 @@ export function Combobox({
       {renderItemContent(item)}
     </Tag>
   );
-  // Keep disabled rows in display order while indexing only keyboard-selectable rows.
+  // Keep disabled rows in display order; index only keyboard-selectable rows.
   const renderUnpinnedRows = () => {
     let enabledIndex = 0;
     return suggestions.map((item) =>
@@ -556,8 +553,7 @@ export function Combobox({
         <VirtualRows
           items={enabledSuggestions}
           count={enabledSuggestions.length}
-          estimate={virtualRows?.estimate ?? ESTIMATED_ROW_PX}
-          sizeKey={virtualRows?.sizeKey}
+          estimate={ESTIMATED_ROW_PX}
           keep={keyboardIndex}
           virtualizerRef={virtualizer}
           render={renderOption}
@@ -566,7 +562,7 @@ export function Combobox({
         renderUnpinnedRows()
       )}
       {hasPinned && listEnd !== undefined && (
-        // Inside the listbox, between its scrolling options and its pinned ones: plain text, no role.
+        // Inside the listbox, between scrolling and pinned options: plain text, no role.
         <div role="presentation" className="ui-combobox-list-end">
           {listEnd}
         </div>
@@ -616,8 +612,8 @@ export function Combobox({
       autoHighlight={autoHighlight}
       virtualized={virtualized}
       onItemHighlighted={(item, details) => {
-        // A virtualized row the arrows reach may not be mounted yet: bring it into view (a pinned
-        // action is never in the scroller).
+        // An arrow-reached virtualized row may be unmounted: scroll it into view (pinned actions are never
+        // in the scroller).
         if (virtualized && details.reason !== "pointer" && details.index >= 0 && details.index < scrollingRows) {
           const index = details.index;
           setKeyboardIndex(index);
@@ -645,7 +641,7 @@ export function Combobox({
               <Autocomplete.Popup
                 ref={host ? setPopup : undefined}
                 className="ui-popup ui-glass ui-combobox-popup"
-                // Its whole box is the answer to what is typed (popupSettle.ts).
+                // Its whole box answers what is typed (popupSettle.ts).
                 data-popup-settle="results"
                 data-host-glass="menu"
                 data-host-glass-cover=""
@@ -656,8 +652,8 @@ export function Combobox({
           </Autocomplete.Portal>
         ))}
       {empty !== undefined && (
-        // Mounted for as long as the field is, so the live region exists before its text arrives;
-        // Base UI renders the children only while no item is left.
+        // Mounted as long as the field, so the live region exists before text arrives; Base UI renders
+        // children only while no item is left.
         <Autocomplete.Empty className={cx("ui-combobox-empty", emptyClassName)}>
           {suggestions.length === 0 ? empty : null}
         </Autocomplete.Empty>
@@ -667,10 +663,10 @@ export function Combobox({
   return rootClassName ? <div className={rootClassName}>{root}</div> : root;
 }
 
-/// Centers `row` in the nearest scroller between it and `list` (the list itself, or a pinned list's
-/// ScrollArea viewport) when it is not already wholly in view. Only that scroller moves, never the
-/// page behind the popup (`scrollIntoView` would scroll every ancestor). A popup laid out after this
-/// commit has no height yet: try again on the next frames.
+/// Centers `row` in the nearest scroller between it and `list` (the list, or a pinned list's
+/// ScrollArea viewport) unless wholly in view. Only that scroller moves, not the page
+/// (`scrollIntoView` scrolls every ancestor). A popup laid out after this commit has no height:
+/// retry on the next frames.
 export function revealRow(row: HTMLElement, list: HTMLElement, framesLeft = 3): void {
   let scroller: HTMLElement | null = row.parentElement;
   while (scroller && scroller !== list && scroller.scrollHeight <= scroller.clientHeight) {
@@ -687,11 +683,11 @@ export function revealRow(row: HTMLElement, list: HTMLElement, framesLeft = 3): 
   scroller.scrollTop += box.top - view.top - (scroller.clientHeight - box.height) / 2;
 }
 
-/// The scrolling rows of a virtualized list: only those near the scroller's viewport mount, each
-/// placed at its measured offset inside a spacer the full list's height, so the scroller, its thumb
-/// and the popover's size read as with every row mounted. The scroller is the nearest ancestor that
-/// scrolls: a pinned list's ScrollArea viewport, the list, or the popup around it. The first frame
-/// lays out a menu's worth of rows before the viewport is measured, so the menu never opens empty.
+/// Scrolling rows of a virtualized list: only rows near the scroller's viewport mount, each at its
+/// measured offset in a spacer of the full list's height, so scroller, thumb and popover size match
+/// a fully mounted list. The scroller is the nearest scrolling ancestor (pinned ScrollArea viewport,
+/// list, or popup). The first frame lays out a menu's worth of rows before measuring, so it never
+/// opens empty.
 function VirtualRows({
   items,
   count,
@@ -705,22 +701,22 @@ function VirtualRows({
   count: number;
   estimate: number;
   sizeKey?(item: string): string;
-  /** A row kept mounted wherever the list is scrolled (the keyboard's highlight); -1 for none. */
+  /** A row kept mounted wherever the list scrolls (the keyboard highlight); -1 for none. */
   keep: number;
   virtualizerRef: RefObject<Virtualizer<HTMLElement, Element> | null>;
   render(item: string, index: number, placed: VirtualPlacement): ReactNode;
 }) {
   const spacer = useRef<HTMLDivElement | null>(null);
-  // The virtualizer caches a row's size by its item (with `sizeKey`, its item and size key, so a
-  // row that gains or loses a heading is never given the size it had in the other state). Keyed by
-  // index, a row that moves up when one above it leaves would take that row's size.
+  // The virtualizer caches sizes by item (with `sizeKey`, item plus size key, so a row gaining or
+  // losing a heading never gets the other state's size). Index keys would give a shifted row the
+  // leaving row's size.
   const getItemKey = useCallback(
     (index: number) => virtualRowKey(items[index] ?? String(index), sizeKey),
     [items, sizeKey],
   );
   const scroller = useRef<HTMLElement | null>(null);
-  // Rows not yet mounted are sized as the first one measured (the theme's row height and interface
-  // scale), so the list's height, and where its end scrolls to, hold as rows mount.
+  // Unmounted rows are sized as the first measured one (theme row height and interface scale), so
+  // list height and end scroll position hold as rows mount.
   const [rowHeight, setRowHeight] = useState<number | undefined>(undefined);
   const measured = useRef(false);
   const virtualizer = useVirtualizer<HTMLElement, Element>({
@@ -733,21 +729,22 @@ function VirtualRows({
     overscan: 8,
     initialRect: { width: 320, height: 400 },
     getItemKey,
-    // A row's slot is its border box plus its vertical margins: a row is placed at its slot's start
-    // and its margin-top pushes it down (a section heading drawn in that margin), so a slot of the
-    // border box alone would let it cover the next row. A size the library answers from its cache
-    // (no resize entry) was measured here already and holds the margins.
+    // A row's slot is its border box plus vertical margins: the row sits at the slot start and its
+    // margin-top pushes it down (a heading in that margin); the border box alone would cover the next
+    // row. A size answered from cache (no resize entry) was measured here and holds the margins.
+    // The border box is fractional: the library rounds it (30.8 px at scale 1.1 becomes 31, growing the
+    // list a pixel every five rows).
     measureElement: (element, entry, instance) => {
-      // A row that mounts again (scrolled back, or the menu reopened) has no resize entry: its slot is the one
-      // measured here before, margins and all. The library's own answer is its border box alone, which would
-      // let a row with a heading in its margin cover the next row (#46018).
+      // A remounted row (scrolled back, menu reopened) has no resize entry: its slot is the one measured
+      // here before, margins included. The library's border-box-only answer would let a heading-in-margin
+      // row cover the next row (#46018).
       const cached = entry
         ? undefined
         : instance.itemSizeCache.get(instance.options.getItemKey(instance.indexFromElement(element)));
       return virtualRowSlot(cached, () => {
         const style = element.ownerDocument.defaultView?.getComputedStyle(element);
         return virtualRowSize(
-          measureElement(element, entry, instance),
+          entry?.borderBoxSize?.[0]?.blockSize ?? element.getBoundingClientRect().height,
           style?.marginTop ?? "",
           style?.marginBottom ?? "",
         );
@@ -780,8 +777,8 @@ function VirtualRows({
     },
     [virtualizer],
   );
-  // A DOM with no layout (jsdom, in tests) has no viewport to measure, nor a resize to wait for:
-  // list every row, as an unvirtualized list would; nothing is painted there to cost a frame.
+  // A DOM with no layout (jsdom) has no viewport or resize to wait for: list every row, as an
+  // unvirtualized list would; nothing paints there.
   const rows = noLayout()
     ? Array.from({ length: count }, (_, index) => ({ index, start: index * estimate }))
     : virtualizer.getVirtualItems();
@@ -802,30 +799,29 @@ function VirtualRows({
   );
 }
 
-/// Where VirtualRows puts a row: its measuring ref, its offset, the list's length and its React key.
+/// Where VirtualRows puts a row: measuring ref, offset, list length, React key.
 type VirtualPlacement = { ref: (node: Element | null) => void; start: number; count: number; key: string };
 
-/// A virtual row's identity, as React's key and the virtualizer's size cache key: the item itself,
-/// or with `sizeKey` the item and its size key, so each outer size it can have is its own row.
+/// A virtual row's identity (React key and size cache key): the item, or with `sizeKey` item plus
+/// size key, so each outer size is its own row.
 export function virtualRowKey(item: string, sizeKey?: (item: string) => string): string {
   return sizeKey ? `${item}\u0001${sizeKey(item)}` : item;
 }
 
-/// A virtual row's slot when its ref attaches: the size measured here before (margins included) when there is one,
-/// else a fresh measure. Never the library's bare border box for a row seen before.
+/// A virtual row's slot on ref attach: the size measured here before (margins included), else a
+/// fresh measure. Never the library's bare border box for a seen row.
 export function virtualRowSlot(cached: number | undefined, measure: () => number): number {
   return cached ?? measure();
 }
 
-/// A virtual row's slot height: its border-box height and its computed vertical margins (CSS pixel
-/// strings such as "20px"). A value that does not parse counts as 0, so the size is never NaN.
+/// A virtual row's slot height: border-box height plus computed vertical margins (CSS px strings
+/// like "20px"), fractional. An unparseable value counts as 0, so the size is never NaN.
 export function virtualRowSize(borderBox: number, marginTop: string, marginBottom: string): number {
   const px = (value: number) => (Number.isFinite(value) ? value : 0);
-  return Math.round(px(borderBox) + px(Number.parseFloat(marginTop)) + px(Number.parseFloat(marginBottom)));
+  return px(borderBox) + px(Number.parseFloat(marginTop)) + px(Number.parseFloat(marginBottom));
 }
 
-/// The nearest ancestor of `node` that scrolls vertically (a pinned list's ScrollArea viewport
-/// first, since it is the innermost), or the document's scroller.
+/// Nearest vertically scrolling ancestor of `node`: a pinned list's ScrollArea viewport first, else the document scroller.
 function scrollingAncestor(node: HTMLElement): HTMLElement | null {
   const viewport = node.closest<HTMLElement>(".ui-combobox-viewport");
   if (viewport) return viewport;
@@ -839,7 +835,7 @@ function scrollingAncestor(node: HTMLElement): HTMLElement | null {
 interface ComboboxOptionProps {
   item: string;
   index: number;
-  /** Set for a virtualized row: its measuring ref, offset and the list's length. */
+  /** Virtualized row: measuring ref, offset, list length. */
   measure?: (node: Element | null) => void;
   start?: number;
   setSize?: number;
@@ -853,8 +849,7 @@ interface ComboboxOptionProps {
   onClick(item: string, event: React.MouseEvent): void;
 }
 
-/// One suggestion row: memoized, so it renders again only when its own props change (Base UI marks
-/// the highlighted row itself, through its store).
+/// One suggestion row, memoized so only its own props re-render it (Base UI marks the highlighted row via its store).
 const ComboboxOption = memo(function ComboboxOption({
   item,
   index,
@@ -897,5 +892,5 @@ const ComboboxOption = memo(function ComboboxOption({
   );
 });
 
-/// Read at render, not at import: a test installs its DOM's `navigator` after the modules load.
+/// Read at render, not import: tests install their DOM's `navigator` after modules load.
 const noLayout = () => typeof navigator !== "undefined" && navigator.userAgent.includes("jsdom");

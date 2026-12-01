@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { CLOUD_WAKE_HINT_VERSION, CloudWakeHint } from "./cloudWakeHint";
+import { CLOUD_WAKE_HINT_VERSION, CloudWakeHint, cloudWakeHintTarget, cloudWakeShown } from "./cloudWakeHint";
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -53,4 +53,18 @@ test("a host that skipped or failed one hint is still asked next time", async ()
   hint.signal("m");
   await flush();
   expect(n).toBe(2);
+});
+
+test("a paused machine's chat with no handshake still names its machine from the paused link", () => {
+  expect(cloudWakeHintTarget({ picked: null, bound: undefined, sleeping: "m-paused" })).toBe("m-paused");
+  expect(cloudWakeHintTarget({ picked: null, bound: "m-bound", sleeping: "m-paused" })).toBe("m-bound");
+  expect(cloudWakeHintTarget({ picked: "m-pick", bound: "m-bound", sleeping: "m-paused" })).toBe("m-pick");
+  expect(cloudWakeHintTarget({ picked: "", bound: undefined, sleeping: undefined })).toBeUndefined();
+});
+
+test("a newly known machine hints only while the chat is shown and focused", () => {
+  const view = (visibilityState: string, focus: boolean) => ({ visibilityState, hasFocus: () => focus });
+  expect(cloudWakeShown(view("visible", true))).toBe(true);
+  expect(cloudWakeShown(view("visible", false))).toBe(false);
+  expect(cloudWakeShown(view("hidden", true))).toBe(false);
 });

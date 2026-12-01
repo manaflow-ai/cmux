@@ -150,8 +150,11 @@ public final class UpdaterService {
     /// are saved now, while the windows are on screen and the click's feed read and pre-warm wait run, so
     /// the windows leave at once when Sparkle commits to the relaunch (ask-ad4a68e740).
     @ObservationIgnored public var picturesAtClick: (() -> Void)?
-    /// When Restart to Update was last clicked: the pre-warm wait is bounded from it (``installAfterPrewarm(_:)``).
-    @ObservationIgnored var installClickedAt: ContinuousClock.Instant?
+    /// Restart to Update was taken and the app has not relaunched yet (Sparkle's install, the quit): the
+    /// card reads Installing… and stays clickable, and a repeat click installs again. Leo 2026-11-29: "restart to update is
+    /// sometimes unresponsive/i click and it doesnt seem to do anything". Cleared when the phase leaves
+    /// Update Ready or the click ends another way (the update sheet, a failed preflight).
+    public internal(set) var installClickWaiting = false
     /// Sparkle committed to an update's relaunch (``updaterWillRelaunchApplication()``); an abandoned install clears it.
     /// The quit then skips Chromium's own shutdown: the relaunched app opens the same pages (ask-ad4a68e740).
     @ObservationIgnored public internal(set) var relaunchingForUpdate = false
@@ -173,14 +176,9 @@ public final class UpdaterService {
     @ObservationIgnored var stagedPullRequestsTask: (build: String, task: Task<Void, Never>)?
     /// The staged build's pre-warm, running or ended (``prewarmStagedUpdate(trigger:)``, once per build).
     @ObservationIgnored var prewarmRun: StagedPrewarmRun?
-    /// The install click waiting for that pre-warm (``installAfterPrewarm(_:)``), and the bound of its wait.
-    @ObservationIgnored var prewarmWaitingInstall: PrewarmWaitingInstall?
-    @ObservationIgnored let prewarmWaitTimer: DemandTimer
-    /// ``prewarmInstallBound``; tests shorten or lengthen it.
-    @ObservationIgnored var prewarmInstallWait: Duration = UpdaterService.prewarmInstallBound
     /// The last skipped pre-warm's build and reason (``prewarmStagedUpdate(trigger:)``), logged once.
     @ObservationIgnored var prewarmSkipLogged: String?
-    /// Replaces a staged build's pre-warm (``StagedUpdatePrewarm/perform(work:processes:timeout:total:clock:marker:urgency:progress:)``) in tests; returns its log line.
+    /// Replaces a staged build's pre-warm (``StagedUpdatePrewarm/perform(work:processes:timeout:total:clock:marker:urgency:launched:progress:)``) in tests; returns its log line.
     @ObservationIgnored var prewarmRunner: (@Sendable (StagedUpdatePrewarm) async -> String)?
     /// This build's own verified notes, read once when the Updated card has
     /// no change list of its record (``loadCurrentBuildNotesIfNeeded()``).
@@ -244,17 +242,24 @@ public final class UpdaterService {
     /// The install click replaced a stale staged build (``StagedUpdateRefresh/beforeInstall(updater:install:)``):
     /// the click carries over to the newer build's check and download (``carryInstallClick(_:)``).
     @ObservationIgnored var installAfterSwap = false
+    /// The person's update clicks (Update on the found step, Restart to Update) since the flow was
+    /// last idle; the relaunch records them (``UpdateInstallCheck/clicks``) and the next launch
+    /// flags more than one (``UpdateInstallCheck/extraClicksLine(_:)``).
+    @ObservationIgnored var updateClicks = 0
     /// Why the newest build downloads in place of a stale or pulled one, or nil (``followNewestFetch(_:previous:)``).
     var newestFetch: NewestFetch?
     /// Pulled staged builds already dropped once (``followPulled()``).
     @ObservationIgnored var droppedPulled: Set<String> = []
     /// The running build's pull started its fetch of the newest build (once per launch).
     @ObservationIgnored var runningPulledHandled = false
-    /// Replaces the install click's disk preflight (``installPreflightFailure()``) in tests.
+    /// Replaces the install's disk preflight (``installPreflightFailure()``), a click's or an automatic one's, in tests.
     @ObservationIgnored var preflightOverride: (() -> UpdateInstallPreflight.Failure?)?
-    /// The cancel returns whether an installer was held and is now cancelled.
+    /// Sparkle's cancel of the staged installer alone; it returns whether an installer was held and is now cancelled.
+    /// Callers use ``cancelStagedUpdate()``, which stops the staged build's pre-warm first.
     @ObservationIgnored var cancelStaged: () -> Bool = { false }
-    @ObservationIgnored var acceptAvailable: () -> Void = {}
+    @ObservationIgnored var acceptAvailable: (_ byPerson: Bool) -> Bool = { _ in false } // true: it waits for a click (``UpdateController/acceptAvailableUpdate(byPerson:)``)
+    /// Replacing this app needs an administrator's password (``UpdateController/installNeedsPassword``). Replaced by tests.
+    @ObservationIgnored var installNeedsPassword: () -> Bool = { false }
     /// Stops Sparkle's running download (its cancellation deletes the partial file); returns
     /// whether a download was running. Replaced by tests.
     @ObservationIgnored var cancelDownloadNow: () -> Bool = { false }
@@ -273,11 +278,11 @@ public final class UpdaterService {
     /// link counts as metered, so a launch check's update does not download on Low Data Mode before
     /// the monitor says which link this is (#39680 review F1).
     @ObservationIgnored var networkPending = false
-    /// `updates.downloadAutomatically` and `meteredNetwork` as last configured; nothing downloads
-    /// by itself until the settings load (``configure``).
+    /// `updates.downloadAutomatically` and `meteredNetwork` as last configured (none until ``configure``).
     @ObservationIgnored var downloadSetting: (enabled: Bool, metered: UpdateMeteredMode) = (false, .deferLowData)
-    /// ``configure`` applied the `updates.*` settings once: before that the fast check and the
-    /// release push read nothing (`updates.checkAutomatically` may be off).
+    /// Notify Only (or paused): a found update nobody asked for is the notice card, not the footer icon (cmux#66319).
+    var foundUpdateAsksOnCard = false
+    /// ``configure`` applied the `updates.*` settings once (before that the fast check and release push read nothing).
     @ObservationIgnored var settingsApplied = false
     /// The found update waiting on the update-found step: its build, and the dismiss that ends its
     /// Sparkle prompt without skipping it (a newer build replaces it, ``TipUpdateCheck``). Replaced by tests.
@@ -285,9 +290,6 @@ public final class UpdaterService {
     @ObservationIgnored var dismissAvailable: () -> Void = {}
     /// Whether found updates download by themselves now (``applyDownloadPolicy()``).
     @ObservationIgnored var downloadsFoundUpdates = false
-    /// A pushed build's automatic download waits for its deltas (``TipUpdateCheck/holdDownload``): the
-    /// found update is offered, a click still downloads it at once.
-    @ObservationIgnored var downloadHeldForDeltas = false
     /// The App's observation of the `updates.*` settings.
     @ObservationIgnored public var settingsObservation: Task<Void, Never>?
     @ObservationIgnored let now: () -> Date
@@ -395,7 +397,6 @@ public final class UpdaterService {
         installTimer = DemandTimer(owner: "UpdaterService.install", clock: clock)
         relaunchTimer = DemandTimer(owner: "UpdaterService.relaunch", clock: clock)
         snoozeTimer = DemandTimer(owner: "UpdaterService.snooze", clock: clock)
-        prewarmWaitTimer = DemandTimer(owner: "UpdaterService.prewarmWait", clock: clock)
         stagedRefresh = StagedUpdateRefresh(clock: clock)
         tipCheck = TipUpdateCheck(clock: clock)
         releasePushRetry = DemandTimer(owner: "UpdaterService.releasePush", clock: clock)
@@ -419,15 +420,19 @@ public final class UpdaterService {
             + (CommandLine.arguments.contains(UpdateRelaunchFocus.reopenArgument) ? ", reopened behind by an automatic install" : ""))
         relaunchMomentHold = UpdateRelaunchMomentHold(clock: clock, now: now, log: { [log] in log.append($0) })
         releasePush = ReleasePushListener(runningBuild: identity.build, clock: clock, log: { [log] in log.append($0) })
+        // Unpaused: the pause's `SUEnableAutomaticChecks = false` comes off once, before Sparkle reads it.
+        if !pausesAutomaticUpdates, identity.track != .development { AutomaticUpdatePause.resumeAutomaticChecks(in: defaults) }
         // The managed policy is re-read by the driver on every start and check,
         // so it is not a reason to skip building it.
         if enableSparkle, identity.sparkleDisabledReason(managedPolicyDisablesUpdates: false) == nil {
             // The track decides, not the bundle id: the tip app has a DEV id but runs Sparkle.
             let controller = UpdateController(log: log, defaults: defaults, isDevLikeBundle: identity.track == .development,
                                               isDisabledByPolicy: { policy.disablesUpdates })
-            // No Sparkle window: the found and staged steps are the sidebar's cards.
-            // Set on this updater only; no defaults change, so the legacy app
-            // sharing the domain keeps its own behavior.
+            // No Sparkle window: the found and staged steps are the sidebar's cards. NEXT release
+            // bundles set `SUAllowsAutomaticUpdates=false`, so Sparkle's silent driver cannot
+            // bypass the app-owned download policy. The shared `SUAutomaticallyUpdate` value
+            // remains available to a classic cmux bundle using the same defaults domain.
+            controller.disablesSparkleSilentStagingPreference = false
             controller.installsUpdatesInBackground = true
             // The daemon keeps every terminal, agent and running turn, so all app relaunches are
             // immediate. `UpdateDriver` uses this same flag for automatic installs.
@@ -442,7 +447,12 @@ public final class UpdaterService {
             controller.downloadsUpdatesInBackground = false
             // Paused: Sparkle reads `SUEnableAutomaticChecks` at start, before the settings apply, for its
             // launch check and its schedule. ``configure`` writes the setting's own value back once unpaused.
-            if pausesAutomaticUpdates { defaults.set(false, forKey: UpdateSettings.automaticChecksKey) }
+            // A launch whose own arguments already read false (``AutomaticUpdatePause/launchTurnsOffAutomaticChecks(arguments:)``)
+            // writes nothing: its off is this launch's only, never the person's.
+            let checksKey = UpdateSettings.automaticChecksKey
+            if pausesAutomaticUpdates, defaults.object(forKey: checksKey) == nil || defaults.bool(forKey: checksKey) {
+                defaults.set(false, forKey: checksKey)
+            }
             self.controller = controller
         } else {
             #if DEBUG || CMUX_BENCH_HOOKS
@@ -454,7 +464,8 @@ public final class UpdaterService {
         if let controller {
             installStaged = { [weak controller] in controller?.installStagedUpdate() }
             cancelStaged = { [weak controller] in controller?.cancelStagedUpdate() ?? false }
-            acceptAvailable = { [weak controller] in controller?.acceptAvailableUpdate() }
+            acceptAvailable = { [weak controller] in controller?.acceptAvailableUpdate(byPerson: $0) ?? false }
+            installNeedsPassword = { [weak controller] in controller?.installNeedsPassword ?? false }
             cancelDownloadNow = { [weak controller] in
                 guard case .downloading(let download)? = controller?.model.state else { return false }
                 download.cancel()
@@ -652,10 +663,24 @@ public final class UpdaterService {
     /// flow, so never a stale version) whose progress and result show on the
     /// notice card; a found update downloads and waits as the staged update
     /// card (Restart to Update).
-    public func installAvailableUpdate() throws {
+    ///
+    /// `byPerson`: a person at this Mac asked (a click, a menu, the palette), not a command from the CLI, MCP,
+    /// a script or another client.
+    public func installAvailableUpdate(byPerson: Bool = true) throws {
         // The bundle may have been replaced since the last read (an update cycle or activation).
         checkInstalledBuild()
         if relaunchIntoInstalledBuild() { return }
+        // A command would start the download that asks for the password on the main thread, with maybe nobody at
+        // this Mac to answer it (``UpdateInstallAuthorization``). A staged or downloading update asked already; any
+        // other phase (installing included) runs a fresh attempt below. The live phase: ``flow`` syncs later.
+        if !byPerson, installNeedsPassword() {
+            switch indicatorPhase {
+            case .ready, .downloading: break
+            case .hidden, .checking, .available, .installing, .note:
+                log.append("install command refused: installing needs an administrator's password; it waits for a click")
+                throw UpdaterUnavailable(text: UpdaterStrings.installNeedsPasswordForCommand)
+            }
+        }
         guard let controller, disabledReason == nil else { throw UpdaterUnavailable(reason: disabledReason) }
         #if DEBUG || CMUX_BENCH_HOOKS
         UpdateHarness.mark("install_clicked")
@@ -733,7 +758,7 @@ public final class UpdaterService {
             automaticChecks: reason == nil && bool(UpdateSettings.automaticChecksKey, fallback: true),
             // cmux NEXT's own `updates.downloadAutomatically` as applied (network and managed policy
             // included), not Sparkle's `SUAutomaticallyUpdate`: cmux NEXT stages through its own driver
-            // and turns that key off at every launch, and the legacy NIGHTLY app shares it.
+            // and leaves that shared key untouched so the classic NIGHTLY app keeps its migration.
             automaticDownloads: reason == nil && downloadsFoundUpdates,
             phase: UpdatePhase(state),
             detectedVersion: controller?.model.detectedUpdateVersion,
@@ -781,25 +806,5 @@ extension UpdaterService {
     /// Why installing is impossible here, or nil.
     public var installUnavailableReason: String? {
         controller != nil && disabledReason == nil ? nil : UpdaterUnavailable(reason: disabledReason).description
-    }
-}
-
-/// The feed's newest build for a ring, and when that was known (``UpdaterService/lastFeedRead``).
-public struct FeedRead: Sendable, Equatable {
-    /// The newest build the feed offers this Mac, or nil when it offers nothing newer than the running one.
-    public let newest: String?
-    public let at: Date
-    public let ring: UpdateRing
-
-    public init(newest: String?, at: Date, ring: UpdateRing) {
-        self.newest = newest
-        self.at = at
-        self.ring = ring
-    }
-
-    init(_ result: UpdateProbeResult, at: Date, ring: UpdateRing) {
-        if case .updateAvailable(let item) = result.outcome { newest = item.version } else { newest = nil }
-        self.at = at
-        self.ring = ring
     }
 }
