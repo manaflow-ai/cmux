@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use acpmux_book::index::Summary;
 use acpmux_client::wire::ListView;
-use anyhow::{Result, anyhow};
+use anyhow::Result;
 use cmux_json::JsonSet as _;
 use serde_json::{Value, json};
 
@@ -48,6 +48,10 @@ pub struct LsArgs {
     /// Only sessions carrying this tag (key or key=value).
     #[arg(long)]
     tag: Option<String>,
+    /// Only settled chats (archived with a reason, `hub/auto_settle.rs`): the same as
+    /// `--tag settled`.
+    #[arg(long, conflicts_with = "tag")]
+    settled: bool,
     /// Return at most N sessions, newest first. With `--json`, `nextCursor` names where the
     /// next ones start (`--cursor`); null when none is left.
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..))]
@@ -69,6 +73,10 @@ pub struct LsArgs {
     /// Only live sessions: any status but closed.
     #[arg(long)]
     live: bool,
+    /// Only closed sessions (`--status closed`); `--json` rows carry `close`: who closed each,
+    /// why, and its outcome (`done`, `dropped`, `unfinished`).
+    #[arg(long, conflicts_with_all = ["live", "status"])]
+    closed: bool,
     /// Only sessions on this machine: its name, or this machine's (`local` too). `--host` still
     /// works. Without it `ls` lists every machine's sessions, and says so on stderr: a script
     /// after its own sessions passes `--machine local`.
@@ -85,7 +93,7 @@ pub struct LsArgs {
     /// `lane.reportsTo`), once, with `reports` (those sessions' names), most reports first
     /// (`ls_leads.rs`). The coordinator, its deputies and the area owners each are one.
     #[arg(long, conflicts_with_all = [
-        "patterns", "name_patterns", "status", "pending", "tag", "limit", "cursor", "since", "host", "all",
+        "patterns", "name_patterns", "status", "pending", "tag", "settled", "limit", "cursor", "since", "host", "all",
     ])]
     leads: bool,
     /// Only the archived chats (the chat menu's Archive, `acpmux archive`, or the setting
@@ -93,6 +101,10 @@ pub struct LsArgs {
     /// by whom; `--json` rows carry `archivedAt` and `archivedBy` (`ls_archived.rs`).
     #[arg(long, conflicts_with = "leads")]
     archived: bool,
+    /// Internal: read the send relay's listing once and keep it as the cache a listing that
+    /// misses the far budget serves (`cli/ls_far.rs` starts it detached).
+    #[arg(long, hide = true)]
+    refresh_relay_cache: bool,
 }
 
 /// The v1 list `ls` pages when its daemon has no list surface or rows by key (`list_read.rs`).
@@ -106,13 +118,13 @@ const CURSOR_PAGE: &str = method::MUX_SESSIONS;
 /// optional relay/SSH recovery reads together.
 const LS_STEP_DEADLINE: Duration = Duration::from_secs(4);
 pub(crate) const LS_TOTAL_DEADLINE: Duration = Duration::from_secs(15);
+// RFD 0050 rule 5: the relay listing inside `ls` ends before `ls` does.
+const _: () = assert!(
+    crate::cli::send_relay::LS_DEADLINE.as_millis() < LS_TOTAL_DEADLINE.as_millis(),
+    "the relay listing's bound must nest inside the ls budget"
+);
 
-/// How long before the total the reads of other machines' rows (the send relay's `lsArgv`, a
-/// down peer's ssh listing) give up. They cost a warning when slow, never this machine's list:
-/// one that ran to the total failed the whole `ls` as `read step stalled after 15s`, though
-/// the daemon had answered (gcp-codex-swarm-02/03, 2026-11-22, a broker still reading the
-/// fleet behind `lane-gh sessions`).
-const LS_EXTRAS_RESERVE: Duration = Duration::from_secs(2);
+const LOCAL_ROUTE: &str = "local daemon";
 
 #[derive(Clone)]
 struct ListBudget {
@@ -129,14 +141,8 @@ impl ListBudget {
         Self {
             deadline: tokio::time::Instant::now() + LS_TOTAL_DEADLINE,
             machine: machine.to_owned(),
-            route: if remote { "hub/carrier" } else { "local daemon" },
+            route: if remote { "hub/carrier" } else { LOCAL_ROUTE },
         }
-    }
-
-    /// When the best-effort reads of other machines' rows end: [`LS_EXTRAS_RESERVE`] before
-    /// the total, so the rows already read are printed.
-    fn extras_deadline(&self) -> tokio::time::Instant {
-        self.deadline.checked_sub(LS_EXTRAS_RESERVE).unwrap_or(self.deadline)
     }
 }
 
@@ -171,14 +177,23 @@ async fn bounded_total<T>(
         .map_err(|_| timeout_error(budget, step, LS_TOTAL_DEADLINE))
 }
 
+/// A stalled step: a `timeout` (retryable) naming the machine, the route, the step and the
+/// budget, never a daemon that is gone (it answered the connect).
 fn timeout_error(budget: &ListBudget, step: &str, waited: Duration) -> anyhow::Error {
-    anyhow!(
-        "acpmux ls for machine {:?} via {}: {} step stalled after {:.0?}; retry after the machine reconnects",
-        budget.machine,
-        budget.route,
-        step,
-        waited
-    )
+    let next = if budget.route == LOCAL_ROUTE {
+        format!(
+            "the daemon is not answering (`{} daemon status` shows why)",
+            crate::cli::entry::program()
+        )
+    } else {
+        "the machine is not answering (`acpmux machine ls` shows its link)".to_owned()
+    };
+    errors::AppError::timeout(format!(
+        "acpmux ls for machine {:?} via {}: {} step stalled after {:.0?} (ls budget {:.0?}): {next}",
+        budget.machine, budget.route, step, waited, LS_TOTAL_DEADLINE
+    ))
+    .retryable()
+    .into()
 }
 
 async fn request_bounded(
@@ -196,8 +211,15 @@ async fn request_bounded(
 pub(super) async fn run(args: LsArgs, json_out: bool) -> Result<()> {
     // A listing never starts a daemon (hq#4897 failure 4: an empty one on a dead socket read as
     // a host with no sessions).
+    if args.refresh_relay_cache {
+        return crate::cli::ls_far::refresh_now().await;
+    }
     let budget = ListBudget::new(args.host.as_deref());
     let client = bounded_step(&budget, "connect", connect_running()).await??;
+    // The far reads (relay, down ssh peers) run beside the local read on a short budget of
+    // their own: they never make it fail or wait past that budget (`cli/ls_far.rs`).
+    let far = wants_far(&args)
+        .then(|| crate::cli::ls_far::start(client.clone(), crate::cli::ls_far::budget()));
     let via = Via::daemon();
     let (out, scope) = bounded_total(
         &budget,
@@ -209,6 +231,7 @@ pub(super) async fn run(args: LsArgs, json_out: bool) -> Result<()> {
             via,
             crate::store::now_ms(),
             Some(&budget),
+            far,
         ),
     )
     .await??;
@@ -218,6 +241,41 @@ pub(super) async fn run(args: LsArgs, json_out: bool) -> Result<()> {
         eprintln!("{line}");
     }
     print!("{out}");
+    Ok(())
+}
+
+/// `acpmux machine cells` (`cell_report.rs`): the live rows `acpmux ls --live --json` lists,
+/// within the same bounds, judged against fleet-registry.json.
+pub(super) async fn cells(json_out: bool) -> Result<()> {
+    #[derive(clap::Parser)]
+    struct Ls {
+        #[command(flatten)]
+        args: LsArgs,
+    }
+    let args = <Ls as clap::Parser>::try_parse_from(["ls", "--live"])?.args;
+    let budget = ListBudget::new(None);
+    let client = bounded_step(&budget, "connect", connect_running()).await??;
+    let far = wants_far(&args)
+        .then(|| crate::cli::ls_far::start(client.clone(), crate::cli::ls_far::budget()));
+    let now = crate::store::now_ms();
+    let (out, _) = bounded_total(
+        &budget,
+        "read",
+        scoped_output_with_budget(args, true, &client, Via::daemon(), now, Some(&budget), far),
+    )
+    .await??;
+    let rows: Value = serde_json::from_str(&out)?;
+    let rows = match &rows {
+        Value::Array(r) => r.as_slice(),
+        other => other.get("sessions").and_then(Value::as_array).map_or(&[][..], Vec::as_slice),
+    };
+    let (registry, own) = (crate::placement::load_registry(), crate::pairing::machine_name());
+    let report = crate::cell_report::report(registry.as_ref(), rows, now, &own);
+    if json_out {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        crate::cell_report::lines(&report).iter().for_each(|l| println!("{l}"));
+    }
     Ok(())
 }
 
@@ -244,7 +302,30 @@ pub(crate) async fn scoped_output(
     via: Via,
     now: u64,
 ) -> Result<(String, Option<String>)> {
-    scoped_output_with_budget(args, json_out, client, via, now, None).await
+    scoped_output_with_budget(args, json_out, client, via, now, None, None).await
+}
+
+/// [`scoped_output`] with the far reads given (a stub relay in the tests).
+#[cfg(test)]
+pub(crate) async fn scoped_output_with_far(
+    args: LsArgs,
+    json_out: bool,
+    client: &Arc<Client>,
+    via: Via,
+    now: u64,
+    far: crate::cli::ls_far::FarRead,
+) -> Result<(String, Option<String>)> {
+    scoped_output_with_budget(args, json_out, client, via, now, None, Some(far)).await
+}
+
+/// Whether a listing reads other machines beyond this daemon: not one page (`--cursor`) or
+/// this machine alone (`--machine local`).
+fn wants_far(args: &LsArgs) -> bool {
+    let one_page = args.cursor.as_deref().is_some_and(|c| !c.is_empty());
+    let own = crate::pairing::machine_name();
+    let local_only =
+        RowFilter::new(false, args.host.as_deref(), own).is_ok_and(|rows| rows.local_only());
+    !one_page && !local_only
 }
 
 async fn scoped_output_with_budget(
@@ -254,6 +335,7 @@ async fn scoped_output_with_budget(
     via: Via,
     now: u64,
     budget: Option<&ListBudget>,
+    far: Option<crate::cli::ls_far::FarRead>,
 ) -> Result<(String, Option<String>)> {
     let LsArgs {
         mut patterns,
@@ -261,6 +343,7 @@ async fn scoped_output_with_budget(
         status,
         pending,
         tag,
+        settled,
         limit,
         cursor,
         fields,
@@ -272,11 +355,17 @@ async fn scoped_output_with_budget(
         wide,
         leads,
         archived,
+        closed,
+        refresh_relay_cache: _,
     } = args;
+    let tag = tag.or_else(|| settled.then(|| crate::hub::auto_settle::SETTLED_TAG.to_owned()));
+    // `--closed` is `--status closed` (clap refuses the two together).
+    let status = if closed { Some("closed".to_owned()) } else { status };
     // The leaders need every live row: the sessions that report are read with them.
     let live = live || leads;
     patterns.extend(name_patterns);
     let named = !patterns.is_empty();
+    let machines = named_machines(&patterns, host.as_deref());
     let since_ms = since.as_deref().map(parse_duration_ms).transpose()?;
     let selected = limit.is_some() || fields.is_some() || since_ms.is_some();
     let fields = fields.as_deref().map(parse_fields).transpose()?;
@@ -290,9 +379,6 @@ async fn scoped_output_with_budget(
         || named
         || cursor.is_some()
         || archived;
-    // Other machines' rows (the send relay, down peers over ssh; below) end before the total,
-    // so a slow one costs only its rows.
-    let extras_deadline = budget.map(ListBudget::extras_deadline);
     // The text view says which peers are down; read alongside the list.
     let mut peers = (budget.is_none() && !json_out && fields.is_none()).then(|| {
         let client = client.clone();
@@ -322,6 +408,20 @@ async fn scoped_output_with_budget(
     }
     if rows.local_only() {
         params.set("localOnly", json!(true));
+    }
+    // `--fields` with no filter of this side's that reads other members: the daemon sends only
+    // those members of each row (`hub/page_first.rs` `row_fields`), not whole rows to be cut
+    // here. A daemon from before it sends whole rows, cut below as before.
+    let reads_more = named
+        || tag.is_some()
+        || pending
+        || leads
+        || with_tools
+        || matches!(status.as_deref(), Some("stuck" | "waiting"));
+    if let Some(fields) = fields.as_deref()
+        && !reads_more
+    {
+        params.set("fields", json!(fields));
     }
     let cutoff = since_ms.map(|duration| crate::store::now_ms().saturating_sub(duration));
     let keeps = |s: &Value| {
@@ -390,9 +490,12 @@ async fn scoped_output_with_budget(
     {
         status_read = Some(read.await.ok().and_then(Result::ok));
     }
+    // Only the counts and peers (`listCounts`): the full status waits on its host, disk and
+    // agent reads, and this read runs before the list (#58414).
     if walks_all && status_read.is_none() {
-        status_read =
-            Some(request_bounded(client, method::MUX_STATUS, json!({}), budget).await.ok());
+        let mut counts = json!({});
+        counts.set(crate::rpc::LIST_COUNTS, json!(true));
+        status_read = Some(request_bounded(client, method::MUX_STATUS, counts, budget).await.ok());
     }
     let closed_listed = status_read
         .as_ref()
@@ -526,52 +629,32 @@ async fn scoped_output_with_budget(
     // send relay's `lsArgv` (`send_relay.rs`), so `HOST/NAME` is found before it is sent to. Not
     // for one page (`--cursor`) or this machine alone.
     let mut merged = 0;
+    let mut remote = None;
+    let mut far_line = None;
     if !one_page && !rows.local_only() {
-        let far: Vec<Value> =
-            crate::cli::send_relay::relay_rows_with_deadline(false, extras_deadline)
-                .await
-                .into_iter()
-                .filter(|s| {
-                    keeps(s)
-                        && cutoff.is_none_or(|at| {
-                            s.get("updatedAt").and_then(Value::as_u64).unwrap_or(0) >= at
-                        })
-                })
-                .collect();
-        merged = crate::cli::send_relay::merge_rows(&mut sessions, far);
-        // A down `ssh://` peer's rows are the ones its link left: read again over ssh, at most
-        // `ls_ssh::LS_DEADLINE`, and put in their place (`cli/ls_ssh.rs`).
-        // Each peer's url and link state (`_acpmux/peers`, the read `machine ls` makes).
-        let ssh = async {
-            let known = request_bounded(client, "_acpmux/peers", json!({}), budget).await.ok();
-            let peers = known
-                .as_ref()
-                .and_then(|s| s.get("peers"))
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            crate::cli::ls_ssh::rows(&peers, false, extras_deadline).await
+        let far = far
+            .unwrap_or_else(|| {
+                crate::cli::ls_far::start(client.clone(), crate::cli::ls_far::budget())
+            })
+            .only_machines(machines);
+        let far = far.finish().await;
+        let wanted = |s: &Value| {
+            keeps(s)
+                && cutoff
+                    .is_none_or(|at| s.get("updatedAt").and_then(Value::as_u64).unwrap_or(0) >= at)
         };
-        let (hosts, far) = match extras_deadline {
-            Some(at) => tokio::time::timeout_at(at, ssh).await.unwrap_or_else(|_| {
-                eprintln!(
-                    "acpmux: down peers' sessions over ssh were not read before the listing's deadline"
-                );
-                (Vec::new(), Vec::new())
-            }),
-            None => ssh.await,
-        };
-        if !hosts.is_empty() {
-            let far: Vec<Value> = far
-                .into_iter()
-                .filter(|s| {
-                    keeps(s)
-                        && cutoff.is_none_or(|at| {
-                            s.get("updatedAt").and_then(Value::as_u64).unwrap_or(0) >= at
-                        })
-                })
-                .collect();
-            merged += crate::cli::ls_ssh::replace_rows(&mut sessions, &hosts, far).max(1);
+        if let Some(relay) = far.relay {
+            let now = crate::store::now_ms();
+            remote = Some(relay.json(now));
+            far_line = relay.line(now);
+            let rows: Vec<Value> = relay.rows.into_iter().filter(|s| wanted(s)).collect();
+            merged = crate::cli::send_relay::merge_rows(&mut sessions, rows);
+        }
+        // A down `ssh://` peer's rows are the ones its link left: read again over ssh and put
+        // in their place (`cli/ls_ssh.rs`).
+        if !far.ssh_hosts.is_empty() {
+            let rows: Vec<Value> = far.ssh_rows.into_iter().filter(|s| wanted(s)).collect();
+            merged += crate::cli::ls_ssh::replace_rows(&mut sessions, &far.ssh_hosts, rows).max(1);
         }
     }
     if leads {
@@ -599,8 +682,11 @@ async fn scoped_output_with_budget(
     {
         sessions.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
     }
-    // Read before `--fields` drops `peer`.
-    let scope = scope_line(&sessions);
+    // Read before `--fields` drops `peer`. A far read that missed its budget says so first.
+    let scope = match (far_line, scope_line(&sessions)) {
+        (Some(far), Some(scope)) => Some(format!("{far}\n{scope}")),
+        (far, scope) => far.or(scope),
+    };
     if let Some(fields) = fields.as_deref() {
         sessions = sessions.into_iter().map(|s| project_fields(&s, fields)).collect();
     }
@@ -609,6 +695,10 @@ async fn scoped_output_with_budget(
     // list of a daemon too old for pages, which takes no cursor).
     if let Some(next) = read.next.filter(|_| paged) {
         v.set("nextCursor", next);
+    }
+    // Whether the relay's rows are fresh, served from its cache (`stale` rows), or missing.
+    if let Some(remote) = remote {
+        v.set("remote", remote);
     }
     let mut out = String::new();
     if json_out {
@@ -664,6 +754,14 @@ async fn scoped_output_with_budget(
         out.push_str(&line);
         out.push('\n');
     }
+    if let Some(line) = status
+        .as_ref()
+        .and_then(|s| s.get("outboxStats"))
+        .and_then(crate::hub::outbox_stats::ls_line)
+    {
+        out.push_str(&line);
+        out.push('\n');
+    }
     Ok((out, scope))
 }
 
@@ -703,7 +801,7 @@ fn outbox_line(status: &Value) -> Option<String> {
     ))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 mod outbox_line_tests {
     use super::*;
 
@@ -718,7 +816,7 @@ mod outbox_line_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 mod timeout_tests {
     use super::*;
 
@@ -758,29 +856,48 @@ mod timeout_tests {
         assert!(error.contains("read step stalled after 15s"));
     }
 
-    /// A send relay listing that never answers ends at the extras deadline, so the total does
-    /// not fire and `ls` prints this machine's rows (gcp-codex-swarm-02/03, 2026-11-22).
+    /// A send relay listing that never answers ends at the far budget, well before the total,
+    /// so `ls` prints this machine's rows (#50974's case: gcp-codex-swarm-02/03, 2026-11-22).
     #[cfg(unix)]
     #[tokio::test]
     async fn a_relay_listing_that_never_answers_gives_up_before_the_total() {
         let budget = ListBudget {
-            deadline: tokio::time::Instant::now() + LS_EXTRAS_RESERVE + Duration::from_secs(1),
+            deadline: tokio::time::Instant::now() + crate::cli::ls_far::FAR_BUDGET * 2,
             machine: "local".to_owned(),
             route: "local daemon",
         };
-        let relay = crate::cli::send_relay::SendRelay {
-            argv: vec!["true".into()],
-            ls_argv: Some(vec!["sh".into(), "-c".into(), "sleep 30".into()]),
-        };
-        let at = budget.extras_deadline();
-        let read = bounded_total(
-            &budget,
-            "read",
-            tokio::task::spawn_blocking(move || crate::cli::send_relay::relay_ls(&relay, Some(at))),
-        )
-        .await;
-        let relay = read.expect("the relay listing outlived the listing's total").unwrap();
-        assert!(relay.is_err(), "a relay that never answers is a warning, not rows");
+        let dir = tempfile::tempdir().unwrap();
+        let far = crate::cli::ls_far::start_with(
+            Some(crate::cli::ls_far::tests::stalled_relay()),
+            dir.path().join(crate::cli::ls_far::CACHE_FILE),
+            None,
+            crate::cli::ls_far::FAR_BUDGET,
+        );
+        let read = bounded_total(&budget, "read", far.finish()).await;
+        let relay = read.expect("the relay listing outlived the listing's total").relay.unwrap();
+        assert!(relay.rows.is_empty() && relay.missed.is_some(), "a warning, not rows");
+    }
+
+    /// A stalled local read is a `timeout` to retry, naming the step and the budget, never
+    /// `daemon_unreachable` (the daemon answered the connect).
+    #[tokio::test(start_paused = true)]
+    async fn a_stalled_local_read_is_a_retryable_timeout() {
+        let budget = ListBudget::new(None);
+        let pending = tokio::spawn(async move {
+            bounded_total(&budget, "read", std::future::pending::<()>()).await
+        });
+        tokio::task::yield_now().await;
+        tokio::time::advance(LS_TOTAL_DEADLINE).await;
+        let error = pending.await.unwrap().unwrap_err();
+        let app = errors::classify(&error);
+        assert_eq!(app.detail, "timeout", "{app:?}");
+        assert!(app.retryable);
+        assert!(app.message.contains("\"local\" via local daemon: read step stalled after 15s"));
+        assert!(app.message.contains("ls budget 15s"), "{}", app.message);
+        assert!(app.message.contains("daemon status"), "{}", app.message);
+        // The same words from anywhere else are a timeout too.
+        let plain = anyhow::anyhow!("acpmux ls via local daemon: read step stalled after 4s");
+        assert_eq!(errors::classify(&plain).detail, "timeout");
     }
 }
 
@@ -878,92 +995,41 @@ impl RowFilter {
     }
 }
 
+/// The machines a listing can keep rows of (lowercase), when it names them: `--machine HOST`,
+/// or patterns that are each `HOST/...` with no glob in HOST (a slash pattern matches only a
+/// peer's row, `select::name_matches`). `None`: any machine's row may be kept.
+pub(super) fn named_machines(
+    patterns: &[String],
+    host: Option<&str>,
+) -> Option<std::collections::BTreeSet<String>> {
+    let host = host.map(str::trim).filter(|h| !h.is_empty()).map(str::to_ascii_lowercase);
+    let from_patterns: Option<std::collections::BTreeSet<String>> = if patterns.is_empty() {
+        None
+    } else {
+        patterns
+            .iter()
+            .map(|pattern| {
+                let (machine, _) = pattern.split_once('/')?;
+                (!machine.is_empty() && !machine.contains(['*', '?']))
+                    .then(|| machine.to_ascii_lowercase())
+            })
+            .collect()
+    };
+    match (host, from_patterns) {
+        (Some(host), Some(mut machines)) => {
+            machines.retain(|m| *m == host);
+            Some(machines)
+        }
+        (Some(host), None) => Some(std::collections::BTreeSet::from([host])),
+        (None, machines) => machines,
+    }
+}
+
 /// Whether a row is a live session: any status but closed.
 pub(super) fn is_live(row: &Value) -> bool {
     row["status"].as_str() != Some("closed")
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    fn rows() -> Vec<Value> {
-        vec![
-            json!({"name": "hb/old", "peer": "hb", "status": "closed"}),
-            json!({"name": "claude-sr2/mac-ci-3", "status": "running"}),
-            json!({"name": "hb/review-1", "peer": "hb", "status": "ready"}),
-            json!({"name": "done", "status": "closed"}),
-            json!({"name": "idle-one", "status": "idle"}),
-        ]
-    }
-
-    fn kept(filter: &RowFilter) -> Vec<String> {
-        rows()
-            .iter()
-            .filter(|r| filter.keeps(r))
-            .map(|r| r["name"].as_str().unwrap().into())
-            .collect()
-    }
-
-    #[test]
-    fn projected_listings_only_refresh_usage_when_they_show_it() {
-        let plain = vec!["sessionId".to_owned(), "name".to_owned(), "status".to_owned()];
-        assert!(!shows_usage(false, true, Some(&plain)));
-        assert!(!shows_usage(true, false, Some(&plain)));
-        assert!(shows_usage(false, false, Some(&["usageStats.cost".to_owned()])));
-        assert!(shows_usage(false, true, None));
-        assert!(shows_usage(true, false, None));
-        assert!(!shows_usage(false, false, None));
-    }
-
-    #[test]
-    fn ls_selection_parses_duration_and_projects_fields() {
-        assert_eq!(parse_duration_ms("1h30m").unwrap(), 5_400_000);
-        assert!(parse_duration_ms("oops").is_err());
-        let fields = parse_fields("name, status").unwrap();
-        assert_eq!(fields, ["name", "status"]);
-        assert_eq!(
-            project_fields(&json!({"name": "one", "status": "idle", "cwd": "/tmp"}), &fields),
-            json!({"name": "one", "status": "idle"})
-        );
-    }
-
-    #[test]
-    fn scope_line_names_the_machines_only_when_a_row_is_remote() {
-        let local = [json!({"name": "a"}), json!({"name": "b", "peer": ""})];
-        assert_eq!(scope_line(&local), None);
-        assert_eq!(scope_line(&[]), None);
-        let mixed = [
-            json!({"name": "a"}),
-            json!({"peer": "hb"}),
-            json!({"peer": "HB"}),
-            json!({"peer": "far"}),
-        ];
-        assert_eq!(
-            scope_line(&mixed).as_deref(),
-            Some("ls: 4 sessions on 3 machines; --machine local lists only this one")
-        );
-        assert_eq!(
-            scope_line(&[json!({"peer": "far"})]).as_deref(),
-            Some(
-                "ls: 1 session on 1 machine, none of them this one; --machine local lists only this one"
-            )
-        );
-    }
-
-    #[test]
-    fn live_and_host_filter_the_rows() {
-        let own = || "this-mac".to_owned();
-        let live = RowFilter::new(true, None, own()).unwrap();
-        assert_eq!(kept(&live), ["claude-sr2/mac-ci-3", "hb/review-1", "idle-one"]);
-        let peer = RowFilter::new(true, Some("HB"), own()).unwrap();
-        assert_eq!(kept(&peer), ["hb/review-1"]);
-        let here = RowFilter::new(false, Some("this-mac"), own()).unwrap();
-        assert_eq!(kept(&here), ["claude-sr2/mac-ci-3", "done", "idle-one"]);
-        let local = RowFilter::new(false, Some("local"), own()).unwrap();
-        assert_eq!(kept(&local), kept(&here));
-        assert!(!RowFilter::new(false, None, own()).unwrap().narrows());
-        assert!(live.narrows() && peer.narrows());
-    }
-}
+#[cfg(all(test, acpmux_tests_cli))]
+#[path = "ls_tests.rs"]
+mod tests;

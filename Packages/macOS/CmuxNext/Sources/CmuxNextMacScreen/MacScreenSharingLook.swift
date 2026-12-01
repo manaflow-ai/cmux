@@ -1,9 +1,13 @@
 public import CmuxNextDesign
 
 /// How the home page draws Allow Mac Screen on This Mac (Debug Settings `macScreen.sharingLook`,
-/// Lawrence 2026-11-07: "improve this ui"). The list is the default; the others stay selectable
-/// to compare them live.
+/// Lawrence 2026-11-07: "improve this ui"). Simple is the default (Leo 2026-11-16: "i hate the
+/// "you approve each one" and i hate the ... appearance of the whole allow deny etc etc it's too
+/// many ... steps"); the others stay selectable to compare them live.
 public nonisolated enum MacScreenSharingLook: String, Sendable, CaseIterable, Hashable, TunableChoice {
+    /// One switch (its detail is the status), a Connected row with Stop while a device is connected,
+    /// and the macOS permissions as one Grant Access step while one is missing.
+    case simple
     /// A settings list under "This Mac": the switch, then one row per permission and the status,
     /// their glyphs in one column. A permission's detail shows only while it is missing.
     case list
@@ -16,7 +20,8 @@ public nonisolated enum MacScreenSharingLook: String, Sendable, CaseIterable, Ha
 
     public var tunableTitle: String {
         switch self {
-        case .list: "List (default): permissions as aligned rows, details only when missing"
+        case .simple: "Simple (default): one switch, Connected with Stop, one Grant Access step"
+        case .list: "List: permissions as aligned rows, details only when missing"
         case .summary: "Summary: both permissions on one line"
         case .status: "Status first: the status is the switch's title"
         case .classic: "Classic (before 2026-11-08)"
@@ -56,7 +61,7 @@ public nonisolated struct MacScreenTunables {
     public static let sharingLook = Tunable<MacScreenSharingLook>.choice(
         "macScreen.sharingLook", section, "This Mac section look",
         help: "How the Screen Sharing page draws Allow Mac Screen on this Mac and its permissions. Applies at once.",
-        default: .list, code: "MacScreenTunables.sharingLook")
+        default: .simple, code: "MacScreenTunables.sharingLook")
 
     /// The look of the home page's Your Devices list.
     public static let devicesLook = Tunable<MacScreenDevicesLook>.choice(
@@ -84,8 +89,16 @@ public nonisolated struct MacScreenTunables {
         help: "How the screen-share viewer's floating bar arranges its controls: one row, glyphs, controls only, or the two-row bar. Applies at once.",
         default: .row, code: "MacScreenTunables.toolbarBar")
 
+    /// How look A's floating bar comes back once it fades (Leo 2026-11-29: "idk how to get the top bar to appear when i
+    /// want it"; "simply take the best of all 3 and replace the existing screen sharing situation"): `best` is the default.
+    public static let topBarReveal = Tunable<MacScreenTopBarReveal>.choice(
+        "macScreen.topBarReveal", section, "Screen viewer bar reveal",
+        help: "How the screen-share viewer's bar comes back after it fades: the old unmarked band, always shown, a handle, a pin, or all of them. Applies at once.",
+        default: .best, code: "MacScreenTunables.topBarReveal")
+
     /// Every Mac Screen tunable, for Debug Settings.
     public static var all: [TunableDescriptor] {
-        [sharingLook.descriptor, devicesLook.descriptor, viewerLook.descriptor, qualityReadout.descriptor, toolbarBar.descriptor]
+        [sharingLook.descriptor, devicesLook.descriptor, viewerLook.descriptor, qualityReadout.descriptor, toolbarBar.descriptor,
+         topBarReveal.descriptor]
     }
 }

@@ -46,14 +46,18 @@ public final class SidebarSessionTreeFeed {
     nonisolated struct Pass: Equatable, Sendable {
         var state: SidebarSessionTreeState
         var asks: Set<String>
-        /// The session tree (`sidebar.sessionTree`) or lineage nesting (`SidebarTunables.lineageNesting`, on by
-        /// default) is on: the pass writes `SidebarSessionTree.state`. Off, the pass runs only for the pull request
-        /// badges and the Priority view's Red CI.
+        /// The session tree (`sidebar.sessionTree`) is on, or some session has a parent (an agent started it: it
+        /// nests or hides, `sidebar.showAgentSessions`): the pass writes `SidebarSessionTree.state`.
         var showsTree = true
         /// The pull request reads run (the tree, the Priority view or a row's badge wants them). Nesting alone asks
         /// GitHub nothing.
         var readsPullRequests = true
+        /// acpmux's lanes were live (`AgentLaneStore.live`): the parents are this run's own, not the saved ones held.
+        var lanesLive = true
     }
+
+    /// No acpmux here (no lanes will come to replace the lineage the last run saved): the tree draws none of it.
+    public func dropSavedLineage(tree: SidebarSessionTree = .shared) { tree.dropSavedLineage() }
 
     /// One workspace's agent chat tabs, in model order (its name only for the DEBUG pull request fixture).
     nonisolated struct WorkspaceChats: Equatable, Sendable {
@@ -85,9 +89,8 @@ public final class SidebarSessionTreeFeed {
         // task-owner: the app (one feed for the app's life); event-driven (Observation)
         listTask = Task { [weak self] in
             for await trigger in ObservationStream({ () -> ObservationTrigger<[WorkspaceModel]?> in
-                let sections = DesignSettings.shared.sidebarSections
-                let runs = Self.readsPullRequests(sections) || Self.readsBadges(sections) || SidebarTunables.lineageNesting.value
-                return ObservationTrigger(runs ? workspaces() : nil)
+                // The lineage always runs: it nests agent-started sessions (`sidebar.showAgentSessions` on) or hides them.
+                ObservationTrigger(workspaces())
             }) {
                 guard let self else { return }
                 guard let models = trigger.value else {
@@ -104,8 +107,18 @@ public final class SidebarSessionTreeFeed {
         task = Task {
             for await pass in ObservationStream({ () -> Pass? in
                 let sections = DesignSettings.shared.sidebarSections
-                let reads = Self.readsPullRequests(sections) || Self.readsBadges(sections), nests = SidebarTunables.lineageNesting.value
-                guard reads || nests, let listed = joined.chats else { return nil }
+                // Lineage always: agent-started sessions nest (`sidebar.showAgentSessions` on) or hide (off, the default).
+                let reads = Self.readsPullRequests(sections) || Self.readsBadges(sections), nests = true
+                // Until acpmux's watch delivers its page (a launch, a gap) the lanes hold no `spawnedBy`: the lineage
+                // drawn last stands in, so no row un-nests now and nests again when the lanes land.
+                let lanesLive = lanes.live, held = lanesLive || !nests ? [:] : tree.savedParents
+                guard let listed = joined.chats else {
+                    guard !held.isEmpty else { return nil }
+                    var pass = Self.shaped(Pass(state: SidebarSessionTreeState(parents: held), asks: []),
+                                           sessionTree: sections.sessionTree, nests: nests, reads: false)
+                    pass.lanesLive = false
+                    return pass
+                }
                 // Each local session's links only (`AgentLaneStore.links(_:)`): an agent's new step or state passes nothing
                 // again; with the badges on this pass ran over every workspace on every agent event.
                 let chats = listed.map { ($0.id, $0.refs) }
@@ -118,6 +131,8 @@ public final class SidebarSessionTreeFeed {
                 var pass = Self.pass(chats, links: links, remoteParentsByHost: remote.parentsByHost,
                                      hostAliases: remote.hostAliases, recordedParents: storedParents.parents,
                                      localHost: localHost, pullRequests: reads ? pullRequests.answers : [:])
+                pass.state.parents = Self.holding(pass.state.parents, saved: held)
+                pass.lanesLive = lanesLive
                 pass = Self.shaped(pass, sessionTree: sections.sessionTree, nests: nests, reads: reads)
                 // Captures: sample pull requests on every row, and no GitHub reads.
                 if fixture, pass.readsPullRequests {
@@ -126,9 +141,25 @@ public final class SidebarSessionTreeFeed {
                 return pass
             }) {
                 Self.publish(pass, to: tree)
+                // The lanes' own lineage is the one to keep: a later launch or gap holds it.
+                if let pass, pass.lanesLive { tree.savedParents = pass.state.parents }
                 if let pass, pass.readsPullRequests, !fixture { pullRequests.refresh(pass.asks) } else { pullRequests.stop() }
             }
         }
+    }
+
+    /// `parents` while acpmux's lanes are not live: the `saved` lineage (the one drawn last while they were) wins, and a
+    /// parent the pass found for a row the saved lineage leaves loose (a parent recorded since) is added where it
+    /// closes no loop. With nothing saved, `parents` as they are.
+    static func holding(_ parents: [SidebarWorkspaceID: SidebarWorkspaceID],
+                        saved: [SidebarWorkspaceID: SidebarWorkspaceID]) -> [SidebarWorkspaceID: SidebarWorkspaceID] {
+        guard !saved.isEmpty else { return parents }
+        var held: [SidebarWorkspaceID: SidebarWorkspaceID] = [:]
+        for (child, parent) in saved.sorted(by: { $0.key.rawValue < $1.key.rawValue })
+            where child != parent && !reaches(from: parent, to: child, in: held) { held[child] = parent }
+        for (child, parent) in parents.sorted(by: { $0.key.rawValue < $1.key.rawValue })
+            where held[child] == nil && child != parent && !reaches(from: parent, to: child, in: held) { held[child] = parent }
+        return held
     }
 
     /// `pass` as the settings shape it: the tree shows while `sidebar.sessionTree` is on, or while lineage nesting is
@@ -365,9 +396,10 @@ public final class SidebarSessionTreeFeed {
 /// for the sidebar's session tree: read with the chat header's reader (two gh calls at a time, never
 /// prompting), at most once every five minutes per folder or URL: when the tree passes again (a
 /// lane or a workspace changed), and once every five minutes on its own while the tree shows
-/// open pull requests (an idle session's CI can still fail). A folder is one `gh pr view` there; every stale github.com URL
-/// goes in one batched GraphQL read (`read(urls:)`), never one call per pull request; a failed read
-/// keeps the last answers. The
+/// open pull requests (an idle session's CI can still fail). Every stale folder goes in one batched
+/// read (`read(folders:)`: local git finds its branch, then two GraphQL calls per 50 folders), and
+/// every stale github.com URL in one batched GraphQL read (`read(urls:)`), never one call per folder
+/// or pull request; a failed read keeps the last answers. The
 /// chat header's chip shares those two calls, so the sidebar asks seldom and never stalls it.
 @MainActor @Observable
 final class SidebarPullRequestStore {
@@ -412,42 +444,32 @@ final class SidebarPullRequestStore {
             !asking.contains(key) && !isSettled(key) && (!onlyInFlight || inFlight(key)) && asked[key].map { ContinuousClock.now - $0 >= wait(key) } ?? true
         }
         let urls = stale.filter { $0.hasPrefix("https://") }.sorted()
-        for folder in stale.subtracting(urls).sorted() { ask(folder) }
-        if !urls.isEmpty { ask(urls: urls) }
+        let folders = stale.subtracting(urls).sorted()
+        // Folders all go stale together every five minutes: one batched read for them, never one
+        // `gh pr view` each (40 lanes were a 40-call burst on the user's GitHub login each recheck).
+        if !folders.isEmpty { ask(folders, fetch: { reader, keys in await reader.read(folders: keys) }) }
+        if !urls.isEmpty { ask(urls, fetch: { reader, keys in await reader.read(urls: keys) }) }
     }
 
-    private func ask(_ folder: String) {
-        asking.insert(folder)
-        asked[folder] = .now
+    private func ask(_ keys: [String],
+                     fetch: @escaping @Sendable (AgentChatPullRequestReader, [String]) async -> [String: AgentPanePullRequest?]) {
+        asking.formUnion(keys)
+        for key in keys { asked[key] = .now }
         let reader = reader
-        // task-owner: one gh read per stale folder; its answer lands in `answers`.
+        // task-owner: one batched gh read for every stale folder or URL; the answers land in `answers`.
         Task { [weak self] in
-            let answer = await reader.read(in: folder)
+            let read = await fetch(reader, keys)
             guard let self else { return }
-            asking.remove(folder)
-            if answers[folder] != answer { answers[folder] = answer }
-            scheduleRecheck()
-        }
-    }
-
-    private func ask(urls: [String]) {
-        asking.formUnion(urls)
-        for url in urls { asked[url] = .now }
-        let reader = reader
-        // task-owner: one batched gh read for every stale URL; the answers land in `answers`.
-        Task { [weak self] in
-            let read = await reader.read(urls: urls)
-            guard let self else { return }
-            asking.subtract(urls)
-            // A URL whose read failed keeps its last answer and waits longer; one GitHub has no pull
-            // request for clears.
-            for url in urls {
-                guard let answer = read[url] else {
-                    failures[url, default: 0] += 1
+            asking.subtract(keys)
+            // A folder or URL whose read failed keeps its last answer and waits longer; one GitHub has
+            // no pull request for clears.
+            for key in keys {
+                guard let answer = read[key] else {
+                    failures[key, default: 0] += 1
                     continue
                 }
-                failures[url] = nil
-                if answers[url] != answer { answers[url] = answer }
+                failures[key] = nil
+                if answers[key] != answer { answers[key] = answer }
             }
             scheduleRecheck()
         }

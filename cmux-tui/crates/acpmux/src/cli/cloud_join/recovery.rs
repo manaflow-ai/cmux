@@ -117,6 +117,31 @@ pub(super) fn retire_sign_in_pending_at(
     sync_ancestors(home)
 }
 
+/// Sets aside a sign-in's join proposal made for an account other than `account`, which now
+/// signs in (an account switch whose sign-out acpmux never got): a new join must not reuse that
+/// proposal and keep its owner. Its credential is queued to be revoked, as a sign-out's would.
+/// The caller holds the join lock.
+pub(super) fn retire_other_account_pending_at(
+    home: &Path,
+    current: Option<&str>,
+    account: &str,
+) -> Result<()> {
+    let Ok(p) = crate::config::private_state_file(&home.join(FILE))
+        .and_then(|f| Ok(serde_json::from_reader::<_, Pending>(f)?))
+    else {
+        return Ok(());
+    };
+    let Some(owner) =
+        p.owner.filter(|_| p.joined_by.as_deref() == Some(super::enroll::JOINED_BY_SIGN_IN))
+    else {
+        return Ok(());
+    };
+    if super::enroll::owner_of(Some(&owner), Some(account)) != super::enroll::Owner::Theirs {
+        return Ok(());
+    }
+    retire_sign_in_pending_at(home, current, &[owner])
+}
+
 pub(super) fn pending_origin() -> Result<Option<String>> {
     Ok(read()?.map(|pending| pending.hub))
 }
@@ -128,7 +153,7 @@ fn read() -> Result<Option<Pending>> {
         Ok(_) => {}
     }
     let p: Pending = crate::config::private_state_file(&path)
-        .and_then(|f| Ok(serde_json::from_reader(f)?))
+        .and_then(|f| Ok(serde_json::from_reader(std::io::BufReader::new(f))?))
         .map_err(store_error_from)?;
     let decoded = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(p.credential.strip_prefix("cmm_").unwrap_or_default());
@@ -285,6 +310,7 @@ fn error(exit: i32, message: &str) -> anyhow::Error {
         .into()
 }
 fn hub_error() -> anyhow::Error {
+    // retry-prompt-ok: join resumes a side-effecting enrollment; the person chooses when.
     error(4, "join incomplete; hub unavailable or returned an invalid response; rerun join")
 }
 
@@ -509,6 +535,8 @@ pub(super) async fn join(
     token: Option<String>,
     began: Option<Began<'_>>,
 ) -> Result<()> {
+    // Every join (a pasted line, a sign-in's) checks its home before it can redeem.
+    crate::cli::join_input::refuse_symlinked_home()?;
     if set_aside_copied_pending(host_fingerprint::current().as_deref())? && report != Report::Quiet
     {
         eprintln!(
@@ -602,6 +630,7 @@ pub(super) async fn join(
     let refused = || {
         error(
             3,
+            // retry-prompt-ok: a choice of the person's: the original token or a fresh one.
             "join incomplete; enrollment refused; rerun with the original token or obtain fresh enrollment",
         )
     };
@@ -619,6 +648,7 @@ pub(super) async fn join(
             Some(400 | 401 | 404 | 409 | 410) => refused(),
             _ => error(
                 4,
+                // retry-prompt-ok: a choice of the person's: the original token or a fresh one.
                 "join incomplete; enrollment refused; rerun with the original token or obtain fresh enrollment",
             ),
         });
@@ -630,7 +660,7 @@ pub(super) async fn join(
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_cli, unix))]
 mod tests {
     use super::*;
     use std::os::unix::fs::{PermissionsExt, symlink};

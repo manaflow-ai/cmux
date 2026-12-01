@@ -51,6 +51,11 @@ SETTINGS_INPUTS = (
     r"Packages/macOS/CmuxNext/Sources/"
     r"|Packages/macOS/CmuxNext/Tests/CmuxNextSettingsTests/(SettingsSchemaExportTests|ManagedPreferencesManifestTests)\.swift"
     r"|scripts/cmux-next/regenerate-settings-exports\.sh|scripts/ci/defaults_guard\.py$"
+    # A settings row is its JSON source; the SwiftPM plugin writes the Swift (#50929).
+    r"|schemas/settings/source/|scripts/cmux-next/gen-settings-sources\.py$"
+    # The backdrop art's artist and collection (linux-exports/swift_data.py reads them from the manifest: the
+    # build writes BackdropArt+Entries.swift, BackdropArtEntriesPlugin).
+    r"|art/manifest\.json$"
 )
 
 
@@ -66,9 +71,13 @@ def _settings_exports() -> tuple[str, ...]:
 
 
 SETTINGS_EXPORTS = _settings_exports()
-SDK_INPUTS = r"cmux-tui/spec/|cmux-tui/bindings/codegen/|cmux-tui/bindings/rust/scripts/sync-resource-api\.py"
+SDK_INPUTS = r"cmux-tui/spec/|cmux-tui/bindings/codegen/"
+DAEMON_ABI_INPUTS = (r"cmux-tui/spec/|cmux-tui/crates/cmux-api-compat/"
+                     r"|cmux-tui/(Cargo\.(toml|lock)|rust-toolchain\.toml)$")
 CAPABILITY_INPUTS = (
     r"Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Connection/DaemonEndpoint\.swift$"
+    r"|cmux-tui/spec/gui-capabilities\.json$"
+    r"|scripts/cmux-next/gen-daemon-capabilities\.py$"
     r"|Packages/macOS/CmuxNext/Tests/CmuxNextDaemonTests/DaemonCapabilityExportTests\.swift$"
     r"|scripts/cmux-next/check-daemon-capabilities-fresh\.py$"
     r"|scripts/cmux-next/tests/daemon-capabilities-fresh\.test\.sh$"
@@ -92,26 +101,33 @@ OUTPUTS: tuple[tuple[tuple[str, ...], str, str], ...] = (
      ACTIONS_INPUTS, "scripts/cmux-next/regenerate-action-exports.sh (a Mac; the autofix)"),
     (SETTINGS_EXPORTS,
      SETTINGS_INPUTS, "scripts/cmux-next/regenerate-settings-exports.sh (a Mac; the autofix)"),
-    # Bot-only (RFD 0045). Nothing at a pull request head reads the defaults snapshot: the
-    # defaults guard (scripts/ci/defaults_guard.py check) computes both sides from the exports
-    # and sources, and CI never runs check-fresh. A copy a pull request carried went stale as
+    # Bot-only (RFD 0045). Nothing at a pull request head reads the defaults snapshot, and CI
+    # never runs check-fresh. A copy a pull request carried went stale as
     # soon as the base changed a default. The base autofix regenerates it after each merge.
     (("schemas/defaults/cmux-next.json",), BOT_ONLY,
      "python3 scripts/ci/defaults_guard.py snapshot; only the base autofix writes it"),
-    (("web/data/cmux-shortcuts.generated.json",),
-     ACTIONS_INPUTS + r"|web/scripts/export-docs-shortcuts\.ts$",
-     "web/scripts/export-docs-shortcuts.ts"),
+    # Bot-only (RFD 0048). The docs copies of the action catalog and the settings schema: the web
+    # tests build the same data from the catalog and the schema at the pull request head and never
+    # compare the copies, and the docs pages only render them, so a copy one base autofix run behind
+    # its inputs lags and never fails. The base autofix regenerates them after each merge
+    # (base-autofix.sh steps 1e, 1e1 and 1e1').
+    (("web/data/cmux-shortcuts.generated.json",), BOT_ONLY,
+     "bun web/scripts/export-docs-shortcuts.ts; only the base autofix writes it"),
+    (("web/data/next-docs/cli-reference.generated.json", "web/data/next-docs/palette-reference.generated.json",
+      "web/data/next-docs/settings-reference.generated.json"), BOT_ONLY,
+     "bun web/scripts/export-next-docs.ts; only the base autofix writes it"),
     (("cmux-tui/crates/cmux-app-host/generated/*",),
      r"cmux-tui/spec/resource-operations-v2\.json$|backend/catalog/cloud-operations\.json$|first-party-apps/"
      r"|cmux-tui/crates/cmux-app-host/(tools|schema)/|" + ACTIONS_INPUTS,
      "cmux-tui/crates/cmux-app-host/tools/gen-cmux-global.ts"),
-    (("cmux-tui/bindings/*/.cmux-resource-api.json", "cmux-tui/bindings/*.cmux-sdk-manifest.json",
+    (("cmux-tui/spec/api-compat.surface.json",), DAEMON_ABI_INPUTS,
+     "cd cmux-tui && cargo run --locked -p cmux-api-compat --bin api-compat-check -- --write (the autofix)"),
+    (("cmux-tui/bindings/*.cmux-sdk-manifest.json",
       "cmux-tui/bindings/python/cmux/raw/_generated/*", "cmux-tui/bindings/cpp/include/cmux/raw/generated/*",
       "cmux-tui/bindings/cpp/src/raw/generated/*", "cmux-tui/bindings/go/raw/generated_*.go",
       "cmux-tui/bindings/typescript/src/raw/generated/*", "cmux-tui/bindings/rust/src/generated/*",
       "cmux-tui/bindings/zig/src/raw/generated/*", "cmux-tui/bindings/java/src/com/cmux/raw/*"),
-     SDK_INPUTS, "python3 cmux-tui/bindings/codegen/generate.py --write and "
-     "python3 cmux-tui/bindings/rust/scripts/sync-resource-api.py (the autofix)"),
+     SDK_INPUTS, "python3 cmux-tui/bindings/codegen/generate.py --write (the autofix)"),
     (("clients/ts/cloud/src/generated.ts", "cmux-tui/crates/cmux-cloud-wire/src/generated/*"),
      r"backend/catalog/cloud-operations\.json$|backend/packages/protocol/(scripts/export-(rust-)?client\.ts|src/automation-caps\.ts)$",
      "backend/packages/protocol/scripts/export-client.ts"),
