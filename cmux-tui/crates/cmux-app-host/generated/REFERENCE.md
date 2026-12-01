@@ -594,6 +594,7 @@ Ops no app may call:
 - `cloud.fs.remove`
 - `cloud.machine.archive_delete`
 - `cloud.machine.chat_access`
+- `cloud.machine.chat_secrets`
 - `cloud.machine.chief_resize`
 - `cloud.machine.chief_start`
 - `cloud.machine.create`
@@ -601,6 +602,7 @@ Ops no app may call:
 - `cloud.machine.fork`
 - `cloud.machine.io`
 - `cloud.machine.link_token`
+- `cloud.machine.place`
 - `cloud.machine.resize`
 - `cloud.machine.setup_desktop`
 - `cloud.machine.share_chat`
