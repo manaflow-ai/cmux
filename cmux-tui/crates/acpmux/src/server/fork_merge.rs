@@ -49,6 +49,21 @@ async fn blocking<T: Send + 'static>(
         .map_err(RpcError::invalid_params)
 }
 
+/// `requests.rs`'s dispatch arm: writes a chat's checkout, so this machine's socket or the
+/// person's own app only, and on only with `cloud.autoCloud`.
+pub(super) async fn dispatch(
+    hub: &Arc<Hub>,
+    conn: &super::Conn,
+    params: &Value,
+) -> Result<Value, RpcError> {
+    if !allowed(conn.origin, conn.is_person()) {
+        return Err(RpcError::invalid_params(
+            "_acpmux/fork_merge answers on this machine's unix socket and the person's app only",
+        ));
+    }
+    handle(hub, params, crate::placement::auto_cloud_on()).await
+}
+
 /// The request, `enabled` the `cloud.autoCloud` setting as read now.
 pub(super) async fn handle(
     hub: &Arc<Hub>,
