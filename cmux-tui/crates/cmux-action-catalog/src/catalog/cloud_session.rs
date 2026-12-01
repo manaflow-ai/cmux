@@ -7,6 +7,11 @@ use crate::text::t;
 
 const GROUP: &str = "CloudSessionActionCatalog";
 
+/// `--connection`: the local Cloud model connection a start uses (here, not in args.rs, which
+/// is over the file-size limit).
+#[rustfmt::skip]
+const CONNECTION: Argument = Argument { name: "connection", title: t("Localizable", "argument.connection", "Connection"), kind: ArgKind::String, required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+
 #[rustfmt::skip]
 pub static ACTIONS: &[Action] = &[
     Action {
@@ -19,7 +24,7 @@ pub static ACTIONS: &[Action] = &[
         symbol: "sparkles",
         surfaces: PALETTE | CONTEXT_MENU,
         surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("cloudMachine", "connection", 221).folder("connection")], ..SurfacePlan::DEFAULT },
-        arguments: &[args::AGENT_3, args::NAME_6.optional(), args::CWD_3.optional(), args::FROM_FOLDER, args::MODEL.optional()],
+        arguments: &[args::AGENT_3, args::NAME_6.optional(), args::CWD_3.optional(), args::FROM_FOLDER, args::MODEL.optional(), CONNECTION.optional()],
         targets: &["machine"],
         cli_name: "cloud start-session",
         waits_for_person: true,

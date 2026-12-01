@@ -1189,6 +1189,21 @@ class OwnedPools(unittest.TestCase):
         self.assertEqual(pool.slot_problems(raw, "/Applications/Xcode_26.6.app"), [])
         self.assertEqual(pool.slot_problems(json.dumps({"glaeda-ios-sim": 36}), "/Applications/Xcode_27.2.app"), [])
 
+    def test_slot_problems_name_a_pin_with_no_gui_or_session_slot(self):
+        # cmux-next-media.yml run 46409970234 (2026-11-30): one plain 27.2 slot kept the 27.2 pin routable,
+        # but every gui label named 26.6, so the media tour had no runner on the pin.
+        raw = json.dumps({"glaeda-std-xcode-26.6": 60, "glaeda-gui-std-xcode-26.6": 10, "glaeda-std-xcode-27.2": 1})
+        problems = pool.slot_problems(raw, "/Applications/Xcode_27.2.app")
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("session or gui runners only for Xcode 26.6", problems[0])
+        self.assertIn("set-owned-slots.sh", problems[0])
+        self.assertEqual(pool.slot_problems(raw, "/Applications/Xcode_26.6.app"), [])
+        with_gui = json.dumps({"glaeda-std-xcode-27.2": 4, "glaeda-session-std-xcode-27.2": 4,
+                               "glaeda-gui-std-xcode-26.6": 10, "glaeda-std-xcode-26.6": 60})
+        self.assertEqual(pool.slot_problems(with_gui, "/Applications/Xcode_27.2.app"), [])
+        # Slots with no gui or session label say nothing about those roles.
+        self.assertEqual(pool.slot_problems(json.dumps({"glaeda-std-xcode-27.2": 4}), "/Applications/Xcode_27.2.app"), [])
+
     def test_routable_xcode_follows_the_slots_when_the_pin_names_no_pool(self):
         # 2026-11-28 23:18Z on: the pin was 27.2, every slot 26.6, and owned PR capacity was 0.
         raw = json.dumps({"glaeda-std-xcode-26.6": 60, "glaeda-gui-std-xcode-26.6": 10, "glaeda-ios-sim": 36})
@@ -5107,6 +5122,9 @@ class SharedRunnerStateTests(unittest.TestCase):
                     run = step.get("run")
                     if not isinstance(run, str):
                         continue
+                    # A `files=(...)` list only copies a picker's source (nightly.yml's "Read the preflight
+                    # without a git fetch" archives it from the host's mirror); it runs nothing.
+                    run = re.sub(r"(?m)^\s*files=\(.*\)\s*$", "", run)
                     # The compile report's `gap` subcommand only reads git;
                     # the default invocation is the runner picker.
                     hits = [script for script in scripts if f"scripts/ci/{script}" in with_moved_step_scripts(run) and not (

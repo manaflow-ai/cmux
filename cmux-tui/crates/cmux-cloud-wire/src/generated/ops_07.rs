@@ -4,6 +4,55 @@
 #[allow(unused_imports)]
 use super::*;
 
+wire_errors! {
+    /// The error codes group.get declares.
+    GroupGetError {
+        AuthForbidden = "auth.forbidden",
+        AuthUnauthenticated = "auth.unauthenticated",
+        SelectorNotFound = "selector.not_found",
+    }
+}
+
+wire_op! {
+    /// The cloud groups you are a member of, in id order. Archived groups only with include_archived.
+    GroupListOp {
+        name: "group.list",
+        class: Read,
+        idempotency: Forbidden,
+        owner: "cloud:TeamDO",
+        risk: "read",
+        principals: [Session, Install],
+        params: GroupListParams,
+        result: GroupListResult,
+        error: GroupListError,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct GroupListParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub include_archived: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct GroupListResult {
+    pub team: String,
+    pub groups: Vec<CloudGroup>,
+    pub next_cursor: Option<String>,
+}
+
+wire_errors! {
+    /// The error codes group.list declares.
+    GroupListError {
+        AuthForbidden = "auth.forbidden",
+        AuthUnauthenticated = "auth.unauthenticated",
+    }
+}
+
 wire_op! {
     /// A cloud group's members and their roles (any member of the group reads it).
     GroupMembersListOp {
@@ -852,49 +901,4 @@ pub struct InstallRegisterParams {
     pub op_classes: Option<Vec<OpClass>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bound_team: Option<TeamId>,
-}
-
-wire_errors! {
-    /// The error codes install.register declares.
-    InstallRegisterError {
-        AuthForbidden = "auth.forbidden",
-        AuthUnauthenticated = "auth.unauthenticated",
-        IdempotencyConflict = "idempotency.conflict",
-        InstallKindReserved = "install.kind_reserved",
-        RevisionConflict = "revision.conflict",
-        ValidationInvalid = "validation.invalid",
-    }
-}
-
-wire_op! {
-    /// Rename an install. An install may rename only itself; the user's session may rename any of its installs.
-    InstallRenameOp {
-        name: "install.rename",
-        class: Mutation,
-        idempotency: Required,
-        owner: "cloud:UserDO",
-        risk: "mutate-own",
-        principals: [Session, Install],
-        params: InstallRenameParams,
-        result: Install,
-        error: InstallRenameError,
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct InstallRenameParams {
-    pub install: InstallId,
-    pub name: String,
-}
-
-wire_errors! {
-    /// The error codes install.rename declares.
-    InstallRenameError {
-        AuthForbidden = "auth.forbidden",
-        AuthUnauthenticated = "auth.unauthenticated",
-        IdempotencyConflict = "idempotency.conflict",
-        RevisionConflict = "revision.conflict",
-        SelectorNotFound = "selector.not_found",
-        ValidationInvalid = "validation.invalid",
-    }
 }

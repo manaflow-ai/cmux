@@ -210,13 +210,13 @@ import Testing
     }
 
     /// The setup's one write carries the Mac's order and pins (`list-personal`,
-    /// `sidebar_layout.get`): the first list is the settled one, read once.
+    /// `sidebar_layout.get`, `sidebar.get`): the first list is the settled one, read once.
     @Test(.timeLimit(.minutes(1))) func setupBatchCarriesArrangement() async throws {
         let channel = ReplayDaemonChannel()
         defer { channel.finish() }
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
         let prepared = await WorkspaceSync.prepare(channel, deviceID: "test", deviceName: "iPhone")
-        #expect(await prepared.replies.value.count == WorkspaceSync.setupCount + 2)
+        #expect(await prepared.replies.value.count == WorkspaceSync.setupCount + 3)
         #expect(channel.listPersonalRequests == 1)
         #expect(channel.sidebarLayoutRequests == 1)
         await sync.bind(prepared, macID: "mac")
