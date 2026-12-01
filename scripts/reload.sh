@@ -1921,16 +1921,28 @@ if reload_skips_app_module_emission "$(selected_xcode_version)"; then
   # rebuild ~13 s faster on a 12-core runner. lldb's po/expr in app frames need
   # the module: set CMUX_RELOAD_APP_EMIT_MODULE=1 to emit it again. Xcode 26.2
   # and 26.3 emit it without being asked; see reload_skips_app_module_emission.
+  # The cmux target is now a stub (App/main.swift); the app's code is the
+  # CmuxNextApp package target (Packages/macOS/CmuxNext), which only
+  # CmuxNextAppTests imports and which the stub calls through @_silgen_name, not
+  # an import. Its separate emit-module job type-checked all of its 150k lines on
+  # every edit: a one-line AppDelegate.swift edit cost 74-78 s of compile in
+  # scripts/measure/dev-loop-ceiling.sh against a 1.85 s floor. It gets the same
+  # three settings.
   # shellcheck disable=SC2016 # Xcode expands $(TARGET_NAME), not the shell
   XCODEBUILD_ARGS+=(
     'SWIFT_USE_INTEGRATED_DRIVER=$(CMUX_RELOAD_INTEGRATED_DRIVER_$(TARGET_NAME):default=YES)'
     CMUX_RELOAD_INTEGRATED_DRIVER_cmux=NO
+    CMUX_RELOAD_INTEGRATED_DRIVER_CmuxNextApp=NO
     'SWIFT_INSTALL_MODULE=$(CMUX_RELOAD_INSTALL_MODULE_$(TARGET_NAME):default=YES)'
     CMUX_RELOAD_INSTALL_MODULE_cmux=NO
+    CMUX_RELOAD_INSTALL_MODULE_CmuxNextApp=NO
   )
   # shellcheck disable=SC2016
   SWIFT_OTHER_FLAGS+=' $(CMUX_RELOAD_SWIFT_FLAGS_$(TARGET_NAME))'
-  XCODEBUILD_ARGS+=(CMUX_RELOAD_SWIFT_FLAGS_cmux=-no-emit-module-separately)
+  XCODEBUILD_ARGS+=(
+    CMUX_RELOAD_SWIFT_FLAGS_cmux=-no-emit-module-separately
+    CMUX_RELOAD_SWIFT_FLAGS_CmuxNextApp=-no-emit-module-separately
+  )
 fi
 if [[ "$SWIFT_OTHER_FLAGS" != '$(inherited)' ]]; then
   XCODEBUILD_ARGS+=("OTHER_SWIFT_FLAGS=$SWIFT_OTHER_FLAGS")
