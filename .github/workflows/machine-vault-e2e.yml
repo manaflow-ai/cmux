@@ -5,16 +5,16 @@ name: Development E2E dispatcher
 # the run: put a nonce in the dogfood account's vault with `cmux machine vault set`, run the one command
 # `cmux machine add --vault --yes USER@localhost` (the join token rides ssh's stdin, the served join.sh
 # installs acpmux, Claude Code and Codex and pulls the vault into the user's login keychain), check
-# `acpmux machine vault status` as that user, then sign Claude Code in with the team's subscription and
-# have a session started through acpmux print the nonce from its env and reply. The model is the shared
-# model stub (tests/fixtures/model-stub) on the runner's loopback by default, with a made-up login the
-# stub checks arrived; `model: real` signs Claude Code in with the team's subscription instead, and is
-# the slow-schedule canary's run (real-login-canaries.yml on main dispatches it).
+# `acpmux machine vault status` as that user, then sign Claude Code in with a made-up login and
+# have a session started through acpmux print the nonce from its env and reply. The model is always the
+# shared model stub (tests/fixtures/model-stub) on the runner's loopback, with a made-up login the stub
+# checks arrived (its cred_sha256 per request); no run calls a real model (Leo, 11-30: "id rather we just
+# remove all the true calls to models").
 # The evidence (no secret; the nonce and the reply text are fine) is the run summary and the only
 # artifact.
 #
-# Secrets: the dev stack pair (CMUX_DOGFOOD_STACK_EMAIL and _PASSWORD) and, with `model: real` only,
-# the team's Claude subscription login (CLAUDE_CODE_OAUTH_TOKEN) reach the one run step, through env only.
+# Secrets: the dev stack pair (CMUX_DOGFOOD_STACK_EMAIL and _PASSWORD) reach the one run step, through
+# env only; no model login does.
 # scripts/cmux-next/machine-vault-e2e.ts masks each value the moment it exists, gives the CLI the cmux
 # token in one 0600 file under the runner's private temp (removed in its `finally`), passes vault
 # values on stdin, and revokes the machine, removes the vault entries it set and revokes its install in
@@ -40,13 +40,6 @@ on:
         required: false
         default: feat-cmux-next
         type: string
-      model:
-        description: stub (the shared model stub, no login) or real (the team's Claude subscription; the canary)
-        required: false
-        default: stub
-        type: choice
-        options: [stub, real]
-
       calls:
         description: Model calls per PHASE=more round (each round syncs once)
         required: false
@@ -85,6 +78,11 @@ on:
         options:
           - build
           - channel
+      build_space:
+        description: "machine-join: a tagged dev build's hub data space (dev:<slug>) for the join, the daemon, its share host and the viewers, so a dev build's viewer (screen-share-remote-commands-timing.yml's tagged app) finds the machine; empty: the default space"
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -111,7 +109,7 @@ jobs:
     # pools) and never a runner variable that could name one. The AWS Macs have no GitHub runners
     # except the trusted promote runner, which this job must not take. A literal label, since the macos_26 pool
     # can name an owned mini, where its sudo calls fail (tests/test_ci_owned_mac_jobs_no_sudo.py).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'cmux-mac' }} # ephemeral-required: adds a macOS user as root
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'macos-26' }} # ephemeral-required: adds a macOS user as root
     timeout-minutes: 60
     env:
       HUB_ORIGIN: https://cmux-platform-development.debussy.workers.dev
@@ -317,7 +315,6 @@ jobs:
       # The model stub: loopback only, this checkout's script; the run step reads its log.
       - name: Start the model stub
         id: stub
-        if: inputs.model != 'real'
         run: |
           set -euo pipefail
           dir="$RUNNER_TEMP/model-stub"
@@ -343,7 +340,6 @@ jobs:
         env:
           CMUX_UITEST_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
           CMUX_UITEST_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.model == 'real' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
           MODEL_STUB_URL: ${{ steps.stub.outputs.url }}
           MODEL_STUB_LOG: ${{ steps.stub.outputs.log }}
           VAULT_USER: ${{ steps.user.outputs.user }}
@@ -539,8 +535,13 @@ jobs:
           ACPMUX_REF_INPUT: ${{ inputs.acpmux_ref }}
           SHARE: ${{ inputs.share }}
           SHARE_INSTALL: ${{ inputs.share_install }}
+          BUILD_SPACE_INPUT: ${{ inputs.build_space }}
         run: |
           set -euo pipefail
+          if [ -n "$BUILD_SPACE_INPUT" ] && ! printf '%s' "$BUILD_SPACE_INPUT" | grep -Eq '^dev:[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$'; then
+            echo "::error::build_space must be dev:<slug>"
+            exit 1
+          fi
           if [ "$SHARE_INSTALL" = channel ] && [ "$SHARE" != true ]; then
             echo "::error::share_install: channel goes with share: true"
             exit 1
@@ -868,6 +869,7 @@ jobs:
           VIEWER_HOME: ${{ steps.share.outputs.viewer_home }}
           SHARE_INSTALL: ${{ inputs.share_install }}
           RD_SHA256: ${{ steps.share.outputs.rd_sha256 }}
+          BUILD_SPACE: ${{ inputs.build_space }}
         # exec: bun is the step's process, so a cancel's SIGINT reaches it and it revokes at once.
         run: |
           bench=()
@@ -875,6 +877,8 @@ jobs:
             deps | deps-slow) bench=(--bench "$JOIN_BASE/bin/deps-bench.sh") ;;
             remote-commands-hold) bench=(--bench "$JOIN_BASE/bin/remote-commands-timing-hold.sh") ;;
           esac
+          space=()
+          if [ -n "$BUILD_SPACE" ]; then space=(--build-space "$BUILD_SPACE"); fi
           share=()
           if [ "$SHARE" = true ]; then
             share=(--share-cmux-rd "$JOIN_BASE/bin/cmux-rd" --viewer-user "$VIEWER_USER" --viewer-home "$VIEWER_HOME" --device-hub "$DEVICE_HUB")
@@ -884,7 +888,7 @@ jobs:
           fi
           exec bun scripts/cmux-next/machine-join-e2e.ts --origin "$HUB_ORIGIN" --acpmux "$JOIN_BASE/bin/acpmux" \
             --user "$JOIN_USER" --home "$JOIN_HOME" --name "$JOIN_NAME" \
-            --evidence "$RUNNER_TEMP/machine-join-e2e/evidence.json" --run "$GITHUB_RUN_ID" --sha "$GITHUB_SHA" "${bench[@]}" "${share[@]}"
+            --evidence "$RUNNER_TEMP/machine-join-e2e/evidence.json" --run "$GITHUB_RUN_ID" --sha "$GITHUB_SHA" "${bench[@]}" "${share[@]}" "${space[@]}"
 
       # Fails on a token or credential prefix, a JWT or an auth header in the evidence (nothing is then
       # uploaded or summarized), on missing evidence, and on a joined machine not shown revoked.

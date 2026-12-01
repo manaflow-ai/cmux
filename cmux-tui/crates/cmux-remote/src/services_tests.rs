@@ -1035,6 +1035,7 @@ async fn predeclared_process_stream_never_silently_loses_immediate_large_output(
                     }
                     ProcessEvent::Exit { .. } => break,
                     ProcessEvent::Stderr { .. } => {}
+                    ProcessEvent::Unknown => panic!("unexpected process event from a newer server"),
                 }
             }
             assert!(
@@ -1145,6 +1146,7 @@ async fn reserved_process_stream_delivers_every_byte_to_a_slow_reader() {
                 panic!("replay gap after {} bytes ({requested_after}, {range:?})", output.len())
             }
             ProcessEvent::Exit { code, .. } => break code,
+            ProcessEvent::Unknown => panic!("unexpected process event from a newer server"),
         }
     };
     let expected: String = (0..LINES).map(|i| format!("line{i:06} {PAD}\n")).collect();
@@ -1238,6 +1240,7 @@ async fn reserved_process_stream_keeps_mixed_stdout_and_stderr_for_a_slow_reader
                 panic!("replay gap after {stdout}+{stderr} bytes ({requested_after}, {range:?})")
             }
             ProcessEvent::Exit { code, .. } => break code,
+            ProcessEvent::Unknown => panic!("unexpected process event from a newer server"),
         }
     };
     assert_eq!((stdout, stderr), (STDOUT, STDERR));
@@ -1324,6 +1327,7 @@ async fn reserved_process_stream_with_a_small_budget_drains_stderr_only_output()
                 panic!("replay gap after {stderr} bytes ({requested_after}, {range:?})")
             }
             ProcessEvent::Exit { code, .. } => break code,
+            ProcessEvent::Unknown => panic!("unexpected process event from a newer server"),
         }
     };
     assert_eq!(stderr, STDERR);

@@ -1,8 +1,10 @@
 import AppKit
+import CmuxNextCompat
 public import CmuxNextControl
 import CmuxNextDevices
 import CmuxNextRemoteView
 import Foundation
+import QuartzCore
 import CmuxNextSettings
 
 /// `mac_screen.state` (every build; `cmux app mac-screens [--tab TAB]`): one row per Mac Screen
@@ -34,6 +36,9 @@ import CmuxNextSettings
 ///   stored permission approved the last request with no one on the host acting, `requested` when the host
 ///   was asked; null before an answer or from an older hub), `transport` (the stream's carrier).
 /// And `hub` (``hubStateRow``): this Mac's device hub, whether it runs, is registered and shares.
+/// And `pending`: null when the main actor read this answer now; `main_actor` when it did not answer within
+/// ``MacScreenPages/stateAnswerBound`` and the answer is the last one it gave (`cached_age_ms`, null with
+/// none yet: then `tabs` is empty and `hub` null), so the socket answers while the main thread is busy.
 /// No credential, no device address, no pixel of the screen. Nothing here connects, disconnects or
 /// sends input: those stay the person's clicks in the pane (and `debug.mac_screen` in DEV builds).
 extension MacScreenPages {
@@ -55,7 +60,17 @@ extension MacScreenPages {
         router?.register([
             .async(Self.releaseMethods[0]) { [weak self] call in
                 guard let self else { return .null }
-                return await stateAnswer(call.params)
+                // The main actor reads the tabs; a busy main thread (a long frame, Chromium's start, whose time
+                // the request deadline does not count) left the CLI with no answer at all (its 5 s read). The
+                // answer comes within its own bound: the main actor's, else its last one, saying so.
+                let cache = stateCache
+                let fresh = await Self.answerWithin(Self.stateAnswerBound) { [weak self] in
+                    guard let self else { return nil }
+                    let answer = await stateAnswer([:])
+                    cache.store(answer)
+                    return answer
+                }
+                return Self.stateReply(fresh.map { ($0, nil) } ?? cache.cached(), tab: call.params["tab"]?.stringValue, fresh: fresh != nil)
             },
             .async(Self.releaseMethods[1]) { [weak self] call in
                 guard let self else { return .null }
@@ -76,6 +91,43 @@ extension MacScreenPages {
                 return .object(row)
             }
         return ["tabs": .array(rows), "hub": hubStateRow]
+    }
+
+    /// How long `mac_screen.state` waits for the main actor before it answers from its last answer: under the
+    /// control plane's 2 s deadline and the CLI's 5 s read.
+    nonisolated static let stateAnswerBound: Duration = .milliseconds(1500)
+
+    /// `answer` (the full answer, every tab) as a reply: only the row for `tab` (its key or store tab id) when
+    /// named, and `pending`: null when `fresh`, else `main_actor` with the cached answer's age.
+    nonisolated static func stateReply(_ answer: (answer: JSONValue, ageMs: Double?), tab: String?, fresh: Bool) -> JSONValue {
+        var object = answer.answer.objectValue ?? ["tabs": .array([]), "hub": .null]
+        if let tab, let rows = object["tabs"]?.arrayValue {
+            object["tabs"] = .array(rows.filter { row in
+                row.objectValue?["tab"]?.stringValue == tab || row.objectValue?["store_tab"]?.stringValue == tab
+            })
+        }
+        object["pending"] = fresh ? .null : "main_actor"
+        if !fresh { object["cached_age_ms"] = answer.ageMs.map(JSONValue.number) ?? .null }
+        return .object(object)
+    }
+
+    /// `read`'s value when it comes within `bound`, else nil at once; `read` runs on and its value is dropped
+    /// (a task group would wait for it: a main-actor hop cannot be cancelled).
+    nonisolated static func answerWithin(_ bound: Duration, _ read: @escaping @Sendable () async -> JSONValue?) async -> JSONValue? {
+        let first = FirstAnswer()
+        return await withCheckedContinuation { continuation in
+            first.begin(continuation)
+            let timer = Task {
+                // wakeup-allow: one-shot answer bound, cancelled when the main actor answers
+                do { try await Task.sleep(for: bound) } catch { return }
+                first.finish(nil)
+            }
+            Task {
+                let value = await read()
+                first.finish(value)
+                timer.cancel()
+            }
+        }
     }
 
     /// `mac_screen.replay` (every build): plays the movie at `path` (an MP4 the toolbar's Record wrote, or any
@@ -256,8 +308,31 @@ extension MacScreenPages {
         }
         let main = NSScreen.screens.first { screenID($0) == CGMainDisplayID() }
         let onMain = main.map { screenID(window.screen) == CGMainDisplayID() && $0.frame.contains(window.frame) } ?? false
+        // The rest says why a window on the main display can still get no presented time from macOS (every
+        // drawable's handler reports 0): ordered out, covered, on another Space, see-through, app not active.
         return ["window_pid": .number(Double(ProcessInfo.processInfo.processIdentifier)),
-                "window_id": .number(Double(window.windowNumber)), "window_on_primary_display": .bool(onMain)]
+                "window_id": .number(Double(window.windowNumber)), "window_on_primary_display": .bool(onMain),
+                "window_frame_points": .string(NSStringFromRect(window.frame)),
+                "primary_screen_frame_points": main.map { .string(NSStringFromRect($0.frame)) } ?? .null,
+                "window_visible": .bool(window.isVisible),
+                "window_occluded": .bool(!window.occlusionState.contains(.visible)),
+                "window_on_active_space": .bool(window.isOnActiveSpace),
+                "window_miniaturized": .bool(window.isMiniaturized),
+                "window_alpha": .number(Double(window.alphaValue)),
+                "window_level": .number(Double(window.level.rawValue)),
+                "app_active": .bool(NSApp.isActive),
+                "metal_layers": .array(metalLayers(in: window.contentView?.layer).map { (layer: CAMetalLayer) -> JSONValue in
+                    .object(["display_sync": .bool(layer.displaySyncEnabled), "hidden": .bool(layer.isHidden),
+                             "opacity": .number(Double(layer.opacity)),
+                             "drawable_size": .string(NSStringFromSize(layer.drawableSize))])
+                })]
+    }
+
+    /// Every `CAMetalLayer` under `layer`: whether each one is composited (display sync on, not hidden, opaque enough).
+    private static func metalLayers(in layer: CALayer?) -> [CAMetalLayer] {
+        guard let layer else { return [] }
+        let own = (layer as? CAMetalLayer).map { [$0] } ?? []
+        return own + (layer.sublayers ?? []).flatMap { metalLayers(in: $0) }
     }
 
     private static func screenID(_ screen: NSScreen?) -> CGDirectDisplayID? {
@@ -368,5 +443,35 @@ extension MacScreenPages {
         case .failed: "failed"
         case .ended: "ended"
         }
+    }
+}
+
+/// `mac_screen.state`'s last full answer and when the main actor gave it (``MacScreenPages/answerWithin(_:_:)``).
+nonisolated final class MacScreenStateCache: Sendable {
+    private nonisolated struct Entry: Sendable { var answer: JSONValue; var at: ContinuousClock.Instant }
+    private let entry = Mutex<Entry?>(nil)
+
+    func store(_ answer: JSONValue) { entry.withLock { $0 = Entry(answer: answer, at: .now) } }
+
+    /// The last answer and its age in ms; with none yet, no tabs and no hub row.
+    func cached() -> (answer: JSONValue, ageMs: Double?) {
+        guard let entry = entry.withLock({ $0 }) else { return (["tabs": .array([]), "hub": .null], nil) }
+        let age = ContinuousClock.now - entry.at
+        return (entry.answer, (Double(age.components.seconds) * 1000 + Double(age.components.attoseconds) / 1e15).rounded())
+    }
+}
+
+/// The first of {an answer, the bound} resumes the waiter; the other is dropped.
+private nonisolated final class FirstAnswer: Sendable {
+    private let state = Mutex<CheckedContinuation<JSONValue?, Never>?>(nil)
+
+    func begin(_ continuation: CheckedContinuation<JSONValue?, Never>) { state.withLock { $0 = continuation } }
+
+    func finish(_ value: JSONValue?) {
+        let continuation = state.withLock { state -> CheckedContinuation<JSONValue?, Never>? in
+            defer { state = nil }
+            return state
+        }
+        continuation?.resume(returning: value)
     }
 }

@@ -539,6 +539,17 @@ pub(super) fn phases_line_on(
     )
 }
 
+/// The local mux payload byte counts for one `carrier serve` socket connection.
+/// These are measured at the Unix-socket boundary, after the caller's
+/// `cmux.protocol/2` framing has been assembled and before the carrier's
+/// encrypted transport framing.  They intentionally do not include relay,
+/// Noise, TLS, WebSocket or IP overhead.
+pub(super) fn bytes_line(machine: &str, sent: u64, received: u64) -> String {
+    format!(
+        "carrier.bytes machine={machine} phase=stream sent_bytes={sent} received_bytes={received}\n"
+    )
+}
+
 /// `line` (a phases line, newline-ended) with ` ticket_split=<name:ms,...>` last when the
 /// platform split the ticket, so readers that take the earlier fields by key read it as before.
 pub(super) fn with_ticket_split(mut line: String, split: Option<&str>) -> String {

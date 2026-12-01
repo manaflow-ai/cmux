@@ -118,6 +118,14 @@ enum Op {
         token: Option<Zeroizing<String>>,
     },
     UseGithubLogin {},
+    /// The lifecycle's carry, forget or nothing (`github_login_carry`).
+    SyncGithubLogin {
+        setting: super::github_login_sync::Setting,
+        #[serde(default)]
+        pinned_login: Option<String>,
+        #[serde(default)]
+        shared: bool,
+    },
 }
 
 /// The host `use-github-login` writes.
@@ -140,13 +148,73 @@ pub(super) fn gh_output(args: &[&str]) -> Result<(bool, Zeroizing<String>), GhFa
     gh_output_as(args, None)
 }
 
+/// Resolve the `gh` binary: `CMUX_GH` when set, else `gh` on `PATH`, else standard
+/// install locations that macOS `.app` bundles launched from Finder/Dock lack on `PATH`.
+pub(super) fn resolve_gh() -> std::ffi::OsString {
+    resolve_gh_with(
+        std::env::var_os("CMUX_GH"),
+        std::env::var_os("PATH"),
+        std::env::var_os("HOME"),
+        is_executable_file,
+    )
+}
+
+fn is_executable_file(path: &std::path::Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::metadata(path)
+            .is_ok_and(|meta| meta.is_file() && (meta.permissions().mode() & 0o111 != 0))
+    }
+    #[cfg(not(unix))]
+    {
+        path.is_file()
+    }
+}
+
+pub(super) fn resolve_gh_with(
+    override_gh: Option<std::ffi::OsString>,
+    path_env: Option<std::ffi::OsString>,
+    home: Option<std::ffi::OsString>,
+    exists: impl Fn(&std::path::Path) -> bool,
+) -> std::ffi::OsString {
+    if let Some(gh) = override_gh.filter(|v| !v.is_empty()) {
+        return gh;
+    }
+    if let Some(path_env) = path_env {
+        for dir in std::env::split_paths(&path_env) {
+            if dir.as_os_str().is_empty() {
+                continue;
+            }
+            let candidate = dir.join("gh");
+            if exists(&candidate) {
+                return candidate.into_os_string();
+            }
+        }
+    }
+    let mut fallbacks = vec![
+        std::path::PathBuf::from("/opt/homebrew/bin/gh"),
+        std::path::PathBuf::from("/usr/local/bin/gh"),
+    ];
+    if let Some(home) = home.filter(|h| !h.is_empty()) {
+        fallbacks.push(std::path::PathBuf::from(home).join(".local/bin/gh"));
+    }
+    fallbacks.push(std::path::PathBuf::from("/usr/bin/gh"));
+    for candidate in fallbacks {
+        if exists(&candidate) {
+            return candidate.into_os_string();
+        }
+    }
+    std::ffi::OsString::from("gh")
+}
+
 /// [`gh_output`], with `token` as gh's only credential when given (so a check
 /// reads the very token it was handed, not gh's active account's).
 pub(super) fn gh_output_as(
     args: &[&str],
     token: Option<&str>,
 ) -> Result<(bool, Zeroizing<String>), GhFailed> {
-    let gh = std::env::var_os("CMUX_GH").filter(|v| !v.is_empty()).unwrap_or_else(|| "gh".into());
+    let gh = resolve_gh();
     let mut child = cmux_process::Command::new(gh)
         .args(args)
         .env_remove("GH_TOKEN")
@@ -297,7 +365,44 @@ fn ready(
             let (token, login) = own_login().ok_or_else(|| failure("no_gh_login", None, false))?;
             Ok(Ready::GitHost { host: GITHUB_HOST.to_owned(), token: Some(token), login })
         }
+        // Resolved in `run` with the machine id (`github_login_carry`).
+        Op::SyncGithubLogin { .. } => Err(failure("bad_request", None, false)),
     }
+}
+
+/// What `sync-github-login` records once the machine answers.
+struct Sync {
+    step: super::github_login_sync::Step,
+    carried: Option<super::github_login_sync::Record>,
+}
+
+/// `op` ready to seal for `machine`, with the lifecycle's step for
+/// `sync-github-login`, or the line to print with no dial.
+fn ready_for(machine: &str, op: Op) -> Result<(Ready, Option<Sync>), Value> {
+    let Op::SyncGithubLogin { setting, pinned_login, shared } = op else {
+        return ready(op, own_github_login).map(|ready| (ready, None));
+    };
+    let prepared = super::github_login_carry::prepare_here(machine, setting, pinned_login, shared)?;
+    let ready = Ready::GitHost {
+        host: GITHUB_HOST.to_owned(),
+        token: prepared.token,
+        login: prepared.login,
+    };
+    Ok((ready, Some(Sync { step: prepared.step, carried: prepared.carried })))
+}
+
+/// `op` and its step once the dial named the person's role on the machine
+/// ([`super::github_login_carry::for_role`]): on a teammate's machine a
+/// `sync-github-login` carry turns into a forget. Every other op is kept.
+fn for_role(op: Ready, sync: Option<Sync>, vmk: Option<contract::Vmk>) -> (Ready, Option<Sync>) {
+    let Some(Sync { step, carried }) = sync else { return (op, None) };
+    let Ready::GitHost { host, token, login } = op else {
+        return (op, Some(Sync { step, carried }));
+    };
+    let prepared = super::github_login_carry::Prepared { step, token, login, carried };
+    let prepared = super::github_login_carry::for_role(prepared, vmk);
+    let op = Ready::GitHost { host, token: prepared.token, login: prepared.login };
+    (op, Some(Sync { step: prepared.step, carried: prepared.carried }))
 }
 
 /// Seal `op` to `daemon_key` for `machine`.
@@ -349,8 +454,8 @@ pub(super) fn run(args: &[String]) -> i32 {
         Ok(request) => request,
         Err(line) => return print(&line),
     };
-    let op = match ready(request.op, own_github_login) {
-        Ok(op) => op,
+    let (op, sync) = match ready_for(&args.machine, request.op) {
+        Ok(ready) => ready,
         Err(line) => return print(&line),
     };
     let dial_failed = |failure: &Failure| {
@@ -380,6 +485,7 @@ pub(super) fn run(args: &[String]) -> i32 {
         return print(&failure("transport", None, true));
     };
     let machine = args.machine.clone();
+    let sync_machine = args.machine.clone();
     let line = runtime.block_on(async move {
         let plan = client::DialPlan {
             machine: machine.clone(),
@@ -402,13 +508,23 @@ pub(super) fn run(args: &[String]) -> i32 {
         let dialed = match client::dial(&plan).await {
             Ok(dialed) => dialed,
             Err(failure) => {
-                return self::failure(failure.step.error_code(), None, failure.retryable);
+                return (self::failure(failure.step.error_code(), None, failure.retryable), sync);
             }
         };
+        // A teammate's machine (the grant's `vmk`): never this person's login.
+        let (op, sync) = for_role(op, sync, dialed.vmk);
         // The exchange and the shutdown stay inside the same deadline.
-        exchange(dialed, &machine, op, plan.deadline).await
+        (exchange(dialed, &machine, op, plan.deadline).await, sync)
     });
     runtime.shutdown_timeout(super::STDIO_SHUTDOWN_TIMEOUT);
+    let (line, sync) = line;
+    let line = match sync {
+        Some(Sync { step, carried }) => {
+            let dir = super::github_login_carry::records_dir();
+            super::github_login_carry::finish(dir.as_deref(), &sync_machine, &step, carried, line)
+        }
+        None => line,
+    };
     print(&line)
 }
 
