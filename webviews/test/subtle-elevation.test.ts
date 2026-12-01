@@ -160,11 +160,7 @@ const tokenValue = (block: string, token: string) => block.match(new RegExp(`${t
 const softerThanStepOne = (value: string) => {
   const step = tokenValue(rootBlocks(desktop, /^:root$/).join(";"), "--elevation-1")!;
   const parts = layers(value);
-  return (
-    parts.length === 1 &&
-    lengths(parts[0]).join() === lengths(step).join() &&
-    alpha(parts[0]) <= alpha(step)
-  );
+  return parts.length === 1 && lengths(parts[0]).join() === lengths(step).join() && alpha(parts[0]) <= alpha(step);
 };
 
 describe("one subtle elevation scale", () => {
@@ -227,14 +223,16 @@ describe("one subtle elevation scale", () => {
   });
 
   test("every drop shadow a surface casts resolves to the scale", () => {
-    const loose = declarations.filter(({ file, selector }) => !isArm(file, selector)).flatMap((declaration) =>
-      blurredDrops(declaration.value)
-        .filter((layer) => {
-          const [, , blur] = lengths(layer);
-          return blur > MAX_BLUR || !(alpha(layer) <= MAX_ALPHA);
-        })
-        .map((layer) => `${declaration.file} ${declaration.selector}: ${layer}`),
-    );
+    const loose = declarations
+      .filter(({ file, selector }) => !isArm(file, selector))
+      .flatMap((declaration) =>
+        blurredDrops(declaration.value)
+          .filter((layer) => {
+            const [, , blur] = lengths(layer);
+            return blur > MAX_BLUR || !(alpha(layer) <= MAX_ALPHA);
+          })
+          .map((layer) => `${declaration.file} ${declaration.selector}: ${layer}`),
+      );
     expect(loose).toEqual([]);
   });
 
