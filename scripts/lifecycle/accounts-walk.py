@@ -126,9 +126,9 @@ class Walk:
     def settings(self) -> list:
         t0 = time.monotonic()
         try:
-            # NEXT's Settings is one page with routes; the profile menu's Accounts… row lands on this one.
+            # openSettings takes a section id (AccountTunables.section: "accounts"), the profile menu's Accounts… row.
             answer = lkr.rpc(self.args.control_socket, "action.run",
-                             {"action": "openSettings", "args": {"route": "#/settings/accounts"}}, timeout=20)
+                             {"action": "openSettings", "args": {"section": "accounts"}}, timeout=20)
         except Exception as error:  # noqa: BLE001
             answer = {"error": str(error)}
         page = poll(lambda: (lambda s: s if cmr.has_text(s, "Accounts") or cmr.has_text(s, "Sign In to cmux")
