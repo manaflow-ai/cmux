@@ -69,7 +69,7 @@ pub use reaction_wake::{JudgeAsk, ReactionJudge};
 pub use replies::{REACTIONS, reaction, tapback};
 pub use steer::STEER_DEADLINE;
 pub use transcript::{TRANSCRIPT_DEFAULT, TRANSCRIPT_MAX};
-pub use turns::stuck_notice;
+pub use turns::{stuck_notice, stuck_notice_for};
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
@@ -667,7 +667,7 @@ impl std::fmt::Debug for Engine {
 pub struct Settings {
     /// The constant working directory of every turn session.
     pub session_dir: PathBuf,
-    /// `MUX_HARNESS` (default claude, or a configured claude-cr).
+    /// `MUX_HARNESS` (default claude).
     pub harness: String,
     /// `MUX_POLICY` (default approve-all).
     pub policy: String,
@@ -1095,6 +1095,8 @@ pub struct Brain {
     settle_status: Option<Arc<crate::settle_status::SettleStatus>>,
     /// A Chief that is not the default: a compactor fault is also its message.
     compactor_messages: bool,
+    /// The harness the compactor runs on (`None` for the direct Messages API route).
+    compactor_harness: Option<String>,
     /// The compactor fault shown now came from a stuck line
     /// (`compactor_stuck`).
     stuck_fault: bool,
@@ -1394,6 +1396,7 @@ impl Brain {
             settle_clock: None,
             settle_status: None,
             compactor_messages: false,
+            compactor_harness: None,
             stuck_fault: false,
             probe_fault: false,
             turn_clock: None,
@@ -1507,6 +1510,12 @@ impl Brain {
     /// home the app does not watch for `state/compactor.json`).
     pub fn with_compactor_messages(mut self, on: bool) -> Brain {
         self.compactor_messages = on;
+        self
+    }
+
+    /// The acpmux harness the compactor runs on (`None` for the direct API route).
+    pub fn with_compactor_harness(mut self, harness: Option<String>) -> Brain {
+        self.compactor_harness = harness;
         self
     }
 
@@ -2150,7 +2159,27 @@ impl Brain {
     /// cx-oqnw3: a compactor fault is a system notice (the app reads
     /// `state/compactor.json`), never a Chief message; a good probe removes
     /// it, and retracts a notice an older build posted as a message (cx-1hpt).
+    ///
+    /// A compactor that cannot run because the turns' own agent is not installed is no fault: the
+    /// Set Up card already says that agent is missing, with its Install button. First-run findings:
+    /// a clean Mac's Chief conversation showed "Chief memory summaries are paused. The Chief still
+    /// answers." under the card from the first launch on. A compactor whose other agent is missing
+    /// (a Codex Chief that compacts on Claude Code) still posts its notice.
     fn compactor_status(&mut self, status: Result<(), String>) {
+        let status = match status {
+            Err(text)
+                if crate::harness_gate::turn_agent_missing(&text, self.turn_harness())
+                    || crate::harness_gate::turn_agent_signed_out(
+                        &text,
+                        self.turn_harness(),
+                        self.compactor_harness(),
+                    ) =>
+            {
+                (self.log)(&text);
+                Ok(())
+            }
+            status => status,
+        };
         self.stuck_fault = false;
         self.probe_fault = status.is_err();
         if let Some(settle) = &self.settle_status {
@@ -2160,6 +2189,18 @@ impl Brain {
             Err(text) => self.post_compactor_notice(COMPACTOR_NOTICE, text),
             Ok(()) => self.retract_compactor_notice(),
         }
+    }
+
+    /// The harness the Chief's turns run on: the last turn's, else the configured one.
+    pub(super) fn turn_harness(&self) -> &str {
+        self.turn_engine
+            .as_ref()
+            .map_or(self.settings.harness.as_str(), |e| e.harness.as_str())
+    }
+
+    /// The harness the compactor runs on (`None` for the direct API route).
+    pub(super) fn compactor_harness(&self) -> Option<&str> {
+        self.compactor_harness.as_deref()
     }
 
     /// A stuck line's notice (`Input::CompactorStuck`): posted like the
