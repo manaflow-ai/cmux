@@ -48,9 +48,8 @@ fn each_cause_names_itself_and_never_the_user() {
         cut_cause::api_error(""),
         cut_cause::stalled(180_000),
         cut_cause::remote_floor("Web turn over its budget"),
-        crate::hub::urgent_steer::step_cause(),
     ] {
-        let note = crate::claude_stdio::cut_note(&cause);
+        let note = cut_cause::note(&cause);
         assert!(note.contains(&cause), "{note}");
         assert!(note.contains("not from the person"), "{note}");
         assert!(note.contains("no one asked you to stop or to wait"), "{note}");

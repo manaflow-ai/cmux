@@ -741,10 +741,6 @@ impl Translator {
                             why.unwrap_or("Claude Code did not move its work to the background");
                         Message::err(id, RpcError::internal(why))
                     });
-                } else if let Some(uuid) = rid.strip_prefix("renote-") {
-                    // A waiting line dropped to be written again with what stops the step
-                    // (`step_cause.rs`).
-                    out.extend(self.renoted(uuid, ok, &inner).await);
                 } else if let Some(uuid) = rid.strip_prefix("rebatch-") {
                     // A line dropped to be written again with more messages (`steer_batch.rs`).
                     out.extend(self.rebatched(uuid, ok, &inner).await);

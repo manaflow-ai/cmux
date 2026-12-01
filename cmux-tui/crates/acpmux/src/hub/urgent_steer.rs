@@ -24,16 +24,6 @@ const MAX_STEPS: usize = 5;
 // timeout: a stop that goes unanswered only logs stopped=false; the steer stays queued and is looked at again after UNREAD_AFTER.
 const STEP_NOW_WAIT: Duration = Duration::from_secs(5);
 
-/// What stops the agent's step for an unread blocker, as the agent reads it after the stop
-/// (`claude_stdio::cut_note`).
-pub(super) fn step_cause() -> String {
-    format!(
-        "acpmux stopping your current step so you read a blocker message from another agent \
-         that sat unread for {} s",
-        UNREAD_AFTER.as_secs()
-    )
-}
-
 /// Whether an inbox notice's provenance carries a blocker in any of its threads.
 pub(super) fn carries_blocker(provenance: Option<&Value>) -> bool {
     provenance
@@ -70,11 +60,7 @@ impl Hub {
                 let (Some(child), Some(sid)) = (child, session.read_meta(|m| m.agent_session_id.clone())) else {
                     return;
                 };
-                // Not the person's stop: the agent reads why after it (`claude_stdio/step_cause.rs`).
-                let ask = child.request(
-                    method::MUX_STEP_NOW,
-                    json!({"sessionId": sid, (crate::claude_stdio::STEP_CAUSE): step_cause()}),
-                );
+                let ask = child.request(method::MUX_STEP_NOW, json!({"sessionId": sid}));
                 let stopped = matches!(
                     tokio::time::timeout(STEP_NOW_WAIT, ask).await,
                     Ok(Ok(v)) if v["interrupted"] == true

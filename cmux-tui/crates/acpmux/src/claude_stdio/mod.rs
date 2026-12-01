@@ -370,15 +370,11 @@ mod api_error_tests;
 mod background_shells;
 // Other sessions' messages steered into one step go in as one line (`steer_batch.rs`).
 mod steer_batch;
-mod step_cause;
-pub use step_cause::{STEP_CAUSE, cut_note};
 #[cfg(all(test, acpmux_tests_rest))]
 mod steer_batch_tests;
 mod steer_withdraw;
 #[cfg(all(test, acpmux_tests_rest))]
 mod steer_withdraw_tests;
-#[cfg(all(test, acpmux_tests_rest))]
-mod step_cause_tests;
 #[cfg(all(test, acpmux_tests_rest))]
 mod stop_spares_background_tests;
 mod subagent_route;
@@ -718,9 +714,6 @@ pub struct Translator {
     /// Each steer's line uuid by the hub's promptId (`_meta.promptId`), so a
     /// withdraw names the line to drop (`steer_withdraw.rs`).
     steer_lines: Mutex<HashMap<String, String>>,
-    /// Each waiting line's messages by its uuid, so a step acpmux stops on its own writes the
-    /// line again with what cut the step (`step_cause.rs`). Taken after `steer_lines`.
-    line_parts: Mutex<HashMap<String, Vec<steer_batch::Part>>>,
     /// The waiting lines of other sessions' messages, and those being written again with more
     /// (`steer_batch.rs`). Taken before `steers`.
     batches: Mutex<steer_batch::Batches>,
@@ -920,7 +913,6 @@ impl Translator {
             steers: Mutex::new(std::collections::VecDeque::new()),
             steer_lines: Mutex::new(HashMap::new()),
             batches: Mutex::new(Default::default()),
-            line_parts: Mutex::new(HashMap::new()),
             carry: Mutex::new(carry::Carry::new()),
             carry_owed: tokio::sync::watch::channel((0, 0)).0,
             cancelled: AtomicBool::new(false),

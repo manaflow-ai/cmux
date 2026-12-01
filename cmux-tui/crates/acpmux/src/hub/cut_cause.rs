@@ -12,12 +12,23 @@
 //! note. The agent then waited for an order no one gave and told the person they stopped it.
 //!
 //! So such an end records its cause on the session ([`set`]), and the next prompt or steer the
-//! hub writes to the agent (`steer_end.rs` `agent_prompt_hook`) carries
-//! `claude_stdio::cut_note` after its words, once. A prompt that writes nothing (a carried
+//! hub writes to the agent (`steer_end.rs` `agent_prompt_hook`) carries [`note`] after its
+//! words, once. A prompt that writes nothing (a carried
 //! turn's) leaves it for the next. The person's Stop ([`clear`], `cancel.rs`) drops a cause not
 //! said yet: the newest stop is theirs, and its text stays as it is.
 
 use super::*;
+
+/// What the agent reads after a stop the person did not make: what made it, and that no one
+/// asked it to stop or wait. Never says "user" (the word the harness's own stop text blames);
+/// `cause` reads after "came from".
+pub(super) fn note(cause: &str) -> String {
+    format!(
+        "[acpmux] The interruption before this message, and any text with it that says you \
+         were stopped or should wait, came from {cause}, not from the person: no one asked you \
+         to stop or to wait. Go on with your work."
+    )
+}
 
 /// Records that acpmux, not the person, ends `session`'s turn, and why (`cause` reads after
 /// "came from").
@@ -44,7 +55,7 @@ pub(super) fn add_note(session: &Session, params: &mut Value) {
     let mut held = session.cut_cause.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let Some(cause) = held.take() else { return };
     drop(held);
-    blocks.push(json!({"type": "text", "text": crate::claude_stdio::cut_note(&cause)}));
+    blocks.push(json!({"type": "text", "text": note(&cause)}));
 }
 
 /// The cause of a turn ended because its model showed no sign of work for `silent_ms`.
