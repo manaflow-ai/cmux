@@ -10,7 +10,8 @@ public import AppKit
 /// closes. So ⌘A did nothing in the workspace menu's name field (manaflow-ai/cmux#71459). Both paths run
 /// the shortcut here, in the field's own editor.
 @MainActor
-public enum MenuEditShortcut {
+public struct MenuEditShortcut {
+    public init() {}
     /// The edit action `event` asks for, nil for any other key. Read from the typed character, so a
     /// Dvorak ⌘A is still Select All; a layout whose letters aren't Latin falls back to the ANSI key.
     public nonisolated static func action(for event: NSEvent) -> Selector? {
