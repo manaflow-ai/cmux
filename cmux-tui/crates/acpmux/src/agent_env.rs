@@ -142,6 +142,6 @@ pub fn excluded(name: &str, patterns: &[String]) -> bool {
         })
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "agent_env_tests.rs"]
 mod tests;

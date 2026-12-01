@@ -282,6 +282,6 @@ fn age(ms: u64) -> String {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "acpmux_mcp_bg_list_tests.rs"]
 mod tests;

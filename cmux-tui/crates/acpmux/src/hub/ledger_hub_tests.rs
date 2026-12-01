@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_hub)]
 //! The cost ledger fed by the hub's own append path (`hub/ledger`): a turn's records reach it
 //! from `append_record_locked`, and a read answers from its index.
 

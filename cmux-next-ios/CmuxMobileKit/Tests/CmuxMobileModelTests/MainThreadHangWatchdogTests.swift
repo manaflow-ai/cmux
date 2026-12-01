@@ -15,7 +15,7 @@ import Testing
     @Test func aStallIsRecordedWithItsStack() async throws {
         let watchdog = MainThreadHangWatchdog(configuration: .init(threshold: .milliseconds(50), hangThreshold: .seconds(30)))
         let sampled = HangTestFlag()
-        watchdog.afterSampleForTesting.withLock { $0.call = { sampled.set() } }
+        watchdog.afterSampleForTesting.withLock { $0 = { sampled.set() } }
         await runOwnLoop(watchdog, seconds: 1) { stallForHangTest(until: sampled, atLeast: .milliseconds(150)) }
         #expect(sampled.isSet, "the watchdog thread did not sample the stall")
         let stall = try #require(watchdog.recentStalls().max { $0.duration < $1.duration }, "no stall recorded")

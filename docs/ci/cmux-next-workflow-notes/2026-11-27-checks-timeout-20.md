@@ -12,11 +12,3 @@ had 96 and 80 commands stopped at the deadline, which turned "Script tests" red 
 pass. At 20 minutes the pool gets about 879 s: on 8 slots that is about 590-710 s of work plus
 the longest shard (539 s), so it fits. Tests are not dropped.
 
-
-2026-11-30, raised to 30 minutes: the pool work grew to 6,323-6,969 CPU-seconds (268 commands) in
-base-tier runs 46276641604, 46300709282, 46325647125, 46466362144 and 46469303240. On 8 slots that
-is about 870 s of work against a pool deadline of 871-876 s, so every run stopped 2 to 5 commands
-"at the pool deadline" (check-motion-tokens.py, test_car_guards.py, request-nightly-next.test.sh and
-others) and turned groups red where their tests pass. At 30 minutes the pool gets about 1,480 s,
-which leaves room for roughly 70% more work. The prepush shards still start first and
-test_base_red_excuse.py (about 360 s) starts right after them.

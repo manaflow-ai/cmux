@@ -347,6 +347,6 @@ pub fn spawn_at_daemon_start(home: PathBuf) {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "cmux_rd_tests.rs"]
 mod tests;

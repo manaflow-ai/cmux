@@ -1482,19 +1482,19 @@ fn refuse_stored_fixed_id(store: &dyn crate::store::Store, id: &str) -> Result<(
     Ok(())
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "fixed_id_tests.rs"]
 mod fixed_id_tests;
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "stop_fence_tests.rs"]
 mod stop_fence_tests;
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "probe_off_tests.rs"]
 mod probe_off_tests;
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "taken_name_tests.rs"]
 mod taken_name_tests;
 

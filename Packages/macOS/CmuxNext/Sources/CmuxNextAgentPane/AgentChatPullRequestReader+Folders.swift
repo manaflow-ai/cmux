@@ -180,7 +180,7 @@ nonisolated extension AgentChatPullRequestReader {
         let environment = Self.environment(environment)
         return await withCheckedContinuation { continuation in
             Self.queue.addOperation {
-                let data = Self.run("/usr/bin/env", arguments: ["git", "-C", folder] + arguments, in: folder, // timeout: one git read, then no PR row
+                let data = Self.run("/usr/bin/env", arguments: ["git", "-C", folder] + arguments, in: folder,
                                     environment: environment, timeout: .seconds(5), anyExit: false)
                 continuation.resume(returning: data.flatMap { String(data: $0, encoding: .utf8) })
             }

@@ -100,11 +100,7 @@ class Seed:
                 "home": keys.get("topPage") == "home" or page == "home-dock", "windows": len(top.get("windows") or [])}
 
     def front_is_terminal(self):
-        """Whether the focused tab is a live terminal tab the daemon made (snapshot.get `kind` "terminal", no store page).
-        A new tab's stand-in (ProvisionalTab, id `pending_tab_`) is `kind` "terminal" from the key's turn, before the
-        daemon has the tab, and rolls back if the daemon refuses: 2026-11-30 step e380f7838a1970e788838a65 (startup_loop
-        at 198bf49d) passed this seed after newSurface, and floor1's relaunch restored no terminal tab at all (the seeded
-        workspace held only its conversation tab). Only a daemon tab (`tab_`) survives the quit, so only it counts."""
+        """Whether the focused tab is a live terminal tab (snapshot.get `kind` "terminal", no store page)."""
         top = self.topology()
         focused = (top.get("focus") or {}).get("tab")
         found = []
@@ -119,25 +115,7 @@ class Seed:
                 for value in node:
                     walk(value)
         walk(top.get("workspaces") or [])
-        return any(t.get("kind") == "terminal" and not t.get("page") and not t.get("dead")
-                   and not str(t.get("id", "")).startswith("pending_tab_") for t in found)
-
-    @staticmethod
-    def tabs_of(top):
-        """Every tab node (an id starting `tab_` or `pending_tab_`) in a snapshot.get topology, for a failure's census."""
-        found = []
-
-        def walk(node):
-            if isinstance(node, dict):
-                if str(node.get("id", "")).startswith(("tab_", "pending_tab_")):
-                    found.append(node)
-                for value in node.values():
-                    walk(value)
-            elif isinstance(node, list):
-                for value in node:
-                    walk(value)
-        walk(top.get("workspaces") or [])
-        return found
+        return any(t.get("kind") == "terminal" and not t.get("page") and not t.get("dead") for t in found)
 
     def window_ids(self):
         return [w.get("id") for w in self.topology().get("windows") or [] if w.get("id")]
@@ -229,11 +207,8 @@ class Seed:
             # d00331fd0bea028ace713614 (startup_loop): "no terminal tab restored to keep in front". --front tab means a
             # terminal tab in front, so open one (newSurface) where the front is not one.
             self.action("newSurface")
-            # The daemon's tab, not its stand-in: a cold daemon can take a few s to spawn the PTY.
-            if not wait(self.front_is_terminal, 30):
-                tabs = [{k: t.get(k) for k in ("id", "kind", "page", "dead")} for t in self.tabs_of(self.topology())]
-                raise RuntimeError(f"--front tab: newSurface left no daemon terminal tab in front 30 s on "
-                                   f"(front {json.dumps(self.front())}; tabs {json.dumps(tabs)[:600]})")
+            if not wait(self.front_is_terminal, 10):
+                raise RuntimeError(f"--front tab: newSurface left no terminal tab in front ({json.dumps(self.front())})")
         final = self.topology()
         listed = {w.get("id"): set(w.get("workspaces") or []) for w in final.get("windows") or []}
         mine = set().union(*ours.values())

@@ -374,12 +374,72 @@ fn app_stamp(_pid: u32) -> Option<Value> {
 }
 
 #[cfg(test)]
-#[path = "remote_host_command_tests.rs"]
-mod tests;
+mod tests {
+    use super::{RequestOrigin, admit};
+
+    #[test]
+    fn only_a_local_connection_that_is_not_a_page_reaches_cmux_remote() {
+        // The owner's agent: a local Unix connection of this OS user, not the app.
+        assert_eq!(admit(true, RequestOrigin::Agent, false).ok(), Some(false));
+        // The verified app.
+        assert_eq!(admit(true, RequestOrigin::User, true).ok(), Some(true));
+        // A page, even one that relays as the app, is refused.
+        let page = admit(true, RequestOrigin::Page, true).unwrap_err();
+        assert_eq!(page.code, super::ORIGIN_FORBIDDEN);
+        // Another device (a remote link) or a browser socket: refused whatever it claims, so no
+        // agent of another person or another account's device reaches the ticket path.
+        for origin in [RequestOrigin::Agent, RequestOrigin::User] {
+            let remote = admit(false, origin, true).unwrap_err();
+            assert_eq!(remote.code, super::ORIGIN_FORBIDDEN);
+        }
+    }
+}
 
 #[cfg(test)]
-#[path = "remote_host_command_computer_use_session_tests.rs"]
-mod computer_use_session_tests;
+mod computer_use_session_tests {
+    use super::*;
+
+    fn caller(verified_app: bool) -> Caller {
+        Caller { verified_app, peer_pid: None, peer_token: None }
+    }
+
+    #[test]
+    fn stop_and_spotlight_are_open_to_local_callers_and_resume_needs_the_app() {
+        let stop = json!({"action": "stop", "session": "s1"});
+        let spotlight = json!({"action": "spotlight", "session": "s1"});
+        let resume = json!({"action": "resume", "session": "s1"});
+        assert!(computer_use_session(&caller(false), &stop).is_ok());
+        assert!(computer_use_session(&caller(false), &spotlight).is_ok());
+        let refused = computer_use_session(&caller(false), &resume).unwrap_err();
+        assert_eq!(refused.code, ORIGIN_FORBIDDEN);
+        assert!(computer_use_session(&caller(true), &resume).is_ok());
+    }
+
+    /// Show Window (the menu bar's `raise_window`) brings the agent's app to
+    /// the front: the cmux app may ask, another local connection may not.
+    #[test]
+    fn raise_window_needs_the_app() {
+        let raise = json!({"action": "raise_window", "session": "s1"});
+        assert!(computer_use_session(&caller(true), &raise).is_ok());
+        let refused = computer_use_session(&caller(false), &raise).unwrap_err();
+        assert_eq!(refused.code, ORIGIN_FORBIDDEN);
+    }
+
+    #[test]
+    fn a_session_and_a_known_action_are_required() {
+        for params in [
+            json!({"action": "stop"}),
+            json!({"action": "stop", "session": ""}),
+            json!({"action": "stop", "session": "x".repeat(257)}),
+            json!({"action": "end", "session": "s1"}),
+        ] {
+            assert_eq!(
+                computer_use_session(&caller(true), &params).unwrap_err().code,
+                "bad_request"
+            );
+        }
+    }
+}
 
 #[cfg(test)]
 #[path = "remote_host_capture_tests.rs"]

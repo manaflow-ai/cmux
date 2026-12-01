@@ -218,6 +218,6 @@ impl Drop for WriteGuard<'_> {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "remote_table_tests.rs"]
 mod tests;

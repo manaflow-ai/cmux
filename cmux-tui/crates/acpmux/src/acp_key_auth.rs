@@ -84,6 +84,6 @@ pub(crate) fn fill_key_from_gemini_dotenv(
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "acp_key_auth_tests.rs"]
 mod tests;

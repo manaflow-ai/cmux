@@ -753,6 +753,6 @@ pub(crate) fn pr_state(pr: &Value) -> (String, Value) {
     (lines.join("\n"), structured)
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "acpmux_mcp_pr_tests.rs"]
 mod tests;

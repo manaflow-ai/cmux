@@ -946,6 +946,6 @@ impl Link {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "link_launcher_tests.rs"]
 mod launcher_tests;

@@ -54,13 +54,13 @@ pub(super) mod external;
 mod inbound;
 mod pending;
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 mod delivery_tests;
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 mod inbound_close_tests;
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 mod repo_sync_tests;
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 mod review_policy_tests;
 
 impl Hub {
@@ -1487,7 +1487,7 @@ fn remember_stderr(tail: &mut std::collections::VecDeque<String>, clean: &str) {
     tail.push_back(short_text(clean, STDERR_LINE_CAP));
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 mod stderr_tests {
     /// Each raw line through one session's stream into its tail, as `Inbound::Stderr` does.
     fn feed(lines: &[String]) -> Vec<String> {
@@ -1658,7 +1658,7 @@ fn probe_env(
     local(own)
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 mod probe_env_tests {
     use std::collections::BTreeMap;
 

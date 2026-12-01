@@ -627,10 +627,10 @@ fn steer_entered_turn(answer: &Result<Value, RpcError>) -> bool {
         || e.message.starts_with(crate::claude_stdio::STEER_WITHDRAWN))
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "steer_end_tests.rs"]
 mod tests;
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "steer_end_race_tests.rs"]
 mod race_tests;

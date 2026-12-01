@@ -354,6 +354,6 @@ impl PausedFs {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest, unix))]
+#[cfg(all(test, unix))]
 #[path = "paused_tests.rs"]
 mod tests;

@@ -4,7 +4,6 @@
   "negotiated_in": "initialize: the reply's _meta.acpmux.capabilities (daemon surfaces, by id) and _meta.acpmux.features (feature:<id>, read by peer links and the CLI); the params' _meta.acpmux.<flag>: true (client:<flag>, a client's opt-ins)",
   "legacy": [
     "field:_meta.acpmux#abi",
-    "field:_meta.acpmux#abiMin",
     "field:_meta.acpmux#adopt",
     "field:_meta.acpmux#agentSessionId",
     "field:_meta.acpmux#answeredBy",
@@ -46,7 +45,6 @@
     "field:_meta.acpmux#ifNameTaken",
     "field:_meta.acpmux#inlineParts",
     "field:_meta.acpmux#localAppToken",
-    "field:_meta.acpmux#machine",
     "field:_meta.acpmux#mcpServers",
     "field:_meta.acpmux#messageId",
     "field:_meta.acpmux#messageSender",
@@ -77,7 +75,6 @@
     "field:_meta.acpmux#requireFullAccess",
     "field:_meta.acpmux#resend",
     "field:_meta.acpmux#restricted",
-    "field:_meta.acpmux#roles",
     "field:_meta.acpmux#route",
     "field:_meta.acpmux#senderHarness",
     "field:_meta.acpmux#senderHarnessChecked",
@@ -214,7 +211,6 @@
     "method:_acpmux/github/pr_state",
     "method:_acpmux/github/pr_wait",
     "method:_acpmux/github/read",
-    "method:_acpmux/github/write",
     "method:_acpmux/github_action",
     "method:_acpmux/github_app_lease",
     "method:_acpmux/github_rest",
@@ -235,6 +231,7 @@
     "method:_acpmux/history_offload",
     "method:_acpmux/host_health",
     "method:_acpmux/host_notice",
+    "method:_acpmux/host_overload",
     "method:_acpmux/hunk_summary",
     "method:_acpmux/import",
     "method:_acpmux/inbox_digest",
@@ -257,7 +254,6 @@
     "method:_acpmux/machine_consent_refused",
     "method:_acpmux/machine_files_call",
     "method:_acpmux/machine_info",
-    "method:_acpmux/machine_ports_call",
     "method:_acpmux/mail/ack",
     "method:_acpmux/mail/read",
     "method:_acpmux/mail/send",
@@ -1112,15 +1108,9 @@
       "method:_acpmux/info",
       "method:_acpmux/status"
     ],
-    "last-replies-v1": [
-      "method:_acpmux/last_replies"
-    ],
     "machine-consent-v1": [
       "method:_acpmux/machine_consent_get",
       "method:_acpmux/machine_consent_set"
-    ],
-    "machine-echo-v1": [
-      "method:_acpmux/machine_echo"
     ],
     "machine-enroll-v1": [
       "method:_acpmux/machine_enroll",

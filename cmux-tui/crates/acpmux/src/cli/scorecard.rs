@@ -317,6 +317,6 @@ fn no_churn(answer: &Value) -> Result<()> {
     }
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "scorecard_tests.rs"]
 mod tests;

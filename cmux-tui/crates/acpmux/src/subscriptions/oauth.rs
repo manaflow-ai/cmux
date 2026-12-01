@@ -515,7 +515,7 @@ fn copilot_api_url(raw: &str) -> Option<String> {
     .then(|| url.origin().ascii_serialization())
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[test]
 fn copilot_api_url_accepts_only_github_copilot_origins() {
     assert_eq!(
@@ -578,6 +578,6 @@ fn form(request: RequestBuilder, pairs: &[(&str, &str)]) -> RequestBuilder {
         .body(crate::chatgpt::oauth::form_encode(pairs))
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "oauth_seeded_tests.rs"]
 mod seeded_tests;

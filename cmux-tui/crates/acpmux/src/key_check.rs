@@ -185,6 +185,6 @@ pub async fn check(provider: &str, key: &str, base: Option<&str>, timeout: Durat
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "key_check_tests.rs"]
 mod tests;

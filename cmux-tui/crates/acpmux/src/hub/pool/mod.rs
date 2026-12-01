@@ -368,7 +368,7 @@ fn tool_servers(
     names.join(",")
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "suggestions_tests.rs"]
 mod suggestions_tests;
 
@@ -388,14 +388,14 @@ pub(super) fn started_on(
     (model, set(current_effort(draft)))
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "key_tests.rs"]
 mod key_tests;
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "model_tests.rs"]
 mod model_tests;
 
-#[cfg(all(test, acpmux_tests_hub, unix))]
+#[cfg(all(test, unix))]
 mod prewarm_tests;
 
 /// The pool's one-reaper claim (`PoolState::reaper`), held by the running reaper task. Dropping
@@ -1647,7 +1647,7 @@ async fn end_pooled_host_only(record: &HostRecord) {
     agent_host::remove_artifacts(&dir, record);
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "reaper_claim_tests.rs"]
 mod reaper_claim_tests;
 

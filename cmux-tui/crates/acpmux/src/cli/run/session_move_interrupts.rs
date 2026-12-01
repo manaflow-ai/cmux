@@ -47,6 +47,6 @@ pub(super) fn text(name: &str, answer: Option<&Value>, dry_run: bool) -> Vec<Str
 }
 
 // unix only: the stand-in daemon listens on a unix socket.
-#[cfg(all(test, acpmux_tests_cli, unix))]
+#[cfg(all(test, unix))]
 #[path = "session_move_interrupts_tests.rs"]
 mod tests;

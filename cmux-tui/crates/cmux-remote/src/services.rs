@@ -254,10 +254,6 @@ impl RequestAdmission {
     }
 }
 
-/// The terminal-host versions a remote renderer offers in its hello.
-const RENDERER_HELLO_MIN_VERSION: u16 = PROTOCOL_VERSION;
-const RENDERER_HELLO_MAX_VERSION: u16 = PROTOCOL_VERSION;
-
 #[derive(Clone)]
 pub struct DaemonServices {
     workspace: WorkspaceService,
@@ -269,7 +265,6 @@ pub struct DaemonServices {
     acpmux_socket: Option<PathBuf>,
 }
 
-#[cfg(unix)]
 fn validate_renderer_host_hello(
     response: &Frame,
     request_id: u64,
@@ -293,9 +288,7 @@ fn validate_renderer_host_hello(
     }
     let host = HostHello::decode(&response.payload)
         .map_err(|error| ServicesError::Remote(format!("invalid terminal host hello: {error}")))?;
-    // The host must pick a version from the offer. The offer is exact today because the spliced
-    // renderer speaks only this build's terminal-host protocol; widen both bounds together.
-    if !(RENDERER_HELLO_MIN_VERSION..=RENDERER_HELLO_MAX_VERSION).contains(&host.selected_version)
+    if host.selected_version != PROTOCOL_VERSION
         || host.terminal_id != terminal_id
         || host.incarnation != incarnation
         || !host.granted_rights.contains(CapabilityRights::RENDERER)
@@ -965,8 +958,8 @@ impl DaemonServices {
 
         let mut terminal = connect_owned_unix_socket(endpoint).await?;
         let hello = ClientHello {
-            min_version: RENDERER_HELLO_MIN_VERSION,
-            max_version: RENDERER_HELLO_MAX_VERSION,
+            min_version: PROTOCOL_VERSION,
+            max_version: PROTOCOL_VERSION,
             role: ClientRole::Renderer,
             requested_rights: CapabilityRights::RENDERER,
             terminal_id,

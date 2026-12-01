@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_server)]
 use super::*;
 use crate::mesh::{AckState, Sender, Target};
 use futures::future::BoxFuture;

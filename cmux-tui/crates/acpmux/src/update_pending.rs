@@ -32,7 +32,7 @@ pub fn read() -> Value {
     current(&text, boot.as_deref()).map_or(Value::Null, |p| json!(p))
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

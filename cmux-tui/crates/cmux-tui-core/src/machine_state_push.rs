@@ -34,21 +34,17 @@ use zeroize::Zeroizing;
 use crate::mux::Mux;
 
 /// The event the app hears: `{machine, kind: "record" | "live" | "lost", record?}`.
-pub const EVENT: &str = "apps-cloud-machine";
+pub(crate) const EVENT: &str = "apps-cloud-machine";
 /// A frame is at most this many bytes (the platform's are a record; URLSession's own default).
 const MAX_FRAME_BYTES: usize = 1024 * 1024;
 
 /// Where an event for the app goes (the connection's writer); false once it is gone.
-pub type Sink = Arc<dyn Fn(&Value) -> bool + Send + Sync>;
+pub(crate) type Sink = Arc<dyn Fn(&Value) -> bool + Send + Sync>;
 
 /// What the sockets need from the daemon.
-pub trait Host: Send + Sync + 'static {
+pub(crate) trait Host: Send + Sync + 'static {
     /// The person's bearer and its lease generation; Err when signed out or the lease is not
     /// usable (an expiring or expired one also asks the app for a new one).
-    #[allow(
-        clippy::result_unit_err,
-        reason = "signed out or unusable: the caller only waits for the next try"
-    )]
     fn bearer(&self) -> Result<(Zeroizing<String>, u64), ()>;
     /// An upgrade was refused (401) on lease `generation`: the app renews the lease.
     fn unauthenticated(&self, generation: u64);
@@ -81,12 +77,12 @@ impl Default for Timing {
 }
 
 /// What the app asked to watch.
-pub struct Watch {
+pub(crate) struct Watch {
     /// The list's records: a listed record is the last one known until a frame brings a newer one.
-    pub machines: Vec<Machine>,
+    pub(crate) machines: Vec<Machine>,
     /// The platform origin (https, or http on a loopback host).
-    pub platform: String,
-    pub team: Option<String>,
+    pub(crate) platform: String,
+    pub(crate) team: Option<String>,
 }
 
 struct Entry {
@@ -145,7 +141,7 @@ impl Shared {
 }
 
 /// The sockets of every connection that watches machines, and the runtime they run on.
-pub struct MachineStatePush {
+pub(crate) struct MachineStatePush {
     runtime: OnceLock<Option<tokio::runtime::Runtime>>,
     shared: Arc<Shared>,
 }
@@ -213,7 +209,7 @@ impl MachineStatePush {
 
     /// Watches exactly `request.machines` for `client`: opens a socket for each new one and closes
     /// the ones no longer listed. An empty list closes every socket of this client.
-    pub fn watch(
+    pub(crate) fn watch(
         &self,
         client: u64,
         sink: Sink,
@@ -278,7 +274,7 @@ impl MachineStatePush {
     }
 
     /// Closes every socket of `client` (its connection closed, sign-out, a team switch).
-    pub fn stop(&self, client: u64) {
+    pub(crate) fn stop(&self, client: u64) {
         let mut inner = self.shared.lock();
         self.end_client(&mut inner, client);
     }

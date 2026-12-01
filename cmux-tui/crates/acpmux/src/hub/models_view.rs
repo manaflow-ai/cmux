@@ -413,6 +413,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "models_view_picker_models_tests.rs"]
 mod picker_models_tests;

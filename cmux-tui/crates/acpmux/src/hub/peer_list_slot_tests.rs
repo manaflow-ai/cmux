@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_hub)]
 //! Whole lists cross a link's backlog, the ingress, and a shard on the way to the rows.
 use super::*;
 use crate::peer::{Peer, PeerNotice};

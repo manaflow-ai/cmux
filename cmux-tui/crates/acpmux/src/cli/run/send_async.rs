@@ -469,6 +469,6 @@ pub(crate) fn list_lines(v: &Value, now: u64) -> Vec<String> {
     lines
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "send_async_tests.rs"]
 mod tests;

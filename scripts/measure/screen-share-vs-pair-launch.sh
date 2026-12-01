@@ -21,10 +21,7 @@
 set -uo pipefail
 [[ $# -ge 2 ]] || { sed -n '3,4p' "$0" >&2; exit 2; }
 host_mac=$1 viewer_mac=$2; shift 2
-# The same name check as screen-share-vs-pair.sh partner=, so a name either half would refuse fails here in seconds,
-# not after hours in the queue.
-name_re='^[A-Za-z0-9][A-Za-z0-9.-]*$'
-[[ "$host_mac" =~ $name_re && "$viewer_mac" =~ $name_re && "$host_mac" != "$viewer_mac" ]] \
+[[ "$host_mac" =~ ^[A-Za-z0-9.-]+$ && "$viewer_mac" =~ ^[A-Za-z0-9.-]+$ && "$host_mac" != "$viewer_mac" ]] \
   || { echo "HOST_MAC and VIEWER_MAC are two different fleet Mac names" >&2; exit 2; }
 ref="" viewer_ip="" run_args=() host_labels=() queue_anyway=
 while [[ $# -gt 0 ]]; do

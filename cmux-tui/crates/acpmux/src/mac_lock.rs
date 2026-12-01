@@ -207,6 +207,6 @@ mod imp {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "mac_lock_tests.rs"]
 mod tests;

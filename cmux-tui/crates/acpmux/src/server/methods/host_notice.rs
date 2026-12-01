@@ -66,6 +66,6 @@ pub(super) async fn handle(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Resul
     Ok(json!({"appended": appended}))
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "host_notice_tests.rs"]
 mod tests;

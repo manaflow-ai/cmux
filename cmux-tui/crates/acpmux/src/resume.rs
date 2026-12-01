@@ -108,6 +108,6 @@ impl ResumeWatch {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "resume_tests.rs"]
 mod tests;

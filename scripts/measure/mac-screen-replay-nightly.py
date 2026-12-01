@@ -11,10 +11,7 @@ name, which cmuxterm-hq's `screen_share_fast_receipt.py extract --format replay`
 The movie: `movie=PATH` replays that file (a recording the Screen Sharing toolbar's Record wrote); without
 it ffmpeg encodes 10 s of moving test pattern (testsrc2) at 1920x1080, 60 fps, H.264 through VideoToolbox,
 the codec and rate a share streams; on a Mac with no ffmpeg, scripts/measure/screen-share-test-movie.swift
-(AVFoundation, built with the Mac's own swiftc) writes the same size, rate, codec and bitrate. Arguments are key=value: build=NUMBER, movie=PATH, frames=1-120,
-window=default|zoomed (zoomed runs the app's Window > Zoom, `action run zoomWindow`, before the replay, the ceiling's
-cut 1: a screen-sized window measured about 6 ms of present against 23 to 41 in a small one; the report's `window`
-keeps the mode and each tab's `window_frame_points` so a run says which window it measured).
+(AVFoundation, built with the Mac's own swiftc) writes the same size, rate, codec and bitrate. Arguments are key=value: build=NUMBER, movie=PATH, frames=1-120.
 Everything it makes lives in one mktemp folder it removes at exit.
 """
 from __future__ import annotations
@@ -58,11 +55,9 @@ def parse_args(argv: list[str]) -> dict[str, str]:
     args = {}
     for arg in argv:
         key, sep, value = arg.partition("=")
-        if key not in ("build", "movie", "frames", "window") or not sep or not value:
-            raise RuntimeError("arguments are build=NUMBER, movie=PATH, frames=1-120, window=default|zoomed")
+        if key not in ("build", "movie", "frames") or not sep or not value:
+            raise RuntimeError("arguments are build=NUMBER, movie=PATH, frames=1-120")
         args[key] = value
-    if args.get("window", "default") not in ("default", "zoomed"):
-        raise RuntimeError("window is default or zoomed")
     frames = args.get("frames", "120")
     if not frames.isdigit() or not 1 <= int(frames) <= 120:
         raise RuntimeError("frames is 1 to 120 (the app keeps its last 120 frames' timings)")
@@ -181,17 +176,6 @@ def diag(stdout: str) -> list[dict]:
     return [{k: r.get(k) for k in DIAG_KEYS} for r in rows if isinstance(r, dict)][:6] if isinstance(rows, list) else []
 
 
-def window_frames(stdout: str) -> list:
-    """Each Screen Sharing tab's window frame from `app mac-screens --json` (which window a run measured)."""
-    try:
-        rows = json.loads(stdout)
-    except ValueError:
-        return []
-    rows = rows.get("screens", rows.get("tabs", [])) if isinstance(rows, dict) else rows
-    return [{"tab": r.get("tab"), "window_frame_points": r.get("window_frame_points")}
-            for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
-
-
 def result_line(report: dict, selected: dict, movie: str) -> str:
     """The one line the receipt reads: the replay's report with which NIGHTLY and which movie."""
     return f"{MARK} " + json.dumps({**report, "nightly_build": selected.get("build"),
@@ -270,15 +254,6 @@ def main() -> int:
         if tab.returncode != 0:
             raise RuntimeError(f"tab new-mac-screen exited {tab.returncode}: {tail(tab)}")
         tab_id = tab_from(tab.stdout)
-        mode = args.get("window", "default")
-        zoom = None
-        if mode == "zoomed":
-            if tab_id:
-                subprocess.run([cli, "tab", tab_id, "focus"], env=cli_env, capture_output=True, text=True, timeout=30)
-            got = subprocess.run([cli, "action", "run", "zoomWindow"], env=cli_env, capture_output=True, text=True,
-                                 timeout=30)
-            zoom = {"exit": got.returncode, "out": tail(got, 160)}
-            time.sleep(2)  # the zoom animates; replay once the window holds its new frame
         report, replay = replay_once(cli, cli_env, tab_id, movie, args.get("frames", "120"))
         again = retry_tabs(report)
         if again:
@@ -310,9 +285,6 @@ def main() -> int:
                 retry["tabs"] = diag(cli_run("app", "mac-screens", "--json").stdout)
             report.setdefault("retry", retry)
         report.setdefault("tab_open", {"exit": tab.returncode, "out": tail(tab)})
-        screens = subprocess.run([cli, "app", "mac-screens", "--json"], env=cli_env, capture_output=True, text=True,
-                                 timeout=30)
-        report["window"] = {"mode": mode, "zoom": zoom, "frames": window_frames(screens.stdout)}
         print(result_line(report, selected, movie.name), flush=True)
         status = 0 if replay.returncode == 0 and isinstance(report, dict) and report.get("ok") is True else 1
     except Exception as error:

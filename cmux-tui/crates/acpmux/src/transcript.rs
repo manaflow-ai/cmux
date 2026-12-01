@@ -1027,7 +1027,7 @@ pub fn item_text(item: &Item) -> String {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "transcript_tests.rs"]
 mod tests;
 

@@ -48,10 +48,7 @@ handoff_body = handoff_job.group(1) if handoff_job else ""
 # The shared GITHUB_TOKEN budget was spent when every DEV compile finished on
 # 2026-10-26, so the handoff failed and the dispatcher published 12-46 minutes
 # later. The App token has its own budget; GITHUB_TOKEN waits through a limit.
-# #63691 mints as cmux-bot when CMUX_BOT_APP_ID is set, the manaflow-glaeda-route App otherwise.
-check(("private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}" in handoff_body
-       or "private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}"
-       in handoff_body)
+check("private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}" in handoff_body
       and "permission-actions: write" in handoff_body,
       "the handoff must dispatch with the manaflow-glaeda-route App token, not only the shared GITHUB_TOKEN")
 app_step = re.search(r"- name: Dispatch the exact source run to the publisher\n(.*?)\n        run:", handoff_body, re.DOTALL)

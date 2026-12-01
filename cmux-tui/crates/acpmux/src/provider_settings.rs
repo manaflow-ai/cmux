@@ -141,6 +141,6 @@ impl Launch {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "provider_settings_tests.rs"]
 mod tests;

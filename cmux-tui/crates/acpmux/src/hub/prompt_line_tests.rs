@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_hub)]
 //! A prompt's turn, end to end (`turns.rs`): another agent's message leaves its sender and
 //! first line on the summary and titles a new chat by its words, never by its envelope (Leo,
 //! 2026-10-30, on his sidebar: "a lot of these subtitles are bad").

@@ -89,10 +89,6 @@ fn a_sessions_tasks_share_one_slice_inside_its_slice_at_the_total_less_the_reser
     assert_eq!(tasks_slice_name("--"), None);
 
     let gib = 1u64 << 30;
-    #[expect(
-        clippy::needless_update,
-        reason = "the test-literal gate wants `..Default::default()` so a new field can't break it"
-    )]
     let total =
         Total { memory_max: 16 * gib, tasks_max: Some(512), cpu_quota: 2400, ..Default::default() };
     let tasks = tasks_total(&total);

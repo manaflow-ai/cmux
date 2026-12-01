@@ -19517,7 +19517,7 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             # Staging journeys, perf reports and the self-host chart, path-gated on the code they drive.
             "app-store-shelf.yml", "chat-open-perf-report.yml", "cloud-chief-machine.yml", "cloud-chief-start.yml",
             "cloud-chief-turn-proof.yml", "cloud-fork-placement.yml", "cloud-resume-matrix.yml",
-            "cloud-wake-echo.yml", "executor-journey.yml", "helm-chart.yml",
+            "cloud-wake-echo.yml", "executor-journey.yml", "forum-two-owner-run.yml", "helm-chart.yml",
             "migrate-journey-pr.yml", "repro-capsule-journey.yml", "rfd0135-gates.yml", "runnable-link.yml", "tailnet-stable-node-move.yml",
             "vm-hassle.yml", "zero-to-going.yml",
             # RFD 0087 §9.3 two-owner forum run on staging (#69483), path-gated on its own script.
@@ -19553,10 +19553,7 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             # Closes the issues a feat-cmux-next merge fixes ("Fixes #N" closes only on main).
             "cmux-next-closes-issues.yml",
             # Cancels a pull request's runs on its older heads (scripts/ci/cancel_superseded_pr_runs.py).
-            "ci-pr-superseded-cancel.yml",
-            # Runs on a feat-cmux-next merge (closed), reads the merged head's compile jobs over the API and
-            # comments; it checks out only its own script (scripts/ci/merged_before_compile.py), never base's tree.
-            "cmux-next-merged-before-compile.yml"),
+            "ci-pr-superseded-cancel.yml"),
         "guard checks of their own whose reds are judged as any job's: no guard test declares its reads yet": (
             "classic-api-guard.yml", "cmux-next-batch.yml", "cmux-next-car-guards.yml",
             "cmux-next-fast-gates.yml", "fleet-artifact-cdn.yml", "pr-checks.yml",

@@ -122,6 +122,6 @@ impl HealthHosts {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "hub_health_tests.rs"]
 mod tests;

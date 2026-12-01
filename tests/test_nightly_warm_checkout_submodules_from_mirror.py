@@ -29,8 +29,6 @@ import unittest
 from pathlib import Path
 
 import yaml
-import sys as _nwt_sys; _nwt_sys.path.insert(0, str(Path(__file__).resolve().parent))  # noqa: E702
-from nightly_workflow_text import nightly_text  # noqa: E402
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
@@ -127,7 +125,7 @@ class WarmCheckoutSubmodulesFromMirrorTest(unittest.TestCase):
         return target
 
     def run_warm_step(self) -> subprocess.CompletedProcess:
-        warm = next(s for s in yaml.safe_load(nightly_text())["jobs"]["build-nightly-app"]["steps"]
+        warm = next(s for s in yaml.safe_load(WORKFLOW.read_text())["jobs"]["build-nightly-app"]["steps"]
                     if s.get("name") == WARM_STEP)
         script = self.temp / "runner-temp/warm-checkout.sh"
         script.write_text(warm["run"])

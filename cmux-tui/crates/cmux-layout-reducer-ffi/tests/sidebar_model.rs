@@ -56,32 +56,3 @@ fn sidebar_model_refuses_bad_requests() {
     assert_eq!(call("sidebar_model", b"{\"rule\": \"nope\"}").0, ERR_INVALID);
     assert_eq!(call("sidebar_model", b"not json").0, ERR_INVALID);
 }
-
-#[test]
-fn the_selection_gestures_answer_through_the_abi() {
-    let state = json!({ "selection": ["b"], "anchor": "b", "shown": "b" });
-    let stepped = answer(&json!({
-        "rule": "moveActive", "state": state, "delta": 1, "extending": true, "visibleOrder": ["a", "b", "c"]
-    }));
-    assert_eq!(stepped["selection"], json!(["b", "c"]));
-    assert_eq!(stepped["select"], json!("c"));
-    assert_eq!(stepped["preserve"], json!(true));
-    let clicked = answer(&json!({ "rule": "click", "state": { "pending": ["p"] }, "id": "p" }));
-    assert_eq!(clicked, Value::Null);
-    let opened = answer(
-        &json!({ "rule": "expandSections", "listings": [{ "section": "s", "sectionCollapsed": true }] }),
-    );
-    assert_eq!(opened, json!({ "sections": ["s"], "layoutSections": [] }));
-    let splices = answer(
-        &json!({ "rule": "looseEdits", "edits": [{ "inserted": [{ "workspace": "a", "listed": 1 }] }] }),
-    );
-    assert_eq!(splices, json!({ "splices": false }));
-}
-
-#[test]
-fn a_selection_gesture_without_its_row_is_refused() {
-    let (code, _) = call("sidebar_model", br#"{"rule":"click"}"#);
-    assert_eq!(code, ERR_INVALID);
-    let (code, _) = call("sidebar_model", br#"{"rule":"moveActive","visibleOrder":["a"]}"#);
-    assert_eq!(code, ERR_INVALID);
-}

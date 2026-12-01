@@ -109,6 +109,6 @@ impl Unstarted {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "unstarted_prompt_tests.rs"]
 mod tests;

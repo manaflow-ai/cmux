@@ -788,6 +788,6 @@ pub fn strip(request: &mut Value) {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "attach_tests.rs"]
 mod tests;

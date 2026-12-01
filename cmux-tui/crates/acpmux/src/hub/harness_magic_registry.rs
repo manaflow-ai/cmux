@@ -77,6 +77,6 @@ fn map(msg: &mut Value, f: impl FnOnce(&mut serde_json::Map<String, Value>)) {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "harness_magic_registry_tests.rs"]
 mod tests;

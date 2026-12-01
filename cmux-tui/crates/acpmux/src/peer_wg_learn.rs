@@ -141,6 +141,6 @@ impl Peer {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "peer_wg_learn_tests.rs"]
 mod tests;

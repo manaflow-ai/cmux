@@ -363,7 +363,7 @@ def seed_templates(root):
                     sent = peer.acpmux("send", session, text, timeout=120)
                     if sent.returncode != 0:
                         raise SystemExit(f"chat-open: send {text!r}: {(sent.stdout + sent.stderr).strip()[-2000:]}")
-                return peer.read_chat(session)
+                return icl.read_chat(peer.home, session)
 
             makers = {
                 "small": lambda: {"small": chat("turn: 0", [f"turn: {i}" for i in range(1, opts.small_turns)])},

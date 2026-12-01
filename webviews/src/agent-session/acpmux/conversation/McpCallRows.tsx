@@ -8,7 +8,6 @@ import { useFindReveal } from "./chatFind";
 import { memo, type ReactNode, useContext, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../i18n";
 import type { AcpmuxActivity } from "../model";
-import { COMPUTER_USE_TILE } from "../toolMentions";
 import { stripsEnvelopeImages, toolImages } from "../toolImages";
 import { ApprovedMark } from "./ApprovedMark";
 import { CodeBrackets, ToolGroup } from "./icons";
@@ -56,31 +55,6 @@ import { DisclosureChevron } from "./DisclosureChevron";
 import { useRevealPins, useStepWindow, windowedSteps } from "./stepWindow";
 import { sameList } from "./toolGroupRowModel";
 
-const COMPUTER_USE_SERVER = /^cmux[-_]computer[-_]use$/i;
-const COMPUTER_USE_TOOL = /^cua?_/i;
-const COMPUTER_USE_SCRIPT = /\b(?:cu|cmux\.cu)_[a-z]|\bcu\.[a-z]/i;
-
-function isComputerUseCall(call: McpCall, tool: NonNullable<AcpmuxActivity["tool"]>): boolean {
-  if (COMPUTER_USE_SERVER.test(call.server) || COMPUTER_USE_TOOL.test(call.tool)) return true;
-  if (!isCmuxExec(call)) return false;
-  const view = execView(call, tool);
-  if (view.calls.some((entry) => COMPUTER_USE_TOOL.test(entry.tool))) return true;
-  return typeof view.script === "string" && COMPUTER_USE_SCRIPT.test(view.script);
-}
-
-function ComputerUseToolIcon() {
-  return (
-    <img
-      src={COMPUTER_USE_TILE}
-      width={16}
-      height={16}
-      alt=""
-      draggable={false}
-      style={{ borderRadius: 4, display: "block" }}
-    />
-  );
-}
-
 /// Memoized on its calls (the same objects unless a chunk changed one, direct.ts), so a chunk
 /// streamed to another group in the row draws this one again never.
 export const McpCallRows = memo(
@@ -118,10 +92,6 @@ function McpGroupRow({ items, disclosureKey }: { items: readonly AcpmuxActivity[
     [t, calls, items, names, running],
   );
   const failures = items.filter((item) => isFailed(item.tool!)).length;
-  const computerUse = useMemo(
-    () => calls.some((call, index) => isComputerUseCall(call, items[index]!.tool!)),
-    [calls, items],
-  );
   return (
     <>
       <button
@@ -133,7 +103,7 @@ function McpGroupRow({ items, disclosureKey }: { items: readonly AcpmuxActivity[
         onClick={fold.toggle}
       >
         <span className="cv-tool__icon">
-          {computerUse ? <ComputerUseToolIcon /> : <ToolGroup size={16} />}
+          <ToolGroup size={16} />
         </span>
         <span className="cv-tool__text" data-find-skip>
           <ToolLabel text={label} />
@@ -247,7 +217,6 @@ export const McpCallRow = memo(function McpCallRow({ item }: { item: AcpmuxActiv
     [running, video, tool, call],
   );
   const exec = isCmuxExec(call);
-  const computerUse = useMemo(() => isComputerUseCall(call, tool), [call, tool]);
   const images = useMemo(() => (video ? [] : toolImages(tool)), [video, tool]);
   // An MCP server's error is often JSON: its message, in one line (toolFailure.ts).
   const failure = useMemo(() => (tool.status === "failed" ? toolFailure(tool) : undefined), [tool]);
@@ -294,7 +263,7 @@ export const McpCallRow = memo(function McpCallRow({ item }: { item: AcpmuxActiv
           ref={fold.headerRef}
           onClick={expandable ? fold.toggle : undefined}
         >
-          <span className="cv-tool__icon">{computerUse ? <ComputerUseToolIcon /> : toolIcon(tool.kind)}</span>
+          <span className="cv-tool__icon">{toolIcon(tool.kind)}</span>
           <span ref={labelRef} className="cv-tool__text" data-find-skip>
             <ToolLabel text={label} />
             {failure ? (

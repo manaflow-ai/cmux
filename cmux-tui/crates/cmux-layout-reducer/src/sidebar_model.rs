@@ -9,18 +9,10 @@
 //! - `orderedSelection`: the selection in drawn order, pinned tiles first (#27701).
 //! - `dropClosed`: the selection and shown workspace after a close.
 //! - `listMachines`: the machine marks, cloud machines and status labels the list draws.
-//! - `click`, `toggleSelection`, `extendSelection`, `moveActive`: the selection gestures
-//!   (`sidebar_model_selection`); `actionTargets`: the rows a row action acts on.
-//! - `expandSections`, `selectionReprojects`, `looseEdits`: a reveal's sections, whether a
-//!   selection change re-projects, whether loose row edits splice in place.
 //!
 //! Localized text stays in Swift. The width and inset reads, read on every layout pass, and the
 //! one-line checks stay Swift too: a JSON call costs more than they do.
 
-use crate::sidebar_model_selection::{
-    Listing, Reselect, SectionEdit, SelectionState, click, expand_sections, extend_selection,
-    move_active, selection_reprojects, splices_loose_edits, toggle_selection,
-};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -233,68 +225,6 @@ pub enum Request {
         #[serde(default)]
         shows_local_machine: bool,
     },
-    Click {
-        #[serde(default)]
-        state: SelectionState,
-        id: Id,
-    },
-    ToggleSelection {
-        #[serde(default)]
-        state: SelectionState,
-        id: Id,
-        #[serde(default)]
-        listed: Vec<Id>,
-        #[serde(default)]
-        drawn: Vec<Id>,
-    },
-    #[serde(rename_all = "camelCase")]
-    ExtendSelection {
-        #[serde(default)]
-        state: SelectionState,
-        id: Id,
-        #[serde(default)]
-        visible_order: Vec<Id>,
-        #[serde(default)]
-        adding: bool,
-    },
-    #[serde(rename_all = "camelCase")]
-    MoveActive {
-        #[serde(default)]
-        state: SelectionState,
-        delta: i64,
-        #[serde(default)]
-        extending: bool,
-        #[serde(default)]
-        visible_order: Vec<Id>,
-    },
-    ActionTargets {
-        #[serde(default)]
-        selection: BTreeSet<Id>,
-        id: Id,
-        #[serde(default)]
-        listed: Vec<Id>,
-        #[serde(default)]
-        drawn: Vec<Id>,
-    },
-    ExpandSections {
-        #[serde(default)]
-        listings: Vec<Listing>,
-    },
-    SelectionReprojects(Reselect),
-    LooseEdits {
-        #[serde(default)]
-        edits: Vec<SectionEdit>,
-    },
-}
-
-/// The rows a context-menu action on `id` acts on: the whole selection in drawn order when `id`
-/// is one of several selected rows, else `id` alone.
-pub fn action_targets(selection: &BTreeSet<Id>, id: &Id, listed: &[Id], drawn: &[Id]) -> Vec<Id> {
-    if selection.len() > 1 && selection.contains(id) {
-        ordered_selection(selection, listed, drawn)
-    } else {
-        vec![id.clone()]
-    }
 }
 
 /// The answer to one `sidebar_model` request.
@@ -310,26 +240,6 @@ pub fn respond(request: Request) -> serde_json::Value {
         }
         Request::ListMachines { machines, groups_by_computer, shows_local_machine } => {
             to_value(list_machines(&machines, groups_by_computer, shows_local_machine))
-        }
-        Request::Click { state, id } => to_value(click(&state, &id)),
-        Request::ToggleSelection { state, id, listed, drawn } => {
-            to_value(toggle_selection(&state, &id, &listed, &drawn))
-        }
-        Request::ExtendSelection { state, id, visible_order, adding } => {
-            to_value(extend_selection(&state, &id, &visible_order, adding))
-        }
-        Request::MoveActive { state, delta, extending, visible_order } => {
-            to_value(move_active(&state, delta, extending, &visible_order))
-        }
-        Request::ActionTargets { selection, id, listed, drawn } => {
-            to_value(json!({ "targets": action_targets(&selection, &id, &listed, &drawn) }))
-        }
-        Request::ExpandSections { listings } => to_value(expand_sections(&listings)),
-        Request::SelectionReprojects(r) => {
-            to_value(json!({ "reprojects": selection_reprojects(&r) }))
-        }
-        Request::LooseEdits { edits } => {
-            to_value(json!({ "splices": splices_loose_edits(&edits) }))
         }
     };
     value.unwrap_or(serde_json::Value::Null)

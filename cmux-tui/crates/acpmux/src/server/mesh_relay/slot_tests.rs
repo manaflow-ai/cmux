@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_server)]
 //! Reads keep their own delivery slots while sends and starts hang (`mesh_relay.rs` `inbox`).
 
 use super::*;

@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_rest)]
 //! A quiet agent costs its reader no wakeups (Leo 2026-11-04: "never ... acceptable ... linear
 //! time growth degradation"): where the kernel gives an exit event (a pidfd, kqueue
 //! `NOTE_EXIT`), 100 live agents wake their readers over a quiet minute no more than 1 does, and a

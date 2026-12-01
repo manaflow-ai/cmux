@@ -243,6 +243,6 @@ fn valid_machine(id: &str) -> bool {
         && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "fork_risky_tests.rs"]
 mod tests;

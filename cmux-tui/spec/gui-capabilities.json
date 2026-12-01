@@ -442,9 +442,6 @@
     {"case": "agentSessionFork", "wire": "agent-session-fork-v1", "tier": "optional", "doc": [
       "`agent-session-fork`: fork an attached chat through its latest completed turn."
     ]},
-    {"case": "agentSessionForkLive", "wire": "agent-session-fork-live-v1", "tier": "optional", "doc": [
-      "`agent-session-fork` takes `live`: fork an attached chat as it is now, its running turn going on."
-    ]},
     {"case": "agentSessionSide", "wire": "agent-session-side-v1", "tier": "optional", "doc": [
       "`agent-session-side`: New side chat and `/side [prompt]` of an attached chat, run on that",
       "machine in the chat's folder (cmux-tui agent_session_side.rs)."

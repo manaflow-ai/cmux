@@ -741,6 +741,6 @@ fn blocks_bytes(blocks: &[Value]) -> usize {
         .sum()
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "digest_tests.rs"]
 mod tests;

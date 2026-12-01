@@ -154,6 +154,6 @@ impl Drop for Capture {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "peer_ssh_tests.rs"]
 mod tests;

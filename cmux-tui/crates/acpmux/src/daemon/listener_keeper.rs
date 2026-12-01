@@ -265,6 +265,6 @@ fn serve(listener: &UnixListener, held: &[(&'static [u8; 4], OwnedFd)], within: 
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "listener_keeper_tests.rs"]
 mod tests;

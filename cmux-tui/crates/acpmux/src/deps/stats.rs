@@ -207,6 +207,6 @@ impl Stats {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "stats_tests.rs"]
 mod tests;

@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_server)]
 //! A connection's token (`_acpmux/connections/credential`, `_acpmux/connections/chatgpt.token`)
 //! is read only on a connection that proved the person, through the actual daemon dispatcher: an
 //! agent's connection with a proven caller session, one whose token proves nothing, and a bare

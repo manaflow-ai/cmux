@@ -160,6 +160,6 @@ impl Causes {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "background_cause_tests.rs"]
 mod tests;

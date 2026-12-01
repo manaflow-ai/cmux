@@ -2,9 +2,20 @@
 # The CmuxMobileKit iOS simulator tests on this Mac (cmux-next-ios-kit.yml's simulator step and its Mac fallback after
 # a fleet pool run with no verdict). Run from cmux-next-ios/CmuxMobileKit; writes udid= to $GITHUB_OUTPUT.
 set -euo pipefail
-udid="$(python3 -I ../../scripts/ci/ios_sim_udid.py)"
+udid="$(xcrun simctl list devices available -j | python3 -c '
+import json, sys
+devices = json.load(sys.stdin)["devices"]
+found = sorted(
+    (runtime, device["udid"])
+    for runtime, items in devices.items()
+    if ".SimRuntime.iOS-26" in runtime
+    for device in items
+    if device["name"].startswith("iPhone")
+)
+print(found[-1][1] if found else "")
+')"
 if [[ -z "$udid" ]]; then
-  echo "::error::no available iPhone simulator on this runner" >&2
+  echo "::error::no available iOS 26 iPhone simulator on this runner" >&2
   exit 1
 fi
 echo "simulator $udid"

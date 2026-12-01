@@ -905,6 +905,6 @@ fn full_access_ended() -> RpcError {
     .with_data(json!({"reason": "full_access_ended"}))
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "policy_mode_tests.rs"]
 mod tests;

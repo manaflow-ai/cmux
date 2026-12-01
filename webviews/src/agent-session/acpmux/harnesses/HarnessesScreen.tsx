@@ -470,13 +470,7 @@ export function HarnessesScreen({
               {/* One group: when the words need the row's width, the actions move under them together. */}
               {(spinning || label || secondFix) && (
                 <span className="acpmux-harness-actions">
-                  {/* Busy takes the action button's place at its size, so starting an install moves
-                      nothing (Leo: "wimpy and layout shifted spinner"). */}
-                  {spinning && (
-                    <span className="acpmux-harness-busy" data-harness-busy role="status" aria-label={status}>
-                      <WaitSpinner size={16} className="acpmux-harness-spinner" />
-                    </span>
-                  )}
+                  {spinning && <WaitSpinner size={12} className="acpmux-harness-spinner" />}
                   {label && (
                     <button
                       type="button"

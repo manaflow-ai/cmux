@@ -1365,8 +1365,7 @@ impl Session {
                         });
                     }
                     Some(SessionEvent::Signal(SignalEnvelope {
-                        payload: SignalPayload::WgRelay { .. },
-                        ..
+                        payload: SignalPayload::WgRelay {}, ..
                     })) => {
                         relay_shared.ask();
                     }
@@ -2305,7 +2304,7 @@ async fn run_relay_watch(session: Weak<Session>) {
                 let _ = session.signaling().send_signal(
                     &session.peer,
                     &session.session_id,
-                    SignalPayload::WgRelay { peer_relay: None },
+                    SignalPayload::WgRelay {},
                 );
             }
         } else {
@@ -2440,7 +2439,7 @@ async fn run_relay_watch(session: Weak<Session>) {
                     let _ = session.signaling().send_signal(
                         &session.peer,
                         &session.session_id,
-                        SignalPayload::WgRelay { peer_relay: None },
+                        SignalPayload::WgRelay {},
                     );
                 }
             }

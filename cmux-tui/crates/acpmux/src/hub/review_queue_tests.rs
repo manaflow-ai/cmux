@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_hub)]
 //! The review queue (`review_queue.rs`) and the audit entries its answers write
 //! (`audit_entries.rs`), on a hub with a memory store.
 

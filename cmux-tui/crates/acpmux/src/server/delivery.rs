@@ -291,14 +291,6 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
                     session_patch::forget(conn, &qualified);
                     return;
                 }
-                // A hub machine's row is not in this connection's list when it could open none
-                // (`mesh_read.rs` `list_reach`): neither is its change.
-                if !attached
-                    && !super::mesh_relay::read::list_reach(conn).hub
-                    && hub.mesh_book_has_host(&remote.peer)
-                {
-                    return;
-                }
                 let lean = conn.omit_time_breakdown.load(Ordering::SeqCst);
                 let session = ev
                     .row

@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_server)]
 //! A phone resends `_acpmux/archive` and `_acpmux/rename` when a reply is lost. With an `opId`
 //! each op runs once: its retries spend one `listSeq` and leave the archive time as the first
 //! run wrote it. Without one (the before), every resend runs again.

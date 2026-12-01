@@ -12,7 +12,6 @@ pub mod people;
 pub mod pins;
 pub mod router;
 pub mod sidebar;
-pub mod source;
 pub mod text;
 
 use crate::ops::{OpError, parse, reply};
@@ -67,85 +66,11 @@ pub const OPS: &[&str] = &[
     "sidebar_neighbor",
     "sidebar_number",
     "sidebar_unread",
-    "source_accept",
-    "source_adopt_positions",
-    "source_can_mute",
-    "source_mark_unread",
-    "source_mute",
-    "source_pin",
-    "source_place",
-    "source_refresh_on",
     "width_clamp",
     "width_column_minimum",
     "width_constants",
     "width_drag",
 ];
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SourceRefreshReq {
-    #[serde(default)]
-    is_cloud: bool,
-    event: source::OwnerEvent,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SourceAcceptReq {
-    reply: source::InboxReply,
-    #[serde(default)]
-    last: Option<source::InboxReply>,
-    #[serde(default)]
-    pending_writes: u64,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SourcePinReq {
-    #[serde(default)]
-    rows: Option<Vec<source::InboxRow>>,
-    id: String,
-    #[serde(default)]
-    on: bool,
-    #[serde(default)]
-    now: u64,
-}
-
-#[derive(Deserialize)]
-struct SourcePosition {
-    id: String,
-    position: u64,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SourcePlaceReq {
-    #[serde(default)]
-    rows: Option<Vec<source::InboxRow>>,
-    #[serde(default)]
-    positions: Vec<SourcePosition>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SourceAdoptReq {
-    #[serde(default)]
-    ids: Vec<String>,
-    #[serde(default)]
-    base: u64,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SourceFlagReq {
-    #[serde(default)]
-    is_cloud: bool,
-    #[serde(default)]
-    rows: Option<Vec<source::InboxRow>>,
-    id: String,
-    #[serde(default)]
-    on: bool,
-}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -705,48 +630,6 @@ pub fn call(name: &str, request: &Value) -> Result<Value, OpError> {
             let mut r: RouterStepReq = parse(request)?;
             let effects = router::step(&mut r.state, &r.event);
             Ok(json!({ "state": reply(&r.state)?, "effects": reply(&effects)? }))
-        }
-        "source_refresh_on" => {
-            let r: SourceRefreshReq = parse(request)?;
-            Ok(json!(source::refresh_on(r.is_cloud, &r.event)))
-        }
-        "source_accept" => {
-            let r: SourceAcceptReq = parse(request)?;
-            Ok(
-                json!({ "reply": reply(&source::accept(&r.reply, r.last.as_ref(), r.pending_writes))? }),
-            )
-        }
-        "source_pin" => {
-            let r: SourcePinReq = parse(request)?;
-            reply(&source::set_pinned(r.rows.as_deref(), &r.id, r.on, r.now))
-        }
-        "source_place" => {
-            let r: SourcePlaceReq = parse(request)?;
-            let positions: Vec<(String, u64)> =
-                r.positions.into_iter().map(|p| (p.id, p.position)).collect();
-            reply(&source::place(r.rows.as_deref(), &positions))
-        }
-        "source_adopt_positions" => {
-            let r: SourceAdoptReq = parse(request)?;
-            let positions = source::adopt_positions(&r.ids, r.base);
-            Ok(Value::Array(
-                positions
-                    .into_iter()
-                    .map(|(id, position)| json!({ "id": id, "position": position }))
-                    .collect(),
-            ))
-        }
-        "source_mark_unread" => {
-            let r: SourceFlagReq = parse(request)?;
-            reply(&source::set_marked_unread(r.rows.as_deref(), &r.id, r.on))
-        }
-        "source_mute" => {
-            let r: SourceFlagReq = parse(request)?;
-            reply(&source::set_muted(r.is_cloud, r.rows.as_deref(), &r.id, r.on))
-        }
-        "source_can_mute" => {
-            let r: SourceFlagReq = parse(request)?;
-            Ok(json!(source::can_mute(r.is_cloud, r.rows.as_deref(), &r.id)))
         }
         "router_route" => {
             let r: RouterRouteReq = parse(request)?;

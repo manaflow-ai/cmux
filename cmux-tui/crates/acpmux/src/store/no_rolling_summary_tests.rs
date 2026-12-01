@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_rest)]
 //! The rolling chat summary and next action are gone (https://github.com/manaflow-ai/cmux/issues/51749):
 //! a chat saved by an acpmux that still wrote one keeps loading, and acpmux never writes or
 //! publishes one again, so no client has a summary to draw.

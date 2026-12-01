@@ -525,11 +525,6 @@ impl Timing {
                 "finishMs",
                 "finishSteps",
                 "listedMs",
-                "guardMs",
-                "folderMs",
-                "envMs",
-                "receiveMs",
-                "targetMs",
                 "via",
             ] {
                 if let Some(value) = target.get(key) {
@@ -739,6 +734,6 @@ fn field<'a>(v: &'a Value, k: &str) -> &'a Value {
     v.get(k).unwrap_or(&Value::Null)
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "session_move_hub_tests.rs"]
 mod tests;

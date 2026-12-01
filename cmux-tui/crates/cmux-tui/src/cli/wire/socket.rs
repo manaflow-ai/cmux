@@ -57,25 +57,6 @@ pub(in crate::cli) fn resolve_socket_with_env(
     global: &GlobalArgs,
     env: impl Fn(&str) -> Option<std::ffi::OsString>,
 ) -> anyhow::Result<(PathBuf, bool)> {
-    resolve_socket_inner(global, env, live_cloud_daemon_socket)
-}
-
-fn live_cloud_daemon_socket() -> Option<PathBuf> {
-    #[cfg(target_os = "linux")]
-    {
-        crate::agent_start_host::read_daemon_socket(crate::agent_start_host::cloud_etc())
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        None
-    }
-}
-
-fn resolve_socket_inner(
-    global: &GlobalArgs,
-    env: impl Fn(&str) -> Option<std::ffi::OsString>,
-    cloud_socket: impl FnOnce() -> Option<PathBuf>,
-) -> anyhow::Result<(PathBuf, bool)> {
     if let Some(path) = &global.socket {
         return Ok((path.clone(), false));
     }
@@ -157,14 +138,6 @@ fn resolve_socket_inner(
     if app_socket_named {
         return Err(AppSocketOnly.into());
     }
-    // On a cmux Cloud VM (Linux), the session host runs `--session cloud` and
-    // records its socket in `/etc/cmux/daemon-socket` (cmux-host `daemon_spec.rs`);
-    // agents in Cloud chats have no `CMUX_TUI_SOCKET`, so without this they fell
-    // back to a nonexistent `main.sock` and could not carry own-place calls
-    // (`cloud_host_call.rs`) to the app showing the chat.
-    if let Some(path) = cloud_socket() {
-        return Ok((path, true));
-    }
     Ok((cmux_tui_core::server::try_default_socket_path("main")?, true))
 }
 
@@ -212,7 +185,3 @@ impl std::fmt::Display for AppSocketOnly {
 }
 
 impl std::error::Error for AppSocketOnly {}
-
-#[cfg(test)]
-#[path = "socket_tests.rs"]
-mod tests;

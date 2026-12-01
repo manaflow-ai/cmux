@@ -61,6 +61,6 @@ pub(super) fn host_cost(registry: Option<&Value>, name: &str, local: bool, work:
     })
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "placement_cost_tests.rs"]
 mod tests;

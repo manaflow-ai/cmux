@@ -185,6 +185,6 @@ fn lower_self() {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "background_cli_tests.rs"]
 mod tests;

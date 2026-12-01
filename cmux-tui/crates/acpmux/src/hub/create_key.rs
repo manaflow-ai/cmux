@@ -65,6 +65,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "create_key_tests.rs"]
 mod tests;

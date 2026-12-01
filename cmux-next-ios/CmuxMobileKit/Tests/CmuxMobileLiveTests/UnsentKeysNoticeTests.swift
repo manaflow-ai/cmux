@@ -12,11 +12,6 @@ final class UnsentKeysClock {
     var now: TimeInterval = 1000
 }
 
-/// What the screen's surface wrote (keys and Ghostty's own reports), in order.
-final class UnsentKeysWrites {
-    var data = Data()
-}
-
 /// Leo, 2026-11-14, on "Keys typed while your Mac was unreachable were not
 /// sent.": "This one message seems to show up unnecessarily Like all I did
 /// was navigate away and then it showed this, but I didn't type anything".
@@ -52,27 +47,6 @@ final class UnsentKeysWrites {
             daemon.recorded.filter { $0["cmd"] as? String == "send" }
                 .compactMap { ($0["bytes"] as? String).flatMap { Data(base64Encoded: $0) } }
                 .reduce(into: Data()) { $0.append($1) }
-        }
-
-        /// What the Mac got besides focus reports (`ESC [ I`, `ESC [ O`). The
-        /// page coming back focuses the surface, and the app that asked for
-        /// focus reports (1004) is told so: Ghostty's reply comes back on the
-        /// main queue, and on a loaded runner it lands after the reattach
-        /// (run 46346205801: `[27, 91, 73]`). That is the page's state now,
-        /// not a report held from the outage.
-        var sentKeys: Data {
-            let bytes = [UInt8](sent)
-            var out: [UInt8] = []
-            var i = 0
-            while i < bytes.count {
-                if i + 2 < bytes.count, bytes[i] == 0x1B, bytes[i + 1] == 0x5B, bytes[i + 2] == 0x49 || bytes[i + 2] == 0x4F {
-                    i += 3
-                    continue
-                }
-                out.append(bytes[i])
-                i += 1
-            }
-            return Data(out)
         }
 
         /// The link drops: the session is detached.
@@ -180,7 +154,7 @@ final class UnsentKeysWrites {
         // The flick starts on the page.
         Self.fling(surface)
         try await rig.dropLink()
-        let sentBefore = rig.sentKeys
+        let sentBefore = rig.sent
 
         // The page leaves (another tab, the grid, the app in the background):
         // the surface leaves the window (a visibility report), the fling's
@@ -191,31 +165,17 @@ final class UnsentKeysWrites {
         try await Task.sleep(for: .milliseconds(200)) // test: Ghostty's replies come back on the main queue
 
         // The page comes back (a new size report) and the link with it.
-        // Ghostty writes its focus-in report (ESC [ I) on its own thread and
-        // hands it to the main queue: in the loaded kit-test job it landed
-        // after the reattach below, where it is a live report of a page that
-        // is shown, not one from the outage (run 46346205801). The reattach
-        // waits until the screen has handed it on; while detached the session
-        // drops it.
-        let written = UnsentKeysWrites()
-        let deliver = surface.onInput
-        surface.onInput = { data in
-            written.data.append(data)
-            deliver?(data)
-        }
         rig.window.rootViewController = rig.screen
         try await Task.sleep(for: .milliseconds(200)) // test: the page lays out again
-        try await Self.waitUntil { written.data.range(of: Data("\u{1B}[I".utf8)) != nil }
-        try #require(written.data.range(of: Data("\u{1B}[I".utf8)) != nil, "Ghostty never reported the page's focus coming back")
         try await rig.reattachAfterTheHold()
 
         #expect(rig.model.composerNotice == nil, "said keys were not sent with nothing typed: \(rig.model.composerNotice ?? "")")
-        #expect(rig.sentKeys == sentBefore, "a scroll or report from the outage reached the app after the reattach")
+        #expect(rig.sent == sentBefore, "a scroll or report from the outage reached the app after the reattach")
 
         // Typing works after the reattach, and goes.
         surface.perform([.text("x")])
-        try await Self.waitUntil { rig.sentKeys.count > sentBefore.count }
-        #expect(rig.sentKeys.suffix(1) == Data("x".utf8))
+        try await Self.waitUntil { rig.sent.count > sentBefore.count }
+        #expect(rig.sent.suffix(1) == Data("x".utf8))
         #expect(rig.model.composerNotice == nil)
     }
 

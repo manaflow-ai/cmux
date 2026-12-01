@@ -1,4 +1,3 @@
-import { importWithDom } from "./support/importWithDom";
 // The Inbox's Reports tab draws what is visible (the visible-only rule): a basket of 2,000 or 10,000
 // reports mounts the same few rows, about one viewport plus overscan, not one row per report. Before,
 // ReportsView mapped every report into a row. Leo, 2026-11-28: "we draw the visible area, right? ...
@@ -70,14 +69,14 @@ afterAll(async () => {
 });
 
 const { createRoot } = await import("react-dom/client");
-const { createStrings } = await importWithDom(() => import("../src/pages/shared/i18n"));
+const { createStrings } = await import("../src/pages/shared/i18n");
 const table = (await import("../src/pages/feed/generated/strings.json")).default as Record<
   string,
   Record<string, string>
 >;
-const { MockFeedProvider, sampleFeed } = await importWithDom(() => import("../src/pages/feed/mockProvider"));
-const { FeedStore } = await importWithDom(() => import("../src/pages/feed/store"));
-const { ReportsView } = await importWithDom(() => import("../src/pages/feed/ReportsView"));
+const { MockFeedProvider, sampleFeed } = await import("../src/pages/feed/mockProvider");
+const { FeedStore } = await import("../src/pages/feed/store");
+const { ReportsView } = await import("../src/pages/feed/ReportsView");
 
 const reports = (n: number): FeedReport[] =>
   Array.from({ length: n }, (_, index) => ({

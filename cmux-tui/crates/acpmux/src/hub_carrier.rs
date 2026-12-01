@@ -541,64 +541,10 @@ pub trait Tickets: Send + Sync + 'static {
 
 /// The relay discards arbitrary callback errors. Record the hub's safe diagnostic at the
 /// renewal site, where we also know whether it was asking to Register or Connect.
-///
-/// One line per operation and reason per [`RENEWAL_FAILURE_SAID_EVERY`], then one that says how
-/// many it left out: on 2026-11-30 a Mac's daemon logged "Connect ticket renewal failed: the hub
-/// answered 503 mesh.authority_unavailable" 2,773 times in its last 20k lines, up to 243 a minute.
 fn log_ticket_renewal_failure(operation: &str, reason: &str) {
     let reason = crate::mesh_http::ticket_failure_reason(reason);
-    // Each test thread its own: a line one test leaves out never hides another test's.
-    #[cfg(test)]
-    thread_local!(static SAID: std::cell::RefCell<RenewalFailures> = Default::default());
-    #[cfg(test)]
-    let left_out = SAID.with(|said| said.borrow_mut().say(operation, reason, Instant::now()));
-    #[cfg(not(test))]
-    let left_out = {
-        static SAID: Mutex<RenewalFailures> = Mutex::new(RenewalFailures(Vec::new()));
-        SAID.lock().unwrap_or_else(|e| e.into_inner()).say(operation, reason, Instant::now())
-    };
-    match left_out {
-        None => {}
-        Some(0) => tracing::warn!("hub carrier: {operation} ticket renewal failed: {reason}"),
-        Some(n) => tracing::warn!(
-            "hub carrier: {operation} ticket renewal failed: {reason} ({n} more since the last line)"
-        ),
-    }
+    tracing::warn!("hub carrier: {operation} ticket renewal failed: {reason}");
 }
-
-/// When each ticket renewal failure (operation, sanitized reason) was last said, and how many
-/// repeats it left out since.
-#[derive(Default)]
-pub(crate) struct RenewalFailures(Vec<(String, String, Instant, u64)>);
-
-impl RenewalFailures {
-    /// `Some(left out since the last line)` when this failure is said now, `None` when it is one
-    /// more repeat inside [`RENEWAL_FAILURE_SAID_EVERY`].
-    pub(crate) fn say(&mut self, operation: &str, reason: &str, now: Instant) -> Option<u64> {
-        let rows = &mut self.0;
-        rows.retain(|row| now.saturating_duration_since(row.2) < RENEWAL_FAILURE_SAID_EVERY * 4);
-        match rows.iter_mut().find(|row| row.0 == operation && row.1 == reason) {
-            Some(row) if now.saturating_duration_since(row.2) < RENEWAL_FAILURE_SAID_EVERY => {
-                row.3 += 1;
-                None
-            }
-            Some(row) => {
-                row.2 = now;
-                Some(std::mem::take(&mut row.3))
-            }
-            None => {
-                // The reasons are the sanitized few `ticket_failure_reason` keeps; a bound all the same.
-                if rows.len() < 64 {
-                    rows.push((operation.to_owned(), reason.to_owned(), now, 0));
-                }
-                Some(0)
-            }
-        }
-    }
-}
-
-/// How often one ticket renewal failure (operation and reason) is said again while it repeats.
-const RENEWAL_FAILURE_SAID_EVERY: Duration = Duration::from_secs(60);
 
 /// The longest wait between two register asks; the wait doubles from 1 s up to it.
 const REGISTER_WAIT_MAX: Duration = Duration::from_secs(60);
@@ -1194,15 +1140,12 @@ pub(crate) struct Incoming {
     allowed: Arc<RwLock<HashSet<[u8; 32]>>>,
 }
 
-/// A connection to this machine's own cmux-tui session socket: a unix socket, or on Windows the
-/// daemon's AF_UNIX socket bridged to a duplex (`hub_carrier_session_windows.rs`).
+/// A connection to this machine's own cmux-tui session socket (unix only; elsewhere none).
 #[cfg(unix)]
 async fn connect_session(path: &std::path::Path) -> std::io::Result<tokio::net::UnixStream> {
     tokio::net::UnixStream::connect(path).await
 }
-#[cfg(windows)]
-use crate::hub_carrier_session_windows::connect_session;
-#[cfg(not(any(unix, windows)))]
+#[cfg(not(unix))]
 async fn connect_session(_path: &std::path::Path) -> std::io::Result<tokio::io::DuplexStream> {
     Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
 }

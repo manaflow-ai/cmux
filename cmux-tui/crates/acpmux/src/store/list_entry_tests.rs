@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_rest)]
 //! One chat folder that the store refuses or cannot read (a link, a folder another user can
 //! write, metadata that is not UTF-8, a read error) is left out of the list, and only it: before,
 //! its error failed the whole list, so the daemon showed no chat at all.

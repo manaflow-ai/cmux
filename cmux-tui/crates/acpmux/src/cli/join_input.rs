@@ -186,6 +186,6 @@ fn refuse_symlinked_home_at(home: &std::path::Path) -> Result<()> {
     .into())
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "join_input_tests.rs"]
 mod tests;

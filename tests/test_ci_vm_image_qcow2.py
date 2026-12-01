@@ -111,7 +111,7 @@ class PresignTest(unittest.TestCase):
 
 
 class RootfsExportTest(unittest.TestCase):
-    """vm-image-rootfs-export.yml with rootfs_only exports just rootfs.tar.zst: a host needs no qcow2."""
+    """vm-image-rootfs-export.yml with rootfs_only exports just rootfs.tar.zst: a cmux-vmd host needs no qcow2."""
 
     def setUp(self) -> None:
         import yaml
