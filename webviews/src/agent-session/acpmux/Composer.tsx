@@ -189,6 +189,8 @@ import { promptSuggestionLook } from "./promptSuggestionLook.experiment";
 import { composerOutcomeHints } from "./composerOutcomeHints.experiment";
 import { setHintsRevealed, useHintsRevealed, useOutcomeHints } from "./composerOutcomeHintsModel";
 import { agentName } from "./agents";
+import { Tooltip } from "../../ui/Tooltip";
+import { Button } from "../../ui/Button";
 import { cloudStartComposerLook } from "./cloudStartComposer.experiment";
 import { composerShellLook } from "./composer/shellLook.experiment";
 import { composerFooterControls } from "./composer/footerControls.experiment";
@@ -2577,18 +2579,19 @@ function ComposerFrame({
   // The `hint` arm's quiet "?" at the end of the quiet row: a press shows the long placeholder, every
   // / row's description and Return's keycap, and a second press hides them (composerOutcomeHintsModel.ts).
   const hintToggle = outcomeArm === "hint" && !shell && (
-    <button
-      type="button"
-      className="acpmux-composer-hints-toggle"
-      aria-pressed={hintsShown}
-      aria-label={t(hintsShown ? "composer.hintsHide" : "composer.hintsShow")}
-      title={t(hintsShown ? "composer.hintsHide" : "composer.hintsShow")}
-      data-composer-hints={hintsShown ? "shown" : "hidden"}
-      onMouseDown={(event) => event.preventDefault()}
-      onClick={() => setHintsRevealed(!hintsShown)}
-    >
-      ?
-    </button>
+    <Tooltip label={t(hintsShown ? "composer.hintsHide" : "composer.hintsShow")}>
+      <Button
+        bare
+        className="acpmux-composer-hints-toggle"
+        aria-pressed={hintsShown}
+        aria-label={t(hintsShown ? "composer.hintsHide" : "composer.hintsShow")}
+        data-composer-hints={hintsShown ? "shown" : "hidden"}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => setHintsRevealed(!hintsShown)}
+      >
+        ?
+      </Button>
+    </Tooltip>
   );
   // A side session's idle prompt reads "Reply in this session…" (`placeholder` prop); mid-turn and Esc hints win, as they say what a key does now. Otherwise `agentPane.composerPlaceholder` (empty by default) replaces cmux's idle text.
   const idlePlaceholder = placeholder || composerPlaceholder;
