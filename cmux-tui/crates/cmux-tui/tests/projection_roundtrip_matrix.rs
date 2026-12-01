@@ -1089,6 +1089,11 @@ fn nested_commit_fast_forwards(t: &Trip) {
 #[path = "projection_roundtrip_matrix/pause.rs"]
 mod pause;
 
+/// The shapes people start chats in, pushed harder: worktrees, many `.git`, each agent's files,
+/// remotes, attachments, abuse and a big folder (`projection_roundtrip_matrix/stress.rs`).
+#[path = "projection_roundtrip_matrix/stress.rs"]
+mod stress;
+
 /// Bring Back, twice per trial. After each pull:
 /// - with no path changed on both sides, every machine change landed and every Mac edit stayed;
 /// - otherwise the conflicts are exactly the paths both sides changed, nothing of the Mac's
