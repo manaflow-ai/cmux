@@ -98,13 +98,13 @@ done
   "$OUT_DIR/obj/shim/shim_extensions_ui.mm.o" "$OUT_DIR/obj/shim/shim_webstore.mm.o" \
   "$OUT_DIR/obj/shim/shim_cookie_import.mm.o" "$OUT_DIR/obj/shim/shim_browsing_data.mm.o" \
   "$OUT_DIR/obj/shim/shim_password_import.mm.o" "$OUT_DIR/obj/shim/shim_passkeys.mm.o" \
-  "$OUT_DIR/obj/shim/shim_password_core.mm.o" \
+  "$OUT_DIR/obj/shim/shim_password_core.mm.o" "$OUT_DIR/obj/shim/shim_history_actor.mm.o" \
   "$OUT_DIR/obj/shim/shim_devtools_protocol.mm.o" "$OUT_DIR/obj/shim/shim_prefs.mm.o" \
   "$OUT_DIR/obj/shim/shim_page_scheme.mm.o" "$OUT_DIR/obj/shim/shim_downloads.mm.o" \
   "$OUT_DIR/obj/shim/shim_background.mm.o" "$OUT_DIR/obj/shim/shim_bookmarks.mm.o" \
   "$OUT_DIR/obj/shim/shim_permissions.mm.o" "$OUT_DIR/obj/shim/shim_helper_host.mm.o" \
   "$OUT_DIR/obj/shim/shim_file_dialog.mm.o" \
-  "$OUT_DIR/libcef_dll_wrapper.a" -framework AppKit -framework Cocoa -framework IOSurface -lobjc
+  "$OUT_DIR/libcef_dll_wrapper.a" -framework AppKit -framework Cocoa -framework IOSurface -lobjc -lz
 
 # The helpers are copied into five helper apps each. -dead_strip (as CEF's own
 # CMake links every target) keeps only the wrapper code each one reaches. The

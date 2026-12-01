@@ -4,6 +4,402 @@
 #[allow(unused_imports)]
 use super::*;
 
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+pub enum ServerNetworkState {
+    ServerNetworkReservation(ServerNetworkReservation),
+    ServerNetworkBinding(ServerNetworkBinding),
+    /// A member this build does not know (a newer backend), kept verbatim.
+    Unknown(Value),
+}
+
+wire_enum! {
+    Sharing {
+        Team = "team",
+        Private = "private",
+    }
+}
+
+/// A Cloud machine snapshot.
+pub type SnapshotId = String;
+
+wire_enum! {
+    /// `human`: a full shell as the person's Linux user. `agent`: the person's `<name>-agents` Linux user, limited by the certificate's force-command to `cmux team …` commands (decision D28).
+    SshCertClass {
+        Human = "human",
+        Agent = "agent",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SshPresenceProof {
+    pub install: InstallId,
+    pub nonce: String,
+    pub signature: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_attest: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SsoConnection {
+    pub id: SsoConnectionId,
+    pub kind: SsoConnectionKind,
+    pub state: SsoConnectionState,
+    pub domains: Vec<EmailDomain>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oidc: Option<SsoConnectionOidc>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saml: Option<SamlSettings>,
+    pub secret_set: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secret_generation: Option<i64>,
+    pub jit: SsoConnectionJit,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+wire_enum! {
+    SsoConnectionKind {
+        Oidc = "oidc",
+        Saml = "saml",
+    }
+}
+
+wire_enum! {
+    SsoConnectionState {
+        Draft = "draft",
+        Active = "active",
+        Disabled = "disabled",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SsoConnectionOidc {
+    pub issuer: String,
+    pub client_id: String,
+    pub scopes: Vec<String>,
+    pub authorization_endpoint: Option<String>,
+    pub token_endpoint: Option<String>,
+    pub jwks_uri: Option<String>,
+}
+
+wire_enum! {
+    SsoConnectionJitDefaultRole {
+        Member = "member",
+        Admin = "admin",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SsoConnectionJit {
+    pub enabled: bool,
+    pub default_role: SsoConnectionJitDefaultRole,
+}
+
+pub type SsoConnectionId = String;
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+pub enum Step {
+    Sleep(StepSleep),
+    Note(StepNote),
+    Op(StepOp),
+    Machine(StepMachine),
+    Agent(StepAgent),
+    /// A member this build does not know (a newer backend), kept verbatim.
+    Unknown(Value),
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct StepSleep {
+    pub r#type: LitSleep,
+    pub seconds: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct StepNote {
+    pub r#type: LitNote,
+    pub text: String,
+}
+
+wire_enum! {
+    StepOpOp {
+        AutomationList = "automation.list",
+        AutomationGet = "automation.get",
+        AutomationRunsList = "automation.runs.list",
+        AutomationRun = "automation.run",
+        UsageSummary = "usage.summary",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct StepOp {
+    pub r#type: LitOp,
+    pub op: StepOpOp,
+    pub params: Value,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct StepMachine {
+    pub r#type: LitMachine,
+    pub machine: MachineId,
+    pub command: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_from: Option<i64>,
+    pub timeout_seconds: i64,
+}
+
+wire_enum! {
+    StepAgentHarness {
+        Claude = "claude",
+        Codex = "codex",
+        Opencode = "opencode",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct StepAgent {
+    pub r#type: LitAgent,
+    pub machine: MachineId,
+    pub harness: StepAgentHarness,
+    pub prompt: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_from: Option<i64>,
+    pub timeout_seconds: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+pub enum TargetPolicy {
+    CloudVm(TargetPolicyCloudVm),
+    Host(TargetPolicyHost),
+    /// A member this build does not know (a newer backend), kept verbatim.
+    Unknown(Value),
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TargetPolicyCloudVm {
+    pub kind: LitCloudVm,
+}
+
+wire_enum! {
+    TargetPolicyHostFallback {
+        CloudVm = "cloud_vm",
+        Wait = "wait",
+        Fail = "fail",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TargetPolicyHost {
+    pub kind: LitHost,
+    pub host: HostId,
+    pub fallback: TargetPolicyHostFallback,
+}
+
+wire_enum! {
+    TeamAgentKeyAgent {
+        Claude = "claude",
+        Codex = "codex",
+    }
+}
+
+wire_enum! {
+    TeamAgentKeyKind {
+        ApiKey = "api_key",
+        Oauth = "oauth",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TeamAgentKeyState {
+    pub agent: TeamAgentKeyAgent,
+    pub set: bool,
+    pub kind: Option<TeamAgentKeyKind>,
+    pub generation: i64,
+    pub updated_at: Option<i64>,
+    pub updated_by: Option<UserId>,
+    pub hint: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TeamAiLimitMember {
+    pub user: UserId,
+    pub display_name: String,
+    pub role: String,
+    pub limit_usd: WireNumber,
+    pub source: TeamAiLimitMemberSource,
+    pub spent_usd: WireNumber,
+}
+
+wire_enum! {
+    TeamAiLimitMemberSource {
+        Personal = "personal",
+        Team = "team",
+        Default = "default",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TeamAiUsageLine {
+    pub billed: bool,
+    pub included_usd: Option<WireNumber>,
+    pub per_seat: bool,
+    pub seats: i64,
+    pub spent_usd: WireNumber,
+    pub period_start: Option<i64>,
+    pub period_end: i64,
+    pub stop_applies: bool,
+    pub stopped: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TeamAuditEntry {
+    pub n: i64,
+    pub op: String,
+    pub actor: String,
+    pub at: i64,
+    pub category: TeamAuditEntryCategory,
+    pub summary: String,
+    pub detail: Value,
+    pub hash: String,
+}
+
+wire_enum! {
+    TeamAuditEntryCategory {
+        Admin = "admin",
+        Billing = "billing",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TeamDomain {
+    pub domain: EmailDomain,
+    pub state: TeamDomainState,
+    pub record_name: String,
+    pub record_value: String,
+    pub requested_at: i64,
+    pub expires_at: i64,
+    pub verified_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_checked_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check_failures: Option<i64>,
+}
+
+wire_enum! {
+    TeamDomainState {
+        Pending = "pending",
+        Verified = "verified",
+        Lost = "lost",
+        Lapsed = "lapsed",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TeamEgress {
+    pub mode: TeamEgressMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub presets: Option<Vec<TeamEgressPresetsItem>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub domains: Option<Vec<String>>,
+}
+
+wire_enum! {
+    TeamEgressMode {
+        Full = "full",
+        Allowlist = "allowlist",
+        None = "none",
+    }
+}
+
+wire_enum! {
+    TeamEgressPresetsItem {
+        Anthropic = "anthropic",
+        Openai = "openai",
+        Openrouter = "openrouter",
+        Opencode = "opencode",
+        Github = "github",
+        Npm = "npm",
+        Pypi = "pypi",
+        Rust = "rust",
+    }
+}
+
+/// A team; a personal account is a team of one.
+pub type TeamId = String;
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TeamIntegrationPolicy {
+    pub allowed_providers: Option<Vec<IntegrationProvider>>,
+    pub github: TeamIntegrationPolicyGithub,
+    pub source: TeamIntegrationPolicySource,
+    pub locked: bool,
+    pub updated_at: Option<i64>,
+    pub updated_by: Option<String>,
+}
+
+wire_enum! {
+    TeamIntegrationPolicyGithubScope {
+        LinkingUserRepos = "linking_user_repos",
+        Installation = "installation",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TeamIntegrationPolicyGithub {
+    pub scope: TeamIntegrationPolicyGithubScope,
+    pub require_org_admin: bool,
+    pub repo_allowlist: Option<Vec<RepoPattern>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_workflows: Option<bool>,
+}
+
+wire_enum! {
+    TeamIntegrationPolicySource {
+        Default = "default",
+        Admin = "admin",
+        Sso = "sso",
+        Mdm = "mdm",
+        TeamPolicy = "team_policy",
+    }
+}
+
+wire_enum! {
+    TeamJournalStream {
+        Tasks = "tasks",
+        Mail = "mail",
+        Memory = "memory",
+        Files = "files",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TeamMember {
+    pub user: UserId,
+    pub role: TeamRole,
+    pub display_name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TeamModelsPolicyState {
+    pub team: TeamId,
+    pub can_edit: bool,
+    pub own_connections: bool,
+    pub choose_runout: bool,
+    pub revision: i64,
+    pub updated_at: Option<i64>,
+    pub updated_by: Option<UserId>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TeamPolicy {
+    pub version: i64,
+    pub values: TeamPolicyValues,
+    pub updated_at: Option<i64>,
+    pub updated_by: Option<String>,
+}
+
 /// Set keys of a team policy; an absent key means the product default and the user's choice.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TeamPolicyValues {
@@ -39,6 +435,24 @@ pub struct TeamPolicyValues {
     pub cloud_connect_services: Option<TeamPolicyValuesCloudConnectServices>,
     #[serde(rename = "cloud.idlePause", default, skip_serializing_if = "Option::is_none")]
     pub cloud_idle_pause: Option<TeamPolicyValuesCloudIdlePause>,
+    #[serde(rename = "cloud.providers", default, skip_serializing_if = "Option::is_none")]
+    pub cloud_providers: Option<TeamPolicyValuesCloudProviders>,
+    #[serde(rename = "cloud.regions", default, skip_serializing_if = "Option::is_none")]
+    pub cloud_regions: Option<TeamPolicyValuesCloudRegions>,
+    #[serde(rename = "cloud.egress", default, skip_serializing_if = "Option::is_none")]
+    pub cloud_egress: Option<TeamPolicyValuesCloudEgress>,
+    #[serde(rename = "agents.harnesses", default, skip_serializing_if = "Option::is_none")]
+    pub agents_harnesses: Option<TeamPolicyValuesAgentsHarnesses>,
+    #[serde(rename = "agents.models", default, skip_serializing_if = "Option::is_none")]
+    pub agents_models: Option<TeamPolicyValuesAgentsModels>,
+    #[serde(rename = "projection.folders", default, skip_serializing_if = "Option::is_none")]
+    pub projection_folders: Option<TeamPolicyValuesProjectionFolders>,
+    #[serde(rename = "projection.readOnly", default, skip_serializing_if = "Option::is_none")]
+    pub projection_read_only: Option<TeamPolicyValuesProjectionReadOnly>,
+    #[serde(rename = "projection.syncBack", default, skip_serializing_if = "Option::is_none")]
+    pub projection_sync_back: Option<TeamPolicyValuesProjectionSyncBack>,
+    #[serde(rename = "sandbox.local", default, skip_serializing_if = "Option::is_none")]
+    pub sandbox_local: Option<TeamPolicyValuesSandboxLocal>,
     #[serde(rename = "telemetry.level", default, skip_serializing_if = "Option::is_none")]
     pub telemetry_level: Option<TeamPolicyValuesTelemetryLevel>,
     #[serde(rename = "updates.channel", default, skip_serializing_if = "Option::is_none")]
@@ -214,6 +628,67 @@ pub struct TeamPolicyValuesCloudIdlePause {
     pub mode: PolicyMode,
 }
 
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TeamPolicyValuesCloudProviders {
+    pub value: Vec<String>,
+    pub mode: PolicyMode,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TeamPolicyValuesCloudRegions {
+    pub value: Vec<String>,
+    pub mode: PolicyMode,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TeamPolicyValuesCloudEgress {
+    pub value: TeamEgress,
+    pub mode: PolicyMode,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TeamPolicyValuesAgentsHarnesses {
+    pub value: Vec<String>,
+    pub mode: PolicyMode,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TeamPolicyValuesAgentsModels {
+    pub value: Vec<String>,
+    pub mode: PolicyMode,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TeamPolicyValuesProjectionFolders {
+    pub value: Vec<String>,
+    pub mode: PolicyMode,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TeamPolicyValuesProjectionReadOnly {
+    pub value: bool,
+    pub mode: PolicyMode,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TeamPolicyValuesProjectionSyncBack {
+    pub value: bool,
+    pub mode: PolicyMode,
+}
+
+wire_enum! {
+    TeamPolicyValuesSandboxLocalValue {
+        On = "on",
+        Required = "required",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TeamPolicyValuesSandboxLocal {
+    pub value: TeamPolicyValuesSandboxLocalValue,
+    pub mode: PolicyMode,
+}
+
 wire_enum! {
     TeamPolicyValuesTelemetryLevelValue {
         Full = "full",
@@ -336,6 +811,24 @@ pub struct TeamPolicyVersion {
 }
 
 wire_enum! {
+    TeamProviderKeyProvider {
+        E2b = "e2b",
+        Daytona = "daytona",
+        Freestyle = "freestyle",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TeamProviderKeyState {
+    pub provider: TeamProviderKeyProvider,
+    pub set: bool,
+    pub generation: i64,
+    pub updated_at: Option<i64>,
+    pub updated_by: Option<UserId>,
+    pub hint: Option<String>,
+}
+
+wire_enum! {
     TeamRole {
         Owner = "owner",
         Admin = "admin",
@@ -399,199 +892,3 @@ pub struct TeamVmTaint {
     pub accepted_by: Option<String>,
     pub accepted_at: Option<i64>,
 }
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct TeamVmView {
-    pub team: TeamId,
-    pub status: TeamVmStatus,
-    pub vm: Option<String>,
-    pub epoch: i64,
-    pub leases: Vec<TeamVmViewLeasesItem>,
-    pub last_error: Option<TeamVmError>,
-    pub updated_at: i64,
-    pub taint: Option<TeamVmTaint>,
-    pub retired: Vec<TeamVmRetired>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub no_owner: Option<bool>,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct TeamVmViewLeasesItem {
-    pub lease: TeamVmLeaseId,
-    pub holder: String,
-    pub reason: String,
-    pub expires_at: i64,
-}
-
-/// RFC 3339 UTC with milliseconds.
-pub type Timestamp = String;
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct Trigger {
-    pub id: TriggerId,
-    pub status: TriggerStatus,
-    pub spec: TriggerInput,
-    pub next_at: Option<i64>,
-}
-
-wire_enum! {
-    TriggerStatus {
-        Active = "active",
-        NotYetSupported = "not_yet_supported",
-    }
-}
-
-/// One trigger of an automation; assigned by the owner.
-pub type TriggerId = String;
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(untagged)]
-pub enum TriggerInput {
-    Cron(TriggerInputCron),
-    Manual(TriggerInputManual),
-    Webhook(TriggerInputWebhook),
-    Event(TriggerInputEvent),
-    Message(TriggerInputMessage),
-    Continue(TriggerInputContinue),
-    Presence(TriggerInputPresence),
-    /// A member this build does not know (a newer backend), kept verbatim.
-    Unknown(Value),
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct TriggerInputCron {
-    pub r#type: LitCron,
-    pub expr: String,
-    pub tz: String,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct TriggerInputManual {
-    pub r#type: LitManual,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct TriggerInputWebhook {
-    pub r#type: LitWebhook,
-}
-
-wire_enum! {
-    TriggerInputEventSource {
-        Integration = "integration",
-        Machine = "machine",
-        Store = "store",
-        Task = "task",
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct TriggerInputEvent {
-    pub r#type: LitEvent,
-    pub source: TriggerInputEventSource,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub connection: Option<String>,
-    pub event: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub filter: Option<BTreeMap<String, String>>,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct TriggerInputMessage {
-    pub r#type: LitMessage,
-    pub conversation: String,
-    pub rule: String,
-}
-
-wire_enum! {
-    TriggerInputContinueUntilItem {
-        GoalMet = "goal_met",
-        Budget = "budget",
-        Stop = "stop",
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct TriggerInputContinue {
-    pub r#type: LitContinue,
-    pub until: Vec<TriggerInputContinueUntilItem>,
-    pub cooldown_seconds: i64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_runs: Option<i64>,
-}
-
-wire_enum! {
-    TriggerInputPresenceWhen {
-        UserActive = "user_active",
-        UserReturnsAfter = "user_returns_after",
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct TriggerInputPresence {
-    pub r#type: LitPresence,
-    pub when: TriggerInputPresenceWhen,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub idle_minutes: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub earliest: Option<CronSpec>,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct UsageMeterLine {
-    pub meter: Meter,
-    pub unit: String,
-    pub quantity: WireNumber,
-    pub usd: WireNumber,
-}
-
-wire_enum! {
-    UsageStopReason {
-        CapReached = "cap.reached",
-        CapNotConfigured = "cap.not_configured",
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct UsageSummary {
-    pub owner: Option<TeamId>,
-    pub month: String,
-    pub meters: Vec<UsageMeterLine>,
-    pub total_usd: WireNumber,
-    pub cap_usd: Option<WireNumber>,
-    pub ceiling_usd: Option<WireNumber>,
-    pub team_cap_usd: Option<WireNumber>,
-    pub stopped: Option<UsageStopReason>,
-}
-
-/// A cmux user (Stack user id kept as an external id).
-pub type UserId = String;
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct UserProfile {
-    pub id: UserId,
-    pub stack_user_id: String,
-    pub email: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub email_verified: Option<bool>,
-    pub display_name: String,
-    pub personal_team: TeamId,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct UserTeam {
-    pub id: TeamId,
-    pub display_name: String,
-    pub kind: UserTeamKind,
-    pub role: TeamRole,
-    pub sso_required: bool,
-}
-
-wire_enum! {
-    UserTeamKind {
-        Personal = "personal",
-        Stack = "stack",
-    }
-}
-
-/// A WireGuard public key, standard base64 of 32 bytes.
-pub type WgPublicKey = String;

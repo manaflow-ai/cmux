@@ -23,7 +23,18 @@ export type FolderTrust = {
   auto?: string;
   via?: string;
   repo?: TrustRepo;
+  /// The agent whose level acpmux's gate takes for the chat the read was made for (a read with
+  /// its `sessionId`): `claude` for a launcher such as `claude-sr2`. That chat's own: never kept
+  /// for the folder (`folderOnly`).
+  family?: string;
 };
+
+/// `trust` without what belongs to the chat it was read for (`family`): what a folder keeps.
+export function folderOnly(trust: FolderTrust): FolderTrust {
+  if (trust.family === undefined) return trust;
+  const { family: _family, ...folder } = trust;
+  return folder;
+}
 
 export type TrustSource = {
   get(cwd: string): Promise<unknown>;
@@ -49,6 +60,7 @@ export function readTrust(value: unknown): FolderTrust | undefined {
     ...(typeof reply.decided === "boolean" ? { decided: reply.decided } : {}),
     ...(typeof reply.auto === "string" && reply.auto ? { auto: reply.auto } : {}),
     ...(typeof reply.via === "string" && reply.via ? { via: reply.via } : {}),
+    ...(typeof reply.family === "string" && reply.family ? { family: reply.family } : {}),
     ...(repo && typeof repo.root === "string" && repo.root
       ? { repo: { root: repo.root, worktree: repo.worktree === true } }
       : {}),
@@ -57,10 +69,13 @@ export function readTrust(value: unknown): FolderTrust | undefined {
 
 /// The folder's level for a chat with the agent `family`, as acpmux's trust gate reads it
 /// (`trust::session_level`): the user's answer first; without one, that agent's own level
-/// (Claude Code's or Codex's), else the stricter of both.
+/// (Claude Code's or Codex's), else the stricter of both. The agent is the one acpmux named for the
+/// chat when it did (`trust.family`: Claude for `claude-sr2`), else `family`: keyed by a launcher's
+/// own family, a folder Claude trusts asked again for every alias (cmux#66062).
 export function sessionTrust(trust: FolderTrust, family?: string): TrustLevel {
   if (trust.decided !== false) return trust.level;
-  const own = family === "claude" || family === "codex" ? trust.harnesses?.[family] : undefined;
+  const agent = trust.family ?? family;
+  const own = agent === "claude" || agent === "codex" ? trust.harnesses?.[agent] : undefined;
   return own ?? trust.level;
 }
 

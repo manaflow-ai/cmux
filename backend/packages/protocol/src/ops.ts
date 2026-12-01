@@ -27,6 +27,7 @@ import { enrollmentOps } from "./enrollment-ops.ts"
 import { ssoOps } from "./sso-ops.ts"
 import { policyOps } from "./policy-ops.ts"
 import { homeOps } from "./ops-home.ts"
+import { appKvOps } from "./ops-appkv.ts"
 import { networkOps } from "./network-ops.ts"
 import { serverOps } from "./server-ops.ts"
 import { hostNetworkOps } from "./host-network-ops.ts"
@@ -39,6 +40,7 @@ import { teamVmOps } from "./team-vm-ops.ts"
 import { teamMemberOps } from "./team-member-ops.ts"
 import { teamSshOps } from "./team-ssh-ops.ts"
 import { teamAgentKeyOps } from "./team-agent-key-ops.ts"
+import { teamProviderKeyOps } from "./team-provider-key-ops.ts"
 import { teamModelsPolicyOps } from "./team-models-policy-ops.ts"
 import { cloudMachineOps } from "./cloud-machine-ops.ts"
 import { cloudEnvironmentOps } from "./cloud-environment-ops.ts"
@@ -280,11 +282,13 @@ export const cloudOps = [
   ...teamCloudSessionOps,
   ...teamSshOps,
   ...teamAgentKeyOps,
+  ...teamProviderKeyOps,
   ...teamModelsPolicyOps,
   ...cloudMachineOps,
   ...cloudEnvironmentOps,
   ...cloudVmOps,
-  ...homeOps
+  ...homeOps,
+  ...appKvOps
 ] as const
 
 export type CloudOpName = (typeof cloudOps)[number]["name"]
