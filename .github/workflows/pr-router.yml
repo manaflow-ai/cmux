@@ -195,6 +195,7 @@ jobs:
           # A landing head of the affected tier runs the step table's nightly-mirroring steps its change routes
           # (pr_router.py NIGHTLY_GATE_JOBS); 0 turns that off.
           CI_NIGHTLY_GATE_ON_LAND: ${{ vars.CI_NIGHTLY_GATE_ON_LAND || '1' }}
+          CI_LAND_PR_STEPS: ${{ vars.CI_LAND_PR_STEPS || '1' }}
           # 1: a ready-to-land head runs the full tier again; unset or 0: it runs the affected tier and the full tier
           # runs hourly on feat-cmux-next (head_tier.py hourly full tier rule, cmux-next-hourly-full-tier.yml).
           CI_LAND_FULL_PER_PR: ${{ vars.CI_LAND_FULL_PER_PR || '0' }}
