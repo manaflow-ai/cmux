@@ -39,7 +39,8 @@ export function CloudOptionsMenu({
   const snapshotName = snapshots.find((row) => row.id === value.snapshot)?.name;
   const face = cloudOptionsFace(value, teams, snapshotName) ?? label;
   // No Cloud plan (`plan.state` `none`; `unknown` never locks): Cloud itself is locked, so the chip shows a lock,
-  // every section is read-only and the menu opens on the smallest plan's Upgrade (cmux NEXT Plus).
+  // machine/snapshot/env/MCP sections are read-only, the menu leads with cmux NEXT Plus's Upgrade, and Team stays
+  // pickable so someone with a paid team can switch to it directly.
   const locked = cloudPlanHoldsSend(plan);
   const entryPlan = CLOUD_PLAN_IDS[0];
   const section = { value, onChange, disabled: disabled || locked };
@@ -95,7 +96,7 @@ export function CloudOptionsMenu({
               <MenuSeparator />
             </>
           )}
-          <TeamSection {...section} teams={teams} />
+          <TeamSection value={value} onChange={onChange} disabled={disabled} teams={teams} />
           {teams.length > 1 ? <MenuSeparator /> : null}
           <MachineSizeSection {...section} plan={plan} onUpgrade={upgrade} />
           <MenuSeparator />

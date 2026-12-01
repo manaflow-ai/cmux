@@ -136,7 +136,7 @@ test("picking a team, a size and a snapshot sends each as a patch; the active te
   expect(patches).toEqual([{ team: undefined }, { size: "sm" }, { snapshot: "snap_1" }]);
 });
 
-test("no Cloud plan locks the chip: a lock on it, every section read-only, and cmux NEXT Plus's Upgrade first", async () => {
+test("no Cloud plan locks the chip: a lock on it, sizes read-only, Team still pickable, and cmux NEXT Plus's Upgrade first", async () => {
   const { container, rows, patches, calls } = await openMenu({}, { state: "none", id: null, maxSize: null });
   expect(container.querySelector("[data-plan-locked] [data-plan-lock='next_plus'] svg")).not.toBeNull();
   for (const size of ["sm", "md", "lg"]) {
@@ -147,6 +147,11 @@ test("no Cloud plan locks the chip: a lock on it, every section read-only, and c
   expect(sizeRow(rows, "lg").textContent).toContain(translate("cloudOptions.planNeeded", { plan: "cmux NEXT Pro" }));
   await act(async () => sizeRow(rows, "sm").click());
   expect(patches).toEqual([]);
+  // A user on a free team who also belongs to a paid team can still switch teams directly.
+  const acme = rows.find((row) => row.textContent?.includes("Acme"))!;
+  expect(acme.getAttribute("aria-disabled")).not.toBe("true");
+  await act(async () => acme.click());
+  expect(patches).toEqual([{ team: "acme" }]);
   const subscribe = document.querySelector<HTMLElement>("[data-value='cloudOptions.subscribe']")!;
   expect(subscribe.textContent).toBe(translate("cloudStart.sizeLocked.upgrade", { plan: "cmux NEXT Plus" }));
   await act(async () => subscribe.click());
