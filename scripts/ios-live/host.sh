@@ -112,7 +112,8 @@ signin_file="$base_root/signin/agent.json"
 # tagged Mac build stopped at "need bun 1.4.4 or newer" on aws-m4pro-7 (1.4.4 in ~/.bun, not on PATH) and on
 # cmux10s-mac-mini (~/.bun had 1.3.6; the fleet tools had 1.4.4).
 if [[ -x "$HOME/.bun/bin/bun" ]]; then export PATH="$HOME/.bun/bin:$PATH"; fi
-fleet_bun="$(ls -d /Users/Shared/cmux-build-fleet/tools/bun-[0-9]* 2>/dev/null | sort -t- -k2 -V | tail -n 1)"
+# No fleet tools folder (a laptop, the tests) must not stop the script: ls fails there and pipefail would end it.
+fleet_bun="$(ls -d /Users/Shared/cmux-build-fleet/tools/bun-[0-9]* 2>/dev/null | sort -t- -k2 -V | tail -n 1 || true)"
 if [[ -n "$fleet_bun" && -x "$fleet_bun/bun" ]]; then export PATH="$fleet_bun:$PATH"; fi
 
 # own_home DIR: a run's own HOME, as build-fleet gives each step one (HOME=<job>/home): pair-e2e's keychain refuses the
