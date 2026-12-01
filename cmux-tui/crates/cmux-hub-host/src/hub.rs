@@ -14,6 +14,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// Renew the account session when less than this is left (ms).
 const RENEW_BEFORE_MS: u64 = 5 * 60 * 1000;
 
+/// This process's hub build space (`CMUX_BUILD_SPACE`, `dev:<slug>`), the one [`Hub::new`]
+/// sends; an error when a tagged dev build's launcher gave none or a malformed one.
+pub fn process_build_space() -> Res<Option<&'static str>> {
+    Ok(cmux_build_space::process()?.map(cmux_build_space::BuildSpace::as_str))
+}
+
 /// A refusal from the hub: `{error:{code, message}}`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct HubError {
@@ -93,6 +99,10 @@ pub struct Hub {
     user_id: Mutex<Option<String>>,
     /// The account session and when it ends (ms).
     session: Mutex<Option<(String, u64)>>,
+    /// The hub data space every request names (`X-Cmux-Build-Space`): a tagged dev build's
+    /// `dev:<slug>`, else none (the default space). The hub keeps one account per space, so a
+    /// host in another space than its viewers is a device they cannot find (404 not_found).
+    space: Option<cmux_build_space::BuildSpace>,
 }
 
 impl Hub {
@@ -108,8 +118,21 @@ impl Hub {
         user_id: Option<String>,
         renewal: Renewal,
     ) -> Res<Self> {
+        Self::in_space(origin, device, user_id, renewal, cmux_build_space::process()?.cloned())
+    }
+
+    /// [`Self::with_renewal`] in an explicit build space instead of this process's
+    /// (`CMUX_BUILD_SPACE`).
+    pub fn in_space(
+        origin: &str,
+        device: Device,
+        user_id: Option<String>,
+        renewal: Renewal,
+        space: Option<cmux_build_space::BuildSpace>,
+    ) -> Res<Self> {
         Url::parse(origin)?;
         Ok(Self {
+            space,
             origin: origin.trim_end_matches('/').to_owned(),
             signer: device.signer()?,
             device,
@@ -117,6 +140,11 @@ impl Hub {
             user_id: Mutex::new(user_id),
             session: Mutex::new(None),
         })
+    }
+
+    /// The build space this client's requests name (`dev:<slug>`), if any.
+    pub fn build_space(&self) -> Option<&str> {
+        self.space.as_ref().map(cmux_build_space::BuildSpace::as_str)
     }
 
     pub fn user_id(&self) -> Option<String> {
@@ -132,7 +160,8 @@ impl Hub {
         self.signer.sign(message)
     }
 
-    /// `X-Device-Id`, `X-Device-Ts`, `X-Device-Sig` for one request.
+    /// `X-Device-Id`, `X-Device-Ts`, `X-Device-Sig` for one request, and the build space's
+    /// `X-Cmux-Build-Space` when the client has one (every request and socket goes through here).
     pub fn device_headers(
         &self,
         method: &str,
@@ -141,11 +170,17 @@ impl Hub {
     ) -> Res<Vec<(String, String)>> {
         let ts = now_ms() / 1000;
         let sig = self.signer.sign(signing_string(method, target, ts, body).as_bytes())?;
-        Ok(vec![
+        let mut headers = vec![
             ("X-Device-Id".into(), self.device.id.clone()),
             ("X-Device-Ts".into(), ts.to_string()),
             ("X-Device-Sig".into(), b64::encode(&sig)),
-        ])
+        ];
+        headers.extend(self.space_header());
+        Ok(headers)
+    }
+
+    fn space_header(&self) -> Option<(String, String)> {
+        self.space.as_ref().map(|s| (cmux_build_space::HEADER.into(), s.as_str().to_owned()))
     }
 
     fn send(
@@ -161,7 +196,7 @@ impl Hub {
         let mut headers = if signed {
             self.device_headers(method, &url.target, bytes.as_deref())?
         } else {
-            Vec::new()
+            self.space_header().into_iter().collect()
         };
         if let Some(token) = bearer {
             headers.push(("Authorization".into(), format!("Bearer {token}")));
