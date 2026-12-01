@@ -174,7 +174,7 @@ public actor AgentSessionAttachClient {
     }
 
     static let credentialReattachCapability = "agent-session-credential-reattach-v1"
-    private typealias Served = AgentSessionAttachServed
+    typealias Served = AgentSessionAttachServed
 
     /// A start that needs the app's person key in that machine's acpmux (cx-0w0jj): `instance`
     /// is the acpmux run the app holds a key for, nil when it holds none.
