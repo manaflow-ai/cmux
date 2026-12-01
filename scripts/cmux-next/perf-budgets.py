@@ -600,6 +600,7 @@ def main():
     ap.add_argument("--write-baseline")
     ap.add_argument("--bench-timeout", type=int, default=900)
     ap.add_argument("--raw", default="", help="benches whose whole report goes into the --json result (under raw)")
+    ap.add_argument("--warm-cap", type=int, help="tab_switch/tab_scale: terminal warm set size (bench builds; 8 = a 16 GB Mac's)")
     ap.add_argument("--palette-rounds", type=int, default=6, help="palette opens per command (6: the budget gate's)")
     ap.add_argument("--load", default="",
                     help="phases to run every bench in: idle, default (agent-like load at the default priority) and "
@@ -616,6 +617,7 @@ def main():
     S = lambda f: os.path.join(HERE, f)  # noqa: E731
     o = lambda f: os.path.join(opts.out, f)  # noqa: E731
     common = ["--tag", opts.tag, "--app", opts.app]
+    warm = ["--warm-cap", str(opts.warm_cap)] if opts.warm_cap is not None else []
     plan = {
         "new_surfaces": ([py, S("instant-new-surfaces-bench.py"), *common, "--runs", "10",
                           "--out", o("new_surfaces"), "--json", o("new_surfaces.json")], "new_surfaces.json", rows_new_surfaces),
@@ -624,10 +626,10 @@ def main():
                    *(["--sample", "4x2:split,4x2:column,4x2:drag"] if opts.profile else []),
                    "--out", o("panes"), "--json", o("panes.json")],
                   "panes.json", rows_panes),
-        "tab_switch": ([py, S("tab-switch-matrix.py"), *common, "--kinds", "terminal,chromium", "--counts", "10",
+        "tab_switch": ([py, S("tab-switch-matrix.py"), *common, *warm, "--kinds", "terminal,chromium", "--counts", "10",
                         "--switches", "30", "--out", o("tab_switch"), "--json", o("tab_switch.json")],
                        "tab_switch.json", rows_tab_switch),
-        "tab_scale": ([py, S("tab-switch-matrix.py"), *common, "--kinds", "terminal", "--counts", "2,30",
+        "tab_scale": ([py, S("tab-switch-matrix.py"), *common, *warm, "--kinds", "terminal", "--counts", "2,30",
                        "--switches", "30", "--out", o("tab_scale"), "--json", o("tab_scale.json")],
                       "tab_scale.json", rows_tab_switch),
         "tab_close": ([py, S("burst-bench.py"), "--app", opts.app, "--no-stress", "--scenarios", "cmdw-terminal,cmdw-chat",

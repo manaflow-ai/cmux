@@ -38,6 +38,7 @@ parser.add_argument("--switches", type=int, default=60, help="switches per input
 parser.add_argument("--interval", type=float, default=0.12)
 parser.add_argument("--idle", type=float, default=5.0)
 parser.add_argument("--budget-ms", type=float, default=16.7, help="end-to-end p90 budget (gate)")
+parser.add_argument("--warm-cap", type=int, help="bench builds: terminal warm set size (CMUX_BENCH_WARM_TERMINALS); 8 is a 16 GB Mac's")
 parser.add_argument("--json", help="write the report here")
 parser.add_argument("--out", default="/tmp")
 parser.add_argument("--profile", default="", help="kind:count scenarios (comma list) whose Ctrl-Tab phase runs under a Time Profiler")
@@ -325,6 +326,11 @@ def time_switches(label, step, count, profile=None):
         safe_print(f"  {label:<14} {kind:<10} n={len(rows):<3} p50/p90/p95 ms: {cells} late={line['late_switches']}/{len(rows)} max={line['late_max']}", flush=True)
         temps = " ".join(f"{t}: n={line[t]['n']}" + (f" e2e={line[t]['e2e']['p50']}/{line[t]['e2e']['p95']}" if "e2e" in line[t] else "") for t in ("warm", "cold"))
         safe_print(f"  {label:<14} {kind:<10} {temps}", flush=True)
+    # The slow tail by stage: which stage each over-budget switch spent its time in and whether it missed its frame.
+    for r in sorted((r for r in switches if r.get("e2e_ms", 0) > opts.budget_ms), key=lambda r: -r["e2e_ms"])[:8]:
+        parts = " ".join(f"{st}={r[st + '_ms']:.2f}" for st in STAGES if st + "_ms" in r)
+        safe_print(f"    tail {r.get('kind', '?')} e2e={r['e2e_ms']:.2f} {parts} late={r.get('late_vsyncs', 0)}"
+                   f"{' cold' if r.get('cold_ms') else ''}", flush=True)
     stalls = {"count": hangs.get("count"), "max_ms": hangs.get("max_ms")}
     for record in (hangs.get("records") or [])[-3:]:
         frames = [f for f in record.get("frames", []) if "CmuxNext" in f or "Ghostty" in f][:8]
@@ -449,6 +455,9 @@ def main():
            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "CMUX_NEXT_NO_ACTIVATE": "1", "CMUX_NEXT_SOCKET_MODE": "automation",
            "CMUX_NEXT_TEST_WINDOW_SCREEN": "last", "CMUX_NEXT_CONFIG_FILE": CONFIG,
            "CMUX_NEXT_GHOSTTY_CONFIG": os.path.join(SCRATCH, "ghostty"), "CMUX_NEXT_TEST_WINDOW_FRAME": "40,40,1400,900"}
+    if opts.warm_cap is not None:
+        env["CMUX_BENCH_WARM_TERMINALS"] = str(opts.warm_cap)
+        print(f"warm set capped at {opts.warm_cap} terminals (CMUX_BENCH_WARM_TERMINALS)", flush=True)
     # One launch path (bench_launch.py): socket in the state folder, bench env, the reason when it does not come up.
     app, SOCKET = launch_app(APP, env, os.path.join(opts.out, f"app-{TAG}.log"), timeout=120, on_start=started)
     print(f"launched pid {app.pid}", flush=True)
