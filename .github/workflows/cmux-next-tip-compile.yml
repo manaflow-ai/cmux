@@ -3,12 +3,14 @@ name: cmux-next tip compile
 # Compiles the whole cmux-tui workspace at the feat-cmux-next tip after each landing, and on a red names the first
 # merge that does not compile and tells its pull request (scripts/ci/tip_compile_watch.py).
 #
-# Why: a pull request's compile judges that pull request merged with the base it saw. Two green pull requests that
-# break each other land, and no run said the merged head does not compile: cmux-tui-clippy-seed.yml compiles the
-# tip too, but its compile step never fails the run (it seeds what compiled and records the red members for pull
-# requests to skip), and fixit-handoff.yml's cargo check starts only after a cmux-tui artifacts build has failed
-# (its 14:26Z run on 2026-12-01 took 70 min and named nothing). That day the workspace was red on the base from
-# 13:01Z on (cmux#71869, cmux#72029, cmux#72025, cmux#72047, one over the other), each found by a later pull
+# Why: nothing said the merged head does not compile. A pull request's Rust compile runs at the land tier only
+# (ready-to-land or full-ci; cmux-next-fast-gates.yml compile-rust), so a merge made without the label lands with
+# that compile skipped, and a compile that did run judged the pull request merged with the base it saw, not with what
+# landed since. cmux-tui-clippy-seed.yml compiles the tip too, but its compile step never fails the run (it seeds what
+# compiled and records the red members for pull requests to skip), and fixit-handoff.yml's cargo check starts only
+# after a cmux-tui artifacts build has failed (its 14:26Z run on 2026-12-01 took 70 min and named nothing). That day
+# the workspace was red on the base from 13:01Z to 16:03Z (cmux#71869, cmux#72029, cmux#72025, cmux#72047, each
+# merged with `compile (changed cmux-tui crates)` skipped, one red over the other), each found by a later pull
 # request's own compile, and the one-line fix pull requests each stayed red on another's error until cmux#72198.
 # Leo, 2026-12-01: "why dont we run fast compile checks in PARALLEL to compiles?"
 #

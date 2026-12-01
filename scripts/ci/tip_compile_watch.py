@@ -5,12 +5,12 @@ does not, which merge was the first that did not.
     tip_compile_watch.py watch --repo DIR --good SHA [--known-culprit SHA] --out FILE
     tip_compile_watch.py comment --result FILE --repo OWNER/NAME --run-url URL
 
-Why: every compile check on a pull request judges that pull request merged with the base it saw. Two green pull
-requests that break each other land, and nothing compiled the merged head: on 2026-12-01 the cmux-tui workspace did
-not compile on feat-cmux-next from 13:01Z (cmux#71869, fixed 13:48Z), again from 13:31Z (cmux#72029, the library fixed
-14:34Z, its test until cmux#72198) and again after cmux#72047; each was found by a later pull request's own compile
-going red, and three one-line fix pull requests each stayed red on the other's error. Leo, 2026-12-01: "why dont we
-run fast compile checks in PARALLEL to compiles?"
+Why: nothing compiled the merged head. A pull request's Rust compile runs at the land tier only, so a merge made
+without the label lands with it skipped, and a compile that ran judged the pull request merged with the base it saw.
+On 2026-12-01 the cmux-tui workspace did not compile on feat-cmux-next from 13:01Z to 16:03Z (cmux#71869, cmux#72029,
+cmux#72025 and cmux#72047, each merged with its Rust compile skipped); each red was found by a later pull request's
+own compile, and the one-line fix pull requests each stayed red on another's error until cmux#72198. Leo, 2026-12-01:
+"why dont we run fast compile checks in PARALLEL to compiles?"
 
 watch runs the whole-workspace compile at the tip (the command in $TIP_COMPILE_COMMAND; the workflow passes
 cmux-tui-clippy-changed.py's whole-workspace run, the same units the clippy base seed holds warm). Green: done. Red:
