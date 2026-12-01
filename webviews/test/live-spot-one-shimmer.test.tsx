@@ -250,20 +250,27 @@ for (const arm of ["own", "turn", "calm"])
   });
 
 test("a retry shimmers as Thinking does", () => {
-  const html = renderToStaticMarkup(<Thinking since={0} now={() => NOW} retry={{ attempt: 2, maxRetries: 10 }} />);
+  // Retrying for a minute, past the quiet bound a retry waits before the line says so.
+  const html = renderToStaticMarkup(
+    <Thinking since={0} now={() => NOW} retry={{ attempt: 2, maxRetries: 10 }} retryAt={NOW - 60_000} />,
+  );
   expect(html).toContain(`cv-thinking ${SHIMMER_CLASS} cv-retrying`);
   expect(html).toContain("cv-shimmer__band");
 });
 
 for (const waiting of ["trust", "trustRemote", "permission", "secret"] as WaitingOn[])
-  test(`waiting on the person (${waiting}) keeps its pill and shimmers its words`, () => {
+  test(`waiting on the person (${waiting}) shimmers its words, with no dot or pill`, () => {
     const html = renderToStaticMarkup(
       <WaitingOnContext value={waiting}>
         <Thinking since={0} now={() => NOW} />
       </WaitingOnContext>,
     );
     expect(html).toContain(`cv-thinking ${SHIMMER_CLASS} cv-waiting`);
-    expect(html).toMatch(/cv-waiting__pill"><span class="cv-shimmer__row"><span class="cv-shimmer__base">/);
+    expect(html).toMatch(
+      /cv-waiting" data-waiting="[a-zA-Z]+"><span class="cv-shimmer__row"><span class="cv-shimmer__base">/,
+    );
+    expect(html).not.toContain("cv-waiting__pill");
+    expect(html).not.toContain("cv-needs-input-glyph");
   });
 
 test("the Working-for line's wait on the person shimmers too, never plain white words", () => {

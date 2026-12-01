@@ -48,16 +48,15 @@ function subscribe(listener: () => void): () => void {
 
 const current = () => loaded;
 
+/// Render observation for the native reveal gate; a context alone can still draw null.
+export function useNewTabChunkDrawn(): boolean {
+  return useSyncExternalStore(subscribe, current, current) !== undefined;
+}
+
 export function useNewTabModules(): NewTabModules | undefined {
   const modules = useSyncExternalStore(subscribe, current, current);
   useEffect(() => {
     if (!modules) void loadNewTab().catch(() => undefined);
   }, [modules]);
   return modules;
-}
-
-/// For tests: forget the loaded chunk.
-export function resetNewTabForTests(): void {
-  loaded = undefined;
-  pending = undefined;
 }

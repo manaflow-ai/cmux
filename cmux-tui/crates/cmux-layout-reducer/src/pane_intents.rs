@@ -1,0 +1,470 @@
+//! A pane's tab strip intent decisions (Swift `PaneController`, `+Intents`, `+Groups`) as pure
+//! rules: the app gathers the facts, Rust decides, Swift runs the commands the answer names.
+//! `respond` answers the `pane_intents_*` JSON ops; Swift stays the caller until step B.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+/// The prefix of an app-local browser tab's id (Swift `LocalBrowserTab.prefix`).
+pub const LOCAL_BROWSER_PREFIX: &str = "local-browser:";
+
+/// The facts of a pane's snapshot that decide its strip.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct StripChromeFacts {
+    pub hides_tab_bar: bool,
+    pub app_workspace: bool,
+    pub pinned_dock: bool,
+    pub dock_hides_tab_bar: bool,
+    pub docked_workspaces: bool,
+    pub window_dock_hides_tab_bar: bool,
+    pub first_shown_tab: Option<String>,
+    pub first_record_tab: Option<String>,
+}
+
+/// What the strip shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StripChrome {
+    pub home_chief: bool,
+    pub hides_strip: bool,
+    pub vertical_tabs_refused: bool,
+    pub keeps_first_tab: bool,
+    pub takes_new_tabs: bool,
+}
+
+/// The strip a pane's snapshot shows.
+pub fn strip_chrome(facts: &StripChromeFacts) -> StripChrome {
+    let home_chief = (facts.pinned_dock && facts.dock_hides_tab_bar)
+        || (facts.docked_workspaces && facts.window_dock_hides_tab_bar);
+    let hides_strip = facts.hides_tab_bar || facts.app_workspace || home_chief;
+    StripChrome {
+        home_chief,
+        hides_strip,
+        vertical_tabs_refused: hides_strip || facts.pinned_dock,
+        // Swift compares two optionals: no shown tab and no record tab are equal.
+        keeps_first_tab: facts.pinned_dock && facts.first_shown_tab == facts.first_record_tab,
+        takes_new_tabs: !facts.pinned_dock,
+    }
+}
+
+/// The facts after a strip apply took its tabs.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AfterApplyFacts {
+    pub selected_new: bool,
+    pub selected: Option<String>,
+    pub current: Option<String>,
+    pub selected_is_new_tab_page: bool,
+    pub selected_content_alive: bool,
+}
+
+/// How the apply shows the selection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ShowSelection {
+    Present,
+    ShowNow,
+    NextFrame,
+}
+
+/// How a strip apply shows the selected tab.
+pub fn after_apply(facts: &AfterApplyFacts) -> ShowSelection {
+    if facts.selected_new {
+        if facts.selected.is_some()
+            && facts.selected_is_new_tab_page
+            && !facts.selected_content_alive
+        {
+            ShowSelection::Present
+        } else {
+            ShowSelection::ShowNow
+        }
+    } else if facts.selected.is_some() && facts.selected != facts.current {
+        ShowSelection::Present
+    } else {
+        ShowSelection::NextFrame
+    }
+}
+
+/// Where a selection comes from (Swift `FocusEvent.Source`, its raw values).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SelectSource {
+    #[default]
+    Mouse,
+    Keyboard,
+    Cli,
+    Palette,
+    Programmatic,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SelectFacts {
+    pub source: SelectSource,
+    pub already_selected: bool,
+    pub has_workspace: bool,
+    pub view_change_allowed: bool,
+    pub persons_action: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SelectRoute {
+    Focus,
+    Apply,
+    Drop,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SelectPlan {
+    pub times_switch: bool,
+    pub ends_openers: bool,
+    pub person_selects: bool,
+    pub route: SelectRoute,
+}
+
+/// What a tab selection does.
+pub fn select(facts: &SelectFacts) -> SelectPlan {
+    let switching = !facts.already_selected;
+    let user = facts.source != SelectSource::Programmatic && switching;
+    SelectPlan {
+        times_switch: switching && (facts.has_workspace || facts.view_change_allowed),
+        ends_openers: user,
+        person_selects: user && facts.source != SelectSource::Cli && facts.persons_action,
+        route: if facts.has_workspace {
+            SelectRoute::Focus
+        } else if facts.view_change_allowed {
+            SelectRoute::Apply
+        } else {
+            SelectRoute::Drop
+        },
+    }
+}
+
+/// The facts of a New Terminal Tab.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct NewTerminalFacts {
+    pub cwd: Option<String>,
+    pub typing: bool,
+    pub typing_ahead: bool,
+    pub from_selected_tab: bool,
+    pub daemon_resolves_cwd: bool,
+    pub placement_owner: bool,
+    pub has_then: bool,
+    pub home_placement: bool,
+    pub has_selected_agent: bool,
+    pub daemon_is_local: bool,
+    pub agent_terminal_folder: Option<String>,
+    pub inherited: Option<String>,
+    pub selected_tab_cwd: Option<String>,
+    pub has_workspace: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewTerminalPlan {
+    pub owns_placement: bool,
+    pub select_here: bool,
+    pub home_places: bool,
+    pub asks_agent: bool,
+    pub cwd: Option<String>,
+    pub tries_remote: bool,
+    pub holds_window_keys: bool,
+    pub may_be_optimistic: bool,
+}
+
+/// What a New Terminal Tab does.
+pub fn new_terminal(facts: &NewTerminalFacts) -> NewTerminalPlan {
+    let owns_placement = facts.placement_owner || (!facts.has_then && facts.home_placement);
+    let types = facts.typing || facts.typing_ahead;
+    let cwd = if facts.daemon_resolves_cwd {
+        facts.cwd.clone()
+    } else {
+        let beside = if facts.from_selected_tab {
+            let remote =
+                if facts.daemon_is_local { None } else { facts.agent_terminal_folder.clone() };
+            remote.or_else(|| facts.inherited.clone())
+        } else {
+            None
+        };
+        facts.cwd.clone().or(beside).or_else(|| facts.selected_tab_cwd.clone())
+    };
+    NewTerminalPlan {
+        owns_placement,
+        select_here: !owns_placement,
+        home_places: !facts.has_then,
+        asks_agent: facts.cwd.is_none()
+            && facts.from_selected_tab
+            && !facts.daemon_resolves_cwd
+            && facts.has_selected_agent,
+        cwd,
+        tries_remote: facts.from_selected_tab && !types,
+        holds_window_keys: facts.has_workspace && !types,
+        may_be_optimistic: !types,
+    }
+}
+
+/// The facts of one id of a close, in the order Swift asks them.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CloseIdFacts {
+    pub id: String,
+    pub is_mirror: bool,
+    pub local_tab_closed: bool,
+    pub creation_cancelled: bool,
+    pub has_tab: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CloseRoute {
+    Mirror,
+    LocalBrowser,
+    LocalTab,
+    Creation,
+    Daemon,
+    Skip,
+}
+
+/// Where one closed id goes. Swift asks `local_tab_closed` and `creation_cancelled` only
+/// when the routes before them did not take the id (both act as they answer).
+pub fn close_route(facts: &CloseIdFacts) -> CloseRoute {
+    if facts.is_mirror {
+        CloseRoute::Mirror
+    } else if facts.id.starts_with(LOCAL_BROWSER_PREFIX) {
+        CloseRoute::LocalBrowser
+    } else if facts.local_tab_closed {
+        CloseRoute::LocalTab
+    } else if facts.creation_cancelled {
+        CloseRoute::Creation
+    } else if facts.has_tab {
+        CloseRoute::Daemon
+    } else {
+        CloseRoute::Skip
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CloseSettleFacts {
+    pub has_transaction: bool,
+    pub failed: bool,
+    pub unknown: bool,
+    pub has_sequence: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SettleStep {
+    None,
+    Reject,
+    NextSnapshotAndRefresh,
+    AtSequence,
+    NextSnapshot,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClosePlan {
+    pub settle: SettleStep,
+    pub resync: bool,
+}
+
+/// How a close's intent settles once its commands answered.
+pub fn close_settle(facts: &CloseSettleFacts) -> ClosePlan {
+    let settle = if !facts.has_transaction {
+        SettleStep::None
+    } else if facts.failed {
+        SettleStep::Reject
+    } else if facts.unknown {
+        SettleStep::NextSnapshotAndRefresh
+    } else if facts.has_sequence {
+        SettleStep::AtSequence
+    } else {
+        SettleStep::NextSnapshot
+    };
+    ClosePlan { settle, resync: facts.failed || facts.unknown }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WriteRoute {
+    State,
+    Raw,
+    Refuse,
+}
+
+/// Which pin write a daemon takes: `tab.pin` on state resources, else `tab-metadata`.
+pub fn pin_route(
+    serves_state_resources: bool,
+    has_resource: bool,
+    tab_metadata: bool,
+) -> WriteRoute {
+    if serves_state_resources && has_resource {
+        WriteRoute::State
+    } else if tab_metadata {
+        WriteRoute::Raw
+    } else {
+        WriteRoute::Refuse
+    }
+}
+
+/// A tab group command (Swift `TabGroupCommand`, and the strip's collapse and move intents).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum GroupCommand {
+    Collapse,
+    Move,
+    Add,
+    Remove,
+    Create,
+    Rename,
+    SetColor,
+    NewTab,
+    Ungroup,
+    Close,
+    MoveToNewWindow,
+    Save,
+    Unsave,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupCommandPlan {
+    pub label: Option<&'static str>,
+    pub route: Option<WriteRoute>,
+    pub action: Option<&'static str>,
+    pub new_tab_in_group: bool,
+}
+
+/// A tab group command's daemon label and path. `state_groups`: the daemon serves state
+/// resources and the pane has a resource id. Add, remove and create go through the
+/// membership writes (`TabGroupWrites`), which pick their own path.
+pub fn group_command(command: GroupCommand, state_groups: bool) -> GroupCommandPlan {
+    let v2 = if state_groups { WriteRoute::State } else { WriteRoute::Raw };
+    let (label, route, action) = match command {
+        GroupCommand::Collapse | GroupCommand::Rename | GroupCommand::SetColor => {
+            (Some("update-tab-group"), Some(v2), None)
+        }
+        GroupCommand::Move => (Some("move-tab-group"), Some(v2), None),
+        GroupCommand::Ungroup => (Some("ungroup-tab-group"), Some(v2), None),
+        GroupCommand::Close => (Some("close-tab-group"), Some(v2), None),
+        GroupCommand::Add => (Some("add-tabs-to-group"), None, None),
+        GroupCommand::Remove => (Some("remove-tabs-from-group"), None, None),
+        GroupCommand::Create => (Some("create-tab-group"), None, None),
+        GroupCommand::Save => (Some("save-tab-group"), Some(WriteRoute::Raw), None),
+        GroupCommand::Unsave => (Some("unsave-tab-group"), Some(WriteRoute::Raw), None),
+        GroupCommand::NewTab => (None, None, None),
+        GroupCommand::MoveToNewWindow => (None, None, Some("tabGroup.moveToNewWindow")),
+    };
+    GroupCommandPlan { label, route, action, new_tab_in_group: command == GroupCommand::NewTab }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Membership {
+    Keep,
+    Join,
+    Leave,
+}
+
+/// The membership write after a drag moved a tab into `target` (none: no group).
+pub fn group_membership(
+    current: Option<&str>,
+    target: Option<&str>,
+    tab_groups: bool,
+) -> Membership {
+    if current == target || !tab_groups {
+        Membership::Keep
+    } else if target.is_some() {
+        Membership::Join
+    } else {
+        Membership::Leave
+    }
+}
+
+/// Whether `operation` is one of `respond`'s.
+pub fn handles(operation: &str) -> bool {
+    matches!(
+        operation,
+        "pane_intents_strip_chrome"
+            | "pane_intents_after_apply"
+            | "pane_intents_select"
+            | "pane_intents_new_terminal"
+            | "pane_intents_close"
+            | "pane_intents_close_settle"
+            | "pane_intents_pin"
+            | "pane_intents_group_command"
+            | "pane_intents_group_membership"
+    )
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CloseRequest {
+    ids: Vec<CloseIdFacts>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct PinRequest {
+    serves_state_resources: bool,
+    has_resource: bool,
+    tab_metadata: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GroupCommandRequest {
+    command: GroupCommand,
+    #[serde(default)]
+    state_groups: bool,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct MembershipRequest {
+    current: Option<String>,
+    target: Option<String>,
+    tab_groups: bool,
+}
+
+/// One `pane_intents_*` op: its JSON request in, its JSON answer out; `None` for an unknown
+/// op or a request that does not parse.
+pub fn respond(operation: &str, request: &[u8]) -> Option<Value> {
+    fn read<T: for<'a> Deserialize<'a>>(request: &[u8]) -> Option<T> {
+        serde_json::from_slice(request).ok()
+    }
+    let answer = match operation {
+        "pane_intents_strip_chrome" => json!(strip_chrome(&read(request)?)),
+        "pane_intents_after_apply" => json!({ "show": after_apply(&read(request)?) }),
+        "pane_intents_select" => json!(select(&read(request)?)),
+        "pane_intents_new_terminal" => json!(new_terminal(&read(request)?)),
+        "pane_intents_close" => {
+            let request: CloseRequest = read(request)?;
+            json!({ "routes": request.ids.iter().map(close_route).collect::<Vec<_>>() })
+        }
+        "pane_intents_close_settle" => json!(close_settle(&read(request)?)),
+        "pane_intents_pin" => {
+            let request: PinRequest = read(request)?;
+            json!({ "route": pin_route(request.serves_state_resources, request.has_resource, request.tab_metadata) })
+        }
+        "pane_intents_group_command" => {
+            let request: GroupCommandRequest = read(request)?;
+            json!(group_command(request.command, request.state_groups))
+        }
+        "pane_intents_group_membership" => {
+            let request: MembershipRequest = read(request)?;
+            json!({ "membership": group_membership(request.current.as_deref(), request.target.as_deref(), request.tab_groups) })
+        }
+        _ => return None,
+    };
+    Some(answer)
+}
+
+#[cfg(test)]
+#[path = "pane_intents_tests.rs"]
+mod tests;
