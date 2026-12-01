@@ -4563,7 +4563,7 @@ export const JOURNEY_STUB_SCRIPT = {
   steps: [{ shell: "printf '%s-%s\\n' {{nonce}} tool" }, { text: "Stub reply {{nonce}}. The tool printed {{result.0}}." }],
   // The chaos leg's counting turn of file reads (cloud-chaos.ts), played only for a prompt that carries its marker,
   // and the reserved home chat's read (journeyReadTurnScript).
-  turns: [countingTurnScript(), feltTurnScript(), journeyReadTurnScript(), journeyTextTurnScript()],
+  turns: [countingTurnScript(), feltTurnScript(), journeyReadTurnScript(), journeyTextTurnScript(), githubAgentTurnScript()],
 };
 
 /**
@@ -4620,6 +4620,37 @@ export function journeyReadTurnScript(): { match: string; steps: Array<Record<st
       // Claude Code's Read numbers its lines: only the file's text is repeated.
       { text: "Stub reply {{nonce}}. The tool printed {{result.0~([0-9a-f]+-tool)}}." },
     ],
+  };
+}
+
+/**
+ * The stub's turn for githubAgentAsk's prompt (GITHUB_AGENT_STEP): the one shell call a real agent makes for it (clone
+ * with the machine's git (as cloud-github-e2e.sh's live cell), branch, the one-line file, commit, push, a draft PR into the default branch), then a reply
+ * that is only the PR URL gh printed. Every value is read from the prompt (githubAgentAsk's safe characters; the
+ * sandbox is githubSandbox's OWNER/REPO), so the journey's own read back (cloud-github-e2e.sh --agent-pr) judges the
+ * work, as it does a real model's. Leo, 11-30: "id rather we just remove all the true calls to models cuz we've
+ * basically got a handle on what kinds of tools and folders they expect at this point".
+ */
+export function githubAgentTurnScript(): { match: string; steps: Array<Record<string, unknown>> } {
+  const v = (re: string) => `'{{prompt~${re}}}'`;
+  const repo = v("In the GitHub repository ([A-Za-z0-9-]+/[A-Za-z0-9._-]+), using git and gh");
+  const branch = v("create the branch ([A-Za-z0-9._/-]+),");
+  const file = v("add the file ([A-Za-z0-9._/-]+) with");
+  const line = v('with the one line "([A-Za-z0-9 ._-]+)"');
+  const title = v('titled "([A-Za-z0-9 ._-]+)"');
+  const shell = [
+    "set -e; export GIT_TERMINAL_PROMPT=0 GH_PROMPT_DISABLED=1; d=$(mktemp -d); cd \"$d\"",
+    `git clone -q https://github.com/${repo}.git repo`,
+    "cd repo; base=$(git symbolic-ref --short HEAD)",
+    `git checkout -q -b ${branch}`,
+    `f=${file}; mkdir -p "$(dirname "$f")"; printf '%s\\n' ${line} > "$f"; git add "$f"`,
+    `git -c user.name=cmux-agent -c user.email=agent@cmux.invalid commit -q -m ${title}`,
+    `git push -q origin HEAD:refs/heads/${branch}`,
+    `gh pr create --draft --base "$base" --head ${branch} --title ${title} --body 'Opened by the cmux journey (model stub).'`,
+  ].join("; ");
+  return {
+    match: "In the GitHub repository \\S+, using git and gh on this machine",
+    steps: [{ shell }, { text: "{{result.0~(https://github\\.com/\\S+/pull/\\d+)}}" }],
   };
 }
 
@@ -8008,7 +8039,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       // scripts/cmux-next/cloud-github-e2e.sh on the guest. The stub run (a stand-in minter and GitHub MCP server) checks
       // the wiring on every image whose acpmux has `github-mcp`; CMUX_JOURNEY_GITHUB_REPO=OWNER/REPO, a dedicated sandbox
       // repository the team's connection lists, adds the live cells (clone, branch, commit, push, a draft PR, its comments
-      // and checks read, cleanup) and, with a real model, "GitHub by the agent (live)" after the chat. `--skip github`
+      // and checks read, cleanup) and "GitHub by the agent (live)" after the chat (the model stub plays it: githubAgentTurnScript). `--skip github`
       // leaves all of them out.
       if (!only.has("github")) {
         const sandbox = githubSandbox(process.env.CMUX_JOURNEY_GITHUB_REPO);
@@ -8911,11 +8942,12 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       }
       // The agent itself does the GitHub cells, as a person would ask it in the chat: clone, branch, commit, push and a
       // draft PR in the sandbox repository. The journey reads them back on the machine (cloud-github-e2e.sh --agent-pr),
-      // then closes the PR and deletes the branch whatever the turn said. A real model only: the stub answers no prompt.
+      // then closes the PR and deletes the branch whatever the turn said. With the model stub, githubAgentTurnScript plays
+      // the agent's one shell call for this prompt, so the cell judges the machine's git and gh the same way.
       const sandbox = githubSandbox(process.env.CMUX_JOURNEY_GITHUB_REPO);
       if (only.has("github")) J.skip(GITHUB_AGENT_STEP, "--skip github");
       else if (!sandbox) J.skip(GITHUB_AGENT_STEP, "CMUX_JOURNEY_GITHUB_REPO is not set");
-      else if (modelStub || gatewayStub) J.skip(GITHUB_AGENT_STEP, "the stub model answers no prompt (the real model runs this cell)");
+      else if ((modelStub || gatewayStub) && provider !== "claude") J.skip(GITHUB_AGENT_STEP, "the stub plays this cell for Claude only (Codex's shell call waits on the person's approval)");
       else if (!githubScriptOnGuest) J.skip(GITHUB_AGENT_STEP, "cloud-github-e2e.sh is not on the machine");
       else await J.step(GITHUB_AGENT_STEP, async () => {
         const ask = githubAgentAsk(sandbox, tag);
