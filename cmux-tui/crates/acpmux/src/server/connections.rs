@@ -1667,7 +1667,13 @@ pub(super) async fn handle(
                 blocking(move || resolve("the token", &reference)).await??,
             ));
             claude_token_refusal(
-                &key_check::check("anthropic", &token, None, key_check::CHECK_TIMEOUT).await,
+                &key_check::check(
+                    "anthropic",
+                    &token,
+                    key_check::ci_anthropic_check_base().as_deref(),
+                    key_check::CHECK_TIMEOUT,
+                )
+                .await,
             )?;
             let state = blocking(move || {
                 let added = routes::add_claude_token(dir.as_deref(), &secret, label.as_deref())
