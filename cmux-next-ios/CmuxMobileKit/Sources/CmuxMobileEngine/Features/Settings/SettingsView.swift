@@ -439,59 +439,15 @@ private struct SettingsAppearanceView: View {
 private struct SettingsNotificationsView: View {
     @Bindable var model: FeatureRootModel
     @Binding var notificationsEnabled: Bool
-    @State private var desiredLiveActivities = false
-    private let delivery = PlatformCloudDeliveryCoordinator.shared
-
-    private var candidates: [FeatureEnvironment] {
-        model.snapshot.environments.filter { $0.isEnabled && $0.source == .direct }
-    }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 SettingsToggleRow(title: "Notifications", systemImage: "bell", isOn: $notificationsEnabled)
                     .accessibilityIdentifier("settings-notifications-enabled")
-                Divider().overlay(T3Colors.separator)
-                SettingsToggleRow(title: "Live Activities", systemImage: "waveform.path.ecg.rectangle",
-                    isOn: $desiredLiveActivities)
-                    .disabled(delivery.isSettingUpLiveActivities)
-                    .accessibilityIdentifier("settings-live-activities-enabled")
-                Text("Show thread progress on the Lock Screen and Dynamic Island.")
+                Text("Notifies you on this iPhone when a thread finishes or needs your input while cmux is in the background.")
                     .font(T3Typography.supporting)
                     .foregroundStyle(T3Colors.textSecondary)
-                if !candidates.isEmpty {
-                    Text("Computers").font(T3Typography.control)
-                    ForEach(candidates) { environment in
-                        Toggle(environment.name, isOn: Binding(
-                            get: { delivery.selectedLiveActivityEnvironmentIDs.contains(environment.id) },
-                            set: { selected in
-                                if selected { delivery.selectedLiveActivityEnvironmentIDs.insert(environment.id) }
-                                else { delivery.selectedLiveActivityEnvironmentIDs.remove(environment.id) }
-                            }
-                        ))
-                        .disabled(delivery.isSettingUpLiveActivities)
-                    }
-                    Text("Apply updates only the selected computers. Enabling links them to your T3 Connect account.")
-                        .font(T3Typography.supporting)
-                        .foregroundStyle(T3Colors.textSecondary)
-                }
-                Button(delivery.isSettingUpLiveActivities ? "Applying…" : "Apply Live Activity setup", action: apply)
-                    .disabled(delivery.isSettingUpLiveActivities)
-                    .accessibilityIdentifier("settings-live-activities-apply")
-                switch delivery.liveActivitySetupStatus {
-                case let .failed(error):
-                    Text("Live Activity setup failed: \(error) Apply again to retry.")
-                        .font(T3Typography.supporting).foregroundStyle(T3Colors.danger)
-                case let .unavailable(reason):
-                    Text("Local preference saved. Remote delivery unavailable: \(reason)")
-                        .font(T3Typography.supporting)
-                case .signedOut:
-                    Text("Local preference saved. Sign in to T3 Connect, then apply again for remote delivery.")
-                        .font(T3Typography.supporting)
-                default:
-                    EmptyView()
-                }
-                PlatformNotificationRegistrationView(settings: model.snapshot.settings)
             }
             .padding(20)
         }
@@ -499,32 +455,6 @@ private struct SettingsNotificationsView: View {
         .navigationTitle("Notifications")
         .navigationBarTitleDisplayMode(.inline)
         .t3NavigationChrome()
-        .onAppear { desiredLiveActivities = model.snapshot.settings.liveActivitiesEnabled }
-    }
-
-    private func apply() {
-        guard !delivery.isSettingUpLiveActivities else { return }
-        let enabled = desiredLiveActivities
-        let previous = model.snapshot.settings.liveActivitiesEnabled
-        let selected = candidates.filter { delivery.selectedLiveActivityEnvironmentIDs.contains($0.id) }.map(\.id)
-        let capability = model.client as? any FeatureLiveActivitySetup
-        // This task must outlive the screen. The coordinator owns progress and
-        // errors so returning to Settings still shows the setup result.
-        Task { @MainActor in
-            let remoteSetup: (@MainActor () async throws -> Void)? = capability.map { capability in
-                { try await capability.setUpLiveActivityUpdates(enabled: enabled,
-                    previousEnabled: previous, environmentIDs: selected) }
-            }
-            await delivery.applyLiveActivityPreference(savePreference: {
-                guard await model.savePreference(\.liveActivitiesEnabled, value: enabled) else {
-                    throw T3ConnectRelayError.invalidConfiguration(
-                        model.errorMessage ?? "Could not save Live Activity preferences."
-                    )
-                }
-                return model.snapshot.settings
-            }, setUpRemote: remoteSetup)
-            desiredLiveActivities = model.snapshot.settings.liveActivitiesEnabled
-        }
     }
 }
 

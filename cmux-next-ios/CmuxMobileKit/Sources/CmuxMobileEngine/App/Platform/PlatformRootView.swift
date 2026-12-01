@@ -11,11 +11,7 @@ struct PlatformRootView: View {
     @State private var previousThreadMembership: [PlatformRecentThreadChangeKey] = []
     @State private var previousThreadStates: [String: FeatureThreadState]?
     @State private var lastNotificationPreference: Bool?
-    @State private var incomingShareCoordinator = PlatformIncomingShareCoordinator()
-    @State private var incomingShareNeedsProject = false
-    @State private var importedShareProjectID: String?
     @State private var recentThreadsPersistenceTask: Task<Void, Never>?
-    @State private var subscriptionUsage = PlatformSubscriptionUsageCoordinator()
 
     init(model: FeatureRootModel) {
         self.model = model
@@ -57,13 +53,6 @@ struct PlatformRootView: View {
             handle(url: url, letOnboardingConfirmConnection: false)
         }
         #endif
-        .task(id: subscriptionUsageKey) {
-            guard subscriptionUsageKey.isActive else { return }
-            await subscriptionUsage.observe(
-                client: model.client,
-                key: subscriptionUsageKey
-            )
-        }
         .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
             guard let url = activity.webpageURL else { return }
             handle(url: url, letOnboardingConfirmConnection: false)
@@ -73,30 +62,12 @@ struct PlatformRootView: View {
             _ = PlatformRouteMailbox.shared.take()
             handle(route)
         }
-        .onReceive(NotificationCenter.default.publisher(for: .t3ConnectSessionChanged)) { note in
-            guard let capability = model.client as? any T3ConnectCapable,
-                  let controller = note.object as? T3ConnectController,
-                  controller === capability.t3ConnectController else { return }
-            let previousAccountID = note.userInfo?["previousAccountID"] as? String
-            let accountID = note.userInfo?["accountID"] as? String
-            guard Self.shouldRemoveManagedEnvironments(
-                previousAccountID: previousAccountID,
-                accountID: accountID,
-                isSigningOut: model.isSigningOutT3Connect
-            ) else { return }
-            Task { @MainActor in
-                guard !model.isSigningOutT3Connect else { return }
-                await model.removeManagedEnvironmentsAfterAccountChange()
-            }
-        }
         .onChange(of: model.isLoading, initial: true) { _, isLoading in
             guard !isLoading else { return }
             processThreadChanges()
             synchronizeNotificationPreference()
-            synchronizeCloudDelivery()
             consumePendingRouteIfPossible()
             consumeMailboxRouteIfAvailable()
-            refreshIncomingShares()
         }
         .onChange(of: model.homePresentationRevision) { _, _ in
             processThreadChanges()
@@ -110,33 +81,12 @@ struct PlatformRootView: View {
                 Task { await model.applicationDidBecomeActive() }
                 consumeMailboxRouteIfAvailable()
                 synchronizeNotificationPreference()
-                synchronizeCloudDelivery()
-                refreshIncomingShares()
             } else if phase == .background {
                 model.applicationDidEnterBackground()
-                PlatformBackgroundRefreshCoordinator.shared.schedule()
             }
         }
         .onChange(of: model.snapshot.settings.notificationsEnabled) { _, _ in
             synchronizeNotificationPreference()
-            synchronizeCloudDelivery()
-        }
-        .onChange(of: model.snapshot.settings.liveActivitiesEnabled) { _, _ in
-            synchronizeAgentAwareness()
-            synchronizeCloudDelivery()
-        }
-        .onChange(of: model.snapshot.projects.map(\.id)) { _, _ in
-            refreshIncomingShares()
-        }
-        .sheet(item: presentedIncomingShare, onDismiss: openImportedShareDraft) { envelope in
-            PlatformIncomingShareDestinationSheet(
-                envelope: envelope,
-                projects: incomingShareProjects,
-                environments: model.snapshot.environments,
-                isImporting: incomingShareCoordinator.isImporting,
-                onCancel: incomingShareCoordinator.dismissDestination,
-                onSelect: importIncomingShare(into:)
-            )
         }
         .confirmationDialog("Repository not found", isPresented: Binding(
             get: { missingPromptRepository != nil },
@@ -159,25 +109,6 @@ struct PlatformRootView: View {
         } message: { link in
             Text("Clone \(link.repository?.fullName ?? "this repository") into an environment to use this link.")
         }
-        .alert("Create a project to continue", isPresented: $incomingShareNeedsProject) {
-            Button("Not now", role: .cancel) {}
-            Button("Create project") {
-                navigationRequest = FeatureWorkspaceNavigationRequest(
-                    destination: .newTask(projectID: nil)
-                )
-            }
-        } message: {
-            Text("Your share is saved. Connect an environment and create a project to finish importing it.")
-        }
-    }
-
-    static func shouldRemoveManagedEnvironments(
-        previousAccountID: String?,
-        accountID: String?,
-        isSigningOut: Bool
-    ) -> Bool {
-        guard !isSigningOut, let previousAccountID else { return false }
-        return previousAccountID != accountID
     }
 
     private func resolveRoutedThread(environmentID: String?, id: String) async -> FeatureThread? {
@@ -188,37 +119,6 @@ struct PlatformRootView: View {
               model.snapshot.environments.contains(where: { $0.id == environmentID && $0.isEnabled }) else { return nil }
         let scopedID = FeatureScopedID.thread(environmentID: environmentID, wireID: id)
         return await model.detail(for: scopedID, force: true, fresh: true)?.thread
-    }
-
-    private var subscriptionUsageKey: PlatformSubscriptionUsageObservationKey {
-        .init(
-            isActive: scenePhase == .active && !model.isLoading,
-            environments: model.snapshot.environments.filter(\.isEnabled),
-            accountID: (model.client as? any T3ConnectCapable)?.t3ConnectController.account?.id
-        )
-    }
-
-    private var incomingShareProjects: [FeatureProject] {
-        DailyUXCreationContext.projects(in: model.snapshot).sorted {
-            if $0.name.localizedStandardCompare($1.name) == .orderedSame {
-                return $0.environmentID < $1.environmentID
-            }
-            return $0.name.localizedStandardCompare($1.name) == .orderedAscending
-        }
-    }
-
-    private var presentedIncomingShare: Binding<T3IncomingShareEnvelope?> {
-        Binding(
-            get: {
-                guard let envelope = incomingShareCoordinator.pendingEnvelope,
-                      !DailyUXCreationContext.projects(in: model.snapshot).isEmpty else { return nil }
-                return envelope
-            },
-            set: { value in
-                guard value == nil, importedShareProjectID == nil else { return }
-                incomingShareCoordinator.dismissDestination()
-            }
-        )
     }
 
     private var shouldShowWorkspace: Bool {
@@ -292,54 +192,6 @@ struct PlatformRootView: View {
             // Keep the app toggle honest when authorization is absent or revoked.
             await model.savePreference(\.notificationsEnabled, value: false)
         }
-    }
-
-    private func synchronizeCloudDelivery() {
-        guard !model.isLoading else { return }
-        PlatformCloudDeliveryCoordinator.shared.synchronize(
-            settings: model.snapshot.settings
-        )
-    }
-
-    private func refreshIncomingShares() {
-        guard !model.isLoading else { return }
-        let hasProjects = !DailyUXCreationContext.projects(in: model.snapshot).isEmpty
-        Task { @MainActor in
-            if await incomingShareCoordinator.refresh(hasProjects: hasProjects) {
-                incomingShareNeedsProject = true
-            }
-        }
-    }
-
-    private func importIncomingShare(into project: FeatureProject) {
-        guard !incomingShareCoordinator.isImporting else { return }
-        importedShareProjectID = project.id
-        Task { @MainActor in
-            do {
-                try await incomingShareCoordinator.importPending(
-                    into: project,
-                    draftKey: FeatureComposerDraftStore.newTaskKey(
-                        project: project,
-                        in: model.snapshot
-                    )
-                )
-            } catch {
-                importedShareProjectID = nil
-                model.errorMessage = error.localizedDescription
-            }
-        }
-    }
-
-    private func openImportedShareDraft() {
-        guard let projectID = importedShareProjectID else { return }
-        importedShareProjectID = nil
-        navigationRequest = FeatureWorkspaceNavigationRequest(
-            destination: .newTask(projectID: projectID)
-        )
-        PlatformHapticEngine.shared.emit(
-            .success,
-            enabled: model.snapshot.settings.hapticsEnabled
-        )
     }
 
     @MainActor
@@ -507,7 +359,6 @@ struct PlatformRootView: View {
         previousThreadMembership = membership
         // The awareness coordinator compares its own visible fields and limits
         // writes. Project names and provider changes must reach that comparison.
-        synchronizeAgentAwareness()
         guard statesChanged || membershipChanged else { return }
         recentThreadsPersistenceTask?.cancel()
         let threads = model.snapshot.threads
@@ -525,12 +376,5 @@ struct PlatformRootView: View {
                 Task { await PlatformNotificationService.shared.schedule(signal) }
             }
         }
-    }
-
-    private func synchronizeAgentAwareness() {
-        PlatformAgentAwarenessCoordinator.shared.synchronize(
-            snapshot: model.snapshot,
-            liveActivitiesEnabled: model.snapshot.settings.liveActivitiesEnabled
-        )
     }
 }

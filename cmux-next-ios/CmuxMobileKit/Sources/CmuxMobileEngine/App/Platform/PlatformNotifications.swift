@@ -119,11 +119,10 @@ final class PlatformNotificationService: NSObject, UNUserNotificationCenterDeleg
         self.authorizationRequest = authorizationRequest ?? {
             (try? await center.requestAuthorization(options: [.alert, .badge, .sound])) == true
         }
+        // Remote push is not part of this build: the cmux app delegate owns APNs
+        // registration, so the engine schedules local notifications only.
         self.updateRemoteRegistration = updateRemoteRegistration ?? { enabled in
-            if enabled {
-                UIApplication.shared.registerForRemoteNotifications()
-            } else {
-                UIApplication.shared.unregisterForRemoteNotifications()
+            if !enabled {
                 center.removeAllPendingNotificationRequests()
                 center.removeAllDeliveredNotifications()
             }
@@ -299,48 +298,5 @@ final class PlatformNotificationService: NSObject, UNUserNotificationCenterDeleg
         @unknown default:
             false
         }
-    }
-}
-
-@MainActor
-final class T3PlatformAppDelegate: NSObject, UIApplicationDelegate {
-    func application(
-        _ application: UIApplication,
-        supportedInterfaceOrientationsFor window: UIWindow?
-    ) -> UIInterfaceOrientationMask {
-        PlatformWorkspaceOrientation.supportedOrientations(in: window)
-    }
-
-    func application(
-        _ application: UIApplication,
-        didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
-    ) -> Bool {
-        PlatformBackgroundRefreshCoordinator.shared.register()
-        PlatformNotificationService.shared.installDelegate()
-        return true
-    }
-
-    func application(
-        _ application: UIApplication,
-        didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data
-    ) {
-        PlatformNotificationService.shared.didRegisterForRemoteNotifications(deviceToken: deviceToken)
-    }
-
-    func application(
-        _ application: UIApplication,
-        didFailToRegisterForRemoteNotificationsWithError error: Error
-    ) {
-        PlatformNotificationService.shared.didFailToRegisterForRemoteNotifications(error)
-    }
-
-    func application(
-        _ application: UIApplication,
-        didReceiveRemoteNotification userInfo: [AnyHashable: Any],
-        fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void
-    ) {
-        completionHandler(
-            PlatformNotificationPayload.route(from: userInfo) == nil ? .noData : .newData
-        )
     }
 }
