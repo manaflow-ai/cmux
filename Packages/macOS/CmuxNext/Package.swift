@@ -545,7 +545,12 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 .process("Resources"),
             ],
             swiftSettings: uiSwiftSettings,
-            linkerSettings: appFrameworkLinkerSettings
+            linkerSettings: appFrameworkLinkerSettings,
+            // The FFI wire types cmux-tui/bindings/codegen/swift_ffi/workspace_creation.json lists, generated from the
+            // Rust crate cmux-app-workspace-creation by every build (never committed, RFD 0048).
+            plugins: [
+                .plugin(name: "WindowRulesWireTypesPlugin"),
+            ]
         ),
         // macOS notification banners (moved out of CmuxNextApp/Notifications): the system
         // notifier (UNUserNotificationCenter, its banner categories and permission) and the

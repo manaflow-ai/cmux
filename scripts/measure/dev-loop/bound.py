@@ -109,6 +109,8 @@ def judge(loop: dict) -> dict:
         **({"crates_p50_s": crates} if (crates := crate_p50s(loop)) else {}),
         **({"swap_parts_p50_ms": parts} if (parts := swap_part_p50s(loop)) else {}),
         **({"first_exec": loop["first_exec"]} if loop.get("first_exec") else {}),
+        **({"reload_uncovered_p50_ms": unc} if (unc := (loop.get("summary_p50_ms") or {}).get("reload_uncovered_by_process"))
+           else {}),
     }
 
 
@@ -182,6 +184,11 @@ def main(argv: list[str]) -> int:
             # ratio blamed (step d00331fd, swap) kept no artifact, so its parts went unread.
             if r.get("swap_parts_p50_ms"):
                 print(f"DLC-SWAP {n}: " + json.dumps(r["swap_parts_p50_ms"], separators=(",", ":")))
+            # startup_loop's unattributed reload time by the process (and script) running it: the 32 s of step
+            # 4d20a89e named only "Python 12.6 s, git 4.1 s, grep 3.2 s", and its per-round detail kept no artifact.
+            if r.get("reload_uncovered_p50_ms"):
+                print(f"DLC-UNCOVERED {n}: " + json.dumps(dict(list(r["reload_uncovered_p50_ms"].items())[:16]),
+                                                          separators=(",", ":")))
             if r.get("first_exec"):
                 fe = {k: v for k, v in r["first_exec"].items() if k != "segments"}
                 print(f"DLC-FIRST-EXEC {n}: " + json.dumps(fe, separators=(",", ":")))
