@@ -287,7 +287,14 @@ async fn websocket_circuit_registers_pairs_and_forwards_opaque_binary() {
 
     assert_eq!(
         server.relay.health().await,
-        HealthSnapshot { status: "ok", daemon_slots: 1, pending_circuits: 0, ready_circuits: 1 }
+        HealthSnapshot {
+            status: "ok",
+            daemon_slots: 1,
+            pending_circuits: 0,
+            ready_circuits: 1,
+            mux_sockets: 0,
+            mux_streams: 0,
+        }
     );
 
     daemon_circuit
@@ -969,4 +976,179 @@ async fn a_standby_socket_pings_before_it_attaches_while_the_hold_lasts() {
     send_control(&mut socket, RelayControl::Ping { nonce: 3 }).await;
     assert!(matches!(receive_control(&mut socket).await, RelayControl::Pong { nonce: 3 }));
     assert_eq!(code_of(&receive_control(&mut socket).await), ("missing-attachment", false));
+}
+
+// ---- One client socket, many connections (`relay_mux.rs`) ----
+
+fn mux_frame(kind: u8, stream: u32, payload: &[u8]) -> ClientMessage {
+    let mut bytes = vec![kind];
+    bytes.extend_from_slice(&stream.to_be_bytes());
+    bytes.extend_from_slice(payload);
+    ClientMessage::Binary(bytes.into())
+}
+
+async fn mux_send(socket: &mut TestSocket, stream: u32, control: RelayControl) {
+    let text = serde_json::to_string(&control).unwrap();
+    socket.send(mux_frame(mux::KIND_TEXT, stream, text.as_bytes())).await.unwrap();
+}
+
+/// The next mux frame that is not a CREDIT: (kind, stream, payload).
+async fn mux_receive(socket: &mut TestSocket) -> (u8, u32, Vec<u8>) {
+    loop {
+        let message = timeout(Duration::from_secs(2), socket.next())
+            .await
+            .expect("timed out waiting for a mux frame")
+            .expect("relay closed the mux socket")
+            .unwrap();
+        match message {
+            ClientMessage::Binary(bytes) => {
+                let stream = u32::from_be_bytes(bytes[1..5].try_into().unwrap());
+                if bytes[0] != mux::KIND_CREDIT {
+                    return (bytes[0], stream, bytes[5..].to_vec());
+                }
+            }
+            ClientMessage::Ping(bytes) => socket.send(ClientMessage::Pong(bytes)).await.unwrap(),
+            other => panic!("expected a binary mux frame, got {other:?}"),
+        }
+    }
+}
+
+async fn mux_receive_control(socket: &mut TestSocket, stream: u32) -> RelayControl {
+    let (kind, got, payload) = mux_receive(socket).await;
+    assert_eq!(
+        (kind, got),
+        (mux::KIND_TEXT, stream),
+        "payload {:?}",
+        String::from_utf8_lossy(&payload)
+    );
+    serde_json::from_slice(&payload).unwrap()
+}
+
+#[tokio::test]
+async fn mux_socket_carries_a_client_control_and_its_circuit_as_two_streams() {
+    let server =
+        TestServer::start(RelayConfig { allow_open: true, ..RelayConfig::default() }).await;
+    let mut daemon = register_open_daemon(&server, "slot-a").await;
+    let mut mux_socket =
+        connect_async(format!("ws://{}{}", server.address, mux::MUX_PATH)).await.unwrap().0;
+    let (kind, stream, hello) = mux_receive(&mut mux_socket).await;
+    assert_eq!((kind, stream), (mux::KIND_HELLO, 0));
+    let window = u32::from_be_bytes(hello[0..4].try_into().unwrap()) as usize;
+    assert_eq!(window, RelayConfig::default().max_queue_bytes);
+
+    mux_send(
+        &mut mux_socket,
+        1,
+        RelayControl::Connect {
+            protocol: REMOTE_PROTOCOL_VERSION,
+            slot: "slot-a".into(),
+            ticket: "client-ticket".into(),
+            lane: LaneToken("interactive".into()),
+            generation: 3,
+            accepts_parked: false,
+            grant: None,
+            inline: false,
+        },
+    )
+    .await;
+    let RelayControl::Allocated { circuit, lane, generation, join_ticket } =
+        mux_receive_control(&mut mux_socket, 1).await
+    else {
+        panic!("the mux stream did not get its allocation");
+    };
+    let RelayControl::Incoming { join_ticket: daemon_ticket, .. } =
+        receive_control(&mut daemon).await
+    else {
+        panic!("daemon did not receive incoming circuit");
+    };
+
+    mux_send(
+        &mut mux_socket,
+        2,
+        RelayControl::Join {
+            protocol: REMOTE_PROTOCOL_VERSION,
+            slot: "slot-a".into(),
+            circuit: circuit.clone(),
+            lane: lane.clone(),
+            generation,
+            ticket: join_ticket,
+            role: RelayRole::Client,
+        },
+    )
+    .await;
+    let mut daemon_circuit = server.connect().await;
+    send_control(
+        &mut daemon_circuit,
+        RelayControl::Join {
+            protocol: REMOTE_PROTOCOL_VERSION,
+            slot: "slot-a".into(),
+            circuit: circuit.clone(),
+            lane: lane.clone(),
+            generation,
+            ticket: daemon_ticket,
+            role: RelayRole::Daemon,
+        },
+    )
+    .await;
+    let ready = RelayControl::Ready { circuit, lane, generation };
+    assert_eq!(mux_receive_control(&mut mux_socket, 2).await, ready);
+    assert_eq!(receive_control(&mut daemon_circuit).await, ready);
+
+    mux_socket.send(mux_frame(mux::KIND_BINARY, 2, b"client ciphertext")).await.unwrap();
+    assert_eq!(receive_binary(&mut daemon_circuit).await, Bytes::from_static(b"client ciphertext"));
+    daemon_circuit
+        .send(ClientMessage::Binary(Bytes::from_static(b"daemon ciphertext")))
+        .await
+        .unwrap();
+    assert_eq!(
+        mux_receive(&mut mux_socket).await,
+        (mux::KIND_BINARY, 2, b"daemon ciphertext".to_vec())
+    );
+
+    let health = server.relay.health().await;
+    assert_eq!((health.mux_sockets, health.mux_streams, health.ready_circuits), (1, 2, 1));
+
+    // Past half the window, the relay credits what the stream read.
+    let chunk = vec![7u8; 60 * 1024];
+    let mut sent = 0;
+    while sent <= window / 2 {
+        mux_socket.send(mux_frame(mux::KIND_BINARY, 2, &chunk)).await.unwrap();
+        assert_eq!(receive_binary(&mut daemon_circuit).await.len(), chunk.len());
+        sent += chunk.len();
+    }
+    let credited = loop {
+        let message =
+            timeout(Duration::from_secs(2), mux_socket.next()).await.unwrap().unwrap().unwrap();
+        if let ClientMessage::Binary(bytes) = message
+            && bytes[0] == mux::KIND_CREDIT
+        {
+            break u32::from_be_bytes(bytes[5..9].try_into().unwrap()) as usize;
+        }
+    };
+    assert!(credited >= window / 2, "credited {credited}");
+
+    // Closing the stream ends the circuit for the daemon, as closing a socket would.
+    mux_socket.send(mux_frame(mux::KIND_CLOSE, 2, &1000u16.to_be_bytes())).await.unwrap();
+    let ended = timeout(Duration::from_secs(2), async {
+        loop {
+            match daemon_circuit.next().await {
+                Some(Ok(ClientMessage::Close(_))) | None | Some(Err(_)) => return,
+                _ => {}
+            }
+        }
+    })
+    .await;
+    assert!(ended.is_ok(), "the daemon's circuit socket did not close");
+
+    // An id at or below the newest opened one is never opened again.
+    mux_send(&mut mux_socket, 2, RelayControl::Ping { nonce: 1 }).await;
+    mux_send(&mut mux_socket, 5, RelayControl::Ping { nonce: 2 }).await;
+    loop {
+        let (kind, stream, _) = mux_receive(&mut mux_socket).await;
+        // Stream 2's own CLOSE (the relay ending it) may still arrive; a reply to the Ping may not.
+        assert!(!(stream == 2 && kind == mux::KIND_TEXT), "a closed stream id was opened again");
+        if stream == 5 && kind == mux::KIND_TEXT {
+            break; // the Pong (then missing-attachment) on the new stream
+        }
+    }
 }
