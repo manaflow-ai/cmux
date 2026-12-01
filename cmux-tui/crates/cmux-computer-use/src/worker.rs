@@ -13,11 +13,23 @@
 //! <- {"type":"approvals","id":N,"saved":{"always":[...],"never":[...]}}
 //! <- {"type":"ask","id":N,"question":{"session","agent","app":{"id","name"},"remember","from_machine"}}
 //! -> {"type":"answer","id":N,"answer":"allow_once|allow_session|always|deny|never|unavailable"}
-//! -> {"type":"session","action":"stop|resume","session":S,"label":L}
+//! -> {"type":"session","action":"stop|resume","session":S,"label":L,"id"?:N}
+//! <- {"type":"session","id":N,"result":{"session","stopped","changed"}}  (or "error":{code,message})
+//! -> {"type":"cursor/spotlight","session":S,"id":N}
+//! <- {"type":"session","id":N,"result":{"shown":B}}
+//! -> {"type":"window/raise","session":S,"id":N}
+//! <- {"type":"session","id":N,"result":{"raised":true,"pid":P}}   (or "error":{"code":"no_window",...})
+//! <- {"type":"activity","session":S,"label":L,"app":{id,name,pid},"at_ms":T,"stopped"?:true}
+//! <- {"type":"activity","session":S,"ended":true}
+//! <- {"type":"replaced"}
 //! ```
 //!
 //! The worker serves the agent socket ([`crate::server`]) until stdin
-//! closes, then stops serving and exits. A question nobody answers in
+//! closes, then stops serving and exits. It also exits when its own
+//! executable was replaced on disk (an updated helper or cmux-tui,
+//! [`crate::replaced`]): new calls are refused, the running ones finish, then
+//! it says `replaced` and exits, and the daemon starts the new executable at
+//! once. The bridge retries the refused calls there, so agents never notice. A question nobody answers in
 //! [`ASK_TIMEOUT`] is `unavailable` (the call is refused, nothing is saved).
 //! Grants and saved approvals live in `state_dir`, so a restarted worker
 //! keeps them.
@@ -26,7 +38,7 @@ use std::collections::HashMap;
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{SyncSender, sync_channel};
+use std::sync::mpsc::{Sender, SyncSender, channel, sync_channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -57,6 +69,7 @@ fn emit(out: &Out, value: &Value) {
 /// Sends questions upstream and waits for their answers.
 struct StdioApprover {
     out: Out,
+    activity: Arc<crate::activity::ActivityReporter>,
     pending: Mutex<HashMap<u64, SyncSender<Answer>>>,
     next: AtomicU64,
     timeout: Duration,
@@ -80,6 +93,7 @@ impl StdioApprover {
 
 impl Approver for StdioApprover {
     fn ask(&self, q: &Question) -> Answer {
+        self.activity.note_question(&q.session, &q.agent, &q.app.id, &q.app.name);
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = sync_channel(1);
         self.pending.lock().unwrap_or_else(PoisonError::into_inner).insert(id, tx);
@@ -199,17 +213,46 @@ fn prepare_state_dir(dir: &std::path::Path) -> Result<(), String> {
 }
 
 /// Runs the worker on the given control channel with this machine's desktop.
-pub fn run_stdio(input: impl BufRead, output: impl Write + Send + 'static) -> i32 {
+pub fn run_stdio(input: impl BufRead + Send + 'static, output: impl Write + Send + 'static) -> i32 {
     run(input, output, platform, ASK_TIMEOUT)
 }
 
-/// [`run_stdio`] with the platform and the question timeout given (tests).
+/// [`run_stdio`] with the platform and the question timeout given. It hands
+/// over to a replaced executable: this process's own, as it is now.
 pub fn run(
-    mut input: impl BufRead,
+    input: impl BufRead + Send + 'static,
     output: impl Write + Send + 'static,
     platform: impl FnOnce() -> Result<Platform, String>,
     ask_timeout: Duration,
 ) -> i32 {
+    run_watching(input, output, platform, ask_timeout, std::env::current_exe().ok())
+}
+
+/// One line of the control loop's input.
+enum Event {
+    Line(String),
+    /// stdin closed.
+    Closed,
+    /// The executable was replaced and the last admitted call ended.
+    Replaced,
+}
+
+/// [`run`] watching `executable` (None: never hands over; tests give a scratch file).
+pub fn run_watching(
+    mut input: impl BufRead + Send + 'static,
+    output: impl Write + Send + 'static,
+    platform: impl FnOnce() -> Result<Platform, String>,
+    ask_timeout: Duration,
+    executable: Option<PathBuf>,
+) -> i32 {
+    // The file as it is at start, before anything else can swap it.
+    let (events, inbox) = channel::<Event>();
+    let swap = executable.map(|path| {
+        let events = Mutex::new(events.clone());
+        crate::replaced::Swap::new(path, move || {
+            let _ = lock(&events).send(Event::Replaced);
+        })
+    });
     let out: Out = Arc::new(Mutex::new(Box::new(output)));
     let mut line = String::new();
     let configure = match input.read_line(&mut line) {
@@ -244,25 +287,72 @@ pub fn run(
         emit(&out, &json!({"type": "unavailable", "reason": reason}));
         return EXIT_UNAVAILABLE;
     }
+    // Which agent sessions act, for the host's menu bar (activity.rs).
+    let activity = {
+        let out = Arc::clone(&out);
+        Arc::new(crate::activity::ActivityReporter::new(Arc::new(move |line: &Value| {
+            emit(&out, line);
+        })))
+    };
     let approver = Arc::new(StdioApprover {
+        activity: Arc::clone(&activity),
         out: Arc::clone(&out),
         pending: Mutex::new(HashMap::new()),
         next: AtomicU64::new(1),
         timeout: ask_timeout,
     });
+    // `computerUse.showCursor`: the overlay draws only while it is on (config lines change it).
+    let show_cursor = Arc::new(crate::cursor_draw::ShowCursor::new(
+        platform.cursor,
+        configure.config.show_cursor,
+    ));
+    let previews = Arc::new(crate::preview_poll::PollingPreview::new());
     let mut parts = EngineParts::new(platform.desktop);
     parts.config = configure.config;
     parts.state_dir = configure.state_dir;
-    parts.cursor = platform.cursor;
+    parts.cursor = Arc::new(crate::activity::ActivityCursor {
+        reporter: Arc::clone(&activity),
+        inner: show_cursor.clone(),
+    });
     parts.takeover = platform.takeover;
     parts.approver = approver.clone();
     parts.machine_name = configure.machine;
+    parts.preview = previews.clone();
+    parts.targets = Some({
+        let activity = Arc::clone(&activity);
+        Arc::new(
+            move |ctx: &crate::engine::CallContext,
+                  window: &crate::desktop::Window,
+                  app: &crate::policy::TargetApp| {
+                activity.note_target(
+                    &ctx.session,
+                    &ctx.label,
+                    &window.id,
+                    crate::activity::App {
+                        id: app.id.clone(),
+                        name: app.name.clone(),
+                        pid: Some(window.pid),
+                    },
+                );
+            },
+        )
+    });
     let engine = Arc::new(Engine::new(parts));
-    let server = match crate::server::serve(
-        Arc::clone(&engine),
-        &configure.socket,
-        &configure.secret,
-    ) {
+    {
+        let frames: Arc<dyn crate::preview_poll::FrameSource> = engine.clone();
+        previews.attach(engine.preview(), Arc::downgrade(&frames));
+    }
+    let controls = Controls { activity, show_cursor: Arc::clone(&show_cursor) };
+    let served = match &swap {
+        Some(swap) => crate::server::serve_replaceable(
+            Arc::clone(&engine),
+            &configure.socket,
+            &configure.secret,
+            Arc::clone(swap),
+        ),
+        None => crate::server::serve(Arc::clone(&engine), &configure.socket, &configure.secret),
+    };
+    let server = match served {
         Ok(server) => server,
         Err(error) => {
             emit(
@@ -272,27 +362,113 @@ pub fn run(
             return EXIT_UNAVAILABLE;
         }
     };
-    emit(&out, &json!({"type": "ready", "pid": std::process::id(), "socket": configure.socket}));
-    loop {
-        line.clear();
-        match input.read_line(&mut line) {
-            Ok(0) | Err(_) => break,
-            Ok(_) => {}
-        }
-        let Ok(message) = serde_json::from_str::<Value>(&line) else { continue };
-        control(&engine, &approver, &out, &message);
+    // stdin on its own thread, so a replaced executable can end the loop too.
+    if let Err(error) = read_control(input, events) {
+        emit(
+            &out,
+            &json!({"type": "unavailable", "reason": format!("cannot read stdin: {error}")}),
+        );
+        server.stop();
+        return EXIT_UNAVAILABLE;
     }
+    emit(&out, &json!({"type": "ready", "pid": std::process::id(), "socket": configure.socket}));
+    let replaced = loop {
+        match inbox.recv() {
+            Ok(Event::Line(line)) => {
+                let Ok(message) = serde_json::from_str::<Value>(&line) else { continue };
+                control(&engine, &approver, &controls, &out, &message);
+            }
+            Ok(Event::Replaced) => break true,
+            Ok(Event::Closed) | Err(_) => break false,
+        }
+    };
     approver.close();
     server.stop();
+    if replaced {
+        emit(&out, &json!({"type": "replaced"}));
+    }
     EXIT_OK
 }
 
-fn control(engine: &Engine, approver: &StdioApprover, out: &Out, message: &Value) {
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Forwards the control lines after `configure` to the loop, then [`Event::Closed`].
+fn read_control(
+    mut input: impl BufRead + Send + 'static,
+    events: Sender<Event>,
+) -> std::io::Result<()> {
+    std::thread::Builder::new().name("cmux-cu-control".into()).spawn(move || {
+        loop {
+            let mut line = String::new();
+            match input.read_line(&mut line) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {}
+            }
+            if events.send(Event::Line(line)).is_err() {
+                return;
+            }
+        }
+        let _ = events.send(Event::Closed);
+    })?;
+    Ok(())
+}
+
+/// What the control lines reach besides the engine.
+struct Controls {
+    activity: Arc<crate::activity::ActivityReporter>,
+    show_cursor: Arc<crate::cursor_draw::ShowCursor>,
+}
+
+/// How long Show Cursor keeps the cursor up where the agent's was.
+pub const SPOTLIGHT: Duration = Duration::from_secs(4);
+
+/// The answer to a control line that carries an `id`.
+fn reply(out: &Out, id: Option<u64>, answer: Result<Value, (&str, String)>) {
+    let Some(id) = id else { return };
+    let line = match answer {
+        Ok(result) => json!({"type": "session", "id": id, "result": result}),
+        Err((code, message)) => {
+            json!({"type": "session", "id": id, "error": {"code": code, "message": message}})
+        }
+    };
+    emit(out, &line);
+}
+
+/// Show Cursor: the agent's cursor shows where it was last, for
+/// [`SPOTLIGHT`], under its own key so the session's own cursor (and its
+/// preview) is untouched. Nothing while `computerUse.showCursor` is off.
+fn spotlight(controls: &Controls, session: &str) -> bool {
+    let Some((at, label)) = controls.activity.point_of(session) else { return false };
+    if !controls.show_cursor.on() {
+        return false;
+    }
+    let key = format!("spotlight:{session}");
+    controls.show_cursor.set_target_window(&key, None);
+    controls.show_cursor.show(crate::cursor::CursorEvent::Move { session: key.clone(), label, at });
+    let show_cursor = Arc::clone(&controls.show_cursor);
+    let _ = std::thread::Builder::new().name("cmux-cu-spotlight".into()).spawn(move || {
+        std::thread::sleep(SPOTLIGHT);
+        show_cursor.show(crate::cursor::CursorEvent::Hide { session: key });
+    });
+    true
+}
+
+fn control(
+    engine: &Engine,
+    approver: &StdioApprover,
+    controls: &Controls,
+    out: &Out,
+    message: &Value,
+) {
+    let id = message.get("id").and_then(Value::as_u64);
     match message.get("type").and_then(Value::as_str).unwrap_or_default() {
         "config" => {
             if let Some(Ok(config)) =
                 message.get("config").map(|c| serde_json::from_value::<PolicyConfig>(c.clone()))
             {
+                controls.show_cursor.set(config.show_cursor);
                 engine.set_config(config);
             }
         }
@@ -303,7 +479,10 @@ fn control(engine: &Engine, approver: &StdioApprover, out: &Out, message: &Value
                 "forget" if !app.is_empty() => sessions.update_saved(|s| s.forget(app)),
                 "always" if !app.is_empty() => sessions.update_saved(|s| s.set_always(app)),
                 "never" if !app.is_empty() => sessions.update_saved(|s| s.set_never(app)),
-                "revoke_sessions" => engine.revoke_sessions(),
+                "revoke_sessions" => {
+                    engine.revoke_sessions();
+                    controls.activity.clear();
+                }
                 "list" => emit(
                     out,
                     &json!({"type": "approvals", "id": message.get("id"), "saved": sessions.saved()}),
@@ -315,16 +494,61 @@ fn control(engine: &Engine, approver: &StdioApprover, out: &Out, message: &Value
         "session" => {
             let session = message.get("session").and_then(Value::as_str).unwrap_or_default();
             let label = message.get("label").and_then(Value::as_str).unwrap_or_default();
-            if !session.is_empty() {
-                match message.get("action").and_then(Value::as_str).unwrap_or_default() {
-                    "stop" => {
-                        engine.stop_session(session, label);
-                    }
-                    "resume" => {
-                        engine.resume_session(session);
-                    }
-                    _ => {}
+            if session.is_empty() {
+                return reply(out, id, Err(("bad_request", "no session".into())));
+            }
+            match message.get("action").and_then(Value::as_str).unwrap_or_default() {
+                "stop" => {
+                    // Before the stop, so its Stopped cursor event is no action.
+                    controls.activity.note_stopped(session, true);
+                    let changed = engine.stop_session(session, label);
+                    reply(
+                        out,
+                        id,
+                        Ok(json!({"session": session, "stopped": true, "changed": changed})),
+                    );
                 }
+                "resume" => {
+                    let changed = engine.resume_session(session);
+                    controls.activity.note_stopped(session, false);
+                    reply(
+                        out,
+                        id,
+                        Ok(json!({"session": session, "stopped": false, "changed": changed})),
+                    );
+                }
+                other => reply(
+                    out,
+                    id,
+                    Err(("bad_request", format!("unknown session action {other:?}"))),
+                ),
+            }
+        }
+        // The person's Show Cursor (the cmux menu bar).
+        "cursor/spotlight" => {
+            let session = message.get("session").and_then(Value::as_str).unwrap_or_default();
+            reply(out, id, Ok(json!({"shown": spotlight(controls, session)})));
+        }
+        // The person's Show Window: the window the agent worked in last,
+        // raised within its app; the cmux app brings the app forward.
+        "window/raise" => {
+            let session = message.get("session").and_then(Value::as_str).unwrap_or_default();
+            let Some((window, _)) = controls.activity.window_of(session) else {
+                return reply(
+                    out,
+                    id,
+                    Err(("no_window", "this agent has not worked in a window yet".into())),
+                );
+            };
+            match engine.raise_window(&window) {
+                Ok(pid) => {
+                    reply(out, id, Ok(json!({"raised": true, "pid": pid, "window": window})));
+                }
+                Err(error) => reply(
+                    out,
+                    id,
+                    Err(("no_window", format!("the agent's window could not be raised: {error}"))),
+                ),
             }
         }
         "answer" => {

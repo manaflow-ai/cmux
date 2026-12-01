@@ -34,6 +34,9 @@ RETAINED_BOUNDS = {
         "MAX_UPLOAD_BYTES": "Daemon memory bound for one browser-import read of a protected folder; not an attachment.",
         "MAX_TOTAL_BYTES": "Daemon memory bound for every browser-import upload held at once; not an attachment.",
     },
+    "cmux-tui/crates/cmux-usage-share/src/upload.rs": {
+        "MAX_BODY_BYTES": "Usage-record batch split (cmux-platform's USAGE_MAX_BODY_BYTES); the uploader sends more batches, not an attachment.",
+    },
     "cmux-tui/crates/cmux-conversation/src/attachments.rs": {
         "MAX_POSTER_BYTES": "Derived video-poster representation budget, not original admission.",
         "MAX_PREVIEW_IMAGE_BYTES": "Derived image-preview representation budget, not original admission.",
@@ -204,7 +207,9 @@ def violations(root: Path) -> list[str]:
     for path in files(root, everywhere=True):
         try:
             source = path.read_text(encoding="utf-8")
-        except UnicodeDecodeError:
+        except (UnicodeDecodeError, FileNotFoundError):
+            # A file the walk listed can go before it is read: the lint tree's other checks run alongside
+            # (2026-11-28, cmux#63855: cmux-next-ios/verify/alignment/alignscan.swift raised and failed web lint).
             continue
         relative = path.relative_to(root)
         upload_code = attachment_path(relative)

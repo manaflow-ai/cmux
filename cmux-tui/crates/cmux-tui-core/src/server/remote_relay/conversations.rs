@@ -21,6 +21,7 @@ use super::super::{
 use super::{Principal, denied, project};
 use crate::conversation_store::{ConversationEvent, ConversationRejected};
 use crate::remote_relay_state::remote_participant;
+use crate::server::remote_relay::MuxRemoteRelayExt;
 
 /// A remote peer resolved from its connection's peer record.
 pub(super) struct RemoteCaller {
@@ -214,7 +215,8 @@ pub(in crate::server) fn remote_event(
         ConversationEvent::Run { .. }
         | ConversationEvent::Live { .. }
         | ConversationEvent::Avatar { .. }
-        | ConversationEvent::Chief { .. } => None,
+        | ConversationEvent::Chief { .. }
+        | ConversationEvent::Scheduled { .. } => None,
     }
 }
 

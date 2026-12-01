@@ -15,7 +15,7 @@ extension AgentPaneCloudStart {
         if case .passed(let bytes?, _) = preflight {
             preflight = .passed(bytes: bytes, size: CloudChatSize.planned(bytes: bytes, planMax: planMax))
         }
-        sized.size = try preflight.size(folder: CloudMoveCLI.shownFolder(local))
+        sized.size = atLeastRequested(try preflight.size(folder: CloudMoveCLI.shownFolder(local)))
         if case .passed(let bytes, _) = preflight { sized.folderBytes = bytes }
         return sized
     }
@@ -37,7 +37,7 @@ extension AgentPaneCloudStart {
             throw CloudMoveCLI.StartChatPreflightRefusal(message: "\(repository) is too big for a Cloud machine", folder: repository,
                                                          bytes: sized.folderBytes.map(Double.init))
         }
-        sized.size = size
+        sized.size = atLeastRequested(size)
         return sized
     }
 
@@ -120,6 +120,21 @@ extension AgentPaneCloudMachines {
         guard began == forgets else { return plan } // asked before a forget: answered, never kept
         if plan.state == .active { kept = (account, plan, now) } else { kept = nil }
         return plan
+    }
+
+    /// The kept `active` plan of `account`, with no read: nil when none is kept (not read yet, `none`, `unknown`, forgotten).
+    public func kept(account: [String?]?) -> AgentPaneCloudMachines.Plan? {
+        guard let account, let kept, kept.account == account else { return nil }
+        return kept.plan
+    }
+
+    /// `inventory` carrying the kept `active` plan of `account` when it names none: a cold start's kept list answers
+    /// at once, with no plan read to wait for, and still opens the AutoCloud gate (Runs On) when a plan was read before.
+    public func carrying(_ inventory: AgentPaneCloudMachines.Inventory, account: [String?]?) -> AgentPaneCloudMachines.Inventory {
+        guard inventory.plan == .unknown, let plan = kept(account: account) else { return inventory }
+        var inventory = inventory
+        inventory.plan = plan
+        return inventory
     }
 
     /// Drops the kept read: the next ``read(account:age:now:_:)`` asks the server (a Subscribe, which may change the

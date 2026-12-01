@@ -122,4 +122,73 @@ export const CloudVmAttentionEmit = vmDef(
   false
 )
 
-export const cloudVmOps = [CloudVmSelfGet, CloudVmNetworkPolicy, CloudVmReceiverLifecycle, CloudVmStatusReport, CloudVmEventEmit, CloudVmAttentionEmit] as const
+/**
+ * `cmux machine request` from the agent on the machine (cmuxterm-hq RFD draft agent-work-placement, 9 and 13; Leo,
+ * 2026-11-25: "how can an agent know/ask for more capacity?"). Answers at once (MachineRequest.ts): fits, grow (a live
+ * resize within the creator's plan), over_plan, fanout (K machines made now; the answer is their handle) or
+ * unavailable, with the words the agent reads back.
+ */
+export const CloudVmMachineRequest = vmDef(
+  "cloud.vm.machine.request",
+  "mutation",
+  Schema.Struct({
+    machine: MachineId,
+    vcpu: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 4096 })),
+    mem_gib: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 16384 }))),
+    fanout: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 64 }))),
+    kind: Schema.optionalKey(Schema.Literals(["linux", "mac", "gpu"])),
+    for: Short(500),
+    until: Schema.optionalKey(Short(32))
+  }),
+  Schema.Struct({
+    outcome: Schema.Literals(["fits", "grow", "over_plan", "fanout", "unavailable", "refused"]),
+    message: Schema.String,
+    machine: Schema.String,
+    size: Schema.optionalKey(Schema.Struct({ name: Schema.optionalKey(Schema.String), vcpu: Schema.Number, mem_gib: Schema.Number })),
+    code: Schema.optionalKey(Schema.String),
+    fanout: Schema.optionalKey(
+      Schema.Struct({
+        handle: Schema.String,
+        width: Schema.Number,
+        each: Schema.Struct({ name: Schema.optionalKey(Schema.String), vcpu: Schema.Number, mem_gib: Schema.Number }),
+        slots: Schema.Array(
+          Schema.Struct({
+            index: Schema.Number,
+            status: Schema.Literals(["created", "refused", "unconfirmed"]),
+            machine: Schema.optionalKey(Schema.String),
+            code: Schema.optionalKey(Schema.String),
+            message: Schema.optionalKey(Schema.String)
+          })
+        )
+      })
+    ),
+    upgrade_plan: Schema.optionalKey(Schema.String)
+  }),
+  "Ask for more capacity for the work this machine runs: grows it live within the creator's plan, or says what it takes (over the plan, a kind not offered); past one machine, makes a fan-out of K machines and answers its handle (each machine's id). Never waits for a machine to be ready."
+)
+
+/**
+ * `cmux machine keep-warm --hours N --for WHY` from the agent on the machine (RFD 0214 sections 9 and 13; Leo,
+ * 2026-11-29: "a few break in case of glass type things if it needs"): no automatic pause of this machine for N hours,
+ * not even the 24 h backstops; billed at its size while it runs. 0 hours ends it. One audit line per call.
+ */
+export const CloudVmMachineKeepWarm = vmDef(
+  "cloud.vm.machine.keep_warm",
+  "mutation",
+  Schema.Struct({
+    machine: MachineId,
+    hours: Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 24 })),
+    for: Short(500)
+  }),
+  Schema.Struct({
+    outcome: Schema.Literals(["kept", "ended", "refused"]),
+    message: Schema.String,
+    machine: Schema.String,
+    until: Schema.optionalKey(Millis),
+    usd_per_hour: Schema.optionalKey(Schema.Number),
+    code: Schema.optionalKey(Schema.String)
+  }),
+  "Keep this machine awake for N hours (at most 24): no idle or backstop pause until then, billed at its size while it runs; 0 hours ends it. A person's pause still pauses it."
+)
+
+export const cloudVmOps = [CloudVmSelfGet, CloudVmNetworkPolicy, CloudVmReceiverLifecycle, CloudVmStatusReport, CloudVmEventEmit, CloudVmAttentionEmit, CloudVmMachineRequest, CloudVmMachineKeepWarm] as const
