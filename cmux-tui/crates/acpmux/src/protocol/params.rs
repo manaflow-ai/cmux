@@ -149,6 +149,7 @@ pub const ACPMUX_REQUEST_META: &[&str] = &[
     "promptId",
     "promptSuggestion",
     "provenance",
+    "replaces",
     "reportTo",
     "requestId",
     "requireAsking",

@@ -236,7 +236,7 @@
     "_acpmux/race/cancel": {"params": ["parent", "raceId"], "acpmux": []},
     "_acpmux/race/stats": {"params": ["parent"], "acpmux": []},
     "_acpmux/mcp/reconnect": {"params": ["sessionId", "server"], "acpmux": []},
-    "acp.session.fork": {"params": ["sessionId", "throughSeq", "live", "cancelToken", "harness", "model", "mode", "subagentId", "requestId"], "acpmux": []},
+    "acp.session.fork": {"params": ["sessionId", "throughSeq", "live", "cancelToken", "harness", "model", "mode", "subagentId", "requestId", "replaces"], "acpmux": []},
     "acp.trust.get": {"params": ["cwd", "sessionId", "peer"], "acpmux": []},
     "acp.trust.set": {"params": ["cwd", "level", "sessionId", "peer"], "acpmux": []},
     "_acpmux/harness_enable": {"params": ["folder", "id"], "acpmux": []},
@@ -438,7 +438,7 @@
       "_acpmux/app_reply": ["The pane's chat (`sessionId`) answers `replyTo` of `threadId`, which chat `to` sent it; `replyId` keys it. No recipient, sender name or credential: acpmux signs it, the daemon sends it to the message's sender (``AgentPaneAgentReply``)."],
       "_acpmux/set_tools": ["`id`: the chat's tool row (`mcp:<server>`); `enabled`: on or off for this chat."],
       "_acpmux/agent_login/start": ["A Cloud chat's sign-in (cloudAgentLogin.ts): `agent` is `claude` or `codex`; `code` is Claude's pasted code, `key` an API key, both kept out of every log; `sessionId` the chat."],
-      "acp.session.fork": ["`live`: Fork Conversation's fork of the whole chat as it is now (acpmux `fork_through.rs`). `cancelToken`: the name its Cancel stops it by (acpmux hub/fork_cancel.rs). `harness`, `model`, `mode`, `subagentId`: a live fork's agent, carried into `_meta.acpmux` (acpmux fork_through.rs LIVE_ONLY, #53787). `requestId`: the name a fork's progress and answer come back under (acpmux hub/fork_request.rs, #55407)."],
+      "acp.session.fork": ["`live`: Fork Conversation's fork of the whole chat as it is now (acpmux `fork_through.rs`). `cancelToken`: the name its Cancel stops it by (acpmux hub/fork_cancel.rs). `harness`, `model`, `mode`, `subagentId`: a live fork's agent, carried into `_meta.acpmux` (acpmux fork_through.rs LIVE_ONLY, #53787). `requestId`: the name a fork's progress and answer come back under (acpmux hub/fork_request.rs, #55407). `replaces`: a switch that takes the chat's place in its pane (direct.ts forkTo); the chat's waiting continuation stops once the fork is made (acpmux fork_through.rs `replaced`, #71740)."],
       "acp.trust.get": ["`peer` names the machine that owns `cwd`; its folder is checked for shape only and never canonicalized against this Mac's filesystem (the owning daemon checks it)."],
       "_acpmux/harness_enable": ["Never `sha256`: only the relay adds it, after the native sheet's Enable."],
       "session/set_mode": ["They meet the gesture rule and the sheet; their mode field is their purpose."]

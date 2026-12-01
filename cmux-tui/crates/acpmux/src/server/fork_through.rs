@@ -129,6 +129,18 @@ pub(super) fn retarget(params: &Value) -> Result<Option<crate::hub::Retarget>, R
     Ok(text("harness")?.map(|harness| crate::hub::Retarget { harness, model, remote: false }))
 }
 
+/// After a `session/fork` made its fork and the fork is final (not cancelled, not taken back by
+/// the server): a switch onto another harness that replaces the chat in its pane
+/// (`_meta.acpmux.replaces` with `harness`, sent by the pane's `forkTo`) stops the chat's waiting
+/// continuation (`hub/fork_model.rs` `switched_from`). A fork beside the chat (Fork Conversation,
+/// a side chat, the MCP `fork` tool or `acpmux session fork --harness`) leaves it waiting.
+pub(super) fn replaced(hub: &crate::hub::Hub, parent: &crate::hub::Session, params: &Value) {
+    let replaces = params.pointer("/_meta/acpmux/replaces").and_then(Value::as_bool) == Some(true);
+    if replaces && asks_retarget(params) {
+        hub.switched_from(parent);
+    }
+}
+
 /// The earlier turn a `session/fork` from `acp.session.fork` forks through.
 pub(super) fn through(params: &Value) -> Option<u64> {
     params.pointer("/_meta/acpmux/throughSeq").and_then(Value::as_u64)
@@ -291,6 +303,10 @@ async fn to_session_fork(hub: &Hub, params: &Value) -> Result<Value, RpcError> {
         }
         if let Some(request) = &request {
             mux.insert("requestId".into(), json!(request));
+        }
+        // The pane's in-place switch (`direct.ts` `forkTo`): the fork takes the chat's place.
+        if params.get("replaces").and_then(Value::as_bool) == Some(true) {
+            mux.insert("replaces".into(), json!(true));
         }
         mux.insert("startLater".into(), json!(true));
         out.set("_meta", json!({"acpmux": mux}));

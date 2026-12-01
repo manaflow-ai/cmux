@@ -1186,7 +1186,7 @@ impl Hub {
     /// Puts a continuation for the cut turn `turn` waiting until `until`, for `reason`. A
     /// `RateLimit` one also holds the chat, as a Codex chat at its usage cap is held.
     #[cfg(test)]
-    pub(super) fn wait_to_continue_for_test(
+    pub(crate) fn wait_to_continue_for_test(
         self: &Arc<Self>,
         session: &Arc<Session>,
         turn: &str,

@@ -188,3 +188,16 @@ impl Hub {
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "fork_model_tests.rs"]
 mod tests;
+
+impl Hub {
+    /// The person switched chat `parent` onto another harness or model in its pane
+    /// (`server/fork_through.rs` `replaced`): the fork took the chat's place, so the parent's
+    /// waiting continuation of a turn a capacity error cut (`auto_resume.rs`) stops as Stop stops
+    /// it (a chat the rate limit holds is parked, as Stop parks it). Left alone it ran the same
+    /// task again in a chat no pane showed, and a close of the fork's workspace then left it
+    /// unreachable (cmux#71740: a claude-sr2 chat switched to another harness after two 429s ran
+    /// on for over an hour out of sight).
+    pub(crate) fn switched_from(&self, parent: &Session) {
+        self.stop_auto_resume(parent);
+    }
+}
