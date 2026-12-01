@@ -120,6 +120,59 @@ class GuardStepsReachedTest(unittest.TestCase):
                 with self.subTest(step=step.name):
                     self.assertNotIn(".github/workflows/**", step.inputs)
 
+    # A pull-request step that --pr-scope can never route, with why it stays so. Its runs are left to the post-merge
+    # batch, so a change to a file it reads merges untested: list one here only with the reason that is fine.
+    NEVER_ON_A_PULL_REQUEST = {
+        "swift-canary": "waits up to 25 min on the build fleet's Debug compile; swift-test-compile and the fleet's "
+                        "app-debug compile cover a Swift change on the pull request (follow-up: route it by name)",
+    }
+
+    def test_every_pull_request_step_can_route_under_pr_scope(self) -> None:
+        # #57511's --pr-scope routes a step only on its named inputs (no `**`). tooling-tests-1..5 (cmux-next-guards.yml
+        # tooling-tests' tests, a job a pull request skips), generated-drift and cdn-user-agent listed only `**`
+        # globs, so they ran on no pull request: a change to a file their tests read merged with them skipped
+        # (hosted#1651's class). Such a step sets pr_scope = false (or names its inputs) to run on the pull request.
+        t = ci_steps.load()
+        dead = sorted(step.name for step in t.steps.values()
+                      if step.job != "advisory" and step.tier != "push" and step.pr_scope and not step.nightly
+                      and not step.land_gate and not step.inputs_from and step.inputs
+                      and not any(ci_steps.named_input(glob) for glob in step.inputs))
+        self.assertEqual(dead, sorted(self.NEVER_ON_A_PULL_REQUEST))
+        self.assertIn("tooling-tests-1", ci_steps.route(t, ["art/manifest.json"], pr_scope=True, tier="pr")["linux"])
+
+    # cmux-next-guards.yml jobs a feat-cmux-next pull request skips (no full-ci label), whose checks then run only
+    # after merge. nightly-guards, release-notary and ci-guard-group run ci-guards.yml groups (guard_read_paths.py);
+    # tooling-tests is tooling-tests-1..5; security-holes is the security-holes step.
+    PR_SKIPPED_GUARD_JOBS = ("static-checks", "own-change-checks", "pinned-asset-store", "rust-notices-tree")
+    # A script such a job runs that no step-table step runs, with why that is fine.
+    GUARD_SCRIPT_NOT_ON_A_PULL_REQUEST = {
+        "scripts/ci/receipt_input_key.py": "shadow receipts of the job itself, no check",
+        "scripts/ci/toolchain-r2.sh": "toolchain restore, no check",
+        "scripts/ci/user_visible_defaults.py": "warning only; it never fails the job",
+        "tests/test_user_visible_defaults.py": "warning only; it never fails the job",
+        "tests/test_webviews_no_duplicate_import_names.py": "cmux-next-compile-preflight.yml runs it on a pull request "
+                                                            "whose change reaches a web bundle (pr-router.yml)",
+        "scripts/cmux-next/check-pinned-assets.sh": "reads the R2 asset store, whose keys the step table's linux job "
+                                                    "does not hold (pinned-asset-store, same-repo pushes)",
+        "scripts/cmux-next/check-menu-actions.py": "base red until ComputerUseMenuBarExtra.swift's 4 inline rows move "
+                                                   "to registered actions; then a step",
+    }
+
+    def test_a_guard_a_pull_request_skips_runs_its_scripts_on_the_pull_request(self) -> None:
+        # hosted#1651's class: a change to what a skipped guard reads merged untested. Every script those jobs run is
+        # a step-table step's too (routed on what it reads), or listed above with why not.
+        workflow = yaml.safe_load((ROOT / ".github/workflows/cmux-next-guards.yml").read_text(encoding="utf-8"))
+        table = (ROOT / "ci/steps.toml").read_text(encoding="utf-8") + "".join(
+            p.read_text(encoding="utf-8") for p in sorted((ROOT / "ci/steps.d").glob("*.toml")))
+        script = re.compile(r"(?:scripts|tests|webviews/scripts)/[\w./-]+\.(?:py|sh|mjs|js)(?![\w.])")
+        missing = set()
+        for job in self.PR_SKIPPED_GUARD_JOBS:
+            for step in workflow["jobs"][job].get("steps", []):
+                for path in script.findall(step.get("run") or ""):
+                    if path not in table and path not in self.GUARD_SCRIPT_NOT_ON_A_PULL_REQUEST:
+                        missing.add(f"{job}: {path}")
+        self.assertEqual(sorted(missing), [])
+
 
 class EgressScanGuardsTest(unittest.TestCase):
     """A product change that adds an outbound host or egress site runs the privacy and egress registry tests on its
@@ -2860,7 +2913,8 @@ class PrChecksAdvisoryJobTest(unittest.TestCase):
 
     def test_it_runs_the_picked_steps_from_the_base_checkout(self) -> None:
         checkout = self.steps["Check out the advisory steps from the base"]
-        self.assertEqual(checkout["with"]["ref"], "${{ github.event.pull_request.base.sha }}")
+        # The dispatched run reads the pull request into steps.ev (tests/test_ci_advisory_off_head.py).
+        self.assertEqual(checkout["with"]["ref"], "${{ steps.ev.outputs.base_sha }}")
         sparse = checkout["with"]["sparse-checkout"].split()
         for path in ("ci/steps.toml", "scripts/ci/ci_steps.py", "scripts/cmux-next/check-pr-split.py"):
             self.assertIn(path, sparse)
