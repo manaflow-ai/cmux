@@ -172,15 +172,6 @@ pub struct PeerNotices {
     pub snapshot_reads: AtomicU64,
     /// Loaded copies unloaded to keep the store's memory bound (`Store::trim_memory`).
     pub snapshot_unloads: AtomicU64,
-    /// Peer snapshot files written whole, files appended to (`peer_snapshot::Store::put`), and
-    /// the bytes both put on disk: the daemon's largest steady file writer before appends.
-    pub snapshot_writes: AtomicU64,
-    pub snapshot_appends: AtomicU64,
-    pub snapshot_bytes_written: AtomicU64,
-    /// Read-ahead rounds (`peer_snapshot/warm.rs`), and the µs their rows and plan took (the
-    /// step before any read is asked).
-    pub warm_rounds: AtomicU64,
-    pub warm_plan_us: AtomicU64,
     /// Where a run of changed rows (`hub/peers/changes.rs`) spends its time, by stage: each
     /// notice's wait in its shard's queue, then per run the rows built before the writer lock,
     /// the wait for that lock, its hold, and the announcements after it. A fan-out round whose
@@ -273,11 +264,6 @@ impl PeerNotices {
             "kindsMs": kinds.iter().map(|(k, (_, us))| (k.clone(), us / 1000)).collect::<std::collections::BTreeMap<_, _>>(),
             "snapshotReads": self.snapshot_reads.load(Ordering::Relaxed),
             "snapshotUnloads": self.snapshot_unloads.load(Ordering::Relaxed),
-            "snapshotWrites": self.snapshot_writes.load(Ordering::Relaxed),
-            "snapshotAppends": self.snapshot_appends.load(Ordering::Relaxed),
-            "snapshotBytesWritten": self.snapshot_bytes_written.load(Ordering::Relaxed),
-            "warmRounds": self.warm_rounds.load(Ordering::Relaxed),
-            "warmPlanMs": self.warm_plan_us.load(Ordering::Relaxed) / 1000,
             "stages": self.stages.status(),
         })
     }

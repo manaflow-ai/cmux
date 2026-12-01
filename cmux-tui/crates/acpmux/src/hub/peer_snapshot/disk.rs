@@ -163,8 +163,18 @@ pub(super) fn encode_with(
     lines: &mut Lines,
 ) -> Vec<u8> {
     let mut out = Vec::new();
-    encode_into(head, records, lines, &mut out);
+    let _ = encode_into(head, records, lines, &mut out);
     out
+}
+
+/// What [`encode_into`] changed of a copy's lines since its last encoding: the lowest seq it
+/// serialized (a record that came or changed) and the highest it dropped (one gone from the
+/// records). A copy whose lowest new seq is past every seq its file holds, and that dropped only
+/// seqs before its `firstSeq`, may be appended to ([`encode_append`]) instead of written whole.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Changed {
+    pub new_from: Option<u64>,
+    pub dropped_to: Option<u64>,
 }
 
 /// [`encode_with`] into `out`, cleared first: the store keeps one buffer for every write, so a
@@ -174,7 +184,8 @@ pub(super) fn encode_into(
     records: &BTreeMap<u64, Value>,
     lines: &mut Lines,
     out: &mut Vec<u8>,
-) {
+) -> Changed {
+    let mut changed = Changed::default();
     out.clear();
     if serde_json::to_writer(&mut *out, head).is_err() {
         out.clear();
@@ -183,6 +194,7 @@ pub(super) fn encode_into(
     let mut old = std::mem::take(lines);
     for (seq, r) in records {
         let line = old.remove(seq).unwrap_or_else(|| {
+            changed.new_from = Some(changed.new_from.map_or(*seq, |s| s.min(*seq)));
             let mut line = Vec::new();
             // One that does not serialize is left out, as it was before.
             if serde_json::to_writer(&mut line, r).is_ok() {
@@ -195,6 +207,8 @@ pub(super) fn encode_into(
         out.extend_from_slice(&line);
         lines.insert(*seq, line);
     }
+    changed.dropped_to = old.keys().next_back().copied();
+    changed
 }
 
 /// What an append to a copy's file adds (module docs): the lines of the records after seq

@@ -58,7 +58,7 @@ import { useSessionHover } from "../started/useSessionHover";
 import { resolveSessionRef, senderRef, sessionRefsResolve, whenIdle } from "./sessionRefs";
 import { AgentMessageRow } from "./AgentMessageRow";
 import { UnverifiedMark } from "./UnverifiedMark";
-import { senderHarness, senderAbout, senderLabel } from "./incomingMessageCardModel";
+import { senderHarness, senderAbout, senderLabel, senderMarkHarness } from "./incomingMessageCardModel";
 
 /// A family sender's label: relation before name ("Parent · coordinator").
 const RELATION_LABEL: Record<IncomingRelation, StringKey> = {
@@ -80,13 +80,15 @@ export function SenderMark({ message }: { message: IncomingMessage }) {
     message.sessionId,
   );
   const avatar = useAgentAvatar(sender.sessionId);
-  const harness = senderHarness(sender.harness, message.harness);
+  const named = senderHarness(sender.harness, message.harness);
+  // A harness with no mark draws its model's maker's logo before the neutral sparkle; an app persona's own mark still wins.
+  const harness = senderMarkHarness(named, sender.run?.model ?? message.model);
   const picture = message.chief ? chief?.src : avatar;
   // The icon the sender's chat set (acpmux `icon`) draws before its harness mark, as in its tab and list rows.
   if (!picture && !message.chief && !message.app && sender.icon)
     return <SessionMark icon={sender.icon} agent={harness} size={SENDER_LOGO_SIZE} />;
   // A sender naming its app ("Grok bot › Ada", u20190) wears that app's mark, else its monogram.
-  if (!picture && !message.chief && message.app && !hasAgentMark(harness)) {
+  if (!picture && !message.chief && message.app && !hasAgentMark(named)) {
     return hasAgentMark(message.app) ? (
       <AgentIdentity harness={message.app} size={SENDER_LOGO_SIZE} fallbackNode={<Bot size={16} />} />
     ) : (

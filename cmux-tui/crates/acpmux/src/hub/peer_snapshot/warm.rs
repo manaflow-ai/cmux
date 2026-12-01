@@ -209,7 +209,7 @@ impl PlanRow for Value {
 /// (`PeerRow::value`: its text written out, tools and all, and read back as a tree) only to read
 /// these: 1,515 of the 39,754 busy daemon samples on the owner's Mac (2026-11-30, load 135-286).
 #[derive(Debug, Clone, PartialEq)]
-pub(super) struct WarmRow {
+pub(crate) struct WarmRow {
     pub session_id: Box<str>,
     pub created_at: u64,
     pub updated_at: u64,
@@ -427,7 +427,7 @@ impl Hub {
 
     /// The rows peer `peer` lists now that [`plan`] may read, as [`WarmRow`]s: judged and copied
     /// out on what each keeps hot (`peer_row.rs`), no row parsed. `out` is the caller's, reused.
-    pub(super) fn peer_rows_into(&self, peer: &str, out: &mut Vec<WarmRow>) {
+    pub(crate) fn peer_rows_into(&self, peer: &str, out: &mut Vec<WarmRow>) {
         out.clear();
         let rows = self.remote_sessions.read();
         let now = now_ms();
@@ -437,16 +437,14 @@ impl Hub {
                 && !s.stale()
                 && s.last_seq().is_some_and(|seq| seq > 0)
                 && s.updated_ms().saturating_add(WARM_WITHIN_MS) >= now;
-            if !open {
-                return None;
-            }
-            Some(WarmRow {
+            open.then(|| WarmRow {
                 session_id: s.session_id()?.into(),
                 created_at,
                 updated_at: s.updated_ms(),
                 last_seq: s.last_seq(),
                 in_turn: s.in_turn(),
             })
+            .flatten()
         }));
     }
 
@@ -478,7 +476,6 @@ impl Hub {
         let Some(covers) = self.peer_snapshots.covers(name) else {
             return Some(after(Instant::now(), WARM_EVERY));
         };
-        let started = Instant::now();
         let mut rows = Vec::new();
         self.peer_rows_into(name, &mut rows);
         // Planned off the lock (it walks every row): only this peer's reads are copied out.
@@ -491,10 +488,6 @@ impl Hub {
             .collect();
         let (asks, planned, later) =
             plan(name, keeps_copies(peer), &rows, &covers, &read_at, (now_ms(), Instant::now()));
-        let gauges = crate::gauges::peer_notices();
-        gauges.warm_rounds.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let took = started.elapsed().as_micros() as u64;
-        gauges.warm_plan_us.fetch_add(took, std::sync::atomic::Ordering::Relaxed);
         warm.state().read_at.retain(|k, _| k.0 != name || planned.contains(&k.1));
         let mut later = later;
         // Read again after the interval: a chat refused or not read to its end.

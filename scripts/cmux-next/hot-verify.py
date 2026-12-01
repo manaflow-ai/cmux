@@ -2219,8 +2219,7 @@ def set_theme(sock: str, mode: str) -> None:
     answer = control_settings.settings_set(lambda method, params: rpc(sock, method, params, timeout=30),
                                            "appearance.theme", THEMES[mode])
     if "error" in answer:
-        raise LookError(f"settings.set appearance.theme: {answer['error']} (after {answer['attempts']} tries, "
-                        f"{answer['waited_s']} s)")
+        raise LookError(control_settings.failure("settings.set appearance.theme", answer))
 
 
 def png_pixels(path: Path) -> str:
