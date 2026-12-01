@@ -35,7 +35,7 @@ rm -rf "$dest_dir"
 mkdir -p "$dest_dir"
 
 if [[ -n "$src_dir" && -f "$src_dir/dist/bin.mjs" ]]; then
-  cp -R "$src_dir/." "$dest_dir/"
+  cp -PR "$src_dir/." "$dest_dir/"
   chmod 755 "$dest_dir/run-server.sh"
   if [[ -f "$src_dir.ref" ]]; then
     commit="$(awk -F= '$1 == "commit" { print $2; exit }' "$src_dir.ref" 2>/dev/null || echo "$commit")"
@@ -48,7 +48,8 @@ commit=$commit
 source=$source_kind
 mode=agent-engine
 EOF_VERSION
-  echo "bundled agent-server ($source_kind, $commit) into $dest_dir"
+  bundled_size="$(du -sh "$dest_dir" 2>/dev/null | awk '{print $1}' || echo unknown)"
+  echo "bundled agent-server ($source_kind, $commit, $bundled_size) into $dest_dir"
 elif [[ "${CONFIGURATION:-Debug}" == Release && "${CMUX_AGENT_SERVER_ALLOW_MISSING:-0}" != "1" ]]; then
   echo "error: staged agent-server not found for Release bundle; run scripts/cmux-next/build-acpmux.sh or set CMUX_AGENT_SERVER_DIR" >&2
   exit 1

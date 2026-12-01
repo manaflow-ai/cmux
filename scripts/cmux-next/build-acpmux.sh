@@ -159,7 +159,7 @@ copy_stage_to_output() {
   local src_dir="$1" dst="$2"
   rm -rf "$dst"
   mkdir -p "$(dirname "$dst")"
-  cp -R "$src_dir" "$dst"
+  cp -PR "$src_dir" "$dst"
   if [[ -f "$src_dir.ref" ]]; then
     cp -f "$src_dir.ref" "$dst.ref"
   fi
@@ -188,25 +188,7 @@ if [[ -n "${NX_APP:-}" ]] && ! is_staged_valid "$cache_dir"; then
   fi
 fi
 
-# Reuse an already-built in-tree dist if present and cache is cold.
-if ! is_staged_valid "$cache_dir" && [[ -f "$engine_root/apps/server/dist/bin.mjs" && -d "$engine_root/apps/server/dist/client" ]]; then
-  echo "==> staging prebuilt agent-engine dist into $cache_dir" >&2
-  staged="$cache_dir.tmp.$$"
-  rm -rf "$staged"
-  mkdir -p "$staged/dist"
-  cp -R "$engine_root/apps/server/dist/." "$staged/dist/"
-  cp -f "$engine_root/apps/server/package.json" "$staged/package.json"
-  if [[ -d "$engine_root/apps/server/node_modules" ]]; then
-    cp -RL "$engine_root/apps/server/node_modules" "$staged/node_modules" 2>/dev/null || \
-      cp -R "$engine_root/apps/server/node_modules" "$staged/node_modules"
-  fi
-  write_run_server_script "$staged"
-  mkdir -p "$(dirname "$cache_dir")"
-  rm -rf "$cache_dir"
-  mv -f "$staged" "$cache_dir"
-  printf '%s\n' "commit=$source_commit" "source=in-tree-dist" "sha256=$(sha256_of "$cache_dir/dist/bin.mjs")" > "$cache_ref"
-fi
-
+# Reuse an already-built in-tree dist only when it was already cleanly staged into $cache_dir.
 if is_staged_valid "$cache_dir"; then
   if [[ "$print_path" -eq 1 ]]; then
     printf '%s\n' "$cache_dir"
@@ -270,42 +252,84 @@ echo "==> building agent-engine (web + server) for $source_commit" >&2
   exit 1
 }
 
-staged="$cache_dir.tmp.$$"
-rm -rf "$staged"
-mkdir -p "$staged"
+# Stage ONLY the minimal hoisted runtime-external dependencies required by dist/bin.mjs
+# (never dereference pnpm's workspace node_modules with `cp -RL`).
+target_os="${CMUX_AGENT_SERVER_TARGET_OS:-darwin}"
+case "${CMUX_NEXT_ACPMUX_ARCHS:-arm64}" in
+  x86_64|x64) target_cpu="x64" ;;
+  *) target_cpu="arm64" ;;
+esac
+case "$(uname -s)" in
+  Darwin) host_os="darwin" ;;
+  Linux) host_os="linux" ;;
+  *) host_os="linux" ;;
+esac
 
-# Deploy production runtime node_modules for apps/server cleanly via pnpm deploy when available.
-# When cross-building for macOS arm64 on a Linux builder, include darwin/arm64 optional native packages.
-deploy_arch_flags=()
-if [[ "$(uname -s)" == "Linux" ]]; then
-  deploy_arch_flags+=(--config.supportedArchitectures.os=darwin --config.supportedArchitectures.cpu=arm64)
-fi
-deploy_tmp="$cache_dir.deploy.$$"
-rm -rf "$deploy_tmp"
-if (cd "$engine_root" && $pnpm_cmd "${deploy_arch_flags[@]}" --filter t3 deploy --prod --legacy "$deploy_tmp") >/dev/null 2>&1; then
-  mkdir -p "$staged/dist"
-  cp -R "$engine_root/apps/server/dist/." "$staged/dist/"
-  cp -f "$engine_root/apps/server/package.json" "$staged/package.json"
-  if [[ -d "$deploy_tmp/node_modules" ]]; then
-    cp -R "$deploy_tmp/node_modules" "$staged/node_modules"
-  fi
-  rm -rf "$deploy_tmp"
-else
-  rm -rf "$deploy_tmp"
-  mkdir -p "$staged/dist"
-  cp -R "$engine_root/apps/server/dist/." "$staged/dist/"
-  cp -f "$engine_root/apps/server/package.json" "$staged/package.json"
-  if [[ -d "$engine_root/apps/server/node_modules" ]]; then
-    cp -RL "$engine_root/apps/server/node_modules" "$staged/node_modules" 2>/dev/null || \
-      cp -R "$engine_root/apps/server/node_modules" "$staged/node_modules"
-  fi
+stage_helper="$repo_root/scripts/cmux-next/stage-agent-server-externals.mjs"
+[[ -f "$stage_helper" ]] || {
+  echo "error: missing staging helper $stage_helper" >&2
+  exit 1
+}
+
+stage_tmp="$(mktemp -d "${TMPDIR:-/tmp}/cmux-agent-server-stage.XXXXXX")"
+trap 'rm -rf "$stage_tmp"' EXIT
+
+echo "==> staging runtime-external node_modules for ${target_os}-${target_cpu}" >&2
+node "$stage_helper" --prepare \
+  --engine-root "$engine_root" \
+  --stage-dir "$stage_tmp" \
+  --target-os "$target_os" \
+  --target-cpu "$target_cpu" \
+  --host-os "$host_os"
+
+(
+  cd "$stage_tmp"
+  # shellcheck disable=SC2086
+  $pnpm_cmd install --prod --no-frozen-lockfile
+)
+
+mkdir -p "$stage_tmp/dist"
+cp -PR "$engine_root/apps/server/dist/." "$stage_tmp/dist/"
+
+node "$stage_helper" --prune \
+  --engine-root "$engine_root" \
+  --stage-dir "$stage_tmp" \
+  --target-os "$target_os" \
+  --target-cpu "$target_cpu" \
+  --host-os "$host_os"
+
+write_run_server_script "$stage_tmp"
+
+stage_kb="$(du -sk "$stage_tmp" | awk '{print $1}')"
+stage_human="$(du -sh "$stage_tmp" | awk '{print $1}')"
+echo "==> staged agent-server size: $stage_human (${stage_kb} KiB)" >&2
+max_stage_kb="${CMUX_AGENT_SERVER_MAX_STAGE_KB:-524288}"
+if [[ "$stage_kb" -gt "$max_stage_kb" ]]; then
+  echo "error: staged agent-server (${stage_human}) exceeds ${max_stage_kb} KiB cap" >&2
+  du -sh "$stage_tmp"/* "$stage_tmp"/node_modules/* 2>/dev/null | sort -hr | head -n 20 >&2 || true
+  exit 1
 fi
 
-write_run_server_script "$staged"
 mkdir -p "$(dirname "$cache_dir")"
-rm -rf "$cache_dir"
+staged="$cache_dir.tmp.$$"
+rm -rf "$staged" "$cache_dir"
+cp -PR "$stage_tmp" "$staged"
+rm -rf "$stage_tmp"
+trap - EXIT
 mv -f "$staged" "$cache_dir"
 printf '%s\n' "commit=$source_commit" "source=in-tree" "sha256=$(sha256_of "$cache_dir/dist/bin.mjs")" > "$cache_ref"
+
+# On CI/fleet builders, reclaim workspace build node_modules and intermediate dist
+# immediately so downstream app bundling and zip steps keep ample free disk.
+if [[ -n "${CI:-}${GITHUB_ACTIONS:-}${CMUX_FLEET_BUILD_TAG:-}${NX_JOB_ID:-}" && "${CMUX_AGENT_SERVER_KEEP_BUILD_DEPS:-0}" != "1" ]]; then
+  rm -rf \
+    "$engine_root/node_modules" \
+    "$engine_root"/apps/*/node_modules \
+    "$engine_root"/packages/*/node_modules \
+    "$engine_root/apps/web/dist" \
+    "$engine_root/apps/server/dist"
+  echo "==> reclaimed agent-engine build node_modules" >&2
+fi
 
 if [[ -n "$output" && "$output" != "$cache_dir" ]]; then
   copy_stage_to_output "$cache_dir" "$output"
