@@ -6,12 +6,14 @@
 //! - `cloud_api_envelope`: the request bytes (`cmux cloud api`'s stdin, raw) to
 //!   `{"operation","params","idempotencyKey"}` (the key only for a mutation), or `{"line"}`: the
 //!   answer line that refuses a request that is not one.
-//! - `cloud_api_answer`: `{"request": <the request object>, "result": v}` or `{…, "error": v}`
+//! - `cloud_api_answer`: `{"input": <the request bytes, base64>, "result": v}` or `{…, "error": v}`
 //!   (the daemon reply's `result` or `error`) to `{"line"}`: the answer line `cmux cloud api`
 //!   prints for it, credentials scrubbed.
 
 use cmux_cloud_api::daemon_wire;
-use serde_json::{Value, json};
+#[cfg(test)]
+use serde_json::Value;
+use serde_json::json;
 
 use crate::ERR_INVALID;
 
@@ -30,18 +32,7 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
             }),
             Err(line) => json!({"line": line}),
         },
-        b"cloud_api_answer" => {
-            let mut body: serde_json::Map<String, Value> =
-                serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-            let call = body.remove("request").ok_or(ERR_INVALID)?;
-            let reply = match (body.remove("result"), body.remove("error")) {
-                (_, Some(error)) => Err(error),
-                (Some(result), None) => Ok(result),
-                (None, None) => Ok(Value::Null),
-            };
-            let input = serde_json::to_vec(&call).map_err(|_| ERR_INVALID)?;
-            json!({"line": daemon_wire::answer(&input, reply)})
-        }
+        b"cloud_api_answer" => json!({"line": daemon_wire::answer_body(request)}),
         _ => return Err(ERR_INVALID),
     };
     serde_json::to_vec(&answer).map_err(|_| ERR_INVALID)
@@ -54,6 +45,11 @@ mod tests {
     fn call(operation: &str, request: &Value) -> Value {
         let bytes = respond(operation.as_bytes(), request.to_string().as_bytes()).expect("answer");
         serde_json::from_slice(&bytes).expect("json")
+    }
+
+    fn input(call: &str) -> String {
+        use base64::Engine;
+        base64::engine::general_purpose::STANDARD.encode(request(call).to_string())
     }
 
     fn request(call: &str) -> Value {
@@ -81,13 +77,13 @@ mod tests {
     fn the_reply_becomes_the_clis_answer_line() {
         let ok = call(
             "cloud_api_answer",
-            &json!({"request": request("machine.io"), "result": {"value": {"exit": 0}}}),
+            &json!({"input": input("machine.io"), "result": {"value": {"exit": 0}}}),
         );
         let line: Value = serde_json::from_str(ok["line"].as_str().expect("line")).expect("json");
         assert_eq!(line, json!({"ok": true, "body": {"exit": 0}}));
         let refused = call(
             "cloud_api_answer",
-            &json!({"request": request("vm.domains"), "error": {"message": "bad tok"}}),
+            &json!({"input": input("vm.domains"), "error": {"message": "bad tok"}}),
         );
         let line = refused["line"].as_str().expect("line");
         assert!(line.contains("\"ok\":false") && !line.contains("tok\""), "{line}");

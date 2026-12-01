@@ -80,3 +80,20 @@ fn a_refusal_is_the_librarys_failure_with_no_credential() {
         answer(&input("vm.domains"), Err(json!({"message": "auth is stack, owner or worker"})));
     assert!(plain.contains("auth is stack, owner or worker"));
 }
+
+#[test]
+fn an_answer_body_carries_its_request_as_base64_bytes() {
+    use base64::Engine;
+    let input =
+        serde_json::json!({"call": "vm.domains", "api": "https://cmux.com", "auth": "owner",
+        "credential": "tok", "args": {}})
+        .to_string();
+    let body = serde_json::json!({
+        "input": base64::engine::general_purpose::STANDARD.encode(&input),
+        "result": {"domains": []},
+    });
+    let line: serde_json::Value =
+        serde_json::from_str(&answer_body(body.to_string().as_bytes())).expect("json");
+    assert_eq!(line, serde_json::json!({"ok": true, "body": {"domains": []}}));
+    assert!(answer_body(b"{\"input\":\"%%\"}").contains("\"ok\":false"));
+}

@@ -743,6 +743,7 @@ dependencies = [
 name = "cmux-layout-reducer-ffi"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "cmux-app-closed-tabs",
  "cmux-app-feed",
  "cmux-app-workspace-creation",
