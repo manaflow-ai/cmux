@@ -40,9 +40,11 @@ public struct ActionWorkFailure: Error, Sendable, Hashable, CustomStringConverti
     }
 
     /// The handler refused in its background work; `message` is the reason.
-    public init(refusal: ActionWorkRefusal, reason: String) {
+    /// A typed refusal, with `details` in the control error's `data` (a failed Cloud start's facts of the machine it deleted).
+    public init(refusal: ActionWorkRefusal, reason: String, details: [String: String] = [:]) {
         self.init(reason)
         self.refusal = refusal
+        self.details = details
     }
 
     /// A failure the control socket answers with error `code` and `reason`, and `details` in its `data`.

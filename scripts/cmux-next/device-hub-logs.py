@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""The device hub's `relay entitlement` lines, from its persisted Workers Logs.
+"""The device hub's `relay entitlement` and `relay mint` lines, from its persisted Workers Logs.
 
 workers/device-hub/src/billing.ts logs one line per relay lookup (every ticket, `/ice` refresh and `/v1/me`):
 `relay entitlement: <paid|free|error>[ (<reason>)]`. A share that times out because neither side got STUN/TURN
-starts here: was the caller seen as paid, free, or did billing fail? This reads one UTC window (at most 60
-minutes) of cmux-device-hub (or -dev) and prints each such line with its time, request path, outcome and colo,
-then the counts per line. The lines carry no user, device, token or address; anything that does not match the
+starts here: was the caller seen as paid, free, or did billing fail? When it was paid, workers/device-hub/src/turn.ts
+says why no relay came: `relay mint: platform failed (<reason>)`, `relay mint: none (no local key)` (TURN_KEY_* unset)
+or `relay mint: local failed (<reason>)`. This reads one UTC window (at most 60 minutes) of cmux-device-hub (or -dev)
+and prints each such line with its time, request path, outcome and colo, then the counts per line, then one row per
+route (ids as :id) with its count, status, outcome and wall and CPU time: a socket open that times out reads there. The lines carry no user, device, token or address; anything that does not match the
 exact line shape is counted and never printed.
 
   python3 -I scripts/cmux-next/device-hub-logs.py --from 2026-11-22T08:40:00Z --minutes 10 < token
@@ -30,10 +32,17 @@ PAGES = 50
 PAGE = 1000
 MAX_MINUTES = 60
 
-LINE = re.compile(r"^relay entitlement: (paid|free|error)(?: \(([a-z0-9' ]{1,40})\))?$")
+ENTITLEMENT = re.compile(r"^relay entitlement: (paid|free|error)(?: \(([a-z0-9' ]{1,40})\))?$")
+MINT = re.compile(r"^relay mint: (platform failed|local failed|none) \(([A-Za-z0-9_ .:'-]{1,80})\)$")
+LINE = re.compile(f"{ENTITLEMENT.pattern}|{MINT.pattern}")
 PATH = re.compile(r"^/[A-Za-z0-9/_.-]{0,80}$")
 OUTCOME = re.compile(r"^[a-zA-Z]{1,30}$")
 COLO = re.compile(r"^[A-Z]{3,4}$")
+METHOD = re.compile(r"^[A-Z]{3,7}$")
+ENTRY = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,40}$")
+# A path segment that names one thing (a uuid, a hex or base64url id, a number) prints as :id, so a route
+# table never carries a device, session or user id.
+ID_SEGMENT = re.compile(r"^(?=.*[0-9])[A-Za-z0-9_-]{6,}$|^[0-9]+$")
 
 
 def dig(o, *path):
@@ -60,7 +69,7 @@ def safe(rx, v):
 
 
 def row_of(event):
-    """(time, line, path, outcome, colo) of one entitlement line, validated; else None."""
+    """(time, line, path, outcome, colo) of one entitlement or mint line, validated; else None."""
     line = next((m for m in messages(event) if LINE.match(m)), None)
     if not line:
         return None
@@ -72,6 +81,56 @@ def row_of(event):
     outcome = dig(event, "$workers", "outcome")
     colo = dig(event, "$workers", "event", "request", "cf", "colo") or dig(event, "$metadata", "coloCode")
     return when, line, safe(PATH, path), safe(OUTCOME, outcome), safe(COLO, colo)
+
+
+def route(path):
+    """A request path with every id segment replaced by :id, validated; else '-'."""
+    if not isinstance(path, str) or not PATH.match(path):
+        return "-"
+    return "/".join(":id" if ID_SEGMENT.match(seg) else seg for seg in path.split("/"))
+
+
+def num(v):
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0 else None
+
+
+def request_of(event):
+    """(entrypoint, method, route, status, outcome, wall ms, cpu ms) of one request invocation; else None.
+
+    Each fetch the hub serves (the Worker and its Durable Objects) writes one invocation event. A socket open
+    that never answers its 101 shows here as a slow or failed /v1/user/ws row; a saturated User DO as wall time
+    far above CPU time on every route it serves.
+    """
+    url = dig(event, "$workers", "event", "request", "url")
+    if not isinstance(url, str) or dig(event, "$workers", "eventType") not in (None, "fetch"):
+        return None
+    status = dig(event, "$workers", "event", "response", "status")
+    return (safe(ENTRY, dig(event, "$workers", "entrypoint") or dig(event, "$workers", "scriptName")),
+            safe(METHOD, dig(event, "$workers", "event", "request", "method")),
+            route(urllib.parse.urlsplit(url).path),
+            str(status) if isinstance(status, int) and 100 <= status < 600 else "-",
+            safe(OUTCOME, dig(event, "$workers", "outcome")),
+            num(dig(event, "$workers", "wallTimeMs")),
+            num(dig(event, "$workers", "cpuTimeMs")))
+
+
+def pct(xs, q):
+    xs = sorted(x for x in xs if x is not None)
+    if not xs:
+        return "-"
+    return f"{xs[min(len(xs) - 1, int(q * len(xs)))]:.0f}"
+
+
+def request_table(events):
+    groups = collections.defaultdict(list)
+    for r in filter(None, map(request_of, events)):
+        groups[r[:5]].append(r[5:])
+    lines = ["| entrypoint | method | route | status | outcome | n | wall p50 / p95 / max ms | cpu p50 / p95 ms |", "|---|---|---|---|---|---|---|---|"]
+    for key, vals in sorted(groups.items(), key=lambda kv: -len(kv[1]))[:60]:
+        wall = [v[0] for v in vals]
+        cpu = [v[1] for v in vals]
+        lines.append("| " + " | ".join(key) + f" | {len(vals)} | {pct(wall, .5)} / {pct(wall, .95)} / {pct(wall, 1)} | {pct(cpu, .5)} / {pct(cpu, .95)} |")
+    return sum(len(v) for v in groups.values()), lines
 
 
 def query(token, service, frm, to, offset=None):
@@ -130,7 +189,8 @@ def main(argv=None):
         window = f"{start.strftime('%Y-%m-%dT%H:%M:%SZ')} +{minutes}m"
     rows = sorted(r for r in map(row_of, events) if r)
     counts = collections.Counter(r[1] for r in rows)
-    print(json.dumps({"window": window, "env": args.env, "events": len(events), "entitlement_lines": len(rows), "complete": complete}))
+    print(json.dumps({"window": window, "env": args.env, "events": len(events), "entitlement_lines": sum(1 for r in rows if ENTITLEMENT.match(r[1])),
+                      "mint_lines": sum(1 for r in rows if MINT.match(r[1])), "complete": complete}))
     print("| time (UTC) | line | path | outcome | colo |")
     print("|---|---|---|---|---|")
     for r in rows:
@@ -138,6 +198,11 @@ def main(argv=None):
     print()
     for line, n in counts.most_common():
         print(f"{n}\t{line}")
+    n, table = request_table(events)
+    print()
+    print(f"Requests by route ({n} invocations; ids shown as :id):")
+    print()
+    print("\n".join(table))
     return 0
 
 

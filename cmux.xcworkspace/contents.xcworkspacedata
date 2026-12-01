@@ -71,6 +71,9 @@
          location = "group:CMUXMobileCore">
       </FileRef>
       <FileRef
+         location = "group:CmuxMobileFFI">
+      </FileRef>
+      <FileRef
          location = "group:CmuxPagePushBound">
       </FileRef>
       <FileRef

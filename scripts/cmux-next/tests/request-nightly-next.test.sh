@@ -89,6 +89,10 @@ if [[ "\$url" == https://gh-events.cmux.com/compile-checks/v1/* ]]; then
     down) printf 000; exit 7 ;;
     404) printf 404; exit 0 ;;
     429|503) printf "\$st"; exit 0 ;;
+    superseded:*)
+      printf '{"sha": "%s", "repo": "o/r", "recipe_version": 2, "configuration": "release-onone", "state": "superseded", "superseded_by": "%s"}\n' \
+        "\$c" "\${st#superseded:}" > "\${out:-/dev/stdout}"
+      printf 200; exit 0 ;;
   esac
   printf '{"sha": "%s", "repo": "o/r", "recipe_version": 2, "configuration": "release-onone", "state": "%s"}\n' "\$c" "\$st" > "\${out:-/dev/stdout}"
   printf 200; exit 0
@@ -204,7 +208,7 @@ request() { # <args...> -> output in $out, exit in $status
   status=0
   : > "$TMP/gh.log"
   out=$(cd "$src" && env -u GITHUB_STEP_SUMMARY -u GITHUB_OUTPUT -u CMUX_TUI_TREE_DISPATCH PATH="$TMP/bin:$PATH" \
-    RUNNER_TEMP="$TMP/runner" GITHUB_RUN_ID="${RUN_ID:-1}" NIGHTLY_NEXT_PROMOTE="${PROMOTE-1}" \
+    RUNNER_TEMP="$TMP/runner" GITHUB_RUN_ID="${RUN_ID:-1}" NIGHTLY_NEXT_PROMOTE="${PROMOTE-1}" NIGHTLY_NEXT_PROMOTE_BUILDING_TREE="${BUILDING-1}" \
     bash scripts/cmux-next/request-nightly-next.sh --repo o/r "$@" 2>&1) || status=$?
 }
 mkdir -p "$TMP/runner"
@@ -248,11 +252,20 @@ grep -q "precheck red" <<<"$out" || fail "the refusal must identify a red preche
 run_id=3
 for busy in 429 503; do
   echo "$busy" > "$TMP/precheck/$head"
-  RUN_ID=$run_id request --sha "$head" --release-compile-green
-  [[ "$status" == 0 ]] && ! dispatched "$head" || fail "HTTP $busy must defer promotion:" "$out" "$(cat "$TMP/gh.log")"
+  RUN_ID=$run_id NIGHTLY_NEXT_PRECHECK_PENDING=wait request --sha "$head" --release-compile-green
+  [[ "$status" == 0 ]] && ! dispatched "$head" || fail "HTTP $busy must defer promotion under NIGHTLY_NEXT_PRECHECK_PENDING=wait:" "$out" "$(cat "$TMP/gh.log")"
   grep -q "not prechecked yet" <<<"$out" || fail "HTTP $busy must be reported as pending:" "$out"
   run_id=$((run_id + 1))
 done
+# The default (NIGHTLY_NEXT_PRECHECK_PENDING=promote): a pending verdict no longer holds the commit back; the
+# nightly's own Release compile is its check. A red verdict still refuses (above, and again below).
+echo 503 > "$TMP/precheck/$head"
+RUN_ID=40 request --sha "$head" --release-compile-green
+[[ "$status" == 0 ]] && dispatched "$head" || fail "a pending verdict must promote by default:" "$out" "$(cat "$TMP/gh.log")"
+grep -q "promoted without waiting for it" <<<"$out" || fail "the pending promotion must say why:" "$out"
+echo fail > "$TMP/precheck/$head"
+RUN_ID=41 request --sha "$head" --release-compile-green
+grep -q "precheck red" <<<"$out" || fail "a red verdict must still refuse under the default:" "$out"
 rm -f "$TMP/precheck/$head"
 
 # A notes-only child with no own record can reuse the nearest passing ancestor
@@ -284,7 +297,7 @@ git_q -C "$src" commit -m "app change without own precheck"
 changed=$(git -C "$src" rev-parse HEAD)
 publish "$changed"
 echo 404 > "$TMP/precheck/$changed"
-RUN_ID=6 request --sha "$changed" --release-compile-green
+RUN_ID=6 NIGHTLY_NEXT_PRECHECK_PENDING=wait request --sha "$changed" --release-compile-green
 [[ "$status" == 0 ]] && ! dispatched "$changed" || fail "an app change must not reuse an ancestor verdict:" "$out" "$(cat "$TMP/gh.log")"
 grep -q "not prechecked yet" <<<"$out" || fail "the changed app must remain pending:" "$out"
 
@@ -327,6 +340,28 @@ for word in fail running; do
   grep -q "${covered:0:12}: not prechecked yet" <<<"$out" || fail "the $word covering tip must leave it pending:" "$out"
   run_id=$((run_id + 1))
 done
+# The controller names the covering check (hq#35798): it is read first, so a pending commit between
+# them no longer hides its pass. Shape of 2026-11-28: c6a61b31 read "no verdict" while 735222b6, four
+# first-parent commits on and listing it in Covers, had passed; the walk stopped at 08f09f55 (queued).
+echo running > "$TMP/precheck/$checked"
+git_q -C "$src" checkout -q --detach "$checked"
+echo after > "$src/cmux-tui/a"
+git_q -C "$src" add -A
+git_q -C "$src" commit -m "the covering push tip, checked and passed"
+covering=$(git -C "$src" rev-parse HEAD)
+git_q -C "$src" update-ref refs/heads/feat-cmux-next "$covering"
+git_q -C "$src" checkout -q --detach "$covered"
+echo "superseded:$covering" > "$TMP/precheck/$covered"
+RUN_ID=$run_id request --sha "$covered" --release-compile-green
+[[ "$status" == 0 ]] && dispatched "$covered" || fail "a superseded commit whose named covering check passed must be promoted past a pending commit:" "$out" "$(cat "$TMP/gh.log")"
+grep -q "superseded by ${covering:0:12}" <<<"$out" || fail "the named covering check must be in the precheck reason:" "$out"
+run_id=$((run_id + 1))
+# A named check that is not after it on the branch is not read as covering it.
+echo "superseded:$head" > "$TMP/precheck/$covered"
+RUN_ID=$run_id request --sha "$covered" --release-compile-green
+[[ "$status" == 0 ]] && ! dispatched "$covered" || fail "a named check that is not a descendant must not cover it:" "$out" "$(cat "$TMP/gh.log")"
+run_id=$((run_id + 1))
+rm -f "$TMP/precheck/$checked" "$TMP/precheck/$covered"
 git_q -C "$src" update-ref -d refs/heads/feat-cmux-next
 git_q -C "$src" checkout -q --detach "$head"
 
@@ -959,15 +994,30 @@ echo '[{"status":"completed","conclusion":"success","event":"push"}]' > "$TMP/gh
 RUN_ID=129 request --tree-ready "$pending"
 [[ "$status" == 0 ]] && backfilled && ! dispatched "$pending" \
   || fail "a tip whose only run succeeded without a tree must be backfilled:" "$out" "$(cat "$TMP/gh.log")"
-# A green backfill dispatch that published nothing is not re-dispatched every tick.
-for run in '{"status":"completed","conclusion":"failure","event":"push"}' '{"status":"in_progress","conclusion":null,"event":"push"}' \
+# A cancelled push run (base-coalesce's held window or the queued-run supersede)
+# built nothing too: it counts as no run (2026-11-29: the feed sat on one commit
+# from 03:23 to past 05:00Z behind a tip whose only run was cancelled).
+echo '[{"status":"completed","conclusion":"cancelled","event":"push"}]' > "$TMP/gh-runs-json"
+RUN_ID=131 request --tree-ready "$pending"
+[[ "$status" == 0 ]] && backfilled && ! dispatched "$pending" \
+  || fail "a tip whose only run is a cancelled push must be backfilled:" "$out" "$(cat "$TMP/gh.log")"
+# A green backfill dispatch that published nothing is not re-dispatched every tick,
+# and neither is a cancelled one; a skipped backfill says why.
+for run in '{"status":"completed","conclusion":"cancelled","event":"workflow_dispatch"}' \
+           '{"status":"completed","conclusion":"failure","event":"push"}' '{"status":"in_progress","conclusion":null,"event":"push"}' \
            '{"status":"completed","conclusion":"success","event":"workflow_dispatch"}'; do
   echo "[$run]" > "$TMP/gh-runs-json"
   RUN_ID=130 request --tree-ready "$pending"
-  [[ "$status" == 0 ]] && ! backfilled || fail "a tip run $run must still count (no backfill):" "$out" "$(cat "$TMP/gh.log")"
+  [[ "$status" == 0 ]] && ! backfilled && grep -q "backfill: not dispatching for the tip" <<<"$out" \
+    || fail "a tip run $run must still count (no backfill, with a reason):" "$out" "$(cat "$TMP/gh.log")"
 done
 rm -f "$TMP/gh-runs-json"
 echo 1 > "$TMP/gh-runs"
+# By default (no NIGHTLY_NEXT_PROMOTE_BUILDING_TREE=1) a tip whose tree is still building is never requested:
+# NIGHTLY 46565402781 (578ae30c) was, and failed its bundle step 20 min before the tree published.
+BUILDING= request --tree-ready "$pending"
+[[ "$status" == 0 ]] && ! dispatched "$pending" && grep -q "before its tree is published" <<<"$out" \
+  || fail "by default a building tree must not be requested:" "$out" "$(cat "$TMP/gh.log")"
 request --tree-ready "$pending"
 [[ "$status" == 0 ]] && dispatched "$pending" || fail "the building tip with the line and an active run must be requested:" "$out" "$(cat "$TMP/gh.log")"
 grep -q "its cmux-tui tree is building" <<<"$out" || fail "the request must say the tree is building:" "$out"
@@ -979,10 +1029,9 @@ request --tree-ready "$pending"
 ! dispatched "$pending" || fail "only the feat-cmux-next tip is requested before its tree:" "$out"
 rm -f "$TMP/gh-runs"
 
-# An older tree (Leo, 2026-11-26: "cant we just accept the nightly using an older tui version"): a commit whose
-# tree is a confirmed 404 and that no run builds is promoted when the newest published tree within 24 h has its
-# daemon-capabilities.json (scripts/cmux-next/older-tree-for-tip.sh, the nightly's resolver asks the same), and
-# its own nightly.yml has the line and the script. No backfill: the request is the answer.
+# No older tree: a commit whose tree is a confirmed 404 and that no run builds is NOT promoted, even when the
+# newest published tree within 24 h has its daemon-capabilities.json (older-tree-for-tip.sh). NIGHTLY
+# 4633054079301 shipped such an older tree, which lacked `cmux carrier supervise-hub`.
 git_q -C "$src" checkout -q -b older-tree "$pending"
 cp "$ROOT/scripts/cmux-next/older-tree-for-tip.sh" "$src/scripts/cmux-next/"
 mkdir -p "$src/plans/cmux-next"; echo '{"capabilities": ["a"]}' > "$src/plans/cmux-next/daemon-capabilities.json"
@@ -994,10 +1043,9 @@ older=$(git -C "$src" rev-parse HEAD)
 branch "$older"
 olderkey=$(key "$olderbase")
 RUN_ID=140 request --tree-ready "$older"
-[[ "$status" == 0 ]] && dispatched "$older" && ! backfilled \
-  || fail "a commit with an older matching published tree must be promoted:" "$out" "$(cat "$TMP/gh.log")"
-grep -q "older published tree ${olderkey:0:12} of ${olderbase:0:12}, same daemon-capabilities.json" <<<"$out" \
-  || fail "the request must name the older tree and its commit:" "$out"
+[[ "$status" == 0 ]] && ! dispatched "$older" \
+  || fail "a commit with only an older matching published tree must not be promoted:" "$out" "$(cat "$TMP/gh.log")"
+grep -q "not promoting ${older:0:12}: the nightly cannot resolve" <<<"$out" || fail "the skip must say why:" "$out"
 # The helper answers the nightly's resolver the same way: the tip is the build commit, the tree is the older one.
 helper=$(cd "$src" && PATH="$TMP/bin:$PATH" bash scripts/cmux-next/older-tree-for-tip.sh 2>/dev/null)
 grep -qx "source_commit=$older" <<<"$helper" && grep -qx "key=$olderkey" <<<"$helper" && grep -qx "commit=$olderbase" <<<"$helper" \

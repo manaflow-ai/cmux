@@ -34,6 +34,25 @@ it) comes from the engine's receipt.json and must name the head this run tested:
     <!-- cmux-hot-verify sha=<PR head 40> app=<CMUXCommit> layers=<web,rust,customize> source=<worktree|pr> -->
 """
 from __future__ import annotations
+import os as _jd_os, sys as _jd_sys  # noqa: E402
+_jd_sys.path.append(_jd_os.path.join(_jd_os.path.dirname(_jd_os.path.abspath(__file__)), '../ci'))
+try:  # JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
+    import job_deadline  # noqa: E402
+except ImportError:  # a sparse or one-file checkout without the sibling: the same check, inline
+    class job_deadline:  # noqa: N801
+        _real = __import__("time").sleep
+
+        @staticmethod
+        def sleep(want, what="a GitHub API call", *, reset_at=None, sleep=None, **_kw):
+            import time as t
+            fn = sleep or t.sleep
+            end = int(float(_jd_os.environ.get("JOB_END_EPOCH") or 0))
+            if fn is job_deadline._real and end and t.time() + want > end - 90:
+                until = t.strftime("%H:%MZ", t.gmtime(reset_at or t.time() + want))
+                print(f"::error title=GitHub rate limit::{what}: rate-limited until {until}; not waiting {int(want)}s: "
+                      f"the job ends first (JOB_END_EPOCH). Rerun after {until}.", flush=True)
+                raise SystemExit(1)
+            fn(want)
 
 import argparse
 import base64
@@ -63,8 +82,10 @@ LOOK_LAYERS = {"web": "web", "rust": "rust", "daemon": "rust", "customize": "cus
 # The request carries it so the controller gives the look a build's bound; the engine plans again and builds itself.
 APP_LAYER = "app"
 # The build reasons a fleet app build covers (hot-verify.py can_build_swift_app; cmuxterm-hq ci-client.py
-# hot_verify_swift_look): a Swift change, its strings copy beside it.
+# hot_verify_swift_look): a Swift change, its strings copy beside it, data files bundled from Resources/.
 APP_BUILD_REASONS = {"Swift", "Swift, resources or manifests", "strings"}
+# hot-verify.py RESOURCE_NOT_DATA: Resources/ files that change what the app is, not what it shows.
+RESOURCE_NOT_DATA = (".plist", ".entitlements", ".sh", ".py", ".dylib", ".so", ".a")
 # pr-capture step_args (cmuxterm-hq build-fleet/pr-capture): zlib 9, base64url without padding, "z" chunks.
 CHUNK_PREFIX = "z"
 CHUNK_CHARS = 2000
@@ -136,8 +157,17 @@ def app_buildable(plan: dict) -> bool:
     swift = (lambda path: path.endswith(".swift") and not path.endswith("Package.swift"))
     copy = (lambda path: path.endswith((".xcstrings", ".strings")))
     return all(isinstance(paths, list) and paths and all(isinstance(path, str) and (copy(path) if reason == "strings"
-                                                                                    else swift(path)) for path in paths)
+                                                                                    else swift(path)
+                                                                                    or bundled_resource(path))
+                                                         for path in paths)
                for reason, paths in build.items())
+
+
+def bundled_resource(path: str) -> bool:
+    """hot-verify.py bundled_resource: a data file the complete app bundles from a Resources/ folder (cmux#47278)."""
+    parts = path.split("/")
+    return ("Resources" in parts[:-1] and "bin" not in parts[:-1] and not parts[-1].startswith(".")
+            and not parts[-1].endswith(RESOURCE_NOT_DATA))
 
 
 def app_built(receipt: dict) -> bool:
@@ -493,7 +523,7 @@ def gh(*args: str, body: str | None = None) -> str:
         if wait is None or waited + wait > QUOTA_WAIT_SECONDS:
             raise Refused(f"{what} failed: {why}" + (f" (after {int(waited)}s waiting for quota)" if waited else ""))
         print(f"hot-verify-ci: {what} is out of quota; trying again in {int(wait)}s", file=sys.stderr)
-        time.sleep(wait)
+        job_deadline.sleep(wait, "GitHub read (rate limit)")
         waited += wait
 
 

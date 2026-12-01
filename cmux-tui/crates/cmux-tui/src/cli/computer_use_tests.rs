@@ -239,6 +239,22 @@ mod doctor_checks {
         assert!(helper(&body, &|_| Marker::Unread).detail.contains("older cmux"));
     }
 
+    /// cmux#65759: under a relocated job HOME the worker reports its resolved path, which need
+    /// not contain `Library/Application Support/cmux-next/helper/`; a matching `.verified`
+    /// marker beside it still proves the staged copy. Without one it fails and says why.
+    #[test]
+    fn a_relocated_home_copy_with_a_matching_marker_passes() {
+        let mut body = healthy_status();
+        body["worker"]["executable"] = json!(
+            "/private/var/ci/job-7/support/cmux-next/helper/com.cmuxterm.app.nightly.screen-sharing/cmux NIGHTLY Helper.app/Contents/MacOS/cmux-screen-sharing"
+        );
+        let check = helper(&body, &|_| Marker::Matches);
+        assert!(check.ok, "{check:?}");
+        assert!(check.detail.contains(".verified matches"), "{check:?}");
+        let check = helper(&body, &|_| Marker::Differs);
+        assert!(!check.ok && check.detail.contains("no .verified marker matching"), "{check:?}");
+    }
+
     /// Another platform's worker binary is reported, never judged.
     #[test]
     fn a_non_mac_worker_is_reported_as_is() {
@@ -447,4 +463,13 @@ fn upgrade_on_a_named_machine_is_refused_before_anything_changes() {
         assert_eq!(run(&global, &rest), 2, "{text}");
     }
     assert!(parse(&words("upgrade --machine studio")[..]).is_err());
+}
+
+#[test]
+fn the_cli_session_key_is_cli_or_its_named_one() {
+    assert_eq!(super::session_key(None), "cli");
+    assert_eq!(super::session_key(Some("  ")), "cli");
+    assert_eq!(super::session_key(Some(" fleet-a ")), "cli:fleet-a");
+    assert_eq!(super::session_key(Some("a\u{7}b")), "cli:ab");
+    assert_eq!(super::session_key(Some(&"x".repeat(200))), format!("cli:{}", "x".repeat(64)));
 }

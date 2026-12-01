@@ -1,4 +1,4 @@
-# Thread workspace, keys and motion
+# Onyx
 
 The [thread workspace](../whole) look with the app's feature set: its keyboard flows, its sidebar rows,
 its composer chips and centered empty thread, its minimap and its instant panels. It carries the
@@ -43,7 +43,7 @@ Shift-Command-F (find) are cmux's defaults already.
 
 ## Feature checklist
 
-62 features: 25 matched, 30 partial, 7 missing.
+62 features: 26 matched, 29 partial, 7 missing.
 
 | Feature | Status | How, or the gap |
 | --- | --- | --- |
@@ -54,7 +54,7 @@ Shift-Command-F (find) are cmux's defaults already.
 | New thread keys (mod+N / mod+shift+O new, mod+shift+N local, mod+alt+N without project) | partial | Command-N and Shift-Command-O start a chat (`palette.newAgentChat`), and the sidebar has a New thread row. Gap: no key for a chat without a project. |
 | Every key rebindable, with when-clauses, in Settings > Keybindings | matched | `keybindings.json` takes `when` clauses (this profile scopes its keys with `agentPaneFocused`), and Settings > Keybindings rebinds any key. |
 | Focus next region with F6 | missing | Gap: no action cycles the sidebar, composer and panels; `focusSidebar` and `nextSurface` are the nearest. |
-| Thread sidebar: group by project, timestamps, PR badge, running indicator | matched | The look's project section and rows with project, branch, PR and status; `sidebar.showTimestamps`. |
+| Thread sidebar: group by project, timestamps, PR badge, running indicator | matched | `sidebar.groupBy` `folder` puts threads under their project's header (`sidebar.folderlessUngrouped` keeps folderless threads in the plain list); rows with branch, PR and status; `sidebar.showTimestamps`. The Project picker section sits in the sidebar's bottom band, not above the threads. |
 | Sidebar top nav rows (New thread, Search) | matched | `sidebar.nav`: New thread and Search. |
 | Gray selected thread row and styled sidebar menus | matched | `appearance.selection` `neutral` keeps the selected row gray under the violet accent; `sidebar.drawnMenus` draws the right-click and more menus so the look's menu style applies. |
 | Pin threads and reorder them by drag | partial | Shift-Command-P pins (`palette.toggleTabPin`); drag reorders. Gap: pinned threads do not float into a group of their own. |
@@ -86,19 +86,19 @@ Shift-Command-F (find) are cmux's defaults already.
 | Follow-up Queue vs Steer, edit queued messages, opposite action on mod+Enter | partial | Queue or steer a follow-up and edit queued messages. Gap: no default keys for steer-first, edit-queued or send-in-background. |
 | Prompt stash (mod+S) and recall | partial | Stashed drafts come back from their chip. Gap: no stash action to bind Command-S to. |
 | Edit an earlier prompt, quote a response, suggested next prompt | matched | Edit a prompt, quote a reply, suggested next prompt. |
-| Voice dictation (mod+shift+D) | matched | Shift-Command-D (`palette.toggleDictation`); `agentPane.showDictation`. |
+| Voice dictation (mod+shift+D) | matched | Shift-Command-D (`palette.toggleDictation`). `agentPane.showDictation` is off: the app's composer draws no mic button. |
 | Centered empty-thread composer (draft hero) | matched | `agentPane.emptyChatComposerPosition` `center`. |
-| Composer placeholder 'Ask for changes, send follow-ups, or attach images' | matched | `agentPane.composerPlaceholder`. |
-| Model picker with provider rail, keyboard nav, custom models | partial | Shift-Command-M; the look's `cmux.composer.model.picker/1` view adds model search; `agentPane.composerLook` `studio`. Gap: no left provider rail with arrow-key provider switching. |
-| Reasoning effort picker, plus bindable increase/decrease effort | partial | Shift-Command-E opens effort. Gap: no increase or decrease effort action. |
+| Composer placeholder 'Ask anything, @tag files/folders, $use skills, or / for commands' | matched | `agentPane.composerPlaceholder` (the r29 parity capture read the reference app's box; the earlier 'Ask for changes, send follow-ups, or attach images' was not its text). |
+| Model picker with provider rail, keyboard nav, custom models | matched | Shift-Command-M opens the two-column picker (`agentPane.composerLook` `studio`): a provider rail with Starred first, search on top, the model list and a Reasoning column. Left and Right move between columns, and Settings > Models adds a custom provider. Polish still open: a Standard / Fast switch in the footer, the access chip in the footer, Show more after 6 models, and the model name in the Reasoning header. |
+| Reasoning effort picker, plus bindable increase/decrease effort | partial | Shift-Command-E opens effort; the model picker view's `reasoningMenu` `separate` keeps effort on its own chip, not a column inside the model list. Gap: no increase or decrease effort action. |
 | Change model or provider mid-thread (hand a Claude thread to Codex) | matched | Switch the harness or model inside a chat. |
-| Multiple accounts per provider and account switching | matched | Add and switch accounts per chat. |
+| Multiple accounts per provider and account switching | matched | Add and switch accounts per chat; `sidebar.profileMenu.style` `account` makes the profile button open the account menu, not the app menu. |
 | Breadth of agent providers | partial | Claude and Codex among others. Gap: not every provider the app lists is built in. |
 | Access modes: Supervised / Auto-accept edits / Auto / Full access, per thread | partial | Shift-Command-A opens the mode menu (`agentPane.composer.switchMode`). Gap: modes are the agent's own, not four normalized ones. |
 | Inline approval card with keys; subagent approvals in parent thread | matched | The permission card with Option-Command-1 to 4; subagent approvals show in the parent chat. |
 | Managed policy that caps allowed access modes | missing | Gap: no admin policy limits which access modes a person can pick. |
 | Thread status indicators (working, needs approval, unread, done) | matched | `sidebar.workspaceRow.agent.agentStatus`; the chat's status line. |
-| Running tool label shimmer and work-log steps | partial | `agentPane.display.thinking.shimmer` `continuous`, `shimmerPeriod` 2200 and `shimmerBand` 72: the app's 4.5rem band every 2.2 s. Gap: cmux's band moves smoothly; the app's steps 30 times a pass. |
+| Running tool label shimmer and work-log steps | partial | `agentPane.display.thinking.shimmer` `continuous`, `shimmerPeriod` 2200, `shimmerBand` 72 and `shimmerSteps` 30: the app's 4.5rem band every 2.2 s, stepping 30 times a pass (index.css `live-tool-shine 2.2s steps(30)`). Gap: the work-log steps' 180 ms enter (below). |
 | Context-window meter | matched | The context ring in the composer; Command-U opens it here. |
 | Usage and limits page (mod+U) | partial | Command-U shows context usage (`agentPane.composer.showContextUsage`). Gap: no standalone usage page. |
 | Timeline minimap | matched | `agentPane.display.minimap` `compact`. |
@@ -113,7 +113,7 @@ Shift-Command-F (find) are cmux's defaults already.
 
 ## Motion checklist
 
-23 motions: 15 matched, 2 partial, 6 gap.
+23 motions: 16 matched, 1 partial, 6 gap.
 
 | Motion | The app | Status | How, or the gap |
 | --- | --- | --- | --- |
@@ -129,7 +129,7 @@ Shift-Command-F (find) are cmux's defaults already.
 | Button press | 150 ms | gap | cmux: 0 ms; no motion token times it yet (docs/cmux-next/look-addons.md, Motion). |
 | Switch toggle thumb | 150 ms | gap | cmux: unmeasured; no motion token times it yet (docs/cmux-next/look-addons.md, Motion). |
 | Streaming assistant text appearance | 0 ms | matched | `agentPane.display.streaming` `instant`: text shows as it arrives, no fade. |
-| Work-log / step row enter | 180 ms | gap | cmux: 120 ms; no motion token times it yet (docs/cmux-next/look-addons.md, Motion). |
+| Work-log / step row enter | 180 ms | gap | The app's 180 ms `step-in` times its workflow-run feed (WorkflowRunFeed.tsx), not the chat timeline, whose rows enter without motion (agent-pane/theme.css `--cmux-motion-arrive: 0ms`). cmux has no workflow-run feed to time. |
 | Thread list reorder (row moves) | 0 ms | matched | `ui.animations.sidebar` false. The app's list has no row motion (source, 2026-11-27); the 150 ms here before was Tailwind's default transition, which its rows do not use for moves. |
 | Thread list insert (new row) | 0 ms | matched | `ui.animations.sidebar` false. |
 | Thread list remove (row leaves) | 0 ms | matched | `ui.animations.sidebar` false. |
@@ -137,6 +137,6 @@ Shift-Command-F (find) are cmux's defaults already.
 | Composer resting / draft-hero to docked transition | 0 ms | matched | `agentPane.emptyChatComposerPosition` `center`; instant, as the app's default. |
 | Send message | unmeasured | gap | cmux: 0 ms; no motion token times it yet (docs/cmux-next/look-addons.md, Motion). |
 | Collapsible height fold (tool groups, details) | 200 ms | matched | The look's `--cmux-motion-settle: 200ms` (cmux's default is 180 ms). |
-| Working status pulse / spinner | 2000 ms | partial | `appearance.statusIndicator.style` `dot`: a pulsing dot, as the app's. Gap: cmux's dot dims to 0.35 smoothly; the app's to 0.5 in 6 steps. |
-| Running tool label shimmer | 2200 ms | matched | `agentPane.display.thinking.shimmerPeriod` 2200, `shimmerBand` 72. |
+| Working status pulse / spinner | 2000 ms | matched | `appearance.statusIndicator.style` `dot` and `pulse` `stepped`: the dot holds, dims to 0.5 in 6 steps, holds and brightens in 6 steps every 2 s, in phase with every other pulse, as the app's (`status-pulse 2s`, `steps(6)`). |
+| Running tool label shimmer | 2200 ms | matched | `agentPane.display.thinking.shimmerPeriod` 2200, `shimmerBand` 72, `shimmerSteps` 30 (`steps(30)`). |
 | Sidebar update pill | 180 ms | gap | cmux: unmeasured; no motion token times it yet (docs/cmux-next/look-addons.md, Motion). |
