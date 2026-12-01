@@ -144,9 +144,19 @@ struct ConversationTranscriptVisibleRowsTests {
         // Scrolled up, the device rotates: the row in view stays in view.
         let shown = firstVisibleID(view, rows: rows)
         let shownDiagnostics = "before: offset=\(view.contentOffset.y) size=\(view.contentSize.height) frame=\(shown.flatMap { rows.transcriptIndex(ofItemID: $0) }.flatMap { layout.layoutAttributesForItem(at: IndexPath(item: $0, section: 0))?.frame }.map { "\($0)" } ?? "nil")"
+        // What the layout and UIKit did during the rotation, printed when the row is lost.
+        rows.view = view
+        view.delegate = rows
+        rows.trace = []
         view.frame.size = landscape
+        rows.note("frame set")
         view.reloadData()
+        rows.note("reloaded")
         view.layoutIfNeeded()
+        rows.note("laid out")
+        let trace = rows.trace ?? []
+        rows.trace = nil
+        view.delegate = nil
         let stillShown = visibleIDs(view, rows: rows)
         result.keptVisibleRowOnWidthChange = shown.map { stillShown.contains($0) } ?? false
         if !result.keptVisibleRowOnWidthChange {
@@ -154,7 +164,8 @@ struct ConversationTranscriptVisibleRowsTests {
             let frame = index.flatMap { layout.layoutAttributesForItem(at: IndexPath(item: $0, section: 0))?.frame }
             print("transcript-visible-rows rotate-lost N=\(count) shown=\(shown ?? "nil") \(shownDiagnostics) "
                 + "after: offset=\(view.contentOffset.y) size=\(view.contentSize.height) bounds=\(view.bounds) "
-                + "inset=\(view.adjustedContentInset) frame=\(frame.map { "\($0)" } ?? "nil") still=\(stillShown.sorted())")
+                + "inset=\(view.adjustedContentInset) frame=\(frame.map { "\($0)" } ?? "nil") still=\(stillShown.sorted()) "
+                + "trace: \(trace.joined(separator: " | "))")
         }
         view.frame.size = portrait
         view.reloadData()
@@ -227,7 +238,7 @@ struct ConversationTranscriptVisibleRowsTests {
 /// A transcript of `count` rows whose heights rewrap with the width and grow
 /// with the text size, counting what the layout asks of it.
 @MainActor
-final class FakeTranscript: NSObject, ConversationTranscriptLayoutDataSource, UICollectionViewDataSource {
+final class FakeTranscript: NSObject, ConversationTranscriptLayoutDataSource, UICollectionViewDataSource, UICollectionViewDelegate {
     static let reuseID = "row"
     var ids: [String]
     private var base: [CGFloat]
@@ -239,6 +250,17 @@ final class FakeTranscript: NSObject, ConversationTranscriptLayoutDataSource, UI
     var edits: (deleted: [Int], inserted: [Int], updated: [Int])?
     private(set) var measured = 0
     private(set) var configured = 0
+    /// While set, every call from the layout and every scroll is noted here
+    /// with the view's offset and size at that moment (a failure's evidence).
+    var trace: [String]?
+    weak var view: UICollectionView?
+
+    func note(_ event: String) {
+        guard trace != nil, let view else { return }
+        trace?.append("\(event) y=\(view.contentOffset.y) size=\(Int(view.bounds.width))x\(Int(view.bounds.height)) content=\(view.collectionViewLayout.collectionViewContentSize.height)")
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) { note("scrolled") }
 
     init(count: Int) {
         ids = (0..<count).map { "row-\($0)" }
@@ -277,10 +299,11 @@ final class FakeTranscript: NSObject, ConversationTranscriptLayoutDataSource, UI
     // MARK: ConversationTranscriptLayoutDataSource
 
     func transcriptItemCount() -> Int { ids.count }
-    func transcriptWillPrepare(width: CGFloat) {}
-    func transcriptDidPrepare() {}
+    func transcriptWillPrepare(width: CGFloat) { note("prepare") }
+    func transcriptDidPrepare() { note("prepared") }
     func transcriptHeight(at index: Int, width: CGFloat) -> CGFloat {
         measured += 1
+        trace?.append("m\(index)")
         return height(base[index], width: width)
     }
     func transcriptSpacing(before index: Int) -> CGFloat { index % 4 == 0 ? 10 : 2 }
@@ -293,7 +316,7 @@ final class FakeTranscript: NSObject, ConversationTranscriptLayoutDataSource, UI
         defer { edits = nil }
         return edits
     }
-    func transcriptDidShiftContent(by delta: CGFloat) {}
+    func transcriptDidShiftContent(by delta: CGFloat) { note("shift \(delta)") }
     func transcriptMetricsEpoch() -> Int { metricsEpoch }
 
     // MARK: UICollectionViewDataSource
