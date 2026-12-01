@@ -827,6 +827,17 @@ class NativeShapes(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("AgentSubagent shows a connection state ('Disconnected')", out)
 
+    def test_a_model_that_names_a_qualified_action_type_is_an_action(self):
+        """A row read from the rules names its model's action by its qualified type (`var action:
+        HomeChiefConnection.Action?`, Mac Home ChiefConnectionsView.Row): the same action, not words."""
+        acted = ("struct ChiefConnectionsView {\n"
+                 "    var status: String { \"Not connected\" }\n"
+                 "    var action: HomeChiefConnection.Action?\n}\n")
+        tree = Tree(self)
+        tree.write(f"{IOS}/ChiefConnectionsView.swift", acted)
+        code, out = tree.check()
+        self.assertEqual(code, 0, out)
+
     def test_a_sidebar_section_that_activates_its_rows_is_an_action(self):
         """A sidebar section whose rows click through `activate(_ id: LayoutItemID)` (Mac HostsSidebar: a
         Connecting row opens the workspace once connected) carries the person's action; a section without it does not."""

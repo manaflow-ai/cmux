@@ -161,8 +161,9 @@ PERSON_ACTIONS = re.compile(
     r"|<form\b[^>]*?\bonSubmit\s*="
     r"|\bButton\s*[({]|\bNSButton\b|\.onTapGesture\b|\baddAction\b|#selector\(|\bUIAction\b|\.swipeActions\b"  # Swift
     r"|\baction:\s*\{|\bactions:\s*\[|\baction:\s*\."
-    # A Swift model that names the person's action for its state (`var action: Action?`), drawn by a view.
-    r"|\bvar\s+action\s*:\s*\w*Action\?"
+    # A Swift model that names the person's action for its state (`var action: Action?`), drawn by a view; the type
+    # may be qualified (`var action: HomeChiefConnection.Action?`, a rules-read row naming its model's action).
+    r"|\bvar\s+action\s*:\s*(?:\w+\.)*\w*Action\?"
     # A sidebar section's click handler for its own rows (`func activate(_ id: LayoutItemID) -> Bool`).
     r"|\bfunc\s+activate\s*\(\s*_\s+\w+\s*:\s*LayoutItemID\b"
     # A web list row's click handler (`run: () => goTo("github")`, `run: github.onRetry`): the person picks the row.
