@@ -548,6 +548,20 @@ public final class WorkspaceSync {
         dirty = false
     }
 
+    /// The bound channel closed under this sync while it was bound (2026-11-28: the Mac's daemon
+    /// dropped the phone's connection when a 505 KB list could not drain over a stalled link).
+    /// Before, the dead client stayed bound: the list stopped updating, `daemon` stayed set, so
+    /// the Mac still read as connected, and every folder tap failed at once on the closed channel
+    /// ("Couldn't expand …") until the link itself dropped. Now the sync unbinds (edits wait for
+    /// a channel instead of failing on this one) and asks for a new channel (`onChannelLost`).
+    private func channelClosed(_ closed: DaemonClient) async {
+        guard client === closed else { return }
+        log.error("daemon channel closed under the workspaces list")
+        if tree != nil { isStale = true }
+        await closeFailedClient(closed)
+        onChannelLost?()
+    }
+
     /// The chats' asks the line handed on as it went: mapped on the projection it left and their rows
     /// published to its consumers, only while no other line has bound since (`owns`): checked as
     /// the write is sent, and again before the rows go out. A line that binds first maps the asks
@@ -587,20 +601,6 @@ public final class WorkspaceSync {
             await earlier?.value
             for task in tasks { await task.value }
         }
-    }
-
-    /// The bound channel closed under this sync while it was bound (2026-11-28: the Mac's daemon
-    /// dropped the phone's connection when a 505 KB list could not drain over a stalled link).
-    /// Before, the dead client stayed bound: the list stopped updating, `daemon` stayed set, so
-    /// the Mac still read as connected, and every folder tap failed at once on the closed channel
-    /// ("Couldn't expand …") until the link itself dropped. Now the sync unbinds (edits wait for
-    /// a channel instead of failing on this one) and asks for a new channel (`onChannelLost`).
-    private func channelClosed(_ closed: DaemonClient) async {
-        guard client === closed else { return }
-        log.error("daemon channel closed under the workspaces list")
-        if tree != nil { isStale = true }
-        await closeFailedClient(closed)
-        onChannelLost?()
     }
 
     /// Setup can fail after the client has started its reader. Clear the
