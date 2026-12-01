@@ -8,6 +8,7 @@ import { JSDOM } from "jsdom";
 import { EnvironmentPicker } from "./EnvironmentPicker";
 import type { RunMode } from "./sandboxRun";
 import { translate } from "./i18n";
+import { setCloudPlanForTest } from "./cloudMachines";
 import { settleReact } from "../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;
@@ -148,6 +149,30 @@ test("the Cloud row heads the Cloud section and picking it makes Cloud the mode 
   // The first pick too: the popover returns no focus, so Return would not reach the prompt.
   expect(document.activeElement).toBe(container.querySelector("textarea"));
   expect(container.querySelector(".acpmux-location-button")?.textContent).toBe("Cloud");
+});
+
+test("with no Cloud plan the Cloud row shows a lock and says cmux NEXT Plus unlocks it", async () => {
+  setCloudPlanForTest({ state: "none", id: null, maxSize: null });
+  try {
+    const { container, modes } = await render("persistent");
+    await open(container);
+    const row = document.querySelector<HTMLElement>('.acpmux-env-popover [data-mode="cloud"]')!;
+    expect(row.hasAttribute("data-plan-locked")).toBe(true);
+    expect(row.querySelector("[data-plan-lock='next_plus'] svg")).not.toBeNull();
+    expect(row.textContent).toContain(translate("cloudOptions.planNeeded", { plan: "cmux NEXT Plus" }));
+    // Still a pick: the Send then shows the pricing card in the start's place.
+    await choose('[data-mode="cloud"]');
+    expect(modes).toEqual(["cloud"]);
+  } finally {
+    act(() => setCloudPlanForTest());
+  }
+});
+
+test("an unread plan never locks the Cloud row", async () => {
+  const { container } = await render("persistent");
+  await open(container);
+  expect(document.querySelector('.acpmux-env-popover [data-mode="cloud"]')).not.toBeNull();
+  expect(document.querySelector('.acpmux-env-popover [data-mode="cloud"][data-plan-locked]')).toBeNull();
 });
 
 test("picking Cloud again changes nothing and still focuses the prompt", async () => {
@@ -442,6 +467,22 @@ test("AutoCloud: Cloud only (⌥⌘2) turns Auto off and makes Cloud the mode", 
   expect(document.querySelector('.acpmux-env-popover [data-action="autoPlace"][data-current]')).not.toBeNull();
   await autoKey(2);
   expect(log).toEqual(["auto:false", "mode:cloud"]);
+});
+
+test("AutoCloud: with no Cloud plan the Cloud only row shows a lock and names cmux NEXT Plus", async () => {
+  setCloudPlanForTest({ state: "none", id: null, maxSize: null });
+  try {
+    const log: string[] = [];
+    const { container } = await renderDevices(DEVICES, autoCloudChat(true, log));
+    await open(container);
+    await choose('[data-action="autoPlaces"]');
+    const row = document.querySelector<HTMLElement>('.acpmux-env-popover [data-action="cloudOnly"]')!;
+    expect(row.hasAttribute("data-plan-locked")).toBe(true);
+    expect(row.querySelector("[data-plan-lock='next_plus'] svg")).not.toBeNull();
+    expect(row.textContent).toContain(translate("cloudOptions.planNeeded", { plan: "cmux NEXT Plus" }));
+  } finally {
+    act(() => setCloudPlanForTest());
+  }
 });
 
 test("AutoCloud: Machine… opens the person's other devices in place", async () => {
