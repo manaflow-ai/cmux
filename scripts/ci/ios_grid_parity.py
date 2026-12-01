@@ -496,3 +496,109 @@ def leg(*, root, rpc, simctl, udid, bundle_id, phone_env, mac_cli, app_sock, ses
         with open(os.path.join(out, "grid-parity.json"), "w") as f:
             json.dump(report, f, indent=1)
     return all(c["ok"] for c in report["checks"])
+
+
+def app_rpc(sock):
+    """A JSON-RPC call on the Mac app's socket (the rig's `rpc`): the result dict, or `{"error": ...}`."""
+    def rpc(method, params=None, timeout=30):
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+                conn.settimeout(timeout)
+                conn.connect(sock)
+                conn.sendall((json.dumps({"id": 1, "method": method, "params": params or {}}) + "\n").encode())
+                buf = b""
+                while not buf.endswith(b"\n"):
+                    chunk = conn.recv(1 << 20)
+                    if not chunk:
+                        break
+                    buf += chunk
+            reply = json.loads(buf)
+            if not reply.get("ok"):
+                return {"error": reply.get("error")}
+            return reply["result"] if isinstance(reply.get("result"), dict) else {"result": reply.get("result")}
+        except (OSError, ValueError) as error:
+            return {"error": str(error)}
+    return rpc
+
+
+def cli_env(sock):
+    """The app CLI's environment (the rig's grid_cli_env): the app's socket and the user's TMPDIR."""
+    import pwd
+    env = {"HOME": pwd.getpwuid(os.getuid()).pw_dir, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+           "CMUX_NEXT_SOCKET_PATH": sock, "CMUX_QUIET": "1"}
+    temp = subprocess.run(["/usr/bin/getconf", "DARWIN_USER_TEMP_DIR"], capture_output=True, text=True).stdout.strip()
+    if temp:
+        env["TMPDIR"] = temp
+    return env
+
+
+def dump(pair_json, root, zig=None, relaunch=True, seconds=60):
+    """One look at an always-on pair (scripts/ios-live, `ios-live pair grid`): the Mac terminal's grid and the
+    phone's, as text rows, and whether they match. `pair_json` is the pair's pair.json (cmux_next_pair_e2e.py
+    --hold). A phone app with no fresh grid probe is relaunched on the Mac's terminal with the probe on, as the
+    leg does (`relaunch`); the Mac is never touched. Returns the JSON-able answer."""
+    with open(pair_json) as f:
+        pair = json.load(f)
+    sock, tag, mac_app = pair["socket"], pair["tag"], pair["mac_app"]
+    udid, bundle_id = pair["udid"], pair.get("phone_bundle") or pair.get("bundle_id")
+    simctl = ["xcrun", "simctl"] + (["--set", pair["sims"]] if pair.get("sims") else [])
+    rpc = app_rpc(sock)
+    out = {"pair": {"udid": udid, "tag": tag}}
+    found = terminal_tab(rpc("snapshot.get"))
+    if not found:
+        return dict(out, ok=False, error="no terminal tab on the Mac")
+    tab, _ws = found
+    tail = str(tab.get("surface", "")).split(":")[-1]
+    surface = int(tail) if tail.isdigit() else None
+    tried = []
+    path = daemon_socket(os.path.join(mac_app, "Contents/Resources/bin/cmux"), sock, None, tag, cli_env(sock),
+                         rpc=rpc, tried=tried)
+    if surface is None or not path:
+        return dict(out, ok=False, error=f"surface {tab.get('surface')!r}, daemon socket {path!r}")
+    binary = build_phone_grid(root, zig or grid_zig(), os.path.join(os.path.dirname(pair_json), "phone-grid-build.log"))
+    if not binary:
+        return dict(out, ok=False, error="ghostty-vt phone_grid did not build (phone-grid-build.log beside pair.json)")
+    container = subprocess.run(simctl + ["get_app_container", udid, bundle_id, "data"], capture_output=True,
+                               text=True).stdout.strip()
+    mac = MacGrid(path, surface)
+    try:
+        after = time.time() - 30
+        if relaunch and phone_state(container, after)[0] is None:
+            subprocess.run(simctl + ["terminate", udid, bundle_id], capture_output=True)
+            after = time.time()
+            subprocess.run(simctl + ["launch", udid, bundle_id, "-cmux-mobile-no-restore", "-cmux-mobile-demo",
+                                     "live-terminal", "-cmux-mobile-grid-probe"], capture_output=True, check=True)
+            out["relaunched"] = True
+        settled = settle(mac, container, binary, seconds=seconds, after=after)
+    finally:
+        mac.close()
+    if not settled or settled[3] is None:
+        why = f"the phone's page stayed {settled[1].get('session')}" if settled else "no phone grid probe"
+        return dict(out, ok=False, error=f"{why} in {seconds} s (a build without -cmux-mobile-grid-probe has none)")
+    result = settled[3]
+    return dict(out, ok=result["ok"], size=result["size"], cells=result["cells"], defaults=result["defaults"],
+                diffs=result["diffs"], mac=result["mac_text"], phone=result["phone_text"])
+
+
+def grid_zig():
+    fleet = "/Users/Shared/cmux-build-fleet/tools/bin/zig"
+    return os.environ.get("ZIG") or (fleet if os.access(fleet, os.X_OK) else None)
+
+
+def main(argv=None):
+    import argparse
+    import sys
+    ap = argparse.ArgumentParser(description="The iOS grid parity leg's tools.")
+    ap.add_argument("--dump", metavar="PAIR_JSON", required=True,
+                    help="an always-on pair's pair.json: print both grids and whether they match (one JSON object)")
+    ap.add_argument("--no-relaunch", action="store_true", help="read the phone's probe as it is; never relaunch")
+    ap.add_argument("--seconds", type=int, default=60)
+    a = ap.parse_args(argv)
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    answer = dump(a.dump, root, relaunch=not a.no_relaunch, seconds=a.seconds)
+    print(json.dumps(answer, indent=1))
+    return 0 if answer.get("ok") else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

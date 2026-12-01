@@ -100,5 +100,24 @@ class GridParityTests(unittest.TestCase):
             os.rmdir(base)
 
 
+class Dump(unittest.TestCase):
+    """`--dump PAIR_JSON` (scripts/ios-live `ios-live pair grid`): one look at an always-on pair."""
+
+    def test_a_mac_with_no_terminal_says_so_and_touches_nothing(self):
+        import json
+        with tempfile.TemporaryDirectory() as d:
+            pair = os.path.join(d, "pair.json")
+            with open(pair, "w") as f:
+                json.dump({"socket": os.path.join(d, "none.sock"), "tag": "t", "mac_app": "/nonexistent.app",
+                           "udid": "U", "phone_bundle": "b"}, f)
+            answer = PARITY.dump(pair, str(ROOT))
+        self.assertFalse(answer["ok"])
+        self.assertEqual(answer["error"], "no terminal tab on the Mac")
+
+    def test_the_cli_names_dump(self):
+        text = (ROOT / "scripts/ci/ios_grid_parity.py").read_text()
+        self.assertIn('"--dump"', text)  # scripts/ios-live/host.sh pair-grid looks for it
+
+
 if __name__ == "__main__":
     unittest.main()
