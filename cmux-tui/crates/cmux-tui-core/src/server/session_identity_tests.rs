@@ -2,6 +2,7 @@
 //! plans/cmux-next/data-model.md section 2).
 
 use super::*;
+use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 fn run(mux: &Arc<Mux>, request: Value) -> anyhow::Result<Value> {
     let writer = MessageWriter::new(QueuedSink {
