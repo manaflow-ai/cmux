@@ -34,12 +34,21 @@ export interface ReadingSettingsProps {
   settings: unknown;
   strings: Strings;
   actions: ReadingSettingsActions;
+  onPrint?(): void;
 }
 
 /** A number shown with at most two decimals and no trailing zeros. */
 const shown = (value: number) => String(Number(value.toFixed(2)));
 
-export function ReadingSettings({ open, onOpenChange, anchor, settings, strings, actions }: ReadingSettingsProps) {
+export function ReadingSettings({
+  open,
+  onOpenChange,
+  anchor,
+  settings,
+  strings,
+  actions,
+  onPrint,
+}: ReadingSettingsProps) {
   const { t, format } = strings;
   const percent = intl.NumberFormat(strings.language, { style: "percent", maximumFractionDigits: 0 });
   const values = markdownReadingValues(settings);
@@ -122,6 +131,19 @@ export function ReadingSettings({ open, onOpenChange, anchor, settings, strings,
           onChange={(value) => actions.set("theme", value)}
         />
         <div className="md-reading-footer">
+          {onPrint ? (
+            <button
+              type="button"
+              className="md-button md-print-button"
+              title={t(L.printTitle)}
+              onClick={() => {
+                onOpenChange(false);
+                onPrint();
+              }}
+            >
+              {t(L.print)}
+            </button>
+          ) : null}
           <button type="button" className="md-button" onClick={() => actions.reset()}>
             {t(L.readingReset)}
           </button>

@@ -445,15 +445,16 @@ hold_min="${REPIN_HOLD_MIN:-90}"
 # cancels every running check. 2026-11-30: #68891 was moved 12 times in 20 hours with no failed check, so its CI never
 # finished and the app FFI pin sat behind #68973.
 hold_max_min="${REPIN_HOLD_MAX_MIN:-240}"
-# The head's commit, check runs and statuses are read with the job's
-# GITHUB_TOKEN (contents, checks and statuses: read): the pull-request token
-# has none of these, and a failed read would quietly turn the hold off.
-read_api() { GH_TOKEN="${READ_TOKEN:?READ_TOKEN reads the checks at the head}" gh_retry gh api "$@"; }
+# The open PR, the head's commit, check runs and statuses are read with the
+# job's GITHUB_TOKEN (contents, pull-requests, checks and statuses: read): the
+# pull-request token has none of the last three and may be missing, and a
+# failed read would quietly turn the hold off (#39645 F1).
+read_api() { GH_TOKEN="${READ_TOKEN:?READ_TOKEN reads the open re-pin PR and the checks at its head}" gh_retry gh api "$@"; }
 held_pr() {
   local number state head mergeable age failed status
-  number="$(gh_retry gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&base=feat-cmux-next&head=${GITHUB_REPOSITORY%/*}:$branch" --jq '.[0].number // empty')" || return 2
+  number="$(read_api "repos/$GITHUB_REPOSITORY/pulls?state=open&base=feat-cmux-next&head=${GITHUB_REPOSITORY%/*}:$branch" --jq '.[0].number // empty')" || return 2
   [[ "$number" =~ ^[0-9]+$ ]] || return 1
-  read -r state head mergeable < <(gh_retry gh api "repos/$GITHUB_REPOSITORY/pulls/$number" --jq '"\(.state) \(.head.sha) \(.mergeable)"') || return 2
+  read -r state head mergeable < <(read_api "repos/$GITHUB_REPOSITORY/pulls/$number" --jq '"\(.state) \(.head.sha) \(.mergeable)"') || return 2
   [[ "$state" == open && "$head" == "$previous" ]] || return 1
   # A head that conflicts with feat-cmux-next never lands, so holding it only waits out the hold. 2026-11-27: #60275's
   # head c175a22a conflicted (next-autoland: "GitHub says conflicting") with no failed check, so each re-pin kept it
@@ -616,7 +617,7 @@ label_open_repin() {
   [[ "$open_pr" =~ ^[0-9]+$ ]] && stack_blocker_label "$open_pr"
   return 0
 }
-if [[ -n "$previous" && -n "${GH_TOKEN:-}" ]]; then
+if [[ -n "$previous" ]]; then
   held=0
   held_pr || held=$?
   rate_limit_gate
@@ -690,9 +691,11 @@ body="Pins CCmuxAppFFI to [$TAG]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/
 ## Changelog
 
 none"
+# No pull-request token (its mint failed): the pin is pushed but no PR carries
+# it, so the run fails where someone sees it instead of passing on a warning.
 if [[ -z "${GH_TOKEN:-}" ]]; then
-  echo "::warning title=Open the re-pin pull request::the release App has no pull-requests permission; open $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/feat-cmux-next...$branch?expand=1"
-  exit 0
+  echo "::error title=Open the re-pin pull request::the release App token for pull requests was not minted; $branch is pushed at ${pin_commit:0:12} with no PR. Open $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/feat-cmux-next...$branch?expand=1" >&2
+  exit 1
 fi
 pulse_pr=""
 pr_number="$(gh_retry gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&base=feat-cmux-next&head=${GITHUB_REPOSITORY%/*}:$branch" --jq '.[0].number // empty')"
