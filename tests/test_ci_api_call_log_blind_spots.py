@@ -182,17 +182,18 @@ class BlindSpots(unittest.TestCase):
         self.assertEqual(out[2:4], ["file", "file"])
         self.assertTrue(out[4].startswith("/"), out)
 
-    def test_the_log_stays_on_through_2026_11_22_and_then_switches_off(self) -> None:
+    def test_the_log_stays_on_at_any_hour(self) -> None:
+        # It used to switch itself off between windows (2026-11-23, 11-28 20:00 UTC); now only the repository
+        # variable API_CALL_LOG=off, read by each workflow's BASH_ENV, turns it off.
         real_date = shutil.which("date")
-        for hour, on in (("2026112213", True), ("2026112300", False)):
+        for hour in ("2026112213", "2026112300", "2026112820", "2027010100"):
             with self.subTest(hour=hour):
-                # A date that answers env.sh's `date -u +%Y%m%d%H` with this hour, and anything else as usual.
                 self.write_exe("date", f"""#!/bin/sh
                     [ "$*" = "-u +%Y%m%d%H" ] && {{ echo {hour}; exit 0; }}
                     exec {real_date} "$@"
                     """)
                 done = self.step("gh api repos/o/r/pulls/1 >/dev/null")
-                self.assertEqual(bool([c for c in self.lines(done) if "pulls" in c[-1]]), on, done.stderr)
+                self.assertTrue([c for c in self.lines(done) if "pulls" in c[-1]], done.stderr)
                 shutil.rmtree(self.temp / "api-call-log", ignore_errors=True)
 
 
