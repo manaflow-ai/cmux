@@ -105,6 +105,7 @@ mod felt;
 mod fill;
 mod fix_from_link;
 mod follow;
+mod fork_merge;
 mod fork_through;
 mod forum;
 mod github_lane;

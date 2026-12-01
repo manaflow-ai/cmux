@@ -1118,9 +1118,30 @@ test("familyTabs: Antigravity is a route of the Gemini tab, drawn with the Gemin
   // when it is the new chat's harness.
   expect(leadRoute(tabs[0]!, "gemini").id).toBe("antigravity");
   expect(leadRoute(tabs[0]!, undefined).id).toBe("antigravity");
-  // A Gemini CLI that can start keeps its place as the chat's own route.
+  // A Gemini CLI that can start keeps its place as the chat's own route, while new tabs and forks
+  // from other harnesses prefer Antigravity over legacy Gemini CLI even before Gemini CLI's probe fails.
   const ready = familyTabs([{ ...gemini, unavailable: undefined }, antigravity]);
   expect(leadRoute(ready[0]!, "gemini").id).toBe("gemini");
+  expect(leadRoute(ready[0]!, undefined).id).toBe("antigravity");
+  expect(leadRoute(ready[0]!, "claude").id).toBe("antigravity");
+  // Search deduplication also routes Gemini 4 Neon to Antigravity instead of legacy Gemini CLI.
+  const { searchGroups } = await import("./quickModelMenuModel");
+  const neonGemini: QuickFamily = {
+    ...gemini,
+    unavailable: undefined,
+    models: [{ id: "gemini-4-neon", name: "Gemini 4 Neon", family: "gemini" }],
+  };
+  const neonAntigravity: QuickFamily = {
+    ...antigravity,
+    models: [{ id: "gemini-4-neon", name: "Gemini 4 Neon", family: "antigravity" }],
+  };
+  const found = searchGroups(
+    [neonGemini.models[0]!, neonAntigravity.models[0]!],
+    [neonGemini, neonAntigravity],
+    "claude",
+  );
+  expect(found).toHaveLength(1);
+  expect(found[0]!.rows.map((row) => [row.id, row.family])).toEqual([["gemini-4-neon", "antigravity"]]);
   // One product's routes keep their own name and mark.
   expect(familyTabs(familyRail)[0]?.mark).toBeUndefined();
 });

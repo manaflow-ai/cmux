@@ -80,14 +80,7 @@ import { scrollWrites, writeScrollBy, writeScrollTop } from "./conversation/scro
 import { AnchoredTranscript, anchoredListEnabled } from "./conversation/AnchoredTranscript";
 import { createFollowGlide, followRoom } from "./conversation/followGlide";
 import { createTailGlide, type PlacedRows, type TailGlide } from "./conversation/tailGlide";
-import {
-  finishCarry,
-  notePinPass,
-  pinLiveLine,
-  pinMovesRow,
-  refreshPinned,
-  pinnedLiveRow,
-} from "./conversation/pinnedLiveLine";
+import { finishCarry, notePinPass, pinLiveLine, refreshPinned, pinnedLiveRow } from "./conversation/pinnedLiveLine";
 import {
   createFollowChase,
   type FollowChase,
@@ -796,6 +789,7 @@ function TranscriptView({
   expanded,
   registry: givenRegistry,
   readOnly = false,
+  rehearsal = false,
   canLoadOlder = false,
   historyFrom,
   canLoadNewer = false,
@@ -1001,6 +995,10 @@ function TranscriptView({
   /// For a reader who may not act (shared chat guest, conversation/readOnly.ts): rows come from
   /// `readOnlyRegistry` unless a registry is given, and no row draws an owner's control.
   readOnly?: boolean;
+  /// The spare page's offscreen warm-up (spareRehearsal.tsx), never shown: its mount is not the page's
+  /// transcript, so the flicker log does not count it (every New Tab page logged `transcript-mount n: 2`,
+  /// a remount that never happened) and the launch span does not end on it.
+  rehearsal?: boolean;
   /// Room kept at the column's right for the computer use live preview (`--cv-inset-end`,
   /// computerUse/computerUsePreview.ts): rows lay out that much narrower.
   endReserve?: number;
@@ -1336,6 +1334,8 @@ function TranscriptView({
     });
   }, []);
   const transcriptMounted = useRef(true);
+  // Read once, by the mount effect (`rehearsal`).
+  const rehearsalAtMount = useRef(rehearsal);
   /// The offset and follow state the last commit drew at (written in layout).
   const drewScroll = useRef<{ top: number; following: boolean } | undefined>(undefined);
   const scrollPacer = useRef<ReturnType<typeof createScrollPacer> | undefined>(undefined);
@@ -1475,7 +1475,7 @@ function TranscriptView({
       node: () => (transcriptMounted.current ? ref.current : null),
     });
     // Flicker detector's remount count (flickerLog.ts): a second mount on one page is a remount.
-    noteTranscriptMount();
+    if (!rehearsalAtMount.current) noteTranscriptMount();
     return () => {
       transcriptMounted.current = false;
       scrollPacer.current?.cancel();
@@ -1581,19 +1581,21 @@ function TranscriptView({
       const y = Number.parseFloat(parts[1]!);
       return Number.isFinite(y) ? y : 0;
     };
-    const rowOf = (id: string) =>
-      thread.current?.querySelector<HTMLElement>(`.acpmux-row[data-row-id="${cssEscape(id)}"]`) ?? undefined;
-    const rowTop = (row: HTMLElement | undefined, drawn: number) =>
-      row ? row.getBoundingClientRect().top - drawn : undefined;
+    const rowTop = (id: string, drawn: number) => {
+      const name = cssEscape(id);
+      const row = thread.current?.querySelector<HTMLElement>(`.acpmux-row[data-row-id="${name}"]`);
+      return row ? row.getBoundingClientRect().top - drawn : undefined;
+    };
     const before = chaseAnchor.current;
     // Read only for a move it chases; an at-once pass never uses it.
-    const drawnNow = before && !moveAtOnce ? drawnBy() : 0;
-    const now = before && !moveAtOnce ? rowTop(rowOf(before.id), drawnNow) : undefined;
-    // The row in view now, the next pass's anchor, read with `now` before the chase below writes the
-    // thread's translate: a row's top less the thread's translate is its layout top either side of that
-    // write, so reading it after cost the frame a forced style recalc and layout on every streamed
-    // commit (bench/orchestrator-16.bench.ts ORCH_LAYOUT=1: chaseFollow's second read, 132 forced passes
-    // in 15 s, 13 ms/s of style). A row the pin draws on its own (pinnedLiveLine.ts) is read after.
+    const now = before && !moveAtOnce ? rowTop(before.id, drawnBy()) : undefined;
+    // Followed again after reader input held it: go on home from where it is drawn.
+    resumeFollowMotion();
+    chase.fit(below);
+    // A turn's end folding moves rows itself (turnEndFold.ts): that motion is not a move to chase.
+    const turnEnding = thread.current?.hasAttribute(TURN_END_ATTR) === true;
+    if (before && now !== undefined && !moveAtOnce && !turnEnding)
+      chase.shift(thread.current, now - before.top, below, held, arrived, sent);
     const view = pinView.current;
     const first = visibleLayoutRange(
       placed,
@@ -1602,16 +1604,7 @@ function TranscriptView({
       0,
     ).first;
     const id = shown[Math.min(first, shown.length - 1)]?.id;
-    const anchorRow = id === undefined ? undefined : rowOf(id);
-    let top = anchorRow ? rowTop(anchorRow, before && !moveAtOnce ? drawnNow : drawnBy()) : undefined;
-    // Followed again after reader input held it: go on home from where it is drawn.
-    resumeFollowMotion();
-    chase.fit(below);
-    // A turn's end folding moves rows itself (turnEndFold.ts): that motion is not a move to chase.
-    const turnEnding = thread.current?.hasAttribute(TURN_END_ATTR) === true;
-    if (before && now !== undefined && !moveAtOnce && !turnEnding)
-      chase.shift(thread.current, now - before.top, below, held, arrived, sent);
-    if (anchorRow && pinMovesRow(thread.current, anchorRow)) top = rowTop(anchorRow, drawnBy());
+    const top = id === undefined ? undefined : rowTop(id, drawnBy());
     chaseAnchor.current = id !== undefined && top !== undefined ? { id, top } : undefined;
   };
   /// When the view last changed size: passes settling rows after it never glide.

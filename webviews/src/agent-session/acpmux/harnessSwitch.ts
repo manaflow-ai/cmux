@@ -5,7 +5,7 @@ import { agentName } from "./agents";
 import { harnessProfiles, type HarnessProfiles } from "./harnessProfiles";
 import { lastModel } from "./lastPick";
 import { harnessFamilyMenu } from "./harnessModes";
-import { heldOptionPick, isEffortOption } from "./heldOptions";
+import { heldOptionPick, isEffortOption, isFastModeOption } from "./heldOptions";
 import { isTrustRefusal } from "./trustRefusal";
 // Outside render: the store reads the pane language when building a string.
 import { translate as t } from "./i18n";
@@ -374,7 +374,13 @@ export class HarnessSwitch {
   switchTo(
     harness: string,
     folder?: string | null,
-    options: { deferred?: boolean; model?: string; options?: Readonly<Record<string, string>> } = {},
+    options: {
+      deferred?: boolean;
+      model?: string;
+      options?: Readonly<Record<string, string>>;
+      defaultMode?: string;
+      defaultOptions?: Readonly<Record<string, string>>;
+    } = {},
   ): Promise<string | undefined> {
     const previous = this.intent;
     const port = this.port;
@@ -413,8 +419,11 @@ export class HarnessSwitch {
       previous?.config.mode ?? (shownSession?.harness === leftHarness ? shownSession?.modeId : undefined);
     if (leftHarness && leftMode) this.modes.set(leftHarness, leftMode);
     // Only a switch back from another harness restores a mode: a new chat on the shown harness
-    // starts on acpmux's start mode (agent-pane-start-mode-chip).
+    // starts on acpmux's start mode (agent-pane-start-mode-chip), unless the caller carries over a
+    // remembered mode (`defaultMode`).
     const back = leftHarness === harness ? undefined : this.modes.get(harness);
+    const carriedMode = previous?.harness === harness ? previous.config.mode : undefined;
+    const startMode = back ?? carriedMode ?? options.defaultMode;
     const intent: Intent = {
       id: ++this.generation,
       harness,
@@ -427,13 +436,14 @@ export class HarnessSwitch {
         ...(previous?.harness === harness ? previous.config : { options: {} }),
         // A model row of this harness, or the caller's `lastOfferedModel`, sets the new chat's model.
         ...(model ? { model } : {}),
-        ...(back ? { mode: back } : {}),
+        ...(startMode ? { mode: startMode } : {}),
       },
       tickets: previous?.harness === harness ? previous.tickets : new Map(),
       done,
     };
-    // The restored mode takes its gesture ticket now, in the pick's handler.
-    if (back) intent.tickets.set("mode", this.takeTicket({ method: "session/set_mode", params: { modeId: back } }));
+    // The restored or carried mode takes its gesture ticket now, in the pick's handler.
+    if (startMode && !intent.tickets.has("mode"))
+      intent.tickets.set("mode", this.takeTicket({ method: "session/set_mode", params: { modeId: startMode } }));
     if (previous) this.retire(previous, false);
     this.modelPick = undefined;
     this.configPick = undefined;
@@ -441,6 +451,15 @@ export class HarnessSwitch {
     this.intent = intent;
     // Each held option takes its gesture ticket now, in the pick's handler.
     for (const [configId, value] of held) this.holdConfig(intent, configId, value);
+    // Remembered defaults fill in only option kinds not already explicitly held on this start.
+    const existingKeys = Object.keys(intent.config.options);
+    const hasOptionKind = (configId: string) =>
+      existingKeys.includes(configId) ||
+      (isEffortOption({ id: configId }) && existingKeys.some((id) => isEffortOption({ id }))) ||
+      (isFastModeOption({ id: configId }) && existingKeys.some((id) => isFastModeOption({ id })));
+    for (const [configId, value] of Object.entries(options.defaultOptions ?? {})) {
+      if (!hasOptionKind(configId)) this.holdConfig(intent, configId, value);
+    }
     if (shown && shownSession && !previous) {
       this.left = shownSession.empty ? { sessionId: shownSession.sessionId, harness: shownSession.harness } : undefined;
       port?.leave();
