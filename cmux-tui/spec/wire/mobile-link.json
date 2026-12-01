@@ -241,6 +241,7 @@
     "field:wg-init#relayedTls",
     "field:wg-init#ticketEarly",
     "field:wg-init#version",
+    "field:wg-relay#peerRelay",
     "field:wg-resp#endpoints",
     "field:wg-resp#lanes",
     "field:wg-resp#overlayIP",
@@ -384,6 +385,15 @@
       "param:pair-requests#fingerprint",
       "service:pair-requests"
     ],
+    "peer-relay-v1": [
+      "event:peer_relay",
+      "field:mac#peerRelay",
+      "field:mac.peerRelay#atMs",
+      "field:mac.peerRelay#deviceId",
+      "field:mac.peerRelay#url",
+      "field:mac.peerRelay#userId",
+      "field:peer_relay#url"
+    ],
     "phone-frames-v1": [
       "control:phone-frames/scrollback",
       "control:phone-frames/tui",
@@ -434,6 +444,16 @@
     ],
     "tab-snapshots-v1": [
       "service:tabs"
+    ],
+    "tailnet-v1": [
+      "control:worker-forward/tailnet-init",
+      "control:worker-forward/tailnet-resp",
+      "event:tailnet-init",
+      "event:tailnet-resp",
+      "field:tailnet-init#lanes",
+      "field:tailnet-init#token",
+      "field:tailnet-resp#endpoints",
+      "field:tailnet-resp#lanes"
     ],
     "terminal-full-screen-frames-v1": [
       "control:set-client-info.capabilities/terminal-full-screen-frames-v1"

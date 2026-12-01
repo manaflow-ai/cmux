@@ -36,6 +36,17 @@ class ReloadBuildNoColdWait(unittest.TestCase):
         self.assertIn('export CMUX_NEXT_ACPMUX_TARGET_DIR="$dir"', body)
         self.assertIn("CMUX_NEXT_ACPMUX_TARGET_DIR", (ROOT / "scripts/cmux-next/build-acpmux.sh").read_text())
 
+    def test_release_acpmux_takes_the_published_tree_binary_before_cargo(self) -> None:
+        # A fresh-cloned VM has no warm target dir: job 141712616271 (2026-11-30) compiled acpmux 54.8 min and
+        # was cut at 60. The tree's attested acpmux comes first; Cargo only on a miss.
+        body = step(self.text, "Build in-tree acpmux (macOS)")
+        fetch = body.index("pin-cmux-tui.sh fetch-acpmux")
+        self.assertIn('[[ "$ACPMUX_PROFILE" == release', body)
+        self.assertIn("env -u CMUX_TUI_TREE_KEY CMUX_TUI_TREE_WAIT_SECONDS=0 timeout 300", body)
+        self.assertIn('build-acpmux.sh --cached-only --output "$acpmux_bin"', body)
+        self.assertLess(fetch, body.index("./scripts/install-rust-ci.sh"))
+        self.assertLess(fetch, body.index('scripts/cmux-next/build-acpmux.sh --output "$acpmux_bin"'))
+
     def test_older_tree_fallback_is_the_tree_the_app_bundles(self) -> None:
         body = step(self.text, "Install and validate matching published cmux-tui client (macOS)")
         self.assertIn("older-tree-for-tip.sh", body)

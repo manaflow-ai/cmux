@@ -198,6 +198,6 @@ pub fn settle(home: &Path, to: &str, rows: &[Row]) -> Option<Value> {
     Some(last)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "update_turns_tests.rs"]
 mod update_turns_tests;

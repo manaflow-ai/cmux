@@ -97,8 +97,8 @@ jobs:
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          app-id: ${{ vars.CMUX_BOT_APP_ID || vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-administration: read
 
       - name: Pick the dedicated mini while it can take the job, else an Xcode 27 fleet Mac
@@ -196,6 +196,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          # macOS has no coreutils timeout (run 46372386099 on glaeda-5: "timeout:
+          # command not found", so every fetch failed at once); perl's alarm bounds it.
+          command -v timeout >/dev/null || timeout() { perl -e 'alarm shift; exec @ARGV or die "exec $ARGV[0]: $!\n"' "$@"; }
           mirror="${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"
           if [[ -L "$mirror" || -L "$mirror/objects" || ! -d "$mirror/objects" ||
                 ! -f "$mirror/HEAD" || ! -f "$mirror/glaeda-verified" ||
@@ -273,6 +276,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          # macOS has no coreutils timeout (run 46372386099 on glaeda-5: "timeout:
+          # command not found", so every fetch failed at once); perl's alarm bounds it.
+          command -v timeout >/dev/null || timeout() { perl -e 'alarm shift; exec @ARGV or die "exec $ARGV[0]: $!\n"' "$@"; }
           src="$GITHUB_WORKSPACE/${{ steps.source.outputs.remote }}"
           cd "$src"
           git init -q .
@@ -362,8 +368,8 @@ jobs:
         timeout-minutes: 40
         env:
           CMUX_INTERNAL_SPARSE_ARCHIVE: '1'
-          # Xcode's compilation cache (testflight-build.sh): the fleet CAS on a fleet Mac. IOS_INTERNAL_COMPILATION_CACHE=0 turns it off.
-          CMUX_MOBILE_COMPILATION_CACHE: ${{ (vars.IOS_INTERNAL_COMPILATION_CACHE || '0') == '0' && '0' || '1' }}
+          # Xcode's compilation cache (testflight-build.sh): the fleet CAS on a fleet Mac. On unless repo variable IOS_INTERNAL_COMPILATION_CACHE=0 (unset reads '1'; a bare unset var compares equal to '0').
+          CMUX_MOBILE_COMPILATION_CACHE: ${{ (vars.IOS_INTERNAL_COMPILATION_CACHE || '1') == '0' && '0' || '1' }}
           MARKETING: ${{ steps.stamp.outputs.marketing }}
           BUILD_NUMBER: ${{ steps.stamp.outputs.build_number }}
         run: |
@@ -371,10 +377,12 @@ jobs:
           root="$HOME/cmux-mobile-builds"
           [ "$HOSTED_FALLBACK" != true ] || root="$RUNNER_TEMP/cmux-mobile-builds"
           export CMUX_MOBILE_BUILDS_ROOT="$root"
-          # Hosted fallback jobs use a disposable build root. Keep Swift package clones under the
-          # runner's home so repeated INTERNAL archives do not fetch the same pins from GitHub.
+          # Hosted fallback jobs use a disposable build root. Keep Swift package clones and the local
+          # compilation cache under the runner's home so repeated INTERNAL archives do not fetch the same
+          # pins from GitHub or recompile cold: a CAS under $RUNNER_TEMP is wiped after every job.
           if [ "$HOSTED_FALLBACK" = true ]; then
             export CMUX_MOBILE_SPM_CACHE="$HOME/Library/Caches/cmux-mobile-internal/spm"
+            export CMUX_MOBILE_COMPILATION_CACHE_DIR="$HOME/Library/Caches/cmux-mobile-internal/compilation-cache"
           fi
           cmux-next-ios/scripts/testflight-build.sh --ref "$SHA" --unsigned --no-asc \
             --marketing-version "$MARKETING" --build-number "$BUILD_NUMBER"
@@ -818,6 +826,7 @@ jobs:
       ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
       ASC_API_KEY_P8_BASE64: ${{ secrets.ASC_API_KEY_P8_BASE64 }}
       GLAEDA_ROUTE_APP_KEY: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+      CMUX_BOT_APP_KEY: ${{ secrets.CMUX_BOT_APP_KEY }}
 
   # The receipt ios-internal-submit.yml refuses to submit without: written only
   # when the gate judged this run's commit and IPA with no blocker.
