@@ -43,7 +43,7 @@ struct NotificationsPanelLedgerTests {
 
     /// Random inserts, removals and changes anywhere, checked against a rebuild after each.
     @Test(arguments: [1, 2, 3]) func everyEditMatchesARebuild(seed: UInt64) {
-        var random = SeededRandom(seed)
+        var random = LedgerSeededRandom(seed)
         var rows = (0..<40).map { Self.row($0, age: Double($0 * 10), unread: $0.isMultiple(of: 3)) }
         var heights = rows.map { _ in CGFloat(Int.random(in: 18...60, using: &random)) }
         var ledger = NotificationsPanelLedger()
@@ -78,7 +78,7 @@ struct NotificationsPanelLedgerTests {
 }
 
 /// A repeatable generator (SplitMix64), so a failure names its seed.
-private struct SeededRandom: RandomNumberGenerator {
+private struct LedgerSeededRandom: RandomNumberGenerator {
     private var state: UInt64
     init(_ seed: UInt64) { state = seed }
     mutating func next() -> UInt64 {
