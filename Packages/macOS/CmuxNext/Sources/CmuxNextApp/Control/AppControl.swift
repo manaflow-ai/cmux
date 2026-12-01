@@ -141,8 +141,8 @@ final class AppControl {
             // `browser.import_offer`: where the Chrome import card stands, read-only (a NIGHTLY read-back; BrowserImportOfferReadout).
             .mainActor("browser.import_offer") { [weak services] _ in .value(services?.onboarding.browserImportOffer.readout() ?? .null) },
             .mainActor("themes.reloads") { [weak services] _ in .value(.object(["reload": services?.settings?.reloadTimeline.report ?? .array([])])) }, // ThemeReloadTimeline, read-only, NIGHTLY too (debug.themes is DEV only)
-            // `apps.views`: each open extension view and the words it shows now (read-only).
-            .mainActor("apps.views") { [weak services] call in .value(services?.apps.client.viewsReport(app: call.params["app"]?.stringValue) ?? .null) },
+            .mainActor("docks.state") { [weak services] _ in .value(services.map { DebugDockColumns.handle([:], services: $0) } ?? .null) }, // debug.dock's report, read-only, NIGHTLY too (debug.dock is DEV only; feature-flows dock-in-app)
+            .mainActor("apps.views") { [weak services] call in .value(services?.apps.client.viewsReport(app: call.params["app"]?.stringValue) ?? .null) }, // each open extension view and the words it shows now (read-only)
             // Ghostty config keys and keybind actions cmux does not apply (R92).
             GhosttyDiagnosticsControl().method,
             // `cmux app chat perf`: a chat page's frames and record-to-paint times, read-only; finds the page, never shows it.
