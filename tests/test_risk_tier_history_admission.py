@@ -35,7 +35,7 @@ class HistoryAdmission(unittest.TestCase):
         self.assertIn('git -C "$history" fetch', history["run"])
         self.assertIn('echo "BASE_HISTORY=$history"', history["run"])
 
-    def test_the_risk_gate_and_all_its_reads_still_run_on_every_event(self):
+    def test_the_risk_gate_and_all_its_reads_run_at_land(self):
         # A skipped JOB named risk evidence can be mistaken for a passed required
         # check (#38003). The one job-level if skips only a label event that cannot
         # change the verdict (any label but risk:human-ok or risk:waived, including
@@ -46,7 +46,13 @@ class HistoryAdmission(unittest.TestCase):
         # every edit but a title-only one (risk_tier.py never reads the title) or a review bot's summary edit.
         label = ("((github.event.action == 'labeled' || github.event.action == 'unlabeled') && "
                  "github.event.label.name != 'risk:human-ok' && github.event.label.name != 'risk:waived' && "
-                 "(github.event.label.name != 'freeze-ok' || vars.MERGE_FREEZE_OWN_RUNNER == '1'))")
+                 "(github.event.label.name != 'freeze-ok' || vars.MERGE_FREEZE_OWN_RUNNER == '1') && "
+                 "!(github.event.action == 'labeled' && github.event.label.name == 'ready-to-land' && "
+                 "(vars.RISK_EVIDENCE_AT_LAND || '1') != '0'))")
+        # At land only (Leo, 2026-11-30: "dude stop having the risk evidence gate"): before `ready-to-land` the run
+        # skips under its own name and group; vars.RISK_EVIDENCE_AT_LAND=0 grades every event.
+        land = ("((vars.RISK_EVIDENCE_AT_LAND || '1') != '0' && "
+                "!contains(github.event.pull_request.labels.*.name, 'ready-to-land'))")
         title = "(github.event.action == 'edited' && !github.event.changes.body && !github.event.changes.base)"
         # A review bot's own summary edit of the description (cubic-dev-ai, blacksmith-sh) never touches a line
         # risk_tier.py reads: it skips the same way, under its own name and group.
@@ -57,12 +63,13 @@ class HistoryAdmission(unittest.TestCase):
         agent = ("(!startsWith(github.event_name, 'pull_request') || (github.event.pull_request.user.type == 'Bot' || "
                  "endsWith(github.event.pull_request.user.login, '[bot]') || github.event.pull_request.user.login == "
                  "'teamleaderleo' || startsWith(github.event.pull_request.head.ref, 'lane/')))")
-        self.assertEqual(self.job["if"], "${{ " + agent + " && (!(" + label + " || " + title + " || " + bot + ")) }}")
+        self.assertEqual(self.job["if"], "${{ " + agent + " && (!(" + label + " || " + title + " || " + bot + " || " + land + ")) }}")
         self.assertEqual(self.job["name"],
                          "${{ " + label + " && 'risk evidence label (ignored)' || " + title
                          + " && 'risk evidence title edit (ignored)' || " + bot
-                         + " && 'risk evidence review bot edit (ignored)' || 'risk evidence' }}")
-        self.assertIn("(" + label + " || " + title + " || " + bot + ") && format('-ignored-{0}', github.run_id)",
+                         + " && 'risk evidence review bot edit (ignored)' || " + land
+                         + " && 'risk evidence before land (skipped)' || 'risk evidence' }}")
+        self.assertIn("(" + label + " || " + title + " || " + bot + " || " + land + ") && format('-ignored-{0}', github.run_id)",
                       self.job["concurrency"]["group"])
         for name in ("Checkout the classifier at the tip of the pull request's base branch",
                      "Grade the pull request", "Set the risk label",
