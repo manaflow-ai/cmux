@@ -327,7 +327,7 @@ fn the_default_machine_trims_its_name() {
 fn a_plain_create_sends_its_size_and_name() {
     let params =
         create_params(&CreateInput { name: Some(" box ".into()), ..CreateInput::default() });
-    assert_eq!(params.op, "cloud.machine.place");
+    assert_eq!(params.op, "cloud.machine.create");
     assert_eq!(
         params.args,
         json!({ "name": "box", "size": { "cpu": 2, "memory_mb": 4096, "disk_mb": 20480 } })
