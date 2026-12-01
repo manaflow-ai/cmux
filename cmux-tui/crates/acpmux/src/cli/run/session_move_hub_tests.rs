@@ -273,3 +273,72 @@ fn a_hub_move_reports_the_changes_it_carried() {
     let clean = Row::new("s-2", "machine-b", false);
     assert!(serde_json::to_value(&clean).unwrap().get("carried").is_none());
 }
+
+/// A daemon that answers each method with `answer(method)` (a result, or an error object under
+/// `"error"`), and notes every method it was asked.
+fn answering_daemon(
+    socket: &Path,
+    answer: fn(&str) -> Value,
+) -> (tokio::task::JoinHandle<()>, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
+    let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let noted = asked.clone();
+    let listener = tokio::net::UnixListener::bind(socket).unwrap();
+    let task = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let (read, mut write) = stream.into_split();
+        let mut lines = BufReader::new(read).lines();
+        while let Ok(Some(line)) = lines.next_line().await {
+            let msg: Value = serde_json::from_str(&line).unwrap();
+            let Some(id) = msg.get("id").cloned() else { continue };
+            let m = msg["method"].as_str().unwrap_or_default().to_owned();
+            let reply = if m == "initialize" {
+                json!({"jsonrpc": "2.0", "id": id, "result": {"protocolVersion": 1}})
+            } else {
+                noted.lock().unwrap().push(m.clone());
+                let a = answer(&m);
+                match a.get("error") {
+                    Some(e) => json!({"jsonrpc": "2.0", "id": id, "error": e}),
+                    None => json!({"jsonrpc": "2.0", "id": id, "result": a}),
+                }
+            };
+            write.write_all(format!("{reply}\n").as_bytes()).await.unwrap();
+        }
+    });
+    (task, asked)
+}
+
+/// The 2026-12-01 00:48Z offload probe: `precopy` took 1296 ms and 1950 ms of a 21 KB move. Its
+/// first step was a whole `_acpmux/status` (host pressure over every live chat, each reading in
+/// a 1 s budget) only to read a capability. The stage ask is the one request now, its steps
+/// carried to the receipt; a daemon that cannot stage refuses it and the move goes whole.
+#[tokio::test]
+async fn a_hub_precopy_asks_only_the_stage_and_keeps_its_steps() {
+    let dir = tempfile::tempdir().unwrap();
+    let sock = dir.path().join("d.sock");
+    let (task, asked) = answering_daemon(&sock, |m| match m {
+        "_acpmux/transfer_hub" => json!({"prepareId": "pre-1", "afterSeq": 41, "stageId": "st-1",
+                                         "steps": {"prepare": 3, "control": 210, "totalMs": 213,
+                                                   "target": {"dial": 90, "pages": 40}}}),
+        _ => json!({"error": {"code": -32601, "message": "not asked for"}}),
+    });
+    let src = Client::connect(&sock).await.unwrap();
+    let (staged, steps) = precopy(&src, "c1", "d-b").await;
+    let staged = staged.expect("staged");
+    assert_eq!((staged.prepare_id.as_str(), staged.after_seq), ("pre-1", 41));
+    assert_eq!(staged.stage_id, "st-1");
+    assert_eq!(steps.unwrap()["target"]["dial"], json!(90));
+    assert_eq!(*asked.lock().unwrap(), vec!["_acpmux/transfer_hub".to_owned()], "no status read");
+    task.abort();
+
+    // A source daemon too old to stage refuses the ask: no stage, a whole move.
+    let sock = dir.path().join("old.sock");
+    let (task, _) = answering_daemon(
+        &sock,
+        |_| json!({"error": {"code": -32602, "message": "transfer: bad path \"\""}}),
+    );
+    let src = Client::connect(&sock).await.unwrap();
+    let (staged, steps) = precopy(&src, "c1", "d-b").await;
+    assert!(staged.is_none() && steps.is_none());
+    task.abort();
+}
