@@ -253,7 +253,7 @@ import { droppedPaths } from "./composer/intakeFiles";
 import { pushedDropPaths, uploadDropped } from "./composer/dropPush";
 import { useToolCards } from "./toolCards/toolCardStore";
 import {
-  COMPUTER_USE_PREVIEW_RESERVE,
+  useComputerUsePreviewReserve,
   useComputerUsePreview,
   computerUsePreviewDocked,
   useComputerUsePreviewControls,
@@ -652,7 +652,6 @@ import { type ChatAccounts, ChatAccountsContext, readChatAccounts } from "./chat
 import { localAccountSignIn, loginFor } from "./localAccountSignIn";
 import { ForkPendingLine } from "./ForkPendingLine";
 import { HostError, HostLineSlot, HostRecoveringLine, HostUnavailableLine } from "./HostError";
-import { usePublishHostRecovery } from "./composerStatusStore";
 import { hostLineText, peerLinkFailure } from "./hostLine";
 import {
   AcpmuxRestartGate,
@@ -10290,7 +10289,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // terms: Session Info's push pins the column. The transcript keeps it only in a wide enough chat.
   const chatMinimapOn = useChatMinimap();
   const chatMinimapBeside = chatMinimapOn && !quick && !inspectorOpen && !(sessionInfo.shown && sessionInfoPushes);
-  const columnEndReserve = previewBeside ? COMPUTER_USE_PREVIEW_RESERVE : 0;
+  const previewReserve = useComputerUsePreviewReserve();
+  const columnEndReserve = previewBeside ? previewReserve : 0;
   // What the chat waits on the person for: the running turn's line says it, never "Thinking".
   const waiting = chatWaitsOn({
     trust: trustAsk.ask,
@@ -11450,12 +11450,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         }
       />
     </Notice>
-  );
-  // Once mounted, the composer's status dot shows the quiet recovery below (composerStatusStore.ts).
-  usePublishHostRecovery(
-    restartingAcpmux
-      ? undefined
-      : { linkDown: linkDown && !cloudAsleep, restoring: hostRestoring, failureShown: hostErrorSaid },
   );
   // While the pane restores its chat itself, one quiet line says "Restoring sessions…" (host says acpmux restores) or "Reconnecting…" (link really down, `linkDown`). A Restart acpmux in flight keeps its own line.
   // Drawn out of flow in an always-present slot (HostLineSlot), so no state moves a row.
