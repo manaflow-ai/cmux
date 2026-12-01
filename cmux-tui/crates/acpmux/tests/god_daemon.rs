@@ -2218,6 +2218,8 @@ fn paired_rounds(
     let (mut sized, mut low) = (Rounds::default(), Rounds::default());
     for round in 0..rounds {
         let floor_asks = floor_params(floor, round);
+        // The order alternates so neither daemon always answers first; the blocks differ in it.
+        #[allow(clippy::if_same_then_else)]
         let ok = if round % 2 == 0 {
             low.take(&mut floor.rpc, method, round, &floor.prepared, floor_asks)
                 && sized.take(rpc, method, round, prepared, params(round))
@@ -2621,7 +2623,7 @@ fn size_run(label: &str, bytes: u64) -> Value {
     };
     let (forward_us, _, forward_error) = paired_rounds(
         &mut rpc,
-        floor.as_deref_mut(),
+        floor,
         "_acpmux/events",
         rounds,
         &prepared,
