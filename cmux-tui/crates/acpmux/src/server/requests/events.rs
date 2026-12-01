@@ -32,6 +32,22 @@ pub(super) fn handle(
             "sinceSeen cannot be combined with afterSeq, beforeSeq, promptIndex, or turnOpener",
         ));
     }
+    // A window of the newest turns (`turns`), and the window before one (`cursor`).
+    let turns = params.get("turns").and_then(Value::as_u64);
+    let cursor = match params.get("cursor") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(window_cursor(v)?),
+    };
+    if cursor.is_some() && turns.is_none() {
+        return Err(RpcError::invalid_params("cursor needs turns"));
+    }
+    if turns.is_some()
+        && (since_seen || explicit_after.is_some() || before.is_some() || prompt_index)
+    {
+        return Err(RpcError::invalid_params(
+            "turns cannot be combined with sinceSeen, afterSeq, beforeSeq, or promptIndex",
+        ));
+    }
     let mut after = explicit_after.unwrap_or(0);
     let limit = params.get("limit").and_then(Value::as_u64).unwrap_or(5000) as usize;
     let max_bytes = Some(crate::hub::page_bytes(params));
@@ -125,6 +141,38 @@ pub(super) fn handle(
         }
         return Ok(reply);
     }
+    if let Some(turns) = turns {
+        let turns = usize::try_from(turns).unwrap_or(usize::MAX);
+        let window = hub
+            .turn_window(&s.id, cursor, turns, limit, max_bytes, &filter)
+            .map_err(|e| RpcError::internal(e.to_string()))?;
+        let page = window.page;
+        // A window from the log's end holds to it; an older one to its own newest record.
+        let through = if cursor.is_none() { last } else { newest_seq(&page.events) };
+        let opener = if turn_opener { turn_opener::turn_opener(hub, &s.id, &page) } else { None };
+        hub.lane_report_events_read(caller, &s.id, &page.events);
+        let keep = kept.filter(|(_, stamp)| {
+            page_replies::keepable(&page.events)
+                && s.read_meta(|m| m.last_seq) == last
+                && hub.page_log_stamp(&s.id) == Some(*stamp)
+        });
+        let mut reply = json!({
+            "events": values(&s.id, page.events),
+            "hasMore": page.has_more,
+            "lastSeq": last,
+            "pageThrough": through,
+            "createdAt": created,
+            "turns": window.turns,
+            "cursor": window.before.map(window_cursor_text),
+        });
+        if turn_opener && let Some(object) = reply.as_object_mut() {
+            object.insert("turnOpener".to_owned(), json!(opener));
+        }
+        if let Some((key, stamp)) = keep {
+            hub.page_replies.put(&s.id, key, last, stamp, reply.clone());
+        }
+        return Ok(reply);
+    }
     // beforeSeq pages backwards: the newest `limit` records before it.
     let read_started = std::time::Instant::now();
     let page = hub
@@ -181,6 +229,20 @@ pub(super) fn handle(
         hub.page_replies.put(&s.id, key, last, stamp, reply.clone());
     }
     Ok(reply)
+}
+
+/// A window's `cursor` as the reply carries it: opaque to a client, which only sends it back.
+pub(super) fn window_cursor_text(before: u64) -> String {
+    format!("w1.{before}")
+}
+
+/// The seq a window `cursor` names: the next window holds the turns before it.
+pub(super) fn window_cursor(v: &Value) -> Result<u64, RpcError> {
+    v.as_str()
+        .and_then(|s| s.strip_prefix("w1."))
+        .and_then(|s| s.parse::<u64>().ok())
+        .filter(|seq| *seq > 0)
+        .ok_or_else(|| RpcError::invalid_params("cursor is not one a window reply gave"))
 }
 
 /// `toolOutputMaxBytes`: the most bytes a tool call record goes whole with (none: every one).
