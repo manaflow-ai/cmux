@@ -336,7 +336,10 @@ async function launchChrome(): Promise<{
   const chrome = Bun.which("google-chrome") || Bun.which("google-chrome-stable");
   const shell = chrome ? undefined : headlessShell();
   const exe = chrome || shell;
-  if (!exe) throw new Error("sim-ladder: no Chrome (install google-chrome or the headless shell: scripts/ci/ensure-system-chrome.sh)");
+  if (!exe)
+    throw new Error(
+      "sim-ladder: no Chrome (install google-chrome or the headless shell: scripts/ci/ensure-system-chrome.sh)",
+    );
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), "sim-ladder-"));
   // Chrome dies with this process. An abort (SIGABRT, OOM kill, `timeout -s KILL`) skips close() below; a tabs 50/200/500
   // run aborted at x200 left 348 Chrome processes holding 26 GB and the session's pids cap, so later forks failed.
