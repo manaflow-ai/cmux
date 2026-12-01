@@ -470,7 +470,7 @@ def row_web_pane(ctx: Ctx) -> dict:
     # `install_customize` waits for the daemon's `apps-list`; the Mac app's own record lists again only after its
     # `apps-changed` event (AppsClient.refresh, async). Opened at once, it resolved the previous row's manifest
     # (sidebar_list, no pane) and refused "This app has no page to open." (step 8d7d2eff62ae31fdcab55305,
-    # cmux22, 2026-12-01). Ask again until the app's mirror holds this version; a page that never opens still fails.
+    # 2026-12-01). Ask again until the app's mirror holds this version; a page that never opens still fails.
     tries = []
 
     def open_once():
