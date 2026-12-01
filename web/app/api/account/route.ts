@@ -1,6 +1,5 @@
 import { and, asc, eq, inArray, isNotNull, isNull, lt, not, or, sql } from "drizzle-orm";
 import { deleteStackSessionRevocationsForUser } from "../../../services/platform/stackSessionRevocationStore";
-import * as Effect from "effect/Effect";
 
 import { getStackServerApp, isStackConfigured } from "../../lib/stack";
 import { cloudDb } from "../../../db/client";
@@ -8,7 +7,13 @@ import {
   accountDeletionTombstones,
   accountMutationLeases,
   billingEmailClaims,
+  cloudOrganizations,
   cloudVmBaseEvents,
+  cloudVmDomains,
+  cloudVmPublicationApiKeys,
+  cloudVmPublicationAuthCodes,
+  cloudVmPublicationSessions,
+  cloudVmPublications,
   cloudVmBaseGenerations,
   cloudVmBases,
   cloudRuntimes,
@@ -16,7 +21,6 @@ import {
   cloudVmLeases,
   cloudVmNotificationDeliveries,
   cloudVmNotificationEvents,
-  cloudVmObservedDestroyCleanups,
   cloudVmSessions,
   cloudVmUsageEvents,
   cloudVms,
@@ -67,41 +71,12 @@ import {
   withModelPoolAuthorizationDeadline,
 } from "../../../services/platform/auth";
 import {
-  VmAccountDeletionIdentityRevocationError,
-  isVmAccountDeletionIdentityRevocationError,
-  isVmProviderOperationError,
-  vmWorkflowErrorCause,
-} from "../../../services/vms/errors";
-import {
   invalidateCoderouterHandoffAuthority,
 } from "../../../services/coderouter/repository";
-import type { ProviderCredential, ProviderId } from "../../../services/vms/drivers";
-import { gcpCredentialFromRequest } from "../../../services/vms/routeInput";
 import { jsonResponse } from "../../../services/platform/routeHelpers";
-import {
-  publishVmOps,
-  publishVmRowsById,
-  vmSyncTeamId,
-  type VmSyncOp,
-} from "../../../services/vms/presencePublisher";
 import { authorizeCronRequest } from "../../../services/cronAuth";
 import { reportError } from "../../../services/observability/report";
 import { createHostedModelPoolClient } from "../../../services/modelPool/hostedClient";
-import { OBSERVED_DESTROY_CLEANUP_METADATA_KEY, type CloudVmRow } from "../../../services/vms/repository";
-import {
-  destroyVm,
-  drainProviderCreateCleanups,
-  listUserVms,
-  deletePrivateNetworkingForAccountDeletion,
-  revokeUserIdentityLeasesForAccountDeletion,
-  runVmWorkflow,
-  type VmModelPlaneRevoker,
-} from "../../../services/vms/workflows";
-import {
-  deleteVmPublicationRowsForAccountDeletion,
-  deleteVmPublicationsForAccountDeletion,
-} from "../../../services/vm-publications/accountDeletion";
-import { vmModelPlaneRevoker } from "../../../services/vms/modelPlaneGateway";
 
 
 const VAULT_OBJECT_DELETE_BATCH_SIZE = 100;
@@ -190,7 +165,6 @@ type AccountDeletionStage =
   | "stack_metadata"
   | "billing"
   | "testflight"
-  | "identity_publications_vms"
   | "networking_vault"
   | "hosted_subrouter"
   | "cmux_rows"
@@ -215,12 +189,6 @@ type AccountDeletionContext = {
   readonly accessToken: string;
   readonly userId: string;
   readonly originalStackMetadata: DeletableStackUser["clientReadOnlyMetadata"];
-  /**
-   * A fresh copy of the user's short-lived GCP credential from the deletion
-   * request, one per provider workflow (each wipes its own). Absent on cron
-   * resumes, so GCP machines and retained GCP creates fail closed there.
-   */
-  readonly gcpCredential?: () => ProviderCredential | undefined;
 };
 
 export async function DELETE(request: Request): Promise<Response> {
@@ -246,7 +214,6 @@ export async function DELETE(request: Request): Promise<Response> {
     accessToken,
     userId: stackUser.id,
     originalStackMetadata: stackUser.clientReadOnlyMetadata,
-    gcpCredential: () => gcpCredentialFromRequest(request),
   };
   const progress = initialAccountDeletionProgress();
   try {
@@ -582,8 +549,6 @@ async function deleteAccount(
       },
     },
   );
-  progress.stage = "identity_publications_vms";
-  await deleteAccountIdentityLeasesPublicationsAndVms(userId, accountScope.teamIds, progress, context.gcpCredential);
   progress.stage = "networking_vault";
   await deleteAccountNetworkingAndVault(userId, progress);
   if (hostedModelPoolDeletionRequired) {
@@ -634,75 +599,10 @@ async function accountDeletionResponseForSettledTombstone(
   return jsonResponse({ ok: true, destroyedVms: 0 }, 200);
 }
 
-async function deleteAccountIdentityLeasesPublicationsAndVms(
-  userId: string,
-  teamIds: readonly string[],
-  progress: AccountDeletionProgress,
-  gcpCredential?: () => ProviderCredential | undefined,
-): Promise<void> {
-  await refreshAccountDeletionTombstoneLease(userId);
-  try {
-    const revokedIdentityLeases = await revokeAccountDeletionIdentityLeases(userId, {
-      afterBatch: async () => {
-        await refreshAccountDeletionTombstoneLease(userId);
-      },
-    });
-    if (revokedIdentityLeases > 0) progress.destructiveCleanupStarted = true;
-  } catch (error) {
-    if (isVmAccountDeletionIdentityRevocationError(error)) progress.destructiveCleanupStarted = true;
-    throw error;
-  }
-  await refreshAccountDeletionTombstoneLease(userId);
-  try {
-    const publications = await deleteVmPublicationsForAccountDeletion({
-      ownerUserId: userId,
-      beforePublicationTeardown: () => {
-        progress.destructiveCleanupStarted = true;
-      },
-      afterPublicationTeardown: async () => {
-        await refreshAccountDeletionTombstoneLease(userId);
-      },
-    });
-    if (publications.publications > 0 || publications.providerRules > 0) {
-      progress.destructiveCleanupStarted = true;
-    }
-  } catch (error) {
-    logAccountDeleteError("account.delete.vm_publication_cleanup_failed", error);
-    throw error;
-  }
-  await refreshAccountDeletionTombstoneLease(userId);
-  try {
-    progress.destroyedVms = await destroyPersonalCloudVms(userId, teamIds, {
-      gcpCredential,
-      afterVmDestroy: async () => {
-        await refreshAccountDeletionTombstoneLease(userId);
-      },
-    });
-    if (progress.destroyedVms > 0) progress.destructiveCleanupStarted = true;
-  } catch (error) {
-    if (error instanceof AccountDeletionDestructiveCleanupError) {
-      progress.destroyedVms = error.destroyedVms;
-      progress.destructiveCleanupStarted =
-        progress.destructiveCleanupStarted || error.destructiveCleanupStarted;
-    }
-    throw error;
-  }
-}
-
 async function deleteAccountNetworkingAndVault(
   userId: string,
   progress: AccountDeletionProgress,
 ): Promise<void> {
-  // After the machines: the provider refuses to delete a network that
-  // still has attached VMs, so this must follow destroyPersonalCloudVms.
-  // Tunnel deletion revokes every enrolled computer's WireGuard access.
-  try {
-    const networking = await runVmWorkflow(deletePrivateNetworkingForAccountDeletion(userId));
-    if (networking.tunnels > 0 || networking.networks > 0) progress.destructiveCleanupStarted = true;
-  } catch (error) {
-    logAccountDeleteError("account.delete.private_network_cleanup_failed", error);
-    throw error;
-  }
   await refreshAccountDeletionTombstoneLease(userId);
   await deleteVaultRowsAndObjectsForAccount(userId, {
     beforeObjectDeletion: () => {
@@ -1188,146 +1088,11 @@ async function refreshAccountDeletionTombstoneLease(userId: string): Promise<voi
     ));
 }
 
-class AccountDeletionDestructiveCleanupError extends Error {
-  constructor(
-    message: string,
-    readonly destroyedVms: number,
-    readonly destructiveCleanupStarted: boolean,
-  ) {
-    super(message);
-    this.name = "AccountDeletionDestructiveCleanupError";
-  }
-}
-
 class AccountDeletionPhonePushDeliveryInProgressError extends Error {
   constructor(readonly retryAfterSeconds: number) {
     super("phone push delivery is in progress");
     this.name = "AccountDeletionPhonePushDeliveryInProgressError";
   }
-}
-
-async function revokeAccountDeletionIdentityLeases(
-  userId: string,
-  options: { readonly afterBatch?: () => Promise<void> } = {},
-): Promise<number> {
-  return await runVmWorkflow(
-    revokeUserIdentityLeasesForAccountDeletion(userId, {
-      afterBatch: () =>
-        Effect.tryPromise({
-          try: async () => {
-            await options.afterBatch?.();
-          },
-          catch: (cause) => new VmAccountDeletionIdentityRevocationError({ cause }),
-        }),
-    }),
-  );
-}
-
-async function destroyPersonalCloudVms(
-  userId: string,
-  accountTeamIds: readonly string[],
-  options: {
-    readonly afterVmDestroy?: () => Promise<void>;
-    readonly gcpCredential?: () => ProviderCredential | undefined;
-  } = {},
-): Promise<number> {
-  // A retained GCP create names an instance only the user's own credential
-  // can delete; the account stays undeletable until that delete is confirmed.
-  const drainCredential = options.gcpCredential?.();
-  if (drainCredential) {
-    await runVmWorkflow(drainProviderCreateCleanups({ userId, providerCredential: drainCredential }));
-  }
-  const vms = await listAccountDeletionCloudVms(userId, accountTeamIds);
-  const failures: unknown[] = [];
-  let destroyedVms = 0;
-  let destructiveCleanupStarted = false;
-  for (const vm of vms) {
-    try {
-      const destroyInput: {
-        userId: string;
-        billingTeamId?: string | null;
-        teamIds: readonly string[];
-        providerVmId: string;
-        provider: ProviderId;
-        afterProviderDestroy: () => void;
-        modelPlane: VmModelPlaneRevoker;
-        source: "account_deletion";
-        providerCredential?: ProviderCredential;
-      } = {
-        userId,
-        teamIds: accountTeamIds,
-        providerVmId: vm.providerVmId,
-        provider: vm.provider,
-        afterProviderDestroy: () => {
-          destructiveCleanupStarted = true;
-        },
-        modelPlane: vmModelPlaneRevoker(),
-        source: "account_deletion",
-      };
-      if (vm.billingTeamId) destroyInput.billingTeamId = vm.billingTeamId;
-      if (vm.provider === "gcp") destroyInput.providerCredential = options.gcpCredential?.();
-      const destroyProgram = destroyVm(destroyInput);
-      await runVmWorkflow(destroyProgram);
-      destructiveCleanupStarted = true;
-      destroyedVms += 1;
-      await options.afterVmDestroy?.();
-    } catch (error) {
-      if (didVmDestroyReachProvider(error)) destructiveCleanupStarted = true;
-      failures.push(error);
-      logAccountDeleteError("account.delete.vm_destroy_failed", error);
-    }
-  }
-  if (failures.length > 0) {
-    throw new AccountDeletionDestructiveCleanupError(
-      `Failed to destroy ${failures.length} personal cloud VM${failures.length === 1 ? "" : "s"}`,
-      destroyedVms,
-      destructiveCleanupStarted,
-    );
-  }
-  return destroyedVms;
-}
-
-function didVmDestroyReachProvider(error: unknown): boolean {
-  const workflowError = vmWorkflowErrorCause(error) ?? error;
-  return isVmProviderOperationError(workflowError) && workflowError.operation === "destroy";
-}
-
-async function listAccountDeletionCloudVms(
-  userId: string,
-  accountTeamIds: readonly string[],
-): Promise<Array<{ readonly providerVmId: string; readonly provider: ProviderId; readonly billingTeamId?: string | null }>> {
-  type ListedVm = { readonly providerVmId?: string | null; readonly provider: ProviderId };
-  const vms = new Map<
-    string,
-    { readonly providerVmId: string; readonly provider: ProviderId; readonly billingTeamId?: string | null }
-  >();
-  const legacyScopedVms: readonly ListedVm[] = await runVmWorkflow(listUserVms(userId));
-  for (const vm of legacyScopedVms) {
-    const providerVmId = vm.providerVmId;
-    if (!providerVmId) continue;
-    vms.set(accountDeletionVmKey({ provider: vm.provider, providerVmId }), {
-      providerVmId,
-      provider: vm.provider,
-    });
-  }
-  for (const teamId of accountTeamIds) {
-    if (teamId === userId) continue;
-    const teamScopedVms: readonly ListedVm[] = await runVmWorkflow(listUserVms(userId, teamId));
-    for (const vm of teamScopedVms) {
-      const providerVmId = vm.providerVmId;
-      if (!providerVmId) continue;
-      vms.set(accountDeletionVmKey({ provider: vm.provider, providerVmId }), {
-        providerVmId,
-        provider: vm.provider,
-        billingTeamId: teamId,
-      });
-    }
-  }
-  return [...vms.values()];
-}
-
-function accountDeletionVmKey(vm: { readonly provider: ProviderId; readonly providerVmId: string }): string {
-  return `${vm.provider}:${vm.providerVmId}`;
 }
 
 async function deleteVaultRowsAndObjectsForAccount(
@@ -1819,7 +1584,7 @@ function isStripeAlreadyInDeletionTargetState(error: unknown, messagePatterns: r
 
 async function deleteCmuxOwnedAccountRows(userId: string, accountTeamIds: readonly string[]): Promise<void> {
   const db = cloudDb();
-  const vmSync = await db.transaction(async (tx) => {
+  await db.transaction(async (tx) => {
     const now = new Date();
     // Acquire the extra VM/team locks in a stable order. The handoff
     // authority helper below uses the same sorted-team rule; keeping this
@@ -1860,45 +1625,6 @@ async function deleteCmuxOwnedAccountRows(userId: string, accountTeamIds: readon
     const sharedTeamVmRows = userVmRows.filter((vm) =>
       vm.billingTeamId && !deletionTeamIds.includes(vm.billingTeamId)
     );
-    const unsafePersonalVmRows = personalVmRows.filter((vm) => {
-      if (vm.status === "destroyed") return false;
-      if (vm.status === "failed" && !vm.providerVmId) return false;
-      return true;
-    });
-    if (unsafePersonalVmRows.length > 0) {
-      throw new Error(
-        `Personal cloud VM provider teardown or creation is still pending for ${unsafePersonalVmRows.length} row${unsafePersonalVmRows.length === 1 ? "" : "s"}`,
-      );
-    }
-    // A GCP machine lives in the user's own project and only the user's
-    // credential can delete it, so a shared-team row (or a retained create)
-    // cannot be handed to the team as deleted-account.
-    const unsafeSharedGcpRows = sharedTeamVmRows.filter((vm) =>
-      vm.provider === "gcp" && vm.status !== "destroyed" && !(vm.status === "failed" && !vm.providerVmId)
-    );
-    if (unsafeSharedGcpRows.length > 0) {
-      throw new Error(
-        `GCP machines in shared teams must be deleted with the user's credential first (${unsafeSharedGcpRows.length} row${unsafeSharedGcpRows.length === 1 ? "" : "s"})`,
-      );
-    }
-    const pendingExternalCleanupRows = personalVmRows.flatMap((vm) => {
-      if (vm.status !== "destroyed") return [];
-      const cleanup = observedDestroyCleanupFromMetadata(vm.providerMetadata);
-      return cleanup ? [{ vmId: vm.id, provider: vm.provider, cleanup }] : [];
-    });
-    if (pendingExternalCleanupRows.length > 0) {
-      await tx
-        .insert(cloudVmObservedDestroyCleanups)
-        .values(pendingExternalCleanupRows)
-        .onConflictDoUpdate({
-          target: cloudVmObservedDestroyCleanups.vmId,
-          set: {
-            provider: sql`excluded.provider`,
-            cleanup: sql`${cloudVmObservedDestroyCleanups.cleanup} || excluded.cleanup`,
-            updatedAt: now,
-          },
-        });
-    }
     const personalVmIds = personalVmRows.map((vm) => vm.id);
     const phonePushLeases = await tx
       .select({ deliveryLeaseUntil: deviceTokens.deliveryLeaseUntil })
@@ -2000,7 +1726,21 @@ async function deleteCmuxOwnedAccountRows(userId: string, accountTeamIds: readon
         ? or(eq(cloudVmSessions.userId, userId), inArray(cloudVmSessions.vmId, personalVmIds))
         : eq(cloudVmSessions.userId, userId),
     );
-    await deleteVmPublicationRowsForAccountDeletion(tx, userId);
+    // The account's former Cloud machine publications, sessions, keys, organizations and domains.
+    await tx.delete(cloudVmPublicationSessions).where(eq(cloudVmPublicationSessions.userId, userId));
+    await tx.delete(cloudVmPublicationAuthCodes).where(eq(cloudVmPublicationAuthCodes.userId, userId));
+    await tx.delete(cloudVmPublicationApiKeys).where(eq(cloudVmPublicationApiKeys.ownerUserId, userId));
+    await tx.delete(cloudVmPublications).where(eq(cloudVmPublications.ownerUserId, userId));
+    await tx.delete(cloudOrganizations).where(eq(cloudOrganizations.scopeId, userId));
+    await tx.update(cloudOrganizations)
+      .set({ ownerUserId: sql<string>`'deleted-organization:' || ${cloudOrganizations.scopeId}` })
+      .where(eq(cloudOrganizations.ownerUserId, userId));
+    await tx.update(cloudVmDomains)
+      .set({ verificationState: "failed", certificateState: "missing", updatedAt: now })
+      .where(and(eq(cloudVmDomains.ownerUserId, userId), eq(cloudVmDomains.kind, "custom")));
+    await tx.update(cloudVmDomains)
+      .set({ ownerUserId: sql<string>`'deleted-domain:' || ${cloudVmDomains.id}::text`, updatedAt: now })
+      .where(eq(cloudVmDomains.ownerUserId, userId));
     // These are the deleted personal/sole-member team scopes, excluding retained
     // shared teams. Include detached runtimes; billing no longer defines ownership.
     await tx.delete(cloudRuntimes).where(inArray(cloudRuntimes.ownerTeamId, deletionTeamIds));
@@ -2047,58 +1787,7 @@ async function deleteCmuxOwnedAccountRows(userId: string, accountTeamIds: readon
     await tx.delete(vaultCliAuthRequests).where(
       eq(vaultCliAuthRequests.userId, userId),
     );
-    return {
-      deletedRows: personalVmRows,
-      deletedAtMs: now.getTime(),
-      rewrittenIds: sharedTeamVmRows.map((vm) => vm.id),
-    };
   });
-  publishAccountDeletionVmSync(vmSync);
-}
-
-/** Best-effort machines-list publication after the deletion commits; a
- * failure here must never fail the account deletion. */
-function publishAccountDeletionVmSync(vmSync: {
-  readonly deletedRows: readonly Pick<CloudVmRow, "providerVmId" | "ownerTeamId" | "billingTeamId" | "userId">[];
-  readonly deletedAtMs: number;
-  readonly rewrittenIds: readonly string[];
-}): void {
-  try {
-    // Hard-deleted personal rows: tombstone them at the deletion clock (the
-    // rows are gone, so there is nothing to re-read).
-    const byTeam = new Map<string, VmSyncOp[]>();
-    for (const vm of vmSync.deletedRows) {
-      if (!vm.providerVmId) continue;
-      const teamId = vmSyncTeamId(vm);
-      const op: VmSyncOp = { kind: "delete", id: vm.providerVmId, sourceUpdatedAtMs: vmSync.deletedAtMs };
-      byTeam.set(teamId, [...(byTeam.get(teamId) ?? []), op]);
-    }
-    for (const [teamId, ops] of byTeam) void publishVmOps(teamId, ops);
-    // Shared-team rows keep living with a rewritten creator: re-read and republish.
-    void publishVmRowsById(vmSync.rewrittenIds);
-  } catch (error) {
-    console.error("[account] machines list publication skipped after deletion", error);
-  }
-}
-
-function observedDestroyCleanupFromMetadata(
-  providerMetadata: unknown,
-): { readonly modelPlane?: true; readonly homeVolume?: string } | null {
-  if (!providerMetadata || typeof providerMetadata !== "object" || Array.isArray(providerMetadata)) {
-    return null;
-  }
-  const cleanup = (providerMetadata as Record<string, unknown>)[OBSERVED_DESTROY_CLEANUP_METADATA_KEY];
-  if (!cleanup || typeof cleanup !== "object" || Array.isArray(cleanup)) return null;
-  const marker = cleanup as Record<string, unknown>;
-  const modelPlane = marker.modelPlane === true ? true : undefined;
-  const homeVolume = typeof marker.homeVolume === "string" && marker.homeVolume.trim().length > 0
-    ? marker.homeVolume.trim()
-    : undefined;
-  if (!modelPlane && !homeVolume) return null;
-  return {
-    ...(modelPlane ? { modelPlane } : {}),
-    ...(homeVolume ? { homeVolume } : {}),
-  };
 }
 
 function assertNoActivePhonePushDeliveryLease(

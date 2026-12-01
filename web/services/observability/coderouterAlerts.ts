@@ -18,7 +18,7 @@ import { coderouterHealth, type CoderouterHealth } from "../coderouter/health";
 import { reportCoderouterFailure } from "../coderouter/observability";
 import { sendAlert, type AlertFetch, type AlertInput, type AlertResult } from "./alerts";
 import { reportError } from "./report";
-import { durableVmAlertStateStore, type VmAlertStateStore } from "./vmAlerts";
+import { durableAlertStateStore, type AlertStateStore } from "./alertState";
 
 export const CODEROUTER_ALERT_WINDOW_MINUTES = 5;
 export const CODEROUTER_ALERT_SINK_ACK_ENV = "CMUX_ALERTS_SINK_UNCONFIGURED_ACK";
@@ -106,7 +106,7 @@ export type CoderouterAlertDependencies = {
   readonly reportFailure?: typeof reportCoderouterFailure;
   readonly schemaCheck?: () => Promise<ClickHouseSchemaCheck>;
   /** Dedupes the schema-drift alert across cron runs and instances. */
-  readonly alertStateStore?: () => VmAlertStateStore;
+  readonly alertStateStore?: () => AlertStateStore;
   readonly reportError?: typeof reportError;
   readonly now?: () => Date;
 };
@@ -346,9 +346,9 @@ async function checkSchemaDrift(
   return schema.kind;
 }
 
-function schemaAlertStore(dependencies: CoderouterAlertDependencies): VmAlertStateStore | null {
+function schemaAlertStore(dependencies: CoderouterAlertDependencies): AlertStateStore | null {
   try {
-    return dependencies.alertStateStore?.() ?? durableVmAlertStateStore(cloudDb());
+    return dependencies.alertStateStore?.() ?? durableAlertStateStore(cloudDb());
   } catch {
     return null;
   }

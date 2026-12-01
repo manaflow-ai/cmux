@@ -5,7 +5,15 @@ import { auditedDocsMetadata } from "../audited-docs-metadata";
 import { DocsSchema } from "../docs-schema";
 import { Callout } from "@/app/[locale]/components/callout";
 import { DocsHeading } from "@/app/[locale]/components/docs-heading";
-import { CMUX_REQUIRED_DOMAINS } from "@/services/vms/networkPolicy";
+
+/** The hosts a Cloud machine always reaches, whatever its network policy. */
+const CMUX_REQUIRED_DOMAINS: readonly string[] = [
+  "files.cmux.com",
+  "github.com",
+  "api.github.com",
+  "objects.githubusercontent.com",
+  "release-assets.githubusercontent.com",
+];
 
 function assertSupportedLocale(locale: string) {
   if (
