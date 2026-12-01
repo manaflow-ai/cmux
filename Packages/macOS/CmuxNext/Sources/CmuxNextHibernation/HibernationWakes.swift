@@ -3,9 +3,9 @@ package import CmuxNextSettings
 
 /// The latest wakes of hibernated pages (`debug.surfaces` `wakes`, scripts/cmux-next/bench_hibernation.py):
 /// from the `restore` effect to the page being back (`mounted_ms`) and to its load ending
-/// (`loaded_ms`, nil while it loads or when it did not end within 15 s), whether a snapshot
-/// covered the pane meanwhile, and whether the tab was shown when it came back (a neighbor or a
-/// hover wakes it hidden).
+/// (`loaded_ms`, nil while it loads or when it did not end within 15 s), whether the page kept a
+/// snapshot (for previews; the pane shows the page background until the page paints), and whether
+/// the tab was shown when it came back (a neighbor or a hover wakes it hidden).
 package nonisolated struct HibernationWakes {
     package nonisolated struct Wake: Equatable {
         package let tab: String
