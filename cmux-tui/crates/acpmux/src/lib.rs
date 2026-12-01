@@ -474,6 +474,7 @@ pub(crate) mod ssh_forward;
 pub(crate) mod ssh_forward_owners;
 pub(crate) mod ssh_master_sockets;
 pub mod start_refusals;
+pub(crate) mod ssh_hops;
 pub mod stash;
 pub mod stats;
 pub(crate) mod stderr;
