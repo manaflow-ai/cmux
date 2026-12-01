@@ -684,33 +684,8 @@ impl Daemon {
         (field(14) + field(15)) as f64 / hz as f64
     }
 
-    /// The daemon's CPU time so far (`ps -o time=`: `[DD-]HH:MM:SS.ss` or `MM:SS.ss`).
-    #[cfg(not(target_os = "linux"))]
-    fn cpu_seconds(&self) -> f64 {
-        let out = std::process::Command::new("ps")
-            .args(["-o", "time=", "-p", &self.child.id().to_string()])
-            .output()
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
-            .unwrap_or_default();
-        let (days, rest) = out.split_once('-').map_or((0.0, out.as_str()), |(d, r)| {
-            (d.parse::<f64>().unwrap_or(0.0), r)
-        });
-        rest.split(':').fold(0.0, |acc, p| acc * 60.0 + p.parse::<f64>().unwrap_or(0.0))
-            + days * 86_400.0
-    }
-
-    /// `VmRSS` and `VmHWM` of the daemon, in bytes (`ps -o rss=` twice off Linux: no peak).
+    /// `VmRSS` and `VmHWM` of the daemon, in bytes.
     fn rss(&self) -> (u64, u64) {
-        #[cfg(not(target_os = "linux"))]
-        {
-            let kib = std::process::Command::new("ps")
-                .args(["-o", "rss=", "-p", &self.child.id().to_string()])
-                .output()
-                .ok()
-                .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<u64>().ok())
-                .unwrap_or(0);
-            return (kib * 1024, kib * 1024);
-        }
         let status = std::fs::read_to_string(format!("/proc/{}/status", self.child.id()))
             .unwrap_or_default();
         let field = |name: &str| {
@@ -2288,49 +2263,6 @@ fn streamed_chunk(v: &Value) -> Option<(&str, &str)> {
     Some((params["sessionId"].as_str()?, update["content"]["text"].as_str()?))
 }
 
-/// Chunks and bytes of the burst [`stream_cost`] asks the stand-in agent for, and the paced
-/// turn's seconds (`ACPMUX_STREAM_CHUNKS`, `ACPMUX_STREAM_PACED_S`).
-fn stream_knobs() -> (u64, u64, u64) {
-    let num = |k: &str, d: u64| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
-    (num("ACPMUX_STREAM_CHUNKS", 4000), 64, num("ACPMUX_STREAM_PACED_S", 15))
-}
-
-/// One prompt to `id` until its turn ends: wall us, daemon CPU seconds, and chunks heard.
-fn timed_turn(rpc: &mut Rpc, daemon: &Daemon, id: &str, text: &str) -> Value {
-    let cpu0 = daemon.cpu_seconds();
-    let sent = Instant::now();
-    let prompt = json!({"sessionId": id, "prompt": [{"type": "text", "text": text}]});
-    let req = rpc.request("session/prompt", prompt);
-    let end = rpc.wait_note_until(|v| is_response(v, req), Some(sent + SEND_WAIT));
-    rpc.writer.set_read_timeout(Some(STEP)).unwrap();
-    let wall_us = micros(sent);
-    let cpu = daemon.cpu_seconds() - cpu0;
-    let chunks = rpc.notes.iter().filter(|v| streamed_chunk(v).is_some_and(|(c, _)| c == id)).count();
-    rpc.notes.clear();
-    let error = match end {
-        Ok(v) => v.get("error").cloned(),
-        Err(e) => Some(json!({"io": e.to_string()})),
-    };
-    let wall_s = wall_us as f64 / 1e6;
-    json!({"wallMs": wall_us / 1000, "cpuMs": (cpu * 1000.0).round(),
-           "cpuPct": ((cpu / wall_s.max(1e-6)) * 1000.0).round() / 10.0,
-           "chunksHeard": chunks, "error": error})
-}
-
-/// [`timed_turn`] of a burst of text deltas and of a paced turn (a tool call a second).
-fn stream_cost(rpc: &mut Rpc, daemon: &Daemon, id: &str) -> Value {
-    let (chunks, len, paced) = stream_knobs();
-    let mut burst = timed_turn(rpc, daemon, id, &format!("delta-chunks: {chunks} {len}"));
-    if let Some(cpu) = burst["cpuMs"].as_f64() {
-        burst["cpuUsPerChunk"] = json!((cpu * 1000.0 / chunks.max(1) as f64).round());
-    }
-    let paced = timed_turn(rpc, daemon, id, &format!("work-for: {paced}"));
-    let idle_cpu0 = daemon.cpu_seconds();
-    std::thread::sleep(Duration::from_secs(10));
-    let idle_pct = ((daemon.cpu_seconds() - idle_cpu0) / 10.0 * 1000.0).round() / 10.0;
-    json!({"burst": burst, "paced": paced, "idleAttachedCpuPct": idle_pct})
-}
-
 /// A prompt to `id` until its first streamed chunk (the stand-in agent echoes it), then its
 /// turn's end: the time to the chunk. Past [`SEND_WAIT`] an error that names the notices read
 /// meanwhile (a prompt queued behind a turn the log left open shows as `queued`).
@@ -2710,10 +2642,6 @@ fn size_run(label: &str, bytes: u64) -> Value {
     }
     let first_send_ms = sends.first().map(|us| us / 1000);
     let later_sends = sends.get(1..).unwrap_or_default();
-    // Streaming: the daemon's CPU for a burst of text deltas and for a paced turn, with the pane
-    // attached. A cost that grows with the chat's history shows here as CPU per chunk or per
-    // second that grows with the size (O(history) per event).
-    let stream = stream_cost(&mut rpc, &daemon, &id);
     let (rss, peak_rss) = daemon.rss();
     malloc_at(&mut rpc, "sends", rss);
     let malloc_phases = Value::Object(malloc_phases);
@@ -2847,7 +2775,7 @@ fn size_run(label: &str, bytes: u64) -> Value {
         "rssIdleMaps": rss_idle_maps,
         "rssAfterReads": rss_after_reads, "heap": heap,
         "firstSendFirstTokenMs": first_send_ms, "sendFirstTokenUs": spread(later_sends),
-        "sendError": send_error, "stream": stream,
+        "sendError": send_error,
         "rss": rss, "peakRss": peak_rss, "shutdownMs": shutdown_ms,
         "adoptionCheckpointMs": adoption_checkpoint_ms, "adoptionCheckpointBytes": adoption_checkpoint_bytes,
         "adoptionCheckpointFields": adoption_checkpoint_fields,

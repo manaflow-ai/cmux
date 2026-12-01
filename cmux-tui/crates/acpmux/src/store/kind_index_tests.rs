@@ -1586,3 +1586,85 @@ fn a_second_prompt_page_reads_a_checked_copy_by_window() {
     assert!(kind_index::COPY_BYTES.with(std::cell::Cell::get) >= copy_len - 1024);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// Detector for a scan that reads a copy's every line for the few it asked for (Leo's Mac,
+/// 2026-11-30: the daemon at 78-111% of a core and 1.5 GB resident on a very long chat, each
+/// `turn_result` lookup, withdrawn prompt check and inbox page reading every `user_message` and
+/// `process_update` line the chat ever wrote into one buffer). A scan of a copy this store has
+/// read before reads the lines of its kinds alone, and finds the same records as a store of its own.
+#[test]
+fn a_scan_of_a_placed_copy_reads_only_the_lines_of_its_kinds() {
+    let root = root();
+    let store = LocalStore::new(root.clone(), 1 << 30).unwrap();
+    let mut log = Vec::new();
+    let mut seq = 0;
+    let mut grow = |log: &mut Vec<EventRecord>, n: u64| {
+        for _ in 0..n {
+            seq += 1;
+            // Few turn results among many prompts: the lines a lookup wants are a small share.
+            let kind = if seq % 50 == 0 { "turn_result" } else { "user_message" };
+            let r = rec(seq, kind);
+            store.append("c", &r).unwrap();
+            log.push(r);
+        }
+        store.flush().unwrap();
+    };
+    let of = |log: &[EventRecord], kinds: &[&str]| -> Vec<EventRecord> {
+        log.iter().filter(|r| kinds.contains(&r.kind.as_str())).cloned().collect()
+    };
+    // Past COPY_AFTER: the first scan makes the copy and places its lines.
+    grow(&mut log, 1_000);
+    assert_eq!(scanned(&store, &["user_message", "turn_result"]), log);
+    let index = store.segments("c").unwrap()[0].0;
+    let copy_len = std::fs::metadata(store.kind_index_path("c", index)).unwrap().len();
+    for round in 0..3 {
+        kind_index::COPY_BYTES.with(|n| n.set(0));
+        assert_eq!(scanned(&store, &["turn_result"]), of(&log, &["turn_result"]), "round {round}");
+        let read = kind_index::COPY_BYTES.with(std::cell::Cell::get);
+        assert!(read * 10 < copy_len, "round {round}: read {read} bytes of a {copy_len}-byte copy");
+        // Grown past COPY_AFTER again: the scan adds to the copy and places the new lines too.
+        grow(&mut log, 1_000);
+        assert_eq!(scanned(&store, &["user_message", "turn_result"]), log, "round {round}");
+        assert_eq!(scanned(&store, &["user_message"]), of(&log, &["user_message"]));
+    }
+    // A store of its own reads the copies whole, to the same records.
+    let fresh = LocalStore::new(root.clone(), 1 << 30).unwrap();
+    assert_eq!(scanned(&fresh, &["turn_result"]), of(&log, &["turn_result"]));
+    assert!(store.kind_lines.held_bytes() > 0);
+    store.delete("c").unwrap();
+    assert_eq!(store.kind_lines.held_bytes(), 0, "a deleted chat's places are dropped");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A copy changed on disk since its lines were placed (replaced, or cut) is not read by its old
+/// places: the scan reads it whole, or past it, as a store of its own would.
+#[test]
+fn a_copy_changed_after_it_was_placed_is_read_whole() {
+    let root = root();
+    let (store, log) = store_with_log(&root, 40);
+    let kinds = ["user_message", "turn_result"];
+    let expected: Vec<EventRecord> =
+        log.iter().filter(|r| kinds.contains(&r.kind.as_str())).cloned().collect();
+    assert_eq!(scanned(&store, &kinds), expected);
+    assert_eq!(scanned(&store, &kinds), expected);
+    // Every copy replaced by one with its lines in another order and one dropped: same length.
+    for (index, _) in store.segments("c").unwrap() {
+        let path = store.kind_index_path("c", index);
+        let Ok(bytes) = std::fs::read(&path) else { continue };
+        let mut lines: Vec<&[u8]> = bytes.split_inclusive(|b| *b == b'\n').collect();
+        if lines.len() < 3 {
+            continue;
+        }
+        lines.swap(1, 2);
+        let out: Vec<u8> = lines.concat();
+        replace_file(&path, &out);
+    }
+    assert_eq!(scanned(&store, &kinds), expected);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+fn replace_file(path: &Path, bytes: &[u8]) {
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, bytes).unwrap();
+    std::fs::rename(&tmp, path).unwrap();
+}

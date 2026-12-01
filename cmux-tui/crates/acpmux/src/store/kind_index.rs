@@ -941,7 +941,8 @@ impl LocalStore {
         let lines = copy.get_or_insert_with(Vec::new);
         // The copy's own lines: an addition writes only the lines past them.
         let copied = lines.len();
-        let Some(covered) = self.read_past_copy(path, file, scan, stamp.is_some(), &mut parsed, lines, visit)?
+        let Some(covered) =
+            self.read_past_copy(path, file, scan, stamp.is_some(), &mut parsed, lines, visit)?
         else {
             return Ok(false);
         };
@@ -1011,7 +1012,8 @@ impl LocalStore {
         drop(window);
         file.seek(SeekFrom::Start(from))?;
         let mut added = Vec::new();
-        let Some(covered) = self.read_past_copy(path, file, scan, true, &mut parsed, &mut added, visit)?
+        let Some(covered) =
+            self.read_past_copy(path, file, scan, true, &mut parsed, &mut added, visit)?
         else {
             return Ok(false);
         };

@@ -55,9 +55,11 @@ impl Placed {
     }
 
     /// The lines `scan` reads, in order; `scan.line` still decides each one.
-    pub(super) fn wanted<'a>(&'a self, scan: &'a Scan<'_>) -> impl Iterator<Item = (u64, usize)> + 'a {
-        let mask: Vec<bool> =
-            INDEXED_KINDS.iter().map(|k| scan.kinds.contains(k)).collect();
+    pub(super) fn wanted<'a>(
+        &'a self,
+        scan: &'a Scan<'_>,
+    ) -> impl Iterator<Item = (u64, usize)> + 'a {
+        let mask: Vec<bool> = INDEXED_KINDS.iter().map(|k| scan.kinds.contains(k)).collect();
         self.lines
             .iter()
             .filter(move |l| {
