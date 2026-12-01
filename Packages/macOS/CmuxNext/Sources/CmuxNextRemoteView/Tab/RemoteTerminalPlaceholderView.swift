@@ -1,5 +1,5 @@
-import AppKit
-import CmuxNextDesign
+public import AppKit
+public import CmuxNextDesign
 import CmuxNextIcons
 
 /// What a remote-terminal tab shows while its terminal's session is not
