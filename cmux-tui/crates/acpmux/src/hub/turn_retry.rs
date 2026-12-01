@@ -415,6 +415,9 @@ impl Hub {
         retry.set("showAfterMs", json!(if line == "busy" { 0 } else { UNAVAILABLE_QUIET_MS }));
         self.append(session, "mux", "turn_retrying", retry);
         *silent = Some(turn.turn_id);
+        drop(silent);
+        // A harness retrying its model request is alive and at work (`stalled_turn.rs`).
+        self.harness_beat(session);
     }
 }
 

@@ -10671,7 +10671,12 @@ export class AcpmuxDirectClient {
         this.rows.delete("typing");
         this.rows.delete(TURN_RETRY);
         const checkpoint = event.kind === "turn_result" ? readSummaryCheckpoint(msg) : undefined;
-        const status = String(msg.status ?? "completed");
+        // A turn acpmux ended because its agent stopped answering (`detail` `stalled`, hub/stalled_turn.rs)
+        // reads as a stop acpmux had to force: acpmux restarts the agent and goes on by itself, so no error
+        // card and no paused queue (Leo, 2026-11-30, on "Paused after an error: the agent showed no sign of
+        // work for 10m": "we don't need to show this message").
+        const stalledEnd = event.kind === "turn_result" && msg.status === "failed" && msg.detail === "stalled";
+        const status = stalledEnd ? "cancelled" : String(msg.status ?? "completed");
         const summaryId = `summary-${resultTurnId ?? event.seq}`;
         // A turn cancelled by a prompt sent now continues under that prompt; one that ended first does not.
         // Whatever ended it (acpmux cancel, agent end_turn), but not a failure, which shows.
@@ -10735,12 +10740,14 @@ export class AcpmuxDirectClient {
             ...(continued ? { continued } : {}),
             // An agent that could not start ends its turn with `error` and no `errorText` (acpmux
             // fail_unstarted_turn): the row still names it, as the paused queue's note does.
-            error: msg.errorText ?? (status === "failed" && typeof msg.error === "string" ? msg.error : undefined),
+            error: stalledEnd
+              ? undefined
+              : (msg.errorText ?? (status === "failed" && typeof msg.error === "string" ? msg.error : undefined)),
             ...(typeof msg.errorCode === "string" && msg.errorCode ? { errorCode: msg.errorCode } : {}),
             ...(checkpoint ? { checkpoint } : {}),
             // acpmux ended a turn whose agent ignored Stop (`hub/cancel.rs`). It reads as any stop; only the
             // footer tooltip says cmux ended it (Leo, 2026-11-03: "idk if it should be showing things like that").
-            ...(msg.cancelForced === true ? { stopForced: true as const } : {}),
+            ...(msg.cancelForced === true || stalledEnd ? { stopForced: true as const } : {}),
           });
         if (event.kind === "turn_result") this.deferLateSteers(turnId, status);
         this.streamingAssistant = undefined;
