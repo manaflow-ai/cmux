@@ -149,11 +149,12 @@ import Testing
         #expect(BrowserSystemCapture.needed(by: .notifications).isEmpty)
     }
 
-    /// The Screen Recording notice says to quit and reopen: macOS reads the grant once per launch.
+    /// The Screen Recording notice says to reopen cmux: macOS reads the grant once per launch.
+    /// (The wording is short for the prompt bar's text budget; the test checks the instruction, not the phrasing.)
     @Test func theNoticeNamesTheListAndTheRelaunch() {
         let screen = Strings.systemCaptureOff(.screenRecording, origin: "https://meet.google.com")
         #expect(screen.contains("Screen & System Audio Recording"))
-        #expect(screen.contains("quit and reopen"))
+        #expect(screen.contains("reopen"))
         #expect(!Strings.systemCaptureOff(.camera, origin: "https://meet.google.com").contains("reopen"))
         #expect(BrowserPrompt(kind: .systemCaptureOff(.camera), origin: "", completion: { _ in }).dismissalResponse == .cancel)
     }
