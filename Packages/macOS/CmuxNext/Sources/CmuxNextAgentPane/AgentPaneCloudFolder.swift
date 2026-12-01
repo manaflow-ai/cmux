@@ -108,7 +108,7 @@ extension AgentPaneCloudStart {
     /// a repository a `.git` file or `commondir` names elsewhere. Reads the disk.
     public nonisolated static func gitFoldersAreInside(_ root: String) -> Bool {
         let base = ((AcpmuxPathPolicy.canonical(root) ?? root) as NSString).pathComponents
-        return gitFolders(of: root).allSatisfy { folder in
+        return AgentPaneCloudStart.gitFolders(of: root).allSatisfy { folder in
             let parts = ((AcpmuxPathPolicy.canonical(folder) ?? (folder as NSString).standardizingPath) as NSString).pathComponents
             return parts.count >= base.count && Array(parts.prefix(base.count)) == base
         }

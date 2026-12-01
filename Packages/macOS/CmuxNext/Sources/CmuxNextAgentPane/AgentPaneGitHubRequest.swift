@@ -11,6 +11,16 @@ public nonisolated enum AgentPaneGitHubRequest: Equatable, Sendable {
 
     public static let methods: Set<String> = ["github.status", "github.connect", "github.repos", "github.checkout", "github.repos.checkout", "github.clone"]
 
+    public var method: String {
+        switch self {
+        case .status: "github.status"
+        case .connect, .connectAccount: "github.connect"
+        case .repos: "github.repos"
+        case .checkout: "github.repos.checkout"
+        case .cloneURL: "github.clone"
+        }
+    }
+
     public init?(method: String, params: [String: Any]?) {
         switch method {
         case "github.status": self = .status

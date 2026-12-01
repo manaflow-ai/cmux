@@ -33,6 +33,12 @@ public nonisolated struct AgentPaneCloudStart: Sendable, Equatable {
     }
 
     public init?(params: [String: Any]?) { nil }
+
+    @MainActor public static func waking(_ on: Bool, start key: String, to view: AgentPaneView) {}
+
+    public static func uploadRoot(of folder: String) -> String { folder }
+
+    public static func gitFolders(of root: String) -> [String] { [] }
 }
 
 public nonisolated struct AgentPaneCloudRepick: Sendable, Equatable {
