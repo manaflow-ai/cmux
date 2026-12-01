@@ -25,6 +25,12 @@ public final class CloudLastSeenMachines {
     /// (`last_seen::refresh_due`), so a control plane that stays down is not asked every few seconds.
     private var failures: UInt32 = 0
     private var lastAttempt: Date?
+    /// Whether this launch's ``readyMark`` was taken (once per process).
+    public private(set) var markedReady = false
+
+    /// The launch mark (`LaunchMarkSink`, `debug.timings`) taken the first time this launch has a kept list it may
+    /// show, in ms since the process started: the cloud-last-seen-cold-start probe reads it instead of clicking the Where chip.
+    public static let readyMark = "cloud.kept_list_ready"
 
     public init(stateDirectory: URL?, defaults: UserDefaults = .standard, now: @escaping @MainActor () -> Date = { .now }) {
         dir = stateDirectory?.path
@@ -39,7 +45,15 @@ public final class CloudLastSeenMachines {
         guard shows, let dir, let user = account.first ?? nil, !user.isEmpty else { return nil }
         let request = Load(dir: dir, user: user, team: account.count > 1 ? account[1] : nil, now: Self.ms(now()))
         guard let snapshot = CloudMachineRules().call("cloud_machine_last_seen_load", request, as: LoadReply.self)?.snapshot else { return nil }
+        if !markedReady { markedReady = true; AgentPaneLaunchTimings.shared.mark(Self.readyMark) }
         return (Date(timeIntervalSince1970: Double(snapshot.at) / 1000), snapshot.machines.map(Self.machine))
+    }
+
+    /// Reads the kept list for `account` once at launch, so ``readyMark`` says when it is ready without the picker
+    /// asking; a no-op once marked or while the kept list is off (`shows`). Nothing is drawn.
+    public func markReadyAtLaunch(for account: [String?]) {
+        guard !markedReady else { return }
+        _ = shown(for: account)
     }
 
     /// A cold start's answer to the picker: the kept list for `account` marked last seen (never
