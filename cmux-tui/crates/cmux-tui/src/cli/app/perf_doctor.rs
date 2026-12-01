@@ -20,9 +20,9 @@
 //!   `agent.chat.memory`), read here before and after (`cmux_tui_platform::process_resources`): CPU
 //!   is the process's CPU time over the window, as a percent of one core; memory is the footprint
 //!   at the end. Chats that share one WebContent process share its row (`shared_with`).
-//! - where the CPU goes, per process: besides the handover's pids, every process under the app (terminal
-//!   hosts, helpers), each `acpmux` (the relay and its keepalives) and `fseventsd` (the system's file
-//!   watcher: what our folder watchers cost it). Each row has `wakeups_per_s` (timers, polling, run-loop
+//! - where the CPU goes, per process: besides the handover's pids, every process under the app and under
+//!   each daemon (terminal hosts, the acpmux daemon's harnesses and helpers), found by walking their trees,
+//!   never by scanning every process. Each row has `wakeups_per_s` (timers, polling, run-loop
 //!   sources and watchers waking that process) and `disk_write_bytes_per_s` (store writes and log volume),
 //!   from `proc_pid_rusage` on macOS (`cmux_tui_platform::process_resources::process_activity`).
 //!
@@ -30,7 +30,7 @@
 //! (an older build) is reported `unavailable` with its error; the rest still run.
 //!
 //! `--log` appends the report as one JSON line to the opt-in log (macOS
-//! `~/Library/Logs/cmux/perf-doctor.jsonl`, else `$XDG_STATE_HOME/cmux/perf-doctor.jsonl`);
+//! `~/Library/Logs/cmux-next/perf-doctor.jsonl`, else `$XDG_STATE_HOME/cmux-next/perf-doctor.jsonl`);
 //! `--log-file <path>` to another file. Without either nothing is written.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -102,13 +102,13 @@ pub(super) fn parse(rest: &[String]) -> Result<AppCommand, UsageError> {
 pub(super) fn default_log_path() -> Option<PathBuf> {
     let home = std::env::var_os("HOME").map(PathBuf::from);
     if cfg!(target_os = "macos") {
-        return home.map(|home| home.join("Library/Logs/cmux/perf-doctor.jsonl"));
+        return home.map(|home| home.join("Library/Logs/cmux-next/perf-doctor.jsonl"));
     }
     let state = std::env::var_os("XDG_STATE_HOME")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
         .or_else(|| home.map(|home| home.join(".local/state")))?;
-    Some(state.join("cmux/perf-doctor.jsonl"))
+    Some(state.join("cmux-next/perf-doctor.jsonl"))
 }
 
 /// One process read at one instant.
@@ -122,13 +122,9 @@ pub(super) struct Sample {
 }
 
 fn sample(pid: u32) -> Option<(String, Sample)> {
-    use cmux_tui_platform::process_resources::{
-        process_activity, sample_other_user, sample_process,
-    };
+    use cmux_tui_platform::process_resources::{process_activity, sample_process};
     let activity = process_activity(pid);
-    // Another user's process (fseventsd runs as root) refuses proc_pid_rusage: ps reads its CPU and RSS, and its
-    // wakeups and disk writes stay unknown (null rates).
-    sample_process(pid).or_else(|| sample_other_user(pid)).map(|sample| {
+    sample_process(pid).map(|sample| {
         (
             sample.name,
             Sample {
@@ -141,25 +137,23 @@ fn sample(pid: u32) -> Option<(String, Sample)> {
     })
 }
 
-/// Processes named here are read too, wherever they run: the relay and the system's file watcher.
-pub(super) const RELATED_NAMES: &[&str] = &["acpmux", "fseventsd"];
-
-/// The pids beyond the handover's: every process under the app (`child`), then each [`RELATED_NAMES`]
-/// process not already read (`related`), each with its role.
+/// The pids beyond the handover's: every process under the app and under each of its daemons (the acpmux daemon's
+/// harnesses and helpers, the app's terminal hosts), each once, as `child`. These are the walks the daemon already
+/// does for its own children (`Sampler::tree`); cmux-next never scans every process for a name, so a system
+/// process (fseventsd) is not a row.
 fn related_pids(handover: &Value, known: &[u32]) -> Vec<(u32, &'static str)> {
-    use cmux_tui_platform::process_resources::{Sampler, pids_named};
+    use cmux_tui_platform::process_resources::Sampler;
     let mut seen: BTreeSet<u32> = known.iter().copied().collect();
     let mut out = Vec::new();
-    if let Some(app) = pid_of(&handover["app_pid"]) {
-        for node in Sampler::new().tree(app).nodes {
+    let sampler = Sampler::new();
+    let roots = pid_of(&handover["app_pid"])
+        .into_iter()
+        .chain(handover["daemon_pids"].as_array().into_iter().flatten().filter_map(pid_of));
+    for root in roots {
+        for node in sampler.tree(root).nodes {
             if seen.insert(node.pid) {
                 out.push((node.pid, "child"));
             }
-        }
-    }
-    for (pid, _) in pids_named(RELATED_NAMES) {
-        if seen.insert(pid) {
-            out.push((pid, "related"));
         }
     }
     out
@@ -174,7 +168,7 @@ pub(super) struct Measured {
     /// `agent.chat.memory`'s handover, or its error.
     pub handover: Result<Value, Value>,
     pub names: BTreeMap<u32, String>,
-    /// The pids read beyond the handover's, with their role (`child`, `related`).
+    /// The pids read beyond the handover's, with their role (`child`).
     pub related: Vec<(u32, &'static str)>,
     pub before: BTreeMap<u32, Sample>,
     pub after: BTreeMap<u32, Sample>,
