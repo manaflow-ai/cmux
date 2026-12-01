@@ -1,6 +1,7 @@
 public import AppKit
 public import CmuxNextActions
 public import CmuxNextDesign
+import CmuxNextWakeups
 import Foundation
 import os
 
@@ -58,9 +59,10 @@ public struct ViewedMachineTerminal {
         var answer = await ask(viewed, name: name, command: command)
         // A machine that isn't connected yet is asked again by itself, 1 s then 2 s apart, before the dialog says so.
         var asks = 1
+        var backoff = Backoff(initial: .seconds(1), maximum: .seconds(2), jitter: 0)
         while Self.askedAgain(answer), asks < Self.asks {
             Self.logger.info("open terminal on \(name, privacy: .public): not connected, asking again (\(asks + 1) of \(Self.asks))")
-            try? await Task.sleep(for: .seconds(asks))
+            do { try await backoff.wait(owner: "ViewedMachineTerminal.open") } catch { break }
             asks += 1
             answer = await ask(viewed, name: name, command: command)
         }
