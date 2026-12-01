@@ -510,6 +510,32 @@ jobs:
           fi
           echo "::warning::risk:$TIER has a review verdict to address (the job summary says which). The lander refuses a BLOCK at the head; this check does not."
 
+      # The takeback finding as a comment, not a check (Leo, 2026-11-30: "why do we even have those advisory things as
+      # part of ci anyways"). The check is green whatever it finds, so its ::error:: line above reached nobody: of the
+      # last 200 red runs before cmux#69412, 184 were this finding on 83 pull requests, and at least 20 of those merged
+      # on the flagged head without reading it. One comment per pull request, edited in place on a newer head.
+      - name: Comment an unowned takeback on the pull request
+        if: ${{ !cancelled() && steps.grade.outputs.takes_back == 'true' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          TAKES_BACK_FIX: ${{ steps.grade.outputs.takes_back_fix }}
+        run: |
+          marker='<!-- risk-evidence-takeback -->'
+          body="$RUNNER_TEMP/takeback-comment.md"
+          printf '%s\n**risk evidence** (a note, not a merge gate): at `%s` this pull request takes back a recent change. %s\n' \
+            "$marker" "$HEAD_SHA" "$TAKES_BACK_FIX" > "$body"
+          existing=$(gh api --paginate "repos/$REPO/issues/$NUMBER/comments?per_page=100" \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id" | tail -n 1)
+          if [ -n "$existing" ]; then
+            gh api -X PATCH "repos/$REPO/issues/comments/$existing" -F "body=@$body" >/dev/null
+          else
+            gh api -X POST "repos/$REPO/issues/$NUMBER/comments" -F "body=@$body" >/dev/null
+          fi
+
   person-pass:
     # A person's pull request gets normal CI (Leo, 2026-11-29: "for everybody else, just keep shit normal"): the
     # agent job above skips it, and this same-named check passes at once, so a newer green replaces an older red
