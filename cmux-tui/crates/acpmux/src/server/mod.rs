@@ -2284,7 +2284,7 @@ fn mux_meta(params: &Value) -> Option<&Value> {
 pub(crate) use crate::clock_text::{civil_from_days, iso};
 use crate::hub::is_permission_ask;
 pub use crate::ws_auth;
-pub(crate) use agent_login::claude_machine_login_env;
+pub(crate) use agent_login::{claude_machine_login_env, login_store};
 pub(crate) use change_kind::session_change_kind;
 pub use chat_windows::live_tasks as live_chat_window_tasks;
 pub(crate) use chats::usage_upload_loop;
