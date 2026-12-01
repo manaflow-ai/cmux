@@ -361,6 +361,179 @@
           "type": "RequestWire?"
         }
       }
+    },
+    "chief_home::acpmux::MoveInputs": {
+      "swift": "HomeRules.AcpmuxMoveInputs",
+      "access": "internal",
+      "fields": {
+        "host_pid": {
+          "type": "Int32?"
+        },
+        "marked_pid": {
+          "type": "Int32?"
+        }
+      }
+    },
+    "chief_home::acpmux::MovePlan": {
+      "swift": "HomeRules.AcpmuxMovePlan",
+      "access": "internal"
+    },
+    "chief_home::calls::RootRequest": {
+      "swift": "HomeRules.RootRequest",
+      "access": "internal"
+    },
+    "chief_home::calls::PathReply": {
+      "swift": "HomeRules.PathReply",
+      "access": "internal"
+    },
+    "chief_home::calls::TextRequest": {
+      "swift": "HomeRules.TextRequest",
+      "access": "internal"
+    },
+    "chief_home::acpmux::Mark": {
+      "swift": "HomeRules.AcpmuxMark",
+      "access": "internal",
+      "fields": {
+        "pid": {
+          "type": "Int32?"
+        }
+      }
+    },
+    "chief_home::calls::MarkRequest": {
+      "swift": "HomeRules.AcpmuxMarkRequest",
+      "access": "internal",
+      "fields": {
+        "pid": {
+          "type": "Int32"
+        }
+      }
+    },
+    "chief_home::calls::TextReply": {
+      "swift": "HomeRules.TextReply",
+      "access": "internal"
+    },
+    "chief_home::calls::OnAppRequest": {
+      "swift": "HomeRules.AcpmuxOnAppRequest",
+      "access": "internal",
+      "fields": {
+        "host_pid": {
+          "type": "Int32?"
+        },
+        "marked_pid": {
+          "type": "Int32?"
+        }
+      }
+    },
+    "chief_home::calls::OnAppReply": {
+      "swift": "HomeRules.AcpmuxOnAppReply",
+      "access": "internal"
+    },
+    "chief_home::acpmux::Census": {
+      "swift": "HomeRules.AcpmuxCensus",
+      "access": "internal"
+    },
+    "chief_home::calls::IdleRequest": {
+      "swift": "HomeRules.AcpmuxIdleRequest",
+      "access": "internal",
+      "fields": {
+        "census": {
+          "type": "HomeRules.AcpmuxCensus?"
+        }
+      }
+    },
+    "chief_home::calls::IdleReply": {
+      "swift": "HomeRules.AcpmuxIdleReply",
+      "access": "internal"
+    },
+    "chief_home::home::Home": {
+      "swift": "HomeRules.ChiefHomeSpec",
+      "access": "internal"
+    },
+    "chief_home::home::Described": {
+      "swift": "HomeRules.ChiefHomeDescribed",
+      "access": "internal"
+    },
+    "chief_home::home::BuildRequest": {
+      "swift": "HomeRules.ChiefHomeBuild",
+      "access": "internal"
+    },
+    "chief_home::home::ResolveRequest": {
+      "swift": "HomeRules.ChiefHomeResolveRequest",
+      "access": "internal",
+      "fields": {
+        "app_build": {
+          "type": "HomeRules.ChiefHomeBuild?"
+        }
+      }
+    },
+    "chief_home::home::Participant": {
+      "swift": "HomeRules.ChiefHomeParticipant",
+      "access": "internal"
+    },
+    "chief_home::BundleRequest": {
+      "swift": "HomeRules.ChiefHomeBundleRequest",
+      "access": "internal"
+    },
+    "chief_home::OwnHomeReply": {
+      "swift": "HomeRules.ChiefHomeOwnHomeReply",
+      "access": "internal"
+    },
+    "chief_home::AppAcpmuxRequest": {
+      "swift": "HomeRules.ChiefHomeAppAcpmuxRequest",
+      "access": "internal"
+    },
+    "chief_home::AppAcpmuxReply": {
+      "swift": "HomeRules.ChiefHomeAppAcpmuxReply",
+      "access": "internal"
+    },
+    "chief_home::RootRequest": {
+      "swift": "HomeRules.ChiefHomeRootRequest",
+      "access": "internal"
+    },
+    "chief_home::RootReply": {
+      "swift": "HomeRules.ChiefHomeRootReply",
+      "access": "internal"
+    },
+    "chief_home::RawRequest": {
+      "swift": "HomeRules.ChiefHomeRawRequest",
+      "access": "internal"
+    },
+    "chief_home::ComponentReply": {
+      "swift": "HomeRules.ChiefHomeComponentReply",
+      "access": "internal"
+    },
+    "chief_home::PathRequest": {
+      "swift": "HomeRules.ChiefHomePathRequest",
+      "access": "internal"
+    },
+    "chief_home::TabHostReply": {
+      "swift": "HomeRules.ChiefHomeTabHostReply",
+      "access": "internal"
+    },
+    "chief_home::SessionReply": {
+      "swift": "HomeRules.ChiefHomeSessionReply",
+      "access": "internal"
+    },
+    "chief_home::BrainHomeRequest": {
+      "swift": "HomeRules.ChiefHomeBrainHomeRequest",
+      "access": "internal"
+    },
+    "chief_home::BrainHomeReply": {
+      "swift": "HomeRules.ChiefHomeBrainHomeReply",
+      "access": "internal"
+    },
+    "chief_home::ParticipantsRequest": {
+      "swift": "HomeRules.ChiefHomeParticipantsRequest",
+      "access": "internal",
+      "fields": {
+        "participants": {
+          "type": "[HomeRules.ChiefHomeParticipant]"
+        }
+      }
+    },
+    "chief_home::NamedChiefReply": {
+      "swift": "HomeRules.ChiefHomeNamedChiefReply",
+      "access": "internal"
     }
   },
   "codable": {

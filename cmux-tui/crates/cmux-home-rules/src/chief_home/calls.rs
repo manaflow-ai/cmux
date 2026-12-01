@@ -106,6 +106,31 @@ struct ListingsRequest {
     listings: Vec<directory::Listing>,
 }
 
+/// `acpmux_mark_file`'s reply.
+#[derive(Serialize)]
+struct PathReply {
+    path: String,
+}
+
+/// `acpmux_mark_text`'s reply.
+#[derive(Serialize)]
+struct TextReply {
+    text: String,
+}
+
+/// `acpmux_on_app`'s reply.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OnAppReply {
+    on_app_acpmux: bool,
+}
+
+/// `acpmux_idle`'s reply.
+#[derive(Serialize)]
+struct IdleReply {
+    idle: bool,
+}
+
 /// `directory_home_parents`' reply.
 #[derive(Serialize)]
 struct ParentsReply {
@@ -415,7 +440,7 @@ pub(super) fn call(name: &str, request: &Value) -> Result<Value, OpError> {
         }
         "acpmux_mark_file" => {
             let request: RootRequest = parse(request)?;
-            Ok(json!({ "path": acpmux::mark_file(&request.root) }))
+            reply(&PathReply { path: acpmux::mark_file(&request.root) })
         }
         "acpmux_read_mark" => {
             let request: TextRequest = parse(request)?;
@@ -423,17 +448,21 @@ pub(super) fn call(name: &str, request: &Value) -> Result<Value, OpError> {
         }
         "acpmux_mark_text" => {
             let request: MarkRequest = parse(request)?;
-            Ok(json!({ "text": acpmux::mark_text(request.pid, &request.app_home) }))
+            reply(&TextReply { text: acpmux::mark_text(request.pid, &request.app_home) })
         }
         "acpmux_on_app" => {
             let r: OnAppRequest = parse(request)?;
-            Ok(
-                json!({ "onAppAcpmux": acpmux::on_app_acpmux(r.host_pid, r.marked_pid, r.marked_home.as_deref(), &r.own_home) }),
-            )
+            let on_app_acpmux = acpmux::on_app_acpmux(
+                r.host_pid,
+                r.marked_pid,
+                r.marked_home.as_deref(),
+                &r.own_home,
+            );
+            reply(&OnAppReply { on_app_acpmux })
         }
         "acpmux_idle" => {
             let request: IdleRequest = parse(request)?;
-            Ok(json!({ "idle": acpmux::idle(request.census.as_ref()) }))
+            reply(&IdleReply { idle: acpmux::idle(request.census.as_ref()) })
         }
         "app_links" => {
             let request: RootRequest = parse(request)?;
