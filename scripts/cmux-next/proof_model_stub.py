@@ -22,6 +22,8 @@ import json
 import re
 import secrets
 import shlex
+import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -123,6 +125,35 @@ CLAUDE_SETTINGS_PROGRAM = "\n".join([
     "p.write_text(json.dumps(c))",
     "print('settings.json base URL: http://127.0.0.1:' + sys.argv[1])",
 ])
+
+
+# acpmux's claude_token.add asks Anthropic about a pasted Claude token and refuses one it does not know, as it does
+# the made-up one (runs 46450242852, 46450289766: "add claude connection: Anthropic refused this Claude token").
+# The app's daemon asks this runner's own stub instead (key_check.rs ACPMUX_CI_ANTHROPIC_CHECK_BASE, loopback only),
+# whose GET /v1/models answers 200.
+CHECK_BASE_ENV = "ACPMUX_CI_ANTHROPIC_CHECK_BASE"
+
+
+def start_check_stub(home: str, wait_s: float = 15.0) -> tuple[subprocess.Popen | None, str, str]:
+    """The runner's own stub for the daemon's Claude token check: (process, base URL, why it did not start)."""
+    ready = Path(home, "check-stub.ready")
+    try:
+        proc = subprocess.Popen([sys.executable, "-I", str(STUB_PY), "--port", "0", "--ready-file", str(ready)],
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                start_new_session=True)
+    except OSError as err:
+        return None, "", f"the check stub did not start: {err}"
+    deadline = time.monotonic() + wait_s
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            return None, "", f"the check stub exited {proc.returncode}"
+        try:
+            port = int(json.loads(ready.read_text())["port"])
+            return proc, f"http://127.0.0.1:{port}", ""
+        except (OSError, ValueError, KeyError, TypeError):
+            time.sleep(0.2)
+    proc.kill()
+    return None, "", f"the check stub wrote no port in {wait_s:.0f} s"
 
 
 def install_command(claude: bool, nonce: str, turn: dict) -> str:
