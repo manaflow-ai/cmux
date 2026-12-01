@@ -4,7 +4,7 @@ import CoreGraphics
 /// A list's fold: a group's members, or a section's loose rows, that fold behind one row at the list's end.
 public nonisolated struct SidebarDoneFoldID: Hashable, Sendable {
     /// What a fold holds.
-    public enum Kind: Hashable, Sendable {
+    public enum Kind: String, Hashable, Sendable, Codable {
         /// Workspaces marked Done: the "Done (N)" row.
         case done
         /// Settled chats (`sidebar.settleFinished`, ``SidebarLayoutOptions/settled``): the "Settled (N)" row, before the
