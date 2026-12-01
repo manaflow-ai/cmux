@@ -506,7 +506,9 @@ fn subscribe_thread(
     thread: &str,
     after: u64,
 ) -> Result<(), String> {
-    let mut payload = json!({"threadId": thread});
+    // `synchronized` after the snapshot or the replay: a resume that sends no
+    // snapshot still tells `watch` it is current.
+    let mut payload = json!({"threadId": thread, "requestCompletionMarker": true});
     if after > 0 {
         payload["afterSequence"] = json!(after);
     }
