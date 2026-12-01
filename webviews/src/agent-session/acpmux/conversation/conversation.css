@@ -3049,31 +3049,6 @@ body {
 .cv-worked.has-divider[data-alone]:is([aria-expanded="false"], [data-empty])::after {
   background: transparent;
 }
-/* The fold's toggle is the themed button (ui/Button.tsx, ghost): the theme's hover and press fill,
-   radius, border and shadow hooks draw it as every other control (Leo, 2026-11-29: "well like it
-   just needs to be the themed interactable thing"). The line keeps the transcript's type, tone and
-   height; the fill reaches one step past its words on each side, so they never touch its edge, and
-   the words stay where they were (the negative margin), the hairline under them too. */
-.cv-worked.is-toggle.ui-button.ui-btn {
-  width: calc(100% + 2 * var(--ds-space-1));
-  height: var(--cv-tool-row-height);
-  margin-inline: calc(-1 * var(--ds-space-1));
-  padding-inline: var(--ds-space-1);
-  justify-content: flex-start;
-  gap: var(--grid-gap);
-  font-family: var(--cv-font);
-  font-size: var(--cv-worked-font-size);
-  line-height: 20px;
-  letter-spacing: var(--cv-tracking, var(--instrument-type-chat-tracking, 0px));
-  color: var(--cv-activity-text);
-}
-.cv-worked.is-toggle.ui-button.ui-btn:is(:hover, :focus-visible) {
-  color: var(--cv-text);
-}
-.cv-worked.is-toggle.ui-btn.has-divider::after {
-  left: var(--ds-space-1);
-  right: var(--ds-space-1);
-}
 .cv-worked__chevron {
   margin-top: 0;
   margin-inline-start: calc(var(--cv-disclosure-gap) - var(--cv-worked-gap, 2px));
