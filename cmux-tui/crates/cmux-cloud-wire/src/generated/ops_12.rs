@@ -5,6 +5,85 @@
 use super::*;
 
 wire_op! {
+    /// Change the team's members policy for model connections (owners and admins, in a person's session). A field left out keeps its value.
+    TeamModelsPolicySetOp {
+        name: "team.models_policy.set",
+        class: Mutation,
+        idempotency: Required,
+        owner: "cloud:TeamDO",
+        risk: "mutate-shared",
+        principals: [Session],
+        params: TeamModelsPolicySetParams,
+        result: TeamModelsPolicyState,
+        error: TeamModelsPolicySetError,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TeamModelsPolicySetParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own_connections: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choose_runout: Option<bool>,
+}
+
+wire_errors! {
+    /// The error codes team.models_policy.set declares.
+    TeamModelsPolicySetError {
+        AuthForbidden = "auth.forbidden",
+        AuthUnauthenticated = "auth.unauthenticated",
+        IdempotencyConflict = "idempotency.conflict",
+        RevisionConflict = "revision.conflict",
+        ValidationInvalid = "validation.invalid",
+    }
+}
+
+wire_op! {
+    /// Read the team policy (current or a retained past version). Every member may read it; clients apply its device-scoped keys.
+    TeamPolicyGetOp {
+        name: "team.policy.get",
+        class: Read,
+        idempotency: Forbidden,
+        owner: "cloud:TeamDO",
+        risk: "read",
+        principals: [Session, Install],
+        params: TeamPolicyGetParams,
+        result: TeamPolicyGetResult,
+        error: TeamPolicyGetError,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TeamPolicyGetParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<i64>,
+}
+
+wire_enum! {
+    TeamPolicyGetResultIntegrationManagedBy {
+        Sso = "sso",
+        Mdm = "mdm",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TeamPolicyGetResult {
+    pub team: TeamId,
+    pub policy: TeamPolicy,
+    pub integration_managed_by: Option<TeamPolicyGetResultIntegrationManagedBy>,
+    pub revision: String,
+}
+
+wire_errors! {
+    /// The error codes team.policy.get declares.
+    TeamPolicyGetError {
+        AuthForbidden = "auth.forbidden",
+        AuthUnauthenticated = "auth.unauthenticated",
+        SelectorNotFound = "selector.not_found",
+    }
+}
+
+wire_op! {
     /// List the last 20 team policy versions, newest first, with actor, reason and changed keys (owners and admins).
     TeamPolicyHistoryOp {
         name: "team.policy.history",
@@ -822,75 +901,4 @@ pub struct TeamVmSshCertChallengeParams {
     pub validity_minutes: Option<i64>,
     pub presence_install: InstallId,
     pub request: String,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct TeamVmSshCertChallengeResult {
-    pub sign: Value,
-    pub message: String,
-    pub expires_at: i64,
-}
-
-wire_errors! {
-    /// The error codes team_vm.ssh_cert.challenge declares.
-    TeamVmSshCertChallengeError {
-        AuthForbidden = "auth.forbidden",
-        AuthUnauthenticated = "auth.unauthenticated",
-        IdempotencyConflict = "idempotency.conflict",
-        OwnerUnreachable = "owner.unreachable",
-        RevisionConflict = "revision.conflict",
-        TeamVmSshCaNotConfigured = "team_vm.ssh_ca_not_configured",
-        TeamVmSshClassRefused = "team_vm.ssh_class_refused",
-        TeamVmSshKeyInvalid = "team_vm.ssh_key_invalid",
-        TeamVmSshPresenceRefused = "team_vm.ssh_presence_refused",
-        TeamVmSshRateLimited = "team_vm.ssh_rate_limited",
-        ValidationInvalid = "validation.invalid",
-    }
-}
-
-wire_op! {
-    /// Revoke unexpired team VM SSH certificates by serial, user or install; the revocation list (KRL) lists them at once. Members revoke their own certificates; owners and admins revoke anyone's.
-    TeamVmSshCertRevokeOp {
-        name: "team_vm.ssh_cert.revoke",
-        class: Mutation,
-        idempotency: Required,
-        owner: "cloud:TeamDO",
-        risk: "mutate-shared",
-        principals: [Session, Install],
-        params: TeamVmSshCertRevokeParams,
-        result: TeamVmSshCertRevokeResult,
-        error: TeamVmSshCertRevokeError,
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct TeamVmSshCertRevokeParams {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub serial: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub user: Option<UserId>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub install: Option<InstallId>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reason: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct TeamVmSshCertRevokeResult {
-    pub revoked: Vec<i64>,
-    pub krl_version: i64,
-}
-
-wire_errors! {
-    /// The error codes team_vm.ssh_cert.revoke declares.
-    TeamVmSshCertRevokeError {
-        AuthForbidden = "auth.forbidden",
-        AuthUnauthenticated = "auth.unauthenticated",
-        IdempotencyConflict = "idempotency.conflict",
-        OwnerUnreachable = "owner.unreachable",
-        RevisionConflict = "revision.conflict",
-        TeamVmSshCaNotConfigured = "team_vm.ssh_ca_not_configured",
-        TeamVmSshRevocationsFull = "team_vm.ssh_revocations_full",
-        ValidationInvalid = "validation.invalid",
-    }
 }

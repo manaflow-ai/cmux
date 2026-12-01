@@ -354,6 +354,26 @@ export const CloudMachineList = cloudRead(
   "cloud machine list"
 )
 export const CloudMachineGet = cloudRead("cloud.machine.get", MachineParams, CloudMachine, ["cloud.machine.not_found"], "One Cloud machine.", "cloud machine get")
+export const CloudPlacementPurpose = Schema.Literals(["chat", "move", "session"]).annotate({ identifier: "CloudPlacementPurpose" })
+export const CloudMachinePlace = cloudMutation(
+  "cloud.machine.place",
+  "money",
+  Schema.Struct({
+    name: Schema.optionalKey(MachineName),
+    size: Schema.optionalKey(CloudMachineSize),
+    image: Schema.optionalKey(ImageId),
+    from_snapshot: Schema.optionalKey(SnapshotId),
+    origin: Schema.optionalKey(CloudMachineOrigin),
+    ttl_seconds: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 300, maximum: 604800 }))),
+    purpose: Schema.optionalKey(CloudPlacementPurpose),
+    folder: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(4096)))
+  }),
+  MachineResult,
+  ["cloud.machine.not_found", "cloud.no_snapshot_configured", "cloud.plan.required", "cloud.quota.exceeded", "cloud.size.locked", "cloud.snapshot.not_found", ...SPEND_CAP, ...VM_LIMIT, ...PROVIDER, ...LIMITED, ...APPROVAL],
+  "Place a Cloud machine using the server-owned placement policy (currently allocates a fresh machine on the latest image, claiming a warm spare when available). Same plan, quota, approval, and idempotency rules as cloud.machine.create." + KEY + APPROVAL_DOC,
+  "cloud machine place",
+  true
+)
 export const CloudMachineCreate = cloudMutation(
   "cloud.machine.create",
   "money",
@@ -825,6 +845,7 @@ export const cloudMachineOps = [
   CloudMachineList,
   CloudMachineGet,
   CloudMachineCreate,
+  CloudMachinePlace,
   CloudMachineRename,
   CloudMachineStart,
   CloudMachinePause,

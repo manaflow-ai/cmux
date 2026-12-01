@@ -361,6 +361,23 @@ fn machine_list_relays_disk_health_to_the_app() {
 }
 
 #[test]
+fn place_replays_on_the_same_key_and_updates_projection() {
+    let mut s = server();
+    let args = json!({
+        "name": "new box",
+        "size": { "cpu": 2, "memory_mb": 4096, "disk_mb": 16384 },
+        "purpose": "chat",
+    });
+    let first = s.handle(&mutation("cloud.machine.place", args.clone(), "key-place-1"));
+    assert!(first.is_ok(), "place: {first:?}");
+    let again = s.handle(&mutation("cloud.machine.place", args, "key-place-1"));
+    assert_eq!(first, again, "the same key answers the same machine");
+    let first = first.unwrap();
+    assert_eq!(first["machine"]["id"], vm(4));
+    assert_eq!(s.projection().len(), 1);
+}
+
+#[test]
 fn create_replays_on_the_same_key_and_never_creates_twice() {
     let mut s = server();
     let args =

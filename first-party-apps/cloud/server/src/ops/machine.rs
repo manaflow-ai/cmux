@@ -61,11 +61,11 @@ pub(super) fn run<C: ControlPlane>(
             ctx.projection.upsert(machine.clone());
             Ok(json!(machine))
         }
-        "cloud.machine.create" => {
-            // Optional create features are validated by the selected backend's
+        "cloud.machine.create" | "cloud.machine.place" => {
+            // Optional create/place features are validated by the selected backend's
             // capabilities. Preserve them across this relay, including on a
             // backend that will return an explicit unsupported-option error.
-            const FIELDS: &[&str] = &[
+            const CREATE_FIELDS: &[&str] = &[
                 "name",
                 "size",
                 "image",
@@ -79,12 +79,29 @@ pub(super) fn run<C: ControlPlane>(
                 "bootstrap",
                 "machine_config_base64",
             ];
-            let map = args::object(raw, FIELDS)?;
+            const PLACE_FIELDS: &[&str] = &[
+                "name",
+                "size",
+                "image",
+                "from_snapshot",
+                "origin",
+                "ttl_seconds",
+                "size_name",
+                "idle_seconds",
+                "bootstrap",
+                "machine_config_base64",
+                "purpose",
+                "folder",
+                "provider",
+                "environment",
+            ];
+            let fields = if name == "cloud.machine.place" { PLACE_FIELDS } else { CREATE_FIELDS };
+            let map = args::object(raw, fields)?;
             args::name(map, "name")?;
             args::size(map, "size")?;
             args::opt_id(map, "image")?;
             args::opt_id(map, "from_snapshot")?;
-            machine_mutation(ctx, name, trimmed(map, FIELDS))
+            machine_mutation(ctx, name, trimmed(map, fields))
         }
         "cloud.machine.rename" => {
             let map = args::object(raw, &["machine", "name"])?;

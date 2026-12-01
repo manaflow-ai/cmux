@@ -45,6 +45,7 @@ const OPS: &[(&str, Kind)] = &[
     // Create and resize spend money (resize may go up; only the plan knows),
     // delete destroys: a person confirms them (contract 1.1).
     ("cloud.machine.create", Kind::UserOnly),
+    ("cloud.machine.place", Kind::UserOnly),
     ("cloud.machine.rename", Kind::Mutation),
     ("cloud.machine.start", Kind::Mutation),
     ("cloud.machine.pause", Kind::Mutation),
@@ -178,6 +179,7 @@ fn relay_args(called: &str, name: &str, args: &Value) -> Value {
 /// `{deleted: true}` result; the `removed` event for the id settles them.
 const REVISION_RESULTS: &[&str] = &[
     "cloud.machine.create",
+    "cloud.machine.place",
     "cloud.machine.rename",
     "cloud.machine.start",
     "cloud.machine.pause",

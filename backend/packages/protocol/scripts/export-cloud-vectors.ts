@@ -119,7 +119,7 @@ const AGENT_P = { kind: "install", agent: AGENT }
 /** A signed-in person (session). Money and destructive ops need one (decision: never the default install grants). */
 const SESSION_P = { kind: "session" }
 /** Ops that cost money or destroy data: a user principal, or later an install with a fresh origin.confirmation (ORIGIN). */
-const PERSON_OPS = new Set(["cloud.machine.create", "cloud.machine.delete", "cloud.machine.start", "cloud.machine.pause", "cloud.machine.resize", "cloud.machine.upgrade", "cloud.snapshot.create", "cloud.snapshot.restore", "cloud.snapshot.delete", "cloud.billing.checkout", "cloud.migration.start", "cloud.allotment.set"])
+const PERSON_OPS = new Set(["cloud.machine.create", "cloud.machine.place", "cloud.machine.delete", "cloud.machine.start", "cloud.machine.pause", "cloud.machine.resize", "cloud.machine.upgrade", "cloud.snapshot.create", "cloud.snapshot.restore", "cloud.snapshot.delete", "cloud.billing.checkout", "cloud.migration.start", "cloud.allotment.set"])
 const CUT = "the provider call was cut off; retry with the same key"
 
 const cases: Array<Obj> = []
@@ -156,6 +156,10 @@ const M4 = machine(4, "new box", "provisioning", 42, { bound: false })
 kase("machine.create", "cloud.machine.create", { name: "new box", size: SIZE }, replayPair("cloud.machine.create", "key-create-1", { machine: M4 }, "42"), {
   key: "key-create-1",
   note: "responses[1] is the same-key replay: the stored result, replayed true, no second machine."
+})
+kase("machine.place", "cloud.machine.place", { name: "new box", size: SIZE, purpose: "chat" }, replayPair("cloud.machine.place", "key-place-1", { machine: M4 }, "42"), {
+  key: "key-place-1",
+  note: "server-owned placement (same shape and replay semantics as cloud.machine.create)."
 })
 kase(
   "machine.create.conflict",

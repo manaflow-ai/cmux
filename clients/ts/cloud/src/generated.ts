@@ -402,6 +402,8 @@ export type CloudMachineSize = {
 
 export type CloudMachineStatus = "provisioning" | "starting" | "running" | "pausing" | "paused" | "deleting" | "failed"
 
+export type CloudPlacementPurpose = "chat" | "move" | "session"
+
 export type CloudPlan = {
   readonly plan_id: string
   readonly upgrade_plan: string | null
@@ -2475,6 +2477,22 @@ export interface CloudOps {
   readonly "cloud.machine.pause": {
     readonly params: {
       readonly machine: MachineId
+    }
+    readonly result: {
+      readonly machine: CloudMachine
+    }
+  }
+  /** Place a Cloud machine using the server-owned placement policy (currently allocates a fresh machine on the latest image, claiming a warm spare when available). Same plan, quota, approval, and idempotency rules as cloud.machine.create. After mutation.indeterminate, retry with the same idempotency key. From an install: approval.pending {request, expires_at} (retryable) until the person answers the feed request with their own session; then the same key answers the op's result (replayed: true), approval.denied or approval.expired (ask again with a new key); approval.too_many_pending (retryable) past 5 pending requests per install or 20 per team. Agent principals are refused; the client asks a person first. */
+  readonly "cloud.machine.place": {
+    readonly params: {
+      readonly name?: string
+      readonly size?: CloudMachineSize
+      readonly image?: string
+      readonly from_snapshot?: SnapshotId
+      readonly origin?: CloudMachineOrigin
+      readonly ttl_seconds?: number
+      readonly purpose?: CloudPlacementPurpose
+      readonly folder?: string
     }
     readonly result: {
       readonly machine: CloudMachine
@@ -4971,6 +4989,7 @@ export const cloudOpMeta = {
   "cloud.machine.link_token": { class: "mutation", idempotency: "none", owner: "cloud:CloudDO", risk: "execute" },
   "cloud.machine.list": { class: "read", idempotency: "forbidden", owner: "cloud:CloudDO", risk: "read" },
   "cloud.machine.pause": { class: "mutation", idempotency: "required", owner: "cloud:CloudDO", risk: "mutate-shared" },
+  "cloud.machine.place": { class: "mutation", idempotency: "required", owner: "cloud:CloudDO", risk: "money" },
   "cloud.machine.rename": { class: "mutation", idempotency: "required", owner: "cloud:CloudDO", risk: "mutate-shared" },
   "cloud.machine.resize": { class: "mutation", idempotency: "required", owner: "cloud:CloudDO", risk: "money" },
   "cloud.machine.start": { class: "mutation", idempotency: "required", owner: "cloud:CloudDO", risk: "mutate-shared" },

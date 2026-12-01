@@ -512,6 +512,119 @@
       "note": "responses[1] is the same-key replay: the stored result, replayed true, no second machine."
     },
     {
+      "name": "machine.place",
+      "op": "cloud.machine.place",
+      "class": "mutation",
+      "principal": {
+        "kind": "session"
+      },
+      "params": {
+        "name": "new box",
+        "size": {
+          "cpu": 2,
+          "memory_mb": 4096,
+          "disk_mb": 16384
+        },
+        "purpose": "chat"
+      },
+      "idempotency_key": "key-place-1",
+      "responses": [
+        {
+          "http": {
+            "path": "/v1/ops",
+            "status": 200
+          },
+          "body": {
+            "ok": true,
+            "op": "cloud.machine.place",
+            "value": {
+              "machine": {
+                "id": "vm_m0000000000000000004",
+                "team": "team_t0000000000000000001",
+                "creator": "user_u0000000000000000001",
+                "name": "new box",
+                "size": {
+                  "cpu": 2,
+                  "memory_mb": 4096,
+                  "disk_mb": 16384
+                },
+                "status": "provisioning",
+                "image": {
+                  "id": "img_i0000000000000000001",
+                  "daemon_version": "0.40.0"
+                },
+                "host": null,
+                "classic": false,
+                "created_at": 1790000004000,
+                "last_active_at": 1790000604000,
+                "idle_policy": {
+                  "idle_seconds": 1800
+                },
+                "error": null,
+                "hourly_rate_usd": 0.1322,
+                "running_since": null,
+                "running_seconds_period": 2400,
+                "revision": "42"
+              }
+            },
+            "transaction": "tx_0002",
+            "idempotency_key": "key-place-1",
+            "revision": "42",
+            "replayed": false,
+            "stream": "cloud:team_t0000000000000000001",
+            "sequence": 102
+          }
+        },
+        {
+          "http": {
+            "path": "/v1/ops",
+            "status": 200
+          },
+          "body": {
+            "ok": true,
+            "op": "cloud.machine.place",
+            "value": {
+              "machine": {
+                "id": "vm_m0000000000000000004",
+                "team": "team_t0000000000000000001",
+                "creator": "user_u0000000000000000001",
+                "name": "new box",
+                "size": {
+                  "cpu": 2,
+                  "memory_mb": 4096,
+                  "disk_mb": 16384
+                },
+                "status": "provisioning",
+                "image": {
+                  "id": "img_i0000000000000000001",
+                  "daemon_version": "0.40.0"
+                },
+                "host": null,
+                "classic": false,
+                "created_at": 1790000004000,
+                "last_active_at": 1790000604000,
+                "idle_policy": {
+                  "idle_seconds": 1800
+                },
+                "error": null,
+                "hourly_rate_usd": 0.1322,
+                "running_since": null,
+                "running_seconds_period": 2400,
+                "revision": "42"
+              }
+            },
+            "transaction": "tx_0002",
+            "idempotency_key": "key-place-1",
+            "revision": "42",
+            "replayed": true,
+            "stream": "cloud:team_t0000000000000000001",
+            "sequence": 102
+          }
+        }
+      ],
+      "note": "server-owned placement (same shape and replay semantics as cloud.machine.create)."
+    },
+    {
       "name": "machine.create.conflict",
       "op": "cloud.machine.create",
       "class": "mutation",
@@ -625,12 +738,12 @@
                 "revision": "43"
               }
             },
-            "transaction": "tx_0002",
+            "transaction": "tx_0003",
             "idempotency_key": "key-create-cut",
             "revision": "43",
             "replayed": true,
             "stream": "cloud:team_t0000000000000000001",
-            "sequence": 102
+            "sequence": 103
           }
         }
       ],
@@ -938,12 +1051,12 @@
                 "revision": "47"
               }
             },
-            "transaction": "tx_0003",
+            "transaction": "tx_0004",
             "idempotency_key": "key-rename-1",
             "revision": "47",
             "replayed": false,
             "stream": "cloud:team_t0000000000000000001",
-            "sequence": 103
+            "sequence": 104
           }
         }
       ]
@@ -998,12 +1111,12 @@
                 "revision": "48"
               }
             },
-            "transaction": "tx_0004",
+            "transaction": "tx_0005",
             "idempotency_key": "key-start-1",
             "revision": "48",
             "replayed": false,
             "stream": "cloud:team_t0000000000000000001",
-            "sequence": 104
+            "sequence": 105
           }
         }
       ]
@@ -1098,12 +1211,12 @@
                 "revision": "49"
               }
             },
-            "transaction": "tx_0005",
+            "transaction": "tx_0006",
             "idempotency_key": "key-pause-1",
             "revision": "49",
             "replayed": false,
             "stream": "cloud:team_t0000000000000000001",
-            "sequence": 105
+            "sequence": 106
           }
         }
       ]
@@ -1239,12 +1352,12 @@
                 "revision": "50"
               }
             },
-            "transaction": "tx_0006",
+            "transaction": "tx_0007",
             "idempotency_key": "key-resize-1",
             "revision": "50",
             "replayed": false,
             "stream": "cloud:team_t0000000000000000001",
-            "sequence": 106
+            "sequence": 107
           }
         }
       ]
@@ -1387,12 +1500,12 @@
                 "revision": "51"
               }
             },
-            "transaction": "tx_0007",
+            "transaction": "tx_0008",
             "idempotency_key": "key-idle-1",
             "revision": "51",
             "replayed": false,
             "stream": "cloud:team_t0000000000000000001",
-            "sequence": 107
+            "sequence": 108
           }
         }
       ]
@@ -1420,12 +1533,12 @@
             "value": {
               "deleted": true
             },
-            "transaction": "tx_0008",
+            "transaction": "tx_0009",
             "idempotency_key": "key-delete-1",
             "revision": "52",
             "replayed": false,
             "stream": "cloud:team_t0000000000000000001",
-            "sequence": 108
+            "sequence": 109
           }
         },
         {
@@ -1439,12 +1552,12 @@
             "value": {
               "deleted": true
             },
-            "transaction": "tx_0008",
+            "transaction": "tx_0009",
             "idempotency_key": "key-delete-1",
             "revision": "52",
             "replayed": true,
             "stream": "cloud:team_t0000000000000000001",
-            "sequence": 108
+            "sequence": 109
           }
         }
       ],
@@ -1473,12 +1586,12 @@
             "value": {
               "deleted": true
             },
-            "transaction": "tx_0009",
+            "transaction": "tx_0010",
             "idempotency_key": "key-delete-2",
             "revision": "52",
             "replayed": false,
             "stream": "cloud:team_t0000000000000000001",
-            "sequence": 109
+            "sequence": 110
           }
         }
       ],
@@ -1527,12 +1640,12 @@
             "value": {
               "deleted": true
             },
-            "transaction": "tx_0010",
+            "transaction": "tx_0011",
             "idempotency_key": "key-delete-cut",
             "revision": "53",
             "replayed": true,
             "stream": "cloud:team_t0000000000000000001",
-            "sequence": 110
+            "sequence": 111
           }
         }
       ]
@@ -1819,7 +1932,7 @@
               ],
               "vm_kind": "owner"
             },
-            "transaction": "tx_0011",
+            "transaction": "tx_0012",
             "idempotency_key": "",
             "replayed": false,
             "stream": "",
@@ -1845,7 +1958,7 @@
               ],
               "vm_kind": "owner"
             },
-            "transaction": "tx_0012",
+            "transaction": "tx_0013",
             "idempotency_key": "",
             "replayed": false,
             "stream": "",
@@ -1886,7 +1999,7 @@
                 "state": "paused"
               }
             },
-            "transaction": "tx_0013",
+            "transaction": "tx_0014",
             "idempotency_key": "",
             "replayed": false,
             "stream": "",
@@ -1923,7 +2036,7 @@
               "message": "the machine is still provisioning",
               "retryable": false
             },
-            "transaction": "tx_0014",
+            "transaction": "tx_0015",
             "idempotency_key": "",
             "replayed": false,
             "stream": "",
@@ -1959,7 +2072,7 @@
               "message": "no such machine in this team",
               "retryable": false
             },
-            "transaction": "tx_0015",
+            "transaction": "tx_0016",
             "idempotency_key": "",
             "replayed": false,
             "stream": "",
@@ -1995,7 +2108,7 @@
               "message": "link tokens are minted only for an install's cmux link",
               "retryable": false
             },
-            "transaction": "tx_0016",
+            "transaction": "tx_0017",
             "idempotency_key": "",
             "replayed": false,
             "stream": "",
@@ -2040,7 +2153,7 @@
                 ]
               }
             },
-            "transaction": "tx_0017",
+            "transaction": "tx_0018",
             "idempotency_key": "",
             "replayed": false,
             "stream": "",
@@ -2163,12 +2276,12 @@
                 "revision": "1"
               }
             },
-            "transaction": "tx_0018",
+            "transaction": "tx_0019",
             "idempotency_key": "key-snap-1",
             "revision": "1",
             "replayed": false,
             "stream": "cloud:team_t0000000000000000001",
-            "sequence": 111
+            "sequence": 112
           }
         }
       ]
@@ -2265,12 +2378,12 @@
                 "revision": "44"
               }
             },
-            "transaction": "tx_0019",
+            "transaction": "tx_0020",
             "idempotency_key": "key-restore-1",
             "revision": "44",
             "replayed": false,
             "stream": "cloud:team_t0000000000000000001",
-            "sequence": 112
+            "sequence": 113
           }
         },
         {
@@ -2311,12 +2424,12 @@
                 "revision": "44"
               }
             },
-            "transaction": "tx_0019",
+            "transaction": "tx_0020",
             "idempotency_key": "key-restore-1",
             "revision": "44",
             "replayed": true,
             "stream": "cloud:team_t0000000000000000001",
-            "sequence": 112
+            "sequence": 113
           }
         }
       ]
@@ -2380,12 +2493,12 @@
             "value": {
               "deleted": true
             },
-            "transaction": "tx_0020",
+            "transaction": "tx_0021",
             "idempotency_key": "key-snap-delete-1",
             "revision": "4",
             "replayed": false,
             "stream": "cloud:team_t0000000000000000001",
-            "sequence": 113
+            "sequence": 114
           }
         },
         {
@@ -2399,12 +2512,12 @@
             "value": {
               "deleted": true
             },
-            "transaction": "tx_0020",
+            "transaction": "tx_0021",
             "idempotency_key": "key-snap-delete-1",
             "revision": "4",
             "replayed": true,
             "stream": "cloud:team_t0000000000000000001",
-            "sequence": 113
+            "sequence": 114
           }
         }
       ]
@@ -2608,12 +2721,12 @@
                 "person_hold_seconds": 900
               }
             },
-            "transaction": "tx_0021",
+            "transaction": "tx_0022",
             "idempotency_key": "key-allot-hold-1",
             "revision": "15",
             "replayed": false,
             "stream": "cloud:team_t0000000000000000001",
-            "sequence": 114
+            "sequence": 115
           }
         }
       ]
@@ -2651,12 +2764,12 @@
                 "changed_by": "user_vec_1"
               }
             },
-            "transaction": "tx_0022",
+            "transaction": "tx_0023",
             "idempotency_key": "key-allot-hold-clear",
             "revision": "16",
             "replayed": false,
             "stream": "cloud:team_t0000000000000000001",
-            "sequence": 115
+            "sequence": 116
           }
         }
       ],
@@ -2728,12 +2841,12 @@
             "value": {
               "url": "https://checkout.example.com/session/cs_vector_0001"
             },
-            "transaction": "tx_0023",
+            "transaction": "tx_0024",
             "idempotency_key": "key-checkout-1",
             "revision": "13",
             "replayed": false,
             "stream": "cloud:team_t0000000000000000001",
-            "sequence": 116
+            "sequence": 117
           }
         }
       ]
@@ -2823,12 +2936,12 @@
             "value": {
               "state": "moving"
             },
-            "transaction": "tx_0024",
+            "transaction": "tx_0025",
             "idempotency_key": "key-migrate-1",
             "revision": "4",
             "replayed": false,
             "stream": "cloud:team_t0000000000000000001",
-            "sequence": 117
+            "sequence": 118
           }
         }
       ]
@@ -2948,12 +3061,12 @@
                 "revision": "54"
               }
             },
-            "transaction": "tx_0025",
+            "transaction": "tx_0026",
             "idempotency_key": "key-upgrade-1",
             "revision": "54",
             "replayed": false,
             "stream": "cloud:team_t0000000000000000001",
-            "sequence": 118
+            "sequence": 119
           }
         }
       ]
@@ -3051,12 +3164,12 @@
             "value": {
               "stream": "wst_w0000000000000000001"
             },
-            "transaction": "tx_0026",
+            "transaction": "tx_0027",
             "idempotency_key": "key-shell-1",
             "revision": "7",
             "replayed": false,
             "stream": "cloud:team_t0000000000000000001",
-            "sequence": 119
+            "sequence": 120
           }
         }
       ]
@@ -3230,7 +3343,7 @@
             "value": {
               "applied": true
             },
-            "transaction": "tx_0027",
+            "transaction": "tx_0028",
             "idempotency_key": "",
             "replayed": false,
             "stream": "",
@@ -3248,7 +3361,7 @@
             "value": {
               "applied": false
             },
-            "transaction": "tx_0028",
+            "transaction": "tx_0029",
             "idempotency_key": "",
             "replayed": false,
             "stream": "",
@@ -3291,7 +3404,7 @@
             "value": {
               "delivered": true
             },
-            "transaction": "tx_0029",
+            "transaction": "tx_0030",
             "idempotency_key": "",
             "replayed": false,
             "stream": "",
@@ -3339,7 +3452,7 @@
                 "retry_after_ms": 100
               }
             },
-            "transaction": "tx_0030",
+            "transaction": "tx_0031",
             "idempotency_key": "",
             "replayed": false,
             "stream": "",
@@ -3384,7 +3497,7 @@
               "message": "invalid data for notification",
               "retryable": false
             },
-            "transaction": "tx_0031",
+            "transaction": "tx_0032",
             "idempotency_key": "",
             "replayed": false,
             "stream": "",
@@ -3400,7 +3513,7 @@
       "name": "machine.upsert.newer",
       "event": "cloud.machine.upsert",
       "stream": "cloud:team_t0000000000000000001",
-      "seq": 120,
+      "seq": 121,
       "data": {
         "machine": {
           "id": "vm_m0000000000000000001",
@@ -3436,7 +3549,7 @@
       "name": "machine.upsert.stale",
       "event": "cloud.machine.upsert",
       "stream": "cloud:team_t0000000000000000001",
-      "seq": 121,
+      "seq": 122,
       "data": {
         "machine": {
           "id": "vm_m0000000000000000001",
@@ -3473,7 +3586,7 @@
       "name": "machine.upsert.bound",
       "event": "cloud.machine.upsert",
       "stream": "cloud:team_t0000000000000000001",
-      "seq": 122,
+      "seq": 123,
       "data": {
         "machine": {
           "id": "vm_m0000000000000000004",
@@ -3510,7 +3623,7 @@
       "name": "machine.upsert.new",
       "event": "cloud.machine.upsert",
       "stream": "cloud:team_t0000000000000000001",
-      "seq": 123,
+      "seq": 124,
       "data": {
         "machine": {
           "id": "vm_m0000000000000000008",
@@ -3546,7 +3659,7 @@
       "name": "machine.removed",
       "event": "cloud.machine.removed",
       "stream": "cloud:team_t0000000000000000001",
-      "seq": 124,
+      "seq": 125,
       "data": {
         "machine": "vm_m0000000000000000003",
         "revision": "56"
@@ -3556,7 +3669,7 @@
       "name": "machine.removed.stale",
       "event": "cloud.machine.removed",
       "stream": "cloud:team_t0000000000000000001",
-      "seq": 125,
+      "seq": 126,
       "data": {
         "machine": "vm_m0000000000000000001",
         "revision": "3"
@@ -3567,7 +3680,7 @@
       "name": "snapshot.upsert",
       "event": "cloud.snapshot.upsert",
       "stream": "cloud:team_t0000000000000000001",
-      "seq": 126,
+      "seq": 127,
       "data": {
         "snapshot": {
           "id": "snap_s0000000000000000003",
@@ -3584,7 +3697,7 @@
       "name": "snapshot.removed",
       "event": "cloud.snapshot.removed",
       "stream": "cloud:team_t0000000000000000001",
-      "seq": 127,
+      "seq": 128,
       "data": {
         "snapshot": "snap_s0000000000000000001",
         "revision": "4"
@@ -3594,7 +3707,7 @@
       "name": "plan.changed",
       "event": "cloud.plan.changed",
       "stream": "cloud:team_t0000000000000000001",
-      "seq": 128,
+      "seq": 129,
       "data": {
         "plan": {
           "plan_id": "pro",
@@ -3627,7 +3740,7 @@
       "name": "machine.upsert.no_report",
       "event": "cloud.machine.upsert",
       "stream": "cloud:team_t0000000000000000001",
-      "seq": 129,
+      "seq": 130,
       "data": {
         "machine": {
           "id": "vm_m0000000000000000001",

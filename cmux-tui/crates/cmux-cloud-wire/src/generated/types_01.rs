@@ -760,6 +760,14 @@ wire_enum! {
     }
 }
 
+wire_enum! {
+    CloudPlacementPurpose {
+        Chat = "chat",
+        Move = "move",
+        Session = "session",
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct CloudPlan {
     pub plan_id: String,
@@ -889,15 +897,5 @@ wire_enum! {
     CloudSessionKind {
         Workspace = "workspace",
         Chat = "chat",
-    }
-}
-
-wire_enum! {
-    CloudSessionMachineState {
-        Running = "running",
-        Asleep = "asleep",
-        Waking = "waking",
-        Unresponsive = "unresponsive",
-        Gone = "gone",
     }
 }
