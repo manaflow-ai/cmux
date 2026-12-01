@@ -31,7 +31,7 @@ import PackageDescription
 //   CmuxNextChiefMemory -> Design (the built-in Memory Inspector: model and view; the App supplies its daemon-backed source)
 //   CmuxNextSettings -> Design, Actions, CCmuxAppFFI (cmux.json load/watch/apply, SettingsSchema; the reads in Rust)
 //   CmuxNextSettingsWindow -> Settings, Design, Icons, Actions, Wakeups, Compat (Debug Settings, SwiftUI; Settings deep links and the string catalog the React Settings page reads)
-//   CmuxNextControl -> Actions, Settings, Daemon, CCmuxAppFFI (app control socket; no UI; Compat/ forwards cmux CLI verbs to cmux-tui;
+//   CmuxNextControl -> Actions, Settings, Signposts, Daemon, CCmuxAppFFI (perf.record reads SignpostTally; app control socket; no UI; Compat/ forwards cmux CLI verbs to cmux-tui;
 //     Diagnostics/AppHealth asks the Rust health model, cmux-health-core)
 //   CmuxNextCloud -> CMUXAuthCore, CmuxAuthRuntime, CCmuxAppFFI (Stack auth, the daemon's Cloud API calls, the Cloud start's Rust decisions,
 //     WireGuard hub and cmux-tui remote links; no UI, no daemon)
@@ -545,7 +545,12 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 .process("Resources"),
             ],
             swiftSettings: uiSwiftSettings,
-            linkerSettings: appFrameworkLinkerSettings
+            linkerSettings: appFrameworkLinkerSettings,
+            // The FFI wire types cmux-tui/bindings/codegen/swift_ffi/workspace_creation.json lists, generated from the
+            // Rust crate cmux-app-workspace-creation by every build (never committed, RFD 0048).
+            plugins: [
+                .plugin(name: "WindowRulesWireTypesPlugin"),
+            ]
         ),
         // macOS notification banners (moved out of CmuxNextApp/Notifications): the system
         // notifier (UNUserNotificationCenter, its banner categories and permission) and the
@@ -580,6 +585,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CmuxNextCompat",
                 "CmuxNextDesign",
+                "CmuxNextHomeModel",
                 "CmuxNextIcons",
                 "CmuxNextWakeups",
             ],
@@ -2423,7 +2429,10 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         ),
         .testTarget(
             name: "CmuxNextSignpostsTests",
-            dependencies: ["CmuxNextSignposts"],
+            dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+                "CmuxNextCompat",
+                "CmuxNextSignposts",
+            ],
             swiftSettings: uiSwiftSettings
         ),
         .target(
@@ -3039,6 +3048,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextDaemon",
                 "CmuxNextProcessEnvironment",
                 "CmuxNextSettings",
+                "CmuxNextSignposts",
                 "CmuxNextWakeups",
                 .product(name: "CMUXAuthCore", package: "CMUXAuthCore"),
             ],
@@ -3055,6 +3065,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextControl",
                 "CmuxNextDaemon",
                 "CmuxNextSettings",
+                "CmuxNextSignposts",
                 "CmuxNextTestSupport",
                 "CmuxNextWakeups",
                 "CmuxNextWakeupsTestSupport",
