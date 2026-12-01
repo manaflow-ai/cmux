@@ -55,6 +55,10 @@ pub struct LinkTimings {
     pub send: Duration,
     /// A link that stayed ready this long starts its next backoff over.
     pub stable_after: Duration,
+    /// How long the budget a slow peer was given is kept (`SilenceBudget::keep`): the steps down
+    /// stop at it for this long after a link dropped for silence opened straight back. Zero: no
+    /// hold, and the budget is back at the start a few `stable_after` later.
+    pub slow_hold: Duration,
     /// How long one request waits for the peer's answer.
     // timeout: a connected peer that never answers and never closes needs a finite diagnostic
     // bound; keepalive detects a dead transport earlier.
@@ -99,6 +103,7 @@ impl Default for LinkTimings {
             replace_after: None,
             send: Duration::from_secs(80),
             stable_after: Duration::from_secs(60),
+            slow_hold: SilenceBudget::HOLD,
             request: Duration::from_secs(600),
             start: START_DEFAULT,
             reconnect_wait: Duration::from_secs(5),
@@ -135,6 +140,13 @@ impl LinkTimings {
             .filter(|n| n.is_finite() && *n > 0.0)
         {
             t.replace_after = Some(Duration::from_secs_f64(n));
+        }
+        // 0 turns the hold off: the budget steps back to the start as before it.
+        if let Some(n) = std::env::var("ACPMUX_PEER_SLOW_HOLD_SECS")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+        {
+            t.slow_hold = Duration::from_secs(n);
         }
         if let Some(n) = secs("ACPMUX_PEER_REQUEST_SECS") {
             t.request = Duration::from_secs(n);
@@ -186,6 +198,16 @@ pub fn frames_heard() -> u64 {
 /// longest gap meanwhile, back down to the start. A fixed `ACPMUX_PEER_PING_SECS` keeps it at
 /// the start. Kept per peer across its links, so a redial does not forget what it learned.
 ///
+/// The steps down stop at what a drop taught ([`Self::keep`]). Leo's Mac, 2026-12-01, 12.5 h and
+/// about 100 peers: 6,244 links dropped for silence and 6,283 of them opened straight back. Each
+/// peer's budget went 2 s -> 12 s at a drop, was back at 2 s three to four minutes later, and the
+/// next pause over 2 s dropped the link again: a drop each 6 minutes a peer (the median gap),
+/// each one a new ssh login, a handshake and a list read of 59 KB to 3.2 MB (median by host kind;
+/// 23 MB at one host's p95), with the peer's chats unreachable for 3.6 s at the median and 78 s
+/// at p95. So the budget a link was given after such a drop is kept for `HOLD` (an hour), and a
+/// drop inside the hold doubles both; replayed over that log, 5,418 of the 6,244 drops (86%)
+/// fall inside a hold with a budget over the silence that dropped them.
+///
 /// A network loss teaches it nothing: a link whose redial failed or was started over (the
 /// network was gone, which a slow peer's redial is not) opens with the budget back at the start,
 /// never doubled. Run 43783279032 grew it 6 -> 12 -> 20 s from 10 s network drops, and each drop
@@ -225,6 +247,12 @@ pub struct SilenceBudget {
     /// on this peer's links (`answered_in`): how late this peer answers now, as measured.
     srtt: Option<Duration>,
     rttvar: Duration,
+    /// The hold's first length (`LinkTimings::slow_hold`); zero is no hold.
+    hold: Duration,
+    /// The budget the steps down stop at until `held_until`, and how long this hold is.
+    held: Duration,
+    held_until: Option<tokio::time::Instant>,
+    held_for: Duration,
 }
 
 impl SilenceBudget {
@@ -234,6 +262,11 @@ impl SilenceBudget {
     /// slow. The 2 s floor finds a dead host fast; a live one that answers 7 s late gets the 12 s
     /// it had after its first drop when the floor was 6 s, so it flaps once, not three times.
     pub const SLOW_PEER: Duration = Duration::from_secs(12);
+    /// How long the budget given after a drop that opened straight back is kept. A peer's drops
+    /// came 6 minutes apart at the median and 11 at p75 (2026-12-01), so an hour spans several.
+    pub const HOLD: Duration = Duration::from_secs(60 * 60);
+    /// The longest hold, for a peer that dropped again inside one.
+    pub const HOLD_CAP: Duration = Duration::from_secs(24 * 60 * 60);
 
     pub fn new(timings: &LinkTimings) -> Self {
         let floor = timings.silence_budget();
@@ -253,6 +286,10 @@ impl SilenceBudget {
             slow_proven: false,
             srtt: None,
             rttvar: Duration::ZERO,
+            hold: timings.slow_hold,
+            held: Duration::ZERO,
+            held_until: None,
+            held_for: Duration::ZERO,
         }
     }
 
@@ -272,6 +309,15 @@ impl SilenceBudget {
     /// The peer answered after `gap` without a byte.
     pub fn answered_after(&mut self, gap: Duration, now: tokio::time::Instant) {
         self.longest = self.longest.max(gap);
+        // A pause the start budget would have dropped the link for, answered inside a hold: the
+        // peer still pauses, so the hold starts over. One that stopped pausing is back at the
+        // start once its hold ends.
+        if gap >= self.floor
+            && let Some(until) = self.held_until.as_mut()
+            && now < *until
+        {
+            *until = now + self.held_for;
+        }
         if gap * 2 > self.current {
             self.raise(gap * 2, now);
         }
@@ -350,8 +396,10 @@ impl SilenceBudget {
         let dropped = self.dropped_at.take();
         if struggled {
             // The network was gone: what the last links taught does not carry into the next drop.
-            self.current = self.floor;
-            self.moved_at = None;
+            // What an earlier drop proved of this peer does (`keep`): that one opened straight
+            // back with the network up.
+            self.current = self.floor.max(self.kept(now));
+            self.moved_at = (self.current > self.floor).then_some(now);
             self.longest = Duration::ZERO;
             self.slow_proven = false;
             // A new route: its round trip is measured again.
@@ -362,9 +410,48 @@ impl SilenceBudget {
         if probed {
             self.slow_proven = true;
             self.raise((self.current * 2).max(Self::SLOW_PEER), now);
+            self.keep(now);
         } else if dropped.is_some_and(|at| now.saturating_duration_since(at) <= self.reopen) {
             self.raise((self.current * 2).max(Self::SLOW_PEER), now);
+            self.keep(now);
         }
+    }
+
+    /// A link dropped for silence opened straight back: the budget it has now is kept, the steps
+    /// down ([`Self::settle`]) stopping at it for `HOLD`, and for `HOLD` again after each pause
+    /// it covers ([`Self::answered_after`]). A drop inside a hold was one the kept budget did
+    /// not cover, so that hold is twice as long (to `HOLD_CAP`) at the doubled budget.
+    fn keep(&mut self, now: tokio::time::Instant) {
+        if self.fixed || self.hold.is_zero() {
+            return;
+        }
+        let again = self.held_until.is_some_and(|until| now < until);
+        self.held_for = if again { (self.held_for * 2).min(Self::HOLD_CAP) } else { self.hold };
+        self.held = self.current;
+        self.held_until = Some(now + self.held_for);
+        // The hold ends at a settle step, which runs only for a budget that moved.
+        if self.moved_at.is_none() {
+            self.moved_at = Some(now);
+        }
+    }
+
+    /// The budget a hold keeps at `now`: zero with none, and from when it ends.
+    fn kept(&mut self, now: tokio::time::Instant) -> Duration {
+        match self.held_until {
+            Some(until) if now < until => self.held,
+            Some(_) => {
+                self.held_until = None;
+                self.held = Duration::ZERO;
+                Duration::ZERO
+            }
+            None => Duration::ZERO,
+        }
+    }
+
+    /// The budget kept now and for how much longer (`_acpmux/peers`, tests).
+    pub fn held(&self, now: tokio::time::Instant) -> Option<(Duration, Duration)> {
+        let until = self.held_until.filter(|until| now < *until)?;
+        Some((self.held, until.saturating_duration_since(now)))
     }
 
     /// A ping interval passed on a link that is up: after `stable_after` with no late answer,
@@ -375,10 +462,13 @@ impl SilenceBudget {
             return;
         }
         // Nor under twice the measured round trip's timeout: a peer that still answers late
-        // keeps the room it needs (`answered_in`).
+        // keeps the room it needs (`answered_in`). Nor under what a drop taught, while that is
+        // kept (`keep`).
+        let kept = self.kept(now);
         self.current = (self.current / 2)
             .max(self.longest * 2)
             .max(self.rto() * 2)
+            .max(kept)
             .max(self.floor)
             .min(self.cap);
         self.moved_at = (self.current > self.floor).then_some(now);
