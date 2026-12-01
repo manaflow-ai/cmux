@@ -446,6 +446,61 @@ class NightlyGateTest(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaisesRegex(ci_steps.TableError, "land_gate"):
                 table(f'[step.a]\njob = "linux"\n{bad}\nrun = "true"')
 
+    def test_a_landing_head_runs_the_blocking_pr_tier_steps_its_change_routes(self) -> None:
+        # Incident seed-cache-reds, 2026-12-01: the base linux job went red in 14 blocking pr-tier steps
+        # (skill-contracts, whats-new-highlights, ...) that no affected-tier landing head had run.
+        t = table('''
+            [step.contracts]
+            job = "linux"
+            inputs = ["skills/**"]
+            run = "true"
+            [step.pushonly]
+            job = "linux"
+            inputs = ["skills/**"]
+            tier = "push"
+            run = "true"
+            [step.advisory]
+            job = "linux"
+            inputs = ["skills/**"]
+            blocks = false
+            class = "idle"
+            run = "true"
+            [step.big]
+            job = "linux"
+            inputs = ["skills/**"]
+            alone = true
+            run = "true"
+            [step.mac]
+            job = "mac"
+            inputs = ["skills/**"]
+            run = "true"
+            [step.other]
+            job = "linux"
+            inputs = ["web/**"]
+            run = "true"
+            [step.everything]
+            job = "linux"
+            run = "true"
+        ''')
+        paths = ["skills/cmux-browser/SKILL.md"]
+        self.assertEqual(ci_steps.land_pr_steps(t, paths, ["linux"]), ["contracts"])
+        self.assertEqual(ci_steps.land_pr_steps(t, ["docs/x.md"], ["linux"]), [])
+        self.assertIn("everything", ci_steps.land_pr_steps(t, None, ["linux"]), "an unknown diff routes every step")
+
+    def test_land_pr_gates_join_the_landing_gates_and_switch_off(self) -> None:
+        sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+        import pr_router
+
+        config = {"table_jobs": ["linux"]}
+        files = ["skills/cmux-browser/SKILL.md"]
+        with mock.patch.dict(os.environ, {"CI_LAND_PR_STEPS": "1"}):
+            gates, reason = pr_router.landing_gates(config, files)
+        self.assertIn("skill-contracts", gates)
+        self.assertIn("pr-tier gate", reason)
+        with mock.patch.dict(os.environ, {"CI_LAND_PR_STEPS": "0"}):
+            gates, _ = pr_router.landing_gates(config, files)
+        self.assertNotIn("skill-contracts", gates)
+
     def test_a_landing_head_that_touches_web_ts_runs_web_typecheck(self) -> None:
         # cmux#61511: a web test file with type errors landed on the affected tier, pr-pipeline.yml never ran, and
         # web-typecheck stayed red on feat-cmux-next until #62788.

@@ -594,6 +594,26 @@ def nightly_gates(config: dict, files: list[str] | None, table: Path | None = No
         return []
 
 
+def land_pr_gate_on() -> bool:
+    return os.environ.get("CI_LAND_PR_STEPS", "").strip() != "0"
+
+
+def land_pr_gates(config: dict, files: list[str] | None, table: Path | None = None) -> list[str]:
+    """The blocking pull-request-tier steps of CONFIG's gate jobs FILES route (ci_steps.land_pr_steps).
+
+    Leo's standing order ask-307ef0023b (paraphrased): a break is caught before it ships, not after. On 2026-12-01 the base linux job was red in 14 steps
+    no landing head had run (skill-contracts, whats-new-highlights, bench-relevance-map, tooling-tests-*, ...): an
+    affected-tier landing ran only its nightly and land_gate steps. Off with vars.CI_LAND_PR_STEPS=0. An unreadable
+    table routes none here; nightly_gate_table then runs the gate jobs' whole route (fail closed)."""
+    jobs = [job for job in config.get("table_jobs", []) if job in NIGHTLY_GATE_JOBS]
+    if not jobs or not land_pr_gate_on():
+        return []
+    try:
+        return ci_steps.land_pr_steps(ci_steps.load(table or ci_steps.TABLE), files, jobs)
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def landing_gates(config: dict, files: list[str] | None, table: Path | None = None) -> tuple[list[str], str]:
     """The narrow detectors run before affected-tier landings, with their step-table inputs unchanged.
 
@@ -602,6 +622,10 @@ def landing_gates(config: dict, files: list[str] | None, table: Path | None = No
     """
     gates = nightly_gates(config, files, table) if nightly_gate_on() else []
     reasons = [f"nightly gate: runs only {', '.join(gates)}"] if gates else []
+    extra = [name for name in land_pr_gates(config, files, table) if name not in gates]
+    if extra:
+        gates += extra
+        reasons.append(f"pr-tier gate: runs {', '.join(extra)}")
     if "linux" in config.get("table_jobs", []):
         name = "phone-speed-icount"
         try:

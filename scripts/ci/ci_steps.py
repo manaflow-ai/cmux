@@ -413,6 +413,19 @@ def nightly_gate_steps(table: Table, paths: list[str] | None, jobs: tuple[str, .
             if (step.nightly or step.land_gate) and (not jobs or step.job in jobs) and routed(step, paths, pr_scope=True)]
 
 
+def land_pr_steps(table: Table, paths: list[str] | None, jobs: tuple[str, ...] | list[str] = ()) -> list[str]:
+    """The blocking pull-request-tier steps a diff of PATHS routes (named inputs, as `--pr-scope`), in JOBS when
+    given, that share a runner (neither `alone` nor `remote`) and name their inputs: a step with no inputs reads the whole tree
+    and stays with the hourly full tier (Leo, 2026-11-21: "de facto, im asking for 99% fewer minutes of ci time,
+    period."), unless the diff is unknown (then every step routes). An affected-tier landing head ran only the nightly and
+    land_gate steps, so 88 blocking linux steps of this tier never ran before merge and the base went red in 14 of
+    them on 2026-12-01 (incident seed-cache-reds); these run on that head too."""
+    return [step.name for step in table.steps.values()
+            if step.blocks and step.tier != "push" and not step.alone and not step.remote
+            and (step.inputs or paths is None) and (not jobs or step.job in jobs)
+            and routed(step, paths, pr_scope=True)]
+
+
 def route(table: Table, paths: list[str] | None, label: str | None = None,
           pr_scope: bool = False, tier: str = "full") -> dict[str, list[str]]:
     """Each job's routed steps. TIER "pr" leaves out the steps marked `tier = "push"`; "full" keeps every step."""
