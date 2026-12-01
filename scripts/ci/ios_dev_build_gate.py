@@ -175,12 +175,38 @@ def record(repo: str, sha: str, builder: str, url: str = "", tag: str = "") -> N
     gh("api", "-X", "POST", f"repos/{repo}/statuses/{sha}", "-f", "state=success",
        "-f", f"context={DEV_BUILD_CONTEXT}", "-f", f"description={desc[:140]}",
        *(["-f", f"target_url={url}"] if url else []))
+    print(f"{DEV_BUILD_CONTEXT}: success on {sha[:12]} ({desc})")
     try:
         gh("workflow", "run", GATE_WORKFLOW, "-R", repo, "--ref", BASE_REF, "-f", f"sha={sha}")
+        return
     except subprocess.CalledProcessError as e:
-        print(f"ios dev build gate: posted {DEV_BUILD_CONTEXT}; the gate workflow did not start "
-              f"({(e.stderr or '').strip()[:200]}); the next PR event evaluates it", file=sys.stderr)
-    print(f"{DEV_BUILD_CONTEXT}: success on {sha[:12]} ({desc})")
+        # GitHub dispatches a workflow by file name only when the file is on the default branch (main), and this
+        # gate lives on feat-cmux-next, so judge the head here with the builder's own token instead.
+        print(f"ios dev build gate: the gate workflow did not start ({(e.stderr or '').strip()[:160]}); "
+              "judging the head here", file=sys.stderr)
+    try:
+        token = gh("auth", "token")
+    except subprocess.CalledProcessError:
+        token = ""
+    judge(repo, sha, [token] if token else [], post=True, only_ios_heads=True)
+
+
+def judge(repo: str, sha: str, tokens: list[str], post: bool, only_ios_heads: bool) -> int:
+    """Decide `cmux/ios-fast` at SHA from its dev build and base age; post it when asked."""
+    token = tokens[0] if tokens else ""
+    statuses = _get(f"repos/{repo}/commits/{sha}/statuses?per_page=100", token)
+    if only_ios_heads and router_owns(statuses):
+        print(f"{GATE_CONTEXT}: not the dev build's to decide at {sha[:12]}; nothing posted")
+        return 0
+    state, desc = evaluate(repo, sha, token, statuses=statuses)
+    print(f"{state}\t{desc}")
+    if post:
+        import ios_fast_verdict
+        if not ios_fast_verdict.post_status(state, desc, repo, sha, tokens,
+                                            target_url=os.environ.get("RUN_URL", "")):
+            print(f"{GATE_CONTEXT}: not posted", file=sys.stderr)
+            return 1
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -202,21 +228,7 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--repo", default=os.environ.get("REPO") or REPO_DEFAULT)
     a = ap.parse_args(argv)
     if a.cmd == "evaluate":
-        tokens = _tokens()
-        token = tokens[0] if tokens else ""
-        statuses = _get(f"repos/{a.repo}/commits/{a.sha}/statuses?per_page=100", token)
-        if a.only_ios_heads and router_owns(statuses):
-            print(f"{GATE_CONTEXT}: not the dev build's to decide at {a.sha[:12]}; nothing posted")
-            return 0
-        state, desc = evaluate(a.repo, a.sha, token, statuses=statuses)
-        print(f"{state}\t{desc}")
-        if a.post:
-            import ios_fast_verdict
-            if not ios_fast_verdict.post_status(state, desc, a.repo, a.sha, tokens,
-                                                target_url=os.environ.get("RUN_URL", "")):
-                print(f"{GATE_CONTEXT}: not posted", file=sys.stderr)
-                return 1
-        return 0
+        return judge(a.repo, a.sha, _tokens(), a.post, a.only_ios_heads)
     if a.cmd == "sync-base":
         sync_base(a.repo, a.pr)
         return 0

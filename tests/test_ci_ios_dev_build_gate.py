@@ -90,6 +90,29 @@ class RouterOwns(unittest.TestCase):
         self.assertTrue(gate.router_owns([]))
 
 
+class Record(unittest.TestCase):
+    def test_a_refused_dispatch_judges_the_head_with_the_builders_token(self):
+        # GitHub dispatches by file name only from the default branch (main); the gate lives on feat-cmux-next.
+        import subprocess
+        calls = []
+
+        def fake_gh(*args):
+            calls.append(args)
+            if args[:2] == ("workflow", "run"):
+                raise subprocess.CalledProcessError(1, "gh", stderr="HTTP 404: workflow not found on the default branch")
+            return "tok" if args == ("auth", "token") else ""
+
+        with mock.patch.object(gate, "gh", side_effect=fake_gh), mock.patch.object(gate, "judge") as judge:
+            gate.record("o/r", "abc", "aziz")
+        judge.assert_called_once_with("o/r", "abc", ["tok"], post=True, only_ios_heads=True)
+        self.assertEqual(calls[0][:3], ("api", "-X", "POST"))
+
+    def test_a_started_dispatch_leaves_the_verdict_to_the_workflow(self):
+        with mock.patch.object(gate, "gh", return_value=""), mock.patch.object(gate, "judge") as judge:
+            gate.record("o/r", "abc", "aziz")
+        judge.assert_not_called()
+
+
 class Router(unittest.TestCase):
     EVENT = {"action": "synchronize", "pull_request": {"draft": False, "base": {"ref": "feat-cmux-next"},
                                                        "head": {"repo": {"full_name": "manaflow-ai/cmux"}},
