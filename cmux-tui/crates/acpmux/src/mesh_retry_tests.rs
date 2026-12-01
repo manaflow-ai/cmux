@@ -211,3 +211,109 @@ async fn a_try_still_waiting_at_the_deadline_ends_there() {
     assert_eq!(tries.load(Ordering::SeqCst), 2);
     assert_eq!(started.elapsed(), Duration::from_secs(5));
 }
+
+/// A hub down for three minutes inside a ten-minute wait: the call lands once the hub is back.
+#[tokio::test(start_paused = true)]
+async fn ride_out_carries_a_call_across_a_minutes_long_outage() {
+    let started = tokio::time::Instant::now();
+    let deadline = started + Duration::from_secs(600);
+    let tries = AtomicUsize::new(0);
+    let got = ride_out(true, deadline, || async {
+        tries.fetch_add(1, Ordering::SeqCst);
+        if started.elapsed() < Duration::from_secs(180) {
+            Err(status(503, Some("mesh.unavailable")))
+        } else {
+            Ok(9)
+        }
+    })
+    .await;
+    assert_eq!(got.unwrap(), 9);
+    assert!(started.elapsed() >= Duration::from_secs(180));
+    assert!(started.elapsed() < Duration::from_secs(180) + OUTAGE_STEP + Duration::from_millis(1));
+    assert!(tries.load(Ordering::SeqCst) > ATTEMPTS);
+}
+
+/// A refusal is returned at once; a hub down past the deadline returns its failure by then.
+#[tokio::test(start_paused = true)]
+async fn ride_out_stops_on_a_refusal_or_at_the_deadline() {
+    let tries = AtomicUsize::new(0);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    let got: Result<(), _> = ride_out(true, deadline, || async {
+        tries.fetch_add(1, Ordering::SeqCst);
+        Err(status(403, Some("mesh.forbidden")))
+    })
+    .await;
+    assert_eq!(got.unwrap_err().status, Some(403));
+    assert_eq!(tries.load(Ordering::SeqCst), 1);
+
+    let started = tokio::time::Instant::now();
+    let deadline = started + Duration::from_secs(10);
+    let got: Result<(), _> =
+        ride_out(true, deadline, || async { Err(status(503, Some("mesh.unavailable"))) }).await;
+    assert_eq!(got.unwrap_err().status, Some(503));
+    assert!(started.elapsed() <= Duration::from_secs(10));
+}
+
+/// gcp-agent-lane-21 to hetzner-2, 2026-11-30: the hub briefly lists no target between its
+/// heartbeats. A send to a resolved daemon rides the gap out and lands.
+#[tokio::test(start_paused = true)]
+async fn ride_out_listing_carries_a_send_across_a_missed_heartbeat() {
+    let started = tokio::time::Instant::now();
+    let deadline = started + Duration::from_secs(600);
+    let tries = AtomicUsize::new(0);
+    let got = ride_out_listing(deadline, || async {
+        tries.fetch_add(1, Ordering::SeqCst);
+        if started.elapsed() < Duration::from_secs(40) {
+            Err(status(404, Some("mesh.unknown_recipient")))
+        } else {
+            Ok(7)
+        }
+    })
+    .await;
+    assert_eq!(got.unwrap(), 7);
+    assert!(tries.load(Ordering::SeqCst) > 1);
+}
+
+/// Still unlisted past [`UNLISTED_RIDE`], with every try a hub refusal: the failure says the hub
+/// holds nothing, so the caller may give the chat back.
+#[tokio::test(start_paused = true)]
+async fn ride_out_listing_ends_unlisted_with_nothing_held() {
+    let started = tokio::time::Instant::now();
+    let deadline = started + Duration::from_secs(600);
+    let got: Result<(), _> =
+        ride_out_listing(deadline, || async { Err(status(404, Some("mesh.unknown_recipient"))) })
+            .await;
+    let u = got.unwrap_err();
+    assert!(unlisted(&u.error));
+    assert!(u.nothing_held);
+    assert!(started.elapsed() >= UNLISTED_RIDE);
+    assert!(started.elapsed() < UNLISTED_RIDE + OUTAGE_STEP + Duration::from_millis(1));
+}
+
+/// A lost answer earlier may have left the send with the hub: a later 404 does not prove it
+/// holds nothing. A refusal that is not unlisted ends at once.
+#[tokio::test(start_paused = true)]
+async fn ride_out_listing_keeps_a_lost_answer_undecided() {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(600);
+    let tries = AtomicUsize::new(0);
+    let got: Result<(), _> = ride_out_listing(deadline, || async {
+        if tries.fetch_add(1, Ordering::SeqCst) == 0 {
+            Err(HubError::unavailable("the hub: error sending request"))
+        } else {
+            Err(status(404, Some("mesh.unknown_recipient")))
+        }
+    })
+    .await;
+    let u = got.unwrap_err();
+    assert!(unlisted(&u.error));
+    assert!(!u.nothing_held);
+
+    let tries = AtomicUsize::new(0);
+    let got: Result<(), _> = ride_out_listing(deadline, || async {
+        tries.fetch_add(1, Ordering::SeqCst);
+        Err(status(403, Some("mesh.forbidden")))
+    })
+    .await;
+    assert_eq!(got.unwrap_err().error.status, Some(403));
+    assert_eq!(tries.load(Ordering::SeqCst), 1);
+}

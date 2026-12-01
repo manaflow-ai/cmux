@@ -89,10 +89,7 @@ fn stopped() -> RpcError {
 }
 
 fn nothing_failed() -> RpcError {
-    refused(
-        "retry.nothing_failed",
-        "the chat's last turn did not fail, so there is nothing to retry",
-    )
+    refused("retry.nothing_failed", "the chat's last turn did not fail, so nothing was sent again")
 }
 
 fn not_resendable() -> RpcError {
@@ -220,6 +217,34 @@ impl Hub {
         }
         let (cut_turn, failed, error, fired_gen) =
             self.claim_failed_turn(session, auto, allow_stopped)?;
+        // The person's Retry of a refused connection: the agent that refused is likely dead or
+        // holds a moved proxy port, so it ends first and the resend starts a fresh one
+        // (`stale_host_respawn.rs`); an automatic retry does this on its own attempts.
+        let restarted = auto.is_none()
+            && self.end_refused_before_manual_retry(session, &cut_turn, &error, fired_gen).await;
+        // Automatic continuations and manual Retry must not send through a live child whose
+        // route/credential/gateway is marked for replacement. Manual Retry used to bypass this
+        // because `PromptOptions::fired` is set only after the claim; a pending route fallback
+        // could therefore resend on the failed environment before the reaper ran.
+        if auto.is_some()
+            || restarted
+            || session.respawn_required.load(std::sync::atomic::Ordering::SeqCst)
+        {
+            // A first-send gateway fallback or manual route retry changes the next spawn's
+            // environment. Preserve background work while waiting for that spawn, never resend
+            // on the old child.
+            let ready = self.prepare_retry_handoff(session, &cut_turn, false, fired_gen).await;
+            if self.shutting_down() || session.replaced.load(std::sync::atomic::Ordering::SeqCst) {
+                // The outer first-send task leaves shutdown/replacement settlement to its
+                // owner too; no late skip should overwrite that boundary.
+                return Err(crate::hub::shutdown::shutting_down_error());
+            }
+            if !ready {
+                let stopped = !session.auto_resume.current(fired_gen);
+                self.clear_fired(session, &cut_turn, fired_gen);
+                return Err(if stopped { super::stopped() } else { super::superseded() });
+            }
+        }
         let (root, done) = split_attempt(&failed);
         let (root, attempt) = (root.to_owned(), done + 1);
         let prompt_id = format!("{root}{SUFFIX}{attempt}");
@@ -430,7 +455,7 @@ impl Hub {
         if session.turn().is_some() || session.queue().iter().any(|q| !q.aside()) {
             return Err(busy());
         }
-        let last = session.meta().last_turn.unwrap_or(Value::Null);
+        let last = session.read_meta(|m| m.last_turn.clone()).unwrap_or(Value::Null);
         let field = |k: &str| last.get(k).and_then(Value::as_str).map(str::to_owned);
         let status = field("status");
         let (Some("failed"), Some(cut_turn), Some(failed)) =
@@ -524,6 +549,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "retry_turn_tests.rs"]
 mod tests;
