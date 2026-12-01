@@ -3,6 +3,7 @@
   "sources_root": "Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine",
   "output": "HomeRulesWire.generated.swift",
   "imports": [
+    "import CmuxHomeCore",
     "import CmuxNextHomeModel"
   ],
   "types": {
@@ -152,6 +153,102 @@
     "chief_brain::notices::WatchdogReply": {
       "swift": "HomeRules.WatchdogReply",
       "access": "internal"
+    },
+    "inbox::router::State": {
+      "swift": "HomeRouterRules.State",
+      "access": "internal",
+      "fields": {
+        "cloud_listed": {
+          "type": "Set<String>",
+          "default": "[]"
+        },
+        "local_participants": {
+          "type": "Set<String>",
+          "default": "[]"
+        },
+        "inbox_rev": {
+          "type": "Revision",
+          "default": "0"
+        },
+        "local_connection": {
+          "default": "\"connecting\""
+        }
+      }
+    },
+    "inbox::router::Summary": {
+      "swift": "HomeRouterRules.Summary",
+      "access": "internal"
+    },
+    "inbox::router::Event": {
+      "swift": "HomeRouterRules.Event",
+      "access": "internal",
+      "cases": {
+        "LocalConnection": {
+          "labels": [
+            "_"
+          ]
+        },
+        "CloudConnection": {
+          "labels": [
+            "_"
+          ]
+        }
+      }
+    },
+    "inbox::router::Effect": {
+      "swift": "HomeRouterRules.Effect",
+      "access": "internal",
+      "cases": {
+        "Connection": {
+          "labels": [
+            "_"
+          ]
+        },
+        "Owner": {
+          "labels": [
+            "_"
+          ]
+        },
+        "Inbox": {
+          "fields": {
+            "rev": {
+              "type": "Revision"
+            }
+          }
+        },
+        "Removed": {
+          "fields": {
+            "rev": {
+              "type": "Revision"
+            }
+          }
+        },
+        "Changed": {
+          "fields": {
+            "rev": {
+              "type": "Revision"
+            }
+          }
+        }
+      }
+    },
+    "inbox::router::Intent": {
+      "swift": "HomeRouterRules.Intent",
+      "access": "internal"
+    },
+    "inbox::router::Route": {
+      "swift": "HomeRouterRules.Route",
+      "access": "internal",
+      "cases": {
+        "ByOwner": {
+          "labels": [
+            "_"
+          ]
+        }
+      }
     }
+  },
+  "names": {
+    "Owner": "ConversationSummary.Owner"
   }
 }
