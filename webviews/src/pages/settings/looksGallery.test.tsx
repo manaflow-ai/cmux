@@ -3,6 +3,8 @@
 // page's words, pins the commit the card showed, and sends `order` every installed id top first.
 // On the page: Appearance shows the gallery after the theme studio; Install shows the consent card and installs only
 // after it, pinned; an installed look turns off, moves and uninstalls (after asking).
+import type { ReactNode } from "react";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { afterAll, afterEach, expect, test } from "bun:test";
 import { installDom } from "./testDom";
 import type { MockOptions } from "./mockProvider";
@@ -10,10 +12,17 @@ import type { Rendered } from "./testing";
 
 const restore = installDom();
 afterAll(() => restore());
-const { renderPage, settle, click } = await import("./testing");
+const { renderCard, settle, click } = await import("./testing");
+const { useStore } = await import("./context");
+const { LooksGalleryCard } = await import("./components/LooksGalleryCard");
 const { consentLines, moveOrder, pinnedReference, readLooksAnswer, asGallery, asPreview } =
   await import("./looksGallery");
 const { mockConsentCard, mockStackedLooks } = await import("./mockLooks");
+
+function WithQuery({ children }: { children: ReactNode }) {
+  const store = useStore();
+  return <QueryClientProvider client={store.queryClient}>{children}</QueryClientProvider>;
+}
 
 let page: Rendered | null = null;
 afterEach(() => {
@@ -77,7 +86,12 @@ const looksCalls = () =>
   page!.provider.log.filter((call) => call.op === "cmux.settings.looks").map((call) => call.params as { verb: string });
 
 async function open(mock?: MockOptions) {
-  page = await renderPage({ path: "/settings/appearance", mock });
+  page = await renderCard(
+    <WithQuery>
+      <LooksGalleryCard />
+    </WithQuery>,
+    { mock },
+  );
   await settle();
   return page;
 }

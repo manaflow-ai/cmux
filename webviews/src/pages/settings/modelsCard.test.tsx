@@ -468,16 +468,15 @@ test("a DeepSeek key uses the existing endpoint save with the catalog URL and di
   expect(panel()).toBeNull();
 });
 
-test("Connect shows disabled subscriptions and excludes unsupported providers", async () => {
+test("Connect hides disabled subscriptions and excludes unsupported providers", async () => {
   await render(mockModels.empty);
   await click(add());
-  expect(catalog().querySelectorAll('[aria-disabled="true"]')).toHaveLength(2);
-  expect(choice("grok")?.getAttribute("aria-disabled")).toBe("true");
-  expect(choice("copilot")?.getAttribute("aria-disabled")).toBe("true");
+  expect(catalog().querySelectorAll('[aria-disabled="true"]')).toHaveLength(0);
+  expect(choice("grok")).toBeNull();
+  expect(choice("copilot")).toBeNull();
   expect(catalog().textContent).not.toContain("Soon");
-  for (const id of ["cursor", "perplexity", "vertex"]) expect(Boolean(choice(id))).toBe(false);
-  for (const id of ["bedrock", "azure", "meta", "xai", "grok", "copilot", "morph"])
-    expect(Boolean(choice(id))).toBe(true);
+  for (const id of ["cursor", "perplexity", "vertex", "grok", "copilot"]) expect(Boolean(choice(id))).toBe(false);
+  for (const id of ["bedrock", "azure", "meta", "xai", "morph"]) expect(Boolean(choice(id))).toBe(true);
 });
 
 test("detected Gemini, Grok Build and Cursor sign-ins remain visible after reordering", async () => {
@@ -1682,10 +1681,10 @@ test("changing the endpoint URL clears a draft key", async () => {
   expect(action(form, "addEndpoint")!.disabled).toBe(true);
 });
 
-test.each(["grok", "copilot"])("Connect declines to start unavailable %s sign-in", async (provider) => {
+test.each(["grok", "copilot"])("Connect omits unavailable %s sign-in from the picker", async (provider) => {
   const rendered = await render(mockModels.empty);
   await click(add());
-  await click(choice(provider)!);
+  expect(choice(provider)).toBeNull();
   expect(panel()).toBeNull();
   expect(rendered.provider.modelRuns).toEqual([]);
   expect(rendered.provider.accountRuns).toEqual([]);
