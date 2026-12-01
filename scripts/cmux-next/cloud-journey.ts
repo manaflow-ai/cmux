@@ -501,6 +501,17 @@ export function preclaimPublicMeta(): Record<string, string> {
 /** The step a throw outside every step is recorded as (Journey.unrecorded). */
 export const UNRECORDED_THROW_STEP = "journey stopped outside a step";
 
+/** A step's error the platform marked safe to ask again: `"retryable":true` in its answer, or acpmux's own restart. */
+export function stepErrorRetryable(error: unknown): boolean {
+  const m = String((error as Error)?.message ?? error);
+  return /"retryable"\s*:\s*true|\bretryable[ =:]+true\b|acpmux is restarting/i.test(m) && !/"retryable"\s*:\s*false/i.test(m);
+}
+/** A retryable step runs once more; a run retries at most this many steps, so a broken platform stays bounded. */
+export const STEP_RETRY_CAP = Number(process.env.CLOUD_JOURNEY_STEP_RETRY_CAP ?? 3);
+/** The pause before a step's retry (CLOUD_JOURNEY_STEP_RETRY_DELAY_MS, read at each retry). */
+const stepRetryDelayMs = () => Number(process.env.CLOUD_JOURNEY_STEP_RETRY_DELAY_MS ?? 5000);
+export const STEP_RETRY_NOTE = "retried once after a retryable error";
+
 export class Journey {
   readonly steps: Step[] = [];
   readonly guestDiagnostics: GuestDiagnostics[] = [];
@@ -520,7 +531,23 @@ export class Journey {
     const notes: string[] = [];
     const withNotes = (detail: string) => (notes.length ? `${detail}; ${[...new Set(notes)].join("; ")}` : detail);
     try {
-      const { value, detail } = await stepNotes.run(notes, fn);
+      let out: { value: T; detail: string };
+      try {
+        out = await stepNotes.run(notes, fn);
+      } catch (first) {
+        // A step the platform answered retryable:true (acpmux restarting, credentials.pending, mutation.indeterminate,
+        // a create that never settled on provider.unavailable) runs once more, loudly; a second fail stays red.
+        // Runs 46430509188, 46428483661, 46411369856 each went red on one such step and rolled staging back.
+        // A step whose API client already asked again (owner.unreachable, notes) is not run a third time.
+        if (!stepErrorRetryable(first) || notes.length > 0 || this.stepRetries >= STEP_RETRY_CAP) throw first;
+        this.stepRetries++;
+        const why = String((first as Error)?.message ?? first).replace(/\s+/g, " ").slice(0, 300);
+        console.log(`::warning title=Cloud journey step retried::${name} failed with a retryable error after ${Date.now() - t0} ms; running it once more: ${scrub(why, this.secrets)}`);
+        notes.push(`${STEP_RETRY_NOTE}: ${why.slice(0, 160)}`);
+        await sleep(stepRetryDelayMs());
+        out = await stepNotes.run(notes, fn);
+      }
+      const { value, detail } = out;
       this.record({ step: name, status: "pass", ms: Date.now() - t0, detail: withNotes(detail) });
       return value;
     } catch (error) {
@@ -529,6 +556,8 @@ export class Journey {
       throw error;
     }
   }
+  /** Steps run a second time on a retryable error in this run (at most STEP_RETRY_CAP). */
+  stepRetries = 0;
   /** Errors a step recorded as its fail before rethrowing: the run's catch records any other throw (unrecorded). */
   private readonly recordedThrows = new WeakSet<object>();
   /**
@@ -4808,12 +4837,14 @@ export function ownerKindGated(command: string): string {
 
 /**
  * A start behind the owner read, both in one exec ({@link ownerKindGated}). A record that reads owner calls `onOwner`
- * with the read's guest ms and returns the start's answer. Any other answer (not owner yet, or no read) runs `waitKind`,
+ * with the read's guest ms and returns the start's answer. Any other answer (not owner yet, no read, or a throw) runs `waitKind`,
  * the journey's own wait, which fails the run as it did before, and then the start on its own.
  */
 export async function startAfterOwnerKind(exec: Exec, command: string, timeoutMs: number, waitKind: () => Promise<void>, onOwner: (kindMs: number | null) => void): Promise<ExecResult> {
-  const r = await exec(guestTimed(ownerKindGated(command)), timeoutMs);
-  if (/^vm-kind=owner$/m.test(r.stdout)) {
+  // A throw is an answer lost too (a 503 vm_unavailable on a claimed machine's first exec): the owner read then never
+  // answered, so its own wait runs and fails the run under "machine kind owner", naming the machine, as before #60809.
+  const r = await exec(guestTimed(ownerKindGated(command)), timeoutMs).catch(() => null);
+  if (r && /^vm-kind=owner$/m.test(r.stdout)) {
     const m = /@@kind_ms (\d+)/.exec(r.stdout);
     onOwner(m ? Number(m[1]) : null);
     return r;
@@ -5300,6 +5331,11 @@ if sid is not None:
     if trace:
         meta['traceId'] = trace
     deadline = time.monotonic() + RETRY_S
+    # Whether acpmux restarted under this prompt. Its stop ends the turn the cut prompt was in, so the resend can
+    # answer reason "stopped" ("the turn was stopped before this prompt reached the agent", run 46442117519): the
+    # prompt never ran, so it is sent once more under a second promptId, also the session name's (the first is spent on
+    # the stopped turn), so a re-run of the start still never runs it twice.
+    restarted = False
     while True:
         try:
             if s is None:
@@ -5323,12 +5359,18 @@ if sid is not None:
                     if m.get('error'):
                         err = m['error']
                         text = 'session/prompt: ' + json.dumps(err)[:400]
+                        if restarted and (err.get('data') or {}).get('reason') == 'stopped':
+                            pid = str(uuid.uuid5(uuid.NAMESPACE_URL, 'cmux-journey-first-prompt-reissue:' + params['_meta']['acpmux']['name']))
+                            meta['acpmux']['promptId'] = pid
+                            mark('prompt_reissued')
+                            raise Retryable(text)
                         raise (Retryable if restarting(err) else RuntimeError)(text)
                     break
             mark('prompt_accepted')
             print('@@prompted', flush=True)
             sys.exit(0)
         except Retryable as e:
+            restarted = True
             if time.monotonic() >= deadline:
                 print('@@noprompt ' + str(e))
                 sys.exit(2)
@@ -5735,7 +5777,8 @@ export function strandedGatewayMode(body: any): boolean {
  * ("offline") instead of setting it off: the heal that set it off during the 11-27 gateway outage left the team off
  * after the gateway came back, and every later real leg read "has no model route" (run 46059370159). Any other run
  * sets a stranded team back to off ("off", #61939) and leaves the rest alone ("keep").
- * A model stub run (`stub`) sets gateway mode off even with a gateway online, and puts it back at cleanup: its chat
+ * A model stub run (`stub`) sets gateway mode off even with a gateway online (put back at cleanup as gatewayModeRestore
+ * says): its chat
  * machine, made while the team is in gateway mode, sent the acpmux-started Claude to the team's route
  * (coderouter.cmux.internal), never settings.json's stub endpoint, so the stub logged 0 turn requests. Since the
  * real leg with no login (#63318) leaves the shared production team in gateway mode, every hourly claude stub leg
@@ -5751,6 +5794,25 @@ export function gatewayModeAction(body: unknown, gatewayOnly: boolean, stub = fa
     return g.online === true ? "keep" : "offline";
   }
   return strandedGatewayMode(body) ? "off" : "keep";
+}
+
+/**
+ * The gateway mode a run puts back at cleanup ("team gateway mode restored"), or null to leave the team as the run
+ * left it. The shared production team rests in off mode, so the hourly legs stop churning its spares: every switch
+ * into gateway mode remakes the spares made with no rule (CloudDO.remakeUnruledSpares), and in off mode a spare made in
+ * gateway mode is passed over as gateway_rule, so a team flipped off and back on every run never had a spare its next
+ * claim could take. All 10 stub runs 46444054979..46484461974 read "was gateway; set to off ... restored at cleanup",
+ * none claimed a spare (`gateway_rule`, `fill_stuck`), and each paid a cold create (6-130 s) after a 165-176 s warm.
+ * - A run that set gateway mode itself (its only model route is the gateway) puts back what it found.
+ * - A model stub run that set it off puts gateway back only when a gateway was online (another run's route in use);
+ *   gateway mode with none online is a leftover, and a run that needs gateway mode sets it itself (gatewayModeAction).
+ */
+export function gatewayModeRestore(body: unknown, action: "keep" | "off" | "gateway" | "offline", stub = false): string | null {
+  const g = (body as { gateway?: { mode?: unknown; online?: unknown } } | null)?.gateway;
+  const mode = g && typeof g === "object" && typeof g.mode === "string" ? g.mode : "off";
+  if (action === "gateway") return mode;
+  if (action === "off" && stub && mode === "gateway" && g?.online === true) return "gateway";
+  return null;
 }
 
 export function staleJourneyMachines(rows: any[], nowMs: number, maxAgeMs = STALE_JOURNEY_MS, longMs = LONG_JOURNEY_MS, shortMs = SHORT_JOURNEY_MS, dayMs = DAY_JOURNEY_MS): StaleMachine[] {
@@ -7232,15 +7294,19 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         const to = action === "gateway" ? "gateway" : "off";
         const r = await installApi.raw("PUT", "/v1/cloud/inference-gateway", { mode: to, machine: null });
         if (r.status !== 200) throw new Error(`gateway.put_refused: was ${mode}; PUT ${to} HTTP ${r.status} ${short(r.body?.error ?? r.body)}`);
-        if (stubLeg && mode === "gateway") {
-          // Put back at cleanup ("team gateway mode restored"), so a real leg with no login finds its route as it left it.
-          gatewayModeBefore = mode;
-          gatewayMachineBefore = typeof g.body?.gateway?.machine === "string" ? g.body.gateway.machine : null;
+        // Put back at cleanup ("team gateway mode restored") only what gatewayModeRestore says, so the team rests off.
+        const restore = gatewayModeRestore(g.body, action, stubLeg);
+        if (restore !== null) {
+          gatewayModeBefore = restore;
+          gatewayMachineBefore = restore !== "off" && typeof g.body?.gateway?.machine === "string" ? g.body.gateway.machine : null;
           gatewayApi = installApi;
-          return { value: null, detail: `was gateway${online ? " (gateway online)" : ""}; set to off for this run: in gateway mode the chat's Claude takes the team's route, not the model stub; restored at cleanup` };
+        }
+        const back = restore !== null ? `; ${restore} restored at cleanup` : "; left off at cleanup (the team rests off)";
+        if (stubLeg && mode === "gateway") {
+          return { value: null, detail: `was gateway${online ? " (gateway online)" : ""}; set to off for this run: in gateway mode the chat's Claude takes the team's route, not the model stub${back}` };
         }
         return { value: null, detail: to === "gateway"
-          ? `was ${mode}; set to gateway: this run's agent has no login of its own, so the team's gateway is its model route${online ? " (gateway online)" : ""}`
+          ? `was ${mode}; set to gateway: this run's agent has no login of its own, so the team's gateway is its model route${online ? " (gateway online)" : ""}${back}`
           : "was gateway with no gateway online (a killed --gateway run's); set back to off" };
       }).catch(() => undefined);
     }
