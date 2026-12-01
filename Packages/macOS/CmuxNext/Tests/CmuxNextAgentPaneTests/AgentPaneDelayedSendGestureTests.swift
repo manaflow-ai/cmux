@@ -11,17 +11,10 @@ import Testing
 @Suite(.serialized)
 @MainActor
 struct AgentPaneDelayedSendGestureTests {
-    typealias Slow = AgentPaneSlowStartPromptTests
-
-    /// A pane whose chat `s-new` already runs, started with no gesture, so no start credit is left.
-    static func paneWithChat() async throws -> Slow.Pane {
-        let pane = try await Slow.pane()
-        #expect(await Slow.start(pane, id: 1) == nil)
-        return pane
-    }
+    final class Clock { var now: TimeInterval = 1000 }
 
     @Test func aCloudStartTicketSurvivesAReserveSlowerThanTheLiveGesture() throws {
-        let clock = Slow.Clock()
+        let clock = Clock()
         let gestures = AgentPaneUserGestures(now: { clock.now })
         gestures.record()
         let key = UUID().uuidString
@@ -37,7 +30,7 @@ struct AgentPaneDelayedSendGestureTests {
 
     /// Other grants keep their lifetime: only a send ignores the gesture's age.
     @Test func otherGrantsStillNeedAFreshGesture() {
-        let clock = Slow.Clock()
+        let clock = Clock()
         let gestures = AgentPaneUserGestures(now: { clock.now })
         #expect(!gestures.consumeForSend(), "no gesture was recorded")
         gestures.record()
@@ -48,7 +41,7 @@ struct AgentPaneDelayedSendGestureTests {
     /// Each rapid Enter reserves a prompt-specific ticket before the relay drains. Sending the
     /// first prompt must not clear the ticket for the second one.
     @Test func rapidPromptsKeepEachSendsGesture() throws {
-        let clock = Slow.Clock()
+        let clock = Clock()
         let gestures = AgentPaneUserGestures(now: { clock.now })
         func intent(_ promptId: String) throws -> AgentPaneGestureIntent {
             try #require(AgentPaneGestureIntent(gestureParams: [

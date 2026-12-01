@@ -11,11 +11,11 @@ import Testing
 @Suite(.serialized)
 @MainActor
 struct AgentPaneActAsMeTests {
-    typealias Slow = AgentPaneSlowStartPromptTests
+    final class Clock { var now: TimeInterval = 1000 }
 
     static let driver = AgentPaneActAsMe.Driver(pid: 4242, path: "/Applications/cmux.app/Contents/Helpers/cua-driver")
 
-    static func gestures(_ grant: AgentPaneActAsMe?, clock: Slow.Clock = Slow.Clock()) -> AgentPaneUserGestures {
+    static func gestures(_ grant: AgentPaneActAsMe?, clock: Clock = Clock()) -> AgentPaneUserGestures {
         let gestures = AgentPaneUserGestures(now: { clock.now })
         gestures.actAsMe = grant
         return gestures
@@ -77,7 +77,7 @@ struct AgentPaneActAsMeTests {
     }
 
     @Test func aPostedGestureExpires() {
-        let clock = Slow.Clock()
+        let clock = Clock()
         let grant = AgentPaneActAsMe()
         grant.turnOn(.init())
         let gestures = Self.gestures(grant, clock: clock)

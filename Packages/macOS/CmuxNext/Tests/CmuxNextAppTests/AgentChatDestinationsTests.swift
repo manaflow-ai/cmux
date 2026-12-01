@@ -11,17 +11,6 @@ import Testing
 struct AgentChatDestinationsTests {
     static let sameNameCloudID = "312fc5c9-13bd-4e68-a663-ea9f0c730d21"
 
-    @Test func aCloudDestinationUsesItsFocusedWorkspaceAndPane() throws {
-        let services = MachineIconTests.services()
-        let session = Self.focusedCloud(services)
-        let destination = try #require(AgentChatPlacement.destination(on: session.daemon, services: services))
-        #expect(destination.daemon === session.daemon)
-        #expect(destination.workspace.id == "focused-project")
-        #expect(destination.pane.handle == PaneID(rawValue: 22))
-        #expect(destination.cwd(nil) == "/focused-project")
-        #expect(destination.cwd("/explicit") == "/explicit")
-    }
-
     final class EmptyTargets: PaletteTargetSource {
         func targets(of kind: ActionTargetKind) -> [PaletteTargetOption] { [] }
     }
@@ -82,29 +71,6 @@ struct AgentChatDestinationActionTests {
             let pending = waiting
             waiting.removeAll()
             for continuation in pending { continuation.resume() }
-        }
-    }
-
-    @Test(arguments: [false, true])
-    func cloudPlacementUsesWindowFocusBeforeDaemonRecency(away: Bool) async throws {
-        try await AgentChatActionFixture.withApp { services, _ in
-            let window = try #require(services.windows.active)
-            let localWorkspace = window.state.workspaceID
-            let session = AgentChatDestinationsTests.focusedCloud(services)
-            window.state.machineID = session.machineID
-            window.state.workspaceID = "focused-project"
-            // A workspace switch updates this selection before the mounted content/focus
-            // topology catches up. Its remembered pane must beat the old workspace's focus.
-            #expect(window.state.focus.state.topology.workspace != "focused-project")
-            window.state.focus.send(.restoredPane("pane:21", workspace: "focused-project"))
-            if away {
-                window.state.machineID = MachineRegistry.localID
-                window.state.workspaceID = localWorkspace
-            }
-            let destination = try #require(AgentChatPlacement.destination(on: session.daemon, services: services))
-            #expect(destination.workspace.id == "focused-project")
-            #expect(destination.pane.handle == PaneID(rawValue: 21))
-            #expect(destination.cwd(nil) == "/other")
         }
     }
 

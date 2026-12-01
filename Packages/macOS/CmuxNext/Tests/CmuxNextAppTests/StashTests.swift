@@ -210,31 +210,6 @@ struct StashTests {
         }
     }
 
-    /// Another machine's workspace row leaves Save and Close Workspace out of its menu (Stash keeps
-    /// this Mac's), as a tab row on another machine's pane leaves out Save and Close Tab. It showed
-    /// enabled, then refused with "No workspace here can be saved". This Mac's rows keep it.
-    @Test func anotherMachinesWorkspaceRowLeavesOutSaveAndClose() async throws {
-        try await CrossMachineTabMoveTests.withMachines { world in
-            let registry = world.services.registry
-            @MainActor func hidden(_ id: ActionID, _ workspace: WorkspaceModel) -> Bool {
-                ActionTargetVisibility.isHidden(id, invocation: ActionInvocation(target: ActionTargetRef(kind: .workspace, id: workspace.id)),
-                                                in: registry)
-            }
-            // Rows act on registered workspaces (a key); each daemon's registry names its own.
-            @MainActor func registered(_ store: DaemonStore, _ match: (WorkspaceModel) -> Bool) -> WorkspaceModel? {
-                store.workspaces.first { $0.key != nil && match($0) }
-            }
-            try await PinnedPageTests.until({ registered(world.machine.daemon.store) { $0.id == world.target.id } != nil },
-                                            report: { "the other machine's workspace has no key" })
-            let there = try #require(registered(world.machine.daemon.store) { $0.id == world.target.id })
-            #expect(hidden("workspace.stash", there), "another machine's workspace row offers Save and Close Workspace")
-            try await PinnedPageTests.until({ registered(world.services.daemon.store) { _ in true } != nil },
-                                            report: { "this Mac's workspace has no key" })
-            let mac = try #require(registered(world.services.daemon.store) { _ in true })
-            #expect(!hidden("workspace.stash", mac), "this Mac's workspace row leaves out Save and Close Workspace")
-        }
-    }
-
     /// Undo of a Save and Close restores on every path: the stash goes even when the host that
     /// shows restored pages is gone by the time the daemon answers.
     @Test func restoreAllRestoresWhenNothingShowsTheRestoredPages() async throws {

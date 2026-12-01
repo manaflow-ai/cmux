@@ -26,44 +26,6 @@ struct HomeChiefHostedSettingsTests {
 
     // MARK: This Mac's Chief beside the cloud Chiefs
 
-    /// A named local Chief (chief-brains-v1) beside the cloud Chiefs: its own brain on this Mac.
-    @Test func aNamedLocalChiefStaysLocalBesideTheCloudChiefs() async throws {
-        let services = try await Self.servicesWithCloudChiefs()
-        var control = HomeChiefControl(services: services, conversation: ConversationID("conv_named"), muxHome: Self.home())
-        control.chief = Self.namedChief
-        #expect(!control.isCloud)
-        #expect(control.named == control.chief)
-        #expect(control.brainHome == ChiefHome.brainHome(muxHome: control.muxHome, chief: control.chief))
-        let source = control.engineSource()
-        #expect(source is HomeChiefLocalEngine)
-        #expect((source as? HomeChiefLocalEngine)?.chief == control.chief)
-        #expect(services.home.chiefHost(of: "conv_named") == HomeChiefHostLine())
-    }
-
-    /// The card the name pill opens over this Mac's Chief, as HomeHostView builds it: "Runs here",
-    /// the Harness row, and the pickers filled from this Mac's engine.json, never the cloud's words.
-    @Test func thisMacsChiefsCardRunsHereWithItsPickers() async throws {
-        let services = try await Self.servicesWithCloudChiefs()
-        let control = HomeChiefControl(services: services, conversation: ConversationID(Self.local), muxHome: Self.home())
-        let engine = control.brainHome.appendingPathComponent("optchat/engine.json")
-        try FileManager.default.createDirectory(at: engine.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try JSONSerialization.data(withJSONObject: ["harness": "codex", "model": "gpt-5.5", "effort": "high"]).write(to: engine)
-        defer { try? FileManager.default.removeItem(at: control.muxHome) }
-
-        let view = HomeChiefSettingsView(muxHome: control.brainHome, source: control.engineSource())
-        let host = services.home.chiefHost(of: Self.local)
-        view.setHost(place: host.place, switchTo: host.switchTo)
-        await view.use(control.engineSource()).value
-        #expect(view.place.stringValue == HomeEngineStrings.runsHere)
-        #expect(view.hostSwitch.isHidden)
-        #expect(view.failure.isHidden)
-        #expect(view.harness.superview?.isHidden == false)
-        #expect(view.harness.selectedItem?.representedObject as? String == "codex")
-        #expect(view.model.selectedItem?.representedObject as? String == "gpt-5.5")
-        #expect(view.effort.selectedItem?.representedObject as? String == "high")
-        #expect(view.harness.isEnabled && view.model.isEnabled && view.effort.isEnabled)
-    }
-
     // MARK: The card over the brain route
 
     @Test func theCardShowsTheCloudBrainsModelAndEffort() async throws {

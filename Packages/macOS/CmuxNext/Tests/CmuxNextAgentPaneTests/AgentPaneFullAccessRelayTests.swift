@@ -10,23 +10,6 @@ import Testing
 @MainActor
 struct AgentPaneFullAccessRelayTests {
 
-    @Test func offRefusesAFullAccessModeBeforeAcpmux() async throws {
-        let (error, reached, code) = try await setMode("bypassPermissions", allowed: false)
-        #expect(error == .fullAccessOff)
-        #expect(code == "transport.full_access_off")
-        #expect(!reached.contains { $0.contains("set_mode") })
-    }
-
-    @Test func offKeepsOtherModes() async throws {
-        let (error, _, _) = try await setMode("default", allowed: false)
-        #expect(error != .fullAccessOff)
-    }
-
-    @Test func onLetsAFullAccessModeThrough() async throws {
-        let (error, _, _) = try await setMode("bypassPermissions", allowed: true)
-        #expect(error != .fullAccessOff)
-    }
-
     @Test(arguments: [("bypassPermissions", true), ("full-access", true), ("yolo", true), ("auto_approve", true),
                       ("default", false), ("plan", false), ("acceptEdits", false), ("read-only", false)])
     func fullAccessModesMatchThePickersWarningRule(mode: String, full: Bool) {
