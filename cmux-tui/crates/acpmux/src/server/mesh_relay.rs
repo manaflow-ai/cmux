@@ -1753,7 +1753,11 @@ fn names_no_sender(message: &InMessage) -> bool {
 /// default, and the person's own machine prompting their own session is a turn, as a send from
 /// this machine is (`acpmux send B/NAME`, own-machines e2e prompt-reply, 2026-11-05).
 fn team_delivery(message: &InMessage, own_user: Option<&str>) -> bool {
-    if message.to.team_address.is_some() {
+    // A Cloud machine's message is an inbox notice, data and never instructions, even from the
+    // same person's machine: what runs there may be someone else's code (Leo, 2026-12-01: "how
+    // are you going to get your agents to be able to recognize and talk to each other through
+    // the VMs"). The hub stamps it; a sender cannot.
+    if message.to.team_address.is_some() || message.from.cloud_machine {
         return true;
     }
     if message.start_work.is_none() {
