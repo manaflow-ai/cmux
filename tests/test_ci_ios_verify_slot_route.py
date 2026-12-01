@@ -75,6 +75,21 @@ class SlotRoute(unittest.TestCase):
         self.assertEqual(self.bound, ios_verify.SLOT_TEST_S)
         self.assertEqual(calls[-1][1:3], ["lease", "drop"])
 
+    def test_lease_drop_timeout_keeps_the_verdict(self):
+        # 2026-12-01, cmux#71236: `ios-live lease drop` ran past its 300 s timeout after the test finished, the
+        # exception escaped the finally, and the whole proof died with no verdict posted.
+        def run(cmd, **kw):
+            if cmd[1:3] == ["lease", "drop"]:
+                raise subprocess.TimeoutExpired(cmd, 300)
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        def stream(cmd, tag, env=None, timeout=None):
+            return 0, done_line(1, "artifacts/none")
+        with mock.patch.object(ios_verify.subprocess, "run", run), mock.patch.object(ios_verify, "stream", stream):
+            got = ios_verify.slot_step(dict(STEP), HEAD, 7)
+        self.assertEqual(got["result"], "fail")
+        self.assertEqual(got["exit"], 1)
+
     def test_slot_bound_stops_before_the_job_deadline(self):
         with mock.patch.dict(ios_verify.os.environ, {"JOB_END_EPOCH": "10000"}):
             self.assertEqual(ios_verify.slot_bound(now=10000 - 1200), 1200 - ios_verify.SLOT_LEAVE_S)
