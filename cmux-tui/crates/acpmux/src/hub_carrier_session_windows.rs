@@ -72,6 +72,6 @@ fn splice(socket: cmux::local_socket::Stream) -> DuplexStream {
     ours
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "hub_carrier_session_windows_tests.rs"]
 mod tests;
