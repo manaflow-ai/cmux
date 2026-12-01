@@ -6819,7 +6819,8 @@ export class AcpmuxDirectClient {
       result = await this.wholeEndedTurn(sessionId, result);
       if (!current()) return [];
     }
-    const page = forward ? records(result?.events) : firstTurnOnward(records(result?.events), result?.hasMore === true);
+    const openRecords = records(result?.events);
+    const page = forward ? openRecords : firstTurnOnward(openRecords, result?.hasMore === true);
     const oldest = page.length > 0 ? Math.min(...page.map((event) => event.seq)) : 0;
     // A forward page continues held rows only if read as one, same session, log still past them.
     // Recreated (`createdAt` differs) or truncated (`lastSeq` below cursor): attach newest again.
@@ -7119,7 +7120,9 @@ export class AcpmuxDirectClient {
     }
     this.emit("attached");
     // A reconnect's laid forward page adds to held rows: no first page to backfill.
-    if (!forward?.laid && firstPageCut(page)) this.backfillOpen(sessionId, generation);
+    // A page trimmed to its first whole turn left records to the backfill whatever its size.
+    if (!forward?.laid && (page.length < openRecords.length || firstPageCut(page)))
+      this.backfillOpen(sessionId, generation);
     return page;
   }
 
