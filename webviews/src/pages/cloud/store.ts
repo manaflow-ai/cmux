@@ -441,6 +441,12 @@ export class CloudStore {
     if (this.state.recovering) this.set({ recovering: undefined });
   }
 
+  /** Explicitly opted-in, local fake provider; never changes this store's machine projection. */
+  async rehearseProvider(scenario: import("./ProviderRehearsal").RehearsalScenario): Promise<unknown> {
+    if (!this.client) throw new Error("Page bridge unavailable");
+    return this.client.call(CloudOps.providerRehearse, { enabled: true, scenario });
+  }
+
   /** Sign-in is a native browser flow the host runs as origin user (cloud-app.md section 2). */
   async signIn(): Promise<void> {
     if (!this.client || this.state.connection !== "connected") return;

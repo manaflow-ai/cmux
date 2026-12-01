@@ -28,6 +28,7 @@ import { sendDrawsFirst } from "../agent-session/acpmux/sendDrawsFirst.experimen
 import { waitSpinnerDelay } from "../agent-session/acpmux/waitSpinnerDelay.experiment";
 import { cloudProgressLook } from "../pages/cloud-progress/cloudProgress.experiment";
 import { startRecoveryLook } from "../agent-session/acpmux/startRecovery.experiment";
+import { providerRehearsal } from "../pages/cloud/providerRehearsal.experiment";
 import { cloudStartAskLook } from "../agent-session/acpmux/cloudStartAsk.experiment";
 import { chatgptSignedInLook } from "../pages/shared/signIn/chatgptSignedIn.experiment";
 import { agentStartLook } from "../agent-session/acpmux/conversation/agentStart.experiment";
@@ -158,6 +159,7 @@ import { diffViewedProgress } from "../diff-viewer/viewedProgress.experiment";
 import type { Experiment } from "./experiment";
 
 export const EXPERIMENTS: readonly Experiment[] = [
+  providerRehearsal,
   diffTreeDisclosure,
   treeNameFade,
   diffViewedProgress,
