@@ -154,7 +154,7 @@ async fn the_holder_answers_a_chat_it_does_not_hold_with_a_failed_row() {
     let hub = hub();
     let body = json!({"version": 1, "sessionId": "no-such-chat", "to": "local"});
     let row = answer_granted(&hub, "asker-daemon", Some("asker"), body).await.unwrap();
-    assert_eq!(row["key"], "no-such-chat");
+    assert_eq!(row["sessionId"], "no-such-chat", "{row}");
     assert!(row.get("error").is_some(), "{row}");
     // A body of another version is refused before any move.
     let old = json!({"version": 2, "sessionId": "c", "to": "local"});
