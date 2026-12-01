@@ -226,6 +226,16 @@ def main(argv: list[str] | None = None) -> int:
             print(f"PASS: TURN over TLS answered in {ms:.0f} ms: {error(attrs)} challenge, realm "
                   f"{attrs.get(A_REALM, b'').decode()}, server {attrs.get(A_SOFTWARE, b'?').decode(errors='replace')} "
                   "(no credentials used)")
+            s.sendall(message(0x0001, []))  # a STUN Binding: no credentials; the reply says who eturnal sees
+            kind, attrs = read_message(s)
+            if kind != 0x0101 or A_XOR_MAPPED not in attrs:
+                print(f"FAIL: Binding got {kind:#06x} {error(attrs)}", file=sys.stderr)
+                return 1
+            seen = xor_address(attrs[A_XOR_MAPPED])
+            print(f"eturnal sees this client as {seen}" + (" (loopback: the proxy hides the client address; "
+                  "PROXY protocol is off)" if seen.startswith("127.") else ""))
+            if seen.startswith("127.") and a.host not in ("localhost", "127.0.0.1"):
+                return 1
         return 0
     sessions: list[Session] = []
     try:
