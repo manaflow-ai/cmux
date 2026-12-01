@@ -17,6 +17,12 @@ on:
         required: false
         default: ''
         type: string
+      flow:
+        description: github (connect GitHub, pick a repository) or cmux-sign-in (sign in, relaunch, sign out, sign back in)
+        required: false
+        default: github
+        type: choice
+        options: [github, cmux-sign-in]
 
 permissions:
   contents: read
@@ -64,14 +70,16 @@ jobs:
           cp scripts/measure/accounts-nightly-probe.py runtime/scripts/measure/accounts-nightly-probe.py
           cp scripts/measure/accounts-nightly-probe.sh runtime/scripts/measure/accounts-nightly-probe.sh
           cp scripts/measure/accounts-nightly-launch.py runtime/scripts/measure/accounts-nightly-launch.py
+          cp scripts/measure/accounts-cmux-signin-probe.py runtime/scripts/measure/accounts-cmux-signin-probe.py
       - name: Run fresh-install Accounts probe
         working-directory: runtime
         env:
           BUILD: ${{ inputs.build }}
           DMG: ${{ inputs.dmg }}
+          FLOW: ${{ inputs.flow || 'github' }}
         run: |
           set -euo pipefail
-          args=()
+          args=("flow=$FLOW")
           if [ -n "$DMG" ]; then args+=("dmg=$DMG"); elif [ -n "$BUILD" ]; then args+=("build=$BUILD"); fi
           scripts/measure/accounts-nightly-probe.sh ${args[@]+"${args[@]}"}
       - name: Upload Accounts evidence
