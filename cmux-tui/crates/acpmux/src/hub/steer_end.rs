@@ -72,7 +72,7 @@ pub(super) fn is_stopped_steer_refused(result: &Result<Value, RpcError>) -> bool
 pub(super) async fn agent_prompt_hook<F: FnOnce()>(
     session: &Session,
     child: &ChildAgent,
-    params: Value,
+    mut params: Value,
     turn_id: &str,
     steer: bool,
     bound: bool,
@@ -152,6 +152,9 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
             }
         }
         delivery_started.store(true, std::sync::atomic::Ordering::SeqCst);
+        // A turn acpmux ended on its own says why here, after the stop's text the harness wrote
+        // as the person's (`cut_cause.rs`).
+        super::cut_cause::add_note(session, &mut params);
         let callback = move || {
             // Tests only: the prompt is written and its `on_sent` has not run yet.
             #[cfg(test)]

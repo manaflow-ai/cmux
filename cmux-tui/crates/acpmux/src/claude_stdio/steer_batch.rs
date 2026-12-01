@@ -101,6 +101,9 @@ pub(super) struct Batches {
     pub(super) rewrite: Option<(String, Vec<Part>)>,
     /// Claude Code refused a drop (one without `cancel_async_message`): each line stands.
     pub(super) no_drop: bool,
+    /// The unread lines dropped to be written again with what cut the step before them, for a
+    /// step acpmux stops on its own (`step_cause.rs`).
+    pub(super) renote: Option<super::step_cause::Renote>,
 }
 
 /// The content of one line of `parts` (two or more): how many messages from how many sessions,
@@ -232,7 +235,10 @@ impl Translator {
                 let held = line.map(|p| p.iter().map(|p| p.bytes).sum::<usize>());
                 held.is_some_and(|held| held + part.bytes <= BATCH_MAX_BYTES)
             };
-            if let Some(last) = last.filter(|l| !batches.no_drop && fits(l)) {
+            // Not while the waiting lines are written again with a cause (`step_cause.rs`).
+            if let Some(last) =
+                last.filter(|l| !batches.no_drop && batches.renote.is_none() && fits(l))
+            {
                 batches.rewrite = Some((last.clone(), vec![part]));
                 return Outbound::Lines(vec![drop_request(&last)]);
             }
@@ -267,6 +273,12 @@ impl Translator {
             json!({"type": "user", "uuid": uuid, "message": {"role": "user", "content": content}});
         let mut lines = self.steer_lines.lock().await;
         lines.retain(|_, u| steers.iter().any(|(s, _)| s == u));
+        // Every waiting line's messages, so one can be written again with what cut the step
+        // before it (`step_cause.rs`).
+        let mut written = self.line_parts.lock().await;
+        written.retain(|u, _| steers.iter().any(|(s, _)| s == u));
+        written.insert(uuid.clone(), parts.to_vec());
+        drop(written);
         for part in parts {
             steers.push_back((uuid.clone(), part.id.clone()));
             if let Some(prompt_id) = &part.prompt_id {
@@ -325,9 +337,15 @@ impl Translator {
     pub(super) fn end_batches(batches: &mut Batches, message: &str) -> Vec<Message> {
         batches.lines.clear();
         let held = batches.rewrite.take().map(|(_, held)| held).unwrap_or_default();
-        held.iter()
+        let mut out: Vec<Message> = held
+            .iter()
             .map(|part| Message::err(acp_id(&part.id), RpcError::internal(message)))
-            .collect()
+            .collect();
+        // A step acpmux was stopping for a waiting line: the turn ended first, nothing stopped.
+        if let Some(renote) = batches.renote.take() {
+            out.push(Message::ok(renote.id, json!({"interrupted": false})));
+        }
+        out
     }
 
     /// The records of line `uuid` once Claude Code read it or dropped it.

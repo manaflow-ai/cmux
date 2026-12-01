@@ -30,7 +30,9 @@ impl Translator {
         let uuid = uuid.filter(|u| steers.iter().any(|(s, _)| s == u));
         // Another session's message in a line being written again, or held for one: it stays,
         // as one Claude Code read first does (`steer_batch.rs`).
-        if Self::rewriting(&batches, prompt_id, uuid.as_deref()) {
+        // Or any waiting line while they are dropped to be written again with what stops the
+        // step (`step_cause.rs`).
+        if Self::rewriting(&batches, prompt_id, uuid.as_deref()) || batches.renote.is_some() {
             return Outbound::Reply(Message::ok(id.clone(), json!({"withdrawn": false})));
         }
         let Some(uuid) = uuid else {

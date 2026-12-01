@@ -467,6 +467,12 @@ impl Translator {
                                 json!({"interrupted": false}),
                             ));
                         }
+                        // acpmux stops the step on its own: the model reads why after the
+                        // stop, not only Claude Code's "the user doesn't want to proceed"
+                        // (`step_cause.rs`).
+                        if let Some(cause) = p.get(super::STEP_CAUSE).and_then(Value::as_str) {
+                            return self.step_now_with_cause(id, cause).await;
+                        }
                         Outbound::Lines(vec![self.step_interrupt(Some(id))])
                     }
                     method::SESSION_FORK => {
