@@ -542,11 +542,11 @@ import UIKit
         }
     }
 
-    /// The store resolves a permission more than a screen above the reader: nothing waits on its layout (it is
-    /// beyond the rows laid out before a change shows), and until it comes near the list gives the table the
-    /// row's last height, not the table's 140 pt guess (the list's offset moved by the guess as it came in).
-    /// Laid out once near, it has its new height.
-    @Test func aStoreChangeFarAboveKeepsTheRowsLastHeightUntilItComesNear() async {
+    /// The store resolves a permission more than a screen above the reader: one changed row above the screen
+    /// is laid out before the change shows (FEED-15, within ``FeedListController/aboveLayoutLimit``), so the
+    /// list gives the table the row's new height, never the table's 140 pt guess or its old height, and the
+    /// reader's row stays where it is.
+    @Test func aStoreChangeFarAboveGivesTheRowItsNewHeight() async {
         let host = Self.host()
         defer { host.close() }
         await host.settle()
@@ -563,12 +563,13 @@ import UIKit
         let given = host.list.tableView(host.table, estimatedHeightForRowAt: host.indexPath(far))
         await host.place(far, above: 0)
         #expect(abs(host.height(far) - height) > 10, "the far row's height did not change (\(height))")
-        #expect(abs(given - height) <= 0.5,
-                "above the reader the list gave the row \(given) pt, not its last height \(height) (laid out it is \(host.height(far)))")
+        #expect(abs(given - host.height(far)) <= 0.5,
+                "above the reader the list gave the row \(given) pt, not its new height \(host.height(far)) (it was \(height))")
     }
 
     /// A workspace renamed while the reader is far down the list (a terminal title, a reconnect's ledger read
-    /// again: every event of it gets a new key): before the change shows, the list lays out only the rows near
+    /// again: every event of it gets a new key): more changed rows above the screen than
+    /// ``FeedListController/aboveLayoutLimit``, so before the change shows the list lays out only the rows near
     /// the screen (those shown, a screen above and a screen below), not every changed row above the reader,
     /// and the reader's row stays where it is. Rows further up keep their last height as the table's estimate.
     @Test func aRenameAboveTheReaderLaysOutOnlyTheRowsNearTheScreen() async {
@@ -590,6 +591,7 @@ import UIKit
         let span = (rows.max() ?? 0) - (rows.min() ?? 0) + 1
         let laidOut = host.list.rowsLaidOut
         let renamed = Set(host.ids.prefix(264))
+        #expect(renamed.count - 3 * span > FeedListController.aboveLayoutLimit, "the rename changes too few rows above the screen")
         await Self.check(host, kept, "a workspace above the reader is renamed", holds: .rowTop, resizes: false) {
             host.change(every: renamed) { $0.workspaceTitle = "site" }
         }
