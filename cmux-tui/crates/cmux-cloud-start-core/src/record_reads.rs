@@ -40,13 +40,22 @@ pub enum Event {
     Begin { machine: Option<String> },
     /// A read finished (or was superseded).
     #[serde(rename_all = "camelCase")]
-    Finish { read: i64, #[serde(default)] policy_disabled: bool },
+    Finish {
+        read: i64,
+        #[serde(default)]
+        policy_disabled: bool,
+    },
     /// A record from `read` for `machine` would land: admitted only when newer than the one it holds.
     #[serde(rename_all = "camelCase")]
     Admit { machine: String, read: i64 },
     /// The list `read` left out these held machines.
     #[serde(rename_all = "camelCase")]
-    Omit { read: i64, machines: Vec<String>, #[serde(default)] policy_disabled: bool },
+    Omit {
+        read: i64,
+        machines: Vec<String>,
+        #[serde(default)]
+        policy_disabled: bool,
+    },
     /// The app removed `machine` (its own record confirmed it, or it was destroyed).
     #[serde(rename_all = "camelCase")]
     Removed { machine: String },
@@ -135,7 +144,9 @@ impl Ledger {
         let mut answer = Answer::default();
         match event {
             Event::Begin { machine } => answer.read = Some(self.begin(machine)),
-            Event::Finish { read, policy_disabled } => answer.confirm = self.finish(read, policy_disabled),
+            Event::Finish { read, policy_disabled } => {
+                answer.confirm = self.finish(read, policy_disabled)
+            }
             Event::Admit { machine, read } => answer.admitted = Some(self.admit(&machine, read)),
             Event::Omit { read, machines, policy_disabled } => {
                 answer.confirm = self.omit(read, &machines, policy_disabled);
