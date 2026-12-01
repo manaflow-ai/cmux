@@ -167,6 +167,8 @@ final class PaletteListView: OverlayScrollView, NSTableViewDataSource, NSTableVi
         case .item(let item):
             guard let cell = cell as? PaletteRowCell else { return false }
             cell.configure(item, isSelected: item.id == selectedID)
+            let id = item.id
+            cell.onPress = { [weak self] in self?.onActivate?(id) }
         }
         return true
     }
