@@ -31,23 +31,11 @@ const OUTPUT_MAX: u64 = 1 << 20;
 const OUTPUT_DEFAULT: u64 = 64 << 10;
 /// The tail each listed task shows.
 pub(super) const LIST_TAIL: u64 = 1 << 10;
-/// The output a task that exited 127 is searched for its shell's "not found" line.
-const NOT_FOUND_TAIL: u64 = 4 << 10;
 /// How long a start waits for its runner's answer.
 const START_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
-/// How long a start waits for the daemon's startup ([`Hub::bg_start`]): with [`START_WAIT`] and
-/// the env's build, under the shortest MCP tool timeout of the harnesses (Codex: 60 s,
-/// `acpmux_mcp.rs`). A wait past the caller's deadline launched the task after the caller had
-/// given up, and its retry launched it again; past this one the start answers a retryable
-/// error and launches nothing.
-// timeout: the caller's own deadline is shorter; it retries, with the same idempotencyKey
-pub(crate) const BG_STARTUP_WAIT: std::time::Duration = std::time::Duration::from_secs(40);
-/// The longest `idempotencyKey` a start takes.
-const KEY_MAX: usize = 256;
 
 /// Who a background task starts as: a workflow's stable id, or the Claude Code subagent
-/// (`{id, type}`, plain words) whose MCP call starts it; and the caller's `idempotencyKey`, so
-/// a retry after its call timed out finds the task the first call started.
+/// (`{id, type}`, plain words) whose MCP call starts it, and its retry key (`bg_key.rs`).
 struct BgSpawn<'a> {
     fixed_id: Option<&'a str>,
     subagent: Option<Value>,
@@ -55,7 +43,6 @@ struct BgSpawn<'a> {
     tool_call_id: Option<String>,
     /// Its CPU class (`bg_start`'s `class`): a filler task's scope runs at `CPUWeight=idle`.
     class: crate::session_budget::TaskClass,
-    /// The caller's `idempotencyKey`: a start whose key already started a task is that task.
     key: Option<&'a str>,
 }
 
@@ -106,14 +93,6 @@ impl BgScope {
     }
 }
 
-/// The task id an `idempotencyKey` names in its chat: the same key, the same id.
-fn keyed_id(key: &str) -> String {
-    use sha2::{Digest, Sha256};
-    let hex: String =
-        Sha256::digest(key.as_bytes()).iter().take(8).map(|b| format!("{b:02x}")).collect();
-    format!("bg-k{hex}")
-}
-
 impl Hub {
     pub(super) fn bg_dir(&self, session: &Session) -> PathBuf {
         crate::config::home().join("bg").join(&session.id)
@@ -132,8 +111,7 @@ impl Hub {
     /// subagent's Bash would (`cli::sender::SUBAGENT_ENV`), so an `acpmux send` in it names that
     /// subagent, and its end goes to that subagent while it runs (`bg_notify.rs`). With
     /// `tool_call_id` (the Bash call acpmux's hook rewrote), the process registry lists the task
-    /// under that call (`bg_registry.rs`). With `key` (the caller's `idempotencyKey`), a start
-    /// whose key already started a task in this chat answers that task and starts none.
+    /// under that call (`bg_registry.rs`). A `key` (`idempotencyKey`) names one task (`bg_key.rs`).
     #[allow(clippy::too_many_arguments)]
     pub async fn bg_start(
         self: &Arc<Self>,
@@ -167,13 +145,8 @@ impl Hub {
         notify: bool,
         result_line: bool,
     ) -> Result<Value, RpcError> {
-        let spawn = BgSpawn {
-            fixed_id,
-            subagent,
-            tool_call_id: None,
-            class: Default::default(),
-            key: None,
-        };
+        let class = Default::default();
+        let spawn = BgSpawn { fixed_id, subagent, tool_call_id: None, class, key: None };
         self.bg_start_as(session, command, cwd, spawn, description, notify, result_line).await
     }
 
@@ -191,23 +164,9 @@ impl Hub {
         if command.trim().is_empty() {
             return Err(RpcError::invalid_params("command is empty"));
         }
-        if key.is_some_and(|k| k.is_empty() || k.len() > KEY_MAX) {
-            return Err(RpcError::invalid_params(format!(
-                "idempotencyKey must be 1 to {KEY_MAX} bytes"
-            )));
-        }
-        // The agent's environment is the one a spawn builds, and a spawn waits for the daemon's
-        // startup: its login environment (`login_env`: the login PATH, `~/.local/bin` with
-        // `cmux-ci`, `glaeda-gh`, `lane-gh`), and its vault. An agent that outlived a restart
-        // (an adopted host) asks before that: built then, its task got the daemon's own bare
-        // PATH (systemd's, launchd's) and every tool there exited 127 (2026-11-11). Bounded under
-        // the caller's deadline ([`BG_STARTUP_WAIT`]): past it nothing starts, and it says so.
-        self.wait_spawn_ready_within(
-            BG_STARTUP_WAIT,
-            "the daemon is still starting and no task was started; retry with the same \
-             idempotencyKey",
-        )
-        .await?;
+        super::bg_key::check(key)?;
+        // As a spawn, it waits for the login PATH, bounded (exit 127s, 2026-11-11: `bg_key.rs`).
+        self.wait_spawn_ready_within(super::bg_key::BG_STARTUP_WAIT, super::bg_key::UNDONE).await?;
         // One start at a time: a purge's stop sees every task.
         let _one = self.bg_starts.lock().await;
         // A chat stopped before a restart is Closed with no closing flag: both count.
@@ -228,19 +187,10 @@ impl Hub {
             return Err(RpcError::invalid_params(format!("{} is not a folder", cwd.display())));
         }
         let dir = self.bg_dir(session);
-        // A retry of a start that went through (its caller timed out first) is that task. Starts
-        // hold `bg_starts`, and a runner writes its record before it answers, so a key's first
-        // start is recorded or never ran.
-        let keyed = key.map(keyed_id);
-        if let Some(id) = &keyed
-            && let Some(record) = bg_run::read_record(&dir, id)
-        {
-            if record.command != command || record.cwd != cwd.to_string_lossy() {
-                return Err(RpcError::invalid_params(
-                    "this idempotencyKey already started another command in this chat",
-                ));
-            }
-            return Ok(bg_view(&dir, &record, LIST_TAIL));
+        // A retry of a start that went through (its caller timed out first) is that task.
+        let keyed = key.map(super::bg_key::keyed_id);
+        if let Some(answer) = super::bg_key::retried(&dir, keyed.as_deref(), command, &cwd) {
+            return answer;
         }
         if let Some(id) = fixed_id {
             if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
@@ -959,14 +909,9 @@ pub(super) fn bg_view_with(
         // The harness tool call that started it (the Bash call acpmux's hook rewrote); null: none.
         "toolCallId": r.tool_call_id,
     });
-    // A command the shell did not find (exit 127): its "not found" line names it
-    // (`bg_run::outcome`). Read only for that exit, its output's last bytes.
-    if state == "exited" && r.exit_code == Some(bg_run::NOT_FOUND_EXIT) {
-        let end =
-            bg_run::read_output_at(dir, &r.id, None, NOT_FOUND_TAIL, segments).unwrap_or_default();
-        if let Some(name) = bg_run::not_found_command(&String::from_utf8_lossy(&end.data)) {
-            view.set("commandNotFound", json!(name));
-        }
+    let exit = r.exit_code.filter(|_| state == "exited");
+    if let Some(name) = bg_run::exit_not_found(dir, &r.id, exit, segments) {
+        view.set("commandNotFound", json!(name));
     }
     if r.result_line {
         let end = bg_run::read_output_at(dir, &r.id, None, LIST_TAIL, segments).unwrap_or_default();

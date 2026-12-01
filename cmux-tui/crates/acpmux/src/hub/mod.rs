@@ -58,6 +58,7 @@ mod bg_folder;
 #[cfg(all(test, unix))]
 mod bg_folder_bench;
 mod bg_handoff;
+mod bg_key;
 mod bg_notify;
 mod bg_registry;
 mod bg_tasks;

@@ -420,6 +420,25 @@ pub fn not_found_command(text: &str) -> Option<String> {
     })
 }
 
+/// The output a task that exited 127 is searched for its shell's "not found" line.
+const NOT_FOUND_TAIL: u64 = 4 << 10;
+
+/// The command a task that exited [`NOT_FOUND_EXIT`] did not find, from its output's last
+/// bytes (`commandNotFound` in its view); none for any other exit. `segments`: as
+/// [`read_output_at`].
+pub fn exit_not_found(
+    dir: &Path,
+    id: &str,
+    exit_code: Option<i32>,
+    segments: Option<&[u64]>,
+) -> Option<String> {
+    if exit_code != Some(NOT_FOUND_EXIT) {
+        return None;
+    }
+    let end = read_output_at(dir, id, None, NOT_FOUND_TAIL, segments).ok()?;
+    not_found_command(&String::from_utf8_lossy(&end.data))
+}
+
 /// A task's view (`hub/bg_tasks.rs` `bg_view`) as one summary line and a status: `running`,
 /// `ok` (exit 0) or `failed` (any other end). The condensed-tool contract: the line is the first
 /// line of every `bg_*` result and its `summary`, the status its `status`. An exit 127 says a
