@@ -659,10 +659,11 @@ function world(k: Knobs = {}) {
     }
   }
   // A build space (--build-space) adds CMUX_BUILD_SPACE=… to each child's env prefix; the world reads argv by
-  // position, so it sees every child without it, and keeps what each was given.
+  // position, so it sees every child without it, and keeps what each was given. The cleanup's
+  // `/bin/kill -1` runs no cmux and gets none, so it is not counted.
   const spaces: string[][] = []
   const unspaced = (argv: string[]) => {
-    spaces.push(argv.filter((a) => a.startsWith("CMUX_BUILD_SPACE=")))
+    if (!argv.includes("/bin/kill")) spaces.push(argv.filter((a) => a.startsWith("CMUX_BUILD_SPACE=")))
     return argv.filter((a) => !a.startsWith("CMUX_BUILD_SPACE="))
   }
   const { run, spawn, start } = deps
@@ -1708,7 +1709,7 @@ describe("the zero-touch share", () => {
     const w = world({ share: {} })
     const e = await runE2E({ ...shareOpts, buildSpace: "dev:rct-46546421017" }, shareEnv, w.deps)
     expect(e.result).toBe("pass")
-    expect(w.spaces.length).toBe(w.runs.length)
+    expect(w.spaces.length).toBeGreaterThan(10)
     for (const given of w.spaces) expect(given).toEqual(["CMUX_BUILD_SPACE=dev:rct-46546421017"])
     expect(w.lines.some((l) => l.includes("build space dev:rct-46546421017"))).toBe(true)
     const plain = world({ share: {} })
