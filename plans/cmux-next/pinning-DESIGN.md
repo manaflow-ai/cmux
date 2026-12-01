@@ -24,7 +24,10 @@ pinned group is in the Pinned band, shows its pin, and its menu reads Unpin Grou
 5. **Unpin goes to a sensible place.**
    - A member flagged pinned in its group (an older pin): right under the group's other pinned
      members (the top of the unpinned members).
-   - A workspace or group in the Pinned band: back where it was pinned from (into its group when it
+   - A workspace in the Pinned band: to the top of its own machine section (preserving selection
+     order for a batch), rather than returning to its original position and shifting the sidebar
+     down.
+   - A group in the Pinned band: back where it was pinned from (into its parent group when it
      came from one, first there when it was first), after the
      neighbor it sat after, while that neighbor still sits there and the destination still accepts
      the item. The same placement rules validate moves and remembered destinations: a changed
