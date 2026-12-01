@@ -139,15 +139,24 @@ const MAX_RELAY_CONTROL_MESSAGE_BYTES: usize = 16 * 1024;
 /// registration silently forever; dials parked till restart (65 s cold
 /// start). Then: retryable transport error.
 pub(crate) const RELAY_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-const DEFAULT_CREDENTIAL_COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
-/// Bound on a [`RelayCredentialSource::callback`] fetch (hub carrier's
-/// `POST /v1/mesh/carrier`, 30 s), so a stalled mint can't pin `Registering`;
-/// then [`RegistrationState::CredentialUnavailable`], retried.
+/// The bound on one callback credential fetch ([`RelayCredentialSource::callback`]). A
+/// callback asks a platform for a ticket (the hub carrier's `POST /v1/mesh/carrier`, itself
+/// bounded at 30 s); one that never answers (a mint that stalls) would hold a registration in
+/// `Registering` forever. Past this the fetch fails as a credential source failure, which the
+/// registration reports as [`RegistrationState::CredentialUnavailable`] and retries.
 pub const CREDENTIAL_CALLBACK_TIMEOUT: Duration = Duration::from_secs(35);
 /// [`RelayCredentialSource::daemon_command`] timeout: `cmux host cloud
 /// carrier-ticket` waits 30 s for the Cloud agent, plus 5 s to start/exit.
 pub const DAEMON_TICKET_COMMAND_TIMEOUT: Duration = Duration::from_secs(35);
-/// Kept stderr tail of a failed command; reasons sit last.
+/// A client's relay ticket command's timeout ([`RelayCredentialSource::command`]).
+/// It was 10 s, a fixed ceiling on the command: one that asks a service for
+/// its ticket, as a daemon's does, answers slower on a busy machine, and one
+/// killed at 10 s is asked again from scratch, so a slow answer never came.
+/// The same bound as a daemon's: a slow answer is used, a hung command still
+/// ends.
+const DEFAULT_CREDENTIAL_COMMAND_TIMEOUT: Duration = DAEMON_TICKET_COMMAND_TIMEOUT;
+/// How much of a failed credential command's stderr its error keeps: the
+/// last bytes, where the reason usually is.
 const CREDENTIAL_COMMAND_STDERR_TAIL_BYTES: usize = 2 * 1024;
 /// Every credential source error starts with this.
 const CREDENTIAL_SOURCE_ERROR_PREFIX: &str = "relay credential source ";
