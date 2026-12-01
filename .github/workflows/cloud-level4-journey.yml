@@ -4,7 +4,8 @@ name: Cloud level 4 journey (outside agent, production)
 # Cloud reply with no clone." Dispatch it (`gh workflow run cloud-level4-journey.yml --ref main`); the run is that
 # journey, recorded (artifact level4-journey, verdict in the step summary).
 #
-# The outside agent is a real Claude Code (its login is CMUX_JOURNEY_CLAUDE_CODE_OAUTH_TOKEN), so this is its own
+# The outside agent is a real Claude Code (its login is CMUX_JOURNEY_CLAUDE_CODE_OAUTH_TOKEN when the environment
+# sets it, else the repository's CLAUDE_CODE_OAUTH_TOKEN, the fallback claude.yml uses), so this is its own
 # dispatch-only file: the hourly journey and the Claude matrix call no real model (Leo, 2026-11-30, ask-30c20ba881;
 # tests/test_cloud_journey_prod_no_model_secrets.py). It is installed fresh in a throwaway ubuntu:24.04 container
 # (removed when the job ends, pass or fail): no cmux, no repository (this job has no checkout), no fleet tools, none
@@ -56,11 +57,11 @@ jobs:
         env:
           CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
           CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
-          AGENT_OAUTH: ${{ secrets.CMUX_JOURNEY_CLAUDE_CODE_OAUTH_TOKEN }}
+          AGENT_OAUTH: ${{ secrets.CMUX_JOURNEY_CLAUDE_CODE_OAUTH_TOKEN || secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           MAX_MINUTES: ${{ inputs.max_minutes }}
         run: |
           set -euo pipefail
-          [ -n "$AGENT_OAUTH" ] || { echo "::error::cmux-next-cloud-journey has no CMUX_JOURNEY_CLAUDE_CODE_OAUTH_TOKEN"; exit 1; }
+          [ -n "$AGENT_OAUTH" ] || { echo "::error::no Claude login: neither CMUX_JOURNEY_CLAUDE_CODE_OAUTH_TOKEN (environment) nor CLAUDE_CODE_OAUTH_TOKEN (repository) is set"; exit 1; }
           net=level4outside; sub=172.31.250.0/24
           docker rm -f level4outside >/dev/null 2>&1 || true
           docker network rm "$net" >/dev/null 2>&1 || true
@@ -85,6 +86,8 @@ jobs:
           import json, os, re, secrets as rnd, subprocess, sys, time, urllib.request
 
           API = "https://cloud-api.cmux.dev"
+          # API tokens are cmux-platform routes (src/api/Tokens.ts), on its production Worker, not cloud-api (it 404s /v1/tokens).
+          TOKENS_API = "https://platform-edge.cmux.dev"
           C, HOME = "level4outside", "/home/outside"
           OUT, RAW = sys.argv[1], sys.argv[2]
           MINUTES = min(40, max(5, int(os.environ.get("MAX_MINUTES") or 25)))
@@ -105,7 +108,7 @@ jobs:
 
           def http1(method, url, body=None, headers=None, timeout=60):
               data = None if body is None else json.dumps(body).encode()
-              req = urllib.request.Request(url, data=data, method=method, headers={"content-type": "application/json", **(headers or {})})
+              req = urllib.request.Request(url, data=data, method=method, headers={"content-type": "application/json", "user-agent": "cmux-level4-journey", **(headers or {})})
               try:
                   with urllib.request.urlopen(req, timeout=timeout) as r:
                       raw = r.read() or b"{}"
@@ -186,7 +189,7 @@ jobs:
               """The account's API tokens and GitHub trust rows (cmux-platform src/api/Tokens.ts), each a set of ids."""
               got = {}
               for kind, path, key in (("tokens", "/v1/tokens", "tokens"), ("github_trust", "/v1/tokens/github", "rules")):
-                  st, b = http("GET", f"{API}{path}", headers={"authorization": f"Bearer {token}"})
+                  st, b = http("GET", f"{TOKENS_API}{path}", headers={"authorization": f"Bearer {token}"})
                   if st != 200 or not isinstance(b.get(key), list):
                       raise SystemExit(f"GET {path} HTTP {st} {str(b.get('error', ''))[:200]}")
                   got[kind] = {r["id"] for r in b[key] if isinstance(r, dict) and isinstance(r.get("id"), str)}
@@ -219,7 +222,7 @@ jobs:
               sys.exit("Claude Code install failed (claude-install.log)")
           subprocess.run(["docker", "exec", "-i", "-u", "outside", C, "bash", "-c", f"mkdir -p {HOME}/work; cat > {HOME}/prompt.txt"], check=True, input=prompt, text=True)
           # Minted last, so nothing between here and its revoke can exit. The person's `cmux login`: an API token with the scopes it asks for (cmux-tui src/cli/api_tokens.rs SCOPES).
-          st, b = http("POST", f"{API}/v1/tokens", {"name": "level4 outside agent", "scopes": ["machines", "chats", "usage"],
+          st, b = http("POST", f"{TOKENS_API}/v1/tokens", {"name": "level4 outside agent", "scopes": ["machines", "chats", "usage"],
                                                      "expiresInDays": 1, "spendCapUsd": 5}, {"authorization": f"Bearer {token}"}, tries=1)
           pat, pat_id = b.get("token"), (b.get("tokenInfo") or {}).get("id")
           if st != 201 or not isinstance(pat, str) or not isinstance(pat_id, str):
@@ -232,10 +235,10 @@ jobs:
               # The agent's API token, revoked as soon as the agent stops (it would end in a day anyway), and checked gone.
               try:
                   s = sign_in()
-                  st, b = http("DELETE", f"{API}/v1/tokens/{urllib.parse.quote(pat_id, safe='')}", headers={"authorization": f"Bearer {s}"})
+                  st, b = http("DELETE", f"{TOKENS_API}/v1/tokens/{urllib.parse.quote(pat_id, safe='')}", headers={"authorization": f"Bearer {s}"})
                   state = "revoked" if st == 200 and b.get("revoked") is True else f"revoke HTTP {st}"
                   return state + (", still listed" if pat_id in credentials(s)["tokens"] else "")
-              except SystemExit as e:
+              except (SystemExit, Exception) as e:
                   return f"revoke failed: {e}"
           started, pat_state = time.time(), "not revoked"
           try:
@@ -323,7 +326,7 @@ jobs:
           for kind, path in (("tokens", "/v1/tokens"), ("github_trust", "/v1/tokens/github")):
               for cid in sorted(creds_after[kind] - creds_before[kind]):
                   minted[kind].append(cid)
-                  st, b = http("DELETE", f"{API}{path}/{urllib.parse.quote(cid, safe='')}", headers={"authorization": f"Bearer {token}"})
+                  st, b = http("DELETE", f"{TOKENS_API}{path}/{urllib.parse.quote(cid, safe='')}", headers={"authorization": f"Bearer {token}"})
                   ok_del = st == 200 and (b.get("revoked") is True or b.get("removed") is True)
                   (minted["revoked"] if ok_del else minted["failed"]).append(cid if ok_del else f"{cid}: HTTP {st}")
           if token and (minted["tokens"] or minted["github_trust"]):

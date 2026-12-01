@@ -45,7 +45,6 @@ KNOWN_DEBT: dict[str, str] = {
     "scripts/ci/nightly_failure_issue.mjs": "not on JOB_END_EPOCH yet",
     "scripts/ci/parallel_artifact_download.py": "not on JOB_END_EPOCH yet",
     "scripts/ci/pr_status.py": "not on JOB_END_EPOCH yet",
-    "scripts/ci/promote-nightly-next.mjs": "not on JOB_END_EPOCH yet",
     "scripts/ci/queue_janitor.py": "not on JOB_END_EPOCH yet",
     "scripts/ci/shed_superseded_runs.py": "not on JOB_END_EPOCH yet",
     "scripts/ci/token_budget_sampler.py": "not on JOB_END_EPOCH yet",
