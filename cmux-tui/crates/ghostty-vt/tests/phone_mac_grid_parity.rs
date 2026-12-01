@@ -20,8 +20,16 @@
 use ghostty_vt::{Callbacks, RenderState, Rgb, SnapshotPhase, StyledRun, Terminal};
 
 const SCROLLBACK: usize = 1 << 20;
-const FG: Rgb = Rgb { r: 0xd8, g: 0xd9, b: 0xda };
-const BG: Rgb = Rgb { r: 0x13, g: 0x14, b: 0x15 };
+const FG: Rgb = Rgb {
+    r: 0xd8,
+    g: 0xd9,
+    b: 0xda,
+};
+const BG: Rgb = Rgb {
+    r: 0x13,
+    g: 0x14,
+    b: 0x15,
+};
 
 /// What a viewer shows: its grid size, default colors and every row's runs.
 #[derive(Debug, PartialEq, Eq)]
@@ -35,7 +43,11 @@ struct Grid {
 
 fn theme(term: &mut Terminal) {
     let mut palette: [Option<Rgb>; 256] = [None; 256];
-    palette[1] = Some(Rgb { r: 0xff, g: 0x55, b: 0x55 });
+    palette[1] = Some(Rgb {
+        r: 0xff,
+        g: 0x55,
+        b: 0x55,
+    });
     term.set_default_palette(&palette);
     term.set_default_colors(Some(FG), Some(BG), None);
 }
@@ -46,7 +58,13 @@ fn grid(term: &mut Terminal) -> Grid {
     let frame = state.build_frame().expect("frame");
     let (cols, rows) = state.size();
     let (default_bg, default_fg) = state.default_colors();
-    Grid { cols, rows, default_fg, default_bg, runs: frame.runs() }
+    Grid {
+        cols,
+        rows,
+        default_fg,
+        default_bg,
+        runs: frame.runs(),
+    }
 }
 
 fn mac(cols: u16, rows: u16) -> Terminal {
@@ -58,7 +76,9 @@ fn mac(cols: u16, rows: u16) -> Terminal {
 
 /// The phone's terminal as it restores from the Mac's snapshot.
 fn phone_restore(mac: &Terminal) -> Terminal {
-    let snapshot = mac.encode_snapshot(SnapshotPhase::Complete).expect("encode snapshot");
+    let snapshot = mac
+        .encode_snapshot(SnapshotPhase::Complete)
+        .expect("encode snapshot");
     let mut term = Terminal::restore_snapshot_ready(&snapshot, SCROLLBACK, Callbacks::default())
         .expect("restore READY");
     theme(&mut term);
@@ -87,7 +107,11 @@ fn assert_parity(scenario: &str, mac: &mut Terminal, phone: &mut Terminal) {
         (m.default_fg, m.default_bg),
         "{scenario}: the phone's default colors are the Mac's"
     );
-    assert!(m == p, "{scenario}: the phone shows the Mac's cells\n{}", first_diff(&m, &p));
+    assert!(
+        m == p,
+        "{scenario}: the phone shows the Mac's cells\n{}",
+        first_diff(&m, &p)
+    );
 }
 
 /// Restore, then the live bytes after it reach both, as the link sends them.
@@ -127,14 +151,20 @@ fn color_screen() -> Vec<u8> {
 
 #[test]
 fn a_color_shell_screen_restores_cell_for_cell() {
-    check("color screen", 72, 38, &color_screen(), b"echo \x1b[1;31mlive\x1b[0m\r\n$ ");
+    check(
+        "color screen",
+        72,
+        38,
+        &color_screen(),
+        b"echo \x1b[1;31mlive\x1b[0m\r\n$ ",
+    );
 }
 
 #[test]
 fn the_phone_keeps_the_macs_columns_and_never_rewraps() {
     // A line longer than the phone's own 45 columns: on the Mac's 72 it wraps once at 72, and so must the phone.
     let long: Vec<u8> = (0..130).map(|i| b'a' + (i % 26) as u8).collect();
-    let mut before = long.clone();
+    let mut before = long;
     before.extend(b"\r\n$ ");
     check("long line", 72, 38, &before, b"");
     let mut m = mac(72, 38);
@@ -218,5 +248,11 @@ fn a_mac_side_resize_after_restore_reaches_the_phone_as_the_macs_new_grid() {
 #[test]
 fn an_unfinished_escape_sequence_at_restore_completes_on_the_phone() {
     // The snapshot is taken mid-sequence; the rest arrives live after the restore.
-    check("split escape", 40, 6, b"plain \x1b[38;2;200;10", b"0;30mtruecolor\x1b[0m done\r\n");
+    check(
+        "split escape",
+        40,
+        6,
+        b"plain \x1b[38;2;200;10",
+        b"0;30mtruecolor\x1b[0m done\r\n",
+    );
 }
