@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextDesign
+import CmuxNextServer
 
 /// Forget Machine from a person's gesture (RECOVERABLE-BY-DEFAULT, Lawrence
 /// 2026-10-07: no question): the machine disconnects and leaves the sidebar

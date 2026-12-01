@@ -1,5 +1,6 @@
 import CmuxNextDaemon
 import CmuxNextRemote
+import CmuxNextServer
 import Foundation
 
 /// Hosts the user entered that have not connected yet. The session registry
