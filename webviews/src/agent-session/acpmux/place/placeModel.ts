@@ -46,6 +46,24 @@ export interface MoveCarry {
   readonly name?: string;
 }
 
+/// The copy's phases a bridging step names (`moves::seed::Progress::phase`).
+export const BRIDGE_PHASES = ["upload", "clone", "fetch", "bundle", "checkout", "submodules", "lfs", "copy"] as const;
+export type BridgePhase = (typeof BRIDGE_PHASES)[number];
+
+/// One bridging step: the work inside a move step that carries the chat's folder across (Rust's
+/// `place::bridge::Bridge`), with its counts and time.
+export interface MoveBridge {
+  readonly step: MoveStep;
+  readonly phase: BridgePhase;
+  readonly state: "running" | "done";
+  readonly ms: number;
+  readonly unit?: "files" | "bytes" | "objects";
+  readonly done?: number;
+  readonly total?: number;
+  /// Bytes a second so far.
+  readonly rate?: number;
+}
+
 export interface MoveView {
   readonly session: string;
   readonly direction: MoveDirection;
@@ -71,6 +89,8 @@ export interface MoveView {
   /// Why it stopped, from Rust; absent from an older app.
   readonly failure?: MoveFailure;
   readonly canRetry: boolean;
+  /// The bridging steps so far, in order (none before the copy reports, or from an app that sends none).
+  readonly bridges?: readonly MoveBridge[];
 }
 
 export interface PlaceState {
@@ -190,6 +210,40 @@ function carriesOf(value: unknown): MoveCarry[] {
   });
 }
 
+const BRIDGE_UNITS = ["files", "bytes", "objects"] as const;
+
+function bridgesOf(value: unknown): MoveBridge[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((entry: unknown): MoveBridge[] => {
+    const raw = (entry ?? {}) as Record<string, unknown>;
+    if (!(MOVE_STEPS as readonly unknown[]).includes(raw.step)) return [];
+    if (!(BRIDGE_PHASES as readonly unknown[]).includes(raw.phase)) return [];
+    const unit = (BRIDGE_UNITS as readonly unknown[]).includes(raw.unit) ? (raw.unit as MoveBridge["unit"]) : undefined;
+    const total = typeof raw.total === "number" && raw.total > 0 ? raw.total : undefined;
+    return [
+      {
+        step: raw.step as MoveStep,
+        phase: raw.phase as BridgePhase,
+        state: raw.state === "done" ? "done" : "running",
+        ms: num(raw.ms, 0),
+        ...(unit && total ? { unit, total, done: Math.min(num(raw.done, 0), total) } : {}),
+        ...(typeof raw.rate === "number" && raw.rate > 0 ? { rate: raw.rate } : {}),
+      },
+    ];
+  });
+}
+
+/// The bridging steps of `step` (the running one by default).
+export function bridgesOfStep(move: MoveView, step: MoveStep = move.step): MoveBridge[] {
+  return (move.bridges ?? []).filter((bridge) => bridge.step === step);
+}
+
+/// A bridge's done share in 0...1, none when it counts nothing.
+export function bridgeFraction(bridge: MoveBridge): number | undefined {
+  if (!bridge.total) return undefined;
+  return Math.min(1, Math.max(0, (bridge.done ?? 0) / bridge.total));
+}
+
 /// The move the app reports, or none when the value is not one (a half-written push draws nothing).
 export function moveOf(value: unknown): MoveView | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
@@ -203,6 +257,7 @@ export function moveOf(value: unknown): MoveView | undefined {
     : undefined;
   const carries = carriesOf(raw.carries);
   const failure = moveFailureOf(raw.failure);
+  const bridges = bridgesOf(raw.bridges);
   return {
     session: text(raw.session),
     direction,
@@ -228,6 +283,7 @@ export function moveOf(value: unknown): MoveView | undefined {
     ...(typeof raw.reason === "string" && raw.reason ? { reason: raw.reason } : {}),
     ...(failure ? { failure } : {}),
     canRetry: raw.canRetry === true,
+    ...(bridges.length > 0 ? { bridges } : {}),
   };
 }
 
