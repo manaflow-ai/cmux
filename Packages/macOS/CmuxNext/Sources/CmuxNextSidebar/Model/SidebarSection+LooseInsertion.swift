@@ -23,8 +23,21 @@ nonisolated extension SidebarSection {
     /// Where `new` adds one loose workspace node to `old` with nothing else changed: the same sections in the same
     /// order, every other section equal, and in the one that changed the same shell and the same nodes but the one.
     /// Nil for any other change. One compare per node, no layout.
-    static func looseInsertion(_ pair: RustSidebarSections.Pair) -> (section: Int, node: Int)? {
-        pair.call("loose_insertion", as: RustSidebarSections.Place.self).map { ($0.section, $0.node) }
+    static func looseInsertion(from old: [SidebarSection], to new: [SidebarSection]) -> (section: Int, node: Int)? {
+        guard old.count == new.count else { return nil }
+        var found: (section: Int, node: Int)?
+        for s in old.indices where old[s] != new[s] {
+            guard found == nil, new[s].nodes.count == old[s].nodes.count + 1 else { return nil }
+            var (oldShell, newShell) = (old[s], new[s])
+            (oldShell.nodes, newShell.nodes) = ([], [])
+            guard oldShell == newShell else { return nil }
+            let (before, after) = (old[s].nodes, new[s].nodes)
+            // The first node that differs is the new one; every node after it is the old one before it.
+            let k = before.indices.first { before[$0] != after[$0] } ?? before.count
+            guard case .workspace = after[k], after[(k + 1)...].elementsEqual(before[k...]) else { return nil }
+            found = (s, k)
+        }
+        return found
     }
 }
 
@@ -51,19 +64,36 @@ public nonisolated struct SidebarRowRemoval: Sendable {
 nonisolated extension SidebarSection {
     /// Where `new` takes one loose workspace node out of `old` with nothing else changed (`looseInsertion` the other
     /// way): its section and node index in `old`. Nil for any other change. One compare per node, no layout.
-    static func looseRemoval(_ pair: RustSidebarSections.Pair) -> (section: Int, node: Int)? {
-        pair.call("loose_removal", as: RustSidebarSections.Place.self).map { ($0.section, $0.node) }
+    static func looseRemoval(from old: [SidebarSection], to new: [SidebarSection]) -> (section: Int, node: Int)? {
+        looseInsertion(from: new, to: old)
     }
 
     /// Where `new` moves one loose workspace node of `old` (in its section or to another), with nothing else changed:
     /// the sections with the node taken out (`middle`), the removal in `old`, and the insertion `middle` to `new`.
     /// Nil for any other change. A few compares per node, no layout.
-    static func looseMove(_ pair: RustSidebarSections.Pair)
+    static func looseMove(from old: [SidebarSection], to new: [SidebarSection])
         -> (middle: [SidebarSection], removal: (section: Int, node: Int), insertion: (section: Int, node: Int))? {
-        guard let move = pair.call("loose_move", as: RustSidebarSections.Move.self) else { return nil }
-        var middle = pair.old
-        middle[move.removal.section].nodes.remove(at: move.removal.node)
-        return (middle, (move.removal.section, move.removal.node), (move.insertion.section, move.insertion.node))
+        guard old.count == new.count else { return nil }
+        let changed = old.indices.filter { old[$0] != new[$0] }
+        guard changed.count == 1 || changed.count == 2 else { return nil }
+        for s in changed where old[s].nodes.count >= new[s].nodes.count {
+            let (before, after) = (old[s].nodes, new[s].nodes)
+            // The moved node is where the nodes first differ (it moved down) or last differ (it moved up).
+            let first = before.indices.first { $0 >= after.count || before[$0] != after[$0] }
+            var (i, j) = (before.count - 1, after.count - 1)
+            while i >= 0, j >= 0, before[i] == after[j] { (i, j) = (i - 1, j - 1) }
+            var candidates: [Int] = []
+            for k in [first, i >= 0 ? i : nil].compactMap({ $0 }) where !candidates.contains(k) { candidates.append(k) }
+            for k in candidates {
+                guard case let .workspace(moved) = before[k] else { continue }
+                var middle = old
+                middle[s].nodes.remove(at: k)
+                guard let added = looseInsertion(from: middle, to: new),
+                      case let .workspace(back) = new[added.section].nodes[added.node], back.id == moved.id else { continue }
+                return (middle, (s, k), added)
+            }
+        }
+        return nil
     }
 }
 
@@ -97,7 +127,37 @@ nonisolated extension SidebarSection {
     /// leaves one section for another is taken out of one and added to the other. Nil for any other change: a section's
     /// shell, a group, an item, a row's content, an order change inside a section, or a workspace taken out and added
     /// back in the same section. One compare per node of a changed section, no layout.
-    static func looseEdits(_ pair: RustSidebarSections.Pair) -> [(section: Int, removed: [Int], inserted: [Int])]? {
-        pair.call("loose_edits", as: RustSidebarSections.Edits.self)?.edits.map { ($0.section, $0.removed, $0.inserted) }
+    static func looseEdits(from old: [SidebarSection], to new: [SidebarSection]) -> [(section: Int, removed: [Int], inserted: [Int])]? {
+        guard old.count == new.count else { return nil }
+        var edits: [(section: Int, removed: [Int], inserted: [Int])] = []
+        for s in old.indices where old[s] != new[s] {
+            var (oldShell, newShell) = (old[s], new[s])
+            (oldShell.nodes, newShell.nodes) = ([], [])
+            guard oldShell == newShell else { return nil }
+            let (before, after) = (old[s].nodes, new[s].nodes)
+            let beforeIDs = Set(before.compactMap(Self.looseWorkspaceID)), afterIDs = Set(after.compactMap(Self.looseWorkspaceID))
+            var (i, j) = (0, 0)
+            var removed: [Int] = [], inserted: [Int] = []
+            while i < before.count || j < after.count {
+                if i < before.count, j < after.count, before[i] == after[j] {
+                    (i, j) = (i + 1, j + 1)
+                } else if i < before.count, let id = Self.looseWorkspaceID(before[i]), !afterIDs.contains(id) {
+                    removed.append(i)
+                    i += 1
+                } else if j < after.count, let id = Self.looseWorkspaceID(after[j]), !beforeIDs.contains(id) {
+                    inserted.append(j)
+                    j += 1
+                } else {
+                    return nil
+                }
+            }
+            edits.append((s, removed, inserted))
+        }
+        return edits.isEmpty ? nil : edits
+    }
+
+    /// The workspace of a loose workspace node; nil for a group or an item.
+    static func looseWorkspaceID(_ node: SidebarNode) -> WorkspaceID? {
+        if case let .workspace(ws) = node { ws.id } else { nil }
     }
 }
