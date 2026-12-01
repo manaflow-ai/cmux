@@ -144,55 +144,37 @@ NIGHTLY_PINNED_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubunt
 # no credential reaches cmux-linux, which pull request jobs share, so a rerun or loop retry takes decide's
 # nightly-only route instead (test_nightly_trusted_routing.py).
 NIGHTLY_PINNED_CREDENTIALED_JOBS = ("resolve-nightly-cmux-tui-client", "published-build")
-NIGHTLY_PINNED_CREDENTIALED_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry == '') && 'cmux-gcp-nightly-x64' || vars.CI_NIGHTLY_MINI != '' && vars.CI_NIGHTLY_MINI || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}"
-# Jobs on our minis for nightly-next only. Every other track (classic, RC) goes to the JIT label (GitHub-hosted until
-# 2026-11-21) through this short-circuit, as before #38596: its release uploads may wait out the API rate limit for up to 360 min, which must
-# not hold the exclusive signing Mac. job -> why.
-NIGHTLY_NEXT_ONLY_OWNED = {
-    "republish-nightly-deltas": "classic and RC release uploads wait out the rate limit (360 min timeout)",
+NIGHTLY_PINNED_CREDENTIALED_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry == '') && 'cmux-gcp-nightly-x64' || 'glaeda-nightly-only-m4pro' }}"
+# The nightly runner switches are gone (Leo: "i just am like fundamentally opposed to paying for ci when i exist"):
+# publish-nightly takes the trusted signer and republish-nightly-deltas the one-job JIT VM on every track, as the
+# literal labels the unset variables resolved to. No route reads CI_NIGHTLY_MINI_PUBLISHER,
+# NIGHTLY_NEXT_REPUBLISH_ON_SIGNER or CI_NIGHTLY_MINI_SIGNER.
+# R2 and feed uploads that wait out the API rate limit (360 min timeout); no Mac, so never the signer
+# (docs/ci/nightly-workflow-notes/2026-11-30-republish-nightly-deltas-off-signer.md). Not a tail job: it runs
+# under always() after generate-nightly-deltas. job -> why.
+HOSTED_UPLOAD_JOBS = {
+    "republish-nightly-deltas": "release uploads wait out the rate limit (360 min timeout)",
 }
-TRACK_HOSTED = f"github.ref != 'refs/heads/nightly-next' && '{JIT_LABEL}' ||"
-# Leo, 2026-11-10: "It's fine to sign on GitHub hosted tonight" (the only signer had no power). An operator switch:
-# vars.CI_NIGHTLY_MINI_PUBLISHER set to exactly ubuntu-24.04 (the value is unchanged) now sends the three Linux
-# publishers to the JIT label, since GitHub-hosted Ubuntu starts nothing in manaflow-ai; any other value, or unset,
-# leaves every route below as it was. The variable is compared, never used as the label. The hosted-macOS signer
-# switch (vars.CI_NIGHTLY_MINI_SIGNER == 'macos-26') is gone: hosted macOS starts nothing either. These tests check
-# the owned route behind the switch.
-_PUBLISHER_SWITCH = f"vars.CI_NIGHTLY_MINI_PUBLISHER == 'ubuntu-24.04' && '{JIT_LABEL}' || "
-# republish-nightly-deltas needs no Mac (R2 and feed uploads), so on nightly-next it takes the JIT label unless
-# vars.NIGHTLY_NEXT_REPUBLISH_ON_SIGNER == 'on' (docs/ci/nightly-workflow-notes/2026-11-30-republish-nightly-deltas-off-signer.md).
-_REPUBLISH_OFF_SIGNER = f"vars.NIGHTLY_NEXT_REPUBLISH_ON_SIGNER != 'on' && '{JIT_LABEL}' || "
-HOSTED_SIGNING_SWITCHES = {
-    "publish-nightly": _PUBLISHER_SWITCH,
-    "republish-nightly-deltas": _REPUBLISH_OFF_SIGNER + _PUBLISHER_SWITCH,
-}
+# Jobs on our minis for nightly-next only, the JIT label on classic and RC: none since republish-nightly-deltas
+# moved to HOSTED_UPLOAD_JOBS (test_nightly_one_mini and test_nightly_signing_on_cmux15 read it). job -> why.
+NIGHTLY_NEXT_ONLY_OWNED: dict[str, str] = {}
+RETIRED_SWITCHES = ("CI_NIGHTLY_MINI_PUBLISHER", "NIGHTLY_NEXT_REPUBLISH_ON_SIGNER", "CI_NIGHTLY_MINI_SIGNER")
 
 
 def manaflow_route(name: str) -> str:
-    """The manaflow-ai route of a nightly-next run: past the fork, the other-track short-circuits and the
-    operator's hosted signing switch."""
-    route = fork_free_route(name)
-    if name in HOSTED_SIGNING_SWITCHES:
-        route = route.replace(HOSTED_SIGNING_SWITCHES[name], "", 1)
-    return route.replace(TRACK_HOSTED, "", 1) if name in NIGHTLY_NEXT_ONLY_OWNED else route
+    """The manaflow-ai route of a nightly-next run: past the fork."""
+    return fork_free_route(name)
 
 
 def manaflow_routes(name: str) -> list[str] | None:
     """manaflow_route of each matrix cell of the job's runs-on (`${{ matrix.pool }}` read as its values), or
     None when a matrix value nothing resolves: a guard counts that job as off our minis, never as on them."""
-    routes = never_blacksmith.manaflow_routes(name)
-    if routes is None:
-        return None
-    if name in HOSTED_SIGNING_SWITCHES:
-        routes = [route.replace(HOSTED_SIGNING_SWITCHES[name], "", 1) for route in routes]
-    return [route.replace(TRACK_HOSTED, "", 1) for route in routes] if name in NIGHTLY_NEXT_ONLY_OWNED else routes
+    return never_blacksmith.manaflow_routes(name)
 
 
 # Secret jobs glaeda's SIGNING_JOBS gives the whole mini, that hold no signing keychain. The last two ran on
-# GitHub-hosted Ubuntu until glaeda admitted them on the trusted signing runner; republish-nightly-deltas follows
-# generate-nightly-deltas' own hold.
-EXCLUSIVE_PUBLISHERS = ("promote-nightly-next", "publish-nightly",
-                        "republish-nightly-deltas", "promote-nightly-next-acked")
+# GitHub-hosted Ubuntu until glaeda admitted them on the trusted signing runner.
+EXCLUSIVE_PUBLISHERS = ("promote-nightly-next", "publish-nightly", "promote-nightly-next-acked")
 # Of those, the ones that need no sign pick: promote-nightly-next and its retired (if: false) acked twin share a route.
 PROMOTE_ROUTE = ("promote-nightly-next", "promote-nightly-next-acked")
 SIGNER = "glaeda-trusted-next-signing"
@@ -226,7 +208,7 @@ class EveryJobOnOurMinis(unittest.TestCase):
         failures = {}
         for name, job in JOBS.items():
             if (name in HOSTED_TAIL_JOBS or name in HOSTED_LOOP_JOBS or name in HOSTED_PREFLIGHT_JOBS
-                    or name in HOSTED_RESTORE_JOBS or job.get("uses")):
+                    or name in HOSTED_RESTORE_JOBS or name in HOSTED_UPLOAD_JOBS or job.get("uses")):
                 continue
             if name in HOSTED_DISPATCH_JOBS:
                 if (workflow_jobs.runs_on_cells(job) != [HOSTED_DISPATCH_RUNS_ON]
@@ -267,33 +249,16 @@ class EveryJobOnOurMinis(unittest.TestCase):
                         break
         self.assertEqual(sorted(failures), [], "\n".join(f"{k}: {v}" for k, v in sorted(failures.items())))
 
-    def test_other_tracks_keep_the_hosted_route(self) -> None:
-        for name in NIGHTLY_NEXT_ONLY_OWNED:
-            with self.subTest(job=name):
-                self.assertTrue(fork_free_route(name).lstrip("${ ").startswith(TRACK_HOSTED),
-                                "a non-nightly-next track must not hold the signing Mac through its rate-limit waits")
-                # Off nightly-next it is the ephemeral JIT VM, never GitHub-hosted (which starts nothing here).
-                self.assertNotRegex(manaflow_route(name), NOT_OURS)  # the switch's compared value aside
-                self.assertNotIn("'ubuntu-24.04' ||", fork_free_route(name))
-
-    def test_the_hosted_signing_switch_is_only_on_the_signing_jobs(self) -> None:
-        for name in JOBS:
-            with self.subTest(job=name):
-                cells = workflow_jobs.runs_on_cells(JOBS[name])
-                self.assertIsNotNone(cells, "a runs-on matrix nothing resolves")
-                route = "\n".join(cells)
-                switches = route.count("CI_NIGHTLY_MINI_SIGNER") + route.count("CI_NIGHTLY_MINI_PUBLISHER")
-                self.assertEqual(switches, 1 if name in HOSTED_SIGNING_SWITCHES else 0)
-                if name in HOSTED_SIGNING_SWITCHES:
-                    self.assertIn(HOSTED_SIGNING_SWITCHES[name], route)
-        # The hosted-macOS signer switch is gone: no route reads it.
-        self.assertNotIn("CI_NIGHTLY_MINI_SIGNER", WORKFLOW_TEXT)
+    def test_no_route_reads_a_retired_switch(self) -> None:
+        for switch in RETIRED_SWITCHES:
+            with self.subTest(switch=switch):
+                self.assertNotIn(switch, WORKFLOW_TEXT)
 
     def test_only_the_listed_tail_jobs_are_hosted(self) -> None:
         off = {name for name in JOBS if not JOBS[name].get("uses")
                and ((routes := manaflow_routes(name)) is None or any(OFF_THE_MINIS.search(route) for route in routes))}
         self.assertEqual(off, set(HOSTED_TAIL_JOBS) | set(HOSTED_LOOP_JOBS) | set(HOSTED_PREFLIGHT_JOBS)
-                         | set(HOSTED_DISPATCH_JOBS) | set(HOSTED_RESTORE_JOBS),
+                         | set(HOSTED_DISPATCH_JOBS) | set(HOSTED_RESTORE_JOBS) | set(HOSTED_UPLOAD_JOBS),
                          "a nightly job may not leave our minis")
         for name in sorted(off):
             with self.subTest(job=name, ephemeral="jit-only"):
@@ -311,7 +276,7 @@ class EveryJobOnOurMinis(unittest.TestCase):
                 self.assertEqual(workflow_jobs.secret_names(JOBS[name]), set(), "the preflight holds no secret")
                 # issues: write only, for the nightly-next-failure notice (the job's GITHUB_TOKEN; no secret).
                 self.assertEqual(JOBS[name].get("permissions"), {"issues": "write"})
-        for name in (*HOSTED_TAIL_JOBS, *HOSTED_LOOP_JOBS, *HOSTED_DISPATCH_JOBS):
+        for name in (*HOSTED_TAIL_JOBS, *HOSTED_LOOP_JOBS, *HOSTED_DISPATCH_JOBS, *HOSTED_UPLOAD_JOBS):
             with self.subTest(job=name):
                 permissions = JOBS[name].get("permissions")
                 writes = isinstance(permissions, dict) and "write" in permissions.values()
@@ -408,8 +373,6 @@ class PublishersHoldTheWholeMini(unittest.TestCase):
         for name in EXCLUSIVE_PUBLISHERS:
             with self.subTest(job=name):
                 route = manaflow_route(name)
-                if name not in PROMOTE_ROUTE:
-                    self.assertIn(f"vars.CI_NIGHTLY_MINI != '' && '{SIGNER}'", route)
                 self.assertNotRegex(route, NOT_OURS)
                 self.assertNotIn("CI_NIGHTLY_ONLY_RUNNER", route)
                 self.assertNotIn("glaeda-nightly-only-m4pro", route)

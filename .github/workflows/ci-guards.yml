@@ -1668,6 +1668,12 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_linux_single_size.py && python3 tests/test_ci_no_single_size_pins.py
 
+      # No new Linux runs-on reads a repository variable (goal linux-pickers-gone). Unwired until it passed, it let
+      # #45778 add a LINUX_RUNNER/RUNNER_POOLS route job that only the next base merge caught.
+      - name: Validate no new Linux runs-on reads a repository variable
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_linux_runs_on_no_variable.py
+
       - name: Validate stalled CI paths use the runner set
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_runner_set.py

@@ -66,7 +66,10 @@ HOSTED_SECRET_JOBS = ('sentry-dsyms-nightly', 'sign-release-notes', 'publish-rel
                       'dispatch-published-in', 'nightly-next-variant-from-r2',
                       # #62726: a manual note restore on the literal one-job JIT VM
                       # (test_nightly_owned_minis_only.HOSTED_RESTORE_JOBS).
-                      'restore-historical-notes')
+                      'restore-historical-notes',
+                      # R2 and feed uploads on the one-job JIT VM on every track, a literal label since its
+                      # NIGHTLY_NEXT_REPUBLISH_ON_SIGNER switch went (test_nightly_owned_minis_only.HOSTED_UPLOAD_JOBS).
+                      'republish-nightly-deltas')
 # Leo, 2026-11-19 (ask-b3e8183722): "why isn't nightly getting priority then? on the linux things". These hosted
 # jobs queued behind the org's busy hosted pool (publish-release-notes waited 24 min on ubuntu-24.04, run
 # 44556480014), so on attempt 1 they take cmux-gcp-nightly-jit-x64 first: one-job GCE VMs (no service account, no
@@ -90,9 +93,9 @@ def hosted_route(name: str, attempt: object) -> str:
 # No hosted preflight: runner-preflight runs on the nightly-only pool since 2026-11-18
 # (test_nightly_owned_minis_only.HOSTED_PREFLIGHT_JOBS has the reason).
 HOSTED_PREFLIGHT_JOBS: tuple[str, ...] = ()
-# On our minis for nightly-next only; classic and RC take the ephemeral JIT nightly label, as their release uploads may wait out
-# the rate limit for 360 min (test_nightly_owned_minis_only.NIGHTLY_NEXT_ONLY_OWNED).
-NIGHTLY_NEXT_ONLY_OWNED = ('republish-nightly-deltas',)
+# On our minis for nightly-next only, the JIT label on classic and RC (test_nightly_owned_minis_only.NIGHTLY_NEXT_ONLY_OWNED):
+# none now; republish-nightly-deltas takes the JIT label on every track (HOSTED_SECRET_JOBS).
+NIGHTLY_NEXT_ONLY_OWNED: tuple[str, ...] = ()
 # Every other nightly.yml job that holds a secret (holds_secret) runs on our own runners. HOSTED_SECRET_JOBS is a
 # route choice, so it stays a hand list; this is the other half of it: job -> why it is not hosted. A new secret job
 # must be named in one of the two (test_every_secret_job_is_hosted_or_named_owned), so none escapes the route check.
@@ -129,7 +132,6 @@ OWNED_SECRET_JOBS = {
     'generate-nightly-deltas': "Sparkle keys; the signer's label alone (test_nightly_sign_runner.py SECRET_JOBS)",
     'publish-nightly': "release and feed credentials in the push run; the signer's label",
     'nightly-next-pkg': "the .pkg's Installer identity (RFD 0134 cut 2, #54859); the signer's label, after publish",
-    'republish-nightly-deltas': "the signer's label on nightly-next, the JIT nightly label for classic and RC (NIGHTLY_NEXT_ONLY_OWNED)",
 }
 # Parser anchors: a regression in holds_secret that empties the derived sets would empty the checks with them.
 SECRET_ANCHORS = {'decide', 'build-sign-notarize-nightly', 'publish-nightly', 'publish-nightly-next-github'}
@@ -638,10 +640,7 @@ class NightlyTrustedRouting(unittest.TestCase):
                                    'needs.decide.outputs.track': 'nightly-next',
                                    'github.ref': 'refs/heads/nightly-next',
                                    'vars.CI_CLOUD_OVERFLOW_SAVED': '{"probe":"x"}',
-                                   'needs.prepare-nightly-variant-primary.result': primary,
-                                   # #69145 keeps republish-nightly-deltas off the signer unless this is on; the
-                                   # default (JIT) route is test_nightly_next_republish_off_signer.py's.
-                                   'vars.NIGHTLY_NEXT_REPUBLISH_ON_SIGNER': 'on'}
+                                   'needs.prepare-nightly-variant-primary.result': primary}
                         allowed = ({hosted_route(name, attempt)} if name in HOSTED_SECRET_JOBS or name in HOSTED_PREFLIGHT_JOBS
                                    else {CMUX_LINUX} if name in CMUX_LINUX_JOBS
                                    else OUR_LABELS - {HOSTED} | {JIT_LABEL} if name in NIGHTLY_NEXT_ONLY_OWNED
@@ -681,9 +680,9 @@ class NightlyTrustedRouting(unittest.TestCase):
                 self.assertTrue(reason.strip())
         # The hosted half keeps its reasons in one place.
         from test_nightly_owned_minis_only import (HOSTED_DISPATCH_JOBS, HOSTED_LOOP_JOBS, HOSTED_RESTORE_JOBS,
-                                                   HOSTED_TAIL_JOBS)
+                                                   HOSTED_TAIL_JOBS, HOSTED_UPLOAD_JOBS)
         self.assertEqual(set(HOSTED_SECRET_JOBS), set(HOSTED_TAIL_JOBS) | set(HOSTED_LOOP_JOBS) | set(HOSTED_DISPATCH_JOBS)
-                         | set(HOSTED_RESTORE_JOBS))
+                         | set(HOSTED_RESTORE_JOBS) | set(HOSTED_UPLOAD_JOBS))
 
     def test_a_new_secret_job_is_named_until_classified(self):
         """The class #36559 hit in backend.yml: a job split out with a secret that nobody lists."""

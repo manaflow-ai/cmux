@@ -16,8 +16,11 @@ whose whole-Mac hold on the trusted signing runner would be long or wait-bound
 (test_nightly_owned_minis_only.HOSTED_TAIL_JOBS): the mini's nightly-only runners are shared and persistent, so these
 take an ephemeral one-job JIT VM (cmux-gcp-nightly-jit-x64) on every attempt, never GitHub-hosted Ubuntu (it starts
 nothing in manaflow-ai; Leo, 2026-11-21: "the ci must flow") and never Blacksmith, and they run only outside the push
-group. republish-nightly-deltas takes the signer only on nightly-next; classic and RC runs take the JIT VM
-(test_nightly_owned_minis_only.NIGHTLY_NEXT_ONLY_OWNED), as their release uploads may wait out the rate limit.
+group. republish-nightly-deltas takes the JIT VM on every track, in this mode too
+(test_nightly_owned_minis_only.HOSTED_UPLOAD_JOBS), as its release uploads may wait out the rate limit.
+resolve-nightly-cmux-tui-client and published-build no longer read vars.CI_NIGHTLY_MINI (the nightly pickers went:
+Leo, "i just am like fundamentally opposed to paying for ci when i exist"): off their pinned first attempt they take
+the literal nightly-only pool label in this mode too (LITERAL_NIGHTLY_ONLY).
 Every Mac job (build, sign, notarize, verify, publish) runs on the mini. The light Linux jobs that hold no key
 (LINUX_POOL_JOBS) take cmux-linux, the one label of every own-branch Linux job, in this mode too.
 The nightly visual gate needs a GUI session runner, which the mini has not, so it skips in this mode.
@@ -33,7 +36,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_nightly_never_blacksmith import JOBS, evaluate, parse_expression, sample  # noqa: E402
 from test_nightly_owned_minis_only import (HOSTED_DISPATCH_JOBS, HOSTED_LOOP_JOBS, HOSTED_PREFLIGHT_JOBS,  # noqa: E402
-                                           HOSTED_RESTORE_JOBS, HOSTED_TAIL_JOBS,
+                                           HOSTED_RESTORE_JOBS, HOSTED_TAIL_JOBS, HOSTED_UPLOAD_JOBS,
                                            JIT_LABEL, NIGHTLY_NEXT_ONLY_OWNED, NIGHTLY_PINNED_JOBS, hosted_route)
 import workflow_jobs  # noqa: E402
 
@@ -59,6 +62,9 @@ LINUX_POOL_JOBS = {"prepare-nightly-variant-primary", "prepare-nightly-variant",
 # RFD 0021: the essential ones (test_nightly_owned_minis_only.NIGHTLY_PINNED_JOBS) take the nightly's reserved Linux
 # label on a first push, schedule or dispatch attempt, and cmux-linux on a rerun or loop retry, in this mode too.
 PINNED_LINUX = "cmux-gcp-nightly-x64"
+# Credentialed Linux jobs whose rerun route is the literal nightly-only pool label, no CI_NIGHTLY_MINI arm.
+LITERAL_NIGHTLY_ONLY = {"resolve-nightly-cmux-tui-client": "glaeda-nightly-only-m4pro",
+                        "published-build": "glaeda-nightly-only-m4pro"}
 WORKFLOWS = Path(__file__).resolve().parents[1] / ".github/workflows"
 
 
@@ -72,6 +78,8 @@ NIGHTLY_CALLER = "manaflow-ai/cmux/.github/workflows/nightly.yml@refs/heads/nigh
 def want(name: str, ref: str = "refs/heads/nightly-next", attempt: object = 2, first: bool = False) -> str | list[str]:
     if name in NIGHTLY_NEXT_ONLY_OWNED and ref != "refs/heads/nightly-next":
         return EPHEMERAL  # classic and RC: their rate-limit waits must not hold the mini
+    if name in HOSTED_UPLOAD_JOBS:
+        return EPHEMERAL  # every track: its rate-limit waits must not hold the signer
     if name in SIGNING:
         return SIGN
     if name in HOSTED_RESTORE_JOBS:
@@ -80,6 +88,8 @@ def want(name: str, ref: str = "refs/heads/nightly-next", attempt: object = 2, f
         return BUILDER
     if name in NIGHTLY_PINNED_JOBS and first:
         return PINNED_LINUX
+    if name in LITERAL_NIGHTLY_ONLY:
+        return LITERAL_NIGHTLY_ONLY[name]
     if name in LINUX_POOL_JOBS:
         return "cmux-linux"
     # A tail or loop job takes the JIT nightly label on every attempt (test_nightly_owned_minis_only.hosted_route).
