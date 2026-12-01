@@ -391,8 +391,10 @@ await requireBrowserLane("composer-geometry-stable.test.ts", async () => {
       if (step > 0.25 && GROWTH_SPRING) {
         // From rest the spring covers springStepResponse(dt) of the way in a frame dt long (62% at 60 Hz for the
         // shipped snap arm); moving, at most 1 - e^(-omega dt) of what is left (88%). A frame that covers all of
-        // what was left, on its own, is a jump. Frames are capped at two 60 Hz frames, half a pixel of slack.
-        const dt = Math.min(after.at - before.at, 2000 / 60) / 1000;
+        // what was left, on its own, is a jump. The animation's clock is the frame's begin time, which runs up
+        // to a frame ahead of the callbacks' performance.now() (Chromium: 61% in an 8.8 ms gap), so a frame is
+        // read as its gap plus one 60 Hz frame, capped at two, with half a pixel of slack.
+        const dt = Math.min(after.at - before.at + 1000 / 60, 2000 / 60) / 1000;
         const previous = samples[index - 2];
         const fromRest = !previous || Math.abs(before.boxHeight - previous.boxHeight) <= 0.25;
         const omega = (2 * Math.PI) / GROWTH_SPRING.response;
