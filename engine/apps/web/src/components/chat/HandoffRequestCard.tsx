@@ -5,19 +5,19 @@ import {
   handoffRequestDisplay,
   type HandoffRequestItem,
   handoffRequestTarget,
-} from "@t3tools/client-runtime/handoff-request";
-import { linkRequestFailureMessage } from "@t3tools/client-runtime/link-request";
+} from "@cmux-engine/client-runtime/handoff-request";
+import { linkRequestFailureMessage } from "@cmux-engine/client-runtime/link-request";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@cmux-engine/client-runtime/state/runtime";
 import {
   AuthAccessWriteScope,
   type AuthMcpClientAccess,
   type EnvironmentId,
   type OrchestrationV2ProjectedTurnItem,
   type ProjectId,
-} from "@t3tools/contracts";
+} from "@cmux-engine/contracts";
 import * as Result from "effect/Result";
 import { T, msg, useGT, useMessages } from "gt-react";
 import { CheckIcon, LockIcon, MinusIcon, MonitorUpIcon } from "lucide-react";

@@ -1,5 +1,5 @@
-import type { EnvironmentId } from "@t3tools/contracts";
-import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import type { EnvironmentId } from "@cmux-engine/contracts";
+import { formatAttachmentSize } from "@cmux-engine/client-runtime/state/attachments";
 import { useMessages } from "gt-react";
 
 import { useFileMetadata } from "../../hooks/useFileMetadata";

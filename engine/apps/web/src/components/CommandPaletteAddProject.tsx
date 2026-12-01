@@ -1,9 +1,9 @@
 import {
   type AddProjectRemoteSource,
   type NewProjectPublishTarget,
-} from "@t3tools/client-runtime/operations/projects";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import type { SourceControlProviderKind } from "@t3tools/contracts";
+} from "@cmux-engine/client-runtime/operations/projects";
+import { sourceControlClients } from "@cmux-engine/client-runtime/source-control-clients";
+import type { SourceControlProviderKind } from "@cmux-engine/contracts";
 import { FolderGit2Icon, LinkIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { T, useGT } from "gt-react";

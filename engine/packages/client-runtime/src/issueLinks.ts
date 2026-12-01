@@ -4,12 +4,12 @@ import {
   type IssueRef,
   type IssueTrackerConnectionList,
   type RepositoryIdentity,
-} from "@t3tools/contracts";
+} from "@cmux-engine/contracts";
 import {
   LINEAR_HOST,
   LINEAR_KIND,
   parseLinearIssueUrl,
-} from "@t3tools/issue-tracker-linear/shared/issueUrl";
+} from "@cmux-engine/issue-tracker-linear/shared/issueUrl";
 
 import { sourceControlClients } from "./sourceControlClients.ts";
 import type { EnvironmentProject } from "./state/shell.ts";

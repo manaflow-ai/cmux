@@ -4,8 +4,8 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 import * as Result from "effect/Result";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
+import * as HostProcess from "@cmux-engine/shared/HostProcess";
+import { resolveSymlinkTarget } from "@cmux-engine/shared/symlink";
 
 /** Windows open-file locks block renames; the same codes can mean permanent denial, so bound retries. */
 export const isWindowsRenameLock = (error: PlatformError.PlatformError) => {
@@ -51,7 +51,7 @@ export const writeFileStringAtomically = (input: {
       const tempDirectory = yield* Effect.acquireRelease(
         fs.makeTempDirectory({
           directory: targetDirectory,
-          prefix: "t3-write-",
+          prefix: "cmux-engine-write-",
         }),
         (directory) => fs.remove(directory, { recursive: true }).pipe(Effect.ignore({ log: true })),
       );

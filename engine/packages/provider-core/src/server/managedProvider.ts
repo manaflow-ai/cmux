@@ -2,8 +2,8 @@ import {
   DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL,
   type ServerProvider,
   ServerSettingsError,
-} from "@t3tools/contracts";
-import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
+} from "@cmux-engine/contracts";
+import { resolveServerBackgroundActivitySettings } from "@cmux-engine/shared/backgroundActivitySettings";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -63,7 +63,7 @@ const FAILED_CHECK_RECHECK_DELAY = "30 seconds";
  * True inside a `checkProvider` whose failure over a ready provider is discarded for a recheck.
  * A provider that also records check results in its own state must leave that failure out of it.
  */
-export const DeferringFailedCheck = Context.Reference<boolean>("t3/provider/DeferringFailedCheck", {
+export const DeferringFailedCheck = Context.Reference<boolean>("cmux-engine/provider/DeferringFailedCheck", {
   defaultValue: () => false,
 });
 

@@ -5,7 +5,7 @@ import {
   SpeechStreamCommand,
   SPEECH_MAX_OPTIONS_BYTES,
   type SpeechStreamEvent,
-} from "@t3tools/contracts";
+} from "@cmux-engine/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";

@@ -5,7 +5,7 @@ import {
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   type ProviderSendTurnInput,
   type RuntimeMode,
-} from "@t3tools/contracts";
+} from "@cmux-engine/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -23,15 +23,15 @@ import {
   makeAntigravityStderrHandler,
   makeAntigravityStdoutTransform,
 } from "../antigravityAuthSupport.ts";
-import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+import * as AcpSessionRuntime from "@cmux-engine/provider-acp/server/AcpSessionRuntime";
 import {
   acpPermissionDisposition,
   unknownRecord,
   type AcpRuntimePolicy,
-} from "@t3tools/provider-acp/server/clientPolicy";
-import type { AcpSessionModeState } from "@t3tools/provider-acp/server/runtimeModel";
-import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
-import { T3_MCP_TOOL_NAMES } from "@t3tools/shared/t3McpToolPresentation";
+} from "@cmux-engine/provider-acp/server/clientPolicy";
+import type { AcpSessionModeState } from "@cmux-engine/provider-acp/server/runtimeModel";
+import { imageMimeTypeFromBytes } from "@cmux-engine/shared/image";
+import { ENGINE_MCP_TOOL_NAMES } from "@cmux-engine/shared/engineMcpToolPresentation";
 import packageJson from "../../../package.json" with { type: "json" };
 import { TOOL_CALL, TOOL_SEARCH } from "../../mcp/McpToolExposure.ts";
 import { normalizeAntigravitySessionUpdate } from "./AntigravityProtocol.ts";
@@ -51,7 +51,7 @@ export interface AntigravityAcpRuntimeInput extends Omit<
 > {
   readonly childProcessSpawner: ChildProcessSpawner.ChildProcessSpawner["Service"];
   readonly onAuthorizationUrl?: (url: string) => Effect.Effect<void, EffectAcpErrors.AcpError>;
-  /** Serve `fs/read_text_file` from T3 instead of the agent's native reader. */
+  /** Serve `fs/read_text_file` from cmux instead of the agent's native reader. */
   readonly clientFileReads?: boolean;
   readonly clientCapabilities?: AcpSessionRuntime.AcpSessionRuntimeOptions["clientCapabilities"];
   /** Conversational sessions only; helpers and probes leave the system prompt untouched. */
@@ -84,8 +84,8 @@ export const antigravitySteersWithPrompt = (
   return parsed !== undefined && compareVersions(parsed, PROMPT_STEERING_RELEASE) >= 0;
 };
 
-/** Whether a runtime that reported its version serves T3 Code, not only allowlisted editors. */
-export const antigravityServesT3Code = (version: string) => {
+/** Whether a runtime that reported its version serves cmux, not only allowlisted editors. */
+export const antigravityServesCmuxEngine = (version: string) => {
   const parsed = parseAntigravityVersion(version);
   return parsed === undefined || compareVersions(parsed, OPEN_MODEL_ACCESS_RELEASE) >= 0;
 };
@@ -124,7 +124,7 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
       authenticateEagerly: true,
       resumeMethod: "resume",
       cancelBehavior: "wait-for-prompt",
-      clientInfo: { name: "t3-code", title: "T3 Code", version: packageJson.version },
+      clientInfo: { name: "cmux-engine", title: "cmux", version: packageJson.version },
       sessionMeta: (initializeResult) =>
         antigravitySessionMeta(initializeResult, input.sessionSystemPromptAppend),
       clientCapabilities: {
@@ -167,7 +167,7 @@ export function antigravityPermissionMode(runtimeMode: RuntimeMode): string {
 
 /**
  * The agy CLI rejects `yolo` and `auto_edit`, and sessions without native Auto reject `auto`.
- * Those stay in `default`, where it asks before acting and T3 answers from the live runtime
+ * Those stay in `default`, where it asks before acting and cmux answers from the live runtime
  * policy, so permission changes apply on the next turn without a restart.
  */
 export function antigravitySessionMode(
@@ -182,43 +182,43 @@ export function antigravitySessionMode(
   return modeId === "yolo" || modeId === "auto_edit" ? "default" : modeId;
 }
 
-// Only calls that name T3's server: before agy 1.5.8 "Running <tool>" names no server, so another
+// Only calls that name cmux's server: before agy 1.5.8 "Running <tool>" names no server, so another
 // MCP server's tool of the same name would pass.
-const ANTIGRAVITY_T3_MCP_TITLE = /^Run mcp_t3-code_(?<tool>[A-Za-z0-9_]+)\??$/;
+const ANTIGRAVITY_ENGINE_MCP_TITLE = /^Run mcp_cmux-engine_(?<tool>[A-Za-z0-9_]+)\??$/;
 
 // call_mcp_tool is the one call whose rawInput names a server and tool; in every other call
 // rawInput is the tool's own arguments.
 const ANTIGRAVITY_PROXIED_MCP_TITLE = /^MCP Tool (?<tool>[A-Za-z0-9_]+)\??$/;
 
-const isAntigravityT3McpTool = (
+const isAntigravityEngineMcpTool = (
   tool: string,
   toolArgs: Record<string, unknown> | undefined,
 ): boolean => {
-  if (T3_MCP_TOOL_NAMES.has(tool) || tool === TOOL_SEARCH) return true;
+  if (ENGINE_MCP_TOOL_NAMES.has(tool) || tool === TOOL_SEARCH) return true;
   if (tool !== TOOL_CALL) return false;
   const target = typeof toolArgs?.name === "string" ? toolArgs.name.trim() : "";
   return (
     target.length > 0 &&
     target !== TOOL_CALL &&
     target !== TOOL_SEARCH &&
-    T3_MCP_TOOL_NAMES.has(target)
+    ENGINE_MCP_TOOL_NAMES.has(target)
   );
 };
 
-function isAntigravityT3McpRequest(request: EffectAcpSchema.RequestPermissionRequest): boolean {
+function isAntigravityEngineMcpRequest(request: EffectAcpSchema.RequestPermissionRequest): boolean {
   const title = request.toolCall.title?.trim() ?? "";
   const rawInput = unknownRecord(request.toolCall.rawInput);
   const proxiedTool = ANTIGRAVITY_PROXIED_MCP_TITLE.exec(title)?.groups?.tool;
   if (proxiedTool !== undefined) {
     return (
-      rawInput?.ServerName === "t3-code" &&
+      rawInput?.ServerName === "cmux-engine" &&
       rawInput.ToolName === proxiedTool &&
-      isAntigravityT3McpTool(proxiedTool, unknownRecord(rawInput.Arguments))
+      isAntigravityEngineMcpTool(proxiedTool, unknownRecord(rawInput.Arguments))
     );
   }
   if (typeof rawInput?.CommandLine === "string") return false;
-  const tool = ANTIGRAVITY_T3_MCP_TITLE.exec(title)?.groups?.tool;
-  return tool !== undefined && isAntigravityT3McpTool(tool, rawInput);
+  const tool = ANTIGRAVITY_ENGINE_MCP_TITLE.exec(title)?.groups?.tool;
+  return tool !== undefined && isAntigravityEngineMcpTool(tool, rawInput);
 }
 
 export function antigravityPermissionDisposition(
@@ -227,11 +227,11 @@ export function antigravityPermissionDisposition(
 ) {
   const disposition = acpPermissionDisposition(policy, request);
   if (disposition === "deny") return "deny";
-  // T3 authorizes its own MCP server, so Auto and Auto-accept edits run it unasked, as Claude does.
+  // cmux authorizes its own MCP server, so Auto and Auto-accept edits run it unasked, as Claude does.
   if (
     (policy.runtimeMode === "auto" || policy.runtimeMode === "auto-accept-edits") &&
     (policy.approvalPolicy === undefined || policy.approvalPolicy === "never") &&
-    isAntigravityT3McpRequest(request)
+    isAntigravityEngineMcpRequest(request)
   ) {
     return "allow";
   }

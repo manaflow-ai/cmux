@@ -1,4 +1,4 @@
-import type { RelayEnvironmentStatusResponse } from "@t3tools/contracts/relay";
+import type { RelayEnvironmentStatusResponse } from "@cmux-engine/contracts/relay";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -39,7 +39,7 @@ export const watchDiscoveredCompatibility = Effect.fn("connection.watchDiscovere
             const descriptor = status?.descriptor;
             if (status === null || descriptor === undefined) continue;
             const environmentId = entry.environment.environmentId;
-            // A route learned through T3 Connect is another address for the relay host.
+            // A route learned through cmux relay is another address for the relay host.
             // An independently saved route can reach a different server with the same
             // environment id, such as a preview app that shares the home directory.
             const saved = registered.get(environmentId);

@@ -2,14 +2,14 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   createEnvironmentSessionAtoms,
   sessionDeniesScope,
-} from "@t3tools/client-runtime/state/session";
+} from "@cmux-engine/client-runtime/state/session";
 import {
   type AuthEnvironmentScope,
   type AuthSessionState,
   AuthRelayConfigureScope,
   type EnvironmentId,
   sessionGrantsScope,
-} from "@t3tools/contracts";
+} from "@cmux-engine/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 

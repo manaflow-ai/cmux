@@ -1,7 +1,7 @@
 import {
   defineSourceControlDriver,
   withOwnServices,
-} from "@t3tools/source-control-core/server/driver";
+} from "@cmux-engine/source-control-core/server/driver";
 import * as Effect from "effect/Effect";
 
 import { definition } from "../shared/definition.ts";

@@ -1,6 +1,6 @@
 import * as DateTime from "effect/DateTime";
-import type { OrchestrationV2Subagent, OrchestrationV2ThreadProjection } from "@t3tools/contracts";
-import { copySorted } from "@t3tools/shared/Array";
+import type { OrchestrationV2Subagent, OrchestrationV2ThreadProjection } from "@cmux-engine/contracts";
+import { copySorted } from "@cmux-engine/shared/Array";
 
 import { isActiveSubagentStatus, isTerminalSubagentStatus } from "./subagentRuntime.ts";
 import { resolveActiveThreadRun } from "./threadWorkflows.ts";

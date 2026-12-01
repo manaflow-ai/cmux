@@ -1,5 +1,5 @@
 {
-  "name": "@t3tools/provider-muse",
+  "name": "@cmux-engine/provider-muse",
   "private": true,
   "type": "module",
   "exports": {
@@ -30,9 +30,9 @@
   },
   "dependencies": {
     "@muse-code/sdk": "1.4.6",
-    "@t3tools/contracts": "workspace:*",
-    "@t3tools/provider-core": "workspace:*",
-    "@t3tools/shared": "workspace:*",
+    "@cmux-engine/contracts": "workspace:*",
+    "@cmux-engine/provider-core": "workspace:*",
+    "@cmux-engine/shared": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {

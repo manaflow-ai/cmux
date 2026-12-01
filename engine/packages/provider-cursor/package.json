@@ -1,5 +1,5 @@
 {
-  "name": "@t3tools/provider-cursor",
+  "name": "@cmux-engine/provider-cursor",
   "private": true,
   "type": "module",
   "exports": {
@@ -54,9 +54,9 @@
   },
   "dependencies": {
     "@cursor/sdk": "1.5.3",
-    "@t3tools/contracts": "workspace:*",
-    "@t3tools/provider-core": "workspace:*",
-    "@t3tools/shared": "workspace:*",
+    "@cmux-engine/contracts": "workspace:*",
+    "@cmux-engine/provider-core": "workspace:*",
+    "@cmux-engine/shared": "workspace:*",
     "effect": "catalog:",
     "jsonc-parser": "3.3.1",
     "yaml": "catalog:"

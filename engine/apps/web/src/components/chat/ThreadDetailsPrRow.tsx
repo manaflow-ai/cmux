@@ -1,13 +1,13 @@
-import { resolvePullRequestDetailChecks } from "@t3tools/client-runtime/pull-request-checks";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { resolvePullRequestDetailChecks } from "@cmux-engine/client-runtime/pull-request-checks";
+import { sourceControlClients } from "@cmux-engine/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../pullRequest/changeRequestTerm";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { PullRequestChangeBreakdownRows } from "../pullRequest/PullRequestChangeBreakdownStat";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
-import { selectEnvironmentQueryData } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId, ProjectId, PullRequestRef } from "@t3tools/contracts";
+import { selectEnvironmentQueryData } from "@cmux-engine/client-runtime/state/runtime";
+import type { EnvironmentProject } from "@cmux-engine/client-runtime/state/shell";
+import type { EnvironmentId, ProjectId, PullRequestRef } from "@cmux-engine/contracts";
 import {
   ArrowUpRightIcon,
   EyeIcon,

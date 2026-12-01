@@ -1,5 +1,5 @@
-import { ProviderDriverKind } from "@t3tools/contracts";
-import { defineProviderClient } from "@t3tools/provider-core/client";
+import { ProviderDriverKind } from "@cmux-engine/contracts";
+import { defineProviderClient } from "@cmux-engine/provider-core/client";
 
 import { PiSettings } from "./settings.ts";
 

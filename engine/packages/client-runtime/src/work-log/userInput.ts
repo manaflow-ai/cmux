@@ -1,5 +1,5 @@
-import { type UserInputAttachmentAnswerPayload } from "@t3tools/contracts";
-import { composerContextProviderTextForDisplay } from "@t3tools/shared/composerContextReferences";
+import { type UserInputAttachmentAnswerPayload } from "@cmux-engine/contracts";
+import { composerContextProviderTextForDisplay } from "@cmux-engine/shared/composerContextReferences";
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value)

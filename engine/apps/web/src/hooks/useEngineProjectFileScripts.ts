@@ -1,27 +1,27 @@
 import {
-  T3_PROJECT_FILE_NAME,
+  ENGINE_PROJECT_FILE_NAME,
   type EnvironmentId,
-  type T3ProjectFile,
-  type T3ProjectFileScript,
-} from "@t3tools/contracts";
-import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
+  type EngineProjectFile,
+  type EngineProjectFileScript,
+} from "@cmux-engine/contracts";
+import { parseEngineProjectFile } from "@cmux-engine/shared/engineProjectFile";
 
 import { useProjectFileQuery } from "~/components/files/projectFilesQueryState";
 
-const NO_SCRIPTS: ReadonlyArray<T3ProjectFileScript> = [];
+const NO_SCRIPTS: ReadonlyArray<EngineProjectFileScript> = [];
 
-export interface T3ProjectFileState {
+export interface EngineProjectFileState {
   status: "loading" | "missing" | "invalid" | "valid";
-  file: T3ProjectFile | null;
-  scripts: ReadonlyArray<T3ProjectFileScript>;
+  file: EngineProjectFile | null;
+  scripts: ReadonlyArray<EngineProjectFileScript>;
   refresh: () => void;
 }
 
-export function useT3ProjectFileState(
+export function useEngineProjectFileState(
   environmentId: EnvironmentId,
   cwd: string | null,
-): T3ProjectFileState {
-  const query = useProjectFileQuery(environmentId, cwd ?? "", T3_PROJECT_FILE_NAME, cwd !== null);
+): EngineProjectFileState {
+  const query = useProjectFileQuery(environmentId, cwd ?? "", ENGINE_PROJECT_FILE_NAME, cwd !== null);
   const contents = query.data && !query.data.truncated ? query.data.contents : null;
   const isPending = query.isPending;
   const refresh = query.refresh;
@@ -33,7 +33,7 @@ export function useT3ProjectFileState(
       refresh,
     } as const;
   }
-  const file = parseT3ProjectFile(contents);
+  const file = parseEngineProjectFile(contents);
   if (file === null) {
     return { status: "invalid", file: null, scripts: NO_SCRIPTS, refresh } as const;
   }

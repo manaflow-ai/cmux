@@ -1,11 +1,11 @@
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import { limitTitleMessage } from "./threadTitleContext.ts";
-import type { BranchNamingOptions, ChatAttachment } from "@t3tools/contracts";
+import type { BranchNamingOptions, ChatAttachment } from "@cmux-engine/contracts";
 
 import { limitSection } from "./textGenerationUtils.ts";
 import type { ReviewGuideStackLayer } from "./textGeneration.ts";
-import type { TextGenerationPolicy } from "@t3tools/provider-core/server/textGenerationPolicy";
+import type { TextGenerationPolicy } from "@cmux-engine/provider-core/server/textGenerationPolicy";
 
 const EARLIER_CONTENT_TRUNCATION_MARKER = "[Earlier content truncated]\n\n";
 
@@ -412,7 +412,7 @@ function initialThreadTitlePrompt(
   projectTitle: string | undefined,
   hasInstructions: boolean,
 ): string {
-  return `Generate a title that will help the user recognize this T3 Code thread weeks later.
+  return `Generate a title that will help the user recognize this cmux thread weeks later.
 Return JSON with keys title and needsRefinement.
 Set needsRefinement to true only if the subject is still unknown, such as an unresolved link, "fix this", or an unexplained attachment. Otherwise set it to false.
 
@@ -446,7 +446,7 @@ function regenerateThreadTitlePrompt(
   projectTitle: string | undefined,
   hasInstructions: boolean,
 ): string {
-  return `Regenerate the title for an existing T3 Code thread so the user can recognize it weeks later.
+  return `Regenerate the title for an existing cmux thread so the user can recognize it weeks later.
 The previous title was ${JSON.stringify(previousTitle)}.
 Return JSON with keys title and needsRefinement. Set needsRefinement to false.
 

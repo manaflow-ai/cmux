@@ -2,8 +2,8 @@ import type {
   PickedElementPayload,
   PickedElementStackFrame,
   PreviewAnnotationPayload,
-} from "@t3tools/contracts";
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+} from "@cmux-engine/contracts";
+import { splitsSurrogatePair } from "@cmux-engine/shared/assistantCitations";
 
 const ELEMENT_CONTEXT_HTML_PREVIEW_LIMIT = 4000;
 const ELEMENT_CONTEXT_STYLES_LIMIT = 4000;

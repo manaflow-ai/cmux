@@ -4,7 +4,7 @@ import {
   type EnvironmentId,
   type PreviewRuntime,
   type PreviewSessionSnapshot,
-} from "@t3tools/contracts";
+} from "@cmux-engine/contracts";
 import { Atom } from "effect/reactivity";
 
 import { environmentCatalog } from "~/connection/catalog";

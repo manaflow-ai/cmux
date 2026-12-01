@@ -10,8 +10,8 @@ import {
   type EnvironmentRequestInvalidError,
   type EnvironmentResourceNotFoundError,
   type EnvironmentScopeRequiredError,
-} from "@t3tools/contracts";
-import * as HttpObservability from "@t3tools/shared/httpObservability";
+} from "@cmux-engine/contracts";
+import * as HttpObservability from "@cmux-engine/shared/httpObservability";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

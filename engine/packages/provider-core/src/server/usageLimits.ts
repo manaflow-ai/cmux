@@ -2,7 +2,7 @@ import type {
   ProviderUsageLimitsUpdate,
   ServerProviderUsageLimits,
   ServerProviderUsageWindow,
-} from "@t3tools/contracts";
+} from "@cmux-engine/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 

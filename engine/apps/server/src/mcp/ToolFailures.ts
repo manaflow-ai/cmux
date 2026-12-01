@@ -1,14 +1,14 @@
 // The MCP result of a failed tool call keeps the failure's message and drops its code. So the
 // code travels beside the result: the handler leaves it in the call's cell for analytics, and the
 // latest one per thread and tool stays in memory for a feedback report to name.
-import { OrchestratorMcpFailure, type ThreadId } from "@t3tools/contracts";
+import { OrchestratorMcpFailure, type ThreadId } from "@cmux-engine/contracts";
 import * as Context from "effect/Context";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
 /** One tool call's declared failure code, written by its handler. */
 export const ToolCallFailure = Context.Reference<{ code?: string } | undefined>(
-  "t3/mcp/ToolCallFailure",
+  "cmux-engine/mcp/ToolCallFailure",
   { defaultValue: () => undefined },
 );
 
@@ -49,7 +49,7 @@ const makeToolFailures = () => {
 
 /** The latest failed call of each tool in each thread; remembers nothing without `layer`. */
 export const ToolFailures = Context.Reference<ReturnType<typeof makeToolFailures>>(
-  "t3/mcp/ToolFailures",
+  "cmux-engine/mcp/ToolFailures",
   { defaultValue: () => ({ note: () => {}, latest: () => undefined }) },
 );
 

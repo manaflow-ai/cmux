@@ -1,4 +1,4 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@cmux-engine/contracts";
 import { T, useGT } from "gt-react";
 
 import { useOpenLink } from "~/browser/useOpenLink";

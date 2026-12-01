@@ -6,13 +6,13 @@ import {
   linkBatchSummary,
   linkListState,
   runLinkBatch,
-} from "@t3tools/client-runtime/link-batch";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+} from "@cmux-engine/client-runtime/link-batch";
+import { squashAtomCommandFailure } from "@cmux-engine/client-runtime/state/runtime";
 import {
   AuthAccessWriteScope,
   type AuthMcpClientAccess,
   type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@cmux-engine/contracts";
 import * as Result from "effect/Result";
 import { T, useGT, useMessages } from "gt-react";
 import { useId, useRef, useState } from "react";

@@ -1,5 +1,5 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import { scopeThreadRef } from "@cmux-engine/client-runtime/environment";
+import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@cmux-engine/contracts";
 import { useState } from "react";
 
 function toThreadRef(

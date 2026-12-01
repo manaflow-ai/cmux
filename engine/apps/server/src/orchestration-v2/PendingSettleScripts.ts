@@ -1,4 +1,4 @@
-import type { ThreadId } from "@t3tools/contracts";
+import type { ThreadId } from "@cmux-engine/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -15,7 +15,7 @@ export class PendingSettleScripts extends Context.Service<
       threadId: ThreadId,
     ) => <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
   }
->()("t3/orchestration-v2/PendingSettleScripts") {}
+>()("cmux-engine/orchestration-v2/PendingSettleScripts") {}
 
 export const layer = Layer.sync(PendingSettleScripts, () => {
   const counts = new Map<ThreadId, number>();

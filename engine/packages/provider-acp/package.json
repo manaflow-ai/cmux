@@ -1,5 +1,5 @@
 {
-  "name": "@t3tools/provider-acp",
+  "name": "@cmux-engine/provider-acp",
   "private": true,
   "type": "module",
   "exports": {
@@ -49,9 +49,9 @@
     "test": "vp test run --config ../../vite.config.ts --dir ."
   },
   "dependencies": {
-    "@t3tools/contracts": "workspace:*",
-    "@t3tools/provider-core": "workspace:*",
-    "@t3tools/shared": "workspace:*",
+    "@cmux-engine/contracts": "workspace:*",
+    "@cmux-engine/provider-core": "workspace:*",
+    "@cmux-engine/shared": "workspace:*",
     "diff": "8.0.3",
     "effect": "catalog:"
   },

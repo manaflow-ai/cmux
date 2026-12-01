@@ -1,6 +1,6 @@
-import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
-import { createThreadHandoffEnvironmentAtoms } from "@t3tools/client-runtime/state/peerLinks";
-import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import { offersLinkedEnvironments } from "@cmux-engine/client-runtime/link-request";
+import { createThreadHandoffEnvironmentAtoms } from "@cmux-engine/client-runtime/state/peerLinks";
+import type { EnvironmentId, ScopedThreadRef } from "@cmux-engine/contracts";
 import { Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";

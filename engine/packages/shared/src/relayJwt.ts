@@ -8,15 +8,15 @@ import * as Jwt from "effect/jose/Jwt";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
-export const RELAY_LINK_PROOF_TYP = "t3-env-link+jwt";
-export const RELAY_MINT_REQUEST_TYP = "t3-cloud-mint+jwt";
-export const RELAY_HEALTH_REQUEST_TYP = "t3-cloud-health+jwt";
-export const RELAY_MINT_RESPONSE_TYP = "t3-env-mint+jwt";
-export const RELAY_HEALTH_RESPONSE_TYP = "t3-env-health+jwt";
-export const RELAY_ACTIVITY_PUBLISH_TYP = "t3-env-activity+jwt";
-export const RELAY_MANAGED_TUNNEL_RECOVERY_TYP = "t3-env-managed-tunnel-recovery+jwt";
-export const RELAY_HOOK_DELIVERY_TYP = "t3-relay-hook-delivery+jwt";
-export const RELAY_HOOK_DELIVERY_HEADER = "x-t3-relay-delivery";
+export const RELAY_LINK_PROOF_TYP = "cmux-engine-env-link+jwt";
+export const RELAY_MINT_REQUEST_TYP = "cmux-engine-cloud-mint+jwt";
+export const RELAY_HEALTH_REQUEST_TYP = "cmux-engine-cloud-health+jwt";
+export const RELAY_MINT_RESPONSE_TYP = "cmux-engine-env-mint+jwt";
+export const RELAY_HEALTH_RESPONSE_TYP = "cmux-engine-env-health+jwt";
+export const RELAY_ACTIVITY_PUBLISH_TYP = "cmux-engine-env-activity+jwt";
+export const RELAY_MANAGED_TUNNEL_RECOVERY_TYP = "cmux-engine-env-managed-tunnel-recovery+jwt";
+export const RELAY_HOOK_DELIVERY_TYP = "cmux-engine-relay-hook-delivery+jwt";
+export const RELAY_HOOK_DELIVERY_HEADER = "x-cmux-relay-delivery";
 
 export class RelayJwtError extends Schema.TaggedError<RelayJwtError>()("RelayJwtError", {
   operation: Schema.Literals(["sign", "verify", "decode"]),

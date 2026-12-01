@@ -1,6 +1,6 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { thrownErrorMessage } from "@cmux-engine/client-runtime/errors";
 import { ProcessSignalActions } from "./ProcessSignalActions";
-import { AuthEnvironmentMaintainScope } from "@t3tools/contracts";
+import { AuthEnvironmentMaintainScope } from "@cmux-engine/contracts";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import {
   ActivityIcon,
@@ -27,7 +27,7 @@ import type {
   ResourceTelemetrySourceHealth,
   ResourceTelemetrySourceStatus,
   ServerProcessSignal,
-} from "@t3tools/contracts";
+} from "@cmux-engine/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { RegistryContext } from "@effect/atom-react";
@@ -35,7 +35,7 @@ import { useContext, useRef, useState, type ReactNode } from "react";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@cmux-engine/client-runtime/state/runtime";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { m, type MessageResolver } from "../../i18n/messages";
 
@@ -113,8 +113,8 @@ function categoryLabel(
       return resolve(msg("Electron utility"));
     case "resource-monitor":
       return resolve(msg("Monitor"));
-    case "unknown-t3":
-      return resolve(msg("T3 process"));
+    case "unknown-cmux-engine":
+      return resolve(msg("cmux process"));
   }
 }
 
@@ -916,7 +916,7 @@ function ResourceTelemetryDiagnosticsBody({
   const signalingKeysRef = useRef<ReadonlySet<string>>(new Set());
   const [isRetrying, setIsRetrying] = useState(false);
   const snapshot = telemetry.data;
-  const allT3 = snapshot?.groups.allT3;
+  const allEngine = snapshot?.groups.allEngine;
 
   const signalProcess = async (process: ResourceTelemetryProcess, signal: ServerProcessSignal) => {
     const targetEnvironmentId = environmentId;
@@ -1091,7 +1091,7 @@ function ResourceTelemetryDiagnosticsBody({
           <div className="flex flex-col gap-3 border-b border-border/60 bg-linear-to-r from-muted/45 via-muted/20 to-transparent px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
             <div>
               <div className="text-3xs font-semibold uppercase tracking-widest text-muted-foreground/70">
-                <T>T3 system footprint</T>
+                <T>cmux system footprint</T>
               </div>
               <p className="mt-1 max-w-xl text-xs leading-relaxed text-muted-foreground">
                 <T>
@@ -1118,11 +1118,11 @@ function ResourceTelemetryDiagnosticsBody({
             <IconStat
               icon={<CpuIcon className="size-3.5" />}
               label={gt("Current CPU")}
-              value={allT3 ? `${allT3.currentCpuPercent.toFixed(1)}%` : "..."}
+              value={allEngine ? `${allEngine.currentCpuPercent.toFixed(1)}%` : "..."}
               detail={
-                allT3
+                allEngine
                   ? gt("{time} observed CPU time", {
-                      time: formatCpuTime(allT3.cpuTimeMs / 1_000, messages),
+                      time: formatCpuTime(allEngine.cpuTimeMs / 1_000, messages),
                     })
                   : undefined
               }
@@ -1130,24 +1130,24 @@ function ResourceTelemetryDiagnosticsBody({
             <IconStat
               icon={<MemoryStickIcon className="size-3.5" />}
               label={gt("Resident memory")}
-              value={allT3 ? formatBytes(allT3.currentRssBytes) : "..."}
+              value={allEngine ? formatBytes(allEngine.currentRssBytes) : "..."}
               detail={
-                allT3
-                  ? gt("{bytes} combined process peaks", { bytes: formatBytes(allT3.peakRssBytes) })
+                allEngine
+                  ? gt("{bytes} combined process peaks", { bytes: formatBytes(allEngine.peakRssBytes) })
                   : undefined
               }
             />
             <IconStat
               icon={<ActivityIcon className="size-3.5" />}
               label={gt("Process count")}
-              value={allT3 ? String(allT3.processCount) : "..."}
+              value={allEngine ? String(allEngine.processCount) : "..."}
               detail={
-                allT3
+                allEngine
                   ? gt(
                       "{processStarts, plural, one {{processStarts} start} other {{processStarts} starts}} · {processExits, plural, one {{processExits} exit} other {{processExits} exits}}",
                       {
-                        processStarts: allT3.processStarts,
-                        processExits: allT3.processExits,
+                        processStarts: allEngine.processStarts,
+                        processExits: allEngine.processExits,
                       },
                     )
                   : undefined
@@ -1156,26 +1156,26 @@ function ResourceTelemetryDiagnosticsBody({
             <IconStat
               icon={<HardDriveIcon className="size-3.5" />}
               label={gt("Read throughput")}
-              value={allT3 ? formatRate(allT3.ioReadBytesPerSecond) : "..."}
+              value={allEngine ? formatRate(allEngine.ioReadBytesPerSecond) : "..."}
               detail={
-                allT3
-                  ? gt("{bytes} observed", { bytes: formatBytes(allT3.ioReadBytes) })
+                allEngine
+                  ? gt("{bytes} observed", { bytes: formatBytes(allEngine.ioReadBytes) })
                   : undefined
               }
             />
             <IconStat
               icon={<DatabaseIcon className="size-3.5" />}
               label={gt("Write throughput")}
-              value={allT3 ? formatRate(allT3.ioWriteBytesPerSecond) : "..."}
+              value={allEngine ? formatRate(allEngine.ioWriteBytesPerSecond) : "..."}
               detail={
-                allT3
-                  ? gt("{bytes} observed", { bytes: formatBytes(allT3.ioWriteBytes) })
+                allEngine
+                  ? gt("{bytes} observed", { bytes: formatBytes(allEngine.ioWriteBytes) })
                   : undefined
               }
               tone={
-                allT3 && allT3.ioWriteBytesPerSecond >= 10 * 1_024 * 1_024
+                allEngine && allEngine.ioWriteBytesPerSecond >= 10 * 1_024 * 1_024
                   ? "danger"
-                  : allT3 && allT3.ioWriteBytesPerSecond >= 1_024 * 1_024
+                  : allEngine && allEngine.ioWriteBytesPerSecond >= 1_024 * 1_024
                     ? "warning"
                     : "default"
               }
@@ -1443,7 +1443,7 @@ function ResourceTelemetryDiagnosticsBody({
           <div className="bg-muted/15 px-4 py-3 text-2xs leading-relaxed text-muted-foreground sm:px-5">
             <T>
               Native counters identify which process is reading or writing. These application-level
-              counters identify known T3 operations so process spikes can be correlated with
+              counters identify known cmux operations so process spikes can be correlated with
               specific persistence and logging paths.
             </T>
           </div>

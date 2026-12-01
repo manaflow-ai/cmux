@@ -22,19 +22,19 @@ import {
   RelayMobileRegistrationScope,
   type RelayOkResponse,
   type RelayPublicClientId,
-  type RelayT3ChatLinkRequestResponse,
-  type RelayT3ChatLinkResponse,
+  type RelayCmuxChatLinkRequestResponse,
+  type RelayCmuxChatLinkResponse,
   RelayRegisterDeviceEndpoint,
   RelayAgentActivitySnapshotEndpoint,
   RelayRegisterLiveActivityEndpoint,
   RelayProtectedError,
   type RelayProtectedError as RelayProtectedErrorType,
   RelayUnregisterDeviceEndpoint,
-} from "@t3tools/contracts/relay";
-import { encodeOAuthScope, oauthScopeSetEquals } from "@t3tools/shared/oauthScope";
-import { decodeRelayJwt } from "@t3tools/shared/relayJwt";
-import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
-import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
+} from "@cmux-engine/contracts/relay";
+import { encodeOAuthScope, oauthScopeSetEquals } from "@cmux-engine/shared/oauthScope";
+import { decodeRelayJwt } from "@cmux-engine/shared/relayJwt";
+import { withRelayClientTracing } from "@cmux-engine/shared/relayTracing";
+import { normalizeSecureRelayUrl } from "@cmux-engine/shared/relayUrl";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -105,9 +105,9 @@ export const ManagedRelayRequestAction = Schema.Literals([
   "unregister relay mobile device",
   "register relay live activity",
   "read relay agent activity snapshot",
-  "read linked T3 Chat account",
-  "start T3 Chat linking",
-  "unlink T3 Chat account",
+  "read linked cmux chat account",
+  "start cmux chat linking",
+  "unlink cmux chat account",
 ]);
 export type ManagedRelayRequestAction = typeof ManagedRelayRequestAction.Type;
 
@@ -124,9 +124,9 @@ export const ManagedRelayRequestActivity = Schema.Literals([
   "Relay mobile device unregistration",
   "Relay Live Activity registration",
   "Relay agent activity snapshot",
-  "Relay T3 Chat link lookup",
-  "Relay T3 Chat link request",
-  "Relay T3 Chat unlinking",
+  "Relay cmux chat link lookup",
+  "Relay cmux chat link request",
+  "Relay cmux chat unlinking",
 ]);
 export type ManagedRelayRequestActivity = typeof ManagedRelayRequestActivity.Type;
 
@@ -143,9 +143,9 @@ const REQUEST_TIMED_OUT_TEXT: Record<ManagedRelayRequestActivity, string> = {
   "Relay mobile device unregistration": msg("Relay mobile device unregistration timed out."),
   "Relay Live Activity registration": msg("Relay Live Activity registration timed out."),
   "Relay agent activity snapshot": msg("Relay agent activity snapshot timed out."),
-  "Relay T3 Chat link lookup": msg("Relay T3 Chat link lookup timed out."),
-  "Relay T3 Chat link request": msg("Relay T3 Chat link request timed out."),
-  "Relay T3 Chat unlinking": msg("Relay T3 Chat unlinking timed out."),
+  "Relay cmux chat link lookup": msg("Relay cmux chat link lookup timed out."),
+  "Relay cmux chat link request": msg("Relay cmux chat link request timed out."),
+  "Relay cmux chat unlinking": msg("Relay cmux chat unlinking timed out."),
 };
 
 export class ManagedRelayRequestTimeoutError extends Schema.TaggedError<ManagedRelayRequestTimeoutError>()(
@@ -232,17 +232,17 @@ const REQUEST_FAILED_TEXT: Record<
     failed: msg("Could not read relay agent activity snapshot."),
     failedWithDetail: msg("Could not read relay agent activity snapshot:"),
   },
-  "read linked T3 Chat account": {
-    failed: msg("Could not read linked T3 Chat account."),
-    failedWithDetail: msg("Could not read linked T3 Chat account:"),
+  "read linked cmux chat account": {
+    failed: msg("Could not read linked cmux chat account."),
+    failedWithDetail: msg("Could not read linked cmux chat account:"),
   },
-  "start T3 Chat linking": {
-    failed: msg("Could not start T3 Chat linking."),
-    failedWithDetail: msg("Could not start T3 Chat linking:"),
+  "start cmux chat linking": {
+    failed: msg("Could not start cmux chat linking."),
+    failedWithDetail: msg("Could not start cmux chat linking:"),
   },
-  "unlink T3 Chat account": {
-    failed: msg("Could not unlink T3 Chat account."),
-    failedWithDetail: msg("Could not unlink T3 Chat account:"),
+  "unlink cmux chat account": {
+    failed: msg("Could not unlink cmux chat account."),
+    failedWithDetail: msg("Could not unlink cmux chat account:"),
   },
 };
 
@@ -343,7 +343,7 @@ export class ManagedRelayDpopSigner extends Context.Service<
       input: ManagedRelayDpopProofInput,
     ) => Effect.Effect<string, ManagedRelayDpopProofCreationError>;
   }
->()("@t3tools/client-runtime/relay/managedRelay/ManagedRelayDpopSigner") {}
+>()("@cmux-engine/client-runtime/relay/managedRelay/ManagedRelayDpopSigner") {}
 
 export const MANAGED_RELAY_REQUEST_TIMEOUT_MS = 10_000;
 
@@ -397,13 +397,13 @@ export class ManagedRelayClient extends Context.Service<
       readonly clerkToken: string;
       readonly environmentId: RelayClientEnvironmentRecord["environmentId"];
     }) => Effect.Effect<RelayOkResponse, ManagedRelayClientError>;
-    readonly getT3ChatLink: (input: {
+    readonly getCmuxChatLink: (input: {
       readonly clerkToken: string;
-    }) => Effect.Effect<RelayT3ChatLinkResponse, ManagedRelayClientError>;
-    readonly createT3ChatLinkRequest: (input: {
+    }) => Effect.Effect<RelayCmuxChatLinkResponse, ManagedRelayClientError>;
+    readonly createCmuxChatLinkRequest: (input: {
       readonly clerkToken: string;
-    }) => Effect.Effect<RelayT3ChatLinkRequestResponse, ManagedRelayClientError>;
-    readonly unlinkT3Chat: (input: {
+    }) => Effect.Effect<RelayCmuxChatLinkRequestResponse, ManagedRelayClientError>;
+    readonly unlinkCmuxChat: (input: {
       readonly clerkToken: string;
     }) => Effect.Effect<RelayOkResponse, ManagedRelayClientError>;
     readonly getEnvironmentStatus: (input: {
@@ -434,7 +434,7 @@ export class ManagedRelayClient extends Context.Service<
     }) => Effect.Effect<RelayAgentActivitySnapshotResponse, ManagedRelayClientError>;
     readonly resetTokenCache: Effect.Effect<void>;
   }
->()("@t3tools/client-runtime/relay/managedRelay/ManagedRelayClient") {}
+>()("@cmux-engine/client-runtime/relay/managedRelay/ManagedRelayClient") {}
 
 const isRelayProtectedError = Schema.is(RelayProtectedError);
 
@@ -558,9 +558,9 @@ function disabledManagedRelayClient(relayUrl: string): ManagedRelayClient["Servi
     ),
     linkEnvironment: unavailable("clientRuntime.managedRelay.linkEnvironment"),
     unlinkEnvironment: unavailable("clientRuntime.managedRelay.unlinkEnvironment"),
-    getT3ChatLink: unavailable("clientRuntime.managedRelay.getT3ChatLink"),
-    createT3ChatLinkRequest: unavailable("clientRuntime.managedRelay.createT3ChatLinkRequest"),
-    unlinkT3Chat: unavailable("clientRuntime.managedRelay.unlinkT3Chat"),
+    getCmuxChatLink: unavailable("clientRuntime.managedRelay.getCmuxChatLink"),
+    createCmuxChatLinkRequest: unavailable("clientRuntime.managedRelay.createCmuxChatLinkRequest"),
+    unlinkCmuxChat: unavailable("clientRuntime.managedRelay.unlinkCmuxChat"),
     getEnvironmentStatus: unavailable("clientRuntime.managedRelay.getEnvironmentStatus"),
     connectEnvironment: unavailable("clientRuntime.managedRelay.connectEnvironment"),
     registerDevice: unavailable("clientRuntime.managedRelay.registerDevice"),
@@ -926,40 +926,40 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
       Effect.withSpan("clientRuntime.managedRelay.unlinkEnvironment"),
       withRelayClientTracing,
     ),
-    getT3ChatLink: Effect.fnUntraced(
+    getCmuxChatLink: Effect.fnUntraced(
       function* (input) {
         return yield* client.client
-          .getT3ChatLink({ headers: bearerHeaders(input.clerkToken) })
+          .getCmuxChatLink({ headers: bearerHeaders(input.clerkToken) })
           .pipe(
-            Effect.mapError(relayRequestError("read linked T3 Chat account")),
-            timeoutRelayRequest("Relay T3 Chat link lookup"),
+            Effect.mapError(relayRequestError("read linked cmux chat account")),
+            timeoutRelayRequest("Relay cmux chat link lookup"),
           );
       },
-      Effect.withSpan("clientRuntime.managedRelay.getT3ChatLink"),
+      Effect.withSpan("clientRuntime.managedRelay.getCmuxChatLink"),
       withRelayClientTracing,
     ),
-    createT3ChatLinkRequest: Effect.fnUntraced(
+    createCmuxChatLinkRequest: Effect.fnUntraced(
       function* (input) {
         return yield* client.client
-          .createT3ChatLinkRequest({ headers: bearerHeaders(input.clerkToken) })
+          .createCmuxChatLinkRequest({ headers: bearerHeaders(input.clerkToken) })
           .pipe(
-            Effect.mapError(relayRequestError("start T3 Chat linking")),
-            timeoutRelayRequest("Relay T3 Chat link request"),
+            Effect.mapError(relayRequestError("start cmux chat linking")),
+            timeoutRelayRequest("Relay cmux chat link request"),
           );
       },
-      Effect.withSpan("clientRuntime.managedRelay.createT3ChatLinkRequest"),
+      Effect.withSpan("clientRuntime.managedRelay.createCmuxChatLinkRequest"),
       withRelayClientTracing,
     ),
-    unlinkT3Chat: Effect.fnUntraced(
+    unlinkCmuxChat: Effect.fnUntraced(
       function* (input) {
         return yield* client.client
-          .unlinkT3Chat({ headers: bearerHeaders(input.clerkToken) })
+          .unlinkCmuxChat({ headers: bearerHeaders(input.clerkToken) })
           .pipe(
-            Effect.mapError(relayRequestError("unlink T3 Chat account")),
-            timeoutRelayRequest("Relay T3 Chat unlinking"),
+            Effect.mapError(relayRequestError("unlink cmux chat account")),
+            timeoutRelayRequest("Relay cmux chat unlinking"),
           );
       },
-      Effect.withSpan("clientRuntime.managedRelay.unlinkT3Chat"),
+      Effect.withSpan("clientRuntime.managedRelay.unlinkCmuxChat"),
       withRelayClientTracing,
     ),
     getEnvironmentStatus: Effect.fnUntraced(

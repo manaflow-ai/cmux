@@ -4,7 +4,7 @@ import {
   type UsageResolution,
   type UsageSource,
   type UsageSummaryInput,
-} from "@t3tools/contracts";
+} from "@cmux-engine/contracts";
 
 import { sourceIdentity } from "./usageMerge.ts";
 

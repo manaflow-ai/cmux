@@ -1,6 +1,6 @@
-import type { OrchestrationV2FileSearchResult } from "@t3tools/contracts";
-import { groupFileSearchResults } from "@t3tools/client-runtime/work-log/item-detail";
-import { splitSearchText, type SearchRange } from "@t3tools/shared/paletteSearch";
+import type { OrchestrationV2FileSearchResult } from "@cmux-engine/contracts";
+import { groupFileSearchResults } from "@cmux-engine/client-runtime/work-log/item-detail";
+import { splitSearchText, type SearchRange } from "@cmux-engine/shared/paletteSearch";
 import { useGT } from "gt-react";
 
 import { formatWorkspaceRelativePath } from "../../filePathDisplay";

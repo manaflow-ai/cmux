@@ -1,4 +1,4 @@
-import { trimAsciiWhitespace, type EnvironmentId } from "@t3tools/contracts";
+import { trimAsciiWhitespace, type EnvironmentId } from "@cmux-engine/contracts";
 import { useGT, useMessages } from "gt-react";
 import { ChevronDownIcon, GitBranchIcon } from "lucide-react";
 import { useState } from "react";

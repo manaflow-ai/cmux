@@ -1,5 +1,5 @@
-import { revalidateOnMount } from "@t3tools/client-runtime/state/runtime";
-import type { DesktopBridge, DesktopWslState } from "@t3tools/contracts";
+import { revalidateOnMount } from "@cmux-engine/client-runtime/state/runtime";
+import type { DesktopBridge, DesktopWslState } from "@cmux-engine/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";

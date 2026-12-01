@@ -17,7 +17,7 @@ import {
   ProjectId,
   TrimmedNonEmptyString,
   WorkflowReferenceKind,
-} from "@t3tools/contracts";
+} from "@cmux-engine/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -319,7 +319,7 @@ export class WorkflowForge extends Context.Service<
       ) => Effect.Effect<void, WorkflowForgeError>;
     };
   }
->()("t3/workflows/WorkflowForge") {}
+>()("cmux-engine/workflows/WorkflowForge") {}
 
 const failed =
   (what: string) =>

@@ -3,7 +3,7 @@ import {
   type EnvironmentId,
   type HostPressureLevel,
   worstHostPressureLevel,
-} from "@t3tools/contracts";
+} from "@cmux-engine/contracts";
 import { useGT } from "gt-react";
 import { useState } from "react";
 
@@ -101,7 +101,7 @@ export function ThreadDetailsMachineLoad({
             value={gt("{free} free", { free: formatBytes(diskFree) })}
             tooltip={
               <span className="text-foreground">
-                {gt("Where T3 Code keeps its data and worktrees")}
+                {gt("Where cmux keeps its data and worktrees")}
               </span>
             }
           />

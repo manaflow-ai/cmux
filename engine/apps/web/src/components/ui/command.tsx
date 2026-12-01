@@ -58,7 +58,7 @@ function CommandDialogViewport({ className, ...props }: CommandDialogPrimitive.V
 
 // Rendered inside the portal, so it mounts each time the palette opens.
 function CloseOpenPopups(): null {
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- popups opened before the palette would stay drawn above it
+  // oxlint-disable-next-line cmux-engine/no-unreasoned-state-sync -- popups opened before the palette would stay drawn above it
   useEffect(closeOpenPopups, []);
   return null;
 }

@@ -1,4 +1,4 @@
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { sourceControlClients } from "@cmux-engine/client-runtime/source-control-clients";
 import {
   PULL_REQUEST_LIST_PROJECT_LIMIT,
   type EnvironmentId,
@@ -7,7 +7,7 @@ import {
   type PullRequestProviderSummary,
   type RepositoryIdentity,
   type SourceControlProviderKind,
-} from "@t3tools/contracts";
+} from "@cmux-engine/contracts";
 
 export interface AssignableProject {
   readonly id: ProjectId;

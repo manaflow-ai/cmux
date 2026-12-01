@@ -1,5 +1,5 @@
 {
-  "name": "@t3tools/secret-provider-core",
+  "name": "@cmux-engine/secret-provider-core",
   "private": true,
   "type": "module",
   "exports": {
@@ -21,7 +21,7 @@
     "test": "vp test run --config ../../vite.config.ts --dir ."
   },
   "dependencies": {
-    "@t3tools/contracts": "workspace:*",
+    "@cmux-engine/contracts": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {

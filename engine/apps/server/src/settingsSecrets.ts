@@ -14,14 +14,14 @@ import {
   type UsageLimitSourceId,
   isSecretReference,
   secretSettingsFields,
-} from "@t3tools/contracts";
+} from "@cmux-engine/contracts";
 import * as Predicate from "effect/Predicate";
-import { acpRegistryClient } from "@t3tools/provider-acp-registry/client";
-import { cursorClient } from "@t3tools/provider-cursor/client";
-import { kiroClient } from "@t3tools/provider-kiro/client";
-import { museClient } from "@t3tools/provider-muse/client";
-import { openCodeClient } from "@t3tools/provider-opencode/client";
-import { piClient } from "@t3tools/provider-pi/client";
+import { acpRegistryClient } from "@cmux-engine/provider-acp-registry/client";
+import { cursorClient } from "@cmux-engine/provider-cursor/client";
+import { kiroClient } from "@cmux-engine/provider-kiro/client";
+import { museClient } from "@cmux-engine/provider-muse/client";
+import { openCodeClient } from "@cmux-engine/provider-opencode/client";
+import { piClient } from "@cmux-engine/provider-pi/client";
 import {
   readSecretFieldValues,
   SOURCE_CONTROL_HOST_SECRET_FIELDS,

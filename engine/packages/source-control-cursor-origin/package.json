@@ -1,5 +1,5 @@
 {
-  "name": "@t3tools/source-control-cursor-origin",
+  "name": "@cmux-engine/source-control-cursor-origin",
   "private": true,
   "type": "module",
   "exports": {
@@ -18,10 +18,10 @@
   },
   "dependencies": {
     "@effect/platform-node": "catalog:",
-    "@t3tools/contracts": "workspace:*",
-    "@t3tools/provider-core": "workspace:*",
-    "@t3tools/shared": "workspace:*",
-    "@t3tools/source-control-core": "workspace:*",
+    "@cmux-engine/contracts": "workspace:*",
+    "@cmux-engine/provider-core": "workspace:*",
+    "@cmux-engine/shared": "workspace:*",
+    "@cmux-engine/source-control-core": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {

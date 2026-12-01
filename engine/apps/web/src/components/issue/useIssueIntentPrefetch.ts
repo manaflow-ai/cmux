@@ -1,4 +1,4 @@
-import type { IssueRef } from "@t3tools/contracts";
+import type { IssueRef } from "@cmux-engine/contracts";
 
 import { useIntentTarget } from "~/hooks/useIntentTarget";
 import { issueEnvironment } from "~/state/issues";

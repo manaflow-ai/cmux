@@ -5,7 +5,7 @@ import type {
   ProjectId,
   ScopedProjectRef,
   ServerConfig,
-} from "@t3tools/contracts";
+} from "@cmux-engine/contracts";
 import { Atom } from "effect/reactivity";
 
 import type { EnvironmentProject } from "./models.ts";

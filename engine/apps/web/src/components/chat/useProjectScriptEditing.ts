@@ -1,5 +1,5 @@
 import { msg } from "gt-react";
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { thrownErrorMessage } from "@cmux-engine/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import type {
   KeybindingCommand,
@@ -7,17 +7,17 @@ import type {
   ProjectScript,
   EnvironmentId,
   ServerSettings,
-} from "@t3tools/contracts";
-import { AuthSettingsWriteScope, EnvironmentAuthorizationError } from "@t3tools/contracts";
-import type { UnifiedSettings } from "@t3tools/contracts/settings";
+} from "@cmux-engine/contracts";
+import { AuthSettingsWriteScope, EnvironmentAuthorizationError } from "@cmux-engine/contracts";
+import type { UnifiedSettings } from "@cmux-engine/contracts/settings";
 import {
   isAtomCommandInterrupted,
   mapAtomCommandResult,
   squashAtomCommandFailure,
   type AtomCommandResult,
-} from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
+} from "@cmux-engine/client-runtime/state/runtime";
+import type { EnvironmentProject } from "@cmux-engine/client-runtime/state/shell";
+import { resolveProjectScripts } from "@cmux-engine/shared/projectScripts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { useRef } from "react";

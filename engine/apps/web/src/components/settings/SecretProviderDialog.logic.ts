@@ -3,11 +3,11 @@ import {
   SecretProviderKind,
   SecretProviderLabel,
   type SecretProviderConfig,
-} from "@t3tools/contracts";
+} from "@cmux-engine/contracts";
 import {
   OnePasswordSecretProviderConfig,
   type OnePasswordAccount,
-} from "@t3tools/secret-provider-onepassword/shared/definition";
+} from "@cmux-engine/secret-provider-onepassword/shared/definition";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";

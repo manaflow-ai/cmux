@@ -1,4 +1,4 @@
-import type { OrchestrationV2Run, OrchestrationV2ThreadProjection } from "@t3tools/contracts";
+import type { OrchestrationV2Run, OrchestrationV2ThreadProjection } from "@cmux-engine/contracts";
 import * as DateTime from "effect/DateTime";
 
 export function isAutomaticCompletionRun(

@@ -3,9 +3,9 @@ import { m } from "~/i18n/messages";
 import {
   ConnectionBlockedError,
   ConnectionTransientError,
-} from "@t3tools/client-runtime/connection";
-import { EnvironmentRpcUnavailableError } from "@t3tools/client-runtime/rpc";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+} from "@cmux-engine/client-runtime/connection";
+import { EnvironmentRpcUnavailableError } from "@cmux-engine/client-runtime/rpc";
+import { scopeThreadRef } from "@cmux-engine/client-runtime/environment";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import type { RefObject } from "react";
@@ -16,7 +16,7 @@ import {
   type ComposerContextRecord,
   type EnvironmentId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-} from "@t3tools/contracts";
+} from "@cmux-engine/contracts";
 import {
   type ComposerFileAttachment,
   type ComposerImageAttachment,
@@ -57,7 +57,7 @@ import { serializeComposerImages } from "./composerImagePersistence";
 import { randomUUID } from "~/lib/utils";
 import { readPreparedConnection } from "~/state/session";
 import { resolveAssetUrl } from "~/assets/assetUrls";
-import { toKindScopedComposerContextId } from "@t3tools/shared/composerContextReferences";
+import { toKindScopedComposerContextId } from "@cmux-engine/shared/composerContextReferences";
 import { toastManager } from "../ui/toast";
 import {
   type ComposerDraftContextRecords,

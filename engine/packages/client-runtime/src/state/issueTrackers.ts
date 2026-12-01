@@ -8,7 +8,7 @@ import {
   type IssueTrackerConnectionList,
   type IssueTrackerProjectBinding,
   type ProjectId,
-} from "@t3tools/contracts";
+} from "@cmux-engine/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";

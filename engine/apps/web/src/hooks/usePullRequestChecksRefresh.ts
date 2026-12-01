@@ -1,5 +1,5 @@
-import { pullRequestChecksRefreshIntervalMs } from "@t3tools/client-runtime/pull-request-checks";
-import type { PullRequestCheck } from "@t3tools/contracts";
+import { pullRequestChecksRefreshIntervalMs } from "@cmux-engine/client-runtime/pull-request-checks";
+import type { PullRequestCheck } from "@cmux-engine/contracts";
 
 import { useLiveRefresh } from "./useLiveRefresh";
 

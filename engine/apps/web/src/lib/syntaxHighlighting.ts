@@ -1,4 +1,4 @@
-import "@t3tools/client-runtime/assembly-highlighting";
+import "@cmux-engine/client-runtime/assembly-highlighting";
 import {
   getSharedHighlighter,
   setCustomExtension,

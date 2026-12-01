@@ -1,10 +1,10 @@
-import { findErrorTraceId, thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { findErrorTraceId, thrownErrorMessage } from "@cmux-engine/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
-import type { RelayClientEnvironmentRecord } from "@t3tools/contracts/relay";
+} from "@cmux-engine/client-runtime/state/runtime";
+import type { EnvironmentId } from "@cmux-engine/contracts";
+import type { RelayClientEnvironmentRecord } from "@cmux-engine/contracts/relay";
 import { ServerIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { useRef, useState } from "react";
@@ -17,7 +17,7 @@ import {
 import { relayFailureReason } from "../../cloud/relayFailureReason";
 import { relayEnvironmentDiscovery } from "../../state/relay";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { T3CHAT_SUBSCRIPTION_URL, TunnelUsageMeter, tunnelUpgradeCopy } from "../cloud/TunnelUsage";
+import { CMUX_CHAT_SUBSCRIPTION_URL, TunnelUsageMeter, tunnelUpgradeCopy } from "../cloud/TunnelUsage";
 import { Button, InlineButton } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
@@ -30,7 +30,7 @@ import {
 } from "./ClerkUserProfilePage";
 import { m, type MessageResolver } from "../../i18n/messages";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
-import { useT3ChatLink } from "./useT3ChatLink";
+import { useCmuxChatLink } from "./useCmuxChatLink";
 
 function linkedAtLabel(
   value: string,
@@ -56,7 +56,7 @@ function endpointLabel(
     : resolve(msg("Activity publishing only"));
 }
 
-function T3ConnectEnvironmentRow(props: {
+function EngineConnectEnvironmentRow(props: {
   readonly environment: RelayClientEnvironmentRecord;
   readonly confirmationOpen: boolean;
   readonly mutationPending: boolean;
@@ -107,7 +107,7 @@ function T3ConnectEnvironmentRow(props: {
               </p>
               <p className="mt-4 max-w-xl text-xs leading-4.5 text-muted-foreground">
                 <T>
-                  T3 Connect access will be revoked, any managed tunnel will be removed, and a host
+                  cmux relay access will be revoked, any managed tunnel will be removed, and a host
                   space will become available. Local connections on your devices are not changed.
                 </T>
               </p>
@@ -137,9 +137,9 @@ function T3ConnectEnvironmentRow(props: {
   );
 }
 
-function T3ConnectTunnelUsage() {
+function EngineConnectTunnelUsage() {
   const usage = useManagedTunnelUsage();
-  const t3Chat = useT3ChatLink();
+  const cmuxChat = useCmuxChatLink();
   const gt = useGT();
   const m = useMessages();
   if (usage.used === null || usage.limit === null) return null;
@@ -148,12 +148,12 @@ function T3ConnectTunnelUsage() {
       <TunnelUsageMeter used={usage.used} limit={usage.limit} />
       {usage.upgrade ? (
         <p className="mt-2 text-xs leading-4.5 text-muted-foreground">
-          {usage.upgrade === "link" && t3Chat.linkUrl ? (
+          {usage.upgrade === "link" && cmuxChat.linkUrl ? (
             <T>
               Confirm on{" "}
               <a
                 className="underline"
-                href={t3Chat.linkUrl}
+                href={cmuxChat.linkUrl}
                 target="_blank"
                 rel="noopener noreferrer"
               >
@@ -165,17 +165,17 @@ function T3ConnectTunnelUsage() {
             <>
               {tunnelUpgradeCopy(usage.upgrade, m)}{" "}
               {usage.upgrade === "link" ? (
-                <InlineButton disabled={t3Chat.pending !== null} onClick={() => void t3Chat.link()}>
-                  {t3Chat.pending === "link" ? gt("Opening…") : gt("Link T3 Chat")}
+                <InlineButton disabled={cmuxChat.pending !== null} onClick={() => void cmuxChat.link()}>
+                  {cmuxChat.pending === "link" ? gt("Opening…") : gt("Link cmux chat")}
                 </InlineButton>
               ) : (
                 <a
                   className="underline"
-                  href={T3CHAT_SUBSCRIPTION_URL}
+                  href={CMUX_CHAT_SUBSCRIPTION_URL}
                   target="_blank"
                   rel="noopener noreferrer"
                 >
-                  <T>Upgrade on T3 Chat</T>
+                  <T>Upgrade on cmux chat</T>
                 </a>
               )}
             </>
@@ -186,7 +186,7 @@ function T3ConnectTunnelUsage() {
   );
 }
 
-export function T3ConnectUserProfilePage() {
+export function EngineConnectUserProfilePage() {
   const environmentsState = useManagedRelayEnvironments();
   const gt = useGT();
   const deregisterEnvironment = useAtomCommand(deregisterManagedRelayEnvironmentCommand, {
@@ -231,7 +231,7 @@ export function T3ConnectUserProfilePage() {
       toastManager.add({
         type: "success",
         title: gt("Server deregistered"),
-        description: gt("T3 Connect access was revoked and a host space is now available."),
+        description: gt("cmux relay access was revoked and a host space is now available."),
       });
       return;
     }
@@ -242,7 +242,7 @@ export function T3ConnectUserProfilePage() {
     const cause = squashAtomCommandFailure(result);
     const message = thrownErrorMessage(cause, m) ?? gt("Could not deregister the server.");
     const traceId = findErrorTraceId(cause);
-    console.error("[t3-connect] Could not deregister environment", {
+    console.error("[cmux-engine-connect] Could not deregister environment", {
       environmentId: environment.environmentId,
       message,
       traceId,
@@ -282,7 +282,7 @@ export function T3ConnectUserProfilePage() {
 
   return (
     <ClerkUserProfilePage
-      title="T3 Connect"
+      title="cmux relay"
       description={gt(
         "Environments registered to your account. Connections on this device are managed in Settings.",
       )}
@@ -295,11 +295,11 @@ export function T3ConnectUserProfilePage() {
       }
     >
       <div>
-        <T3ConnectTunnelUsage />
+        <EngineConnectTunnelUsage />
         {environmentsState.error ? (
           <div className="mb-4 border-t border-destructive/35 py-3 text-xs" role="alert">
             <p className="font-medium text-destructive-foreground">
-              <T>Could not load T3 Connect environments</T>
+              <T>Could not load cmux relay environments</T>
             </p>
             <p className="mt-1 text-xs text-muted-foreground">{environmentsState.error}</p>
           </div>
@@ -312,7 +312,7 @@ export function T3ConnectUserProfilePage() {
         ) : environments.length > 0 ? (
           <ul className="border-t">
             {environments.map((environment) => (
-              <T3ConnectEnvironmentRow
+              <EngineConnectEnvironmentRow
                 key={environment.environmentId}
                 environment={environment}
                 confirmationOpen={confirmingEnvironmentId === environment.environmentId}
@@ -332,11 +332,11 @@ export function T3ConnectUserProfilePage() {
               </EmptyMedia>
               <EmptyHeader>
                 <EmptyTitle>
-                  <T>No T3 Connect environments</T>
+                  <T>No cmux relay environments</T>
                 </EmptyTitle>
                 <EmptyDescription>
                   <T>
-                    Link an environment from its local Settings to make it available through T3
+                    Link an environment from its local Settings to make it available through cmux
                     Connect.
                   </T>
                 </EmptyDescription>

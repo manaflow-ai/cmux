@@ -1,15 +1,15 @@
-import { findErrorTraceId, thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { findErrorTraceId, thrownErrorMessage } from "@cmux-engine/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@cmux-engine/client-runtime/state/runtime";
 import { msg } from "gt-react";
 import { useState } from "react";
 
 import {
-  createManagedRelayT3ChatLinkRequestCommand,
-  unlinkManagedRelayT3ChatCommand,
-  useManagedRelayT3ChatLink,
+  createManagedRelayCmuxChatLinkRequestCommand,
+  unlinkManagedRelayCmuxChatCommand,
+  useManagedRelayCmuxChatLink,
 } from "../../cloud/managedRelayState";
 import { m } from "../../i18n/messages";
 import { readLocalApi } from "../../localApi";
@@ -33,13 +33,13 @@ function reportFailure(title: string, cause: unknown) {
   });
 }
 
-/** Starts and removes the T3 Chat link that raises the T3 Connect tunnel cap. */
-export function useT3ChatLink() {
-  const linkState = useManagedRelayT3ChatLink();
-  const createLinkRequest = useAtomCommand(createManagedRelayT3ChatLinkRequestCommand, {
+/** Starts and removes the cmux chat link that raises the cmux relay tunnel cap. */
+export function useCmuxChatLink() {
+  const linkState = useManagedRelayCmuxChatLink();
+  const createLinkRequest = useAtomCommand(createManagedRelayCmuxChatLinkRequestCommand, {
     reportFailure: false,
   });
-  const unlinkCommand = useAtomCommand(unlinkManagedRelayT3ChatCommand, { reportFailure: false });
+  const unlinkCommand = useAtomCommand(unlinkManagedRelayCmuxChatCommand, { reportFailure: false });
   const [pending, setPending] = useState<"link" | "unlink" | null>(null);
   // Kept so a blocked popup still leaves the user a link to open.
   const [linkUrl, setLinkUrl] = useState<string | null>(null);
@@ -69,7 +69,7 @@ export function useT3ChatLink() {
       setLinkUrl(null);
       linkState.refresh();
     } else if (!isAtomCommandInterrupted(result)) {
-      reportFailure(m(msg("Could not unlink T3 Chat")), squashAtomCommandFailure(result));
+      reportFailure(m(msg("Could not unlink cmux chat")), squashAtomCommandFailure(result));
     }
     setPending(null);
   };

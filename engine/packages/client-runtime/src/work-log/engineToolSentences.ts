@@ -1,20 +1,20 @@
 import { msg } from "gt-i18n";
 
 /**
- * Whole sentences for each T3 MCP tool row, keyed by the tool's labels from
- * `@t3tools/shared/t3McpToolPresentation`. Resolve with `{ status }`, and for
+ * Whole sentences for each cmux MCP tool row, keyed by the tool's labels from
+ * `@cmux-engine/shared/engineMcpToolPresentation`. Resolve with `{ status }`, and for
  * `changeRequest` also `{ changeRequest, number }`.
  */
-export interface T3ToolSentence {
+export interface EngineToolSentence {
   readonly detail: string;
   readonly changeRequest?: string;
 }
 
-export function t3ToolSentence(labels: ReadonlyArray<string>): T3ToolSentence | undefined {
-  return T3_TOOL_SENTENCES.get(labels.join("\n"));
+export function engineToolSentence(labels: ReadonlyArray<string>): EngineToolSentence | undefined {
+  return ENGINE_TOOL_SENTENCES.get(labels.join("\n"));
 }
 
-const T3_TOOL_SENTENCES: ReadonlyMap<string, T3ToolSentence> = new Map<string, T3ToolSentence>([
+const ENGINE_TOOL_SENTENCES: ReadonlyMap<string, EngineToolSentence> = new Map<string, EngineToolSentence>([
   [
     "Link\nLinking\nLinked\na pull request",
     {
@@ -250,50 +250,50 @@ const T3_TOOL_SENTENCES: ReadonlyMap<string, T3ToolSentence> = new Map<string, T
     },
   ],
   [
-    "Create\nCreating\nCreated\nT3 threads",
+    "Create\nCreating\nCreated\ncmux threads",
     {
       detail: msg(
-        "{status, select, inProgress {Creating T3 threads} completed {Created T3 threads} failed {Failed to create T3 threads} declined {Declined to create T3 threads} stopped {Stopped creating T3 threads} other {Creating T3 threads}}",
+        "{status, select, inProgress {Creating cmux threads} completed {Created cmux threads} failed {Failed to create cmux threads} declined {Declined to create cmux threads} stopped {Stopped creating cmux threads} other {Creating cmux threads}}",
       ),
     },
   ],
   [
-    "Start\nStarting\nStarted\na T3 thread",
+    "Start\nStarting\nStarted\na cmux thread",
     {
       detail: msg(
-        "{status, select, inProgress {Starting a T3 thread} completed {Started a T3 thread} failed {Failed to start a T3 thread} declined {Declined to start a T3 thread} stopped {Stopped starting a T3 thread} other {Starting a T3 thread}}",
+        "{status, select, inProgress {Starting a cmux thread} completed {Started a cmux thread} failed {Failed to start a cmux thread} declined {Declined to start a cmux thread} stopped {Stopped starting a cmux thread} other {Starting a cmux thread}}",
       ),
     },
   ],
   [
-    "List\nListing\nListed\nT3 threads",
+    "List\nListing\nListed\ncmux threads",
     {
       detail: msg(
-        "{status, select, inProgress {Listing T3 threads} completed {Listed T3 threads} failed {Failed to list T3 threads} declined {Declined to list T3 threads} stopped {Stopped listing T3 threads} other {Listing T3 threads}}",
+        "{status, select, inProgress {Listing cmux threads} completed {Listed cmux threads} failed {Failed to list cmux threads} declined {Declined to list cmux threads} stopped {Stopped listing cmux threads} other {Listing cmux threads}}",
       ),
     },
   ],
   [
-    "Read\nReading\nRead\na T3 thread",
+    "Read\nReading\nRead\na cmux thread",
     {
       detail: msg(
-        "{status, select, inProgress {Reading a T3 thread} completed {Read a T3 thread} failed {Failed to read a T3 thread} declined {Declined to read a T3 thread} stopped {Stopped reading a T3 thread} other {Reading a T3 thread}}",
+        "{status, select, inProgress {Reading a cmux thread} completed {Read a cmux thread} failed {Failed to read a cmux thread} declined {Declined to read a cmux thread} stopped {Stopped reading a cmux thread} other {Reading a cmux thread}}",
       ),
     },
   ],
   [
-    "Send\nSending\nSent\nto a T3 thread",
+    "Send\nSending\nSent\nto a cmux thread",
     {
       detail: msg(
-        "{status, select, inProgress {Sending to a T3 thread} completed {Sent to a T3 thread} failed {Failed to send to a T3 thread} declined {Declined to send to a T3 thread} stopped {Stopped sending to a T3 thread} other {Sending to a T3 thread}}",
+        "{status, select, inProgress {Sending to a cmux thread} completed {Sent to a cmux thread} failed {Failed to send to a cmux thread} declined {Declined to send to a cmux thread} stopped {Stopped sending to a cmux thread} other {Sending to a cmux thread}}",
       ),
     },
   ],
   [
-    "Wait\nWaiting\nWaited\nfor a T3 thread",
+    "Wait\nWaiting\nWaited\nfor a cmux thread",
     {
       detail: msg(
-        "{status, select, inProgress {Waiting for a T3 thread} completed {Waited for a T3 thread} failed {Failed to wait for a T3 thread} declined {Declined to wait for a T3 thread} stopped {Stopped waiting for a T3 thread} other {Waiting for a T3 thread}}",
+        "{status, select, inProgress {Waiting for a cmux thread} completed {Waited for a cmux thread} failed {Failed to wait for a cmux thread} declined {Declined to wait for a cmux thread} stopped {Stopped waiting for a cmux thread} other {Waiting for a cmux thread}}",
       ),
     },
   ],
@@ -314,10 +314,10 @@ const T3_TOOL_SENTENCES: ReadonlyMap<string, T3ToolSentence> = new Map<string, T
     },
   ],
   [
-    "Interrupt\nInterrupting\nRequested an interrupt of\na T3 thread",
+    "Interrupt\nInterrupting\nRequested an interrupt of\na cmux thread",
     {
       detail: msg(
-        "{status, select, inProgress {Interrupting a T3 thread} completed {Requested an interrupt of a T3 thread} failed {Failed to interrupt a T3 thread} declined {Declined to interrupt a T3 thread} stopped {Stopped interrupting a T3 thread} other {Interrupting a T3 thread}}",
+        "{status, select, inProgress {Interrupting a cmux thread} completed {Requested an interrupt of a cmux thread} failed {Failed to interrupt a cmux thread} declined {Declined to interrupt a cmux thread} stopped {Stopped interrupting a cmux thread} other {Interrupting a cmux thread}}",
       ),
     },
   ],
@@ -690,10 +690,10 @@ const T3_TOOL_SENTENCES: ReadonlyMap<string, T3ToolSentence> = new Map<string, T
     },
   ],
   [
-    "Update\nUpdating\nUpdated\nT3 thread metadata",
+    "Update\nUpdating\nUpdated\ncmux thread metadata",
     {
       detail: msg(
-        "{status, select, inProgress {Updating T3 thread metadata} completed {Updated T3 thread metadata} failed {Failed to update T3 thread metadata} declined {Declined to update T3 thread metadata} stopped {Stopped updating T3 thread metadata} other {Updating T3 thread metadata}}",
+        "{status, select, inProgress {Updating cmux thread metadata} completed {Updated cmux thread metadata} failed {Failed to update cmux thread metadata} declined {Declined to update cmux thread metadata} stopped {Stopped updating cmux thread metadata} other {Updating cmux thread metadata}}",
       ),
     },
   ],

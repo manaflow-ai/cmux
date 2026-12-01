@@ -1,5 +1,5 @@
 {
-  "name": "@t3tools/provider-core",
+  "name": "@cmux-engine/provider-core",
   "private": true,
   "type": "module",
   "exports": {
@@ -197,8 +197,8 @@
     "test": "vp test run --config ../../vite.config.ts --dir ."
   },
   "dependencies": {
-    "@t3tools/contracts": "workspace:*",
-    "@t3tools/shared": "workspace:*",
+    "@cmux-engine/contracts": "workspace:*",
+    "@cmux-engine/shared": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {

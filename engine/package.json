@@ -1,12 +1,12 @@
 {
-  "name": "@t3tools/monorepo",
+  "name": "@cmux-engine/monorepo",
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "vp run --filter t3 build",
-    "build:web": "vp run --filter @t3tools/web build",
-    "build:server": "vp run --filter t3 build",
-    "start": "vp run --filter t3 start",
+    "build": "vp run --filter cmux-engine build",
+    "build:web": "vp run --filter @cmux-engine/web build",
+    "build:server": "vp run --filter cmux-engine build",
+    "start": "vp run --filter cmux-engine start",
     "typecheck": "vp run -r --concurrency-limit 4 typecheck",
     "lint": "vp lint",
     "fmt": "vp fmt"

@@ -4,7 +4,7 @@ import type {
   AuthMcpClientAccess,
   EnvironmentId,
   OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@cmux-engine/contracts";
 
 import type { LinkableMachine } from "./linkRequest.ts";
 

@@ -1,4 +1,4 @@
-import type { TimestampFormat } from "@t3tools/contracts/settings";
+import type { TimestampFormat } from "@cmux-engine/contracts/settings";
 import { msg, T, Var } from "gt-react";
 
 import { useClientSettings } from "../hooks/useSettings";

@@ -1,5 +1,5 @@
 /**
- * The hosted app's side of an agent sign-in on a T3 Connect environment: it reads the request
+ * The hosted app's side of an agent sign-in on a cmux relay environment: it reads the request
  * and sends the decision with the owner's own Connect session there, so no code is needed.
  */
 import { msg } from "gt-i18n";
@@ -9,7 +9,7 @@ import type {
   AuthMcpApprovalDetails,
   AuthMcpAuthorizationRequest,
   EnvironmentId,
-} from "@t3tools/contracts";
+} from "@cmux-engine/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type * as HttpClient from "effect/http/HttpClient";
@@ -24,7 +24,7 @@ import { createRuntimeCommand } from "./runtime.ts";
 
 const REQUEST_TIMEOUT_MS = 10_000;
 
-/** The environment cannot be reached through T3 Connect with this account. */
+/** The environment cannot be reached through cmux relay with this account. */
 export class ConnectMcpApprovalUnavailableError extends Schema.TaggedError<ConnectMcpApprovalUnavailableError>()(
   "ConnectMcpApprovalUnavailableError",
   { cause: Schema.Defect() },
@@ -34,7 +34,7 @@ export class ConnectMcpApprovalUnavailableError extends Schema.TaggedError<Conne
   }
 
   get i18nMessage(): MarkedText {
-    return [msg("Could not reach that environment through T3 Connect with this account.")];
+    return [msg("Could not reach that environment through cmux relay with this account.")];
   }
 }
 
@@ -59,7 +59,7 @@ const refused = (error: { readonly message: string }) =>
   Effect.succeed<ConnectMcpApprovalAnswer>({ kind: "refused", message: error.message });
 
 /**
- * Sends one approval call to `environmentId` with this account's T3 Connect session. Its
+ * Sends one approval call to `environmentId` with this account's cmux relay session. Its
  * address comes from the relay, which only grants access to the environment's owner.
  */
 const callConnectMcpApproval = Effect.fn("clientRuntime.state.connectMcpApproval")(

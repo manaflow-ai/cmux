@@ -1,39 +1,39 @@
-import { T3CHAT_PLAN_TUNNEL_LIMITS, type RelayT3ChatLink } from "@t3tools/contracts/relay";
+import { CMUX_CHAT_PLAN_TUNNEL_LIMITS, type RelayCmuxChatLink } from "@cmux-engine/contracts/relay";
 import { MessageSquareIcon } from "lucide-react";
 import { T, useGT, Var } from "gt-react";
 import type { ReactNode } from "react";
 
 import { useManagedTunnelUsage } from "../../cloud/managedRelayState";
-import { T3CHAT_SUBSCRIPTION_URL, TunnelUsageMeter } from "../cloud/TunnelUsage";
+import { CMUX_CHAT_SUBSCRIPTION_URL, TunnelUsageMeter } from "../cloud/TunnelUsage";
 import { Button } from "../ui/button";
 import {
   ClerkUserProfilePage,
   ClerkUserProfileRefreshButton,
   ClerkUserProfileRow,
 } from "./ClerkUserProfilePage";
-import { useT3ChatLink } from "./useT3ChatLink";
+import { useCmuxChatLink } from "./useCmuxChatLink";
 
-function planLabel(link: RelayT3ChatLink): ReactNode {
+function planLabel(link: RelayCmuxChatLink): ReactNode {
   switch (link.plan) {
     case "premier":
       return (
         <T>
-          Premier · up to <Var>{T3CHAT_PLAN_TUNNEL_LIMITS.premier}</Var> tunnels
+          Premier · up to <Var>{CMUX_CHAT_PLAN_TUNNEL_LIMITS.premier}</Var> tunnels
         </T>
       );
     case "pro":
       return (
         <T>
-          Pro · up to <Var>{T3CHAT_PLAN_TUNNEL_LIMITS.pro}</Var> tunnels.{" "}
+          Pro · up to <Var>{CMUX_CHAT_PLAN_TUNNEL_LIMITS.pro}</Var> tunnels.{" "}
           <a
             className="underline"
-            href={T3CHAT_SUBSCRIPTION_URL}
+            href={CMUX_CHAT_SUBSCRIPTION_URL}
             target="_blank"
             rel="noopener noreferrer"
           >
-            Upgrade on T3 Chat
+            Upgrade on cmux chat
           </a>{" "}
-          to Premier for <Var>{T3CHAT_PLAN_TUNNEL_LIMITS.premier}</Var>.
+          to Premier for <Var>{CMUX_CHAT_PLAN_TUNNEL_LIMITS.premier}</Var>.
         </T>
       );
     case "free":
@@ -41,11 +41,11 @@ function planLabel(link: RelayT3ChatLink): ReactNode {
         <T>
           <a
             className="underline"
-            href={T3CHAT_SUBSCRIPTION_URL}
+            href={CMUX_CHAT_SUBSCRIPTION_URL}
             target="_blank"
             rel="noopener noreferrer"
           >
-            Upgrade on T3 Chat
+            Upgrade on cmux chat
           </a>{" "}
           for more tunnels
         </T>
@@ -53,9 +53,9 @@ function planLabel(link: RelayT3ChatLink): ReactNode {
   }
 }
 
-/** Links a T3 Chat account so paid subscribers get more tunnels. */
-export function T3ChatUserProfilePage() {
-  const { linkState, pending, linkUrl, link: handleLink, unlink: handleUnlink } = useT3ChatLink();
+/** Links a cmux chat account so paid subscribers get more tunnels. */
+export function CmuxChatUserProfilePage() {
+  const { linkState, pending, linkUrl, link: handleLink, unlink: handleUnlink } = useCmuxChatLink();
   const usage = useManagedTunnelUsage();
   const gt = useGT();
 
@@ -64,10 +64,10 @@ export function T3ChatUserProfilePage() {
 
   return (
     <ClerkUserProfilePage
-      title="T3 Chat"
+      title="cmux chat"
       description={gt(
-        "Link a paid T3 Chat account for more T3 Connect tunnels: up to {pro} with Pro, {premier} with Premier.",
-        { pro: T3CHAT_PLAN_TUNNEL_LIMITS.pro, premier: T3CHAT_PLAN_TUNNEL_LIMITS.premier },
+        "Link a paid cmux chat account for more cmux relay tunnels: up to {pro} with Pro, {premier} with Premier.",
+        { pro: CMUX_CHAT_PLAN_TUNNEL_LIMITS.pro, premier: CMUX_CHAT_PLAN_TUNNEL_LIMITS.premier },
       )}
       action={
         <ClerkUserProfileRefreshButton
@@ -80,13 +80,13 @@ export function T3ChatUserProfilePage() {
       {linkState.error ? (
         <div className="border-t py-3 text-xs" role="alert">
           <p className="font-medium text-destructive-foreground">
-            <T>Could not load T3 Chat link</T>
+            <T>Could not load cmux chat link</T>
           </p>
           <p className="mt-0.5 text-muted-foreground">{linkState.error}</p>
         </div>
       ) : data === null ? null : !data.available ? (
         <p className="border-t py-4 text-xs text-muted-foreground">
-          <T>This T3 Connect server does not support T3 Chat linking.</T>
+          <T>This cmux relay server does not support cmux chat linking.</T>
         </p>
       ) : (
         <ul className="border-t">
@@ -128,7 +128,7 @@ export function T3ChatUserProfilePage() {
                 </Button>
               ) : (
                 <Button size="sm" disabled={pending !== null} onClick={() => void handleLink()}>
-                  {pending === "link" ? gt("Opening…") : gt("Link T3 Chat")}
+                  {pending === "link" ? gt("Opening…") : gt("Link cmux chat")}
                 </Button>
               )}
             </div>

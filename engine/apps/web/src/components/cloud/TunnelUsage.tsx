@@ -1,4 +1,4 @@
-import { T3CHAT_PLAN_TUNNEL_LIMITS } from "@t3tools/contracts/relay";
+import { CMUX_CHAT_PLAN_TUNNEL_LIMITS } from "@cmux-engine/contracts/relay";
 import { TriangleAlertIcon } from "lucide-react";
 import { msg, T, useGT } from "gt-react";
 import type { ReactNode } from "react";
@@ -13,31 +13,31 @@ import { Skeleton } from "../ui/skeleton";
 // Above this, one slot per tunnel is too thin to read, so the bar fills instead.
 const MAX_SEGMENTS = 10;
 
-export const T3CHAT_SUBSCRIPTION_URL = "https://t3.chat/settings/subscription";
+export const CMUX_CHAT_SUBSCRIPTION_URL = "https://t3.chat/settings/subscription";
 
 /** Components pass `useMessages()` so the copy follows a language switch. */
 export function tunnelUpgradeCopy(
   upgrade: Exclude<ManagedTunnelUpgrade, null>,
   resolve: MessageResolver = m,
 ): string {
-  const { pro, premier } = T3CHAT_PLAN_TUNNEL_LIMITS;
+  const { pro, premier } = CMUX_CHAT_PLAN_TUNNEL_LIMITS;
   switch (upgrade) {
     case "link":
       return resolve(
-        msg("Link T3 Chat Pro for up to {pro} tunnels, or Premier for up to {premier}.", {
+        msg("Link cmux chat Pro for up to {pro} tunnels, or Premier for up to {premier}.", {
           pro,
           premier,
         }),
       );
     case "pro":
       return resolve(
-        msg("Upgrade to T3 Chat Pro for up to {pro} tunnels, or Premier for up to {premier}.", {
+        msg("Upgrade to cmux chat Pro for up to {pro} tunnels, or Premier for up to {premier}.", {
           pro,
           premier,
         }),
       );
     case "premier":
-      return resolve(msg("Upgrade to T3 Chat Premier for up to {premier} tunnels.", { premier }));
+      return resolve(msg("Upgrade to cmux chat Premier for up to {premier} tunnels.", { premier }));
   }
 }
 
@@ -78,7 +78,7 @@ export function TunnelUsageMeter({
       </div>
       <div
         role="meter"
-        aria-label={gt("T3 Connect tunnels in use")}
+        aria-label={gt("cmux relay tunnels in use")}
         aria-valuemin={0}
         aria-valuemax={limit}
         aria-valuenow={used}
@@ -107,25 +107,25 @@ export function TunnelUsageMeter({
 /** Shown when the relay refuses a new tunnel because the account is at its cap. */
 export function TunnelLimitAlert({
   upgrade,
-  onLinkT3Chat,
+  onLinkCmuxChat,
   onManageTunnels,
 }: {
   readonly upgrade: ManagedTunnelUpgrade;
-  readonly onLinkT3Chat: (() => void) | null;
+  readonly onLinkCmuxChat: (() => void) | null;
   readonly onManageTunnels: (() => void) | null;
 }) {
   const gt = useGT();
   const action =
-    upgrade === "link" && onLinkT3Chat ? (
-      <Button size="sm" onClick={onLinkT3Chat}>
-        <T>Link T3 Chat</T>
+    upgrade === "link" && onLinkCmuxChat ? (
+      <Button size="sm" onClick={onLinkCmuxChat}>
+        <T>Link cmux chat</T>
       </Button>
     ) : upgrade === "pro" || upgrade === "premier" ? (
       <Button
         size="sm"
-        render={<a href={T3CHAT_SUBSCRIPTION_URL} target="_blank" rel="noopener noreferrer" />}
+        render={<a href={CMUX_CHAT_SUBSCRIPTION_URL} target="_blank" rel="noopener noreferrer" />}
       >
-        <T>Upgrade on T3 Chat</T>
+        <T>Upgrade on cmux chat</T>
       </Button>
     ) : onManageTunnels ? (
       <Button size="sm" variant="outline" onClick={onManageTunnels}>
@@ -140,9 +140,9 @@ export function TunnelLimitAlert({
       </AlertTitle>
       <AlertDescription>
         {upgrade === "link"
-          ? gt("Switch to Tailscale or get more tunnels by linking your T3 Chat sub (sorry!)")
+          ? gt("Switch to Tailscale or get more tunnels by linking your cmux chat sub (sorry!)")
           : upgrade
-            ? gt("Switch to Tailscale or get more tunnels by upgrading your T3 Chat sub (sorry!)")
+            ? gt("Switch to Tailscale or get more tunnels by upgrading your cmux chat sub (sorry!)")
             : gt("Switch to Tailscale or deregister an environment you no longer use (sorry!)")}
       </AlertDescription>
       {action ? <AlertAction>{action}</AlertAction> : null}

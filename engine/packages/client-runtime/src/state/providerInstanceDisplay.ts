@@ -3,7 +3,7 @@ import {
   PROVIDER_DISPLAY_NAMES,
   type ProviderDriverKind,
   type ServerProvider,
-} from "@t3tools/contracts";
+} from "@cmux-engine/contracts";
 
 function humanizeSlug(slug: string): string {
   return slug

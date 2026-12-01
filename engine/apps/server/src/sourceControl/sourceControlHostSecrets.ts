@@ -4,8 +4,8 @@ import {
   secretSettingsFields,
   type SecretReference,
   type ServerSettings,
-} from "@t3tools/contracts";
-import type * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+} from "@cmux-engine/contracts";
+import type * as SecretResolver from "@cmux-engine/secret-provider-core/server/SecretResolver";
 import * as Effect from "effect/Effect";
 
 import { resolveSettingsSecrets } from "../secrets/settingsSecretValue.ts";
