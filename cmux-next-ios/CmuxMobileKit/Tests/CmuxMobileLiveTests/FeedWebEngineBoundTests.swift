@@ -272,10 +272,11 @@ import UIKit
                 .filter { Self.holdsWebView($0) && !holdingBefore.contains(ObjectIdentifier($0)) }.count
             let made = after.created - before.created
             let rows = Self.holders(rig.table)
-            Self.report("ax-walk", "rows=\(n) rested=\(rested) visible=\(visible) shownHolding=\(shownHolding) tookOnScreen=\(tookOnScreen) kept=\(kept.count) heldWhenMade=\(heldWhenMade) made=\(made) offScreenHolders=\(offScreenHolders) feedHosts=\(Self.feedHosts) before{\(before)} after{\(after)} \(rows) hosts: \(Self.hostPlaces(rig.table))")
+            // "rest=none": the Feed was not at rest within 30 s, and the walk was judged by `tookOnScreen`.
+            Self.report("ax-walk", "rows=\(n) rest=\(rested ? "yes" : "none") visible=\(visible) shownHolding=\(shownHolding) tookOnScreen=\(tookOnScreen) kept=\(kept.count) heldWhenMade=\(heldWhenMade) made=\(made) offScreenHolders=\(offScreenHolders) feedHosts=\(Self.feedHosts) before{\(before)} after{\(after)} \(rows) hosts: \(Self.hostPlaces(rig.table))")
             #expect(kept.count == n, "the walk got \(kept.count) cells for \(n) rows")
             #expect(heldWhenMade == 0, "\(heldWhenMade) cells the walk was handed for rows off screen held a web view")
-            #expect(made <= tookOnScreen, "the walk made \(made) web views (one WebContent process each); rows on screen took \(tookOnScreen) (rested=\(rested))")
+            #expect(made <= tookOnScreen, "the walk made \(made) web views (one WebContent process each); rows on screen took \(tookOnScreen) (rest=\(rested ? "yes" : "none"))")
             #expect(offScreenHolders == 0, "\(offScreenHolders) cells the walk built for rows off screen hold a web view")
             #expect(Self.feedHosts <= visible, "\(Self.feedHosts) Feed rows hold a web view with \(visible) web rows on screen: \(after) \(rows)")
             #expect(shownHolding == visible, "\(shownHolding) of \(visible) rows on screen hold a web view after the walk")
