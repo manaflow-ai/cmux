@@ -82,6 +82,7 @@ pub fn watch(
         }
         return Ok(());
     }
+    #[allow(clippy::let_unit_value, reason = "the queue's add token is () on some OSes")]
     let added = match watcher.queue.add(pid) {
         Ok(added) => added,
         Err(error) if gone(&error) => {
@@ -330,6 +331,6 @@ mod imp {
     }
 }
 
-#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+#[cfg(all(test, acpmux_tests_rest, any(target_os = "linux", target_os = "macos")))]
 #[path = "proc_exit_tests.rs"]
 mod tests;

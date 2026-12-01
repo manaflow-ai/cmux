@@ -48,6 +48,35 @@ python3 "$PTR" verify --pointer "$TMP/ptr1.json" --keys "$TMP/keys-b.json" 2>/de
 python3 "$PTR" verify --pointer "$TMP/ptr1.json" --keys "$TMP/keys-a.json" --channel nightly 2>/dev/null \
   && fail "an every-merge pointer verified as nightly"
 
+# --cas adds cas/1's manifest and pack (RFD 0166); a bad id is refused, and a pointer with it verifies.
+m=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+printf '{"manifest": "%s", "pack": "%s", "tree_bytes": 1, "pack_bytes": 1}\n' "$m" "${m//a/b}" >"$TMP/cas.json"
+python3 "$PTR" payload --manifest "$TMP/manifest.json" --abi-file "$TMP/abi.json" --channel every-merge \
+  --commit 1111111111111111111111111111111111111111 --committed-at 100 --out "$TMP/cas-payload" --cas "$TMP/cas.json"
+python3 "$PTR" sign --payload "$TMP/cas-payload" --key "$TMP/a.pem" --keys "$TMP/keys-a.json" --out "$TMP/cas-ptr.json"
+out=$(python3 "$PTR" verify --pointer "$TMP/cas-ptr.json" --keys "$TMP/keys-a.json" --channel every-merge)
+python3 -c 'import json,sys; c=json.loads(sys.argv[1])["cas"]; assert c=={"prefix":"cmux-next-web/cas/","manifest":"a"*64,"pack":"b"*64}, c' "$out" \
+  || fail "the cas field did not round-trip"
+printf '{"manifest": "x", "pack": "%s"}\n' "$m" >"$TMP/bad-cas.json"
+python3 "$PTR" payload --manifest "$TMP/manifest.json" --abi-file "$TMP/abi.json" --channel every-merge \
+  --commit 1111111111111111111111111111111111111111 --committed-at 100 --out "$TMP/x" --cas "$TMP/bad-cas.json" 2>/dev/null \
+  && fail "a bad cas manifest id was accepted"
+
+# --rollout-pct stages the pointer (RFD 0224): the payload names `rollout {pct}`, which the
+# app's reader buckets by (cmux-app-ffi web_updates.rs); left out, no field (every app); out of
+# range, refused.
+python3 "$PTR" payload --manifest "$TMP/manifest.json" --abi-file "$TMP/abi.json" --channel every-merge \
+  --commit 1111111111111111111111111111111111111111 --committed-at 100 --out "$TMP/staged-payload" --rollout-pct 10
+python3 "$PTR" sign --payload "$TMP/staged-payload" --key "$TMP/a.pem" --keys "$TMP/keys-a.json" --out "$TMP/staged.json"
+out=$(python3 "$PTR" verify --pointer "$TMP/staged.json" --keys "$TMP/keys-a.json" --channel every-merge)
+python3 -c 'import json,sys; r=json.loads(sys.argv[1])["rollout"]; assert r=={"pct":10}, r' "$out" \
+  || fail "the rollout field did not round-trip"
+python3 -c 'import json,sys; assert "rollout" not in json.load(open(sys.argv[1])), "unstaged payload names rollout"' "$TMP/p1" \
+  || fail "a payload without --rollout-pct named a rollout"
+python3 "$PTR" payload --manifest "$TMP/manifest.json" --abi-file "$TMP/abi.json" --channel every-merge \
+  --commit 1111111111111111111111111111111111111111 --committed-at 100 --out "$TMP/x" --rollout-pct 101 2>/dev/null \
+  && fail "a rollout pct over 100 was accepted"
+
 # The promoted NEXT workflow publishes a distinct nightly pointer. Its payload
 # and read-back verification use the same signed channel contract.
 python3 "$PTR" payload --manifest "$TMP/manifest.json" --abi-file "$TMP/abi.json" --channel nightly \

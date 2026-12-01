@@ -443,7 +443,13 @@ class WorkflowTests(unittest.TestCase):
     def test_signer_reads_the_note_and_writes_none(self):
         upload = self.jobs()["upload"]
         self.assertIn("cnx-ios-internal-notes-${{ github.run_id }}", upload)
-        self.assertIn("needs: [archive, notes]", upload)
+        # The signer starts with the run and waits for the archive and note hand-offs itself.
+        self.assertNotIn("needs:", upload.split("steps:")[0])
+        self.assertIn("scripts/ci/ios_internal_wait_handoff.py", upload)
+        wait = upload.index("name: Wait for the archive")
+        self.assertLess(wait, upload.index("name: Download the archive"))
+        self.assertLess(wait, upload.index("name: Download the What to Test note"))
+        self.assertLess(wait, upload.index("name: Import iOS distribution certificate"))
         self.assertNotIn("git log", upload)
         self.assertNotIn("ios_internal_notes.py", upload)
 
