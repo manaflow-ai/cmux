@@ -40,7 +40,7 @@ const fixture = (chunks: number, options: StreamOptions = {}) => {
   const download = vi.fn(async () => options.forbidden ? "forbidden" : { record })
   const get = vi.fn(async () => ({ body: stream, arrayBuffer: () => { throw new Error("must stream") } }))
   const env = {
-    CHIEF_CC_FREESTYLE_API_URL: "https://freestyle.test", CHIEF_CC_FREESTYLE_API_KEY: "test-key",
+    ENVIRONMENT: "test", CHIEF_CC_FREESTYLE_API_URL: "https://freestyle.test", CHIEF_CC_FREESTYLE_API_KEY: "test-key",
     HOME_ATTACHMENTS: { get }, CONVERSATION_DO: { idFromName: (id: string) => id, get: () => ({ downloadAccess: download }) }
   } as unknown as Env
   const commands: Array<string> = []
@@ -88,7 +88,7 @@ describe("Chief original attachment streaming", () => {
     let received = 0
     let largestWrite = 0
     const env = {
-      CHIEF_CC_FREESTYLE_API_URL: "https://freestyle.test", CHIEF_CC_FREESTYLE_API_KEY: "test-key",
+      ENVIRONMENT: "test", CHIEF_CC_FREESTYLE_API_URL: "https://freestyle.test", CHIEF_CC_FREESTYLE_API_KEY: "test-key",
       CONVERSATION_DO: { idFromName: (id: string) => id, get: () => ({
         async downloadAccess(conversation: string, actor: string, by: { hash: string }) {
           expect([conversation, actor]).toEqual(["conv_test", "agent_test"])

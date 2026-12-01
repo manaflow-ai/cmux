@@ -34,6 +34,7 @@ const stubFreestyle = (stored: () => Response = () => Response.json({ statusCode
   })
 
 const env = {
+  ENVIRONMENT: "test",
   HAND_FREESTYLE_API_KEY: "test-only-hand-key",
   CLOUD_FREESTYLE_API_URL: "https://freestyle.test",
   CHIEF_CC_FREESTYLE_API_KEY: "test-only-cc-key",
