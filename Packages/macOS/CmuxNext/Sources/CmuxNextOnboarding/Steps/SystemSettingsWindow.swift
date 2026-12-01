@@ -46,6 +46,17 @@ nonisolated struct SystemSettingsWindow {
     // length depends on how many apps it holds. With no read of it (``SystemSettingsList``), the panel
     // docks at the window's bottom like the Accessibility panel: a guess would cover the list's rows.
 
+    /// Whether System Settings is the app in front (`frontmost`: that app's bundle id).
+    static func inFront(_ frontmost: String?) -> Bool { frontmost == bundleID }
+
+    /// `state` as the drag panel sees it: an on-screen window counts only while System Settings is the app
+    /// in front (`frontmost`). The panel floats over every app, so with the person back in a terminal or in
+    /// cmux it stands aside until System Settings is in front again (cmux#65901).
+    static func seen(_ state: SettingsWindowState, frontmost: String?) -> SettingsWindowState {
+        if case .onScreen = state, !inFront(frontmost) { return .offScreen }
+        return state
+    }
+
     /// The frontmost System Settings window on screen, or nil when there is none.
     @concurrent static func frontWindow() async -> SettingsWindowMatch? {
         let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
@@ -124,9 +135,4 @@ nonisolated struct SystemSettingsWindow {
         return frame
     }
 
-    /// Bottom center of `visible`, clear of the Dock: where the panel waits
-    /// when no System Settings window is on screen.
-    static func fallbackFrame(panel size: NSSize, visible: NSRect) -> NSRect {
-        NSRect(x: visible.midX - size.width / 2, y: visible.minY + 48, width: size.width, height: size.height)
-    }
 }

@@ -1,7 +1,10 @@
 #if os(iOS) && canImport(CmuxMobileLinkFFI)
+import CmuxMobileAgentChat
+import CmuxMobileDesign
 import CmuxMobileLinkFFI
 import CmuxMobileModel
 import Foundation
+import SwiftUI
 import Testing
 @testable import CmuxMobileWorkspaces
 
@@ -42,11 +45,33 @@ struct TerminalChatToggleTests {
         return tab
     }
 
-    static func make(_ backend: PairBackend, tabs: [WorkspaceTab]) -> (AppStore, WorkspaceTabsSource) {
+    /// A tab source with Settings → Terminal → Terminal and Chat Toggle `on` (off by default).
+    static func make(_ backend: PairBackend, tabs: [WorkspaceTab], toggleOn on: Bool = true) -> (AppStore, WorkspaceTabsSource) {
         let store = AppStore.mock(tabMemory: .inMemory([:]))
         store.workspaces = [Workspace(id: "w", macID: "mac", title: "relay", directory: "~/p", tabs: tabs, lastActivityAt: Date())]
         let source = WorkspaceTabsSource(store: store, workspaceID: "w", creator: WorkspaceCreator(store: store, backend: backend))
+        source.terminalChatToggleOn = { on }
         return (store, source)
+    }
+
+    // Leo, 2026-11-17: "On the iOS... like the toggle js just so a** rn it needs more baking tiem". Off (the
+    // default), a pair offers no Show Chat / Show Terminal row, shows its own face and asks the Mac for nothing.
+    @Test func theToggleIsOffByDefault() throws {
+        #expect(!CmuxMobilePreferences.terminalChatToggle(UserDefaults(suiteName: "terminal-chat-toggle-\(UUID())")!))
+        let backend = PairBackend(listings: [Self.watch], answer: .chat("w-9"))
+        let (_, source) = Self.make(backend, tabs: [Self.terminal("s1", agent: "claude", session: "h-1"), Self.chat("c1", session: "a-1")],
+                                    toggleOn: false)
+        let workspace = try #require(source.workspace)
+        for id in ["s1", "c1"] {
+            let tab = try #require(source.workspaceTab(id))
+            #expect(!source.pairFaces(tab, in: workspace).offered)
+            #expect(source.terminalChatItems(tab, in: workspace).isEmpty)
+            #expect(!source.showsChatFace(tab, in: workspace))
+        }
+        source.openTerminalChatIfNeeded("s1")
+        source.swapTerminalChat("s1", to: .chat)
+        #expect(backend.asked.isEmpty)
+        #expect(!source.showsChatFace(try #require(source.workspaceTab("s1")), in: workspace))
     }
 
     static func settle(_ done: () -> Bool) async {
@@ -79,6 +104,60 @@ struct TerminalChatToggleTests {
         #expect(source.terminalChatItems(tab, in: workspace).map(\.title) == ["Show Terminal"])
     }
 
+    /// A terminal that records the prompts typed into it, or refuses them (not attached).
+    @MainActor final class PromptTerminal: TerminalTabContent {
+        var takes = true
+        var typed: [String] = []
+        var interrupted: [String] = []
+        func interruptAgent(for tab: WorkspaceTab, in workspace: Workspace) -> Bool {
+            guard takes else { return false }
+            interrupted.append(tab.id)
+            return true
+        }
+        func page(for tab: WorkspaceTab, in workspace: Workspace, context: TerminalTabContext) -> AnyView { AnyView(EmptyView()) }
+        func card(for tab: WorkspaceTab, in workspace: Workspace) -> AnyView { AnyView(EmptyView()) }
+        func sendPrompt(_ text: String, for tab: WorkspaceTab, in workspace: Workspace) -> Bool {
+            guard takes else { return false }
+            typed.append("\(tab.id): \(text)")
+            return true
+        }
+    }
+
+    /// Leo, 2026-11-16: "it's not usable like the regular gui". The Chat face has the regular
+    /// chat's composer; its View Only chat takes no prompt, so a prompt is typed into the terminal.
+    @Test func aPromptOnTheChatFaceIsTypedIntoItsTerminal() throws {
+        let backend = PairBackend(listings: [Self.watch])
+        let store = AppStore.mock(tabMemory: .inMemory([:]))
+        store.workspaces = [Workspace(id: "w", macID: "mac", title: "relay", directory: "~/p",
+                                      tabs: [Self.terminal("s1", agent: "claude-code", session: "h-1")], lastActivityAt: Date())]
+        let terminal = PromptTerminal()
+        let source = WorkspaceTabsSource(store: store, workspaceID: "w", terminal: terminal, sessions: AgentSessionDirectory(),
+                                         creator: WorkspaceCreator(store: store, backend: backend))
+        source.terminalChatToggleOn = { true }
+        let workspace = try #require(source.workspace)
+        let tab = try #require(source.workspaceTab("s1"))
+        source.swapTerminalChat("s1", to: .chat)
+        #expect(source.showsChatFace(tab, in: workspace))
+        let chat = try #require(source.terminalChatStore(tab, in: workspace))
+        chat.send(prompt: "  fix the build  ")
+        #expect(terminal.typed == ["s1: fix the build"])
+        #expect(chat.clientError == nil)
+        // Stop interrupts the terminal's turn, not the View Only chat.
+        chat.cancel()
+        #expect(terminal.interrupted == ["s1"])
+        // A terminal that cannot take it now: the draft comes back, with why.
+        terminal.takes = false
+        chat.send(prompt: "and the tests")
+        #expect(terminal.typed == ["s1: fix the build"])
+        #expect(chat.returnedDraft?.text == "and the tests")
+        #expect(chat.clientError == AgentChatStore.terminalNotTakingPromptNotice)
+        // The model and mode belong to the terminal's agent: the View Only chat does not change them.
+        chat.setModel("opus")
+        #expect(chat.clientError == AgentChatStore.terminalSettingsNotice)
+        chat.setMode("plan")
+        #expect(chat.clientError == AgentChatStore.terminalSettingsNotice)
+    }
+
     @Test func aTerminalWithNoChatAsksTheMacForTheViewOnlyChatOnce() async throws {
         let backend = PairBackend(answer: .chat("w-9"))
         let (_, source) = Self.make(backend, tabs: [Self.terminal("s1", agent: "codex", session: "h-2")])
@@ -94,7 +173,7 @@ struct TerminalChatToggleTests {
         #expect(source.showsChatFace(tab, in: workspace))
     }
 
-    @Test func aMacThatRefusesAPhoneAViewOnlyChatLeavesTheTerminalAndSaysWhy() async throws {
+    @Test func aMacThatRefusesAPhoneAViewOnlyChatLeavesOnlyTheTerminal() async throws {
         let backend = PairBackend(answer: .refused)
         let (_, source) = Self.make(backend, tabs: [Self.terminal("s1", agent: "claude", session: "h-3"),
                                                     Self.terminal("s2", agent: "claude", session: "h-4")])
@@ -103,10 +182,12 @@ struct TerminalChatToggleTests {
         source.openTerminalChatIfNeeded("s1")
         await Self.settle { source.terminalChatRefusingMacs.contains("mac") }
         let faces = source.pairFaces(tab, in: workspace)
-        #expect(faces.offered && !faces.chatEnabled && faces.defaultFace == .terminal)
+        // No toggle a tap cannot follow: no row, no toast.
+        #expect(!faces.offered && !faces.chatEnabled && faces.defaultFace == .terminal)
+        #expect(source.terminalChatItems(tab, in: workspace).isEmpty)
         #expect(!source.showsChatFace(tab, in: workspace))
         source.swapTerminalChat("s1", to: .chat)
-        #expect(source.toastText == faces.disabledReason)
+        #expect(source.toastText == nil)
         // The Mac is not asked again, for this terminal or another.
         source.openTerminalChatIfNeeded("s2")
         await Self.settle { false }
@@ -132,17 +213,20 @@ struct TerminalChatToggleTests {
         #expect(!source.showsChatFace(terminal, in: workspace))
     }
 
-    @Test func aChatNoTerminalRunsKeepsItsTerminalFaceDisabled() throws {
+    // Leo, 2026-11-17: "bro this is pretty goofy / why is this even a behaviour that happens / just... stop showijg
+    // the toggle on gui." A chat no terminal runs shows no toggle, so "No terminal runs this chat" never shows.
+    @Test func aChatNoTerminalRunsShowsNoToggle() throws {
         let backend = PairBackend(listings: [Self.watch])
         let (_, source) = Self.make(backend, tabs: [Self.chat("c1", session: "a-1")])
         let workspace = try #require(source.workspace)
         let chat = try #require(source.workspaceTab("c1"))
         let faces = source.pairFaces(chat, in: workspace)
-        #expect(faces.offered && !faces.terminalEnabled)
+        #expect(!faces.offered && !faces.terminalEnabled)
+        #expect(source.terminalChatItems(chat, in: workspace).isEmpty)
         source.activate("c1")
         source.swapTerminalChat("c1", to: .terminal)
         #expect(source.activeTabID == "c1")
-        #expect(source.toastText == faces.disabledReason)
+        #expect(source.toastText == nil)
     }
 
     @Test func aPlainTerminalOrAnAgentAcpmuxCannotAdoptHasNoControl() throws {

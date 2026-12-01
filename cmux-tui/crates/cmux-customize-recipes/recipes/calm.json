@@ -1,0 +1,9 @@
+{
+  "cmuxProfile": 1,
+  "name": "calm",
+  "description": "No motion, quieter status.",
+  "settings": {
+    "ui.calm": "calm",
+    "ui.animationSpeed": "off"
+  }
+}

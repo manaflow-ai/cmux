@@ -365,7 +365,7 @@ test("usage limits a harness reports as plain text still show as they are", asyn
 const LAUNCHED = {
   host: undefined,
   machine: "cosmic-gray",
-  authSource: "SR2 token (sr2 claude)",
+  authSource: "SR2 account pool (sr2 claude)",
   route: "SR2 (sr2 claude)",
   settingsSources: ["~/.claude/settings.json", "~/cmux/.claude/settings.local.json", "autocompact at 400K"],
   agentInfo: { version: "2.1.312" },
@@ -384,7 +384,7 @@ test("the rows acpmux fills from the launch show, and no limit yet is said plain
   const { container } = await render(() => {}, LAUNCHED);
   const rows = rowsOf(container);
   expect(rows.Host).toBe("cosmic-gray");
-  expect(rows["Auth source"]).toBe("SR2 token (sr2 claude)");
+  expect(rows["Auth source"]).toBe("SR2 account pool (sr2 claude)");
   expect(rows.Routing).toBe("SR2 (sr2 claude)");
   expect(rows.Settings).toBe("~/.claude/settings.json, ~/cmux/.claude/settings.local.json, autocompact at 400K");
   expect(rows["Usage limits"]).toBe("No limit reported yet");

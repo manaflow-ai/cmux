@@ -311,6 +311,6 @@ pub fn orient(pixels: Vec<u8>, w: u32, h: u32, channels: usize, turn: u16) -> (V
     (out, ow as u32, oh as u32)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "image_privacy_tests.rs"]
 mod tests;

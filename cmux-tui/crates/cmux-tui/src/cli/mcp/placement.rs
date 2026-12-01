@@ -91,6 +91,9 @@ impl<B: Backend> Server<B> {
         let mut with_place = Map::clone(&unplaced);
         match placement {
             crate::cli::beside::Placement::Pane { workspace, pane } => {
+                if let Some(after) = self.terminal_anchor(&unplaced, &workspace, &pane) {
+                    with_place.insert("after".into(), json!(after));
+                }
                 with_place.insert("workspace".into(), json!(workspace));
                 with_place.insert("pane".into(), json!(pane));
             }
@@ -332,6 +335,29 @@ impl<B: Backend> Server<B> {
         }
         let record = answer.get("structuredContent").cloned().unwrap_or(Value::Null);
         Ok(record.get("value").cloned().unwrap_or(record))
+    }
+
+    /// The tab an agent's `tab_create_terminal` placed in `pane` goes right
+    /// after, as `cmux tab create terminal` does ([`crate::cli::beside::anchor_tab`]):
+    /// its latest tab there, else the selected one (Leo, ask-cc97b9bb08: "it'd
+    /// be nice if you could literally open the tab right after your existing
+    /// tab"). `None` from a daemon without `tab-create-terminal-after-v1`, which
+    /// would refuse the field, or an empty pane: the strip's end.
+    fn terminal_anchor(
+        &self,
+        create: &Map<String, Value>,
+        workspace: &str,
+        pane: &str,
+    ) -> Option<String> {
+        let identity = self.backend.daemon(json!({"cmd": "identify"})).ok()?;
+        let capabilities = crate::session::parse_identity_capabilities(&identity).ok()?;
+        if !capabilities.contains(cmux_tui_core::server::TAB_CREATE_TERMINAL_AFTER_CAPABILITY) {
+            return None;
+        }
+        let list = crate::cli::beside::pane_tabs_params(create, workspace, pane);
+        let call = v2_tools::find("tab_list")?.plan(&list).ok()?;
+        let tabs = self.backend.resource(None, call.plan, &call.prefixes).ok()?;
+        crate::cli::beside::anchor_tab(&tabs, crate::cli::wire::agent_session().as_deref())
     }
 
     /// The app's `system.identify` answer built from the session daemon
