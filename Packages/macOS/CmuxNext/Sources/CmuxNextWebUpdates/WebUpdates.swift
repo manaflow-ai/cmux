@@ -127,7 +127,9 @@ public final class WebUpdates {
         Self.registerBundledFolders(overlay, appResources: bundle.resourceURL)
         let updater = WebUpdater(store: store, app: app)
         // RFD 0166: a cas/1 fetch reads the bundled web's chunks before any Range GET.
-        updater.bundledRoots = Self.bundledFolders(appResources: bundle.resourceURL).map(\.0)
+        // Measured on the live every-merge pointer with a NIGHTLY's tree as the base: the pages folder
+        // alone takes the read from 10.2 MB to 3.2 MB of a 19.9 MB archive.
+        updater.bundledRoots = [pages] + Self.bundledFolders(appResources: bundle.resourceURL).map(\.0)
         updater.onReady = { [weak self] tree, pointer in
             self?.handedOver = true
             self?.ready(tree, version: pointer)

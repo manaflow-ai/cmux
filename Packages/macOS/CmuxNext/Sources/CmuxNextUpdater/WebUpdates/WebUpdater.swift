@@ -107,7 +107,7 @@ public final class WebUpdater {
     /// `updates.webCas` is off): the archive only. Any miss, failure or tree that does not match
     /// the signed pointer falls back to the archive in the same check.
     @ObservationIgnored public var casFetch: CasFetch?
-    /// The app bundle's own web folders (the agent pane, agent activity, the webviews app), read by
+    /// The app bundle's own web folders (pages, the agent pane, agent activity, the webviews app), read by
     /// a cas/1 fetch after the kept trees: chunks match by content, not path, so the bundled web
     /// serves every chunk the update did not change. Without them an install with no kept update
     /// (each fresh install) reads every chunk by Range GET.
