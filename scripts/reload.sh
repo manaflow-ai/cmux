@@ -2535,8 +2535,8 @@ if [[ "$LAUNCH" -eq 1 ]]; then
     -u CMUX_PANEL_ID
     -u CMUXD_UNIX_PATH
     -u CMUX_TAG
-    # A launch from an acpmux agent inherits its daemon's home and socket: the
-    # build would share that daemon and hand it off as its own outdated one.
+    # A launch from an agent chat of another build inherits that build's agent
+    # daemon variables; the new build must not see them.
     -u ACPMUX_HOME
     -u ACPMUX_SOCKET
     -u ACPMUX_ENV
@@ -2625,8 +2625,8 @@ if [[ "$LAUNCH" -eq 1 ]]; then
   # nx-remote GUI jobs (cmuxterm-hq build-host/README.md): the tagged launch below
   # runs through `env -i`, so pass on the job's markers when the caller has them.
   # NX_REMOTE=1: the app asks for no notification permission (DesktopNotifier);
-  # ACPMUX_AGENT_LAUNCH=deny: the app's acpmux starts no agent.
-  for NX_PASS_VAR in NX_REMOTE ACPMUX_AGENT_LAUNCH; do
+  # CMUX_ENGINE_BUNDLE_DIR: a Debug build runs this engine bundle instead of its own (EngineLocation).
+  for NX_PASS_VAR in NX_REMOTE CMUX_ENGINE_BUNDLE_DIR; do
     if [[ -n "${!NX_PASS_VAR:-}" ]]; then
       TAG_LAUNCH_ENV+=("$NX_PASS_VAR=${!NX_PASS_VAR}")
     fi
