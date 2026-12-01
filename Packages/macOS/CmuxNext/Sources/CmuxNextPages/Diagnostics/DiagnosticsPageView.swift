@@ -17,7 +17,8 @@ public final class DiagnosticsPageView: NSView {
     private let status = NSTextField(labelWithString: "")
     private let copyButton = NSButton()
     private let saveButton = NSButton()
-    private var occlusion: NSObjectProtocol?
+    /// The window whose occlusion changes this view observes (selector-based: unregistered on free).
+    private weak var observedWindow: NSWindow?
     private var shownState: DiagnosticsPageModel.State?
     /// What the state draws below the buttons: one view, swapped whole on each change.
     private var content: NSView?
@@ -79,13 +80,6 @@ public final class DiagnosticsPageView: NSView {
         DiagnosticsPageView(model: DiagnosticsPageModel(cli: cli))
     }
 
-    nonisolated deinit {
-        // An NSView is released on the main thread; the model's timer and run end with the model.
-        MainActor.assumeIsolated {
-            if let occlusion { NotificationCenter.default.removeObserver(occlusion) }
-        }
-    }
-
     override public func updateLayer() { layer?.backgroundColor = Palette.windowBackground.cgColor }
 
     // MARK: Seen or not
@@ -98,14 +92,17 @@ public final class DiagnosticsPageView: NSView {
 
     override public func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if let occlusion { NotificationCenter.default.removeObserver(occlusion) }
-        occlusion = window.map { window in
-            NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main) { [weak self] _ in
-                Task { @MainActor in self?.updateSeen() } // task-owner: the Diagnostics page; one visibility check
-            }
+        let center = NotificationCenter.default
+        if let observedWindow { center.removeObserver(self, name: NSWindow.didChangeOcclusionStateNotification, object: observedWindow) }
+        observedWindow = window
+        if let window {
+            center.addObserver(self, selector: #selector(occlusionChanged), name: NSWindow.didChangeOcclusionStateNotification, object: window)
         }
         updateSeen()
     }
+
+    /// AppKit posts occlusion changes on the main thread.
+    @objc private func occlusionChanged(_ note: Notification) { updateSeen() }
 
     override public func viewDidHide() { super.viewDidHide(); updateSeen() }
     override public func viewDidUnhide() { super.viewDidUnhide(); updateSeen() }
