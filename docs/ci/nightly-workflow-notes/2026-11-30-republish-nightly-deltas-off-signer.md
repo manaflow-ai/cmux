@@ -8,6 +8,6 @@ Measured 2026-11-29: the post-publish tail held a signer Mac for about 35 minute
 
 nightly-next-deltas and generate-nightly-deltas are not duplicates. The first ships the 3 nearest deltas; the second adds only the ~1 and ~3 day bases (NIGHTLY_DELTAS_NEAREST_SHIPPED). generate-nightly-deltas signs, so it stays on the signer.
 
-republish-nightly-deltas only downloads results and uploads to R2 and the feed. It needs no Mac, so on nightly-next it takes the Linux publisher label (as the other tracks already do). `vars.NIGHTLY_NEXT_REPUBLISH_ON_SIGNER == 'on'` restores the signer route (then CI_NIGHTLY_MINI_PUBLISHER applies as before).
+republish-nightly-deltas only downloads results and uploads to R2 and the feed. It needs no Mac, so it takes the one-job JIT VM (`cmux-gcp-nightly-jit-x64`) on every track, a literal label. The `NIGHTLY_NEXT_REPUBLISH_ON_SIGNER` switch back to the signer is gone (2026-11-30, with CI_NIGHTLY_MINI_PUBLISHER), so the route has no variable picker.
 
 Patched; root fix still open: generate-nightly-deltas and nightly-next-deltas still occupy a signer, and nightly-next-deltas downloads the DMG the same Mac built.

@@ -78,11 +78,6 @@
     "glaeda-trusted-next-nightly"
   ],
   "variables": {
-    "NIGHTLY_NEXT_REPUBLISH_ON_SIGNER": {
-      "fallback": "unset or any value but on (the default), republish-nightly-deltas takes the Linux publisher label cmux-gcp-nightly-jit-x64 on nightly-next, off the signer Macs; an operator sets it to on to put the job back on glaeda-trusted-next-signing exactly as before, when no Linux runner takes the job within 10 minutes",
-      "after_minutes": 10,
-      "note": "Read by nightly.yml's republish-nightly-deltas job only; the job is continue-on-error (R2 and feed uploads, no Mac). Leo, 2026-11-30: the publishing step does not need to take over the whole machine."
-    },
     "CI_IOS_SIM_LOOP_SLOT": {
       "fallback": "unset (the default), the iOS simulator screenshot loop takes its own Mac labels exactly as before (CI_SIDE_LANE_LABELS, CI_LIGHT_LANE_RUNNER, MACOS_RUNNER_26, RUNNER_POOLS.macos_26); set, it names a runner-slot label served by several slots on a Linux controller host (cmuxterm-hq build-fleet/runner-slots, RFD 0030), which grant the job's steps to any Mac with 6 free cores. An operator deletes it when no slot takes a queued loop job within 10 minutes, which puts new runs back on the Mac labels",
       "after_minutes": 10,
@@ -351,10 +346,6 @@
     },
     "CI_NIGHTLY_MINI_SIGNER": {
       "fallback": "a retired operator switch, never a label: until 2026-11-21 cmux nightly.yml compared it with exactly macos-26 (cmux#40221) to sign on a GitHub-hosted macos-26 VM; GitHub-hosted runners start nothing in manaflow-ai (Leo, 2026-11-21: \"the ci must flow\"), so nightly.yml no longer reads it and the three signing jobs keep their chain (the signing picker, then glaeda-trusted-next-signing). after_minutes is the 25-minute nightly freshness budget an operator works to, as for CI_NIGHTLY_SIGN_RUNNER",
-      "after_minutes": 25
-    },
-    "CI_NIGHTLY_MINI_PUBLISHER": {
-      "fallback": "an operator switch, never a label: cmux nightly.yml compares it with exactly ubuntu-24.04 (cmux#40221, the same night as vars.CI_NIGHTLY_MINI_SIGNER). Equal, the three publishing jobs take a one-job cmux-gcp-nightly-jit-x64 VM (GitHub-hosted until 2026-11-21, which starts nothing in manaflow-ai); unset or any other value, they keep their chain (the signing picker's pool, then glaeda-trusted-next-signing). after_minutes is the 25-minute nightly freshness budget an operator works to",
       "after_minutes": 25
     },
     "CI_NIGHTLY_MINI_BUILDER": {
