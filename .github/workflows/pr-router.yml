@@ -956,9 +956,40 @@ jobs:
             scripts/ci/deadline_http.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
+      # Two more installation hours beside github.token and the key home's pool tokens: on 2026-12-01 2 of the 3
+      # tokens this step had answered 401 (the pool secrets had gone stale) and the third was rate limited, so
+      # cmux/ui-proof stayed pending. Each App is its own 5,000-an-hour bucket; a mint that fails is passed over.
+      - name: Mint the status token (cmux-bot)
+        id: bot-token
+        if: ${{ vars.CMUX_BOT_APP_ID != '' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-statuses: write
+      - name: Mint the status token (routing App)
+        id: route-token
+        if: ${{ vars.GLAEDA_ROUTE_APP_ID != '' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-statuses: write
       - name: Post the verdict
         env:
-          TOKENS: ${{ github.token }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          T_BOT: ${{ steps.bot-token.outputs.token }}
+          T_ROUTE: ${{ steps.route-token.outputs.token }}
+          T_POOL1: ${{ secrets.CI_POOL_TOKEN_1 }}
+          T_POOL2: ${{ secrets.CI_POOL_TOKEN_2 }}
+          T_JOB: ${{ github.token }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.event.pull_request.head.sha }}
           PR: ${{ github.event.pull_request.number }}
@@ -966,6 +997,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CI_UI_PROOF: ${{ vars.CI_UI_PROOF }}
         run: |
+          # The Apps' own hours first, the shared job token last; TOKEN_NAMES names each slot so a 401 says which
+          # secret to rotate (never the token).
+          TOKENS=""; TOKEN_NAMES=""
+          for n in T_BOT:cmux-bot T_ROUTE:routing-app T_POOL1:CI_POOL_TOKEN_1 T_POOL2:CI_POOL_TOKEN_2 T_JOB:github.token; do
+            var="${n%%:*}"; v="${!var:-}"
+            if [ -n "$v" ]; then TOKENS="$TOKENS $v"; TOKEN_NAMES="$TOKEN_NAMES ${n#*:}"; fi
+          done
+          export TOKENS TOKEN_NAMES
           IFS=$'\t' read -r state desc < <(python3 -I scripts/ci/ui_proof_verdict.py gate)
           python3 -I scripts/ci/ui_proof_verdict.py status "${state:-error}" "${desc:-UI proof not read}"
 
