@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import importlib.util
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -59,6 +61,25 @@ class Test(unittest.TestCase):
 
     def test_a_base_with_no_result_leaves_the_red_the_merges(self):
         self.assertEqual(mod.judge({"g": (1, "x\n", 0.0)}, {}), ["g"])
+
+    def test_the_base_export_is_a_git_tree_with_a_parent(self):
+        # A guard that ratchets against HEAD^1 could not judge an export with no git: base debt read as added.
+        def git(root, *args):
+            return subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@invalid", *args],
+                                  check=True, capture_output=True, text=True).stdout.strip()
+        for commits in (2, 1):  # 1: a clone too shallow to hold the base's parent
+            with tempfile.TemporaryDirectory() as src, tempfile.TemporaryDirectory() as out:
+                git(src, "init", "-q")
+                for n in range(commits):
+                    Path(src, "list.tsv").write_text(f"row {n}\n")
+                    git(src, "add", "list.tsv")
+                    git(src, "commit", "-q", "-m", f"c{n}")
+                mod.export(Path(src), "HEAD", Path(out))
+                self.assertEqual(Path(out, "list.tsv").read_text(), f"row {commits - 1}\n")
+                self.assertEqual(git(out, "rev-parse", "HEAD^{tree}"), git(src, "rev-parse", "HEAD^{tree}"))
+                self.assertEqual(git(out, "show", "HEAD^1:list.tsv"), "row 0")
+                self.assertEqual(git(out, "ls-files"), "list.tsv")
+                self.assertEqual(git(out, "status", "--porcelain"), "")
 
 
 if __name__ == "__main__":
