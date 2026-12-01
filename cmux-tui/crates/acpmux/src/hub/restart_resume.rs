@@ -267,7 +267,7 @@ impl std::io::Write for BoundedJsonWriter<'_> {
 }
 
 fn bounded_text(value: &str) -> String {
-    crate::hub::session::short_text(&masked_scan(value), MAX_TOOL_FIELD_CHARS)
+    crate::hub::short_text::short_text(&masked_scan(value), MAX_TOOL_FIELD_CHARS)
         .chars()
         .take(MAX_TOOL_FIELD_CHARS)
         .collect()
@@ -320,7 +320,7 @@ fn safe_tool_text(text: &str, truncated: bool, max: usize) -> String {
         text
     };
     let normalized: String = head.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
-    crate::hub::session::short_text(&crate::secret_scan::mask(&normalized), max)
+    crate::hub::short_text::short_text(&crate::secret_scan::mask(&normalized), max)
         .chars()
         .take(max)
         .collect()

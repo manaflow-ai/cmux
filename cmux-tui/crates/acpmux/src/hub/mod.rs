@@ -406,6 +406,7 @@ mod session_usage;
 mod settings_watch;
 pub(crate) mod settled_view;
 mod shared;
+mod short_text;
 mod turns_file;
 pub use shared::Shared;
 #[cfg(test)]
@@ -661,7 +662,8 @@ pub use paging::{
     DEFAULT_PAGE_BYTES, EventFilter, EventPage, MAX_PAGE_BYTES, fit_reply, page_bytes,
 };
 pub use peer_lease::PeerLease;
-pub(super) use session::{newest_first, prompt_text, short_text};
+pub(super) use session::{newest_first, prompt_text};
+pub(super) use short_text::short_text;
 pub use shutdown::SHUTTING_DOWN;
 pub(crate) use shutdown::{
     AGENT_END_BUDGET, CREATED as REFUSED_CREATED, shutting_down_before_create,

@@ -44,7 +44,7 @@ pub(crate) fn leave_out_body(msg: &mut Value) {
         .and_then(Value::as_str)
         .map(|t| {
             let head: String = t.chars().take(PREVIEW_CHARS * 4).collect();
-            super::session::short_text(&head, PREVIEW_CHARS)
+            super::short_text::short_text(&head, PREVIEW_CHARS)
         })
         .unwrap_or_default();
     fields.insert("text".into(), Value::String(preview));

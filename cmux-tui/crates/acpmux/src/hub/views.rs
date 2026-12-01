@@ -380,7 +380,7 @@ fn masked_cut(text: &str, max: usize) -> String {
             break;
         }
     }
-    super::session::short_text(&crate::secret_scan::mask(&head), max)
+    super::short_text::short_text(&crate::secret_scan::mask(&head), max)
 }
 
 /// A turn's error masked, lines kept. An error can be a whole pasted log, so
