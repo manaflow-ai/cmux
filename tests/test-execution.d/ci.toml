@@ -256,10 +256,6 @@ lane = "manual"
 reason = "Fast gates run db_expand_contract.py on every PR; this is its own unit test. Run it yourself: python3 -m unittest tests/test_ci_db_expand_contract.py (seconds)"
 
 [[test]]
-path = "tests/test_ci_dead_label_reaper.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_ci_degenerate_lab_once_a_day.py"
 lane = "linux-guard"
 
@@ -554,6 +550,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_ios_fast_dispatch.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_ios_link_ffi_inputs_key.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1525,6 +1525,10 @@ reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Finds subpro
 
 [[test]]
 path = "tests/test_ci_timing_readout.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_tip_compile_watch.py"
 lane = "linux-guard"
 
 [[test]]
