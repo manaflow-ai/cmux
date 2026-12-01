@@ -394,7 +394,10 @@ name = "Palette and omnibar"
 paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextPalette"]
 situations = ["main-thread"]
 benches = ["PaletteBenchmarkTests", "CmdPRankBench", "OmniboxPhaseABenchmarkTests", "OmnibarOpenTabsPerKeyBench", "omnibar", "newtab"]
-tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextPaletteTests"]
+tests = [
+  "swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextPaletteTests",
+  "swift test --package-path Packages/macOS/CmuxNext --filter GlobalSearchScaleTests",
+]
 budget = "median and p99 per keystroke at 1,000-2,000 items"
 
 [[area]]
@@ -408,6 +411,7 @@ benches = ["global_search::stress_sweep"]
 tests = [
   "cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-palette-ranker --release --test global_search",
   "swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextPaletteTests",
+  "swift test --package-path Packages/macOS/CmuxNext --filter GlobalSearchScaleTests",
 ]
 budget = "key 12 of a typed query tests at most 2% of 1.2M lines (50 agent tabs); RFD 0199 section 9"
 
