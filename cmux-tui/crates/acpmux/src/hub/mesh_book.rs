@@ -14,6 +14,16 @@ use std::collections::BTreeMap;
 /// The most hub rows kept: a person's machines list far fewer, and the list stays bounded.
 const MAX_BOOK_ROWS: usize = 2048;
 
+/// How long a machine a read stopped listing counts as dropped a moment ago, not never listed:
+/// the hub's 30 s row TTL, plus a heartbeat backoff's 60 s cap, plus room for one more read.
+#[cfg(feature = "hub-carrier")]
+pub(crate) const RELIST_GRACE: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// The longest a gate waits for a machine dropped a moment ago to be listed again: past a
+/// backoff's 60 s cap less the stall itself, with this daemon reading the book every 10 s.
+#[cfg(feature = "hub-carrier")]
+pub(crate) const RELIST_WAIT: std::time::Duration = std::time::Duration::from_secs(45);
+
 #[derive(Default)]
 pub(crate) struct MeshBook {
     /// `HOST/ID` to the hub's fields of it (`row_of`) and its row.
@@ -39,6 +49,15 @@ pub(crate) struct MeshBook {
     /// (`mesh_book_route_machines`).
     #[cfg(feature = "hub-carrier")]
     machines: BTreeMap<String, String>,
+    /// Each machine an earlier read listed and the newest read does not, by `daemonId`, to its
+    /// host and when a read last listed it (ms). Not a listing: a gate never admits from it.
+    /// Its one use is to tell "dropped a moment ago" from "never listed" (`mesh_book_machine_settled`).
+    /// A hub stall longer than the 30 s row TTL expires every machine's row; the first read after
+    /// it lists only the machines whose heartbeat the hub took since, while the rest sit in their
+    /// backoff (up to 60 s). Two lane VMs were each unlisted for the other then, and a move
+    /// between them was refused both ways (session-move-gcp, 2026-12-01 04:48Z).
+    #[cfg(feature = "hub-carrier")]
+    dropped: BTreeMap<String, (String, u64)>,
     /// Each of this person's machines the hub lists, ssh peers too, with its newest heartbeat
     /// (ms since the epoch). `hosts` leaves ssh peers out; this is the second signal a watch
     /// needs before it calls an ssh peer offline (`peer_link::offline_verdict`).
@@ -391,6 +410,26 @@ impl Hub {
     #[cfg(feature = "hub-carrier")]
     pub fn set_mesh_book_machines(&self, machines: BTreeMap<String, String>) {
         let mut book = self.mesh_book.lock().unwrap_or_else(|e| e.into_inner());
+        let now = crate::store::now_ms();
+        let gone: Vec<(String, String)> = book
+            .machines
+            .iter()
+            .filter(|(key, _)| !machines.contains_key(*key))
+            .map(|(k, h)| (k.clone(), h.clone()))
+            .collect();
+        for (key, host) in gone {
+            book.dropped.insert(key, (host, now));
+        }
+        book.dropped.retain(|key, (_, at)| {
+            !machines.contains_key(key) && now.saturating_sub(*at) < RELIST_GRACE.as_millis() as u64
+        });
+        while book.dropped.len() > MAX_BOOK_ROWS {
+            let oldest = book.dropped.iter().min_by_key(|(_, (_, at))| *at).map(|(k, _)| k.clone());
+            match oldest {
+                Some(key) => book.dropped.remove(&key),
+                None => break,
+            };
+        }
         book.machines = machines;
         // A set book is a read one: a move that resolves a name must not wait for a heartbeat.
         book.machines_read = true;
@@ -420,6 +459,61 @@ impl Hub {
     #[cfg(feature = "hub-carrier")]
     pub(crate) fn mesh_book_machine(&self, key: &str) -> Option<String> {
         self.mesh_book.lock().unwrap_or_else(|e| e.into_inner()).machines.get(key).cloned()
+    }
+
+    /// Whether `key` (a `daemonId` or a host) is a machine a read listed within
+    /// [`RELIST_GRACE`] that the newest read does not: dropped a moment ago, not "never listed".
+    #[cfg(feature = "hub-carrier")]
+    pub(crate) fn mesh_book_dropped_lately(&self, key: &str) -> bool {
+        let now = crate::store::now_ms();
+        let book = self.mesh_book.lock().unwrap_or_else(|e| e.into_inner());
+        book.dropped.iter().any(|(k, (host, at))| {
+            (k == key || host.eq_ignore_ascii_case(key))
+                && now.saturating_sub(*at) < RELIST_GRACE.as_millis() as u64
+        })
+    }
+
+    /// The host of machine `key` once the book lists it: at once when it does, else, when it
+    /// was dropped within [`RELIST_GRACE`] or the hub is failing, after the reads of up to
+    /// [`RELIST_WAIT`] list it again; `None` for a machine never listed, or not back in time.
+    /// Every gate that admits a machine by the book asks this, never the bare lookup: a read
+    /// right after a hub stall lists only the machines the hub heard from since, so a bare
+    /// lookup refused a live machine of the same person (2026-12-01 04:48Z). It admits only
+    /// what a read lists: the wait never stands in for the hub's word.
+    #[cfg(feature = "hub-carrier")]
+    pub(crate) async fn mesh_book_machine_settled(&self, key: &str) -> Option<String> {
+        self.mesh_book_machine_within(key, RELIST_WAIT).await
+    }
+
+    #[cfg(feature = "hub-carrier")]
+    pub(crate) async fn mesh_book_machine_within(
+        &self,
+        key: &str,
+        wait: std::time::Duration,
+    ) -> Option<String> {
+        let deadline = tokio::time::Instant::now() + wait;
+        loop {
+            let changed = {
+                let book = self.mesh_book.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(host) = book.machines.get(key) {
+                    return Some(host.clone());
+                }
+                book.machines_changed.clone()
+            };
+            if !self.mesh_book_dropped_lately(key) && self.mesh_hub_failure().is_none() {
+                return None;
+            }
+            let notified = changed.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            // A read between the check and `enable` would be missed: look once more.
+            if let Some(host) = self.mesh_book_machine(key) {
+                return Some(host);
+            }
+            if tokio::time::timeout_at(deadline, notified).await.is_err() {
+                return self.mesh_book_machine(key);
+            }
+        }
     }
 
     /// Each of this person's other machines the book lists: `(daemonId, host)`.
