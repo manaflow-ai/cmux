@@ -79,6 +79,7 @@ impl Hub {
                             &m.succeeds,
                         ),
                         roles: crate::mesh::heartbeat_roles(&m.roles),
+                        tags: crate::mesh::heartbeat_tags(&super::session::live_tags(&m)),
                         updated_at: (m.updated_at > 0).then_some(m.updated_at),
                     };
                     (rank(m.status), m.updated_at, row)
@@ -225,6 +226,6 @@ pub(super) fn is_own_host(host: &str) -> bool {
     crate::pairing::is_this_machine(host)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "mesh_rows_mesh_route_tests.rs"]
 mod mesh_route_tests;

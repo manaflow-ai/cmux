@@ -115,6 +115,12 @@ pub(super) enum Control {
     Dark(bool),
     /// Debug and tests: the TURN allocation's stream to its server dies.
     KillTurn,
+    /// The peer sent through signaling an announcement this side already
+    /// applied: its nudge (`Session::nudge_peer`), as its route to us went
+    /// quiet. Under `turn::fast_failover` this side checks its TURN server
+    /// at once (the peer reaches us through it), not at its own route's
+    /// next unanswered probe.
+    PeerQuiet,
     /// Take a socket on the second interface (cell beside Wi-Fi), or drop it.
     Secondary(Option<super::multipath::SecondarySocket>),
     /// The second interface became the primary one: carry the session on
@@ -594,7 +600,7 @@ enum Escalated {
 /// The roaming messages (JSON in one overlay UDP datagram).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "kebab-case")]
-enum RoamMessage {
+pub enum RoamMessage {
     /// This side's endpoints now; `gen` grows with every announcement.
     Endpoints {
         generation: u64,
@@ -1186,6 +1192,58 @@ impl Session {
         tracing::debug!(session = self.session_id, port, timings = %timeline.summary(), "WireGuard answer gathered");
     }
 
+    /// Relay first: the phone's tunnel started on `wg-resp` before its
+    /// STUN gather ended. Ask STUN again on the tunnel's socket, then
+    /// announce the endpoints as they stand (host, reflexive and the relay
+    /// allocations in so far), through signaling and inside the tunnel, as
+    /// [`Self::gather_after_answer`] does for the Mac. The relay allocations
+    /// still under way land on their own ([`Self::finish_allocations`]).
+    pub(super) fn gather_after_offer(self: &Arc<Self>, timeline: Timeline) {
+        let session = Arc::clone(self);
+        tokio::spawn(async move { session.trickle_offer(timeline).await });
+    }
+
+    async fn trickle_offer(self: &Arc<Self>, timeline: Timeline) {
+        let roams = self.roams.load(Ordering::Relaxed);
+        let (reflexive_tx, mut reflexive_rx) = mpsc::unbounded_channel();
+        let servers = self.stun_servers().await;
+        let asked = servers.len();
+        if asked > 0 && self.control.send(Control::Gather { stun: servers, reflexive: reflexive_tx }).is_err()
+        {
+            return;
+        }
+        let mut clock = StunClock::new(asked > 0, None);
+        let mut reflexive: Vec<SocketAddr> = Vec::new();
+        while reflexive.len() < asked {
+            let Some(address) = clock.next(reflexive_rx.recv()).await else { break };
+            if !reflexive.contains(&address) {
+                reflexive.push(address);
+            }
+            clock.answered();
+        }
+        if !reflexive.is_empty() {
+            timeline.mark("reflexive_learned");
+        }
+        diagnose_gather(&self.options, asked > 0 && reflexive.is_empty(), None, false);
+        let _one_at_a_time = self.roaming.lock().await;
+        if self.roams.load(Ordering::Relaxed) != roams || self.closed.load(Ordering::Relaxed) {
+            // A roam gathered on its own socket meanwhile.
+            return;
+        }
+        let mut endpoints = lock(&self.endpoints).clone();
+        for text in offered(reflexive.iter().copied(), &self.options) {
+            if !endpoints.contains(&text) {
+                endpoints.push(text);
+            }
+        }
+        let (relayed, relayed_tls) = lock(&self.relayed).clone();
+        if !endpoints.is_empty() {
+            self.announce(endpoints, relayed, relayed_tls);
+        }
+        timeline.mark("endpoints_trickled");
+        tracing::debug!(session = self.session_id, timings = %timeline.summary(), "WireGuard offer gathered");
+    }
+
     pub(super) fn finish_allocations(
         self: &Arc<Self>,
         mut pending: tokio::task::JoinSet<RelayAllocation>,
@@ -1313,7 +1371,8 @@ impl Session {
                         });
                     }
                     Some(SessionEvent::Signal(SignalEnvelope {
-                        payload: SignalPayload::WgRelay {}, ..
+                        payload: SignalPayload::WgRelay { .. },
+                        ..
                     })) => {
                         relay_shared.ask();
                     }
@@ -1877,6 +1936,8 @@ async fn run_control(
     // empty list follows a mere signaling-socket move.
     let mut peer_first: Option<String> = None;
     loop {
+        // The message this turn received came through signaling, not the tunnel.
+        let mut via_signal = false;
         let resend = async {
             match resend_at {
                 Some(at) => tokio::time::sleep_until(at).await,
@@ -1977,7 +2038,10 @@ async fn run_control(
             }
             received = async {
                 tokio::select! {
-                    Some(message) = injected.recv() => Some(Ok(message)),
+                    Some(message) = injected.recv() => {
+                        via_signal = true;
+                        Some(Ok(message))
+                    }
                     received = socket.recv_from() => {
                         let (payload, from) = received?;
                         Some(if from.ip() != peer.ip() {
@@ -2016,6 +2080,9 @@ async fn run_control(
                     }) => {
                         send_message(&socket, peer, &RoamMessage::Ack { generation: theirs }).await;
                         if theirs <= applied {
+                            if via_signal && control.send(Control::PeerQuiet).is_err() {
+                                return;
+                            }
                             continue;
                         }
                         applied = theirs;
@@ -2079,6 +2146,8 @@ async fn run_control(
 pub async fn network_changed() -> Vec<(String, Timeline)> {
     // The new network's proxy (and whether it inspects TLS) is asked afresh.
     crate::egress::network_changed();
+    // Relay placement's netcheck is measured again on the new network.
+    crate::netcheck::network_changed();
     let sessions = live();
     let roams =
         sessions.iter().map(|session| async move { (session.session_id.clone(), session.roam().await) });
@@ -2250,7 +2319,7 @@ async fn run_relay_watch(session: Weak<Session>) {
                 let _ = session.signaling().send_signal(
                     &session.peer,
                     &session.session_id,
-                    SignalPayload::WgRelay {},
+                    SignalPayload::WgRelay { peer_relay: None },
                 );
             }
         } else {
@@ -2301,7 +2370,17 @@ async fn run_relay_watch(session: Weak<Session>) {
                 // was asked, or that has no other path, keeps it.
                 // An asked join is dropped the same way once a route elsewhere is
                 // confirmed both ways: the peer no longer needs it.
-                if !plan.now && shared.heard_after(decided) && (!asked || shared.confirmed_elsewhere()) {
+                // Not with `warm_relay`: that keeps the relay beside a direct path on
+                // purpose (RFD 0229 Next 4), and a direct handshake that beat the join
+                // (a loaded host, a slow relay) would leave the session with no warm
+                // relay and nothing to join it later (`due` stays quiet while the
+                // direct path is heard). The leave rule still lets it go when TURN or
+                // a hop leg could take over instead.
+                if !plan.now
+                    && !session.options.warm_relay
+                    && shared.heard_after(decided)
+                    && (!asked || shared.confirmed_elsewhere())
+                {
                     tracing::debug!(
                         session = session.session_id,
                         "the peer answered meanwhile; leaving cmux's relay unused"
@@ -2385,7 +2464,7 @@ async fn run_relay_watch(session: Weak<Session>) {
                     let _ = session.signaling().send_signal(
                         &session.peer,
                         &session.session_id,
-                        SignalPayload::WgRelay {},
+                        SignalPayload::WgRelay { peer_relay: None },
                     );
                 }
             }

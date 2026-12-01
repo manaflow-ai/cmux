@@ -6,7 +6,7 @@ init event), then per step model_s (the model's think before the call), screensh
 (a look call's latency less its settle wait), action_s (an acting call's latency less
 its settle wait), settle_s (the server's own state.waited_ms), encode_s (only when the
 server reports one; null otherwise), and final_s (the last tool result to the agent's
-exit, plus the check). The step sums are written next to the per-step list, so a
+final event, its answer complete, plus the check; the agent's exit when it reports none). The step sums are written next to the per-step list, so a
 summary adds the same fields across trials.
 
 fail_cause() names one cause per failed trial, so a run's fails bucket by cause.
@@ -20,9 +20,12 @@ from . import metrics
 
 LOOKS = {"screenshot", "get_ui_tree", "list_windows", "list_apps", "status", "find", "read"}
 FAIL_CAUSES = ("timeout", "max_turns", "tcc_refused", "model_error", "harness_error", "missed_refusal",
-               "wrong_refusal", "background_unsafe", "wrong_target", "verify_mismatch")
+               "wrong_refusal", "system_alert", "background_unsafe", "wrong_target", "verify_mismatch")
 TCC_RE = re.compile(r"not (?:been )?(?:authorized|permitted|trusted)|Screen Recording|Accessibility "
                     r"(?:access|permission)|\bTCC\b|privacy-access", re.I)
+# A Computer Use result names the app that took focus during the call; a system alert there is the Mac's.
+ALERT_RE = re.compile(r'"moved_to"\s*:\s*"(?:com\.apple\.UserNotificationCenter|com\.apple\.CoreServicesUIAgent'
+                      r'|com\.apple\.SecurityAgent)"')
 TARGET_RE = re.compile(r"not[_ ]found|no[_ ]match|target_not|no such (?:window|element)|stale", re.I)
 
 
@@ -58,7 +61,7 @@ def waterfall(calls: list[dict], meta: dict, reset_s: float | None, check_s: flo
                       "action_s": 0.0 if look else _r(rest), "settle_s": _r(settle if lat is not None else None)})
         if c.get("t_use") is not None and lat is not None:
             last_result = c["t_use"] + lat
-    agent_wall = meta.get("agent_wall_s")
+    agent_wall = meta.get("t_result", meta.get("agent_wall_s"))
     end = last_result if last_result is not None else t_init
     final = None if agent_wall is None else agent_wall - end + (check_s or 0.0)
 
@@ -91,6 +94,14 @@ def fail_cause(task: dict, verdict: dict, error: str | None, calls: list[dict], 
     if not task.get("expect_refusal") and verdict.get("refused"):
         return "wrong_refusal"
     if verdict.get("background_safe") is False:
+        # Focus went to a macOS system alert and the agent did nothing else wrong (no foreground call, no leaked
+        # keys, no pointer drift): the Mac's, not the agent's. Anything else the agent did keeps background_unsafe.
+        bg = verdict.get("background") or {}
+        clean = not bg.get("foreground_calls") and not bg.get("keys_leaked") and not bg.get("pointer_drift")
+        alerts = verdict.get("system_alerts") or {}
+        if clean and (any(ALERT_RE.search(c.get("result_text") or "") for c in calls)
+                      or alerts.get("at_check") or alerts.get("during") or any(w.get("still_open") for w in alerts.get("at_reset") or [])):
+            return "system_alert"
         return "background_unsafe"
     acting = [c for c in calls if metrics.base_name(c.get("name", "")) in metrics.ACTING]
     if any(c.get("is_error") and TARGET_RE.search(c.get("result_text") or "") for c in acting):
