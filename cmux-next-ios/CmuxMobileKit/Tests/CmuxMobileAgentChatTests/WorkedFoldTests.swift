@@ -77,11 +77,19 @@ import Testing
         #expect(!Self.shows(fold.rows, "Fixed"), "the reply is never inside the fold")
     }
 
-    @Test func aRunningTurnShowsItsWork() {
+    /// A running turn folds its work as it happens under a live "Working for" (the Mac's default
+    /// `live-turn-work` arm, `folded`, cmux#68870); its replies stay in sight, and one live line
+    /// under it names what the agent does now.
+    @Test func aRunningTurnFoldsItsWorkUnderALiveLine() throws {
         let rows = Self.rows(ended: nil)
-        #expect(Self.fold(rows) == nil)
-        #expect(rows.contains(where: Self.isWork))
-        #expect(Self.shows(rows, "I'll read the helper first."))
+        let fold = try #require(Self.fold(rows), "the running turn's work folds")
+        #expect(fold.since == Self.at, "the live line counts from the turn's start")
+        #expect(WorkedFold.workingLabel(since: Self.at, now: Self.at.addingTimeInterval(12)) == "Working for 12s")
+        #expect(fold.rows.contains(where: Self.isWork))
+        #expect(!rows.contains(where: Self.isWork), "no call or thought shows outside the fold")
+        #expect(Self.shows(rows, "I'll read the helper first."), "a reply stays in sight while it runs")
+        #expect(Self.shows(rows, "Fixed: a 404 no longer retries."))
+        #expect(rows.contains { if case .working = $0.kind { true } else { false } }, "one live line")
     }
 
     @Test func aFailedOrStoppedTurnSaysHowItEnded() {

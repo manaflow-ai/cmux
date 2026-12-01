@@ -12,7 +12,7 @@ import Testing
     @Test func showsBeforeTheFirstRowAndAfterFinishedTools() {
         #expect([TurnRow]().needsWorkingIndicator)
         #expect([TurnRow.tool(call("a", .completed))].needsWorkingIndicator)
-        #expect([TurnRow.toolGroup(id: "g", calls: [call("a", .completed), call("b", .failed)])].needsWorkingIndicator)
+        #expect([TurnRow.toolGroup(ToolRun(id: "a", kind: .commands, entries: [.call(call("a", .completed)), .call(call("b", .failed))]))].needsWorkingIndicator)
     }
 
     @Test func hiddenWhileTheLastRowShowsItsOwnProgress() {
@@ -20,7 +20,7 @@ import Testing
         #expect(![TurnRow.thought(id: "t", text: "…")].needsWorkingIndicator)
         #expect(![TurnRow.tool(call("a", .inProgress))].needsWorkingIndicator)
         #expect(![TurnRow.edit(call("e", .pending, kind: .edit))].needsWorkingIndicator)
-        #expect(![TurnRow.toolGroup(id: "g", calls: [call("a", .completed), call("b", .inProgress)])].needsWorkingIndicator)
+        #expect(![TurnRow.toolGroup(ToolRun(id: "a", kind: .commands, entries: [.call(call("a", .completed)), .call(call("b", .inProgress))]))].needsWorkingIndicator)
     }
 
     @Test func hiddenWhileWaitingOnThePerson() {
@@ -184,8 +184,9 @@ extension StopWhileWaitingTests {
 /// old row ("Read lib.rs") over the new one ("Read 2 files").
 @Suite struct ToolRunIdentityTests {
     @Test func aRunKeepsItsRowWhileItGrows() {
-        let first = ACPToolCall(id: "a", title: "Read lib.rs", kind: .read, status: .completed)
-        let second = ACPToolCall(id: "b", title: "Read dial.rs", kind: .read, status: .inProgress)
+        // Commands, which run from two calls (reads never group, the Mac's rule, cmux#68870).
+        let first = ACPToolCall(id: "a", title: "cargo check", kind: .execute, status: .completed)
+        let second = ACPToolCall(id: "b", title: "cargo test", kind: .execute, status: .inProgress)
         var turn = AgentTurn(id: "t", prompt: "p", promptAt: Date())
         turn.items = [.tool(first)]
         let single = turn.rows.map(\.id)

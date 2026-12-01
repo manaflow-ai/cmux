@@ -53,7 +53,8 @@ import UIKit
         #expect(text == "Check the dialer")
         #expect(!isLast, "a subagent's task offers no Edit and Resend")
         #expect(rows.contains { if case .thought = $0.kind { true } else { false } })
-        #expect(rows.contains { if case .toolGroup = $0.kind { true } else { false } })
+        // Two reads: a line each, as the Mac draws reads (never one run).
+        #expect(rows.filter { if case .tool = $0.kind { true } else { false } }.count == 2)
         #expect(rows.contains { if case .block = $0.kind { true } else { false } })
         // The context reads the subagent's turn (a block's Copy takes its whole answer).
         #expect(list.context.messageText("m1") == "Answer\n\n- one\n- two")

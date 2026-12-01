@@ -1,0 +1,10 @@
+{
+  "app": "iphone",
+  "caption": "An iPhone chat grouped as the Mac groups it: Worked for, Ran 3 commands, a thought's first line, and the two-line model chip.",
+  "launch_args": ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "disclosure-chat"],
+  "steps": [
+    {"title": "The chat opens on its history", "wait": 3},
+    {"title": "Read the folded turns", "wait": 5, "clip": true}
+  ],
+  "crop": [0, 0.08, 1, 0.92]
+}

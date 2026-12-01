@@ -376,6 +376,18 @@
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ParityViews.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/SubagentTranscriptHost.swift"
       ]
+    },
+    {
+      "id": "chat-transcript-matches-mac",
+      "title": "An agent chat's transcript reads as the Mac's: one run line per kind of call (thoughts inside it), Worked for with the Mac's words, a thought's own first line, and a two-line model chip that opens a sheet",
+      "source": ["regression:22"],
+      "kit": ["CmuxMobileAgentChatTests/TranscriptParityTests"],
+      "ui": ["AgentDisclosureUITests", "AgentComposerPickersCaptureUITests"],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/**",
+        "cmux-tui/crates/acpmux-book/src/translate/fixtures/display-groups-cases.json",
+        "cmux-tui/crates/acpmux-book/src/translate/fixtures/transcript-words-cases.json"
+      ]
     }
   ]
 }

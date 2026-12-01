@@ -25,20 +25,22 @@ import UIKit
 
     static let at = Date(timeIntervalSince1970: 1_700_000_000)
 
-    /// Turns of a prompt, a thought, a group of a read and a command, a lone read and an answer.
+    /// Turns of a prompt, a group of two commands, a note, a thought, a lone read and an answer. The
+    /// Mac's rule (cmux#68870): commands group from two calls, reads never group, and a thought
+    /// before a run opens the run, so the thought sits before the lone read to keep its own line.
     static func events(turns: Int, prompt: (Int) -> String = { "prompt \($0)" }) -> [AgentSessionEvent] {
         (0 ..< turns).flatMap { n -> [AgentSessionEvent] in
             let output = (0 ..< 12).map { "let line\($0) = \(n)" }.joined(separator: "\n")
             return [
                 .userMessage(text: prompt(n), promptId: "p\(n)", turnId: "t\(n)", attachments: [], at: at),
                 .turnStarted(turnId: "t\(n)", at: at),
-                .update(.agentThoughtChunk(text: "The dialer keeps one attempt in flight; check how it schedules retries (\(n)). "
-                    + String(repeating: "Then the relay path and the WireGuard handshake. ", count: 4))),
-                .update(.toolCall(ACPToolCall(id: "g\(n)a", title: "Read a\(n).swift", kind: .read, status: .completed,
-                                              content: [.content(.text(output))], locations: [.init(path: "Sources/a\(n).swift")]))),
+                .update(.toolCall(ACPToolCall(id: "g\(n)a", title: "swift build", kind: .execute, status: .completed,
+                                              content: [.content(.text(output))], rawInput: .object(["command": .string("swift build")])))),
                 .update(.toolCall(ACPToolCall(id: "g\(n)b", title: "swift test", kind: .execute, status: .completed,
                                               content: [.content(.text(output))], rawInput: .object(["command": .string("swift test")])))),
                 .update(.agentMessageChunk(text: "Checked the dialer (\(n)).", messageId: "m\(n)a")),
+                .update(.agentThoughtChunk(text: "The dialer keeps one attempt in flight; check how it schedules retries (\(n)). "
+                    + String(repeating: "Then the relay path and the WireGuard handshake. ", count: 4))),
                 .update(.toolCall(ACPToolCall(id: "c\(n)", title: "Read b\(n).swift", kind: .read, status: .completed,
                                               content: [.content(.text(output))], locations: [.init(path: "Sources/b\(n).swift")]))),
                 .update(.agentMessageChunk(text: "Answer \(n): the dialer retries with backoff.", messageId: "m\(n)b")),
@@ -87,7 +89,7 @@ import UIKit
         func key(_ id: String) -> String? {
             switch list.row(id)?.kind {
             case .thought: "thought-\(id)"
-            case .toolGroup(let calls, _): "group-\(calls.first?.id ?? "")"
+            case .toolGroup(let run, _): "group-\(run.id)"
             case .tool(let call): "tool-\(call.id)"
             default: nil
             }

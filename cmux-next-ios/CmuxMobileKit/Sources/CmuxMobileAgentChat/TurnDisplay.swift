@@ -1,13 +1,13 @@
 import Foundation
 
-/// What the transcript draws for a turn, after grouping (SPEC 6.4, acpmux `toolGroups.ts`):
-/// consecutive tool calls with no prose between them become one summary row;
-/// edits with diffs stand alone as diff snippets.
+/// What the transcript draws for a turn, after grouping (the Mac's display groups, ``ToolRunGrouper``):
+/// consecutive calls of one kind under one line ("Ran 3 commands"), an edit with a diff as its
+/// snippet, thoughts in their places inside a run.
 public enum TurnRow: Identifiable, Hashable, Sendable {
     case message(id: String, markdown: String)
     case thought(id: String, text: String)
     case tool(ACPToolCall)
-    case toolGroup(id: String, calls: [ACPToolCall])
+    case toolGroup(ToolRun)
     case edit(ACPToolCall)
     case permission(PermissionRecord)
     case question(String)
@@ -23,7 +23,7 @@ public enum TurnRow: Identifiable, Hashable, Sendable {
         case .tool(let call): "c-\(call.id)"
         // A run keeps the id of its first call from one call to many, so the
         // row is updated in place, never crossfaded with a new row.
-        case .toolGroup(let id, _): "c-\(id)"
+        case .toolGroup(let run): "c-\(run.id)"
         case .edit(let call): "e-\(call.id)"
         case .permission(let record): "r-\(record.request.id)"
         case .question(let id): "q-\(id)"
@@ -38,7 +38,9 @@ extension AgentTurn {
 }
 
 /// The row rules (`AgentTurn.rows`) over `items[from...]`, with the item each row starts at, so
-/// a list that changes at its tail builds rows from there only (`SubagentRowsMemo`).
+/// a list that changes at its tail builds rows from there only (`SubagentRowsMemo`). `from` must
+/// start a stretch of calls and thoughts (the item after a message, a card or a steer), since a run
+/// can take in the thoughts before it.
 enum TurnRowBuilder {
     /// The tool calls a permission request covers (their pending row hides under its card).
     static func permissionTools(_ items: [TurnItem]) -> Set<String> {
@@ -48,52 +50,75 @@ enum TurnRowBuilder {
         })
     }
 
+    /// A call or a thought of a stretch, with the item it came from.
+    private enum Entry {
+        case call(ACPToolCall)
+        case thought(id: String, text: String)
+    }
+
     static func rows(_ items: [TurnItem], hidden: Set<String>, permissionTools: Set<String>,
                      from: Int = 0) -> (rows: [TurnRow], starts: [Int]) {
         var rows: [TurnRow] = []
         var starts: [Int] = []
-        var pending: [ACPToolCall] = []
-        var pendingStart = 0
+        // The calls and thoughts since the last message, card or steer: grouped as the Mac groups them.
+        var stretch: [(entry: Entry, item: Int)] = []
         func add(_ row: TurnRow, _ start: Int) {
             rows.append(row)
             starts.append(start)
         }
         func flush() {
-            switch pending.count {
-            case 0: break
-            case 1: add(.tool(pending[0]), pendingStart)
-            default: add(.toolGroup(id: pending[0].id, calls: pending), pendingStart)
+            guard !stretch.isEmpty else { return }
+            let classes = stretch.map { part -> ToolRunClass in
+                switch part.entry {
+                case .thought: .thought
+                case .call(let call): ToolRunClass.of(call)
+                }
             }
-            pending = []
+            for group in ToolRunGrouper.groups(classes) {
+                let parts = group.items.map { stretch[$0] }
+                let start = parts.map(\.item).min() ?? 0
+                func entry(_ part: (entry: Entry, item: Int)) -> ToolRunEntry {
+                    switch part.entry {
+                    case .call(let call): .call(call)
+                    case .thought(let id, let text): .thought(id: id, text: Self.mergedThought(at: part.item, id: id, text: text, items: items))
+                    }
+                }
+                func single(_ part: (entry: Entry, item: Int)) -> TurnRow {
+                    switch part.entry {
+                    case .call(let call): .tool(call)
+                    case .thought(let id, let text): .thought(id: id, text: Self.mergedThought(at: part.item, id: id, text: text, items: items))
+                    }
+                }
+                let runKind: ToolRunKind? = switch group {
+                case .run(let kind, _): kind
+                case .mcp(let at) where at.count > 1: .mcp
+                case .sentRun: .sent
+                case .subsessions: .subsessions
+                default: nil
+                }
+                if let runKind {
+                    let entries = parts.map(entry)
+                    // An edit run of one call with its diff draws as that edit's snippet ("Edited a.ts +12 -3").
+                    if runKind == .edits, entries.count == 1, let call = entries[0].call {
+                        add(.edit(call), start)
+                    } else {
+                        let id = entries.first(where: { $0.call != nil })?.call?.id ?? entries[0].id
+                        add(.toolGroup(ToolRun(id: id, kind: runKind, entries: entries)), start)
+                    }
+                } else {
+                    for part in parts { add(single(part), part.item) }
+                }
+            }
+            stretch = []
         }
         for index in from..<max(from, items.count) {
             switch items[index] {
             case .tool(let call):
-                if hidden.contains(call.id) {
-                    continue
-                } else if !call.diffs.isEmpty {
-                    flush()
-                    add(.edit(call), index)
-                } else if permissionTools.contains(call.id), call.status == .pending {
-                    continue
-                } else if WhoElseCall(call) != nil {
-                    // "Who else is working on these files" stands alone: its row draws as the card.
-                    flush()
-                    add(.tool(call), index)
-                } else if call.hasImages {
-                    // A call that holds pictures (a screenshot, an image the agent sent) stands
-                    // alone, its pictures drawn under its line (`ToolRowView`), never folded
-                    // into a group's summary.
-                    flush()
-                    add(.tool(call), index)
-                } else {
-                    if pending.isEmpty { pendingStart = index }
-                    pending.append(call)
-                }
+                if hidden.contains(call.id) { continue }
+                if permissionTools.contains(call.id), call.status == .pending { continue }
+                stretch.append((.call(call), index))
             case .thought(let id, let text):
-                // Thoughts sit inside the work run without breaking a group.
-                flush()
-                add(.thought(id: id, text: text), index)
+                stretch.append((.thought(id: id, text: text), index))
             case .message(let id, let markdown):
                 flush()
                 add(.message(id: id, markdown: markdown), index)
@@ -114,6 +139,18 @@ enum TurnRowBuilder {
         flush()
         return (rows, starts)
     }
+
+    /// A thought with the thoughts right after it (consecutive thoughts are one, thoughts.ts
+    /// `mergeThoughts`): their texts, a blank line apart.
+    private static func mergedThought(at index: Int, id: String, text: String, items: [TurnItem]) -> String {
+        var texts = [text]
+        var next = index + 1
+        while next < items.count, case .thought(_, let more) = items[next] {
+            texts.append(more)
+            next += 1
+        }
+        return texts.count == 1 ? text : texts.joined(separator: "\n\n")
+    }
 }
 
 extension TurnRow {
@@ -125,7 +162,7 @@ extension TurnRow {
         func calls(_ row: TurnRow) -> [ACPToolCall] {
             switch row {
             case .tool(let call), .edit(let call): [call]
-            case .toolGroup(_, let calls): calls
+            case .toolGroup(let run): run.calls
             default: []
             }
         }
@@ -177,7 +214,8 @@ public struct ToolWording: Sendable {
         case .move:
             return (running ? "Moving" : "Moved", call.locations.first.map { ($0.path as NSString).lastPathComponent })
         case .search:
-            return (running ? "Searching for" : "Searched for", call.rawInput?["pattern"]?.stringValue ?? strip(call.title, "Search "))
+            // toolPaths.ts `canonicalLabel`: "Search for {pattern}".
+            return ("Search for", call.rawInput?["pattern"]?.stringValue ?? strip(call.title, "Search "))
         case .execute:
             let verb = call.status == .pending ? "Run" : (running ? "Running" : (call.isFailed ? "Failed" : "Ran"))
             return (verb, call.command ?? call.title)
@@ -188,6 +226,8 @@ public struct ToolWording: Sendable {
         case .switchMode:
             return ("Switched mode", nil)
         case .other:
+            // An MCP call reads as Claude Code words it, never as `mcp__<server>__<tool>`.
+            if MCPCallName(call) != nil { return (mcpLine(call, running: running), nil) }
             return (call.title.isEmpty ? "Used a tool" : call.title, nil)
         }
     }
@@ -199,12 +239,13 @@ public struct ToolWording: Sendable {
     public func symbol(_ call: ACPToolCall) -> String {
         if call.isFailed { return "exclamationmark.triangle.fill" }
         switch call.kind {
-        case .read: return "doc.text"
+        // The Mac's row glyphs (toolRowModel.tsx): an open book for reads, a terminal for commands.
+        case .read: return "book"
         case .edit, .fileChange: return "pencil"
         case .delete: return "trash"
         case .move: return "arrow.right.doc.on.clipboard"
         case .search: return "magnifyingglass"
-        case .execute: return "terminal"
+        case .execute: return "apple.terminal"
         case .fetch: return "globe"
         case .think: return "brain"
         case .switchMode: return "arrow.triangle.swap"
@@ -253,10 +294,15 @@ public struct ToolWording: Sendable {
         return seconds
     }
 
+    /// A finished call's or run's time, as the Mac's `toolDuration` (toolGroups.ts): "840ms", "4.2s",
+    /// "2m 5s", "1h 4m 3s".
     public func duration(_ seconds: TimeInterval) -> String {
-        if seconds < 1 { return "\(Int(seconds * 1000))ms" }
+        if seconds < 1 { return "\(Int((seconds * 1000).rounded()))ms" }
         if seconds < 60 { return String(format: "%.1fs", seconds) }
-        return "\(Int(seconds) / 60)m \(Int(seconds) % 60)s"
+        let total = Int(seconds.rounded())
+        if total < 3600 { return "\(total / 60)m \(total % 60)s" }
+        let h = total / 3600, m = (total % 3600) / 60, s = total % 60
+        return ["\(h)h", m > 0 ? "\(m)m" : nil, s > 0 ? "\(s)s" : nil].compactMap(\.self).joined(separator: " ")
     }
 }
 
@@ -273,8 +319,8 @@ extension Array where Element == TurnRow {
             return false
         case .tool(let call), .edit(let call):
             return !call.isRunning
-        case .toolGroup(_, let calls):
-            return !calls.contains(where: \.isRunning)
+        case .toolGroup(let run):
+            return !run.calls.contains(where: \.isRunning)
         case .permission(let record):
             return record.resolution != nil
         // A message just steered in: the agent is still working on it.

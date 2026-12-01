@@ -438,6 +438,11 @@ public struct AgentChatScreen: View {
             .background(CmuxMobileChatBackdrop())
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar }
+            // The top bar on the chat's own ground (`cmuxMobileChatGround`), as the Mac's chat header
+            // sits on its page's color: no band of the system bar's material over the chat (user
+            // report 2026-11-29: "a discrepancy between the background color vs. the gui chat").
+            .toolbarBackground(Color.cmuxMobileChatGround, for: .navigationBar)
+            .toolbarBackgroundVisibility(CmuxMobileChatLook.current?.picture == nil ? .visible : .hidden, for: .navigationBar)
     }
 
     // MARK: Toolbar

@@ -1,0 +1,41 @@
+{
+  "about": "The transcript's words for a turn's shapes, in English: the Mac page (webviews acpmux conversation/transcriptWordsCases.test.ts, through toolGroupLabel, workedLabel's turnTimeKey and formatDuration, thoughtHead, toolDuration) and the iPhone (cmux-next-ios CmuxMobileKit TranscriptParityTests, through ToolWording, WorkedFold and ThoughtHead) both read these cases, so the phone's Worked for, run lines, thought lines and times cannot drift from the Mac's. Calls are display-groups-cases.json's shape. `runs`: the entries gather into one run whose line is `label`; `worked`: a finished turn's line; `thoughts`: a closed thought's row line; `durations`: a finished call's or run's time.",
+  "calls": {
+    "build": { "tool": { "kind": "execute", "title": "./scripts/check-one", "command": "./scripts/check-one", "status": "completed", "output": "ok" } },
+    "lint": { "tool": { "kind": "execute", "title": "./scripts/check-two", "command": "./scripts/check-two", "status": "completed", "output": "ok" } },
+    "running": { "tool": { "kind": "execute", "title": "./scripts/check-three", "command": "./scripts/check-three", "status": "in_progress" } },
+    "grep": { "tool": { "kind": "search", "title": "Grep foo", "inputSummary": "{\"pattern\":\"foo\"}", "status": "completed", "output": "a.ts:1" } },
+    "grep2": { "tool": { "kind": "search", "title": "Grep bar", "inputSummary": "{\"pattern\":\"bar\"}", "status": "completed", "output": "b.ts:1" } },
+    "editA": { "tool": { "kind": "edit", "title": "Edit a.ts", "diffs": [{ "path": "/repo/a.ts", "oldText": "one\ntwo\nthree", "newText": "one\n2\nthree\nfour" }], "status": "completed" } },
+    "editB": { "tool": { "kind": "edit", "title": "Edit b.ts", "diffs": [{ "path": "/repo/b.ts", "oldText": "x", "newText": "y" }], "status": "completed" } },
+    "editA2": { "tool": { "kind": "edit", "title": "Edit a.ts", "diffs": [{ "path": "/repo/a.ts", "oldText": "four", "newText": "five" }], "status": "completed" } }
+  },
+  "runs": [
+    { "name": "two finished commands", "entries": ["build", "lint"], "kind": "commands", "label": "Ran 2 commands" },
+    { "name": "commands while one runs", "entries": ["build", "lint", "running"], "kind": "commands", "label": "Running 3 commands" },
+    { "name": "two searches", "entries": ["grep", "grep2"], "kind": "searches", "label": "Ran 2 searches" },
+    { "name": "one edit with a diff names its file", "entries": ["editA"], "kind": "edits", "label": "Edited a.ts" },
+    { "name": "two files edited", "entries": ["editA", "editB"], "kind": "edits", "label": "Edited 2 files" },
+    { "name": "one file edited twice", "entries": ["editA", "editA2"], "kind": "edits", "label": "Edited a.ts" }
+  ],
+  "worked": [
+    { "status": "completed", "ms": 0, "label": "Worked for 0s" },
+    { "status": "completed", "ms": 999, "label": "Worked for 0s" },
+    { "status": "completed", "ms": 42000, "label": "Worked for 42s" },
+    { "status": "completed", "ms": 69400, "label": "Worked for 1m 9s" },
+    { "status": "completed", "ms": 120000, "label": "Worked for 2m" },
+    { "status": "completed", "ms": 3780000, "label": "Worked for 1h 3m" },
+    { "status": "failed", "ms": 40000, "label": "Failed after 40s" },
+    { "status": "cancelled", "ms": 40000, "label": "You stopped after 40s" }
+  ],
+  "thoughts": [
+    { "text": "Checking the cache first.\nThen the client.", "line": "Checking the cache first." },
+    { "text": "\n\n**Reading the logs**\n\nThe build failed at link time.", "line": "Reading the logs" },
+    { "text": "## Plan\nRun the tests.", "line": "Plan" }
+  ],
+  "durations": [
+    { "ms": 840, "label": "840ms" },
+    { "ms": 4200, "label": "4.2s" },
+    { "ms": 125000, "label": "2m 5s" }
+  ]
+}

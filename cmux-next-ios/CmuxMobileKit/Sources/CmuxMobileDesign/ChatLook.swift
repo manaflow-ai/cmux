@@ -53,7 +53,25 @@ extension UIColor {
     }
 }
 
+extension UIColor {
+    /// The chat's ground, the one color the transcript, the band under the status bar and the
+    /// navigation bar draw (the Mac's chat header sits on its page's own `--agent-page-bg`, no band of
+    /// another color): the Mac theme's ground while the chat follows the Mac, else the stock
+    /// background. Clear over the Mac's picture, which shows under the bar as it does under the
+    /// Mac's header.
+    public static let cmuxMobileChatGround = UIColor { traits in
+        guard let look = CmuxMobileChatLook.current else { return UIColor.cmuxMobileBackground.resolvedColor(with: traits) }
+        return look.picture == nil ? look.groundColor : .clear
+    }
+}
+
 extension Color {
+    /// ``UIColor/cmuxMobileChatGround``; read in a body, the view redraws when the look changes.
+    public static var cmuxMobileChatGround: Color {
+        guard let look = CmuxMobileChatLook.current else { return .cmuxMobileBackground }
+        return look.picture == nil ? Color(uiColor: look.groundColor) : .clear
+    }
+
     /// ``UIColor/cmuxMobileChatBubble``; read in a body, the view redraws when the look changes.
     public static var cmuxMobileChatBubble: Color {
         CmuxMobileChatLook.current.map { Color(uiColor: $0.userBubble.uiColor) } ?? .cmuxMobileBubble
@@ -90,12 +108,12 @@ public struct CmuxMobileChatBackdrop: View {
                 .accessibilityHidden(true)
                 .accessibilityIdentifier("agentChat.macBackdrop")
             } else {
-                ground
+                Color.cmuxMobileChatGround
                     .ignoresSafeArea()
                     .accessibilityIdentifier("agentChat.macBackdrop")
             }
         } else {
-            Color.cmuxMobileBackground
+            Color.cmuxMobileChatGround
                 .ignoresSafeArea()
         }
     }

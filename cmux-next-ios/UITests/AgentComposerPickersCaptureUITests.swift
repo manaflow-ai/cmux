@@ -1,8 +1,9 @@
 import XCTest
 
-/// The agent chat composer's picker: one button whose menu holds three nested submenus, the
-/// harness with its models (Claude > the model, as the Mac nests them), Mode and Effort. One shot
-/// per state in light and dark (see `UIStateCapture.swift`), including a large text size.
+/// The agent chat composer's picker: one compact two-line chip (model, then effort) whose sheet holds
+/// three rows that open their choices, the harness with its models (Claude > the model, as the Mac
+/// nests them), Mode and Effort. One shot per state in light and dark (see `UIStateCapture.swift`),
+/// including a large text size.
 final class AgentComposerPickersCaptureUITests: UIStateCaptureCase {
     typealias C = UIStateCaptureCase
     private static let chat = ["-cmux-mobile-demo", "disclosure-chat"]
@@ -21,7 +22,7 @@ final class AgentComposerPickersCaptureUITests: UIStateCaptureCase {
 
     @MainActor
     private static func row(_ app: XCUIApplication, _ prefix: String) -> XCUIElement {
-        // A submenu row of the open menu: never the picker button behind it ("Model" starts with "Mode").
+        // A row of the open sheet: never the picker button behind it ("Model" starts with "Mode").
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND identifier != %@", prefix, "agentChat.composer.model")).firstMatch
     }
 
@@ -41,6 +42,34 @@ final class AgentComposerPickersCaptureUITests: UIStateCaptureCase {
             { C.tap(app.buttons[item].firstMatch, item) },
             { _ = row(app, submenu).waitForNonExistence(timeout: 3); return nil },
         ])
+    }
+
+    /// The draft has its own full-width line and the picker sits on the row under it, never on the
+    /// field's line (user report 2026-11-30: "the model picker is in the same line" as the input).
+    /// Run on a small and a large phone (device=iPhone-SE-3rd-generation, device=iPhone,17,Pro,Max).
+    @MainActor
+    func testPickerSitsUnderTheFullWidthField() {
+        let app = XCUIApplication()
+        // The capture scenes' launch: mock sign-in, setup done, the demo chat.
+        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        app.launchEnvironment["CMUX_MOBILE_LAUNCH_MARKS"] = "1"
+        app.launchArguments += ["-cmuxMobile.setupComplete", "YES"] + Self.chat
+        app.launch()
+        _ = UIStateCaptureCase.waitForMark("demo_done", in: app, timeout: 30)
+        XCTAssertNil(Self.openComposer(app))
+        let field = app.textViews["chat.composer.field"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "composer field")
+        if !app.keyboards.firstMatch.waitForExistence(timeout: 3) { field.tap() }
+        field.typeText("A draft long enough to wrap past the picker's width on any phone, so a shared row would squeeze it")
+        let picker = app.buttons["agentChat.composer.model"].firstMatch
+        let card = app.descendants(matching: .any)["chat.composer.card"].firstMatch
+        XCTAssertTrue(picker.exists && card.exists, "picker and card")
+        XCTAssertGreaterThanOrEqual(picker.frame.minY, field.frame.maxY - 1, "picker below the field: \(picker.frame) \(field.frame)")
+        XCTAssertGreaterThanOrEqual(field.frame.width, card.frame.width - 40, "field spans the card: \(field.frame) \(card.frame)")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "composer-two-rows-\(Int(app.windows.firstMatch.frame.width))pt"
+        shot.lifetime = .keepAlways
+        add(shot)
     }
 
     @MainActor

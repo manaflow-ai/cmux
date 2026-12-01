@@ -36,6 +36,7 @@ struct ChatComposer: View {
     var cmuxCommands: [CmuxSlashCommand] = []
     var runCmuxCommand: (@MainActor (CmuxSlashCommand, String) async -> String?)?
     @State private var showPhotos = false
+    @State private var showModelSheet = false
     @AppStorage(ComposerFooterFactsMode.key) private var footerFactsMode = ComposerFooterFactsMode.off.rawValue
     private let voice = AgentVoiceLauncher.shared
     @State private var showFiles = false
@@ -527,143 +528,84 @@ struct ChatComposer: View {
         .accessibilityLabel("Add")
     }
 
-    /// The one picker button after +: its menu holds three nested submenus, the harness with
-    /// its models ("Claude > Opus 5.5", as the Mac's model menu nests them), Mode and Effort, each
-    /// row naming its current value. The button names the model and, when they fit, the effort.
+    /// The one picker button after +, as compact as the Mac's model chip: the harness's mark, the
+    /// model on the first line, the effort (and a mode other than the agent's first) on a quieter
+    /// second line, never wider than ``pickerMaxWidth``. A tap opens the picker sheet
+    /// (``ComposerModelSheet``): the harness with its models ("Claude > Opus 5.5", as the Mac's model
+    /// menu nests them), Mode and Effort, each row naming its current value (user report
+    /// 2026-11-29: the one-line pill "is taking up a lot of space ... it should have two lines").
     private var pickerMenu: some View {
-        Menu {
-            // The model row is there whenever the agent offers models, even when the current one
-            // is not among them (a default the account lacks, D4).
-            if store.currentModelID != nil || !store.models.isEmpty { modelSubmenu }
-            if !store.modes.isEmpty { modeSubmenu }
-            if let effort = store.effortOption, !effort.options.isEmpty { effortSubmenu(effort) }
-        } label: {
-            // Model and effort when they fit; at large text sizes the model alone.
-            ViewThatFits(in: .horizontal) {
-                pickerLabel(withEffort: true)
-                pickerLabel(withEffort: false)
-            }
-            .font(.subheadline.weight(.medium))
-            .foregroundStyle(.primary)
-            .lineLimit(1)
-            .padding(.leading, 10)
-            .padding(.trailing, 12)
-            .frame(minHeight: 34)
-            .background(Color.cmuxMobileFill, in: .capsule)
-            // 44 pt high target around the 34 pt pill.
-            .frame(minHeight: 44)
-            .contentShape(.rect)
+        Button { showModelSheet = true } label: {
+            pickerLabel
+                .foregroundStyle(.primary)
+                .padding(.leading, 10)
+                .padding(.trailing, 10)
+                .frame(minHeight: 36)
+                .background(Color.cmuxMobileFill, in: .rect(cornerRadius: 12, style: .continuous))
+                // 44 pt high target around the 36 pt chip.
+                .frame(minHeight: 44)
+                .contentShape(.rect)
         }
-        .padding(.vertical, -5)
-        // Ahead of the Spacer and the context ring: at large text sizes the button keeps its
-        // width (its name truncates) instead of being squeezed to nothing.
-        .layoutPriority(1)
-        // Source order (model, Mode, Effort), not the reversed order of a menu opened near the
-        // bottom of the screen.
-        .menuOrder(.fixed)
+        .buttonStyle(.plain)
+        .padding(.vertical, -4)
+        .frame(maxWidth: Self.pickerMaxWidth, alignment: .leading)
+        .fixedSize(horizontal: true, vertical: false)
         .accessibilityLabel(store.currentModelName == nil && store.currentModelID == nil ? "Mode" : "Model")
         .accessibilityValue(Text([store.currentModelName ?? store.currentModelID, currentModeName, currentEffortName]
             .compactMap { $0 }.joined(separator: ", ")))
+        .accessibilityHint("Opens the model, mode and effort choices")
         .accessibilityIdentifier("agentChat.composer.model")
+        .sheet(isPresented: $showModelSheet) {
+            ComposerModelSheet(store: store, harnessName: harnessName)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
     }
 
-    /// The pill as the Mac's model chip draws it: the harness's mark, the model in full weight, and
-    /// the rest quieter. A mode other than the agent's first (Plan, Full access) is a small symbol,
-    /// not its name, and the effort a secondary word; a chevron says it opens a menu (issue 51331:
-    /// "Opus 5.5 Bypass permissions Medium" read as one long run of words).
-    private func pickerLabel(withEffort: Bool) -> some View {
+    /// The chip never takes more of the row than this: the field's row keeps its room.
+    static let pickerMaxWidth: CGFloat = 180
+
+    /// The chip's two lines: the model in full weight, then the effort and a mode symbol, quieter.
+    /// One line when there is nothing for the second (no effort, the agent's first mode).
+    private var pickerLabel: some View {
         let hasModel = store.currentModelName != nil || store.currentModelID != nil
+        let otherMode = hasModel ? store.currentModeID.flatMap { $0 != store.modes.first?.id && currentModeName != nil ? $0 : nil } : nil
+        let detail = hasModel ? [currentEffortName, otherMode.flatMap { _ in currentModeName }].compactMap { $0 } : []
         return HStack(spacing: 6) {
             if let family = AgentSenderIcon.family(store.summary.harness),
                AgentBrandCatalog.spec(forAgent: family) != nil {
                 AgentBrandMark(agent: family, size: 15, style: .brand)
                     .accessibilityHidden(true)
             }
-            Text(store.currentModelName ?? store.currentModelID ?? currentModeName ?? "Model")
-            if hasModel, let mode = store.currentModeID, mode != store.modes.first?.id, currentModeName != nil {
-                Image(systemName: ACPMode.pillSymbol(mode))
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(ACPMode.isFullAccess(mode) ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
-                    .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(store.currentModelName ?? store.currentModelID ?? currentModeName ?? "Model")
+                    .font(.subheadline.weight(.medium))
+                if !detail.isEmpty {
+                    HStack(spacing: 3) {
+                        if let mode = otherMode {
+                            Image(systemName: ACPMode.pillSymbol(mode))
+                                .foregroundStyle(ACPMode.isFullAccess(mode) ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+                                .accessibilityHidden(true)
+                        }
+                        Text(detail.joined(separator: " · "))
+                            .foregroundStyle(.secondary)
+                    }
+                    .font(.caption2)
+                }
             }
-            if withEffort, hasModel, let effort = currentEffortName {
-                Text(effort)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
-            Image(systemName: "chevron.down")
+            .lineLimit(1)
+            .truncationMode(.tail)
+            Image(systemName: "chevron.up.chevron.down")
                 .font(.caption2.weight(.bold))
                 .foregroundStyle(.tertiary)
                 .accessibilityHidden(true)
         }
-        .fixedSize(horizontal: withEffort, vertical: false)
+        // Dynamic Type grows the lines, never the count of them.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
     }
 
     /// The harness the chat runs ("Claude", "Codex"): the model submenu's title, as on the Mac.
     private var harnessName: String { store.summary.harnessDisplayName }
-
-    /// The harness as a submenu of its models, with the current model as the row's subtitle.
-    /// With no list (only a current model reported) the submenu would be empty, so the row
-    /// names the model alone.
-    @ViewBuilder private var modelSubmenu: some View {
-        if store.models.isEmpty {
-            Button {} label: {
-                Text(harnessName)
-                if let name = store.currentModelName ?? store.currentModelID { Text(name) }
-            }
-            .disabled(true)
-        } else {
-            Menu {
-                // Checkable toggles (`checkButton`) rather than an inline picker: an inline picker
-                // inside a menu section drops the section's header.
-                ForEach(store.models) { model in
-                    checkButton(model.name, checked: model.id == store.currentModelID) { store.setModel(model.id) }
-                }
-            } label: {
-                // Two texts, no icon: iOS draws the second as the row's subtitle (a Label with
-                // an icon drops it).
-                Text(harnessName)
-                // The model in force, named as the button names it (its id when the list lacks it).
-                if let name = store.currentModelName ?? store.currentModelID { Text(name) }
-            }
-            .menuOrder(.fixed)
-            .accessibilityIdentifier("agentChat.composer.model.harness")
-        }
-    }
-
-    /// ACP `session/set_mode` over the link. The Mac accepts from the phone only the modes that
-    /// still ask before running tools, and the harness's Full access mode when this phone's
-    /// Full-access setting covers it (`ACPMode.phoneChoices`); a refused one comes back as the
-    /// chat's error line.
-    private var modeSubmenu: some View {
-        Menu {
-            ForEach(store.modes) { mode in
-                checkButton(mode.name, checked: mode.id == store.currentModeID) { store.setMode(mode.id) }
-            }
-        } label: {
-            Text("Mode")
-            if let name = currentModeName { Text(name) }
-        }
-        // The agent's order.
-        .menuOrder(.fixed)
-        .accessibilityIdentifier("agentChat.composer.mode")
-    }
-
-    /// The agent's thought-level option, always called Effort (an agent may name it "Reasoning").
-    private func effortSubmenu(_ effort: ACPConfigOption) -> some View {
-        Menu {
-            ForEach(effort.options, id: \.value) { option in
-                checkButton(option.name ?? option.value, checked: option.value == effort.currentValue) {
-                    store.setConfig(effort.id, value: option.value)
-                }
-            }
-        } label: {
-            Text("Effort")
-            if let name = currentEffortName { Text(name) }
-        }
-        .menuOrder(.fixed)
-        .accessibilityIdentifier("agentChat.composer.effort")
-    }
 
     private var currentEffortName: String? {
         store.effortOption.flatMap { effort in
@@ -673,14 +615,6 @@ struct ChatComposer: View {
 
     private var currentModeName: String? {
         store.modes.first { $0.id == store.currentModeID }?.name
-    }
-
-    /// A menu row checked when it is the value in force. A Toggle, not a Button with a checkmark
-    /// image: iOS draws a menu Toggle's own checkmark at every text size, while it drops a row's
-    /// image at accessibility sizes (the Effort submenu then showed no check at all). Choosing
-    /// the checked row again changes nothing.
-    private func checkButton(_ title: String, checked: Bool, action: @escaping () -> Void) -> some View {
-        Toggle(title, isOn: Binding(get: { checked }, set: { on in if on { action() } }))
     }
 
     private enum PrimaryState { case empty, send, stop, queue }
@@ -902,7 +836,8 @@ struct ChatComposer: View {
 
     private func loadPhotos(_ items: [PhotosPickerItem]) async {
         for item in items {
-            if item.supportedContentTypes.contains(where: { $0.conforms(to: .movie) }) {
+            let isImage = item.supportedContentTypes.contains(where: { $0.conforms(to: .image) })
+            if !isImage, item.supportedContentTypes.contains(where: { $0.conforms(to: .movie) }) {
                 let started = ContinuousClock.now
                 let picked = try? await item.loadTransferable(type: PickedMovie.self)
                 let elapsed = ContinuousClock.now - started
@@ -917,8 +852,13 @@ struct ChatComposer: View {
                 readVideo(attachment)
                 continue
             }
-            guard let data = try? await item.loadTransferable(type: Data.self) else { continue }
-            appendOptimizedImage(data, name: "Photo")
+            if let data = try? await item.loadTransferable(type: Data.self) {
+                appendOptimizedImage(data, name: "Photo.jpg")
+            } else if let picked = try? await item.loadTransferable(type: PickedImage.self) {
+                appendOptimizedImage(picked.data, name: picked.name)
+            } else {
+                store.clientError = String(localized: "Couldn't read the photo.")
+            }
         }
         photoItems = []
     }
@@ -1190,3 +1130,82 @@ final class MentionIndex {
         return lastMatches
     }
 }
+
+#if os(iOS)
+/// The composer's picker sheet: the harness and its models, Mode and Effort, each row naming its
+/// value in force and opening its choices; a choice applies and closes the sheet. The rows and the
+/// order are the Mac's model menu's (harness > models, Mode, Effort).
+struct ComposerModelSheet: View {
+    let store: AgentChatStore
+    let harnessName: String
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if store.currentModelID != nil || !store.models.isEmpty {
+                    if store.models.isEmpty {
+                        row(harnessName, value: store.currentModelName ?? store.currentModelID)
+                    } else {
+                        NavigationLink {
+                            choices(harnessName, store.models.map { ($0.id, $0.name) }, current: store.currentModelID) { store.setModel($0) }
+                        } label: {
+                            row(harnessName, value: store.currentModelName ?? store.currentModelID)
+                        }
+                        .accessibilityIdentifier("agentChat.composer.model.harness")
+                    }
+                }
+                if !store.modes.isEmpty {
+                    NavigationLink {
+                        choices("Mode", store.modes.map { ($0.id, $0.name) }, current: store.currentModeID) { store.setMode($0) }
+                    } label: {
+                        row("Mode", value: store.modes.first { $0.id == store.currentModeID }?.name)
+                    }
+                    .accessibilityIdentifier("agentChat.composer.mode")
+                }
+                if let effort = store.effortOption, !effort.options.isEmpty {
+                    NavigationLink {
+                        choices("Effort", effort.options.map { ($0.value, $0.name ?? $0.value) }, current: effort.currentValue) {
+                            store.setConfig(effort.id, value: $0)
+                        }
+                    } label: {
+                        row("Effort", value: effort.options.first { $0.value == effort.currentValue }.map { $0.name ?? $0.value })
+                    }
+                    .accessibilityIdentifier("agentChat.composer.effort")
+                }
+            }
+            .navigationTitle("Model")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+        }
+    }
+
+    private func row(_ title: String, value: String?) -> some View {
+        LabeledContent(title) { Text(value ?? "") }
+            .accessibilityElement(children: .combine)
+    }
+
+    private func choices(_ title: String, _ items: [(id: String, name: String)], current: String?,
+                         pick: @escaping (String) -> Void) -> some View {
+        List(items, id: \.id) { item in
+            Button {
+                if item.id != current { pick(item.id) }
+                dismiss()
+            } label: {
+                HStack {
+                    Text(item.name).foregroundStyle(.primary)
+                    Spacer()
+                    if item.id == current { Image(systemName: "checkmark").foregroundStyle(.tint).accessibilityHidden(true) }
+                }
+                .contentShape(.rect)
+            }
+            .accessibilityLabel(item.name)
+            .accessibilityAddTraits(item.id == current ? .isSelected : [])
+        }
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+#endif

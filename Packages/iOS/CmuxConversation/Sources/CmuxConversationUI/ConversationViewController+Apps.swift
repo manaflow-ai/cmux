@@ -2,6 +2,7 @@
 import CmuxConversationCore
 import CmuxConversationGeometry
 import Photos
+import PhotosUI
 import UIKit
 import UniformTypeIdentifiers
 
@@ -528,6 +529,7 @@ extension ConversationViewController {
         let height = PhotoDrawerGeometry.height(keyboardHeight: dockedKeyboardHeight)
         let drawer = ConversationPhotoSheetController(sheetHeight: height)
         drawer.onSelection = { [weak self] ids in self?.photoSelectionChanged(ids) }
+        drawer.onPickerResults = { [weak self] results in self?.photoPickerSelectionChanged(results) }
         // Removing a preview from the card deselects its photo in the drawer.
         composer.onRemoveAttachment = { [weak self] attachmentID in
             guard let self, let assetID = self.pickedAssets.first(where: { $0.value == attachmentID })?.key else { return }
@@ -601,6 +603,31 @@ extension ConversationViewController {
         assets.enumerateObjects { asset, _, _ in self.loadPickedPhoto(asset) }
     }
 
+    private func photoPickerSelectionChanged(_ results: [PHPickerResult]) {
+        let keyed = results.enumerated().map { index, result in
+            (id: result.assetIdentifier ?? "picker:\(index)", result: result)
+        }
+        let ids = keyed.map(\.id)
+        for (id, attachmentID) in pickedAssets where !ids.contains(id) {
+            pickedAssets[id] = nil
+            composer.removeAttachment(id: attachmentID)
+        }
+        let added = keyed.filter { pickedAssets[$0.id] == nil }
+        guard !added.isEmpty else { return }
+        let assetIDs = added.compactMap(\.result.assetIdentifier)
+        var fetched = Set<String>()
+        if !assetIDs.isEmpty {
+            let assets = PHAsset.fetchAssets(withLocalIdentifiers: assetIDs, options: nil)
+            assets.enumerateObjects { asset, _, _ in
+                fetched.insert(asset.localIdentifier)
+                self.loadPickedPhoto(asset)
+            }
+        }
+        for entry in added where !fetched.contains(entry.id) {
+            loadPickedPhoto(id: entry.id, provider: entry.result.itemProvider)
+        }
+    }
+
     private func loadPickedPhoto(_ asset: PHAsset) {
         let id = asset.localIdentifier
         let options = PHImageRequestOptions()
@@ -612,12 +639,37 @@ extension ConversationViewController {
                 // or already cleared by a send while it loaded.
                 guard let self, let data, let image = UIImage(data: data),
                       self.photoDrawer?.isSelected(assetID: id) == true, self.pickedAssets[id] == nil else { return }
-                let isPNG = uti == UTType.png.identifier
-                let attachment = ComposerAttachment(image: image, data: data, mimeType: isPNG ? "image/png" : "image/jpeg")
+                let attachment = Self.normalizedPhotoAttachment(data: data, uti: uti, image: image)
                 self.pickedAssets[id] = attachment.id
                 self.composer.addAttachment(attachment)
             }
         }
+    }
+
+    private func loadPickedPhoto(id: String, provider: NSItemProvider) {
+        let isPNG = provider.hasItemConformingToTypeIdentifier(UTType.png.identifier)
+        let type = (isPNG ? UTType.png : UTType.image).identifier
+        Task { [weak self] in
+            let data: Data? = await withCheckedContinuation { continuation in
+                _ = provider.loadDataRepresentation(forTypeIdentifier: type) { data, _ in
+                    continuation.resume(returning: data)
+                }
+            }
+            guard let self, let data, let image = UIImage(data: data),
+                  self.photoDrawer?.isSelected(assetID: id) == true, self.pickedAssets[id] == nil else { return }
+            let attachment = Self.normalizedPhotoAttachment(data: data, uti: isPNG ? UTType.png.identifier : nil, image: image)
+            self.pickedAssets[id] = attachment.id
+            self.composer.addAttachment(attachment)
+        }
+    }
+
+    /// PNG stays PNG and JPEG stays JPEG; HEIC and other camera formats re-encode as JPEG so the
+    /// attachment's bytes match its `image/jpeg` MIME type (same rule as `ConversationComposeViewController`).
+    static func normalizedPhotoAttachment(data: Data, uti: String?, image: UIImage) -> ComposerAttachment {
+        let isPNG = uti == UTType.png.identifier
+        let isJPEG = uti == UTType.jpeg.identifier
+        let bytes = (isPNG || isJPEG) ? data : (image.jpegData(compressionQuality: 0.92) ?? data)
+        return ComposerAttachment(image: image, data: bytes, mimeType: isPNG ? "image/png" : "image/jpeg")
     }
 
     private func presentCamera() {

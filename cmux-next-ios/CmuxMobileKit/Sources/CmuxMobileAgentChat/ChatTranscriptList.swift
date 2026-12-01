@@ -1611,9 +1611,14 @@ final class ChatRowLookup {
         switch row.kind {
         case .tool(let call):
             hasher.combine(disclosures.isOpen("tool-\(call.id)"))
-        case .toolGroup(let calls, _):
-            hasher.combine(disclosures.isOpen("group-\(calls.first?.id ?? "")"))
-            for call in calls { hasher.combine(disclosures.isOpen("tool-\(call.id)")) }
+        case .toolGroup(let run, _):
+            hasher.combine(disclosures.isOpen("group-\(run.id)"))
+            for entry in run.entries {
+                switch entry {
+                case .call(let call): hasher.combine(disclosures.isOpen("tool-\(call.id)"))
+                case .thought(let id, _): hasher.combine(disclosures.isOpen("thought-t-\(id)"))
+                }
+            }
         case .thought:
             hasher.combine(disclosures.isOpen("thought-\(row.id)"))
         case .chiefContext:
