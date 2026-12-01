@@ -168,6 +168,100 @@
           ]
         }
       ]
+    },
+    {
+      "name": "agentCollate",
+      "section": "general",
+      "group": {
+        "key": "settings.group.agentCollate",
+        "text": "Shared Agent Work"
+      },
+      "note": "Settings > General > Shared Agent Work (RFD collate-agent-intents; Leo, 2026-11-30: \"cmux needs to improve and collate these too. if it's an agent app, it should be able to make agents' intents more efficient\"). Off by default; read by acpmux's collate shims on every call (cmux-tui/crates/acpmux/src/collate.rs).",
+      "rows": [
+        {
+          "key": "agents.collate.enabled",
+          "name": "collateEnabled",
+          "note": "On: sessions acpmux starts get its collate shims first on PATH: one git fetch or ls-remote runs for every session asking the same, and whole-tree searches and history scans take turns. acpmux collate stats --by-session and acpmux info show what each session ran and was saved. Off by default; ACPMUX_COLLATE=0|1 overrides it.",
+          "title": {
+            "key": "settings.agents.collate.enabled",
+            "text": "Share Agents' Repeated Work"
+          },
+          "help": {
+            "key": "settings.agents.collate.enabled.help",
+            "text": "Agents asking for the same git fetch get one, and big searches take turns instead of all running at once."
+          },
+          "kind": "toggle",
+          "default": false,
+          "keywords": [
+            "collate",
+            "fetch",
+            "git",
+            "search",
+            "scan",
+            "duplicate",
+            "agents",
+            "cpu"
+          ]
+        },
+        {
+          "key": "agents.collate.scanSlots",
+          "name": "collateScanSlots",
+          "note": "How many whole-tree searches and history scans may run at once on this machine; 0 is a quarter of the cores (at least 2). ACPMUX_COLLATE_SCAN_SLOTS=N overrides it.",
+          "title": {
+            "key": "settings.agents.collate.scanSlots",
+            "text": "Big Searches at Once"
+          },
+          "help": {
+            "key": "settings.agents.collate.scanSlots.help",
+            "text": "0 lets cmux pick from this machine's cores."
+          },
+          "kind": "number",
+          "range": {
+            "min": 0,
+            "max": 64,
+            "step": 1,
+            "unit": "count"
+          },
+          "default": 0,
+          "keywords": [
+            "collate",
+            "search",
+            "scan",
+            "budget",
+            "cpu",
+            "agents"
+          ]
+        },
+        {
+          "key": "agents.collate.scanCpuSeconds",
+          "name": "collateScanCpuSeconds",
+          "note": "The CPU-seconds one shared-budget scan may use before it is stopped; 0 is no limit. ACPMUX_COLLATE_SCAN_CPU_S=N overrides it.",
+          "title": {
+            "key": "settings.agents.collate.scanCpuSeconds",
+            "text": "CPU Limit per Search (Seconds)"
+          },
+          "help": {
+            "key": "settings.agents.collate.scanCpuSeconds.help",
+            "text": "A search that runs past this much CPU time is stopped. 0 is no limit."
+          },
+          "kind": "number",
+          "range": {
+            "min": 0,
+            "max": 86400,
+            "step": 60,
+            "unit": "count"
+          },
+          "default": 1800,
+          "keywords": [
+            "collate",
+            "search",
+            "scan",
+            "cpu",
+            "limit",
+            "agents"
+          ]
+        }
+      ]
     }
   ]
 }

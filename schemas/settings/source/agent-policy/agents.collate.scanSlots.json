@@ -1,0 +1,4 @@
+{
+  "agent": "userOnly",
+  "why": "Sharing agents' git fetches and capping their searches changes what every agent on this machine sees and how fast it runs: the person's call."
+}
