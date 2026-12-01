@@ -289,9 +289,20 @@ impl Driver {
             if self.stack.hold().is_some() && packet.len() == WG_DATA_MIN_LEN {
                 return;
             }
+            let retry = classify(packet) == DatagramClass::WireGuardInitiation;
+            // Nor does its silence start a handshake: boringtun rekeys when
+            // its last data went unanswered for 15 s (KEEPALIVE +
+            // REKEY_TIMEOUT), and a held peer answers nothing on purpose, so
+            // it would retry every 5 s for 90 s at a suspended phone. The
+            // session still carries what the owner writes; once it is no
+            // longer fresh, or at the release, the handshake goes as usual.
+            let fresh =
+                self.tunn.time_since_last_handshake().is_some_and(|age| age < SESSION_FRESH);
+            if retry && fresh && self.stack.hold().is_some() {
+                return;
+            }
             // A handshake retry keeps the timers running until boringtun
             // gives up; a keepalive alone does not.
-            let retry = classify(packet) == DatagramClass::WireGuardInitiation;
             self.underlay.send(packet);
             if let Some(keepalive) = &mut self.quiet_keepalive {
                 keepalive.sent(Instant::now());

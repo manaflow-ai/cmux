@@ -134,6 +134,10 @@ pub(super) async fn queue(
     // here answers to to who took it over, a peer that is down via the hub (`send_check.rs`).
     let (asked, target) = crate::hub::inbox::readdress(hub, &mut request, target);
     let (target, unchecked) = super::send_check::route(hub, &mut request, target).await?;
+    // One text from a script to the whole fleet is refused before any of it leaves.
+    if !hop_in {
+        super::script_fanout::check(hub, conn, &request, &target)?;
+    }
     // Team-scoped addresses are always hub-routed and are never resolved as
     // local session names. The mesh sender applies the team-messaging gate and address
     // validation before posting them.
