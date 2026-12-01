@@ -6630,8 +6630,6 @@ _FAIL_FAST = ("head fail-fast (head-fail-fast.yml, #54837): cancels the head's o
 GUARD_WORKFLOWS = {
     "cmux-next-guards.yml": {
         "coalesce": "the window gate (base-coalesce.yml): decides whether a push runs the guards, reads no tree",
-        "app-store-shelf-pr": "installs every App Store shelf listing at the head (app-store-shelf-check.sh): "
-                              "a product check whose red reads the packages, judged as any job's",
         "pinned-asset-store": "reads the pinned asset store over the network, not the tree",
         "nightly-guards": "calls ci-guards.yml, whose jobs are classified there (GUARD_JOB_SUFFIXES)",
         "ci-guard-group": "judged step by step against the base by its own rule (GUARD_GROUP_JOB)",
@@ -6652,13 +6650,8 @@ GUARD_WORKFLOWS = {
                                       "request's red is its",
         "tooling-tests-base-red": "decides whether tooling-tests skips while the base is red (base_red_skip.py); "
                                   "it checks nothing itself",
-        # #66021: a base push saves tooling-tests' verdict to the Actions cache for pull requests' decide.
-        "tooling-tests-verdict": "push-only (its `if:`): saves tooling-tests' verdict to the cache "
-                                 "(base_red_skip.py record); it checks nothing itself",
         "tooling-tests-fail-fast": _FAIL_FAST,
-        # egress-new-sites: a pull request into feat-cmux-next adds no outbound site outside the egress gate.
-        "egress-new-sites": "judges the outbound sites the change's own diff adds against the merge commit's first "
-                            "parent (egress_new_sites.py), not a declared tree read",
+        # #66021: a base push saves tooling-tests' verdict to the Actions cache for pull requests' decide.
         "tooling-tests-verdict": "push-only: saves tooling-tests' feat-cmux-next verdict for base_red_skip.py (its "
                                  "`if:`); it checks nothing itself",
         # #59643: on a full-ci or ready-to-land label, decides which tier the base merge reruns (head_tier.py).
