@@ -58,7 +58,7 @@ public struct URLSessionDeviceHubConnector: DeviceHubSocketConnector {
     /// and a frame that came in with the `101` holds it back even while a read is pending. A hub that speaks
     /// first (a tag's own stack, whose User DO is local and warm, sends its first push with the upgrade) left
     /// the pong behind that frame, and every connect timed out after 15 s while the hub had answered the ping
-    /// at once (gcp-default-1121, paged-horizontal-tabs, 2026-11-30). The first frame is kept for the
+    /// at once (a tagged dev build, 2026-11-30). The first frame is kept for the
     /// connection's first receive.
     static func open(_ task: URLSessionWebSocketTask) async throws -> URLSessionSocketConnection {
         task.resume()
