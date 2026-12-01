@@ -73,7 +73,7 @@ pub(crate) fn is_prompt_cache_key(key: &str) -> bool {
 /// (`session_env.rs`). Per-session acpmux values
 /// (`ACPMUX_*`, `CMUX_AGENT_SESSION`) are set again for each agent in
 /// `agent/command.rs`; these have no per-agent value, so they are removed.
-pub(crate) const TURN_SCOPED_ENV: [&str; 13] = [
+pub(crate) const TURN_SCOPED_ENV: [&str; 14] = [
     // `sr claude proxy` sends it as X-Subrouter-Session: one sticky account.
     "SUBROUTER_SESSION_KEY",
     // Its opt-in for acpmux to send that header itself (subrouter_session.rs).
@@ -86,6 +86,8 @@ pub(crate) const TURN_SCOPED_ENV: [&str; 13] = [
     "OPTCHAT_SUBAGENT",
     // A stable Chief session's Chief (session_env.rs): its `cmux chief acp` alone.
     "CMUX_CHIEF_PARTICIPANT",
+    // A Cloud chat's hosted MCP pick (session_env.rs, hosted_mcp_select.rs): that chat's alone.
+    "CMUX_HOSTED_MCP_SERVERS",
     // A coding agent's mark for the commands its tools run.
     "AI_AGENT",
     // A terminal agent's answer to cmux's tools (the `claude` shim): a daemon its shell started
@@ -168,17 +170,6 @@ pub fn scrub_nested_claude_env_tokio_for(cmd: &mut tokio::process::Command, fami
     }
 }
 
-#[cfg(test)]
-mod tests {
-    /// A tool call's wait cap is that call's alone: neither the daemon a capped call starts nor
-    /// an agent or background task it runs keeps it (`TURN_SCOPED_ENV`), so a background
-    /// `cmux-gh wait --timeout 2400` waits its 2400 s and not the starter's 150.
-    #[test]
-    fn a_tool_calls_wait_cap_is_caller_scoped() {
-        for key in ["GLAEDA_WAIT_CACHE_WARM_S", "TASK_WAIT_MAX_S", "TASK_WAIT_DEADLINE"] {
-            assert!(super::is_caller_scoped_key(key), "{key} is one call's");
-        }
-        // The switch a person sets on purpose (GLAEDA_WAIT_CACHE_WARM=0) is not a call's cap.
-        assert!(!super::is_caller_scoped_key("GLAEDA_WAIT_CACHE_WARM"));
-    }
-}
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "nested_env_tests.rs"]
+mod tests;

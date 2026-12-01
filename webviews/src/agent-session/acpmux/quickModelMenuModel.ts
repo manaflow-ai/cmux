@@ -1,8 +1,10 @@
+import { lastHarnessOf } from "./lastPick";
 import { type SessionAuth } from "./sessionAuth";
 import type { HarnessUpdates } from "./harnessUpdateList";
 import { useEffect, useRef, useState } from "react";
 import { agentBrand, hasAgentMark } from "../shared/AgentMark";
 import { AGENT_BRANDS } from "../shared/agentBrands.generated";
+import { agentKey } from "../shared/agentKey";
 import type { ChatAccountList, ChatAccounts } from "./chatAccounts";
 import { type Choice } from "./composerPickerModel";
 import { type ReasoningSliderStyle, type HarnessPlacement } from "./composerSettings";
@@ -37,7 +39,7 @@ export type QuickMenu = {
   /// The chat's accounts (acpmux routes); absent for a chat with no session yet or off this Mac.
   account?: { sessionId: string; accounts: ChatAccounts };
   /// How the chat's agent signs in, as acpmux reports it (the session's `authSource`, as `/status`
-  /// shows it): "SR2 token (sr2 claude)", "Claude subscription (keychain)". The Account row and card
+  /// shows it): "SR2 account pool (sr2 claude)", "Claude subscription (keychain)". The Account row and card
   /// name it while no account route is bound, in place of a "CLI login" the harness may not have
   /// (cmux#63167: a chat on SR2 showed "CLI login · Claude Code"). Absent when acpmux reports none.
   signIn?: string;
@@ -188,6 +190,9 @@ export type QuickFamily = {
   logInLabel?: string;
   /// Sets up a harness this machine does not have (its Install… row).
   setUp?(): void;
+  /// True when the harness is not installed on this machine (hidden from "Other accounts" when
+  /// another installed route already serves the tab).
+  notInstalled?: boolean;
   /// The Claude Connect row that leads the tab (ClaudeConnectRow.tsx), while no Claude connection
   /// serves Cloud.
   connect?: ClaudeConnectRowProps;
@@ -216,21 +221,26 @@ export const groupKey = (family: Pick<QuickFamily, "id" | "group" | "starred" | 
   if (family.starred) return family.id;
   if (family.group) return family.group;
   const brand = agentBrand(family.mark ?? family.id);
-  return (brand && TAB_OF_BRAND[brand]) ?? brand ?? family.id;
+  return tabOfAgent(family.id) ?? brand ?? family.id;
 };
 
-/// Brands whose harnesses run another brand's models as a route of that brand's tab: Antigravity is
+/// Harnesses that run another brand's models as a route of that brand's tab: Antigravity is
 /// Google's agent for Gemini models, so it is a route of the Gemini tab beside Gemini CLI, never a
-/// second tab (Lucas 2026-11-25: "we should probably just have the gemini symbol").
-const TAB_OF_BRAND: Readonly<Record<string, string>> = { antigravity: "gemini" };
+/// second tab (Lucas 2026-11-25: "we should probably just have the gemini symbol"). Keyed by the
+/// harness's agent (`agy`, `antigravity`, `antigravity-acp`), not its mark: both draw Gemini's.
+const TAB_OF_AGENT: Readonly<Record<string, string>> = { antigravity: "gemini", agy: "gemini" };
 
-/// The brand whose tab a harness of `mark` is a route of, when that is another brand's
+const tabOfAgent = (id: string | undefined) => {
+  const agent = agentKey(id);
+  return agent && Object.hasOwn(TAB_OF_AGENT, agent) ? TAB_OF_AGENT[agent] : undefined;
+};
+
+/// The brand whose tab the harness `id` is a route of, when that is another product's
 /// (Antigravity: Gemini). Its menu then lists only that brand's models there: agy also serves
 /// Claude Opus and Sonnet and GPT-OSS, which are no Gemini models (Lucas 2026-11-25: "no bleeding
 /// through other harnesses").
-export function hostTabBrand(mark: string | undefined): string | undefined {
-  const brand = mark ? agentBrand(mark) : undefined;
-  return brand ? TAB_OF_BRAND[brand] : undefined;
+export function hostTabBrand(id: string | undefined): string | undefined {
+  return tabOfAgent(id);
 }
 
 /// One tab of the symbols row: a model family and its routes (transports, logins, launch setups),
@@ -266,25 +276,84 @@ export function familyTabs(list: readonly QuickFamily[]): QuickTab[] {
       tab.name = AGENT_BRANDS[tab.key as keyof typeof AGENT_BRANDS].name;
       tab.mark = tab.key;
     }
+    // The Gemini tab shows as Antigravity, Google's current name for its agent (Lawrence
+    // 2026-11-27: "let's call it antigravity"), under the Gemini mark (cmux#57125: "use the gemini
+    // logo everywhere instead of the antigravity logo").
+    if (tab.key === GEMINI_TAB) {
+      tab.name = "Antigravity";
+      tab.mark = GEMINI_TAB;
+    }
   }
-  return [...tabs.values()];
+  return geminiUnderCodex([...tabs.values()]);
+}
+
+const GEMINI_TAB = "gemini";
+/// Codex's tab: its harnesses draw the OpenAI mark.
+const CODEX_TAB = "openai";
+
+/// The default rail puts Gemini (Antigravity) directly under Codex, above GitHub Copilot, OpenCode
+/// and the rest, whatever order the catalog and this machine's installs gave (cmux#57125: "lets
+/// move gemini above github copilot and on top of opencode as well.. under codex"). A person's own
+/// drag order (modelPickerOrder.ts) still wins over this.
+function geminiUnderCodex(tabs: QuickTab[]): QuickTab[] {
+  const gemini = tabs.findIndex((tab) => tab.key === GEMINI_TAB);
+  if (gemini < 0 || !tabs.some((tab) => tab.key === CODEX_TAB)) return tabs;
+  const [tab] = tabs.splice(gemini, 1);
+  tabs.splice(tabs.findIndex((other) => other.key === CODEX_TAB) + 1, 0, tab!);
+  return tabs;
 }
 
 /// The route a family's tab opens on: the chat's own when it runs this family and can start, else
-/// the first that lists models and can start (Antigravity in the Gemini tab while Gemini CLI fails
-/// its probe, not signed in), else the chat's own, else the first.
+/// the one picked last in it that lists models and can start (lastPick.ts), else the first that does
+/// (Antigravity in the Gemini tab while Gemini CLI fails its probe, not signed in), else the route the tab is named for while the chat's own is missing here
+/// (Antigravity in the Antigravity tab when neither it nor Gemini CLI is installed), else the chat's own,
+/// else the first.
 export function leadRoute(tab: QuickTab, running: string | undefined): QuickFamily {
   const listsModels = (route: QuickFamily) =>
     !route.launch &&
     !route.note &&
     !route.unavailable &&
     [...route.models, ...route.more].some((model) => !model.disabled);
+  // A tab that lists nothing says "<tab name> not installed" over its shown route's Install…, so that
+  // route is the one the tab names: the Antigravity tab installed Gemini CLI, its first route (Leo
+  // 2026-11-30: "it says gemini cli instead of antigravity cli").
+  const runningRoute = tab.routes.find((route) => route.id === running);
+  const named =
+    !runningRoute || runningRoute.notInstalled
+      ? tab.routes.find((route) => !route.launch && route.name === tab.name)
+      : undefined;
+  // Coming back to a family opens on the route last picked in it (after a turn on OpenCode, the
+  // Claude Code route the person ran before, not the tab's first), while that route still lists models.
+  const recent = lastHarnessOf(tab.routes.filter(listsModels).map((route) => route.id));
   return (
-    tab.routes.find((route) => route.id === running && !route.unavailable) ??
+    tab.routes.find((route) => route.id === running && !route.unavailable && !route.notInstalled) ??
+    (recent !== undefined ? tab.routes.find((route) => route.id === recent) : undefined) ??
     tab.routes.find(listsModels) ??
-    tab.routes.find((route) => route.id === running) ??
+    named ??
+    runningRoute ??
     tab.routes.find((route) => !route.launch && !route.note) ??
     tab.routes[0]!
+  );
+}
+
+/// Sibling routes of `tab` that can be switched to beside `ownerId`: excludes uninstalled,
+/// unavailable, and signed-out sibling routes, and legacy Gemini CLI (`gemini`) when Antigravity
+/// is available in the same tab.
+export function otherTabRoutes(tab: QuickTab | undefined, ownerId: string | undefined): QuickFamily[] {
+  if (!tab || tab.routes.length <= 1) return [];
+  const hasWorkingAntigravity =
+    tab.key === GEMINI_TAB &&
+    tab.routes.some(
+      (route) => route.id !== "gemini" && !route.unavailable && !route.notInstalled && !route.setUp && !route.logIn,
+    );
+  return tab.routes.filter(
+    (route) =>
+      route.id !== ownerId &&
+      !route.notInstalled &&
+      !route.setUp &&
+      !route.unavailable &&
+      !route.logIn &&
+      !(hasWorkingAntigravity && route.id === "gemini"),
   );
 }
 
@@ -313,6 +382,17 @@ export type QuickFamilies = {
   /// lists them). Absent: no stars on the rows.
   stars?: { has(model: QuickModel): boolean; toggle(model: QuickModel): void };
 };
+
+/// Every model name the models column can show (each tab's models and its Legacy ones), a tag ("New")
+/// with its name, once each and sorted: the menu's default width fits the widest. Sorted, so a star on
+/// or off (a name in or out of Starred, the rail's first tab) never measures the menu again (Lucas
+/// 2026-11-28: an unstar changed the menu's size).
+export function menuSizeNames(list: readonly QuickFamily[]): string[] {
+  const names = list.flatMap((family) =>
+    [...family.models, ...family.more].map((model) => (model.tag ? `${model.name}  ${model.tag}` : model.name)),
+  );
+  return [...new Set(names)].sort();
+}
 
 /// The tab a held pick of another harness opens the menu on, when the rail lists it.
 export function heldTab(families: QuickFamilies | undefined): string | undefined {

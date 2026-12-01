@@ -183,6 +183,7 @@ the user from VNC_USERNAME and the password from VNC_PASSWORD_FILE (a 0600 file 
 Mac) and never from argv. Without them it is skipped and the table says so.
 """
 import argparse
+import bisect
 import contextlib
 import errno
 import ipaddress
@@ -212,6 +213,17 @@ MONO = time.CLOCK_MONOTONIC  # the clock cmux-rd's now_ns() reads (clock.rs)
 KEYSYM_A = 0x61
 CELLS = 20
 GUARD = (True, False, True, False)
+
+
+def _readable(fds, timeout=None):
+    """The FDS (fds or objects with fileno()) ready to read within TIMEOUT seconds (None: no limit), as
+    select.select's first list. Through poll(): select.select() refuses an fd at or above FD_SETSIZE (1024)."""
+    import select
+    poller = select.poll()
+    for f in fds:
+        poller.register(f, select.POLLIN)
+    got = {fd for fd, _ in poller.poll(None if timeout is None else min(max(0.0, timeout) * 1000, 2**31 - 1))}
+    return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
 
 
 def marker_click_at(line):
@@ -249,6 +261,24 @@ def marker_refresh(line):
             except ValueError:
                 pass
     return out
+
+
+COMMIT_JOIN_US = 100_000  # a press's commit is the first one within 100 ms of its inject (rd.sh's)
+
+
+def marker_commits(log):
+    """The commit times (µs, CLOCK_MONOTONIC: the protocol clock) the marker app logged with
+    --verbose (`commit COUNTER T_US`), in order; [] without the log or the lines."""
+    out = []
+    try:
+        with open(log, errors="replace") as lf:
+            for line in lf:
+                parts = line.split()
+                if len(parts) == 3 and parts[0] == "commit" and parts[2].isdigit():
+                    out.append(int(parts[2]))
+    except OSError:
+        return []
+    return sorted(out)
 
 
 def wait_marker(proc, log, seconds=10.0, step=0.05):
@@ -396,18 +426,23 @@ LEDGER_SCHEMA = "cmux.rd-stage-ledger/1"
 # (row, budget p50 ms, from -> to, the breakdown keys summed for it today or None)
 BUDGET_ROWS = (
     ("Input", 3, "viewer key down -> host inject", ("up", "inject")),
-    ("Screen", 12, "inject -> ScreenCaptureKit display time", ("draw",)),
+    ("Screen", 22, "inject -> ScreenCaptureKit display time", ("draw",)),
+    # Screen's parts (budget None: inside Screen's), from the marker app's `commit N T_US` line
+    # (--verbose): its own draw, and the window server's wait for the vsync it composites at.
+    (" Draw", None, "inject -> marker app committed its draw", ("commit",)),
+    (" Composite", None, "draw committed -> display time (the vsync it was composited for)",
+     ("composite",)),
     # Below zero when the encoder starts before the host's own glass shows the frame: Screen ends
     # at the vsync ScreenCaptureKit composited the frame for, usually still ahead when it arrives.
-    ("Capture", 8, "display time -> encode start", ("sck", "gate")),
+    ("Capture", 1, "display time -> encode start", ("sck", "gate")),
     # Capture's parts, rows of their own (budget None: inside Capture's). Capture is
     # Gate wait + Readback - Frame lead.
     (" Frame lead", None, "frame handed over -> display time (Capture is this much less)", ("lead",)),
     (" Gate wait", None, "frame ready -> capture start (encode start without it)", ("gate_wait",)),
     (" Readback", None, "capture start -> encode start", ("readback",)),
     ("Encode", 8, "encode start -> bitstream", ("encode",)),
-    ("Send", 8, "bitstream -> last datagram on the wire", ("send",)),
-    ("Network", 2, "wire -> last shard received", ("down",)),
+    ("Send", 6, "bitstream -> last datagram on the wire", ("send",)),
+    ("Network", 1, "wire -> last shard received", ("down",)),
     ("Reassembly", 1, "last shard -> frame released", None),
     ("Decode", 5, "released -> decoded", ("decode",)),
     ("Present", 10, "decoded -> on screen", None),
@@ -428,6 +463,9 @@ LEDGER_ROWS = {
 }
 WHY_LEDGER = "needs the per-frame stage ledger (cmux.rd-stage-ledger/1), not in this build"
 WHY_CMUX = {
+    " Draw": "no marker commit line within 100 ms of the inject (the marker app ran without "
+             "--verbose, an older marker binary, or --source synthetic, which has no marker app)",
+    " Composite": "no marker commit line and display time (shown_us) for the same press",
     " Readback": "the host timing log has no capture_start_us (a Linux host with ss-capture's field "
                  "has it; a Mac host captures before the gate, so Capture holds no readback)",
     " Gate wait": "the host timing log has no frame-ready time (arrived_us or damage_us)",
@@ -622,7 +660,7 @@ def cmux_cells(rows, ledgers, presented, synthetic=False, summaries=None, presen
             why = (WHY_SYNTHETIC_PRESENT if synthetic and row == "Present"
                    else WHY_CMUX.get(row, WHY_LEDGER))
             cells[row] = null(why)
-    for row in (" Frame lead", " Gate wait", " Readback"):
+    for row in (" Draw", " Composite", " Frame lead", " Gate wait", " Readback"):
         if "null" in cells[row] and cells[row]["null"].startswith("no samples"):
             cells[row] = null(WHY_CMUX[row])
     return cells
@@ -1189,7 +1227,7 @@ def cmd_clock_serve(args):
     print(json.dumps({"listening": s.getsockname()[1]}), flush=True)
     end = time.time() + args.seconds
     while time.time() < end:
-        r, _, _ = select.select([s, sys.stdin], [], [], 0.5)
+        r, _, _ = (_readable([s, sys.stdin], 0.5), [], [])
         if sys.stdin in r and not os.read(sys.stdin.fileno(), 4096):
             return  # the orchestrator went away
         if s not in r:
@@ -1255,7 +1293,7 @@ def clock_serve_tcp(args):
     end = time.time() + args.seconds
     conns = []
     while time.time() < end:
-        r, _, _ = select.select([s, sys.stdin] + conns, [], [], 0.5)
+        r, _, _ = (_readable([s, sys.stdin] + conns, 0.5), [], [])
         if sys.stdin in r and not os.read(sys.stdin.fileno(), 4096):
             return  # the orchestrator went away
         for c in r:
@@ -1448,6 +1486,89 @@ def rig_paths(root):
     return root, os.path.join(root, "bin"), os.path.join(root, "state")
 
 
+def peer_relay_target(to):
+    """The viewer half's peer-serve URL a relay may forward to: http://IPv4:port on a private address."""
+    m = re.fullmatch(r"http://(\d{1,3}(?:\.\d{1,3}){3}):(\d{1,5})/?", to or "")
+    if not m or not 0 < int(m.group(2)) < 65536:
+        raise ValueError(f"peer_relay: to= is http://IPv4:port, not {to!r}")
+    ip = ipaddress.ip_address(m.group(1))
+    if not (ip.is_private or ip.is_loopback):
+        raise ValueError(f"peer_relay: {ip} is not a LAN address")
+    return f"http://{ip}:{int(m.group(2))}"
+
+
+def start_peer_relay(procs, state, to):
+    """Start `peer-relay` as the rig's child, so its LAN socket carries the launcher app's Local Network
+    grant (the step's own python gets EHOSTUNREACH under macOS Local Network privacy: 2026-11-29, a pair host
+    half "SSVP peer ... [Errno 65] No route to host" while the viewer half served). Reply with its port."""
+    target = peer_relay_target(to)
+    port_file = os.path.join(state, "relay.port")
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(port_file)
+    log = open(os.path.join(state, "relay.log"), "w")
+    procs["peer_relay"] = p = subprocess.Popen(
+        [sys.executable, "-I", os.path.abspath(__file__), "peer-relay", "--to", target, "--port-file", port_file],
+        stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+    log.close()
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        with contextlib.suppress(OSError, ValueError):
+            return {"ok": True, "port": int(open(port_file).read()), "to": target,
+                    "localnet": localnet_probe(target.split("//")[1].split(":")[0])}
+        if p.poll() is not None:
+            break
+        time.sleep(0.05)
+    return {"ok": False, "error": "peer-relay did not start: " + open(os.path.join(state, "relay.log")).read()[-400:]}
+
+
+def cmd_peer_relay(args):
+    """Forward POST /run and /done on 127.0.0.1 to the viewer half's peer-serve (--to), from this process: the
+    rig starts it inside CmuxScreenEvalLauncher.app so the LAN dial has that app's Local Network grant. An
+    upstream connect error answers 502 with its text (PeerRemote retries it; the pair script counts Errno 65)."""
+    import http.server
+    import urllib.error
+    import urllib.request
+    target = peer_relay_target(args.to)
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def reply(self, code, data, ctype="application/json"):
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_POST(self):
+            if self.path not in ("/run", "/done"):
+                self.reply(404, b"{}")
+                return
+            body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            timeout = 40.0
+            with contextlib.suppress(ValueError, TypeError, AttributeError):
+                timeout = float(json.loads(body or b"{}").get("timeout") or 120) + 30
+            headers = {k: self.headers[k] for k in ("X-Eval-Token", "Content-Type") if self.headers.get(k)}
+            req = urllib.request.Request(target + self.path, data=body, method="POST", headers=headers)
+            try:
+                with urllib.request.urlopen(req, timeout=timeout) as resp:
+                    self.reply(resp.status, resp.read(), resp.headers.get("Content-Type") or "application/json")
+            except urllib.error.HTTPError as e:
+                self.reply(e.code, e.read() or b"{}")
+            except OSError as e:
+                self.reply(502, json.dumps({"relay": f"{target}: {e!r}"}).encode())
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
+    tmp = args.port_file + ".tmp"
+    with open(tmp, "w") as f:
+        f.write(str(server.server_address[1]))
+    os.replace(tmp, args.port_file)
+    print(f"peer-relay: 127.0.0.1:{server.server_address[1]} -> {target}", flush=True)
+    server.serve_forever()
+
+
 def cmd_rig(args):
     root, bindir, state = rig_paths(args.root)
     os.makedirs(state, exist_ok=True)
@@ -1501,6 +1622,9 @@ def cmd_rig(args):
                 reply["pid"] = os.getpid()
             elif cmd == "localnet":
                 reply["localnet"] = localnet_probe(req.get("to") if isinstance(req.get("to"), str) else None)
+            elif cmd == "peer_relay":
+                stop("peer_relay")
+                reply = start_peer_relay(procs, state, req.get("to"))
             elif cmd == "marker":
                 stop("marker")
                 flags = [x for x in req.get("flags", []) if x in MARKER_FLAGS]
@@ -1546,6 +1670,9 @@ def cmd_rig(args):
                     stdout=log, stderr=log)
                 log.close()
                 reply["pid"] = procs["clip_echo"].pid
+            elif cmd == "commits":
+                # The marker app's `commit N T_US` lines (--verbose) since its last start.
+                reply["commits"] = marker_commits(os.path.join(state, "marker.log"))
             elif cmd == "timing":
                 lines = []
                 if os.path.exists(timing):
@@ -1578,7 +1705,7 @@ def bridge(conn, p):
     out = p.stdout.fileno()
     sock = conn.fileno()
     while p.poll() is None:
-        r, _, _ = select.select([sock, out], [], [], 0.5)
+        r, _, _ = (_readable([sock, out], 0.5), [], [])
         if sock in r:
             data = os.read(sock, 65536)
             if not data:
@@ -1613,7 +1740,7 @@ def cmd_rig_call(args):
         return
     inp = sys.stdin.fileno()
     while True:
-        r, _, _ = select.select([inp, s], [], [])
+        r, _, _ = (_readable([inp, s]), [], [])
         if inp in r:
             data = os.read(inp, 65536)
             if not data:
@@ -2052,7 +2179,7 @@ def rfb_next(client, wait_s):
     sock = client.t.sock
     pending = getattr(client, "pending", None)
     if not (pending and pending()):
-        r, _, _ = select.select([sock], [], [], max(wait_s, 0))
+        r, _, _ = (_readable([sock], max(wait_s, 0)), [], [])
         if not r:
             return None
     client.t.set_timeout(RFB_MESSAGE_S)
@@ -2201,9 +2328,22 @@ def cmd_rfb_bench(args):
 # --- the orchestrator ---------------------------------------------------------------------
 
 
+# How long `reach` itself may hold a call before it starts. On a driver host that meters its fan-out (the
+# fleet's fan-out guard, on the Mac the nightly's rate leg is driven from), a reach started while another
+# reach of this process is still live (the clock-serve, a serve or bench popen) is a second client of one
+# group: it parks until the host reports room, up to host-budget's cpu_window_max_s (600 s). Every bound
+# below is the Mac's own work, so a reach call's bound adds this wait. On 2026-11-29 the wired pair's rate
+# leg lost every sub-leg (rate, ultra, loss1, input_scroll) to "clock-probe ... timed out after 80.0
+# seconds": the probe parked behind its own clock-serve, while the probe itself stops by 20 s.
+REACH_ADMIT_S = 600
+
+
 class Remote:
     def __init__(self, name, via):
         self.name, self.via = name, via
+        # Only a plain `reach` runs the driver host's fan-out admission; ssh, local and a lane VM's relay
+        # (SpoolRemote, PeerRemote: no metered host in their path) start at once.
+        self.admit_s = REACH_ADMIT_S if via == "reach" else 0
 
     def argv(self, cmd):
         if self.via == "ssh":
@@ -2218,9 +2358,12 @@ class Remote:
         # With no input, stdin is /dev/null: an inherited stdin lets `reach`/`ssh` read (and
         # swallow) the orchestrator's own stdin, or wait on it, and the call stalls to its timeout.
         kw = {"input": stdin} if stdin is not None else {"stdin": subprocess.DEVNULL}
-        p = subprocess.run(self.argv(cmd), capture_output=True, text=True, timeout=timeout, **kw)
+        p = subprocess.run(self.argv(cmd), capture_output=True, text=True, timeout=timeout + self.admit_s, **kw)
         if p.returncode != 0:
-            raise RuntimeError(f"{self.name}: {cmd[:80]}: exit {p.returncode}: {p.stderr.strip()[-400:]}")
+            # The probes (clock-probe, localnet-probe) print their JSON error on stdout, not stderr.
+            out = p.stdout.strip().splitlines()[-1:] if p.stdout else []
+            raise RuntimeError(f"{self.name}: {cmd[:80]}: exit {p.returncode}: {p.stderr.strip()[-400:]}"
+                               + (f" stdout: {out[0][-300:]}" if out else ""))
         return p.stdout
 
     def popen(self, cmd):
@@ -2229,6 +2372,7 @@ class Remote:
         # A reader thread owns stdout. select() on a buffered pipe misses lines that one
         # read already pulled into the buffer (a signaling line then never gets relayed).
         p.lines = queue.Queue()
+        p.admit_s = self.admit_s  # readline's extra wait for the first line only: reach starts it once admitted
 
         def pump():
             for line in p.stdout:
@@ -2245,7 +2389,7 @@ class Remote:
                                      f"cat > {shlex.quote(remote_path)}.tmp && chmod {mode} "
                                      f"{shlex.quote(remote_path)}.tmp && mv {shlex.quote(remote_path)}.tmp "
                                      f"{shlex.quote(remote_path)}"),
-                           input=data, capture_output=True, timeout=300)
+                           input=data, capture_output=True, timeout=300 + self.admit_s)
         if p.returncode != 0:
             raise RuntimeError(f"{self.name}: put {remote_path}: {p.stderr.decode()[-300:]}")
 
@@ -2296,6 +2440,7 @@ class SpoolRemote(Remote):
 
     def __init__(self, name):
         super().__init__(name, "reach")
+        self.admit_s = 0  # a lane VM's broker relay: no fan-out admission on its path
         self.runner = None
         self.lock = threading.Lock()
 
@@ -2461,7 +2606,13 @@ class PeerRemote(SpoolRemote):
                     res = json.loads(resp.read())
                 break
             except urllib.error.HTTPError as e:
-                raise RuntimeError(f"{self.name}: peer refused {cmd[:80]}: HTTP {e.code}") from None
+                if e.code != 502:
+                    raise RuntimeError(f"{self.name}: peer refused {cmd[:80]}: HTTP {e.code}") from None
+                # peer-relay could not reach the viewer half: the connection, like OSError below
+                err = e.read().decode(errors="replace")[-300:]
+                if attempt == 3:
+                    raise RuntimeError(f"{self.name}: peer via {self.url} unreachable: {err}") from None
+                time.sleep(2 * (attempt + 1))
             except OSError as e:  # the connection, not the command: it never ran
                 if attempt == 3:
                     raise RuntimeError(f"{self.name}: peer at {self.url} unreachable: {e!r}") from None
@@ -2589,14 +2740,20 @@ def tailnet(addr):
 
 def readline(proc, deadline):
     """The next stdout line of a Remote.popen process, or None at EOF or the deadline. A spool
-    process's lines arrive by polling through the relay, so its deadline gets the relay's lag."""
+    process's lines arrive by polling through the relay, so its deadline gets the relay's lag. Until
+    its first line, a plain reach process's deadline also gets the driver host's fan-out admission
+    (REACH_ADMIT_S): its command has not started before that; later short polls keep their own bound."""
     left = deadline - time.time() + getattr(proc, "lag_s", 0)
+    if not getattr(proc, "spoke", False):
+        left += getattr(proc, "admit_s", 0)
     if left <= 0:
         return None
     try:
-        return proc.lines.get(timeout=left)
+        line = proc.lines.get(timeout=left)
     except queue.Empty:
         return None
+    proc.spoke = True
+    return line
 
 
 class Orchestrator:
@@ -2769,6 +2926,14 @@ class Orchestrator:
                 print(f"clock probe try {len(errors)} of {self.CLOCK_TRIES} failed: {errors[-1]}", file=sys.stderr, flush=True)
         raise RuntimeError(f"clock probe failed {len(errors)} times: " + " | ".join(errors))
 
+    def viewer_lan_ip(self):
+        """The viewer's LAN address for the probes that dial it directly (clock, localnet). The
+        pair job's --peer-url is the rig's peer_relay on 127.0.0.1 since the relay landed, so its host
+        is this Mac's loopback: a clock probe there found no clock-serve and every run died at its
+        clock (exit 2, 2026-11-30). --peer-lan-ip names the real address."""
+        from urllib.parse import urlsplit
+        return getattr(self.a, "peer_lan_ip", None) or urlsplit(self.viewer.url).hostname
+
     def clock_over_peer(self):
         """Whether the clock rides TCP from the host to the viewer's LAN address: a fleet pair job
         (the host local, the viewer a PeerRemote). That is the path the host's peer-serve calls
@@ -2800,8 +2965,10 @@ class Orchestrator:
         return json.loads(out.strip().splitlines()[-1])
 
     def clock_once_tcp(self):
-        from urllib.parse import urlsplit
-        viewer_ip = urlsplit(self.viewer.url).hostname
+        viewer_ip = self.viewer_lan_ip()
+        if ipaddress.ip_address(viewer_ip).is_loopback:
+            raise RuntimeError(f"the viewer's address {viewer_ip} is a loopback (a relay's --peer-url); "
+                               "pass --peer-lan-ip VIEWER_LAN_IP")
         srv = self.viewer.popen(f"{self.py} {self.me} clock-serve --tcp --bind {viewer_ip} "
                                 f"--port 0 --seconds 180")
         line = readline(srv, time.time() + 45)
@@ -2826,8 +2993,7 @@ class Orchestrator:
         the rig (source=screen) or this step (synthetic); macOS Local Network privacy refuses a
         process with no grant at once (EHOSTUNREACH), and every leg then failed the same way, as "link
         failed: no network path ... sends refused: No route to host (os error 65)" (2026-11-27)."""
-        from urllib.parse import urlsplit
-        viewer_ip = urlsplit(self.viewer.url).hostname
+        viewer_ip = self.viewer_lan_ip()
         rec = {}
         try:
             out = self.viewer.run(f"{self.py} {self.me} localnet-probe --to {shlex.quote(self.a.host_ip)}", timeout=30)
@@ -3045,7 +3211,10 @@ class Orchestrator:
         cross-host spans stay right)."""
         frames = {}
         injects = []
+        commits = sorted(x["commit_us"] for x in timing if "commit_us" in x)
         for line in timing:
+            if "commit_us" in line:
+                continue
             if "inject_us" in line:
                 injects.append(line)
             elif "release_us" in line:
@@ -3074,10 +3243,18 @@ class Orchestrator:
             ready = arrived if arrived is not None else f.get("damage_us")
             # ss-capture's Linux field: when the encode thread began the capture (the readback).
             start = f.get("capture_start_us")
+            # The marker's draw for this press: its first commit after the inject (rd.sh's join).
+            k = bisect.bisect_left(commits, inj["inject_us"])
+            commit = (commits[k] if k < len(commits)
+                      and commits[k] - inj["inject_us"] <= COMMIT_JOIN_US else None)
             rows.append({
                 "up": ms(v(inj["recv_us"]) - sent),
                 "inject": ms(inj["inject_us"] - inj["recv_us"]),
                 "draw": ms(shown - inj["inject_us"]) if shown else None,
+                "commit": ms(commit - inj["inject_us"]) if commit is not None else None,
+                # Below zero when the frame shown was composited before the commit (it holds
+                # an earlier draw): counted, not hidden.
+                "composite": ms(shown - commit) if shown and commit is not None else None,
                 "sck": ms(arrived - shown) if shown and arrived else None,
                 "lead": ms(shown - arrived) if shown and arrived else None,
                 "gate": ms(f.get("encode_start_us", f["release_us"]) - arrived) if arrived else None,
@@ -3143,6 +3320,18 @@ class Orchestrator:
         time.sleep(0.5)
         return origin
 
+    def host_commits(self):
+        """The marker app's commit times of the last attempt, as timing lines ({"commit_us"}),
+        or [] (synthetic, or a rig from before the `commits` command)."""
+        if self.synthetic:
+            return []
+        try:
+            reply = self.rig({"cmd": "commits"}, timeout=60)
+        except Exception as e:  # an older rig: no Screen split, the rest of the trial stands
+            print(f"marker commits unavailable: {e}", file=sys.stderr)
+            return []
+        return [{"commit_us": t} for t in reply.get("commits") or []]
+
     def host_timing(self):
         """The host's CMUX_RD_TIMING_LOG lines of the last attempt (then cleared)."""
         if not self.synthetic:
@@ -3182,9 +3371,10 @@ class Orchestrator:
         # The first session after the rig starts can miss every key (the marker window is
         # not key yet), so warm-up attempts are logged but not counted.
         for n in range(1 - self.a.warmup, self.a.trials + 1):
-            origin = self.marker([])
+            # --verbose: the marker logs when it committed each draw, for Screen's split.
+            origin = self.marker(["--verbose"])
             rec = self.cmux_attempt(origin, "key")
-            timing = self.host_timing()
+            timing = self.host_timing() + self.host_commits()
             keep = getattr(self.a, "keep_timing", None)
             if keep:
                 # Every frame line of the attempt as the host logged it (idr_reason,
@@ -3839,7 +4029,7 @@ class Orchestrator:
         if rows:
             summ["cmux_breakdown"] = stage_table(
                 "cmux key-to-frame breakdown (ms, viewer clock; p50 / p95 / mean over samples)", rows,
-                ["up", "inject", "draw", "sck", "gate", "encode", "send", "first_packet", "down",
+                ["up", "inject", "draw", "commit", "composite", "sck", "gate", "encode", "send", "first_packet", "down",
                  "decode", "total"])
         if self.ff_rows:
             summ["cmux_first_frame_breakdown"] = stage_table(
@@ -3914,6 +4104,8 @@ def build_parser():
                    "and only the other end goes over --via")
     r.add_argument("--peer-url", help="--via peer: http://LAN_IP:PORT of the other Mac's peer-serve")
     r.add_argument("--peer-token-file", help="--via peer: the run token (64 hex), 0600")
+    r.add_argument("--peer-lan-ip", help="--via peer: the other Mac's LAN address, when --peer-url is a "
+                   "relay on 127.0.0.1 (the pair job's rig peer_relay); the clock and localnet probes dial it")
     r.add_argument("--root", default="cmux-rd-test", help="relative to the remote home")
     r.add_argument("--python", default="/usr/bin/python3")
     r.add_argument("--bin", help="local cmux-rd (macOS arm64, features bench,link) to install")
@@ -4065,6 +4257,10 @@ def build_parser():
                     default=int(os.environ.get("CMUX_PEER_FIRST_CONTACT_S") or 600),
                     help="exit 3 when no accepted request arrives in this many seconds (0: off)")
     ps.set_defaults(fn=cmd_peer_serve)
+    pr = sub.add_parser("peer-relay", help="the rig's child: forward /run and /done on 127.0.0.1 to peer-serve")
+    pr.add_argument("--to", required=True, help="http://VIEWER_LAN_IP:PORT")
+    pr.add_argument("--port-file", required=True)
+    pr.set_defaults(fn=cmd_peer_relay)
     ln = sub.add_parser("localnet-probe", help="whether this process may send UDP to a LAN address (JSON)")
     ln.add_argument("--to", help="the LAN address (default: the gateway)")
     ln.set_defaults(fn=cmd_localnet_probe)

@@ -161,7 +161,7 @@ if ! git cat-file -e "$sha^{commit}" 2>/dev/null; then
   # must not turn its repository shallow.
   depth=()
   [[ "$(git rev-parse --is-shallow-repository)" == true ]] && depth=(--depth=1)
-  git fetch --quiet ${depth[@]+"${depth[@]}"} "$remote" "$sha" \
+  git fetch --no-recurse-submodules --quiet ${depth[@]+"${depth[@]}"} "$remote" "$sha" \
     || { echo "error: pinned source sha $sha is not available from $remote" >&2; exit 1; }
 fi
 own_change=1
@@ -186,7 +186,7 @@ behind_since() {
   for _ in 1 2 3 4 5 6 7 8; do
     git merge-base --is-ancestor "$sha" HEAD 2>/dev/null && break
     [[ "$(git rev-parse --is-shallow-repository)" == true ]] || return 1
-    git fetch --quiet --deepen=50 "$remote" "$(git rev-parse HEAD)" 2>/dev/null || return 1
+    git fetch --no-recurse-submodules --quiet --deepen=50 "$remote" "$(git rev-parse HEAD)" 2>/dev/null || return 1
   done
   git merge-base --is-ancestor "$sha" HEAD 2>/dev/null || return 1
   # A treeless clone (app-ffi-repin.yml) fetches each commit's tree lazily here, and one stalled fetch fails the
@@ -260,8 +260,10 @@ if [[ "$verify" -eq 1 ]]; then
   work="$(mktemp -d)"
   trap 'rm -rf "$work"' EXIT
   # Every error retries (a runner's TLS read timeout is curl 35, which plain
-  # --retry treats as fatal: cmux-next.yml run 37317248488).
-  get() { curl -fsSL --connect-timeout 15 --max-time 60 --retry 5 --retry-all-errors --retry-delay 3 "$@"; }
+  # --retry treats as fatal: cmux-next.yml run 37317248488). --retry-max-time
+  # with --max-time bounds the whole call (at most 360 s): a Retry-After header
+  # overrides --retry-delay, so the retry count alone bounds nothing.
+  get() { curl -fsSL --connect-timeout 15 --max-time 60 --retry 5 --retry-all-errors --retry-delay 3 --retry-max-time 300 "$@"; }
   # A release download that still fails goes through the release-assets API, which serves the same file another
   # way (2026-11-08: every release download answered 504 for hours while the API served the same bytes). What it
   # gets is checked below like the download.

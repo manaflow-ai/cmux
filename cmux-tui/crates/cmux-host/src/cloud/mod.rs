@@ -87,6 +87,10 @@ pub mod github_minter;
 pub mod github_repos;
 pub mod github_status;
 pub mod handoff;
+pub mod hotplug;
+#[cfg(test)]
+mod hotplug_tests;
+pub mod keep_warm;
 pub mod machine_request;
 pub mod mcp_call;
 #[cfg(all(test, unix))]
@@ -100,6 +104,7 @@ mod poster_http;
 pub mod pressure;
 #[cfg(test)]
 mod pressure_tests;
+pub mod preview;
 #[cfg(target_os = "linux")]
 pub mod role;
 pub mod sender;
@@ -136,3 +141,5 @@ mod trajectory_tests;
 mod github_repos_tests;
 #[cfg(test)]
 mod github_status_tests;
+#[cfg(test)]
+mod preview_tests;
