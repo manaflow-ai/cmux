@@ -66,7 +66,7 @@ fn body_items_are_the_items_body_y_can_place() {
         for offset in 0..60 {
             let mut body_offset = offset;
             let viewport = viewport(
-                Rect { x: 0, y: 0, width: 20, height: 9 },
+                Rect::new(0, 0, 20, 9),
                 first_row + len * stride,
                 0,
                 &mut body_offset,
