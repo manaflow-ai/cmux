@@ -748,6 +748,16 @@ jobs:
       contents: read
       pull-requests: read
 
+  cloud-ops-served-by-platform:
+    name: Cloud ops served by cmux-platform
+    needs: route
+    if: ${{ contains(fromJSON(needs.route.outputs.start || '[]'), 'cloud-ops-served-by-platform.yml') }}
+    uses: ./.github/workflows/cloud-ops-served-by-platform.yml
+    # The cmux-platform app token's secrets; a fork's pull request gets none and is judged on the readers.
+    secrets: inherit
+    permissions:
+      contents: read
+
   swift-linux-packages:
     name: Swift packages on Linux
     # Cheap gate: starts after fast gates and not when they failed (fast-gates-fail-fast never cancels this run).

@@ -548,6 +548,7 @@ jobs:
           filter: blob:none
           sparse-checkout: |
             scripts/cmux-next
+            scripts/ci
           persist-credentials: false
 
       # The lookup and its export list come from the base, as the Mac job's scripts do.
