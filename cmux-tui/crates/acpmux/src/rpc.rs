@@ -289,6 +289,13 @@ impl Message {
         match serde_json::to_writer(&mut out, &self.line()) {
             Ok(()) => {
                 out.buf.push(b'\n');
+                // The buffer grew by doubling, so a big line holds up to twice its length, and the
+                // outbound queue counts its length while it waits for a slow reader: 100 stalled
+                // readers of a big chat held their 1 MB pages in 2 MiB blocks (the bigchat duress
+                // leg's heap profile). Give the slack back before it is queued.
+                if out.buf.capacity() - out.buf.len() > out.buf.len() / 8 {
+                    out.buf.shrink_to_fit();
+                }
                 // serde_json writes UTF-8 only; a failure here would be a serde_json bug.
                 String::from_utf8(out.buf).ok()
             }
@@ -482,6 +489,11 @@ pub mod method {
     /// Client-side only: the reader puts this on the notification stream
     /// when the daemon closes the socket, so stream consumers notice.
     pub const MUX_DISCONNECTED: &str = "_acpmux/disconnected";
+    /// `{sessionId, lastSeq, peer?}`: the chat's journal on its machine now ends at `lastSeq`,
+    /// below records this daemon relayed before (a Cloud machine back from a hard stop lost what
+    /// it had not synced yet, `store/durability.rs`). A client drops its records above `lastSeq`
+    /// and reads the chat from there: the new records reuse those seqs (`peer.rs` `replay_chat`).
+    pub const MUX_REWOUND: &str = "_acpmux/rewound";
     pub const MUX_PRESETS: &str = "_acpmux/presets";
     /// Read or update the effective prompt context for a session.
     pub const MUX_CONTEXT: &str = "_acpmux/context";
@@ -1380,10 +1392,10 @@ pub mod method {
     pub const MUX_PROCESS_UPDATE: &str = "_acpmux/process_update";
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "rpc_bounded_tests.rs"]
 mod bounded_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "rpc_line_tests.rs"]
 mod line_tests;

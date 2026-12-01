@@ -2247,6 +2247,44 @@ class PipelineTest(unittest.TestCase):
         self.assertIn("ci/steps.toml", sparse)
         self.assertIn("scripts/ci/ci_steps.py", sparse)
 
+    def test_every_sparse_table_checkout_loads_the_table(self) -> None:
+        # From #67120 the route job's sparse checkout lacked ci/test-reads.txt (a step's `inputs_from`), so
+        # ci_steps.load raised there and the landing gates routed none: #67655 and #67751 merged past
+        # next-base-red-classifier. Every sparse checkout holding the table must hold every file it reads.
+        steps = [s for s in ci_steps.load().steps.values() if s.inputs_from]
+        self.assertTrue(steps, "no step has an `inputs_from` file: this detector checks nothing")
+        found = 0
+        for wf_path in sorted((ROOT / ".github/workflows").glob("*.yml")):
+            wf = yaml.safe_load(wf_path.read_text()) or {}
+            for job_name, job in (wf.get("jobs") or {}).items():
+                for step in job.get("steps") or []:
+                    sparse = ((step.get("with") or {}).get("sparse-checkout") or "").split()
+                    if "ci/steps.toml" not in sparse:
+                        continue
+                    found += 1
+                    for table_step in steps:
+                        with self.subTest(workflow=wf_path.name, job=job_name, step=table_step.name):
+                            self.assertIn(table_step.inputs_from, sparse,
+                                          f"{wf_path.name} {job_name}: the sparse checkout holds ci/steps.toml "
+                                          f"but not {table_step.inputs_from}, so ci_steps.load raises there")
+        self.assertGreaterEqual(found, 5)
+
+    def test_an_unreadable_table_runs_the_whole_gate_route(self) -> None:
+        sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+        import pr_router
+
+        callees = {"pr-pipeline.yml": {"table_jobs": ["linux"]}}
+        decided = ("cheap", pr_router.head_tier.LAND_AFFECTED_REASON + ": the full tier runs once an hour")
+        with mock.patch.object(pr_router, "table_error", return_value="step x: `inputs_from` y is not a file"):
+            gates, reason = pr_router.landing_gates(callees["pr-pipeline.yml"], ["scripts/ci/pr_router.py"],
+                                                    table=ROOT / "no-such-table.toml")
+            self.assertIn("does not load", reason)
+            self.assertTrue(pr_router.head_tier.land_affected(decided))
+            table, only = pr_router.nightly_gate_table(callees, ["scripts/ci/pr_router.py"], decided,
+                                                       ["pr-pipeline.yml"], [])
+        self.assertIn("linux", table)
+        self.assertEqual(only, [], "an unreadable table must run the linux job's whole route, not a subset")
+
     def test_the_replaced_workflows_are_gone(self) -> None:
         for name in ("indexnow-tests.yml", "vendored-agent-cursor.yml", "r2-upload-tests.yml",
                      "cmux-skill-contract.yml", "ci-cache-receipts.yml", "automation-bench.yml",
@@ -3703,10 +3741,15 @@ class FailFastTest(unittest.TestCase):
         self.assertTrue(ran, out.getvalue())
 
     def test_the_linux_job_turns_it_on_with_an_off_switch(self) -> None:
-        text = (ROOT / ".github" / "workflows" / "pr-pipeline.yml").read_text(encoding="utf-8")
-        self.assertIn("CI_RUN_FAIL_FAST:", text)
-        self.assertIn("vars.CI_PR_PIPELINE_LINUX_FAIL_FAST", text)
-        self.assertIn("steps.tooling-tests-base-red.outputs.base_red != 'true'", text)
+        # Both linux jobs: the batch copy kept the old base-red off switch after the pr-pipeline one was fixed.
+        for name in ("pr-pipeline.yml", "cmux-next-pr-pipeline-linux-batch.yml"):
+            text = (ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
+            self.assertIn("CI_RUN_FAIL_FAST:", text, name)
+            self.assertIn("vars.CI_PR_PIPELINE_LINUX_FAIL_FAST", text, name)
+            # On a red base it stays on: the run leaves the base's red tooling-tests-N out, so nothing of the base's
+            # is in the run for fail-fast to stop on; only an unreadable route (every step runs) turns it off.
+            self.assertNotIn("steps.tooling-tests-base-red.outputs.base_red != 'true'", text, name)
+            self.assertIn("export CI_RUN_FAIL_FAST=0", text, name)
 
 
 # RFD 0212 (conflict-free by construction). Leo: "we ought to also have better architecture, better tests, etc. things
