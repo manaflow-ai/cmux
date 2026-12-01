@@ -219,9 +219,6 @@ pub(crate) mod remote_guard;
 #[path = "reply_size_tests.rs"]
 mod reply_size_tests;
 #[cfg(test)]
-#[path = "summary_bytes_tests.rs"]
-mod summary_bytes_tests;
-#[cfg(test)]
 mod request_admission_tests;
 mod requests;
 mod review_queue;
@@ -262,6 +259,9 @@ mod stream_cursor_tests;
 #[path = "stream_prev_tests.rs"]
 mod stream_prev_tests;
 mod subsessions;
+#[cfg(test)]
+#[path = "summary_bytes_tests.rs"]
+mod summary_bytes_tests;
 mod surgery;
 /// The stable tailnet node's front on the embedded node (`tailnet.stableNode.enabled`).
 #[cfg(all(unix, feature = "tailnet"))]

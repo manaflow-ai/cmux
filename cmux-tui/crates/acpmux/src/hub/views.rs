@@ -1145,7 +1145,10 @@ impl Hub {
             extras.push((super::additional_dirs::FIELD, dirs));
         }
         // Since when work it started runs on past its own turn (`work_below.rs`).
-        push_unless_empty(&mut extras, ("subagentsWorkingSince", json!(self.work_below_since(session))));
+        push_unless_empty(
+            &mut extras,
+            ("subagentsWorkingSince", json!(self.work_below_since(session))),
+        );
         // How many of the daemon's background tasks it runs (`bg_tasks.rs`,
         // `session-bg-facts-v1`): they stay here when it moves, so rebalance holds it.
         extras.push(("bgTasksRunning", json!(self.bg_running_count(session))));
@@ -1154,7 +1157,10 @@ impl Hub {
         // is one.
         extras.push(("bgWaits", json!(self.bg_waits(session))));
         // Other sessions' messages its Claude Code holds (`native_messaging.rs`): `acpmux pending`.
-        push_unless_empty(&mut extras, ("heldMessages", super::native_messaging::held_messages(session)));
+        push_unless_empty(
+            &mut extras,
+            ("heldMessages", super::native_messaging::held_messages(session)),
+        );
         // Its inbox's held-message deadlines (`inbox.rs`, "Deadlines"): NOW counts a session with
         // a message past its deadline red, from this field in one `ls` call.
         let (overdue, due_at) = super::inbox::deadline_row(session, &m);
@@ -1163,7 +1169,10 @@ impl Hub {
         // How many open sub-sessions below it wait on the person, and since when (`asks_below.rs`).
         let waiting = self.subsessions_waiting(session);
         extras.push(("subsessionsWaiting", json!(waiting.map_or(0, |(count, _)| count))));
-        push_unless_empty(&mut extras, ("subsessionsWaitingSince", json!(waiting.map(|(_, since)| since))));
+        push_unless_empty(
+            &mut extras,
+            ("subsessionsWaitingSince", json!(waiting.map(|(_, since)| since))),
+        );
         // What runs below it now (the sidebar hover card, Leo 2026-11-01: "this hover preview
         // being able to see the # of associated subagents and whatnot"): its running subagents,
         // their first names, and its running background commands (`running_work`).
@@ -1197,7 +1206,10 @@ impl Hub {
             .then_some(super::profile_respawn::PROFILE_CHANGED);
         let quiet_pending =
             session.respawn_when_quiet.load(Ordering::SeqCst).then_some("restart when quiet");
-        push_unless_empty(&mut extras, ("respawnPending", json!(profile_pending.or(quiet_pending))));
+        push_unless_empty(
+            &mut extras,
+            ("respawnPending", json!(profile_pending.or(quiet_pending))),
+        );
         // The usage rules it breaks (`usage_warnings.rs`), read from `usageStats` in `render_row`.
         let limits = *self.usage_limits.lock().unwrap_or_else(|e| e.into_inner());
         RowInputs { summary, extras, notice, with_tools, limits }
