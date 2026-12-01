@@ -116,9 +116,9 @@ import Testing
         let sizing = TerminalGridSizing(cellHeight: 16)
         func place(_ cursor: Int?) -> Placement { sizing.keyboardPlacement(gridRows: 37, visibleHeight: 20.5 * 16, cursorRow: cursor) }
         // Claude Code's input on the last row, the grid already at the stack:
-        // the body cannot move, so the header covers the cut row's half.
-        #expect(place(36) == Placement(lift: 0, headerRows: 3, headerCover: 8))
-        #expect(place(nil) == Placement(lift: 0, headerRows: 3, headerCover: 8))
+        // the grid moves up off the stack by the cut row's half (the leftover
+        // lands above the stack); nothing is painted under the header.
+        #expect(place(36) == Placement(lift: -8, headerRows: 3))
         // Room under the cursor: the body moves down half a row.
         #expect(place(20) == Placement(lift: 8, headerRows: 3))
         // The cursor a row below the header: the body moves up half a row instead.
@@ -130,8 +130,34 @@ import Testing
             let placement = place(cursor)
             guard placement.headerRows > 0 else { continue }
             let into = (16.5 * 16 - placement.lift).truncatingRemainder(dividingBy: 16)
-            #expect(into < 0.01 || abs(16 - into - placement.headerCover) < 0.01)
+            #expect(into < 0.01 || 16 - into < 0.01, "cursor \(String(describing: cursor)): body \(into) pt into a row")
         }
+    }
+
+    /// Review of #70282 (fix 1): under a row clipped, the body's next row edge
+    /// down is the whole clipped part. The grid's own top shows, no header,
+    /// while the cursor's row stays above the stack (it pinned a header and a
+    /// blank band over a half row before).
+    @Test func underARowClippedShowsTheGridsOwnTop() {
+        typealias Placement = TerminalGridSizing.KeyboardPlacement
+        let sizing = TerminalGridSizing(cellHeight: 16)
+        func place(_ cursor: Int?) -> Placement { sizing.keyboardPlacement(gridRows: 37, visibleHeight: 36.5 * 16, cursorRow: cursor) }
+        #expect(place(10) == Placement(lift: 8, headerRows: 0))
+        #expect(place(35) == Placement(lift: 8, headerRows: 0))
+        // The cursor on the last row would go under the stack: the header
+        // stays and the grid moves up to the row edge instead.
+        #expect(place(36) == Placement(lift: -8, headerRows: 3))
+    }
+
+    /// Review of #70282 (fix 3): an unknown cursor still moves the body to a
+    /// row edge (it kept the cut row and painted over it before).
+    @Test func anUnknownCursorStillMovesTheBodyToARowEdge() {
+        typealias Placement = TerminalGridSizing.KeyboardPlacement
+        let sizing = TerminalGridSizing(cellHeight: 16)
+        #expect(sizing.keyboardPlacement(gridRows: 37, visibleHeight: 20.5 * 16, cursorRow: nil) == Placement(lift: -8, headerRows: 3))
+        // Lifted (a shorter grid's blank rows) with the cursor unknown: still up to the edge.
+        let lifted = sizing.aligned(Placement(lift: 44, headerRows: 3), clipped: 264, visibleHeight: 20.5 * 16, cursorRow: nil)
+        #expect(lifted == Placement(lift: 40, headerRows: 3))
     }
 
     @Test func aShorterHostGridKeepsItsPlaceWhenTheKeyboardClipsTheArea() {

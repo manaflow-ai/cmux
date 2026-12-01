@@ -44,19 +44,17 @@ public struct TerminalGridSizing: Equatable, Sendable {
 
     /// Where a full-screen app's grid sits while the keyboard clips it.
     public struct KeyboardPlacement: Equatable, Sendable {
-        /// How far the grid moves down (points, whole rows or the whole clipped part).
+        /// How far the grid moves down (points, whole rows or the whole clipped
+        /// part). Negative: the grid moves up off the stack by under a row, so
+        /// the body meets the header on a row edge and the leftover lands above
+        /// the stack, not as a cut row under the header.
         public var lift: CGFloat
         /// The grid's first rows pinned at the top of the area (0: none).
         public var headerRows: Int
-        /// Points under the header rows that the header also covers: the part
-        /// of a body row cut by the header's edge when the body cannot move to
-        /// a row boundary (Leo, 2026-11-29: "the thing clashes"). 0: none.
-        public var headerCover: CGFloat
 
-        public init(lift: CGFloat, headerRows: Int, headerCover: CGFloat = 0) {
+        public init(lift: CGFloat, headerRows: Int) {
             self.lift = lift
             self.headerRows = headerRows
-            self.headerCover = headerCover
         }
     }
 
@@ -94,10 +92,19 @@ public struct TerminalGridSizing: Equatable, Sendable {
     /// The body's rows meet the header's bottom edge (Leo, 2026-11-29: "the
     /// thing clashes"). The area is rarely a whole number of rows, so a
     /// whole-row lift left the clipped part's fraction as a body row half cut
-    /// under the header. The body moves up to the next row edge while the
-    /// cursor's row stays under the header, else down while it stays above the
-    /// stack; when neither fits (Claude Code's input on the last row, the grid
-    /// already at the stack) the header covers the cut row's visible part.
+    /// under the header. Nothing is painted over it (no blank band under the
+    /// header): the rows move to a row edge.
+    /// 1. Under a row still clipped: the grid's own top, no header, when the
+    ///    cursor's row stays above the stack.
+    /// 2. The body up to the next row edge (lift stays >= 0) while the
+    ///    cursor's row stays under the header (an unknown cursor: up, as
+    ///    `keyboardLift` keeps the bottom for it).
+    /// 3. The body down to the next row edge while the cursor's row stays
+    ///    under the header and above the stack.
+    /// 4. Else (Claude Code's input on the last row, the grid already at the
+    ///    stack) the grid moves up off the stack by the cut row's visible
+    ///    part: the leftover under a row lands above the stack, as a shell's
+    ///    does above the composer.
     func aligned(_ placement: KeyboardPlacement, clipped: CGFloat, visibleHeight: CGFloat,
                  cursorRow: Int?) -> KeyboardPlacement {
         let header = CGFloat(placement.headerRows) * cellHeight
@@ -106,15 +113,19 @@ public struct TerminalGridSizing: Equatable, Sendable {
         guard placement.headerRows > 0, into > 0.5, cellHeight - into > 0.5 else { return placement }
         let shown = cellHeight - into
         func cursorTop(_ lift: CGFloat) -> CGFloat? { cursorRow.map { CGFloat($0) * cellHeight - clipped + lift } }
-        let up = placement.lift - shown
-        if up >= 0, cursorTop(up).map({ $0 >= header - 0.01 }) ?? false {
-            return KeyboardPlacement(lift: up, headerRows: placement.headerRows)
-        }
+        func underHeader(_ lift: CGFloat) -> Bool { cursorTop(lift).map { $0 >= header - 0.01 } ?? true }
+        func aboveStack(_ top: CGFloat) -> Bool { top + cellHeight <= visibleHeight + 0.01 }
         let down = placement.lift + into
-        if down < clipped - 0.5, let top = cursorTop(down), top >= header - 0.01, top + cellHeight <= visibleHeight + 0.01 {
+        if down >= clipped - 0.5, let top = cursorTop(clipped), top >= 0, aboveStack(top) {
+            return KeyboardPlacement(lift: clipped, headerRows: 0)
+        }
+        let up = placement.lift - shown
+        if up >= 0, underHeader(up) { return KeyboardPlacement(lift: up, headerRows: placement.headerRows) }
+        if down < clipped - 0.5, let top = cursorTop(down), top >= header - 0.01, aboveStack(top) {
             return KeyboardPlacement(lift: down, headerRows: placement.headerRows)
         }
-        return KeyboardPlacement(lift: placement.lift, headerRows: placement.headerRows, headerCover: shown)
+        if underHeader(up) { return KeyboardPlacement(lift: up, headerRows: placement.headerRows) }
+        return placement
     }
 
     /// The rows for the PTY: keyboard-down geometry only.
