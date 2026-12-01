@@ -2,7 +2,7 @@ import { DurableObject } from "cloudflare:workers"
 import { primaryProject, type Caller } from "./auth.ts"
 import type { CachedIce } from "./ice.ts"
 import type { Env } from "./env.ts"
-import { MAILBOX_PENDING_LIMIT, MAILBOX_TTL_MS, MAILBOX_HOLD_BYTES, MAILBOX_HOLD_LIMIT, MAILBOX_PAGE } from "./push.ts";
+import { keepProviderToken, MAILBOX_PENDING_LIMIT, MAILBOX_TTL_MS, MAILBOX_HOLD_BYTES, MAILBOX_HOLD_LIMIT, MAILBOX_PAGE, mayRetireProviderToken, type ProviderTokenEntry } from "./push.ts";
 import { userTeams } from "./stack.ts"
 import { locationHintOf, relayPlacement, relayRoomName } from "./placement.ts"
 import { RegionLearner } from "./region-pick.ts"
@@ -477,6 +477,27 @@ export class TeamHub extends DurableObject<Env> {
       if (entry.usableUntil <= Date.now() || (current && current.issuedAt > entry.issuedAt)) return
       await tx.put("turn-credentials", entry)
       await tx.setAlarm(entry.usableUntil)
+    })
+  }
+
+  // Used only on the reserved APNs token object (index.ts `apnsTokenStore`): one provider token per key for every
+  // isolate (push.ts `providerToken`), so APNs never sees the key's token change more than once in 20 minutes.
+  async readApnsToken(id: string): Promise<ProviderTokenEntry | undefined> {
+    return this.ctx.storage.get<ProviderTokenEntry>(`apns-token:${id}`)
+  }
+
+  async offerApnsToken(id: string, entry: ProviderTokenEntry): Promise<ProviderTokenEntry> {
+    return this.ctx.storage.transaction(async (tx) => {
+      // The Worker's clock when it is ahead: a token is never kept past its age on either clock.
+      const kept = keepProviderToken(await tx.get<ProviderTokenEntry>(`apns-token:${id}`), entry, Math.max(Date.now(), entry.at))
+      if (kept === entry) await tx.put(`apns-token:${id}`, entry)
+      return kept
+    })
+  }
+
+  async retireApnsToken(id: string, token: string, now: number): Promise<void> {
+    await this.ctx.storage.transaction(async (tx) => {
+      if (mayRetireProviderToken(await tx.get<ProviderTokenEntry>(`apns-token:${id}`), token, Math.max(Date.now(), now))) await tx.delete(`apns-token:${id}`)
     })
   }
 

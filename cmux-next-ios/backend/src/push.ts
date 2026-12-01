@@ -30,9 +30,9 @@ export const apnsConfig = (env: Env): ApnsConfig | null =>
 export const signingConfig = (config: ApnsConfig, environment: PushRegistration["environment"]): ApnsConfig =>
   environment !== "production" && config.sandbox ? { keyP8: config.sandbox.keyP8, keyId: config.sandbox.keyId, teamId: config.teamId } : config
 
-const tokensByEnvironment = async (config: ApnsConfig, targets: ReadonlyArray<PushRegistration>, now: number) => {
+const tokensByEnvironment = async (config: ApnsConfig, targets: ReadonlyArray<PushRegistration>, now: number, shared?: ProviderTokenStore) => {
   const tokens = new Map<PushRegistration["environment"], string>()
-  for (const t of targets) if (!tokens.has(t.environment)) tokens.set(t.environment, await providerToken(signingConfig(config, t.environment), now))
+  for (const t of targets) if (!tokens.has(t.environment)) tokens.set(t.environment, await providerToken(signingConfig(config, t.environment), now, shared))
   return tokens
 }
 
@@ -80,9 +80,10 @@ export const sendCloudAttention = async (
   event: CloudAttentionPush,
   now: number,
   fetcher: typeof fetch = fetch,
+  shared?: ProviderTokenStore,
 ): Promise<ReadonlyArray<CloudAttentionSendResult>> => {
   if (!CLOUD_ATTENTION_KINDS.includes(event.kind)) throw new Error("invalid Cloud attention kind")
-  const tokens = await tokensByEnvironment(config, targets, now)
+  const tokens = await tokensByEnvironment(config, targets, now, shared)
   const collapseId = await cloudAttentionCollapseId(event)
   const title = event.kind === "question" ? "Cloud chat has a question" : event.kind === "permission" ? "Cloud chat needs permission" : "Cloud chat finished"
   const body = JSON.stringify({
@@ -119,7 +120,8 @@ export const sendCloudAttention = async (
       try {
         const response = await fetcher(request, { signal: controller.signal })
         const reason = response.status === 200 ? undefined : ((await response.json().catch(() => ({}))) as { reason?: string }).reason
-        if (response.status === 403 && (reason === "ExpiredProviderToken" || reason === "InvalidProviderToken")) forgetProviderToken(signingConfig(config, target.environment))
+        if (response.status === 403 && (reason === "ExpiredProviderToken" || reason === "InvalidProviderToken"))
+          await refusedProviderToken(signingConfig(config, target.environment), tokens.get(target.environment)!, now, shared)
         const apnsId = response.headers.get("apns-id") ?? undefined
         return { token: target.token, outcome: classifyApns(response.status, reason), status: response.status, ...(reason ? { reason } : {}), ...(apnsId ? { apns_id: apnsId } : {}) }
       } finally {
@@ -131,22 +133,101 @@ export const sendCloudAttention = async (
   }, (target, by) => ({ token: target.token, outcome: "skipped", status: by.status, ...(by.reason ? { reason: by.reason } : {}) }), "cloud attention")
 }
 
-/** Apple wants one provider token reused for 20 to 60 minutes: one per key per isolate, renewed after 50 or when refused. */
-const cached = new Map<string, { token: string; at: number }>()
-const configId = (c: ApnsConfig) => `${c.teamId}:${c.keyId}:${c.keyP8.length}:${c.keyP8.slice(-16)}`
-/** Forgets CONFIG's token (every token when none is named). */
-export const forgetProviderToken = (config?: ApnsConfig) => {
-  if (config) cached.delete(configId(config))
-  else cached.clear()
+/**
+ * Apple wants one provider token per key reused for 20 to 60 minutes, and answers 429 TooManyProviderTokenUpdates to
+ * a key whose token changes more often. A Worker runs many isolates at once, so a token kept per isolate changed
+ * once per isolate: the token lives in one shared place (`ProviderTokenStore`, a TeamHub Durable Object), each
+ * isolate keeps a copy, and a new one is signed only once the shared one is PROVIDER_TOKEN_REUSE_MS old, or refused
+ * by APNs and at least PROVIDER_TOKEN_MIN_AGE_MS old.
+ */
+export const PROVIDER_TOKEN_REUSE_MS = 50 * 60_000
+export const PROVIDER_TOKEN_MIN_AGE_MS = 20 * 60_000
+
+/** A provider token and when it was signed (ms). */
+export interface ProviderTokenEntry {
+  readonly token: string
+  readonly at: number
 }
 
-export const providerToken = async (config: ApnsConfig, now: number): Promise<string> => {
-  const hit = cached.get(configId(config))
-  if (hit && now - hit.at < 50 * 60_000) return hit.token
+/** The one place every isolate reads a key's token from (`apnsTokenStore` in index.ts: a TeamHub object). */
+export interface ProviderTokenStore {
+  /** The key's token in use, or none. */
+  readonly read: (id: string) => Promise<ProviderTokenEntry | undefined>
+  /** Offers a new token: kept unless another isolate's is newer than the reuse age; answers the one in use. */
+  readonly offer: (id: string, entry: ProviderTokenEntry) => Promise<ProviderTokenEntry>
+  /** APNs refused TOKEN at NOW: forgotten, when it is still the one in use and old enough to be replaced. */
+  readonly retire: (id: string, token: string, now: number) => Promise<void>
+}
+
+/** What a shared store does with an offer: CURRENT stays while younger than the reuse age at NOW. */
+export const keepProviderToken = (current: ProviderTokenEntry | undefined, offered: ProviderTokenEntry, now: number): ProviderTokenEntry =>
+  current && now - current.at < PROVIDER_TOKEN_REUSE_MS ? current : offered
+
+/** Whether a refused CURRENT token may be replaced at NOW: never sooner than PROVIDER_TOKEN_MIN_AGE_MS after it was signed. */
+export const mayRetireProviderToken = (current: ProviderTokenEntry | undefined, token: string, now: number): boolean =>
+  !!current && current.token === token && now - current.at >= PROVIDER_TOKEN_MIN_AGE_MS
+
+const cached = new Map<string, ProviderTokenEntry>()
+const ids = new Map<string, Promise<string>>()
+const configKey = (c: ApnsConfig) => `${c.teamId}:${c.keyId}:${c.keyP8}`
+/** The key's stable id: team, key id and a hash of the key (never the key itself, which a store would hold). */
+export const providerTokenId = (c: ApnsConfig): Promise<string> => {
+  const k = configKey(c)
+  let id = ids.get(k)
+  if (!id) {
+    id = crypto.subtle.digest("SHA-256", new TextEncoder().encode(c.keyP8)).then((d) => {
+      const hex = Array.from(new Uint8Array(d).slice(0, 8), (b) => b.toString(16).padStart(2, "0")).join("")
+      return `${c.teamId}:${c.keyId}:${hex}`
+    })
+    ids.set(k, id)
+  }
+  return id
+}
+
+/** Forgets this isolate's copy of CONFIG's token (every copy when none is named), as a fresh isolate starts. */
+export const forgetProviderToken = (config?: ApnsConfig) => {
+  if (!config) return cached.clear()
+  const id = ids.get(configKey(config))
+  if (id) void id.then((i) => cached.delete(i))
+}
+
+const sign = async (config: ApnsConfig, now: number): Promise<string> => {
   const key = await importPKCS8(config.keyP8.replace(/\\n/g, "\n"), "ES256")
-  const token = await new SignJWT({}).setProtectedHeader({ alg: "ES256", kid: config.keyId }).setIssuer(config.teamId).setIssuedAt(Math.floor(now / 1000)).sign(key)
-  cached.set(configId(config), { token, at: now })
-  return token
+  return new SignJWT({}).setProtectedHeader({ alg: "ES256", kid: config.keyId }).setIssuer(config.teamId).setIssuedAt(Math.floor(now / 1000)).sign(key)
+}
+
+const fresh = (e: ProviderTokenEntry | undefined, now: number): e is ProviderTokenEntry => !!e && now - e.at < PROVIDER_TOKEN_REUSE_MS
+
+/** CONFIG's provider token: this isolate's copy, else the shared one, else a new one offered to the store. */
+export const providerToken = async (config: ApnsConfig, now: number, shared?: ProviderTokenStore): Promise<string> => {
+  const id = await providerTokenId(config)
+  const hit = cached.get(id)
+  if (fresh(hit, now)) return hit.token
+  if (shared) {
+    try {
+      const stored = await shared.read(id)
+      if (fresh(stored, now)) {
+        cached.set(id, stored)
+        return stored.token
+      }
+      const kept = await shared.offer(id, { token: await sign(config, now), at: now })
+      cached.set(id, kept)
+      return kept.token
+    } catch (error) {
+      // The store is unreachable: a token of this isolate's own, as before it existed.
+      console.log(JSON.stringify({ msg: "apns token store failed", error: String(error).slice(0, 120) }))
+    }
+  }
+  const entry = { token: await sign(config, now), at: now }
+  cached.set(id, entry)
+  return entry.token
+}
+
+/** APNs refused TOKEN (ExpiredProviderToken, InvalidProviderToken): this copy goes, the shared one once old enough. */
+const refusedProviderToken = async (config: ApnsConfig, token: string, now: number, shared?: ProviderTokenStore) => {
+  const id = await providerTokenId(config)
+  if (cached.get(id)?.token === token) cached.delete(id)
+  await shared?.retire(id, token, now).catch(() => {})
 }
 
 /** A permission's acpmux option (PROTOCOL.md "Push notifications"). */
@@ -787,10 +868,11 @@ export const sendApns = async (
   targets: ReadonlyArray<PushRegistration>,
   e: NotifyEvent,
   now: number,
-  fetcher: typeof fetch = fetch
+  fetcher: typeof fetch = fetch,
+  shared?: ProviderTokenStore
 ): Promise<Array<ApnsSendResult>> => {
   if (targets.length === 0) return []
-  const tokens = await tokensByEnvironment(config, targets, now)
+  const tokens = await tokensByEnvironment(config, targets, now, shared)
   return sendEachApns(
     targets,
     async (t): Promise<ApnsSendResult> => {
@@ -799,7 +881,8 @@ export const sendApns = async (
         const body = res.status === 200 ? undefined : ((await res.json().catch(() => ({}))) as { reason?: unknown } | null)?.reason
         // A malformed body (`{"reason": true}`, `null`) has no reason.
         const reason = typeof body === "string" ? body : undefined
-        if (res.status === 403 && (reason === "ExpiredProviderToken" || reason === "InvalidProviderToken")) forgetProviderToken(signingConfig(config, t.environment))
+        if (res.status === 403 && (reason === "ExpiredProviderToken" || reason === "InvalidProviderToken"))
+          await refusedProviderToken(signingConfig(config, t.environment), tokens.get(t.environment)!, now, shared)
         return { token: t.token, environment: t.environment, outcome: classifyApns(res.status, reason), status: res.status, ...(reason ? { reason } : {}) }
       } catch (err) {
         return { token: t.token, environment: t.environment, outcome: "failed" as const, status: 0, reason: String(err).slice(0, 120) }

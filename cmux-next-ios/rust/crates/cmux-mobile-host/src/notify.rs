@@ -32,9 +32,18 @@
 //!   coalesced per Chief home;
 //! - no finished turn of a sub-session (`startedBy`, `spawnedBy`, depth > 0)
 //!   or a Chief's child (`mux.parent`): its parent reports; their asks still push;
+//! - no finished turn, error or Chief reply of another machine's chat: acpmux
+//!   relays every peer's rows to this watch (`peer`), and a Mac whose acpmux
+//!   peers with many machines pushed each of their turns (thousands a day,
+//!   hundreds in a busy minute, 2026-11-30); a chat's own machine pushes
+//!   its turns, and a peer's asks still push here;
 //! - at most one finished turn, and one error, per session (or Chief) in
 //!   `TURN_WINDOW`: the first goes at once, the newest of the rest when the
-//!   window ends (`due`), so the last state always arrives.
+//!   window ends (`due`), so the last state always arrives;
+//! - at most `TURN_PUSHES_PER_MINUTE` turn-ending pushes a minute from this
+//!   Mac in all: past it each chat's newest turn waits (`due`) for a free
+//!   slot, oldest first, so many chats finishing at once never flood the
+//!   phone and still each say their last state.
 //!
 //! acpmux's `shown` is not used to skip a turn: the phone attaches without
 //! `visible`, so a link left open after the phone locks reads as shown. The
@@ -76,8 +85,10 @@ pub struct Classifier {
     /// Event ids already reported (bounded), so a re-watch never repeats one.
     seen: HashSet<String>,
     order: VecDeque<String>,
-    /// Per session (or Chief) and finished-or-error: the last push and the newest turn held since.
+    /// Per session (or Chief) and finished-or-error: when its next push may go and the newest turn held.
     turns: HashMap<(String, bool), TurnGate>,
+    /// The turn-ending pushes of the last minute, Mac-wide (`TURN_PUSHES_PER_MINUTE`).
+    budget: TurnBudget,
     /// Each session's last lines (its `preview`), for the push's `tail`.
     previews: HashMap<String, String>,
     /// Where each session's tab is (the daemon's tree, kept by the terminal watcher).
@@ -86,8 +97,40 @@ pub struct Classifier {
 
 #[derive(Debug)]
 struct TurnGate {
-    sent: Instant,
+    /// When its next push may go: its last push's window end, or when it was first held.
+    ready: Instant,
     held: Option<NotifyEvent>,
+}
+
+/// At most this many turn-ending pushes (finished, error, Chief reply) a minute from one Mac.
+pub const TURN_PUSHES_PER_MINUTE: usize = 6;
+const MINUTE: Duration = Duration::from_secs(60);
+
+/// When the turn-ending pushes of the last minute went (`TURN_PUSHES_PER_MINUTE`).
+#[derive(Debug, Default)]
+struct TurnBudget {
+    sent: VecDeque<Instant>,
+}
+
+impl TurnBudget {
+    /// Whether another push may go at `now`.
+    fn free(&mut self, now: Instant) -> bool {
+        while self.sent.front().is_some_and(|at| now.saturating_duration_since(*at) >= MINUTE) {
+            self.sent.pop_front();
+        }
+        self.sent.len() < TURN_PUSHES_PER_MINUTE
+    }
+
+    fn take(&mut self, now: Instant) {
+        self.sent.push_back(now);
+    }
+
+    /// When a slot frees, while every slot is taken.
+    fn free_at(&self) -> Option<Instant> {
+        (self.sent.len() >= TURN_PUSHES_PER_MINUTE)
+            .then(|| self.sent.front().map(|at| *at + MINUTE))
+            .flatten()
+    }
 }
 
 const SEEN_LIMIT: usize = 512;
@@ -317,6 +360,11 @@ impl Classifier {
                     }
                     return None;
                 }
+                // Another machine's chat, relayed by acpmux: that machine pushes its own turns.
+                let peer = |v: &Value| v.get("peer").and_then(Value::as_str).is_some_and(|p| !p.is_empty());
+                if peer(params) || peer(session) {
+                    return None;
+                }
                 let session_id = session.get("sessionId")?.as_str()?;
                 let turn = session.pointer("/lastTurn/turnId").and_then(Value::as_str);
                 let seq = params.get("seq").map(Value::to_string).unwrap_or_default();
@@ -366,18 +414,18 @@ impl Classifier {
         }
     }
 
-    /// The turn-ending `event` of `key` at `now`: pushed when its window is over,
-    /// else held (replacing an older held one) until `due`.
+    /// The turn-ending `event` of `key` at `now`: pushed when its window is over
+    /// and the Mac's minute has a slot, else held (replacing an older held one) until `due`.
     fn gate(&mut self, key: (String, bool), event: NotifyEvent, now: Instant) -> Option<NotifyEvent> {
-        if let Some(gate) = self.turns.get_mut(&key)
-            && now.saturating_duration_since(gate.sent) < TURN_WINDOW
-        {
-            gate.held = Some(event);
+        let ready = self.turns.get(&key).is_none_or(|g| now >= g.ready);
+        if !ready || !self.budget.free(now) {
+            self.turns.entry(key).or_insert(TurnGate { ready: now, held: None }).held = Some(event);
             return None;
         }
-        self.turns.insert(key, TurnGate { sent: now, held: None });
+        self.budget.take(now);
+        self.turns.insert(key, TurnGate { ready: now + TURN_WINDOW, held: None });
         if self.turns.len() > SEEN_LIMIT {
-            self.turns.retain(|_, g| g.held.is_some() || now.saturating_duration_since(g.sent) < TURN_WINDOW);
+            self.turns.retain(|_, g| g.held.is_some() || now < g.ready);
         }
         Some(event)
     }
@@ -400,20 +448,32 @@ impl Classifier {
         }
     }
 
-    /// When the next held turn is due (its window ends).
+    /// When the next held turn is due (its window ends and the minute has a slot).
     pub fn next_due(&self) -> Option<Instant> {
-        self.turns.values().filter(|g| g.held.is_some()).map(|g| g.sent + TURN_WINDOW).min()
+        let ready = self.turns.values().filter(|g| g.held.is_some()).map(|g| g.ready).min()?;
+        Some(self.budget.free_at().map_or(ready, |slot| slot.max(ready)))
     }
 
-    /// Held turns whose window ended by `now`, the newest of each: pushed now,
-    /// which starts a new window.
+    /// Held turns whose window ended by `now`, the newest of each, the longest
+    /// waiting first while the minute has slots: pushed now, which starts a new window.
     pub fn due(&mut self, now: Instant) -> Vec<NotifyEvent> {
+        let mut ready: Vec<_> = self
+            .turns
+            .iter()
+            .filter(|(_, g)| g.held.is_some() && now >= g.ready)
+            .map(|(k, g)| (g.ready, k.clone()))
+            .collect();
+        ready.sort();
         let mut out = Vec::new();
-        for gate in self.turns.values_mut() {
-            if now >= gate.sent + TURN_WINDOW
+        for (_, key) in ready {
+            if !self.budget.free(now) {
+                break;
+            }
+            if let Some(gate) = self.turns.get_mut(&key)
                 && let Some(event) = gate.held.take()
             {
-                gate.sent = now;
+                gate.ready = now + TURN_WINDOW;
+                self.budget.take(now);
                 out.push(event);
             }
         }
@@ -1334,6 +1394,64 @@ mod tests {
             let ask = json!({"method":"_acpmux/permission_pending","params":{"sessionId":"s1","permissionId":id,"request":{}}});
             assert!(c.handle_at(&ask, at(i as u64)).is_some());
         }
+    }
+
+    /// The 2026-11-30 flood: acpmux relays every peer's rows to the watch, so a Mac peered
+    /// with many machines pushed each turn of each chat on every one of them. Another
+    /// machine's turn never pushes here; its asks do.
+    #[test]
+    fn another_machines_turns_never_push_but_its_asks_do() {
+        let mut c = Classifier::default();
+        let t0 = Instant::now();
+        for (i, status) in ["completed", "failed", "completed"].iter().enumerate() {
+            let row = json!({"sessionId":format!("r{i}"),"peer":"peer-1","harness":"claude-code","cwd":"/x/repo",
+                "lastTurn":{"turnId":"a","status":status}});
+            assert!(c.handle_at(&turn_msg(row), t0).is_none(), "the row's peer");
+        }
+        let relayed = json!({"method":"_acpmux/session_changed","params":{"recordKind":"turn_result","seq":1,"peer":"peer-2",
+            "session":{"sessionId":"r9","harness":"claude-code","lastTurn":{"turnId":"a","status":"completed"}}}});
+        assert!(c.handle_at(&relayed, t0).is_none(), "the notice's peer");
+        assert_eq!(c.next_due(), None, "nothing held for later either");
+        let ask = json!({"method":"_acpmux/permission_pending","params":{"sessionId":"r0","permissionId":"q1","request":{}}});
+        assert_eq!(c.handle_at(&ask, t0).unwrap().kind, "permission");
+        // This Mac's own chat still pushes.
+        let own = json!({"sessionId":"mine","harness":"claude-code","cwd":"/x/repo","lastTurn":{"turnId":"a","status":"completed"}});
+        assert_eq!(c.handle_at(&turn_msg(own), t0).unwrap().kind, "completed");
+    }
+
+    /// Many chats finishing at once: at most TURN_PUSHES_PER_MINUTE pushes a minute, and each
+    /// held chat still gets its newest turn out, the longest waiting first.
+    #[test]
+    fn turn_pushes_are_bounded_per_minute_and_every_chat_still_says_its_last_turn() {
+        let mut c = Classifier::default();
+        let t0 = Instant::now();
+        let s = |id: usize, turn: &str| json!({"sessionId":format!("s{id}"),"harness":"claude-code","cwd":"/x/repo","lastTurn":{"turnId":turn,"status":"completed"}});
+        let mut sent = 0;
+        for id in 0..20 {
+            sent += usize::from(
+                c.handle_at(&turn_msg(s(id, "a")), t0 + Duration::from_millis(id as u64 * 100)).is_some(),
+            );
+        }
+        assert_eq!(sent, TURN_PUSHES_PER_MINUTE);
+        // A held chat's newer turn replaces its older one.
+        assert!(c.handle_at(&turn_msg(s(19, "b")), t0 + Duration::from_secs(5)).is_none());
+        // Nothing more until the minute's first slot frees.
+        assert_eq!(c.next_due(), Some(t0 + MINUTE));
+        assert!(c.due(t0 + MINUTE - Duration::from_millis(1)).is_empty());
+        let mut released = Vec::new();
+        let mut now = t0;
+        while let Some(at) = c.next_due() {
+            now = at.max(now);
+            let batch = c.due(now);
+            assert!(batch.len() <= TURN_PUSHES_PER_MINUTE);
+            released.extend(batch.into_iter().map(|e| e.event_id));
+            assert!(released.len() <= 14, "{released:?}");
+        }
+        assert_eq!(released.len(), 14);
+        assert_eq!(released.first().map(String::as_str), Some("t-s6-a"), "the longest waiting first");
+        assert!(released.contains(&"t-s19-b".to_owned()) && !released.contains(&"t-s19-a".to_owned()));
+        // 20 chats' turns took three minutes, never more than six in any minute.
+        assert!(now >= t0 + MINUTE * 2);
     }
 
     fn turn_msg(session: Value) -> Value {
