@@ -92,3 +92,23 @@ test("a decided ask adapted before the chat's harness is known names its mode on
   harness = "claude";
   expect(mode()).toBe("Accept edits");
 });
+
+// Leo, on ask-59ee30a658: "but the app's inrfa sshould be separatee out from its renderers".
+// The daemon says which call an approval reads on; the page no longer joins the two.
+test("an approval reads on its call when the daemon says so, and stays a receipt when it does not", async () => {
+  const request = { toolCall: { toolCallId: "c1", title: "Run make", kind: "execute" }, options: [] };
+  const call = row(1, { kind: "tool", body: { callId: "c1", title: "Run make", kind: "execute", approved: true } });
+  const onCall = row(2, {
+    kind: "ask",
+    body: { ask: "permission", permissionId: "p1", decision: { kind: "allowed" }, onCall: true, request },
+  });
+  const loose = row(3, {
+    kind: "ask",
+    body: { ask: "permission", permissionId: "p2", decision: { kind: "allowed" }, request },
+  });
+  const { snapshot } = await chat([call, onCall, loose]);
+  const rows = new ChatAdapter({ sessionId: "s1" }).adapt(snapshot()).rows;
+  expect(rows.map((drawn) => drawn.kind)).toEqual(["activity", "permissionRecord"]);
+  expect(rows[0]!.items?.[0]?.tool?.approved).toBe(true);
+  expect(rows[1]!.permission?.permissionId).toBe("p2");
+});

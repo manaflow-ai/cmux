@@ -67,6 +67,7 @@ fn a_permission_opens_an_ask_row_its_decision_settles() {
             ("permissionId".to_owned(), "\"p1\"".to_owned()),
             ("turnId".to_owned(), "\"t1\"".to_owned()),
             ("title".to_owned(), "\"Run make\"".to_owned()),
+            ("callId".to_owned(), "\"c1\"".to_owned()),
         ])
     );
     assert_eq!(body_fields(&ops, id), [BodyField::Request]);
@@ -241,4 +242,81 @@ fn a_policys_answer_before_its_request_is_not_counted_and_an_option_past_8_is() 
     assert_eq!(state.counters().cut_fields, 1);
     let ops = run(&mut state, &[mux(2, "permission_decision", &decide("p", "o9"))]);
     assert_eq!(settled(&ops)["decision"], r#"{"kind":"answered","option":"o9"}"#);
+}
+
+fn call(seq: u64, id: &str) -> String {
+    format!(
+        r#"{{"seq":{seq},"at":1000,"dir":"in","kind":"session/update","msg":{{"method":"session/update","params":{{"update":{{"sessionUpdate":"tool_call","toolCallId":"{id}","title":"Run make","kind":"execute","status":"pending"}}}}}}}}"#
+    )
+}
+/// Every tool row op's `approved` field, in order.
+fn approvals(ops: &[Op]) -> Vec<Option<String>> {
+    ops.iter()
+        .filter_map(|op| match &op.change {
+            Change::Row(row) if row.kind == RowKind::Tool => {
+                Some(row.fields.get("approved").cloned())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Leo, on ask-59ee30a658: "but the app's inrfa sshould be separatee out from its renderers".
+/// The page joined an approval to its call (direct.ts `markApproved`); the translator does now.
+#[test]
+fn an_approval_reads_on_the_open_call_it_approved() {
+    for option in ["once", "always"] {
+        let mut state = State::default();
+        let ops = run(
+            &mut state,
+            &[
+                call(1, "c1"),
+                mux(2, "permission_request", &request("p")),
+                mux(3, "permission_decision", &decide("p", option)),
+            ],
+        );
+        // The call's row is written once at its birth and once more, approved.
+        assert_eq!(approvals(&ops), [None, Some("true".to_owned())], "{option}");
+        assert_eq!(settled(&ops)["onCall"], "true", "{option}");
+    }
+    // A switch to full access settles a shown ask the same way.
+    let mut state = State::default();
+    let ops = run(
+        &mut state,
+        &[
+            call(1, "c1"),
+            mux(2, "permission_request", &request("p")),
+            mux(3, "permission_auto", r#"{"permissionId":"p","fullAccess":"bypassPermissions"}"#),
+        ],
+    );
+    assert_eq!(approvals(&ops), [None, Some("true".to_owned())]);
+    assert_eq!(settled(&ops)["onCall"], "true");
+}
+
+#[test]
+fn a_denial_or_a_call_with_no_open_row_keeps_the_receipt() {
+    // Denied: the call is not marked, the ask row is the receipt.
+    let mut state = State::default();
+    let ops = run(
+        &mut state,
+        &[
+            call(1, "c1"),
+            mux(2, "permission_request", &request("p")),
+            mux(3, "permission_decision", &decide("p", "no")),
+        ],
+    );
+    assert_eq!(approvals(&ops), [None]);
+    assert!(!settled(&ops).contains_key("onCall"));
+    // Approved, but this book holds no open row of call c1: nothing to mark, the receipt stays.
+    let mut state = State::default();
+    let ops = run(
+        &mut state,
+        &[
+            call(1, "other"),
+            mux(2, "permission_request", &request("p")),
+            mux(3, "permission_decision", &decide("p", "once")),
+        ],
+    );
+    assert_eq!(approvals(&ops), [None]);
+    assert!(!settled(&ops).contains_key("onCall"));
 }

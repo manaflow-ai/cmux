@@ -136,7 +136,10 @@ export function adaptRow(
         },
       ];
     case "tool": {
-      const item = mergeToolItem(undefined, body, String(body.callId ?? ""), textFromContent(body.content));
+      const merged = mergeToolItem(undefined, body, String(body.callId ?? ""), textFromContent(body.content));
+      // The translator marks the call a person approved (translate/asks.rs `approve_call`).
+      const item =
+        body.approved === true && merged.tool ? { ...merged, tool: { ...merged.tool, approved: true as const } } : merged;
       return [
         {
           ...head,
@@ -192,8 +195,8 @@ function turnSummary(
 
 /// A permission ask's receipt (decision 245): the card's permission read from `request` by v1's
 /// reader, the decision with the option and the mode named, and the receipt's words from i18n. An
-/// approval reads on the call it approved (the tool row's `approved`, on `notYet` until the
-/// translator writes it), never as a receipt line, as v1 draws it.
+/// approval reads on the call it approved (the tool row's `approved`): the translator says so on
+/// the ask row (`onCall`), and only then is there no receipt line, as v1 draws it.
 function permissionRecord(
   head: Pick<AcpmuxRow, "id" | "version" | "at">,
   body: Record<string, any>,
@@ -205,8 +208,7 @@ function permissionRecord(
     context.sessionId,
   );
   if (!decision || !permission) return [];
-  const approved = decision.kind === "allowed" || decision.kind === "allowedAlways" || decision.kind === "fullAccess";
-  if (approved && permission.toolCallId) return [];
+  if (body.onCall === true) return [];
   const action = permission.title?.trim() || translate("permission.required");
   return [
     {

@@ -108,6 +108,13 @@ impl State {
         if let Some(title) = title {
             self.capped(&mut row, "title", title, MAX_TITLE_BYTES);
         }
+        // The call the ask is about: an approval reads on that call's row (`approve_call`).
+        let call = request.tool_call.get("toolCallId").and_then(Value::as_str);
+        if let Some(call) =
+            call.filter(|call| !call.is_empty() && call.len() <= super::MAX_KEY_BYTES)
+        {
+            row.field("callId", call);
+        }
         let listed = request.options.as_array().map_or(0, Vec::len);
         let options: Vec<(u64, u8)> = request
             .options
@@ -208,6 +215,7 @@ impl State {
             .then(|| outcome.get("optionId").and_then(Value::as_str))
             .flatten();
         row.fields.insert("decision".into(), self.decision(chosen, &options));
+        self.approve_call(&mut row, out);
         if let Some(by) = answered_by(&record.answered_by) {
             row.fields.insert("answeredBy".into(), by);
         }
@@ -236,6 +244,7 @@ impl State {
             self.decision(chosen, &options)
         };
         row.fields.insert("decision".into(), decision);
+        self.approve_call(&mut row, out);
         settle(row, out);
     }
 
@@ -277,6 +286,25 @@ impl State {
                 json(Value::Object(answered))
             }
         }
+    }
+
+    /// An approval (allowed, allowed always, or a switch to full access) reads on the call it
+    /// approved: the call's open tool row gets `approved`, and the ask row says `onCall`, so the
+    /// page draws no receipt line for it. A call with no open tool row here keeps the receipt.
+    fn approve_call(&mut self, ask: &mut OwnedRow, out: &mut input::Output<'_>) {
+        let approved = ask.fields.get("decision").is_some_and(|decision| {
+            decision.starts_with(r#"{"kind":"allowed"#)
+                || decision.starts_with(r#"{"kind":"fullAccess""#)
+        });
+        let call = ask.fields.get("callId").and_then(|id| serde_json::from_str::<String>(id).ok());
+        let Some(tool) = call.filter(|_| approved).and_then(|call| self.tools.get_mut(&call))
+        else {
+            return;
+        };
+        if tool.fields.insert("approved".into(), "true".into()).is_none() {
+            out.row(tool);
+        }
+        ask.fields.insert("onCall".into(), "true".into());
     }
 
     fn open_ask(
