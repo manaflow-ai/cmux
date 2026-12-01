@@ -124,7 +124,7 @@ extension AgentTabStore {
                 try await client.start(cwd: fallback, harness: machineHarness, homeConfirmed: home, personKey: personKey, ownerLink: ownerLink, model: machineModel, permissionMode: startPermissionMode(),
                                        startMode: ownerLink != nil && harness == seed?.harness ? seed?.mode : nil,
                                        credentials: credential?.env, launchEndpoint: credential?.endpoint,
-                                       credentialConnection: credential.map { cloudCredentials?.credentialBinding($0) ?? $0.connectionID }, claudeAuth: auth)
+                                       credentialConnection: credential.map { cloudCredentials?.credentialBinding($0) ?? $0.connectionID }, claudeAuth: auth, hostedMcpServers: ownerLink != nil ? seed?.hostedMcpServers : nil)
             })
         } catch { result = .failure(error) }
         let phases = await client.startPhases

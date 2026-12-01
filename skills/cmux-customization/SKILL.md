@@ -53,6 +53,11 @@ person can try on, keep or revert.
 4. A PR that only adds or changes such a pack or default-off setting carries the `yolo-path` label and lands on
    green CI. Only the person's ask flips a default.
 
+A feature Leo asked for by name is not speculative: it ships on by default as a normal feature, never under an
+`experiments.` key or a Labs switch (Leo, 2026-12-01: "this is not an experiment. dont do off by default"). When
+unsure whether he asked for it, it is on. Default-off stays for a taste change nobody asked for and for changing an
+existing default (the cmux-ios skill's default-flip rule).
+
 ## Workflow
 
 1. Inspect the existing file.
