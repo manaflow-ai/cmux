@@ -221,7 +221,7 @@ try {
   });
   const watchers = new Map<string, Set<ServerWebSocket<undefined>>>();
   const attachAnswered: { id: string; at: number }[] = [];
-  const olderReads: { at: number; turns?: number }[] = [];
+  const olderReads: { id: string; at: number; turns?: number }[] = [];
   const answer = (ws: ServerWebSocket<undefined>, method: string, params: Record<string, unknown>): unknown => {
     const id = String(params.sessionId ?? sessions[0]!.sessionId);
     const list = records.get(id) ?? [];
@@ -255,7 +255,7 @@ try {
           return { events: prompts, hasMore: false, lastSeq: lastSeqOf(id) };
         }
         if (params.turns !== undefined) {
-          olderReads.push({ at: performance.now(), turns: Number(params.turns) });
+          olderReads.push({ id, at: performance.now(), turns: Number(params.turns) });
           const window = newestWindow(list, {
             turns: Number(params.turns),
             cursor: params.cursor,
@@ -271,7 +271,7 @@ try {
           };
         }
         if (params.beforeSeq !== undefined) {
-          olderReads.push({ at: performance.now() });
+          olderReads.push({ id, at: performance.now() });
           const { page, hasMore } = newestPage(list, {
             limit: Number(params.limit ?? 400),
             beforeSeq: Number(params.beforeSeq),
@@ -416,6 +416,8 @@ try {
 
   // Scroll the newest page while it streams.
   const shown = pages.at(-1)!;
+  // Older reads are counted for the scrolled chat only; the other readers page in on their own clock.
+  const shownId = manifest.chats[pages.length - 1]!.sessionId;
   await shown.bringToFront();
   await shown.locator(".acpmux-scroll").first().hover();
   await shown.evaluate(() => {
@@ -448,7 +450,7 @@ try {
   row("scroll_fps", [span > 0 ? intervals.length / span : 0], "fps");
   row("scroll_long_frames", [intervals.filter((ms) => ms > 50).length], "count");
   row("scroll_jank_frames", [intervals.filter((ms) => ms > 25).length], "count");
-  const olderDuring = olderReads.slice(olderBefore);
+  const olderDuring = olderReads.slice(olderBefore).filter((read) => read.id === shownId);
   row("scroll_older_reads", [olderDuring.length], "count");
   row("scroll_turn_window_reads", [olderDuring.filter((read) => read.turns !== undefined).length], "count");
   if (olderDuring.length) row("scroll_first_older_read_ms", [olderDuring[0]!.at - scrollBegan], "ms");
