@@ -102,14 +102,5 @@ struct CmuxMobileAppShortcuts: AppShortcutsProvider {
             shortTitle: "Message Chief",
             systemImageName: "text.bubble"
         )
-        AppShortcut(
-            intent: NewAgentChatIntent(),
-            phrases: [
-                "New agent chat in \(.applicationName)",
-                "Start an agent in \(.applicationName)",
-            ],
-            shortTitle: "New Agent Chat",
-            systemImageName: "sparkle"
-        )
     }
 }

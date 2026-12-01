@@ -1,6 +1,7 @@
 import CmuxConversationUI
 import CmuxMobileAuth
 import CmuxMobileDesign
+import CmuxMobileEngine
 import CmuxMobileLive
 import CmuxMobileModel
 import CmuxMobileShell
@@ -56,9 +57,6 @@ struct CmuxMobileApp: App {
         // Settings and account saved under the pre-rename (cnx) names move first.
         LegacyStorage.migrate()
         LaunchMarks.shared.mark("init_legacy_storage")
-        // Agent Chats restores the last page from the phone's read-first store before refreshing.
-        PhoneReadFirst.installAgentChats()
-        LaunchMarks.shared.mark("init_read_first")
         #if !CMUX_MOBILE_PRODUCTION
         // Messages' own + menu and tapback art (ConversationSystemArt). Every shipping
         // build (Production, TestFlight/cmux INTERNAL, AppStore) carries no
@@ -153,19 +151,23 @@ struct CmuxMobileApp: App {
                 TerminalHistoryWindowDemoRoot()
             } else if TerminalResizeDemoRoot.isRequested {
                 TerminalResizeDemoRoot()
-            } else if AgentCLIHybridBenchRoot.isRequested {
-                AgentCLIHybridBenchRoot()
             } else if TerminalDemoRoot.isRequested || DeveloperOptions.launchDemo == "terminal" {
                 TerminalDemoRoot()
             } else if FoldSimulatorFrame<RootView>.isRequested {
                 // A live fold and unfold inside one simulator window (UITests/FoldResizeUITests).
                 FoldSimulatorFrame { RootView(auth: auth, store: .mock()) }
-            } else {
+            } else if ProcessInfo.processInfo.arguments.contains("-cmux-mobile-classic-root") {
+                // UI tests and rigs that drive the Mac screens directly.
                 RootView(auth: auth, store: .mock())
+            } else {
+                CmuxEngineHome { RootView(auth: auth, store: .mock()) }
             }
             #else
-            // Release and Production: no sample data; live data fills it once signed in.
-            RootView(auth: auth, store: AppStore(teams: [], activeTeamID: "", workspaces: [], feed: []))
+            // The engine home is the root; the Mac tab keeps the cmux sign-in, terminal,
+            // browser and screen sharing (Release and Production: no sample data).
+            CmuxEngineHome {
+                RootView(auth: auth, store: AppStore(teams: [], activeTeamID: "", workspaces: [], feed: []))
+            }
             #endif
             }
             #if DEBUG
@@ -187,10 +189,6 @@ struct CmuxMobileApp: App {
                 accountID: auth.isSignedIn ? auth.user?.id : nil
             ))
             #if DEBUG
-            // Rig: `-cmux-mobile-run-intent new-agent-chat` with CMUX_MOBILE_INTENT_MESSAGE runs the
-            // App Shortcut's own perform() at launch, as the system would on a tap (a headless
-            // simulator's Spotlight opens the app without running an app's intents).
-            .task { await NewAgentChatIntent.runFromLaunchArguments() }
             // `-cmux-mobile-kbd-pin-trace` for every root, not only RootView's (TerminalDemoRoot's
             // terminal for the keyboard motion bench); it starts once.
             .task { KeyboardPinTrace.startIfRequested() }
