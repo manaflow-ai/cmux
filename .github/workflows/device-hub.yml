@@ -287,6 +287,25 @@ jobs:
         run: |
           set -o pipefail
           name="TURN_SELF_SECRET_$(printf '%s' "$RELAY_HOST" | tr '[:lower:]' '[:upper:]' | sed 's/[^A-Z0-9]/_/g')"
+          # TURN_SELF_URLS replaces the whole list and cannot be read back: before anything is put, refuse a list that
+          # would drop a relay the hub has a secret for (a TURN_SELF_SECRET_* name no URL host maps to, or a
+          # TURN_SELF_SECRET with no URL left on the default). Names only: wrangler lists no values.
+          if sudo -n test -s /etc/cmux-turn/hub-urls; then
+            npx wrangler secret list --format json --env="$WR_ENV" > "$RUNNER_TEMP/names.json"
+            sudo -n cat /etc/cmux-turn/hub-urls | NEW="$name" NAMES="$RUNNER_TEMP/names.json" node -e '
+              const fs = require("fs");
+              const names = new Set(JSON.parse(fs.readFileSync(process.env.NAMES, "utf8")).map((s) => s.name));
+              names.add(process.env.NEW);
+              const hostName = (u) => { const r = u.replace(/^turns?:/, "").split("?")[0]; const v6 = /^\[([^\]]+)\]/.exec(r);
+                return "TURN_SELF_SECRET_" + (v6 ? v6[1] : r.split(":")[0]).toUpperCase().replace(/[^A-Z0-9]/g, "_"); };
+              const urls = fs.readFileSync(0, "utf8").split(",").map((u) => u.trim()).filter((u) => /^turns?:/.test(u));
+              const covered = new Set(urls.map(hostName));
+              const dropped = [...names].filter((n) => n.startsWith("TURN_SELF_SECRET_") && !covered.has(n));
+              if (names.has("TURN_SELF_SECRET") && !urls.some((u) => !names.has(hostName(u)))) dropped.push("TURN_SELF_SECRET");
+              if (!covered.has(process.env.NEW)) dropped.push(process.env.NEW + " (the relay being put)");
+              if (dropped.length) { console.log("::error::hub-urls has no URL for: " + dropped.join(", ") + "; nothing put."); process.exit(1); }
+              console.log("hub-urls: " + urls.length + " URLs, every relay with a secret kept");'
+          fi
           # Values go file -> stdin only; the log names the secret and a 12-char sha256 prefix.
           echo "$name sha256 $(sudo -n cat /etc/cmux-turn/secret | tr -d '\n' | sha256sum | cut -c1-12)"
           sudo -n cat /etc/cmux-turn/secret | tr -d '\n' | npx wrangler secret put "$name" --env="$WR_ENV"

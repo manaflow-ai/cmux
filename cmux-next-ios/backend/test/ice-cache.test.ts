@@ -117,6 +117,20 @@ it("mints credentials for our own relay without calling Cloudflare", async () =>
   expect(await crypto.subtle.verify("HMAC", key, mac, new TextEncoder().encode(own.username!))).toBe(true)
 })
 
+it("mints one server per relay secret, each relay under its own", async () => {
+  const env = { ...bindings(), TURN_SELF_URLS: "turn:relay.test:3478?transport=udp, turns:relay-b.test:443?transport=tcp, turn:nosecret.test:3478", TURN_SELF_SECRET: "s3cret", TURN_SELF_SECRET_RELAY_B_TEST: "other" } as unknown as Env
+  const fetcher = vi.spyOn(globalThis, "fetch")
+  const answer = await cachedIceServers(env, createExecutionContext())
+  expect(fetcher).not.toHaveBeenCalled()
+  const own = answer.iceServers.filter((s) => s.username?.endsWith(":cmux"))
+  expect(own.map((s) => s.urls)).toEqual([["turn:relay.test:3478?transport=udp", "turn:nosecret.test:3478"], ["turns:relay-b.test:443?transport=tcp"]])
+  for (const [server, secret] of [[own[0]!, "s3cret"], [own[1]!, "other"]] as const) {
+    const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-1" }, false, ["verify"])
+    const mac = Uint8Array.from(atob(server.credential!), (c) => c.charCodeAt(0))
+    expect(await crypto.subtle.verify("HMAC", key, mac, new TextEncoder().encode(server.username!))).toBe(true)
+  }
+})
+
 it("keeps Cloudflare on the cached path when no own-relay URL is accepted", async () => {
   const env = { ...bindings(), TURN_SELF_URLS: "relay.test, https://relay.test", TURN_SELF_SECRET: "s3cret" } as Env
   const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(minted("cloudflare"))
