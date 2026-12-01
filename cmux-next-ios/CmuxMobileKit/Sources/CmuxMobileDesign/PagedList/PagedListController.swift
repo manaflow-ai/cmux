@@ -68,9 +68,14 @@ public final class PagedListProbe {
     /// A page or a live item landed: how far the row the reader was looking at moved on screen (pt),
     /// measured after the layout pass that placed it and the self-sizing that followed.
     public var pageLanded: ((_ shift: CGFloat, _ rows: Int) -> Void)?
+    /// A landing that moved the row being read more than half a point, with what the update did: the
+    /// row it kept, the restores it ran and the passes since (the lab keeps the worst one, so a
+    /// failing stress case names the row and its cause).
+    public var landingDetail: ((_ shift: CGFloat, _ detail: String) -> Void)?
     /// The reader started (true) or stopped (false) moving the list.
     public var scrolling: ((Bool) -> Void)?
-    /// The row being read: the first row under the list's top edge, after the last layout pass.
+    /// The row being read, after the last layout pass: the first row whose top is in view (a row cut
+    /// by the top edge only when no row's top is), the row an update keeps still first.
     public internal(set) var readingID: AnyHashable?
     /// After every layout pass, while set: how far the row being read moved on screen beyond what
     /// the scroll explains (the person's drag or fling, the status bar's scroll to top, or the
@@ -603,7 +608,14 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         // Rows that came or went: put the reader back now, also mid-fling (an `.up` list's older page
         // lands above a reader who is still scrolling into it).
         let used = anchor.flatMap { restore($0) }
+        let landingTrail = probe?.landingDetail == nil ? "" : trail.joined(separator: ",")
         placing = false
+        // The update placed the reader with its own anchor: the place kept from before it is older
+        // (taken a pass earlier, its reading row from the pass before that) and may keep another row,
+        // which then moves the row this restore kept by whatever the update changed between the two
+        // (stress run 46594251393, STRESS-down-fast-huge: a landing moved the reader 203 pt). The
+        // place is taken again from where the update left the reader.
+        if used != nil { kept = nil }
         keepReader()
         if !loaded, direction == .up { scrollToNewest() }
         updating = false
@@ -631,7 +643,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
                 newest.arrived += arrivals
             }
         }
-        if rowsChanged { reportShift(used) }
+        if rowsChanged { reportShift(used, trail: landingTrail) }
         queueReadAhead()
     }
 
@@ -663,7 +675,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         /// The position in `rows` of the row being read when the list was last laid out
         /// (``PagedListController/passReading``), when it is among them: the restore tries it first.
         var reading: Int?
-        var id: CellID? { rows.first?.id }
+        /// The row being read: the one the restore keeps first (the lab's Remove, Move and Grow act on
+        /// it, and `onReading` reports it), not a row cut by the top edge.
+        var id: CellID? { candidates.first.map { rows[$0].id } }
         /// The positions the restore tries, in order.
         var candidates: [Int] { PagedListAnchorPick.candidates(count: rows.count, reading: reading, straddles: straddles) }
     }
@@ -730,9 +744,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         func stable(_ i: Int) -> Bool {
             guard survivors.count > 1 else { return true }
             let j = i + 1 < survivors.count ? i + 1 : i - 1
-            let oldGap = survivors[j].row.index - survivors[i].row.index
-            let newGap = survivors[j].item - survivors[i].item
-            return oldGap.signum() == newGap.signum() && abs(newGap - oldGap) <= max(2, abs(oldGap))
+            return PagedListAnchorPick.keptItsPlace(oldGap: survivors[j].row.index - survivors[i].row.index,
+                                                   newGap: survivors[j].item - survivors[i].item)
         }
         let order = anchor.candidates
         guard let pick = order.lazy.compactMap({ at in survivors.firstIndex { $0.at == at } }).first(where: stable).map({ survivors[$0].row }),
@@ -766,6 +779,10 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
 
     /// Remembers where the reader is now.
     private func takePlace() {
+        // The row being read as the list is now: a place taken at the end of a scroll (its last step
+        // can carry the row the last pass read past the top edge) or inside a pass (before the pass's
+        // own reading) would keep a row the restore no longer reads.
+        takePassReading()
         kept = followsNewest ? nil : captureAnchor()
         if case .row(let id)? = kept?.id {
             probe?.readingID = AnyHashable(id)
@@ -780,7 +797,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     }
 
     /// Reports how far the anchored row moved, after the run loop turn in which its self-sizing settled.
-    private func reportShift(_ row: Anchor.Row?) {
+    private func reportShift(_ row: Anchor.Row?, trail landingTrail: String = "") {
         guard let probe else { return }
         let rows = order.count
         guard let row else {
@@ -796,7 +813,15 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             // per-frame measure (`frameShift`) judges those landings, not this one.
             let scrolling = self.collectionView.isTracking || self.collectionView.isDecelerating
                 || self.spring.isRunning || self.explainedMoves != movesAtLanding
-            let shift = scrolling ? 0 : self.windowY(of: row.id, bottom: row.bottom).map { abs($0 - row.windowY) } ?? 0
+            let now = scrolling ? nil : self.windowY(of: row.id, bottom: row.bottom)
+            let shift = now.map { abs($0 - row.windowY) } ?? 0
+            if shift > 0.5, let detail = probe.landingDetail {
+                // The row the update kept, where it went, the update's own restores and offset moves,
+                // and the passes since (the interval before the last sample, then the one open now).
+                detail(shift, "row=\(row.id) index=\(row.index) moved=\((now ?? row.windowY) - row.windowY) "
+                    + "update=\(landingTrail) prev=\(self.previousInterval) since=\(self.trail.joined(separator: ",")) "
+                    + "reading=\(self.passReading.map { "\($0)" } ?? "nil") rows=\(rows)")
+            }
             probe.pageLanded?(shift, rows)
         }
     }
@@ -1011,7 +1036,11 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         }
         let width = collectionView.bounds.width
         querying += 1
-        let current = referenceRow()
+        // After an update the measure follows the row the next update's restore keeps first, until a
+        // layout pass reads the row being read again: following the first readable row instead, it
+        // judged a second update before the next pass by a row that update's restore did not keep
+        // (review of #71347, M4: a fling carried the row being read past the top edge).
+        let current = source == "update" ? (readingSample() ?? referenceRow()) : referenceRow()
         querying -= 1
         let offsetY = collectionView.contentOffset.y
         defer {
@@ -1024,8 +1053,13 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         }
         guard let last = shiftSample, abs(last.width - width) < 0.5,
               let indexPath = dataSource.indexPath(for: last.id), let now = windowY(of: last.id, bottom: last.bottom) else { return }
+        // A row that left or moved is not a shift of what is read; one that kept its place among its
+        // neighbours is measured, as the restore keeps it (``PagedListAnchorPick/keptItsPlace(oldGap:newGap:)``):
+        // a row that lands right under the row being read changes their gap by one, and skipping that
+        // interval hid a restore that moved the row being read by the new row's height (review of #71347, M1).
         if let next = last.next, let gap = last.gap {
-            guard let nextPath = dataSource.indexPath(for: next), nextPath.item - indexPath.item == gap else { return }
+            guard let nextPath = dataSource.indexPath(for: next),
+                  PagedListAnchorPick.keptItsPlace(oldGap: gap, newGap: nextPath.item - indexPath.item) else { return }
         }
         let shift = (now - last.windowY) + ledger.explained
         report(shift)
@@ -1045,6 +1079,21 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         guard probe?.shiftDetail != nil, trail.count < 24 else { return }
         let nested = kind.hasPrefix("A") ? scrollDepth > 0 : scrollDepth > 1
         trail.append("\(kind)\(nested ? "^" : "")\(String(format: "%+.1f", delta))")
+    }
+
+    /// The row being read as the last pass saw it (``passReading``), while it is in view, as the measure
+    /// follows it: its top, and the next row after it with their distance in rows.
+    private func readingSample() -> (id: CellID, next: CellID?, gap: Int?, bottom: Bool, windowY: CGFloat)? {
+        guard !(direction == .up && followsNewest), let passReading, let indexPath = dataSource.indexPath(for: passReading),
+              let attributes = collectionView.layoutAttributesForItem(at: indexPath),
+              attributes.frame.maxY > readerTop + 0.5, attributes.frame.minY < bottomEdgeY - 0.5 else { return nil }
+        let count = collectionView.numberOfItems(inSection: 0)
+        for item in (indexPath.item + 1) ..< min(count, indexPath.item + 4) {
+            if let id = dataSource.itemIdentifier(for: IndexPath(item: item, section: 0)), case .row = id {
+                return (passReading, id, item - indexPath.item, false, windowY(attributes))
+            }
+        }
+        return (passReading, nil, nil, false, windowY(attributes))
     }
 
     /// The row the measure follows: the one the list keeps still. The one being read (its top), or,
