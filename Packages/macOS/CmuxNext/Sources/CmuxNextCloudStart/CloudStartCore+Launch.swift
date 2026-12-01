@@ -56,6 +56,17 @@ extension CloudStartCore {
         return call("cloud_launch_fallback_op", Request(op: op, code: code, message: message), as: Reply.self)?.op
     }
 
+    /// Runs `attempt(op)`; when `op` is refused as unknown (`CloudAppOpFailure`), retries once with ``fallbackOp(for:code:message:)``.
+    @MainActor
+    public func withFallbackOp<T>(_ op: String, attempt: @MainActor (String) async throws -> T) async throws -> T {
+        do {
+            return try await attempt(op)
+        } catch let failure as CloudAppOpFailure {
+            guard let fallback = fallbackOp(for: op, code: failure.code, message: failure.message) else { throw failure }
+            return try await attempt(fallback)
+        }
+    }
+
     /// The pause before same-key call `attempt` after the approval: 250 ms, 500 ms, then 1 s.
     public func launchBackoff(_ attempt: Int) -> Duration {
         struct Request: Encodable { var attempt: Int }
