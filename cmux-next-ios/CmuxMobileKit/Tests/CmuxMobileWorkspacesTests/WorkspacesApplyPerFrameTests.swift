@@ -546,7 +546,7 @@ import UIKit
 
         /// `base` with the arrival: a new workspace at the top of Recent, or row 190 (below the
         /// screen) into a Needs You section over Recent.
-        func model(from base: WorkspacesListModel) -> WorkspacesListModel {
+        @MainActor func model(from base: WorkspacesListModel) -> WorkspacesListModel {
             var next = base
             switch self {
             case .newWorkspace:
