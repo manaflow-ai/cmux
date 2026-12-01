@@ -198,19 +198,3 @@ async fn the_circuits_listing_beats_the_hubs_legs() {
     assert_eq!(answer["via"], "circuit");
     assert!(after < heartbeat + hub_legs, "{after:?}");
 }
-
-/// The stage's split as the source answers it: the hub's control legs are what the target's
-/// own steps leave of the source's wait.
-#[test]
-fn a_stages_split_names_the_hubs_legs() {
-    let target = json!({"guardMs": 3, "dialMs": 850, "pagesMs": 120, "finishMs": 15,
-                        "targetMs": 990});
-    let steps =
-        super::super::transfer_hub_precopy::stage_steps(&target, Duration::from_millis(1296));
-    assert_eq!(steps["stageMs"], 1296);
-    assert_eq!(steps["controlMs"], 306);
-    assert_eq!(steps["dialMs"], 850);
-    // A target before the split: only the source's own wait.
-    let old = super::super::transfer_hub_precopy::stage_steps(&Value::Null, Duration::ZERO);
-    assert_eq!(old, json!({"stageMs": 0}));
-}

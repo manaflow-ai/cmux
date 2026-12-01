@@ -264,15 +264,6 @@ pub trait PageSource: Send {
 /// How this daemon reaches the source of a hub move, by the source's hub `daemonId`.
 pub trait TransferDial: Send + Sync {
     fn open<'a>(&'a self, daemon: &'a str) -> BoxFuture<'a, Result<Box<dyn PageSource>, String>>;
-
-    /// [`Self::open`], and where the dial's time went (`hub_carrier.rs` `DialReport::to_json`):
-    /// a kept circuit's stream or a new circuit's set-up steps. Null where the way names none.
-    fn open_reported<'a>(
-        &'a self,
-        daemon: &'a str,
-    ) -> BoxFuture<'a, Result<(Box<dyn PageSource>, Value), String>> {
-        Box::pin(async move { Ok((self.open(daemon).await?, Value::Null)) })
-    }
 }
 
 /// A daemon id as the hub stamps it: base64 of a 32-byte key, or the hub's plain id.
