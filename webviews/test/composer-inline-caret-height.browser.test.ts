@@ -142,6 +142,7 @@ await requireBrowserLane("composer-inline-caret-height.browser.test.ts", async (
               report.push(`${engine} ${look} ${surface} ${scene}: ${proof}`);
               const before = await page
                 .locator(".acpmux-composer-box, .nt-composer")
+                .first()
                 .evaluate((box) => box.getBoundingClientRect().height);
               if (process.env.CMUX_HOVER_CAPTURE_DIR)
                 await page.screenshot({
