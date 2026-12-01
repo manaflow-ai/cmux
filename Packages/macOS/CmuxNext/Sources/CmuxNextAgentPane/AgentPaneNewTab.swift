@@ -20,7 +20,7 @@ public nonisolated enum AgentPaneTabKind: String, CaseIterable, Codable, Sendabl
     public var opensBesideChat: Bool { self != .agent }
 }
 
-/// A tab opened as the new tab page: one field and a kind switch,
+/// A tab opened as the new tab page (#16620): one field and a kind switch,
 /// with recent sessions below, until the user picks what the tab becomes.
 /// An agent choice stays in the page and starts the chat; a terminal or
 /// browser choice asks the App to replace the tab (`tab.open`).
@@ -45,7 +45,7 @@ public nonisolated struct AgentPaneNewTab: Codable, Sendable, Equatable {
     /// The tab the page opened from, as the location bar shows it (its URL or
     /// folder): in the field and selected, so typing replaces it.
     public var location: String?
-    /// What a new chat of this window left when its tab opened another chat: the
+    /// What a new chat of this window left when its tab opened another chat (cmux#32276): the
     /// field's draft, to edit and send or delete; nothing sends it. A page takes it once
     /// (``AgentUnsentDrafts/takeLeftover(inWindow:)``); nil for none.
     public var draft: String?
@@ -74,17 +74,14 @@ public nonisolated struct AgentPaneNewTab: Codable, Sendable, Equatable {
     /// where a page with no folder of its own starts. nil on another machine or before any start.
     public var startedProject: String?
     /// The folder or GitHub repository the person last started a Cloud chat in (`newTab.remember` `cloudStarted`):
-    /// where a page with Cloud picked starts. nil on another machine or before any Cloud start.
+    /// where a page with Cloud picked starts (cmux#53226). nil on another machine or before any Cloud start.
     public var cloudStartedProject: String?
     /// Identifies the opening whose focused field must acknowledge readiness.
     public var inputToken: String?
-    /// false: the page leaves its field unfocused (Cmd-L opened it for the omnibar);
+    /// false: the page leaves its field unfocused (Cmd-L opened it for the omnibar, cx-e2aa);
     /// nil focuses it.
     public var focusesField: Bool?
-    /// The workspace's tabs to move into this page's pane (`tab.jump` `here`): set when a split
-    /// opened the page; nil shows no Open Tabs list.
-    public var openTabs: [AgentPaneOmnibar.Tab]?
-    /// true: the page is agent history (Show Agent History, `agentHistory.show`), every chat on this
+    /// true: the page is agent history (Show Agent History, `agentHistory.show`, cx-zlnl), every chat on this
     /// device with nothing to type; nil is the New Tab page.
     public var history: Bool?
     /// true: Integrate a harness was dismissed for good (`newTab.remember` `harnessHint: "dismissed"`); nil offers it

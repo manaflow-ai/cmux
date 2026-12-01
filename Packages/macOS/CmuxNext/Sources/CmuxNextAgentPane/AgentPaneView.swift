@@ -264,7 +264,11 @@ public final class AgentPaneView: NSView {
             // A chat's drawn copy is kept only outside incognito (``AgentPaneChatSnapshots``).
             let keepsSnapshots = { @MainActor [weak model] in model?.sendIsIncognito.map { !$0() } ?? false }
             provider.keepsChatSnapshots = keepsSnapshots
-            let resources = AgentPageResources(session: { [weak model] in model?.sessionId }, allowed: keepsSnapshots)
+            // A page that opens on a subagent draws none of its chat's copy or kept tail: those are the
+            // chat's view (its hat, its rail, its rows at another width). The loading state covers the
+            // pane until the page draws the subagent.
+            let servesChatCopy = { @MainActor [weak model] in model.map { !$0.opensOnSubagent } == true && keepsSnapshots() }
+            let resources = AgentPageResources(session: { [weak model] in model?.sessionId }, allowed: servesChatCopy)
             pageResources = resources
             guard let page = AgentPanePageHost.makePage(root: index.deletingLastPathComponent(), testRoot: testRoot, provider: provider, renderRate: renderRate,
                                                                  chromium: chromium, panelProvider: panelProvider, resources: resources, chatModel: model)
@@ -296,7 +300,7 @@ public final class AgentPaneView: NSView {
             // background is the one surface token, or clear over a see-through
             // window (plans/cmux-next/windows.md).
             WebTheme.installUserScripts(on: configuration.userContentController)
-            if let script = AgentPaneTunables.documentScript {
+            if let script = AgentPaneTunables.pageDocument.script {
                 configuration.userContentController.addUserScript(
                     WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
             }
@@ -432,7 +436,7 @@ public final class AgentPaneView: NSView {
     }
 
     private func applyIconFamily() {
-        let family = AgentPaneTunables.documentAttributes["icon-family"] ?? ""
+        let family = AgentPaneTunables.pageDocument.attributes["icon-family"] ?? ""
         if let page {
             page.setDocumentAttribute("icon-family", family)
         } else {
@@ -681,7 +685,7 @@ public final class AgentPaneView: NSView {
 
     public override func viewDidMoveToSuperview() {
         super.viewDidMoveToSuperview()
-        themeFollower.rebind(); redraw.paneWired(self)
+        themeFollower.rebind(); redraw.paneWired(self); loadingView.sightMayHaveChanged() // parked or back in a pane
         // Left the drawn keep by any path (a pane took it back, the closed-tab retirer moved it): no longer away.
         if page?.isDrawnAway == true, AgentPageDrawnParking.holding(self) == nil { cameBackDrawn() }
         // Parked off screen or back in a pane, in the same window (no window move tells the probe): the socket

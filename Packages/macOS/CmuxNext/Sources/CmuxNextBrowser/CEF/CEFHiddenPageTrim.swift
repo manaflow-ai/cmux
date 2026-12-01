@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import CmuxNextWakeups
 import Foundation
 import os
@@ -18,7 +19,14 @@ import os
 /// each notice runs them all again. One notice per
 /// hidden page made a round of N pages N process-wide purges in a row: 12 of the 17 NIGHTLY hangs in
 /// `cmux_shim_devtools_call` of 2026-11-17/18 (2.1-4.6 s each, 2-5% CPU, page-ins) came from builds with that loop
-/// (HQ #8689). So a round sends one notice, whatever the number of hidden pages.
+/// (HQ #8689, #13672). So a round sends one notice, whatever the number of hidden pages.
+///
+/// One notice still held the main thread 2.8 and 8.1 s on cosmic-gray (2026-11-29, build 45a777e, hang signature
+/// dc1c456234), both under the kernel's own pressure warning with 16-17 GB of swap: a process-wide purge on a
+/// swapping host touches pages that are swapped out. So no round goes out while the host is under pressure (the
+/// kernel's notice already reached Chromium's own `MemoryPressureMonitor`, so the simulated one only repeats it, at
+/// its most expensive), and a round that held the main thread past ``slowRound`` doubles the gap before the next
+/// one, up to ``longestGap``.
 @MainActor
 final class CEFHiddenPageTrim {
     /// Chromium's pressure level the notice names.
@@ -27,6 +35,10 @@ final class CEFHiddenPageTrim {
     nonisolated static let delay: Duration = .seconds(10)
     /// The least time between two rounds.
     nonisolated static let minimumGap: Duration = .seconds(60)
+    /// A round that held the main thread longer doubles the gap after it.
+    nonisolated static let slowRound: Duration = .milliseconds(250)
+    /// The widest gap the doubling reaches.
+    nonisolated static let longestGap: Duration = .seconds(30 * 60)
 
     private let timer = DemandTimer(owner: "CEFHiddenPageTrim")
     private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "cef.hidden-page-trim")
@@ -34,20 +46,29 @@ final class CEFHiddenPageTrim {
     private let hiddenPages: @MainActor () -> [CEFTab]
     private let notify: @MainActor (CEFTab) async -> Bool
     private let now: () -> ContinuousClock.Instant
+    /// The kernel's memory pressure level now (one sysctl); nil when unknown.
+    private let hostPressure: @MainActor () -> MemoryPressureLevel?
     private var lastNotice: ContinuousClock.Instant?
+    /// The gap before the next round: ``minimumGap``, doubled by each slow round.
+    private(set) var gap: Duration = CEFHiddenPageTrim.minimumGap
     /// Rounds sent (tests).
     private(set) var notices = 0
+    /// Rounds skipped because the host was under memory pressure (tests).
+    private(set) var skippedUnderPressure = 0
 
-    init(now: @escaping () -> ContinuousClock.Instant = { .now }, hiddenPages: @escaping @MainActor () -> [CEFTab],
+    init(now: @escaping () -> ContinuousClock.Instant = { .now },
+         hostPressure: @escaping @MainActor () -> MemoryPressureLevel? = { KernelMemoryPressureLevel().read() },
+         hiddenPages: @escaping @MainActor () -> [CEFTab],
          notify: @escaping @MainActor (CEFTab) async -> Bool) {
         self.now = now
+        self.hostPressure = hostPressure
         self.hiddenPages = hiddenPages
         self.notify = notify
     }
 
-    /// A cmux page hid: the round goes out ``nextDelay(since:now:)`` from now (each hide moves it).
+    /// A cmux page hid: the round goes out ``nextDelay(since:now:gap:)`` from now (each hide moves it).
     func pageHidden() {
-        timer.schedule(after: Self.nextDelay(since: lastNotice, now: now())) { @MainActor [weak self] in await self?.trim() }
+        timer.schedule(after: Self.nextDelay(since: lastNotice, now: now(), gap: gap)) { @MainActor [weak self] in await self?.trim() }
     }
 
     /// The notice itself, through `tab`'s DevTools. False when it did not reach Chromium or got no answer (the page
@@ -57,22 +78,38 @@ final class CEFHiddenPageTrim {
     }
 
     /// Sends the notice once, through the first cmux page hidden now, or the next when it could not take it (a page
-    /// closing); none when none is hidden.
+    /// closing); none when none is hidden or the host is under memory pressure.
     func trim() async {
         let pages = hiddenPages()
         guard !pages.isEmpty else { return }
-        lastNotice = now()
+        if let level = hostPressure(), level != .normal {
+            // The kernel already told Chromium; a simulated purge now pages swapped memory in on the main thread.
+            lastNotice = now()
+            skippedUnderPressure += 1
+            logger.notice("hidden page trim: skipped, host memory pressure \(level.rawValue, privacy: .public)")
+            return
+        }
+        let start = now()
+        lastNotice = start
         notices += 1
         // Notice, not info: the field log keeps it (the bench reads it to see the round ran).
         logger.notice("hidden page trim: pressure notice (one) for \(pages.count, privacy: .public) hidden cmux pages")
         for page in pages {
-            if await notify(page) { return }
+            if await notify(page) { break }
         }
+        gap = Self.gap(after: now() - start, previous: gap)
     }
 
-    /// ``delay``, or longer when the last round was less than ``minimumGap`` before `now`.
-    nonisolated static func nextDelay(since last: ContinuousClock.Instant?, now: ContinuousClock.Instant) -> Duration {
+    /// The gap after a round that took `took`: doubled (up to ``longestGap``) when it passed ``slowRound``, else
+    /// `previous`.
+    nonisolated static func gap(after took: Duration, previous: Duration) -> Duration {
+        took > slowRound ? min(longestGap, previous * 2) : previous
+    }
+
+    /// ``delay``, or longer when the last round was less than `gap` before `now`.
+    nonisolated static func nextDelay(since last: ContinuousClock.Instant?, now: ContinuousClock.Instant,
+                                      gap: Duration = minimumGap) -> Duration {
         guard let last else { return delay }
-        return max(delay, minimumGap - (now - last))
+        return max(delay, gap - (now - last))
     }
 }

@@ -4,7 +4,7 @@ public import Foundation
 
 /// Row metrics. Values come from CmuxNextDesign `Metrics` tokens; see
 /// `standard`. Kept as a plain value so layout stays pure.
-public nonisolated struct SidebarLayoutMetrics: Hashable, Sendable {
+public nonisolated struct SidebarLayoutMetrics: Hashable, Sendable, Encodable {
     public var topPadding: CGFloat
     public var bottomPadding: CGFloat
     public var sectionHeaderHeight: CGFloat
@@ -105,7 +105,7 @@ public nonisolated struct SidebarLayoutOptions: Hashable, Sendable {
     public var gapHeight: CGFloat = 0
     /// With `sidebar.groupByComputer`, show the machine header even when
     /// only one machine is listed, titled "Projects" (the sidebar list sets
-    /// it). One list (the default) never shows it.
+    /// it). One list (the default) never shows it (cx-mdo0).
     public var showsSoleMachineHeader = false
     /// One workspace list (`sidebar.groupByComputer` off): machine sections
     /// show no header and no gap between them, and a row of a computer other
@@ -113,7 +113,7 @@ public nonisolated struct SidebarLayoutOptions: Hashable, Sendable {
     /// hover card and accessibility label, and an expanded row's meta line.
     public var flattensMachines = false
     /// In one list, the status a computer's rows name after its name when it
-    /// cannot connect until the person acts ("Failed to start").
+    /// cannot connect until the person acts ("Failed to start"; cx-mdo0).
     /// Localized by the model, so the layout stays nonisolated.
     public var machineStatusLabels: [MachineID: String] = [:]
     /// The machines whose rows carry their mark (SidebarMachineMark), when more than one is
@@ -144,7 +144,7 @@ public nonisolated struct SidebarLayoutOptions: Hashable, Sendable {
     public var showsTimestamps = false
     /// `sidebar.showColors`: off, a row draws no workspace color (`WorkspaceIcon.uncolored`).
     public var showsColors = true
-    /// `workspaceColors.indicatorStyle`: a colored row's dot, leading rail or full-row fill.
+    /// `workspaceColors.indicatorStyle`: a colored row's dot, leading rail or full-row fill (#25653).
     public var colorIndicator: WorkspaceColorIndicatorStyle = .leftRail
     /// The start of today: the last-activity element shows a time for today,
     /// else a date. A day, not the current time, so options stay equal.
@@ -182,12 +182,17 @@ public nonisolated struct SidebarLayoutOptions: Hashable, Sendable {
     /// Settled chats (`sidebar.settleFinished`, `SidebarSettlePlanner`): these rows fold into a "Settled (N)" row at the
     /// end of their list, before the Done row. Empty (the setting off, the default) draws every row in place.
     public var settled: Set<WorkspaceID> = []
-    /// Archived workspaces fold into an "Archived (N)" row at the end of their list, after the Done row; on by default
-    /// (Lawrence 18470, gallery pick V2). Off, they draw dimmed in place.
-    public var foldsArchived = true
+    /// Archived workspaces fold into an "Archived (N)" row at the end of their list, after the Done row (Lawrence
+    /// 18470, gallery pick V2). Off (the default since ``sinksArchived``), they draw dimmed.
+    public var foldsArchived = false
     /// Archived workspaces, links and wholly archived groups leave the sidebar for Settings > Sidebar > Archived
-    /// workspaces (`SidebarLayout+ArchiveSection`); on by default. Off, ``foldsArchived`` applies.
-    public var archiveSection = true
+    /// workspaces (`SidebarLayout+ArchiveSection`, cmux#51635). Off by default since ``sinksArchived``: Settings keeps
+    /// its list either way. On, it wins over ``foldsArchived`` and ``sinksArchived``.
+    public var archiveSection = false
+    /// Archived workspaces stay in their group (or their section's loose rows), draw dimmed and move to the end of it,
+    /// in their manual order (`sinkingArchived`): the look before cmux#51635, restored by Aziz's ask of 2026-11-28. On
+    /// by default. The selected one sinks too, so a click moves no row; a filter lists every row in place.
+    public var sinksArchived = true
     /// The "Done (N)" and "Archived (N)" rows the person opened (by ``SidebarDoneFoldID/kind``): their workspaces list
     /// below them.
     public var openDoneFolds: Set<SidebarDoneFoldID> = []

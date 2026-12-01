@@ -257,7 +257,9 @@ public final class UpdaterService {
     /// Sparkle's cancel of the staged installer alone; it returns whether an installer was held and is now cancelled.
     /// Callers use ``cancelStagedUpdate()``, which stops the staged build's pre-warm first.
     @ObservationIgnored var cancelStaged: () -> Bool = { false }
-    @ObservationIgnored var acceptAvailable: () -> Void = {}
+    @ObservationIgnored var acceptAvailable: (_ byPerson: Bool) -> Bool = { _ in false } // true: it waits for a click (``UpdateController/acceptAvailableUpdate(byPerson:)``)
+    /// Replacing this app needs an administrator's password (``UpdateController/installNeedsPassword``). Replaced by tests.
+    @ObservationIgnored var installNeedsPassword: () -> Bool = { false }
     /// Stops Sparkle's running download (its cancellation deletes the partial file); returns
     /// whether a download was running. Replaced by tests.
     @ObservationIgnored var cancelDownloadNow: () -> Bool = { false }
@@ -445,7 +447,12 @@ public final class UpdaterService {
             controller.downloadsUpdatesInBackground = false
             // Paused: Sparkle reads `SUEnableAutomaticChecks` at start, before the settings apply, for its
             // launch check and its schedule. ``configure`` writes the setting's own value back once unpaused.
-            if pausesAutomaticUpdates { defaults.set(false, forKey: UpdateSettings.automaticChecksKey) }
+            // A launch whose own arguments already read false (``AutomaticUpdatePause/launchTurnsOffAutomaticChecks(arguments:)``)
+            // writes nothing: its off is this launch's only, never the person's.
+            let checksKey = UpdateSettings.automaticChecksKey
+            if pausesAutomaticUpdates, defaults.object(forKey: checksKey) == nil || defaults.bool(forKey: checksKey) {
+                defaults.set(false, forKey: checksKey)
+            }
             self.controller = controller
         } else {
             #if DEBUG || CMUX_BENCH_HOOKS
@@ -457,7 +464,8 @@ public final class UpdaterService {
         if let controller {
             installStaged = { [weak controller] in controller?.installStagedUpdate() }
             cancelStaged = { [weak controller] in controller?.cancelStagedUpdate() ?? false }
-            acceptAvailable = { [weak controller] in controller?.acceptAvailableUpdate() }
+            acceptAvailable = { [weak controller] in controller?.acceptAvailableUpdate(byPerson: $0) ?? false }
+            installNeedsPassword = { [weak controller] in controller?.installNeedsPassword ?? false }
             cancelDownloadNow = { [weak controller] in
                 guard case .downloading(let download)? = controller?.model.state else { return false }
                 download.cancel()
@@ -655,10 +663,24 @@ public final class UpdaterService {
     /// flow, so never a stale version) whose progress and result show on the
     /// notice card; a found update downloads and waits as the staged update
     /// card (Restart to Update).
-    public func installAvailableUpdate() throws {
+    ///
+    /// `byPerson`: a person at this Mac asked (a click, a menu, the palette), not a command from the CLI, MCP,
+    /// a script or another client.
+    public func installAvailableUpdate(byPerson: Bool = true) throws {
         // The bundle may have been replaced since the last read (an update cycle or activation).
         checkInstalledBuild()
         if relaunchIntoInstalledBuild() { return }
+        // A command would start the download that asks for the password on the main thread, with maybe nobody at
+        // this Mac to answer it (``UpdateInstallAuthorization``). A staged or downloading update asked already; any
+        // other phase (installing included) runs a fresh attempt below. The live phase: ``flow`` syncs later.
+        if !byPerson, installNeedsPassword() {
+            switch indicatorPhase {
+            case .ready, .downloading: break
+            case .hidden, .checking, .available, .installing, .note:
+                log.append("install command refused: installing needs an administrator's password; it waits for a click")
+                throw UpdaterUnavailable(text: UpdaterStrings.installNeedsPasswordForCommand)
+            }
+        }
         guard let controller, disabledReason == nil else { throw UpdaterUnavailable(reason: disabledReason) }
         #if DEBUG || CMUX_BENCH_HOOKS
         UpdateHarness.mark("install_clicked")

@@ -18,10 +18,11 @@ public struct CloudAgentPrewarm: Sendable, Equatable {
         let endpoint: AgentSessionAttachClient.LaunchEndpoint?
         let harness: String?
         let model: String?
+        let connection: String?
 
         public init(env: [String: String], endpoint: AgentSessionAttachClient.LaunchEndpoint?,
-                    harness: String?, model: String?) {
-            (self.env, self.endpoint, self.harness, self.model) = (env, endpoint, harness, model)
+                    harness: String?, model: String?, connection: String? = nil) {
+            (self.env, self.endpoint, self.harness, self.model, self.connection) = (env, endpoint, harness, model, connection)
         }
 
         public var description: String { "CloudAgentPrewarm.Credential" }
@@ -96,6 +97,7 @@ public struct CloudAgentPrewarm: Sendable, Equatable {
                                                     permissionMode: permissionMode, startMode: mode,
                                                     // A Claude auth choice carries no delivered credential, as its start sends none.
                                                     credentials: claudeAuth == nil ? credentials?.env : nil, launchEndpoint: claudeAuth == nil ? credentials?.endpoint : nil,
+                                                    credentialConnection: claudeAuth == nil ? credentials?.connection : nil,
                                                     claudeAuth: claudeAuth)
             outcome = accepted ? "accepted" : "not accepted"
         } catch {
