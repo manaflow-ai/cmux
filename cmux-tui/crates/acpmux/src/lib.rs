@@ -493,6 +493,8 @@ pub mod tailnet_carrier;
 #[cfg(unix)]
 #[path = "daemon/term_sender.rs"]
 pub(crate) mod term_sender;
+#[cfg(all(test, unix))]
+pub(crate) mod test_dirs;
 #[cfg(test)]
 mod test_exec;
 #[cfg(all(test, acpmux_tests_rest))]
