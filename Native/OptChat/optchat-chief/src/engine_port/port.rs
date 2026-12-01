@@ -342,7 +342,7 @@ impl EnginePort {
     fn summary(&self, id: &str) -> Option<SessionSummary> {
         let state = lock(&self.shared.state);
         let row = state.rows.get(id)?;
-        Some(summary_of(row, state.extra_tags.get(id)))
+        Some(summary_of(row, state.extra_tags.get(id), &state.projects))
     }
 
     /// A port for one short command (`chief agents ...`): linked, its first
@@ -365,7 +365,7 @@ impl EnginePort {
         Ok(state
             .rows
             .iter()
-            .map(|(id, row)| summary_of(row, state.extra_tags.get(id)))
+            .map(|(id, row)| summary_of(row, state.extra_tags.get(id), &state.projects))
             .collect())
     }
 
@@ -590,7 +590,7 @@ fn on_shell(shared: &Arc<Shared>, conn: &Weak<Connection>, item: StreamItem) {
                 let list: Vec<SessionSummary> = state
                     .rows
                     .iter()
-                    .map(|(id, row)| summary_of(row, state.extra_tags.get(id)))
+                    .map(|(id, row)| summary_of(row, state.extra_tags.get(id), &state.projects))
                     .collect();
                 // The Chief's own threads (its tags) are watched from the start:
                 // their approvals and background turns reach the brain.
@@ -611,7 +611,7 @@ fn on_shell(shared: &Arc<Shared>, conn: &Weak<Connection>, item: StreamItem) {
                     } else {
                         state.rows.insert(id.to_owned(), row.clone());
                     }
-                    let mut summary = summary_of(row, state.extra_tags.get(id));
+                    let mut summary = summary_of(row, state.extra_tags.get(id), &state.projects);
                     if archived {
                         summary.status = SessionStatus::Closed;
                     }
@@ -631,7 +631,7 @@ fn on_shell(shared: &Arc<Shared>, conn: &Weak<Connection>, item: StreamItem) {
                 if let Some(id) = item["threadId"].as_str()
                     && let Some(row) = state.rows.remove(id)
                 {
-                    let mut summary = summary_of(&row, state.extra_tags.get(id));
+                    let mut summary = summary_of(&row, state.extra_tags.get(id), &state.projects);
                     summary.status = SessionStatus::Closed;
                     effects.push(Effect::Agent(AgentEvent::SessionChanged(summary)));
                 }
@@ -747,7 +747,11 @@ pub fn harness_catalog_of(providers: &[Value]) -> Value {
 }
 
 /// A shell row as an acpmux session summary.
-fn summary_of(row: &Value, extra: Option<&BTreeMap<String, String>>) -> SessionSummary {
+fn summary_of(
+    row: &Value,
+    extra: Option<&BTreeMap<String, String>>,
+    projects: &HashMap<String, String>,
+) -> SessionSummary {
     let mut tags = BTreeMap::new();
     for tag in row["tags"].as_array().into_iter().flatten() {
         if let Some((k, v)) = tag.as_str().and_then(|t| t.split_once('=')) {
@@ -790,7 +794,16 @@ fn summary_of(row: &Value, extra: Option<&BTreeMap<String, String>>) -> SessionS
         session_id: row["id"].as_str().unwrap_or("").to_owned(),
         name,
         harness,
-        cwd: row["worktreePath"].as_str().unwrap_or("").to_owned(),
+        cwd: row["worktreePath"]
+            .as_str()
+            .or_else(|| {
+                row["projectId"]
+                    .as_str()
+                    .and_then(|p| projects.get(p))
+                    .map(String::as_str)
+            })
+            .unwrap_or("")
+            .to_owned(),
         status,
         pending_permissions: u64::from(!row["pendingRuntimeRequest"].is_null()),
         state_seq: 0,
@@ -989,7 +1002,7 @@ impl AgentPort for EnginePort {
         let found: Vec<String> = state
             .rows
             .iter()
-            .filter(|(id, row)| summary_of(row, state.extra_tags.get(*id)).name == name)
+            .filter(|(id, row)| summary_of(row, state.extra_tags.get(*id), &state.projects).name == name)
             .map(|(id, _)| id.clone())
             .collect();
         match found.len() {
@@ -1005,7 +1018,7 @@ impl AgentPort for EnginePort {
         Ok(state
             .rows
             .iter()
-            .map(|(id, row)| summary_of(row, state.extra_tags.get(id)).name)
+            .map(|(id, row)| summary_of(row, state.extra_tags.get(id), &state.projects).name)
             .collect())
     }
 
