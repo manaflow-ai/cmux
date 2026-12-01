@@ -376,7 +376,6 @@ jobs:
               git reset -q --hard HEAD
             fi
           fi
-          bash scripts/ci/init-submodule.sh ghostty
           bash scripts/ci/init-submodule.sh ghostty-next
 
       - name: Install Linux build dependencies
@@ -679,14 +678,15 @@ jobs:
       # start, 15.1 GiB at the build). This runs the pool's beside-a-job prune in line with the leg's own
       # need, the warm script's pool floor (40 GiB), bounded at 120 s; it never fails the job.
       - name: Make room on the pool host (aarch64 macOS on Linux)
-        if: matrix.darwin_on_linux && runner.os == 'Linux' && startsWith(runner.name, 'cmux-runner-pool-') && matrix.target == 'aarch64-apple-darwin'
+        if: matrix.darwin_on_linux && runner.os == 'Linux' && !startsWith(runner.name, 'blacksmith') && matrix.target == 'aarch64-apple-darwin'
         continue-on-error: true
         timeout-minutes: 3
         shell: bash
         run: scripts/ci/pool-make-room.sh "$((40 * 1024 * 1024 * 1024))" 120
 
       # Pool runners mount no sticky disk but keep HOME across jobs, so the darwin cross leg keeps
-      # its warm target in the runner slot's own directory (scripts/ci/machine-channel-warm-target.sh
+      # its warm target (the script decides which runners: GCP pool VMs and owned dedicated servers alike;
+      # gated on the name, run 46640264235's leg on an owned server rebuilt cold for 65 min) in the runner slot's own directory (scripts/ci/machine-channel-warm-target.sh
       # pool-dir; bounded, and removed when the host runs short of disk). It built cold on every
       # push before: 1475 s for the build step (job 139565194555). A recorded tree with the current
       # toolchain stamp skips the R2 restore below; an unrecorded one is seeded from it.
@@ -694,7 +694,7 @@ jobs:
       # leg, so a push-only step never ran (jobs 139880980337, 139885468132: skipped, 1462 s and 1534 s cold).
       - name: Locate the pool warm target (feat-cmux-next, fat, aarch64 macOS on Linux)
         id: pool-warm-darwin
-        if: inputs.lto != 'thin' && matrix.darwin_on_linux && runner.os == 'Linux' && startsWith(runner.name, 'cmux-runner-pool-') && matrix.target == 'aarch64-apple-darwin' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/feat-cmux-next'
+        if: inputs.lto != 'thin' && matrix.darwin_on_linux && runner.os == 'Linux' && !startsWith(runner.name, 'blacksmith') && matrix.target == 'aarch64-apple-darwin' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/feat-cmux-next'
         continue-on-error: true
         env:
           WARM_TARGET: ${{ matrix.build_target }}
@@ -1028,6 +1028,17 @@ jobs:
           if [[ "$LTO" != thin ]]; then
             export CARGO_GROUPS_HEAVY="1" CARGO_GROUPS_LOCK_GIANTS=1 CARGO_GROUPS_GIANTS="cmux_tui acpmux_standalone"
           fi
+          # lto=thin builds group 1's cmux-tui bins only: the machine channel ships cmux-tui and cmux-tui-hook
+          # alone (scripts/ci/cmux-machine-channel.py NAMES; cmux-machine-linux-bytes.sh reads no other file), and
+          # acpmux-standalone, the app host, both relays and the screen detector, which it never ships, ended
+          # every warm leg 49-93 s after the cmux-tui bins (runs 43984596960 to 44024715027). "Stage binary"
+          # stages the two for thin legs; the relay uploads are skipped.
+          if [[ "$LTO" == thin ]]; then
+            ../scripts/ci/cargo-groups.sh "$PWD/target" "$t" \
+              "cmux-tui cmux-tui-hook cmux-tui-host" "$(zb 1) -p cmux-tui --bin cmux-tui --bin cmux-tui-hook --bin cmux-tui-host" \
+              2>&1 | tee "$RUNNER_TEMP/cmux-tui-linux-cross.log"
+            exit 0
+          fi
           ../scripts/ci/cargo-groups.sh "$PWD/target" "$t" \
             "$lead_bins" "$lead" \
             "cmux-app-host" "$(zb 2) -p cmux-app-host --bin cmux-app-host" \
@@ -1271,11 +1282,19 @@ jobs:
           BUILD_AGENT_PLUGIN: ${{ inputs.build_agent_plugin }}
           BUILD_CMUX_RD: ${{ inputs.build_cmux_rd }}
           STAGE_TARGET: ${{ matrix.target }}
+          LTO: ${{ inputs.lto }}
         shell: bash
         run: |
           mkdir -p dist
           binary="dist/cmux-tui-${{ matrix.target }}${{ matrix.ext }}"
           hook_binary="dist/cmux-tui-hook-${{ matrix.target }}${{ matrix.ext }}"
+          # lto=thin built the cmux-tui bins only: the binaries the machine channel reads.
+          if [[ "$LTO" == thin ]]; then
+            cp "cmux-tui/target/${{ matrix.target }}/release/cmux-tui${{ matrix.ext }}" "$binary"
+            cp "cmux-tui/target/${{ matrix.target }}/release/cmux-tui-hook${{ matrix.ext }}" "$hook_binary"
+            ls -la dist
+            exit 0
+          fi
           relay_binary="dist/cmux-relay-${{ matrix.target }}${{ matrix.ext }}"
           # Published as cmux-tui-app-host-<target> so it rides the cmux-tui
           # artifact, checksums and manifest; install it as cmux-app-host next
@@ -1463,6 +1482,8 @@ jobs:
           if-no-files-found: error
 
       - name: Upload relay binary artifact
+        # lto=thin builds no relays (Build cmux-tui (Linux cross)).
+        if: inputs.lto != 'thin'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           retention-days: ${{ inputs.retention_days }}
@@ -1471,6 +1492,8 @@ jobs:
           if-no-files-found: error
 
       - name: Upload chatmux relay binary artifact
+        # lto=thin builds no relays (Build cmux-tui (Linux cross)).
+        if: inputs.lto != 'thin'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           retention-days: ${{ inputs.retention_days }}
