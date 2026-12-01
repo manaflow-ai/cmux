@@ -202,6 +202,8 @@ public actor AgentSessionAttachClient {
         var claudeTeamRoute = false
         /// `agent-session-trust-vm-kind-v1`.
         var trustVMKind = false
+        /// `agent-session-prewarm-trust-v1`.
+        var prewarmTrust = false
         /// `agent-session-children-v1`.
         var children = false
         /// `agent-session-fork-v1`.
@@ -441,10 +443,11 @@ public actor AgentSessionAttachClient {
                                       servesCredentials: served.credentials, credentials: credentials, servesBoundCredentials: served.boundCredentials,
                                       servesEndpointCredentials: served.endpointCredentials, launchEndpoint: launchEndpoint,
                                       credentialConnection: served.credentialReattach ? connection : nil, claudeAuth: claudeAuth)
-        if trustCopied { params["trust_copied"] = true }
+        let sendsTrust = trustCopied && served.prewarmTrust
+        if sendsTrust { params["trust_copied"] = true }
         let data = try await call("agent-session-prewarm", params, timeout: requestTimeout, on: transport)
         let answer = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-        return (answer?["accepted"] as? Bool == true, trustCopied && answer?["trusted"] as? Bool == true)
+        return (answer?["accepted"] as? Bool == true, sendsTrust && answer?["trusted"] as? Bool == true)
     }
 
     /// `timings_ms`'s known phases as whole milliseconds (``machineTimings(_:)``'s names), `acpmux_started` and
@@ -1231,6 +1234,7 @@ public actor AgentSessionAttachClient {
                             claudeMachineLogin: identity.supports(Self.startClaudeMachineLoginCapability),
                             claudeTeamRoute: identity.supports(Self.startClaudeTeamRouteCapability),
                             trustVMKind: identity.supports(DaemonCapability.agentSessionTrustVMKind.rawValue),
+                            prewarmTrust: identity.supports(Self.prewarmTrustCapability),
                             children: identity.supports(DaemonCapability.agentSessionChildren.rawValue),
                             fork: identity.supports(DaemonCapability.agentSessionFork.rawValue),
                             forkLive: identity.supports(DaemonCapability.agentSessionForkLive.rawValue),

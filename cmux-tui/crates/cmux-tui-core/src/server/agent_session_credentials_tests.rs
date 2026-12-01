@@ -392,6 +392,17 @@ fn a_prewarm_records_the_copied_folders_trust_before_it_warms() {
     assert_eq!(plain["data"], json!({"accepted": true}), "{plain}");
     assert!(chat.sent("acp.trust.set").is_empty());
 
+    // Endpoint or unbound-token credentials skip warming, yet `trust_copied` still records the
+    // copied folder's trust so the caller saves the separate trust RPC.
+    let unbound = json!({"cmd":"agent-session-prewarm","surface":chat.surface,"cwd":chat.cwd,
+        "harness":"claude","vm_kind":"owner","trust_copied":true,
+        "credentials":{"env":{"ANTHROPIC_API_KEY":TOKEN}}});
+    let unbound_res = chat.client.request(unbound);
+    assert_eq!(unbound_res["ok"], json!(true), "{unbound_res}");
+    assert_eq!(unbound_res["data"], json!({"accepted": false, "trusted": true}), "{unbound_res}");
+    assert_eq!(chat.sent("acp.trust.set").len(), 1);
+    assert!(chat.sent("_acpmux/prewarm").is_empty());
+
     // Never on a start, nor for a chat's own folder.
     let start = json!({"cmd":"agent-session-start","surface":chat.surface,"cwd":chat.cwd,
         "harness":"claude","vm_kind":"owner","trust_copied":true});

@@ -102,12 +102,12 @@ public struct CloudAgentPrewarm: Sendable, Equatable {
     }
 
     /// ``send(surface:endpoint:ownerLink:permissionMode:credentials:)`` that first records the trust of the copied folder ``cwd`` on the
-    /// machine, over the same call (``AgentSessionAttachClient/prewarmTrustCapability``): one owned connection where the start made two,
-    /// the trust then the prewarm. Answers the outcome for the log and whether the trust was recorded; when it was not (an older
-    /// daemon, a refusal, a prewarm not sent), the caller records it itself, as before.
-    public func sendTrustingCopy(surface: UInt64, endpoint: @escaping AgentSessionAttachClient.EndpointProvider, ownerLink: @escaping AgentSessionAttachClient.OwnerLink,
+    /// machine when `sourceTrusted` holds, over the same call (``AgentSessionAttachClient/prewarmTrustCapability``): one owned connection
+    /// where the start made two, the trust then the prewarm. Answers the outcome for the log and whether the trust was recorded; when it
+    /// was not (an untrusted source, an older daemon, a refusal, a prewarm not sent), the caller records it itself, as before.
+    public func sendTrustingCopy(sourceTrusted: Bool, surface: UInt64, endpoint: @escaping AgentSessionAttachClient.EndpointProvider, ownerLink: @escaping AgentSessionAttachClient.OwnerLink,
                                  permissionMode: String?, credentials: Credential?) async -> (outcome: String, trusted: Bool) {
-        await send(surface: surface, endpoint: endpoint, ownerLink: ownerLink, permissionMode: permissionMode, credentials: credentials, trustCopied: cwd != nil)
+        await send(surface: surface, endpoint: endpoint, ownerLink: ownerLink, permissionMode: permissionMode, credentials: credentials, trustCopied: sourceTrusted && cwd != nil)
     }
 
     private func send(surface: UInt64, endpoint: @escaping AgentSessionAttachClient.EndpointProvider, ownerLink: @escaping AgentSessionAttachClient.OwnerLink,
