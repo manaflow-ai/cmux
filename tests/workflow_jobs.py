@@ -537,7 +537,9 @@ def expand_matrix(job: Mapping[str, Any], text: str, reads: "VarReads | None" = 
     shape = _matrix_shape(text)
     if shape is None or shape[1]:
         return None
-    wholes = shape[0]
+    # GitHub reads a context key in any case, so `matrix.os` and `matrix.OS` are one key: give every
+    # spelling of a key the same value: keys are compared lowercased, never as written.
+    wholes = [(start, end, key.lower()) for start, end, key in shape[0]]
     keys = list(dict.fromkeys(key for _, _, key in wholes))
     if not keys:
         return [text]
@@ -1171,10 +1173,7 @@ UNRESOLVED_MATRICES: dict[tuple[str, str], str] = {
         "tests/test_ci_linux_compile_runners.py checks the packages it writes",
     ("cmux-next-fast-tier-seed.yml", "seed"):
         "due's step runs scripts/cmux-next/fast-tier-seed-due.py, which keeps the pools of the job env's literal "
-        "SEED_POOLS list whose seed is old; tests/test_cmux_next_checks_workflow.py (SEED_DUE_SCRIPT) checks it",
-    ("seed-derived-data.yml", "seed"):
-        "decide's shell step computes the pool and root lanes from repository variables at run time; "
-        "tests/test_seed_derived_data.py runs that step and checks every lane it writes",
+        "SEED_POOLS list whose seed is old; the cmux-next checks workflow test (its SEED_DUE_SCRIPT case) checks it",
 }
 
 

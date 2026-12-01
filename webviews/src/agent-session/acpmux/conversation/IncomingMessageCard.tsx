@@ -1,36 +1,15 @@
-// Another agent's message to this chat (incomingMessage.ts): one quiet disclosure line among the
-// tool rows where it arrived, never the person's bubble and never a card cut short (Leo,
-// 2026-10-29: "why the fuck did you guys ffucking ellipsis EVERYTHING WITH NO WAY TO EXPAND WHAT
-// WAS SAID TO SEE" ... "LEARN FROM CLAUDE CODE"). The line is the shared DisclosureRow
-// (subagents/DisclosureRow.tsx): the sender's harness mark (a small bot when it has none), the
-// sender's name, then the message's first line muted and cut to the line (messagePreview), and a
-// chevron. A sub-session family's sender reads with who it is to this chat: "Parent ·
-// coordinator". Opened, a light panel under the line holds the WHOLE message as Markdown (the line
-// already names the sender, so the panel never says it again; Leo, 2026-10-29), PR, issue and file references linked, with the original prompt (cmux's or
-// Claude Code's envelope) behind Details, its images, and the reply editor. Opening and closing hold
-// the line on its pixel while the panel grows or shrinks under it (useAnchoredCollapse.ts: the
-// transcript holds it, foldAnchor.ts). Whether it is open lasts while the page does
-// (incomingOpened.ts), so the virtualized transcript keeps it, and the row estimator reads it; Find
-// opens a message that holds its match without the hold, so Find can scroll to it.
-// A sender on another machine names that machine after its name, muted ("review-lane ·
-// studio-mac"), so a lane's message never reads as this Mac's own.
-// The sender's name is its own control at the line's start: a click opens the sender's chat beside
-// this one, or its tab when one shows it (its id from the message, else the listed chat with its
-// name), and its hover highlight is the name's alone, never the row's (Leo, 2026-10-29: "why the
-// fuck do you even have this instead of just being able to click on the fucking name of the thing,
-// the open chat? ... Just click the left name thing."). The rest of the line opens the message.
-// The sender's mark is its harness's: the listed chat's, else the one the message names (a peer's
-// relayed message, `fromHarness`), and a small bot when neither says, never a mark guessed from the
-// sender's name (a Codex lane called `claude-…` drew Claude's; cmux#30247). Reply, at the line's end,
-// answers in place: the answer goes to the sending chat in the message's thread
-// (AcpmuxDirectClient.reply), from an editor in the panel. An open reply and its draft last while
-// the page does; closing the message closes the reply and keeps the draft.
-// The text is cleaner (Leo 2026-10-21: "just... idk make it all look nicer"): the sender's signature
-// ("[lane] …") is dropped, a pull request written twice in a row shows once (messageRefs.ts), a
-// commit SHA reads as quiet monospace, and a message from another machine names that machine's
-// files, which draw with its name and a lock (chips/messageScope.ts).
+// Another agent's message to this chat (incomingMessage.ts): one quiet disclosure line among the tool rows, never the person's bubble and never a card cut short (Leo, 2026-10-29: "why the fuck did you guys ffucking ellipsis EVERYTHING WITH NO WAY TO EXPAND WHAT
+// WAS SAID TO SEE" ... "LEARN FROM CLAUDE CODE").
+// The line is the shared DisclosureRow (subagents/DisclosureRow.tsx): sender's harness mark (small bot if none), sender's name, first line muted (messagePreview), chevron. A sub-session family's sender reads with its relation: "Parent · coordinator". A sender on another machine adds that machine, muted ("review-lane · studio-mac").
+// Opened, a panel holds the WHOLE message as Markdown (no sender name again; Leo, 2026-10-29), with PR, issue and file references linked, the original prompt (cmux's or Claude Code's envelope) behind Details, its images, and the reply editor. Opening/closing holds the line on its pixel (useAnchoredCollapse.ts, foldAnchor.ts). Open state lasts while the page does (incomingOpened.ts), so the virtualized transcript and the row estimator keep it; Find opens a message holding its match without the hold.
+// The sender's name is its own control: a click opens the sender's chat beside this one, or its tab (id from the message, else the listed chat with its name); hover highlights the name alone (Leo, 2026-10-29: "Just click the left name thing."). The rest of the line opens the message.
+// The mark is the listed chat's harness, else the message's `fromHarness`, else a small bot, never guessed from the name (a Codex lane called `claude-…` drew Claude's; cmux#30247).
+// Reply, at the line's end, answers in place via AcpmuxDirectClient.reply in the message's thread; an open reply and its draft last while the page does, and closing keeps the draft.
+// Text cleanup (Leo 2026-10-21: "just... idk make it all look nicer"): signature ("[lane] …") dropped, a PR written twice shows once (messageRefs.ts), commit SHAs in quiet monospace, another machine's files drawn with its name and a lock (chips/messageScope.ts).
 import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useT, type StringKey } from "../i18n";
+import { useHoverMarquee } from "../../../ui/hoverMarquee";
+import { useT, type StringKey, usePaneLanguage } from "../i18n";
+import { intl } from "../../../ui/intl";
 import type { PromptImage } from "../model";
 import { messagePreview, unsigned, type IncomingMessage, type IncomingRelation } from "./incomingMessage";
 import { dedupeReferences } from "./messageRefs";
@@ -43,7 +22,7 @@ import { Markdown } from "./Markdown";
 import { CardCopy } from "./CardCopy";
 import { ClampedText } from "./ClampedText";
 import { useReceivedLook } from "./receivedLook";
-import { hasAgentMark, MonogramMark } from "../../shared/AgentMark";
+import { hasAgentMark, MonogramMark, SessionMark } from "../../shared/AgentMark";
 import { useMachineChats, useSenderChat, useSenderIdentity, useSenderPlace } from "../subagents/subsessions";
 import { Menu, MenuButton, MenuGroup, MenuItem, MenuPopup, MenuSeparator } from "../../../ui/Menu";
 import { copyTextResult } from "./clipboard";
@@ -60,7 +39,7 @@ import { useAnchoredCollapse } from "./useAnchoredCollapse";
 import { laneNotice } from "./laneReport";
 import "./AgentMessageRow.css";
 import "./LaneNoticeBatch.css";
-import { messageOpened, setMessageOpened } from "./incomingOpened";
+import { useDisclosure } from "./useDisclosure";
 import { useTranscriptDisclosure } from "./transcriptDisclosureModel";
 import { useTranscriptReadOnly } from "./readOnly";
 import { Face } from "../multiplayer/Faces";
@@ -70,6 +49,7 @@ import { useMessageLineLook } from "./messageLineLook";
 import type { AgentNotice } from "./agentNotice";
 import { NoticeMark } from "./NoticeMark";
 import { SEVERITY_LABEL } from "./noticeMarkModel";
+import { noticeRepeatClock } from "./noticeRowModel";
 import { noticeMarkdown, openedNoticeText, titleParts } from "./agentNotice";
 import { useNoticeBodyLook, useNoticeLook, type NoticeLook } from "./noticeLook";
 import { openSessionAttributes } from "./menuParts";
@@ -78,9 +58,9 @@ import { useSessionHover } from "../started/useSessionHover";
 import { resolveSessionRef, senderRef, sessionRefsResolve, whenIdle } from "./sessionRefs";
 import { AgentMessageRow } from "./AgentMessageRow";
 import { UnverifiedMark } from "./UnverifiedMark";
-import { senderHarness, senderAbout, senderLabel } from "./incomingMessageCardModel";
+import { senderHarness, senderAbout, senderLabel, senderMarkHarness } from "./incomingMessageCardModel";
 
-/// A family sender's label, its relation before its name ("Parent · coordinator").
+/// A family sender's label: relation before name ("Parent · coordinator").
 const RELATION_LABEL: Record<IncomingRelation, StringKey> = {
   parent: "message.from.parent",
   subsession: "message.from.subsession",
@@ -88,23 +68,27 @@ const RELATION_LABEL: Record<IncomingRelation, StringKey> = {
   descendant: "message.from.descendant",
 };
 
-/// A harness logo's size in the sender's glyph slot (see SenderName).
+/// Harness logo size in the sender's glyph slot (see SenderName).
 const SENDER_LOGO_SIZE = 12;
 
-/// The sender's mark alone (a received line's, an inbox group's): its avatar, a Chief's face, else
-/// its harness's mark, else the neutral agent glyph in its own stable tone.
+/// The sender's mark alone: avatar, Chief's face, else harness mark, else the neutral agent glyph in a stable tone.
 export function SenderMark({ message }: { message: IncomingMessage }) {
   const chief = useChiefFace(message.chief);
-  // cmux's own notice (agentNotice.ts `system`) is no chat: a chat named `cmux` never stands in for it.
+  // cmux's own notice (agentNotice.ts `system`) is no chat: a chat named `cmux` never stands in.
   const sender = useSenderChat(
     message.chief || message.program || message.notice?.system ? "" : (message.lookup ?? message.name),
     message.sessionId,
   );
   const avatar = useAgentAvatar(sender.sessionId);
-  const harness = senderHarness(sender.harness, message.harness);
+  const named = senderHarness(sender.harness, message.harness);
+  // A harness with no mark draws its model's maker's logo before the neutral sparkle; an app persona's own mark still wins.
+  const harness = senderMarkHarness(named, sender.run?.model ?? message.model);
   const picture = message.chief ? chief?.src : avatar;
-  // A sender that named its app ("Grok bot › Ada", u20190) wears that app's mark, else its monogram.
-  if (!picture && !message.chief && message.app && !hasAgentMark(harness)) {
+  // The icon the sender's chat set (acpmux `icon`) draws before its harness mark, as in its tab and list rows.
+  if (!picture && !message.chief && !message.app && sender.icon)
+    return <SessionMark icon={sender.icon} agent={harness} size={SENDER_LOGO_SIZE} />;
+  // A sender naming its app ("Grok bot › Ada", u20190) wears that app's mark, else its monogram.
+  if (!picture && !message.chief && message.app && !hasAgentMark(named)) {
     return hasAgentMark(message.app) ? (
       <AgentIdentity harness={message.app} size={SENDER_LOGO_SIZE} fallbackNode={<Bot size={16} />} />
     ) : (
@@ -118,10 +102,7 @@ export function SenderMark({ message }: { message: IncomingMessage }) {
       {chief.text}
     </span>
   ) : (
-    // A sender with no harness mark keeps the robot in its own stable tone, so two such senders tell
-    // apart. A logo fills its whole box while the envelope and the bot leave a margin in their 16px
-    // one: at 12px its ink is the stroke glyphs' (about 12px), so a sender's logo and a send's
-    // envelope read as one size in the shared glyph slot (transcript-icon-column.test.ts).
+    // No harness mark: the robot in a stable per-sender tone. A logo fills its box while the envelope and bot leave margin in 16px, so at 12px a logo's ink matches the stroke glyphs' (~12px) (transcript-icon-column.test.ts).
     <AgentIdentity
       harness={harness}
       tone={agentTone(sender.sessionId ?? message.sessionId ?? message.name)}
@@ -133,8 +114,7 @@ export function SenderMark({ message }: { message: IncomingMessage }) {
   );
 }
 
-/// A received message's mark in the one message row's icon column (AgentMessageRow.tsx): its
-/// tooltip is what the sender runs on, as the mark's beside a name always said.
+/// A received message's mark in the message row's icon column (AgentMessageRow.tsx); its tooltip is what the sender runs on.
 export function ReceivedMark({ message }: { message: IncomingMessage }) {
   const sender = useSenderChat(
     message.chief || message.program || message.notice?.system ? "" : message.name,
@@ -150,15 +130,19 @@ export function ReceivedMark({ message }: { message: IncomingMessage }) {
   );
 }
 
-/// A notice's title on its line: what it is about, cut first when the line is short, then the outcome
-/// that ends it (`(exit 2)`) and how many more notices went in with it, which the line always shows
-/// whole (Leo, 2026-11-08: "why was there a yellow warning symbol?": the cut hid the exit).
+/// A notice's title: what it is about, cut first when short, then the outcome (`(exit 2)`) and the count of merged notices, always shown whole (Leo, 2026-11-08: "why was there a yellow warning symbol?": the cut hid the exit).
 function NoticeTitle({ notice }: { notice: AgentNotice }) {
+  const t = useT();
   const { lead, end } = titleParts(notice.title);
   return (
     <>
       <span className="cv-notice__lead">{lead}</span>
       {end && <span className="cv-notice__end">{` ${end}`}</span>}
+      {notice.repeats && notice.repeats > 1 ? (
+        <span className="cv-notice__more cv-notice__repeats" data-find-skip="">
+          {t("inbox.noticeRepeats", { n: notice.repeats, time: noticeRepeatClock(notice.lastAt) })}
+        </span>
+      ) : null}
       {notice.more ? (
         <span className="cv-notice__more" data-find-skip="">
           +{notice.more}
@@ -168,32 +152,29 @@ function NoticeTitle({ notice }: { notice: AgentNotice }) {
   );
 }
 
-/// The name a received line gives its sender: the recorded session's own, from the session metadata
-/// (senderIdentity.ts), as its preview and session card name it, whatever name the message fell back
-/// to (a raw `acp:<id>` when its provenance carried no `fromName`). A Chief, an app's persona and a
-/// person name themselves.
+/// The sender's name on a received line: the recorded session's own (senderIdentity.ts), as its preview and session card show, not the message's fallback (a raw `acp:<id>` without `fromName`). Chiefs, app personas and people name themselves. A given name (`acpmux rename @ Mango --handle`) wins.
 function useSenderSessionName(message: IncomingMessage, person: boolean): string {
   const session = !person && !message.chief && !message.app ? message.sessionId : undefined;
-  const identity = useSenderIdentity({ name: session ? message.name : "", ...(session && { sessionId: session }) });
-  return session ? identity.name : message.name;
+  const identity = useSenderIdentity({
+    name: session ? message.name : "",
+    ...(session && { sessionId: session }),
+    ...(session && message.displayName && { displayName: message.displayName }),
+  });
+  return session ? identity.name : (message.displayName ?? message.name);
 }
 
-/// The sender's mark and name at a received line's start (and a waiting group's sender head,
-/// PendingMessagesCard.tsx): the name opens the sender's chat when there is one to open.
+/// The sender's mark and name at a received line's start (and PendingMessagesCard.tsx's sender head): the name opens the sender's chat when there is one.
 export function SenderName(props: {
   message: IncomingMessage;
   onOpen(sessionId: string): void;
-  /// A tool's notice: its severity's mark in the icon column (not in the `tag` look, which keeps
-  /// the sender's), and the machine it names after its name.
+  /// A tool's notice: its severity mark in the icon column (not in the `tag` look), and the machine after the name.
   toolNotice?: AgentNotice;
   look?: NoticeLook;
 }) {
   return <SenderChip {...props} withMark />;
 }
 
-/// The sender's name (its chip, the machine it runs on, and an unverified sender's marker), and its
-/// mark before it when `withMark`: the one message row (AgentMessageRow.tsx) draws the mark in its
-/// icon column itself.
+/// The sender's name chip (machine, unverified marker), plus its mark when `withMark`; AgentMessageRow.tsx draws the mark in its icon column itself.
 export function SenderChip({
   message,
   onOpen,
@@ -208,10 +189,16 @@ export function SenderChip({
   withMark?: boolean;
 }) {
   const t = useT();
-  // A Chief's message names the Chief and draws its avatar (chiefFace.ts); its turn session is no
-  // chat of the list, so no listed chat with its name stands in for it, and it is no chat to open.
-  // A program acpmux saw send it (incomingMessage.ts `senderProgram`) is no chat either: a fleet
-  // tool, never a lane that shares its name.
+  // A cut name or machine ("m5pro-24…") scrolls once to show its end on hover (Leo, 2026-11-27: "it shows all the way, and when you hover it pushes to the left"; ui/hoverMarquee.ts). Each part is its own clipping box: chip label (or plain tag) and machine.
+  const chipNode = useRef<HTMLSpanElement | null>(null);
+  useHoverMarquee(chipNode, (node) => [
+    ...[...node.querySelectorAll<HTMLElement>(".cv-agent-tag")].map(
+      (tag) => tag.querySelector<HTMLElement>(".cv-agent-tag__label") ?? tag,
+    ),
+    ...node.querySelectorAll<HTMLElement>(".cv-received__host"),
+  ]);
+  const language = usePaneLanguage();
+  // A Chief's message names the Chief with its avatar (chiefFace.ts); its turn session is no listed chat and nothing to open. A program acpmux saw send it (incomingMessage.ts `senderProgram`) is a fleet tool, never a lane sharing its name.
   const chief = useChiefFace(message.chief);
   const sender = useSenderChat(
     message.chief || message.program || message.notice?.system ? "" : (message.lookup ?? message.name),
@@ -220,20 +207,22 @@ export function SenderChip({
   const recorded = useSenderSessionName(message, false);
   const name =
     (message.chief && chief?.name) ||
-    (message.unverified && !message.name.trim() ? t("message.unverifiedSender") : senderLabel(recorded, sender.host));
-  // Read only (a guest): the sender's chat is not this reader's to open.
+    (message.unverified && !message.name.trim()
+      ? t("message.unverifiedSender")
+      : // The chat's given name ("Mango", acpmux `displayName`) first.
+        senderLabel((!message.app && sender.displayName) || recorded, sender.host));
+  // Read only (a guest): the sender's chat is not the reader's to open.
   const readOnly = useTranscriptReadOnly();
   const listed = message.chief || readOnly ? undefined : sender.sessionId;
   const notice = laneNotice(message);
   const inboxNames =
     notice?.kind === "inbox"
-      ? [...new Set((notice.threads ?? []).map(({ sender }) => sender).filter(Boolean))].join(", ")
+      ? intl
+          .ListFormat(language, { type: "conjunction" })
+          .format([...new Set((notice.threads ?? []).map(({ sender }) => sender).filter(Boolean))])
       : "";
-  // A sender the page's list cannot name (a lane on a machine this pane does not list, a name two
-  // chats share) is asked of acpmux, as a `HOST/NAME` in a reply is (sessionRefs.ts): its chip is
-  // the session link either way, never a pill a click does nothing on (Leo, 2026-11-05: "i can't
-  // click to go to these for some reason"). A Chief, a tool's notice, an app's persona or a batch
-  // of senders is no one chat to ask for.
+  // A sender the list cannot name (other machine, name shared by two chats) is asked of acpmux, as a `HOST/NAME` in a reply is (sessionRefs.ts), so the chip is always the session link (Leo, 2026-11-05: "i can't
+  // click to go to these for some reason"). Chiefs, tool notices, app personas and sender batches are no one chat.
   const asks =
     !listed &&
     !message.chief &&
@@ -244,9 +233,7 @@ export function SenderChip({
     !inboxNames &&
     (message.lookup ?? message.name).trim() !== "" &&
     sessionRefsResolve();
-  // acpmux's record of who sent it, never the line's text, which may carry a note for the reader
-  // ("(self-declared, unauthenticated)"): asked by that text, no chat ever matched (Leo, 2026-11-07).
-  // A line with no record still has the note stripped (senderRef).
+  // Use acpmux's record of the sender, never the line's text, which may carry a note ("(self-declared, unauthenticated)") that never matched (Leo, 2026-11-07). A line without a record still has the note stripped (senderRef).
   const query = asks ? senderRef(message.lookup ?? message.name) || undefined : undefined;
   const resolved = useSessionRef(query, false);
   useEffect(
@@ -254,12 +241,9 @@ export function SenderChip({
     [query, resolved],
   );
   const sessionId = listed ?? resolved?.sessionId;
-  // The chat the name opens shows its hover card, as any reference to a chat does; the card opens it
-  // as the name does, as a sender.
+  // The opened chat shows its hover card like any chat reference; the card opens it as the name does.
   const { trigger: hover, card } = useSessionHover(sessionId ?? "", onOpen);
-  // The tab opens on the click, never after a round trip: by the chat's id once acpmux named it,
-  // else by what the sender is asked for by, which the new tab resolves itself and, when no machine
-  // here has that chat, says so in place (direct.ts `resolveMissing`). Leo, 2026-11-07: "I expect to
+  // The tab opens on click, never after a round trip: by chat id once acpmux named it, else by the asked reference, which the new tab resolves and, if no machine has it, says so in place (direct.ts `resolveMissing`). Leo, 2026-11-07: "I expect to
   // see, okay, my right pane is going to either gain a new tab or, like, split".
   const openAsked = () => {
     if (!query) return;
@@ -274,18 +258,20 @@ export function SenderChip({
     : inboxNames || (message.relation ? t(RELATION_LABEL[message.relation], { name }) : name);
   const icon =
     toolNotice && look !== "tag" ? <NoticeMark severity={toolNotice.severity} /> : <SenderMark message={message} />;
-  const host = toolNotice?.host ?? sender.host;
-  // The harness, model and effort it runs on, under the name's tooltip and on the mark's.
+  const knownHost = toolNotice?.host ?? sender.host;
+  // Line parts are fixed when drawn (transcript motion model): a machine the list names later never shifts the message. It stays in the name's tooltip (`openTitle`) and shows on the next draw.
+  const [hostSlot] = useState(() => knownHost !== undefined);
+  const host = hostSlot ? knownHost : undefined;
+  // Harness, model and effort, for the name's facts card and the mark's tooltip.
   const about = message.chief
     ? undefined
     : senderAbout(senderHarness(sender.harness, message.harness), sender.run, message);
-  // "Open chief-ui (studio-mac)": the chat the name opens, and the other machine it runs on.
+  // "Open chief-ui (studio-mac)": the chat opened and its machine.
   const openHost = sender.host ?? resolved?.host;
   const open = openHost ? t("subagents.openOnHost", { name, host: openHost }) : t("subagents.open", { name });
-  const openTitle = about ? `${open}\n${about}` : open;
   return (
     // Its own part of the line: the name opens the sender's chat or nothing, never the message.
-    <span className="cv-received__sender" data-own-click="">
+    <span ref={chipNode} className="cv-received__sender" data-own-click="">
       {withMark && (
         <span
           className="cv-received__mark"
@@ -299,18 +285,18 @@ export function SenderChip({
         <AgentTag
           name={from}
           className="cv-received__from cv-received__from--open"
-          title={openTitle}
+          about={about}
           ariaLabel={open}
           attributes={openSessionAttributes(sessionId, true)}
           hover={hover}
           onClick={() => (listed ? onOpen(listed) : openAsked())}
         />
       ) : query ? (
-        // Still being asked, or acpmux has no chat by that name: the click asks (or says so).
+        // Still being asked, or no chat by that name: the click asks (or says so).
         <AgentTag
           name={from}
           className="cv-received__from cv-received__from--open"
-          title={openTitle}
+          about={about}
           ariaLabel={open}
           onClick={openAsked}
         />
@@ -320,7 +306,7 @@ export function SenderChip({
       {/* A sender acpmux could not verify (Leo, 2026-11-05: "why is it sending it as if it were
           me?"): the one subtle marker, never words in or beside its name. The message row draws
           its own (AgentMessageRow.tsx `unverified`). */}
-      {withMark && message.unverified && <UnverifiedMark program={message.program} claimed={message.name} />}
+      {withMark && message.unverified && <UnverifiedMark program={message.program} />}
       {/* The other machine the sender's chat runs on, on the line itself, not only in the name's
           tooltip (Leo, 2026-10-27, on a lane's message: "Is this, like, from another machine? But
           even if they're from another machine, what's going on here?"). This Mac's chats name none. */}
@@ -332,11 +318,9 @@ export function SenderChip({
   );
 }
 
-/// The machine a sender runs on, as a control (Leo, 2026-11-03, on the line's machine: "so what's
+/// The sender's machine as a control (Leo, 2026-11-03: "so what's
 /// this depicting? session name, then machine? hm i wonder if there's anything interesting we can
-/// click around wrt machines"): it opens a menu of the chats listed on that machine, each opening
-/// beside this one as the sender's name does, and Copy machine name. Moving a chat between machines
-/// comes next (cmuxterm-hq#763). The label keeps its muted look; only it highlights, never the line.
+/// click around wrt machines"): a menu of chats on that machine, each opening beside this one, and Copy machine name. Moving chats between machines is cmuxterm-hq#763. Only the label highlights, never the line.
 function MachineMenu({ host, onOpen }: { host: string; onOpen(sessionId: string): void }) {
   const t = useT();
   const chats = useMachineChats(host);
@@ -367,8 +351,7 @@ function MachineMenu({ host, onOpen }: { host: string; onOpen(sessionId: string)
   );
 }
 
-/// A person's name at a received line's start (a guest's held prompt, QueuedMessageCard.tsx): their
-/// face in the mark's column and their name, "<name> (guest)" for a link guest. A person is no chat.
+/// A person's name at a received line's start (a guest's held prompt, QueuedMessageCard.tsx): their face and name, "<name> (guest)" for a link guest. Not a chat.
 function PersonName({ person }: { person: Participant }) {
   const t = useT();
   const from = isGuest(person) ? t("multiplayer.guestName", { name: person.name }) : person.name;
@@ -382,7 +365,7 @@ function PersonName({ person }: { person: Participant }) {
   );
 }
 
-/// The messages whose reply is open, and the reply drafts, by the same key.
+/// Messages with an open reply, and reply drafts, by the same key.
 const replying = new Set<string>();
 const replyDrafts = new Map<string, string>();
 
@@ -399,60 +382,54 @@ export function IncomingMessageLine({
   onReply,
   actions,
   githubRepository,
+  provenance,
 }: {
+  /// Where the message was sent from (SentFromLine.tsx), first under the opened message; the shut line stays one row of the shared metric (rowMetric.ts).
+  provenance?: ReactNode;
   /// The row's id, which keeps the line open across remounts.
   id: string;
   message: IncomingMessage;
-  /// The containing transcript row's epoch timestamp, used to date bare UTC times.
+  /// The containing transcript row's epoch timestamp, to date bare UTC times.
   messageAt?: number;
-  /// A person's message (a guest's held prompt, QueuedMessageCard.tsx): their face in the icon
-  /// column and their name, "<name> (guest)" for a link guest, in place of an agent's.
+  /// A person's message (QueuedMessageCard.tsx): their face and name ("<name> (guest)" for a link guest) replace an agent's.
   person?: Participant;
-  /// Drawn whole and open, its text as sent (no cut, no Minimal Mode fold, no signature or
-  /// reference rewriting): a guest's held message, which the owner approves as it is.
+  /// Drawn whole and open, text as sent (no cut, Minimal Mode fold, signature or reference rewriting): a guest's held message, approved as is.
   whole?: boolean;
-  /// The files the message sent (a recorded prompt's `inlineParts`), drawn as a sent prompt's.
+  /// Files the message sent (`inlineParts`), drawn as a sent prompt's.
   files?: readonly FileAttachmentInfo[];
-  /// The images the message sent the agent (direct.ts `promptImages`).
+  /// Images the message sent (direct.ts `promptImages`).
   images?: readonly PromptImage[];
-  /// The videos the message sent (sentVideos.ts), each its tile before the images, as a sent prompt's.
+  /// Videos the message sent (sentVideos.ts), tiles before the images.
   videos?: readonly SentVideo[];
-  /// Opens the sender's chat by its acpmux id (App.tsx `openSenderChat`, `chat.offer.open` with `sender`).
+  /// Opens the sender's chat by acpmux id (App.tsx `openSenderChat`, `chat.offer.open` with `sender`).
   onOpen(sessionId: string): void;
-  /// Sends a reply to the message's sender; rejects when it was not sent.
+  /// Sends a reply to the sender; rejects when not sent.
   onReply?(message: IncomingMessage, text: string): Promise<void>;
-  /// The message's hover row (MessageActions.tsx ReceivedActions) and its queue tag, at the line's end.
+  /// The message's hover row (MessageActions.tsx ReceivedActions) and queue tag, at the line's end.
   actions?: ReactNode;
-  /// The repository a bare `#123` in the message names (MessageRow's).
+  /// The repository a bare `#123` names (MessageRow's).
   githubRepository?: string;
 }) {
   const t = useT();
   // Read only (a guest): nobody replies.
   const readOnly = useTranscriptReadOnly();
-  // A person's message (drawn whole) is never a lane notice: what it looks like never hides any of
-  // the text the owner approves.
+  // A person's message (drawn whole) is never a lane notice: no look hides text the owner approves.
   const notice = whole || person ? undefined : laneNotice(message);
-  // A tool's notice (agentNotice.ts): its title is the line, its body and links the panel.
+  // A tool's notice (agentNotice.ts): title is the line, body and links the panel.
   const agentNotice = whole || person ? undefined : message.notice;
   const look = useNoticeLook();
   const bodyLook = useNoticeBodyLook();
   const session = useContext(PromptMarksSession);
   const key = `${session ?? ""}\u0000${id}`;
-  // Whether the person opened it lasts while the page does (incomingOpened.ts), and the row
-  // estimator reads it.
-  const [opened, setOpen] = useState(() => messageOpened(session, id));
+  // Open state lasts while the page does (incomingOpened.ts); the row estimator reads it. One store (useDisclosure.ts): a click is one transition of the transcript's owner.
+  const { open: opened, set: show } = useDisclosure({ message: id, sessionId: session });
   const open = whole || opened;
   const lineLook = useMessageLineLook();
   const inPlace = useReceivedLook() === "card";
-  const show = (next: boolean) => {
-    setMessageOpened(session, id, next);
-    setOpen(next);
-  };
   const rawId = useId();
-  // The prompt as the agent got it (cmux's envelope around the message) waits behind Details, open
-  // or closed per chat and row, so scrolling it out of the virtualized transcript keeps it.
+  // The prompt as the agent got it (cmux's envelope) sits behind Details, open or closed per chat and row, so it survives virtualization.
   const [details, setDetails] = useTranscriptDisclosure(`message-details:${id}`);
-  // Only the reader's own clicks play the motion; Find opening a message for its match does not.
+  // Only the reader's own clicks play the motion, not Find opening a message.
   const played = useRef(false);
   const envelope = useAnchoredCollapse({
     open: details,
@@ -460,8 +437,7 @@ export function IncomingMessageLine({
     animates: () => !notice && played.current,
     fadeIn: false,
   });
-  // Find in Chat opens a closed message that holds its match, as a folded thought opens; a match
-  // only in the envelope (Find searches the whole prompt) opens Details too.
+  // Find in Chat opens a closed message holding its match, as a folded thought opens; a match only in the envelope (Find searches the whole prompt) opens Details too.
   const reveal = useContext(FindReveal);
   const needle = reveal && reveal.rowId === id ? reveal.needle : "";
   const inText = Boolean(
@@ -481,29 +457,33 @@ export function IncomingMessageLine({
     reveal?.repaint();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a new match opens, not a new callback
   }, [inText, inRaw, reveal]);
-  const raw = notice?.details ?? (message.raw.trim() === message.text ? undefined : message.raw);
+  // A lane's report holds its own Details (laneReport.ts `detailsText`), only what its card does not
+  // already show: its prompt as sent is the card's words again ("[name] headline · turn 2, idle"),
+  // so with none left there are no Details (Leo: "idk what this output is supposed to be trying to do").
+  const raw =
+    notice?.kind === "report"
+      ? notice.details
+      : (notice?.details ?? (message.raw.trim() === message.text ? undefined : message.raw));
   // A Chief's message names the Chief (chiefFace.ts): its name and avatar as the sidebar shows them.
   // Its turn session is no chat of the list, so no listed chat with its name stands in for it.
   const chief = useChiefFace(message.chief);
-  // A person is never a chat: their name never finds one (a guest names themselves).
+  // A person is never a chat: their name never finds one.
   const sender = useSenderChat(
     person || message.chief || message.program || message.notice?.system ? "" : message.name,
     person ? undefined : message.sessionId,
   );
-  // The session's own name, as SenderName shows it: a peer's `<machine>/<name>` reads as `<name>` in
-  // the toggle's label and the reply editor's, the machine already shown beside it.
+  // The session's own name, as SenderName shows it: a peer's `<machine>/<name>` reads `<name>` in the toggle and reply editor labels, the machine shown beside it.
   const recorded = useSenderSessionName(message, Boolean(person));
-  const name = (message.chief && chief?.name) || senderLabel(recorded, sender.host);
+  const name =
+    (message.chief && chief?.name) || senderLabel((!message.app && sender.displayName) || recorded, sender.host);
   const place = useSenderPlace(sender.sessionId);
-  // The sender's words without a signature that only repeats its name (incomingMessage.ts reads
-  // it on every path; a record from before that, or a queued one, may still have it).
-  // A notice of a title alone (and no links) says its title again in its panel.
+  // Words without a signature that only repeats the name (incomingMessage.ts strips it on every path; older or queued records may keep it). A title-only notice with no links would repeat its title in the panel.
   const titleAgain = agentNotice !== undefined && bodyLook !== "wrap" && !message.text && !agentNotice.links.length;
-  // A notice's: what it says (agentNotice.ts `openedNoticeText`), then its links.
+  // A notice: its text (`openedNoticeText`), then its links.
   const text = agentNotice
     ? noticeMarkdown(openedNoticeText(agentNotice, message.text, bodyLook), agentNotice.links)
     : (notice?.body ?? (whole ? message.text : unsigned(message.text, message.name)));
-  // The machine the sender's files are on, when it is another (a peer's relayed message names none).
+  // The sender's machine, when not this one (a relayed peer message names none).
   const host = message.remote ? (place?.host ?? "") : place?.host;
   const repository = githubRepository ?? mentionedRepository(text);
   const body = useMemo(() => (whole ? text : dedupeReferences(text, repository)), [whole, text, repository]);
@@ -520,7 +500,7 @@ export function IncomingMessageLine({
     : message.relation
       ? t(RELATION_LABEL[message.relation], { name })
       : name;
-  // A reply needs a chat to go to and the message's id to answer: acpmux's `agent_message`.
+  // Replying needs a chat and the message id: acpmux's `agent_message`.
   const replies = !readOnly && onReply !== undefined && message.sessionId !== undefined && message.msgId !== undefined;
   const [reply, setReplyState] = useState<"closed" | "open" | "sent" | "failed">(() =>
     replying.has(key) ? "open" : "closed",
@@ -531,11 +511,11 @@ export function IncomingMessageLine({
     setReplyState(next);
   };
   const replyButton = useRef<HTMLButtonElement>(null);
-  // The editor takes the focus when the person opens it, not when the row draws again.
+  // Focus the editor when opened, not on re-render.
   const [focusEditor, setFocusEditor] = useState(false);
   const closeReply = (next: "closed" | "sent") => {
     setReply(next);
-    // The editor unmounts with the focus in it: the Reply button takes it back.
+    // The editor unmounts holding focus; return it to Reply.
     requestAnimationFrame(() => replyButton.current?.focus());
   };
   const editing = reply === "open" || reply === "failed";
@@ -552,15 +532,13 @@ export function IncomingMessageLine({
     if (!next && editing) setReply("closed");
     show(next);
   };
-  // The words: its card, from the card's corner, its images and files. In the `card` look
-  // (`clamped`), cut between whole lines past eight with Show more, which opens the message as its
-  // line does (ClampedText.tsx).
+  // Card, corner, images and files. In the `card` look (`clamped`), cut at whole lines past eight with Show more (ClampedText.tsx).
   const markdown = text ? (
     <Markdown githubRepository={repository} commits="quiet" thumbnails={host === undefined} messageAt={messageAt}>
       {body}
     </Markdown>
   ) : agentNotice ? null : (
-    // A notice is never "No message text": its words are its title at least (`openedNoticeText`).
+    // A notice's text is at least its title (`openedNoticeText`), never "No message text".
     t("message.noText")
   );
   const wordsOf = (clamped: boolean) => (
@@ -577,8 +555,7 @@ export function IncomingMessageLine({
             {markdown}
           </ClampedText>
         ) : (
-          // A notice's title said again in its panel adds no Find match: Find counts the row's text,
-          // the title once, and finds it on the line (`data-find-keep`).
+          // A repeated notice title adds no Find match: Find counts the title once, on the line (`data-find-keep`).
           <div className="cv-received__text selectable" data-find-skip={titleAgain ? "" : undefined}>
             {markdown}
           </div>
@@ -600,9 +577,10 @@ export function IncomingMessageLine({
       )}
     </>
   );
-  // Under the words: the prompt as the agent got it, behind Details, and the reply.
+  // Below: the prompt as the agent got it (behind Details), and the reply.
   const below = (
     <>
+      {provenance}
       {raw !== undefined && (
         <div className="cv-received__details">
           <button
@@ -631,9 +609,7 @@ export function IncomingMessageLine({
             initial={replyDrafts.get(key) ?? ""}
             canSend
             label={t("message.replyTo", { name })}
-            // UserBubble's own prop, which takes focus through a ref when the editor mounts, not
-            // the DOM attribute the rule is about: the reader opened this reply editor with a
-            // click and types into it next.
+            // UserBubble's own prop (focuses via ref on mount), not the DOM attribute: the reader clicked to open this editor and types next.
             // oxlint-disable-next-line jsx-a11y/no-autofocus
             autoFocus={focusEditor}
             onChange={(text) => {
@@ -672,33 +648,24 @@ export function IncomingMessageLine({
       {actions}
     </span>
   );
-  // Another agent's message is the one message row (AgentMessageRow.tsx), as a send and a subagent's
-  // report are: the sender's name after its family's mark in the icon column, the first
-  // line, and the card that opens to the whole message (Leo, 2026-11-07: "They should look basically
-  // the same as the other ones"). The `card` look (receivedLook.ts, a gallery version) keeps the card
-  // under the line shut too, its words whole up to eight lines with Show more, which opens it as the
-  // line does. A tool's notice, a lane's report and a person's held message keep their own line
-  // below.
+  // Another agent's message is the shared row (AgentMessageRow.tsx): sender name after its family mark, first line, and a card opening to the whole message (Leo, 2026-11-07: "They should look basically
+  // the same as the other ones"). The `card` look (receivedLook.ts) keeps the card shut, words whole to eight lines with Show more. Notices, lane reports and held messages keep their own line.
   if (!agentNotice && !notice && !person)
     return (
       <AgentMessageRow
         direction="received"
         keepsPreviewOpen
         className="cv-received"
-        // Find counts the message's text (chatFind.ts rowText), never the line that sums it up: the
-        // sender's chip and machine and the first line add no matches, as DisclosureRow's line added
-        // none (cmux#37653 review).
+        // Find counts the message text (chatFind.ts rowText), not the summary line: chip, machine and first line add no matches (cmux#37653 review).
         lineAttributes={{ "data-find-skip": "" }}
         icon={<ReceivedMark message={message} />}
-        // The sender named once, first, as every received line reads (cmux#25002, #32711): the
-        // family mark before it says which way the message went.
+        // Sender named first, as every received line reads (cmux#25002, #32711); the family mark says which way it went.
         sentence={"\u0000"}
         previewClassName="cv-received__preview"
         name={from}
         nameSlot={<SenderChip message={message} onOpen={onOpen} />}
         unverified={message.unverified === true}
         program={message.program}
-        claimed={message.name}
         preview={preview || t("message.noText")}
         label={t("message.collapsedLabel", { from, preview: preview || t("message.noText") })}
         open={open}
@@ -732,16 +699,13 @@ export function IncomingMessageLine({
       lineClassName="cv-agent-activity-row"
       toggleLabel={t("message.collapsedLabel", { from, preview: preview || t("message.noText") })}
       label={
-        // Find counts the panel's whole text, not the line's first-line copy of it. Single (the
-        // default, messageLineLook.ts) a message's first line follows the sender on its line.
-        // A notice's title is its text (the row's, which Find searches) and stays on the line: Find
-        // highlights it here, inside the line Find otherwise skips (chatFind.ts `findSkipped`).
+        // Find counts the panel's text, not the line's first-line copy. In `single` look (messageLineLook.ts) the first line follows the sender. A notice's title is the row's text and stays on the line, highlighted here despite the skip (chatFind.ts `findSkipped`).
         lineLook === "single" || agentNotice ? (
           <span
             className={`cv-received__preview${agentNotice ? " cv-notice__title" : ""}`}
             data-find-skip={agentNotice ? undefined : ""}
             data-find-keep={agentNotice ? "" : undefined}
-            // A notice's title is one Find run: a match may span its command and its exit.
+            // A notice's title is one Find run: a match may span command and exit.
             data-find-join={agentNotice ? "" : undefined}
           >
             {agentNotice && look === "tag" && agentNotice.severity !== "info" && (
@@ -754,10 +718,9 @@ export function IncomingMessageLine({
         ) : null
       }
       below={lineLook === "stacked" && !open && !agentNotice ? preview || t("message.noText") : undefined}
-      // It opens at once, its height alone moving, as the message's card always did; closing fades.
+      // Opens at once, only height moving, as the card always did; closing fades.
       fadeIn={false}
-      // One slot at the line's end, over the preview's tail, shown on hover or focus: it never moves
-      // the chevron, which ends every message's line at the same place (conversation.css).
+      // One hover/focus slot over the preview's tail: the chevron never moves, ending every line at the same place (conversation.css).
       actions={hover}
     >
       {wordsOf(false)}
@@ -766,8 +729,7 @@ export function IncomingMessageLine({
   );
 }
 
-/// A Claude Code task notification in a prompt: its summary, drawn as BackgroundTaskNote draws a
-/// background shell's end.
+/// A Claude Code task notification in a prompt: its summary, drawn like BackgroundTaskNote's shell end.
 export function IncomingNotice({ text }: { text: string }) {
   return (
     <div className="cv-tools">
