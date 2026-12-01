@@ -68,12 +68,13 @@ public final class IncognitoWorkspaceLedger {
         written = (ids, spaces)
         let url = url, logger = logger
         let empty = ids.isEmpty && spaces.isEmpty
-        let data = try? JSONEncoder().encode(Document(workspaces: ids.sorted(), spaces: spaces.isEmpty ? nil : spaces.sorted()))
+        let document = Document(workspaces: ids.sorted(), spaces: spaces.isEmpty ? nil : spaces.sorted())
         let previous = lastWrite
         lastWrite = Task.detached(priority: .utility) {
             await previous?.value
             do {
-                if let data, !empty {
+                // Encoded here, off the main actor (check-main-actor-work).
+                if !empty, let data = try? JSONEncoder().encode(document) {
                     try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
                     try data.write(to: url, options: .atomic)
                 } else if FileManager.default.fileExists(atPath: url.path) {
