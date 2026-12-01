@@ -54,7 +54,7 @@ ensure_tailnet_go() {
       # Extract beside the target and rename, so a cut-off extract never looks complete.
       tmp="$dir.partial"
       rm -rf "$dir" "$tmp" && mkdir -p "$tmp" || return 3
-      curl -fsSL -o "$tmp/go.tgz" "https://go.dev/dl/go$want.$os-$arch.tar.gz" || return 3
+      curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o "$tmp/go.tgz" "https://go.dev/dl/go$want.$os-$arch.tar.gz" || return 3
       if command -v shasum >/dev/null 2>&1; then
         echo "$sum  $tmp/go.tgz" | shasum -a 256 -c - || return 3
       else
