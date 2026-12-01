@@ -136,6 +136,7 @@ function AskRow({
           >
             {chat}
           </Button>
+          {/* visible-only-ok: one ask names a handful of pull requests, never a data-sized list */}
           {ask.prs.map((pr) => (
             <Button bare key={pr.url} className="ask-pr" data-state={pr.state} onClick={() => openUrl(pr.url)}>
               {prLabel(pr)}
