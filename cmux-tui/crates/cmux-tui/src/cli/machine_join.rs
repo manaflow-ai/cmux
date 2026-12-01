@@ -791,6 +791,7 @@ const KNOWN_CODES: &[&str] = &[
     "policy.refused",
     "validation.invalid",
     "machine.not_found",
+    "machine.unauthorized",
     "machines.not_found",
     "machine.revoked",
     "join.expired",
