@@ -579,16 +579,16 @@ jobs:
           # owned Mac, and tip-dmg-build takes Blacksmith macOS.
           # The owned pool the configuration names (no API read), for a dead Blacksmith macOS 26.
           owned="$(pick 1 --owned-fallback)" || owned=""
-          case "$owned" in glaeda-*) ;; *) owned="" ;; esac
+          case "$owned" in glaeda-*|mac-std|mac-light|mac-gui) ;; *) owned="" ;; esac
           label="$(pick 2 --wait-owned)" || label=""
           if [ "${CLOUD_DEAD:-}" = "true" ] && [ -n "$owned" ]; then
             case "$label" in
-              glaeda-*) ;;
+              glaeda-*|mac-std|mac-light|mac-gui) ;;
               *) echo "Every Blacksmith macOS 26 label is taking a breather (picker said '${label:-nothing}'); verify and tip-dmg-build wait on $owned."; label="$owned" ;;
             esac
           fi
           case "$label" in
-            glaeda-*) dmg_label="$label" ;;
+            glaeda-*|mac-std|mac-light|mac-gui) dmg_label="$label" ;;
             *)
               echo "No two owned Macs to take or wait on (picker said '${label:-nothing}'); Blacksmith macOS 26 takes tip-dmg-build."
               dmg_label=""
@@ -598,7 +598,7 @@ jobs:
               ;;
           esac
           case "$label" in
-            glaeda-*) ;;
+            glaeda-*|mac-std|mac-light|mac-gui) ;;
             *) echo "No owned Mac to wait on (picker said '${label:-nothing}'); Blacksmith macOS 26 takes verify."; label="" ;;
           esac
           # verify (1.5 min of work) takes an owned label with an idle runner that no queued job
@@ -608,7 +608,7 @@ jobs:
           # (the download-bound rule above) and Xcode pin; tip-dmg-build keeps its own pick.
           free="$(pick 1 --free-now)" || free=""
           case "$free" in
-            glaeda-*) echo "verify takes $free: an idle owned runner with no job queued on its labels."; label="$free" ;;
+            glaeda-*|mac-std|mac-light|mac-gui) echo "verify takes $free: an idle owned runner with no job queued on its labels."; label="$free" ;;
           esac
           echo "label=$label" >> "$GITHUB_OUTPUT"
           echo "dmg_label=$dmg_label" >> "$GITHUB_OUTPUT"

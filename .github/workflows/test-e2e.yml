@@ -385,11 +385,12 @@ jobs:
           if [ "$test_target" = "cmuxUITests" ] && [ "$RECORD_VIDEO_INPUT" = "true" ]; then
             record_video_effective="true"
           fi
-          # Owned Macs (glaeda-*) keep SIP on, so the workflow cannot grant
-          # screen capture through the TCC database the way it does on
-          # Blacksmith. Their tests run without video rather than fail on it.
+          # Owned Macs (glaeda-*, or glaeda's version-free mac-* labels) keep
+          # SIP on, so the workflow cannot grant screen capture through the
+          # TCC database the way it does on Blacksmith. Their tests run
+          # without video rather than fail on it.
           case "$RUNNER_LABEL" in
-            glaeda-*)
+            glaeda-*|mac-*)
               if [ "$record_video_effective" = "true" ]; then
                 echo "::notice::No video on owned Mac $RUNNER_LABEL; the tests still run."
               fi

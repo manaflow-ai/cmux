@@ -582,7 +582,7 @@ jobs:
             /private/tmp/cmux-ci) ;;
             /private/tmp/cmux-ci-[0-9]|/private/tmp/cmux-ci-[0-9][0-9])
               case "$CMUX_PRODUCT_RUNNER" in
-                glaeda-*) ;;
+                glaeda-*|mac-*) ;;
                 *) echo "::error::$root is only for an owned Mac's second compile slot"; exit 1 ;;
               esac
               # Packages hold no build paths: every slot shares the Mac's.
