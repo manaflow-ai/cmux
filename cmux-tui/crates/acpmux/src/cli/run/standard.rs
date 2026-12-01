@@ -1507,6 +1507,9 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             if let Some(fields) = fields {
                 return super::fanout::print_info_fields(&v, &fields, json_out);
             }
+            // What collation ran and saved for it on this machine (`collate.rs`, slice 4), while on.
+            let mut v = v;
+            crate::collate::add_session_cost(&mut v);
             if json_out {
                 print_json(&v);
                 return Ok(());
@@ -1524,6 +1527,17 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             println!("id:        {}", g("sessionId"));
             println!("agent:     {}  (agent session {})", g("harness"), g("agentSessionId"));
             println!("cwd:       {}", g("cwd"));
+            if let Some(c) = v.get("collate") {
+                let n = |k: &str| c.get(k).and_then(Value::as_u64).unwrap_or(0);
+                println!(
+                    "collate:   {} calls, {} ran, {} saved, wait {} ms, cpu {} ms",
+                    n("requested"),
+                    n("executed"),
+                    n("saved"),
+                    n("waitMs"),
+                    n("cpuMs")
+                );
+            }
             // Its agent restarts on its profile's new launch when the turn ends.
             let respawn = v
                 .get("respawnPending")

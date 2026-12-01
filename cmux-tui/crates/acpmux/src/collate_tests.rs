@@ -344,3 +344,89 @@ fn every_shimmed_git_word_is_one_classify_reads() {
         assert!(matches!(*w, "fetch" | "ls-remote" | "log" | "rev-list" | "whatchanged"), "{w}");
     }
 }
+
+#[test]
+fn each_session_sees_what_it_ran_and_what_another_saved_it() {
+    let rows = vec![
+        json!({"kind": "fetch", "outcome": "ran", "session": "a", "atMs": 10, "waitMs": 5, "runMs": 900, "cpuMs": 40}),
+        json!({"kind": "fetch", "outcome": "shared", "session": "b", "atMs": 11, "waitMs": 880}),
+        json!({"kind": "ls-remote", "outcome": "cached", "session": "b", "atMs": 12, "waitMs": 1}),
+        json!({"kind": "scan", "what": "search", "outcome": "ran", "session": "b", "atMs": 13, "waitMs": 300, "runMs": 2000, "cpuMs": 1500}),
+        json!({"kind": "scan", "what": "search", "outcome": "unbudgeted", "atMs": 14, "waitMs": 0, "runMs": 10}),
+        json!({"kind": "fetch", "outcome": "ran", "session": "a", "atMs": 1, "waitMs": 0, "runMs": 5}),
+    ];
+    let all = stats_by_session(&rows, 10, None);
+    let a = &all["a"];
+    assert_eq!(
+        (a["requested"].as_u64(), a["executed"].as_u64(), a["saved"].as_u64()),
+        (Some(1), Some(1), Some(0))
+    );
+    assert_eq!((a["runMs"].as_u64(), a["cpuMs"].as_u64()), (Some(900), Some(40)));
+    let b = &all["b"];
+    assert_eq!(
+        (b["requested"].as_u64(), b["executed"].as_u64(), b["saved"].as_u64()),
+        (Some(3), Some(1), Some(2))
+    );
+    assert_eq!((b["shared"].as_u64(), b["cached"].as_u64()), (Some(1), Some(1)));
+    assert_eq!(b["waitMs"].as_u64(), Some(1181));
+    // A saved call's run cost is the other session's, not this one's.
+    assert_eq!((b["runMs"].as_u64(), b["cpuMs"].as_u64()), (Some(2000), Some(1500)));
+    assert_eq!(b["byKind"]["fetch"].as_u64(), Some(1));
+    assert_eq!(b["byKind"]["scan"].as_u64(), Some(1));
+    // A call from no acpmux session is counted under "-".
+    assert_eq!(all["-"]["executed"].as_u64(), Some(1));
+    let only = stats_by_session(&rows, 0, Some("a"));
+    assert_eq!(only.as_object().map(|m| m.len()), Some(1));
+    assert_eq!(only["a"]["requested"].as_u64(), Some(2));
+}
+
+#[test]
+fn the_ledger_reads_one_sessions_rows_from_both_files() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("ledger.1.jsonl"),
+        format!("{}\n", json!({"kind": "fetch", "outcome": "ran", "session": "s-1", "atMs": 1})),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("ledger.jsonl"),
+        format!(
+            "{}\n{}\nnot json\n",
+            json!({"kind": "fetch", "outcome": "shared", "session": "s-1", "atMs": 2}),
+            json!({"kind": "fetch", "outcome": "ran", "session": "s-10", "atMs": 3}),
+        ),
+    )
+    .unwrap();
+    let rows = ledger_rows(dir.path(), Some("s-1"));
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(ledger_rows(dir.path(), None).len(), 3);
+}
+
+#[test]
+fn scan_caps_take_the_switch_then_the_setting_then_the_default() {
+    assert_eq!(scan_slots_with(None, None, 16), 4);
+    assert_eq!(scan_slots_with(None, None, 4), 2);
+    assert_eq!(scan_slots_with(None, Some(6), 16), 6);
+    assert_eq!(scan_slots_with(None, Some(0), 16), 4, "0 keeps the default");
+    assert_eq!(scan_slots_with(Some("3"), Some(6), 16), 3);
+    assert_eq!(scan_slots_with(Some("x"), Some(6), 16), 6);
+    assert_eq!(scan_slots_with(Some("0"), None, 16), 1);
+    assert_eq!(scan_cpu_with(None, None), 1800);
+    assert_eq!(scan_cpu_with(None, Some(0)), 0, "0 is no limit");
+    assert_eq!(scan_cpu_with(Some("60"), Some(0)), 60);
+}
+
+#[test]
+fn a_run_records_its_cpu_when_known() {
+    assert_eq!(with_cpu(json!({"k": 1}), Some(7))["cpuMs"].as_u64(), Some(7));
+    assert!(with_cpu(json!({"k": 1}), None).get("cpuMs").is_none());
+    #[cfg(unix)]
+    {
+        let before = children_cpu_ms();
+        assert!(before.is_some());
+        let _ = std::process::Command::new("sh")
+            .args(["-c", "i=0; while [ $i -lt 20000 ]; do i=$((i+1)); done"])
+            .status();
+        assert!(cpu_since(before).is_some());
+    }
+}

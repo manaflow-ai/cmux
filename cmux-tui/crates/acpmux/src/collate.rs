@@ -45,8 +45,11 @@
 //!   for a day.
 //! - Anything else, and anything that writes, runs as asked. Only reads are ever shared.
 //!
-//! Every decision is a row in `<cache dir>/acpmux/collate/ledger.jsonl`; `acpmux collate stats`
-//! counts requested against executed by kind.
+//! Every decision is a row in `<cache dir>/acpmux/collate/ledger.jsonl`, stamped with the session
+//! that asked; `acpmux collate stats` counts requested against executed by kind, and `--by-session`
+//! (slice 4) what each session ran, was saved, waited and spent in CPU. `acpmux info` carries the
+//! session's own as `collate` while the feature is on. [`SETTING_SCAN_SLOTS`] and
+//! [`SETTING_SCAN_CPU`] cap the scan budget from Settings; the environment variables beat them.
 //!
 //! Off unless `agents.collate.enabled` is `true`; [`KILL_ENV`] `0` turns it off and `1` on, over
 //! the setting, also for shims already on a running session's `PATH`. Fails open: any error of
@@ -80,9 +83,13 @@ pub const DONE_ENV: &str = "CMUX_COLLATED";
 pub const FETCH_TTL_ENV: &str = "ACPMUX_COLLATE_FETCH_TTL_S";
 /// Seconds a successful `ls-remote` answer is kept.
 pub const LS_REMOTE_TTL_ENV: &str = "ACPMUX_COLLATE_LS_REMOTE_TTL_S";
-/// How many scans may run at once on this machine.
+/// The setting for how many scans may run at once on this machine (unset or 0: the default).
+pub const SETTING_SCAN_SLOTS: &str = "agents.collate.scanSlots";
+/// The setting for the CPU-seconds one scan may use (0: no limit).
+pub const SETTING_SCAN_CPU: &str = "agents.collate.scanCpuSeconds";
+/// How many scans may run at once on this machine (over [`SETTING_SCAN_SLOTS`]).
 pub const SCAN_SLOTS_ENV: &str = "ACPMUX_COLLATE_SCAN_SLOTS";
-/// The CPU-seconds one scan may use (`0`: no limit).
+/// The CPU-seconds one scan may use (`0`: no limit; over [`SETTING_SCAN_CPU`]).
 pub const SCAN_CPU_ENV: &str = "ACPMUX_COLLATE_SCAN_CPU_S";
 /// The shim folder's name under `$ACPMUX_HOME`.
 pub const SHIM_DIR: &str = "collate-shims";
@@ -256,29 +263,39 @@ pub fn shim_main(program: &str, args: &[String]) -> i32 {
         Intent::Scan { what } => {
             let slots = scan_slots();
             let (slot, waited) = take_slot(&dir, slots, SLOT_WAIT);
+            let outcome = if slot.is_some() { "ran" } else { "unbudgeted" };
+            // The row is written when the scan ends, so it carries what the scan cost.
+            let started = std::time::Instant::now();
+            let cpu_before = children_cpu_ms();
+            let code = run_scan(&real_s, args, &path_env, slot);
             record(
                 &dir,
-                json!({"kind": "scan", "what": what, "program": program,
-                       "outcome": if slot.is_some() { "ran" } else { "unbudgeted" },
-                       "waitMs": waited.as_millis() as u64, "slots": slots}),
+                with_cpu(
+                    json!({"kind": "scan", "what": what, "program": program, "outcome": outcome,
+                           "waitMs": waited.as_millis() as u64, "slots": slots,
+                           "runMs": started.elapsed().as_millis() as u64, "exit": code}),
+                    cpu_since(cpu_before),
+                ),
             );
-            run_scan(&real_s, args, &path_env, slot)
+            code
         }
         _ => pass(&real_s, args, &path_env),
     }
 }
 
-/// `acpmux collate stats [--since-s N] [--json]` or `acpmux collate install` (write the shims,
+/// `acpmux collate stats [--by-session] [--session ID] [--since-s N] [--json]` or `acpmux collate install` (write the shims,
 /// print their folder, to put first on a `PATH` by hand).
 pub fn cli_main(words: &[String]) -> anyhow::Result<()> {
     match words.first().map(String::as_str) {
         Some("stats") | None => {
             let json_out = words.iter().any(|w| w == "--json");
-            let since = words
-                .iter()
-                .position(|w| w == "--since-s")
-                .and_then(|i| words.get(i + 1))
-                .and_then(|v| v.parse().ok());
+            let value_of =
+                |flag: &str| words.iter().position(|w| w == flag).and_then(|i| words.get(i + 1));
+            let since = value_of("--since-s").and_then(|v| v.parse().ok());
+            let session = value_of("--session").map(String::as_str);
+            if session.is_some() || words.iter().any(|w| w == "--by-session") {
+                return stats_by_session_main(since, session, json_out);
+            }
             stats_main(since, json_out)
         }
         Some("install") => {
