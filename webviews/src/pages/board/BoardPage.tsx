@@ -20,7 +20,7 @@ import { intl } from "../../ui/intl";
 import type { Strings } from "../shared/i18n";
 import { isRunning, type BoardFilter, type BoardRow, type BoardTotals, type Owner } from "./model";
 import type { BoardStore, RowView } from "./store";
-import { doingText, OVERSCAN, ROW_HEIGHT, windowOf } from "./rows";
+import { doingText, ROW_HEIGHT, windowOf } from "./rows";
 import { Button } from "../../ui/Button";
 import { Tooltip } from "../../ui/Tooltip";
 
