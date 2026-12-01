@@ -155,7 +155,7 @@ test("a sent message reads its target, how it was taken and its first line, and 
     }),
   );
   const row = rowOf(container);
-  expect(lineText(row)).toBe("Sent to coord-deputy Merged #4182 queued");
+  expect(lineText(row)).toBe("Sent to coord-deputy Merged #4182 Queued");
   expect(row.dataset.sendState).toBe("sent");
   expect(row.classList.contains("is-live")).toBe(false);
   expect(expanded(row)).toBe("false");
@@ -163,7 +163,7 @@ test("a sent message reads its target, how it was taken and its first line, and 
   expect(expanded(row)).toBe("true");
   expect(container.querySelector(".cv-received__text h2")?.textContent).toBe("Merged #4182");
   // Open, the message shows once: under the row, not again as the row's first line.
-  expect(lineText(row)).toBe("Sent to coord-deputy queued");
+  expect(lineText(row)).toBe("Sent to coord-deputy Queued");
   expect(row.querySelector(".cv-sent__preview")).toBeNull();
   // The command stays one more click away, behind Raw, as its plain command row.
   expect(container.querySelector("[data-tool-id]")).toBeNull();
@@ -191,9 +191,9 @@ test("closing the row brings its first line back", async () => {
   const container = await line(bash("acpmux send --no-wait coord-deputy 'Restore base.'", { output: "queued" }));
   const row = rowOf(container);
   await act(async () => toggleOf(row).click());
-  expect(lineText(row)).toBe("Sent to coord-deputy queued");
+  expect(lineText(row)).toBe("Sent to coord-deputy Queued");
   await act(async () => toggleOf(row).click());
-  expect(lineText(row)).toBe("Sent to coord-deputy Restore base. queued");
+  expect(lineText(row)).toBe("Sent to coord-deputy Restore base. Queued");
 });
 
 test("the quote look drops its quoted line while the row is open", async () => {
@@ -256,7 +256,7 @@ test("a compound command's send says the other work, which stays behind Raw", as
     }),
   );
   const row = rowOf(container);
-  expect(lineText(row)).toBe("Sent to coord-deputy · and 2 more commands Restore base. queued");
+  expect(lineText(row)).toBe("Sent to coord-deputy · and 2 more commands Restore base. Queued");
   await act(async () => toggleOf(row).click());
   await act(async () => rawButton(container)!.click());
   // The plain command row opens to the whole command.
@@ -331,7 +331,7 @@ test("a batch's message names its recipient and the file its words came from; op
     </>,
   );
   const rows = [...container.querySelectorAll<HTMLElement>(".cv-sent-msg")];
-  expect(rows.map(lineText)).toEqual(["Sent to nightly escalate.md queued", "Sent to owner relay.md queued"]);
+  expect(rows.map(lineText)).toEqual(["Sent to nightly escalate.md Queued", "Sent to owner relay.md Queued"]);
   expect(rows[0]!.querySelector(".cv-sent__file")?.textContent).toBe("escalate.md");
   // Each message opens on its own.
   await act(async () => toggleOf(rows[1]!).click());
@@ -381,12 +381,12 @@ test("the default keeps the chip, the count and the first line on one line; stac
   const tell = bash("acpmux send --no-wait coord-deputy 'Restore base, then report.'", { output: "queued" });
   const inline = await line(tell);
   const row = rowOf(inline);
-  expect(lineText(row)).toBe("Sent to coord-deputy Restore base, then report. queued");
+  expect(lineText(row)).toBe("Sent to coord-deputy Restore base, then report. Queued");
   expect(inline.querySelector(".cv-agentmsg__below")).toBeNull();
   configureMessageLineLook("stacked");
   try {
     const stacked = await line(tell);
-    expect(lineText(rowOf(stacked))).toBe("Sent to coord-deputy queued");
+    expect(lineText(rowOf(stacked))).toBe("Sent to coord-deputy Queued");
     expect(stacked.querySelector(".cv-agentmsg__below")?.textContent).toBe("Restore base, then report.");
   } finally {
     await act(async () => configureMessageLineLook("single"));
