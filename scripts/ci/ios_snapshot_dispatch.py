@@ -6,7 +6,9 @@ actions:write. The PR pairing job receives numeric run metadata, never that toke
 The existing fleet controller holds each read until completion (maximum 300 seconds).
 Renewals share one 25-minute deadline: the producer runs at most 6 minutes, and the rest
 covers its JIT runner's queue (cmux#62287 run 46591679593 attempt 2: dispatched 07:45:56Z,
-started 07:56:03Z, six seconds past a ten-minute deadline). Any transport refusal ends the request.
+started 07:56:03Z, six seconds past a ten-minute deadline). A read of the run is safe to repeat,
+so a controller 502/503/504 or dropped connection is read again within the deadline (run
+46605427040: one 503 at 08:24:49Z ended the gate); any other refusal ends the request.
 """
 from __future__ import annotations
 
@@ -67,20 +69,38 @@ def check_run(run, run_id, producer_sha, *, controller=False):
         raise NoVerdict("snapshot producer run identity/attempt does not match the protected dispatch")
 
 
-def wait_run(controller, run_id, producer_sha, *, read=read_json, clock=time.monotonic, seconds=1500):
+RETRY_HTTP = (502, 503, 504)
+
+
+def wait_run(controller, run_id, producer_sha, *, read=read_json, clock=time.monotonic, seconds=1500, sleep=time.sleep):
     parsed = urllib.parse.urlsplit(controller)
     if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment or parsed.path not in ("", "/"):
         raise NoVerdict("missing or invalid existing CMUX_FLEET_CONTROLLER route")
     deadline = clock() + seconds
     # Five server-held reads span the deadline. The small hard cap also
-    # refuses a broken endpoint returning nonterminal snapshots immediately.
-    for _ in range(6):
+    # refuses a broken endpoint returning nonterminal snapshots immediately;
+    # four of its reads may be controller restarts.
+    blips = 0
+    for _ in range(10):
         remaining = deadline - clock()
         if remaining <= 0:
             break
         hold = min(300, remaining)
         url = f"{controller.rstrip('/')}/v1/github/runs/{run_id}?wait={hold:.3f}&attempt=1"
-        doc = read(url, timeout=min(hold + 10, remaining))
+        try:
+            doc = read(url, timeout=min(hold + 10, remaining))
+        except urllib.error.HTTPError as error:
+            if error.code not in RETRY_HTTP or blips >= 4:
+                raise
+            blips += 1
+            sleep(min(15, max(0, deadline - clock())))
+            continue
+        except (urllib.error.URLError, TimeoutError, ConnectionError):
+            if blips >= 4:
+                raise
+            blips += 1
+            sleep(min(15, max(0, deadline - clock())))
+            continue
         run = doc.get("run")
         if run is not None:
             check_run(run, run_id, producer_sha, controller=True)
