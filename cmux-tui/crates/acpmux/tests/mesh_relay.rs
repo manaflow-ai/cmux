@@ -1342,6 +1342,29 @@ async fn a_failing_or_impatient_hub_is_never_called_in_a_busy_loop() {
     }
 }
 
+/// The poll floor guards against a hub answering at once with nothing; it never delays the next
+/// message after one that started work here. A remote `wait --match` is two serial reads
+/// (resolve, then attach): each used to wait out the floor on the target, about 2 s on an
+/// outbound move's first reply.
+#[tokio::test]
+async fn a_poll_that_started_work_polls_again_without_the_floor() {
+    let hub = hub();
+    let fake = Arc::new(FakeHub::default());
+    let hook = Arc::new(Starts(Mutex::new(Vec::new())));
+    let slow_floor = RelayOptions { min_poll_gap: Duration::from_secs(10), ..quick() };
+    let relay = MeshRelay::start(&hub, fake.clone(), hook.clone(), slow_floor);
+    fake.until("a first inbox poll", |s| s.inbox_calls >= 1).await;
+    fake.lease(message("c-first", "", Kind::Control));
+    fake.until("the first ack", |s| !s.acked("c-first").is_empty()).await;
+    // The second arrives right after: it is answered well inside the 10 s floor.
+    fake.lease(message("c-second", "", Kind::Control));
+    fake.until_within(Duration::from_secs(3), "the second ack inside the floor", |s| {
+        !s.acked("c-second").is_empty()
+    })
+    .await;
+    relay.stop().await;
+}
+
 fn send_queue(target: &str, prompt_id: &str) -> Value {
     json!({"request": {
         "sessionId": target,

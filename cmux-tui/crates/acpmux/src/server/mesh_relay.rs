@@ -9,9 +9,10 @@
 //! daemon's rows at once rather than at their TTL. A refusal either loop meets stops both, so a
 //! daemon whose inbox the hub refuses is not left listed.
 //!
-//! The inbox long-polls the hub (`inbox_wait`), never more often than `min_poll_gap`, after an
-//! answer or a failure alike (a hub that answers at once, with nothing or an error, is no busy
-//! loop), and delivers each message on its own task, at most `max_in_flight` at a time; a message
+//! The inbox long-polls the hub (`inbox_wait`), never more often than `min_poll_gap` after an
+//! answer that started nothing here or a failure (a hub that answers at once, with nothing or an
+//! error, is no busy loop); an answer that started a delivery or read is polled after at once, so
+//! a caller's serial reads (resolve, then attach) do not each wait out the floor. It delivers each message on its own task, at most `max_in_flight` at a time; a message
 //! already being delivered is not started again. After a failed call each loop waits, doubling from `backoff_first` to `backoff_cap` (or the hub's
 //! `retryAfterSeconds`, if longer), and logs only the first failure of a run of them and the
 //! recovery. Both loops stop when [`MeshRelay`] is stopped or dropped, when the daemon stops (its
@@ -760,6 +761,8 @@ async fn inbox(
                     tracing::info!("mesh relay: the hub's inbox answers again");
                 }
                 backoff.reset();
+                // Whether this answer started work here: then the next poll goes out at once.
+                let mut took = false;
                 for message in messages {
                     // A malformed id would go into the ack's path and the log: skipped, and its
                     // lease brings it back to be skipped again (logged once per run, without it).
@@ -792,8 +795,17 @@ async fn inbox(
                     pool.spawn(delivery::run(
                         hub, message, control, own_id, client, beat, in_flight, bound, is_read,
                     ));
+                    took = true;
                 }
-                options.min_poll_gap.saturating_sub(started.elapsed())
+                // A hub that answered with work is no busy loop (each message took a slot, and a
+                // full pool waits above): the next poll goes at once, so a caller's second read
+                // in a row (`wait --match`: resolve, then attach) does not sit out the floor.
+                // Only an answer that started nothing (empty, or all held) waits it.
+                if took {
+                    Duration::ZERO
+                } else {
+                    options.min_poll_gap.saturating_sub(started.elapsed())
+                }
             }
             Err(e) if e.ends_relay() => {
                 if !refusals.inbox.swap(true, Ordering::SeqCst) {
