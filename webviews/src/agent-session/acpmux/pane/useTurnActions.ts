@@ -1,9 +1,9 @@
-// AcpmuxPane's turn rows and turn actions (RFD 0046 step 2.5): the bodies of its `turnRowsShown` and
-// `turnActions` memos, moved out of App.tsx as they were. The memos, their deps arrays and every
-// hook stay in AcpmuxPane; these are plain functions over the values it closes over.
+// AcpmuxPane's turn rows and turn actions (RFD 0046 step 2.5): bodies of its `turnRowsShown` and
+// `turnActions` memos, moved out of App.tsx. Memos, deps and hooks stay in AcpmuxPane.
 import type { AnswerBlock } from "../subagents/restart";
 import type { RefObject } from "react";
 import type { AccessOffer } from "../accessOffer";
+import { agentName } from "../agents";
 import { callNative } from "../callNative";
 import type { HarnessCatalog } from "../catalog";
 import type { HunkReview } from "../changes/hunkReview";
@@ -11,14 +11,17 @@ import type { Presentation } from "../chatDisplay";
 import { type CloudSignIn, terminalSignIn } from "../cloudAgentLogin";
 import type { ComposerHandle } from "../Composer";
 import { PICKER_LABELS } from "../composerPickerModel";
-import type { MessageBranch } from "../conversation/branches";
 import { chatAfterRewind, type ChatMarks } from "../conversation/cloudTurnCheckpoints";
 import { projectInboxRows } from "../conversation/laneNoticeBatches";
-import { detailRows } from "../chatDetail";
+import { detailRows, showsThoughts } from "../chatDetail";
+import { chatDetailOf } from "../conversation/chatDetailChoice";
 import { takeBackSteer, takesSteersBack } from "../conversation/pendingSteerModel";
 import type { QueuedMessageActionsValue } from "../conversation/QueuedMessageCard";
 import type { RetryModel } from "../conversation/retryModelSections";
-import { withoutQuietThoughts } from "../conversation/thoughts";
+import { shapeThoughts } from "../conversation/thoughts";
+import { oneRecap } from "../conversation/oneRecap";
+import { splitSilentTurnsFull } from "../conversation/silentTurns";
+import { commandSaid } from "../conversation/commandActions";
 import {
   answerThrough,
   CHAT_CHANGED,
@@ -38,10 +41,10 @@ import {
   withoutHeldRows,
 } from "../conversation/turnEndHold";
 import { retryFailedPrompt, sendUntilTaken } from "../conversation/turnRetry";
-import { trayWaitAgents, turnViewFrom, type TurnView } from "../conversation/turns";
+import { NO_MESSAGE_BREAKS, trayWaitAgents, turnViewFrom, warmLiveTurn, type TurnView } from "../conversation/turns";
 import type { Folds } from "../conversation/viewFolds";
-import type { AcpmuxDirectClient } from "../direct";
-import { translate } from "../i18n";
+import type { AcpmuxDirectClient, WarmedChat } from "../direct";
+import { currentTranslator, translate } from "../i18n";
 import { sessionLink } from "../links";
 import { GITHUB_CONNECT_ACTION, type GitHubConnectOffer } from "../conversation/githubConnect";
 import type { AcpmuxRow, AcpmuxSnapshot } from "../model";
@@ -62,9 +65,8 @@ import { subagentRowsFrom, type SubagentRows } from "../subagents/subagentRows";
 type Summary = NonNullable<AcpmuxSnapshot["summary"]>;
 type Held = { session?: string; keys: ReadonlySet<string> };
 
-/// The reader's click on a Worked for held open at its turn's end (`heldWorked`): the hold without
-/// it, and the fold named in `letGo`, so the pass the click asks for does not hold it open again over
-/// the work leaving the view. Undefined when the fold is not held.
+/// The reader's click on a Worked for held open at its turn's end (`heldWorked`): returns the hold
+/// without it, naming the fold in `letGo` so the click's pass does not hold it again. Undefined if not held.
 export function letGoHeldWorked<T extends Held & { letGo?: ReadonlySet<string> }>(held: T, id: string): T | undefined {
   if (!held.keys.has(id)) return undefined;
   const keys = new Set(held.keys);
@@ -75,6 +77,8 @@ export function letGoHeldWorked<T extends Held & { letGo?: ReadonlySet<string> }
 /// What `turnRowsShownFrom` reads of AcpmuxPane: the values its `turnRowsShown` memo closes over.
 export interface TurnRowsShownDeps {
   chatPresentation: Presentation;
+  /// Whether the shown chat's level draws thoughts (chatDetail.ts `showsThoughts`).
+  chatThoughts: boolean;
   childRows: AcpmuxRow[] | undefined;
   sourceRows: AcpmuxRow[];
   panelAsks: Set<string>;
@@ -83,13 +87,15 @@ export interface TurnRowsShownDeps {
   doneLines: RefObject<DoneLineCache>;
   workflowLabsEnabled: boolean;
   lastTurns: RefObject<{ sessionId: string | undefined; turns: TurnView; subagents: SubagentRows } | undefined>;
+  /// Last turns of each chat shown before, newest last, at most `PAST_TURNS_KEPT`: a chat shown again
+  /// builds on them (turnViewFrom) and its left rows (direct.ts `leftRows`), not every turn anew.
+  pastTurns?: RefObject<Map<string, { sessionId: string | undefined; turns: TurnView; subagents: SubagentRows }>>;
   shownSessionId: string | undefined;
   heldCalls: RefObject<Held & { lined?: string }>;
   callRelease: number;
   transcriptInView: RefObject<(() => readonly string[] | null) | undefined>;
   heldRuns: RefObject<Held & { asked?: true }>;
-  /// `letGo`: the held Worked for folds the reader's click let go of (App.tsx `toggleActivity`); the
-  /// pass it asks for does not hold them again.
+  /// `letGo`: held Worked for folds the reader's click released (App.tsx `toggleActivity`); not held again.
   heldWorked: RefObject<Held & { letGo?: ReadonlySet<string> }>;
   heldWorkedClosing: RefObject<boolean>;
   /// Only the fields the memo's deps array names.
@@ -114,17 +120,14 @@ export interface TurnActionsDeps {
   /// CMUX-682); the chat already said why, or the click opened setup.
   holdsRetry?: (prompt: string) => boolean;
   restartChat: string | undefined;
-  /// Why the shown chat takes no answer, when `restartChat` is undefined (subagents/restart.ts).
+  /// Why the shown chat takes no answer when `restartChat` is undefined (subagents/restart.ts).
   answerBlock?: AnswerBlock;
   queuedMessageActionsRef: RefObject<QueuedMessageActionsValue | undefined>;
-  stableBranches: Map<string, MessageBranch>;
-  runningBranchSessions: ReadonlySet<string>;
   turnForkable: boolean;
   forkAny: boolean;
   stablePromptSeqs: Map<string, number>;
   forkSeq: number | undefined;
   cloudMachineID: string | undefined;
-  tryAnotherApproachInFlight: RefObject<Promise<void> | undefined>;
   cloudTurnRewind: ChatMarks | undefined;
   rewindReady: ReadonlySet<string>;
   rewindInFlight: RefObject<boolean>;
@@ -162,10 +165,81 @@ export interface TurnActionsDeps {
   access: AccessOffer;
 }
 
+/// Shapes a chat folded ahead while idle (direct.ts `warmRows`) into turns as its first open would,
+/// with its open folds (`expanded`, App.tsx `aheadFolds`), and keeps them in `pastTurns` so the open
+/// reuses turns with identical rows (turns.ts `turnViewFrom`), like a switch back (bench chat_switch).
+export function shapeAhead(
+  warmed: WarmedChat,
+  {
+    expanded,
+    doneLines,
+    workflowLabsEnabled,
+    splitSilent,
+    clockOffset,
+    pastTurns,
+  }: {
+    expanded: Folds;
+    doneLines: DoneLineCache;
+    workflowLabsEnabled: boolean;
+    /// The pane draws a silent turn in the composer hat, not the transcript (App.tsx `silentSplit`).
+    splitSilent: boolean;
+    clockOffset: number | undefined;
+    pastTurns: Map<string, { sessionId: string | undefined; turns: TurnView; subagents: SubagentRows }>;
+  },
+): readonly AcpmuxRow[] {
+  if (pastTurns.has(warmed.sessionId)) return [];
+  // App.tsx `allSourceRows`/`sourceRows` of a non-working chat, thoughts per its level (chatDetail.ts `showsThoughts`).
+  const all = shapeThoughts(oneRecap([...warmed.rows]), false, showsThoughts(chatDetailOf(warmed.sessionId)));
+  // Full split: `splitSilentTurns` keeps its last split for the shown chat's next snapshot; splitting this chat would evict it.
+  const source = splitSilent ? splitSilentTurnsFull(all, false).rows : all;
+  // As in `turnRowsShownFrom`: no started chat is known before it shows, so none is drawn.
+  const rows = withSubagentLines(source, doneLines, workflowLabsEnabled);
+  const turns = turnViewFrom(rows, expanded, {
+    clockOffset,
+    agentFamily: warmed.family,
+    messageBreaks: NO_MESSAGE_BREAKS,
+    trayAgents: trayWaitAgents(source),
+  });
+  const subagents = subagentRowsFrom(projectInboxRows(turns.rows, undefined, turns.reusedRows), expanded);
+  pastTurns.set(warmed.sessionId, { sessionId: warmed.sessionId, turns, subagents });
+  readRunningCommands(warmed.rows);
+  // Shapes the last turn as running (turns.ts `warmLiveTurn`): the first run on a page is cold, so a switch to a streaming chat would pay for it. If that turn has not ended (no summary after its prompt), its rows return to the caller to measure ahead (App.tsx `shapeAheadFrom`), so a switch draws them.
+  const shapedLive = warmLiveTurn(warmed.rows);
+  const live = lastTurnEnded(warmed.rows) ? [] : shapedLive;
+  // ends: each pass deletes the oldest key, shrinking the map to PAST_TURNS_KEPT
+  while (pastTurns.size > PAST_TURNS_KEPT) pastTurns.delete(pastTurns.keys().next().value!);
+  return live;
+}
+
+/// Whether the last prompt's turn has its summary (ended), or there is no prompt.
+function lastTurnEnded(rows: readonly AcpmuxRow[]): boolean {
+  // ends: `at` falls each pass, stopping at the last prompt or below 0
+  for (let at = rows.length - 1; at >= 0 && rows[at]!.kind !== "user"; at -= 1)
+    if (rows[at]!.kind === "turnSummary") return true;
+  return !rows.some((row) => row.kind === "user");
+}
+
+/// Reads each command still running in the last turn so its words are kept for the switch
+/// (commandActions.ts `runningCommandSaid`: shell parse and rule match, ~1.3 ms cold; bench chat_switch stream). Not done by shaping the turn as running: that shape is kept for the shown chat alone (turns.ts `liveTurnShapes`).
+function readRunningCommands(rows: readonly AcpmuxRow[]): void {
+  const t = currentTranslator();
+  // ends: `at` falls each pass, stopping at the last prompt or below 0
+  for (let at = rows.length - 1; at >= 0 && rows[at]!.kind !== "user"; at -= 1)
+    for (const item of rows[at]!.items ?? []) {
+      const tool = item.tool;
+      if (tool?.kind === "execute" && (tool.status === "pending" || tool.status === "in_progress"))
+        commandSaid(t, tool);
+    }
+}
+
 /// The transcript's rows as AcpmuxPane draws them (its `turnRowsShown` memo's body).
+/// How many chats' last turns are kept once another shows (`pastTurns`).
+const PAST_TURNS_KEPT = 8;
+
 export function turnRowsShownFrom(deps: TurnRowsShownDeps) {
   const {
     chatPresentation,
+    chatThoughts,
     childRows,
     sourceRows,
     panelAsks,
@@ -174,6 +248,7 @@ export function turnRowsShownFrom(deps: TurnRowsShownDeps) {
     doneLines,
     workflowLabsEnabled,
     lastTurns,
+    pastTurns,
     shownSessionId,
     heldCalls,
     callRelease,
@@ -191,30 +266,44 @@ export function turnRowsShownFrom(deps: TurnRowsShownDeps) {
   } = deps;
   if (chatPresentation === "messages") return detailRows(childRows ?? sourceRows, "messages");
   if (childRows) {
-    return withoutAskedCalls(withoutQuietThoughts(childRows), panelAsks);
+    return withoutAskedCalls(shapeThoughts(childRows, false, chatThoughts), panelAsks);
   }
   const startedRows = withStartedSessions(sourceRows, started, startedCache.current);
   // Labs: a Claude workflow is a card where it started (summary/WorkflowCard.tsx), not a tray line.
   const rows = withSubagentLines(startedRows, doneLines.current, workflowLabsEnabled);
-  // The tray takes the running groups out of the rows, so the live line's wait is counted first.
+  // The tray removes running groups from the rows, so count the live line's wait first.
   const trayAgents = trayWaitAgents(startedRows);
   return acpmuxPerf.timed("app.rows", () => {
-    const last = lastTurns.current?.sessionId === shownSessionId ? lastTurns.current : undefined;
+    const left = lastTurns.current;
+    if (pastTurns && left?.sessionId !== undefined && left.sessionId !== shownSessionId) {
+      const past = pastTurns.current;
+      past.delete(left.sessionId);
+      past.set(left.sessionId, left);
+      // ends: each pass deletes the oldest key, shrinking the map to PAST_TURNS_KEPT
+      while (past.size > PAST_TURNS_KEPT) past.delete(past.keys().next().value!);
+    }
+    const last =
+      left?.sessionId === shownSessionId
+        ? left
+        : shownSessionId === undefined
+          ? undefined
+          : pastTurns?.current.get(shownSessionId);
+    // The render first showing another chat runs with the previous chat's folds; AcpmuxPane sets the shown chat's folds in `expanded` later, so React re-renders and discards this pass. Shaping here under mismatched folds reshaped every turn, and keeping that pass doubled it again (bench chat_switch: two whole shapes a switch). So the chat's kept turns stand in and nothing is kept.
+    if (last && foldsSeen.current.session !== shownSessionId && foldsSeen.current.folds === folds)
+      return withoutAskedCalls(withShellRows(last.subagents.rows, chatShellRuns), panelAsks);
     if (heldCalls.current.session !== shownSessionId) heldCalls.current = { session: shownSessionId, keys: new Set() };
-    // Null while the view follows the latest row: what was held out goes back in there. The view
-    // following again with calls held (`callRelease`) shapes the rows again for that.
+    // Null while the view follows the latest row: held-out rows go back in. Following again with calls held (`callRelease`) reshapes for that.
     void callRelease;
     const viewNow = transcriptInView.current?.();
     if (!viewNow && heldCalls.current.keys.size > 0) heldCalls.current = { ...heldCalls.current, keys: new Set() };
-    // The reader asked for a held run (`showHeldRuns`): they all go back in, and this pass holds none.
+    // The reader asked for held runs (`showHeldRuns`): all go back in; this pass holds none.
     const asked = heldRuns.current.asked === true;
     if (heldRuns.current.session !== shownSessionId || asked || (!viewNow && heldRuns.current.keys.size > 0))
       heldRuns.current = { session: shownSessionId, keys: new Set() };
     if (heldWorked.current.session !== shownSessionId)
       heldWorked.current = { session: shownSessionId, keys: new Set() };
     else if (!viewNow && heldWorked.current.keys.size > 0) {
-      // Back at the latest row: the Worked for held open over what the reader read closes, in
-      // the turn's end motion (VirtualTranscript `heldWorkedClosing`), never in one frame.
+      // Back at the latest row: the Worked for held open closes in the turn's end motion (VirtualTranscript `heldWorkedClosing`), not in one frame.
       heldWorked.current = { session: shownSessionId, keys: new Set() };
       heldWorkedClosing.current = true;
     }
@@ -223,14 +312,13 @@ export function turnRowsShownFrom(deps: TurnRowsShownDeps) {
         source,
         open,
         {
-          // A window whose newer records are left (direct.ts `newerLeft`) ends in history: the running turn's
-          // live line is drawn under the chat's latest row, never under the window's last.
+          // A window with newer records left (direct.ts `newerLeft`) ends in history: the live line goes under the chat's latest row, not the window's last.
           working: snapshot.isWorking && snapshot.canLoadNewer !== true,
           clockOffset: snapshot.clockOffsetMs,
           turnStartedAtMs: snapshot.turnStartedAtMs,
-          // A finished turn folds as its harness family's app does: Codex under one Worked for, Claude per run.
+          // A finished turn folds per its harness family: Codex under one Worked for, Claude per run.
           agentFamily: snapshot.summary?.family,
-          // Other sessions' messages among them, two or more in a run, draw as one card.
+          // Two or more messages from other sessions in a run draw as one card.
           waitingSteers: snapshot.waitingSteers,
           messageBreaks,
           trayAgents,
@@ -242,19 +330,14 @@ export function turnRowsShownFrom(deps: TurnRowsShownDeps) {
       );
     const shape = (open: Folds) =>
       shapeFrom(withoutHeldRows(withoutHeldCalls(rows, heldCalls.current.keys), heldRuns.current.keys), open);
-    // While the reader is scrolled up, an update that would fold away a row they have in view (a
-    // turn's end folding its work, a run of calls closing) leaves that fold open
-    // (conversation/turnEndHold.ts); the effect below puts it in `expanded`. The reader's own
-    // toggles change `folds` and are left alone, as is a chat just switched to.
-    // A click on a held Worked for changes no fold, so it names the fold (`letGo`): held again
-    // here, the work it hides leaving the view, it stayed open until the view followed the latest
-    // row. Only that fold: another turn that ends in the same pass still holds its own.
+    // While the reader is scrolled up, an update that would fold a row in view (a turn's end, a run of calls closing) leaves it open (conversation/turnEndHold.ts); the effect below puts it in `expanded`. The reader's own toggles and a just-switched chat are left alone.
+    // A click on a held Worked for changes no fold, so it names the fold (`letGo`); held again, it stayed open until the view followed the latest row. Only that fold: other turns ending in the same pass still hold.
     const workedLetGo = heldWorked.current.letGo;
     if (workedLetGo) heldWorked.current = { session: heldWorked.current.session, keys: heldWorked.current.keys };
     const ownChange = foldsSeen.current.session !== shownSessionId || foldsSeen.current.folds !== folds;
     foldsSeen.current = { session: shownSessionId, folds };
     if (heldFolds.current.session !== shownSessionId) heldFolds.current = { session: shownSessionId, keys: new Set() };
-    // The open folds with what a turn's end holds: the reader's held folds and a deferred Worked for.
+    // Open folds plus what a turn's end holds: the reader's held folds and a deferred Worked for.
     const heldOpen = () =>
       heldWorked.current.keys.size === 0
         ? heldFolds.current.keys
@@ -273,27 +356,21 @@ export function turnRowsShownFrom(deps: TurnRowsShownDeps) {
         const kept = heldFolds.current.keys;
         heldFolds.current = { session: shownSessionId, keys: new Set([...kept, ...held]) };
         turns = shape(withHeldFolds(folds, heldOpen()));
-        // One key per message run, the one its line closes by (turnEndHold.ts): the line and its
-        // rows draw the same with it alone.
+        // One key per message run, the one its line closes by (turnEndHold.ts), so line and rows draw alike.
         const one = oneKeyPerMessageRun(held, turns.rows, turns.reusedRows);
         if (one.length !== held.length)
           heldFolds.current = { session: shownSessionId, keys: new Set([...kept, ...one]) };
       }
-      // The finished runs a running turn kept out of sight, which this update draws again between
-      // rows in view (another agent's prompt ends the stretch they are in), stay out while the
-      // reader is scrolled up, as they saw the stretch (turnEndHold.ts `rowsToHold`).
+      // Finished runs a running turn kept hidden, redrawn by this update between rows in view (another agent's prompt ends their stretch), stay out while the reader is scrolled up (turnEndHold.ts `rowsToHold`).
       const back = asked ? [] : rowsToHold(rows, turns.rows, last?.turns.rows, turns.reusedRows, inView);
       if (back.length > 0) {
         heldRuns.current = { session: shownSessionId, keys: new Set([...heldRuns.current.keys, ...back]) };
         turns = shape(withHeldFolds(folds, heldOpen()));
       }
     }
-    // A command the live line named out of its run, which it no longer names, stays out of the
-    // run while the reader is scrolled up, as they saw it (turnEndHold.ts, cmux#33200).
+    // A command the live line named but no longer names stays out of its run while the reader is scrolled up (turnEndHold.ts, cmux#33200).
     let lined = linedCallOf(turns.rows);
-    // A held command that still runs and that the line would name again (a newer call took the
-    // line and finished) goes back to the line, out of its run as before, so it never reads
-    // nowhere: in neither its run nor the line. Shaped from every row only while one is held.
+    // A held, still-running command the line would name again (a newer call took the line and finished) goes back to the line, so it is never in neither its run nor the line. Shaped from every row only while one is held.
     if (snapshot.isWorking && heldCalls.current.keys.size > 0) {
       const again = linedCallOf(shapeFrom(rows, withHeldFolds(folds, heldOpen())).rows);
       if (again !== undefined && heldCalls.current.keys.has(again)) {
@@ -311,8 +388,7 @@ export function turnRowsShownFrom(deps: TurnRowsShownDeps) {
       lined = linedCallOf(turns.rows);
     }
     heldCalls.current.lined = lined;
-    // Expand inbox summaries only after turn shaping. Source rows remain the semantic anchors
-    // for turn boundaries, retries and queue actions; this is a display-only projection.
+    // Inbox summaries expand only after turn shaping: source rows stay the anchors for turn boundaries, retries and queue actions; this is display-only.
     const displayRows = projectInboxRows(turns.rows, last?.turns.rows, turns.reusedRows);
     const subagents = subagentRowsFrom(displayRows, folds, last?.subagents);
     lastTurns.current = { sessionId: shownSessionId, turns, subagents };
@@ -329,14 +405,11 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
     restartChat,
     answerBlock,
     queuedMessageActionsRef,
-    stableBranches,
-    runningBranchSessions,
     turnForkable,
     forkAny,
     stablePromptSeqs,
     forkSeq,
     cloudMachineID,
-    tryAnotherApproachInFlight,
     cloudTurnRewind,
     rewindReady,
     rewindInFlight,
@@ -364,8 +437,7 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
     cloudTeamMachine,
     access,
   } = deps;
-  // Sign in again's terminal login: a chat here or on an own machine, and a Cloud chat on an older
-  // machine whose acpmux runs no in-card sign-in (cloudAgentLogin.ts `terminalSignIn`).
+  // Sign in again's terminal login: a chat here or on an own machine, or a Cloud chat on an older machine with no in-card sign-in (cloudAgentLogin.ts `terminalSignIn`).
   const terminalLogin = terminalSignIn({
     connected,
     loginCommand,
@@ -378,42 +450,13 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
     showCall,
     canSendPromptAgain: restartChat !== undefined,
     queuedMessages: () => queuedMessageActionsRef.current,
-    ...(stableBranches.size > 0 && {
-      branches: {
-        of: stableBranches,
-        running: runningBranchSessions,
-        open: (sessionId: string) => void callNative("chat.select", { sessionId }).catch(() => undefined),
-      },
-    }),
     ...(turnForkable && {
       fork: (throughSeq: number) => void callNative("chat.fork", { throughSeq }).catch(() => undefined),
       forkAny,
       promptTurns: stablePromptSeqs,
     }),
-    // Cloud's latest-turn action is available even when the harness does not advertise the
-    // ordinary transcript fork capability; ForkRuns supplies the machine copy and this action
-    // uses the child acpmux bridge for the transcript.
     forkSeq,
-    ...(cloudMachineID &&
-      forkSeq !== undefined && {
-        tryAnotherApproach: async (throughSeq: number) => {
-          if (tryAnotherApproachInFlight.current) return tryAnotherApproachInFlight.current;
-          // Straight to native: callNative would select the page action of the same name.
-          const task = postNative("chat.tryAnotherApproach", { throughSeq });
-          const settled = task.then(
-            () => undefined,
-            () => undefined,
-          );
-          tryAnotherApproachInFlight.current = settled;
-          try {
-            await task;
-          } finally {
-            if (tryAnotherApproachInFlight.current === settled) tryAnotherApproachInFlight.current = undefined;
-          }
-        },
-      }),
-    // Back to before this turn: the host restores the Cloud machine to the checkpoint taken before
-    // the prompt's turn and answers how long it took. Straight to native, as Try another approach.
+    // Back to before this turn: the host restores the Cloud machine to the checkpoint before the prompt's turn and answers how long it took. Straight to native: callNative would pick a page action of the same name.
     ...(cloudMachineID &&
       cloudTurnRewind && {
         rewind: {
@@ -425,7 +468,7 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
             const session = snapshotRef.current?.sessionId;
             try {
               const answer = await postNative<{ seconds?: unknown } | null>("chat.rewindTurn", { rowId: mark });
-              // Back at that checkpoint: the chat's marks past it name discarded states.
+              // Back at that checkpoint: the chat's later marks name discarded states.
               setCloudTurnRewind((marks) => chatAfterRewind(marks, answer, session, mark));
               return { seconds: typeof answer?.seconds === "number" ? answer.seconds : Number.NaN };
             } finally {
@@ -453,19 +496,14 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
             () => true,
             () => false,
           ),
-        // A failed turn's Retry asks acpmux to retry the turn of the chat its row was drawn for
-        // (turnRetry.ts), and sends the prompt again only where acpmux cannot. Like Continue and
-        // Restart, never to a View Only chat or a read-only pane, and never to the next chat
-        // during a switch's hold: checked before it asks and again before a fallback send.
+        // A failed turn's Retry asks acpmux to retry the turn of the chat its row was drawn for (turnRetry.ts), sending the prompt again only where acpmux cannot. Like Continue and Restart: never to a View Only chat, read-only pane, or the next chat during a switch's hold; checked before asking and before a fallback send.
         ...(restartChat && {
           retryFailed: ((owner: string) => (rowId: string | undefined, prompt: string | undefined) => {
             const reaches = () => restartReaches(owner, sessionIdRef.current, directClient.current?.selectedSession);
             const client = directClient.current;
-            // Nothing to ask (the daemon went away and the client is not back yet, or the pane moved
-            // to another chat): say so on the card. Settling as sent left a Retry that did nothing
-            // (cmux#34369).
+            // Nothing to ask (daemon gone and client not back, or pane moved chats): say so on the card. Settling as sent left a Retry doing nothing (cmux#34369).
             if (!client || !reaches()) return Promise.resolve("retry.failed" as const);
-            // The footer's Retry sends the turn's prompt again (acpmux rebuilds it): held as a send is.
+            // The footer's Retry sends the turn's prompt again (acpmux rebuilds it): held like a send.
             if (prompt && holdsRetry?.(prompt)) return Promise.resolve("retry.failed" as const);
             return retryFailedPrompt({
               sessionId: owner,
@@ -496,12 +534,8 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
         );
       })),
 
-    // Continue after a stop (Codex's) sends its prompt as the composer would: it shows as the
-    // reader's prompt and starts the next turn, or queues behind one already sent. Like Restart
-    // (restart.ts), never to a View Only chat, a subagent's read-only pane or where the composer
-    // cannot send, and only to the chat this pane still shows, never the next during a switch's hold.
-    // A prompt that runs next anyway (a queued one no Stop or owner holds, such as a message acpmux
-    // queued again after the Stop) starts the next turn: no Continue beside it.
+    // Continue after a stop (Codex's) sends its prompt as the composer would: shown as the reader's prompt, starting the next turn or queuing behind one. Like Restart (restart.ts): never to a View Only chat, a subagent's read-only pane or where the composer cannot send, and only to the chat this pane shows, not the next during a switch's hold.
+    // If a prompt runs next anyway (a queued one no Stop or owner holds, e.g. re-queued after the Stop), no Continue beside it.
     ...(restartChat &&
       !queueRunsNext && {
         resume: (
@@ -513,11 +547,11 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
       }),
     // Where it cannot send, the card says why (NextStepCard.tsx), in the typed answer's row.
     ...(!restartChat && answerBlock && { answerBlock }),
-    // A tagged ask's answer (NextStepCard.tsx) sends as Continue does, with the same reach.
+    // A tagged ask's answer (NextStepCard.tsx) sends like Continue, with the same reach.
     ...(restartChat && {
       nextStepKey,
       ...(asker && { asker }),
-      // A pane that moved to another chat since sends nothing there, and says so on the card.
+      // A pane that has moved to another chat sends nothing there and says so on the card.
       answer: (
         (owner: string) => (text: string) =>
           restartReaches(owner, sessionIdRef.current, directClient.current?.selectedSession)
@@ -525,10 +559,7 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
             : Promise.reject(new Error(CHAT_CHANGED))
       )(restartChat),
     }),
-    // Connect GitHub (githubConnect.ts, a GitHub call that found no connection for this chat): the
-    // app's `accounts.githubConnect` with the call's repository and this chat's link, which GitHub's
-    // return opens; then Continue, with Continue's reach. A Connect the app did not run rejects with
-    // its reason, for the card.
+    // Connect GitHub (githubConnect.ts, a GitHub call with no connection for this chat): the app's `accounts.githubConnect` with the call's repository and this chat's link for GitHub's return; then Continue, same reach. A Connect the app did not run rejects with its reason, for the card.
     ...(restartChat && {
       githubConnect: ((owner: string): GitHubConnectOffer => ({
         connect: (repo, org) => {
@@ -536,8 +567,7 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
           return callNative("action.run", {
             id: GITHUB_CONNECT_ACTION,
             ...(repo && { repo }),
-            // An agent's ask for an org (settings_ask `connection:github:ORG`): the Mac connects
-            // another account even when one is connected (GitHubConnections.swift `connect`).
+            // An agent's ask for an org (settings_ask `connection:github:ORG`): the Mac connects another account even if one is connected (GitHubConnections.swift `connect`).
             ...(org && !repo && { org }),
             ...(returnTo && { returnTo }),
           }).then(() => undefined);
@@ -548,8 +578,7 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
             : Promise.resolve(),
       }))(restartChat),
     }),
-    // A context-full failure's Compact sends the agent's own /compact as Continue sends its prompt,
-    // with the same reach: never to a View Only chat or a read-only pane, never the next chat.
+    // A context-full failure's Compact sends the agent's own /compact like Continue, same reach: never to a View Only chat, read-only pane, or the next chat.
     ...(restartChat &&
       offersCompact(snapshot.commands) && {
         compact: (
@@ -559,18 +588,15 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
               : Promise.resolve()
         )(restartChat),
       }),
-    // Restart sends a prompt as the composer would (restart.ts `restartOwner`, `restartReaches`):
-    // never to a View Only chat, from a subagent's read-only pane or where the composer cannot send,
-    // and only to the chat whose row was clicked, never to the next chat during a switch's hold.
+    // Restart sends a prompt as the composer would (restart.ts `restartOwner`, `restartReaches`): never to a View Only chat, a subagent's read-only pane or where the composer cannot send, and only to the clicked row's chat, not the next during a switch's hold.
     ...(restartChat && {
       restartSubagent: ((owner: string) => (agent: Subagent) => {
         if (!restartReaches(owner, sessionIdRef.current, directClient.current?.selectedSession)) return;
         const text = restartPrompt(agent, translate);
         if (text) void callNative("chat.send", { text }).catch(() => undefined);
       })(restartChat),
-      // Retry asks acpmux, the only one that retries (subagents/retryState.ts); it reads acpmux's
-      // capabilities, `retryCapabilities`, set with Resume below.
-      // One it can't reach (a reconnect, a switch's hold) is refused with a note, never taken as sent.
+      // Retry asks acpmux, the only one that retries (subagents/retryState.ts), reading `retryCapabilities` set with Resume below.
+      // An unreachable one (reconnect, switch's hold) is refused with a note, never taken as sent.
       retryAgent: ((owner: string) => (agent: RetryTarget) => {
         const client = directClient.current;
         const reaches = () => restartReaches(owner, sessionIdRef.current, directClient.current?.selectedSession);
@@ -579,10 +605,7 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
         return runRetry(agent, owner, { request, capabilities: client.capabilities, reaches });
       })(restartChat),
     }),
-    // Resume asks acpmux to start a stopped subagent again from its transcript (resumeState.ts).
-    // It sends no prompt through the composer, so the helper's own read-only pane offers it too,
-    // on its tab (Leo, 2026-11-12: "A Resume button in cmux on a stopped helper's row and tab"):
-    // owned by the chat that pane's composer relays to.
+    // Resume asks acpmux to restart a stopped subagent from its transcript (resumeState.ts). It sends no composer prompt, so the helper's read-only pane offers it too, on its tab (Leo, 2026-11-12: "A Resume button in cmux on a stopped helper's row and tab"), owned by the chat its composer relays to.
     ...(subagentRelayChat && {
       retryCapabilities: directClient.current?.capabilities,
       resumeAgent: ((owner: string) => (agent: Subagent) => {
@@ -604,8 +627,7 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
             void callNative("chat.retryWith", { rowId, prompt, model }).catch(() => undefined),
         },
       }),
-    // The X beside a steer the agent has not read: it comes back into the composer to edit. Only
-    // Claude Code's adapter takes one back (acpmux `_acpmux/steer_withdraw`), under any family.
+    // The X beside an unread steer returns it to the composer for editing. Only Claude Code's adapter takes one back (acpmux `_acpmux/steer_withdraw`), under any family.
     ...(takesSteersBack({ backgroundsWork: snapshot.summary?.backgroundsWork }, connected) && {
       unsteer: (row: AcpmuxRow) =>
         takeBackSteer(row, {
@@ -616,9 +638,7 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
           restore: (text, attachments) => composerHandle.current?.restore(text, attachments),
         }),
     }),
-    // Sign in again runs the login in a terminal only where the card can't: a chat on this Mac, or
-    // on a machine whose acpmux has no `agent_login` (an older Cloud machine too: its pane's terminal
-    // opens on that machine).
+    // Sign in again runs the login in a terminal only where the card can't: a chat on this Mac, or on a machine whose acpmux lacks `agent_login` (older Cloud machines too; the terminal opens on that machine).
     ...(terminalLogin.runs &&
       loginCommand && {
         reauthenticate: () =>
@@ -639,8 +659,8 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
       ...(cloudMachineID && cloudTeamMachine && { teamMachine: true }),
       ...(terminalLogin.onCloud && { terminalSignIn: true }),
     },
+    harnessName: (harness: string) => agentName(harness, catalog.find((entry) => entry.id === harness)?.name),
     switchModel: () => void openPicker(translate(PICKER_LABELS.model)),
-
     access,
   };
 }

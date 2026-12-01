@@ -20,7 +20,7 @@
 //! `CHAT_FTS_SIZES=2000,20000` picks the sizes; `CHAT_FTS_MIB=0.1` scales the stores as
 //! `chats_search_bench`'s `CHAT_SEARCH_BENCH_MIB` does.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use cmux_history::{SearchDoc, SearchIndex, SearchKind};
@@ -114,11 +114,11 @@ impl Drop for Scratch {
     }
 }
 
-fn file_bytes(path: &PathBuf) -> u64 {
+fn file_bytes(path: &Path) -> u64 {
     ["", "-wal"]
         .iter()
         .map(|suffix| {
-            let mut p = path.clone().into_os_string();
+            let mut p = path.as_os_str().to_owned();
             p.push(suffix);
             std::fs::metadata(PathBuf::from(p)).map_or(0, |m| m.len())
         })
@@ -172,7 +172,7 @@ fn run(chats: usize, scale: f64) -> Run {
 
     let started = Instant::now();
     let (mut docs, mut text_bytes, mut messages) = (Vec::with_capacity(BATCH), 0_u64, 0_u64);
-    let mut flush = |index: &mut SearchIndex, docs: &mut Vec<SearchDoc>| {
+    let flush = |index: &mut SearchIndex, docs: &mut Vec<SearchDoc>| {
         if !docs.is_empty() {
             index.append("bench", docs, None).expect("append");
             docs.clear();

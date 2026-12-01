@@ -65,6 +65,26 @@ struct AgentTabNamingTests {
         }
     }
 
+    /// Lucas 2026-11-28: a model change forked the chat in its tab, and the tab read `antigravity-4-fork`.
+    @Test func aForksKeptTitleNamesItsTabBeforeItsHandle() {
+        var fork: [String: Any] = [
+            "sessionId": "f1", "harness": "codex", "family": "codex",
+            "title": "GitHub Screen Layout", "titleSource": "kept",
+        ]
+        for name in ["antigravity-4-fork", "session-info-drag-handles-fork", "claude-3-fork", "review-42-fork"] {
+            fork["name"] = name
+            #expect(AgentTurnStates.title(fork) == "GitHub Screen Layout", "\(name)")
+        }
+        #expect(AgentTurnStates.title(fork, includingPrompt: false) == "GitHub Screen Layout",
+                "the workspace reads the same name as the tab, never the fork's handle")
+        fork["displayName"] = "Mango"
+        #expect(AgentTurnStates.title(fork) == "Mango", "a name given after the fork still wins")
+        fork["displayName"] = nil
+        fork["titleSource"] = "inherited"
+        fork["name"] = "session-info-drag-handles-fork"
+        #expect(AgentTurnStates.title(fork) == "session-info-drag-handles-fork", "an older fork keeps the old order")
+    }
+
     @Test func generatedTitleDoesNotTreatPromptFallbackAsGenerated() {
         let prompt = [
             "sessionId": "p1", "name": "claude-1", "harness": "claude",

@@ -249,6 +249,10 @@ struct MacScreenHubCardTests {
         #expect(MacScreenEndReason("failed") == .failed)
         #expect(MacScreenEndReason("expired") == .expired)
         #expect(MacScreenEndReason("approve_failed") == .approveFailed)
+        #expect(MacScreenEndReason("approve_failed:relay") == .approveFailed)
+        #expect(MacScreenPages.hubReason(.revoked(reason: "approve_failed:relay")) == "approve_failed:relay")
+        #expect(MacScreenPages.hubReason(.ended(reason: "bye")) == "bye")
+        #expect(MacScreenPages.hubReason(.idle) == nil)
         #expect(MacScreenEndReason.approveFailed.text(host: "Mac mini 2").contains("Mac mini 2"))
         #expect(MacScreenEndReason("bye") == .other)
         #expect(MacScreenEndReason(nil) == .other)
@@ -304,8 +308,9 @@ struct MacScreenHubCardTests {
 @MainActor
 struct MacScreenViewOnlyTests {
     @Test func aViewOnlyScreenTakesNoInput() {
-        #expect(MacScreenPaneView.takesInput(gate: .open, card: nil))
-        #expect(!MacScreenPaneView.takesInput(gate: .open, card: nil, viewOnly: true))
+        #expect(MacScreenPaneView.takesInput(gate: .open, card: nil, hasFrame: true, sessionConnected: true))
+        #expect(!MacScreenPaneView.takesInput(gate: .open, card: nil, viewOnly: true,
+                                              hasFrame: true, sessionConnected: true))
     }
 
     @Test func theSessionsScopeDecidesViewOnly() {
@@ -366,14 +371,22 @@ struct MacScreenHubViewerTests {
     @Test func requestAnswersMoveThePhase() {
         let viewer = MacScreenHubViewer(deviceID: hostID) { nil }
         viewer.phase = .requesting(.full)
-        viewer.requestAnswered(.success(HubSession(id: "s1", state: .pending, scope: .full)), scope: .full, hub: nil)
+        #expect(viewer.hubApproval == nil)
+        viewer.requestAnswered(.success(HubSession(id: "s1", state: .pending, scope: .full, hubApproval: "requested")),
+                               scope: .full, hub: nil)
         #expect(viewer.phase == .waitingForApproval(sessionID: "s1", scope: .full))
+        #expect(viewer.hubApproval == "requested")
         viewer.phase = .requesting(.view)
-        viewer.requestAnswered(.success(HubSession(id: "s2", state: .approved, scope: .view)), scope: .view, hub: nil)
+        viewer.requestAnswered(.success(HubSession(id: "s2", state: .approved, scope: .view, hubApproval: "permission")),
+                               scope: .view, hub: nil)
         #expect(viewer.phase == .approved(sessionID: "s2", scope: .view))
+        // A stored permission approved it: mac-screens' hub_approval reads `permission`.
+        #expect(viewer.hubApproval == "permission")
         viewer.phase = .requesting(.full)
         viewer.requestAnswered(.failure(.server(status: 403, code: .permissionNone, message: "")), scope: .full, hub: nil)
         #expect(viewer.phase == .refused(.permissionNone, requested: .full))
+        // A refused request was not approved by anything.
+        #expect(viewer.hubApproval == nil)
     }
 
     /// A ticket can arrive before the request's answer: the answer then changes nothing.

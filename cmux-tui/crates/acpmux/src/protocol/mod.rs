@@ -20,10 +20,11 @@ pub mod peer_state;
 pub mod permission;
 pub mod presence;
 pub mod process;
+pub mod range;
 pub mod session;
 pub mod signature;
 pub mod sync;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod tests;
 
 use std::collections::BTreeMap;
@@ -43,7 +44,7 @@ pub const IR_VERSION: &str = "1";
 /// Additive changes are announced by `features` and `capabilities` instead. A peer that sends no
 /// `abi` is read as 0 ([`peer_abi`]): an older build that degrades, never an error.
 /// `protocol::tests::abi_is_the_compat_files_newest_revision` keeps the two equal.
-pub const ABI: u32 = 2;
+pub const ABI: u32 = 3;
 
 /// The ABI a peer's initialize reply or hello names in `_meta.acpmux.abi`; 0 when it names none
 /// (a build from before the field), so callers degrade instead of failing.
@@ -260,6 +261,8 @@ pub fn registry() -> Vec<MethodDecl> {
         request::<events::SessionRef, events::Done>(method::MUX_DETACH),
         request::<events::ViewParams, events::ViewDone>(method::MUX_VIEW),
         request::<presence::TypingParams, events::Done>(method::MUX_TYPING),
+        request::<presence::LiveParams, presence::LiveResult>(method::MUX_LIVE),
+        request::<presence::LiveListParams, presence::LiveListResult>(method::MUX_LIVE_LIST),
         request::<presence::RoomsParams, presence::RoomsResult>(method::MUX_ROOMS),
         request::<presence::FollowParams, presence::FollowResult>(method::MUX_FOLLOW),
         request::<here::HereBeatParams, here::HereBeatDone>(method::MUX_HERE_BEAT),
@@ -337,6 +340,7 @@ pub fn registry() -> Vec<MethodDecl> {
         keyed::<params::AgentHomeParams>(method::MUX_AGENT_HOME, Request),
         keyed::<params::AgentHomeResolveParams>(method::MUX_AGENT_HOME_RESOLVE, Request),
         keyed::<params::PromptCoachParams>(method::MUX_PROMPT_COACH, Request),
+        keyed::<params::PullRequestActionParams>(method::MUX_PULL_REQUEST_ACTION, Request),
         untyped(method::MUX_PROMPT_WITHDRAW, Request),
         untyped(method::MUX_INBOX_DIGEST, Request),
         untyped(method::MUX_SEND_QUEUE, Request),
@@ -358,11 +362,15 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_BG_LIST, Request),
         untyped(method::MUX_BG_OUTPUT, Request),
         untyped(method::MUX_BG_STOP, Request),
+        untyped(method::MUX_WAIT_PARK, Request),
+        untyped(method::MUX_WAIT_UNPARK, Request),
+        untyped(method::MUX_BG_REARM, Request),
         untyped(method::MUX_RUN_ELSEWHERE_PLAN, Request),
         untyped(method::MUX_RUN_ELSEWHERE_START, Request),
         untyped(method::MUX_GOAL_SET, Request),
         untyped(method::MUX_GOAL_UPDATE, Request),
         untyped(method::MUX_GOAL_GET, Request),
+        untyped(method::MUX_HISTORY_READ, Request),
         untyped(method::MUX_SURGERY, Request),
         untyped(method::MUX_PLAN_BUILD, Request),
         untyped(method::MUX_PLAN_COMPARE, Request),
@@ -370,12 +378,15 @@ pub fn registry() -> Vec<MethodDecl> {
         request::<ProcessBackgroundParams, ProcessBackgroundResult>(method::MUX_PROCESS_BACKGROUND),
         untyped(method::MUX_GITHUB_PR_STATE, Request),
         untyped(method::MUX_GITHUB_PR_WAIT, Request),
+        untyped(method::MUX_GITHUB_READ, Request),
+        untyped(method::MUX_GITHUB_WRITE, Request),
         untyped(method::MUX_WORKTREE_REPORT, Request),
         untyped(method::MUX_WORKTREE_CLEAN, Request),
         untyped(method::MUX_WORKTREE_RESTORE, Request),
         untyped(method::MUX_RETENTION, Request),
         untyped(method::MUX_HISTORY_DELETE, Request),
         untyped(method::MUX_HISTORY_OFFLOAD, Request),
+        untyped(method::MUX_LIFECYCLE, Request),
         untyped(method::MUX_TRANSCRIPT_OFFLOAD, Request),
         untyped(method::MUX_COLD_ARCHIVE, Request),
         untyped(method::MUX_AUTO_SESSION_SET, Request),
@@ -394,6 +405,8 @@ pub fn registry() -> Vec<MethodDecl> {
         keyed::<params::WatchTakeOverParams>(method::MUX_WATCH_TAKE_OVER, Request),
         keyed::<params::ReleaseToWatchParams>(method::MUX_RELEASE_TO_WATCH, Request),
         keyed::<params::ArchiveParams>(method::MUX_ARCHIVE, Request),
+        keyed::<params::UndeleteParams>(method::MUX_UNDELETE, Request),
+        untyped(method::MUX_DELETED, Request),
         keyed::<params::SideParams>(method::MUX_SIDE, Request),
         keyed::<params::BtwParams>(method::MUX_BTW, Request),
         untyped(method::MUX_TAG, Request),
@@ -403,7 +416,9 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_SESSION_RESYNC, Request),
         untyped(method::MUX_MACHINE_INFO, Request),
         untyped(method::MUX_SCORECARD, Request),
+        untyped(method::MUX_SCORECARD_REPLAY, Request),
         untyped(method::MUX_SESSION_FILES, Request),
+        untyped(method::MUX_LAST_REPLIES, Request),
         untyped(method::MUX_PAUSED_FILES, Request),
         request::<events::EventsParams, events::EventsResult>(method::MUX_EVENTS),
         keyed::<params::AttachmentParams>(method::MUX_ATTACHMENT, Request),
@@ -419,8 +434,16 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_TEAM_READ, Request),
         untyped(method::MUX_TEAM_ACK, Request),
         untyped(method::MUX_TEAM_LISTEN, Request),
+        untyped(method::MUX_TEAM_NAVIGATOR, Request),
+        untyped(method::MUX_TEAM_PICK, Request),
+        untyped(method::MUX_TEAM_SESSION_INFO, Request),
+        untyped(method::MUX_TEAM_CUSTOMIZATION, Request),
+        untyped(method::MUX_TEAM_CUSTOMIZE, Request),
+        untyped(method::MUX_TEAM_HANDOFF, Request),
         untyped(method::MUX_HISTORY, Request),
+        untyped(method::MUX_LAST, Request),
         untyped(method::MUX_SESSION_SEARCH, Request),
+        untyped(method::MUX_SESSION_RESOURCES, Request),
         untyped(method::MUX_COMPLETE, Request),
         untyped(method::MUX_HUNK_SUMMARY, Request),
         untyped(method::MUX_WAIT, Request),
@@ -489,6 +512,7 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_COMPUTER_USE_MACHINES, Request),
         untyped(method::MUX_COMPUTER_USE_STATE, Request),
         untyped(method::MUX_MACHINE_FILES_CALL, Request),
+        untyped(method::MUX_MACHINE_PORTS_CALL, Request),
         untyped(method::MUX_KEYS_MINT, Request),
         untyped(method::MUX_PERSON_PROVE, Request),
         untyped(method::MUX_PERSON_HOLDS, Request),
@@ -523,6 +547,7 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped("_acpmux/chat_transcript", Request),
         untyped(method::MUX_CHAT_TRANSCRIPT_PAGE, Request),
         untyped(method::MUX_CHAT_TRANSCRIPT_FIND, Request),
+        untyped("_acpmux/chat_export", Request),
         untyped("_acpmux/chats_search", Request),
         untyped("_acpmux/chats_warm", Request),
         untyped("_acpmux/chat_fork", Request),
@@ -543,6 +568,7 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped("_acpmux/transfer_finish", Request),
         untyped("_acpmux/transfer_forget", Request),
         untyped("_acpmux/transfer_preflight", Request),
+        untyped("_acpmux/transfer_interrupts", Request),
         untyped("_acpmux/transfer_history", Request),
         untyped("_acpmux/transfer_history_export", Request),
         untyped("_acpmux/transfer_history_have", Request),
@@ -570,8 +596,12 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_HARNESS_SECRET_SET, Request),
         untyped(method::MUX_HARNESS_ICON, Request),
         keyed::<params::HarnessHealthParams>(method::MUX_HARNESS_HEALTH, Request),
+        untyped(method::MUX_AGENT_LOGIN_STATUS, Request),
+        untyped(method::MUX_AGENT_LOGIN_LOGOUT, Request),
         keyed::<params::AgentLoginStartParams>(method::MUX_AGENT_LOGIN_START, Request),
         keyed::<params::AgentLoginFinishParams>(method::MUX_AGENT_LOGIN_FINISH, Request),
+        keyed::<params::AgentLoginStartParams>(method::MUX_AGENT_LOGIN_RECOVER_START, Request),
+        keyed::<params::AgentLoginFinishParams>(method::MUX_AGENT_LOGIN_RECOVER_FINISH, Request),
         keyed::<params::AgentLoginCancelParams>(method::MUX_AGENT_LOGIN_CANCEL, Request),
         keyed::<params::AgentLoginApiKeyParams>(method::MUX_AGENT_LOGIN_API_KEY, Request),
         request::<inventory::InventoryWatchParams, Value>(method::MUX_HARNESS_INVENTORY_WATCH),
@@ -610,9 +640,18 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_CONNECTIONS_REMOVE, Request),
         untyped(method::MUX_CONNECTIONS_KEY_ADD, Request),
         untyped(method::MUX_CONNECTIONS_KEY_CHECK, Request),
+        untyped(method::MUX_CONNECTIONS_SECRET_STORE, Request),
+        untyped(method::MUX_CONNECTIONS_SECRET_DELETE, Request),
         untyped(method::MUX_CONNECTIONS_CHATGPT_BEGIN, Request),
         untyped(method::MUX_CONNECTIONS_CHATGPT_WAIT, Request),
         untyped(method::MUX_CONNECTIONS_CHATGPT_CANCEL, Request),
+        untyped(method::MUX_CONNECTIONS_CHATGPT_DEVICE_BEGIN, Request),
+        untyped(method::MUX_CONNECTIONS_CHATGPT_DEVICE_WAIT, Request),
+        untyped(method::MUX_CONNECTIONS_CHATGPT_DEVICE_CANCEL, Request),
+        untyped(method::MUX_CONNECTIONS_SUBSCRIPTION_BEGIN, Request),
+        untyped(method::MUX_CONNECTIONS_SUBSCRIPTION_WAIT, Request),
+        untyped(method::MUX_CONNECTIONS_SUBSCRIPTION_CANCEL, Request),
+        untyped(method::MUX_CONNECTIONS_GROK_HOOK, Request),
         untyped(method::MUX_CONNECTIONS_CHATGPT_TOKEN, Request),
         untyped(method::MUX_CONNECTIONS_CHATGPT_IMPORT, Request),
         untyped(method::MUX_CONNECTIONS_CLAUDE_TOKEN_ADD, Request),
@@ -630,10 +669,12 @@ pub fn registry() -> Vec<MethodDecl> {
         // schema would describe itself.
         request::<ProtocolParams, Value>(method::MUX_PROTOCOL),
         untyped(method::MUX_SHUTDOWN, Request),
+        untyped(method::MUX_WATCHDOG_HOLD, Request),
+        untyped(method::MUX_HEAP_PROFILE, Request),
         keyed::<params::PeersParams>("_acpmux/peers", Request),
         untyped("_acpmux/peer_status", Request),
         untyped("_acpmux/host_health", Request),
-        untyped("_acpmux/host_overload", Request),
+        untyped("_acpmux/wireguard_admit", Request),
         untyped("_acpmux/vm_host", Request),
         untyped("_acpmux/autocloud_enroll", Request),
         untyped("_acpmux/host_notice", Request),
@@ -644,6 +685,7 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped("_acpmux/chat_place", Request),
         untyped("_acpmux/chat_place_set", Request),
         untyped(method::MUX_PLACE_CHAT, Request),
+        untyped(method::MUX_FORK_MERGE, Request),
         keyed::<params::MoveTargetsParams>("_acpmux/move_targets", Request),
         untyped("_acpmux/peer_add", Request),
         untyped("_acpmux/peer_lease", Request),
@@ -663,8 +705,15 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_MACHINE_CONSENT_SET, Request),
         untyped(method::MUX_MACHINE_CONSENT_GET, Request),
         untyped(method::MUX_MACHINE_CONSENT_REFUSED, Request),
+        untyped(method::MUX_CONSENT_REMOTE_STATUS, Request),
+        untyped(method::MUX_CONSENT_REMOTE_SET, Request),
+        untyped(method::MUX_CONSENT_GRANTOR_TRUST, Request),
+        untyped(method::MUX_CONSENT_ACCOUNT_SET, Request),
+        untyped(method::MUX_CONSENT_TRUST_REFRESH, Request),
+        untyped(method::MUX_CONSENT_SCREEN_AUTO, Request),
         untyped(method::MUX_MACHINE_ROUTES, Request),
         untyped(method::MUX_MACHINE_ROUTE_PROBE, Request),
+        untyped(method::MUX_MACHINE_ECHO, Request),
         untyped(method::MUX_SHARE_HOST_STATUS, Request),
         untyped(method::MUX_MACHINE_ENROLL, Request),
         untyped(method::MUX_MACHINE_JOIN_SSH, Request),
@@ -672,6 +721,7 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_MACHINE_LEAVE_IF_AUTO, Request),
         untyped(method::MUX_MACHINE_SIGNED_IN, Request),
         untyped(method::MUX_DEVICE_HELLO, Request),
+        untyped(method::MUX_DEVICE_CHALLENGE, Request),
         untyped(method::MUX_DEVICE_ENROLL, Request),
         untyped(method::MUX_BROWSER_SIGN_IN_START, Request),
         untyped(method::MUX_BROWSER_SIGN_IN_COMPLETE, Request),
@@ -711,9 +761,11 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_START_MODE_CHANGED, Notification),
         untyped(method::MUX_FILL, Notification),
         untyped(method::MUX_PROMPT_ACCEPTED, Notification),
+        untyped(method::MUX_PROMPT_HELD, Notification),
         untyped(method::MUX_CANCEL_REFUSED, Notification),
         untyped(method::MUX_UNSENT, Notification),
         untyped("_acpmux/lagged", Notification),
+        untyped(method::MUX_REWOUND, Notification),
         untyped(method::MUX_MACHINE_JOIN_PROGRESS, Notification),
         untyped(method::MUX_ADMISSION_WAITING, Notification),
         untyped(method::MUX_DISCONNECTED, ClientLocal),
@@ -794,13 +846,14 @@ pub(crate) fn merge_mux_meta(v: &mut Value, fields: Value) {
     if !meta.is_object() {
         *meta = json!({});
     }
-    let mux = meta.as_object_mut().unwrap().entry("acpmux").or_insert_with(|| json!({}));
+    let Some(meta) = meta.as_object_mut() else { return };
+    let mux = meta.entry("acpmux").or_insert_with(|| json!({}));
     if !mux.is_object() {
         *mux = json!({});
     }
-    if let (Some(dst), Some(src)) = (mux.as_object_mut(), fields.as_object()) {
-        for (k, v) in src {
-            dst.insert(k.clone(), v.clone());
-        }
+    // Moved, not cloned: `fields` is ours, and a clone of each value (a record's subagent events) was
+    // 310 MB of a 1 GB chat's load-time churn (dhat, `annotate_live`), freed at once.
+    if let (Some(dst), Value::Object(src)) = (mux.as_object_mut(), fields) {
+        dst.extend(src);
     }
 }
