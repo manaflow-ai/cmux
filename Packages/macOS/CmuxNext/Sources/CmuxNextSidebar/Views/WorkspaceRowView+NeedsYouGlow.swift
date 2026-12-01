@@ -34,11 +34,15 @@ extension WorkspaceRowView {
     /// the marks it stands in for.
     func updateNeedsYouGlow() {
         let glows = showsNeedsYouGlow
-        // One rule for every mark a hover control replaces (`HoverSwap`): anything may hide a mark, only the layout
-        // shows one. Setting these back to 1 here on every display pass drew the blue dot and the error mark under
-        // the hover ✕ (Leo 2026-11-22: "the dot shouldnt show up when i hover; the cross should be there instead").
-        if glows { HoverSwap.hide(glowMarks) }
-        if glows != marksLaidOutForGlow { needsLayout = true } // the layout brings them back, by its hover rules
+        if glows {
+            hideMarksForNeedsYouGlow()
+        } else if marksHiddenForGlow {
+            marksHiddenForGlow = false
+            // The marks come back by the layout's rules, never here: a hovered row keeps them clear under its ✕ and
+            // ⋮. Setting them to 1 on every display pass drew the ✕ over the unread dot and the error mark
+            // (https://github.com/manaflow-ai/cmux/issues/48363).
+            needsLayout = true
+        }
         guard glows, let tone = needsYouTone, let host = layer else {
             removeNeedsYouGlow()
             return
@@ -55,8 +59,11 @@ extension WorkspaceRowView {
         updateNeedsYouGlowMotion()
     }
 
-    /// The marks the halo stands in for: clear while the row glows.
-    var glowMarks: [NSView] { [rowBadge, badge, activity] }
+    /// Clears the marks the halo stands in for. The layout calls it too, after its own mark pass shows them.
+    func hideMarksForNeedsYouGlow() {
+        marksHiddenForGlow = true
+        for mark in [rowBadge, badge, activity] as [NSView] where mark.alphaValue != 0 { mark.alphaValue = 0 }
+    }
 
     /// Fits the halo to the row's fill (`layout`).
     func layoutNeedsYouGlow() {

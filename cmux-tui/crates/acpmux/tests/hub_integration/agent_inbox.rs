@@ -5,9 +5,13 @@
 
 use super::*;
 
-/// What `acpmux send --from AGENT` sends: another agent's message, steering by default.
+/// What `acpmux send --from AGENT` sends when it waits for the reply: another agent's message,
+/// steering by default. These tests read the turn that carried a message from its send's answer, so
+/// the sender reads the reply (`readsReply`): a send that reads none is answered once delivered
+/// (#62138), with no turn yet.
 fn from_agent(id: &str, prompt_id: &str, agent: &str, text: &str, mux: Value) -> Value {
-    let mut meta = json!({"promptId": prompt_id, "fromAgent": agent, "steer": true});
+    let mut meta =
+        json!({"promptId": prompt_id, "fromAgent": agent, "steer": true, "readsReply": true});
     for (k, v) in mux.as_object().cloned().unwrap_or_default() {
         meta[k] = v;
     }
@@ -115,9 +119,11 @@ async fn three_hundred_agent_messages_go_in_as_one_notice_at_the_next_tool_step(
     c.wait_for(method::SESSION_UPDATE, |p| p["update"]["content"]["text"] == "before-gate").await;
     let running = hub.resolve(&id).unwrap().turn().unwrap().turn_id;
 
-    // The first message goes in as a notice at once; the agent reads it at its next tool step.
+    // The first message, a blocker, goes in as a notice at once; the agent reads it at its next
+    // tool step. (Results alone would wait `STEER_COALESCE_MS` to go in together.)
+    let blocker = json!({"class": "blocker"});
     let first = c
-        .send(method::SESSION_PROMPT, from_agent(&id, "m-first", "lane-0", "merged #1", result()))
+        .send(method::SESSION_PROMPT, from_agent(&id, "m-first", "lane-0", "merged #1", blocker))
         .await;
     until(&hub, &id, "the first notice", |p| p.iter().any(|m| m["steer"] == true)).await;
     let mut sent = vec![first];
@@ -127,7 +133,8 @@ async fn three_hundred_agent_messages_go_in_as_one_notice_at_the_next_tool_step(
             &format!("m-{i}"),
             &format!("lane-{i}"),
             &format!("result {i}"),
-            result(),
+            // The last is a question: it brings the 299 results before it at once.
+            if i == 300 { json!({"class": "question"}) } else { result() },
         );
         sent.push(c.send(method::SESSION_PROMPT, msg).await);
     }

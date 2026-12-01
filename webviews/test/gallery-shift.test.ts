@@ -2,17 +2,18 @@ import { expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { judgeStep } from "../src/gallery/play";
 import {
+  MAX_CHANGED_DROPS,
   REST_FRAMES,
   afterEachPaint,
   type PaintClock,
   bottomFoldOf,
-  heldRowDrift,
   insetCrop,
   isExpansionShift,
   sampleBoxes,
   scoreBoxFrames,
   type BoxFrame,
   type BoxSample,
+  heldRowDrift,
 } from "../src/gallery/shift";
 
 const viewport = { width: 800, height: 600 };
@@ -159,6 +160,21 @@ test("a browser layout shift that is the step's own expansion does not count; an
   // The after-latest tray is the transcript's end: opening it at the end lifts the text above.
   expect(isExpansionShift([moved(".above", 50, 2)], $(".tray"))).toBe(true);
   expect(isExpansionShift([moved(".above", 50, 90)], $(".tray"))).toBe(false);
+  window.close();
+});
+
+test("a box under visibility: hidden is not sampled: it moves where no frame paints it", () => {
+  // A New Tab page's chat dock is hidden and inert; its composer moving under New Tab is unseen.
+  const window = new Window({ width: 800, height: 600 });
+  const doc = window.document as unknown as Document;
+  doc.body.innerHTML = `
+    <div class="dock" style="visibility: hidden"><div data-row-id="hidden">composer</div></div>
+    <div data-row-id="shown">New Tab</div>`;
+  const box = { x: 0, y: 100, width: 800, height: 40, top: 100, left: 0, right: 800, bottom: 140 };
+  for (const element of doc.querySelectorAll("[data-row-id]"))
+    (element as HTMLElement).getBoundingClientRect = () => ({ ...box, toJSON: () => box }) as DOMRect;
+  const labels = [...sampleBoxes(doc, null).values()].map((sample) => sample.label);
+  expect(labels).toEqual(["div[row shown]"]);
   window.close();
 });
 
@@ -347,6 +363,7 @@ function handClock() {
   let callbacks: ((time: number) => void)[] = [];
   let tasks: (() => void)[] = [];
   let input: (() => void) | null = null;
+  let watched: { changed: () => void; rendered: () => void; armed: boolean } | null = null;
   const clock: PaintClock = {
     requestAnimationFrame: (callback) => callbacks.push(callback),
     cancelAnimationFrame: () => {
@@ -361,14 +378,33 @@ function handClock() {
         input = null;
       };
     },
+    watchChanges: (changed, rendered) => {
+      const watch = { changed, rendered, armed: false };
+      watched = watch;
+      return {
+        arm: () => {
+          watch.armed = true;
+        },
+        stop: () => {
+          watched = null;
+        },
+      };
+    },
   };
   return {
     clock,
+    /** The frame's callbacks, then its observer step (the page placed its rows: rendered). */
     frame() {
       const now = callbacks;
       callbacks = [];
       for (const callback of now) callback(0);
+      if (watched?.armed) {
+        watched.armed = false;
+        watched.rendered();
+      }
     },
+    /** The page's DOM changed (in a task, or in a frame callback before its observer step). */
+    change: () => watched?.changed(),
     paint() {
       const now = tasks;
       tasks = [];
@@ -421,6 +457,48 @@ test("afterEachPaint: input before the read runs it first; a read the next frame
   hand.frame();
   hand.paint();
   expect(seen).toEqual(["painted", "after input"]);
+});
+
+test("afterEachPaint: a read after a task changed the page is dropped; the next painted one reads both frames", () => {
+  const hand = handClock();
+  let state = "painted";
+  const seen: string[] = [];
+  afterEachPaint(hand.clock, () => {
+    seen.push(state);
+  });
+  // A change in the frame (its callbacks, its observers) is what the frame paints: read.
+  hand.alsoThisFrame(() => {
+    state = "placed in the frame";
+    hand.change();
+  });
+  hand.frame();
+  hand.paint();
+  expect(seen).toEqual(["placed in the frame"]);
+  // A streamed reply's render, queued before the read: the layout it leaves never painted.
+  hand.frame();
+  state = "a line taller, its live line not placed yet";
+  hand.change();
+  hand.paint();
+  expect(seen).toEqual(["placed in the frame"]);
+  // The next frame's observers place the line under it; the read after that paint sees both.
+  state = "line placed";
+  hand.frame();
+  hand.paint();
+  expect(seen).toEqual(["placed in the frame", "line placed"]);
+});
+
+test(`afterEachPaint: a page that changes before every read is still read every ${MAX_CHANGED_DROPS + 1} frames`, () => {
+  const hand = handClock();
+  let reads = 0;
+  afterEachPaint(hand.clock, () => {
+    reads += 1;
+  });
+  for (let frame = 0; frame < (MAX_CHANGED_DROPS + 1) * 3; frame += 1) {
+    hand.frame();
+    hand.change();
+    hand.paint();
+  }
+  expect(reads).toBe(3);
 });
 
 // The held-bottom detector (Leo, 2026-11-18: "did we fix this scroll bounce at the bottom yet?").

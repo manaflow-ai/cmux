@@ -77,6 +77,50 @@ struct MenuIdentityHeaderTests {
         #expect(renamed.names == ["de"], "a click outside keeps what was typed")
     }
 
+    /// The field takes the keyboard as the menu opens, with the caret after the name, not the whole name
+    /// selected (Lucas 2026-11-27): a keystroke adds to the name.
+    @Test func theFieldOpensFocusedWithTheCaretAfterTheName() throws {
+        let (registry, menu, _) = workspaceMenu()
+        MenuIdentityHeader.install(in: menu, registry: registry, target: target, name: "api", rename: "renameWorkspace")
+        let header = try #require(menu.items.first?.view as? MenuIdentityHeaderView)
+        let field = try #require(header.field)
+        let window = NSWindow(contentRect: header.frame, styleMask: .borderless, backing: .buffered, defer: true)
+        defer { window.closeAfterTest() }
+        window.contentView = header
+        let editor = try #require(field.currentEditor(), "the field has the keyboard on open")
+        #expect(window.firstResponder === editor)
+        #expect(editor.selectedRange == NSRange(location: 3, length: 0), "the caret is after \"api\", nothing selected")
+    }
+
+    /// manaflow-ai/cmux#71459: ⌘A did nothing in the name field. The open menu hands the key to the field's editor,
+    /// and the main menu's Select All can't run while a menu tracks; the field's ``MenuFieldEditor`` runs it.
+    @Test func editShortcutsWorkInTheNameField() throws {
+        let (registry, menu, _) = workspaceMenu()
+        MenuIdentityHeader.install(in: menu, registry: registry, target: target, name: "api", rename: "renameWorkspace")
+        let header = try #require(menu.items.first?.view as? MenuIdentityHeaderView)
+        let field = try #require(header.field)
+        let window = NSWindow(contentRect: header.frame, styleMask: .borderless, backing: .buffered, defer: true)
+        defer { window.closeAfterTest() }
+        window.contentView = header
+        let editor = try #require(field.currentEditor() as? MenuFieldEditor, "the name field edits with the menu's field editor")
+        func command(_ character: String, _ keyCode: UInt16, shift: Bool = false) throws -> NSEvent {
+            try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: shift ? [.command, .shift] : .command, timestamp: 0,
+                                          windowNumber: window.windowNumber, context: nil, characters: character,
+                                          charactersIgnoringModifiers: character, isARepeat: false, keyCode: keyCode))
+        }
+
+        editor.keyDown(with: try command("a", 0))
+        #expect(editor.selectedRange == NSRange(location: 0, length: 3), "⌘A selects the whole name")
+
+        editor.insertText("web", replacementRange: editor.selectedRange)
+        editor.breakUndoCoalescing()
+        #expect(editor.string == "web")
+        editor.keyDown(with: try command("z", 6))
+        #expect(editor.string == "api", "⌘Z puts the typed-over name back")
+        editor.keyDown(with: try command("Z", 6, shift: true))
+        #expect(editor.string == "web", "⇧⌘Z types it again")
+    }
+
     /// A multi-row selection renames no one row: the header is the swatches alone.
     @Test func aSelectionGetsSwatchesWithoutAField() throws {
         let (registry, menu, _) = workspaceMenu()

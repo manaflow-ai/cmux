@@ -12,6 +12,7 @@ import Testing
 /// (`HoverSwap.violations`) after the display pass, so a dot under the ✕ fails the run as well as showing in the picture. Artifact `sidebar-hover-replaces-gallery.tar`
 /// (`CMUX_TEST_REQUIRE_GUI=1`).
 @MainActor @Suite(.serialized, .closesItsWindows) struct SidebarHoverReplacesMarksGalleryTests {
+    /// Each mark set.
     static let variants: [SidebarRowCloseClearsMarksTests.Marks] = [.pullRequest, .unreadDot, .unreadCount, .running, .runningUnread,
                                                                       .error, .pullRequestCount, .everything]
 
