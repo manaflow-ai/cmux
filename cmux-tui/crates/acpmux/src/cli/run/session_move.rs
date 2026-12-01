@@ -464,7 +464,7 @@ pub(super) async fn run(mut args: MoveArgs, json_out: bool) -> Result<()> {
     if args.from_snapshot {
         return snapshot::run(args, json_out).await;
     }
-    let local = connect(true).await?;
+    let mut local = connect(true).await?;
     // A move from this machine whose client went away is ended first (`move_end.rs`).
     super::move_end::reclaim_dead_moves(&super::move_end::journal_dir()).await;
     let peers = local.request("_acpmux/peers", json!({})).await?;
@@ -480,7 +480,7 @@ pub(super) async fn run(mut args: MoveArgs, json_out: bool) -> Result<()> {
         from_hub_machine(&mut args, &from);
     }
     // `--from`: the chats' daemon is the peer's, reached through a forward of its local socket.
-    let (src, source, home, _src_forward) = match &args.from {
+    let (mut src, source, home, _src_forward) = match &args.from {
         None => {
             let home =
                 dirs::home_dir().ok_or_else(|| anyhow!("this machine has no home folder"))?;
@@ -573,7 +573,12 @@ pub(super) async fn run(mut args: MoveArgs, json_out: bool) -> Result<()> {
         let row = if let Some((holder, session)) = holder {
             hub::ask_holder(&local, &holder, &session, &args, &here).await
         } else if let Some(target) = &hub_target {
-            hub::one(&src, key, &args, &home, target).await
+            // Always this machine's daemon (`hub_target` needs `Source::Here`): a restart of
+            // it is dialed again, and the chats after it move on the next one.
+            let redial = crate::cli::output::reconnect_after_update;
+            let row = hub::one_across_restart(&mut src, key, &args, &home, target, redial).await;
+            local = src.clone();
+            row
         } else {
             let targets = targets.as_mut().context("missing move target")?;
             let o = move_one_from(&src, &source, key, &args, &home, targets).await;

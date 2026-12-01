@@ -66,6 +66,7 @@ pub mod host_ssh_key;
 pub mod host_steps;
 pub mod host_vault;
 pub mod hosts;
+pub(crate) mod hub_reply;
 pub(crate) mod icon_fit;
 pub(crate) mod icon_input;
 pub mod join_input;
@@ -90,6 +91,8 @@ pub mod mesh_control;
 pub(crate) mod new_relay;
 pub use crate::mesh_node_key;
 pub mod fork_run;
+pub mod gh_content;
+pub mod gh_merged;
 pub mod gh_read;
 pub mod gh_write;
 pub mod notices;
@@ -109,6 +112,7 @@ pub mod process_owner;
 pub(crate) fn is_daemon_run(argv: &[String]) -> bool {
     argv.windows(2).any(|w| matches!(w, [a, b] if a == "daemon" && b == "run"))
 }
+pub mod fork_merge;
 pub mod race;
 pub(crate) mod reply_address;
 pub mod resolve;
@@ -137,7 +141,7 @@ pub(crate) use crate::slow_notice;
 pub mod care;
 pub mod care_paused;
 pub mod cmux_forward;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 mod skill_coverage_tests;
 pub mod ssh_join;
 pub mod stdio;

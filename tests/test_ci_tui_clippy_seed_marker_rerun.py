@@ -52,15 +52,23 @@ class SeedMarkerRerun(unittest.TestCase):
         self.assertEqual(self.scope(None), ["-p", "acpmux"])
 
     def test_the_step_keeps_the_marker_for_both_passes_and_drops_it_after(self):
+        # The -j1 pass is its own step (compile-serial) since 2026-11-30; both steps keep the marker, each drops it.
         text = WORKFLOW.read_text()
-        step = text[text.index("- name: Compile the changed cmux-tui crates and their dependents"):]
-        step = step[:step.index("\n      - name:", 1)]
-        keep = step.index("export CMUX_CLIPPY_SEED_MARKER_KEEP=1")
-        first = step.index("python3 .github/scripts/cmux-tui-clippy-changed.py")
-        rerun = step.index("CARGO_BUILD_JOBS=1 python3 .github/scripts/cmux-tui-clippy-changed.py")
-        drop = step.index(f'rm -f -- "$CLIPPY_SEED_DIR/{self.mod.SEED_MARKER}"')
-        self.assertLess(keep, first)
-        self.assertLess(rerun, drop)
+
+        def step(name):
+            body = text[text.index(f"- name: {name}"):]
+            return body[:body.index("\n      - name:", 1)]
+
+        first = step("Compile the changed cmux-tui crates and their dependents")
+        serial = step("Finish the compile at -j1 after a memory kill")
+        drop = f'rm -f -- "$CLIPPY_SEED_DIR/{self.mod.SEED_MARKER}"'
+        self.assertLess(first.index("export CMUX_CLIPPY_SEED_MARKER_KEEP=1"),
+                        first.index("python3 .github/scripts/cmux-tui-clippy-changed.py"))
+        self.assertLess(first.index('echo "killed=true"'), first.index(drop))
+        self.assertLess(serial.index("export CMUX_CLIPPY_SEED_MARKER_KEEP=1"),
+                        serial.index("CARGO_BUILD_JOBS=1 python3 .github/scripts/cmux-tui-clippy-changed.py"))
+        self.assertLess(serial.index("CARGO_BUILD_JOBS=1 python3 .github/scripts/cmux-tui-clippy-changed.py"),
+                        serial.index(drop))
 
 
 if __name__ == "__main__":

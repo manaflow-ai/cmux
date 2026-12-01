@@ -109,6 +109,6 @@ fn hub_ask(body: &Value, manifest: &Value) -> Option<Value> {
                 "env": names, "preset": ask.get("preset")}))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "transfer_env_ask_tests.rs"]
 mod tests;
