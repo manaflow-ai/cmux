@@ -29,7 +29,7 @@ final class HomePullToRefreshUITests: XCTestCase {
     @MainActor
     func testPullToRefresh() throws {
         for mode in modes {
-            let app = launch("home-pull-refresh", mode: mode, refreshSeconds: 4)
+            let app = launch("home-pull-refresh", mode: mode, refreshSeconds: 8)
             let first = app.buttons["home.row.stress-4"]
             XCTAssertTrue(first.waitForExistence(timeout: 30), "rows\n\(app.debugDescription)")
             sleep(1)
@@ -48,10 +48,12 @@ final class HomePullToRefreshUITests: XCTestCase {
             // A full pull, top of the list to the bottom of the screen: UIKit's rubber band turns
             // it into the 186 pt that starts a refresh (420 pt of drag gives only about 180 pt).
             fullPull(app)
+            // Read the rows before the screenshot: on a busy simulator a screenshot takes seconds.
+            let refreshingAt = first.frame.minY
             attach(app, "ptr-2-refreshing-\(mode)")
-            XCTAssertGreaterThan(first.frame.minY, rest + 40, "the rows sit under the refresh slot; \(readout(app))")
-            // Done (4 s): the slot closes and the rows settle back where they were.
-            sleep(6)
+            XCTAssertGreaterThan(refreshingAt, rest + 40, "the rows sit under the refresh slot; \(readout(app))")
+            // Done (8 s): the slot closes and the rows settle back where they were.
+            sleep(10)
             // The slot closed: the rows rest under the search field, or at the list's top
             // with the search drawer tucked away again.
             XCTAssertTrue(abs(first.frame.minY - rest) < 2 || abs(first.frame.minY - top) < 2, "the slot closed (\(first.frame.minY)); \(readout(app))")
