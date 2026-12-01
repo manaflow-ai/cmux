@@ -2622,8 +2622,13 @@ jobs:
           TREE_PENDING: ${{ needs.resolve-nightly-cmux-tui-client.outputs.tree_pending }}
           TREE_CANDIDATES: ${{ needs.resolve-nightly-cmux-tui-client.outputs.tree_candidates }}
           TREE_FALLBACK: ${{ needs.resolve-nightly-cmux-tui-client.outputs.tree_fallback }}
-          # Never another commit's tree: wait for the build commit's own, else fail (require-app-cmux-tui-tree.sh).
-          CMUX_TUI_TREE_CLIENT_FALLBACK: "off"
+          # The build commit's own tree gets 120 s; then an older published tree is bundled, only when its client
+          # serves every cmux subcommand this app spawns (`cmux --contract`, scripts/ci/app_client_contract.py;
+          # require-app-cmux-tui-tree.sh holds publish to that proof). A refused tree leaves the full wait.
+          CMUX_TUI_TREE_CLIENT_FALLBACK: "on"
+          CMUX_TUI_TREE_CLIENT_FALLBACK_WAIT_SECONDS: "120"
+          CMUX_TUI_TREE_BUNDLE_FALLBACK_SEARCH_SECONDS: "120"
+          CMUX_TUI_TREE_REJECTED_FALLBACK_WAIT_SECONDS: "1800"
         run: bash scripts/ci/nightly-steps/app-bundle-cmux-tui-client.sh
 
       - &x47

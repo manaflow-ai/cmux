@@ -467,6 +467,10 @@ pub enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         command: Vec<String>,
     },
+    /// This person's AutoCloud usage against their plan's caps (RFD 0172 step 4,
+    /// `placement/tier_gate.rs`): active RAM, machines and disk, each against its cap, as JSON.
+    #[command(name = "vm-usage")]
+    VmUsage,
     /// The exec router (`placement/exec_router.rs`): where each heavy command an agent, a
     /// helper or their subprocesses ran went, and why. Not `exec`: that is `new`'s alias.
     #[command(name = "exec-router", subcommand)]
@@ -1022,15 +1026,7 @@ pub enum Command {
     /// A Cloud machine: make the reserved folder of its first home chat and warm an agent in it
     /// (`hub/pool/reserved.rs`). The Cloud app runs it right after keying a spare machine.
     #[command(name = "warm-home", hide = true)]
-    WarmHome {
-        /// Answer once the agent is ready, not when it starts.
-        #[arg(long)]
-        wait: bool,
-        /// A harness and model the person set up, `HARNESS[:MODEL]`, warmed beside the default
-        /// (personal spares; repeat for each, at most 4).
-        #[arg(long = "shape", value_name = "HARNESS[:MODEL]")]
-        shapes: Vec<String>,
-    },
+    WarmHome(crate::cli::warm_home::WarmHomeArgs),
     /// The harnesses and models this machine's person used in the last week (newest first, at
     /// most 4), as `warm-home --shape` takes them: the Cloud app reads them on the Mac and warms
     /// a spare of each on the person's Cloud machine.
