@@ -4,12 +4,13 @@
 //! (a stopped agent's with nulls), so the app can keep what it shows; any other connection gets none.
 
 use super::*;
+use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 type Conn = (u64, MessageWriter, Arc<BoundedOutbound>, Arc<ConnectionSurfaceScheduler>);
 
 fn connect(mux: &Arc<Mux>) -> Conn {
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     (client, writer, outbound, scheduler)

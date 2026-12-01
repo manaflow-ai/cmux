@@ -13,17 +13,17 @@
 //! | `ChiefReplyWatchdog` | `reply_watchdog` |
 //! | `ChiefSettleNotice` | `settle_notice` |
 //! | `HomeEngineTurn` | `engine_turn_from_line`, `engine_turns_from_report`, `engine_turns_from_traces`, `engine_turn_usage` |
-//! | `ModelRouterLease` | `lease_step` |
 //! | `ChiefProfilePageRelay` | `profile_relay_route`, `profile_relay_retry`, `profile_relay_reuse` |
 //! | `PageCallDeadline`, `PageAnswerDeadline` | `page_call_step` |
+//! | `ChiefControlClient`, `ChiefControlError`, `HomeChiefEngineError` | `control_error`, `control_engine_error`, `engine_set_params`, `engine_set_keys` |
 //!
 //! The `cmux-chief` crate is the host's own core (inbox, turns, outbox, its policy): none of
 //! it decides these app-side starts, watches or heals, so this area does not depend on it.
 
+pub mod control;
 pub mod heal;
 pub mod host;
 pub mod keeper;
-pub mod lease;
 pub mod notices;
 pub mod relay;
 pub mod time;
@@ -61,11 +61,14 @@ pub const OPS: &[&str] = &[
     "engine_turns_from_report",
     "engine_turns_from_traces",
     "engine_turn_usage",
-    "lease_step",
     "profile_relay_route",
     "profile_relay_retry",
     "profile_relay_reuse",
     "page_call_step",
+    "control_error",
+    "control_engine_error",
+    "engine_set_params",
+    "engine_set_keys",
 ];
 
 #[derive(Debug, Deserialize)]
@@ -183,10 +186,6 @@ pub fn call(name: &str, request: &Value) -> Result<Value, OpError> {
                 turn::usage(r.cache_read, r.cache_write, r.input, r.output, r.present);
             reply(&UsageReply { hit_rate, tokens })
         }
-        "lease_step" => {
-            let r: lease::LeaseRequest = parse(request)?;
-            reply(&lease::step(r.state, r.event))
-        }
         "profile_relay_route" => reply(&relay::route(&parse(request)?)),
         "profile_relay_retry" => reply(&relay::retry(&parse(request)?)),
         "profile_relay_reuse" => {
@@ -197,6 +196,16 @@ pub fn call(name: &str, request: &Value) -> Result<Value, OpError> {
             let r: relay::CallRequest = parse(request)?;
             reply(&relay::call_step(r.state, r.event))
         }
+        "control_error" => reply(&control::control_error(&parse(request)?)),
+        "control_engine_error" => {
+            let r: control::EngineErrorRequest = parse(request)?;
+            reply(&control::engine_error(&r.error))
+        }
+        "engine_set_params" => {
+            let r: control::ParamsRequest = parse(request)?;
+            reply(&json!({ "params": control::engine_set_params(&r.fields, r.chief.as_deref()) }))
+        }
+        "engine_set_keys" => reply(&json!({ "keys": control::ENGINE_SET_KEYS })),
         _ => Err(OpError::Unknown),
     }
 }

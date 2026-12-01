@@ -49,8 +49,9 @@
 //! cursor would ([`Row`]). So once a reader is behind (past [`COALESCE_FROM`] unread), a row still
 //! queued is dropped when a newer one of the same chat comes, and the queue holds at most one per
 //! chat. A reader that keeps up gets every row: each also names what changed (`kind`, a queued or
-//! dequeued prompt), which a watcher waits on. Past [`ROW_BYTE_BOUND`] of them the connection
-//! ends as at its own bound, and the client follows once from its cursor. Before this a reader
+//! dequeued prompt), which a watcher waits on. Past [`ROW_BYTE_BOUND`] of them a list reader is
+//! spared them as at its own bound (one `_acpmux/lagged`, it reads the list again); any other
+//! connection ends as at its own bound, and the client follows once from its cursor. Before this a reader
 //! that fell behind held every row of every change: 224 MB on one Mac under heavy load
 //! (2026-11-22), 62.8 MB of it in one watcher's 6,041 lines, all under the 64 MiB bound.
 
@@ -75,7 +76,6 @@ pub(crate) fn is_cheap_read(method: &str) -> bool {
             | method::MUX_STATUS
             | method::MUX_HARNESS_HEALTH
             | "_acpmux/host_health"
-            | "_acpmux/host_overload"
             // The agent pane's liveness probe (webviews `direct.ts` `probeDaemon`): the pane gives
             // its socket up when this goes unanswered for 15 s, so behind a huge chat's replay a
             // busy but alive daemon had every pane cut and reattach at once.
@@ -104,6 +104,7 @@ pub(crate) fn is_tool_read(method: &str) -> bool {
             | method::MUX_WHO_ELSE
             | method::MUX_MACHINE_INFO
             | method::MUX_MACHINE_FILES_CALL
+            | method::MUX_MACHINE_PORTS_CALL
             | method::MUX_COMPUTER_USE_STATE
             | method::MUX_BG_OUTPUT
             | method::MUX_BG_LIST
@@ -114,6 +115,7 @@ pub(crate) fn is_tool_read(method: &str) -> bool {
             | method::MUX_RACE_GET
             | method::MUX_RACE_LIST
             | method::MUX_GITHUB_PR_STATE
+            | method::MUX_GITHUB_READ
             | method::MUX_CHAT_TRANSCRIPT_PAGE
             | method::MUX_CHAT_TRANSCRIPT_FIND
     )
@@ -191,10 +193,20 @@ pub(super) enum Row {
 /// [`READER_STALL`] ends at its next line, whatever the total, as its own bound would; one under
 /// it is still served, so a cheap read's answer always goes out. Waiting for the total to pass
 /// this first let a hundred readers that never read hold it all, past a 768 MiB memory ceiling
-/// (duress bigchat leg, 2026-11-26): the total is now what the gauge reports against.
-pub(super) const TOTAL_BYTE_BOUND: usize = 1 << 30;
+/// (duress bigchat leg, 2026-11-26).
+///
+/// Past this total a stalled reader keeps only [`STALLED_SHARE`]: a fair share each still let
+/// a hundred never-read readers of three big chats hold 214 MB under the 4 MiB share, about 2 MB
+/// each (an attach's page and the live records after it), half the daemon's memory, and the
+/// daemon's workers waited in the kernel's memory.high throttle while `ls` took 3 s (duress bigchat
+/// leg, 2026-11-29). So what stalled readers hold together is this bound plus
+/// [`STALLED_SHARE`] each, whatever their number; a reader taking lines is never cut by it.
+pub(super) const TOTAL_BYTE_BOUND: usize = 64 << 20;
 /// What a connection whose reader is stalled ([`READER_STALL`]) may hold.
 pub(super) const FAIR_SHARE: usize = 4 << 20;
+/// What a stalled reader may hold while every queue together is past [`TOTAL_BYTE_BOUND`]: a
+/// cheap read's answer and a few live records still fit.
+pub(super) const STALLED_SHARE: usize = 256 << 10;
 /// How long a reader over [`FAIR_SHARE`] may take nothing before it is ended.
 /// One that is taking lines is slow, not stuck, and keeps its connection up to its own bound: on
 /// cosmic-gray the cut fell on the app's coordinator chats mid-replay, each cut cost a re-attach of
@@ -299,6 +311,8 @@ struct State {
     ended: bool,
     /// Its list notices may be left out past the bound ([module docs](self)).
     sheds: bool,
+    /// It reads over the network ([`Outbound::set_network`]): never cut by the stall rule.
+    network: bool,
     /// Who reads it, for the log: origin, client name, connection id.
     who: String,
     /// The bulk lane's bytes the transport's channel may hold: [`BULK_WINDOW`], or a peer
@@ -473,15 +487,20 @@ impl Shared {
         // ceiling, and every answer waited on it (duress bigchat leg, 2026-11-26). So what never-read
         // readers hold is their fair share each for at most the stall bound; one that is taking
         // lines keeps its own bound.
-        let over_total = |state: &State| {
-            state.held + size > self.fair_share && state.progress_at.elapsed() >= self.reader_stall
-        };
+        let over_total = |state: &State| self.stalled_over(state, state.held + size);
         if state.held + size > self.bound || over_total(state) {
             state.settle();
         }
         let mut own = state.held + size > self.bound;
         if own && state.sheds {
-            own = !self.shed_list_notices(state, size);
+            own = !self.shed_list_notices(state, size, self.bound);
+        }
+        // Rows of more chats than the rows' bound holds spare a list reader its rows the same
+        // way: a god host's first list (hundreds of peers' chats at once) cut the app's watcher
+        // during its first status read, before it saw a row (perf cron `god` shape, 2026-11-27).
+        let mut over_rows = over_rows;
+        if over_rows && !own && state.sheds {
+            over_rows = !self.shed_list_notices(state, size, self.row_bound);
         }
         let own = own || over_rows;
         if own || over_total(state) {
@@ -536,11 +555,22 @@ impl Shared {
             return true;
         }
         state.settle();
-        if state.held > self.fair_share && state.progress_at.elapsed() >= self.reader_stall {
+        if self.stalled_over(&state, state.held) {
             self.end_overrun(&mut state, false, 0, self.fair_share);
             return true;
         }
         false
+    }
+
+    /// Whether a reader that would hold `held` is stalled past what it may hold: over its fair
+    /// share, or over [`STALLED_SHARE`] while every queue together is past the total bound.
+    fn stalled_over(&self, state: &State, held: usize) -> bool {
+        if state.network || state.progress_at.elapsed() < self.reader_stall {
+            return false;
+        }
+        held > self.fair_share
+            || (held > STALLED_SHARE.min(self.fair_share)
+                && state.pool.load(Ordering::Relaxed) > self.total_bound)
     }
 
     fn queue_line(state: &mut State, mut line: Line, lane: Lane) {
@@ -560,8 +590,9 @@ impl Shared {
 
     /// Leaves the bulk lane's list notices out, and a lag marker from an earlier pass the reader
     /// has not taken yet, and queues one marker for all of them: true when that frees a quarter
-    /// of the bound and the marker and a line of `size` then fit. Else changes nothing.
-    fn shed_list_notices(&self, state: &mut State, size: usize) -> bool {
+    /// of `limit` (the queue's own bound, or the rows') and the marker and a line of `size` then
+    /// fit both. Else changes nothing.
+    fn shed_list_notices(&self, state: &mut State, size: usize, limit: usize) -> bool {
         let shed = |line: &Line| line.lag_marker > 0 || line.text.starts_with(LIST_NOTICE_PREFIX);
         let (mut freed, mut dropped) = (0usize, 0u64);
         for line in state.queue.iter().filter(|l| shed(l)) {
@@ -570,7 +601,7 @@ impl Shared {
             dropped += line.lag_marker.max(1);
         }
         let marker = lag_marker(dropped);
-        if freed < self.bound / 4 || state.held - freed + marker.len() + size > self.bound {
+        if freed < limit / 4 || state.held - freed + marker.len() + size > self.bound {
             return false;
         }
         // A shed row is no longer queued ([`State::unrow`]); the rest keep their order.
@@ -587,7 +618,7 @@ impl Shared {
             held = state.held,
             freed,
             dropped,
-            bound = self.bound,
+            bound = limit,
             "a connection's reader fell past its byte bound: its list notices are left out and it reads the list again"
         );
         let held = state.held - freed + marker.len();
@@ -688,6 +719,18 @@ impl Outbound {
         let mut state = self.shared.lock();
         state.who = who;
         state.sheds = sheds;
+    }
+
+    /// Marks a queue whose reader is over the network (a phone, a browser, a peer daemon, over the
+    /// WebSocket listener or a relay circuit): the stall rule ([`READER_STALL`]) never cuts it, and
+    /// only its own bound and its list notices' shedding bound what it holds. Its "took nothing
+    /// for 10 s" is a slow link, not a reader that never reads: Leo's iPhone, on its first load of
+    /// the chat list over a relay, was cut at 18 MB and again at 4 MB and never connected
+    /// (cosmic-gray, 2026-11-30 19:40Z and 19:53Z, "ios not connceting right now"). The stall rule
+    /// is for the hundreds of local readers that never read (duress bigchat leg); network readers
+    /// are few.
+    pub(super) fn set_network(&self, network: bool) {
+        self.shared.lock().network = network;
     }
 
     /// Bounds the bulk lane's bytes in the transport's channel at `bytes` (at least one line)
@@ -991,6 +1034,7 @@ fn start_with(
             overrun: None,
             ended: false,
             sheds: false,
+            network: false,
             who: String::new(),
             window: BULK_WINDOW,
         }),

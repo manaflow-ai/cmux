@@ -7,6 +7,8 @@ use std::io;
 const TEXT_CHARS: usize = 160;
 /// Applies to each summary list, including names, URLs, warnings and tag ids.
 const LIST_ITEMS: usize = 8;
+/// The summary extra's count of a row's `heldMessages` (absent at 0).
+pub(crate) const HELD_COUNT: &str = "heldCount";
 const EXTRA_KEYS: &[&str] = &[
     "name",
     "handle",
@@ -32,6 +34,9 @@ const EXTRA_KEYS: &[&str] = &[
     "usageWarnings",
     "lastMessage",
     "lane",
+    // An ephemeral one-shot (`server/ephemeral.rs`): a lane recomputed from this row still
+    // requires an open (`views::sidebar_requires_open`), and a client can count background work.
+    "ephemeral",
     "turn",
     "tags",
     "effort",
@@ -51,6 +56,8 @@ const EXTRA_KEYS: &[&str] = &[
     "retryDeciding",
     "lifecycleReceipt",
     "stale",
+    // What it costs its machine now, versioned (`residency.rs`): the list counts resident chats.
+    "residency",
     "watching",
     "loopEpisode",
     "coldArchive",
@@ -122,20 +129,26 @@ fn derived_handle(row: &Map<String, Value>, value: &Value) -> bool {
     }
 }
 
+/// An extra key whose value a reader already assumes when it is absent, so the summary drops it.
+fn implied_extra(row: &Map<String, Value>, key: &str, value: &Value) -> bool {
+    match key {
+        "handle" => derived_handle(row, value),
+        "icon" => value.get("kind").and_then(Value::as_str) == Some("image"),
+        // Every chat's row carries `autoSession` (#54159), Auto off on almost all; the
+        // off default is what a reader assumes when it is absent, and its ~90 bytes in
+        // both forms push a full row past MAX_SUMMARY_BYTES. Nulls say the same as a missing key.
+        "autoSession" => *value == crate::auto_session::record::AutoRecord::row_of(None),
+        _ => false,
+    }
+}
+
 fn selected_extra(row: &Map<String, Value>, state: &str) -> Value {
     let mut values: Map<String, Value> = row
         .iter()
         .filter(|(key, value)| {
             EXTRA_KEYS.contains(&key.as_str())
-                && !value.is_null()
-                && !(key.as_str() == "handle" && derived_handle(row, value))
-                && !(key.as_str() == "icon"
-                    && value.get("kind").and_then(Value::as_str) == Some("image"))
-                // Every chat's row carries `autoSession` (#54159), Auto off on almost all; the
-                // off default is what a reader assumes when it is absent, and its ~90 bytes in
-                // both forms push a full row past MAX_SUMMARY_BYTES. Nulls say the same as a missing key.
-                && !(key.as_str() == "autoSession"
-                    && **value == crate::auto_session::record::AutoRecord::row_of(None))
+                && !said_nothing(value)
+                && !implied_extra(row, key, value)
         })
         .map(|(key, value)| (key.clone(), value.clone()))
         .collect();
@@ -173,7 +186,29 @@ fn selected_extra(row: &Map<String, Value>, state: &str) -> Value {
             retain(Some(warning), &["text"]);
         }
     }
+    // How many other sessions' messages its Claude Code holds (`native_messaging.rs`), not the
+    // messages: `acpmux pending` fetches only the rows whose summary counts some, or a permission.
+    if let Some(held) = row.get("heldMessages").and_then(Value::as_array).filter(|h| !h.is_empty())
+    {
+        values.insert(HELD_COUNT.into(), Value::from(held.len()));
+    }
+    // A retain can leave an object empty (tags that held only unlisted keys).
+    values.retain(|_, value| !said_nothing(value));
     Value::Object(values)
+}
+
+/// A null, an empty list or an empty object tells a reader nothing a missing key does not: every
+/// reader of the extra (`cli::list_read`, the sidebar, a peer's `cmux ls`) already treats a missing
+/// key as unset, since an older peer's row lacks the newer keys. Each record replaces the whole
+/// row, so leaving one off clears nothing stale. A typical row carried about 20 of them, and with
+/// the peer form, which holds a second copy of the extra, they pushed it past the 2 KiB bound.
+fn said_nothing(value: &Value) -> bool {
+    match value {
+        Value::Null => true,
+        Value::Array(values) => values.is_empty(),
+        Value::Object(values) => values.is_empty(),
+        _ => false,
+    }
 }
 
 fn extra(row: &Map<String, Value>, state: &str) -> Value {
@@ -403,6 +438,6 @@ pub(super) fn summary_from_remote(peer: &str, row: &super::super::PeerRow) -> io
     summary.prepare()
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "summary_tests.rs"]
 mod tests;
