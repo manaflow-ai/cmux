@@ -58,15 +58,13 @@ import { sameList } from "./toolGroupRowModel";
 
 const COMPUTER_USE_SERVER = /^cmux[-_]computer[-_]use$/i;
 const COMPUTER_USE_TOOL = /^cua?_/i;
-const COMPUTER_USE_SCRIPT = /\b(?:cu|cmux\.cu)_[a-z]|\bcu\.[a-z]/i;
 
 function isComputerUseCall(call: McpCall, tool: NonNullable<AcpmuxActivity["tool"]>): boolean {
   if (COMPUTER_USE_SERVER.test(call.server) || COMPUTER_USE_TOOL.test(call.tool)) return true;
   if (!isCmuxExec(call)) return false;
   const view = execView(tool, call.args);
   if (view.scriptCalls.some((name) => COMPUTER_USE_TOOL.test(name))) return true;
-  if (view.answer?.callLog.some((entry) => COMPUTER_USE_TOOL.test(entry.name))) return true;
-  return typeof view.script === "string" && COMPUTER_USE_SCRIPT.test(view.script);
+  return view.answer?.callLog.some((entry) => COMPUTER_USE_TOOL.test(entry.name)) ?? false;
 }
 
 function ComputerUseToolIcon() {
