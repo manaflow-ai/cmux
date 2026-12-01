@@ -72,7 +72,7 @@ class VisualBaselineTest(unittest.TestCase):
 class PostThroughRateLimitTest(unittest.TestCase):
     """A rate-limited status post is asked again: a refused one left the status pending for good (cmux#65276)."""
 
-    def run_post(self, replies):
+    def run_post(self, replies, hold=False):
         calls = []
 
         def fake_run(args, **kw):
@@ -81,7 +81,7 @@ class PostThroughRateLimitTest(unittest.TestCase):
             return subprocess.CompletedProcess(args, code, "", err)
 
         with mock.patch.object(vb.subprocess, "run", fake_run), mock.patch.object(vb.time, "sleep") as sleep:
-            code = vb.post("o/r", SHA, "success", "ok")
+            code = vb.post("o/r", SHA, "success", "ok", hold=hold)
         return code, len(calls), sleep.call_count
 
     def test_rate_limit_is_waited_out(self):
@@ -94,6 +94,30 @@ class PostThroughRateLimitTest(unittest.TestCase):
     def test_rounds_are_bounded(self):
         code, calls, sleeps = self.run_post([(1, "API rate limit exceeded")])
         self.assertEqual((code, calls, sleeps), (1, vb.POST_ROUNDS, vb.POST_ROUNDS - 1))
+
+    def test_hold_rate_limit_warns_once(self):
+        # mark-stale's pending hold: one try, a rate limit exits 0 so the advisory job is not red (run 46208372129).
+        self.assertEqual(self.run_post([(1, "API rate limit exceeded")], hold=True), (0, 1, 0))
+
+    def test_hold_other_refusal_still_fails(self):
+        self.assertEqual(self.run_post([(1, "gh: Not Found (HTTP 404)\n")], hold=True), (1, 1, 0))
+
+
+class VerdictPostTokenTest(unittest.TestCase):
+    """The verdict post has a token of its own budget: github.token's spent hour lost two success verdicts (#68436)."""
+
+    def test_comment_job_post_has_a_status_spare(self):
+        import yaml
+
+        job = yaml.safe_load((ROOT / ".github/workflows/gallery-advisory.yml").read_text())["jobs"]["comment"]
+        steps = job["steps"]
+        names = [s.get("name") for s in steps]
+        mint = steps[names.index("Mint the status token")]
+        post = steps[names.index("Post the baseline check")]
+        self.assertLess(names.index("Mint the status token"), names.index("Post the baseline check"))
+        self.assertEqual(mint["with"]["permission-statuses"], "write")
+        self.assertTrue(mint.get("continue-on-error"))
+        self.assertEqual(post["env"]["GH_TOKEN_SPARE"], "${{ steps.%s.outputs.token }}" % mint["id"])
 
 
 if __name__ == "__main__":

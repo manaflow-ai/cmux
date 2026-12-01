@@ -57,14 +57,14 @@ cat > "$TMP/listed/cmux" <<'SH'
 #!/bin/sh
 if [ "$CMUX_FOLDED_HOSTS_PROBE" = 1 ]; then
   case "$(basename "$0")" in
-    cmux-browser-host|cmux-app-host|cmux-agent-screen-detection|cmux-cloud)
-      echo "folded-hosts: cmux-browser-host cmux-app-host cmux-agent-screen-detection cmux-cloud"; exit 0 ;;
+    cmux-browser-host|cmux-app-host|cmux-agent-screen-detection|cmux-cloud-plugin)
+      echo "folded-hosts: cmux-browser-host cmux-app-host cmux-agent-screen-detection cmux-cloud-plugin"; exit 0 ;;
   esac
 fi
 echo "cmux 1.1.0 (def)"
 SH
 chmod 755 "$TMP/listed/cmux"
-listed=(cmux-browser-host cmux-app-host cmux-agent-screen-detection cmux-cloud)
+listed=(cmux-browser-host cmux-app-host cmux-agent-screen-detection cmux-cloud-plugin)
 for name in "${listed[@]}"; do printf 'copy' > "$TMP/listed/$name"; done
 [[ "$("$SCRIPT" --list "$TMP/listed/cmux" | tr '\n' ' ')" == "${listed[*]} " ]] || fail "--list: $("$SCRIPT" --list "$TMP/listed/cmux")"
 [[ "$("$SCRIPT" --list "$TMP/folded/cmux" | tr '\n' ' ')" == "cmux-browser-host cmux-app-host " ]] || fail "--list of the first fold"

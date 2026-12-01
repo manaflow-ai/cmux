@@ -1,0 +1,17 @@
+# cmux-next-guards' static-checks or own-change-checks runs this, a job a feat-cmux-next pull request skips, so a change
+# that broke it merged with it skipped (hosted#1651's class). It runs here on the pull request whose change it reads;
+# a `**` input routes on a pull request only with pr_scope = false (#57511).
+[step.generated-files-guard-tests]
+job = "linux"
+timeout = 600
+title = "The generated files guard's own tests"
+about = "tests/test_generated_files_guard.py on fixture repos (about 2.5 min)"
+inputs = [
+  "scripts/ci/generated_files_guard.py",
+  "scripts/ci/generated-files.json",
+  "scripts/ci/generated-files-baseline.txt",
+  "scripts/cmux-next/generated_outputs.py",
+  "scripts/cmux-next/settings-exports.txt",
+  "tests/test_generated_files_guard.py",
+]
+run = "python3 tests/test_generated_files_guard.py"

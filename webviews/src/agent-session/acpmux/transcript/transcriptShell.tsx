@@ -19,6 +19,7 @@ import { SHOWN_SCROLLER_ATTRIBUTE } from "../../../scrollers";
 import { WEB_SWAP_KEPT_SCROLL } from "../../../pages/shared/webSwap";
 import { FOLLOW_BOTTOM_DEADBAND_PX } from "../virtualTranscriptModel";
 import { standInElements } from "./rowFrames";
+import { rowInsetPxOn } from "./RowInsetPx";
 import { JumpUp } from "./JumpButtons";
 import { LIVE_STEP_VARS } from "./liveStepVars";
 import {
@@ -31,11 +32,7 @@ import {
 import { type ScrollAnchor } from "./scrollAnchors";
 import { THREAD_TOP } from "./RowFrame";
 import { WaitSpinner } from "../conversation/WaitSpinner";
-import { OlderLoadingMark } from "./OlderLoadingMark";
-
-/// The box of the spinner over the loaded rows while older ones load (`.acpmux-older-loading`): it
-/// shows only where the room held for them has this much space above the first loaded row.
-const OLDER_SPINNER_BOX = 32;
+import { OLDER_SPINNER_BOX, OlderLoadingMark, showsOlderLoadingMark } from "./OlderLoadingMark";
 
 type MinimapProps = React.ComponentProps<typeof ThreadMinimap>;
 
@@ -74,6 +71,8 @@ export type TranscriptShellDeps = {
   canLoadOlder: boolean;
   /** The room that seats a short first page at the view's foot: not older room. */
   footRoom: number;
+  /** The open's rows wait out of sight for the older fill read (openHold.ts). */
+  openHeld: boolean;
   /// The chat is still reading its rows.
   loading: boolean;
   later: MinimapProps["later"];
@@ -148,6 +147,7 @@ export function drawTranscriptShell({
   canLoadNewer,
   canLoadOlder,
   footRoom,
+  openHeld,
   loading,
   later,
   promptCount,
@@ -202,6 +202,8 @@ export function drawTranscriptShell({
             data-live-line={liveLineMounted || undefined}
             // A read-only transcript's right-clicks are reported to no host (conversation/messageMenu.ts).
             data-read-only-transcript={readOnly ? "" : undefined}
+            // A short cut chat waiting out of sight for the older fill read (transcript/openHold.ts).
+            data-open-hold={openHeld || undefined}
             // Its place comes back after a web update's reload (reportAnchor, pages/shared/webSwap.ts).
             {...(onAnchor ? { [WEB_SWAP_KEPT_SCROLL]: "kept" } : {})}
             aria-label={t("transcript.label")}
@@ -292,6 +294,8 @@ export function drawTranscriptShell({
                 // Older history is left to load. The room is not the sign of it: it goes once the reader
                 // nears the loaded top with no page there yet (`giveRoomNearTop`), while pages still come.
                 data-loads-older={canLoadOlder || undefined}
+                // The rows' insets resolved once as px (`cmux.acpmux.rowInsetPx`, off by default; RowInsetPx.ts).
+                data-row-inset-px={rowInsetPxOn() || undefined}
                 style={{
                   height: layout.totalHeight,
                   width: lane > 0 ? `calc(100% + ${lane}px)` : undefined,
@@ -305,8 +309,15 @@ export function drawTranscriptShell({
                   </output>
                 )}
                 {/* Older history still to load: a spinner just above the first loaded row, in the room held
-                    for that history, so a reader who scrolls up to the loaded top sees the next page is coming. */}
-                {canLoadOlder && rows.length > 0 && (layout.origin ?? 0) >= OLDER_SPINNER_BOX && (
+                    for that history, shown only when scrolled up so a short/collapsed live tail never floats
+                    a spinner in the empty space above it. */}
+                {showsOlderLoadingMark({
+                  canLoadOlder,
+                  rowCount: rows.length,
+                  origin: layout.origin ?? 0,
+                  footRoom,
+                  following: renderFollowing,
+                }) && (
                   <OlderLoadingMark
                     label={t("transcript.loadingOlder")}
                     style={{ top: lift + topInset + THREAD_TOP + (layout.origin ?? 0) - OLDER_SPINNER_BOX }}
@@ -328,6 +339,11 @@ export function drawTranscriptShell({
               </div>
             </TranscriptContext>
           </div>
+          {openHeld && (
+            <output className="acpmux-transcript-loading" aria-label={t("transcript.loading")}>
+              <WaitSpinner size={20} loading />
+            </output>
+          )}
           {afterLatest && (
             <div
               className="acpmux-transcript-after-latest"
