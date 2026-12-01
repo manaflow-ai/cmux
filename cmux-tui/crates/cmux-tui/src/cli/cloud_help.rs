@@ -967,6 +967,7 @@ pub(super) fn verb_help(name: &str, japanese: bool) -> Option<String> {
     if name == KEEP {
         return Some(KEEP_USAGE.to_owned());
     }
+    #[cfg(unix)]
     if name == "usage" {
         return Some(super::vm_usage::USAGE.to_owned());
     }

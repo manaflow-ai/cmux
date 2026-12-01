@@ -400,6 +400,14 @@ def _is_docs_table(path: str) -> bool:
     return path.startswith("docs/") and path.endswith((".toml", ".json", ".yml", ".yaml"))
 
 
+def _is_run_request_file(path: str) -> bool:
+    """A `.github/NAME/request` file: prose whose edit triggers a workflow through its `paths:` filter, never run.
+    Every one had to be listed in _NON_RUNNING_FILES by hand; #70854's cloud-prod-test-sweep/request was not, and
+    test_every_github_file_is_placed_by_the_helper_walk went red on the base."""
+    parts = path.split("/")
+    return len(parts) == 3 and parts[0] == ".github" and parts[2] == "request"
+
+
 def referrer_role(path: str) -> Optional[str]:
     """What ci_helper_areas() makes of a tracked file that names a helper, or
     None when it cannot place the file and so answers every area.
@@ -419,6 +427,8 @@ def referrer_role(path: str) -> Optional[str]:
     if path.endswith(_DOCUMENTATION_SUFFIXES) or _is_docs_table(path):
         return "documentation"
     if path in _NON_RUNNING_FILES:
+        return "data"
+    if _is_run_request_file(path):
         return "data"
     if path.startswith("tests/fixtures/") and path.endswith((".yml", ".yaml", ".json")):
         # A captured workflow or a table a test reads, never run as CI
