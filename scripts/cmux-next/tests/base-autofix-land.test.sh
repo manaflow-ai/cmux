@@ -550,4 +550,7 @@ for other_repair in no yes; do
     [[ "$(remote_show cmux-tui/bindings/rust/src/generated/api.rs)" == bindings-for-tip ]] || fail "refusal stopped an independent repair"
   fi
 done
+# The cargo-repairs job's hand-off (CARGO_REPAIRS_DIR), on its own fixture. It runs base-autofix.sh, which reads the
+# whole tree, so it runs from here rather than as a pool command of its own.
+bash "$here/base-autofix-cargo-repairs.test.sh" || fail "base-autofix-cargo-repairs.test.sh"
 echo "PASS: base autofix makes a held repair again on the moved tip and lands it, a bounded number of times, without the push token"
