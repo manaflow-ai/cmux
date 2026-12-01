@@ -488,10 +488,7 @@ try:
                     switches.append(switch_once(st, page, workspace, other))
                 except (RuntimeError, STRESS.StressShapeError) as error:
                     switches.append({"error": str(error)[:200]})
-            say("switches", json.dumps([{k: v for k, v in s.items() if k != "loaf"} for s in switches])[:400])
-            for s in switches:
-                for frame in s.get("loaf") or []:
-                    say("switch long frame", json.dumps(frame)[:600])
+            say("switches", json.dumps(switches)[:400])
         if duress == "offline":
             page.devtools("Network.emulateNetworkConditions", {"offline": False, "latency": 0, "downloadThroughput": -1,
                                                                "uploadThroughput": -1})
