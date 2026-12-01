@@ -754,6 +754,33 @@ export interface AllotmentDecision {
   apply: boolean;
 }
 
+/** Where this Mac's gh login stands on the person's Cloud machines: `cmux carrier github-login-status`'s
+ * one line (cmux-tui `carrier/github_login_status.rs`, RFD 0241), the worst machine first. */
+export type GitHubLoginSyncState =
+  | "off"
+  | "forgotten"
+  | "forgetting"
+  | "policy_off"
+  | "ready"
+  | "syncing"
+  | "carried"
+  | "rejected"
+  | "sso"
+  | "signed_out"
+  | "missing_scopes"
+  | "unverified";
+
+/** Answer of `cmux.settings.cloud.githubLogin.status`; null with `CMUX_GITHUB_LOGIN_SYNC` unset. */
+export interface GitHubLoginStatus {
+  ok: true;
+  state: GitHubLoginSyncState;
+  /** How many machines hold the login now. */
+  machines: number;
+  login?: string;
+  /** The one thing to do on this Mac, for a state the switch cannot fix. */
+  next_step?: string;
+}
+
 /** Answer of `cmux.settings.cloud.allotment.get` and `.set`; `allotment` is null until an admin sets one. */
 export interface AllotmentView {
   allotment: TeamAllotment | null;
@@ -937,8 +964,20 @@ export type ModelsRun =
       machineName?: string;
     }
   | { action: "finishClaudeLogin"; cloud: boolean; code: string; machine?: string; recoverySession?: string }
-  | { action: "checkGoogleLogin"; agent: "antigravity" | "gemini"; machine?: string; environment?: string; machineName?: string }
-  | { action: "connectGoogleLogin"; agent: "antigravity" | "gemini"; machine?: string; environment?: string; machineName?: string }
+  | {
+      action: "checkGoogleLogin";
+      agent: "antigravity" | "gemini";
+      machine?: string;
+      environment?: string;
+      machineName?: string;
+    }
+  | {
+      action: "connectGoogleLogin";
+      agent: "antigravity" | "gemini";
+      machine?: string;
+      environment?: string;
+      machineName?: string;
+    }
   | { action: "finishGoogleLogin"; agent: "antigravity" | "gemini"; code: string; machine?: string }
   | { action: "cancelGoogleLogin"; agent: "antigravity" | "gemini"; machine?: string }
   | { action: "signOutGoogleLogin"; agent: "antigravity" | "gemini"; machine?: string }
@@ -2754,6 +2793,9 @@ export type SettingsOps = {
   /** Settings > Team > Compute, an admin's click: scale down, hold, scale up, or Auto
    * (`cloud.allotment.set`); answers the resulting view. */
   "cmux.settings.cloud.allotment.set": [AllotmentSet, AllotmentView];
+  /** Native: Settings > Cloud > Use My GitHub Login's state (`cmux carrier github-login-status`); null with
+   * `CMUX_GITHUB_LOGIN_SYNC` unset. */
+  "cmux.settings.cloud.githubLogin.status": [Record<string, never>, GitHubLoginStatus | null];
   /** Native: this Mac's chat shares (Settings > Privacy and Security > Shared Links). */
   "cmux.settings.shares.list": [Record<string, never>, SharesState];
   /** Native: the share stops and its guests leave at once; a daemon refusal rejects. */

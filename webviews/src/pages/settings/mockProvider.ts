@@ -77,6 +77,7 @@ import {
   type AgentMcpState,
   type AllotmentSet,
   type AllotmentView,
+  type GitHubLoginStatus,
   type AgentSkillsRun,
   type AgentSkillsState,
   type AgentHooksRun,
@@ -929,6 +930,7 @@ export class MockSettingsProvider {
         this.worktreeReadHold
           ? this.worktreeReadHold.then(() => this.readWorktree(params as { path: string }))
           : this.readWorktree(params as { path: string }),
+      "cmux.settings.cloud.githubLogin.status": () => this.gitHubLoginStatus,
       "cmux.settings.cloud.allotment.get": () => {
         if (!this.allotment) throw new ProtocolError("cmux.settings.unavailable", "this host has no Compute part");
         return this.allotment;
@@ -1308,6 +1310,7 @@ export class MockSettingsProvider {
       "cmux.settings.models.state",
       "cmux.settings.models.run",
       "cmux.settings.cloud.allotment.get",
+      "cmux.settings.cloud.githubLogin.status",
       "cmux.settings.cloud.allotment.set",
       "cmux.settings.devices.state",
       "cmux.settings.devices.run",
@@ -1421,6 +1424,8 @@ export class MockSettingsProvider {
 
   /** Settings > Team > Compute as the backend serves it (mockAllotments.ts); null is a host without it. */
   allotment: AllotmentView | null = structuredClone(mockAllotments.proposalUp);
+  /** Settings > Cloud > Use My GitHub Login's state line; null is a host with RFD 0241's flag unset. */
+  gitHubLoginStatus: GitHubLoginStatus | null = null;
   /** Compute gestures the page sent, in order. */
   readonly allotmentRuns: AllotmentSet[] = [];
 

@@ -8,6 +8,7 @@ import { DefaultImageEditor, DEFAULT_IMAGE_KEY } from "./DefaultImageEditor";
 import { DomainListEditor } from "./DomainListEditor";
 import { ChatRootsEditor } from "./ChatRootsEditor";
 import { FolderListEditor } from "./FolderListEditor";
+import { GitHubLoginEditor, GITHUB_LOGIN_KEY } from "./GitHubLoginEditor";
 import { HostListEditor } from "./HostListEditor";
 import { MenuEditor } from "./MenuEditor";
 import { NumberEditor } from "./NumberEditor";
@@ -35,6 +36,8 @@ export function Editor(props: EditorProps): ReactNode {
   const { row } = props;
   switch (row.kind) {
     case "toggle":
+      // Settings > Cloud > Use My GitHub Login also says where the login stands (RFD 0241, behind its flag).
+      if (row.key === GITHUB_LOGIN_KEY) return <GitHubLoginEditor {...props} />;
       return <ToggleEditor {...props} />;
     case "choice":
       // The accent is a swatch popup like the Theme section's, wherever it shows.

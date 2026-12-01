@@ -68,6 +68,7 @@ import {
   type AgentsState,
   type AppUpdateAction,
   type ChannelsState,
+  type GitHubLoginStatus,
   type CloudEnvironmentsRun,
   type CloudEnvironmentsState,
   type LibraryListing,
@@ -1219,6 +1220,13 @@ export class SettingsStore {
   async allotment(): Promise<AllotmentView | null> {
     const reply = await this.request("cmux.settings.cloud.allotment.get", {});
     return reply.ok ? reply.value : null;
+  }
+
+  /** Settings > Cloud > Use My GitHub Login: where the login stands on the person's machines; null when the host
+   * has no answer (RFD 0241's flag unset, no bundled cmux, an older host). */
+  async gitHubLoginStatus(): Promise<GitHubLoginStatus | null> {
+    const reply = await this.request("cmux.settings.cloud.githubLogin.status", {});
+    return reply.ok && reply.value?.ok === true ? reply.value : null;
   }
 
   /** Settings > Team > Compute, an admin's one click: the view after it, or the host's refusal text. */
