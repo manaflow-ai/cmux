@@ -67,6 +67,15 @@ export const MOVES = {
     canCancel: false,
     runsAt: "cloud",
   },
+  /// Sync's bridging steps: the upload done, the checkout writing files.
+  bridging: {
+    ...base,
+    elapsedMs: 3100,
+    bridges: [
+      { step: "sync", phase: "upload", state: "done", ms: 840, unit: "bytes", done: 48_200_000, total: 48_200_000 },
+      { step: "sync", phase: "checkout", state: "running", ms: 1260, unit: "files", done: 1830, total: 4120 },
+    ],
+  },
   auto: {
     ...base,
     trigger: { auto: "sleep" },

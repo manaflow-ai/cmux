@@ -236,6 +236,7 @@
   display: flex;
   align-items: center;
   gap: var(--ds-space-2, 8px);
+  flex-wrap: wrap;
 }
 .acpmux-move-steps li[data-state="current"] {
   color: var(--agent-text);
@@ -436,4 +437,45 @@
   .ui-menu-check {
   inset-block: 0 auto;
   height: var(--ui-row-height);
+}
+
+/* The bridging steps: the folder copy's phases under the step that runs them (Bridges.tsx). */
+.acpmux-move-bridges {
+  display: grid;
+  flex-basis: 100%;
+  gap: var(--grid-half-step);
+  margin: 0;
+  padding: 0 0 0 var(--ds-space-4);
+  list-style: none;
+}
+.acpmux-move-bridges li {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2, 8px);
+  min-width: 0;
+  color: var(--agent-muted);
+}
+.acpmux-move-bridges li[data-state="running"] {
+  color: var(--agent-text);
+}
+.acpmux-move-bridges li[data-state="done"] .acpmux-move-mark {
+  background: var(--place-accent);
+}
+.acpmux-move-bridges li[data-state="running"] .acpmux-move-mark {
+  background: color-mix(in srgb, var(--place-accent) 55%, transparent); /* chat-surface-allow: the place accent role colour */
+}
+.acpmux-move-bridge-name {
+  flex: none;
+}
+.acpmux-move-bridge-count,
+.acpmux-move-bridge-rate {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.acpmux-move-bridge-bar {
+  flex: 1;
+  min-width: var(--ds-space-6);
+  height: var(--ds-space-1);
+  accent-color: var(--place-accent);
 }

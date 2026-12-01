@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { EnvironmentIcon } from "../EnvironmentPicker";
+import { Bridges } from "./Bridges";
 import { useT, type Translate } from "../i18n";
 import {
   MOVE_STEPS,
@@ -198,6 +199,7 @@ export function MoveProgress({
           <span className="acpmux-move-clock">{time}</span>
           {controls}
         </div>
+        {running && <Bridges move={move} />}
         {warn && <p className="acpmux-move-warn">{t("place.carry.turnInterrupted")}</p>}
         <Status move={move} t={t} waitingOn={stepLabel} />
       </section>
@@ -228,6 +230,7 @@ export function MoveProgress({
             >
               <span className="acpmux-move-mark" aria-hidden="true" />
               {t(stepKey(step, move.direction))}
+              <Bridges move={move} step={step} />
             </li>
           ))}
         </ol>
@@ -253,6 +256,7 @@ export function MoveProgress({
           <span className="acpmux-move-count">{counter}</span>
         </p>
       )}
+      {running && <Bridges move={move} />}
       <Carries move={move} t={t} />
       <Status move={move} t={t} waitingOn={stepLabel} />
       {(actions.cancel || actions.retry) && <div className="acpmux-move-actions">{controls}</div>}
