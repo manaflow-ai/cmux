@@ -37,7 +37,11 @@ import UIKit
     static func item(_ index: Int, extra: Int = 0) -> FeedItem {
         // Bodies of one to four lines, so rows differ in height.
         let lines = (0 ... (index % 4) + extra).map { "Line \($0) of event \(index): the agent finished a step." }
-        return FeedListPlanTests.item("e\(index)", lines.joined(separator: "\n"), ago: Double(index))
+        var item = FeedListPlanTests.item("e\(index)", lines.joined(separator: "\n"), ago: Double(index))
+        // Each in its own tab: the Feed folds a chat's run of events into one row and a fold line, so
+        // rows of one tab showed as one stack and `settle` waited out its deadline for N rows.
+        item.tabID = "t-\(index)"
+        return item
     }
 
     static func counts(_ list: FeedListController) -> Counts {

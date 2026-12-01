@@ -231,6 +231,12 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     private(set) var cellsConfigured = 0
     /// A snapshot or a layout batch is still on its way (tests wait for it).
     var hasPendingWork: Bool { applyScheduled || batchInFlight }
+    // Red seams (FEED-15 tests compile against the base; nothing reads them here).
+    private(set) var applyCPU: Double = 0
+    private(set) var layoutCPU: Double = 0
+    private(set) var lastCommitAt: CFTimeInterval = 0
+    var laysOutRowsAboveScreen = true
+    var keepsReaderInLayout = true
     /// A prefetch is laying rows out off the main thread (tests wait for it).
     var isPrefetching: Bool { !prefetching.isEmpty }
 
