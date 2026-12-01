@@ -52,6 +52,7 @@ on:
       - scripts/cmux-next/cloud-journey-repo-seed.ts
       - scripts/cmux-next/cloud-journey-ci.sh
       - scripts/cmux-next/cloud-start-chat-headless.ts
+      - scripts/cmux-next/cloud-chat-token-readback.ts
       - scripts/cmux-next/cloud-usage-readback.ts
       - scripts/cmux-next/cloud-journey-cargo-key.sh
       # The AutoCloud readiness step: mark, instant start, sync (the storage sync probe it runs).
@@ -348,6 +349,18 @@ jobs:
           CMUX_PATH: ${{ steps.build-cmux-tui.outputs.path }}
           TARGET: staging
         run: bun scripts/cmux-next/cloud-start-chat-headless.ts
+      # cmux#68725: `cmux chat --on cloud|auto --cloud-token-file PATH` on a host with no app, 3 probes each: started,
+      # reply seconds, placement and Auto's stderr reason, in the job summary. A report, not a gate.
+      - name: cmux chat --cloud-token-file readback (staging, no app, this pull request's CLI)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 25
+        env:
+          CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
+          CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
+          CMUX_PATH: ${{ steps.build-cmux-tui.outputs.path }}
+          TARGET: staging
+        run: bun scripts/cmux-next/cloud-chat-token-readback.ts
       # cmux#68203: `cmux vm usage --json` (direct route, no app) against the meter it reads, cloud.usage.current,
       # read just before and after it; each total must lie between the two readings. Dollars print as "$…".
       - name: Usage readback (staging, cmux vm usage vs the meter)
