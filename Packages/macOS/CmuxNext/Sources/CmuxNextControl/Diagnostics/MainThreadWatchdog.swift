@@ -4,7 +4,6 @@ import Foundation
 import os
 import CmuxNextCompat
 import CmuxNextSettings
-import CmuxNextSignposts
 import CmuxNextWakeups
 
 /// Records every main-thread stall longer than `threshold` (default 50 ms)
@@ -133,8 +132,6 @@ public final class MainThreadWatchdog: Sendable {
     public let log: HangLog
     /// Busy windows (CPU with no input, animation or output) share the log.
     public let busy: BusyWatchdog
-    /// The always-on counters (`perf.counters`): windows open on the wakes this watchdog sees.
-    public let perf: PerfCounters
     private let thresholdNanos: UInt64
     /// `CLOCK_UPTIME_RAW` nanoseconds; tests inject a clock that moves only
     /// when they move it, so host load adds no stall.
@@ -160,10 +157,6 @@ public final class MainThreadWatchdog: Sendable {
     /// Main run-loop wakes (sleep to awake) since start; never reset (readers diff two reads).
     private let mainWakeCount = Atomic<UInt64>(0)
     private let gapMaxNanos = Atomic<UInt64>(0)
-    /// The longest gap since the perf counter sampler's last ``takeWindowGapMax()`` (no bench resets it).
-    private let windowGapMaxNanos = Atomic<UInt64>(0)
-    private let lifetimeFrames120 = Atomic<UInt64>(0)
-    private let lifetimeLongFrames = Atomic<UInt64>(0)
     static let frame120Nanos: UInt64 = 8_333_333
     let mainAsleep = Atomic<Bool>(true)
     /// `uptime()` and the main thread's CPU time at ``start()``: the base of ``busySinceStart``.
@@ -252,13 +245,11 @@ public final class MainThreadWatchdog: Sendable {
         self.uptime = uptime
         self.log = HangLog(capacity: configuration.capacity)
         self.busy = BusyWatchdog(log: log)
-        self.perf = PerfCounters()
         self.thresholdNanos = UInt64(clamping: max(configuration.threshold.wholeMilliseconds, 1)).saturatingMultiplication(1_000_000)
         self.sampleAfterNanos = thresholdNanos / 5 * 3 + thresholdNanos % 5 * 3 / 5
         self.hangNanos = Self.nanos(configuration.hangThreshold)
         self.hangIntervalNanos = Self.nanos(configuration.hangReportInterval)
         self.hangAssertNanos = configuration.hangAssertThreshold.map(Self.nanos)
-        perf.attach(PerfCounters.Sources(watchdog: self, tally: SignpostMetricKitMirror.shared.tally))
     }
 
     public var isRunning: Bool { running.load(ordering: .relaxed) }
@@ -291,18 +282,6 @@ public final class MainThreadWatchdog: Sendable {
     /// longest gap of any length.
     public var gapStats: (over120HzFrame: Int, max: Duration) {
         (Int(clamping: frames120.load(ordering: .relaxed)), .nanoseconds(Int64(clamping: gapMaxNanos.load(ordering: .relaxed))))
-    }
-
-    /// The longest main-thread work gap since the previous call, and starts over: the perf counter
-    /// sampler's longest stall per window (its one caller; ``resetLongFrames()`` leaves it alone).
-    public func takeWindowGapMaxNanos() -> UInt64 {
-        windowGapMaxNanos.exchange(0, ordering: .relaxed)
-    }
-
-    /// Main-thread work gaps over 16.7 ms and over 8.3 ms since ``start()``, never reset by a bench: the
-    /// perf counter sampler diffs two reads.
-    public var lifetimeGapCounts: (over60HzFrame: UInt64, over120HzFrame: UInt64) {
-        (lifetimeLongFrames.load(ordering: .relaxed), lifetimeFrames120.load(ordering: .relaxed))
     }
 
     /// A decided quit is ending: from now on a hang is still reported, but
@@ -391,14 +370,9 @@ public final class MainThreadWatchdog: Sendable {
         if !wasAsleep, now > previous {
             let gap = now - previous
             Self.raise(gapMaxNanos, to: gap)
-            Self.raise(windowGapMaxNanos, to: gap)
-            if gap >= Self.frame120Nanos {
-                frames120.add(1, ordering: .relaxed)
-                lifetimeFrames120.add(1, ordering: .relaxed)
-            }
+            if gap >= Self.frame120Nanos { frames120.add(1, ordering: .relaxed) }
             if gap >= Self.frameNanos {
                 longFrames.add(1, ordering: .relaxed)
-                lifetimeLongFrames.add(1, ordering: .relaxed)
                 Self.raise(longFrameMaxNanos, to: gap)
             }
         }
@@ -428,7 +402,6 @@ public final class MainThreadWatchdog: Sendable {
         if wasAsleep, !asleep {
             mainWakeCount.add(1, ordering: .relaxed)
             busy.noteAwake()
-            perf.noteAwake()
             // The deadlines that may run early run on this wake instead of waking the app again.
             WakeupLedger.shared.coalescer.wake()
             // The watchdog thread wakes only if this turn is still running when it is due to sample.
