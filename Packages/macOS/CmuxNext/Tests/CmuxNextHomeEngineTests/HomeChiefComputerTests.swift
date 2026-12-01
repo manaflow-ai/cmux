@@ -25,9 +25,12 @@ import Testing
         #expect(HomeChiefComputer.planAllows(paysForCloud: nil))
         #expect(HomeChiefComputer.planAllows(paysForCloud: true))
         #expect(!HomeChiefComputer.planAllows(paysForCloud: false))
-        // Plus (`go`), Pro, Max, Team and Founders get a Chief's computer; free does not.
-        for plan in ["go", "pro", "max", "team", "founders", "Pro"] { #expect(HomeChiefComputer.planAllows(planId: plan), "\(plan)") }
-        for plan in ["free", "enterprise"] { #expect(!HomeChiefComputer.planAllows(planId: plan), "\(plan)") }
+        // Every paid grant gets a Chief's computer, classic and cmux NEXT (a NEXT Pro subscriber reads `next_pro`,
+        // cmux issue 66018); free, the NEXT entry plans and unknown plans do not.
+        for plan in ["go", "pro", "max", "founders", "team", "Pro", "next_plus", "next_pro", "next_max"] {
+            #expect(HomeChiefComputer.planAllows(planId: plan), "\(plan)")
+        }
+        for plan in ["free", "none", "next_intro", "next_taste", "enterprise"] { #expect(!HomeChiefComputer.planAllows(planId: plan), "\(plan)") }
         #expect(HomeChiefComputer.planAllows(planId: nil))
     }
 

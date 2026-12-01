@@ -5,9 +5,11 @@
 # fast-head rule), or the current share when the channel already names this commit. Called only when
 # CLOUD_MACHINE_FIRST_PCT is set (cmux-machine-channel.yml point-x86_64 and point-linux).
 #
-# usage: scripts/ci/cmux-machine-channel-first-pct.sh DIR   (reads GITHUB_SHA, CLOUD_MACHINE_FIRST_PCT)
+# usage: scripts/ci/cmux-machine-channel-first-pct.sh DIR [RING]   (reads GITHUB_SHA, CLOUD_MACHINE_FIRST_PCT)
+# RING (customer, the default, or internal) is the ring whose share is inherited (rollout.rings.internal.pct).
 set -euo pipefail
 dir=$1
+ring=${2:-customer}
 files=https://files.cmux.com
 keys=Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/Resources/web-update-keys.json
 rm -f "$dir/first-current.json" "$dir/first-inventory.json"
@@ -23,5 +25,7 @@ if [[ -s "$dir/first-current.json" ]]; then
     [[ -s "$dir/first-inventory.json" ]] && args+=(--inventory "$dir/first-inventory.json")
   fi
 fi
+# With the internal ring on (vars.CLOUD_MACHINE_INTERNAL_FIRST_PCT), customers never inherit: each build waits for ours.
+[[ $ring == customer && -n "${CLOUD_MACHINE_INTERNAL_FIRST_PCT:-}" ]] && args+=(--internal-ring)
 python3 scripts/ci/cmux-machine-channel.py first-pct --first "$CLOUD_MACHINE_FIRST_PCT" --commit "$GITHUB_SHA" \
-  --keys "$keys" "${args[@]}"
+  --ring "$ring" --keys "$keys" "${args[@]}"

@@ -19,7 +19,7 @@ button[data-hold]::before {
   inset: 0;
   /* Behind the label, over the button's fill: the button isolates its own stacking context. */
   z-index: var(--layer-backdrop);
-  background: color-mix(in srgb, currentColor 18%, transparent);
+  background: color-mix(in srgb, currentColor 18%, transparent); /* chat-surface-allow: a hold progress fill is a meter mark in the button ink, not a surface */
   transform: scaleX(var(--acpmux-hold-progress, 0));
   transform-origin: left center;
   pointer-events: none;
@@ -43,8 +43,11 @@ button[data-hold="idle"]::before {
   stroke: currentColor;
   stroke-width: 2;
 }
+/* At rest the track is the button's only mark, so it reads at the 3:1 mark minimum: at 0.3 it read 1.85:1
+   on Catppuccin Mocha's yellow fill and 2.23:1 on its dark one (control-contrast hold-to-approve); 0.55
+   clears 3:1 for a dark or light ink on its button's fill (3.4:1 on the yellow, the closest). */
 .acpmux-hold-ring-track {
-  opacity: 0.3;
+  opacity: 0.55;
 }
 .acpmux-hold-ring-fill {
   stroke-linecap: round;

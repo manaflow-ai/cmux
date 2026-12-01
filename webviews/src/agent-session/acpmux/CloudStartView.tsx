@@ -7,6 +7,8 @@ import {
   CLOUD_START_STALL_MS,
   CLOUD_START_STEPS,
   cloudStartWayOn,
+  SURFACE_NEXT,
+  SURFACE_WHAT,
   type CloudFolderTooBig,
   type CloudStartAsk as Ask,
   type CloudStartProgress,
@@ -28,32 +30,33 @@ import type { CloudPlanTeam, CloudPlanTeamRefusal } from "./cloudPlanTeams";
 import {
   CLOUD_PLAN_IDS,
   CLOUD_PLANS,
+  cloudPlanMachineWords,
   sizeFits,
   type CloudPlanId,
   type CloudPlanView,
   type CloudSizeLocked,
-  cloudPlanMachineWords,
 } from "./cloudPlans";
 import { useCloudPlanSubscribe, type CloudPlanSubscribeStore } from "./cloudPlanSubscribe";
 import { useGitHubPicker, type GitHubPickerStore, gitHubPickerStore, githubFullName } from "./githubRepos";
 import "./cloudStart.css";
-import { type ChecklistStep, startupChecklist, type QuietStage, quietStage, stageClock } from "./cloudStartViewModel";
+import { type ChecklistStep, type QuietStage, quietStage, startupChecklist, stageClock } from "./cloudStartViewModel";
 import { CLOUD_SIGN_IN_ANSWERS } from "./cloudSignIn";
 import { WithFacts } from "./chips/FactsHoverCard";
 
 type QuietLook = "inline" | "stacked" | "hint" | "thinking";
 
-/// When the stage on the line began: the host's start time, else the moment this view first showed
-/// the stage, so the clock always counts (a host that sends no start time for a step still gets
-/// seconds on its line, never a bare label). A new stage starts its own count.
+/// When the line's clock counts from: the start's time (quietStage's `since`), else the moment this view
+/// first showed the start, so the clock always counts (a host that sends no start time still gets seconds on
+/// its line, never a bare label). The count goes on across stages: it never drops back to 0s when the next
+/// stage shows (cmux#66059).
 function useStageSince(stage: Pick<QuietStage, "id" | "since"> | undefined, now: number): number | undefined {
-  const seen = useRef<{ id: QuietStage["id"]; at: number } | undefined>(undefined);
+  const seen = useRef<number | undefined>(undefined);
   if (!stage) {
     seen.current = undefined;
     return undefined;
   }
-  if (seen.current?.id !== stage.id) seen.current = { id: stage.id, at: now };
-  return stage.since ?? seen.current.at;
+  seen.current ??= now;
+  return stage.since ?? seen.current;
 }
 
 /// The quiet view's one line while a start is on its way: the stage's words in the live line's look
@@ -708,7 +711,8 @@ export function CloudStartView({
   // it, to name the step it stopped at.
   const autoOpen = (failed && !POLICY_REFUSALS.has(start.code ?? "")) || stalled;
   const [expanded, setExpanded] = useState(autoOpen);
-  const signInRequired = failed && start.code === "not_signed_in" && onSignIn;
+  const signInRequired =
+    failed && (start.code === "not_signed_in" || start.surface?.next === "cloudSignIn") && onSignIn;
   const [signingIn, setSigningIn] = useState(false);
   const signInTitleId = useId();
   const now = usePageNow(!start.initialized && start.state !== "failed");
@@ -1028,7 +1032,17 @@ export function CloudStartView({
       {planTeamRefusal}
       {failed && !planTeamRefusal && (
         <div className="acpmux-cloud-start__failure" role="alert">
+          {start.surface && (
+            <strong className="acpmux-cloud-start__failure-what" data-what={start.surface.what}>
+              {t(SURFACE_WHAT[start.surface.what])}
+            </strong>
+          )}
           <output className="acpmux-cloud-start__status">{start.message ?? t("sandbox.failed")}</output>
+          {start.surface && (
+            <p className="acpmux-cloud-start__failure-next" data-next={start.surface.next}>
+              {t(SURFACE_NEXT[start.surface.next])}
+            </p>
+          )}
           {signInRequired && (
             <button
               type="button"

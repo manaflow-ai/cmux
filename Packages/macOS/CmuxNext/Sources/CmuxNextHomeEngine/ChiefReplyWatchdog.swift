@@ -39,40 +39,15 @@ public nonisolated struct ChiefReplyWatchdog {
         check(summary, now: now, brainRunning: nil)?.nextCheckSecs.map(Date.init(timeIntervalSince1970:))
     }
 
-    private static func check(_ summary: ConversationSummary, now: Date, brainRunning: Bool?) -> WatchdogReply? {
+    private static func check(_ summary: ConversationSummary, now: Date, brainRunning: Bool?) -> HomeRules.WatchdogReply? {
         let last = summary.lastMessage.map {
-            WatchdogRequest.Last(author: $0.author, clientMsgID: $0.clientMsgID, createdAt: $0.createdAt,
-                                 retractedAt: $0.retractedAt)
+            HomeRules.WatchdogLastMessage(author: $0.author, clientMsgId: $0.clientMsgID, createdAt: $0.createdAt,
+                                          retractedAt: $0.retractedAt)
         }
-        let request = WatchdogRequest(
-            summary: .init(participants: summary.participants.map { ChiefBrainParticipant(id: $0.id, kind: $0.kind.rawValue) },
+        let request = HomeRules.WatchdogRequest(
+            summary: .init(participants: summary.participants.map { .init(id: $0.id, kind: $0.kind.rawValue) },
                            lastMessage: last),
             nowSecs: now.timeIntervalSince1970, brainRunning: brainRunning)
         return try? HomeRules.chiefBrain("reply_watchdog", request)
     }
-}
-
-private nonisolated struct WatchdogRequest: Encodable {
-    nonisolated struct Last: Encodable {
-        var author: String
-        var clientMsgID: String
-        var createdAt: String
-        var retractedAt: String?
-    }
-
-    nonisolated struct Summary: Encodable {
-        var participants: [ChiefBrainParticipant]
-        var lastMessage: Last?
-    }
-
-    var summary: Summary
-    var nowSecs: Double
-    var brainRunning: Bool?
-}
-
-private nonisolated struct WatchdogReply: Decodable {
-    var waitingSinceSecs: Double?
-    var pastLimit: Bool
-    var notice: String?
-    var nextCheckSecs: Double?
 }
