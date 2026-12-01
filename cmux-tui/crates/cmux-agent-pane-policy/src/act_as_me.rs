@@ -1,8 +1,8 @@
 //! "Computer use can act as me": an explicit, revocable grant on the person
 //! gate (Swift `AgentPaneActAsMe`, `AgentPanePersonInput`). Off by default.
 //! While it is on, input another process posts (cua-driver, CGEventPost)
-//! counts as the person's for Send and Retry (`session/prompt`) and Approve
-//! (`_acpmux/queue_approve`), `policy.json` `act_as_me_covers`, and for
+//! counts as the person's for Send and Retry (`session/prompt`),
+//! `policy.json` `act_as_me_covers`, and for
 //! nothing wider: a permission answer, a mode, a trust grant, a folder, a new
 //! chat on another machine still need the person's own key press or click.
 //! An administrator's profile (`Holder::Managed`) also covers saving a Cloud

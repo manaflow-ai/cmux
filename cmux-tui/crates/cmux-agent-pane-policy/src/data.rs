@@ -190,8 +190,8 @@ pub struct Policy {
     pub path_keys: BTreeSet<String>,
     pub question_answers: QuestionAnswers,
     /// The only frames input another process posts may grant while "Computer use can act as me"
-    /// is on ([`crate::act_as_me`]): Send and Retry (`session/prompt`) and Approve
-    /// (`_acpmux/queue_approve`). Empty (a policy that did not parse) covers nothing.
+    /// is on ([`crate::act_as_me`]): Send and Retry (`session/prompt`). Empty (a policy that did
+    /// not parse) covers nothing.
     pub act_as_me_covers: BTreeSet<String>,
     /// The frames posted input may grant only while an administrator's profile holds the grant
     /// ([`crate::act_as_me::Holder::Managed`]): saving a Cloud environment (`cloud.environment.update`,

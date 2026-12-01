@@ -86,20 +86,15 @@ fn turning_off_holds_a_managed_grant_off_until_the_persons_click() {
 }
 
 #[test]
-fn it_covers_send_retry_and_approve_only() {
+fn it_covers_send_and_retry_only() {
     assert!(covers("session/prompt"));
-    assert!(covers("_acpmux/queue_approve"));
-    assert_eq!(policy().act_as_me_covers.len(), 2);
+    assert_eq!(policy().act_as_me_covers.len(), 1);
     let mut state = ActAsMe::default();
     state.turn_on(GrantSource::PersonClick).unwrap();
     assert_eq!(decide(state, "session/prompt", false), Verdict::ActsAsPerson(Holder::Person));
-    assert_eq!(
-        decide(state, "_acpmux/queue_approve", false),
-        Verdict::ActsAsPerson(Holder::Person)
-    );
     // Every other method that needs a gesture stays the person's alone.
     for method in policy().gesture_rules.keys() {
-        if method == "session/prompt" || method == "_acpmux/queue_approve" {
+        if method == "session/prompt" {
             continue;
         }
         assert!(!covers(method), "{method}");
