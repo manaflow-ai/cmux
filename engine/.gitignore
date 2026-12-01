@@ -1,0 +1,14 @@
+node_modules/
+.DS_Store
+*.log
+*.tsbuildinfo
+apps/*/dist
+packages/*/dist
+.env
+.env.*
+.vite-plus/
+.tanstack
+.vitest-*
+.pnpm-store/
+# build-bundle.sh output
+/out/

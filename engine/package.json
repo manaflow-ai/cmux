@@ -1,0 +1,23 @@
+{
+  "name": "@t3tools/monorepo",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vp run --filter t3 build",
+    "build:web": "vp run --filter @t3tools/web build",
+    "build:server": "vp run --filter t3 build",
+    "start": "vp run --filter t3 start",
+    "typecheck": "vp run -r --concurrency-limit 4 typecheck",
+    "lint": "vp lint",
+    "fmt": "vp fmt"
+  },
+  "devDependencies": {
+    "@effect/tsgo": "0.67.1",
+    "@types/node": "catalog:",
+    "vite-plus": "catalog:"
+  },
+  "engines": {
+    "node": "^22.16 || >=24.10"
+  },
+  "packageManager": "pnpm@12.14.0"
+}
