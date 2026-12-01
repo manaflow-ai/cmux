@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { Env } from "../src/env";
-import { mintTurn, parsePlatformIce } from "../src/turn";
+import { mintTurn, parsePlatformIce, selfTurnSecretName, turnUrlHost } from "../src/turn";
 import { PLATFORM_TURN_ORIGIN, hubEnv, mockOutbound, outbound, platformTurn } from "./helpers";
 
 const LOCAL_ICE = [
@@ -137,6 +137,32 @@ describe("own relay (TURN_SELF_*)", () => {
   it("is off without the secret or without a turn: URL", async () => {
     expect(await mintTurn(env({ TURN_SELF_URLS: own.TURN_SELF_URLS, TURN_SOURCE: "platform-first" }))).toEqual(PLATFORM_ICE);
     expect(await mintTurn(env({ TURN_SELF_URLS: "http://x", TURN_SELF_SECRET: "s3cret", TURN_SOURCE: "platform-first" }))).toEqual(PLATFORM_ICE);
+  });
+
+  it("mints one server per relay secret, each relay's own secret beside the default", async () => {
+    const two = {
+      TURN_SELF_URLS: "turn:relay.test:3478?transport=udp,turns:relay-b.test:443?transport=tcp,turn:relay-b.test:3478?transport=udp,turns:relay.test:5349?transport=tcp",
+      TURN_SELF_SECRET: "s3cret",
+      TURN_SELF_SECRET_RELAY_B_TEST: "other",
+      TURN_SELF_ACCOUNTS: "*",
+    };
+    const ice = await mintTurn(env(two), { now: 1_700_000_000_000 });
+    expect(ice).toHaveLength(2);
+    expect(ice[0]).toEqual({ urls: ["turn:relay.test:3478?transport=udp", "turns:relay.test:5349?transport=tcp"], username: "1700003600:cmux", credential: "7VMpMC8AWcGbF4AzzxSCkc579xI=" });
+    expect(ice[1]?.urls).toEqual(["turns:relay-b.test:443?transport=tcp", "turn:relay-b.test:3478?transport=udp"]);
+    expect(ice[1]?.username).toBe("1700003600:cmux");
+    expect(ice[1]?.credential).not.toBe(ice[0]?.credential);
+    expect(outbound.length).toBe(0);
+  });
+
+  it("drops a URL whose relay has no secret, and needs no default when every relay has its own", async () => {
+    const urls = "turn:relay.test:3478?transport=udp,turns:relay-b.test:443?transport=tcp";
+    const ice = await mintTurn(env({ TURN_SELF_URLS: urls, TURN_SELF_SECRET_RELAY_B_TEST: "other", TURN_SELF_ACCOUNTS: "*" } as Partial<Env>), { now: 1_700_000_000_000 });
+    expect(ice).toHaveLength(1);
+    expect(ice[0]?.urls).toEqual(["turns:relay-b.test:443?transport=tcp"]);
+    expect(selfTurnSecretName("relay-a.example.net")).toBe("TURN_SELF_SECRET_RELAY_A_EXAMPLE_NET");
+    expect(turnUrlHost("turns:[2001:db8::1]:443?transport=tcp")).toBe("2001:db8::1");
+    expect(turnUrlHost("turn:Relay.Test:3478")).toBe("relay.test");
   });
 
   it("reaches only the users TURN_SELF_ACCOUNTS names", async () => {

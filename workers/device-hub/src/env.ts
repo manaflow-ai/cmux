@@ -41,7 +41,12 @@ export interface Env {
    * Unset (the default): no change. src/turn.ts selfTurn.
    */
   TURN_SELF_URLS?: string;
-  /** Shared secret of that relay (eturnal `secret`, coturn `static-auth-secret`). */
+  /**
+   * Default shared secret of those relays (eturnal `secret`, coturn `static-auth-secret`):
+   * the first relay's. A relay with its own secret has it in `TURN_SELF_SECRET_<HOST>` (host
+   * uppercased, non-alphanumerics `_`; src/turn.ts selfTurnSecretName), read by name, so no
+   * secret ever leaves the relay that generated it.
+   */
   TURN_SELF_SECRET?: string;
   /**
    * Who gets that relay: comma list of hub user ids, or `*` for everyone. Empty or unset:
