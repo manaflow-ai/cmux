@@ -127,8 +127,6 @@ export interface TurnActionsDeps {
   runningBranchSessions: ReadonlySet<string>;
   turnForkable: boolean;
   forkAny: boolean;
-  stablePromptSeqs: Map<string, number>;
-  forkSeq: number | undefined;
   cloudMachineID: string | undefined;
   cloudTurnRewind: ChatMarks | undefined;
   rewindReady: ReadonlySet<string>;
@@ -139,7 +137,8 @@ export interface TurnActionsDeps {
     update: ChatMarks | undefined | ((marks: ChatMarks | undefined) => ChatMarks | undefined),
   ) => void;
   directClient: RefObject<AcpmuxDirectClient | undefined>;
-  stableEditSeqs: Map<string, number>;
+  /// Some prompt is editable (`editableTurns`); which, and through what turn, the rows read from TurnSeqsContext.
+  editsOn: boolean;
   connected: boolean;
   sessionIdRef: RefObject<string | undefined>;
   queueRunsNext: boolean;
@@ -411,8 +410,6 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
     runningBranchSessions,
     turnForkable,
     forkAny,
-    stablePromptSeqs,
-    forkSeq,
     cloudMachineID,
     cloudTurnRewind,
     rewindReady,
@@ -421,7 +418,7 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
     snapshotRef,
     setCloudTurnRewind,
     directClient,
-    stableEditSeqs,
+    editsOn,
     connected,
     sessionIdRef,
     queueRunsNext,
@@ -464,9 +461,7 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
     ...(turnForkable && {
       fork: (throughSeq: number) => void callNative("chat.fork", { throughSeq }).catch(() => undefined),
       forkAny,
-      promptTurns: stablePromptSeqs,
     }),
-    forkSeq,
     // Back to before this turn: the host restores the Cloud machine to the checkpoint before the prompt's turn and answers how long it took. Straight to native: callNative would pick a page action of the same name.
     ...(cloudMachineID &&
       cloudTurnRewind && {
@@ -489,9 +484,8 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
         },
       }),
     promptImage: (id: string) => directClient.current?.promptImage(id) ?? Promise.resolve(undefined),
-    ...(stableEditSeqs.size > 0 && {
+    ...(editsOn && {
       edit: {
-        seqs: stableEditSeqs,
         send: (rowId: string, throughSeq: number, text: string) =>
           callNative<boolean>("chat.editResend", { rowId, throughSeq, text }).then(
             (sent) => sent === true,

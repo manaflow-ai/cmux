@@ -29,6 +29,7 @@ import { groupId, runStretches, stretchStart, toolGroups, type ToolGroup } from 
 import type { RetryNote } from "../subagents/retryState";
 import { RowReplyButton } from "./SelectionReply";
 import { TurnActionsContext } from "./turnActions";
+import { useIsForkSeq } from "./turnSeqsStore";
 import { FailedSendsContext } from "./promptDeliveryModel";
 import { errorRecovery, signInRetry, type ErrorRecovery } from "./errorRecovery";
 import {
@@ -465,7 +466,6 @@ export function TurnFooter({ row }: { row: AcpmuxRow }) {
   const messages = useContext(PresentationContext) === "messages";
   const {
     fork,
-    forkSeq,
     forkAny,
     retry,
     retryFailed,
@@ -489,6 +489,7 @@ export function TurnFooter({ row }: { row: AcpmuxRow }) {
   const copy = useMemo(() => (turnCopy ? turnCopyText(t, turnCopy) : text), [t, turnCopy, text]);
   const prompt = row.prompt;
   const seq = row.seq;
+  const seqIsForkSeq = useIsForkSeq(seq);
   const failed = row.status === "failed" || row.status === "error";
   // A turn acpmux holds for capacity and goes on with by itself (its `capacityWait`, hub/
   // capacity_wait.rs) draws one calm wait instead of the failed card, its mark or red footer (RFD
@@ -693,7 +694,7 @@ export function TurnFooter({ row }: { row: AcpmuxRow }) {
             {!messages &&
               fork &&
               seq !== undefined &&
-              (forkAny || seq === forkSeq ? (
+              (forkAny || seqIsForkSeq ? (
                 <ForkButton throughSeq={seq} onFork={() => forkWithFeedback(seq, () => fork(seq))} />
               ) : (
                 <ForkButton onFork={() => undefined} unavailable={t("turn.forkLatestOnly")} />
