@@ -115,6 +115,12 @@ export const withOwnedVm = <const S extends Scope, A, E, R>(
     vm: Named<V, VmId>,
     proofs: { readonly owns: TenantOwnsResource<C, V>; readonly scope: KeyHasScope<C, S> },
   ) => Effect.Effect<A, E, R>,
+  /**
+   * Runs once the rate spend passes, while the ownership read may still be in flight (it must not fail or wait; a
+   * start route forks its provider slot ask here: handlers/vms.ts withStartSlot). Never runs for a caller refused
+   * scope or rate, and runs before ownership is proven, so it must act on no VM.
+   */
+  onRated?: Effect.Effect<void>,
 ) =>
   Effect.gen(function* () {
     const principal = yield* CurrentPrincipal;
@@ -136,7 +142,7 @@ export const withOwnedVm = <const S extends Scope, A, E, R>(
             // its halves as `rate` and `read`, so the slower of the two is named (2026-11-28 production: own ~150 ms a resume).
             const [rated, found] = yield* timedStep("own", Effect.all(
               [
-                Effect.either(timedStep("rate", rateLimit(principal, rateClass))),
+                Effect.either(timedStep("rate", rateLimit(principal, rateClass)).pipe(Effect.tap(() => onRated ?? Effect.void))),
                 Effect.either(timedStep("read", tenantOwnsVm(caller, vm)).pipe(Effect.catchAll(dependencyDown("ownership.find")))),
               ],
               { concurrency: 2 },
