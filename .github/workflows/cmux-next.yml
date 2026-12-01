@@ -1326,7 +1326,9 @@ jobs:
     needs: path_route
     if: ${{ !cancelled() && (needs.path_route.outputs.tree_refill == '1' && inputs.same_tree_sha == '' && inputs.dev_daily != true && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'full-ci') }}
     name: same-tree cmux-tui refill
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || fromJSON(vars.RUNNER_POOLS).linux_4 }}
+    # actions: write, so a one-job VM: the owned JIT label pr-checks' write-token job takes, not RUNNER_POOLS
+    # linux_4 (all paid Blacksmith labels) and no variable picks it (goal linux-pickers-gone).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: actions write token
     timeout-minutes: 65
     permissions:
       actions: write
