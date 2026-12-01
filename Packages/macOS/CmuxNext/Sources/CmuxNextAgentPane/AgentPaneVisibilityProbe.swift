@@ -9,22 +9,38 @@ import CmuxNextWakeups
 /// type is at its size limit.
 @MainActor final class AgentPaneVisibilityProbe: NSView {
     var onChange: (@MainActor () -> Void)?
-    private var occlusion: MainActorObservation?
+    /// The window whose occlusion it follows (the app's one occlusion observer, ``FrameScheduler/followSight(of:owner:_:)``).
+    private weak var followed: NSWindow?
+    /// The late look after an occlusion change (``relookDelay``).
+    private let relook = DemandTimer(owner: "AgentPaneVisibilityProbe.relook")
+
+    /// How long after an occlusion change it looks once more. A Space switch can post occlusion before
+    /// `isOnActiveSpace` turns true, and the pacer's sight reads it: a look right then, and even after that pass's
+    /// commit, read the chat as hidden, so a shown chat kept its stream out and its frames held until a click
+    /// (AgentPaneMissedSightTests). By this time the switch has landed.
+    static let relookDelay: Duration = .milliseconds(400)
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        occlusion = nil
+        if let followed, followed !== window { FrameScheduler.unfollowSight(of: followed, owner: self) }
+        followed = window
+        relook.cancel()
         if let window {
-            occlusion = MainActorObservation(NSWindow.didChangeOcclusionStateNotification, object: window) { [weak self] in
-                self?.onChange?()
-                // A Space switch can post occlusion before `isOnActiveSpace` turns true, and the pacer's
-                // sight reads it: look once more after this pass's commit so a shown chat never keeps its stream out.
-                AfterFrameCommit().run { [weak self] in self?.onChange?() }
-            }
+            FrameScheduler.followSight(of: window, owner: self) { [weak self] in self?.occlusionChanged() }
         }
         onChange?()
+    }
+
+    private func occlusionChanged() {
+        onChange?()
+        // Once more after this pass's commit, and once the change has surely landed.
+        AfterFrameCommit().run { [weak self] in self?.onChange?() }
+        relook.schedule(after: Self.relookDelay) { @MainActor [weak self] in
+            guard let self, window != nil else { return }
+            onChange?()
+        }
     }
 
     override func viewDidUnhide() {
