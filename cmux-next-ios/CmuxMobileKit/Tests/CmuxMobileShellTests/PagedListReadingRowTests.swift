@@ -40,6 +40,8 @@ import UIKit
         /// The largest frame shift the measure reported since `measure()`, with its detail.
         var worst: CGFloat = 0
         var worstDetail = ""
+        /// Intervals the measure judged since `measure()` (an update's own is one).
+        var samples = 0
         var list: PagedListCollectionView { controller.collectionView }
 
         init(cachesHeights: Bool = true) {
@@ -57,8 +59,9 @@ import UIKit
             holder.addSubview(controller.collectionView)
             window.makeKeyAndVisible()
             probe.frameShift = { [weak self] shift in
-                guard let self, abs(shift) > abs(self.worst) else { return }
-                self.worst = shift
+                guard let self else { return }
+                self.samples += 1
+                if abs(shift) > abs(self.worst) { self.worst = shift }
             }
             probe.shiftDetail = { [weak self] shift, detail in
                 guard let self, abs(shift) >= abs(self.worst) else { return }
@@ -81,6 +84,28 @@ import UIKit
         func measure() {
             worst = 0
             worstDetail = ""
+            samples = 0
+        }
+
+        /// A fling's last step: the finger is down with row `item`'s top `inView` points below the top
+        /// edge, as the last layout pass drew it; the next step carries the list `step` points on, and the
+        /// scroll ends there before any layout pass (UIKit ends a deceleration on the step that stops it).
+        func endScroll(at item: Int, inView: CGFloat, step: CGFloat) throws {
+            list.tracksInTests = true
+            for _ in 0 ..< 2 {
+                let minY = try #require(list.layoutAttributesForItem(at: IndexPath(item: item, section: 0))?.frame.minY)
+                list.contentOffset.y = minY - inView - list.adjustedContentInset.top
+                settle()
+            }
+            list.contentOffset.y += step
+            list.tracksInTests = false
+            controller.scrollViewDidEndDragging(list, willDecelerate: false)
+        }
+
+        /// One layout pass, as the next display frame runs it.
+        func onePass() {
+            list.setNeedsLayout()
+            list.layoutIfNeeded()
         }
 
         func update() {
@@ -152,6 +177,9 @@ import UIKit
         let scrolled = try #require(host.top(10))
         host.rows.insert(Row(id: 1000), at: 11)
         host.update()
+        // The update's own interval is measured: a row landing right under the row being read once
+        // made the measure skip it (review of #71347, M1), so it could not see this restore regress.
+        #expect(host.samples == 1, "the measure judged \(host.samples) intervals in the update, not its own")
         host.settle()
         let inserted = try #require(host.height(11))
         #expect(abs(inserted - 60) < 0.5, "the inserted row measured \(inserted) pt")
@@ -180,6 +208,73 @@ import UIKit
         let after = try #require(host.top(11))
         #expect(abs(after - below) <= 0.5, "the row under the cut row moved \(after - below) pt mid-drag")
         #expect(abs(host.worst) <= 0.5, "the measure read a \(host.worst) pt shift: \(host.worstDetail)")
+    }
+
+    /// A scroll ends on the step that carried the row the last pass read (row 10) 6 pt past the top
+    /// edge, and an edit grows that row before any layout pass: the rows below it stay put. The place
+    /// taken at the scroll's end kept the last pass's reading row, so the update kept row 10's top and
+    /// moved the row being read (row 11) down by the growth (review of #71347, M4).
+    @Test func aCutRowThatGrowsRightAfterAScrollEndsMovesNothingBelowIt() throws {
+        let host = Host()
+        try host.endScroll(at: 10, inView: 6, step: 12)
+        let below = try #require(host.top(11))
+        host.rows[10].height = 82
+        host.update()
+        host.settle()
+        let grown = try #require(host.height(10))
+        #expect(abs(grown - 82) < 0.5, "row 10 measured \(grown) pt: the growth did not land")
+        let after = try #require(host.top(11))
+        #expect(abs(after - below) <= 0.5, "the row being read moved \(after - below) pt when the cut row grew")
+    }
+
+    /// The same, with one layout pass between the scroll's end and the edit: the pass reads row 11, so
+    /// the update's anchor keeps it, but the place kept from before the pass still read row 10, and its
+    /// restore after the update's put row 10's top back and moved row 11 down by the growth. One update
+    /// keeps one row (stress run 46594251393: a landing moved the reader 203 pt; review of #71347, H0).
+    @Test func anUpdateOnePassAfterAScrollEndsKeepsOneRow() throws {
+        let host = Host()
+        try host.endScroll(at: 10, inView: 6, step: 12)
+        host.onePass()
+        let below = try #require(host.top(11))
+        host.rows[10].height = 82
+        host.update()
+        host.settle()
+        let after = try #require(host.top(11))
+        #expect(abs(after - below) <= 0.5, "the row being read moved \(after - below) pt: the update kept two rows")
+    }
+
+    /// Mid-fling, two updates land before the next layout pass: an edit far away, then a row inserted
+    /// right under the row being read (row 10, carried 6 pt past the top edge). Both keep row 10 where
+    /// the scroll put it, and the measure follows the row they keep: after the first update it followed
+    /// the first readable row (row 11), and read the second update's insert as a 60 pt shift of a row
+    /// no restore kept (review of #71347, M4).
+    @Test func twoUpdatesBeforeAPassAreMeasuredByTheRowTheyKeep() throws {
+        let host = Host()
+        try host.rest(at: 10, cut: -6)
+        host.list.tracksInTests = true
+        defer { host.list.tracksInTests = false }
+        host.list.contentOffset.y += 12
+        let scrolled = try #require(host.top(10))
+        host.measure()
+        host.rows[150].height = 90
+        host.update()
+        host.rows.insert(Row(id: 1000), at: 11)
+        host.update()
+        #expect(host.samples == 2, "the measure judged \(host.samples) of the two updates")
+        let after = try #require(host.top(10))
+        #expect(abs(after - scrolled) <= 0.5, "the row being read moved \(after - scrolled) pt under the insert")
+        #expect(abs(host.worst) <= 0.5, "the measure read a \(host.worst) pt shift: \(host.worstDetail)")
+    }
+
+    /// The probe's reading row (the lab's Remove, Move and Grow act on it) is the row an update keeps
+    /// still first: the first whose top is in view, not the row cut by the top edge above it (review of
+    /// #71347, L5).
+    @Test func theReadingRowIsTheRowTheRestoreKeepsFirst() throws {
+        let host = Host()
+        try host.rest(at: 10, cut: 20)
+        #expect(host.probe.readingID == AnyHashable(11), "the probe reads row \(String(describing: host.probe.readingID))")
+        try host.rest(at: 10, cut: 0)
+        #expect(host.probe.readingID == AnyHashable(10), "the probe reads row \(String(describing: host.probe.readingID))")
     }
 }
 #endif
