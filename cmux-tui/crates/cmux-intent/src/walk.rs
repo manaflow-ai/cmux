@@ -105,6 +105,16 @@ pub struct Walk<'a> {
     pub positionals: Vec<usize>,
 }
 
+/// `name`, unknown at `cmd`, is a flag of one of its subcommands that takes a value, and `next` (the
+/// word after it) is that value rather than a subcommand word: `pr-owner --wait 120 who N`.
+fn child_takes_value(cmd: &Command, name: &str, next: Option<&String>) -> bool {
+    let Some(next) = next else { return false };
+    if next.starts_with('-') || cmd.find_subcommand(next).is_some() {
+        return false;
+    }
+    cmd.get_subcommands().any(|child| lookup(name, &options(child)) == Some(true))
+}
+
 pub fn walk<'a>(root: &'a Command, argv: &[String]) -> Walk<'a> {
     let mut levels = vec![Level { cmd: root, start: 0, sub: None }];
     let (mut unknown, mut positionals, mut bad_sub) = (Vec::new(), Vec::new(), None);
@@ -122,7 +132,12 @@ pub fn walk<'a>(root: &'a Command, argv: &[String]) -> Walk<'a> {
             let (name, eq) = tok.split_once('=').map_or((tok.as_str(), false), |(n, _)| (n, true));
             match lookup(name, &known) {
                 None if bad_sub.is_some() => {} // whose flag it is cannot be read yet
-                None => unknown.push((i, levels.len() - 1)),
+                None => {
+                    unknown.push((i, levels.len() - 1));
+                    if !eq && room == 0 && child_takes_value(cur, name, argv.get(i + 1)) {
+                        i += 1; // `--wait 120 who N`: a subcommand's flag typed before it keeps its value
+                    }
+                }
                 Some(takes) => {
                     if !eq && takes && (name.chars().count() <= 2 || name.starts_with("--")) {
                         i += 1;

@@ -29,6 +29,22 @@ pub fn say_to(prog: &str, argv: &[String], result: &Repair, err: &mut dyn Write)
                 show_words(prog, argv)
             );
         }
+        Kind::Exact
+            if result
+                .candidates
+                .first()
+                .is_some_and(|c| c.notes.iter().any(|n| n.starts_with("without "))) =>
+        {
+            // A flag was dropped to make the form parse: that changes what was asked, so nothing ran.
+            let first = result.candidates.first();
+            let notes = first.map(|c| c.notes.join("; ")).unwrap_or_default();
+            let cand = first.map(|c| show_words(prog, &c.argv)).unwrap_or_default();
+            let _ = writeln!(
+                err,
+                "{prog}: `{}` is not a form of {prog} ({notes}), so nothing ran: the form {prog} takes is\n  {cand}",
+                show_words(prog, argv)
+            );
+        }
         Kind::Exact => {
             let word = result.word.as_deref().unwrap_or_default();
             let cand =
