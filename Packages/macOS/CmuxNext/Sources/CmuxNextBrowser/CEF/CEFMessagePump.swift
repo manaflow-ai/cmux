@@ -150,8 +150,14 @@ final class CEFMessagePump {
     func runIfDueAtStep() -> String? {
         guard isRunning else { return nil }
         lastStepStart = clock()
+        return runIfDue(atEnd: false)
+    }
+
+    /// One pass of the work CEF already asked for, as ``runIfDueAtStep()`` or ``runIfDueAtStepEnd()`` (`atEnd`, which
+    /// keeps its own counters and starts no step).
+    private func runIfDue(atEnd: Bool) -> String? {
         guard !schedule.isWorking else {
-            counters.stepSkippedInPass += 1
+            if atEnd { counters.stepEndSkippedInPass += 1 } else { counters.stepSkippedInPass += 1 }
             return nil
         }
         let inFlight = gate.immediatePending
@@ -159,11 +165,11 @@ final class CEFMessagePump {
         let now = clock()
         let held = heldSince.map { (now - $0) * 1_000 }
         guard inFlight || held != nil || (schedule.nextWake.map { $0.deadline <= now } ?? false) else {
-            counters.stepNotDue += 1
+            if atEnd { counters.stepEndNotDue += 1 } else { counters.stepNotDue += 1 }
             return nil
         }
         if inFlight || held != nil { schedule.request(milliseconds: 0, now: now) }
-        counters.stepRuns += 1
+        if atEnd { counters.stepEndRuns += 1 } else { counters.stepRuns += 1 }
         fire()
         return " ran=1" + (inFlight ? " in_flight=1" : "") + (held.map { String(format: " deferred_ms=%.1f", $0) } ?? "")
     }
@@ -173,9 +179,14 @@ final class CEFMessagePump {
     /// (``ResizeStepTimes/stepDidLayOut``).
     nonisolated static let runsAtStepEnd = ProcessInfo.processInfo.environment["CMUX_NEXT_CEF_PUMP_AT_STEP_END"] == "1"
 
-    /// The end of a window resize step's layout, each page's new size sent, before the step's Core Animation commit.
+    /// The end of a window resize step's layout, each page's new size sent, before the step's Core Animation commit:
+    /// one pass when work CEF already asked for is due (a page's compositor work its resize posted, a renderer's ack on
+    /// its way from a Chromium thread), so the page's frame at its new size starts in the step, not behind it. One
+    /// pass, never a loop: what the pass makes CEF ask for again goes to the timer. Never re-entrant (a step that ends
+    /// inside a pass runs nothing). Returns the step log's detail of the pass that ran, nil when none did.
     func runIfDueAtStepEnd() -> String? {
-        nil
+        guard isRunning else { return nil }
+        return runIfDue(atEnd: true)
     }
 
     private func timerFired() {
@@ -294,8 +305,9 @@ let cefScheduleCallback: CEFShimLibrary.ScheduleFn = { context, delayMillisecond
     if Thread.isMainThread {
         deliver()
     } else {
-        // An immediate request on its way counts as due work for a resize step's pass (lever 4e).
-        let gate = delayMilliseconds <= 0 && CEFMessagePump.runsAtStep ? CEFRuntime.pumpGate(at: address) : nil
+        // An immediate request on its way counts as due work for a resize step's pass (lever 4e, arm A).
+        let atSteps = CEFMessagePump.runsAtStep || CEFMessagePump.runsAtStepEnd
+        let gate = delayMilliseconds <= 0 && atSteps ? CEFRuntime.pumpGate(at: address) : nil
         gate?.immediatePosted()
         CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) {
             deliver()
