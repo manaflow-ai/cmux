@@ -35,6 +35,93 @@ pub(in crate::hub) fn held_reports_full_access(
     reports.of_answer(new)
 }
 
+/// How long a pooled Claude Code's warm call may take before the pool stops waiting for it.
+const WARM_BOUND: std::time::Duration = std::time::Duration::from_secs(8);
+
+/// Warm a pooled Claude Code before a chat can take it (`claude_stdio::WARM`): one tiny side
+/// question, so the person's first prompt does not pay for the first API connection and first-call
+/// setup. It is bounded by [`WARM_BOUND`], and a refusal or timeout leaves the agent as it was
+/// (a Claude Code with no `side_question` simply starts unwarmed).
+///
+/// The call is for an agent no one waits on yet (a spare, a hint ahead of its chat). A person's
+/// `session/new` already waiting on this entry (`Hub::pool_claim_waits`) skips it, and one that
+/// starts waiting while it runs stops it being waited on: the claim would otherwise pay the warm
+/// call's API round trip, up to `WARM_BOUND`, on top of the boot (run 46309451110: a warm
+/// `session_new` of 7532 ms against 1.7 to 3.7 s cold).
+async fn warm_claude(hub: &Hub, key: &PoolKey, p: &Pooled) {
+    let claimed = || hub.pool_claim_waits(key);
+    if claimed() {
+        tracing::debug!(session = %p.session_id, "pooled claude warm skipped: a start waits on it");
+        return;
+    }
+    let started = std::time::Instant::now();
+    let warm = p.child.request_within(crate::claude_stdio::WARM, json!({}), WARM_BOUND);
+    let claim = async {
+        loop {
+            let arrived = hub.pool.claim_arrived.notified();
+            if claimed() {
+                return;
+            }
+            arrived.await;
+        }
+    };
+    let answer = tokio::select! {
+        answer = warm => answer,
+        () = claim => {
+            tracing::debug!(session = %p.session_id, "pooled claude warm left: a start waits on it");
+            return;
+        }
+    };
+    match answer {
+        Some(Ok(_)) => tracing::debug!(
+            session = %p.session_id,
+            ms = started.elapsed().as_millis() as u64,
+            "pooled claude warmed"
+        ),
+        Some(Err(e)) => {
+            tracing::debug!(session = %p.session_id, "pooled claude warm refused: {}", e.message)
+        }
+        None => tracing::debug!(session = %p.session_id, "pooled claude warm timed out"),
+    }
+}
+
+fn pooled_host_spec(
+    session_id: &str,
+    draft: &SessionMeta,
+    profile: &HarnessProfile,
+    std_cmd: &std::process::Command,
+    env: Vec<(String, String)>,
+    translator: Option<agent_host::TranslatorSpec>,
+    codex_prompt_suggestions: bool,
+) -> agent_host::SpawnSpec {
+    let dir = pool_dir();
+    let claude = profile.kind == crate::config::HarnessKind::ClaudeStdio;
+    agent_host::SpawnSpec {
+        session_id: session_id.to_owned(),
+        program: std_cmd.get_program().to_string_lossy().into_owned(),
+        args: std_cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect(),
+        env,
+        cwd: draft.cwd.clone(),
+        codex_bridge: !claude && crate::codex_app_server::is_profile_launch(&profile.argv),
+        codex_prompt_suggestions,
+        translator,
+        socket: agent_host::socket_path(&dir, session_id),
+        hosts_dir: dir,
+        buffer_cap: agent_host::DEFAULT_BUFFER_CAP,
+        // Never a sub-session's checked folder: a sub-session start takes no pooled harness.
+        cwd_pin: None,
+        orphan_exit: None,
+        prompt_suggestions_managed: crate::claude_stdio::prompt_suggestions::managed(),
+        holder: None,
+        copilot_scratch: None,
+        local_chatgpt_expiry: None,
+        local_kimi_expiry: profile
+            .env
+            .get(crate::subscriptions::LOCAL_KIMI_EXPIRY)
+            .and_then(|expiry| expiry.parse().ok()),
+    }
+}
+
 impl Hub {
     /// Start one hidden session for `spec` under a fresh reserved id: its
     /// host in the pool directory, `initialize`, then the harness session.
@@ -98,7 +185,7 @@ impl Hub {
             draft.remote_origin || crate::login_env::machine_env_fresh_before_spawn().await,
             "machine environment changed; login env refresh failed"
         );
-        let cmd = crate::agent::harness_command_ready(
+        let (cmd, scratch) = crate::agent::harness_command_ready(
             &draft.harness,
             profile,
             &draft.cwd,
@@ -106,9 +193,9 @@ impl Hub {
             Some((&session_id, &name)),
         )
         .await?;
+        anyhow::ensure!(scratch.is_none(), "GitHub Copilot needs a dedicated launch");
         let preview = crate::agent::pinned_preview_format(&cmd);
         let std_cmd = cmd.as_std();
-        let dir = pool_dir();
         let env = if draft.remote_origin {
             crate::agent::command_env_cleared(&cmd)
         } else {
@@ -121,24 +208,16 @@ impl Hub {
             &profile.argv,
             env.iter().map(|(k, v)| (k.as_str(), v.as_str())),
         );
-        let mut host_spec = agent_host::SpawnSpec {
-            session_id: session_id.clone(),
-            program: std_cmd.get_program().to_string_lossy().into_owned(),
-            args: std_cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect(),
+        let mut host_spec = pooled_host_spec(
+            &session_id,
+            draft,
+            profile,
+            std_cmd,
             env,
-            cwd: draft.cwd.clone(),
-            codex_bridge: !claude && crate::codex_app_server::is_profile_launch(&profile.argv),
             translator,
-            socket: agent_host::socket_path(&dir, &session_id),
-            hosts_dir: dir,
-            buffer_cap: agent_host::DEFAULT_BUFFER_CAP,
-            router_owner_fifo: crate::daemon::router_owner_path(),
-            // Never a sub-session's checked folder: a sub-session start takes no pooled harness.
-            cwd_pin: None,
-            orphan_exit: None,
-            prompt_suggestions_managed: crate::claude_stdio::prompt_suggestions::managed(),
-            holder: None,
-        };
+            // A person can claim this bridge only under the same setting it was warmed with.
+            spec.key.prompt_suggestions == Some(true),
+        );
         // The agent holder (`agent_host/custody.rs`), as for a session's own host.
         #[cfg(unix)]
         if crate::agent_host::custody::holder_on()
@@ -240,7 +319,7 @@ impl Hub {
             }
         };
         let started = async {
-            let init = child.request(method::INITIALIZE, initialize_params()).await?;
+            let init = crate::hub::acp_version::initialize(&child, initialize_params()).await?;
             // An agent signed in by its key says so first (`acp_key_auth.rs`).
             let family = crate::config::derive_family(&draft.harness, &spec.spawn);
             if let Some(params) = crate::acp_key_auth::authenticate_params(&family, &init, |k| {
@@ -310,12 +389,17 @@ impl Hub {
             started: latch.clone(),
             claimed_under: None,
             codex_answer: None,
+            ready_at: Duration::ZERO,
+            harness_epoch: 0,
         };
         // An off this start began under, or that began while it ran, holds though an unset
         // followed (review 73): an agent that came up in full access then is not kept.
         if latch.off() && p.runs_full_access(&spec.spawn.argv) {
             end_pooled(p).await;
             anyhow::bail!("it came up in full access, which MDM forces off");
+        }
+        if claude && crate::config::spare_warm_enabled() {
+            warm_claude(self, &spec.key, &p).await;
         }
         Ok(p)
     }
@@ -439,6 +523,25 @@ impl Hub {
     }
 
     /// End entries nobody will take (in the background).
+    /// End entries no chat took (evicted, released, idled out, over the cap, dead): each one
+    /// that ends soon after it became ready is churn for the start breaker (`breaker.rs`).
+    pub(super) fn pool_end_unused(&self, entries: Vec<Pooled>) {
+        if !entries.is_empty() {
+            let now = lock(&self.clock).now();
+            let mut breaker = lock(&self.pool.breaker);
+            for p in &entries {
+                breaker.note_unused_end(&p.key.harness, p.ready_at, now);
+            }
+        }
+        self.pool_discard(entries);
+    }
+
+    /// Whether a start of `harness` no person asked for may run now (`breaker.rs`).
+    pub(in crate::hub) fn background_start_admitted(&self, harness: &str) -> bool {
+        let now = lock(&self.clock).now();
+        lock(&self.pool.breaker).admit(harness, now)
+    }
+
     pub(super) fn pool_discard(&self, entries: Vec<Pooled>) {
         // Also called from a drop (`ClaimGuard`): without a runtime the
         // next daemon's sweep ends the host.
@@ -447,4 +550,136 @@ impl Hub {
             rt.spawn(end_pooled(p));
         }
     }
+
+    /// Snapshot of every harness's current invalidation epoch (`pool_evict_harness`).
+    pub(super) fn pool_harness_epochs(&self) -> HashMap<String, u64> {
+        lock(&self.pool.harness_gen).clone()
+    }
+
+    /// Current invalidation epoch for `harness` (`0` until evicted).
+    pub(super) fn pool_harness_gen(&self, harness: &str) -> u64 {
+        lock(&self.pool.harness_gen).get(harness).copied().unwrap_or(0)
+    }
+
+    /// Whether `harness` was evicted since `epochs` was captured.
+    pub(super) fn pool_harness_evicted(
+        &self,
+        harness: &str,
+        epochs: &HashMap<String, u64>,
+    ) -> bool {
+        let expected = epochs.get(harness).copied().unwrap_or(0);
+        self.pool_harness_gen(harness) != expected
+    }
+
+    /// Atomically take a ready entry for `key` and read its harness's invalidation epoch under
+    /// the pool lock so a concurrent `pool_evict_harness` cannot slip between take and claim.
+    pub(super) fn pool_take_with_epoch(
+        &self,
+        key: &PoolKey,
+        discard_other: bool,
+    ) -> (Take<Pooled>, u64) {
+        let mut pool = lock(&self.pool.pool);
+        let epoch = self.pool_harness_gen(&key.harness);
+        (pool.take_or_keep(key, discard_other), epoch)
+    }
+
+    /// Insert `p` into `claimed` iff `p.key.harness` was not evicted since `expected_epoch`.
+    /// Returns `Err(p)` to be discarded when an auth eviction happened while `p` was out of the
+    /// pool during liveness checks.
+    pub(super) fn pool_insert_claimed(
+        &self,
+        id: String,
+        mut p: Pooled,
+        expected_epoch: u64,
+    ) -> Result<(), Pooled> {
+        let mut claimed = lock(&self.pool.claimed);
+        if self.pool_harness_gen(&p.key.harness) != expected_epoch {
+            return Err(p);
+        }
+        p.harness_epoch = expected_epoch;
+        claimed.insert(id, p);
+        Ok(())
+    }
+
+    /// Evict every pooled or claimed entry whose key `pick` chooses. When `bump_harness` is set,
+    /// its invalidation epoch advances under the same lock order (`pool` -> `claimed` ->
+    /// `harness_gen`) so no in-flight prewarm, start, claim or return for that harness can insert
+    /// a stale process afterward, while unrelated harnesses stay untouched.
+    pub(super) fn pool_evict_where(
+        &self,
+        bump_harness: Option<&str>,
+        pick: impl Fn(&PoolKey) -> bool,
+    ) {
+        let ended = {
+            let mut pool = lock(&self.pool.pool);
+            let mut claimed = lock(&self.pool.claimed);
+            if let Some(harness) = bump_harness {
+                let mut gens = lock(&self.pool.harness_gen);
+                *gens.entry(harness.to_owned()).or_insert(0) += 1;
+            }
+            let mut ended = pool.remove_keys(&pick);
+            let ids: Vec<String> =
+                claimed.iter().filter(|(_, p)| pick(&p.key)).map(|(id, _)| id.clone()).collect();
+            ended.extend(ids.iter().filter_map(|id| claimed.remove(id)));
+            ended
+        };
+        self.pool_discard(ended);
+    }
+
+    /// A turn failed on a sign-in error (`auth.signed_out`, `auth.expired`): drop pooled entries
+    /// for `harness` (ready, warming or claimed) and advance only `harness`'s invalidation epoch
+    /// so a retry after re-authenticating never picks up a process warmed under the expired
+    /// session, without cancelling unrelated harnesses' prewarms.
+    pub(crate) fn pool_evict_harness(&self, harness: &str) {
+        self.pool_evict_where(Some(harness), |key| key.harness == harness);
+    }
 }
+
+/// End one pooled session: continue a parked harness, end it through its
+/// host, then by nonce proof if the host still runs.
+pub(in crate::hub) async fn end_pooled(p: Pooled) {
+    #[cfg(unix)]
+    if p.parked {
+        signal_harness(&p.record, libc::SIGCONT);
+    }
+    let _ = tokio::time::timeout(END_GRACE, p.child.terminate(END_GRACE)).await;
+    end_pooled_host_only(&p.record).await;
+    // Its `cmux` server, which the daemon runs (`mcp_gateway.rs`), goes with the harness.
+    crate::mcp_gateway::pooled_ended(
+        &crate::config::home(),
+        &p.session_id,
+        p.claimed_under.is_some(),
+    );
+}
+
+/// End a pooled host by nonce proof (when it still runs) and remove its
+/// pool-directory files.
+pub(in crate::hub) async fn end_pooled_host(record: &HostRecord) {
+    end_pooled_host_only(record).await;
+    // No chat claimed it: its `cmux` server and MCP config go too (`mcp_gateway::pooled_ended`).
+    crate::mcp_gateway::pooled_ended(&crate::config::home(), &record.session_id, false);
+}
+
+/// [`end_pooled_host`] without the session's MCP side, for [`end_pooled`], which knows whether a
+/// chat claimed it.
+pub(super) async fn end_pooled_host_only(record: &HostRecord) {
+    let dir = pool_dir();
+    if agent_host::liveness(&dir, &record.session_id, &record.start_nonce) != Liveness::Dead {
+        super::hosts::end_host_blocking(
+            dir.clone(),
+            record.session_id.clone(),
+            Some(record.start_nonce.clone()),
+            Some(record.host_pid),
+        )
+        .await;
+    }
+    // A host killed outright ended nothing under it, and its harness exits on the closed pipe:
+    // a helper that left the group is found only by the host's mark.
+    let nonce = record.start_nonce.clone();
+    let _ = tokio::task::spawn_blocking(move || agent_host::end_left_behind(&nonce)).await;
+    agent_host::remove_artifacts(&dir, record);
+}
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "start_tests.rs"]
+mod tests;

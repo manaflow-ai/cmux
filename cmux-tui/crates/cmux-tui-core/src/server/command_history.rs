@@ -43,7 +43,7 @@ pub(super) struct DeleteParams {
 
 pub(super) fn handle(mux: &Arc<Mux>, client: u64, command: Command) -> anyhow::Result<Value> {
     anyhow::ensure!(
-        mux.control_clients.is_unix(client),
+        mux.control_clients().is_unix(client),
         "terminal command history requires a trusted local connection"
     );
     match command {

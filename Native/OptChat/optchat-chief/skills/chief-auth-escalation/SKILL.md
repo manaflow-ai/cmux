@@ -7,7 +7,7 @@ cmux-managed: true
 # Sign-ins for the user, down to one touch
 
 The user wants sign-ins to cost them one finger on the Touch ID sensor and
-nothing else (Lawrence 2026-10-20). A subagent never waits on a login tab:
+nothing else. A subagent never waits on a login tab:
 it calls `escalate_auth`, and you, the Chief, do the rest at once, before
 other queued work.
 
