@@ -659,11 +659,12 @@ function world(k: Knobs = {}) {
     }
   }
   // A build space (--build-space) adds CMUX_BUILD_SPACE=… to each child's env prefix; the world reads argv by
-  // position, so it sees every child without it, and keeps what each was given. The cleanup's
-  // `/bin/kill -1` runs no cmux and gets none, so it is not counted.
+  // position, so it sees every child without it, and keeps what each was given. Only the children set up
+  // as the user (`env -i -C HOME`) are counted: the cleanup's `/bin/kill -1` and the viewer-home archive's
+  // `tar` run no cmux and get none.
   const spaces: string[][] = []
   const unspaced = (argv: string[]) => {
-    if (!argv.includes("/bin/kill")) spaces.push(argv.filter((a) => a.startsWith("CMUX_BUILD_SPACE=")))
+    if (argv[6] === "-i" && argv[7] === "-C") spaces.push(argv.filter((a) => a.startsWith("CMUX_BUILD_SPACE=")))
     return argv.filter((a) => !a.startsWith("CMUX_BUILD_SPACE="))
   }
   const { run, spawn, start } = deps
