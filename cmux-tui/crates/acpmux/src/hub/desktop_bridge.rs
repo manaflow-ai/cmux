@@ -157,9 +157,9 @@ impl DesktopApp for CodexDesktop {
 }
 
 /// Every app listed here: the two whose live sessions write a transcript acpmux can follow
-/// (`watch.rs`). Antigravity and T3 Code keep a SQLite record of their conversations (titles,
-/// folders, times) but no transcript a watch reads, so they are rows for the chat index
-/// (`cmux-chat-index` adapters), not watched chats; Capy keeps no session record on disk.
+/// (`watch.rs`). An app that keeps only a record of its conversations (titles, folders, times)
+/// and no transcript a watch reads is rows for the chat index (`cmux-chat-index` adapters), not
+/// a watched chat.
 pub(super) static APPS: [&dyn DesktopApp; APP_COUNT] = [&ClaudeDesktop, &CodexDesktop];
 const APP_COUNT: usize = 2;
 
