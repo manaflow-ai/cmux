@@ -223,7 +223,14 @@ pub fn status_candidate(name: &str, host_pressure: &Value, at_ms: u64) -> Candid
     if host_pressure.get("ok").is_some_and(|ok| !ok.is_null()) {
         health.set("pressure", host_pressure.clone());
     }
-    Candidate { name: name.to_owned(), local: true, health, health_at: Some(at_ms), via_hub: false }
+    Candidate {
+        name: name.to_owned(),
+        local: true,
+        health,
+        health_at: Some(at_ms),
+        via_hub: false,
+        unreachable: None,
+    }
 }
 
 /// This machine as a candidate from readings that never wait: the meter's last
@@ -238,6 +245,7 @@ pub fn local_candidate() -> Candidate {
         health: local_health(&local_readings(), pressure),
         health_at: Some(crate::store::now_ms()),
         via_hub: false,
+        unreachable: None,
     }
 }
 
@@ -264,6 +272,6 @@ pub fn ls_lines(status: &Value) -> Vec<String> {
         .collect()
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "shadow_admission_tests.rs"]
 mod tests;

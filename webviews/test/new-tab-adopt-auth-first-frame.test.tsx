@@ -143,8 +143,10 @@ async function adoptedSpare(answer: (() => Promise<unknown>) | undefined) {
 test("an adopted spare draws its harness's sign-in line in its first shown frame", async () => {
   const page = await adoptedSpare(undefined);
   try {
-    expect(page.queries).toEqual([{ target: { harness: "codex" } }, { target: { harness: "codex", cwd: FOLDER } }]);
-    expect(page.spareLine).toContain("signed in");
+    // The spare's check is the only one answered; the folder's goes out after the adopted frame paints
+    // (sessionAuth.ts afterNextPaint), so that frame has only the spare's verdict to draw.
+    expect(page.queries[0]).toEqual({ target: { harness: "codex" } });
+    expect(page.spareLine).toContain("signed out of Codex");
     // The folder's own check has not answered: the line the spare drew stays, so nothing moves.
     expect(page.line()).toBe(page.spareLine);
   } finally {

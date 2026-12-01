@@ -1,5 +1,6 @@
 import { isLineRow, LANE_NOTICE_BATCH, type AcpmuxRow } from "../model";
-import { PrefixFilter } from "./prefixFlatMap";
+import { PrefixFilter, keptWith } from "./prefixFlatMap";
+import { noticeRowLook } from "./noticeRowLook";
 import { inboxText, senderKey, type InboxNotice } from "./inboxNotice";
 import {
   laneNotice,
@@ -45,6 +46,7 @@ const inboxLaneNotice = (notice: InboxNotice): LaneNotice => {
         : {}),
       ...(thread.fromHarness ? { fromHarness: thread.fromHarness } : {}),
       ...(thread.unverified ? { unverified: thread.unverified } : {}),
+      ...(thread.notice && noticeRowLook() !== "off" && { notice: thread.notice }),
       count: thread.count,
     };
   });
@@ -98,7 +100,9 @@ let version = 0;
 const extensionCache = new WeakMap<AcpmuxRow, WeakMap<AcpmuxRow, AcpmuxRow>>();
 const listCache = new WeakMap<readonly AcpmuxRow[], readonly AcpmuxRow[]>();
 /// `offsets`: where each source row's drawn rows start, the end last; the delivered (folded)
-/// projection's only (projectInboxRows reuses it), the flat one has none.
+/// projection's only (projectInboxRows reuses it), the flat one has none. A delivered projection that
+/// draws every row as it is holds none either: row `i` starts at `i`, so an update of a
+/// long chat with no inbox makes no array of its length.
 type InboxProjection = { rows: readonly AcpmuxRow[]; offsets?: readonly number[] };
 const inboxFlattenCache = new WeakMap<readonly AcpmuxRow[], InboxProjection>();
 // Waiting rows already have an outer fold; delivered notices need their own. Search and display
@@ -149,7 +153,13 @@ function inboxChildren(row: AcpmuxRow, notice: LaneNotice): readonly AcpmuxRow[]
   if (cached) return cached;
   const children: AcpmuxRow[] = [];
   for (const thread of notice.threads ?? []) {
-    for (const [index, delivery] of inboxDeliveries(thread).entries()) {
+    // A tool's notice (acpmux notice_read.rs) is one line for its thread: its newest message, its
+    // detector's name and severity, its title and its repeats (Leo, 2026-11-25, on a row per relayed
+    // `[notice from now on HOST · FIRE] …`: "how can we improve this?").
+    const tool = thread.notice;
+    const all = inboxDeliveries(thread);
+    const deliveries = tool ? all.slice(-1) : all;
+    for (const [index, delivery] of deliveries.entries()) {
       children.push({
         id: `${row.id}:inbox:${thread.id}:${index}`,
         version: row.version,
@@ -179,26 +189,45 @@ function inboxChildren(row: AcpmuxRow, notice: LaneNotice): readonly AcpmuxRow[]
           : {}),
         incoming: {
           kind: "message",
-          message: {
-            name: delivery.sender,
-            ...(delivery.lookup && { lookup: delivery.lookup }),
-            text: delivery.text,
-            raw: delivery.text,
-            threadId: thread.id,
-            ...(delivery.promptId ? { msgId: delivery.promptId } : {}),
-            ...(delivery.session
-              ? { sessionId: delivery.session }
-              : thread.fromSession && delivery.sender === thread.sender
-                ? { sessionId: thread.fromSession }
-                : {}),
-            ...(delivery.harness
-              ? { harness: delivery.harness }
-              : thread.fromHarness && delivery.sender === thread.sender
-                ? { harness: thread.fromHarness }
-                : {}),
-            ...(delivery.unverified ? { unverified: delivery.unverified } : {}),
-            ...(delivery.at !== undefined ? { at: delivery.at } : {}),
-          },
+          message: tool
+            ? {
+                name: tool.sender,
+                text: delivery.text,
+                raw: delivery.text,
+                threadId: thread.id,
+                ...(delivery.promptId ? { msgId: delivery.promptId } : {}),
+                notice: {
+                  // The line names the detector, not the machine it ran on (Mochi's spec, from
+                  // Leo's screenshot): the opened text still says the host.
+                  sender: tool.sender,
+                  severity: tool.severity,
+                  title: tool.title,
+                  links: [],
+                  ...(tool.repeats > 1 ? { repeats: tool.repeats } : {}),
+                  ...((tool.lastAt ?? delivery.at) !== undefined ? { lastAt: tool.lastAt ?? delivery.at } : {}),
+                },
+                ...(delivery.at !== undefined ? { at: delivery.at } : {}),
+              }
+            : {
+                name: delivery.sender,
+                ...(delivery.lookup && { lookup: delivery.lookup }),
+                text: delivery.text,
+                raw: delivery.text,
+                threadId: thread.id,
+                ...(delivery.promptId ? { msgId: delivery.promptId } : {}),
+                ...(delivery.session
+                  ? { sessionId: delivery.session }
+                  : thread.fromSession && delivery.sender === thread.sender
+                    ? { sessionId: thread.fromSession }
+                    : {}),
+                ...(delivery.harness
+                  ? { harness: delivery.harness }
+                  : thread.fromHarness && delivery.sender === thread.sender
+                    ? { harness: thread.fromHarness }
+                    : {}),
+                ...(delivery.unverified ? { unverified: delivery.unverified } : {}),
+                ...(delivery.at !== undefined ? { at: delivery.at } : {}),
+              },
         },
       });
     }
@@ -328,7 +357,7 @@ function projectAllInboxRows(rows: readonly AcpmuxRow[], foldNotices: boolean): 
   // as they are: found from a pass that reads only the rows a snapshot changed (prefixFlatMap.ts),
   // not by reading every row of a long chat on each event.
   if ((foldNotices ? foldedInboxMarks : flatInboxMarks).read(rows).items.length === 0) {
-    cache.set(rows, foldNotices ? { rows, offsets: identityOffsets(rows.length) } : { rows });
+    cache.set(rows, { rows });
     return rows;
   }
   const deliveredIds = new Set<string>();
@@ -361,7 +390,7 @@ function projectAllInboxRows(rows: readonly AcpmuxRow[], foldNotices: boolean): 
   const gathersLines =
     foldNotices && !hasInbox && rows.some((row, i) => i > 0 && receivedMessages(row) && receivedMessages(rows[i - 1]!));
   if (!hasInbox && !gathersLines) {
-    cache.set(rows, foldNotices ? { rows, offsets: identityOffsets(rows.length) } : { rows });
+    cache.set(rows, { rows });
     return rows;
   }
   const seenIds = new Set<string>();
@@ -468,7 +497,6 @@ const foldedInboxMarks = new PrefixFilter<AcpmuxRow>(
     holdsInbox(row) ||
     (index > 0 && receivedMessages(row) !== undefined && receivedMessages(rows[index - 1]!) !== undefined),
 );
-const identityOffsets = (length: number) => Array.from({ length: length + 1 }, (_, index) => index);
 
 /** Reuse the display projection of the turn prefix that turnViewFrom already reused. Streaming
  * only changes assistant/tool rows: when the tail's incoming rows are the same immutable objects,
@@ -504,20 +532,31 @@ export function projectInboxRows(
     if (old?.row !== rows[i] || old.next !== (i > 0 && relevant(rows[i - 1]!))) return projectAllInboxRows(rows, true);
   }
   if (at !== oldMessages.length) return projectAllInboxRows(rows, true);
-  const heldOffsets = held.offsets!;
-  const projected = held.rows.slice(0, heldOffsets[reusedRows]);
-  const offsets = heldOffsets.slice(0, reusedRows);
+  // The last projection drew every row as it is, and every row it drew here is the same object at
+  // the same place: so is this one, with no copy of the chat (bench/transcript-replay.bench.ts god:
+  // each thought update copied every row and offset twice).
+  const heldOffsets = held.offsets;
+  if (!heldOffsets) {
+    deliveredInboxCache.set(rows, { rows });
+    return rows;
+  }
+  // The changed rows' drawn rows and offsets first, then one copy of the kept ones with them (keptWith).
+  const keep = heldOffsets[reusedRows]!;
+  const tail: AcpmuxRow[] = [];
+  const tailOffsets: number[] = [];
   at = 0;
   for (let i = reusedRows; i < rows.length; i += 1) {
-    offsets.push(projected.length);
+    tailOffsets.push(keep + tail.length);
     const row = rows[i]!;
     if (relevant(row)) {
       const oldIndex = oldMessages[at++]!.index;
-      projected.push(...held.rows.slice(heldOffsets[oldIndex], heldOffsets[oldIndex + 1]));
-    } else projected.push(row);
+      for (let drawn = heldOffsets[oldIndex]!; drawn < heldOffsets[oldIndex + 1]!; drawn += 1)
+        tail.push(held.rows[drawn]!);
+    } else tail.push(row);
   }
-  offsets.push(projected.length);
-  deliveredInboxCache.set(rows, { rows: projected, offsets });
+  tailOffsets.push(keep + tail.length);
+  const projected = keptWith(held.rows, keep, tail);
+  deliveredInboxCache.set(rows, { rows: projected, offsets: keptWith(heldOffsets, reusedRows, tailOffsets) });
   return projected;
 }
 
