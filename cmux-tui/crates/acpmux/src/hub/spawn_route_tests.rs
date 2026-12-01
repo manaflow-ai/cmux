@@ -158,7 +158,7 @@ fn save_kimi(root: &Path, id: &str, token: &str, expiry: i64) {
 fn api_key_route(root: &Path, provider: &str, family: &str, base_url: &str) -> routes::Route {
     let secret = root.join("selected-key");
     std::fs::write(&secret, "fixture-selected-key").unwrap();
-    crate::router_socket::owner_only(&secret);
+    crate::private_file::owner_only(&secret);
     routes::Route {
         id: "selected-key".into(),
         file: serde_json::from_value(json!({
@@ -714,22 +714,26 @@ async fn adopted_chatgpt_without_a_launch_snapshot_uses_the_accounts_expiry() {
 }
 
 #[tokio::test]
-async fn a_local_claude_chat_cannot_switch_to_a_cloud_token() {
+/// cmux#59852: a Claude setup token serves chats on this Mac too, so a local chat switches to it and a new
+/// chat starts on it.
+async fn a_local_claude_chat_can_switch_to_a_setup_token() {
     let root = tempfile::tempdir().unwrap();
     let (hub, _) = fixture_for(root.path(), "claude", "direct-subscription", "ordinary");
     let (dir, _) = routes::places(&*hub.config.read().await);
-    let id = routes::add_claude_token(dir.as_deref(), "keychain:fixture/token", None).unwrap().id;
+    // A file reference, so the restart onto it resolves on any test host (a Keychain item would not).
+    let token = root.path().join("setup-token");
+    std::fs::write(&token, "sk-ant-oat01-fixture\n").unwrap();
+    crate::private_file::owner_only(&token);
+    let reference = format!("file:{}", token.display());
+    let id = routes::add_claude_token(dir.as_deref(), &reference, None).unwrap().id;
     let req = || NewRequest { cwd: Some(root.path().to_owned()), ..NewRequest::default() };
     let session = hub.new_session(req()).await.unwrap();
-    let before = hub.child_for(&session).await.unwrap().generation;
 
-    let error = hub.set_chat_route(&session, Some(id.clone()), false).await.unwrap_err();
-    assert_eq!(error.data.unwrap()["reason"], "route.unavailable");
-    assert!(routes::bindings(root.path()).chats.get(&session.id).is_none());
-    assert_eq!(hub.child_for(&session).await.unwrap().generation, before);
+    hub.set_chat_route(&session, Some(id.clone()), false).await.unwrap();
+    assert_eq!(routes::bindings(root.path()).chats.get(&session.id), Some(&id));
 
-    let start = hub.new_session(NewRequest { route: Some(id.into()), ..req() }).await;
-    assert_eq!(start.err().unwrap().data.unwrap()["reason"], "route.unavailable");
+    let start = hub.new_session(NewRequest { route: Some(id), ..req() }).await;
+    assert!(start.is_ok(), "a new chat starts on the setup token");
     hub.shutdown_all().await;
 }
 
@@ -854,30 +858,35 @@ async fn an_old_grok_caller_cannot_read_the_new_binding() {
     hub.shutdown_all().await;
 }
 
-#[tokio::test]
-async fn delivered_endpoints_do_not_launch_without_a_destination_guard() {
-    let root = tempfile::tempdir().unwrap();
-    let (hub, profile) = fixture_for(root.path(), "opencode", "direct-subscription", "ordinary");
-    let session = hub
-        .new_session(NewRequest { cwd: Some(root.path().to_owned()), ..NewRequest::default() })
-        .await
-        .unwrap();
-    // A public IP passes the previous preflight without requiring DNS or network access.
-    let payload = json!({
-        "env": {crate::byo_endpoint::OPENAI_KEY_ENV: "fixture-endpoint-key"},
-        "endpoint": {"kind": "openai", "baseUrl": "https://8.8.8.8/v1", "models": ["model"]},
-    });
-    let error =
-        crate::agent_credentials::requested(Some(&json!({"credentials": payload}))).err().unwrap();
-    assert_eq!(error.data.unwrap()["reason"], "credentials.endpoint_unavailable");
-
-    // A recovered grant can bypass wire parsing. It must also be refused at spawn.
-    let credential = AgentCredential::parse(&payload).unwrap();
-    let result = hub
-        .spawn_profile_with(&session.meta(), &profile, &Default::default(), Some(&credential))
-        .await;
-    assert_eq!(result.err().unwrap().data.unwrap()["reason"], "credentials.endpoint_unavailable");
-    hub.shutdown_all().await;
+#[test]
+fn delivered_endpoints_launch_only_to_a_public_https_destination() {
+    // #69330 moved the destination guard into `LaunchEndpoint::checked`, which `parse` (the only
+    // way to build a credential, so a recovered grant too) applies: a public HTTPS host is taken,
+    // a private, loopback or plain-HTTP one is refused before any launch.
+    let payload = |base_url: &str| {
+        json!({
+            "env": {crate::byo_endpoint::OPENAI_KEY_ENV: "fixture-endpoint-key"},
+            "endpoint": {"kind": "openai", "baseUrl": base_url, "models": ["model"]},
+        })
+    };
+    // A public IP passes without requiring DNS or network access.
+    let public = payload("https://8.8.8.8/v1");
+    assert!(
+        crate::agent_credentials::requested(Some(&json!({"credentials": public})))
+            .unwrap()
+            .is_some()
+    );
+    for base_url in
+        ["https://10.0.0.1/v1", "https://127.0.0.1/v1", "https://localhost/v1", "http://8.8.8.8/v1"]
+    {
+        let payload = payload(base_url);
+        let error = crate::agent_credentials::requested(Some(&json!({"credentials": payload})))
+            .err()
+            .unwrap_or_else(|| panic!("{base_url} was accepted"));
+        assert_eq!(error.data.unwrap()["reason"], "credentials.invalid", "{base_url}");
+        let error = AgentCredential::parse(&payload).err().unwrap();
+        assert_eq!(error.data.unwrap()["reason"], "credentials.invalid", "{base_url}");
+    }
 }
 
 #[cfg(unix)]

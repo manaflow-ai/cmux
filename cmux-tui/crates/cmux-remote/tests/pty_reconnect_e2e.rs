@@ -222,6 +222,7 @@ async fn wait_for_output(events: &ProcessEventStream, transcript: &mut Vec<u8>, 
                          {expected:?}: {range:?}"
                     );
                 }
+                ProcessEvent::Unknown => panic!("unexpected process event from a newer server"),
             }
         }
     })
@@ -354,6 +355,7 @@ async fn real_pty_and_fresh_services_survive_authenticated_carrier_reconnect() {
                             full_jitter: false,
                             heartbeat_interval: None,
                             heartbeat_timeout: Duration::from_millis(50),
+                            suspect_after: None,
                             maximum_attempts: Some(100),
                             maximum_duration: None,
                             attempts_per_recovery: 3,

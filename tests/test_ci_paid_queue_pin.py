@@ -57,15 +57,8 @@ PAID_ONLY_JOBS: dict[tuple[str, str], str] = {
     ("auto-resume-nightly-notarization.yml", "wait-and-staple"): SIGNING,
     ("auto-resume-nightly-notarization.yml", "staple-outer"): SIGNING,
     ("ios-app-store.yml", "upload-and-validate"): SIGNING,
-    ("ios-appstore-upload.yml", "upload"): SIGNING,
     ("resume-nightly-notarization.yml", "resume"): SIGNING,
-    ("cmux-tui-team-signed.yml", "sign"): SIGNING + " (Developer ID, environment release-next)",
-    ("cmux-tui-team-signed.yml", "sign-helper"): SIGNING + " (Developer ID, environment release-next)",
     ("ios-internal-nightly.yml", "upload"): SIGNING + " (App Store Connect key and iOS distribution certificate)",
-    ("ios-testflight.yml", "upload"): SIGNING + " (App Store Connect key and iOS distribution certificate)",
-    ("machine-vault-e2e.yml", "e2e"): "adds a macOS user as root (sudo); an owned mini's runner user may not, so it needs a one-job ephemeral Mac",
-    ("ios-fast-verdict-seed.yml", "seed"): "seeds the DerivedData the iOS fast verdict restores on the Blacksmith Mac pool; the workspace path and Xcode must match that pool, so it seeds on the same ephemeral Mac",
-    ("relay-tls.yml", "system-keychain"): "adds a System keychain trust root as root, which must not outlive the job on a shared machine; a one-job ephemeral Mac",
 }
 
 
