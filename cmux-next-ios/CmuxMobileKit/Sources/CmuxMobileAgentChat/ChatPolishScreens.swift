@@ -284,7 +284,7 @@ struct EventInspectorList: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// How the pill's jump to the newest row moves.
-    static func jumpAnimation(reduceMotion: Bool) -> Animation? { .default }
+    static func jumpAnimation(reduceMotion: Bool) -> Animation? { reduceMotion ? nil : .default }
     #if DEBUG
     /// Body evaluations (tests: one per keystroke's landing, none for the keystroke itself).
     static var bodies = 0
