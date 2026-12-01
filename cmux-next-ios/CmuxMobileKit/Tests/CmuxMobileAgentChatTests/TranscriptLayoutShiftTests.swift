@@ -82,6 +82,10 @@ import UIKit
         private(set) var shifts = 0
         private(set) var log: [String] = []
         private var last: [String: CGFloat] = [:]
+        /// The frame before's drawn row heights, offset and content height (the shift log names what changed).
+        private var lastHeights: [String: CGFloat] = [:]
+        private var lastOffset: CGFloat = 0
+        private var lastContent: CGFloat = 0
         private var link: CADisplayLink?
         private var list: ChatTranscriptList { controller.transcriptList }
 
@@ -121,11 +125,28 @@ import UIKit
             return tops
         }
 
+        /// The drawn height of each row with a cell, on screen or not.
+        func heights() -> [String: CGFloat] {
+            var heights: [String: CGFloat] = [:]
+            for id in list.visibleRowIDs {
+                guard let cell = list.cell(for: id), !cell.isHidden else { continue }
+                heights[id] = (cell.layer.presentation()?.frame ?? cell.frame).height
+            }
+            return heights
+        }
+
         @objc func tick(_ link: CADisplayLink) {
             frames += 1
             let now = sample()
+            let nowHeights = heights()
+            let offset = scroll.layer.presentation()?.bounds.origin.y ?? scroll.contentOffset.y
+            let content = scroll.contentSize.height
+            let before = (heights: lastHeights, offset: lastOffset, content: lastContent)
             defer {
                 last = now
+                lastHeights = nowHeights
+                lastOffset = offset
+                lastContent = content
                 onFrame?()
             }
             // The reader's own scroll moves rows; it is not a shift.
@@ -152,7 +173,13 @@ import UIKit
                 // What moved them: an animation on the list's bounds (the offset) or on the rows' own frames.
                 let cellAnimations = moved.compactMap { list.cell(for: $0.id)?.layer.animationKeys() }.flatMap { $0 }
                 let animations = "offset \(scroll.layer.animationKeys() ?? []) rows \(Array(Set(cellAnimations)).sorted())"
-                log.append("frame \(frames): \(rows) [\(animations)]")
+                let resized = nowHeights.compactMap { id, height -> String? in
+                    guard let was = before.heights[id], abs(height - was) > 0.5 else { return nil }
+                    return String(format: "%@ %.1f->%.1f", id, was, height)
+                }.sorted().joined(separator: ", ")
+                let place = String(format: "offset %.1f->%.1f content %.1f->%.1f following %@",
+                                   before.offset, offset, before.content, content, "\(controller.surface.following)")
+                log.append("frame \(frames): \(rows) [\(animations)] [\(place)] [resized \(resized)] [new \(Set(now.keys).subtracting(last.keys).sorted())]")
             }
         }
 
