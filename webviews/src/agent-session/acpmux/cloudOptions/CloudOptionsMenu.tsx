@@ -1,7 +1,7 @@
 import { useContext, useEffect, useState } from "react";
 import { Menu, MenuButton, MenuGroup, MenuItem, MenuPopup, MenuSeparator } from "../../../ui/Menu";
 import { useCloudPlan, useCloudTeams } from "../cloudMachines";
-import { CLOUD_PLAN_IDS, CLOUD_PLANS, cloudPlanHoldsSend, type CloudPlanId } from "../cloudPlans";
+import { CLOUD_PLAN_IDS, CLOUD_PLANS, cloudPlanHoldsSend, isCloudSize, type CloudPlanId } from "../cloudPlans";
 import { LockIcon } from "../GitHubIcons";
 import { ChevronIcon } from "../ComposerPickers";
 import { useT } from "../i18n";
@@ -14,7 +14,7 @@ import { McpSection } from "./McpSection";
 import { setMcpSettingsOpener } from "./mcpSettingsOpener";
 import { SnapshotSection } from "./SnapshotSection";
 import { TeamSection } from "./TeamSection";
-import type { CloudOptionsPick } from "./types";
+import type { CloudOptionsPick, CloudOptionsState } from "./types";
 import "./cloudOptionsLock.css";
 
 type Call = (method: string, params: Record<string, unknown>) => Promise<unknown>;
@@ -39,10 +39,15 @@ export function CloudOptionsMenu({
   const snapshotName = snapshots.find((row) => row.id === value.snapshot)?.name;
   const face = cloudOptionsFace(value, teams, snapshotName) ?? label;
   // No Cloud plan (`plan.state` `none`; `unknown` never locks): Cloud itself is locked, so the chip shows a lock,
-  // every section is read-only and the menu opens on the smallest plan's Upgrade (cmux NEXT Plus).
+  // machine/snapshot/env/MCP sections are read-only, the menu leads with cmux NEXT Plus's Upgrade, and Team stays
+  // pickable so someone with a paid team can switch to it directly.
   const locked = cloudPlanHoldsSend(plan);
   const entryPlan = CLOUD_PLAN_IDS[0];
-  const section = { value, onChange, disabled: disabled || locked };
+  const handleChange = (patch: Partial<CloudOptionsState>) => {
+    onChange(patch);
+    if (isCloudSize(patch.size)) void call("cloud.spare.warm", { size: patch.size }).catch(() => undefined);
+  };
+  const section = { value, onChange: handleChange, disabled: disabled || locked };
   // The MCP section's "Manage" row: Settings > Integrations > Connections, through the host's cmux link path.
   useEffect(() => {
     setMcpSettingsOpener(() => {
@@ -95,7 +100,7 @@ export function CloudOptionsMenu({
               <MenuSeparator />
             </>
           )}
-          <TeamSection {...section} teams={teams} />
+          <TeamSection value={value} onChange={onChange} disabled={disabled} teams={teams} />
           {teams.length > 1 ? <MenuSeparator /> : null}
           <MachineSizeSection {...section} plan={plan} onUpgrade={upgrade} />
           <MenuSeparator />

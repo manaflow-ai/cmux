@@ -398,6 +398,7 @@ pub(super) enum PlanEnvScope {
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(super) struct CloudOptions {
     pub(super) env_vars: Vec<PlanEnvVar>,
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) mcp_servers: Option<Vec<String>>,
 }
 
@@ -417,10 +418,7 @@ fn valid_option_id(id: &str) -> bool {
 
 impl PlanRequest {
     /// The Cloud options, checked as the App checks them (`AgentPaneCloudStartOptions`); Err names the first bad one.
-    ///
-    /// HOOK: the start passes these on unchanged. The environment-variable work applies `env_vars` to the
-    /// chat's machine (folder scope to the chat's folder and agent process, dependency scope to installs), and the
-    /// MCP work attaches `mcp_servers` to the chat's agent; until then they are carried, never dropped silently.
+    /// `env_vars` skips warm spares; `mcp_servers` applies per chat at `agent-session-start`.
     fn cloud_options(&self) -> Result<CloudOptions, String> {
         if self.env_vars.len() > 200 {
             return Err("at most 200 environment variables".to_owned());
