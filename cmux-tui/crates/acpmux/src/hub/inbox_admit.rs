@@ -137,6 +137,19 @@ impl Hub {
         accept: &mut impl FnMut(Value),
     ) -> Result<Value, RpcError> {
         let text = prompt_text(blocks);
+        // One sender's identical message past FANOUT_WAKES chats here waits as an FYI
+        // (`inbox_fanout.rs`).
+        let fanout_over = {
+            let mut fans = super::fanout::FANOUTS.lock().unwrap_or_else(|e| e.into_inner());
+            fans.over(sender, &text, &session.id, now_ms())
+        };
+        let (class, given) = super::fanout::capped_class(
+            fanout_over,
+            class,
+            given,
+            fire_notice(provenance.and_then(|p| p.get("notice"))) || page_rule::fire_text(&text),
+            human_authenticated,
+        );
         let sender_session = sender_session(provenance);
         // Read before the inbox's lock, as `inbox_review` reads them.
         let meta_now = session.meta();
