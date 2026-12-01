@@ -218,8 +218,7 @@ struct CloudStartChat {
     /// machine's now. A copy of a folder this Mac trusts (`trusted`) is trusted there first. The opened tab is kept with its start, so another
     /// machine picked before its first send runs moves it there (+Repick).
     func open(_ start: AgentPaneCloudStart, from origin: Origin, on machine: CloudMachineSession, cwd: String?,
-              trusted: Bool = false, tabKey: String, copy: CloudMovedChats.Entry? = nil, claudeAuth: AgentSessionAttachClient.ClaudeAuth? = nil, gateway: CloudStartBeside<Bool>? = nil,
-              gitHubLogin: CloudStartBeside<Void>? = nil) async throws -> String {
+              trusted: Bool = false, tabKey: String, copy: CloudMovedChats.Entry? = nil, claudeAuth: AgentSessionAttachClient.ClaudeAuth? = nil, gateway: CloudStartBeside<Bool>? = nil, gitHubLogin: CloudStartGitHubLogin? = nil) async throws -> String {
         guard !start.attachments.isEmpty else { return try await openUploaded(start, from: origin, on: machine, cwd: cwd, trusted: trusted, tabKey: tabKey, copy: copy, claudeAuth: claudeAuth, gateway: gateway, gitHubLogin: gitHubLogin) }
         await CloudOutdatedMachine.updateBeforeUsingCapability(holds: { machine.daemon.supports(DaemonCapability.agentSessionContent.rawValue) }, update: { await CloudMachineUpdates.updateNow(machine.machineID, services: services) })
         guard machine.daemon.supports(DaemonCapability.agentSessionContent.rawValue), let carry = AgentPaneCloudAttachments(start.attachments, files: start.carriedFiles, staged: start.stagedFiles), let pastes = CloudUploads.pastes,
@@ -241,7 +240,7 @@ struct CloudStartChat {
 
     private func openUploaded(_ start: AgentPaneCloudStart, from origin: Origin, on machine: CloudMachineSession, cwd: String?,
                               trusted: Bool, tabKey: String, copy: CloudMovedChats.Entry? = nil, claudeAuth: AgentSessionAttachClient.ClaudeAuth?, gateway: CloudStartBeside<Bool>?,
-                              gitHubLogin: CloudStartBeside<Void>? = nil, original: AgentPaneCloudStart? = nil) async throws -> String {
+                              gitHubLogin: CloudStartGitHubLogin? = nil, original: AgentPaneCloudStart? = nil) async throws -> String {
         let choice = origin.readiness.choice, connection = await services.cloud.setup.launchConnection(choice.connectionID)
         let endpoint = connection?.endpointCredentials == true
         let subscription = connection?.subscriptionCredentials == true
@@ -252,7 +251,7 @@ struct CloudStartChat {
         try Self.requireEndpointHarness(connection?.launchHarness, on: machine, subscription: subscription)
         let context = AppActionContext(services: services), daemon = machine.daemon, failure = CloudMove.Failure(message: CloudMoveStrings.notConnected(machine.machine.title), retry: .move(machineID: machine.machineID))
         let (seed, handOff) = AgentPaneSeedSource.handingOffDraft(start.seed(cwd: cwd)) { [services] in services.agentTabs.unsentDrafts.draft(forTab: services.agentTabs.resolve(origin.tab.id), machine: services.agentTabs.daemonListing(origin.tab)?.machineID) } queued: { [services] in services.agentTabs.unsentDrafts.queued(forTab: services.agentTabs.resolve(origin.tab.id), machine: services.agentTabs.daemonListing(origin.tab)?.machineID) }
-        defer { handOff(false) }
+        defer { handOff(false) }; seed.firstPromptHold = gitHubLogin?.firstPromptHold // home chat's GitHub login: open/paint go at once, only first prompt waits
         // The chat's agent launch reads this choice (AgentTabs+RemoteStart): set before the tab exists, under the tab's key.
         services.cloud.agentCredentials.use(choice: choice, chat: tabKey, machine: machine.machineID, harness: start.harness, claudeAuth: claudeAuth)
         let inPlace = Self.frontsInPlace(origin.tab, workspace: CloudMachineWorkspace.chatKey(tabKey: tabKey).rawValue, services: services); let open = { (workspace: WorkspaceHandle) in try await services.agentTabs.openFirstPage(workspace: workspace, cwd: cwd, on: daemon, source: seed, mutationID: tabKey) }
@@ -284,7 +283,6 @@ struct CloudStartChat {
             guard account == services.cloud.account else { throw CancellationError() }
             return credential.map { .init(env: $0.env, endpoint: $0.endpoint, harness: $0.harness, model: $0.model ?? start.model, connection: credentials.credentialBinding($0) ?? $0.connectionID) }
         }) { logger.info("cloud start prewarm: \($0, privacy: .public)") }
-        if let gitHubLogin { await gitHubLogin.value; timeline?.mark("github") } // a home chat's GitHub login, carried beside the approvals, open, trust and prewarm: on the machine before the first turn can run gh, 0 ms when it finished beside them
         if let gateway { _ = await gateway.value } // a first turn through this Mac's gateway waits for it here, after the tab, trust and prewarm
         try Self.checkAccount(origin.account, now: services.cloud.account, listCurrent: services.cloud.hasLoadedCurrentMachines)
         timeline?.mark("gateway"); handOff(true) // gateway: 0 ms when it came up beside the open or the prompt goes straight to the provider. The draft is handed off before the draw, not after: the page's handshake waits for it, so it could not paint parked and the draw waited its whole 20 s bound (cmux#55519)
@@ -297,11 +295,6 @@ struct CloudStartChat {
         return machine.machine.title
     }
 
-    /// Whether a project-less start carries the person's GitHub login before its clone: only one that names a repository, since the clone
-    /// reads the carried login first (machine_repo `step.sh`). One that clones nothing carries it beside the approvals, open, trust and
-    /// prewarm, and waits for it only before its first turn.
-    nonisolated static func carriesGitHubLoginBeforeClone(_ start: AgentPaneCloudStart) -> Bool { start.repository != nil }
-
     /// A chat with no project: nothing is read or copied; the account is checked again as above.
     private func runHome(_ start: AgentPaneCloudStart, from origin: Origin, report: @MainActor (AgentPaneCloudStart.Step) -> Void) async throws -> String {
         let tab = origin.tab
@@ -312,17 +305,11 @@ struct CloudStartChat {
         let (machine, plan, claudeAuth) = try await CloudSizeLocked.naming(start.size, bytes: start.folderBytes) { try await self.machine(for: start, from: origin, cli: cli, invocation: invocation) { await CloudChatPick(work: services.work).read(folder: nil, tab: tab) } }; timeline?.mark("machine")
         return try await services.cloud.startGate.holding(machine.machineID, entered: true) { try await plan.releasing(sameAccount: { account == services.cloud.account }, delete: { try await cli.strandThenDelete(key: start.key, account: CloudStartCore().accountText(account), machine: machine.machineID) { try await services.cloud.deleteMachine($0) } }) { // a start that can't go on deletes its machine
             try Self.checkAccount(account, now: services.cloud.account, listCurrent: services.cloud.hasLoadedCurrentMachines)
-            // No harness login: remote approvals alone are prepared before the first prompt, beside the clone as a copy's are (they were awaited before it).
-            // The GitHub login: a clone uses it (machine_repo step.sh reads the carried login first), so a start that clones carries it before the clone.
-            // A start that clones nothing carries it beside the approvals, open, trust and prewarm, awaited only before the first turn
-            // (``open(_:from:on:cwd:trusted:tabKey:copy:claudeAuth:gateway:gitHubLogin:)``): it held every home chat for its whole carry first, up to 25 s.
-            let api = services.cloud.machineAPI, machineID = machine.machineID, carryOn = CloudNewWorkspaceSetting.useMyGitHubLogin(services.settings)
-            let clones = Self.carriesGitHubLoginBeforeClone(start)
-            let gitHubLogin = clones ? nil : CloudStartBeside<Void> { _ = await api.carryGitHubLogin(machineID, if: carryOn) }
-            let cwd = try await RemoteApprovalPreparations.owned({ [services] in await services.cloud.restartWithApprovalsIfIdle(machine, plan.madeForStart ? .daemonSaidSafe : .checkStatus) { account == services.cloud.account } }) { defer { timeline?.mark("copy") }; guard clones else { return nil }; return try await start.cloneRepository(on: .init(api: api, machineID: machineID), machineName: machine.machine.title, size: AgentPaneCloudStart.sizeText(machine.machine.size), gitHubLogin: .init(carry: await api.carryGitHubLogin(machineID, if: carryOn)), report: report) }; timeline?.mark("approvals")
+            // Approvals and GitHub login run beside the clone/open; only a repo clone awaits login first, else only the first prompt waits (CloudStartGitHubLogin).
+            let api = services.cloud.machineAPI, machineID = machine.machineID, carryOn = CloudNewWorkspaceSetting.useMyGitHubLogin(services.settings), gitHubLogin = CloudStartGitHubLogin(clones: start.repository != nil) { await api.carryGitHubLogin(machineID, if: carryOn) }
+            let cwd = try await RemoteApprovalPreparations.owned({ [services] in await services.cloud.restartWithApprovalsIfIdle(machine, plan.madeForStart ? .daemonSaidSafe : .checkStatus) { account == services.cloud.account } }) { defer { timeline?.mark("copy") }; return try await gitHubLogin.clone { try await start.cloneRepository(on: .init(api: api, machineID: machineID), machineName: machine.machine.title, size: AgentPaneCloudStart.sizeText(machine.machine.size), gitHubLogin: .init(carry: $0), report: report) } }; timeline?.mark("approvals")
             try Self.checkAccount(account, now: services.cloud.account, listCurrent: services.cloud.hasLoadedCurrentMachines)
-            report(.init(name: "opening", machine: machine.machine.title, size: AgentPaneCloudStart.sizeText(machine.machine.size),
-                         start: .init(environmentId: plan.environmentId, setup: plan.setup)))
+            report(.init(name: "opening", machine: machine.machine.title, size: AgentPaneCloudStart.sizeText(machine.machine.size), start: .init(environmentId: plan.environmentId, setup: plan.setup)))
             return try await open(start, from: origin, on: machine, cwd: cwd, tabKey: plan.tabKey, claudeAuth: claudeAuth, gitHubLogin: gitHubLogin)
         } }
     }

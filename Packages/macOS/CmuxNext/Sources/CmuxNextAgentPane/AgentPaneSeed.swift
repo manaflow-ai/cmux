@@ -133,6 +133,9 @@ public final class AgentPaneSeedSource {
     /// Runs once, when ``take()`` hands the page the seed's draft (not when the source is made: a host
     /// that fails before its handshake never takes it).
     public var onDraftTaken: (() -> Void)?
+    /// What the chat's first prompt waits for (a Cloud home chat's GitHub login, ``CloudStartChat``): the page's handshake hands
+    /// it to its transport (``AgentPaneTransport/firstPromptHold``), so the chat opens and paints at once and only its first turn waits.
+    public var firstPromptHold: (@MainActor @Sendable () async -> Void)?
 
     /// The draft a hand-off gives later (``handingOffDraft(_:now:queued:)``): ``take()`` waits for it.
     private var lateDraft: AgentPaneLateDraft?
