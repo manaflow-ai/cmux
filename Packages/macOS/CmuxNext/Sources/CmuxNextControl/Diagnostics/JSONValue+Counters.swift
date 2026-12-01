@@ -1,4 +1,4 @@
-import CmuxNextSettings
+public import CmuxNextSettings
 
 public extension JSONValue {
     /// This object with `counters` added as integer fields (a probe's reply plus another module's counters, such as
