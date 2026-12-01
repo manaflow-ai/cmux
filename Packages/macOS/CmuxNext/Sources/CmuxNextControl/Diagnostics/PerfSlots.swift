@@ -33,7 +33,12 @@ public final class PerfSlots: Sendable {
 
         /// Raises a max slot to `n` for this window. One relaxed atomic.
         public func max(_ n: UInt64) {
-            value.max(n, ordering: .relaxed)
+            var current = value.load(ordering: .relaxed)
+            while n > current {
+                let swap = value.compareExchange(expected: current, desired: n, ordering: .relaxed)
+                if swap.exchanged { return }
+                current = swap.original
+            }
         }
 
         /// The cumulative value (count, sum), or the window's max, reset.
