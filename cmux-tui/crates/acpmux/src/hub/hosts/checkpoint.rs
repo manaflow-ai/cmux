@@ -423,24 +423,30 @@ impl Hub {
                 }
                 priming.push(session.id.clone());
             }
-            crate::qos::background(|| {
-                let inputs = hub.fold_inputs(&session);
-                if !hub.shutting_down()
-                    && !hub.known_serves(&session, &incarnation, &inputs)
-                    && hub.adoption_checkpoint(&session, &incarnation, &inputs).is_none()
-                {
-                    hub.catch_up(&session);
-                    let settled = hub.settled_seq(&session);
-                    if let Some(point) = hub.fold_checkpoint(&session, &incarnation, settled) {
-                        let _ = hub.save_adoption_checkpoint(&session, point);
-                    }
-                }
-            });
+            crate::qos::background(|| hub.prime_now(&session, &incarnation));
             PRIMING
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .retain(|id| *id != session.id);
         });
+    }
+
+    /// One host start's check, on the calling thread: a checkpoint that serves `incarnation`
+    /// (known from this daemon's last save or read, else read and verified) primes nothing;
+    /// otherwise the log is folded to a new one. `prime_adoption_checkpoint` runs it in the
+    /// background; the host-start bench runs it inline.
+    pub(in crate::hub) fn prime_now(&self, session: &Arc<Session>, incarnation: &str) {
+        let inputs = self.fold_inputs(session);
+        if !self.shutting_down()
+            && !self.known_serves(session, incarnation, &inputs)
+            && self.adoption_checkpoint(session, incarnation, &inputs).is_none()
+        {
+            self.catch_up(session);
+            let settled = self.settled_seq(session);
+            if let Some(point) = self.fold_checkpoint(session, incarnation, settled) {
+                let _ = self.save_adoption_checkpoint(session, point);
+            }
+        }
     }
 
     /// Saves `point` for `session`'s next adoption. A failed write leaves the last one, which is
