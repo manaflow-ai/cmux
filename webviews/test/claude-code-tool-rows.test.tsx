@@ -16,6 +16,7 @@ import { WorkingCountsContext, type WorkingCounts } from "../src/agent-session/a
 import { translatorFor } from "../src/agent-session/acpmux/i18n";
 import type { AcpmuxActivity, AcpmuxRow } from "../src/agent-session/acpmux/model";
 import { toolLabel } from "../src/agent-session/acpmux/toolPaths";
+import { tagWord } from "../src/agent-session/acpmux/conversation/tagWord";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
 const t = translatorFor("en");
@@ -155,7 +156,7 @@ test("a hook-blocked merge row draws no success verb and keeps its failure", asy
   expect(html).not.toContain("Merged");
   expect(html).toContain(t("commandRules.merging", { target: "#101" }));
   expect(html).not.toContain("gh pr merge 101");
-  expect(html).toContain(t("tools.blockedByHook"));
+  expect(html).toContain(tagWord(t("tools.blockedByHook")));
   const rejected = renderToStaticMarkup(
     <CommandRow
       item={{
