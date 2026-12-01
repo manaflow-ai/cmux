@@ -1063,7 +1063,7 @@ pub(crate) fn unknowns<'a>(
             .or_insert_with(|| identity_of(only.pid))
             .as_ref()
             .is_some_and(|who| names_agent(who, w));
-        let mut server = |pid: u32| {
+        let server = |pid: u32| {
             let who = identities.entry(pid).or_insert_with(|| identity_of(pid));
             who.as_ref().is_some_and(|who| sidecars.iter().any(|s| runs(who, s)))
         };
