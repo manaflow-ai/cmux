@@ -236,9 +236,12 @@ public struct GalleryVaultService: VaultService {
     let json: String
     /// `failed`: every read is unreachable, the page's "Couldn't load the vault" state.
     let unreachable: Bool
+    /// `turnOn()` and `importPreview` never answer, so the gallery can show their spinners held.
+    let hangs: Bool
 
-    public init(state: String) {
+    public init(state: String, hangs: Bool = false) {
         unreachable = state == "failed"
+        self.hangs = hangs
         let phone = #"{"id":"dev_phone","kind":"iphone","label":"Leo's iPhone","state":"STATE","safetyCode":"4821 0937","thisDevice":true}"#
         let mac = #"{"id":"dev_mac","kind":"mac","label":"Leo's MacBook Pro","state":"active","safetyCode":"1650 2284","thisDevice":false}"#
         let ipad = #"{"id":"dev_cli","kind":"cli","label":"build-box (cmux CLI)","state":"pending","safetyCode":"7703 1149","thisDevice":false}"#
@@ -262,12 +265,18 @@ public struct GalleryVaultService: VaultService {
         if unreachable { throw VaultFailure.unreachable }
         return json
     }
-    public func turnOn() async throws -> String { json }
+    public func turnOn() async throws -> String {
+        if hangs { try await Task.sleep(for: .seconds(3600)) }
+        return json
+    }
     public func approve(code: String) async throws {}
     public func removeDevice(id: String) async throws {}
     public func set(name: String, scope: String, value: String) async throws {}
     public func remove(name: String, scope: String) async throws {}
-    public func importPreview(envText: String, scope: String) async throws -> String { #"{"rows":[],"skippedLines":[]}"# }
+    public func importPreview(envText: String, scope: String) async throws -> String {
+        if hangs { try await Task.sleep(for: .seconds(3600)) }
+        return #"{"rows":[],"skippedLines":[]}"#
+    }
     public func importNames(envText: String, names: [String], scope: String) async throws -> Int { names.count }
     public func sync() async throws -> String { #"{"outcome":"done","machines":[]}"# }
     public func scope(kind: VaultScopeKind, target: String) -> String? {
@@ -281,8 +290,8 @@ public struct GalleryVaultService: VaultService {
 }
 
 extension VaultModel {
-    public static func gallery(state: String) -> VaultModel {
-        VaultModel(service: GalleryVaultService(state: state))
+    public static func gallery(state: String, hangs: Bool = false) -> VaultModel {
+        VaultModel(service: GalleryVaultService(state: state, hangs: hangs))
     }
 }
 #endif
