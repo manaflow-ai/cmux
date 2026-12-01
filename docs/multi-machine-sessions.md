@@ -72,7 +72,7 @@ Most of the pieces exist; they aren't joined up.
   (`Packages/macOS/CmuxRemoteWorkspace/Sources/CmuxRemoteWorkspace/Relay/`).
 - **Moving sessions.** `cmux session move <id> --to <ssh-destination|local>`
   and acpmux host-qualified session receipts.
-- **Routing.** [Machine router](internal/machine-router.md) and the
+- **Routing.** `cmux vm run` and the
   [handoff and routing RFC](rfcs/agent-runtime-handoff-and-routing.md),
   whose Phase 4 is cross-machine and presence integration.
 
