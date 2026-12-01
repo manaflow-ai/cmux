@@ -20,6 +20,7 @@
 //! - [`taking`]: a chat moved while its holder is in the middle of taking the Cloud's inbox.
 //! - [`live`]: the chat's folder synced live while the machine holds it, stopped before the
 //!   handback's import.
+//! - [`shapes`]: the folder-shape grid: each shape of folder goes to the machine and comes home.
 //! - [`chat_move`]: the same moves through `_acpmux/chat_move`, the request `cmux chat move`
 //!   and the agent's `move_chat` send.
 #![cfg(unix)]
@@ -47,6 +48,8 @@ mod moved;
 mod native;
 #[path = "auto_journey/replica.rs"]
 mod replica;
+#[path = "auto_journey/shapes.rs"]
+mod shapes;
 #[path = "auto_journey/steps.rs"]
 mod steps;
 #[path = "auto_journey/taking.rs"]
