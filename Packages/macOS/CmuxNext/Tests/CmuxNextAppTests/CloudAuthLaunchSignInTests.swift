@@ -56,7 +56,6 @@ struct CloudAuthLaunchSignInTests {
         #expect(login?.credentials == nil)
         #expect(login?.session?.refreshToken == "r1")
         #expect(login?.session?.accessToken == "a1")
-        #expect(login?.session?.replacesStored == true)
         #expect(login?.replaceSession == false)
         #expect(login?.allowsEnvironmentAutoLogin == false)
         // Readable by others: never read.
@@ -66,28 +65,22 @@ struct CloudAuthLaunchSignInTests {
         #expect(open?.session == nil)
     }
 
-    /// The launch's store seeds the session before any read; a stored session is kept unless the launch replaces it.
-    @Test func theLaunchStoreSeedsTheSessionUnderTheReplaceRule() async {
+    /// The launch's store adopts the session before any read when it holds none; a stored session is kept.
+    @Test func theLaunchStoreAdoptsTheSessionOnlyWhenEmpty() async {
         let empty = MemoryStackTokenStore()
-        let seeded = CloudAuth.launchSessionStore(empty, session: .init(accessToken: nil, refreshToken: "r1", replacesStored: false))
+        let seeded = CloudAuth.launchSessionStore(empty, session: .init(accessToken: nil, refreshToken: "r1"))
         #expect(await seeded.getStoredRefreshToken() == "r1")
         #expect(await seeded.getStoredAccessToken() == nil)
 
         let stored = MemoryStackTokenStore()
         await stored.setTokens(accessToken: "a0", refreshToken: "r0")
-        let kept = CloudAuth.launchSessionStore(stored, session: .init(accessToken: "a1", refreshToken: "r1", replacesStored: false))
+        let kept = CloudAuth.launchSessionStore(stored, session: .init(accessToken: "a1", refreshToken: "r1"))
         #expect(await kept.getStoredRefreshToken() == "r0")
 
-        let replaced = MemoryStackTokenStore()
-        await replaced.setTokens(accessToken: "a0", refreshToken: "r0")
-        let store = CloudAuth.launchSessionStore(replaced, session: .init(accessToken: "a1", refreshToken: "r1", replacesStored: true))
-        // A first write still lands after the seed, so a sign-out clears the seeded session.
-        await store.clearTokens()
-        #expect(await replaced.getStoredRefreshToken() == nil)
-        #expect(await store.getStoredRefreshToken() == nil)
-        let fresh = CloudAuth.launchSessionStore(MemoryStackTokenStore(), session: .init(accessToken: "a1", refreshToken: "r1", replacesStored: true))
+        let fresh = CloudAuth.launchSessionStore(MemoryStackTokenStore(), session: .init(accessToken: "a1", refreshToken: "r1"))
         #expect(await fresh.getStoredAccessToken() == "a1")
         #expect(CloudAuth.launchSessionStore(empty, session: nil) as? MemoryStackTokenStore === empty)
+        #expect(CloudAuth.launchSessionStore(empty, session: .init(accessToken: "a1", refreshToken: "")) as? MemoryStackTokenStore === empty)
     }
 
     /// The memory-only caches keep what was set for the life of the process, and never touch the app's defaults.

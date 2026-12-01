@@ -101,7 +101,7 @@ pub enum Refusal {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Decision {
     pub credentials: Option<Credentials>,
-    /// The explicit file's session, only when it has no email and password pair (the pair wins).
+    /// The explicit file's session; it wins over a pair in the same file unless an account is declared.
     #[serde(default)]
     pub session: Option<Session>,
     pub refusal: Option<Refusal>,
@@ -143,8 +143,9 @@ pub struct Reads {
 /// sign in only the machine's declared owner account (`CMUX_DEV_AUTH_ACCOUNT`, else
 /// [`dev_account_path`]): a machine's secrets file can name another person.
 /// `CMUX_DEV_AUTH_PROFILE` picks `personal` (dogfood keys) or `agent` (uitest keys).
-/// An explicit file with no pair may carry a session instead ([`session`]); with a declared
-/// `CMUX_DEV_AUTH_ACCOUNT` it is refused, as it names no account to check.
+/// An explicit file may carry a session ([`session`]), which wins over its pair; with a declared
+/// `CMUX_DEV_AUTH_ACCOUNT` the pair signs in instead, and a session alone is refused, as it names no
+/// account to check.
 pub fn decide(reads: &Reads) -> Decision {
     let environment = &reads.environment;
     let expected = environment.get("CMUX_DEV_AUTH_ACCOUNT").filter(|v| !v.is_empty());
@@ -154,17 +155,25 @@ pub fn decide(reads: &Reads) -> Decision {
             return Decision::default();
         };
         let values = parse(text);
+        // A session wins over a pair in the same file (the hq probe writes both, so a build without
+        // session sign-in still signs in by password), unless a declared account must be checked:
+        // a session names no account, so the pair, which does, signs in instead.
+        let found_session = session(&values);
+        if let Some(found) = found_session.clone()
+            && expected.is_none()
+        {
+            return Decision { session: Some(found), ..Decision::default() };
+        }
         let Some(found) =
             pair(&values, "CMUX_DOGFOOD_STACK").or_else(|| pair(&values, "CMUX_UITEST_STACK"))
         else {
-            let Some(found) = session(&values) else { return Decision::default() };
-            if let Some(expected) = expected {
-                return Decision {
+            return match (found_session, expected) {
+                (Some(_), Some(expected)) => Decision {
                     refusal: Some(Refusal::UnverifiedSession { declared: expected.clone() }),
                     ..Decision::default()
-                };
-            }
-            return Decision { session: Some(found), ..Decision::default() };
+                },
+                _ => Decision::default(),
+            };
         };
         if let Some(expected) = expected
             && !found.email.eq_ignore_ascii_case(expected)
@@ -456,24 +465,20 @@ pub fn launch_sign_in(build: &Build, environment: &BTreeMap<String, String>) -> 
     }
 }
 
-/// The session a launch seeds into its own token store before anything reads it.
+/// The session a launch adopts into its own token store: only when that store holds no session
+/// (a session already stored is kept and this one is never written), and before anything reads it.
+/// A signed NEXT DEV launch on a selected backend keeps its session under a per-launch namespace, so
+/// the probe's launch always starts empty. A sign-out revokes it like any session of this app's.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LaunchSession {
     pub access_token: Option<String>,
     pub refresh_token: String,
-    /// Whether it replaces a session already stored; otherwise a stored session is kept and this one
-    /// is not seeded (the password's rule: [`LaunchSignIn::replaces_session`]).
-    pub replaces_stored: bool,
 }
 
-impl LaunchSession {
-    pub fn new(session: Session, replaces_stored: bool) -> Self {
-        Self {
-            access_token: session.access_token,
-            refresh_token: session.refresh_token,
-            replaces_stored,
-        }
+impl From<Session> for LaunchSession {
+    fn from(session: Session) -> Self {
+        Self { access_token: session.access_token, refresh_token: session.refresh_token }
     }
 }
 
@@ -484,12 +489,13 @@ pub struct LaunchLogin {
     /// The account to sign in, handed to the coordinator's auto-login as the
     /// `CMUX_UITEST_STACK_*` launch keys.
     pub credentials: Option<Credentials>,
-    /// The explicit file's session, when it has no password: the app seeds it into the launch's own
-    /// token store (its memory-only or per-build store) and restores from it, with no password sign-in.
+    /// The explicit file's session, when it has no password: the app adopts it into the launch's own
+    /// token store when that store is empty (its memory-only or per-launch store) and restores from
+    /// it, with no password sign-in.
     #[serde(default)]
     pub session: Option<LaunchSession>,
     /// Whether the coordinator clears the stored session before its password auto-login. Never for
-    /// a session, which the store seeds itself ([`LaunchSession::replaces_stored`]).
+    /// a session, which only ever fills an empty store ([`LaunchSession`]).
     pub replace_session: bool,
     /// Whether the coordinator may sign in from the launch's keys at all: the debug surface, or
     /// the explicit file's resolved account (never raw launch keys on a signed build).
@@ -514,11 +520,12 @@ pub fn launch_login(sign_in: &LaunchSignIn, decision: Option<&Decision>) -> Laun
             mask(declared)
         ),
     });
-    // A pair wins over a session ([`decide`] never returns both).
+    // A session wins over a pair ([`decide`] never returns both).
     let session = decision
         .and_then(|d| d.session.clone())
-        .filter(|_| sign_in.auto_login && credentials.is_none())
-        .map(|session| LaunchSession::new(session, sign_in.replaces_session));
+        .filter(|_| sign_in.auto_login)
+        .map(LaunchSession::from);
+    let credentials = credentials.filter(|_| session.is_none());
     LaunchLogin {
         session,
         replace_session: credentials.is_some() && sign_in.replaces_session,

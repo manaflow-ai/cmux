@@ -102,23 +102,28 @@ fn an_explicit_file_may_carry_a_session_instead_of_a_password() {
 }
 
 #[test]
-fn a_password_pair_wins_over_a_session_in_the_same_file() {
+fn a_session_wins_over_a_password_pair_in_the_same_file() {
     let explicit = [("CMUX_AUTH_CREDENTIALS_FILE", "/c.env")];
-    let both = "CMUX_UITEST_STACK_EMAIL=agent@x\nCMUX_UITEST_STACK_PASSWORD=pw\nCMUX_UITEST_STACK_REFRESH_TOKEN=r1\n";
+    let both = "CMUX_UITEST_STACK_EMAIL=agent@x\nCMUX_UITEST_STACK_PASSWORD=pw\nCMUX_UITEST_STACK_REFRESH_TOKEN=r1\nCMUX_UITEST_STACK_ACCESS_TOKEN=a1\n";
     let found = decide(&reads(&explicit, &[("/c.env", both)], true));
+    assert_eq!(found, Decision { session: session(Some("a1"), "r1"), ..Decision::default() });
+    // A declared account is checked against the pair, which names one; the session cannot be.
+    let declared = [("CMUX_AUTH_CREDENTIALS_FILE", "/c.env"), ("CMUX_DEV_AUTH_ACCOUNT", "Agent@x")];
+    let checked = decide(&reads(&declared, &[("/c.env", both)], true));
     assert_eq!(
-        found,
+        checked,
         Decision { credentials: credentials("agent@x", "pw"), ..Decision::default() }
     );
-    // Even a decision that held both hands over the pair alone.
+    // Even a decision that held both hands over the session alone, with no password auto-login.
     let mixed = Decision {
         credentials: credentials("agent@x", "pw"),
         session: session(None, "r1"),
         refusal: None,
     };
     let login = launch_login(&sign_in(false, true, true, false), Some(&mixed));
-    assert_eq!(login.credentials, credentials("agent@x", "pw"));
-    assert_eq!(login.session, None);
+    assert_eq!(login.credentials, None);
+    assert_eq!(login.session, Some(LaunchSession::from(Session::new(None, "r1"))));
+    assert!(!login.replace_session && !login.allows_environment_auto_login);
 }
 
 #[test]
@@ -150,29 +155,20 @@ fn a_session_is_refused_where_a_password_would_be() {
 }
 
 #[test]
-fn the_launch_login_seeds_a_session_under_the_password_replace_rules() {
+fn the_launch_login_hands_over_a_session_whatever_the_replace_rule() {
     let found = Decision { session: session(Some("a1"), "r1"), ..Decision::default() };
-    let seed = |replaces: bool| LaunchSession::new(Session::new(Some("a1"), "r1"), replaces);
-    // Signed NEXT DEV with CMUX_DEV_AUTH_REPLACE_SESSION=1: replaces a stored session.
-    let replacing = launch_login(&sign_in(false, true, true, false), Some(&found));
-    assert_eq!(replacing.session, Some(seed(true)));
-    assert_eq!(replacing.credentials, None);
-    // The store seeds it itself: no coordinator clear, and no auto-login from raw launch keys.
-    assert!(!replacing.replace_session && !replacing.allows_environment_auto_login);
-    // Without it, a stored session is kept; NIGHTLY's memory-only store starts empty.
-    assert_eq!(
-        launch_login(&sign_in(false, true, false, false), Some(&found)).session,
-        Some(seed(false))
-    );
-    assert_eq!(
-        launch_login(&sign_in(false, true, false, true), Some(&found)).session,
-        Some(seed(false))
-    );
-    let wire = serde_json::to_value(&replacing).expect("json");
-    assert_eq!(
-        wire["session"],
-        serde_json::json!({"accessToken": "a1", "refreshToken": "r1", "replacesStored": true})
-    );
+    let seed = LaunchSession::from(Session::new(Some("a1"), "r1"));
+    // Signed NEXT DEV with or without CMUX_DEV_AUTH_REPLACE_SESSION=1, and NIGHTLY's memory-only store.
+    for flags in [(true, false), (false, false), (false, true)] {
+        let login = launch_login(&sign_in(false, true, flags.0, flags.1), Some(&found));
+        assert_eq!(login.session, Some(seed.clone()));
+        assert_eq!(login.credentials, None);
+        // The store adopts it itself: no coordinator clear, and no auto-login from raw launch keys.
+        assert!(!login.replace_session && !login.allows_environment_auto_login);
+    }
+    let wire = serde_json::to_value(launch_login(&sign_in(false, true, true, false), Some(&found)))
+        .expect("json");
+    assert_eq!(wire["session"], serde_json::json!({"accessToken": "a1", "refreshToken": "r1"}));
 }
 
 #[test]

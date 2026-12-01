@@ -106,9 +106,9 @@ public final class CloudAuth {
     /// What the launch's sign-in does (Rust's `LaunchLogin`).
     struct LaunchLogin: Decodable {
         struct Credentials: Decodable { var email: String, password: String }
-        /// The explicit file's session when it has no password (Rust's `LaunchSession`), seeded into the launch's
-        /// own token store (``LaunchSessionTokenStore``); never logged.
-        struct Session: Decodable, Sendable { var accessToken: String?, refreshToken: String, replacesStored: Bool }
+        /// The explicit file's session when it has no password (Rust's `LaunchSession`), adopted into the launch's
+        /// own token store when it is empty (``launchSessionStore(_:session:)``); never logged.
+        struct Session: Decodable, Sendable { var accessToken: String?, refreshToken: String }
         var credentials: Credentials?
         var session: Session?
         var replaceSession: Bool
@@ -300,12 +300,14 @@ public final class CloudAuth {
         )
     }
 
-    /// `store`, seeded with the explicit file's session first when the launch carries one (Rust's `LaunchSession`):
-    /// the coordinator then restores it like a stored session, with no password sign-in.
+    /// `store`, adopting the explicit file's session when it holds none (Rust's `LaunchSession` decides): the
+    /// coordinator then restores it like a stored session, with no password sign-in. It is this app's own, so a
+    /// sign-out revokes it.
     nonisolated static func launchSessionStore(_ store: any StackAuthTokenStoreProtocol,
-                                   session: LaunchLogin.Session?) -> any StackAuthTokenStoreProtocol {
-        guard let session else { return store }
-        return LaunchSessionTokenStore(base: store, session: session)
+                                               session: LaunchLogin.Session?) -> any StackAuthTokenStoreProtocol {
+        guard let pair = session.flatMap({ ImportedTokenPair(accessToken: $0.accessToken, refreshToken: $0.refreshToken) })
+        else { return store }
+        return ImportingTokenStore(primary: store, sources: [{ pair }], sharesSessions: false)
     }
 
     /// This build's own Keychain store with its file fallback; an empty legacy default adopts, once, a session
