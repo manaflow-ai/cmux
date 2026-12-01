@@ -1,3 +1,4 @@
+import { lastHarnessOf } from "./lastPick";
 import { type SessionAuth } from "./sessionAuth";
 import type { HarnessUpdates } from "./harnessUpdateList";
 import { useEffect, useRef, useState } from "react";
@@ -303,20 +304,68 @@ function geminiUnderCodex(tabs: QuickTab[]): QuickTab[] {
 }
 
 /// The route a family's tab opens on: the chat's own when it runs this family and can start, else
-/// the first that lists models and can start (Antigravity in the Gemini tab while Gemini CLI fails
-/// its probe, not signed in), else the chat's own, else the first.
+/// the one picked last in it that lists models and can start (lastPick.ts, preferring working
+/// Antigravity over legacy Gemini CLI in the Gemini/Antigravity tab even before Gemini CLI's probe
+/// fails), else the first preferred route that lists models, else the first route that lists models,
+/// else the route the tab is named for while the chat's own is missing here (Antigravity in the
+/// Antigravity tab when neither it nor Gemini CLI is installed), else the chat's own, else the first.
 export function leadRoute(tab: QuickTab, running: string | undefined): QuickFamily {
   const listsModels = (route: QuickFamily) =>
     !route.launch &&
     !route.note &&
     !route.unavailable &&
     [...route.models, ...route.more].some((model) => !model.disabled);
+  // A tab that lists nothing says "<tab name> not installed" over its shown route's Install…, so that
+  // route is the one the tab names: the Antigravity tab installed Gemini CLI, its first route (Leo
+  // 2026-11-30: "it says gemini cli instead of antigravity cli").
+  const runningRoute = tab.routes.find((route) => route.id === running);
+  const named =
+    !runningRoute || runningRoute.notInstalled
+      ? tab.routes.find((route) => !route.launch && route.name === tab.name)
+      : undefined;
+  // In the Gemini/Antigravity tab, Antigravity is the preferred route over legacy Gemini CLI
+  // (`gemini`). Even before Gemini CLI's background probe finishes failing (while its bundled
+  // catalog models are still listed), a working Antigravity route takes precedence unless the
+  // current chat is already running on Gemini CLI.
+  const hasWorkingAntigravity =
+    tab.key === GEMINI_TAB &&
+    tab.routes.some((route) => route.id !== "gemini" && listsModels(route));
+  const preferredRoutes = hasWorkingAntigravity
+    ? tab.routes.filter((route) => route.id !== "gemini")
+    : tab.routes;
+  // Coming back to a family opens on the route last picked in it (after a turn on OpenCode, the
+  // Claude Code route the person ran before, not the tab's first), while that route still lists models.
+  const recent = lastHarnessOf(preferredRoutes.filter(listsModels).map((route) => route.id));
   return (
-    tab.routes.find((route) => route.id === running && !route.unavailable) ??
+    tab.routes.find((route) => route.id === running && !route.unavailable && !route.notInstalled) ??
+    (recent !== undefined ? preferredRoutes.find((route) => route.id === recent) : undefined) ??
+    preferredRoutes.find(listsModels) ??
     tab.routes.find(listsModels) ??
-    tab.routes.find((route) => route.id === running) ??
+    named ??
+    runningRoute ??
     tab.routes.find((route) => !route.launch && !route.note) ??
     tab.routes[0]!
+  );
+}
+
+/// Sibling routes of `tab` that can be switched to beside `ownerId`: excludes uninstalled,
+/// unavailable, and signed-out sibling routes, and legacy Gemini CLI (`gemini`) when Antigravity
+/// is available in the same tab.
+export function otherTabRoutes(tab: QuickTab | undefined, ownerId: string | undefined): QuickFamily[] {
+  if (!tab || tab.routes.length <= 1) return [];
+  const hasWorkingAntigravity =
+    tab.key === GEMINI_TAB &&
+    tab.routes.some(
+      (route) => route.id !== "gemini" && !route.unavailable && !route.notInstalled && !route.setUp && !route.logIn,
+    );
+  return tab.routes.filter(
+    (route) =>
+      route.id !== ownerId &&
+      !route.notInstalled &&
+      !route.setUp &&
+      !route.unavailable &&
+      !route.logIn &&
+      !(hasWorkingAntigravity && route.id === "gemini"),
   );
 }
 

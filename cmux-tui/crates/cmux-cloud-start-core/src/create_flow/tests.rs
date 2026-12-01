@@ -486,3 +486,28 @@ fn a_restart_goes_back_to_its_phase() {
     assert_eq!(restart_phase(false), "requesting");
     assert_eq!(restart_phase(true), "created");
 }
+
+#[test]
+fn an_unknown_place_falls_back_to_create_and_nothing_else_does() {
+    // The local supervisor (old bundled catalog), the Cloud app server, and cmux-api each word it their way.
+    for (code, message) in [
+        ("apps.op.unknown", "cmux/cloud has no op cloud.machine.place"),
+        ("cmux.cloud.unknown_op", "cloud.machine.place is not a Cloud op"),
+        ("cmux.cloud.invalid", "unknown mutation cloud.machine.place"),
+        ("validation.invalid", "unknown mutation cloud.machine.place"),
+    ] {
+        assert_eq!(fallback_op(PLACE_OP, code, message), Some(CREATE_OP), "{code}: {message}");
+    }
+    // A real refusal of place (its params, the plan) is the answer: no second create.
+    assert_eq!(
+        fallback_op(PLACE_OP, "validation.invalid", "invalid cloud.machine.place params"),
+        None
+    );
+    assert_eq!(fallback_op(PLACE_OP, "cmux.cloud.plan_required", "needs a plan"), None);
+    // Only place falls back.
+    assert_eq!(
+        fallback_op(CREATE_OP, "apps.op.unknown", "cmux/cloud has no op cloud.machine.create"),
+        None
+    );
+    assert_eq!(fallback_op(BOOT_OP, "apps.op.unknown", "x"), None);
+}

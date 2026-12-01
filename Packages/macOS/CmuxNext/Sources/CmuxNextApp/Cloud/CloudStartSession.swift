@@ -232,7 +232,7 @@ struct CloudStartSession {
                 steps.done("connect")
                 try still(name)
             },
-            prepare: { [services] _ in async let carry: Void = { _ = await services.cloud.machineAPI.carryGitHubLogin(id, if: CloudNewWorkspaceSetting.useMyGitHubLogin(services.settings)) }(); let ready = await services.cloud.restartWithApprovalsIfIdle(session, made ? .daemonSaidSafe : .checkStatus, proceed: { account == services.cloud.account }); await carry; return ready } // read once: the early answer stands; GitHub login carries beside approvals
+            prepare: { [services] _ in async let carry: Void = { _ = await services.cloud.machineAPI.carryGitHubLogin(id, if: CloudNewWorkspaceSetting.useMyGitHubLogin(services.settings), policyOff: CloudNewWorkspaceSetting.useMyGitHubLoginPolicyOff(services.settings)) }(); let ready = await services.cloud.restartWithApprovalsIfIdle(session, made ? .daemonSaidSafe : .checkStatus, proceed: { account == services.cloud.account }); await carry; return ready } // read once: the early answer stands; GitHub login carries beside approvals
         ) { () async throws -> ((chat: String, trusted: Bool)?, OpenedChat?, CloudSetup.Choice, String?) in
             let (choice, refusal) = await request.launchReadiness(setup: setup, machine: id, ahead: ahead)
             if choice == .localOnly { throw ActionFailure(message: AgentPaneCloudStart.localOnlyMessage) }
@@ -280,7 +280,7 @@ struct CloudStartSession {
                     ? credentials.launchCredentialOrMachineRoute(for: choice, harness: agent, model: model)
                     : credentials.launchCredential(chat: opened.key, machine: id, harness: agent, model: model))
                 guard account == services.cloud.account else { throw CancellationError() }
-                return credential.map { .init(env: $0.env, endpoint: $0.endpoint, harness: $0.harness, model: $0.model ?? model) }
+                return credential.map { .init(env: $0.env, endpoint: $0.endpoint, harness: $0.harness, model: $0.model ?? model, connection: credentials.credentialBinding($0) ?? $0.connectionID) }
             }) { logger.info("cloud start-session prewarm: \($0, privacy: .public)") }
             // The start reads the tab as the machine's tree lists it (`tabKey` is the store's id); a slow link lists it late, so 60 s, not 10 (a working start failed "not connected").
             let listed = await CloudWait.holds(within: .seconds(60)) { [services] in services.locateTab(tabKey, onMachine: id) != nil }
@@ -329,8 +329,8 @@ struct CloudStartSession {
     /// It runs beside the keyed restart of the machine's acpmux (``started(on:made:_:_:_:account:byPerson:revealing:steps:gateway:)``): it touches cmux-tui alone.
     private func openChat(on session: CloudMachineSession, _ request: Request, account: [String?], byPerson: Bool, cwd: String?, chatKey: String) async throws -> OpenedChat {
         let name = session.machine.title, id = session.machineID, agent = request.agent, daemon = session.daemon
-        do {
-            let made = try await CloudWait.relinkedOnce(epoch: { session.daemon.store.connectionEpoch }, held: session.linkHeld, relink: { guard (try? await connected(session, request, account: account, byPerson: byPerson)) != nil else { return false }; return await CloudMachineWorkspace.live(session.daemon.store, within: Self.connectWait) }) { [services] in
+        do { // dropped: opt-in (CloudWait.startOpenDropped), the keyed acpmux restart beside this open ending its request first
+            let made = try await CloudWait.relinkedOnce(epoch: { session.daemon.store.connectionEpoch }, held: session.linkHeld, dropped: CloudWait.startOpenDropped(), relink: { guard (try? await connected(session, request, account: account, byPerson: byPerson)) != nil else { return false }; return await CloudMachineWorkspace.live(session.daemon.store, within: Self.connectWait) }) { [services] in
                 try Self.check(account, now: services.cloud.account, request.asked(machine: name)); let open = { (workspace: WorkspaceHandle) in try await services.agentTabs.openFirstPage(workspace: workspace, cwd: cwd, on: daemon, source: AgentPaneSeedSource(AgentPaneSeed(cwd: cwd)), mutationID: chatKey) }
                 return try await CloudMachineWorkspace.chatTab(tabKey: chatKey, in: daemon.store, notConnected: ActionFailure(message: CloudStartSessionStrings.notConnected(name, id: id, agent: agent)), anchor: { await CloudHandlers.mirroredAnchor(id: $0, on: session) }, open: open) { key in
                     _ = try await services.machines.local.connection?.pinWorkspaceBeforeCreate(session: daemon.store.registryID, key: key, to: services.machines.local.store.profile(services.windows.active?.state.profileID ?? .defaultProfile)?.id) // listed in the active window's profile

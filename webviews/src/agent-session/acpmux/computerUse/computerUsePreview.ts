@@ -5,21 +5,22 @@
 // `close`: hide). A module store, so a push arriving before the chat mounts is kept.
 //
 // The card never covers the chat: while shown, the column's end moves in by
-// `COMPUTER_USE_PREVIEW_RESERVE` (`--cv-inset-end`). A pane too narrow for that shows no card. With
+// `computerUsePreviewReserve` (`--cv-inset-end`). Its size follows the pane: small is a share of the
+// pane's width (`computerUsePreviewWidth`), enlarged a larger share of its width and height. A pane too narrow for that shows no card. With
 // Session Info open, the card sits under its card (session-info/underSessionInfo.ts). Floating, the
 // column keeps its room, so Session Info never reflows the chat; Settings Push always's column keeps
 // the chat clear of both.
 //
-// The person can drag, enlarge, fill the pane, hide it and restore it from a chip (Leo, 2026-11-22,
-// asked where the preview of the running situation was, and for "the ability to drag it around and"
-// hide it). Place and visibility belong to the daemon (cmux-tui remote_host/computer_use_preview_place.rs):
+// The person can drag, enlarge, fill the pane and dismiss it (Leo, 2026-11-22, asked where the preview
+// of the running situation was, and for "the ability to drag it around and" hide it). Dismissed, it is
+// gone for the session with nothing left in its place (no Show Preview chip, 2026-12-01). Place and visibility belong to the daemon (cmux-tui remote_host/computer_use_preview_place.rs):
 // each push carries `place {x, y, size}` and `hidden`; the page sends `chat.computerUsePreview
-// {action: "place", x?, y?, size?}` (`close` hides, `show` restores). Until the host agrees the page
+// {action: "place", x?, y?, size?}` (`close` hides). Until the host agrees the page
 // shows the move at once (`moveComputerUsePreview`); a host sending no place keeps the page's.
 //
-// Moving, full size and the chip are behind Settings > Advanced > Labs > Show Preview Features
-// (`labs.previewFeatures`, off by default; `setComputerUsePreviewControls`). Off, the card stays top
-// right: a click enlarges it, close hides it for the session, and a daemon place or hidden is ignored.
+// Moving and full size are on by default (`setComputerUsePreviewControls`); when
+// explicitly turned off (tests/gallery), the card stays top right: a click enlarges it, close hides
+// it for the session, and a daemon place is ignored.
 //
 // The agent's cursor and the person's pointer arrive as telepointers: window fractions with a visible
 // flag and age, metadata beside the frame, never drawn into it. Ported from Petal's telepointers
@@ -27,8 +28,22 @@
 import { useSyncExternalStore } from "react";
 import { usePaneView, viewStore } from "../paneViewStore";
 
-/// The card's room at the chat's right: 180px wide, 12px from the pane edge, 12px gap (computerUsePreview.css).
-export const COMPUTER_USE_PREVIEW_RESERVE = 204;
+/// The small card's width: a share of the pane's width, kept between a floor and a ceiling
+/// (computerUsePreview.css --cu-preview-small: clamp(180px, 28vw, 320px)).
+export const COMPUTER_USE_PREVIEW_WIDTH = { min: 180, share: 0.28, max: 320 } as const;
+/// The room the card keeps beyond its width: 12px from the pane edge and a 12px gap to the column.
+const COMPUTER_USE_PREVIEW_MARGINS = 24;
+
+/// The small card's width in a pane `paneWidth` px wide.
+export function computerUsePreviewWidth(paneWidth: number): number {
+  const { min, share, max } = COMPUTER_USE_PREVIEW_WIDTH;
+  return Math.round(Math.min(max, Math.max(min, paneWidth * share)));
+}
+
+/// The card's room at the chat's right in a pane `paneWidth` px wide: its width and margins.
+export function computerUsePreviewReserve(paneWidth: number): number {
+  return Math.round(computerUsePreviewWidth(paneWidth) + COMPUTER_USE_PREVIEW_MARGINS);
+}
 /// The narrowest pane that shows the card; narrower leaves too narrow a column.
 export const COMPUTER_USE_PREVIEW_MIN_PANE = 600;
 
@@ -49,7 +64,7 @@ export type ComputerUsePreview = {
   telepointers?: ComputerUsePreviewTelepointers;
   /// The card's place and size (the daemon's, or the person's not-yet-echoed move); absent if the host keeps none.
   place?: ComputerUsePreviewPlace;
-  /// The person hid it: the pane shows the "Show Preview" chip.
+  /// The person dismissed it: the pane draws nothing for this session.
   hidden?: boolean;
 };
 
@@ -134,8 +149,8 @@ const sameTelepointers = (a?: ComputerUsePreviewTelepointers, b?: ComputerUsePre
 
 // One card per pane view (paneViewStore.ts); the page is the null view.
 const cards = viewStore<ComputerUsePreview | null>(null);
-/// Moving, full size and chip (Labs > Show Preview Features); off, top right only.
-let controls = false;
+/// Moving and full size; on by default so the person can drag the preview anywhere in the pane.
+let controls = true;
 /// The session closed in a view: hidden at once, before the host's push.
 const closedBy = viewStore<string | undefined>(undefined);
 /// The person's moves the host has not echoed, by view and session: drawn in that view until its push agrees.
@@ -172,22 +187,16 @@ function withMove(
   closedHere: boolean,
   movable: boolean,
 ): ComputerUsePreview | null {
+  // Dismissed here or by the host: gone, nothing left in its place.
+  if (closedHere || card.hidden === true || move?.hidden === true) return null;
   if (!movable) {
-    // Top right card: closed or hidden is gone; only size follows the person.
-    if (closedHere || card.hidden === true || move?.hidden === true) return null;
+    // Top right card: only size follows the person.
     const size = move?.size ?? card.place?.size;
     return { ...card, place: { ...DEFAULT_COMPUTER_USE_PREVIEW_PLACE, size: size === "large" ? "large" : "small" } };
   }
-  // Closed here and the host keeps no hidden card (older host): gone.
-  if (closedHere && card.hidden !== true && move?.hidden !== true) return null;
   if (!move) return card;
-  const { hidden, ...place } = move;
-  const merged: ComputerUsePreview = {
-    ...card,
-    place: { ...(card.place ?? DEFAULT_COMPUTER_USE_PREVIEW_PLACE), ...place },
-  };
-  if (hidden !== undefined) merged.hidden = hidden;
-  return merged;
+  const { hidden: _hidden, ...place } = move;
+  return { ...card, place: { ...(card.place ?? DEFAULT_COMPUTER_USE_PREVIEW_PLACE), ...place } };
 }
 
 /// Whether the host's card already matches the person's move.
@@ -268,12 +277,6 @@ export function closeComputerUsePreview(session: string, view: string | null = n
   moveComputerUsePreview(session, { hidden: true }, view);
 }
 
-/// Restores `session`'s hidden card (the chip).
-export function showComputerUsePreview(session: string, view: string | null = null): void {
-  if (closedBy.get(view) === session) closedBy.set(undefined, view);
-  moveComputerUsePreview(session, { hidden: false }, view);
-}
-
 /// The person moved, resized, hid or showed `session`'s card: drawn at once until the host agrees.
 export function moveComputerUsePreview(
   session: string,
@@ -324,7 +327,19 @@ export function useComputerUsePreviewRoom(): boolean {
   return useSyncExternalStore(subscribeRoom, hasRoom, hasRoom);
 }
 
-/// Turns moving, full size and chip on or off (Labs > Show Preview Features, paneSnapshot.ts applyPreview).
+const subscribeWidth = (listener: () => void) => {
+  if (typeof window === "undefined") return () => undefined;
+  window.addEventListener("resize", listener);
+  return () => window.removeEventListener("resize", listener);
+};
+const paneReserve = () => computerUsePreviewReserve(typeof window === "undefined" ? 0 : window.innerWidth);
+
+/// The card's room at the column's end for this pane (one chat a page: the window is the pane, as the CSS's vw).
+export function useComputerUsePreviewReserve(): number {
+  return useSyncExternalStore(subscribeWidth, paneReserve, paneReserve);
+}
+
+/// Turns moving and full size on or off (Labs > Show Preview Features, paneSnapshot.ts applyPreview).
 export function setComputerUsePreviewControls(on: boolean): void {
   if (controls === on) return;
   controls = on;
@@ -342,7 +357,7 @@ export function useComputerUsePreview(): ComputerUsePreview | null {
   return shownBy.use();
 }
 
-/// Whether the card can move, go full size and hide to a chip (Labs > Show Preview Features).
+/// Whether the card can move and go full size (Labs > Show Preview Features).
 export function useComputerUsePreviewControls(): boolean {
   return useSyncExternalStore(subscribe, computerUsePreviewControls, computerUsePreviewControls);
 }

@@ -46,7 +46,7 @@
 // where it stops, its end too. It stays open for its chat until closed (not across reloads);
 // prompts sent now always show.
 import { RESUME_NOTE_DELAY_MS, useAfterDelay } from "./afterDelay";
-import React, { useEffect, useLayoutEffect, useRef, useState, useCallback } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "./icons/Icon";
 import { QueuedImages } from "./QueuedImages";
 import type { QueuedVideo } from "./queuedImagesModel";
@@ -62,7 +62,8 @@ import { lacksImageBytes, ownQueue, queuedAttachments } from "./conversation/que
 import { setQueueing, useQueueing } from "./queueing";
 import { AuthorChip } from "./multiplayer/Faces";
 import { pickedSkillsOf, withSkillDollars, withoutSkillDollars, type SlashCommand } from "./slashCommands";
-import { useSkillWords } from "./conversation/skillWords";
+import { type SkillWords, useSkillWords } from "./conversation/skillWords";
+import { answerPreview } from "./conversation/nextStepAsk";
 import { withSkillWords } from "./conversation/withSkillWords";
 import { claimedReply } from "./conversation/waitingAskStore";
 import { type QueuedEntry, shownText, heldReason, uniqueById } from "./composerQueueModel";
@@ -185,6 +186,24 @@ function titleWhenTruncated(event: React.PointerEvent<HTMLElement>, prompt: stri
   else button.removeAttribute("title");
 }
 
+/// A queued prompt's words in its row. A skill's `/name`, and the command it starts with, draw as in
+/// the prompt's bubble (SkillWord.tsx). An answer to an ask (a card clicked while the turn runs,
+/// nextStepAsk.ts `answerPrompt`) reads as the answer, the question it answers muted after it,
+/// never its raw `> ` quote (Leo, 2026-11-19: "odd looking").
+function QueuedPromptWords({ prompt, skills }: { prompt: string; skills: SkillWords }) {
+  const answered = answerPreview(prompt);
+  const words = (text: string) =>
+    withSkillWords(withoutSkillDollars(text, skills), skills.words, undefined, skills.leading);
+  // A quote the card's claims know reads as its answer alone (`claimedReply`), as before the row's preview.
+  if (!answered) return <>{words(claimedReply(prompt) ?? prompt)}</>;
+  return (
+    <>
+      {words(answered.answer)}
+      <span className="acpmux-queued-quote">{answered.question}</span>
+    </>
+  );
+}
+
 /** The width `el`'s content lays out at, whatever its box cuts. */
 function contentWidth(el: Element): number {
   const range = document.createRange();
@@ -233,7 +252,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   paused?: boolean;
   /// That turn's error (queuePause.ts), named by the paused note.
   pauseReason?: string;
-  /// The composer status dot says the pause with reason and Resume (ComposerStatusDot.tsx `dotSaysQueuePaused`; RFD 0128): the paused note stays out, prompts stay listed.
+  /// Another surface already says the pause with reason and Resume: the paused note stays out, prompts stay listed. The composer passes none since its status dot was removed (Leo, 2026-11-30).
   pauseSaid?: boolean;
   /// The account's rate limit holds every turn until this time (Unix ms, `rateLimitedUntil`): what
   /// was sent meanwhile waits here, and the note says until when instead of leaving it unsaid.
@@ -1094,14 +1113,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
                 )}
               </>
             ) : (
-              // A skill's `/name` and its command draw as in the prompt's bubble (SkillWord.tsx). A card's
-              // answer reads as the answer, not its quote of the ask (`claimedReply`).
-              withSkillWords(
-                withoutSkillDollars(claimedReply(entry.prompt) ?? entry.prompt, skills),
-                skills.words,
-                undefined,
-                skills.leading,
-              )
+              <QueuedPromptWords prompt={entry.prompt} skills={skills} />
             )}
           </span>
         </button>

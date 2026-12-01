@@ -267,6 +267,9 @@ pub(crate) struct PromptId {
     /// `--within`: the sender's own delivery deadline in ms (`_meta.acpmux.within`,
     /// `prompt_class::due_at`), which can only tighten the class's.
     pub within: Option<u64>,
+    /// `--fanout-ok`: one text to many sessions on other machines on purpose
+    /// (`_meta.acpmux.fanoutOk`, `server/script_fanout.rs`).
+    pub fanout_ok: bool,
 }
 
 impl PromptId {
@@ -291,6 +294,7 @@ impl PromptId {
                 wake_or_fail: false,
                 gather: false,
                 within: None,
+                fanout_ok: false,
             },
             None => Self {
                 id: uuid::Uuid::now_v7().to_string(),
@@ -311,6 +315,7 @@ impl PromptId {
                 wake_or_fail: false,
                 gather: false,
                 within: None,
+                fanout_ok: false,
             },
         }
     }
@@ -372,6 +377,9 @@ impl PromptId {
         }
         if self.gather {
             mux.set(crate::hub::cold_wake::GATHER_META, json!(true));
+        }
+        if self.fanout_ok {
+            mux.set(crate::server::script_fanout::FANOUT_OK_META, json!(true));
         }
         if let Some(within) = self.within {
             mux.set(crate::prompt_class::WITHIN_META, json!(within));
@@ -1288,6 +1296,14 @@ async fn collect_once(
         }
         Err(e) => return Err(agent_error(&e, id, produced).into()),
     };
+    // A chat only the mesh hub reaches ran the prompt on its own machine: wait for that turn
+    // there and read its reply (`hub_reply.rs`), never `no_turn`.
+    if !prompt.resend
+        && steered.turn().is_none()
+        && let Some(sent) = crate::cli::hub_reply::mesh_prompt(&result)
+    {
+        return crate::cli::hub_reply::wait(&client, id, &result, &sent, deadline).await;
+    }
     let mut reply = t
         .items
         .iter()

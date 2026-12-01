@@ -147,6 +147,17 @@ CREATE UNIQUE INDEX cookies_unique_index ON cookies(host_key, top_frame_site_key
 """
 
 
+def _readable(fds, timeout=None):
+    """The FDS (fds or objects with fileno()) ready to read within TIMEOUT seconds (None: no limit), as
+    select.select's first list. Through poll(): select.select() refuses an fd at or above FD_SETSIZE (1024)."""
+    import select
+    poller = select.poll()
+    for f in fds:
+        poller.register(f, select.POLLIN)
+    got = {fd for fd, _ in poller.poll(None if timeout is None else min(max(0.0, timeout) * 1000, 2**31 - 1))}
+    return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
+
+
 class CannotRun(Exception):
     pass
 
@@ -380,6 +391,23 @@ UPDATER_OFF_VARIABLE = "CMUX_DISABLE_AUTO_UPDATE"
 LAUNCH_SHELL_VARIABLE = "CMUX_NEXT_LAUNCH_SHELL"
 
 
+# A bench arm's own app variables (scripts/measure/beachball-long-chat.sh arm-env=): CMUX_FRESH_HOME_ARM_ENV="K=V+K=V"
+# names them, and only the names here may reach the app; every other runner variable stays out, as below.
+ARM_ENV_VARIABLE = "CMUX_FRESH_HOME_ARM_ENV"
+ARM_ENV_ALLOWED = frozenset({"CMUX_NEXT_LARGE_CHAT_RENDERERS"})
+
+
+def arm_env(text: str | None) -> dict[str, str]:
+    """TEXT's K=V+K=V pairs; ValueError for a name outside ARM_ENV_ALLOWED or an item with no '='."""
+    pairs: dict[str, str] = {}
+    for item in filter(None, (text or "").split("+")):
+        name, sep, value = item.partition("=")
+        if not sep or name not in ARM_ENV_ALLOWED:
+            raise ValueError(f"arm env {item!r}: only {sorted(ARM_ENV_ALLOWED)} may reach the app, as NAME=VALUE")
+        pairs[name] = value
+    return pairs
+
+
 def fresh_env(root: Path, socket_path: Path, marks_fd: int, updater: bool = False,
               launch_shell: bool = False) -> dict[str, str]:
     """No runner variable reaches the app (no token, no key, no CMUX_* routing): only these. The app's updater is
@@ -408,6 +436,7 @@ def fresh_env(root: Path, socket_path: Path, marks_fd: int, updater: bool = Fals
         env[UPDATER_OFF_VARIABLE] = "1"
     if launch_shell:
         env[LAUNCH_SHELL_VARIABLE] = "1"
+    env.update(arm_env(os.environ.get(ARM_ENV_VARIABLE)))
     return env
 
 
@@ -1179,7 +1208,7 @@ def wait_for_marks(marks_fd: int | None, seconds: float) -> None:
         time.sleep(seconds)  # sleep-ok: the caller's poll tick when there is no mark pipe to wait on
         return
     try:
-        select.select([marks_fd], [], [], seconds)
+        (_readable([marks_fd], seconds), [], [])
     except (OSError, ValueError):
         time.sleep(seconds)  # sleep-ok: the caller's poll tick when the pipe cannot be selected
 
