@@ -1027,14 +1027,14 @@ impl KeptCircuits {
 #[path = "hub_carrier_resume.rs"]
 mod resume;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "hub_carrier_mux_live_tests.rs"]
 mod live;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "hub_carrier_idle_keepalive_tests.rs"]
 mod idle_keepalive_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "hub_carrier_far_pausing_tests.rs"]
 mod far_pausing_tests;

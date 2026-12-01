@@ -56,6 +56,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -468,7 +469,10 @@ def run_cmux(opts, url: str, work: str) -> dict:
     shutil.rmtree(home, ignore_errors=True)
     acp_home = os.path.join(home, "acpmux-home")
     os.makedirs(acp_home)
-    sock = os.path.join(home, "acp.sock")
+    # A macOS socket path holds 103 bytes (sun_path); a fleet step's work folder alone can be longer,
+    # and the daemon cannot bind there. The socket goes in a short private folder instead.
+    sock_dir = tempfile.mkdtemp(prefix="cd-", dir="/tmp")
+    sock = os.path.join(sock_dir, "acp.sock")
     config = os.path.join(home, "cmux.json")
     with open(config, "w") as handle:
         json.dump({"updates": {"checkAutomatically": False, "downloadAutomatically": False}}, handle)
@@ -499,7 +503,8 @@ def run_cmux(opts, url: str, work: str) -> dict:
         deadline = time.monotonic() + 120
         while not os.path.exists(sock):
             if app.poll() is not None or time.monotonic() > deadline:
-                raise RuntimeError(f"cmux: no daemon socket at {sock} within 120 s (app exit {app.poll()})")
+                raise RuntimeError(f"cmux: no daemon socket at {sock} within 120 s (app exit {app.poll()}); "
+                                   f"{app_log_tail(os.path.join(home, 'app.log'))}")
             time.sleep(0.2)  # bench: waiting for the app's daemon
         time.sleep(5)  # bench: the app's first screen settles
         rpc = Rpc(sock)
@@ -546,7 +551,18 @@ def run_cmux(opts, url: str, work: str) -> dict:
     finally:
         stop.set()
         end_tree(members(), app)
+        shutil.rmtree(sock_dir, ignore_errors=True)
     return out
+
+
+def app_log_tail(path: str, lines: int = 8) -> str:
+    """The app log's last lines, for a failure that names what the app did instead."""
+    try:
+        with open(path, "rb") as handle:
+            tail = handle.read()[-4000:].decode("utf-8", "replace").splitlines()[-lines:]
+    except OSError as error:
+        return f"no app log ({error})"
+    return "app log tail: " + " | ".join(line.strip() for line in tail if line.strip()) if tail else "app log empty"
 
 
 PROFILE_KINDS = ("renderer", "main", "acpmux", "cmux-tui", "gpu")

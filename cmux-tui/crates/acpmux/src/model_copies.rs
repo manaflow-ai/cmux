@@ -268,6 +268,6 @@ fn scale(input: impl std::io::Read, max_edge: u32, mark: bool) -> Option<(Vec<u8
     Some((bytes, out_w, out_h))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "model_copies_tests.rs"]
 mod tests;

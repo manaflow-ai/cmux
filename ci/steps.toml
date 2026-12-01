@@ -50,7 +50,7 @@ fi
 bash scripts/ci/venv-with-packages.sh "$CI_TOOLS" PyYAML==6.0.3
 '''
 # The iOS job's toolchain: the Xcode pr-pipeline.yml's "Select Xcode" step chose, its Swift, and
-# the iOS simulator runtimes the runner has (the steps pick an iOS 26 iPhone from them).
+# the iOS simulator runtimes the runner has (scripts/ci/ios_sim_udid.py picks an iPhone: the pinned runtime, else the newest).
 ios = '''
 echo "DEVELOPER_DIR=${DEVELOPER_DIR:-unset}"
 xcrun swift --version
@@ -245,6 +245,20 @@ inputs = [
   "tests/test_cmux_next_static_capability_runtime_only.py",
 ]
 run = "python3 tests/test_cmux_next_static_capability_runtime_only.py"
+
+[step.fixture-daemon-capabilities]
+job = "linux"
+timeout = 120
+title = "Test stand-in daemons advertise what their commands need"
+about = "every stand-in daemon in the cmux-next Swift tests advertises the capability each generated request it answers requires, so the app does not refuse to send it (LayoutSizeCommandsTests, #69977)"
+inputs = [
+  "Packages/macOS/CmuxNext/Tests/**",
+  "cmux-tui/bindings/codegen/swift_app/bindings.json",
+  "cmux-tui/spec/sdk-schema.json",
+  "scripts/cmux-next/check-fixture-daemon-capabilities.py",
+  "tests/test_cmux_next_fixture_daemon_capabilities.py",
+]
+run = "python3 tests/test_cmux_next_fixture_daemon_capabilities.py"
 
 [step.update-replay-diagnostics]
 job = "linux"
@@ -2128,6 +2142,7 @@ if want tt-deferred-terminate; then python3 tests/test_cmux_next_deferred_termin
 if want tt-check-paths; then python3 tests/test_check_paths.py || status=1; fi
 if want tt-toast-targets; then python3 tests/test_check_toast_targets.py || status=1; fi
 if want tt-crash-class-fast-gate; then python3 tests/test_crash_class_fast_gate.py || status=1; fi
+if want tt-crash-gate-no-socket; then python3 tests/test_crash_gate_no_socket.py || status=1; fi
 if want tt-localization-catalog; then python3 tests/test_localization_catalog.py || status=1; fi
 if want tt-next-line; then python3 tests/test_next_line.py || status=1; fi
 if want tt-tap-test-health; then python3 tests/test_tap_test_health.py || status=1; fi
@@ -3273,6 +3288,46 @@ run = '''
 base="$(git rev-parse HEAD^1)"
 git cat-file -e "$base^{commit}"
 python3 -I scripts/ci/fast_gate_webviews_checks.py --base "$base" --skip typecheck
+'''
+
+# n/n-1 between acpmux and cmux (Leo: "of course acpmux/cmux protocols need to be able to work in lockstep with these
+# and improve ever further"): a live swap restarts one daemon beside the other's older build. The NEXT nightly's
+# shipped acpmux against this tree's cmux, this tree's acpmux against the nightly's cmux, one real prompt through each
+# pair; the pass/total report is the number rust-live.py's skew_verdict reads before a swap of one daemon.
+[step.acpmux-skew-matrix]
+job = "linux"
+# Its cargo build takes every core; 40 minutes is a cold debug build of both binaries and the two pairs.
+alone = true
+timeout = 2400
+title = "acpmux and cmux n/n-1"
+about = "the shipped NEXT nightly's acpmux answers this tree's cmux, and this tree's acpmux answers the nightly's cmux, one prompt each"
+needs = ["rust", "zig"]
+inputs = [
+  "cmux-tui/**",
+  "ghostty-next",
+  "scripts/cmux-next/acpmux-skew-matrix.py",
+  "scripts/cmux-next/rust-live.py",
+  "scripts/ci/cmux-tui-test-target.sh",
+  "tests/test_acpmux_skew_matrix.py",
+]
+run = '''
+root="$PWD"
+python3 -I tests/test_acpmux_skew_matrix.py
+cd cmux-tui
+channel="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)"
+rustup toolchain install "$channel" --profile minimal
+export CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120 CARGO_HTTP_MULTIPLEXING=false TMPDIR=/tmp CMUX_GHOSTTY_SRC=""
+export GHOSTTY_ZIG_SOURCE=ghostty-next CARGO_INCREMENTAL=0
+unset CMUX_ZIG ZIG
+# The last feat-cmux-next push's build (read only; a miss builds cold).
+../scripts/ci/cmux-tui-test-target.sh restore
+cargo build --locked -p cmux-tui --bin cmux-tui -p acpmux --bin acpmux
+target_dir="$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
+cd "$root"
+out="${RUNNER_TEMP:-$root/.ci-tmp}/acpmux-skew-matrix.json"
+mkdir -p "$(dirname "$out")"
+python3 -I scripts/cmux-next/acpmux-skew-matrix.py --old shipped \
+  --new-acpmux "$target_dir/debug/acpmux" --new-cmux "$target_dir/debug/cmux-tui" --out "$out"
 '''
 
 # acpmux's hot paths in instructions, not time (Leo: "are we also doing more work on perf while we're here? for the
@@ -4959,10 +5014,15 @@ status=0
 # CmuxMobileRealtimeTests and CmuxMobileTransportTests run on Linux (swift-linux-packages.yml, group ios-kit, which
 # pr-router.yml starts for every change this step's inputs reach in those modules), as cmux-next-ios-kit.yml's macOS
 # swift test already skips them; the simulator run below still runs all six.
-swift test --package-path cmux-next-ios/CmuxMobileKit --skip CmuxMobileInstantPerfTests --skip TerminalSelfRecoveryTests --skip MockTerminalStreamMemoryTests \
+# A test that never finishes (2026-11-30, run 46344262185: four main-actor Chief tests sat open for 40 min, the
+# whole 2700 s, and the log named none of them) fails in 5 min instead: the watchdog names the open tests and
+# samples the test helper's stacks, so the red says which test hung and where.
+python3 scripts/ci/hung_test_watchdog.py --stall-seconds 300 --sample-seconds 5 --label "CmuxMobileKit macOS swift test" -- \
+  swift test --package-path cmux-next-ios/CmuxMobileKit --skip CmuxMobileInstantPerfTests --skip TerminalSelfRecoveryTests --skip MockTerminalStreamMemoryTests \
   --skip CmuxMobileAuthTests --skip CmuxMobileDesignCoreTests --skip CmuxMobileModelTests --skip CmuxMobileNotificationsTests \
   --skip CmuxMobileRealtimeTests --skip CmuxMobileTransportTests || status=1
-swift test --package-path cmux-next-ios/CmuxMobileKit --no-parallel --filter TerminalSelfRecoveryTests --filter MockTerminalStreamMemoryTests || status=1
+python3 scripts/ci/hung_test_watchdog.py --stall-seconds 300 --sample-seconds 5 --label "CmuxMobileKit macOS serial swift test" -- \
+  swift test --package-path cmux-next-ios/CmuxMobileKit --no-parallel --filter TerminalSelfRecoveryTests --filter MockTerminalStreamMemoryTests || status=1
 exit $status
 '''
 
@@ -4973,7 +5033,7 @@ alone = true
 # 60 min, plus up to 20 for the fleet pool's verdict before a Mac fallback (vars.CMUX_IOS_SIM_LINUX=on).
 timeout = 4800
 title = "CmuxMobileKit tests (iOS simulator)"
-about = "takes CmuxMobileLinkFFI.xcframework from the build fleet (whose build checks the checked-in bindings match), then runs the kit's tests on an iOS 26 iPhone simulator; the macOS swift test is ios-kit-macos, in the `ios macos` job beside it"
+about = "takes CmuxMobileLinkFFI.xcframework from the build fleet (whose build checks the checked-in bindings match), then runs the kit's tests on an iPhone simulator (scripts/ci/ios_sim_udid.py); the macOS swift test is ios-kit-macos, in the `ios macos` job beside it"
 # The kit and every local package it links (scripts/ci/ios_app_package_paths.py --check keeps the list exact), and
 # its toolchain. A change to only notes or cmux-next-ios/verify/ evidence builds nothing new (cmux#43251 took a
 # simulator Mac for SECURITY.md and verify/parity-mac.md). A note under a package's Resources/ ships in the bundle,
@@ -5194,7 +5254,7 @@ job = "ios"
 alone = true
 timeout = 2700
 title = "iOS matrix: phone cells (iOS simulator)"
-about = "the matrix's ios cells (ConnectivityMatrixTests, link recovery, pairing retry, cached lists, the terminal projection's resize harness) on an iOS 26 iPhone simulator, then the matrix report for the ios suite"
+about = "the matrix's ios cells (ConnectivityMatrixTests, link recovery, pairing retry, cached lists, the terminal projection's resize harness) on an iPhone simulator (scripts/ci/ios_sim_udid.py), then the matrix report for the ios suite"
 needs = ["rust"]
 inputs = [
   "cmux-next-ios/rust/**",
@@ -5506,6 +5566,7 @@ inputs = [
   "cmux-tui/crates/cmux-mobile-core/**",
   "cmux-tui/crates/cmux-output-paint/**",
   "cmux-tui/crates/cmux-phone-page/**",
+  "cmux-tui/crates/cmux-process/**",
   "cmux-tui/crates/cmux-proxy/**",
   "cmux-tui/crates/cmux-rd-core/**",
   "cmux-tui/crates/cmux-rd-engine/**",
@@ -5515,6 +5576,7 @@ inputs = [
   "cmux-tui/crates/cmux-remote-protocol/**",
   "cmux-tui/crates/cmux-scope/**",
   "cmux-tui/crates/cmux-tab-snapshots/**",
+  "cmux-tui/crates/cmux-tailnet-local/**",
   "cmux-tui/crates/cmux-terminal-projection/**",
   "cmux-tui/crates/cmux-terminal-sizing/**",
   "cmux-tui/crates/cmux-transport/**",

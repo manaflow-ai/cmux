@@ -47,6 +47,6 @@ pub(super) fn drops_end(dir: &Path, id: &str, ok: bool, idle: bool, mark: &Path)
     drops
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "bg_handoff_tests.rs"]
 mod tests;
