@@ -44,8 +44,8 @@ public final class GitHubLoginStates {
     /// Use my GitHub login lists; a machine with no answer yet keeps its row as is.
     public func row(_ row: JSONValue, id: String) -> JSONValue {
         guard let entry = byMachine[id], case .object(var members) = row else { return row }
-        members["github_login"] = ["state": .string(entry.state), "label": .string(entry.label),
-                                   "next_step": entry.nextStep.map(JSONValue.string) ?? .null]
+        members["github_login"] = .object(["state": .string(entry.state), "label": .string(entry.label),
+                                           "next_step": entry.nextStep.map(JSONValue.string) ?? .null])
         return .object(members)
     }
 }
