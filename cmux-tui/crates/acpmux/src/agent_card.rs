@@ -93,17 +93,31 @@ impl MachineFacts {
         }
     }
 
-    /// One line: "This machine now: 4 vCPU, 7.8 GB RAM, 41 GB disk free of 64 GB. Tools: …".
+    /// One line: "This machine now: 4 vCPU, 7.8 GB RAM, 41 GB disk free of 64 GB. Tools: …",
+    /// for `cmux machine info`.
     pub fn line(&self) -> String {
+        self.line_with(true)
+    }
+
+    /// The card's line: [`Self::line`] without disk free. Free space moves between any two
+    /// chats on one machine, and the card sits in Claude's system prompt, which has no cache
+    /// breakpoint before it, so one changed digit there made every first turn a 0-token cache
+    /// read. The size of the disk only changes with the machine.
+    pub fn card_line(&self) -> String {
+        self.line_with(false)
+    }
+
+    fn line_with(&self, free_space: bool) -> String {
         let mut parts = vec![format!("{} vCPU", self.vcpus)];
         if let Some(ram) = self.ram_bytes {
             parts.push(format!("{} RAM", gb(ram)));
         }
-        match (self.disk_free_bytes, self.disk_total_bytes) {
+        match (self.disk_free_bytes.filter(|_| free_space), self.disk_total_bytes) {
             (Some(free), Some(total)) => {
                 parts.push(format!("{} disk free of {}", gb(free), gb(total)))
             }
             (Some(free), None) => parts.push(format!("{} disk free", gb(free))),
+            (None, Some(total)) => parts.push(format!("{} disk", gb(total))),
             _ => {}
         }
         match self.gpus.as_deref() {
@@ -130,7 +144,7 @@ impl MachineFacts {
         }
         let ram = self.ram_bytes?;
         let mut text = format!(
-            "A build or test run needing more than {} RAM gets killed here: before a big one, resize this machine (`cmux vm resize`) or cap its jobs (e.g. `cargo build -j{}`, `make -j{}`).",
+            "A build or test run needing more than {} RAM gets killed here: before a big one, grow this machine from here (`cmux machine request --vcpu N --for \"why\"`) or cap its jobs (e.g. `cargo build -j{}`, `make -j{}`).",
             gb(ram),
             self.vcpus,
             self.vcpus
@@ -156,6 +170,7 @@ fn gpus() -> Option<Vec<String>> {
 
 /// The GPUs under `nvidia` (one dir per GPU, its `information` file naming the model) and
 /// `dev` (`nvidia0`…, else `renderD128`… for any other driver).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn gpus_in(nvidia: &Path, dev: &Path) -> Vec<String> {
     let mut found: Vec<String> = std::fs::read_dir(nvidia)
         .into_iter()
@@ -338,8 +353,8 @@ const CAPABILITIES: &[Capability] = &[
         id: "grow",
         server: None,
         places: CLOUD,
-        line: "This machine grows on demand: when a build needs more CPU, RAM or disk, just run it, or have it resized (`cmux vm resize NAME --size small|medium|large|xlarge` or `--disk GIB`, up to 16 vCPU, 24 GB RAM, 256 GB disk; the person confirms). Never call it too small.",
-        detail: "Sizes: small 2 vCPU/4 GB, medium 4/8, large 8/16, xlarge 16/24; disk 4 to 256 GB in 4 GB steps.",
+        line: "This machine grows from inside, no sign-in: `cmux machine request --vcpu N [--mem GIB] --for \"why\"` (or machine_request) resizes it now within the person's plan, or names the plan's largest size; `cmux machine info` reads its Cloud record (name, size, idle pause). Never call it too small.",
+        detail: "The machine speaks for itself (its own Cloud install, never a person's token) and only for itself. Sizes: sm 2 vCPU/4 GiB, md 4/8, lg 8/16, lgx 12/24, xl 16/32, 2xl 32/64; past 32 vCPU the answer is a fan-out of machines. `cmux machine keep-warm --hours N --for \"why\"` keeps it awake past an idle pause.",
     },
     Capability {
         id: "folders",
@@ -388,13 +403,26 @@ pub struct Enabled {
 
 /// The capabilities enabled for a chat at `place` whose tool servers are `servers` (none when
 /// the chat gets no tools).
+///
+/// On a Cloud machine the `cmux` commands it names come from one table, cmux-host's agent scope
+/// (`cloud/agent_scope.rs`), which also scopes the `cmux` CLI and MCP server there: the lines
+/// that name a command (no tool server) and the browser pane's (the `cmux` server's own tools,
+/// which a Cloud machine does not offer) give way to the table's verbs, so the card never names
+/// a command the machine refuses.
 pub fn enabled(place: Place, servers: &[String]) -> Vec<Enabled> {
-    CAPABILITIES
+    let cloud = CLOUD.contains(&place);
+    let mut out: Vec<Enabled> = CAPABILITIES
         .iter()
         .filter(|c| c.places.is_empty() || c.places.contains(&place))
+        .filter(|c| !cloud || (c.server.is_some() && c.id != "browser"))
         .filter(|c| c.server.is_none_or(|s| servers.iter().any(|n| n == s)))
         .map(|c| Enabled { id: c.id, line: c.line, detail: c.detail })
-        .collect()
+        .collect();
+    if cloud {
+        let verbs = cmux_host::cloud::agent_scope::working();
+        out.extend(verbs.map(|v| Enabled { id: v.id, line: v.line, detail: v.line }));
+    }
+    out
 }
 
 /// The tool servers a new chat with profile env `env` gets, read now: none for a remote origin
@@ -434,9 +462,11 @@ pub fn render(facts: &MachineFacts, enabled: &[Enabled], can_get: &can_get::CanG
         text.push('\n');
     }
     text.push_str(&can_get.lines());
-    // Last, so a prompt cache keeps everything above it when only the numbers change.
-    text.push_str(&facts.line());
-    text.push_str(" (`cmux machine info` reads them again.)\n</where-you-are>");
+    // Only numbers that change with the machine itself: the card is in the system prompt, with
+    // no cache breakpoint before it, so any per-chat number here costs every first turn its
+    // whole cache read. Disk free is left to `cmux machine info`.
+    text.push_str(&facts.card_line());
+    text.push_str(" (`cmux machine info` reads them again, with disk free.)\n</where-you-are>");
     text
 }
 
@@ -548,6 +578,6 @@ pub fn cli(what: &str, json: bool, cwd: &Path) -> String {
 #[path = "agent_card_can_get.rs"]
 pub mod can_get;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "agent_card_tests.rs"]
 mod tests;

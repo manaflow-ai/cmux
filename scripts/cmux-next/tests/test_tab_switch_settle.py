@@ -242,6 +242,20 @@ class TableAndSheet(unittest.TestCase):
         md = settle.table_markdown(lines)
         self.assertIn("| new-tab | L4 | 1 |", md)
 
+    def test_a_ghost_tab_is_an_oddity_and_a_table_column(self):
+        ghost = {"to_content_ms": 20.0, "settled_ms": 90.0, "main_strip_changed_frames": 2, "main_strip_first_frame": 1,
+                 "main_strip_first_ms": 12.5, "main_strip_first_cols": [10, 17]}
+        odd = settle.oddities(ghost, {"settled_ms": 25.0}, frame_ms=FRAME_MS)
+        self.assertEqual([(o["kind"], o["frame"]) for o in odd], [("ghost-tab", 1)])
+        clean = dict(ghost, main_strip_changed_frames=0, main_strip_first_frame=None, main_strip_first_ms=None)
+        self.assertEqual(settle.oddities(clean, {"settled_ms": 25.0}, frame_ms=FRAME_MS), [])
+        rows = [{"name": "browser-split", "load": "idle", "switches": [dict(ghost, oddities=odd), clean], "budget_fail": []},
+                {"name": "new-tab", "load": "idle", "switches": [{"to_content_ms": 5.0}], "budget_fail": []}]
+        lines = settle.table(rows, baseline="idle")
+        self.assertEqual((lines[0]["main_strip_changed_frames"], lines[0]["main_strip_first_ms"]), (2, 12.5))
+        self.assertEqual(lines[0]["oddities"], {"ghost-tab": 1})
+        self.assertNotIn("main_strip_changed_frames", lines[1])
+
     def test_oddity_sheet_is_a_png_around_the_frame(self):
         frames = [(at(-50), textured(1)), (at(8), textured(2)), (at(17), textured(3)), (at(25), textured(4))]
         png, tiles = settle.oddity_sheet(frames, MARK, W, H, 1)

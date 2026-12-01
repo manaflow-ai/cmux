@@ -57,6 +57,30 @@ pub(super) async fn turn_git(session: &Session) -> Map<String, Value> {
 }
 
 impl Hub {
+    /// Records which harness ran a turn on its `turn_result`, unless the record already names one.
+    /// Copied across a cross-harness fork (`fork.rs`), the historical turn still attributes its
+    /// outcome to that harness rather than the fork's new one.
+    pub(super) fn stamp_turn_harness(session: &Session, msg: &mut Value) {
+        let Some(o) = msg.as_object_mut() else {
+            return;
+        };
+        if o.contains_key("harness") {
+            return;
+        }
+        let harness = session.read_meta(|m| m.harness.clone());
+        if !harness.is_empty() {
+            o.insert("harness".into(), Value::String(harness));
+        }
+    }
+
+    /// Records `result` as `lastTurn` and appends it as a `turn_result` stamped with the session's
+    /// harness (`append_unknown_outcome` in `views.rs`).
+    pub(super) fn append_stamped_turn_result(&self, session: &Session, mut result: Value) {
+        Self::stamp_turn_harness(session, &mut result);
+        self.record_last_turn(session, &result);
+        self.append(session, "mux", "turn_result", result);
+    }
+
     /// Writes a settled turn's `turn_result` with the folder's git state at
     /// its end, keeping its outcome as the session's `lastTurn` first.
     pub(super) fn write_turn_result(
@@ -77,8 +101,6 @@ impl Hub {
         }
         if let Some(o) = msg.as_object_mut() {
             o.extend(git);
-            super::verify::stamp(&session.id, o);
-            super::speculative::stamp(&session.id, o);
             // What this turn's prefetch attached and how much of it was read anyway (`prefetch.rs`).
             if let Some(turn) = o.get("turnId").and_then(Value::as_str).map(str::to_owned) {
                 o.extend(self.take_prefetch_counters(session, &turn));
@@ -89,17 +111,13 @@ impl Hub {
         // The count alone: building the whole row here masked its title and step again on every
         // turn's end (goal sessions-2000-attached).
         msg.set("pendingPermissions", json!(session.pending_permission_count()));
-        // Which harness-magic features ran this turn, for the scorecard's like-with-like split.
-        super::sidecars::stamp(&session.id, &mut msg);
-        super::harness_magic::stamp(&mut msg);
-        super::turn_checkpoint::count(&mut msg);
-        self.cache_alarm(session, &mut msg);
-        self.turn_rules_end(session, &mut msg);
-        self.plan_first_end(session, &mut msg);
-        self.sidecars_end(session, &mut msg);
-        super::best_of_n::stamp(&session.id, &mut msg);
-        // The turn's edits, tests and PRs as one card (`turn_artifacts.rs`).
-        super::turn_artifacts::stamp(&session.id, &mut msg);
+        // Each harness-magic feature's turn-end step, in registry order: its counters, which
+        // features ran (the scorecard's like-with-like split) and its verdicts
+        // (`harness_magic_registry.rs`, where a feature adds its row).
+        for step in super::harness_magic::registry::TURN_END {
+            (step.run)(self, session, &mut msg);
+        }
+        Self::stamp_turn_harness(session, &mut msg);
         self.record_last_turn(session, &msg);
         // The chat's page after the turn (`turn_shots.rs`), taken once the result is written.
         let turn = msg.get("turnId").and_then(Value::as_str).map(str::to_owned);

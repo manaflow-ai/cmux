@@ -1,51 +1,18 @@
 import { useState } from "react";
 import { useLinkDownSaid } from "./afterDelay";
-import { useAutoRetry } from "./autoRetry";
-import { useT, type Translate } from "./i18n";
+import { useLinkRedial } from "./useLinkRedial";
+import { useT } from "./i18n";
+import { linkWords } from "./linkWords";
 import type { PeerLink } from "./peerLink";
 import "./machineLinkStatus.css";
 
 /// How the row draws a link that is not connected (gallery `agent-pane.machine-link`): the state's
 /// word alone (`words`), the machine's name before it (`named`, shipped: a chat's machine is named
 /// where its link is said, as the sidebar header names it), or only the dot, with the words in its
-/// tooltip (`dot`).
-export type MachineLinkLook = "dot" | "words" | "named";
-
-/// acpmux's peer link state in the sidebar machine header's words ("Reconnecting…", "Offline"), or what
-/// is wrong when acpmux knows (a refused sign-in, an update, this Mac's own network).
-export function linkWords(link: PeerLink, t: Translate): string {
-  if (link.why) return t(`machineLink.${link.why}`);
-  switch (link.link) {
-    case "connected":
-      return t("machineLink.connected");
-    case "connecting":
-      return t(link.reconnecting ? "machineLink.reconnecting" : "machineLink.connecting");
-    case "offline":
-      return t("machineLink.offline");
-  }
-}
-
-/// Redials a chat's machine link that is down on its own, on the shared backoff (autoRetry.ts), so
-/// neither the machine row nor the composer status dot draws a Reconnect button (Leo, 2026-11-22:
-/// "vacuous decisions like that should be just done"). A stuck link (a refused sign-in, an update)
-/// is a person's to fix and is not redialed.
-export function useLinkRedial(link: PeerLink | null, onReconnect?: (link: PeerLink) => Promise<unknown> | void) {
-  // The link a redial was asked for: in flight until it answers or the link moves on its own
-  // (another state or machine), whichever comes first.
-  const [pressed, setPressed] = useState<string>();
-  const downAt =
-    link && link.link === "offline" && !link.stuck && onReconnect ? `${link.machine}\n${link.link}` : undefined;
-  useAutoRetry(
-    downAt,
-    () => {
-      if (!link || !downAt || !onReconnect) return;
-      setPressed(downAt);
-      const settle = () => setPressed((current) => (current === downAt ? undefined : current));
-      Promise.resolve(onReconnect(link)).then(settle, settle);
-    },
-    { busy: downAt !== undefined && pressed === downAt },
-  );
-}
+/// tooltip (`dot`), or no dot at all: only the named words while a link needs saying (`bare`, the
+/// composer footer's since the status dot left it; Leo, 2026-11-30: "why have you not removed this
+/// yellow dot green red dot thing yet").
+export type MachineLinkLook = "dot" | "words" | "named" | "bare";
 
 /// The link of the machine a chat on another machine runs on, in the composer's quiet row (Leo,
 /// 2026-10-28: "you just get a little green dot ... as if you were working on your own computer,
@@ -104,17 +71,19 @@ export function MachineLinkStatus({
       aria-live="polite"
       aria-label={label}
       // tooltip-allow: names the machine and its link where the row draws only the dot.
-      title={said ? undefined : label}
+      title={said || look === "bare" ? undefined : label}
     >
-      <span className="acpmux-machine-link-mark" aria-hidden="true">
-        <span className="acpmux-machine-link-dot" />
-      </span>
+      {look !== "bare" && (
+        <span className="acpmux-machine-link-mark" aria-hidden="true">
+          <span className="acpmux-machine-link-dot" />
+        </span>
+      )}
       {look !== "dot" && (
         // Folds open from the dot and closed into it (grid track 0fr to 1fr) while it fades.
         <span className="acpmux-machine-link-fold">
           <span className="acpmux-machine-link-words">
             <span aria-hidden="true" className="acpmux-machine-link-said">
-              {look === "named" && <span className="acpmux-machine-link-name">{shown.name}</span>}
+              {(look === "named" || look === "bare") && <span className="acpmux-machine-link-name">{shown.name}</span>}
               <span className="acpmux-machine-link-state">{shown.words}</span>
             </span>
           </span>

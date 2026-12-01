@@ -5,9 +5,11 @@
 
 pub mod clipboard;
 pub mod directory;
+pub mod directory_flow;
 pub mod draft;
 pub mod field;
 pub mod group;
+pub mod layout;
 pub mod mcp_connect;
 pub mod routing;
 pub mod text;
@@ -34,10 +36,12 @@ pub const OPS: &[&str] = &[
     "field.typedRows",
     "field.browseRows",
     "field.step",
+    "field.arrange",
     "list.show",
     "list.move",
     "list.lines",
     "list.detailKind",
+    "list.preferredHeight",
     "routing.chiefConversation",
     "routing.recipients",
     "routing.resolve",
@@ -60,6 +64,7 @@ pub const OPS: &[&str] = &[
     "directory.sessionScope",
     "directory.channelPlan",
     "directory.makePrimary",
+    "directory.step",
     "group.names",
     "group.member",
     "group.contact",
@@ -171,6 +176,10 @@ pub fn call(name: &str, request: &Value) -> Result<Value, OpError> {
             list.moved(r.offset);
             reply(&list)
         }
+        "field.arrange" => reply(&layout::arrange(&parse::<layout::ArrangeRequest>(request)?)),
+        "list.preferredHeight" => {
+            reply(&layout::preferred_height(&parse::<layout::HeightRequest>(request)?.list))
+        }
         "list.lines" => reply(&field::lines(&parse::<field::LinesRequest>(request)?.rows)),
         "list.detailKind" => {
             reply(&field::detail_kind(&parse::<field::DetailRequest>(request)?.recipient))
@@ -266,6 +275,7 @@ fn call_more(name: &str, request: &Value) -> Result<Value, OpError> {
                 &r.conversation,
             ))
         }
+        "directory.step" => reply(&directory_flow::step(parse(request)?)),
         "directory.makePrimary" => reply(&directory::make_primary_sends(
             parse::<directory::PrimaryRequest>(request)?.is_default,
         )),
@@ -305,13 +315,13 @@ fn call_more(name: &str, request: &Value) -> Result<Value, OpError> {
         }
         "group.gate" => {
             let r: group::GateRequest = parse(request)?;
-            reply(&group::gate(
-                &r.book,
-                r.change,
-                &r.conversation,
-                r.text.as_deref(),
-                r.person.as_deref(),
-            ))
+            let input = group::GateInput {
+                text: r.text.as_deref(),
+                person: r.person.as_deref(),
+                people: r.people.as_deref(),
+                waiting: r.waiting,
+            };
+            reply(&group::gate(&r.book, r.change, &r.conversation, input))
         }
         "group.settle" => {
             let r: group::SettleRequest = parse(request)?;

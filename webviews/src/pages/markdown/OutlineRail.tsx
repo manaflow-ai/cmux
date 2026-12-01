@@ -58,24 +58,27 @@ export function OutlineRail({ outline, strings }: { outline: Outline; strings: S
           ))}
         </button>
         {open ? (
-          <ol className="md-outline-panel">
-            {headings.map((heading, index) => (
-              <li key={`${heading.pos}:${heading.slug}`}>
-                <button
-                  type="button"
-                  className="md-outline-item"
-                  data-depth={Math.min(heading.level - top, 3)}
-                  aria-current={index === active ? "location" : undefined}
-                  onClick={() => {
-                    outline.go(heading.slug);
-                    close(false);
-                  }}
-                >
-                  {heading.text}
-                </button>
-              </li>
-            ))}
-          </ol>
+          <div className="md-outline-panel">
+            <div className="md-outline-header">{label}</div>
+            <ol className="md-outline-list">
+              {headings.map((heading, index) => (
+                <li key={`${heading.pos}:${heading.slug}`}>
+                  <button
+                    type="button"
+                    className="md-outline-item"
+                    data-depth={Math.min(heading.level - top, 3)}
+                    aria-current={index === active ? "location" : undefined}
+                    onClick={() => {
+                      outline.go(heading.slug);
+                      close(false);
+                    }}
+                  >
+                    {heading.text}
+                  </button>
+                </li>
+              ))}
+            </ol>
+          </div>
         ) : null}
       </nav>
     </div>

@@ -77,6 +77,8 @@ impl JsonSchema for AcpmuxRequestMeta {
 /// [`AcpmuxRequestMeta`]'s keys.
 pub const ACPMUX_REQUEST_META: &[&str] = &[
     "abi",
+    // The ABI hello's oldest revision (`abi_hello.rs`, `protocol/range.rs`).
+    "abiMin",
     "adopt",
     "agentSessionId",
     "answeredBy",
@@ -94,6 +96,7 @@ pub const ACPMUX_REQUEST_META: &[&str] = &[
     "chunkDeltas",
     "class",
     "cliHost",
+    "cloudRegistryId",
     "compression",
     "context",
     "createKey",
@@ -119,6 +122,8 @@ pub const ACPMUX_REQUEST_META: &[&str] = &[
     "inlineParts",
     "interrupt",
     "localAppToken",
+    // A peer link's own machine name (`caller_stats.rs` `PEER_MACHINE_FIELD`).
+    "machine",
     "mcpServers",
     "messageId",
     "messageSender",
@@ -150,6 +155,7 @@ pub const ACPMUX_REQUEST_META: &[&str] = &[
     "requireFullAccess",
     "resend",
     "restricted",
+    "roles",
     "route",
     "senderHarness",
     "senderHarnessChecked",
@@ -170,6 +176,7 @@ pub const ACPMUX_REQUEST_META: &[&str] = &[
     "topic",
     "via",
     "vmBoundary",
+    "waitForLink",
     "waitStart",
     "workflowAllowedTools",
     "workspaceId",
