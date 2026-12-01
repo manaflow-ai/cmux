@@ -1,17 +1,6 @@
 {
   "sourceLanguage": "en",
   "strings": {
-    "cloudStart.snapshot.noMachine": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cloud didn't make a machine from that snapshot. Try again, or pick another snapshot."
-          }
-        }
-      }
-    },
     "cloud.folderAdd.off": {
       "extractionState": "manual",
       "localizations": {

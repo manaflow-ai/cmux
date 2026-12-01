@@ -16,19 +16,23 @@ struct AgentPaneCloudStartOptionsTests {
     @Test func sizeSnapshotVariablesAndServersAreDecoded() throws {
         let start = try #require(AgentPaneCloudStart(params: Self.params([
             "size": "lg", "planMax": "xl",
-            "envVars": [["name": "API_URL", "value": "https://x.test", "scope": "folder"],
-                        ["name": "NPM_TOKEN", "secretRef": "npm-token", "scope": "dependency"]],
+            "envVars": [["name": "API_URL", "secretRef": "folder:.env#API_URL", "scope": "folder"],
+                        ["name": "NPM_URL", "value": "https://npm.test", "secretRef": "env:env_1", "scope": "dependency"]],
             "mcpServers": ["mcp_github", "mcp_github", "mcp_linear"],
         ])))
         #expect(start.requestedSize == .lg)
         #expect(start.size == .lg)
-        #expect(start.envVars == [.init(name: "API_URL", value: "https://x.test", scope: .folder),
-                                  .init(name: "NPM_TOKEN", secretRef: "npm-token", scope: .dependency)])
+        #expect(start.envVars == [.init(name: "API_URL", secretRef: "folder:.env#API_URL", scope: .folder),
+                                  .init(name: "NPM_URL", value: "https://npm.test", secretRef: "env:env_1", scope: .dependency)])
+        #expect(start.envVars.compactMap(\.delivery) == [
+            AgentPaneCloudEnvVar(name: "API_URL", source: .folder(file: ".env")),
+            AgentPaneCloudEnvVar(name: "NPM_URL", source: .dependency(environment: "env_1", value: "https://npm.test")),
+        ])
         #expect(start.mcpServers == ["mcp_github", "mcp_linear"])
         #expect(start.hasCloudOptions)
         #expect(!start.allowsHybridStart) // picked Cloud options never start here first
         #expect(start.requestedSizeRefusal == nil)
-        #expect(start.envVars[1].planEntry["secret_ref"] as? String == "npm-token")
+        #expect(start.envVars[1].planEntry["secret_ref"] as? String == "env:env_1")
         #expect(start.envVars[1].planEntry["value"] == nil)
     }
 
@@ -37,12 +41,17 @@ struct AgentPaneCloudStartOptionsTests {
             ["size": "huge"],
             ["size": 4],
             ["snapshot": "snap 1"],
-            ["envVars": [["name": "1BAD", "value": "x", "scope": "folder"]]],
-            ["envVars": [["name": "A", "value": "x", "secretRef": "s", "scope": "folder"]]],
+            ["envVars": [["name": "1BAD", "secretRef": "folder:.env#1BAD", "scope": "folder"]]],
+            // A folder entry never carries a value from the page, and names a folder file and its own name.
+            ["envVars": [["name": "A", "value": "x", "secretRef": "folder:.env#A", "scope": "folder"]]],
+            ["envVars": [["name": "A", "value": "x", "scope": "folder"]]],
+            ["envVars": [["name": "A", "secretRef": "folder:../x#A", "scope": "folder"]]],
             ["envVars": [["name": "A", "scope": "folder"]]],
+            ["envVars": [["name": "A", "secretRef": "env:e1", "scope": "dependency"]]],
+            ["envVars": [["name": "A", "value": "a\nb", "scope": "dependency"]]],
             ["envVars": [["name": "A", "value": "x", "scope": "machine"]]],
-            ["envVars": [["name": "A", "value": "x", "scope": "folder"], ["name": "A", "value": "y", "scope": "folder"]]],
-            ["envVars": [["name": "A", "value": "x", "scope": "folder", "extra": 1] as [String: Any]]],
+            ["envVars": [["name": "A", "value": "x", "scope": "dependency"], ["name": "A", "value": "y", "scope": "dependency"]]],
+            ["envVars": [["name": "A", "value": "x", "scope": "dependency", "extra": 1] as [String: Any]]],
             ["mcpServers": ["has space"]],
             ["mcpServers": "mcp_github"],
         ]
@@ -50,7 +59,7 @@ struct AgentPaneCloudStartOptionsTests {
             #expect(AgentPaneCloudStart(params: Self.params(extra)) == nil, "\(extra)")
         }
         // The same name in the other scope is its own variable.
-        #expect(AgentPaneCloudStart(params: Self.params(["envVars": [["name": "A", "value": "x", "scope": "folder"],
+        #expect(AgentPaneCloudStart(params: Self.params(["envVars": [["name": "A", "secretRef": "folder:.env#A", "scope": "folder"],
                                                                       ["name": "A", "value": "y", "scope": "dependency"]]])) != nil)
     }
 

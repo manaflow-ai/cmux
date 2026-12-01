@@ -212,26 +212,12 @@ public nonisolated struct AgentPaneCloudEnvVar: Equatable, Sendable {
     /// The entries of `envVars`; a malformed entry is dropped, never guessed. A folder entry that carries a
     /// `value` is dropped too: folder values are read here, never taken from the page.
     public static func decode(_ raw: Any?) -> [AgentPaneCloudEnvVar] {
-        guard let list = raw as? [[String: Any]] else { return [] }
-        var out: [AgentPaneCloudEnvVar] = [], seen = Set<String>()
-        for item in list.prefix(maxEntries) {
-            guard let name = item["name"] as? String, AgentPaneCloudFolderEnv.isName(name),
-                  let scope = item["scope"] as? String else { continue }
-            let ref = item["secretRef"] as? String
-            let entry: AgentPaneCloudEnvVar
-            switch scope {
-            case "folder":
-                guard item["value"] == nil, let ref, let file = folderFile(ref, name: name) else { continue }
-                entry = .init(name: name, source: .folder(file: file))
-            case "dependency":
-                guard let value = item["value"] as? String, !value.contains("\n"), !value.contains("\0") else { continue }
-                let environment = ref.flatMap { $0.hasPrefix("env:") ? String($0.dropFirst(4)) : nil }
-                entry = .init(name: name, source: .dependency(environment: environment, value: value))
-            default:
-                continue
-            }
+        // One decoder for `envVars` (``AgentPaneCloudStartEnvVar``); here a malformed entry is dropped rather than refused.
+        guard let list = raw as? [Any] else { return [] }
+        var out: [AgentPaneCloudEnvVar] = []
+        for entry in list.prefix(maxEntries).compactMap(AgentPaneCloudStartEnvVar.init(json:)).compactMap(\.delivery) {
             // The last entry for a name wins, as the section's own list would show it.
-            if !seen.insert(name).inserted { out.removeAll { $0.name == name } }
+            out.removeAll { $0.name == entry.name }
             out.append(entry)
         }
         return out

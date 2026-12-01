@@ -36,15 +36,33 @@ public nonisolated struct AgentPaneCloudStartEnvVar: Sendable, Equatable {
         let value = object["value"], secretRef = object["secretRef"]
         if let value, !((value as? String).map { $0.utf8.count <= Self.valueLimit && !$0.contains("\0") } ?? false) { return nil }
         if let secretRef, !((secretRef as? String).map { !$0.isEmpty && $0.utf8.count <= 256 && !$0.contains("\0") } ?? false) { return nil }
-        guard (value == nil) != (secretRef == nil) else { return nil }
+        switch scope {
+        // A folder entry names `folder:<file>#<NAME>` only: the app reads the value on this Mac at delivery, never from the page.
+        case .folder:
+            guard value == nil, let ref = secretRef as? String, AgentPaneCloudEnvVar.folderFile(ref, name: name) != nil else { return nil }
+        // A dependency entry carries its plain value (one line), with its environment's `env:<id>` when known.
+        case .dependency:
+            guard let text = value as? String, !text.contains("\n") else { return nil }
+        }
         self.init(name: name, value: value as? String, secretRef: secretRef as? String, scope: scope)
+    }
+
+    /// What ``CloudChatEnv`` delivers to the machine for this entry (``AgentPaneCloudEnvVar``).
+    public var delivery: AgentPaneCloudEnvVar? {
+        switch scope {
+        case .folder:
+            return secretRef.flatMap { AgentPaneCloudEnvVar.folderFile($0, name: name) }.map { .init(name: name, source: .folder(file: $0)) }
+        case .dependency:
+            let environment = secretRef.flatMap { $0.hasPrefix("env:") ? String($0.dropFirst(4)) : nil }
+            return value.map { .init(name: name, source: .dependency(environment: environment, value: $0)) }
+        }
     }
 
     /// The entry cmux-tui's plan reads (`env_vars[]`: `name`, `value` or `secret_ref`, `scope`).
     public var planEntry: [String: Any] {
         var entry: [String: Any] = ["name": name, "scope": scope.rawValue]
-        if let value { entry["value"] = value }
-        if let secretRef { entry["secret_ref"] = secretRef }
+        // One of the two, as cmux-tui's plan reads it; the app delivers values itself (CloudChatEnv), so a ref wins.
+        if let secretRef { entry["secret_ref"] = secretRef } else if let value { entry["value"] = value }
         return entry
     }
 }

@@ -1,3 +1,4 @@
+import CmuxNextAccounts
 @testable import CmuxNextAgentPane
 @testable import CmuxNextApp
 import CmuxNextCloud
@@ -36,8 +37,8 @@ struct CloudStartChatOptionsTests {
 
     @Test func snapshotRestoreIsKeyedBySend() {
         let key = UUID().uuidString
-        #expect(CloudStartChat.snapshotRestoreKey(key) == CloudStartChat.snapshotRestoreKey(key))
-        #expect(CloudStartChat.snapshotRestoreKey(key) != CloudStartChat.snapshotRestoreKey(UUID().uuidString))
+        #expect(CloudStartOptions.snapshotRestoreKey(key) == CloudStartOptions.snapshotRestoreKey(key))
+        #expect(CloudStartOptions.snapshotRestoreKey(key) != CloudStartOptions.snapshotRestoreKey(UUID().uuidString))
     }
 
     @Test func snapshotRowsAreReadyOnlyNewestFirst() {
@@ -46,11 +47,11 @@ struct CloudStartChatOptionsTests {
             .object(["id": .string("snap_busy"), "status": .string("creating"), "created_at": .number(5), "name": .null, "machine": .string("vm_1")]),
             .object(["id": .string("snap_new"), "status": .string("ready"), "created_at": .number(9), "name": .null, "machine": .string("vm_2")]),
         ])])
-        let rows = CloudStartChat.snapshotRows(answer)
+        let rows = CloudStartOptions.snapshotRows(answer)
         #expect(rows.map { $0["id"] as? String } == ["snap_new", "snap_old"])
         #expect(rows.first?["createdAt"] as? Double == 9)
         #expect(rows.first?["name"] is NSNull)
         #expect(rows.last?["name"] as? String == "old")
-        #expect(CloudStartChat.snapshotRows(.object([:])).isEmpty)
+        #expect(CloudStartOptions.snapshotRows(.object([:])).isEmpty)
     }
 }
