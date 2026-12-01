@@ -8,8 +8,10 @@ the reads agents were seen repeating on 2026-11-30: `git fetch origin`, `git ls-
 search over the whole checkout (`find TREE -type f -name ...`, and `rg` when it is installed) and a
 history scan (`git log --all --oneline -- PATH`). The rounds start together, as polling agents do.
 
-Two passes, same load: "before" with nothing on PATH (each agent runs its own), "after" with
-`acpmux collate install`'s shims first on PATH and ACPMUX_COLLATE=1.
+Three passes, same load: "before" with nothing on PATH (each agent runs its own); "after" with
+`acpmux collate install`'s shims first on PATH and ACPMUX_COLLATE=1 (the default 30 s window);
+"after_ttl0", the same with the window at 0 (in-flight sharing only). The remote moves before every
+round, so the 30 s pass ends behind it by design; the 0 s pass must end on its newest commit.
 
 Fetches and lists that reached the remote are counted by the remote itself (its `uploadpack` is a
 counting wrapper), not by acpmux's ledger; scans executed are counted by a wrapper around the real
@@ -134,7 +136,7 @@ def sample_scans(stop, peak, names):
         time.sleep(0.1)
 
 
-def run_pass(name, root, acpmux, agents, rounds, tree, collate):
+def run_pass(name, root, acpmux, agents, rounds, tree, collate, ttl_s=None):
     work = os.path.join(root, name)
     os.makedirs(work)
     seed, remote, up_counter, wrapper = make_remote(work, 600)
@@ -163,6 +165,9 @@ def run_pass(name, root, acpmux, agents, rounds, tree, collate):
         shims = sh(acpmux, "collate", "install", env=shim_env).stdout.strip()
         env = dict(shim_env, PATH=shims + ":" + base_path, ACPMUX_COLLATE="1",
                    ACPMUX_COLLATE_DIR=state, ACPMUX_COLLATE_SCAN_SLOTS="2")
+        if ttl_s is not None:
+            env["ACPMUX_COLLATE_FETCH_TTL_S"] = str(ttl_s)
+            env["ACPMUX_COLLATE_LS_REMOTE_TTL_S"] = str(ttl_s)
     else:
         env["ACPMUX_COLLATE"] = "0"
     # The clone's own fetch and the worktrees above went through the remote: start counting now.
@@ -228,7 +233,10 @@ def main():
             "host": os.uname().nodename,
             "cores": os.cpu_count(),
             "before": run_pass("before", root, a.acpmux, a.agents, a.rounds, a.tree, False),
+            # The default: in-flight sharing plus a 30 s window, so a fetch can be up to 30 s old.
             "after": run_pass("after", root, a.acpmux, a.agents, a.rounds, a.tree, True),
+            # In-flight sharing only: every caller sees a fetch that began after it asked.
+            "after_ttl0": run_pass("after_ttl0", root, a.acpmux, a.agents, a.rounds, a.tree, True, 0),
         }
     finally:
         if os.environ.get("COLLATE_BENCH_KEEP"):
@@ -242,7 +250,10 @@ def main():
         os.makedirs(out, exist_ok=True)
         with open(os.path.join(out, "collate-agents.json"), "w") as f:
             f.write(text)
-    ok = res["after"]["stale_worktrees"] == 0 and res["after"]["error_count"] == 0
+    # The bench moves the remote before every round, faster than the 30 s window, so the default
+    # pass ends stale by design (its lag is the window); in-flight sharing alone must not.
+    ok = (res["after_ttl0"]["stale_worktrees"] == 0
+          and all(res[p]["error_count"] == 0 for p in ("before", "after", "after_ttl0")))
     sys.exit(0 if ok else 1)
 
 
