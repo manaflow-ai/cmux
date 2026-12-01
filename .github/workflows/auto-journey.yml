@@ -66,13 +66,15 @@ jobs:
             exit 1
           fi
 
+      # feat-cmux-next's own history only, never fetch-depth: 0. That fetched every branch and tag (about 50,000
+      # branches): 18.9 GB once into an empty workspace, over the office line, for one merge-base below.
       - name: Checkout cmux
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         timeout-minutes: 45
         with:
           persist-credentials: false
           submodules: false
-          fetch-depth: 0
+          fetch-depth: 1
 
       # The driver runs from the branch tip; the Mac daemon is built from `ref`, which must be on feat-cmux-next.
       - name: Pick the commit to build
@@ -82,6 +84,10 @@ jobs:
         run: |
           set -euo pipefail
           src="$PWD"
+          if [ -n "$AT" ] && [ "$AT" != feat-cmux-next ]; then
+            # The ancestry check needs this branch's commits, not its blobs or any other branch.
+            git fetch --no-tags --filter=blob:none --unshallow origin +refs/heads/feat-cmux-next:refs/remotes/origin/feat-cmux-next
+          fi
           if [ -n "$AT" ] && [ "$AT" != feat-cmux-next ]; then
             sha="$(git rev-parse --verify --quiet "$AT^{commit}")" || sha=""
             if [ -z "$sha" ]; then echo "::error::no commit $AT in this repository"; exit 1; fi
@@ -230,12 +236,16 @@ jobs:
             -H "Cache-Control: no-cache" -o "$RUNNER_TEMP/auto-journal-feed.xml" \
             https://files-next.cmux.com/nightly-next/appcast-arm64.xml
 
+      # feat-cmux-next's commits for auto-journal-nightly-artifact.py's merge-base, without blobs or other branches
+      # (fetch-depth: 0 fetched every branch and tag, 4.4 GB into an empty workspace).
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         timeout-minutes: 20
         with:
           persist-credentials: false
           submodules: false
-          fetch-depth: 0
+          fetch-depth: 1
+      - name: Fetch feat-cmux-next's history (commits only)
+        run: git fetch --no-tags --filter=blob:none --unshallow origin +refs/heads/feat-cmux-next:refs/remotes/origin/feat-cmux-next
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:

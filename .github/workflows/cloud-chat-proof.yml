@@ -1122,7 +1122,11 @@ jobs:
         timeout-minutes: 20
         with:
           persist-credentials: false
-          sparse-checkout: scripts
+          # tests/fixtures/model-stub: the --model-stub chat ships model_stub.py to the machine
+          # (scripts/cmux-next/proof_model_stub.py); without it run 46434947677 died on FileNotFoundError.
+          sparse-checkout: |
+            scripts
+            tests/fixtures/model-stub
 
 
       - name: Select Xcode

@@ -2482,8 +2482,7 @@ jobs:
         run: |
           set -euo pipefail
           if ! [ -e /proc/sys/fs/binfmt_misc/qemu-aarch64 ]; then
-            timeout 300 sudo -n apt-get -o DPkg::Lock::Timeout=120 update -qq
-            timeout 300 sudo -n apt-get -o DPkg::Lock::Timeout=120 install -y -qq qemu-user-static binfmt-support
+            bash scripts/ci/apt-ensure.sh qemu-user-static binfmt-support
           fi
           test -e /proc/sys/fs/binfmt_misc/qemu-aarch64
           docker run --rm --platform linux/arm64 alpine:3.22 uname -m
