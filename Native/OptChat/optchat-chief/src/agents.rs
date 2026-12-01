@@ -172,12 +172,9 @@ pub fn other_users(
     Ok(users)
 }
 
-/// The engine port when this Chief drives the cmux engine
-/// (`engine_port::discovery`), connected for one short command; None: acpmux.
+/// The engine port (`engine_port::discovery`), connected for one short
+/// command. acpmux is removed, so the engine is the only agent port.
 fn engine(wait: Duration) -> Result<Option<std::sync::Arc<crate::engine_port::EnginePort>>, String> {
-    if !crate::engine_port::discovery::Source::wanted() {
-        return Ok(None);
-    }
     let source = crate::engine_port::Source::from_env()
         .ok_or_else(|| "the cmux engine is not running (no endpoint file)".to_owned())?;
     crate::engine_port::EnginePort::connect_for_cli(source, wait).map(Some)

@@ -36,9 +36,6 @@ pub const ENDPOINT_FILE_NAME: &str = "engine-endpoint.json";
 pub const WS_URL_ENV: &str = "CMUX_ENGINE_WS_URL";
 /// Headless: a file holding only the bearer token.
 pub const TOKEN_FILE_ENV: &str = "CMUX_ENGINE_TOKEN_FILE";
-/// `engine` makes the host use the engine even when no endpoint exists yet (it
-/// waits for one); `acpmux` keeps the old port while it still exists.
-pub const PORT_ENV: &str = "OPTCHAT_AGENT_PORT";
 
 /// Where the endpoint comes from.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -66,16 +63,6 @@ impl Source {
                 token_file: PathBuf::from(token_file),
             }),
             _ => None,
-        }
-    }
-
-    /// Whether this host drives the engine: an endpoint source exists, or
-    /// `OPTCHAT_AGENT_PORT=engine` asks for it.
-    pub fn wanted() -> bool {
-        match std::env::var(PORT_ENV).ok().as_deref() {
-            Some("engine") => true,
-            Some("acpmux") => false,
-            _ => Source::from_env().is_some(),
         }
     }
 

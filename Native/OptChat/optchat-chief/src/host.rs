@@ -991,17 +991,18 @@ fn start(
     // command), never its name. Only the native engine with the API
     // compactor runs without acpmux.
     let uses_acpmux = !(engine_choice.as_deref() == Some("native") && route == CompactRoute::Api);
-    // The Chief drives the cmux engine when the app gave it one
-    // (engine_port::discovery); else acpmux, while it still ships.
-    let engine_source = crate::engine_port::discovery::Source::wanted()
-        .then(crate::engine_port::Source::from_env)
-        .flatten();
-    if crate::engine_port::discovery::Source::wanted() && engine_source.is_none() {
+    // The Chief's agents run on the cmux engine the app gave it
+    // (engine_port::discovery). acpmux is removed, so a host whose turns need
+    // agents and has no engine endpoint stops here with that cause.
+    let engine_source = crate::engine_port::Source::from_env();
+    if uses_acpmux && engine_source.is_none() {
         return Err(format!(
-            "{}=engine, but no engine endpoint is configured ({} or $CMUX_CHIEF_HOME/state/{})",
-            crate::engine_port::discovery::PORT_ENV,
+            "the Chief's agents run on the cmux engine, but no engine endpoint is configured ({}, \
+             $CMUX_CHIEF_HOME/state/{}, or {} with {})",
             crate::engine_port::discovery::ENDPOINT_FILE_ENV,
             crate::engine_port::discovery::ENDPOINT_FILE_NAME,
+            crate::engine_port::discovery::WS_URL_ENV,
+            crate::engine_port::discovery::TOKEN_FILE_ENV,
         ));
     }
     let mut families = BTreeMap::new();
@@ -1012,14 +1013,12 @@ fn start(
     // Claude only through acpmux's own Claude Code adapter (harness_gate):
     // each harness is found by kind and command, and a refused one leaves
     // the host up with each of its sessions refused in the chat.
-    let (family, compactor_family, sub_family, profiles) = if uses_acpmux {
-        // The cmux engine's agents (engine_port), or acpmux's harnesses.
-        let answer = match &engine_source {
-            Some(source) => crate::engine_port::query_catalog(source)
-                .map_err(|e| format!("reading the cmux engine's agents: {e}"))?,
-            None => crate::acpmux::query_harnesses(&acpmux_socket, &|line: &str| log(line))
-                .map_err(|e| format!("reading acpmux's harnesses: {e}"))?,
-        };
+    let (family, compactor_family, sub_family, profiles) = if let (true, Some(source)) =
+        (uses_acpmux, engine_source.as_ref())
+    {
+        // The cmux engine's agents (engine_port), in acpmux's harness shape.
+        let answer = crate::engine_port::query_catalog(source)
+            .map_err(|e| format!("reading the cmux engine's agents: {e}"))?;
         let plan = |name: &str, role: &str| {
             let plan = crate::harness_gate::plan(&answer, name);
             match &plan.admitted {
