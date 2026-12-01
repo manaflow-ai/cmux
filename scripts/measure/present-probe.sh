@@ -14,6 +14,7 @@ for arg in "$@"; do
   esac
 done
 work=$(mktemp -d "${TMPDIR:-/tmp}/present-probe.XXXXXX")
+trap 'rm -rf "$work"' EXIT
 xcrun swiftc -O -o "$work/present-probe" scripts/measure/screen-stream-eval/present-probe.swift || exit 3
 mkdir -p "$work/VDisplay.app/Contents/MacOS"
 clang -fobjc-arc -framework AppKit -framework CoreVideo -framework CoreGraphics \
@@ -21,9 +22,16 @@ clang -fobjc-arc -framework AppKit -framework CoreVideo -framework CoreGraphics 
 sw_vers | tr '\n' ' '; sysctl -n hw.model; echo
 run_paths() {  # DISPLAY_ID LABEL
   for path in appkit layer metal metal-nosync; do
-    line=$(timeout 120 "$work/present-probe" "$path" "$samples" "$1" 2>"$work/$2-$path.err" | tail -1)
+    line=$(perl -e 'alarm shift; exec @ARGV' 120 "$work/present-probe" "$path" "$samples" "$1" 2>"$work/$2-$path.err" | tail -1)
     echo "PRESENT_PROBE {\"display_label\":\"$2\",${line#\{}"
     [[ -n "$line" ]] || tail -3 "$work/$2-$path.err"
+    if [[ "$line" == *'"sck_error":'*'declined TCC'* ]]; then
+      # Every later path and display would print n=0 the same way; stop instead of running to the step timeout.
+      echo "present-probe: no Screen Recording grant on this host (ScreenCaptureKit declined); fleet CI steps can't" \
+        "hold it. Use scripts/measure/present-time-probe.sh (Metal presentedTime, no grant) or the SIP-off" \
+        "cu-driver-bench guest." >&2
+      exit 4
+    fi
   done
 }
 main_id=$("$work/VDisplay.app/Contents/MacOS/VDisplay" probe | awk '{print $2}')

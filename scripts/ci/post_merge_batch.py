@@ -35,10 +35,30 @@ commits take about log2(N) runs of one job; a range of one commit needs none.
 """
 
 from __future__ import annotations
+import os as _jd_os, sys as _jd_sys  # noqa: E402
+_jd_sys.path.append(_jd_os.path.join(_jd_os.path.dirname(_jd_os.path.abspath(__file__))))
+try:  # JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
+    import job_deadline  # noqa: E402
+except ImportError:  # a sparse or one-file checkout without the sibling: the same check, inline
+    class job_deadline:  # noqa: N801
+        _real = __import__("time").sleep
+
+        @staticmethod
+        def sleep(want, what="a GitHub API call", *, reset_at=None, sleep=None, **_kw):
+            import time as t
+            fn = sleep or t.sleep
+            end = int(float(_jd_os.environ.get("JOB_END_EPOCH") or 0))
+            if fn is job_deadline._real and end and t.time() + want > end - 90:
+                until = t.strftime("%H:%MZ", t.gmtime(reset_at or t.time() + want))
+                print(f"::error title=GitHub rate limit::{what}: rate-limited until {until}; not waiting {int(want)}s: "
+                      f"the job ends first (JOB_END_EPOCH). Rerun after {until}.", flush=True)
+                raise SystemExit(1)
+            fn(want)
 
 import argparse
 import fnmatch
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -129,6 +149,16 @@ GALLOP_MAX_COMMITS = 512
 MAX_PROBE_RETRIES = 2
 # The origin's failing step names travel in a probe's `step` input joined by this.
 STEP_SEP = "|"
+# A test job's red is its failing tests, not only its step: they travel in the same `step` input, each as
+# TEST_MARK + the test's name (test_reds.py's name for it). The batch of 11-28 had cmux-tui-spec's acpmux tests job
+# red on `Run tests` for 47 lib tests; every later acpmux drift failed the same step, so it read as that one known
+# red, and the bisect's confirm at d5ab54e9 called its culprit a flake: the parent's runs (46209027224, 46209030544)
+# were red too, for the older tests. About 45 drifts piled up with no pull request named.
+TEST_MARK = "test:"
+# Which red jobs' logs are read for their failing tests: a job named a test job (test_reds.is_test_red's name rule).
+TEST_JOB = re.compile(r"\btests?\b", re.I)
+# A probe's test list is cut to this many characters (a dispatch input holds 65,535): past it the step alone judges.
+TESTS_CAP = 20000
 # A batch run on the tip whose judge never succeeded (its plan or judge lost a runner) is run again by the tick
 # until this many batch runs sit on that tip.
 MAX_TIP_BATCHES = 2
@@ -142,6 +172,18 @@ DEFAULT_STALL_MINUTES = 200
 # A stalled run still live this long past the stall bound did not take its cancel (a job stuck in runner setup):
 # the tick force-cancels it.
 FORCE_CANCEL_AFTER_MINUTES = 60
+# Past the stall bound a batch is stalled only when a job of it has waited this long for a runner (queued): a batch
+# whose jobs all run is slow, not stalled, and its jobs carry their own timeout-minutes. Until 2026-11-29 age alone
+# was the test, and once pr-pipeline-linux took 151 to 207+ min the tick cancelled healthy batches: run 46231028589
+# (05:52Z, the first batch after cmux#66170) was cancelled at 207 min with 128 of 129 jobs done and linux running, so
+# its judge never ran; a batch whose runtime passes the bound is cancelled every time and no base red is judged.
+QUEUED_STALL_MINUTES = 30
+# A batch live this long with no judge is superseded even with every job running (a job hung under a long bound:
+# linux's is 2880 min). Sized from measured batches: 176 and 207 min (jobs 141198680755, 141246839536) and 216 min
+# (46246862008, 11-29: its alone steps ran unbudgeted on a green job, now bounded by ci_steps.py). The linux batch
+# job is now its parallel phase (about 45 min) plus CI_ALONE_BUDGET_MINUTES (120): about 165 min. 270 is 1.25x the
+# slowest measured batch; at 480 that batch's hang would have held every later batch for 8 h, not 4.5.
+RUNNING_STALL_MINUTES = 270
 SHA_RE =re.compile(r"^[0-9a-f]{40}$")
 PR_RE = re.compile(r"\(#(\d+)\)\s*$")
 PIECES_DRILL = "lane/post-merge-drill-pieces-"
@@ -180,6 +222,27 @@ def hand_off(repo: str, number: int, author: str, api=None) -> str:
 # spent, a call waits for the reset instead of failing the job, up to this many seconds in all
 # (--api-wait-seconds). Batch run 44878722147's judge died on it (2026-11-21).
 API_WAIT_BUDGET = {"seconds": 0.0}
+# A judge whose reads are rate limited past JUDGE_DEFER["seconds"] gives back its runner instead of sleeping on it: it
+# leaves DEFER_MARK in RUNNER_TEMP and exits DEFER_EXIT; the workflow's DEFER_STEP then fails, and the next tick reruns
+# that judge job alone (rerun_deferred_judges) once the limit has reset. Before this the judge slept up to 3,900 s on a
+# cmux-linux runner: probe run 46538462440 (11-30 23:42Z) held one 14 min to sleep 832 s and judged in seconds after.
+# POST_MERGE_JUDGE_DEFER_SECONDS=0 sleeps the whole budget again.
+JUDGE_DEFER = {"seconds": 0.0}
+DEFER_DEFAULT_SECONDS = 180.0
+DEFER_EXIT = 75
+DEFER_MARK = "post-merge-judge-deferred"
+DEFER_STEP = "Rerun this judge after the GitHub rate limit resets"
+# The tick reruns a deferred judge at most this many attempts of its run, and only in runs at most this old.
+DEFER_MAX_ATTEMPTS = 4
+DEFER_LOOKBACK_HOURS = 6
+
+
+class RateLimitDeferred(Exception):
+    """Every token is rate limited past JUDGE_DEFER: not a RuntimeError, so no caller reads it as one unreadable run."""
+
+    def __init__(self, what: str, reset: float | None) -> None:
+        super().__init__(what)
+        self.reset = reset
 RATE_LIMITED = re.compile(r"rate limit|HTTP 429|secondary rate", re.I)
 # A read GitHub answers with a 5xx (or a dropped connection) is tried again after these waits before the call
 # fails. Before this one such answer to a probe's read of its origin run refused the probe ("origin run ... is
@@ -259,16 +322,20 @@ def gh_api(path: str, *, method: str = "GET", fields: dict | None = None, run=su
                 if not out.returncode or RATE_LIMITED.search(text) or not TRANSIENT_READ.search(text):
                     break
                 print(f"gh api {method} {path}: {text[-200:]}; retrying in {wait} s", file=sys.stderr)
-                sleep(wait)
+                job_deadline.sleep(wait, "gh api (rate limit)", sleep=sleep)
                 out = run(argv, input=data, capture_output=True, text=True, env=env)
             if not out.returncode:
                 return json.loads(out.stdout) if out.stdout.strip() else None
-            text = (out.stderr or out.stdout).strip()
+            from github_refusal import gh_reason  # noqa: PLC0415 - only a failure needs it
+            text = gh_reason(out.stderr) if out.stderr and out.stderr.strip() else (out.stdout or "").strip()
             if not RATE_LIMITED.search(text):
                 raise RuntimeError(f"gh api {method} {path}: {text[-400:]}")
             if i + 1 < len(tokens):
                 print(f"gh api {method} {path}: rate limited; trying the next token", file=sys.stderr)
-        pause = rate_limit_wait(clock(), reset_at(), API_WAIT_BUDGET["seconds"])
+        reset = reset_at()
+        pause = rate_limit_wait(clock(), reset, API_WAIT_BUDGET["seconds"])
+        if JUDGE_DEFER["seconds"] > 0 and pause > JUDGE_DEFER["seconds"]:
+            raise RateLimitDeferred(f"gh api {method} {path}: rate limited for {pause:.0f} s", reset)
         if pause <= 0:
             raise RuntimeError(f"gh api {method} {path}: {text[-400:]}")
         print(f"gh api {method} {path}: rate limited; retrying in {pause:.0f} s", file=sys.stderr)
@@ -391,6 +458,7 @@ class Suite:
     jobs: dict[str, str] = field(default_factory=dict)  # job id -> display name
     leg_probes: list[str] = field(default_factory=list)  # job ids whose probe runs the red matrix leg alone
     root_probe: str = ""  # job id whose matrix legs are named by their bare root (rust-workspaces' workspace)
+    every_hours: float = 0  # 0: every batch the paths reach; else at most once per this many hours (cadence_skip)
 
     def reached(self, files: list[str]) -> bool:
         if not self.paths:
@@ -462,7 +530,8 @@ def load_manifest(path: Path = MANIFEST) -> dict[str, Suite]:
     data = json.loads(path.read_text())
     return {
         key: Suite(key=key, workflow=spec["workflow"], paths=list(spec.get("paths") or []), jobs=dict(spec.get("jobs") or {}),
-                     leg_probes=list(spec.get("leg_probes") or []), root_probe=str(spec.get("root_probe") or ""))
+                     leg_probes=list(spec.get("leg_probes") or []), root_probe=str(spec.get("root_probe") or ""),
+                     every_hours=float(spec.get("every_hours") or 0))
         for key, spec in data["suites"].items()
     }
 
@@ -560,14 +629,99 @@ def red_states(suite: str, name: str, verdicts: dict[str, tuple[str, str]], reds
     return joined if len(joined) <= STATES_CAP else ""
 
 
-def failing_steps(jobs: list[dict]) -> dict[str, frozenset]:
-    """The failed steps of each failed job of a run: full job name -> step names."""
+_TEST_REDS = None
+
+
+def test_reds():
+    """scripts/ci/test_reds.py, the one per-test classifier, loaded by path (as base_red_excuse.py loads it)."""
+    global _TEST_REDS
+    if _TEST_REDS is None:
+        spec = importlib.util.spec_from_file_location("test_reds", Path(__file__).with_name("test_reds.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _TEST_REDS = module
+    return _TEST_REDS
+
+
+def job_log(repo: str, job_id: int, run=subprocess.run) -> str | None:
+    """A finished job's log (plain text, not JSON, so not gh_api), or None when no token can read it."""
+    for token in read_tokens():
+        env = {**os.environ, "GH_TOKEN": token} if token else None
+        out = run(["gh", "api", f"repos/{repo}/actions/jobs/{job_id}/logs"], capture_output=True, env=env)
+        if not out.returncode:
+            return out.stdout.decode("utf-8", "replace") if isinstance(out.stdout, bytes) else out.stdout
+    print(f"job {job_id}: log unreadable, judging its red by step", file=sys.stderr)
+    return None
+
+
+def log_tests(log: str | None) -> frozenset | None:
+    """The failing tests a job log names, or None when it names none or its per-test results are not whole (cut
+    short, crashed, unreadable): such a red is judged by its step, as before."""
+    if log is None:
+        return None
+    found = test_reds().read(log)
+    if not found.ran or found.truncated or found.crashes or not found.failed:
+        return None
+    return frozenset(found.failed)
+
+
+class Steps(dict):
+    """failing_steps' map (full job name -> failed step names), plus tests(job): the failing tests of a red test job
+    (TEST_JOB), its matrix legs merged, read from each leg's log on first ask and kept, so a run's log is read once
+    and only for a red test job someone compares. None: not a test job, or a leg's tests are not known (log_tests)."""
+
+    def __init__(self, data=(), ids: dict | None = None, log=None):
+        super().__init__(data)
+        self.ids = ids or {}  # full job name -> job id, for the failed jobs
+        self.log = log  # log(job id) -> text or None; None: no log reader, so no tests are known
+        self.read: dict[str, frozenset | None] = {}
+
+    def tests(self, job: str) -> frozenset | None:
+        base = job_base(job)
+        legs = [name for name in self if job_base(name) == base]
+        if self.log is None or not legs or not TEST_JOB.search(base.partition(" / ")[2] or base):
+            return None
+        got: frozenset = frozenset()
+        for name in legs:
+            if name not in self.read:
+                self.read[name] = log_tests(self.log(self.ids[name])) if name in self.ids else None
+            if self.read[name] is None:
+                return None
+            got |= self.read[name]
+        return got
+
+
+def failing_steps(jobs: list[dict], log=None) -> Steps:
+    """The failed steps of each failed job of a run: full job name -> step names. log(job id), when given, lets
+    Steps.tests read a red test job's failing tests."""
     out: dict[str, frozenset] = {}
+    ids: dict[str, int] = {}
     for job in jobs:
         if job.get("status") == "completed" and job.get("conclusion") == "failure":
             out[job.get("name") or ""] = frozenset(s.get("name") or "" for s in job.get("steps") or []
                                                     if s.get("conclusion") == "failure")
-    return out
+            if job.get("id"):
+                ids[job.get("name") or ""] = job["id"]
+    return Steps(out, ids, log)
+
+
+def fresh_tests(name: str, steps, theirs) -> frozenset:
+    """The tests job name fails on this run (steps) that it did not fail on an earlier red run (theirs): a red of
+    those tests is a new red, whatever the earlier run's step showed. Empty when either side's tests are unknown."""
+    mine = steps.tests(name) if isinstance(steps, Steps) else None
+    if not mine or not isinstance(theirs, Steps):
+        return frozenset()
+    old = theirs.tests(name)
+    return mine - old if old is not None else frozenset()
+
+
+def probe_step(steps, name: str, tests: frozenset = frozenset()) -> str:
+    """A probe's `step` input: the red's failing step names, then its tests (TEST_MARK), unless they pass TESTS_CAP."""
+    names = sorted(red_step_names(steps, name)) if steps else []
+    marked = [TEST_MARK + t for t in sorted(tests)]
+    if marked and len(STEP_SEP.join(marked)) > TESTS_CAP:
+        marked = []
+    return STEP_SEP.join(names + marked)
 
 
 def red_step_names(steps: dict[str, frozenset], job: str) -> frozenset:
@@ -640,15 +794,28 @@ def tick_decision(tip: str, runs: list[dict], now: datetime, window_minutes: int
     return "dispatch", f"tip {tip[:11]} is untested; last batch run {newest.get('id')} on {str(newest.get('head_sha'))[:11]}, {age:.0f} min ago"
 
 
+def waiting_on_runner(jobs: list[dict], now: datetime) -> bool:
+    """A job of the run has sat queued (no runner) at least QUEUED_STALL_MINUTES."""
+    return any(j.get("status") in ("queued", "waiting", "pending") and j.get("created_at")
+               and (now - parse_time(j["created_at"])).total_seconds() / 60 >= QUEUED_STALL_MINUTES for j in jobs)
+
+
 def stalled_batches(runs: list[dict], now: datetime, stall: int, judging=lambda run_id: True,
-                    self_run_id: int = 0) -> list[dict]:
-    """The live batch runs (never self_run_id) at least stall minutes old whose judge job has not started
-    (judging(run id) is False): the tick supersedes them. stall 0: none."""
+                    self_run_id: int = 0, waiting=lambda run_id: True) -> list[dict]:
+    """The live batch runs (never self_run_id) whose judge job has not started (judging(run id) is False) and that
+    are at least stall minutes old with a job waiting on a runner (waiting(run id)), or RUNNING_STALL_MINUTES old
+    (at least stall) with every job running: the tick supersedes them. stall 0: none."""
     if stall <= 0:
         return []
+
+    def stalled(r: dict) -> bool:
+        age = (now - parse_time(r["created_at"])).total_seconds() / 60
+        if age < stall or judging(r["id"]):
+            return False
+        return age >= max(stall, RUNNING_STALL_MINUTES) or waiting(r["id"])
+
     return [r for r in runs
-            if is_batch(r) and r.get("status") != "completed" and r.get("id") != self_run_id
-            and (now - parse_time(r["created_at"])).total_seconds() / 60 >= stall and not judging(r["id"])]
+            if is_batch(r) and r.get("status") != "completed" and r.get("id") != self_run_id and stalled(r)]
 
 
 def superseded(runs: list[dict], stalled: list[dict]) -> list[dict]:
@@ -734,6 +901,42 @@ def hourly_kick(args: argparse.Namespace, tip: str, now: datetime, api=None) -> 
         return "error"
 
 
+def deferred_judge(jobs: list[dict]) -> dict | None:
+    """The run's judge job when it ended deferred (its DEFER_STEP failed), else None."""
+    for j in jobs:
+        if j.get("name") == "judge" and j.get("conclusion") == "failure" and any(
+                st.get("name") == DEFER_STEP and st.get("conclusion") == "failure" for st in j.get("steps") or []):
+            return j
+    return None
+
+
+def rerun_deferred_judges(args: argparse.Namespace, runs: list[dict], now: datetime, jobs_of, self_run_id: int = 0) -> list[dict]:
+    """Rerun the judge job alone (its needs' results kept) of each recent run whose judge deferred on a rate limit,
+    and return RUNS with those runs read as queued: a batch whose judge is rerun is in flight, not one with no
+    verdict, so tick_decision starts no second batch (a full batch is about 1.3k runner-min; a judge, one or two)."""
+    out = []
+    for r in runs:
+        age_h = (now - parse_time(r.get("created_at") or "")).total_seconds() / 3600 if r.get("created_at") else 99
+        if (r.get("status") != "completed" or r.get("conclusion") != "failure" or r.get("id") == self_run_id
+                or age_h > DEFER_LOOKBACK_HOURS or int(r.get("run_attempt") or 1) >= DEFER_MAX_ATTEMPTS):
+            out.append(r)
+            continue
+        job = deferred_judge(jobs_of(r["id"]))
+        if not job:
+            out.append(r)
+            continue
+        print(f"rerun: run {r.get('id')}'s judge (job {job.get('id')}) deferred on a rate limit; rerunning it alone")
+        if not args.dry_run:
+            try:
+                gh_api(f"repos/{args.repo}/actions/jobs/{job['id']}/rerun", method="POST")
+            except RuntimeError as err:
+                print(f"::warning::rerun of judge job {job.get('id')} failed: {str(err)[-200:]}")
+                out.append(r)
+                continue
+        out.append({**r, "status": "queued"})
+    return out
+
+
 def cmd_tick(args: argparse.Namespace) -> int:
     """A tick that cannot reach GitHub (every token rate limited, a 5xx past its retries) dispatched nothing, and
     its run goes red so someone sees it; the next tick, 30 min on, asks again. "Nothing to do" (tip already
@@ -760,18 +963,28 @@ def tick(args: argparse.Namespace) -> int:
 
     self_run_id = int(getattr(args, "self_run_id", 0) or 0)
 
+    live_jobs: dict[int, list[dict]] = {}
+
+    def jobs_of(run_id: int) -> list[dict]:
+        if run_id not in live_jobs:
+            live_jobs[run_id] = run_jobs(args.repo, run_id)
+        return live_jobs[run_id]
+
     def judging(run_id: int) -> bool:
-        return any(j.get("name") == "judge" and j.get("status") in ("in_progress", "completed")
-                   for j in run_jobs(args.repo, run_id))
+        return any(j.get("name") == "judge" and j.get("status") in ("in_progress", "completed") for j in jobs_of(run_id))
 
     now = datetime.now(timezone.utc)
     stall = stall_minutes(getattr(args, "stall_minutes", None))
-    stalled = stalled_batches(runs, now, stall, judging, self_run_id)
+    stalled = stalled_batches(runs, now, stall, judging, self_run_id,
+                              waiting=lambda run_id: waiting_on_runner(jobs_of(run_id), now))
     for r in stalled:
         age = (now - parse_time(r["created_at"])).total_seconds() / 60
-        how = "force-cancel" if age >= stall + FORCE_CANCEL_AFTER_MINUTES else "cancel"
+        # A batch with a job waiting on a runner is bounded by stall at any age; else by the running bound.
+        bound = stall if waiting_on_runner(jobs_of(r["id"]), now) else max(stall, RUNNING_STALL_MINUTES)
+        how = "force-cancel" if age >= bound + FORCE_CANCEL_AFTER_MINUTES else "cancel"
         print(f"supersede: batch run {r.get('id')} on {str(r.get('head_sha'))[:11]} is {r.get('status')} {age:.0f} min "
-              f"with no judge started (bound {stall} min): {how}")
+              f"with no judge started (bound {stall} min with a job waiting on a runner, else "
+              f"{max(stall, RUNNING_STALL_MINUTES)} min): {how}")
         if not args.dry_run:
             try:
                 gh_api(f"repos/{args.repo}/actions/runs/{r['id']}/{how}", method="POST")
@@ -779,6 +992,7 @@ def tick(args: argparse.Namespace) -> int:
                 if "HTTP 409" not in str(err):  # 409: it completed since the list; nothing left to cancel
                     raise
     runs = superseded(runs, stalled)
+    runs = rerun_deferred_judges(args, runs, now, jobs_of, self_run_id)
     action, reason = tick_decision(
         tip, runs, now, window_minutes(args.window_minutes), judged,
         every_merges(getattr(args, "every_merges", None)), lambda base: ahead_by(args.repo, base, tip), self_run_id,
@@ -806,8 +1020,46 @@ def tip_compile_passed(jobs: list[dict]) -> bool:
     )
 
 
+# A suite with "every_hours" in .github/post-merge-batch.json runs at most once per that window, on the first batch
+# past it whose commits since the suite last ran reach its paths. The advisory chat-size ladder and the acpmux
+# simulation sweep ran on every batch: 11 batches a day (7 judge-chained, 4 tick) spent 1,201 job-min on the sweep and
+# 506 on the ladder (controller timing feed, 24 h to 2026-11-30 08:00Z), for a verdict a day is enough for. The
+# judge already compares a red with the last batch run where its job ran, so a skipped batch is not a green.
+# POST_MERGE_CADENCE=0 runs every suite on every batch again.
+CADENCE_ENV = "POST_MERGE_CADENCE"
+# How many earlier batch runs the plan reads jobs of to find where a cadence suite last ran (~3 days at 11 a day).
+# Past it, or when the runs are unreadable, the suite runs: a cadence never hides a suite for longer than its window.
+CADENCE_LOOKBACK = 32
+
+
+def batch_ran_suite(jobs: list[dict], key: str) -> bool:
+    """Whether a batch run's jobs include one of suite key's that ran (any conclusion but skipped or cancelled)."""
+    return any((j.get("name") or "").startswith(f"{key} / ") and j.get("conclusion") not in (None, "skipped", "cancelled")
+               for j in jobs)
+
+
+def cadence_last(suite: Suite, earlier: list[dict], ran, now: datetime) -> tuple[bool, dict | None]:
+    """(skip, last): skip when suite last ran inside its every_hours window; last is that run (None: not found)."""
+    if suite.every_hours <= 0 or (os.environ.get(CADENCE_ENV) or "1").strip() == "0":
+        return False, None
+    for r in earlier[:CADENCE_LOOKBACK]:
+        try:
+            if not ran(r["id"], suite.key):
+                continue
+        except RuntimeError:
+            return False, None
+        created = r.get("created_at") or ""
+        try:
+            age_h = (now - parse_time(created)).total_seconds() / 3600
+        except ValueError:
+            return False, None
+        return age_h < suite.every_hours, r
+    return False, None
+
+
 def plan_batch(sha: str, runs: list[dict], suites: dict[str, Suite], files_since, judged=lambda run_id: True,
-               branch: str = "", tip_verified=lambda run_id: False) -> dict:
+               branch: str = "", tip_verified=lambda run_id: False, ran=lambda run_id, key: True,
+               now: datetime | None = None) -> dict:
     """The suites a batch run calls: every one the commits since the newest earlier batch run reach.
     Only a run whose judge succeeded counts: one whose plan died (drill run 44881749105, rate limit)
     tested nothing, and planning past it skipped the suites its commits reached. A hot swap out drill
@@ -826,13 +1078,23 @@ def plan_batch(sha: str, runs: list[dict], suites: dict[str, Suite], files_since
         if tip_base != base:
             tip_files = files_since(tip_base) if verified else None
     picked = []
+    held = []
+    now = now or datetime.now(timezone.utc)
     for key, suite in suites.items():
         suite_files = tip_files if key == TIP_COMPILE_SUITE else files
+        skip, last = cadence_last(suite, earlier, ran, now)
+        if skip:
+            held.append(key)
+            continue
+        if last is not None and last.get("head_sha") and last["head_sha"] != base:
+            # Reach by every commit since the suite last ran, not since the newest batch.
+            suite_files = files_since(last["head_sha"])
         if suite_files is None or suite.reached(suite_files):
             picked.append(key)
     if branch.startswith(PIECES_DRILL) and "drill" in suites:
         picked = ["drill"]
-    return {"base": base, "tip_compile_base": tip_base, "suites": picked, "files": None if files is None else len(files)}
+    return {"base": base, "tip_compile_base": tip_base, "suites": picked, "files": None if files is None else len(files),
+            "held": held}
 
 
 def write_outputs(path: str | None, values: dict[str, str]) -> None:
@@ -910,7 +1172,8 @@ def cmd_plan(args: argparse.Namespace) -> int:
 
     try:
         plan = plan_batch(args.sha, list_runs(args.repo, args.branch), suites, lambda base: changed_files(base, args.sha),
-                          judged, args.branch, lambda rid: tip_compile_passed(jobs_for(rid)))
+                          judged, args.branch, lambda rid: tip_compile_passed(jobs_for(rid)),
+                          lambda rid, key: batch_ran_suite(jobs_for(rid), key))
     except RuntimeError as err:
         # Past the wait budget the runs are unreadable: run every suite rather than none, so the
         # tip is still tested; the next batch's judge compares against this run as usual.
@@ -924,6 +1187,8 @@ def cmd_plan(args: argparse.Namespace) -> int:
     )
     covered = f"since `{plan['base'][:11]}` ({plan['files']} files changed)" if plan["base"] else "with no earlier batch run (every suite)"
     summary(args.summary, f"Batch on `{args.sha[:11]}` {covered}: {', '.join(plan['suites']) or 'no suite reached'}.")
+    if plan.get("held"):
+        summary(args.summary, f"- Held by their cadence (ran inside every_hours): {', '.join(plan['held'])}.")
     if plan["tip_compile_base"] == "--all":
         summary(args.summary, "No verified tip compile checkpoint was available. The fleet will compile all macOS package test targets.")
     return 0
@@ -987,9 +1252,11 @@ def another_red(name: str, steps: dict[str, frozenset] | None, steps_of, run_id:
 
 def new_reds(sha: str, verdicts: dict[str, tuple[str, str]], runs: list[dict], jobs_of,
              suites: dict[str, "Suite"] | None = None, steps: dict[str, frozenset] | None = None,
-             steps_of=None) -> tuple[list[tuple[str, str, str]], list[str]]:
+             steps_of=None, tests: dict[str, frozenset] | None = None) -> tuple[list[tuple[str, str, str]], list[str]]:
     """Red jobs of this batch run that were green on the newest earlier batch run where they
     finished: (job name, suite, good sha). Also the notes for the reds that are not new.
+    A red test job is new too when it fails tests that the newest earlier run's red did not (fresh_tests): good is
+    that run, and tests, when given, gets those tests per job name, the probes' red.
     jobs_of(run id) gives that run's verdicts, or (verdicts, judged): a red on a run whose judge
     job did not succeed counts as no verdict, so it is still bisected later. Matrix legs of one suite job with the same
     good are one bisect, as in stuck_reds: legs share a probe title and concurrency group, so a chain per leg cancelled
@@ -1017,6 +1284,13 @@ def new_reds(sha: str, verdicts: dict[str, tuple[str, str]], runs: list[dict], j
             # A red on other steps than this one's (another_red) is no verdict on this red: look past it.
             if before and before[1] == "failure" and another_red(name, steps, steps_of, run["id"]):
                 continue
+            # Red there for other tests only (a test job): green for the tests that fail here alone.
+            fresh = fresh_tests(name, steps, steps_of(run["id"])) if before and before[1] == "failure" and steps_of else frozenset()
+            if fresh:
+                last = (run, "success")
+                if tests is not None:
+                    tests[name] = fresh
+                break
             if before and before[1] in ("success", "failure"):
                 last = (run, before[1])
                 break
@@ -1037,6 +1311,14 @@ def gallop_on() -> bool:
     """POST_MERGE_GALLOP (vars, default on; "0" turns it off): a red with no green batch run in reach is galloped back
     (stuck_reds, GALLOP_MAX_COMMITS) instead of only named."""
     return os.environ.get("POST_MERGE_GALLOP", "").strip() != "0"
+
+
+def gallop_legs_one() -> bool:
+    """POST_MERGE_GALLOP_LEGS_ONE (vars, default on; "0" turns it off): the matrix legs of one suite job red since the
+    same first red gallop as one, the first leg for all. Each leg galloped on its own before: on 11-30 the six
+    pr-pipeline-linux legs, all red since 8d6cb478ee5, started six 40-108 min gallop probes per batch run (37 probe runs,
+    2,134 runner-min that day) to find the same green."""
+    return os.environ.get("POST_MERGE_GALLOP_LEGS_ONE", "").strip() != "0"
 
 
 def first_parent_back(sha: str, n: int) -> str:
@@ -1076,8 +1358,10 @@ def gallop_target(suite: str, name: str, only: str, first_red: str, probes: list
 def stuck_reds(sha: str, verdicts: dict[str, tuple[str, str]], runs: list[dict], jobs_of,
                suites: dict[str, "Suite"], chain_start=None, steps: dict[str, frozenset] | None = None,
                steps_of=None, skipped: dict[str, str] | None = None, back=None,
-               gallops: list | None = None) -> list[tuple[str, str, str, str]]:
+               gallops: list | None = None, tests: dict[str, frozenset] | None = None) -> list[tuple[str, str, str, str]]:
     """The reds new_reds calls known that get a bisect anyway: (job name, suite, good sha, bad sha).
+    A test job's earlier red that fails none of the tests failing here and on the first red run (fresh_tests) is
+    green for them: tests, when given, gets those tests per job name.
 
     A job red on this batch run and on the newest earlier judged batch run where it finished has a last green batch
     run further back (good) and a first red one after it (bad): the culprit is in good..bad. It is bisected there,
@@ -1099,6 +1383,7 @@ def stuck_reds(sha: str, verdicts: dict[str, tuple[str, str]], runs: list[dict],
     cache: dict[int, object] = {}
     out: list[tuple[str, str, str, str]] = []
     seen: set[tuple[str, str, str, str]] = set()
+    galloping: dict[tuple[str, str, str], str] = {}  # (suite, job base, first red sha) -> the leg galloping for all
     for name in reds:
         suite = verdicts[name][0]
         first = green = None
@@ -1111,6 +1396,16 @@ def stuck_reds(sha: str, verdicts: dict[str, tuple[str, str]], runs: list[dict],
                 continue
             if before[1] == "failure":
                 if judged and not another_red(name, steps, steps_of, run["id"]):
+                    fresh = fresh_tests(name, steps, steps_of(run["id"])) if steps_of else frozenset()
+                    if fresh:
+                        # Red there for other tests only: a new red (new_reds) when it is the newest, else the
+                        # stuck tests' green, bisected for the tests that fail on the first red run of them.
+                        if first is not None:
+                            green = run
+                            at_first = steps_of(first["id"]).tests(name) if isinstance(steps_of(first["id"]), Steps) else None
+                            if tests is not None:
+                                tests[name] = (fresh & at_first) or fresh if at_first else fresh
+                        break
                     first = run
                 continue
             green = run
@@ -1123,6 +1418,10 @@ def stuck_reds(sha: str, verdicts: dict[str, tuple[str, str]], runs: list[dict],
             reach = f"no green batch run in reach ({len(earlier)} read), red since `{first['head_sha'][:11]}` or before"
             if gallops is None or back is None or not gallop_on():
                 skip[name] = reach
+                continue
+            leg_key = (suite, job_base(name), first["head_sha"])
+            if leg_key in galloping and gallop_legs_one():
+                skip[name] = f"{reach}; galloping with its leg `{galloping[leg_key]}`"
                 continue
 
             def verdict_of(p: dict, at: str, suite=suite, name=name, only=only) -> str:
@@ -1138,6 +1437,7 @@ def stuck_reds(sha: str, verdicts: dict[str, tuple[str, str]], runs: list[dict],
                 skip[name] = f"{reach}; no green galloping back {n} commits"
                 continue
             if kind == "probe":
+                galloping[leg_key] = name  # only while its gallop probes: a leg that found its green holds no other
                 key = (suite, only, at, first["head_sha"])
                 if key not in seen and not any(p.get("status") != "completed" and (p.get("display_title") or "").startswith(f"{PROBE} {suite} {only or 'all'} at ")
                                                for p in probes):
@@ -1158,7 +1458,14 @@ def stuck_reds(sha: str, verdicts: dict[str, tuple[str, str]], runs: list[dict],
         if any(p.get("status") != "completed" for p in running):
             skip[name] = "a probe of it is still running"
             continue
-        start = chain_start(good, first["head_sha"]) if chain_start else ""
+        try:
+            start = chain_start(good, first["head_sha"]) if chain_start else ""
+        except RuntimeError as err:
+            # git could not read good..bad. Judge 141873671139 (11-30 16:25Z) died here with "fatal: not a git
+            # repository" while its runner pruned the checkout, so no red of that batch was judged and the revert was
+            # skipped. "" would count every past probe as a finished bisect; skip this red for one batch instead.
+            skip[name] = f"git could not read `{good[:11]}..{first['head_sha'][:11]}` ({str(err)[-120:]}); next batch"
+            continue
         done = 0
         for p in mine:
             if start and not (p.get("display_title") or "").endswith(f" at {start}"):
@@ -1410,12 +1717,19 @@ def probe_conclusion(verdicts: dict[str, tuple[str, str]], probe: Probe, steps: 
     bisect chased that for four probes."""
     verdict = probe_verdict(verdicts, probe)
     if verdict == "failure" and probe.step and steps is not None:
+        parts = set(probe.step.split(STEP_SEP))
+        want = {p[len(TEST_MARK):] for p in parts if p.startswith(TEST_MARK)}
+        # A test red (TEST_MARK): red only when one of its tests fails here. The confirm at a parent red for older
+        # tests only reads green. A log that names no whole set of failing tests falls back to the step.
+        got_tests = steps.tests(probe.job) if want and isinstance(steps, Steps) else None
+        if got_tests is not None:
+            return "failure" if got_tests & want else "success"
         mine = {n for n, (s, _) in verdicts.items() if s == probe.suite}
         got: frozenset = frozenset()
         for name, names in steps.items():
             if name in mine and (job_base(name) == job_base(probe.job) or probe.job not in verdicts):
                 got |= names
-        if got and not got & set(probe.step.split(STEP_SEP)):
+        if got and not got & (parts - {TEST_MARK + t for t in want}):
             return "success"
     return verdict
 
@@ -1463,9 +1777,20 @@ def known_verdict(runs: list[dict], probe: Probe, jobs_of, steps_of=None) -> tup
     "skipped" counts too: the job's own condition skipped it there, and would again."""
     # A states probe also reads the whole render's verdict at the same commit: it rendered those states too.
     titles = {probe_title(probe), probe_title(Probe(**{**probe.__dict__, "states": ""}))}
+    # A lone probe also reads the whole suite's run at the same commit: a lone job that does not run alone falls back
+    # to it (cmd_judge), so that run holds the lone job's verdict.
+    whole = Probe(**{**probe.__dict__, "only": "", "states": ""}) if probe.only.startswith(LONE_PREFIX) else probe
+    titles.add(probe_title(whole))
     for run in runs:
         if (run.get("display_title") or "") in titles and run.get("status") == "completed":
-            conclusion = probe_conclusion(jobs_of(run["id"])[0], probe, steps_of(run["id"]) if steps_of else None)
+            verdicts = jobs_of(run["id"])[0]
+            steps = steps_of(run["id"]) if steps_of else None
+            conclusion = probe_conclusion(verdicts, probe, steps)
+            # Skipped by its own condition in a whole-suite run with nothing lost: the same probe skips again. Not
+            # read here, every new batch's bisect re-ran it: `web / webviews-test-history` at 872d9a8096b ran the
+            # whole web suite three times on 11-29/30 (runs 46321153447, 46333172519, 46337581915: ~850 runner-min).
+            if not conclusion and steps is not None and whole_suite_skip(verdicts, whole, steps):
+                conclusion = "skipped"
             if conclusion in ("success", "failure", "skipped"):
                 return conclusion, run
     return None
@@ -1726,7 +2051,10 @@ def cmd_judge(args: argparse.Namespace) -> int:
     verdicts = suite_verdicts(jobs, suites)
     out: dict[str, str] = {"culprit": "", "job": "", "good": "", "origin": "", "pieces": "", "piece": ""}
     memo: dict[int, tuple[dict[str, tuple[str, str]], bool]] = {}
-    step_memo: dict[int, dict[str, frozenset]] = {args.run_id: failing_steps(jobs)}
+    def log(job_id: int) -> str | None:
+        return job_log(args.repo, job_id)
+
+    step_memo: dict[int, dict[str, frozenset]] = {args.run_id: failing_steps(jobs, log)}
 
     def jobs_of(rid: int) -> tuple[dict[str, tuple[str, str]], bool]:
         # new_reds and stuck_reds walk the same earlier runs: read each run's jobs once.
@@ -1741,7 +2069,7 @@ def cmd_judge(args: argparse.Namespace) -> int:
                     raise
                 print(f"::warning::earlier run {rid} unreadable, passed over as unjudged: {str(e)[-200:]}", file=sys.stderr)
                 earlier = []
-            step_memo[rid] = failing_steps(earlier)
+            step_memo[rid] = failing_steps(earlier, log)
             judged = any(j.get("name") == "judge" and j.get("conclusion") == "success" for j in earlier)
             memo[rid] = (suite_verdicts(earlier, suites), judged)
         return memo[rid]
@@ -1754,13 +2082,14 @@ def cmd_judge(args: argparse.Namespace) -> int:
         reds_dir = Path(args.reds_dir) if getattr(args, "reds_dir", "") else None
         # Only runs older than this one, as a probe's judge reads them (before its origin), so both agree.
         runs = list_runs(args.repo, args.branch, before=int(args.run_id or 0), batches=LOOKBACK_BATCHES)
-        found, notes = new_reds(args.sha, verdicts, runs, jobs_of, suites, steps_of(args.run_id), steps_of)
+        tests: dict[str, frozenset] = {}  # a test job's red: the tests its probes judge (new_reds, stuck_reds)
+        found, notes = new_reds(args.sha, verdicts, runs, jobs_of, suites, steps_of(args.run_id), steps_of, tests)
         deep = with_deeper_runs(args.repo, args.branch, args.sha, verdicts, runs, jobs_of)
         skipped: dict[str, str] = {}
         gallops: list[tuple[str, str, str, str, int]] = []
         stuck = stuck_reds(args.sha, verdicts, deep, jobs_of, suites, chain_start=stuck_chain_start,
                            steps=steps_of(args.run_id), steps_of=steps_of, skipped=skipped, back=first_parent_back,
-                           gallops=gallops)
+                           gallops=gallops, tests=tests)
         now = datetime.now(timezone.utc)
         capped = [(name, n) for name, suite, *_ in found + stuck + gallops if (n := over_probe_cap(runs, suites, suite, name, now))]
         capped_names = {name for name, _ in capped}
@@ -1797,9 +2126,10 @@ def cmd_judge(args: argparse.Namespace) -> int:
         for name, suite, good in found[:MAX_CHAINS]:
             inner = name.partition(" / ")[2]
             probe = Probe(suite, name, suites[suite].probe_only(inner), args.sha, good, "", str(args.run_id),
-                          step=STEP_SEP.join(sorted(red_step_names(steps_of(args.run_id), name))),
+                          step=probe_step(steps_of(args.run_id), name, tests.get(name, frozenset())),
                           states=red_states(suite, name, verdicts, reds_dir, steps_of(args.run_id)))
-            summary(args.summary, f"- New red `{name}`: green on `{good[:11]}`; probing `{args.sha[:11]}` once to confirm, then bisecting.")
+            fresh = f" for {len(tests[name])} test(s) that did not fail there" if tests.get(name) else ""
+            summary(args.summary, f"- New red `{name}`: green on `{good[:11]}`{fresh}; probing `{args.sha[:11]}` once to confirm, then bisecting.")
             if not args.dry_run:
                 dispatch_probe(args.repo, args.branch, probe)
         for name, _, good in found[MAX_CHAINS:]:
@@ -1808,7 +2138,7 @@ def cmd_judge(args: argparse.Namespace) -> int:
             inner = name.partition(" / ")[2]
             span = first_parent_range(good, bad)
             probe, known_notes = first_unknown_probe(runs, stuck_probe(name, suite, suites[suite].probe_only(inner), good, bad, str(args.run_id), span,
-                                                      STEP_SEP.join(sorted(red_step_names(steps_of(args.run_id), name))),
+                                                      probe_step(steps_of(args.run_id), name, tests.get(name, frozenset())),
                                                       red_states(suite, name, verdicts, reds_dir, steps_of(args.run_id))), span, jobs_of, steps_of)
             for note in known_notes:
                 summary(args.summary, f"  - {note}")
@@ -1904,7 +2234,8 @@ def cmd_judge(args: argparse.Namespace) -> int:
         return 1
     # The probe ran one suite job (or the whole suite when the red job had no manifest id):
     # its verdict is the job with the red job's name, else the worst of the suite's jobs.
-    conclusion = probe_conclusion(verdicts, probe, failing_steps(jobs))
+    # step_memo[args.run_id] holds the steps of `jobs` (the reused run's, when reuse is set): no extra read of this run.
+    conclusion = probe_conclusion(verdicts, probe, step_memo[args.run_id])
     if state is None and probe.only.startswith(LONE_PREFIX) and not conclusion and suite_ran(verdicts, probe):
         # The id-less red job did not run without the rest of its suite (it needs a gated job, or its condition wants
         # `only` empty): this probe and the rest of its chain run the whole suite, as every such probe did before.
@@ -1921,7 +2252,7 @@ def cmd_judge(args: argparse.Namespace) -> int:
         summary(args.summary, f"`{probe.job}` was skipped at `{probe.sha[:11]}` by its own condition (the whole suite ran, no runner lost).")
         conclusion = "skipped"
     if conclusion == "success" and probe_verdict(verdicts, probe) == "failure":
-        summary(args.summary, f"`{probe.job}` failed at `{probe.sha[:11]}` on other steps than the origin's ({probe.step}): "
+        summary(args.summary, f"`{probe.job}` failed at `{probe.sha[:11]}` on other steps or tests than the origin's ({probe.step[:300]}): "
                               "a different red, counted as good for this bisect.")
     if state is not None:
         out.update(judge_pieces(args, probe, state, conclusion))
@@ -2362,7 +2693,28 @@ def main(argv: list[str] | None = None) -> int:
     # whole budget, retried at 14:50:08 against a reset at 14:51:46 and died.
     budgets = {"judge": 3900.0, "plan": 420.0, "revert": 900.0}
     API_WAIT_BUDGET["seconds"] = args.api_wait_seconds if args.api_wait_seconds is not None else budgets.get(args.cmd, 120.0)
-    return args.func(args)
+    if args.cmd == "judge":
+        JUDGE_DEFER["seconds"] = defer_seconds(os.environ.get("POST_MERGE_JUDGE_DEFER_SECONDS"))
+    try:
+        return args.func(args)
+    except RateLimitDeferred as err:
+        return defer_judge(err)
+
+
+def defer_seconds(value: str | None) -> float:
+    """POST_MERGE_JUDGE_DEFER_SECONDS: unset or unreadable is the default; 0 turns deferring off."""
+    try:
+        return max(float(str(value or "").strip()), 0.0)
+    except ValueError:
+        return DEFER_DEFAULT_SECONDS
+
+
+def defer_judge(err: RateLimitDeferred) -> int:
+    """Leave the deferral mark for the workflow's DEFER_STEP and give the runner back."""
+    until = time.strftime("%H:%MZ", time.gmtime(err.reset)) if err.reset else "the reset"
+    Path(os.environ.get("RUNNER_TEMP") or ".", DEFER_MARK).write_text(f"{err.reset or ''}\n")
+    print(f"::warning title=Judge deferred::{err}; not holding the runner until {until}: the next tick reruns this judge")
+    return DEFER_EXIT
 
 
 if __name__ == "__main__":
