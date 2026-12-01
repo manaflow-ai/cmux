@@ -70,6 +70,8 @@ jobs:
           # (cloud-journey.ts --machine-provider): staging's provider "paused" did not stop the guest (cmuxterm-hq#41054,
           # run 46249026786: 0 of 8 holds held), so its wakes time a machine that never slept.
           provider=$(printf '%s\n' "$PR_BODY" | tr -d '\r' | sed -n 's/^wake-echo-provider: *\([a-z][a-z0-9-]\{0,31\}\) *$/\1/p' | head -n 1)
+          # `ours` names the same placement without its internal name, for a public PR body (public-body-guard).
+          if [ "$provider" = "ours" ]; then provider="own-host"; fi
           provider_arg=""; if [ -n "$provider" ]; then provider_arg="--machine-provider $provider"; echo "wake-echo: provider ${provider}"; fi
           # `wake-echo-backend: dev` alone on a body line runs against cmux-platform-development, whose own-host settings
           # (cmux-platform dev-own-host-settings.yml) point at a live host; staging lists no test team on
