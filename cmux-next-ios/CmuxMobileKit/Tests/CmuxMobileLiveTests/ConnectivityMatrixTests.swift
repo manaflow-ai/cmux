@@ -385,7 +385,9 @@ private let timeoutReason = LinkController.reason(LinkError(code: "timeout", mes
         #expect((fgcap["p95_ms"] ?? .infinity) <= (after["p95_ms"] ?? 0), "fgcap p95: \(fgcap) vs \(after)")
         // The worst return is a dial hung to its 25 s timeout; the cap can't shorten that and the
         // jitter moves where it lands, so the worst case is after's bound plus one jitter step.
-        #expect((fgcap["max_ms"] ?? .infinity) <= 30_000 + 5 * 0.2 * 1000, "fgcap worst: \(fgcap) vs \(after)")
+        // A named bound: inline, Linux Swift gives up type-checking the macro's expansion.
+        let worstBoundMs: Double = 31_000
+        #expect((fgcap["max_ms"] ?? .infinity) <= worstBoundMs, "fgcap worst: \(fgcap) vs \(after)")
     }
 
     /// Wi-Fi to cellular: the link drops when the old path dies; one redial
