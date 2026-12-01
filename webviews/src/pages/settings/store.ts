@@ -63,6 +63,7 @@ import {
   type AccountsRun,
   type AllotmentSet,
   type AllotmentView,
+  type BillingSummary,
   type AccountsState,
   type AgentsRun,
   type AgentsState,
@@ -70,7 +71,6 @@ import {
   type ChannelsState,
   type CloudEnvironmentsRun,
   type CloudEnvironmentsState,
-  type CloudPlanLimits,
   type LibraryListing,
   type LibraryRun,
   type SharesState,
@@ -137,6 +137,7 @@ import {
   type CreatedToken,
   type DeveloperTokensRun,
   type DeveloperTokensState,
+  type CloudPlanLimits,
 } from "./ops";
 
 /** One Settings > Agents > Worktree Setup project: folder, name, saved recipe. */
@@ -1215,6 +1216,12 @@ export class SettingsStore {
     return reply.ok ? (reply.value?.try_on ?? null) : null;
   }
 
+  /** Settings > Accounts > Billing: the plan and this period's meters; the refusal when the host
+   * has no Billing part, the switch is off or the read failed. */
+  async billingSummary(): Promise<Reply<BillingSummary>> {
+    return this.request("cmux.settings.billing.summary", {});
+  }
+
   /** Settings > Cloud > Default Machine Size: the active team's Cloud plan limits; null when unavailable. */
   async cloudPlan(): Promise<CloudPlanLimits | null> {
     const reply = await this.request("cmux.settings.cloud.plan.get", {});
@@ -1270,6 +1277,13 @@ export class SettingsStore {
       ? null
       : (answer.message ?? (answer.code ? t("settingsPage.customizeLibrary.notChanged") : null));
     return { library: answer.library ?? null, refusal };
+  }
+
+  /** Settings > Accounts > Delete Account: the app's dialog, then the deletion and sign-out. The reply's
+   * `message` is the refusal in the person's words (`cmux.page.cancelled` when they said no on the dialog). */
+  async deleteAccount(confirmation: string): Promise<Reply<{ deleted: boolean }> & { message: string }> {
+    const reply = await this.request("cmux.settings.account.delete", { confirmation });
+    return { ...reply, message: reply.ok ? "" : userMessage(reply.error, SETTINGS_SENTENCES) };
   }
 
   /** Settings > Appearance > Looks: one `cmux setup` verb. Answers its JSON, the consent card an
