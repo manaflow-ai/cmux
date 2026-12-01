@@ -566,6 +566,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             attachTrace = TerminalAttachTrace(origin: CACurrentMediaTime())
             startAttachProbe()
         }
+        TerminalGridProbe.start(for: self)
         #endif
         view.backgroundColor = terminalBackground
         // Chrome, glass and the keyboard follow the terminal theme (its Mac's look).
@@ -4063,6 +4064,15 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         if thenFollow { scroll.jumpToBottom() }
     }
 
+
+    #if DEBUG
+    /// DEBUG (the grid probe): a slow drag of `rows` cells over a full-screen app (positive: toward older
+    /// rows), with no fling, through the drag's own wheel path (T-SCROLL-12).
+    func tuiDrag(rows: Double) {
+        guard cell.height > 0 else { return }
+        tuiScroll.demoDrag(translationY: CGFloat(rows) * cell.height)
+    }
+    #endif
 
     /// DEBUG demo: a fling over a full-screen app, as the wheel (T-SCROLL-12).
     func tuiFling(velocity: CGFloat) {

@@ -157,6 +157,20 @@ final class TerminalTUIScrollController: NSObject, @MainActor UIGestureRecognize
         startMomentum(fling)
     }
 
+    #if DEBUG
+    /// DEBUG (the grid probe): one slow drag of `translationY` points from the surface's middle, as a finger
+    /// that lifts with no fling: the same wheel path as ``panned(_:)``. Positive drags down (older rows).
+    func demoDrag(translationY: CGFloat) {
+        guard let surface, isEnabled() else { return }
+        stopMomentum()
+        scroll.began()
+        dragBegan()
+        anchor = CGPoint(x: surface.bounds.midX, y: surface.bounds.midY)
+        send(scroll.moved(translationY: translationY))
+        panEnded()
+    }
+    #endif
+
     /// A touch, a new drag or leaving the app stops a fling (its end goes out once).
     func stopMomentum() {
         if var fling = momentum {
