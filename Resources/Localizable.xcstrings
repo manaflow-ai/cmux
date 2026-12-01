@@ -669667,6 +669667,183 @@
         }
       }
     },
+    "settings.search.alias.setting.workspaceColors.show-rail-with-solid-fill": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "workspaceColors.showRailWithSolidFill rail stripe bar edge left rail solid fill selected active workspace color keep visible"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "workspaceColors.showRailWithSolidFill rail stripe bar edge left rail solid fill selected active workspace color keep visible عمود شريط العمود الأيسر تعبئة بلون خالص محدد مساحة العمل اللون"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "workspaceColors.showRailWithSolidFill rail stripe bar edge left rail solid fill selected active workspace color keep visible Leiste Streifen linke Leiste vollfarbige Füllung ausgewählt Arbeitsbereich Farbe"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "workspaceColors.showRailWithSolidFill rail stripe bar edge left rail solid fill selected active workspace color keep visible riel franja riel izquierdo relleno sólido seleccionado espacio de trabajo color"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "workspaceColors.showRailWithSolidFill rail stripe bar edge left rail solid fill selected active workspace color keep visible rail bande rail gauche remplissage plein sélectionné espace de travail couleur"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "workspaceColors.showRailWithSolidFill rail stripe bar edge left rail solid fill selected active workspace color keep visible レール 左レール 塗りつぶし 選択中 ワークスペース 色"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "workspaceColors.showRailWithSolidFill rail stripe bar edge left rail solid fill selected active workspace color keep visible 레일 왼쪽 레일 단색 채우기 선택됨 작업 공간 색상"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "workspaceColors.showRailWithSolidFill rail stripe bar edge left rail solid fill selected active workspace color keep visible 竖条 左侧竖条 实心填充 选中 工作区 颜色"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "workspaceColors.showRailWithSolidFill rail stripe bar edge left rail solid fill selected active workspace color keep visible 導軌 左側導軌 實心填滿 選取 工作區 顏色"
+          }
+        }
+      }
+    },
+    "settings.workspaceColors.showRailWithSolidFill": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Color Rail with Solid Fill"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إظهار عمود اللون مع التعبئة بلون خالص"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Farbleiste bei vollfarbiger Füllung anzeigen"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mostrar riel de color con relleno sólido"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Afficher le rail de couleur avec le remplissage plein"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "塗りつぶしでもカラーレールを表示"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "단색 채우기에서도 색상 레일 표시"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "实心填充时显示颜色竖条"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "實心填滿時顯示顏色導軌"
+          }
+        }
+      }
+    },
+    "settings.workspaceColors.showRailWithSolidFill.subtitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Also draw the Left Rail color rail on Solid Fill rows, so the selected workspace still shows its color."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يرسم عمود اللون الخاص بـ«العمود الأيسر» على صفوف «تعبئة بلون خالص» أيضًا، لتبقى مساحة العمل المحددة تُظهر لونها."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zeichnet die Farbleiste von „Linke Leiste“ auch auf Zeilen mit „Vollfarbige Füllung“, damit der ausgewählte Arbeitsbereich seine Farbe weiterhin zeigt."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dibuja también el riel de color de «Riel izquierdo» en las filas con «Relleno sólido», para que el espacio de trabajo seleccionado siga mostrando su color."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dessine aussi le rail de couleur de « Rail gauche » sur les lignes en « Remplissage plein », pour que l'espace de travail sélectionné garde sa couleur visible."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「左レール」のカラーレールを「塗りつぶし」の行にも表示し、選択中のワークスペースでも色が見えるようにします。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "'왼쪽 레일'의 색상 레일을 '단색 채우기' 행에도 표시하여 선택한 작업 공간에서도 색상이 보이게 합니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在“实心填充”的行上也绘制“左侧竖条”的颜色竖条，使选中的工作区仍能显示其颜色。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在「實心填滿」的列上也繪製「左側導軌」的顏色導軌，讓選取的工作區仍能顯示其顏色。"
+          }
+        }
+      }
+    },
     "cloud.link.clientMissing": {
       "extractionState": "manual",
       "localizations": {
