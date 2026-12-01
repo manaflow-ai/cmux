@@ -222,6 +222,28 @@ class FollowThrough(unittest.TestCase):
         self.assertEqual(report["headline"], "culprit: Seed DerivedData red since #15550 by @austinywang (self-merged)")
         self.assertTrue(mca.headline({"state": "green", "newest_known": ED}).startswith("main compiles"))
 
+    def test_a_read_token_out_of_calls_skips_the_pass_and_keeps_main_green(self):
+        # Run 46530261253 (2026-11-30 22:48Z): cmux-bot at 12500 of 12500, Analyze failed on main.
+        from unittest import mock
+        limit = RuntimeError("GET repos/manaflow-ai/cmux/actions/workflows/seed-derived-data.yml/runs"
+                             "?branch=main&per_page=100: HTTP 403 {\"message\": \"API rate limit exceeded "
+                             "for installation ID 175618676.\"}")
+        with tempfile.TemporaryDirectory() as tmp:
+            out, gh_out = Path(tmp) / "report.json", Path(tmp) / "output"
+            args = mca.argparse.Namespace(head=ED, out=str(out), summary_out=None, log_wait=0)
+            with mock.patch.object(mca, "analyze", side_effect=limit), \
+                    mock.patch.dict(os.environ, {"GITHUB_OUTPUT": str(gh_out), "GH_TOKEN": "t"}):
+                self.assertEqual(mca.command_analyze(args), 0)
+            self.assertEqual(json.loads(out.read_text())["state"], "skipped")
+            self.assertIn("state=skipped\n", gh_out.read_text())
+            self.assertIn("fix=false\n", gh_out.read_text())
+            other = RuntimeError("GET repos/x: HTTP 403 {\"message\": \"Resource not accessible\"}")
+            with mock.patch.object(mca, "analyze", side_effect=other), self.assertRaises(RuntimeError):
+                mca.command_analyze(args)
+        # The report job runs only on a verdict, so a skipped pass comments on nobody.
+        report_if = yaml.safe_load(ATTRIBUTION.read_text())["jobs"]["report"]["if"]
+        self.assertNotIn("skipped", report_if)
+
     def test_fix_target_needs_one_named_culprit_or_a_confirmed_one(self):
         self.assertEqual(mca.fix_target(self.report())["culprit"]["pr"], 15550)
         tied = self.report(confirmed=False)

@@ -259,20 +259,3 @@ jobs:
         run: |
           python3 scripts/ci/merge_freeze.py expire --repo "$REPO"
           python3 scripts/ci/merge_freeze.py list --repo "$REPO" | tee -a "$GITHUB_STEP_SUMMARY"
-
-  person-pass:
-    # A person's pull request gets normal CI (Leo, 2026-11-29: "for everybody else, just keep shit normal"): the
-    # agent job above skips it, and this same-named check passes at once, so a newer green replaces an older red
-    # run of `merge freeze` on that head (scripts/gh-merge-green keeps the newest non-skipped run per name).
-    # Only on an open pull request's push-like events: a label event changes no verdict of a person's PR, and a closed
-    # PR needs no check (tests/test_ci_fix_cause_labels_start_no_jobs.py).
-    if: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.state == 'open' && github.event.action != 'labeled' && github.event.action != 'unlabeled' && !(github.event.pull_request.user.type == 'Bot' || endsWith(github.event.pull_request.user.login, '[bot]') || github.event.pull_request.user.login == 'teamleaderleo' || startsWith(github.event.pull_request.head.ref, 'lane/')) }}
-    name: merge freeze
-    concurrency:
-      group: merge-freeze-person-${{ github.event.pull_request.number || github.ref }}
-      cancel-in-progress: true
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: pull_request_target, no token, no checkout
-    timeout-minutes: 1
-    permissions: {}
-    steps:
-      - run: echo "A person's pull request, so the agent gate 'merge freeze' does not apply."

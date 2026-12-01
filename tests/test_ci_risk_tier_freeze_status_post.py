@@ -84,6 +84,12 @@ class FreezeStatusPost(unittest.TestCase):
         self.assertIn("state=failure", log)
         self.assertIn("frozen: release", log)
 
+    def test_the_report_post_is_not_paced(self):
+        # The gh shim's job-token pacer slept 120 s before this POST (2026-12-01, job 142316003406).
+        run = freeze_step()["run"]
+        post = next(line for line in run.splitlines() if "statuses/$HEAD_SHA" in line)
+        self.assertIn("API_CALL_LOG_PACE=off", post)
+
 
 if __name__ == "__main__":
     unittest.main()

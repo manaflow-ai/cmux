@@ -783,10 +783,6 @@ path = "tests/test_nightly_promotion_admission.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_intent_familiar_review_git.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_ci_notification_semantics.py"
 lane = "linux-guard"
 
@@ -1993,6 +1989,10 @@ path = "tests/test_cloud_journey_prod_no_model_secrets.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_cloud_journey_prod_not_run.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cloud_journey_prod_oidc_sign_in.py"
 lane = "linux-guard"
 
@@ -2678,4 +2678,16 @@ reason = "No new CI tests (Lawrence 2026-10-23). Pins the console-user read in s
 
 [[test]]
 path = "tests/test_gh_call_rank.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_nightly_promote_token_pools.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_risk_tier_never_red.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_cloud_internals_stay_private.py"
 lane = "linux-guard"
