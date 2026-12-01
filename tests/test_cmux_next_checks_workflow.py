@@ -1819,11 +1819,12 @@ class ReusedWorkspaceSubmodules(unittest.TestCase):
                     self.assertIn(RESET_STALE_SUBMODULES, following.get("run", ""),
                                   "the step after checkout must drop stale submodule checkouts")
         # checks, path_route, the nightly-next requests and the web bundles take the one Linux label (cmux-linux)
-        # now and never land on a mini. daemon-test-fleet, dev-release-fleet and swift-test-fleet name the frozen
-        # gateway label since cmux#68646 (no variable picks it), so no mini's reused workspace reaches them either.
+        # now and never land on a mini. daemon-test-fleet, dev-release-fleet, release-compile-fleet and
+        # swift-test-fleet name the frozen gateway label (cmux#68646; no variable picks it), so no mini's reused
+        # workspace reaches them either.
         self.assertEqual(sorted(checked), ["cmux-scheme-compile", "daemon-test", "dev-landing-compile",
                                            "fast-tier", "fast-tier-fleet-mac", "generated-files",
-                                           "release-compile", "release-compile-fleet", "swift-canary", "swift-test"])
+                                           "release-compile", "swift-canary", "swift-test"])
 
 
 
