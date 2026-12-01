@@ -234,6 +234,26 @@ export function verdict(input: { thread: any; asks: any[]; posted: Posted[]; non
   return problems;
 }
 
+/**
+ * An exec that wakes its machine when the platform paused it and asks once more. Staging pauses an idle machine: run
+ * 46485712574 (11-30 18:34Z) created B's machine at 18:34:49, then A's create was lost to the provider and asked
+ * again, and by B's first exec at 18:41:43 (its credential mint) B's machine was paused: `client-session: HTTP 409
+ * "cloud.machine.paused"`. Any exec here can meet that (the walk waits on listens and a person's accept between
+ * calls), so every exec goes through this. Only a paused answer wakes; any other error fails the step as before.
+ */
+export function wakeOnPaused(exec: Exec, wake: () => Promise<void>, log: (line: string) => void = () => {}): Exec {
+  return async (command, timeoutMs) => {
+    try {
+      return await exec(command, timeoutMs);
+    } catch (error) {
+      if (!/cloud\.machine\.paused/.test(String((error as Error)?.message ?? error))) throw error;
+      log("the machine was paused (idle); starting it and asking again");
+      await wake();
+      return await exec(command, timeoutMs);
+    }
+  };
+}
+
 const arg = (name: string) => { const i = process.argv.indexOf(name); return i < 0 ? undefined : process.argv[i + 1]; };
 
 /** No create is asked later than this after the first (one 300 s wait plus a 30 s backoff fits; a third ask does not), so the run fits its 25-minute job. */
@@ -316,7 +336,11 @@ async function main(): Promise<number> {
         await waitRunning(o.api, o.machine!, 300_000);
       }, { latestStartAt: t0 + CREATE_LATEST_START_MS, log: (l) => console.log(`${o.label}: ${l}`) });
       o.api.bearer = await bearer(o);
-      o.exec = directExec(o.api, o.machine!, journey);
+      let wakes = 0;
+      o.exec = wakeOnPaused(directExec(o.api, o.machine!, journey), async () => {
+        await o.api.op("cloud.machine.start", { machine: o.machine }, `${nonce}-${o.label}-wake-${++wakes}`);
+        await waitRunning(o.api, o.machine!, 300_000);
+      }, (l) => console.log(`${o.label}: ${l}`));
       return { value: null, detail: `${o.machine} running${retries.length ? ` after ${retries.length} create(s) lost to the provider` : ""}` };
     })));
     host = await step("the host team (a team the forum is on, where A may act)", async () => {
