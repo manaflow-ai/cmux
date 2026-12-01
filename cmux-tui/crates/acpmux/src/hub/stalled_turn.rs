@@ -174,7 +174,7 @@ impl Hub {
     /// At most once an [`ALIVE_EVERY`], a running turn whose model is heard logs `turn_alive`
     /// {turnId}: the sign its log keeps. Most of what the tap hears (raw stream lines, a 429
     /// retry) is never a record a restarted daemon reads back (`hosts/journal.rs`), so an
-    /// adopted turn's count started from its last logged chunk, minutes stale. cherry-chi-1,
+    /// adopted turn's count started from its last logged chunk, minutes stale. One host,
     /// 2026-11-30/12-01: 377 of 447 stalled ends came 4-10 s after an acpmux exe swap (04:48:20:
     /// 26 turns heard 04:46:02, ended "no sign of work for 15m"). With this the count it
     /// rebuilds is at most `ALIVE_EVERY` old.

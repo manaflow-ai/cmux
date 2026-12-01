@@ -1232,7 +1232,7 @@ async fn a_first_unstarted_checkpoint_from_the_copies_matches_a_whole_read() {
 
 /// A turn adopted after a restart counts its stall from the newest sign its log keeps, the
 /// hub's own records among them (`turn_alive`, `turn_heard`, a retry the API answered), not
-/// from its last logged chunk: cherry-chi-1 12-01 04:48:20, 26 turns heard at 04:46:02 were
+/// from its last logged chunk: one host, 12-01 04:48:20, 26 turns heard at 04:46:02 were
 /// ended "no sign of work for 15m" 5 s after an exe swap. A retry with no answer is no sign.
 #[tokio::test]
 async fn adoption_counts_the_hubs_own_signs_of_work() {
