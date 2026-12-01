@@ -298,15 +298,18 @@ cmd_bins() {
       if [[ -f crates/cmux-launch-preread/Cargo.toml ]]; then
         cargo build -p cmux-launch-preread --bin cmux-launch-preread --release --locked --target "$t"
       fi
-      cargo build -p cmux-relay --bin cmux-relay --release --locked --target "$t"
-      cargo build -p chatmux-relay --bin chatmux-relay --release --locked --target "$t"
-      cargo build -p acpmux-standalone --bin acpmux-standalone --release --locked --target "$t" \
-        $("$repo_root/scripts/ci/acpmux-build-features.sh" crates/acpmux/Cargo.toml "$t" acpmux))
+      if [[ -f crates/cmux-relay/Cargo.toml ]]; then
+        cargo build -p cmux-relay --bin cmux-relay --release --locked --target "$t"
+      fi
+      if [[ -f crates/chatmux-relay/Cargo.toml ]]; then
+        cargo build -p chatmux-relay --bin chatmux-relay --release --locked --target "$t"
+      fi
+      if [[ -f crates/acpmux-standalone/Cargo.toml ]]; then
+        cargo build -p acpmux-standalone --bin acpmux-standalone --release --locked --target "$t" \
+          $("$repo_root/scripts/ci/acpmux-build-features.sh" crates/acpmux/Cargo.toml "$t" acpmux)
+      fi)
     echo "bins $t: $(( $(date +%s) - start )) s"
     local r="$CARGO_TARGET_DIR/$t/release"
-    # acpmux-standalone is acpmux with its build id stamped in this binary only, so a new commit
-    # does not recompile the acpmux lib. Staged, and read by the package build, as acpmux.
-    cp "$r/acpmux-standalone" "$r/acpmux"
     cp "$r/cmux-tui" "$out/cmux-tui-$t"
     cp "$r/cmux-tui-hook" "$out/cmux-tui-hook-$t"
     cp "$r/cmux-tui-host" "$out/cmux-tui-host-$t"
@@ -315,9 +318,16 @@ cmd_bins() {
     if [[ -f "$repo_root/cmux-tui/crates/cmux-launch-preread/Cargo.toml" ]]; then
       cp "$r/cmux-launch-preread" "$out/cmux-tui-launch-preread-$t"
     fi
-    cp "$r/acpmux" "$out/cmux-tui-acpmux-$t"
-    cp "$r/cmux-relay" "$out/cmux-relay-$t"
-    cp "$r/chatmux-relay" "$out/chatmux-relay-$t"
+    if [[ -f "$repo_root/cmux-tui/crates/acpmux-standalone/Cargo.toml" ]]; then
+      cp "$r/acpmux-standalone" "$r/acpmux"
+      cp "$r/acpmux" "$out/cmux-tui-acpmux-$t"
+    fi
+    if [[ -f "$repo_root/cmux-tui/crates/cmux-relay/Cargo.toml" ]]; then
+      cp "$r/cmux-relay" "$out/cmux-relay-$t"
+    fi
+    if [[ -f "$repo_root/cmux-tui/crates/chatmux-relay/Cargo.toml" ]]; then
+      cp "$r/chatmux-relay" "$out/chatmux-relay-$t"
+    fi
   done
 }
 
@@ -345,6 +355,16 @@ cmd_all() {
     if [[ -f "$tui/crates/cmux-launch-preread/Cargo.toml" ]]; then
       preread_group=("cmux-launch-preread" "cd $(q "$tui") && $build -p cmux-launch-preread --bin cmux-launch-preread")
     fi
+    local optional_groups=()
+    if [[ -f "$tui/crates/cmux-relay/Cargo.toml" ]]; then
+      optional_groups+=("cmux-relay" "cd $(q "$tui") && $stamps $build -p cmux-relay --bin cmux-relay")
+    fi
+    if [[ -f "$tui/crates/chatmux-relay/Cargo.toml" ]]; then
+      optional_groups+=("chatmux-relay" "cd $(q "$tui") && $stamps $build -p chatmux-relay --bin chatmux-relay")
+    fi
+    if [[ -f "$tui/crates/acpmux-standalone/Cargo.toml" ]]; then
+      optional_groups+=("acpmux-standalone" "cd $(q "$tui") && $stamps $build -p acpmux-standalone --bin acpmux-standalone $("$repo_root/scripts/ci/acpmux-build-features.sh" "$tui/crates/acpmux/Cargo.toml" "$t" acpmux)")
+    fi
     # cmux-tui leads: cargo-groups.sh gives group 1 the critical path's tokens and the others one
     # each, and with the preread first (4 s) the cmux-tui group built at one token for 80 min of a
     # 95 min leg (job 141196300186, 2026-11-29).
@@ -357,15 +377,9 @@ cmd_all() {
       "cmux-browser-host" "cd $(q "$tui") && CMUX_BUILD_SHA=$(q "$sha") $build -p cmux-browser-host --bin cmux-browser-host" \
       "cmux-cloud" "cd $(q "$repo_root/first-party-apps/cloud/server") && $build --bin cmux-cloud" \
       "cmux-agent-screen-detection" "cd $(q "$tui") && $build --manifest-path bindings/examples/rust-agent-screen-detection/Cargo.toml" \
-      "cmux-relay" "cd $(q "$tui") && $stamps $build -p cmux-relay --bin cmux-relay" \
-      "chatmux-relay" "cd $(q "$tui") && $stamps $build -p chatmux-relay --bin chatmux-relay" \
-      "acpmux-standalone" "cd $(q "$tui") && $stamps $build -p acpmux-standalone --bin acpmux-standalone $("$repo_root/scripts/ci/acpmux-build-features.sh" "$tui/crates/acpmux/Cargo.toml" "$t" acpmux)"
+      ${optional_groups[@]+"${optional_groups[@]}"}
     echo "all $t: $(( $(date +%s) - start )) s"
     local r="$target_dir/$t/release"
-    # acpmux-standalone is acpmux with its build id stamped in this binary only, so a new commit
-    # that leaves its sources alone does not recompile the acpmux lib (the lib took 390 s of this
-    # group's 678 s in run 43727128661). Staged, and read by "Stage binary", as acpmux.
-    cp "$r/acpmux-standalone" "$r/acpmux"
     cp "$r/cmux-app-host" "$out/cmux-tui-app-host-$t"
     cp "$r/cmux-browser-host" "$out/cmux-tui-browser-host-$t"
     cp "$r/cmux-cloud" "$out/cmux-tui-cloud-server-$t"
@@ -380,9 +394,16 @@ cmd_all() {
     if [[ -f "$repo_root/cmux-tui/crates/cmux-launch-preread/Cargo.toml" ]]; then
       cp "$r/cmux-launch-preread" "$out/cmux-tui-launch-preread-$t"
     fi
-    cp "$r/acpmux" "$out/cmux-tui-acpmux-$t"
-    cp "$r/cmux-relay" "$out/cmux-relay-$t"
-    cp "$r/chatmux-relay" "$out/chatmux-relay-$t"
+    if [[ -f "$repo_root/cmux-tui/crates/acpmux-standalone/Cargo.toml" ]]; then
+      cp "$r/acpmux-standalone" "$r/acpmux"
+      cp "$r/acpmux" "$out/cmux-tui-acpmux-$t"
+    fi
+    if [[ -f "$repo_root/cmux-tui/crates/cmux-relay/Cargo.toml" ]]; then
+      cp "$r/cmux-relay" "$out/cmux-relay-$t"
+    fi
+    if [[ -f "$repo_root/cmux-tui/crates/chatmux-relay/Cargo.toml" ]]; then
+      cp "$r/chatmux-relay" "$out/chatmux-relay-$t"
+    fi
   done
 }
 

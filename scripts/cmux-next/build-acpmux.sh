@@ -232,10 +232,11 @@ resolve_pnpm() {
     printf '%s\n' "pnpm"
   elif [[ -x "$HOME/.vite-plus/fallback-bin/pnpm" ]]; then
     printf '%s\n' "$HOME/.vite-plus/fallback-bin/pnpm"
-  elif command -v corepack >/dev/null 2>&1; then
-    printf '%s\n' "corepack pnpm"
   elif command -v npx >/dev/null 2>&1; then
     printf '%s\n' "npx --yes pnpm@12.14.0"
+  elif command -v corepack >/dev/null 2>&1; then
+    export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+    printf '%s\n' "corepack pnpm"
   else
     return 1
   fi

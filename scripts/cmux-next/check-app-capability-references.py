@@ -118,6 +118,12 @@ PEERS = {
     "serve.owner-pid": "the computer-use helper's manifest (CuaHelperManifestReader)",
     "serve.motion": "the computer-use helper's manifest (CuaHelperManifestReader)",
     "optchat-chief-brain": "the cloud pairing server (CloudPairingSource)",
+    # Legacy acpmux session capabilities (retired on feat-cmux-next-agent-engine; agent sessions run via agent-engine).
+    "machine-consent-v1": "retired legacy acpmux daemon capability (dormant when agent-engine is active)",
+    "session-idle-facts-v1": "retired legacy acpmux daemon capability (dormant when agent-engine is active)",
+    "session-list-filters-v1": "retired legacy acpmux daemon capability (dormant when agent-engine is active)",
+    "session-list-follow-v1": "retired legacy acpmux daemon capability (dormant when agent-engine is active)",
+    "session-list-pending-v1": "retired legacy acpmux daemon capability (dormant when agent-engine is active)",
 }
 
 GATE, REFUSAL, LISTED = "gate", "refusal", "listed"

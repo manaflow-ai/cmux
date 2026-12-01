@@ -1,3 +1,4 @@
+package import CmuxNextCompat
 package import Foundation
 
 /// Feed owner call adapter (Cloud VM / API Worker calls removed).
