@@ -321,7 +321,7 @@ test("a start refused for another reason comes back to the page with the prompt,
   expect(started).toEqual([folder, folder]);
 }, 60_000);
 
-test("App failed-row Retry cannot bypass a pending folder choice or duplicate the Trust retry", async () => {
+test("a refused prompt has no failed-row Retry: it cannot bypass a pending folder choice or duplicate the Trust retry", async () => {
   const folder = "/Users/sample/retry-pending-folder";
   const { prompts } = await mountClassic(folder, async () => undefined, { trusted: true });
   await askIn(folder, "Start this chat");
@@ -387,12 +387,13 @@ test("App failed-row Retry cannot bypass a pending folder choice or duplicate th
   await act(async () => trustButton()!.click());
   await quiet("trust accepted while the folder question waits");
   expect(retries).toBe(1);
+  // The failed row draws no Retry of its own (#53458, Leo: "these 4 buttons are really bad tho. i dont ever
+  // want to see these, it should just fix itself automtically"): Trust folder is the only way to send it
+  // again, so nothing can go around the folder question.
   const retry = [...host.querySelectorAll<HTMLButtonElement>(".cv-user__status--failed button")].find(
     (button) => button.textContent === "Retry",
   );
-  expect(retry).toBeDefined();
-  await act(async () => retry!.click());
-  await quiet("actual App Retry settles behind the folder question");
+  expect(retry).toBeUndefined();
   expect(retries).toBe(1);
   await act(async () => useFolder()!.click());
   await until(() => finishFolder !== undefined, "host received folder confirmation");
