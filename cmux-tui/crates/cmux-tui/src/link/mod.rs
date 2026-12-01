@@ -21,6 +21,7 @@ mod lines;
 pub(crate) mod machine_gate;
 pub(crate) mod machines;
 mod owner_services;
+mod computer_use_service;
 mod mesh;
 mod paired_streams;
 mod process_exit;

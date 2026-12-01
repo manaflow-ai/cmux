@@ -97,10 +97,9 @@ pub trait Daemon: Send + Sync {
     /// host when needed).
     fn endpoint(&self) -> Result<Value, DaemonError>;
     /// One call on another of the person's machines, through this machine's
-    /// acpmux daemon and its authenticated peer link
-    /// (`_acpmux/computer_use_call`, `server/computer_use_relay.rs`).
+    /// `cmux link` to that paired machine (`relay.rs`).
     fn remote_call(&self, params: Value) -> Result<Value, DaemonError>;
-    /// The person's other machines (`_acpmux/computer_use_machines`).
+    /// The person's other machines: those this machine's link pairs (`relay.rs`).
     fn machines(&self) -> Result<Value, DaemonError>;
     /// The name of the cmux workspace `id` (the daemon's `list-workspaces`), the agent cursor's
     /// default tag; None when the daemon does not know it.
@@ -254,16 +253,12 @@ impl super::daemon_skew::RawDaemon for SocketDaemon {
     }
 }
 
-/// What a call for another machine answers: those went through the retired agent daemon, and
-/// its replacement does not carry them yet. Computer Use on this machine is unchanged.
-pub const OTHER_MACHINES_UNAVAILABLE: &str =
-    "computer use on another machine is unavailable in this build; Computer Use on this machine still works";
-
-/// The refusal for a request that needs another machine ([`OTHER_MACHINES_UNAVAILABLE`]).
+/// The refusal `cli/computer_use.rs` still answers for another machine; that CLI moves to
+/// [`super::relay::call_machine`] and [`super::relay::machines`], as [`SocketDaemon`] did.
 pub fn other_machines_unavailable() -> DaemonError {
     DaemonError::Refused {
         code: "unavailable".to_owned(),
-        message: OTHER_MACHINES_UNAVAILABLE.to_owned(),
+        message: "computer use on another machine is unavailable here; Computer Use on this machine still works".to_owned(),
     }
 }
 
@@ -272,12 +267,12 @@ impl Daemon for SocketDaemon {
         self.request(ENDPOINT_CMD, json!({}))
     }
 
-    fn remote_call(&self, _params: Value) -> Result<Value, DaemonError> {
-        Err(other_machines_unavailable())
+    fn remote_call(&self, params: Value) -> Result<Value, DaemonError> {
+        super::relay::call_machine(params)
     }
 
     fn machines(&self) -> Result<Value, DaemonError> {
-        Err(other_machines_unavailable())
+        super::relay::machines()
     }
 
     fn workspace_name(&self, id: &str) -> Option<String> {
@@ -371,9 +366,9 @@ fn open(socket: &str) -> io::Result<Conn> {
 
 /// One connection: the secret, the hello, then `request`'s answer.
 /// A connection to the worker past its hello, and how to lift its read timeout.
-fn open_admitted(
-    endpoint: &Endpoint,
-) -> Result<(BufReader<Box<dyn Duplex>>, Box<dyn FnOnce()>), Attempt> {
+type Admitted = (BufReader<Box<dyn Duplex>>, Box<dyn FnOnce()>);
+
+fn open_admitted(endpoint: &Endpoint) -> Result<Admitted, Attempt> {
     let transport = |e: io::Error| Attempt::Transport(e.to_string());
     let Conn { stream, unbounded } = open(&endpoint.socket).map_err(transport)?;
     let mut reader = BufReader::new(stream);
@@ -501,9 +496,9 @@ pub struct Caller<D: Daemon> {
     pub session: String,
     /// Shown to the person: "Claude Code", "Codex".
     label: Mutex<String>,
-    /// Set only by a daemon that runs a call for another machine, from its
-    /// authenticated peer (`server/computer_use_relay.rs`); never from a
-    /// request. None: the worker treats the call as local.
+    /// Set only by a link that runs a call for another machine, from that machine's
+    /// link-proven identity (`relay.rs`); never from a request. None: the worker treats the
+    /// call as local.
     origin: Option<Value>,
     budget: Duration,
     sleep: fn(Duration),
@@ -556,6 +551,13 @@ impl<D: Daemon> Caller<D> {
     /// hides its cursor after each call.
     pub fn detached(mut self) -> Self {
         self.detached = true;
+        self
+    }
+
+    /// The same caller for a call another machine sent: `origin` is built from that machine's
+    /// link-proven identity (`relay.rs`), never from the request.
+    pub fn with_origin(mut self, origin: Value) -> Self {
+        self.origin = Some(origin);
         self
     }
 
@@ -930,7 +932,7 @@ impl<D: Daemon> Caller<D> {
     }
 }
 
-/// The machine names in a `_acpmux/computer_use_machines` answer that can take a call now.
+/// The machine names in a [`Daemon::machines`] answer that can take a call now.
 pub(crate) fn routable_in(data: &Value, except: Option<&str>) -> Vec<String> {
     data.get("machines")
         .and_then(Value::as_array)

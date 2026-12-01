@@ -458,6 +458,73 @@ async fn only_the_owner_reaches_the_named_loopback_remote_daemon() {
     task.await.unwrap().unwrap();
 }
 
+/// RED (security): Computer Use from another machine over the link. Only the owner gets the
+/// service; a call names one catalog tool and never `list_machines`, an origin or a further
+/// machine, each refused with its code before any worker is asked.
+#[tokio::test]
+async fn only_the_owner_gets_computer_use_and_a_call_never_hops_on() {
+    let directory = cmux_unix_socket::short_test_dir("owncu");
+    let home = directory.path().join("brain");
+    let session = directory.path().join("s.sock");
+    let open = |config: OwnerSession| {
+        let session = session.clone();
+        async move {
+            let (mut peer, link_side) = tokio::io::duplex(64 * 1024);
+            peer.write_all(b"{\"service\":\"computer_use\"}\n").await.unwrap();
+            let task = tokio::spawn(async move {
+                serve_inbound(
+                    link_side,
+                    [2; 32],
+                    peer_addr("inst_b"),
+                    &pairings(),
+                    &session,
+                    Some(&config),
+                )
+                .await
+            });
+            let mut peer = BufReader::new(peer);
+            let mut answer = String::new();
+            tokio::time::timeout(super::lines::HANDSHAKE_TIMEOUT, peer.read_line(&mut answer))
+                .await
+                .unwrap()
+                .unwrap();
+            (answer, peer, task)
+        }
+    };
+
+    let (answer, _peer, task) = open(owner(&home.join("s.sock"), &home, "someone_else")).await;
+    assert!(answer.contains("\"reason\":\"not_owner\""), "{answer}");
+    assert_eq!(task.await.unwrap(), Err(InboundRefused::Owner(OwnerRefused::NotOwner)));
+
+    let (answer, mut peer, task) = open(owner(&home.join("s.sock"), &home, "42")).await;
+    assert_eq!(answer, "{\"ok\":true}\n");
+    for (params, code) in [
+        (r#"{"name":"no_such_tool","session":"s","call_id":"c1"}"#, "unknown_tool"),
+        (r#"{"name":"list_machines","session":"s","call_id":"c2"}"#, "computer_use_remote_denied"),
+        (
+            r#"{"name":"status","session":"s","call_id":"c3","origin":{"kind":"local"}}"#,
+            "computer_use_remote_denied",
+        ),
+        (
+            r#"{"name":"status","session":"s","call_id":"c4","arguments":{"machine":"other"}}"#,
+            "computer_use_remote_denied",
+        ),
+    ] {
+        let request = format!("{{\"id\":9,\"method\":\"computer_use_call\",\"params\":{params}}}\n");
+        peer.get_mut().write_all(request.as_bytes()).await.unwrap();
+        let mut reply = String::new();
+        tokio::time::timeout(super::lines::HANDSHAKE_TIMEOUT, peer.read_line(&mut reply))
+            .await
+            .unwrap()
+            .unwrap();
+        let reply: serde_json::Value = serde_json::from_str(&reply).unwrap();
+        assert_eq!(reply["id"], 9, "{reply}");
+        assert_eq!(reply["error"]["code"], code, "{reply}");
+    }
+    drop(peer);
+    task.await.unwrap().unwrap();
+}
+
 /// RED (security): revoking the owner's pairing while its owner session is
 /// open closes that session at once (event-driven, no heartbeat wait), and
 /// a redial with the revoked key is refused.

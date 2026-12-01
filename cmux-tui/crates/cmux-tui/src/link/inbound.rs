@@ -215,6 +215,21 @@ where
             .await,
             true,
         ),
+        Some(ServiceHello { service: Service::ComputerUse, link_token: None, epoch: None }) => (
+            while_paired(
+                revocations.as_mut(),
+                peer_key,
+                &peer,
+                super::computer_use_service::serve_computer_use(
+                    &mut stream,
+                    &peer,
+                    owner,
+                    session_socket,
+                ),
+            )
+            .await,
+            true,
+        ),
         // The peer's link adopted its node key: its record moves to the key it names.
         Some(ServiceHello { service: Service::Rekey, link_token: None, epoch: None }) => (
             while_paired(
