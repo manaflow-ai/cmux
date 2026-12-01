@@ -7261,8 +7261,20 @@ function TranscriptView({
   /// An older page ask not yet settled, and the recheck after an ask that brought nothing.
   const olderAsking = useRef(false);
   const olderRecheck = useRef<ReturnType<typeof setTimeout>>(undefined);
-  /// Session whose rows have painted once; only then does it read older history ahead (`checkOlder`).
+  /// Session and window whose rows have painted once; only then does it read older history ahead (`checkOlder`).
   const olderPaintedFor = useRef<string | undefined>(undefined);
+  /// Bumped when the held window moves later (`historyFrom` rises: a rail jump replaced it), so the new window
+  /// paints before any read ahead. Asked from the replacing commit, the read saw the offset from before the
+  /// jump, far above the new rows, and walked older one page at a time (84 pages on a 1,500-turn chat): the
+  /// rail's jump waited behind them and a click showed its prompt after ~3 s or never.
+  const heldWindow = useRef<{ session: string; from?: number; generation: number }>({ session: sessionKey, generation: 0 });
+  if (heldWindow.current.session !== sessionKey) heldWindow.current = { session: sessionKey, from: historyFrom, generation: 0 };
+  else if (historyFrom !== heldWindow.current.from) {
+    if (historyFrom !== undefined && heldWindow.current.from !== undefined && historyFrom > heldWindow.current.from)
+      heldWindow.current.generation += 1;
+    heldWindow.current.from = historyFrom;
+  }
+  const paintKey = `${sessionKey}\u0000${heldWindow.current.generation}`;
   /// The latest ask: only its settling re-arms the check, so a late answer to an earlier ask (a chat
   /// switched away from) cannot cancel the recheck of the later one.
   const olderAsk = useRef(0);
@@ -7328,7 +7340,7 @@ function TranscriptView({
     // one ~150 ms commit, and asked from the first commit it landed before the newest message's frame in 4 of 7
     // opens (goal chat-attach-p95: god p50 352 ms vs small chat's 222). Rows not reaching the view's top still
     // ask at once, so no band above is left blank.
-    if (olderPaintedFor.current !== sessionKey && node.scrollHeight - (layout.origin ?? 0) > view.height) return;
+    if (olderPaintedFor.current !== paintKey && node.scrollHeight - (layout.origin ?? 0) > view.height) return;
     // Measured from the loaded rows' top, under the room held for history above them.
     const ahead = olderAhead.ahead(view.height * OLDER_AHEAD_VIEWPORTS, view.height, performance.now());
     // A chat that shed older records while following declines the read (direct.ts `loadOlder`); a chat opened
@@ -7386,12 +7398,12 @@ function TranscriptView({
     checkOlderNow.current();
   }, [canLoadOlder, height, onLoadOlder, olderLoadKey, renderScroll.top]);
   useEffect(() => {
-    if (!hasRows || olderPaintedFor.current === sessionKey) return;
+    if (!hasRows || olderPaintedFor.current === paintKey) return;
     // A frame callback runs before paint; a task queued from it runs after.
     let task: ReturnType<typeof setTimeout> | undefined;
     const frame = requestAnimationFrame(() => {
       task = setTimeout(() => {
-        olderPaintedFor.current = sessionKey;
+        olderPaintedFor.current = paintKey;
         checkOlderNow.current();
       }, 0);
     });
@@ -7399,7 +7411,7 @@ function TranscriptView({
       cancelAnimationFrame(frame);
       clearTimeout(task);
     };
-  }, [hasRows, sessionKey]);
+  }, [hasRows, paintKey]);
   useEffect(() => () => clearTimeout(olderRecheck.current), []);
   // Newer history a far-up reader let go of (canLoadNewer) pages back in near the rows' end, mirroring older
   // history: within OLDER_AHEAD_VIEWPORTS, once per page (`newerLoadKey`), retried after an ask that brought nothing.
