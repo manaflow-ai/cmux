@@ -64,7 +64,7 @@ jobs:
     # fleet-waiter-job-holds-its-mini.md#the-cmux-linux-pool-is-off-the-tailnet-2026-11-28). The gateway runner is a
     # member, and its hook takes a job id ending in -fleet.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (tailnet-only controller)
-    timeout-minutes: 13
+    timeout-minutes: 28 # the dispatcher waits 25 min: the producer JIT runner can queue 10 (cmux#71595)
     permissions:
       contents: read
       actions: write
