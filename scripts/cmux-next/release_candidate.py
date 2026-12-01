@@ -27,8 +27,21 @@ scripts/cmux-next/classic-handoff-rc.sh, or installs the DMG from the release di
       CMUXCommit, bundle id, Developer ID team, Gatekeeper), point the appcast at the test release
       (classic-handoff-test-feed.py) and create release rc<N>-b<B> in the test repository as Latest,
       with the DMG and appcast.xml. Every classic install switched to the test feed is offered it.
+  promote --rc N [--yes]
+      Ship RC N to production as v<its version>. It checks the RC was published (rc<N>-b<B> exists, so
+      its DMG passed publish's checks), that its version is above the latest stable release and its build
+      above the stable appcast's, and asks you to type the tag. Then it makes one release commit with the
+      RC commit's exact tree (the RC commit says [skip ci], and GitHub starts no push workflow for a tag
+      on such a commit) and pushes it as the tag. The tag push runs release.yml for real: it builds and
+      signs that tree again, publishes the GitHub release as Latest, the stable appcasts and
+      files.cmux.com/stable, and every classic install on the stable feed updates. Hard to undo: the
+      kill switch is in plans/cmux-next/classic-handoff-go-live-RUNBOOK.md.
   list
       The RCs published to the test repository, newest first, and the rc/ branches behind them.
+
+`cut --version X.Y.Z` also pins CFBundleShortVersionString (default: the source's MARKETING_VERSION),
+so a later 1.0.1 needs no pbxproj change. tests/test_ci_sparkle_build_monotonic.sh reads the pinned
+CFBundleVersion, so the tag push's guard passes on an RC commit.
 
 Version numbering: RC numbers continue from every earlier rc/cmux-next-*-<N> branch and rc<N>-b<B>
 release (the hand-made RCs 7 to 9 were rc/cmux-next-handoff-dry-<N>). The build number is the
@@ -70,9 +83,13 @@ HERE = Path(__file__).resolve().parent
 RC_BRANCH = re.compile(r"^rc/cmux-next-(?:rc|dry|handoff-dry)-(\d+)$")
 RC_TAG = re.compile(r"^rc(\d+)-b(\d+)$")
 PLIST_VERSION = re.compile(r"(<key>CFBundleVersion</key>\s*<string>)([^<]*)(</string>)")
+PLIST_SHORT = re.compile(r"(<key>CFBundleShortVersionString</key>\s*<string>)([^<]*)(</string>)")
+PBX_MARKETING = re.compile(r"MARKETING_VERSION = ([0-9][0-9.]*);")
+SEMVER = re.compile(r"^\d+\.\d+\.\d+(?:\.\d+)?$")
+STABLE_TAG = re.compile(r"^v(\d+(?:\.\d+){2,3})$")
 SPARKLE_VERSION = re.compile(r"<sparkle:version>\s*(\d+)\s*</sparkle:version>")
 PBX_VERSION = re.compile(r"CURRENT_PROJECT_VERSION = (\d+);")
-MESSAGE = re.compile(r"^cmux-next RC (\d+): build (\d+) from feat-cmux-next ([0-9a-f]{40})")
+MESSAGE = re.compile(r"^cmux-next RC (\d+): (\S+) build (\d+) from feat-cmux-next ([0-9a-f]{40})")
 
 
 class Refused(Exception):
@@ -109,24 +126,55 @@ def project_version(pbxproj: str) -> int:
     return versions.pop()
 
 
-def pin_build(plist: str, build: int) -> str:
-    found = PLIST_VERSION.findall(plist)
-    if len(found) != 1:
-        raise Refused(f"expected one CFBundleVersion in {PLIST_PATH}, found {len(found)}")
-    return PLIST_VERSION.sub(lambda m: f"{m.group(1)}{build}{m.group(3)}", plist)
+def marketing_version(pbxproj: str) -> str:
+    versions = set(PBX_MARKETING.findall(pbxproj))
+    if len(versions) != 1:
+        raise Refused(f"expected one MARKETING_VERSION in {PBXPROJ_PATH}, found {sorted(versions)}")
+    return versions.pop()
 
 
-def commit_message(rc: int, build: int, sha: str) -> str:
-    return (f"cmux-next RC {rc}: build {build} from feat-cmux-next {sha} [skip ci]\n\n"
+def version_key(version: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in version.split("."))
+
+
+def pin_build(plist: str, build: int, version: str) -> str:
+    if not SEMVER.match(version):
+        raise Refused(f"version {version!r} is not X.Y.Z")
+    for pattern, key in ((PLIST_VERSION, "CFBundleVersion"), (PLIST_SHORT, "CFBundleShortVersionString")):
+        if len(pattern.findall(plist)) != 1:
+            raise Refused(f"expected one {key} in {PLIST_PATH}")
+    plist = PLIST_VERSION.sub(lambda m: f"{m.group(1)}{build}{m.group(3)}", plist)
+    return PLIST_SHORT.sub(lambda m: f"{m.group(1)}{version}{m.group(3)}", plist)
+
+
+def plist_pins(plist: str) -> tuple[str, int]:
+    """(version, build) a cut RC's Info.plist pins."""
+    short, build = PLIST_SHORT.search(plist), PLIST_VERSION.search(plist)
+    if not short or not build or not SEMVER.match(short.group(2)) or not build.group(2).isdigit():
+        raise Refused(f"{PLIST_PATH} pins no version and build: not an RC commit")
+    return short.group(2), int(build.group(2))
+
+
+def commit_message(rc: int, version: str, build: int, sha: str) -> str:
+    return (f"cmux-next RC {rc}: {version} build {build} from feat-cmux-next {sha} [skip ci]\n\n"
             f"Made by scripts/cmux-next/release_candidate.py cut. Only {PLIST_PATH} differs from\n"
-            f"{sha}: CFBundleVersion is {build}. See docs/cmux-next/release-candidates.md.\n")
+            f"{sha}: CFBundleShortVersionString {version}, CFBundleVersion {build}.\n"
+            f"See docs/cmux-next/release-candidates.md.\n")
 
 
-def parse_message(message: str) -> tuple[int, int, str]:
+def parse_message(message: str) -> tuple[int, str, int, str]:
     found = MESSAGE.match(message)
     if not found:
-        raise Refused("the run's head commit was not made by release_candidate.py cut")
-    return int(found.group(1)), int(found.group(2)), found.group(3)
+        raise Refused("the commit was not made by release_candidate.py cut")
+    return int(found.group(1)), found.group(2), int(found.group(3)), found.group(4)
+
+
+def release_message(rc: int, version: str, build: int, rc_commit: str) -> str:
+    # No [skip ci]: GitHub starts no push workflow, release.yml included, for a tag on such a commit.
+    return (f"cmux {version} (build {build}): release candidate {rc}\n\n"
+            f"The tree of RC commit {rc_commit} (rc/cmux-next-rc-{rc}), unchanged.\n"
+            f"Made by scripts/cmux-next/release_candidate.py promote.\n")
+
 
 
 def release_tag(rc: int, build: int) -> str:
@@ -173,25 +221,26 @@ def resolve_source(sha: str | None) -> str:
     return full
 
 
-def make_plan(sha: str | None, build: int | None) -> dict:
+def make_plan(sha: str | None, build: int | None, version: str | None = None) -> dict:
     source = resolve_source(sha)
     tags = test_release_tags()
     rc = next_rc_number(remote_rc_branches(), tags)
     last = last_rc_build(tags)
     classic = fetch_classic_build()
-    project = project_version(run("git", "show", f"{source}:{PBXPROJ_PATH}"))
+    pbxproj = run("git", "show", f"{source}:{PBXPROJ_PATH}")
+    project = project_version(pbxproj)
     floor = next_build(last, classic, project)
     if build is not None and build < floor:
         raise Refused(f"build {build} is below {floor} (last RC {last}, classic stable {classic}, "
                       f"CURRENT_PROJECT_VERSION {project}); installs would not take it")
     chosen = build if build is not None else floor
-    return {"rc": rc, "build": chosen, "source": source, "branch": f"{BRANCH_PREFIX}{rc}",
+    return {"rc": rc, "build": chosen, "version": version or marketing_version(pbxproj), "source": source, "branch": f"{BRANCH_PREFIX}{rc}",
             "tag": release_tag(rc, chosen), "last_rc_build": last, "classic_build": classic,
             "project_version": project}
 
 
 def show_plan(plan: dict) -> None:
-    print(f"RC {plan['rc']}: build {plan['build']} from {SOURCE_BRANCH} {plan['source']}")
+    print(f"RC {plan['rc']}: {plan['version']} build {plan['build']} from {SOURCE_BRANCH} {plan['source']}")
     print(f"  branch  {plan['branch']}")
     print(f"  release {TEST_REPO} {plan['tag']}")
     print(f"  (last RC build {plan['last_rc_build']}, classic stable build {plan['classic_build']}, "
@@ -201,12 +250,12 @@ def show_plan(plan: dict) -> None:
 # commands -----------------------------------------------------------------------------------------
 
 def cmd_plan(args) -> int:
-    show_plan(make_plan(args.sha, args.build))
+    show_plan(make_plan(args.sha, args.build, args.version))
     return 0
 
 
 def cmd_cut(args) -> int:
-    plan = make_plan(args.sha, args.build)
+    plan = make_plan(args.sha, args.build, args.version)
     show_plan(plan)
     if not args.yes:
         if not sys.stdin.isatty():
@@ -216,7 +265,7 @@ def cmd_cut(args) -> int:
             return 1
 
     source, build = plan["source"], plan["build"]
-    plist = pin_build(run("git", "show", f"{source}:{PLIST_PATH}"), build)
+    plist = pin_build(run("git", "show", f"{source}:{PLIST_PATH}"), build, plan["version"])
     blob = run("git", "hash-object", "-w", "--stdin", input=plist).strip()
     with tempfile.TemporaryDirectory() as tmp:
         index = {"GIT_INDEX_FILE": str(Path(tmp) / "index")}
@@ -224,7 +273,7 @@ def cmd_cut(args) -> int:
         run("git", "update-index", "--cacheinfo", f"100644,{blob},{PLIST_PATH}", env=index)
         tree = run("git", "write-tree", env=index).strip()
     commit = run("git", "commit-tree", tree, "-p", source,
-                 input=commit_message(plan["rc"], build, source)).strip()
+                 input=commit_message(plan["rc"], plan["version"], build, source)).strip()
     changed = run("git", "diff", "--name-only", source, commit).split()
     if changed != [PLIST_PATH]:
         raise Refused(f"the RC commit changes {changed}, not only {PLIST_PATH}")
@@ -265,7 +314,7 @@ def signing_state(run_id: int) -> tuple[str, dict]:
     return "failure", info
 
 
-def verify_dmg(dmg: Path, build: int, built_commit: str) -> str:
+def verify_dmg(dmg: Path, version: str, build: int, built_commit: str) -> str:
     """Check the DMG's app; return its CFBundleShortVersionString."""
     mount = Path(tempfile.mkdtemp())
     run("hdiutil", "attach", str(dmg), "-nobrowse", "-readonly", "-mountpoint", str(mount), "-quiet")
@@ -278,6 +327,7 @@ def verify_dmg(dmg: Path, build: int, built_commit: str) -> str:
         checks = {
             "CFBundleIdentifier": (info.get("CFBundleIdentifier"), BUNDLE_ID),
             "CFBundleVersion": (info.get("CFBundleVersion"), str(build)),
+            "CFBundleShortVersionString": (info.get("CFBundleShortVersionString"), version),
         }
         for key, (have, want) in checks.items():
             if have != want:
@@ -309,7 +359,7 @@ def cmd_publish(args) -> int:
         raise Refused(f"the signing job of {info['url']} failed; rerun its failed jobs, or cut a new RC")
 
     message = gh_json("api", f"repos/{REPO}/commits/{info['headSha']}", "--jq", "{m: .commit.message}")["m"]
-    rc, build, source = parse_message(message)
+    rc, version, build, source = parse_message(message)
     if info["headBranch"] != f"{BRANCH_PREFIX}{rc}":
         raise Refused(f"branch {info['headBranch']} does not match RC {rc}")
     tag = release_tag(rc, build)
@@ -320,7 +370,7 @@ def cmd_publish(args) -> int:
         work = Path(tmp)
         run("gh", "run", "download", str(args.run), "-R", REPO, "-n", ARTIFACT, "-D", str(work / "dry"))
         dmg = work / "dry/cmux-macos.dmg"
-        short = verify_dmg(dmg, build, info["headSha"])
+        short = verify_dmg(dmg, version, build, info["headSha"])
         dmg_url = f"https://github.com/{TEST_REPO}/releases/download/{tag}/cmux-macos.dmg"
         appcast = work / "appcast.xml"
         run(sys.executable, "-I", str(HERE / "classic-handoff-test-feed.py"), "--appcast", str(work / "dry/appcast.xml"),
@@ -340,6 +390,57 @@ def cmd_publish(args) -> int:
     return 0
 
 
+def cmd_promote(args) -> int:
+    rc = args.rc
+    branch = f"{BRANCH_PREFIX}{rc}"
+    published = [t for t in test_release_tags() if (m := RC_TAG.match(t)) and int(m.group(1)) == rc]
+    if len(published) != 1:
+        raise Refused(f"RC {rc} was never published to {TEST_REPO} (run publish first): {published}")
+    heads = run("git", "ls-remote", "--heads", f"https://github.com/{REPO}.git", f"refs/heads/{branch}").split()
+    if not heads:
+        raise Refused(f"no branch {branch}")
+    rc_commit = heads[0]
+    run("git", "fetch", "--quiet", f"https://github.com/{REPO}.git", rc_commit)
+    message = run("git", "log", "-1", "--format=%B", rc_commit)
+    number, version, build, source = parse_message(message)
+    if number != rc or published[0] != release_tag(rc, build):
+        raise Refused(f"{branch} head {rc_commit} is not the published {published[0]}")
+    if plist_pins(run("git", "show", f"{rc_commit}:{PLIST_PATH}")) != (version, build):
+        raise Refused(f"{PLIST_PATH} at {rc_commit} does not pin {version} build {build}")
+    tag = f"v{version}"
+    stable_tags = run("git", "ls-remote", "--tags", f"https://github.com/{REPO}.git", "refs/tags/v*").split()
+    stable_tags = [ref.rsplit("/", 1)[1] for ref in stable_tags if ref.startswith("refs/tags/")]
+    if tag in stable_tags:
+        raise Refused(f"{tag} already exists; cut a new RC with --version above it")
+    latest = gh_json("release", "view", "-R", REPO, "--json", "tagName")["tagName"]
+    if STABLE_TAG.match(latest) and version_key(version) <= version_key(latest[1:]):
+        raise Refused(f"{tag} is not above the latest stable release {latest}; release.yml would not mark it Latest")
+    classic = fetch_classic_build()
+    if build <= classic:
+        raise Refused(f"build {build} is not above the stable feed's build {classic}; installs would not take it")
+
+    print(f"Promote RC {rc} ({published[0]}) to production as {tag}:")
+    print(f"  source   {SOURCE_BRANCH} {source}")
+    print(f"  RC       {rc_commit} ({branch})")
+    print(f"  version  {version}, build {build} (stable feed serves build {classic}, latest release {latest})")
+    print("  The tag push runs release.yml: it builds and signs this tree, publishes the GitHub release as Latest,")
+    print("  the stable appcasts and files.cmux.com/stable. Every classic install on the stable feed then updates.")
+    if not args.yes:
+        if not sys.stdin.isatty():
+            raise Refused("pass --yes to promote without a prompt")
+        if input(f"Type {tag} to push it: ").strip() != tag:
+            print("nothing done")
+            return 1
+
+    tree = run("git", "rev-parse", f"{rc_commit}^{{tree}}").strip()
+    release_commit = run("git", "commit-tree", tree, "-p", rc_commit,
+                         input=release_message(rc, version, build, rc_commit)).strip()
+    run("git", "push", f"https://github.com/{REPO}.git", f"{release_commit}:refs/tags/{tag}")
+    print(f"pushed {tag} at {release_commit} (tree {tree}, the RC's)")
+    print(f"release.yml: https://github.com/{REPO}/actions/workflows/{WORKFLOW}?query=branch%3A{tag}")
+    return 0
+
+
 def cmd_list(args) -> int:
     releases = gh_json("release", "list", "-R", TEST_REPO, "-L", "50", "--json", "tagName,name,isLatest,publishedAt")
     for r in releases:
@@ -356,15 +457,19 @@ def main(argv: list[str] | None = None) -> int:
         p = sub.add_parser(name)
         p.add_argument("--sha", help=f"a commit on {SOURCE_BRANCH} (default: its tip)")
         p.add_argument("--build", type=int, help="the build number (default: the smallest that every install takes)")
+        p.add_argument("--version", help="the version, X.Y.Z (default: the source's MARKETING_VERSION)")
         if name == "cut":
             p.add_argument("--yes", action="store_true", help="do not ask before pushing")
     p = sub.add_parser("publish")
     p.add_argument("--run", type=int, required=True, help="the release.yml run id `cut` printed")
     p.add_argument("--notes", help="extra release notes (what to test)")
+    p = sub.add_parser("promote")
+    p.add_argument("--rc", type=int, required=True, help="the published RC number to ship")
+    p.add_argument("--yes", action="store_true", help="do not ask for the tag before pushing")
     sub.add_parser("list")
     args = parser.parse_args(argv)
     try:
-        return {"plan": cmd_plan, "cut": cmd_cut, "publish": cmd_publish, "list": cmd_list}[args.command](args)
+        return {"plan": cmd_plan, "cut": cmd_cut, "publish": cmd_publish, "promote": cmd_promote, "list": cmd_list}[args.command](args)
     except Refused as error:
         print(f"release_candidate: {error}", file=sys.stderr)
         return 1

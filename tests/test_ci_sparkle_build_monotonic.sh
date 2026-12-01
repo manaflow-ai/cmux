@@ -22,6 +22,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 PROJECT_FILE="${CMUX_SPARKLE_PROJECT_FILE:-$ROOT_DIR/cmux.xcodeproj/project.pbxproj}"
+INFO_PLIST="${CMUX_SPARKLE_INFO_PLIST:-$ROOT_DIR/Resources/Info.plist}"
 APPCAST_URL="${CMUX_SPARKLE_APPCAST_URL:-https://github.com/manaflow-ai/cmux/releases/latest/download/appcast.xml}"
 MODE="${CMUX_SPARKLE_MONOTONIC_MODE:-enforce}"
 
@@ -51,6 +52,18 @@ if [[ "$MISMATCHED" != "1" ]]; then
   echo "FAIL: CURRENT_PROJECT_VERSION values are inconsistent across build configurations:" >&2
   grep 'CURRENT_PROJECT_VERSION = ' "$PROJECT_FILE" | sort -u >&2
   exit 1
+fi
+
+# A cmux-next release candidate (scripts/cmux-next/release_candidate.py cut) pins
+# CFBundleVersion in Resources/Info.plist to a number and leaves the pbxproj alone,
+# so its commit can be tagged as is (docs/cmux-next/release-candidates.md). The
+# app ships the Info.plist value, so that is the build number to compare.
+if [[ -f "$INFO_PLIST" ]]; then
+  PINNED_BUILD=$(grep -A1 '<key>CFBundleVersion</key>' "$INFO_PLIST" | sed -n 's#.*<string>\([0-9][0-9]*\)</string>.*#\1#p' | head -n1)
+  if [[ -n "$PINNED_BUILD" ]]; then
+    echo "Info.plist pins CFBundleVersion=$PINNED_BUILD (CURRENT_PROJECT_VERSION=$LOCAL_BUILD); comparing the pinned build"
+    LOCAL_BUILD="$PINNED_BUILD"
+  fi
 fi
 
 # Retry transient fetch failures so enforce mode does not fail a real release

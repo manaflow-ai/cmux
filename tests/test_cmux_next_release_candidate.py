@@ -54,25 +54,46 @@ class BuildNumber(unittest.TestCase):
 class InfoPlist(unittest.TestCase):
     def test_pins_the_real_info_plist(self):
         text = (ROOT / "Resources/Info.plist").read_text()
-        pinned = rc.pin_build(text, 117)
-        self.assertIn("<key>CFBundleVersion</key>\n\t<string>117</string>", pinned)
-        self.assertIn("$(MARKETING_VERSION)", pinned)
-        # Only that one line changes.
-        diff = [(a, b) for a, b in zip(text.splitlines(), pinned.splitlines()) if a != b]
-        self.assertEqual(len(diff), 1)
-
-    def test_refuses_an_ambiguous_plist(self):
         with self.assertRaises(rc.Refused):
-            rc.pin_build("<dict></dict>", 117)
+            rc.plist_pins(text)  # feat-cmux-next itself is not an RC commit
+        pinned = rc.pin_build(text, 117, "1.0.0")
+        self.assertIn("<key>CFBundleVersion</key>\n\t<string>117</string>", pinned)
+        self.assertIn("<key>CFBundleShortVersionString</key>\n\t<string>1.0.0</string>", pinned)
+        self.assertEqual(rc.plist_pins(pinned), ("1.0.0", 117))
+        # Only those two lines change.
+        diff = [(a, b) for a, b in zip(text.splitlines(), pinned.splitlines()) if a != b]
+        self.assertEqual(len(diff), 2)
+
+    def test_refuses_an_ambiguous_plist_or_version(self):
+        with self.assertRaises(rc.Refused):
+            rc.pin_build("<dict></dict>", 117, "1.0.0")
+        with self.assertRaises(rc.Refused):
+            rc.pin_build((ROOT / "Resources/Info.plist").read_text(), 117, "1.0")
+
+    def test_marketing_version_of_the_real_project(self):
+        self.assertRegex(rc.marketing_version((ROOT / "cmux.xcodeproj/project.pbxproj").read_text()), rc.SEMVER)
+
+    def test_the_monotonic_guard_reads_the_pin(self):
+        # promote tags the RC's tree; the tag push's guard must compare the pinned build.
+        guard = (ROOT / "tests/test_ci_sparkle_build_monotonic.sh").read_text()
+        self.assertIn("CMUX_SPARKLE_INFO_PLIST", guard)
+        self.assertIn("Resources/Info.plist", guard)
 
 
 class Message(unittest.TestCase):
     def test_round_trip_and_skip_ci(self):
-        message = rc.commit_message(10, 117, SHA)
+        message = rc.commit_message(10, "1.0.0", 117, SHA)
         self.assertIn("[skip ci]", message.splitlines()[0])
-        self.assertEqual(rc.parse_message(message), (10, 117, SHA))
+        self.assertEqual(rc.parse_message(message), (10, "1.0.0", 117, SHA))
         self.assertEqual(rc.release_tag(10, 117), "rc10-b117")
         self.assertRegex(f"{rc.BRANCH_PREFIX}10", rc.RC_BRANCH)
+
+    def test_release_commit_never_skips_ci(self):
+        # GitHub starts no push workflow for a tag on a [skip ci] commit, so the tag push would publish nothing.
+        message = rc.release_message(10, "1.0.0", 117, SHA)
+        self.assertNotIn("skip ci", message.lower())
+        self.assertNotIn("ci skip", message.lower())
+        self.assertIn(SHA, message)
 
     def test_refuses_a_hand_made_commit(self):
         with self.assertRaises(rc.Refused):
