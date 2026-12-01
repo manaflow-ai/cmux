@@ -98,9 +98,9 @@ export function BoardPage({
         </div>
       </header>
       {state.failure && stillTrying && (
-        <div className="board-notice" role="status">
+        <output className="board-notice">
           <span>{format("board.failed", state.failure)}</span>
-        </div>
+        </output>
       )}
       <div className="board-columns" aria-hidden="true">
         <span>{t("board.col.machine")}</span>
