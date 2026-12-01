@@ -380,6 +380,17 @@ class HeapSummaryTests(unittest.TestCase):
         self.assertEqual(got["errors"], ["no live page 4"])
 
 
+class PageMapTests(unittest.TestCase):
+    def test_names_each_pages_renderer_and_the_renderers_no_page_claims(self):
+        pages = [{"browser": 1, "origin": "cmux-page://cmux.agent", "path": "/", "hidden": True, "renderer_clients": [6]},
+                 {"browser": 2, "origin": "cmux-page://cmux.agent", "path": "/", "hidden": False, "on_screen": True}]
+        got = bm.page_map(pages, {501: 6, 502: 16, 503: 21})
+        self.assertEqual(got["pages"][0], {"browser": 1, "path": "/", "origin": "cmux-page://cmux.agent", "hidden": True,
+                                           "on_screen": False, "clients": [6]})
+        self.assertEqual(got["pages"][1]["clients"], [])
+        self.assertEqual(got["unclaimed_renderers"], [{"client": 16, "pid": 502}, {"client": 21, "pid": 503}])
+
+
 class DomSummaryTests(unittest.TestCase):
     def test_sums_pages_averages_hidden_and_counts_errors(self):
         pages = [{"browser": 1, "origin": "cmux-page://agent", "path": "/chat", "hidden": True, "renderer_clients": [7]},
