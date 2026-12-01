@@ -4,6 +4,44 @@
 #[allow(unused_imports)]
 use super::*;
 
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct HomeInboxEntryPreviewAttachments {
+    pub kind: HomeInboxEntryPreviewAttachmentsKind,
+    pub count: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct HomeInvite {
+    pub id: InviteId,
+    pub address: AddressId,
+    pub channel: HomeInviteChannel,
+    pub display_name: String,
+    pub invited_by: ParticipantId,
+    pub created_at: Timestamp,
+    pub expires_at: Timestamp,
+    pub status: HomeInviteStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accepted_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accepted_at: Option<Timestamp>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested_at: Option<Timestamp>,
+    pub delivery: HomeInviteDelivery,
+    pub copy_variant: String,
+    pub locale: String,
+}
+
+wire_enum! {
+    HomeInviteChannel {
+        Email = "email",
+        Sms = "sms",
+    }
+}
+
 wire_enum! {
     HomeInviteStatus {
         Pending = "pending",
@@ -680,10 +718,22 @@ wire_enum! {
 /// ES256 (P-256) public key of an install.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PublicJwk {
-    pub kty: LitEc,
-    pub crv: LitP256,
+    pub kty: PublicJwkKty,
+    pub crv: PublicJwkCrv,
     pub x: String,
     pub y: String,
+}
+
+wire_enum! {
+    PublicJwkKty {
+        Ec = "EC",
+    }
+}
+
+wire_enum! {
+    PublicJwkCrv {
+        P256 = "P-256",
+    }
 }
 
 /// One device's APNs registration.
@@ -848,58 +898,4 @@ pub struct ServerNetworkReservation {
     pub tenant: NativeTenantId,
     pub mesh: NativeMeshId,
     pub device: NativeDeviceId,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(untagged)]
-pub enum ServerNetworkState {
-    ServerNetworkReservation(ServerNetworkReservation),
-    ServerNetworkBinding(ServerNetworkBinding),
-    /// A member this build does not know (a newer backend), kept verbatim.
-    Unknown(Value),
-}
-
-wire_enum! {
-    Sharing {
-        Team = "team",
-        Private = "private",
-    }
-}
-
-/// A Cloud machine snapshot.
-pub type SnapshotId = String;
-
-wire_enum! {
-    /// `human`: a full shell as the person's Linux user. `agent`: the person's `<name>-agents` Linux user, limited by the certificate's force-command to `cmux team …` commands (decision D28).
-    SshCertClass {
-        Human = "human",
-        Agent = "agent",
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct SshPresenceProof {
-    pub install: InstallId,
-    pub nonce: String,
-    pub signature: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub app_attest: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct SsoConnection {
-    pub id: SsoConnectionId,
-    pub kind: SsoConnectionKind,
-    pub state: SsoConnectionState,
-    pub domains: Vec<EmailDomain>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub oidc: Option<SsoConnectionOidc>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub saml: Option<SamlSettings>,
-    pub secret_set: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub secret_generation: Option<i64>,
-    pub jit: SsoConnectionJit,
-    pub created_at: i64,
-    pub updated_at: i64,
 }

@@ -51,5 +51,5 @@ python3 "$ptr" verify --pointer "$dir/$name" --keys "$keys" --channel "$CHANNEL"
 python3 "$ROOT/scripts/ci/upload-r2-object.py" --endpoint-url "$R2_ENDPOINT" --bucket cmux-binaries \
   --cache-control "public, max-age=60, must-revalidate" --file "$dir/$name" \
   --key "cmux-next-web/ota/$name" --content-type application/json
-curl -fsS --retry 3 --max-time 60 -o "$dir/check.json" "$base/$name?check=$stamp"
+curl -fsS --retry 3 --max-time 60 --retry-max-time 120 -o "$dir/check.json" "$base/$name?check=$stamp"
 python3 "$ptr" verify --pointer "$dir/check.json" --keys "$keys" --channel "$CHANNEL" --purpose cmux-web-pieces --allow-expired >/dev/null
