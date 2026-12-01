@@ -38,8 +38,9 @@ import Testing
         #expect(!more.items.contains { ActionRegistry.menuRun(of: $0)?.id == "workspace.toggleArchive" }, "Archive is still in More too")
     }
 
-    /// Archive adds no top-level row past the menu's cap (`everyMenuKeepsAShortTopLevel`): 12, and 13 for
-    /// the workspace row, whose top level also has Copy ▸ and now Archive above Close.
+    /// Archive adds no top-level row past the menu's cap (`everyMenuKeepsAShortTopLevel`): 12, and 14 for
+    /// the workspace row, whose top level also has Copy ▸, Archive above Close and Mark as Read or Unread
+    /// (one row of the two, #44931).
     @Test(arguments: actions.map(\.1))
     func theMenuKeepsAShortTopLevel(_ context: ActionMenuContext) {
         let rows = ContextMenuCatalog.shared.entries(for: context).compactMap { entry -> String? in
@@ -50,7 +51,8 @@ import Testing
             case .separator: nil
             }
         }
-        let cap = context == .workspaceRow ? 13 : 12
-        #expect(rows.count <= cap, "\(context) has \(rows.count) top-level rows: \(rows)")
+        let cap = context == .workspaceRow ? 14 : 12
+        let shown = ContextMenuEssentials.shownRowCount(rows)
+        #expect(shown <= cap, "\(context) has \(shown) top-level rows: \(rows)")
     }
 }

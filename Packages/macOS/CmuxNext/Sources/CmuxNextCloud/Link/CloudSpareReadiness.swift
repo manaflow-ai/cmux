@@ -122,9 +122,17 @@ public final class CloudSpareReadiness {
     /// Machines whose session asked for its link while a prime still ran for them: the primes running for it make no
     /// link after that.
     private var asked: Set<String> = []
+    /// Machines a session linked in this app run (``link(for:team:)``): a session's machine, never a spare again. A
+    /// warm that names one anyway (the platform's answer can lag a claim by seconds) primes nothing: a second link
+    /// made ahead starts a second carrier supervisor for the machine beside its session's, and their fight for the
+    /// machine's connection socket ends the session's streams (the desktop's rd stream ended after 0 bytes on
+    /// 2026-11-28, desktop-agent-production first-pixel).
+    private var sessioned: Set<String> = []
     /// When a key ahead of `machine` last did not key it: not tried again for ``keyRetry``, so a spare whose daemon is
     /// busy or too old is not read (or restarted) on every app activation.
     private var keyMissed: [String: ContinuousClock.Instant] = [:]
+    /// Machines the platform said were ready while a prime ran for them: primed again when it ends (``prime(_:team:dials:ready:)``).
+    private var readyAgain: Set<String> = []
     /// Counts ``reset()``: a prime that started before one records nothing after it, neither a key nor a link.
     private var resets = 0
     /// How long after a key ahead that keyed nothing the next one waits.
@@ -151,12 +159,25 @@ public final class CloudSpareReadiness {
     /// `dials`: a prime that also dials the machine on the link: the warm's and a reserve's (the person is about to
     /// start a chat). Two dialing primes of one machine name one team, so the second joins the first. One that joins
     /// a prime that does not dial links and dials beside it.
-    public func prime(_ machine: String, team: String? = nil, dials: Bool = false) {
+    /// `ready`: the platform says the spare's daemon is up now (``CloudMachineWire/onSpareReady``). A key, warm or
+    /// route ahead that missed before it (the warm's answer comes before the spare's daemon is up) is tried again at once
+    /// instead of after ``keyRetry``; one that arrives while a prime runs primes again when it ends.
+    public func prime(_ machine: String, team: String? = nil, dials: Bool = false, ready: Bool = false) {
         let scope = dependencies.scope()
         sweep()
         let resets = resets
         guard Self.signedIn(scope), !machine.isEmpty else { return }
+        guard !sessioned.contains(machine) else {
+            Self.log.notice("cloud spare \(machine, privacy: .public): not primed: a session already linked it, so it is no spare")
+            return
+        }
         let running = primes[machine].flatMap { $0.resets == resets ? $0 : nil }
+        if ready {
+            keyMissed[machine] = nil
+            warmMissed[machine] = nil
+            routeMissed[machine] = nil
+            if running != nil { readyAgain.insert(machine) }
+        }
         if let running, running.dials || !dials { return }
         lastPrime += 1
         let id = lastPrime
@@ -172,6 +193,8 @@ public final class CloudSpareReadiness {
             if self?.primes[machine]?.id == id {
                 self?.primes[machine] = nil
                 self?.asked.remove(machine)
+                // The spare came up while this prime ran (its key ahead may have missed on a daemon not up yet): once more.
+                if self?.readyAgain.remove(machine) != nil { self?.prime(machine, team: team, ready: true) }
             }
         })
     }
@@ -185,6 +208,7 @@ public final class CloudSpareReadiness {
         // Its session links now, with this link or its own: a prime still running for it (one that joined may still
         // read the team) makes no other.
         if primes[machine] != nil { asked.insert(machine) }
+        sessioned.insert(machine)
         guard let held = links.removeValue(forKey: machine) else { return nil }
         let scope = dependencies.scope()
         guard fits(held, scope: scope), held.team == team else {
@@ -209,11 +233,13 @@ public final class CloudSpareReadiness {
         links = [:]
         keyed = [:]
         keyMissed = [:]
+        readyAgain = []
         routes = [:]
         routeMissed = [:]
         warmed = [:]
         warmMissed = [:]
         asked = []
+        sessioned = []
         resets += 1
     }
 
@@ -318,7 +344,7 @@ public final class CloudSpareReadiness {
         // Forgotten since its prime (the scope may still be the same one: Cloud turned off): no link is made or held.
         // Or its session asked for the link while the team was read, and links its own: a second serve nobody takes
         // is not made.
-        guard resets == self.resets, !asked.contains(machine), dependencies.scope() == scope else { return }
+        guard resets == self.resets, !asked.contains(machine), !sessioned.contains(machine), dependencies.scope() == scope else { return }
         // Held and fit: kept. A prime that dials replaces a link made for another team than the one it names; any
         // other prime, and one whose team could not be read, keeps what is held.
         let kept = links[machine].map { fits($0, scope: scope) && ($0.team == team || !dials || team == nil) } ?? false

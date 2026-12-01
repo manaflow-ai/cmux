@@ -139,8 +139,11 @@ public final class AgentPaneCloudMachines {
         /// The machine's size as its record says it (``CloudMachine/Size``); nil when it says none.
         /// The composer's machine card names it (webviews MachineCard.tsx).
         public var size: Size?
-        public init(id: String, name: String, stage: String, evictAt: Date? = nil, size: Size? = nil) {
+        /// The workspace registry shared by this VM's app and acpmux links.
+        public var cloudRegistryID: String?
+        public init(id: String, name: String, stage: String, evictAt: Date? = nil, size: Size? = nil, cloudRegistryID: String? = nil) {
             (self.id, self.name, self.stage, self.evictAt, self.size) = (id, name, stage, evictAt, size)
+            self.cloudRegistryID = cloudRegistryID
         }
 
         /// vCPUs, memory and disk; each nil when the record does not say.
@@ -305,20 +308,9 @@ public final class AgentPaneCloudMachines {
     /// at sign-in and restore, so a team the account was removed from elsewhere stayed on the Cloud
     /// face and in the start until relaunch (a saved selection falls back to the account's own team
     /// only once the list is read again, `AuthCoordinator.resolvedTeamID`).
+    /// The list reply does not wait for that read (``ActiveTeam/refreshIfOld(age:now:)``); a change
+    /// reaches every page through ``teamWatch``.
     public static let teamsAge: Duration = .seconds(60)
-    private var teamsReadAt: ContinuousClock.Instant?
-
-    /// Runs `read` (the App's team-list read) when the last one started more than ``teamsAge`` ago;
-    /// the list reply does not wait for it, and a change reaches every page through ``teamWatch``.
-    /// True when it started one.
-    @discardableResult
-    public func readTeamsIfOld(now: ContinuousClock.Instant = .now, read: @escaping @MainActor () async -> Void) -> Bool {
-        if let at = teamsReadAt, now >= at, at.duration(to: now) < Self.teamsAge { return false }
-        teamsReadAt = now
-        // task-owner: one bounded team-list read (AuthCoordinator's network timeout), at most one per teamsAge
-        Task { await read() }
-        return true
-    }
 
     public init() {}
 
@@ -362,6 +354,7 @@ extension AgentPaneCloudMachineRequest {
                 if let evictAt = machine.evictAt { row["evictAt"] = (evictAt.timeIntervalSince1970 * 1000).rounded() }
                 // vCPUs, memory and disk (cloudMachines.ts `size`), for the composer's machine card.
                 if let size = machine.size?.reply, !size.isEmpty { row["size"] = size }
+                if let id = machine.cloudRegistryID { row["cloudRegistryId"] = id }
                 return row
             }
             var value: [String: Any] = ["signedIn": inventory.signedIn, "loaded": inventory.loaded, "machines": rows, "complete": inventory.complete && inventory.machines.count <= Self.maximumListed]
