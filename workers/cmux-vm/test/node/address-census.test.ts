@@ -61,24 +61,23 @@ it("counts a full shared network, splits ours from customers', and alerts", asyn
   expect(JSON.parse(lines[1]!.line)).toMatchObject({ network: "default", held: 254, capacity: 254, internal_paused: 200, customer_paused: 45 });
 });
 
-// Production 2026-12-01 09:2xZ: the provider listed 355 members in the company mesh (10.135.208.0/20, 227 in its first
-// /24, 128 in the next) while the old census read 6 from `ips?limit=1` `totalCount`; and the Slack bot's /16 held 253
-// of the 254 its provider fills, all in one /24.
+// A mesh whose members span two /24s (the old census read only `ips?limit=1` `totalCount`, which under-counted it), and a
+// /16 whose members all sit in the one /24 its provider fills.
 it("counts members per network from the VM listing: a /20 mesh by its whole range, another network by its full /24", async () => {
-  const mesh = { vpcId: "vpc_mesh", vpcSlug: "cmux-mesh-production-mesh-x", cidr: "10.135.208.0/20" };
-  const bot = { vpcId: "vpc_bot", vpcSlug: "rcs-bot", cidr: "10.166.0.0/16" };
-  const vms = [...members(0, 355, mesh, [10, 135, 208]), ...members(1000, 254, bot, [10, 166, 100], "stopped"), vm(2000, "running", {})];
+  const mesh = { vpcId: "vpc_mesh", vpcSlug: "cmux-mesh-team-x", cidr: "10.20.16.0/20" };
+  const bot = { vpcId: "vpc_bot", vpcSlug: "bot-net", cidr: "10.30.0.0/16" };
+  const vms = [...members(0, 355, mesh, [10, 20, 16]), ...members(1000, 254, bot, [10, 30, 100], "stopped"), vm(2000, "running", {})];
   const census = await Effect.runPromise(addressCensus(provider(vms), { nowMs: NOW, internalTenants: [OURS] }));
   expect(census.networks).toEqual([
-    { id: "vpc_mesh", slug: "cmux-mesh-production-mesh-x", cidr: "10.135.208.0/20", capacity: 4094, held: 355, ratio: 0.087 },
-    { id: "vpc_bot", slug: "rcs-bot", cidr: "10.166.100.0/24", capacity: 254, held: 254, ratio: 1 },
+    { id: "vpc_mesh", slug: "cmux-mesh-team-x", cidr: "10.20.16.0/20", capacity: 4094, held: 355, ratio: 0.087 },
+    { id: "vpc_bot", slug: "bot-net", cidr: "10.30.100.0/24", capacity: 254, held: 254, ratio: 1 },
   ]);
   expect(census.networksComplete).toBe(true);
   expect(census.alerts.map((x) => x.id)).toEqual(["vpc_bot"]);
-  expect(JSON.parse(censusLogLines(census, "production")[1]!.line)).toMatchObject({ network: "vpc_bot", slug: "rcs-bot", cidr: "10.166.100.0/24", held: 254 });
+  expect(JSON.parse(censusLogLines(census, "production")[1]!.line)).toMatchObject({ network: "vpc_bot", slug: "bot-net", cidr: "10.30.100.0/24", held: 254 });
 });
 
-it("reads past 2,000 VMs (the account held 3,597)", async () => {
+it("reads past the old 40-page cap", async () => {
   const mesh = { vpcId: "vpc_m", vpcSlug: "cmux-mesh-m", cidr: "10.40.0.0/20" };
   const census = await Effect.runPromise(addressCensus(provider([...fullDefault(), ...members(5000, 3400, mesh, [10, 40, 0])]), { nowMs: NOW, internalTenants: [] }));
   expect(census.owners?.complete).toBe(true);

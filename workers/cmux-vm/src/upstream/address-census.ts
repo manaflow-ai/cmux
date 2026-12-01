@@ -3,9 +3,9 @@
  * account holds, whose they are, and how close each network is to full.
  *
  * Every product machine goes through this Worker with one provider key per environment, so the whole environment is
- * one provider team. A VM in a private network holds one of its addresses while it runs and while it is paused. On
- * 2026-11-28 a /24 private network on the provider (10.166.100.0/24, the Slack bot's) was 254/254 with 245 of them
- * paused VMs, and the bot could not start a machine for over 24 h. Nothing counted it: this does, every cron pass, for
+ * one provider team. A VM in a private network holds one of its addresses while it runs and while it is paused. A /24
+ * network full of mostly paused VMs once kept a bot from starting a machine for over a day, and nothing counted it:
+ * this does, every cron pass, for
  * every IPv4 private network the key can list (team meshes, which are /20s, and anyone else's on the account), and
  * raises `cmux_vm_address_alert` at ALERT_RATIO of any of them.
  *
@@ -16,9 +16,8 @@
  *    anything else on the key); `customer` is every other tenant's. Only the states that hold an address count.
  *  - `networks`: each private network the listed VMs sit in, by id and slug, its usable addresses (2^(32-prefix) - 2) and
  *    its members in the listing (every state: a paused or stopped member keeps its address). Counted from the same
- *    `GET /v5/vms` pages as `owners`, not from `GET /v5/vpcs/{id}/ips` `totalCount`: production 2026-12-01 09:2xZ that
- *    read gave the company team's mesh (10.135.208.0/20) 6 addresses while the provider listed 355 members in it, and
- *    the 40-page VM and 8-page network caps cut the census at 2,000 of 3,597 VMs and 400 of 650 networks. A network
+ *    `GET /v5/vms` pages as `owners`, not from `GET /v5/vpcs/{id}/ips` `totalCount`: that read under-counted a team mesh
+ *    by two orders of magnitude, and the old VM and network page caps stopped the census partway through. A network
  *    other than a team mesh whose members all sit in one /24 is measured by that /24 (254): the provider fills such a
  *    VPC one /24 at a time and refused a /16 at 254 (2026-11-28). Only when `defaultNetworkAddresses` is set
  *    (PROVIDER_DEFAULT_NETWORK_ADDRESSES) is a `default` network added: the account's address-holding VMs less those
@@ -38,7 +37,7 @@ export const ALERT_RATIO = 0.8;
 /** States in which a VM keeps its network address. A stopped VM gives it back. */
 export const ADDRESS_HOLDING_STATES: ReadonlySet<string> = new Set(["running", "starting", "paused", "pausing"]);
 const PAGE_SIZE = 50;
-/** 8,000 VMs per pass (the account held 3,597 on 2026-12-01); a larger listing reports `complete: false`. */
+/** 8,000 VMs per pass; a larger listing reports `complete: false`. */
 const MAX_PAGES = 160;
 /** A team mesh's VPC slug: cmux-platform gives each its own /20, which the provider fills past its first /24. */
 const MESH_PREFIX = "cmux-mesh-";
