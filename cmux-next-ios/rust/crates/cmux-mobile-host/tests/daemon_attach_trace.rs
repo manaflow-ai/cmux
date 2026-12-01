@@ -71,7 +71,8 @@ fn fake_daemon(sockets: &std::path::Path, answer_attach: bool) -> tokio::task::J
 
 /// The phone's end of a `daemon` channel served by hostd over a real link.
 async fn daemon_channel(sockets: &std::path::Path) -> (Channel, Link, tokio::task::JoinHandle<()>) {
-    let config = Arc::new(ServiceConfig {
+    // ServiceConfig has no Default: AcpmuxTarget has no neutral value (same literal as side_query_latency.rs).
+    let config = Arc::new(ServiceConfig /* struct-literal-ok: no Default */ {
         tui_socket_dir: sockets.to_owned(),
         default_session: "main".into(),
         default_socket: None,
