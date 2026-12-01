@@ -410,9 +410,14 @@ jobs:
       # A run that never started its journey (no cmux-tui) is not run: it neither opens nor closes the issue.
       - name: Open, update or close the red-journey issue
         if: always() && env.SELECTED == 'true' && steps.journey.outcome != 'skipped' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        # Bounded and never the run's verdict: run 46626935983 spent 35 of its 56 min here, one rate-limited `gh run view`
+        # per cmux VM deploy run, paced 120 s each, which kept the run in flight past the next ticks (their pending runs
+        # were cancelled) and within minutes of the job's 75. The journey step's outcome is the result.
+        timeout-minutes: 8
+        continue-on-error: true
         env:
           GH_SPARE_TOKENS: ${{ steps.spare.outputs.cmux-bot }} ${{ steps.spare.outputs.glaeda-route }}
-          GH_SPARE_WAIT_SECONDS: "600"  # after the journey, inside the job's 75 min
+          GH_SPARE_WAIT_SECONDS: "120"  # inside the step's 8 min
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           OUTCOME: ${{ steps.journey.outcome }}
