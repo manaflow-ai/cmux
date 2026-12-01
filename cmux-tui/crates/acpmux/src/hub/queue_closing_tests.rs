@@ -4,7 +4,7 @@
 //! its `Moved`/`Moving` cases: `server/outbox_moved_next_tests.rs`). The super-highway ring lost
 //! ~70% of its messages on this path (`lost_by` "prev", 2026-11-30).
 
-use super::super::*;
+use crate::hub::*;
 use crate::prompt_class::PromptClass;
 use serde_json::json;
 

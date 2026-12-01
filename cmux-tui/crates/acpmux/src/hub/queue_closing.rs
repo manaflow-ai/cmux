@@ -38,7 +38,11 @@ pub(in super::super) fn closed_error(session: &Session) -> RpcError {
 }
 
 /// The refusal of a lane's report to a session whose close has begun.
-pub(in super::super) fn closing_error() -> RpcError {
+fn closing_error() -> RpcError {
     RpcError::invalid_params("the session is closing or closed: it takes no prompt")
         .with_data(json!({"reason": "session.closing", "closing": true}))
 }
+
+#[cfg(test)]
+#[path = "queue_closing_tests.rs"]
+mod tests;

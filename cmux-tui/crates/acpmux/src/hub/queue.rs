@@ -16,9 +16,7 @@ mod queue_after_compaction;
 #[path = "queue_closing.rs"]
 mod queue_closing;
 use queue_closing::refuses_closing;
-pub(super) use queue_closing::{
-    closed_error, closing, closing_error, is_lane_report, refuses_closing_run,
-};
+pub(super) use queue_closing::{closed_error, closing, is_lane_report, refuses_closing_run};
 
 /// The speculative queue count while a prompt waits for the turn lock. If its
 /// admission deadline drops that wait, no queue entry exists to retire the count.
