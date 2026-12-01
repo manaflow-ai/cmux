@@ -212,11 +212,7 @@ const ERRORS: Array<[string, string, string]> = [
   ["offline", "", "Couldn't reach api.openai.com. Check your network connection and the URL."],
   ["timeout", "", "api.openai.com didn't answer in time. Check the URL."],
   ["rate_limited", "", "The provider is limiting requests. Wait a minute before checking again."],
-  [
-    "bad_endpoint",
-    "",
-    "Use an https URL, or http only for a server on this Mac or your local network.",
-  ],
+  ["bad_endpoint", "", "Use an https URL, or http only for a server on this Mac or your local network."],
   [
     "rejected",
     "unknown model whisper-9",
