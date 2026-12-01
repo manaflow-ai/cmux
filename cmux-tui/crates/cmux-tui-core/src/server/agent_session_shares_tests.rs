@@ -39,7 +39,7 @@ fn bind(mux: &Arc<Mux>, share: &Value, guest: &Value, label: &str) -> (Client, V
 /// Waits (bounded) until no guest connection stays bound: the daemon closed them.
 fn wait_unbound(mux: &Mux, count: usize) {
     let deadline = std::time::Instant::now() + WAIT;
-    while mux.control_clients.agent_sessions.proxy_authors.lock().unwrap().len() != count {
+    while mux.control_clients().agent_sessions.proxy_authors.lock().unwrap().len() != count {
         assert!(std::time::Instant::now() < deadline, "the guest connection is closed");
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -140,7 +140,7 @@ fn a_link_works_once_and_a_retried_redeem_gets_the_same_guest() {
                     account: None,
                     avatar_url: None,
                 };
-                (attempt, mux.control_clients.agent_sessions.link_shares.redeem(None, redeem))
+                (attempt, mux.control_clients().agent_sessions.link_shares.redeem(None, redeem))
             })
         })
         .collect();
@@ -179,8 +179,8 @@ fn a_link_guest_never_attaches_to_a_side_chat() {
     assert_eq!(bound["ok"], true, "{bound}");
     let attach = client.request(json!({"cmd":"agent-session-attach", "surface":surface}));
     assert_code(&attach, "agent_session.not_trusted");
-    assert_eq!(mux.control_clients.agent_sessions.attachment_count(), 0);
-    assert!(mux.control_clients.agent_sessions.sides.contains(SESSION));
+    assert_eq!(mux.control_clients().agent_sessions.attachment_count(), 0);
+    assert!(mux.control_clients().agent_sessions.sides.contains(SESSION));
     // Known now: the next try ends before acpmux is asked.
     while fake.next_frame(Duration::from_millis(200)).is_some() {}
     assert_code(
@@ -319,7 +319,7 @@ fn a_share_expires_on_its_timer_and_on_every_use() {
     let surface = agent_tab(&mux, Some(SESSION));
     let mut owner = Client::connect(&mux, "share-expiry-owner");
     let share = create(&mut owner, surface, json!({"ttl_secs":60, "uses":2}));
-    let shares = &mux.control_clients.agent_sessions.link_shares;
+    let shares = &mux.control_clients().agent_sessions.link_shares;
     let armed = shares.armed.lock().unwrap().as_ref().map(|(_, at)| *at);
     assert_eq!(armed, share["expires_at"].as_u64(), "one timer, at the expiry");
     let guest = redeem(&mut owner, &share, "Ann", "a1");
@@ -341,7 +341,7 @@ fn a_share_expires_on_its_timer_and_on_every_use() {
 fn a_provisioning_share_arms_its_expiry_timer() {
     let fake = FakeAcpmux::start("share-provisioning-expiry");
     let mux = mux_with(&fake, "share-provisioning-expiry");
-    let shares = &mux.control_clients.agent_sessions.link_shares;
+    let shares = &mux.control_clients().agent_sessions.link_shares;
     let expires = shares
         .insert(
             None,
@@ -431,7 +431,7 @@ fn share_verbs_and_guest_binds_need_the_owners_local_connection() {
     for transport in [ClientTransport::Remote, ClientTransport::WebSocket] {
         let outbound = Arc::new(BoundedOutbound::default());
         let writer = MessageWriter::new(QueuedSink { outbound: outbound.clone(), control: None });
-        let client = mux.control_clients.register(transport, writer.clone());
+        let client = mux.control_clients().register(transport, writer.clone());
         let scheduler =
             Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
         for frame in [
@@ -454,7 +454,7 @@ fn share_verbs_and_guest_binds_need_the_owners_local_connection() {
             assert_ne!(reply["ok"], true, "{line}");
         }
     }
-    assert_eq!(mux.control_clients.agent_sessions.proxy_authors.lock().unwrap().len(), 0);
+    assert_eq!(mux.control_clients().agent_sessions.proxy_authors.lock().unwrap().len(), 0);
     let mut teammate = Client::connect(&mux, "share-trust-teammate");
     let author = json!({"id":"tailnet:p@example.com", "login":"p@example.com", "node":"n"});
     assert_eq!(
@@ -487,7 +487,7 @@ fn an_expiry_any_path_notices_ends_the_guests_connection_and_stream() {
     // Ann watches (the fake acpmux pushes to the first link only); Bob is bound, not attached.
     let attach = ann.request(json!({"cmd":"agent-session-attach", "surface":surface}));
     assert_eq!(attach["ok"], true, "{attach}");
-    let shares = &mux.control_clients.agent_sessions.link_shares;
+    let shares = &mux.control_clients().agent_sessions.link_shares;
     shares.advance(Duration::from_secs(61));
     // No verb yet: the next record does not reach Ann, whose stream ends.
     fake.notify(
@@ -497,7 +497,7 @@ fn an_expiry_any_path_notices_ends_the_guests_connection_and_stream() {
     let closed = ann.named_event("agent-session-closed", WAIT).expect("the stream ends");
     assert_eq!(closed["reason"], "share_ended");
     assert!(ann.named_event("agent-session-record", Duration::from_millis(200)).is_none());
-    assert_eq!(mux.control_clients.agent_sessions.proxy_authors.lock().unwrap().len(), 2);
+    assert_eq!(mux.control_clients().agent_sessions.proxy_authors.lock().unwrap().len(), 2);
     // The owner's list notices the expiry first: both connections close, the timer is gone.
     assert_eq!(list(&mut owner)[0]["state"], "expired");
     wait_unbound(&mux, 0);
@@ -531,7 +531,7 @@ fn concurrent_creates_and_revokes_keep_the_timer_on_the_next_expiry() {
     for worker in workers {
         worker.join().unwrap();
     }
-    let shares = &mux.control_clients.agent_sessions.link_shares;
+    let shares = &mux.control_clients().agent_sessions.link_shares;
     let next = shares
         .with(None, |all, _| {
             let live = all.iter().filter(|s| s.state == ShareState::Active);
@@ -552,10 +552,10 @@ fn a_share_that_ends_while_a_guest_binds_never_leaves_it_bound() {
     let mut owner = Client::connect(&mux, "share-bind-race-owner");
     let share = create(&mut owner, surface, json!({}));
     let guest = redeem(&mut owner, &share, "Ann", "a1");
-    let shares = &mux.control_clients.agent_sessions.link_shares;
+    let shares = &mux.control_clients().agent_sessions.link_shares;
     let (revoker, share_id) = (mux.clone(), share["share_id"].as_str().unwrap().to_owned());
     *shares.bind_hook.lock().unwrap() = Some(Box::new(move || {
-        let shares = &revoker.control_clients.agent_sessions.link_shares;
+        let shares = &revoker.control_clients().agent_sessions.link_shares;
         let directory = revoker.session_state_directory();
         shares.end(directory.as_deref(), &Named { share_id, guest_id: None }).unwrap();
         shares.settle(&revoker);
@@ -563,7 +563,7 @@ fn a_share_that_ends_while_a_guest_binds_never_leaves_it_bound() {
     let (_client, reply) = bind(&mux, &share, &guest, "share-bind-race-guest");
     assert_code(&reply, "agent_session.share_ended");
     assert!(shares.bind_hook.lock().unwrap().is_none(), "the revoke ran inside the bind");
-    assert_eq!(mux.control_clients.agent_sessions.proxy_authors.lock().unwrap().len(), 0);
+    assert_eq!(mux.control_clients().agent_sessions.proxy_authors.lock().unwrap().len(), 0);
 }
 
 /// After a restart renumbers the surfaces, a guest's attach resolves to the surface that shows
@@ -587,7 +587,7 @@ fn a_guest_detach_ends_its_attachment_on_a_renumbered_surface() {
     let (mut client, _) = bind(&mux, &share, &guest, "share-detach-guest");
     let attach = client.request(json!({"cmd":"agent-session-attach", "surface":stored}));
     assert_eq!(attach["ok"], true, "{attach}");
-    let sessions = &mux.control_clients.agent_sessions;
+    let sessions = &mux.control_clients().agent_sessions;
     let deadline = std::time::Instant::now() + WAIT;
     while sessions.attachment_count() != 1 {
         assert!(std::time::Instant::now() < deadline, "the attachment is registered");
@@ -1235,7 +1235,7 @@ fn an_ended_share_answers_how_it_ended_to_any_account() {
     owner.request(json!({"cmd":"agent-session-share-revoke", "share_id":revoked["share_id"]}));
     assert_code(&redeem_as(&mut owner, &revoked, "eve@example.com", "e1"), "share.revoked");
     let expired = create(&mut owner, surface, json!({"ttl_secs": 60}));
-    mux.control_clients.agent_sessions.link_shares.advance(Duration::from_secs(61));
+    mux.control_clients().agent_sessions.link_shares.advance(Duration::from_secs(61));
     assert_code(&redeem_as(&mut owner, &expired, "eve@example.com", "e2"), "share.expired");
     let closed = create(&mut owner, surface, json!({}));
     close_chat_shares(&mux, SESSION);
@@ -1570,7 +1570,7 @@ fn revoke_closes_live_view_guest() {
     let attach = ann.request(json!({"cmd":"agent-session-attach", "surface":surface}));
     assert_eq!(attach["ok"], true, "{attach}");
     assert_eq!(fake.frame()["params"]["_meta"]["acpmux"]["author"]["role"], "view");
-    assert_eq!(mux.control_clients.agent_sessions.proxy_authors.lock().unwrap().len(), 1);
+    assert_eq!(mux.control_clients().agent_sessions.proxy_authors.lock().unwrap().len(), 1);
     let revoke = owner.request(json!({"cmd":"agent-session-share-revoke",
         "share_id":share["share_id"]}));
     assert_eq!(revoke["ok"], true, "{revoke}");
@@ -1705,7 +1705,7 @@ fn a_connected_link_guest_is_never_forgotten() {
     assert_eq!(owner.request(kick)["ok"], true);
     let (_ann, bound) = bind(&mux, &share, &ann, "share-forget-connected-ann");
     assert_eq!(bound["ok"], true, "{bound}");
-    let shares = &mux.control_clients.agent_sessions.link_shares;
+    let shares = &mux.control_clients().agent_sessions.link_shares;
     shares.advance(Duration::from_millis(KEEP_MS));
     let cara = redeem(&mut owner, &share, "Cara", "c1");
     let directory = mux.session_state_directory();
@@ -1730,7 +1730,7 @@ fn a_connected_link_guest_is_never_forgotten() {
 /// Joins `share` by its link until `done` holds of the registry (the file filled and the guests
 /// that left were forgotten); bounded by the link's uses.
 fn join_until(mux: &Mux, share: &Value, done: impl Fn(&[LinkShare]) -> bool) {
-    let shares = &mux.control_clients.agent_sessions.link_shares;
+    let shares = &mux.control_clients().agent_sessions.link_shares;
     let directory = mux.session_state_directory();
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     loop {
@@ -1767,7 +1767,7 @@ fn a_bind_and_forgetting_its_guest_never_cross() {
     let share = create(&mut owner, surface, json!({"role":"view", "uses":1000}));
     let ann = redeem(&mut owner, &share, "Ann", "a1");
     let bob = redeem(&mut owner, &share, "Bob", "b1");
-    let shares = &mux.control_clients.agent_sessions.link_shares;
+    let shares = &mux.control_clients().agent_sessions.link_shares;
     shares.advance(Duration::from_millis(KEEP_MS));
     let (_bob_link, bound) = bind(&mux, &share, &bob, "share-forget-bind-bob");
     assert_eq!(bound["ok"], true, "{bound}");
@@ -1781,7 +1781,7 @@ fn a_bind_and_forgetting_its_guest_never_cross() {
     let directory = mux.session_state_directory();
     let all = shares.with(directory.as_deref(), |all, _| Ok((all.clone(), false))).unwrap();
     assert!(has_guest(&all, &bob), "the bound guest stays recorded");
-    assert_eq!(mux.control_clients.agent_sessions.proxy_authors.lock().unwrap().len(), 1);
+    assert_eq!(mux.control_clients().agent_sessions.proxy_authors.lock().unwrap().len(), 1);
     assert!(shares.guest_live(&bound_author(&share, &bob)), "and live");
 }
 
@@ -1802,7 +1802,7 @@ fn a_guest_whose_relay_just_dropped_resumes_as_itself() {
     let ann = redeem(&mut owner, &share, "Ann", "a1");
     let (link, bound) = bind(&mux, &share, &ann, "share-forget-relay-ann");
     assert_eq!(bound["ok"], true, "{bound}");
-    let shares = &mux.control_clients.agent_sessions.link_shares;
+    let shares = &mux.control_clients().agent_sessions.link_shares;
     // Guests that came and went long ago, then the relay's connection drops and the file fills
     // while it reconnects.
     let count = |all: &[LinkShare]| all.iter().map(|s| s.guests.len()).sum::<usize>();
