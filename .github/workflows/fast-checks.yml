@@ -139,11 +139,13 @@ jobs:
     # member of that pool first; the lane-gh broker re-dispatches a queued run
     # after its three-minute no-start window with one of the measured
     # Blacksmith labels below.  Keeping that transition in the broker means a
-    # missing fleet runner never leaves this job pinned to an empty label, and
-    # it avoids trusting mutable repository variables for runner selection.
+    # missing fleet runner never leaves this job pinned to an empty label. An
+    # empty admit output (never set by a successful pick) falls back to the
+    # fleet label through the overflow switch: Blacksmith is retired here (Leo,
+    # 2026-11-29), and every cmux-linux fallback honors CI_OVERFLOW_LINUX.
     # inputs.runner is broker-controlled and limited to this allowlist so a
     # caller cannot inject an arbitrary runner label.
-    runs-on: ${{ needs.admit.outputs.runner || 'blacksmith-8vcpu-ubuntu-2404' }}
+    runs-on: ${{ needs.admit.outputs.runner || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 195
     defaults:
       run:

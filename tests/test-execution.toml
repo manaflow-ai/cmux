@@ -627,6 +627,10 @@ path = "tests/test_ci_app_host_socket_evidence.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_stage_xctest_bundle_inject.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_app_host_test_output.py"
 lane = "linux-guard"
 
@@ -760,6 +764,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_no_github_hosted_macos.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_no_blacksmith_labels.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1981,7 +1989,7 @@ path = "tests/test_ci_download_artifact_stall.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_cloud_journey_prod_own_login.py"
+path = "tests/test_cloud_journey_prod_no_model_secrets.py"
 lane = "linux-guard"
 
 [[test]]
