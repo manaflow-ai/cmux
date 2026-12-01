@@ -21,6 +21,11 @@
 //     Exits 3 when the pin is older than the cmux-tui the lock pins (a newer roll landed while this one baked),
 //     0 when it may roll; fails closed on a shallow checkout or a commit it lacks. image-roll-push.sh asks before
 //     it writes the pin onto the tip.
+//     --rollout-pct N (0-100; cloud-vm-image-roll.yml passes vars.CLOUD_VM_IMAGE_FIRST_PCT, unset = absent) stages the
+//     new first entry for N% of teams (RFD 0224 phase 4), when the Worker beside --wrangler takes rolloutPct.
+//   bun images/cmux-vm/auto-roll.ts widen [--hold <reason>] [--dry-run] [--wrangler <path>]
+//     Steps production's first entry's rolloutPct to the next of 1/10/50/100 (the field is dropped at 100); a
+//     --hold reason, or a first entry with no rolloutPct, changes nothing. Prints JSON: widened, image, from, to, reason.
 //   bun images/cmux-vm/auto-roll.ts rollback --image <id> [--wrangler <path>] [--platform-wrangler <path>]
 //     (refuses an image cmux-platform pins)
 //     Removes an auto-rolled image from both lists wherever it is, so it can never be first again (when it was
@@ -81,6 +86,12 @@ export type BootImage = {
    * `snapshotId` and grows.
    */
   large?: LargeVariant;
+  /**
+   * RFD 0224 phase 4 (staged %): on production's first entry, the share of teams (0-99) the Worker boots it for by
+   * default (src/upstream/live-images.ts stagedOrder); every other team boots the entry after it. Absent: every team.
+   * approve --rollout-pct writes it, widen steps it along ROLLOUT_STEPS and drops it at 100.
+   */
+  rolloutPct?: number;
 };
 export type LargeVariant = { snapshotId: string; vcpus: number; memoryMib: number; diskMib: number };
 type Env = keyof typeof SERVICES;
@@ -129,9 +140,11 @@ export function validate(images: BootImage[], env: string): void {
   if (images.length > MAX_ENTRIES) fail(`${images.length} entries, at most ${MAX_ENTRIES}`);
   if (new Set(images.map((i) => i.id)).size !== images.length) fail("duplicate ids");
   for (const i of images) {
-    const keys = Object.keys(i).filter((k) => k !== "inputs_sha256" && k !== "large").sort().join(",");
+    const keys = Object.keys(i).filter((k) => k !== "inputs_sha256" && k !== "large" && k !== "rolloutPct").sort().join(",");
     if (keys !== "displayName,id,revision,services,snapshotId") fail(`${i.id}: fields ${Object.keys(i).sort().join(",")}`);
     if (i.inputs_sha256 !== undefined && !SHA256.test(i.inputs_sha256)) fail(`${i.id}: bad inputs_sha256`);
+    // 100 is written as no field: the Worker reads 100 and an absent field the same (every team).
+    if ("rolloutPct" in i && !validRolloutPct(i.rolloutPct)) fail(`${i.id}: bad rolloutPct ${String(i.rolloutPct)}`);
     // The Worker drops a malformed large image and keeps the entry; this tool never writes one.
     if ("large" in i && !validLarge(i.large, i.snapshotId)) fail(`${i.id}: bad large`);
     if (!/^[a-z][a-z0-9-]*$/u.test(i.id) || i.id.length > 63) fail(`bad id ${i.id}`);
@@ -145,6 +158,47 @@ export function validate(images: BootImage[], env: string): void {
 }
 
 const SHA256 = /^[0-9a-f]{64}$/u;
+const validRolloutPct = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) < 100;
+
+/** The shares a staged image steps through, the cloud-machine channel's ring (scripts/ci/cmux-machine-channel.py). */
+export const ROLLOUT_STEPS = [1, 10, 50, 100] as const;
+
+/** --rollout-pct as approve takes it: an integer 0-100; 100 lists the image for every team (no field). */
+export function parseRolloutPct(raw: string): number | undefined {
+  if (raw === "") return undefined;
+  if (!/^[0-9]{1,3}$/u.test(raw) || Number(raw) > 100) throw new Error(`--rollout-pct must be an integer 0-100, not ${JSON.stringify(raw)}`);
+  const pct = Number(raw);
+  return pct === 100 ? undefined : pct;
+}
+
+/** Whether the Worker source beside this wrangler.jsonc decodes an entry's `rolloutPct`: an older one refuses the list. */
+export function workerTakesRolloutPct(wrangler: string): boolean {
+  try {
+    return /^\s*rolloutPct: Schema\.optional\(/mu.test(readFileSync(path.join(path.dirname(wrangler), "src/upstream/live-images.ts"), "utf8"));
+  } catch {
+    return false;
+  }
+}
+
+export type Widen = { text: string; image: string; from: number | null; to: number | null; widened: boolean; reason: string };
+
+/**
+ * Steps production's first entry's rolloutPct to the next of ROLLOUT_STEPS, and drops the field at 100. Changes
+ * nothing when the first entry has no rolloutPct (it already boots for every team) or when `hold` names a reason
+ * (the staged image is not yet green in production).
+ */
+export function widen(text: string, hold = ""): Widen {
+  const prod = locate(text, "production").images;
+  const first = prod[0];
+  if (first === undefined) return { text, image: "", from: null, to: null, widened: false, reason: "production lists no image" };
+  const from = first.rolloutPct ?? null;
+  if (from === null) return { text, image: first.id, from, to: null, widened: false, reason: `${first.id} already boots for every team` };
+  if (hold) return { text, image: first.id, from, to: from, widened: false, reason: `held at ${from}%: ${hold}` };
+  const to = ROLLOUT_STEPS.find((s) => s > from) ?? 100;
+  const { rolloutPct: _old, ...rest } = first;
+  const next: BootImage = to >= 100 ? rest : { ...rest, rolloutPct: to };
+  return { text: replaceList(text, "production", [next, ...prod.slice(1)]), image: first.id, from, to, widened: true, reason: `${first.id} ${from}% -> ${to}%` };
+}
 const SNAPSHOT_ID = /^sh-[0-9a-f]{32}$/u;
 
 /** A large image as the Worker takes it (src/upstream/live-images.ts Variant): its own snapshot and a whole size. */
@@ -246,7 +300,8 @@ export function platformPins(text: string): string[] {
  * a gate: when the list would not fit with it, the entry is listed without it and creates grow as before. `large`
  * says whether it was listed.
  */
-export function approve(text: string, entry: BootImage, keep: readonly string[] = []): { text: string; previousFirst: string; large: boolean } {
+export function approve(text: string, entry: BootImage, keep: readonly string[] = [], rolloutPct?: number): { text: string; previousFirst: string; large: boolean } {
+  if (rolloutPct !== undefined && !validRolloutPct(rolloutPct)) throw new Error(`rolloutPct must be an integer 0-99, not ${rolloutPct}`);
   const prod = locate(text, "production").images;
   const staging = locate(text, "staging").images;
   if (prod.some((i) => i.id === entry.id) || staging.some((i) => i.id === entry.id)) throw new Error(`${entry.id} is already approved`);
@@ -254,8 +309,12 @@ export function approve(text: string, entry: BootImage, keep: readonly string[] 
   const { large, ...plain } = entry;
   const fits = (images: BootImage[]) => Buffer.byteLength(JSON.stringify(images), "utf8") <= MAX_BYTES;
   const lists = (withLarge: boolean, keepOlder: boolean, keepAuto: number) => {
-    const listed = (env: Env): BootImage => ({ ...(withLarge && LARGE_ENVS.includes(env) ? entry : plain), services: [...SERVICES[env]] });
-    const older = (env: Env, images: BootImage[]) => (LARGE_ENVS.includes(env) && !keepOlder ? images.map(({ large: _dropped, ...i }) => i) : images);
+    // Only production's first entry is staged (the Worker reads rolloutPct there); staging boots its last entry.
+    const staged = (env: Env) => (env === "production" && rolloutPct !== undefined ? { rolloutPct } : {});
+    const listed = (env: Env): BootImage => ({ ...(withLarge && LARGE_ENVS.includes(env) ? entry : plain), services: [...SERVICES[env]], ...staged(env) });
+    // A staged entry a newer roll moves down is no longer first, where alone the Worker reads its share: drop it.
+    const unstaged = (images: BootImage[]) => images.map(({ rolloutPct: _share, ...i }) => i);
+    const older = (env: Env, images: BootImage[]) => unstaged(LARGE_ENVS.includes(env) && !keepOlder ? images.map(({ large: _dropped, ...i }) => i) : images);
     return {
       production: withFallback(trimAuto([listed("production"), ...older("production", prod)], true, keep, keepAuto), "production", fallback),
       staging: withFallback(trimAuto([...older("staging", staging), listed("staging")], false, keep, keepAuto), "staging", fallback),
@@ -534,6 +593,22 @@ const fixCommits = (range: string, paths: string[]): FixCommit[] => {
   });
 };
 
+/** Subjects of the roll's own bot commits: they change the lock (an image input) but are the bake's output, not input. */
+export const ROLL_COMMIT_SUBJECT = /^cmux-vm: image (roll|rollback|widen) /u;
+
+/**
+ * Image-input commits on TIP's first-parent line that no promoted roll baked, newest first: those after the newest
+ * roll commit's Image-Roll-Source trailer (the commit its bake checked out), less the roll's own commits. A roll
+ * commit from before the trailer counts as its own source. No roll commit on TIP: none (nothing to bound the range).
+ */
+export function unbakedImageChanges(tip: string): FixCommit[] {
+  const last = git(["log", "--first-parent", "-1", "--format=%H%x1f%(trailers:key=Image-Roll-Source,valueonly,separator=)", "-E", "--grep", "^cmux-vm: image roll ", tip]);
+  const [rollSha, source] = (last.status === 0 ? last.stdout.trim() : "").split("\x1f");
+  if (!rollSha) return [];
+  const from = source && /^[0-9a-f]{40}$/u.test(source.trim()) && gitOk(["cat-file", "-e", `${source.trim()}^{commit}`]) ? source.trim() : rollSha;
+  return fixCommits(`${from}..${tip}`, IMAGE_PATHS).filter((c) => !ROLL_COMMIT_SUBJECT.test(c.subject));
+}
+
 export type Plan = { roll: boolean; reason: string; pin: string; cmuxTui: string; dryRun: boolean; fixes: FixCommit[]; fixesTruncated: boolean };
 
 /**
@@ -560,6 +635,26 @@ function pinnedCmuxTui(lockText: string): string {
   const version = lock.programs?.find((p) => p.name === "cmux-tui")?.version ?? "";
   if (!/^[0-9a-f]{40}$/u.test(version)) throw new Error("the lock pins no cmux-tui commit");
   return version;
+}
+
+/**
+ * The cmux-tui commit a gated candidate was baked with, read from the lock at promote time.
+ *
+ * A bake takes about 40 min, and on a busy feat-cmux-next the tip's image inputs lock often moves meanwhile.
+ * Refusing then (rc 4) threw away a smoke-passed image that is still newer than production, and the next roll
+ * raced the same way, so the production image stayed hours behind (cloud-image lag, 2026-11-29: run
+ * 46262440884 refused at 13:06Z). The candidate is promoted instead, named for the cmux-tui it was baked with
+ * (its own record, not the moved lock's pin). The push that moved the lock started its own roll, which bakes
+ * the rest. `cmuxTui` is "" only when the lock moved and the candidate does not record its cmux-tui, since the
+ * image cannot be named then. `moved` says why the lock differs, or is "" when it matches.
+ */
+export function bakedCmuxTui(candidate: Candidate, lockText: string): { cmuxTui: string; moved: string } {
+  const digest = createHash("sha256").update(lockText).digest("hex");
+  if (digest === candidate.lock_sha256) return { cmuxTui: pinnedCmuxTui(lockText), moved: "" };
+  const commit = candidate.cmux_tui?.commit ?? "";
+  const why = `the lock here (${digest.slice(0, 12)}) is not the lock the image was baked from (${candidate.lock_sha256.slice(0, 12)}); the tip moved its image inputs`;
+  if (!/^[0-9a-f]{40}$/u.test(commit)) return { cmuxTui: "", moved: `${why}, and the candidate records no cmux-tui commit` };
+  return { cmuxTui: commit, moved: `${why}: promoting the baked image (cmux-tui ${commit.slice(0, 12)}); the roll the move started bakes the rest` };
 }
 
 /**
@@ -731,7 +826,23 @@ async function plan(opts: { event: string; commit: string; before: string; dryRu
     // 2026-11-28 the lock pinned c6cd14b5 from 09:21Z to 18:48Z (11.2 h behind at promotion) and 11 of 19 rolls
     // failed with nothing to retry them until the next trigger. Nothing newer: nothing rolls.
     const newer = (await channelPin(pinned, opts.tip, opts.lock, opts.channel)) ?? (await newestPublished(pinned, opts.tip, opts.lock));
-    if (newer.pin === "") return none(newer.why);
+    if (newer.pin === "") {
+      // No newer build, but image inputs no promoted roll baked: rebake the tip with the pinned cmux-tui. A push roll
+      // waits in the one shared concurrency group, and GitHub keeps one waiting run per group, so a later request
+      // replaces it before its plan runs. 2026-12-01 04:30Z: this tick's dispatch 46576213112 replaced push roll
+      // 46576095314 for #70928's smoke fix, then planned "cmux-tui stays", and no later roll baked the fix.
+      const unbaked = dryRun ? [] : unbakedImageChanges(opts.tip);
+      if (unbaked.length === 0) return none(newer.why);
+      return {
+        roll: true,
+        reason: `${unbaked.length} image-input commit(s) after the last promoted roll's source are not baked yet; ${newer.why}`,
+        pin: "",
+        cmuxTui: pinned,
+        dryRun,
+        fixes: unbaked,
+        fixesTruncated: unbaked.length >= FIX_LIMIT,
+      };
+    }
     opts = { ...opts, commit: newer.pin };
   }
   if (opts.commit === "") {
@@ -814,12 +925,13 @@ async function main(argv: string[]): Promise<number> {
   if (command === "approve") {
     const candidate = JSON.parse(readFileSync(arg(rest, "--candidate"), "utf8")) as Candidate;
     const lockText = readFileSync(lock, "utf8");
-    const digest = createHash("sha256").update(lockText).digest("hex");
-    if (digest !== candidate.lock_sha256) {
-      console.error(`approve: the lock here (${digest.slice(0, 12)}) is not the lock the image was baked from (${candidate.lock_sha256.slice(0, 12)}); the tip moved its image inputs`);
+    const baked = bakedCmuxTui(candidate, lockText);
+    if (baked.cmuxTui === "") {
+      console.error(`approve: ${baked.moved}`);
       return 4;
     }
-    const rolled = rolledImage(candidate, arg(rest, "--revision"), pinnedCmuxTui(lockText), arg(rest, "--run"), arg(rest, "--attempt"));
+    if (baked.moved) console.error(`approve: ${baked.moved}`);
+    const rolled = rolledImage(candidate, arg(rest, "--revision"), baked.cmuxTui, arg(rest, "--run"), arg(rest, "--attempt"));
     // The list is deployed with the Worker source beside it (cmux's, or cmux-platform's copy with --wrangler). A
     // Worker from before the large image refuses the whole list over one unknown field, so it is listed only there.
     const takesLarge = workerTakesLarge(wrangler);
@@ -827,10 +939,15 @@ async function main(argv: string[]): Promise<number> {
     const { large: _large, ...withoutLarge } = rolled;
     const entry: BootImage = takesLarge ? rolled : withoutLarge;
     const before = readFileSync(wrangler, "utf8");
-    const { text, previousFirst, large } = approve(before, entry, pinsFrom(rest));
+    let rolloutPct = parseRolloutPct(arg(rest, "--rollout-pct", ""));
+    if (rolloutPct !== undefined && !workerTakesRolloutPct(wrangler)) {
+      console.error(`approve: ${entry.id} is listed for every team: the Worker beside ${wrangler} does not take rolloutPct`);
+      rolloutPct = undefined;
+    }
+    const { text, previousFirst, large } = approve(before, entry, pinsFrom(rest), rolloutPct);
     writeFileSync(wrangler, text);
     if (entry.large !== undefined && !large) console.error(`approve: ${entry.id} is listed without its large image: staging's VM_BOOT_IMAGES would pass ${MAX_BYTES} bytes with it`);
-    console.log(JSON.stringify({ image: { id: entry.id, revision: entry.revision, snapshotId: entry.snapshotId }, previousFirst, large }, null, 2));
+    console.log(JSON.stringify({ image: { id: entry.id, revision: entry.revision, snapshotId: entry.snapshotId }, previousFirst, large, rolloutPct: rolloutPct ?? 100 }, null, 2));
     return 0;
   }
   if (command === "rollback") {
@@ -838,6 +955,13 @@ async function main(argv: string[]): Promise<number> {
     const result = rollback(before, arg(rest, "--image"), pinsFrom(rest));
     if (result.rolledBack) writeFileSync(wrangler, result.text);
     console.log(JSON.stringify({ rolledBack: result.rolledBack, reason: result.reason, nowFirst: result.nowFirst }, null, 2));
+    return 0;
+  }
+  if (command === "widen") {
+    const before = readFileSync(wrangler, "utf8");
+    const result = widen(before, arg(rest, "--hold", ""));
+    if (result.widened && !rest.includes("--dry-run")) writeFileSync(wrangler, result.text);
+    console.log(JSON.stringify({ widened: result.widened, image: result.image, from: result.from, to: result.to, reason: result.reason }, null, 2));
     return 0;
   }
   if (command === "settle") {
@@ -901,7 +1025,7 @@ async function main(argv: string[]): Promise<number> {
     if (!skew.ok) console.error(`skew: ${skew.why}`);
     return skew.ok ? 0 : 1;
   }
-  console.error("usage: auto-roll.ts plan|approve|rollback|settle|check|skew ... (see the header)");
+  console.error("usage: auto-roll.ts plan|approve|widen|rollback|settle|check|skew ... (see the header)");
   return 2;
 }
 

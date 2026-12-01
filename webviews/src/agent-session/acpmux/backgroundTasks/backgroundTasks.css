@@ -234,9 +234,11 @@
   background: var(--ds-color-hover);
   transition-duration: 0s;
 }
-.acpmux-bg__row-open.ui-btn,
-.acpmux-bg__fold.ui-btn,
-.acpmux-bg__more.ui-btn {
+/* Under .acpmux-bg so these outrank controls.css's `.ui-button.ui-btn` (`flex: none`, centred), whichever
+   sheet loads last: an open button that will not shrink pushes the row's time and Stop off its edge. */
+.acpmux-bg .acpmux-bg__row-open.ui-btn,
+.acpmux-bg .acpmux-bg__fold.ui-btn,
+.acpmux-bg .acpmux-bg__more.ui-btn {
   appearance: none;
   border: none;
   background: none;
@@ -247,7 +249,7 @@
   text-align: left;
   cursor: default;
 }
-.acpmux-bg__row-open.ui-btn {
+.acpmux-bg .acpmux-bg__row-open.ui-btn {
   flex: 1 1 auto;
   min-width: 0;
   display: flex;
@@ -479,8 +481,8 @@
   padding-left: calc(var(--ds-space-2) + var(--ds-icon-14) / 2 - var(--cmux-hairline));
   box-shadow: inset var(--cmux-hairline) 0 0 var(--agent-border);
 }
-.acpmux-bg__fold.ui-btn,
-.acpmux-bg__more.ui-btn {
+.acpmux-bg .acpmux-bg__fold.ui-btn,
+.acpmux-bg .acpmux-bg__more.ui-btn {
   display: flex;
   align-items: center;
   gap: var(--ds-space-2);
@@ -573,7 +575,7 @@
 }
 .acpmux-bg__section-bar:hover .acpmux-bg__clear.ui-btn,
 .acpmux-bg__section-bar:has([data-popup-open]) .acpmux-bg__clear.ui-btn,
-.acpmux-bg__section-bar:is(:has([data-popup-open]), :focus-within) .acpmux-bg__clear.ui-btn,
+.acpmux-bg__section-bar:is(:has([data-popup-open]), :has(:focus-visible)) .acpmux-bg__clear.ui-btn,
 .acpmux-bg__clear.ui-btn:focus-visible {
   opacity: 1;
 }

@@ -15,19 +15,29 @@ extension AcpmuxEnvironment {
 
     /// Reads a connection's launch credential as the person. Only a typed refusal
     /// reason crosses to the UI when acpmux denies the read.
+    ///
+    /// The line enrolls this app's own daemon when that instance does not take the proof (it restarted
+    /// while the app ran, or no pane enrolled it yet), as Home and sign-in do
+    /// (``AcpmuxPersonLine/connectEnrolling(_:)``). A plain open left such a daemon unproven, so every
+    /// Cloud chat start read `.unavailable` and showed "The connection is temporarily unavailable"
+    /// until the app relaunched; a retry of the same unproven read never passes.
     @MainActor public func connectionCredential(id: String, model: String? = nil) async throws -> Data {
-        guard let line = await AcpmuxPersonLine.open(self) else {
-            throw CloudAgentCredentials.Failure.unavailable(connection: id)
+        try await connectionCredential(id: id, model: model, enrollRetryDelays: AcpmuxPersonKey.enrollRetryDelays)
+    }
+
+    @MainActor func connectionCredential(id: String, model: String?, enrollRetryDelays: [Duration]) async throws -> Data {
+        guard case .success(let line) = await AcpmuxPersonLine.connectEnrolling(self, enrollRetryDelays: enrollRetryDelays) else {
+            throw CloudAgentCredentials.Failure.unavailable(connection: id, source: CloudAgentCredentials.Failure.Source.lineClosed)
         }
         defer { line.close() }
         var params = ["id": id]
         params["model"] = model
-        guard line.isPerson else { throw CloudAgentCredentials.Failure.unavailable(connection: id) }
+        guard line.isPerson else { throw CloudAgentCredentials.Failure.unavailable(connection: id, source: CloudAgentCredentials.Failure.Source.notPerson) }
         guard let reply = await line.call("_acpmux/connections/credential", params) else {
             if let reason = line.lastErrorReason {
                 throw CloudAgentCredentials.Failure.refused(reason: reason)
             }
-            throw CloudAgentCredentials.Failure.unavailable(connection: id)
+            throw CloudAgentCredentials.Failure.unavailable(connection: id, source: CloudAgentCredentials.Failure.Source.noReply)
         }
         return try JSONSerialization.data(withJSONObject: reply)
     }

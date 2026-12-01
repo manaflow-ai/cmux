@@ -45,10 +45,16 @@ BLACKSMITH_LINUX = re.compile(r"blacksmith-[0-9]+vcpu-ubuntu-[0-9]{4}(?:-arm)?")
 GITHUB_HOSTED = re.compile(r"(?:ubuntu|macos|windows)(?:-.*)?")
 # What scripts/ci/cloud_overflow_switch.py points LINUX_RUNNER at while Blacksmith is down (HOSTED_LINUX).
 OVERFLOW_HOSTED_LINUX = "ubuntu-24.04"
+# What vars.CI_OVERFLOW_LINUX holds while the Linux overflow switch is on (unset when off): Blacksmith Linux, where
+# #64599 sends the PR linux job and the cmux_next_ daemon tests' save. Never a GitHub-hosted label.
+OVERFLOW_LINUX_VALUES = frozenset({"blacksmith-16vcpu-ubuntu-2404", "blacksmith-32vcpu-ubuntu-2404"})
 
 GCP_FLEET_LINUX = "cmux-fleet-linux-x64"
 GCP_LANE_BUILD_LINUX = "cmux-gcp-lane-build-x64"
 GCP_NIGHTLY_LINUX = "cmux-gcp-nightly-x64"
+# The nightly lane's one-job JIT VMs (tests/test_ci_nightly_labels_reserved.py RESERVED): #65532 moved the
+# cmux_next_ daemon tests' push and dispatch path there, off a 14 GiB pool slot.
+GCP_NIGHTLY_JIT_LINUX = "cmux-gcp-nightly-jit-x64"
 # The Freestyle Linux rung's label (main's pr_runner_pool.OWNED_FREESTYLE_LINUX): an 8 vCPU Freestyle VM per queued
 # same-repository job. The linux, linux_2 and linux_8 pools list it after the GCP lead, so a full GCP pool overflows
 # to it before Blacksmith (Leo, 2026-11-19: "stop ... relying on [Blacksmith]. [...] We could use Freestyle").
@@ -428,7 +434,7 @@ def disallowed_labels(runs_on, variables: Mapping[str, Iterable[str]] | None = N
     GitHub-hosted labels and the personal workstation are refused first, even if a fleet declares them.
     """
     fleet_linux = declared_fleet_linux_labels(root) | {GCP_FLEET_LINUX, GCP_LANE_BUILD_LINUX, GCP_NIGHTLY_LINUX,
-                                                     ONE_LINUX_LABEL, FREESTYLE_LINUX}
+                                                     GCP_NIGHTLY_JIT_LINUX, ONE_LINUX_LABEL, FREESTYLE_LINUX}
     personal = personal_machine_names()
     runs_on = without_fork_branch(runs_on)
     labels = resolve_labels(runs_on, variables=variables)

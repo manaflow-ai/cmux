@@ -94,6 +94,28 @@ fn a_rejected_credential_is_a_sign_in_failure() {
     assert!(!is_sign_in_failure("API Error: 529 overloaded_error"));
 }
 
+/// Claude Code's expired OAuth refresh failure ("Failed to authenticate: OAuth session expired
+/// and could not be refreshed") must be recognized as both an expired credential and a sign-in
+/// failure so acpmux types it `auth.expired` and explains it instead of showing raw error text.
+#[test]
+fn an_expired_oauth_session_is_a_sign_in_and_expired_credential_failure() {
+    let expired = "Failed to authenticate: OAuth session expired and could not be refreshed";
+    assert!(is_sign_in_failure(expired));
+    assert!(is_expired_credential(expired));
+    assert!(super::explains(expired));
+    assert!(is_expired_credential("OAuth session has expired"));
+    assert!(is_expired_credential("Expired OAuth session"));
+    assert!(!is_expired_credential("session expired"), "bare session expired stays false");
+    assert!(!super::explains(
+        "HTTP 503: Failed to authenticate: OAuth session expired and could not be refreshed"
+    ));
+    // Revoked tokens have their own one-time first-send retry (`first_send.rs`) and must not be
+    // rewritten into a sign-in explanation by `failed to authenticate:`.
+    let revoked = "Failed to authenticate: OAuth token revoked";
+    assert!(!is_sign_in_failure(revoked));
+    assert!(!super::explains(revoked));
+}
+
 /// A rejected ANTHROPIC_API_KEY wins over `claude auth login`, so the fix names the key, not a
 /// login that would not help.
 #[test]
@@ -107,7 +129,7 @@ fn a_rejected_env_api_key_says_to_remove_it() {
     let text =
         compose(&agent, &agent, Some("/bin/zsh"), "Failed to authenticate. API Error: 401", false);
     assert!(text.contains("remove ANTHROPIC_API_KEY from ~/.zshrc"), "{text}");
-    assert!(!text.contains("Run `claude auth login`"), "{text}");
+    assert!(!text.contains("Click Sign in"), "{text}");
 
     // Review of #25950: a route's key (with its endpoint) is not the person's to remove.
     let routed = Found { endpoint: Some("router.example:443".to_owned()), ..agent };
@@ -125,7 +147,7 @@ fn a_rejected_env_api_key_says_to_remove_it() {
 fn a_subscription_route_without_a_key_keeps_login_advice() {
     let agent = Found::default();
     let text = compose(&agent, &agent, None, "Not logged in", true);
-    assert!(text.contains("Run `claude auth login`"), "{text}");
+    assert!(text.contains("Click Sign in (or run `claude auth login` in a terminal)"), "{text}");
     assert!(!text.contains("selected model route"), "{text}");
 }
 

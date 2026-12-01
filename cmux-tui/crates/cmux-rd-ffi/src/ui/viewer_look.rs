@@ -5,7 +5,8 @@
 //!   strings, which Swift reads from `Metrics`; the toolbar and card surfaces stay Swift).
 //! - `viewerLook.isQuietOutage` `{look, isLive, hasFrame, card?}` → bool.
 //! - `viewerLook.outageOverPicture` `{isLive, hasFrame, stalled}` → bool.
-//! - `viewerLook.toolbarPinned` `{look, isLive, hasCard, outage, pointerAtTop}` → bool (look A's auto-hide).
+//! - `viewerLook.toolbarPinned` `{look, isLive, hasCard, outage, pointerAtTop, reveal, keptShown}` → bool (look A's auto-hide).
+//! - `viewerLook.topBar` `{reveal: "fade"|"shown"|"handle"|"pin"|"best"}` → [`TopBar`]: how look A's bar comes back.
 //! - `viewerLook.pictureMark` `{look, isLive, hasFrame, outage, outageMarkDue, hasCard, viewOnly,
 //!   capturesKeyboard}` → `"none"|"reconnecting"|"viewOnly"|"controlling"`.
 //! - `viewerLook.strip` `{card, hasFailedDetail, platform?}` → look B's strip state `{title, ink, mark:
@@ -31,6 +32,7 @@ pub(crate) fn handle(name: &str, a: &Value) -> Answer {
             args::<StateArgs>(a).and_then(|s| answer(&(s.is_live && s.has_frame && s.stalled)))
         }
         "toolbarPinned" => args::<StateArgs>(a).and_then(|s| answer(&toolbar_pinned(&s))),
+        "topBar" => args::<TopBarArgs>(a).and_then(|t| answer(&top_bar(&t.reveal))),
         "pictureMark" => args::<StateArgs>(a).and_then(|s| answer(&picture_mark(&s))),
         "strip" => args::<StripArgs>(a).and_then(|s| answer(&strip(&s))),
         "fullPane" => args::<FullPaneArgs>(a).and_then(|f| answer(&full_pane(&f))),
@@ -166,6 +168,10 @@ pub(crate) struct StateArgs {
     pub pointer_at_top: bool,
     pub view_only: bool,
     pub captures_keyboard: bool,
+    /// How look A's bar comes back (`MacScreenTopBarReveal`); empty: the default, `best`.
+    pub reveal: String,
+    /// The person chose Keep Toolbar Shown (only a reveal with a pin honors it).
+    pub kept_shown: bool,
 }
 
 impl StateArgs {
@@ -185,10 +191,62 @@ pub(crate) fn is_quiet_outage(s: &StateArgs) -> bool {
 /// Look A's toolbar stays shown when it does not auto-hide, off a live session, over a card (not an
 /// outage over the picture), or while the pointer is at the top.
 pub(crate) fn toolbar_pinned(s: &StateArgs) -> bool {
+    let bar = top_bar(&s.reveal);
     !style(&s.look).toolbar_auto_hide
+        || !bar.auto_hide
+        || (bar.pin && s.kept_shown)
         || !s.is_live
         || (s.has_card() && !s.outage)
         || s.pointer_at_top
+}
+
+// MARK: Top bar reveal (Leo 2026-11-29: "idk how to get the top bar to appear when i want it")
+
+#[derive(Deserialize)]
+struct TopBarArgs {
+    #[serde(default)]
+    reveal: String,
+}
+
+/// How a look A bar that fades while live comes back, and how its buttons sit.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct TopBar {
+    /// The bar fades out while live and idle (false: it never hides).
+    pub auto_hide: bool,
+    /// A small handle stays at the top center while the bar is hidden; a hover or click brings the bar back.
+    pub handle: bool,
+    /// More offers Keep Toolbar Shown.
+    pub pin: bool,
+    /// Releasing the keyboard (⌃⌥⎋) brings the bar back.
+    pub release_reveals: bool,
+    /// Disconnect sits apart from the other controls (a wider gap), so a click meant for More never ends the session.
+    pub leave_apart: bool,
+}
+
+/// `fade` is the bar as it was; `shown` never hides; `handle` adds the handle; `pin` adds Keep Toolbar Shown and the
+/// release reveal; `best` (the default, and any unknown name) is all of them with Disconnect set apart.
+pub(crate) fn top_bar(reveal: &str) -> TopBar {
+    let off = TopBar {
+        auto_hide: true,
+        handle: false,
+        pin: false,
+        release_reveals: false,
+        leave_apart: false,
+    };
+    match reveal {
+        "fade" => off,
+        "shown" => TopBar { auto_hide: false, ..off },
+        "handle" => TopBar { handle: true, ..off },
+        "pin" => TopBar { pin: true, release_reveals: true, ..off },
+        _ => TopBar {
+            auto_hide: true,
+            handle: true,
+            pin: true,
+            release_reveals: true,
+            leave_apart: true,
+        },
+    }
 }
 
 /// Look A's mark in the picture's corner (`nextMark`).
