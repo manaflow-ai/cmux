@@ -118,6 +118,6 @@ async fn a_rebuilt_table_makes_its_windows_stale() {
     }
     assert_eq!(ids(&hub.list_recent_processes(&session, 500, None).unwrap()), ["chat/task-0"]);
     // The log holds none of them: the table read again from it is empty.
-    hub.rebuild_processes(&session);
+    hub.rebuild_processes_from(&session, None);
     assert!(ids(&hub.list_recent_processes(&session, 500, None).unwrap()).is_empty());
 }
