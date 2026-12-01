@@ -1,7 +1,8 @@
 // The changelog page's state owner: the build list, the selected build and its notes. Notes are a
 // projection of the provider; the page keeps no copy beyond a per-build cache. React reads it
 // through `useSyncExternalStore` (no effects).
-import { isPageError, type PageClient } from "../shared/pageClient";
+import type { PageClient } from "../shared/pageClient";
+import { OWNER_SENTENCE, userMessage } from "../shared/userMessage";
 import {
   ACTION_RUN,
   ChangelogOps,
@@ -271,7 +272,7 @@ export class ChangelogStore {
         (await this.client.call<ListResult>(ChangelogOps.list, {}));
       await this.showList(list);
     } catch (error) {
-      this.set({ loading: false, failed: isPageError(error) ? error.message : String(error) });
+      this.set({ loading: false, failed: userMessage(error) });
     }
   }
 
@@ -331,6 +332,21 @@ export class ChangelogStore {
     return load;
   }
 
+  /** The person's Try again on notes that did not load: a build is asked again (`ensure` remembers a failed
+      build so a re-render does not ask on every frame, so only this clears it), the selected one shown when
+      it loads; with no build, the update's span is not in the list yet, so the list is read again. Before,
+      "not available offline yet" stayed until the page was reopened, with nothing to do about it. */
+  async retry(build?: string): Promise<void> {
+    if (!this.client) return;
+    if (!build) return this.load(this.latestSpan);
+    if (this.snapshot.unavailable[build]) {
+      const { [build]: _dropped, ...rest } = this.snapshot.unavailable;
+      this.set({ unavailable: rest });
+    }
+    if (build === this.snapshot.selected) return this.select(build);
+    await this.ensure(build);
+  }
+
   /** Whether the host lists Install (none on a DEV build, or a host without the op). */
   private async readInstallable(): Promise<void> {
     try {
@@ -350,7 +366,8 @@ export class ChangelogStore {
     try {
       await this.client.call(ChangelogOps.install, { build });
     } catch (error) {
-      this.set({ installFailed: { build, message: isPageError(error) ? error.message : String(error) } });
+      // The updater words its refusals (pulled, unsigned, gone) for the person.
+      this.set({ installFailed: { build, message: userMessage(error, { "cmux.page.refused": OWNER_SENTENCE }) } });
     } finally {
       this.set({ installing: undefined });
     }
@@ -361,7 +378,7 @@ export class ChangelogStore {
     try {
       await this.client?.call(ACTION_RUN, { action });
     } catch (error) {
-      this.set({ failed: isPageError(error) ? error.message : String(error) });
+      this.set({ failed: userMessage(error) });
     }
   }
 }

@@ -168,6 +168,10 @@ await requireBrowserLane("transcript-spacing-kinds.test.ts", async () => {
     await page.addInitScript(() => {
       globalThis.cmuxExperiments = { ...globalThis.cmuxExperiments, "claude-turn-fold": "runs" };
     });
+    // The notes are background ends: under the hat's `line` head (the default) they draw in the hat,
+    // not the transcript (Leo, c-9628ffdabf). This table measures them as transcript rows, so it pins
+    // the earlier head.
+    if (variant === "notes-live") await pinArms(page, { "subagent-tray-fold-head": "groups" });
     if (LIVE_RUNS_VARIANTS.has(variant)) {
       await pinLiveTurnRuns(page);
       // This table measures adjacent status rows, with the retained clock-on-line look.
@@ -284,10 +288,12 @@ await requireBrowserLane("transcript-spacing-kinds.test.ts", async () => {
       const sent = byText(/^Sent to/m) ?? document.querySelector('[data-row-id="received-sent"]') ?? undefined;
       const gaps: Record<string, number | null> = {
         // A running turn keeps its work in sight (cmux#38339): its last call's row over the subagent's.
+        // Where its subagent started, the group's start line (#42247), then where it ended.
         "work-to-subagent": diff(
           tail(document.querySelector('[data-row-id="status-work"]') ?? undefined),
-          head(byClass("acpmux-subagentDone")),
+          head(byClass("acpmux-subagentStarted")),
         ),
+        "started-to-subagent": diff(head(byClass("acpmux-subagentStarted")), head(byClass("acpmux-subagentDone"))),
         "subagent-to-waiting": diff(head(byClass("acpmux-subagentDone")), head(byClass("acpmux-pendingMessages"))),
         // The closed group draws its first line under its head (stacked): the live line is a row under that.
         "waiting-to-live": after(

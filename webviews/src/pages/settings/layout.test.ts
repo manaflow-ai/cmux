@@ -105,7 +105,9 @@ test("the refined look stacks a narrow pane too: no side border, strip-sized tab
   // card: the sidebar kept its right border and 18 px padding, the tabs their 30 px rows, and the
   // content its left-cut corners and gap, all from the refined rules that outrank the narrow block.
   expect(refined(".settings > .sidebar", "border-right", 480)).toBe("0");
-  expect(refined(".settings > .sidebar", "border-bottom", 480)).toBe("1px solid var(--polish-edge)");
+  expect(refined(".settings > .sidebar", "border-bottom", 480)).toBe(
+    "1px solid var(--polish-divider, var(--polish-edge))",
+  );
   expect(refined(".settings .section-link", "min-height", 480)).toBe("0");
   // The content pane paints no fill of its own (user, 2026-10-30: one background), so it needs no
   // inset gap at any width; a wide pane has no divider beside the sidebar either.
@@ -133,9 +135,15 @@ test("only page.css imports the page's sheets", () => {
     ),
   );
   const importers: string[] = [];
+  // An import is a statement or `@import` that starts its line, or a dynamic `import(`; a string
+  // that only quotes one (glassControls.test.tsx checks page.css's `@import` order) is not.
+  const importOf = /(?:^[ \t]*@?import[ \t]*|\bimport[ \t]*\([ \t]*)["'](\.[^"']+\.css)["']/gm;
   for (const file of new Glob("**/*.{ts,tsx,css}").scanSync(src)) {
+    // A test reads the sheets as text (glassControls.test.tsx checks page.css's @import order, #54090);
+    // it never loads them into the page.
+    if (/\.test\.tsx?$/.test(file)) continue;
     const path = join(src, file);
-    for (const [, spec] of readFileSync(path, "utf8").matchAll(/(?:import\s*\(?|@import)\s*["'](\.[^"']+\.css)["']/g)) {
+    for (const [, spec] of readFileSync(path, "utf8").matchAll(importOf)) {
       if (sheets.has(resolve(dirname(path), spec!))) importers.push(relative(src, path));
     }
   }

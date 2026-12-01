@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_rest)]
 //! Chat metadata through the event journal (always on, R-DURABILITY S3; DESIGN.md 3.3e): a
 //! metadata change is a journal record, `session.json` is what a checkpoint writes from it, and a
 //! crash at any point leaves the metadata and the log in step.
@@ -65,15 +66,87 @@ fn open_held_at_idle(
     store
 }
 
-/// Runs `body` on its own thread and returns how it ended (`Err` for a panic), or `None` when it
-/// was still running after `bound`: a hang, reported instead of hanging the test.
-fn ends_within(bound: Duration, body: impl FnOnce() + Send + 'static) -> Option<Result<(), ()>> {
+/// How a body run by `ends_within` ended.
+enum Ending {
+    Returned,
+    /// It panicked, with this payload.
+    Panicked(Box<dyn std::any::Any + Send>),
+    /// It was still running after the bound: a hang, reported instead of hanging the test.
+    Hung,
+}
+
+/// Runs `body` on its own thread and returns how it ended within `bound`.
+fn ends_within(bound: Duration, body: impl FnOnce() + Send + 'static) -> Ending {
     let (done, ended) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(body));
-        let _ = done.send(outcome.map_err(|_| ()));
+        let _ = done.send(std::panic::catch_unwind(std::panic::AssertUnwindSafe(body)));
     });
-    ended.recv_timeout(bound).ok()
+    match ended.recv_timeout(bound) {
+        Ok(Ok(())) => Ending::Returned,
+        Ok(Err(payload)) => Ending::Panicked(payload),
+        Err(_) => Ending::Hung,
+    }
+}
+
+/// The deliberate panic of the expired wait in
+/// `a_wait_that_expires_at_the_idle_hold_fails_instead_of_hanging`, raised with
+/// `std::panic::panic_any` so no other panic can pass for it.
+struct WaitExpiredAtHold;
+
+/// A panic payload as text, for a verdict's message.
+fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
+    if let Some(text) = payload.downcast_ref::<&str>() {
+        (*text).to_string()
+    } else if let Some(text) = payload.downcast_ref::<String>() {
+        text.clone()
+    } else if payload.is::<WaitExpiredAtHold>() {
+        "WaitExpiredAtHold".to_string()
+    } else {
+        "a non-text payload".to_string()
+    }
+}
+
+/// The verdict on the expiring-wait worker (#41816 F1): `Ok` only when it ended in the
+/// deliberate `WaitExpiredAtHold` panic after it observed the idle hold. Any panic before the hold
+/// (the store's `open`, a hold that never came) or any other panic after it is not the case under
+/// test, and a return or a hang fails it too; each `Err` says which.
+fn judge_expired_at_hold(hold_seen: bool, ending: Ending) -> Result<(), String> {
+    match ending {
+        Ending::Hung => Err("it hung: still running after the bound".to_string()),
+        Ending::Returned => Err("it returned instead of panicking at the hold".to_string()),
+        Ending::Panicked(payload) if !hold_seen => {
+            Err(format!("it panicked before the idle hold was observed: {}", panic_text(&*payload)))
+        }
+        Ending::Panicked(payload) if !payload.is::<WaitExpiredAtHold>() => Err(format!(
+            "it panicked after the hold, but not with the deliberate panic: {}",
+            panic_text(&*payload)
+        )),
+        Ending::Panicked(_) => Ok(()),
+    }
+}
+
+/// #41816 F1: the detector above counts only the deliberate panic after the hold. Before, any
+/// panic passed, so a store that failed to open or a hold that never came passed as "fails
+/// instead of hanging".
+#[test]
+fn the_hang_detector_counts_only_the_deliberate_panic_after_the_hold() {
+    let deliberate = || Ending::Panicked(Box::new(WaitExpiredAtHold));
+    let other = || Ending::Panicked(Box::new("open the store: denied"));
+    let cases = [
+        ("a panic before the hold", judge_expired_at_hold(false, other())),
+        ("the deliberate panic before the hold", judge_expired_at_hold(false, deliberate())),
+        ("another panic after the hold", judge_expired_at_hold(true, other())),
+        ("a return", judge_expired_at_hold(true, Ending::Returned)),
+        ("a hang", judge_expired_at_hold(true, Ending::Hung)),
+    ];
+    for (case, verdict) in cases {
+        assert!(verdict.is_err(), "the hang detector passed {case}");
+    }
+    assert_eq!(
+        judge_expired_at_hold(true, deliberate()),
+        Ok(()),
+        "the hang detector failed the deliberate panic after the hold"
+    );
 }
 
 /// #41627 F1: a wait for the idle checkpointer that expires just as the checkpointer reaches its
@@ -83,20 +156,22 @@ fn ends_within(bound: Duration, body: impl FnOnce() + Send + 'static) -> Option<
 /// the hold arrived, the worst moment.
 #[test]
 fn a_wait_that_expires_at_the_idle_hold_fails_instead_of_hanging() {
+    use std::sync::atomic::{AtomicBool, Ordering};
     let home = tempfile::tempdir().unwrap_or_else(|e| panic!("tempdir: {e}"));
     let journal = SimStorage::new(103);
     let path = home.path().to_path_buf();
-    let outcome = ends_within(WAIT * 3, move || {
+    let hold_seen = Arc::new(AtomicBool::new(false));
+    let seen = Arc::clone(&hold_seen);
+    let ending = ends_within(WAIT * 3, move || {
         let _store = open_held_at_idle(&path, &journal, |idle| {
-            let _ = idle.recv_timeout(WAIT);
-            panic!("the wait for the idle checkpointer expired");
+            idle.recv_timeout(WAIT).unwrap_or_else(|e| panic!("the idle hold never arrived: {e}"));
+            seen.store(true, Ordering::SeqCst);
+            std::panic::panic_any(WaitExpiredAtHold);
         });
     });
-    assert_eq!(
-        outcome,
-        Some(Err(())),
-        "a wait that expired at the idle hold did not end in a panic (None: it hung)"
-    );
+    if let Err(why) = judge_expired_at_hold(hold_seen.load(Ordering::SeqCst), ending) {
+        panic!("a wait that expired at the idle hold did not end as intended: {why}");
+    }
 }
 
 fn meta(id: &str, name: &str, last_seq: u64) -> SessionMeta {
@@ -485,6 +560,66 @@ fn an_open_after_a_kill_syncs_nothing_per_chat_and_the_checkpoint_makes_it_durab
     for chat in 0..chats {
         let id = format!("chat-{chat}");
         assert_eq!(seqs(store.as_ref(), &id), vec![1, 2], "{id} lost a line in the OS crash");
+    }
+}
+
+/// The shutdown's last checkpoint holds the home lock, and the next daemon waits for it. Every chat
+/// that stops at the shutdown saves its metadata: on the code before, the seal wrote each image to
+/// its `session.json` (two syncs each), one after another, and the god bench's 523 chats held the
+/// home 16 s past its deadline; a new line in each chat's log was one more sync each. Its syncs
+/// are now as many for 40 chats as for one; the journal holds the lines and the images, and the
+/// next open has every change, after an OS crash too.
+#[test]
+fn the_seal_writes_no_metadata_image_and_the_next_open_has_every_change() {
+    use super::log_sync::ALL_SYNCS;
+    let home = tempfile::tempdir().unwrap_or_else(|e| panic!("tempdir: {e}"));
+    let journal = SimStorage::new(73);
+    let store = open(home.path(), &journal);
+    let chats = 40;
+    for chat in 0..chats {
+        let id = format!("chat-{chat}");
+        store.save(&meta(&id, "before", 0)).unwrap_or_else(|e| panic!("{e:#}"));
+        store.append(&id, &record(1, "created")).unwrap_or_else(|e| panic!("{e:#}"));
+    }
+    assert!(store.wait_durable(WAIT).unwrap_or_else(|e| panic!("{e:#}")), "never durable");
+    store.flush().unwrap_or_else(|e| panic!("{e:#}"));
+    // The shutdown: each chat stops and saves its metadata, then the seal.
+    for chat in 0..chats {
+        let id = format!("chat-{chat}");
+        store.append(&id, &record(2, "stopped")).unwrap_or_else(|e| panic!("{e:#}"));
+        store.save(&meta(&id, "after", 2)).unwrap_or_else(|e| panic!("{e:#}"));
+    }
+    let before = ALL_SYNCS.with(std::cell::Cell::get);
+    store.seal();
+    let syncs = ALL_SYNCS.with(std::cell::Cell::get).saturating_sub(before);
+    assert!(
+        syncs <= chats / 4,
+        "the seal synced {syncs} times for {chats} chats: it wrote their metadata images"
+    );
+    // `persist_for_handoff`'s flush after the seal: the logs are durable, nothing undone.
+    store.flush().unwrap_or_else(|e| panic!("the flush after the seal failed: {e:#}"));
+    for chat in 0..chats {
+        let id = format!("chat-{chat}");
+        let on_disk = session_json(home.path(), &id).map(|value| value["name"].clone());
+        assert_eq!(on_disk, Some(json!("before")), "the seal wrote the image of {id}");
+    }
+    // The next daemon, then an OS crash before its checkpoint ever ran.
+    let crashed = journal.restart(Crash::Os);
+    drop(store);
+    sync_model::os_crash(&home.path().join("sessions"));
+    let store = open(home.path(), &crashed);
+    for chat in 0..chats {
+        let id = format!("chat-{chat}");
+        assert_eq!(seqs(store.as_ref(), &id), vec![1, 2], "{id} lost a line");
+        let name = store.load(&id).unwrap_or_else(|e| panic!("{e:#}")).map(|meta| meta.name);
+        assert_eq!(name.as_deref(), Some("after"), "{id} lost the change it saved at the shutdown");
+    }
+    // Its checkpoint writes the images the seal left.
+    store.flush().unwrap_or_else(|e| panic!("{e:#}"));
+    for chat in 0..chats {
+        let id = format!("chat-{chat}");
+        let on_disk = session_json(home.path(), &id).map(|value| value["name"].clone());
+        assert_eq!(on_disk, Some(json!("after")), "the next checkpoint did not write {id}");
     }
 }
 
@@ -1124,14 +1259,17 @@ fn a_log_sync_that_fails_in_the_shutdowns_last_checkpoint_keeps_the_rewrite() {
         store.append(CHAT, &record(seq, "queued")).unwrap_or_else(|e| panic!("{e:#}"));
     }
     assert!(store.wait_durable(WAIT).unwrap_or_else(|e| panic!("{e:#}")), "never durable");
-    // `Hub::seal`: the seal, then a checkpoint; the shutdown's last log sync fails. It is armed
-    // before the seal: wherever the last checkpoint runs (after the seal, or inside it), its log
-    // sync on this thread fails.
+    // `Hub::seal`: the seal, then a checkpoint. A log sync there would fail (armed before the
+    // seal: wherever the last checkpoint runs, after the seal or inside it, its log sync on this
+    // thread fails), but the shutdown's last checkpoint syncs no chat log now: it leaves the
+    // lines to the next open's replay of the journal and writes no LSN past them, so no failed
+    // sync can drop pages the restart would then trust.
     FAIL_NEXT_LOG_SYNC.with(|fail| fail.set(true));
     store.seal();
-    let failed = store.flush();
-    FAIL_NEXT_LOG_SYNC.with(|fail| fail.set(false));
-    assert!(failed.is_err(), "the last checkpoint went on past a failed log sync");
+    let flushed = store.flush();
+    let armed = FAIL_NEXT_LOG_SYNC.with(|fail| fail.replace(false));
+    assert!(armed, "the shutdown's last checkpoint synced a chat log");
+    flushed.unwrap_or_else(|e| panic!("the flush after the seal failed: {e:#}"));
     // The daemon exits and starts again in the same boot; the restart's first checkpoint runs.
     drop(store);
     let store = open(home.path(), &journal);
@@ -1724,4 +1862,25 @@ fn a_change_after_an_image_kept_aside_is_whole() {
         serde_json::to_value(&m).unwrap_or_default(),
         "the chat read back after a kill is not its last image"
     );
+}
+
+/// An idle daemon writes nothing (idle-gpu-disk; Leo, 2026-11-18: "disk growth too i feel
+/// like"): the same image saved again journals nothing, also right after a checkpoint wrote its
+/// `session.json`.
+#[test]
+fn the_same_metadata_saved_twice_journals_once() {
+    let home = tempfile::tempdir().unwrap_or_else(|e| panic!("tempdir: {e}"));
+    let journal = SimStorage::new(83);
+    let store = open(home.path(), &journal);
+    let m = busy(CHAT);
+    let before = written_meta();
+    store.save(&m).unwrap_or_else(|e| panic!("{e:#}"));
+    assert!(written_meta() > before, "the first save journaled nothing");
+    let before = written_meta();
+    store.save(&m).unwrap_or_else(|e| panic!("{e:#}"));
+    assert_eq!(written_meta() - before, 0, "the same image saved again journaled");
+    store.flush().unwrap_or_else(|e| panic!("{e:#}"));
+    let before = written_meta();
+    store.save(&m).unwrap_or_else(|e| panic!("{e:#}"));
+    assert_eq!(written_meta() - before, 0, "the same image saved after a checkpoint journaled");
 }

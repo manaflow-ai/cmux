@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_server)]
 //! A streamed token's `session/update` line is built once, however many connections are attached
 //! to its chat (HOT PATH AUDIT area F, row A4, handoff/hot-path-audit/stream/AUDIT.md). Each
 //! attached connection copied the record's params, merged its `_meta` and encoded the line again:
@@ -137,4 +138,21 @@ async fn one_round(round: usize) {
         built, TOKENS as u64,
         "round {round}: {built} session/update lines built for {TOKENS} tokens to {CONNECTIONS} connections"
     );
+}
+
+/// A fan-out task that dies (a panic in a delivery) ends its connection. Before, the connection
+/// lived on answering requests while no record reached it, and the daemon's attachment on it
+/// never closed: the chat stood still with no `agent-session-closed` (cloud-carrier-chaos-staging,
+/// drop 60 s).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_fan_out_task_that_dies_ends_its_connection() {
+    let id = &format!("{}chat", super::fanout::tests::PANIC_PREFIX);
+    let (hub, session) = hub_with_chat(id);
+    let (_input, mut outgoing) = attached(&hub, id).await;
+    hub.append(&session, "in", "agent_message_chunk", chunk(id, 0));
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while outgoing.recv().await.is_some() {}
+    })
+    .await
+    .expect("the connection ends once its fan-out task died");
 }

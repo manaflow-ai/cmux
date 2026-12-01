@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use super::{EventsStart, owner_error};
 use crate::conversation_store::ConversationEvent;
 use crate::resource_router::ParsedResourceRequest;
+use crate::server::message_writer::long_connection::stream_start_error;
 use crate::server::{
     MessageWriter, Mux, MuxEvent, ResourceError, ResourceOperation, register_resource_outbound,
     resource_stream_end, resource_stream_id, send_resource_stream_item,
@@ -94,7 +95,7 @@ pub(super) fn prepare(
         resource_stream_end(&stream_id, "gap", Some(current.clone()), Some(RECOVERY), None);
     let outbound = writer
         .start_stream(&overflow)
-        .map_err(|_| ResourceError::transport_closed("could not allocate an outbound stream"))?;
+        .map_err(|error| stream_start_error(OPERATION.wire_name(), &error))?;
     let (canceled, worker_permit) =
         register_resource_outbound(mux, client, &stream_id, &outbound, OPERATION.wire_name())?;
     Ok((
@@ -136,9 +137,10 @@ pub(super) fn start(mux: Arc<Mux>, client: u64, writer: MessageWriter, start: Ev
     let (worker_mux, worker_writer) = (mux.clone(), writer.clone());
     let spawned = std::thread::Builder::new()
         .name("mux-resource-conversation-events".into())
+        .stack_size(crate::server::RESOURCE_WORKER_STACK_BYTES)
         .spawn(move || run(&worker_mux, client, &worker_writer, start));
     if spawned.is_err() {
-        let _ = mux.control_clients.take_resource_stream(client, &stream_id);
+        let _ = mux.control_clients().take_resource_stream(client, &stream_id);
         let error = ResourceError::operation_failed(
             OPERATION.wire_name(),
             "could not start the conversation event stream",
@@ -169,7 +171,7 @@ pub(super) fn run(mux: &Arc<Mux>, client: u64, writer: &MessageWriter, mut strea
                 item,
             )
         {
-            mux.control_clients.finish_resource_stream(
+            mux.control_clients().finish_resource_stream(
                 client,
                 &stream.stream_id,
                 stream.outbound.id,
@@ -229,7 +231,7 @@ pub(super) fn run(mux: &Arc<Mux>, client: u64, writer: &MessageWriter, mut strea
             }
         }
     }
-    mux.control_clients.finish_resource_stream(client, &stream.stream_id, stream.outbound.id);
+    mux.control_clients().finish_resource_stream(client, &stream.stream_id, stream.outbound.id);
 }
 
 /// Whether the stream's principal still reads the conversation: the
