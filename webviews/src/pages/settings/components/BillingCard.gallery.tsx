@@ -6,6 +6,8 @@ import type { MockBillingState } from "../mockBilling";
 type Props = { state: MockBillingState | "failed" };
 
 async function load() {
+  const { installCatalog } = await import("../strings");
+  installCatalog((await import("../generated/strings.json")).default);
   const [{ BillingCardView }, { mockBilling }] = await Promise.all([import("./BillingCard"), import("../mockBilling")]);
   return function BillingCardGallery({ state }: Props) {
     const noop = () => {};

@@ -195,22 +195,24 @@ export function BillingCardView({
     >
       {title}
       <div className="rows">
-        <div className="row flex flex-wrap items-center justify-between gap-4">
-          <div className="flex min-w-0 flex-col gap-0.5">
-            <span data-billing-plan-name="">
-              {summary.has_plan ? summary.plan_name : t("settingsPage.billing.noPlan")}
-            </span>
-            <p className="row-help m-0">{summary.has_plan ? ends : t("settingsPage.billing.noPlanHelp")}</p>
+        <div className="row">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex min-w-0 flex-col gap-0.5">
+              <span data-billing-plan-name="">
+                {summary.has_plan ? summary.plan_name : t("settingsPage.billing.noPlan")}
+              </span>
+              <p className="row-help m-0">{summary.has_plan ? ends : t("settingsPage.billing.noPlanHelp")}</p>
+            </div>
+            {summary.has_plan ? (
+              <Button size="sm" onClick={onManage} data-billing-action="manage">
+                {t("settingsPage.billing.manage")}
+              </Button>
+            ) : (
+              <Button size="sm" variant="solid" onClick={onChoosePlan} data-billing-action="choose">
+                {t("settingsPage.billing.choosePlan")}
+              </Button>
+            )}
           </div>
-          {summary.has_plan ? (
-            <Button size="sm" onClick={onManage} data-billing-action="manage">
-              {t("settingsPage.billing.manage")}
-            </Button>
-          ) : (
-            <Button size="sm" variant="solid" onClick={onChoosePlan} data-billing-action="choose">
-              {t("settingsPage.billing.choosePlan")}
-            </Button>
-          )}
         </div>
         {summary.meters.map((meter) => (
           <MeterRow key={meter.id} meter={meter} />
@@ -223,12 +225,14 @@ export function BillingCardView({
             </Button>
           </div>
         )}
-        <div className="row flex items-center justify-between gap-4">
-          <span>{t("settingsPage.billing.payment")}</span>
-          <span className="row-help" data-billing-payment="">
-            {payment(summary)}
-            {summary.test_mode ? ` · ${t("settingsPage.billing.testMode")}` : ""}
-          </span>
+        <div className="row">
+          <div className="flex items-center justify-between gap-4">
+            <span>{t("settingsPage.billing.payment")}</span>
+            <span className="row-help" data-billing-payment="">
+              {payment(summary)}
+              {summary.test_mode ? ` · ${t("settingsPage.billing.testMode")}` : ""}
+            </span>
+          </div>
         </div>
       </div>
     </section>
