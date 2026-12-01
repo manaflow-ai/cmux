@@ -3,6 +3,8 @@
 # header<TAB>function. This list only shrinks: `--update` removes entries that gained a caller.
 # Never add a line by hand: a new export ships with its Swift caller. The one exception, which --update
 # writes: an export the pinned app library lacks yet (step A), so its re-pin is never refused.
+cmux-tui/crates/acpmux-client/include/acpmux_client.h	acpmux_client_row_heights_read
+cmux-tui/crates/acpmux-client/include/acpmux_client.h	acpmux_client_row_heights_write
 cmux-tui/crates/acpmux-client/include/acpmux_client.h	acpmux_page_driver_close
 cmux-tui/crates/acpmux-client/include/acpmux_client.h	acpmux_page_driver_connected
 cmux-tui/crates/acpmux-client/include/acpmux_client.h	acpmux_page_driver_disconnected
