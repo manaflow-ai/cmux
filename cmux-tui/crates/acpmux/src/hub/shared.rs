@@ -118,6 +118,7 @@ impl<T> std::fmt::Debug for Shared<T> {
 impl<T: Weigh> Shared<T> {
     /// The value a connection is still sending, else `build`'s, which the next one shares. None
     /// (`build` has none: a gone session, a line too large for one frame) is not kept.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn get_or_build(&self, build: impl FnOnce() -> Option<T>) -> Option<Arc<T>> {
         self.get_or_build_for(0, build)
     }

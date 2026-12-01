@@ -4,9 +4,12 @@
 //! them from there. A local copy of files is read from the paths the clipboard names
 //! ([`read_paths`]): regular files only, each read whole, all of them within the bound.
 //!
-//! The folders live under the temp directory (`$TMPDIR/cmux-rd-clipboard`), one per received
+//! The folders live under a root only this user can read ([`Stage::new`]), one per received
 //! copy; a session keeps its last [`KEEP`] and removes the older ones it made, so a paste a
-//! while later still finds its files and a long session does not fill the disk.
+//! while later still finds its files and a long session does not fill the disk. On a Linux
+//! host other users share `/tmp`, so the root is `$XDG_RUNTIME_DIR` (else a per-user folder
+//! of the temp directory), made 0700, refused unless it is this user's own folder (not a
+//! symlink, not another user's), and every folder and file in it is this user's alone.
 
 use crate::clipboard::MediaRead;
 use cmux_rd_proto::clipboard::{ClipboardFile, ClipboardItem, MAX_CLIPBOARD_FILES};
@@ -24,9 +27,9 @@ pub struct Stage {
 }
 
 impl Stage {
-    /// Stages under `$TMPDIR/cmux-rd-clipboard`.
+    /// Stages under [`default_root`].
     pub fn new() -> Self {
-        Self::at(std::env::temp_dir().join("cmux-rd-clipboard"))
+        Self::at(default_root())
     }
 
     pub fn at(root: PathBuf) -> Self {
@@ -37,8 +40,9 @@ impl Stage {
     /// checked on receipt (`safe_file_name`: one component), so each lands in the folder.
     pub fn write(&mut self, files: &[ClipboardFile]) -> std::io::Result<Vec<PathBuf>> {
         self.next += 1;
+        private_root(&self.root)?;
         let dir = self.root.join(format!("{}-{}", std::process::id(), self.next));
-        std::fs::create_dir_all(&dir)?;
+        private_dir(&dir)?;
         let mut paths = Vec::with_capacity(files.len());
         for f in files {
             let path = dir.join(&f.name);
@@ -48,7 +52,7 @@ impl Stage {
                     f.name
                 )));
             }
-            std::fs::write(&path, &f.data)?;
+            private_file(&path, &f.data)?;
             paths.push(path);
         }
         self.made.push_back(dir);
@@ -60,6 +64,67 @@ impl Stage {
         }
         Ok(paths)
     }
+}
+
+/// Where received copies are staged: macOS's `$TMPDIR` is this user's own; on Linux the
+/// session's runtime directory (`$XDG_RUNTIME_DIR`, 0700 by spec), else
+/// `cmux-rd-clipboard-UID` in the shared temp directory, which [`private_root`] then checks.
+pub fn default_root() -> PathBuf {
+    #[cfg(target_os = "macos")]
+    {
+        std::env::temp_dir().join("cmux-rd-clipboard")
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        if let Some(run) = std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()) {
+            return PathBuf::from(run).join("cmux-rd-clipboard");
+        }
+        // SAFETY: geteuid has no preconditions and cannot fail.
+        std::env::temp_dir().join(format!("cmux-rd-clipboard-{}", unsafe { libc::geteuid() }))
+    }
+}
+
+/// Makes `root` (0700) when it is missing, then refuses it unless it is a real folder (not a
+/// symlink) this user owns; a mode looser than 0700 is tightened. Another user who made the
+/// folder first, or a symlink in its place, makes the copy fail instead of landing there.
+fn private_root(root: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+    if let Some(parent) = root.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    match std::fs::DirBuilder::new().mode(0o700).create(root) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(e),
+    }
+    let meta = std::fs::symlink_metadata(root)?;
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    let me = unsafe { libc::geteuid() };
+    if !meta.file_type().is_dir() || meta.uid() != me {
+        return Err(std::io::Error::other(format!(
+            "{} is not this user's own folder; not staging clipboard files there",
+            root.display()
+        )));
+    }
+    if meta.mode() & 0o077 != 0 {
+        std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
+/// A new folder (0700): one that already exists is refused, never reused.
+fn private_dir(dir: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new().mode(0o700).create(dir)
+}
+
+/// A new file (0600) holding `data`: never follows or overwrites what is there.
+fn private_file(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut file =
+        std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path)?;
+    file.write_all(data)
 }
 
 impl Default for Stage {

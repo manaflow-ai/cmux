@@ -307,10 +307,196 @@ class SwiftDrawsTest(unittest.TestCase):
         self.assertEqual(u.affects([root + "A.swift", root + "B.swift"], read=read), "app")
         self.assertEqual(u.affects([root + "A.swift"], read=read), "")
 
+    def test_markdown_wrapped_declaration_counts(self) -> None:
+        # cmux#68796 (2026-11-30): "**Visual:** none (...)" read as undeclared and stopped its land twice.
+        for body in ("**Visual:** none (launch ordering only)", "**Visual: none** (launch ordering only)",
+                     "- Visual: none (launch ordering only)", "* __Visual:__ none: launch ordering only",
+                     "_Visual: none_ (launch ordering only)"):
+            with self.subTest(body=body):
+                state, why = u.verdict("app", body, {}, [], 7)
+                self.assertEqual(state, "success")
+                self.assertIn("launch ordering only", why)
+        self.assertNotEqual(u.verdict("app", "no Visual: none here", {}, [], 7)[0], "success")
+        self.assertTrue(u.DECLARED_COMPLETE.search("**Visible-UI:** complete"))
+        self.assertTrue(u.DECLARED_NOT_NEW.search("- **Visible-UI: none** (a fix)"))
+
     def test_declared_none_still_passes_a_drawing_file(self) -> None:
         state, why = u.verdict("app", "Visual: none (logging only)", {}, [], 7)
         self.assertEqual(state, "success")
         self.assertIn("logging only", why)
+
+
+N = "Packages/macOS/CmuxNext/"
+# A tree shaped like CmuxNext's: Compat and Wakeups each mix files that draw (AppKit, QuartzCore) with files that do
+# not, Devices and Daemon build on them, App draws. The app FFI's C modules come from build-app-ffi.sh's header list.
+MODULE_TREE = {
+    N + "Package.swift": """// swift-tools-version: 6.2
+import PackageDescription
+let appFFI: Target = .binaryTarget(name: "CCmuxAppFFI", url: "https://x/y.zip", checksum: "0")
+let package = Package(name: "CmuxNext", targets: [appFFI,
+    .target(name: "CmuxNextCompat", dependencies: [.product(name: "Atomics", package: "swift-atomics")]),
+    .target(name: "CmuxNextWakeups", dependencies: ["CCmuxAppFFI", "CmuxNextCompat"]),
+    .target(name: "CmuxNextDaemon", dependencies: ["CmuxNextWakeups"], swiftSettings: daemonSwiftSettings),
+    .target(name: "CmuxNextDevices", dependencies: ["CCmuxAppFFI", "CmuxNextCompat", "CmuxNextWakeups"],
+            plugins: ["DeviceGlyphGeneratorPlugin"]),
+    .target(name: "CmuxNextDesign", dependencies: ["CmuxNextCompat"]),
+    .target(name: "CmuxNextApp", dependencies: ["CmuxNextDaemon", "CmuxNextDesign", "CmuxNextDevices"]),
+    .target(name: "CCmuxShot", path: "Sources/CCmuxShot"),
+    .testTarget(name: "CmuxNextDevicesTests", dependencies: ["CmuxNextDevices"]),
+])
+""",
+    "scripts/cmux-next/build-app-ffi.sh": 'headers_in=("$crates/cmux-layout-reducer-ffi/include/l.h:CCmuxLayoutReducerFFI"\n'
+                                          '            "$crates/cmux-rd/include/rd.h:CCmuxRdFFI")\n',
+    "cmux-tui/crates/cmux-layout-reducer-ffi/include/l.h": "#include <stdint.h>\n#include <sys/types.h>\nint f(void);\n",
+    "cmux-tui/crates/cmux-rd/include/rd.h": "#include <stdint.h>\n#import <QuartzCore/QuartzCore.h>\n",
+    N + "Sources/CCmuxShot/include/module.modulemap": 'module CCmuxShot {\n    header "shot.h"\n    export *\n}\n',
+    N + "Sources/CCmuxShot/include/shot.h": "#include <stdbool.h>\n",
+    N + "Sources/CmuxNextCompat/Mutex.swift": "import Foundation\npublic struct Mutex<T> {}\n",
+    N + "Sources/CmuxNextCompat/MenuTracking.swift": "public import AppKit\npublic enum MenuTracking {}\n",
+    N + "Sources/CmuxNextCompat/Bundle+Icons.swift": "import AppKit\nextension Bundle {\n    public func warmIcons() {}\n}\n",
+    N + "Sources/CmuxNextWakeups/Backoff.swift": "import CmuxNextCompat\npublic struct Backoff { let m = Mutex<Int>() }\n",
+    N + "Sources/CmuxNextWakeups/WakeupLedger.swift": "import CmuxNextCompat\nimport os\npublic final class WakeupLedger {}\n",
+    N + "Sources/CmuxNextWakeups/FrameScheduler.swift": "public import AppKit\nimport QuartzCore\n"
+                                                        "@MainActor public final class FrameScheduler {}\n",
+    N + "Sources/CmuxNextWakeups/InputWatch.swift": "import CmuxNextCompat\n// MenuTracking in a comment is no use.\n"
+                                                    "enum InputWatch { static let t = MenuTracking.self }\n",
+    N + "Sources/CmuxNextDaemon/Connection/RetryWake.swift": "import CmuxNextCompat\nimport Darwin\nimport Dispatch\n"
+                                                             "import Foundation\npublic final class RetryWake {\n"
+                                                             "    private let state = Mutex<Int>()\n}\n",
+    N + "Sources/CmuxNextDevices/DeviceHub.swift": "import CmuxNextWakeups\nimport os\n@MainActor @Observable\n"
+                                                   "public final class DeviceHub {\n    let backoff = Backoff()\n"
+                                                   "    public private(set) var sharesMacScreen = false\n}\n",
+    N + "Sources/CmuxNextDevices/DeviceHub+Derived.swift": "import CmuxNextCompat\nextension DeviceHub {\n"
+                                                           "    nonisolated static func derive() -> [String: Bool] { [:] }\n}\n",
+    N + "Sources/CmuxNextDevices/AppRules.swift": "import CCmuxLayoutReducerFFI\nenum AppRules {}\n",
+    N + "Sources/CmuxNextDesign/Theme.swift": "import SwiftUI\npublic struct Theme {}\n",
+    N + "Sources/CmuxNextApp/SidebarBridge.swift": "import AppKit\nimport CmuxNextDevices\nimport Observation\n"
+                                                   "final class SidebarBridge { var hub: DeviceHub? }\n",
+    N + "Sources/CmuxNextApp/SidebarBridge+Intents.swift": "import CmuxNextDaemon\nimport CmuxNextDevices\n"
+                                                           "extension SidebarBridge { func rebuild() {} }\n",
+    N + "Tests/CmuxNextDevicesTests/DeviceHubObservationTests.swift": "@testable import CmuxNextDevices\nimport Foundation\n"
+                                                                      "import Observation\nimport Testing\n",
+}
+
+
+def module_read(tree):
+    def read(path):
+        if path not in tree:
+            raise OSError(path)
+        return tree[path]
+    return read
+
+
+class ModuleGraphTest(unittest.TestCase):
+    """Leo, 2026-11-30: "if it didnt need it why did it have a look at ui check???". cmux#70551 (merged cdcc403d) made
+    SwiftUI views refresh less often and changed no pixels, yet cmux/ui-proof asked for a look: DeviceHub.swift imports
+    only CmuxNextWakeups and os, RetryWake.swift CmuxNextCompat, Darwin, Dispatch and Foundation, and any Cmux import
+    counted as drawing. A module counts only for what in it can draw, read from the tree's Package.swift files."""
+    FILES_70551 = (N + "Sources/CmuxNextApp/SidebarBridge+Intents.swift", N + "Sources/CmuxNextApp/SidebarBridge.swift",
+                   N + "Sources/CmuxNextDaemon/Connection/RetryWake.swift",
+                   N + "Sources/CmuxNextDevices/DeviceHub+Derived.swift", N + "Sources/CmuxNextDevices/DeviceHub.swift",
+                   N + "Tests/CmuxNextDevicesTests/DeviceHubObservationTests.swift")
+
+    def setUp(self) -> None:
+        self.tree = dict(MODULE_TREE)
+        self.modules = u.SwiftModules(list(self.tree), module_read(self.tree))
+
+    def draws(self, path, text=None, modules=None):
+        return u.swift_draws([self.tree[path] if text is None else text], path, modules or self.modules)
+
+    def test_70551_files(self) -> None:
+        want = {"SidebarBridge+Intents.swift": True, "SidebarBridge.swift": True, "RetryWake.swift": False,
+                "DeviceHub+Derived.swift": False, "DeviceHub.swift": False}
+        for path in self.FILES_70551[:5]:
+            with self.subTest(path=path):
+                self.assertEqual(self.draws(path), want[path.rsplit("/", 1)[1]])
+                self.assertTrue(u.swift_draws([self.tree[path]]), "without the graph every Cmux import drew")
+        read = lambda p: [self.tree[p]]  # noqa: E731
+        self.assertEqual(u.affects(self.FILES_70551[2:], read=read, modules=self.modules), "")
+        self.assertEqual(u.affects(self.FILES_70551[2:], read=read), "app")
+        # The App's two files (an AppKit module, the sidebar's sharing flag) still want a look.
+        self.assertEqual(u.affects(self.FILES_70551, read=read, modules=self.modules), "app")
+
+    def test_modules_come_from_package_swift(self) -> None:
+        m = self.modules
+        self.assertEqual(m.module_of(N + "Sources/CmuxNextDaemon/Connection/RetryWake.swift"), "CmuxNextDaemon")
+        self.assertEqual(m.module_of(N + "Tests/CmuxNextDevicesTests/DeviceHubObservationTests.swift"),
+                         "CmuxNextDevicesTests")
+        self.assertEqual(m.module_of("Packages/macOS/Other/X.swift"), None)
+        self.assertIn("CCmuxAppFFI", m.opaque)
+        self.assertEqual(sorted(m.draw_names("CmuxNextWakeups")), ["FrameScheduler", "InputWatch"])
+        self.assertEqual(m.draw_names("CmuxNextCompat"), {("Bundle", ".warmIcons"), "MenuTracking"})
+
+    def test_a_drawing_name_reached_through_a_module_draws(self) -> None:
+        p = N + "Sources/CmuxNextDevices/DeviceHub.swift"
+        for code in ("let s = FrameScheduler()", "let t = InputWatch.t", "func f() { Bundle.main.warmIcons() }"):
+            with self.subTest(code=code):
+                self.assertTrue(self.draws(p, "import CmuxNextWakeups\nimport CmuxNextCompat\n" + code))
+        # Its own module's drawing declarations count too, and a name in a comment does not.
+        self.tree[N + "Sources/CmuxNextDevices/Glyph.swift"] = "import AppKit\nstruct DeviceGlyph {}\n"
+        modules = u.SwiftModules(list(self.tree), module_read(self.tree))
+        self.assertTrue(self.draws(p, "import CmuxNextCompat\nlet g = DeviceGlyph()", modules))
+        self.assertFalse(self.draws(p, "import CmuxNextCompat\n// DeviceGlyph is drawn elsewhere\nlet g = 1", modules))
+
+    def test_a_framework_or_unreadable_import_draws(self) -> None:
+        p = N + "Sources/CmuxNextDevices/DeviceHub.swift"
+        for mod in ("SwiftUI", "AppKit", "QuartzCore", "Metal", "WebKit", "CmuxNextDesign", "GhosttyKit", "CCmuxRdFFI",
+                    "CCmuxAppFFI"):
+            with self.subTest(mod=mod):
+                self.assertTrue(self.draws(p, f"import CmuxNextCompat\nimport {mod}\nlet x = Theme()"))
+        # The C modules whose headers include only C library headers do not draw.
+        self.assertFalse(self.draws(p, "import CCmuxLayoutReducerFFI\nimport CCmuxShot\nimport CmuxNextCompat\n"))
+
+    def test_an_exported_import_comes_along(self) -> None:
+        self.tree[N + "Sources/CmuxNextDaemon/Exports.swift"] = "@_exported import CmuxNextWakeups\n"
+        modules = u.SwiftModules(list(self.tree), module_read(self.tree))
+        p = N + "Sources/CmuxNextDevices/DeviceHub.swift"
+        self.assertTrue(self.draws(p, "import CmuxNextDaemon\nlet s = FrameScheduler()", modules))
+        self.assertFalse(self.draws(p, "import CmuxNextDaemon\nlet s = Backoff()", modules))
+
+    def test_unread_stays_visual(self) -> None:
+        p = N + "Sources/CmuxNextDevices/DeviceHub.swift"
+        del self.tree[N + "Sources/CmuxNextWakeups/Backoff.swift"]
+        paths = list(self.tree) + [N + "Sources/CmuxNextWakeups/Backoff.swift"]
+        self.assertTrue(self.draws(p, None, u.SwiftModules(paths, module_read(self.tree))))
+        # No import, a dropped drawing import at the base, a file outside every target: as before.
+        self.assertTrue(self.draws(p, "struct A {}"))
+        self.assertTrue(u.swift_draws([self.tree[p], "import AppKit\n"], p, self.modules))
+        self.assertTrue(u.swift_draws(["import CmuxNextCompat\n"], "App/Main.swift", self.modules))
+        self.assertTrue(u.swift_draws(["import CmuxNextCompat\n"], p, None))
+        # A stdlib-only file stays not visual without reading anything.
+        self.assertFalse(u.swift_draws(["import Foundation\n"], p, u.SwiftModules([], module_read({}))))
+
+    def test_package_targets(self) -> None:
+        got = u.package_targets(self.tree[N + "Package.swift"], N.rstrip("/"))
+        self.assertIn(("target", "CmuxNextDaemon", N + "Sources/CmuxNextDaemon/"), got)
+        self.assertIn(("target", "CCmuxShot", N + "Sources/CCmuxShot/"), got)
+        self.assertIn(("testTarget", "CmuxNextDevicesTests", N + "Tests/CmuxNextDevicesTests/"), got)
+        self.assertIn(("binaryTarget", "CCmuxAppFFI", N + "Sources/CCmuxAppFFI/"), got)
+        self.assertEqual(u.package_targets('// .target(name: "Gone")\n.target(name: "A", path: "x/../y")', ""),
+                         [("target", "A", "y/")])
+
+    def test_the_real_70551_tree(self) -> None:
+        """At cdcc403d itself, when this checkout has it (a full clone; CI's shallow checkout skips)."""
+        sha = "cdcc403d182fde78e30c2e9acbb75b64cc84a626"
+        import subprocess
+        try:
+            subprocess.run(["git", "-C", str(ROOT), "cat-file", "-e", sha + "^{commit}"], check=True,
+                           capture_output=True, env=dict(os.environ, GIT_NO_LAZY_FETCH="1"))
+        except (OSError, subprocess.CalledProcessError):
+            self.skipTest("cdcc403d not in this checkout")
+        cwd = os.getcwd()
+        os.chdir(ROOT)
+        try:
+            modules = u.tree_modules(sha)
+            self.assertIsNotNone(modules)
+            for path in self.FILES_70551:
+                text = subprocess.run(["git", "show", f"{sha}:{path}"], capture_output=True, text=True).stdout
+                with self.subTest(path=path):
+                    self.assertEqual(u.affects([path], read=lambda p: [text], modules=modules),
+                                     "app" if "/CmuxNextApp/" in path else "")
+        finally:
+            os.chdir(cwd)
 
 
 class RevertedHistoryTest(unittest.TestCase):
@@ -865,6 +1051,12 @@ class BaseMergeCarryTest(unittest.TestCase):
                    f"{self.B2}...{self.NEW}": {"webviews/src/a.tsx": self.OWN_SHIFTED}}
         chain = {self.NEW: [self.MID, self.B2], self.MID: [self.OLD, self.B1]}
         self.assertEqual(self.carry(chain, moved, patches=patches), "")
+
+    def test_seven_base_merges_carry(self) -> None:
+        # cmux#39685: a look at e6768a42, then 7 base merges (the train and cmux-bot, 11 h); the old cap of 6 refused it
+        shas = [self.OLD] + [f"{i:040x}" for i in range(1, 7)] + [self.NEW]
+        chain = {shas[i + 1]: [shas[i], f"{0xb0 + i:040x}"] for i in range(7)}
+        self.assertEqual(self.carry(chain), "")
 
     def test_caps_and_unread_carry_nothing(self) -> None:
         far = {self.NEW: [self.MID, self.B1], self.MID: [self.MID, self.B2]}  # never reaches OLD

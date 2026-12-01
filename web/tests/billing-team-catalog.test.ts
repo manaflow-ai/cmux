@@ -76,7 +76,7 @@ describe("team catalog billing fields", () => {
   });
 
   // The real GET /api/subrouter/teams wire shape is covered end to end in
-  // hosted-subrouter-routes.test.ts; this checks the dashboard parser keeps it.
+  // hosted-model-pool-routes.test.ts; this checks the dashboard parser keeps it.
   test("the dashboard parser keeps catalog billing fields", async () => {
     const stackUser = fixtureStackUser({ id: "user-1", teams: [fixtureTeam("team-a")], adminTeamIds: ["team-a"] });
     const listTeams = (user: AuthedUser) => billingCatalogTeams(user, async () => stackUser);
