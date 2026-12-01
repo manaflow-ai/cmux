@@ -26,4 +26,8 @@ echo changed >> "$GITHUB_WORKSPACE/web/bun.lock"
 rm "$GITHUB_WORKSPACE/webviews/bun.lock"
 [[ "$(check bun-webviews webviews/bun.lock)" == hit=false ]] || fail "no lockfile in the checkout"
 if bash "$SCRIPT" check only-a-name 2> /dev/null; then fail "usage"; fi
+# A job whose defaults.run.working-directory is a subdirectory (ci-web.yml webviews-typecheck: webviews) ran a relative
+# `bash scripts/ci/fsr-bun-cache.sh` from there and exited 127 on every VM runner; every caller names it by workspace.
+relative="$(grep -rnE 'bash +scripts/ci/fsr-bun-cache\.sh' "$ROOT_DIR/.github/workflows" || true)"
+[[ -z "$relative" ]] || fail "call fsr-bun-cache.sh as \"\$GITHUB_WORKSPACE/scripts/ci/fsr-bun-cache.sh\": $relative"
 echo "test_ci_fsr_bun_cache.sh: ok"
