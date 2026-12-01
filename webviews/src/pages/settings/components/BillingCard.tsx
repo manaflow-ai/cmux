@@ -8,10 +8,12 @@
 // Leo, 2026-12-01: "and billing in teh settings page. and usage meters. [...] we need to at least put
 // that first pass in"; on the flag: "stop doing all these as off by default".
 import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import { userMessage } from "../../shared/userMessage";
 import { Button } from "../../../ui/Button";
 import { intl } from "../../../ui/intl";
 import { useStore } from "../context";
-import type { BillingMeter, BillingSummary } from "../ops";
+import { SETTINGS_SENTENCES, type BillingMeter, type BillingSummary, type SettingsPageAction } from "../ops";
 import { settingsKeys } from "../queries";
 import { locale, t } from "../strings";
 
@@ -33,14 +35,24 @@ export function BillingCard() {
     },
     store.queryClient,
   );
+  // Every button does its thing or says plainly why not: a refused or failed action is a line
+  // under the plan row, cleared by the next click.
+  const [actionError, setActionError] = useState<string | null>(null);
+  const run = (action: SettingsPageAction) => {
+    setActionError(null);
+    void store.runAction(action).then((reply) => {
+      if (!reply.ok) setActionError(userMessage(reply.error, SETTINGS_SENTENCES));
+    });
+  };
   return (
     <BillingCardView
       summary={query.data ?? null}
       failed={query.isError}
       loading={query.isFetching}
+      actionError={actionError}
       onRetry={() => void query.refetch()}
-      onManage={() => void store.runAction("billing.openPortal")}
-      onChoosePlan={() => void store.runAction("palette.pro.upgrade")}
+      onManage={() => run("billing.openPortal")}
+      onChoosePlan={() => run("palette.pro.upgrade")}
     />
   );
 }
@@ -49,6 +61,8 @@ export type BillingCardViewProps = {
   summary: BillingSummary | null;
   failed?: boolean;
   loading?: boolean;
+  /** Why the last Manage or Choose a Plan click did not go through, in the person's words. */
+  actionError?: string | null;
   onRetry(): void;
   onManage(): void;
   onChoosePlan(): void;
@@ -137,6 +151,7 @@ export function BillingCardView({
   summary,
   failed = false,
   loading = false,
+  actionError = null,
   onRetry,
   onManage,
   onChoosePlan,
@@ -186,7 +201,7 @@ export function BillingCardView({
     >
       {title}
       <div className="rows">
-        <div className="row">
+        <div className="row flex flex-col gap-1.5">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex min-w-0 flex-col gap-0.5">
               <span data-billing-plan-name="">
@@ -206,6 +221,11 @@ export function BillingCardView({
               </Button>
             )}
           </div>
+          {actionError && (
+            <p className="row-error m-0" role="alert" data-billing-action-error="">
+              {actionError}
+            </p>
+          )}
         </div>
         {summary.meters.map((meter) => (
           <MeterRow key={meter.id} meter={meter} />

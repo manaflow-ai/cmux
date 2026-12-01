@@ -103,3 +103,13 @@ test("a failed read draws one line with Try Again, which reads again", async () 
   expect(card(page.container)!.querySelector("[data-billing-plan-name]")!.textContent).toBe("Pro");
   page.unmount();
 });
+
+test("a billing button that fails says why under the plan, not nothing", async () => {
+  const page = await renderCard(<BillingCard />, {
+    mock: { failing: { "cmux.app.action.run": "cmux.action.failed" } },
+  });
+  await act(async () => card(page.container)!.querySelector<HTMLElement>('[data-billing-action="manage"]')!.click());
+  await act(async () => await new Promise((resolve) => setTimeout(resolve, 0)));
+  expect(card(page.container)!.querySelector("[data-billing-action-error]")!.textContent!.length).toBeGreaterThan(0);
+  page.unmount();
+});
