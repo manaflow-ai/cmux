@@ -9,8 +9,9 @@ import XCTest
 /// (unsealed, in the Worker's format) and go through `SimulatedServiceExtension`, which runs
 /// the service extension's own code; nothing is sent anywhere.
 final class AgentAlarmsCaptureUITests: XCTestCase {
-    let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-    var app = XCUIApplication()
+    @MainActor var springboard: XCUIApplication { XCUIApplication(bundleIdentifier: "com.apple.springboard") }
+    /// Set by each launch (XCUIApplication is main-actor isolated, so it has no default value here).
+    @MainActor var app: XCUIApplication!
     /// When the last alarm rang, to wait out the 30 s window between captures.
     var lastRang: Date?
 

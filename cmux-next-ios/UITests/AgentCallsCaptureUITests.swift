@@ -7,8 +7,9 @@ import XCTest
 /// 30 second window, the Recent list with every outcome, and removing the number. The page talks
 /// to `AgentCallMockService` (DEBUG mock mode): nothing is called and no account is needed.
 final class AgentCallsCaptureUITests: XCTestCase {
-    var app = XCUIApplication()
-    let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    /// Set by each launch (XCUIApplication is main-actor isolated, so it has no default value here).
+    @MainActor var app: XCUIApplication!
+    @MainActor var springboard: XCUIApplication { XCUIApplication(bundleIdentifier: "com.apple.springboard") }
 
     override func setUp() {
         continueAfterFailure = true
@@ -135,7 +136,7 @@ final class AgentCallsCaptureUITests: XCTestCase {
 
     @MainActor
     private func launch(scenario: String, page: String) {
-        app.terminate()
+        app?.terminate()
         app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_DEV_AGENT_CALL"] = scenario

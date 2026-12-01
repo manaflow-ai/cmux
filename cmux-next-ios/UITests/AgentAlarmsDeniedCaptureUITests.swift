@@ -5,7 +5,7 @@ import XCTest
 /// ring rings nothing. Run on its own simulator: iOS asks only once per install, and
 /// `AgentAlarmsCaptureUITests` allows.
 final class AgentAlarmsDeniedCaptureUITests: XCTestCase {
-    let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    @MainActor var springboard: XCUIApplication { XCUIApplication(bundleIdentifier: "com.apple.springboard") }
 
     @MainActor
     func testAgentAlarmsDenied() throws {
