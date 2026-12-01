@@ -7043,6 +7043,81 @@ class SideLinuxRequestTests(unittest.TestCase):
                 state["part_stored"][p["name"]] = {"sha": self.TIP, "at": self.STORED_AT, "rows": 1}
         self.assertEqual(cron.side_linux_pick(state, self.TIP, self.NOW, True, True), "web-ui-ladder")
 
+    def test_a_full_controller_pool_runs_the_side_ask_on_the_owned_runner(self):
+        # 2026-12-01 (run 46586275496): every side ask was answered "not queued: ... 170 more busy"; with no runner
+        # fallback, web-ui-settled kept its 11-30T23:22Z rows and goal settled-page-ceiling read older samples.
+        state = self.state()
+        t = self.NOW
+        cron.side_ask(state, "web-ui-settled", self.TIP, t)
+        self.assertEqual(cron.side_on_runner(state, "web-ui-settled", t), "", "before: the controller is asked")
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "result.json"), "w") as f:
+                json.dump({"state": "yielded", "sha": self.TIP, "step_id": "y",
+                           "tail": ["not queued: cmux-linux-pool-1 is retiring; 170 more busy"]}, f)
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertTrue(cron.store_side(state, "web-ui-settled", d, "u", t))
+        later = t + datetime.timedelta(minutes=5)
+        self.assertIn("pool was full", cron.side_on_runner(state, "web-ui-settled", later))
+        self.assertEqual(cron.side_on_runner(state, "web-ui-settled",
+                                             t + datetime.timedelta(minutes=cron.LINUX_POOL_FULL_MINUTES + 1)), "",
+                         "the pool-full answer ages out: the controller is asked again")
+        # Rows older than LINUX_STARVED_HOURS go to the runner too, as the measurement's starved parts do.
+        self.assertIn("no rows stored", cron.side_on_runner(state, "web-ui-god",
+                                                            t + datetime.timedelta(hours=cron.LINUX_STARVED_HOURS)))
+        # The report starts the run at the side SHA on the plan's literal runner, then reads its result.
+        cron.side_ask(state, "web-ui-settled", self.TIP, later)
+        state["side_asks"]["web-ui-settled"]["runner"] = True
+        started, report = [], {"rows": [{"name": "settled_page.score_max", "p50": 1.99, "p95": 1.99, "unit": "x"}]}
+
+        def fetch(repo, sha, part, since, out_dir):
+            os.makedirs(out_dir, exist_ok=True)
+            with open(os.path.join(out_dir, "result.json"), "w") as f:
+                json.dump({"state": "done", "seconds": 122, "worker": "cmux-gcp-perf-jit-x64"}, f)
+            with open(os.path.join(out_dir, "report.json"), "w") as f:
+                json.dump(report, f)
+            return True
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()):
+            specs, changed = cron.side_runner_results("o/r", state, "cmux-gcp-perf-jit-x64", later, d,
+                                                      start=lambda *a: started.append(a), fetch=fetch)
+            self.assertEqual((specs, changed), ([], True))
+            self.assertEqual(started, [("o/r", self.TIP, "web-ui-settled", "cmux-gcp-perf-jit-x64")])
+            self.assertNotEqual(cron.side_linux_pick(state, self.TIP, later, True, True), "web-ui-settled",
+                                "a started run waits out its answer window")
+            specs, _ = cron.side_runner_results("o/r", state, "cmux-gcp-perf-jit-x64", later, d,
+                                                start=lambda *a: started.append(a), fetch=fetch)
+            self.assertEqual(len(started), 1, "started once")
+            stored_with = []
+            real_store = cron.store_part_rows
+
+            def store(state_, cur_, name, p, report_, mod, budgets, run_url, t_):
+                stored_with.append((cur_["sha"], name, p.get("worker")))
+                return real_store(state_, cur_, name, p, report_, mod, budgets, run_url, t_)
+            part, _, part_dir = specs[0].partition("=")
+            with mock.patch.object(cron, "store_part_rows", store), contextlib.redirect_stderr(io.StringIO()):
+                self.assertTrue(cron.store_side(state, part, part_dir, "u", later))
+        self.assertEqual(stored_with, [(self.TIP, "web-ui-settled", "cmux-gcp-perf-jit-x64")],
+                         "the rows land at the side SHA with the runner's class")
+        self.assertEqual(state["part_stored"]["web-ui-settled"]["sha"], self.TIP)
+
+    def test_a_side_run_with_no_result_ends_failed_and_is_asked_again(self):
+        state = self.state()
+        cron.side_ask(state, "web-ui-settled", self.TIP, self.NOW)
+        state["side_asks"]["web-ui-settled"].update(runner=True, run_at=cron.iso(self.NOW))
+        past = self.NOW + datetime.timedelta(minutes=cron.linux_answer_minutes("web-ui-settled"))
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()):
+            specs, changed = cron.side_runner_results("o/r", state, "cmux-gcp-perf-jit-x64", past, d,
+                                                      start=lambda *a: None, fetch=lambda *a: False)
+        self.assertEqual((specs, changed), ([], True))
+        self.assertEqual(state["side_asks"]["web-ui-settled"]["state"], "failed")
+
+    def test_the_linux_runner_is_a_literal_label(self):
+        # Goal linux-pickers-gone: no runs-on reads a variable; the side runner fallback takes this label.
+        with open(os.path.join(os.path.dirname(__file__), "..", "..", "..", ".github", "workflows",
+                               "cmux-next-perf-budgets.yml")) as f:
+            line = next(x for x in f if x.strip().startswith("linux_runner: ${{"))
+        self.assertNotIn("vars.", line)
+        self.assertIn("'cmux-gcp-perf-jit-x64'", line)
+
     def test_each_side_answer_notes_its_outcome_at_the_side_sha(self):
         def answer(state, result, report=None):
             with tempfile.TemporaryDirectory() as d:
