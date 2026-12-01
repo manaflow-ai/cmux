@@ -898,8 +898,8 @@ class ApiBranch:
             raise MediaError(f"gh api graphql failed: {said}")
         return answer["data"]
 
-    def ref_tip(self, ref: str) -> str | None:
-        if ref == f"refs/heads/{self.branch}" and self._tip is not None:
+    def ref_tip(self, ref: str, fresh: bool = False) -> str | None:
+        if ref == f"refs/heads/{self.branch}" and self._tip is not None and not fresh:
             return self._tip
         data = self.graphql(API_REF_QUERY, {"owner": self.owner, "name": self.name, "ref": ref})
         found = (data.get("repository") or {}).get("ref")
@@ -911,7 +911,7 @@ class ApiBranch:
     def tip(self, fresh: bool = False) -> str:
         if self._tip is not None and not fresh:
             return self._tip
-        tip = self.ref_tip(f"refs/heads/{self.branch}")
+        tip = self.ref_tip(f"refs/heads/{self.branch}", fresh=fresh)
         if tip is None:
             raise MediaError(f"no {self.branch} branch on {self.repo}. It holds PR media only; "
                              "create it before uploading.")
