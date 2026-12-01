@@ -250,7 +250,53 @@ class Cmux:
         try:
             return json.loads(text)["sessionId"], ""
         except (ValueError, KeyError, TypeError):
-            return None, f"acpmux exit {code}: {(err or text).strip()[-250:]}"
+            # The whole refusal: its head names what the agent said (the last 250 characters dropped it, d124a081).
+            return None, f"acpmux exit {code}: {(err or text).strip()[:1500]}"
+
+    def daemon(self) -> dict:
+        """The serving daemon as `daemon status` reads it: pid, handoffs (restarts in place), exe."""
+        try:
+            status = json.loads(self.acp("--json", "daemon", "status", timeout=30)[1])
+        except ValueError:
+            return {}
+        return {key: status.get(key) for key in ("pid", "handoffs", "exe", "build")} if isinstance(status, dict) else {}
+
+    def with_route(self) -> None:
+        """Put the route in the daemon's own environment. A restart in place (the same pid execs the build again)
+        keeps the environment the app gave that daemon, not this CLI's; then only a stop and a start from this CLI
+        make a daemon whose environment is this one."""
+        before = self.daemon()
+        code, text, err = self.acp("daemon", "restart", timeout=90)
+        if code != 0:
+            code, text, err = self.acp("daemon", "start", timeout=90)
+        after = self.daemon()
+        say(f"acpmux daemon with the route: exit {code} {(err or text).strip()[-200:]}; before {json.dumps(before)} "
+            f"after {json.dumps(after)}")
+        if code == 0 and before.get("pid") and before.get("pid") == after.get("pid"):
+            self.fresh_daemon("the restart kept pid " + str(after.get("pid")))
+
+    def fresh_daemon(self, why: str) -> None:
+        stop = self.acp("daemon", "stop", "--end-agents", timeout=120)
+        start = self.acp("daemon", "start", timeout=90)
+        say(f"acpmux daemon stopped and started from this CLI ({why}): stop exit {stop[0]}, start exit {start[0]} "
+            f"{(start[2] or start[1]).strip()[-200:]}; now {json.dumps(self.daemon())}")
+
+    def why_refused(self) -> None:
+        """What the daemon logged about a refused chat: the lines that name a sign-in, a login or the agent's exit."""
+        home = Path(self.env["HOME"])
+        logs = [Path(self.env["ACPMUX_HOME"]) / "daemon.log"] if self.env.get("ACPMUX_HOME") else []
+        logs += [home / ".acpmux" / "daemon.log", *home.glob("*/daemon.log"), *home.glob(".*/daemon.log"),
+                 *home.glob("Library/Application Support/*/daemon.log"), *home.glob("Library/Application Support/*/*/daemon.log")]
+        words = ("sign", "logged in", "login", "auth", "exited", "anthropic", "claude")
+        for log in dict.fromkeys(logs):
+            try:
+                lines = log.read_text(errors="replace").splitlines()
+            except OSError:
+                continue
+            hits = [line for line in lines if any(word in line.lower() for word in words)]
+            say(f"daemon log {log}: {len(lines)} lines, {len(hits)} on sign-in")
+            for line in hits[-25:]:
+                say(f"daemon log: {line[:400]}")
 
     def show(self, session: str) -> str | None:
         opened = action(self.socket, "agent.openSessionWorkspace", session=session)
@@ -287,6 +333,15 @@ def prepare(env):
     (home / ".claude").mkdir(parents=True, exist_ok=True)
     (home / "project").mkdir(parents=True, exist_ok=True)
     os.symlink(claude, home / ".local" / "bin" / "claude")
+    # The route where Claude Code itself reads it, so the chat's agent has it whatever environment its daemon kept
+    # (step d124a081: the chat ended "not signed in" and the route saw no request from it), and the first-run pages
+    # answered ahead as the terminal rows' homes have them.
+    (home / ".claude" / "settings.json").write_text(json.dumps({"env": ROUTE_ENV}))
+    (home / ".claude" / ".claude.json").write_text(json.dumps({
+        "hasCompletedOnboarding": True, "theme": "dark",
+        "customApiKeyResponses": {"approved": [KEY[-20:]], "rejected": []},
+        "projects": {os.path.realpath(home / "project"): {"hasTrustDialogAccepted": True,
+                                                         "hasCompletedProjectOnboarding": True}}}))
     if "long-stream" in duress_list.split(","):
         HISTORY_SESSION["id"] = history(str(home / ".claude"), os.path.realpath(home / "project"))
     APP_ENV.update(env)
@@ -406,10 +461,7 @@ def journey(process, socket_path, env, app, run_out, report):
     if cmux.acpmux:
         # The daemon the app started does not carry the route (a new chat ended "The agent is not signed in" on
         # cmux12, step d881b809): restart it from this CLI, whose environment does, as local_chat_first_reply.py does.
-        code, text, err = cmux.acp("daemon", "restart", timeout=90)
-        if code != 0:
-            code, text, err = cmux.acp("daemon", "start", timeout=90)
-        say(f"acpmux daemon with the route: exit {code} {(err or text).strip()[-200:]}")
+        cmux.with_route()
     codes = {}
     for duress in duress_list.split(","):
         suffix = SUFFIX[duress]
@@ -419,6 +471,15 @@ def journey(process, socket_path, env, app, run_out, report):
         # Part 1: Claude Code in Terminal.app and the cmux composer, in turn, under the same duress.
         specs, want = [], 0
         session, why = cmux.chat(duress) if cmux.acpmux else (None, "the app bundle has no acpmux")
+        if not session and "signed in" in why:
+            # Say what refused it, then once more on a daemon started from this CLI: which try works names the cause.
+            say(f"{composer} first try refused: {why}")
+            cmux.why_refused()
+            cmux.fresh_daemon("the chat was refused as not signed in")
+            session, why = cmux.chat(duress)
+            say(f"{composer} second try: {'session ' + session if session else why}")
+            if not session:
+                cmux.why_refused()
         if session and cmux.show(session):
             time.sleep(8)  # harness: the chat page loads and its composer takes the caret
             if streams:

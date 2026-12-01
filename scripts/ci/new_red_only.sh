@@ -83,8 +83,12 @@ if ! git worktree add --detach "$tree" "$base" >/dev/null 2>&1; then
   exit "$rc"
 fi
 echo "--- $name is red here (exit $rc); the same check on the base ${base:0:12}:"
+# The base run reads what the head run read: a changed-files guard (tests/guard_delta.py) takes its paths from the
+# base's diff to this head, so a change to a rule file scans the whole tree on both sides. Without it the base run
+# saw no diff, scanned nothing and passed, and every red the base had read as this change's own.
+head="$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null || true)"
 base_out="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/new-red-only-base.XXXXXX")"
-( cd "$tree" && "$@" ) 2>&1 | tee "$base_out"
+( cd "$tree" && CMUX_GUARDS_HEAD_SHA="$head" "$@" ) 2>&1 | tee "$base_out"
 base_rc=${PIPESTATUS[0]}
 if (( base_rc != 0 )) && [[ -n "${NEW_RED_ONLY_EXIT_ONLY:-}" ]]; then
   echo "::notice title=$name::compared by exit status only: $NEW_RED_ONLY_EXIT_ONLY"

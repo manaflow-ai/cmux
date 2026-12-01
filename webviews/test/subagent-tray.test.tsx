@@ -837,7 +837,7 @@ describe("the tray", () => {
   test("between turns a command only the transcript knows is not in the tray; the registry's is", () => {
     // A peer's chat: acpmux cannot list its registry, and the dev server's end never arrived.
     const transcript = [{ id: "call-dev", command: "bun run dev", state: "running" as const, startedAt: at(5) }];
-    const peer = backgroundCommands([], transcript, false);
+    const peer = backgroundCommands([], transcript, false, at(60));
     expect(trayItems([], peer, NONE, true).map((item) => item.id)).toEqual(["call-dev"]);
     expect(trayItems([], peer, NONE, false)).toEqual([]);
     // The registry lists a watcher it runs: it shows between turns too, by its process.
@@ -845,7 +845,7 @@ describe("the tray", () => {
       { id: "s/1", toolCallId: "call-watch", command: "cargo watch", startedAt: at(6), state: "running" },
       { id: "s/2", toolCallId: "call-make", command: "make", startedAt: at(7), state: "exited" },
     ];
-    const local = backgroundCommands(processes, transcript, false);
+    const local = backgroundCommands(processes, transcript, false, at(60));
     expect(trayItems([], local, NONE, false).map((item) => item.id)).toEqual(["s/1"]);
   });
 
@@ -1427,7 +1427,7 @@ describe("the tray tells the truth", () => {
         ],
       } as Partial<Row>),
     ];
-    const commands = backgroundCommands([], runningBackgroundTasks(rows), false);
+    const commands = backgroundCommands([], runningBackgroundTasks(rows), false, at(60));
     expect(commands.map(commandLabel)).toEqual(["Start the dev server", "nice bun test"]);
     // The registry's process takes the description of the call that started it.
     const registry = backgroundCommands(
