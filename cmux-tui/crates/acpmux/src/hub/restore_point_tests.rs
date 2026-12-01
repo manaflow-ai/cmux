@@ -372,3 +372,36 @@ fn a_chat_with_a_held_pair_message_gets_a_point_that_carries_it() {
     assert_eq!(hub.pair_holds(), 1, "a load from the point lost the held message");
     assert!(store.from.lock().unwrap().contains(&point.seq), "{:?}", store.from.lock().unwrap());
 }
+
+/// Marks the stored chat closed, as ending it does.
+fn close_stored(store: &PointStore) {
+    let mut meta = store.load(ID).unwrap().unwrap();
+    meta.status = SessionStatus::Closed;
+    store.save(&meta).unwrap();
+}
+
+/// An ended chat whose log has no open turn gets a restore point at its first load, so the next
+/// start does not fold its log again; one that ended with a turn open does not (it is not
+/// settled while closed, and a reopened chat must still see that turn).
+#[test]
+fn a_closed_chat_gets_a_restore_point_unless_a_turn_is_open() {
+    let store = PointStore::new(true);
+    let (hub, s) = store.start();
+    history(&hub, &s);
+    hub.save_meta(&s);
+    close_stored(&store);
+    let (hub, s) = store.start();
+    assert_eq!(s.status(), SessionStatus::Closed);
+    hub.load_session_log(&s);
+    assert!(hub.read_restore_point(&s).is_some_and(|p| p.seq > 0), "a closed chat got no point");
+
+    let store = PointStore::new(true);
+    let (hub, s) = store.start();
+    history(&hub, &s);
+    hub.append(&s, "mux", "turn_started", json!({"promptId": "pz", "turnId": "tz"}));
+    hub.save_meta(&s);
+    close_stored(&store);
+    let (hub, s) = store.start();
+    hub.load_session_log(&s);
+    assert!(hub.read_restore_point(&s).is_none(), "a point was saved past an open turn");
+}
