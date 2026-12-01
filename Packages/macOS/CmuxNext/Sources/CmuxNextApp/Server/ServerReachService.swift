@@ -95,13 +95,12 @@ final class ServerReachService {
                 }
             }
         })
-        observers.append(Task { [weak self] in
-            for await _ in NotificationCenter.default.notifications(named: NSApplication.didBecomeActiveNotification) {
-                self?.refresh()
-                guard let self, !self.policyDisabled else { continue }
-                for server in self.machines.servers where server.autoConnect { server.wake() }
-            }
-        })
+        // Activation and system wake: a Mac asleep with cmux frontmost wakes with no activation.
+        observers += ReturnSignal.observe { [weak self] _ in
+            self?.refresh()
+            guard let self, !self.policyDisabled else { return }
+            for server in self.machines.servers where server.autoConnect { server.wake() }
+        }
         observers.append(Task { [weak self] in
             for await records in ObservationStream({ () -> [SessionRecord] in
                 let store = machines.local.store

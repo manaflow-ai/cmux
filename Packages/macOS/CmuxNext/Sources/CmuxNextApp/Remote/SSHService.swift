@@ -89,16 +89,7 @@ final class SSHService {
     // MARK: Lifecycle
 
     func start() {
-        observers.append(Task { [weak self] in
-            for await _ in NotificationCenter.default.notifications(named: NSApplication.didBecomeActiveNotification) {
-                self?.wakeAll(.appActivated)
-            }
-        })
-        observers.append(Task { [weak self] in
-            for await _ in NSWorkspace.shared.notificationCenter.notifications(named: NSWorkspace.didWakeNotification) {
-                self?.wakeAll(.systemWake)
-            }
-        })
+        observers += ReturnSignal.observe { [weak self] in self?.wakeAll($0 == .systemWake ? .systemWake : .appActivated) }
         let machines = machines
         observers.append(Task { [weak self] in
             // Live state only: restoring connects and prunes saved hosts,
