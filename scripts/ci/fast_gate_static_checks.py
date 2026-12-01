@@ -70,6 +70,18 @@ GUARDS: list[tuple[str, list[str], tuple[str, ...]]] = [
      ("Packages/", "cmux-tui/", "webviews/", "scripts/", S + "check-state-roots", S + "classic-ids-baseline")),
     ("Main-thread concurrency (main-actor work)",
      ["python3", "-I", S + "check-main-actor-work.py", "--root", "{root}"], (PKG, S + "check-main-actor-work")),
+    # ci.yml's Fast static checks (scripts/verify-local.py) skips every pull request into feat-cmux-next, so these
+    # three of its checks first ran after the merge: on 2026-11-27 cmux#55708 dropped a catalog's "version" key and
+    # turned Fast static checks red on the base. Names and inputs are verify-local.py's CHECKS and CHECK_INPUTS.
+    ("XCStrings structure",
+     ["python3", "-I", "scripts/lint-xcstrings.py"], ("*.xcstrings", "scripts/lint-xcstrings.py")),
+    ("Localization parity",
+     ["python3", "-I", "scripts/localization_catalog.py", "check", "--root", "{root}"],
+     ("*.xcstrings", "scripts/localization_catalog.py", "scripts/localization-allowed-omissions.json",
+      "scripts/localization-plurals.json")),
+    ("Workspace Swift package groups",
+     ["python3", "-I", "scripts/check-workspace-package-groups.py", "--check"],
+     ("Packages/", "cmux.xcworkspace/contents.xcworkspacedata", "scripts/check-workspace-package-groups.py")),
 ]
 
 TIMEOUT_S = 600
@@ -83,8 +95,13 @@ def changed_files(repo: Path, base: str, head: str) -> list[str]:
     return [p for p in git(repo, "diff", "--no-renames", "--name-only", base, head).splitlines() if p]
 
 
+def matches(path: str, pattern: str) -> bool:
+    """A path prefix, or "*.EXT": any file with that suffix anywhere in the tree."""
+    return path.endswith(pattern[1:]) if pattern.startswith("*") else path.startswith(pattern)
+
+
 def selected(changed: list[str]) -> list[tuple[str, list[str], tuple[str, ...]]]:
-    return [g for g in GUARDS if any(p.startswith(pre) for p in changed for pre in g[2])]
+    return [g for g in GUARDS if any(matches(p, pre) for p in changed for pre in g[2])]
 
 
 def run(argv: list[str], root: Path) -> tuple[int, str, float]:
@@ -101,6 +118,27 @@ def export(repo: Path, rev: str, into: Path) -> None:
     archive = subprocess.run(["git", "-C", str(repo), "archive", "--format=tar", rev], check=True,
                              capture_output=True).stdout
     subprocess.run(["tar", "-x", "-C", str(into)], input=archive, check=True)
+    give_history(repo, rev, into)
+
+
+def give_history(repo: Path, rev: str, into: Path) -> None:
+    """Make the export a git tree whose HEAD is REV and whose HEAD^1 resolves, reading REPO's objects (no copy).
+    Why: a guard that ratchets against HEAD^1 (check-connection-notices.sh) exits 2 "cannot judge" in a tree with no
+    git and prints no finding, so every finding the base has was counted as added by the pull request (run
+    46573239182: 3 "added" in Swift files a gallery change never touched). Where REPO is too shallow to hold REV's
+    parent, HEAD is a stand-in commit of REV's tree on a parent with the same tree: the base judged against itself."""
+    tip = git(repo, "rev-parse", f"{rev}^{{commit}}").strip()
+    if subprocess.run(["git", "-C", str(repo), "rev-parse", "--verify", "--quiet", f"{tip}^1^{{commit}}"],
+                      capture_output=True).returncode != 0:
+        who = ["-c", "user.name=static-checks", "-c", "user.email=static-checks@invalid"]
+        tree = git(repo, "rev-parse", f"{tip}^{{tree}}").strip()
+        parent = git(repo, *who, "commit-tree", tree, "-m", "stand-in for the base's parent").strip()
+        tip = git(repo, *who, "commit-tree", tree, "-p", parent, "-m", "stand-in for the base").strip()
+    objects = (repo / git(repo, "rev-parse", "--git-common-dir").strip() / "objects").resolve()
+    git(into, "init", "-q")
+    (into / ".git/objects/info/alternates").write_text(f"{objects}\n")
+    git(into, "update-ref", "--no-deref", "HEAD", tip)
+    git(into, "read-tree", "HEAD")  # the index lists the tree, so a guard's `git ls-files` sees what it sees on the merge
 
 
 # What varies between two runs of one guard and is no finding: the tree's root (the merge is the checkout, the base a
@@ -110,6 +148,10 @@ _ROOTISH = re.compile(r"/tmp/[\w.-]+|/(?:home|Users|mnt|private)/\S*?/(?=(?:Pack
 _LINE_NO = re.compile(r"(:|\bline |#L)\d+")
 _DURATION = re.compile(r"\b\d+(?:\.\d+)?\s?(?:ms|s)\b")
 _NUMBER = re.compile(r"\d+")
+# Lines a guard prints that are not findings: summaries and backlogs ("4678 tables, 14672 keys", which grows with every
+# table a pull request adds while the finding lines above it stay the same). The prepush gate's INFO, kept equal to it
+# by tests/test_ci_fast_gate_static_checks.py; 2026-12-01 cmux#70085 failed on the l10n tally alone.
+_INFO = re.compile(r"^(needs_review \(machine translated\)|\d+ tables, \d+ keys|::warning|.*ratchet debt|perf source guard: )")
 
 
 def _finding(line: str, roots: tuple[str, ...]) -> str:
@@ -135,7 +177,7 @@ def added_findings(merge_out: str, base_out: str, roots: tuple[str, ...] = ()) -
     added = []
     for raw in merge_out.splitlines():
         line = _finding(raw, roots)
-        if not line:
+        if not line or _INFO.match(line):
             continue
         if base.get(line, 0) > 0:
             base[line] -= 1
