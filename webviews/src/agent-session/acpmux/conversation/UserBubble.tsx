@@ -211,6 +211,14 @@ export function UserBubble({
     ) : fork && own !== undefined ? (
       <ForkButton onFork={() => undefined} unavailable={t("turn.forkLatestOnly")} />
     ) : null;
+  // A prompt whose turn has not ended yet gets Edit and Fork when it ends (editPrompt.ts: both read
+  // the turn summary after it). Their places are kept from the send, so the row never widens and
+  // Copy never jumps left as the turn ends (snappy-bench `compaction`: a `/compact` turn ends within
+  // its watch).
+  const awaitsTurn = own === undefined && !row.failed && !row.queued;
+  const keepsEdit =
+    awaitsTurn && through === undefined && edit !== undefined && row.steer === undefined && Boolean(row.text);
+  const keepsFork = awaitsTurn && forkButton === null && fork !== undefined;
   // No text means no bubble: an images-only prompt is its images (an empty glass bubble read as a lost message; Leo 2026-10-21).
   const hasBubble = strip ? shownParts.some(readsAsText) : hasInterleaved || Boolean(text.trim());
   const showsLegacyImages = legacyBands && (Boolean(row.images?.length) || videos.length > 0);
@@ -342,7 +350,9 @@ export function UserBubble({
                       <Pencil size={ROW_ICON} />
                     </button>
                   )}
+                  {keepsEdit && <ReservedAction />}
                   {forkButton}
+                  {keepsFork && <ReservedAction />}
                   <RewindButton rowId={row.id} />
                   <PinButton rowId={row.id} bookmark />
                 </>
@@ -368,6 +378,11 @@ function shownSkills(row: AcpmuxRow, skills: SkillCatalog): AcpmuxRow {
       ),
     }),
   };
+}
+
+/// An action's place, kept until the action arrives: a compact icon button's box, unseen and inert.
+function ReservedAction() {
+  return <span className="cv-iconbtn cv-iconbtn--compact cv-iconbtn--reserved" aria-hidden="true" />;
 }
 
 function UserFooter({
