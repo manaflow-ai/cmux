@@ -194,13 +194,35 @@ fn patch(source: &Path, key: &str) {
 fn build(source: &Path, out: &Path) -> PathBuf {
     let archive = out.join("libtailscale.a");
     let mut go = Command::new(std::env::var("GO").unwrap_or_else(|_| "go".into()));
+    // -buildvcs=false: the copied source carries the cache's .git, so Go runs
+    // `git status` there to stamp VCS info, and a git that refuses the folder
+    // fails the whole build ("error obtaining VCS status: exit status 128",
+    // cmux run 45914140431, aarch64-apple-darwin, 2026-11-27: that window's
+    // tree never published). The stamp is not wanted in a -trimpath archive.
     go.current_dir(source)
         .env("CGO_ENABLED", "1")
-        .args(["build", "-trimpath", "-buildmode=c-archive", "-o"])
+        .args(["build", "-trimpath", "-buildvcs=false", "-buildmode=c-archive", "-o"])
         .arg(&archive);
     configure_target(&mut go);
+    // 3 tries with backoff, as for the source fetch: `go build` downloads the
+    // toolchain go.mod names and its modules, and one proxy timeout there
+    // ("go: download go1.27.1: ... net/http: TLS handshake timeout", fleet
+    // steps 14c3913c095508d758234c73 and 2b76b3b28b10c2d920a528be, 2026-11-29)
+    // failed a 25 minute app build. What Go already downloaded or compiled is
+    // cached, so a retry of a real compile error costs seconds.
+    for attempt in 1..=2u64 {
+        match go.status() {
+            Ok(status) if status.success() => return archive,
+            Ok(status) => {
+                println!("cargo:warning=libtailscale go build {attempt}/3 failed: {status}");
+                std::thread::sleep(std::time::Duration::from_secs(5 * attempt));
+            }
+            // Not started (Go missing): the third try below reports it.
+            Err(_) => break,
+        }
+    }
     match go.status() {
-        Ok(status) => assert!(status.success(), "{go:?} failed: {status}"),
+        Ok(status) => assert!(status.success(), "{go:?} failed after 3 tries: {status}"),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => panic!(
             "cmux-tailnet needs Go {} to build libtailscale, and `{}` was not found: \
              install it (CI: actions/setup-go with crates/cmux-tailnet/go-version), \

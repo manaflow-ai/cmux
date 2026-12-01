@@ -24,7 +24,7 @@ pub fn parse(mut buf: &[u8]) -> Option<Vec<Pkt<'_>>> {
             3 => return None,
             n => out.push(Pkt::Data(buf.get(4..n)?)),
         }
-        buf = &buf[len.max(4)..];
+        buf = buf.get(len.max(4)..)?;
     }
     Some(out)
 }
@@ -44,7 +44,7 @@ fn line(data: &[u8]) -> &[u8] {
 
 fn oid(rest: &[u8]) -> Option<String> {
     let end = rest.iter().position(|b| *b == b' ' || *b == 0).unwrap_or(rest.len());
-    let id = &rest[..end];
+    let id = rest.get(..end)?;
     ((id.len() == 40 || id.len() == 64) && id.iter().all(u8::is_ascii_hexdigit))
         .then(|| String::from_utf8_lossy(id).to_ascii_lowercase())
 }
@@ -113,6 +113,13 @@ pub fn whole_clone(body: &[u8], v2: bool) -> bool {
         _ => false,
     });
     !partial && sideband_pack(body, v2)
+}
+
+/// Whether this fetch asks a partial clone (`filter ...`, as `git clone --filter=blob:none` does).
+pub fn filtered(body: &[u8]) -> bool {
+    parse(body).is_some_and(|pkts| {
+        pkts.iter().any(|p| matches!(p, Pkt::Data(d) if line(d).starts_with(b"filter ")))
+    })
 }
 
 /// Pulls the pack out of an upload-pack answer as it streams by: the pkt-lines before the
@@ -218,6 +225,19 @@ mod tests {
     const B: &str = "89abcdef0123456789abcdef0123456789abcdef";
 
     #[test]
+    fn truncated_pkt_lines_are_rejected() {
+        let packet = encode("want 0123456789abcdef0123456789abcdef01234567\n");
+        for end in 1..packet.len() {
+            assert!(parse(packet.as_bytes().get(..end).unwrap()).is_none(), "cut at {end}");
+        }
+        assert!(parse(packet.as_bytes()).is_some());
+        for invalid in [b"0003".as_slice(), b"ffffx", b"xxxx"] {
+            assert!(parse(invalid).is_none());
+        }
+        assert_eq!(parse(b"000000010002"), Some(vec![Pkt::Flush, Pkt::Delim, Pkt::End]));
+    }
+
+    #[test]
     fn v2_fetch_wants() {
         let body = format!(
             "{}{}0001{}{}{}0000",
@@ -310,6 +330,22 @@ mod tests {
         ] {
             assert!(!whole_clone(v2(&encode(&partial)).as_bytes(), true), "{partial}");
         }
+    }
+
+    #[test]
+    fn filtered_only_with_a_filter_line() {
+        let req = |extra: &str| {
+            format!(
+                "{}0001{}{}{}0000",
+                encode("command=fetch\n"),
+                encode(&format!("want {A}\n")),
+                extra,
+                encode("done\n")
+            )
+        };
+        assert!(filtered(req(&encode("filter blob:none\n")).as_bytes()));
+        assert!(!filtered(req("").as_bytes()));
+        assert!(!filtered(req(&encode(&format!("have {B}\n"))).as_bytes()));
     }
 
     fn band(n: u8, data: &[u8]) -> Vec<u8> {

@@ -387,6 +387,8 @@ pub struct CloudAllotmentSetting {
     pub auto_max_micros: Option<f64>,
     pub tiers: BTreeMap<String, CloudAllotmentSettingTiersValue>,
     pub snoozed_until: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub person_hold_seconds: Option<i64>,
     pub changed_at: i64,
     pub changed_by: String,
 }
@@ -666,6 +668,10 @@ pub struct CloudMachine {
     pub paused_hourly_rate_usd: Option<Option<WireNumber>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::value::present")]
     pub running_since: Option<Option<i64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::value::present")]
+    pub provider: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::value::present")]
+    pub running_seconds_period: Option<Option<i64>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub desktop: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::value::present")]
@@ -809,6 +815,10 @@ pub struct CloudPlanSpendCap {
     pub checked_at: Option<i64>,
     pub pause_at: Option<i64>,
     pub paused_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub included_usd: Option<WireNumber>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::value::present")]
+    pub overage_usd: Option<Option<WireNumber>>,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]

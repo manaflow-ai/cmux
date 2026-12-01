@@ -1,10 +1,9 @@
 import type { SwitchClock } from "./harnessSwitch";
 import { RELEASE_AFTER_MS } from "./newChatPrewarm";
 
-/// How long a Send waits for its compose reservation before it starts without it. The reserve is a
-/// speculative warm: the platform may hold it for up to two minutes (Rust's 120 s call, 125 s for the
-/// process), and a Send that waited that long showed nothing but the start, with the composer locked
-/// (Leo, 2026-11-09: "it seems like it's not actually properly starting").
+/// How long a Send waits for its compose reservation before starting without it. The reserve is a
+/// speculative warm the platform may hold up to 120 s (Rust call; 125 s for the process), and a longer wait
+/// left the composer locked showing nothing (Leo, 2026-11-09: "it seems like it's not actually properly starting").
 export const RESERVATION_SEND_WAIT_MS = 3000;
 
 type Native = (method: string, params: Record<string, unknown>) => Promise<unknown>;
@@ -14,67 +13,59 @@ type Attempt = {
   transferred: boolean;
   abandoned: boolean;
   released: boolean;
-  /// When the last `cloud.reserve` for this key went out (the first, a renewal or a retry).
+  /// When the last `cloud.reserve` for this key went out (first, renewal or retry).
   reservedAt: number;
   /// The last intent (Cloud picked, a character typed) this compose saw.
   intentAt: number;
-  /// Reserves for this key that failed in a row (none: the last one answered, or is out).
+  /// Consecutive failed reserves for this key (none: the last one answered or is out).
   failures: number;
-  /// The last reserve of this key was refused as over for good (ENDED_CODES): no reserve of it can answer
-  /// again, so the next intent reserves with a new key.
+  /// The last reserve was refused as over for good (ENDED_CODES); the next intent uses a new key.
   ended?: boolean;
-  /// The start key of the Send this reservation went with. The platform binds the reservation to
-  /// that key (cmux-platform `Leases.bindReservation`) and refuses any other with 409
-  /// `reservation.bound`, also after that start failed.
+  /// Start key of the Send this reservation went with. The platform binds it to that key
+  /// (cmux-platform `Leases.bindReservation`) and refuses any other with 409 `reservation.bound`, even after a failed start.
   sentWith?: string;
-  /// The empty local chat this compose's Send would replace (App.tsx `emptyLocalChat`), named on each reserve.
+  /// The empty local chat this Send would replace (App.tsx `emptyLocalChat`), named on each reserve.
   replacesChat?: string;
-  /// An abandoned compose's release, settled: the next compose reserves only after it, since the native
-  /// pane owns one key at a time and refuses a second while the first's release is still out.
+  /// An abandoned compose's release, settled: the next compose reserves only after it, since the native pane
+  /// owns one key at a time.
   gone?: Promise<void>;
   /// The one `cloud.releaseReservation` for this key, once sent.
   releasing?: Promise<void>;
-  /// Leased at the composer's open (`opened`), with no intent yet: its reserves say `atOpen`, which the native
-  /// pane takes without a gesture once per shown New Tab page (Swift AgentPaneModel `takeCloudOpenLease`).
+  /// Leased at the composer's open (`opened`) with no intent yet: reserves say `atOpen`, which the native pane
+  /// takes without a gesture once per shown New Tab page (Swift AgentPaneModel `takeCloudOpenLease`).
   /// The first intent (`selected`) makes it an ordinary compose.
   atOpen?: boolean;
-  /// Reserved for Auto (AutoCloud) on the New Tab page, not for a Cloud pick: Auto may still run the chat on this
-  /// Mac at Send, which gives the machine back (`abandon`). Its reserves say `auto`, for the host's log line
+  /// Reserved for Auto (AutoCloud) on the New Tab page, not a Cloud pick: Auto may still run the chat locally at
+  /// Send, which gives the machine back (`abandon`). Reserves say `auto` for the host's log
   /// (Leo, 2026-11-25: "the new tab page. so when you select cloud/autocloud. that's when it can start.").
   auto?: boolean;
 };
 
-/// While the person still means to send (Cloud picked, typing), the same compose key is reserved
-/// again at most this often: the platform renews the hold (cmux-platform RESERVATION_HOLD_MS), so a
-/// prompt written over several minutes still finds its machine resumed and its login copied at Send
+/// While the person still means to send, the same key is re-reserved at most this often: the platform renews
+/// its hold (cmux-platform RESERVATION_HOLD_MS), so a long-typed prompt still finds its machine ready
 /// (Leo, 2026-11-09: "pre-setting up stuff as a user selected cloud and was starting to type ... at
 /// least frontload the stuff that we can check earlier").
 export const RESERVATION_RENEW_MS = 60_000;
-/// A reserve that failed (a Cloud pick the page made itself with no gesture and no open lease, see
-/// `opened`; the platform unavailable) is tried again on the next intent, with the
-/// same key (a new one once the platform said the key is over, ENDED_CODES), after this gap, doubled
-/// for each failure in a row up to RESERVATION_RENEW_MS.
+/// A failed reserve (e.g. a page-made Cloud pick with no gesture or open lease; platform unavailable) is retried
+/// on the next intent with the same key (a new one if ENDED_CODES), after this gap doubled per consecutive
+/// failure, up to RESERVATION_RENEW_MS.
 export const RESERVATION_RETRY_MS = 2_000;
-/// No intent for this long and nothing sent: the compose gives its machine back. The platform's
-/// hold ends at the same bound after its last renewal (RESERVATION_HOLD_MS), so a page that went
-/// away without releasing costs no more.
+/// No intent for this long and nothing sent: the compose releases its machine. The platform's hold ends at
+/// the same bound (RESERVATION_HOLD_MS), so a page that vanished costs no more.
 export const RESERVATION_IDLE_RELEASE_MS = 10 * 60_000;
 
-/// The platform's refusals of a reserve whose key is over for good: its hold ran out unbound, or it was
-/// released (cmux-tui reservations.rs `unbound` reads the same two at the bind). Seen on a dev build,
-/// 2026-11-19: the first reserve ended `unavailable` after 137 s, the platform's hold then ran out, and
-/// every retry with that key was refused `reservation.terminal`, so the compose never reserved again.
+/// Platform refusals meaning the key is over for good: hold expired unbound, or released (cmux-tui
+/// reservations.rs `unbound` reads the same two). Seen 2026-11-19 on a dev build: first reserve ended
+/// `unavailable` after 137 s, the hold ran out, and every retry got `reservation.terminal`.
 const ENDED_CODES: ReadonlySet<unknown> = new Set(["reservation.terminal", "reservation.expired"]);
 
 function keyEnded(error: unknown): boolean {
   return typeof error === "object" && error !== null && ENDED_CODES.has((error as { code?: unknown }).code);
 }
 
-/// One speculative machine per compose. The platform owns its expiry; the page renews its hold
-/// only on the person's intent and releases it after RESERVATION_IDLE_RELEASE_MS without one.
-/// Leaving Cloud or clearing the prompt gives an unused machine back sooner. Send takes
-/// ownership before the host can close this page, and retries keep the same reservation key
-/// until the platform says that key is over (ENDED_CODES).
+/// One speculative machine per compose. The platform owns expiry; the page renews the hold only on intent and
+/// releases after RESERVATION_IDLE_RELEASE_MS without one. Leaving Cloud or clearing the prompt releases sooner.
+/// Send takes ownership before the host can close the page; retries keep the key until ENDED_CODES.
 export class CloudComposeReservation {
   private attempt?: Attempt;
   private cancelRelease?: () => void;
@@ -86,12 +77,10 @@ export class CloudComposeReservation {
     private readonly newKey: () => string = () => crypto.randomUUID(),
   ) {}
 
-  /// The composer opened with Cloud already its target (a remembered Cloud pick, or New Tab on a Cloud
-  /// pane): lease its machine now, before any key (Leo, 2026-11-25: "we can assist in the startup locally
-  /// too"). The idle release (RESERVATION_IDLE_RELEASE_MS) gives it back if nobody types. A compose that
-  /// already reserved keeps its key; one whose open lease was refused (a hidden spare page) asks again
-  /// when this page opens again.
-  /// `auto`: the page opened with Auto picked (remembered), not Cloud.
+  /// Composer opened with Cloud already the target (remembered pick, or New Tab on a Cloud pane): lease the
+  /// machine now (Leo, 2026-11-25: "we can assist in the startup locally too"). The idle release
+  /// (RESERVATION_IDLE_RELEASE_MS) returns it if nobody types. An existing reservation keeps its key; a refused
+  /// open lease (hidden spare page) retries on the next open. `auto`: opened with Auto picked, not Cloud.
   opened(replacesChat?: string, auto = false): void {
     const live = this.attempt;
     if (live && !live.abandoned && !live.released && !live.ended) {
@@ -102,9 +91,8 @@ export class CloudComposeReservation {
   }
 
   /// `replacesChat`: the empty local chat the Send would replace (the host reserves for a pane with a chat only
-  /// while it shows that chat); none: a compose with no chat. A compose for another chat gives its machine back.
-  /// `atOpen`: called by `opened`, not by an intent. `auto`: Auto (AutoCloud) is the pick, not Cloud; a later
-  /// intent on the same compose (a key, Auto deciding Cloud) keeps its key.
+  /// while it shows that chat); none: no chat. Another chat's compose releases its machine.
+  /// `atOpen`: called by `opened`, not an intent. `auto`: Auto (AutoCloud) is the pick; later intents keep the key.
   selected(replacesChat?: string, atOpen = false, auto = false): void {
     this.stopRelease();
     const now = this.clock.now();
@@ -119,7 +107,7 @@ export class CloudComposeReservation {
     if (live && !live.abandoned && !live.released) {
       live.intentAt = now;
       if (!atOpen) live.atOpen = undefined;
-      // Renew (or retry) with the same key: idempotent at the platform, never a second machine.
+      // Renew or retry with the same key: idempotent at the platform, never a second machine.
       const gap = live.failures
         ? Math.min(RESERVATION_RENEW_MS, RESERVATION_RETRY_MS * 2 ** (live.failures - 1))
         : RESERVATION_RENEW_MS;
@@ -128,9 +116,8 @@ export class CloudComposeReservation {
         if (due) this.reserve(live, live.ready);
         return;
       }
-      // The key is over at the platform (nothing of it is left to release): the retry takes a new one, after
-      // any reserve of the old key still out (the native pane takes one key at a time), and keeps the count of
-      // failures in a row, so new keys that fail too are still spaced out.
+      // Key is over at the platform (nothing to release): take a new one after any old-key reserve still out
+      // (native takes one key at a time), keeping the failure count so failing new keys stay spaced.
       failures = live.failures;
       after = live.ready;
     }
@@ -153,9 +140,8 @@ export class CloudComposeReservation {
     this.watchIdle(attempt, RESERVATION_IDLE_RELEASE_MS);
   }
 
-  /// One `cloud.reserve` for `attempt`'s key, after `after` (the call before it for the same key)
-  /// settled, so the native pane sees one at a time. `ready` is this call's answer: a renewal that
-  /// failed leaves the native pane no longer owning the key, so the Send must not name it.
+  /// One `cloud.reserve` for `attempt`'s key, after `after` (the prior call for that key) settled, so native sees
+  /// one at a time. `ready` is this call's answer: a failed renewal leaves native not owning the key, so Send must not name it.
   private reserve(attempt: Attempt, after: Promise<unknown>): void {
     attempt.reservedAt = this.clock.now();
     attempt.ready = after
@@ -179,15 +165,15 @@ export class CloudComposeReservation {
       )
       .then((ready) => {
         attempt.failures = ready ? 0 : attempt.failures + 1;
-        // A close/switch can race the allocation. Release after it settles so a late successful
-        // create cannot arrive after the page's DELETE and leak until expiry.
+        // A close/switch can race the allocation: release after it settles, or a late create lands after the
+        // page's DELETE and leaks until expiry.
         if (attempt.abandoned && !attempt.transferred) void this.release(attempt);
         return ready;
       });
   }
 
   /// Releases `attempt` once RESERVATION_IDLE_RELEASE_MS passed since its last intent with no Send.
-  /// One timer per compose, moved on only when it fires, so a keystroke schedules nothing.
+  /// One timer per compose, re-armed only when it fires, so keystrokes schedule nothing.
   private watchIdle(attempt: Attempt, ms: number): void {
     this.stopIdle();
     this.cancelIdle = this.clock.schedule(() => {
@@ -210,19 +196,17 @@ export class CloudComposeReservation {
     }
   }
 
-  /// Called only for an accepted Send. The caller waits for ready() before asking the host to
-  /// bind, so an immediate Return cannot race an allocation that is still in flight.
+  /// Only for an accepted Send. The caller awaits ready() before asking the host to bind, so an immediate
+  /// Return cannot race an in-flight allocation.
   ///
-  /// `sendKey` is the Send's start key (`cloudStartKeys`). A reservation goes with one Send: a
-  /// retry of that Send (the same key) gets it again and reaches the machine it bound; a different
-  /// Send from this page after that one failed (another prompt, or no folder after a refused one)
-  /// goes without it and creates its own machine, since the platform would refuse it as
-  /// `reservation.bound`.
+  /// `sendKey` is the Send's start key (`cloudStartKeys`). A reservation goes with one Send: a retry (same key)
+  /// gets it again; a different Send after a failure goes without it and creates its own machine, since the
+  /// platform would refuse `reservation.bound`.
   handoff(environment?: string, sendKey?: string): string | undefined {
     this.stopRelease();
     this.stopIdle();
-    // This compose warmed the default image. A later environment pick takes its ordinary,
-    // configured create path rather than binding a machine from a different image.
+    // This compose warmed the default image: a later environment pick takes the ordinary configured create
+    // path, not a machine from another image.
     if (environment) {
       this.abandon();
       return undefined;
@@ -240,9 +224,8 @@ export class CloudComposeReservation {
     return attempt?.key === key ? attempt.ready : false;
   }
 
-  /// The handed-off reservation's answer for a Send, or false once `waitMs` passed. A reserve that
-  /// answers later is this compose's no longer: it is released when it settles (never before: a
-  /// DELETE ahead of its create would leak the machine until expiry), and never handed off again.
+  /// The handed-off reservation's answer for a Send, or false after `waitMs`. A later answer is released when it
+  /// settles (never earlier: a DELETE before its create leaks the machine until expiry) and never handed off.
   async readyForSend(key: string, waitMs: number = RESERVATION_SEND_WAIT_MS): Promise<boolean> {
     const attempt = this.attempt;
     if (attempt?.key !== key || attempt.abandoned) return false;
@@ -259,9 +242,8 @@ export class CloudComposeReservation {
     return false;
   }
 
-  /// The Send that took reservation `key` was refused before the host bound it (a folder too big to copy,
-  /// `cloud_folder_too_big`): nothing will claim it, so it is given back now, and the next Send starts cold
-  /// or a new compose reserves again.
+  /// The Send that took reservation `key` was refused before the host bound it (`cloud_folder_too_big`):
+  /// nothing will claim it, so it is released now; the next Send starts cold or a new compose reserves.
   returned(key: string): void {
     const attempt = this.attempt;
     if (attempt?.key !== key || !attempt.transferred) return;
@@ -305,9 +287,8 @@ export class CloudComposeReservation {
   }
 }
 
-/// Keep oneCloudStart's pending-send guard while waiting for the speculative request. A failed or
-/// slow prewarm falls back to the ordinary Send path; it never prevents sending a chat, nor holds it
-/// for longer than RESERVATION_SEND_WAIT_MS.
+/// Keeps oneCloudStart's pending-send guard while awaiting the speculative request. A failed or slow prewarm
+/// falls back to the ordinary Send, held at most RESERVATION_SEND_WAIT_MS.
 export function reservedCloudCall(
   call: Native,
   reservation: CloudComposeReservation,
@@ -315,21 +296,19 @@ export function reservedCloudCall(
   return async (method, params = {}) => {
     const reservationKey = params.reservationKey;
     if (method === "cloud.startChat" && typeof reservationKey === "string" && typeof params.key === "string") {
-      // Reserve the Send gesture before waiting for the platform lease. Native's hand-off can
-      // then redeem this ticket after a slow reserve instead of trying to consume the 30-second
-      // live gesture at the end of the wait.
+      // Take the Send gesture before waiting for the lease, so native's hand-off redeems this ticket after a slow
+      // reserve instead of consuming the 30-second live gesture at the end.
       const ticket = await call("transport.gesture", {
         intent: { method: "cloud.startChat", params: { key: params.key } },
       })
         .then((reply) => (reply as { ticket?: unknown } | undefined)?.ticket)
         .catch(() => undefined);
-      // A reserve slower than RESERVATION_SEND_WAIT_MS no longer holds the Send: it goes as an
-      // ordinary one, and the late reservation is released (readyForSend).
+      // A reserve slower than RESERVATION_SEND_WAIT_MS goes as an ordinary Send; the late reservation is
+      // released (readyForSend).
       if (!(await reservation.readyForSend(reservationKey))) {
         const { reservationKey: _reservationKey, gestureTicket: _gestureTicket, ...ordinary } = params;
-        // The native gesture was already consumed to obtain this ticket. Keep it on the
-        // ordinary Send fallback so a failed or unavailable reservation cannot turn into a
-        // second gesture check (and gesture_required) in native hand-off.
+        // The gesture was already consumed for this ticket: keep it on the ordinary fallback so native hand-off
+        // doesn't run a second gesture check (gesture_required).
         return call(method, {
           ...ordinary,
           ...(typeof ticket === "string" ? { gestureTicket: ticket } : {}),

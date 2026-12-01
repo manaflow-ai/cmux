@@ -20,12 +20,14 @@ pub mod platform;
 mod service;
 mod session;
 mod stream;
+mod vault_env;
 
 /// How a stream asks again for a snapshot that did not decode
 /// ([`ServiceOptions::snapshot_backoff`]).
 pub use cmux_cloud_wire::SnapshotBackoff;
 pub use contract::{
-    CLOUD_INBOX_OP_KINDS, CLOUD_OP_KINDS, InboxOpRequest, OpRequest, Target, valid_conversation_id,
+    AppKvRow, AppKvWrite, CLOUD_INBOX_OP_KINDS, CLOUD_OP_KINDS, InboxOpRequest, OpRequest, Target,
+    appkv_list_page, appkv_op_body, valid_conversation_id,
 };
 pub use error::CloudError;
 pub use host_replica::{
@@ -39,6 +41,7 @@ pub use service::{
 };
 pub use session::SessionParams;
 pub use stream::CloudEvent;
+pub use vault_env::wipe as wipe_value;
 
 /// The capability `identify` advertises when a cloud backend is installed.
 pub const CLOUD_CONVERSATIONS_CAPABILITY: &str = "cloud-conversations-v1";

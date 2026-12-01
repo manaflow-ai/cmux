@@ -141,6 +141,8 @@ public final class LiveCoordinator {
     @ObservationIgnored let instants: ClockInstants
     @ObservationIgnored private var presence: PresenceListener?
     @ObservationIgnored private var isBackgrounded = false
+    /// The network-return watch while a link is down in front (``updateNetworkReturnWatch()``).
+    @ObservationIgnored private var networkReturnTask: Task<Void, Never>?
     /// UIKit's `willEnterForeground` already resumed the links for this return
     /// (`followForegroundNotification`): the scene's `.active` a frame or more later is a repeat.
     @ObservationIgnored private var foregroundedEarly = false
@@ -157,12 +159,14 @@ public final class LiveCoordinator {
     /// "Connectivity incidents"); idle for everyone else.
     @ObservationIgnored let incidents: ConnectivityIncidentReporter
     @ObservationIgnored private var teamTask: Task<Void, Never>?
+    @ObservationIgnored var bannerTask: Task<Void, Never>?
     /// The banner's slot: quiet link states wait out their bound before they show (`phaseChanged`).
     @ObservationIgnored lazy var bannerHold = HeldNotice<ConnectionBannerState>(clock: clock) { [weak self] in
         self?.banner = $0
     }
-    /// Macs a link was connected to (the banner's caller passes it on; a lost link to one
-    /// redials on its own).
+    @ObservationIgnored var everConnected = false
+    /// Macs a link was connected to: a failed redial to one says
+    /// "Reconnecting", not "Can't reach" (the link keeps retrying).
     @ObservationIgnored var connectedMacIDs: Set<String> = []
     /// The acpmux session (and Mac) each cached chat store was built for (nil: unbound).
     /// `provisional`: built before the Mac's tree listed the tab (a relaunch, a link still
@@ -208,7 +212,10 @@ public final class LiveCoordinator {
     @ObservationIgnored private var pinnedTeamID: String?
     /// What this account last saw (restored at launch, saved as it changes).
     @ObservationIgnored private let snapshots: LiveSnapshotStore
-    @ObservationIgnored private var snapshot: LiveSnapshot?
+    @ObservationIgnored private var snapshot: LiveSnapshot? { didSet { snapshotGeneration &+= 1 } }
+    /// Moves whenever `snapshot` is set (restore, save): part of ``SnapshotSaveGate``'s key.
+    @ObservationIgnored private var snapshotGeneration = 0
+    @ObservationIgnored private var snapshotSaveGate = SnapshotSaveGate()
     @ObservationIgnored private var snapshotSavePending = false
     /// Reads the cached rows past each Mac's first screen, after launch (`restoreRest`).
     @ObservationIgnored private var restTask: Task<Void, Never>?
@@ -231,8 +238,10 @@ public final class LiveCoordinator {
     @ObservationIgnored var feedActions: MultiMacFeedActions?
     /// How long a connected Mac may take to send its workspace list before
     /// the list says it could not load them (with Retry), instead of a
-    /// skeleton that never ends.
+    /// skeleton that never ends. Each try of a rebind gets it too (`rebindWorkspaces`).
     static let workspacesDeadline: Duration = .seconds(10)
+    /// What the Mac's status line says when the list did not come by `workspacesDeadline`.
+    static let workspacesLate = "the Mac didn't send its workspaces"
 
     /// The personal space id for a user (PROTOCOL.md "Personal space").
     public static func personalTeamID(userID: String) -> String { "personal-\(userID)" }
@@ -304,6 +313,9 @@ public final class LiveCoordinator {
         feedStore.onKnownData = nil
         feedStore.resetKnownData()
         feedStore.replaceAll([])
+        // Every Feed write of a display frame (ledger reads, tree changes, Needs You sets from
+        // each Mac, answers) shares one derived pass: a busy Mac sends many a frame.
+        feedStore.derivedScheduler = NextDisplayFrame.schedule
         feedStore.onItemsChange = { [weak self] items in
             self?.scheduleFeedSave()
             for session in self?.sessions.values ?? [:].values { session.terminalFeed.itemsChanged(items) }
@@ -524,7 +536,65 @@ public final class LiveCoordinator {
     }
 
     /// Presence down at least this long before its return redials the links.
-    static let presenceOutageMin: Duration = .seconds(3)
+    static let presenceOutageMin = PresenceTiming.outageMin
+
+    /// Whether a link is down while the app is in front: the network-return watch runs then.
+    private var wantsNetworkReturnWatch: Bool {
+        guard !isBackgrounded, registeredTeamID != nil else { return false }
+        return sessions.values.contains { session in
+            guard session.linkDownSince != nil else { return false }
+            switch session.link.phase {
+            case .connecting, .waiting: return true
+            case .idle, .connected, .macOffline, .signedOut: return false
+            }
+        }
+    }
+
+    /// Starts or stops the network-return watch (Rust `net_return`): while a link is down and
+    /// the app is in front, a TCP connect to the cmux service once a second; the first that gets
+    /// through after one that did not redials every link at once. It is the network-back signal
+    /// when iOS reports no path change and presence is still in its backoff (or hanging on the
+    /// dead path): before it, such a return waited out a backoff step, up to 30 s
+    /// (`network_flaps`). A network that was never down (the Mac is the problem) ends it until
+    /// the next phase change. Costs one SYN a second while dark, nothing in the background.
+    func updateNetworkReturnWatch() {
+        #if canImport(CmuxMobileLinkFFI)
+        guard wantsNetworkReturnWatch else {
+            networkReturnTask?.cancel()
+            networkReturnTask = nil
+            return
+        }
+        guard networkReturnTask == nil else { return }
+        let baseURL = api.baseURL.absoluteString
+        networkReturnTask = Task { [weak self] in
+            // Bounded rounds: a cancelled watch's Rust side stops within one.
+            while !Task.isCancelled {
+                let got = await waitForNetworkReturn(baseUrl: baseURL, maxWaitMillis: 15_000)
+                guard !Task.isCancelled, let self else { return }
+                if got.back {
+                    self.networkReturned(downMillis: got.downMillis)
+                    break
+                }
+                if got.neverDown { break }
+                if !self.wantsNetworkReturnWatch { break }
+            }
+            // A cancelled watch leaves the slot to the one that replaced it.
+            guard !Task.isCancelled else { return }
+            self?.networkReturnTask = nil
+        }
+        #endif
+    }
+
+    /// The network-return watch got through after a dark spell: as on a path change, every
+    /// waiting or dialing link dials now and presence reconnects now.
+    private func networkReturned(downMillis: UInt64) {
+        log.info("network back (probe, dark \(downMillis) ms): links redial")
+        ConnectTimeline.shared.mark("network_back_probe")
+        lastPathNudge = instants.now()
+        if store.isOffline { store.isOffline = false }
+        presence?.kick()
+        for session in sessions.values { session.link.send(.networkChanged) }
+    }
 
     // MARK: Warm start
 
@@ -633,19 +703,48 @@ public final class LiveCoordinator {
         }
     }
 
+    /// How long unchanged workspaces keep their snapshot stamp (``saveSnapshot()``).
+    static let snapshotStampInterval: TimeInterval = 60
+
     private func saveSnapshot() {
         guard let team = store.activeTeam, registeredTeamID == team.id else { return }
-        var saved = snapshot?.teamID == team.id ? snapshot?.workspaces ?? [:] : [:]
-        let macIDs = Set(team.macs.map(\.id))
-        saved = saved.filter { macIDs.contains($0.key) }
-        for mac in team.macs where store.macData[mac.id]?.source == .live {
-            saved[mac.id] = .init(workspaces: store.workspaces.filter { $0.macID == mac.id && !store.isPending($0.id) }, savedAt: Date())
-        }
-        let next = LiveSnapshot(teamID: team.id, teamName: team.name, macs: team.macs,
-                                linkedMacID: focusedMacID ?? snapshot?.linkedMacID, workspaces: saved)
+        let live = team.macs.map(\.id).filter { store.macData[$0]?.source == .live }
+        let key = SnapshotSaveGate.Key(team: team, workspacesRevision: store.workspacesRevision,
+                                       pending: store.pendingWorkspaceIDs, liveMacIDs: live,
+                                       linkedMacID: focusedMacID ?? snapshot?.linkedMacID, snapshotGeneration: snapshotGeneration)
+        let now = Date()
+        // Every one-row workspace event lands here: with nothing it reads changed, it would build
+        // the same snapshot again at O(workspaces) on the main actor (a filter per Mac and a
+        // compare of every row), so it stops in O(Macs).
+        if snapshotSaveGate.unchanged(key, snapshot: snapshot, now: now, stampInterval: Self.snapshotStampInterval) { return }
+        defer { snapshotSaveGate.saved(key, generation: snapshotGeneration) }
+        let next = Self.snapshotToSave(team: team, workspaces: store.workspaces, isPending: store.isPending,
+                                       liveMacIDs: live, linkedMacID: key.linkedMacID, previous: snapshot,
+                                       now: now, stampInterval: Self.snapshotStampInterval)
         guard next != snapshot else { return }
         snapshot = next
         snapshots.save(next, accountID: userID)
+    }
+
+    /// The snapshot ``saveSnapshot()`` saves for these inputs (the whole-list build the gate skips).
+    static func snapshotToSave(team: Team, workspaces: [Workspace], isPending: (String) -> Bool, liveMacIDs: [String],
+                               linkedMacID: String?, previous: LiveSnapshot?, now: Date,
+                               stampInterval: TimeInterval) -> LiveSnapshot {
+        var saved = previous?.teamID == team.id ? previous?.workspaces ?? [:] : [:]
+        let macIDs = Set(team.macs.map(\.id))
+        saved = saved.filter { macIDs.contains($0.key) }
+        for macID in liveMacIDs {
+            let workspaces = workspaces.filter { $0.macID == macID && !isPending($0.id) }
+            // The same workspaces keep their stamp for up to a minute: a fresh `savedAt` on every
+            // save made each one differ from the last, so the guard below never held and every
+            // change anywhere rewrote the file. The stamp still says when they were last live,
+            // to the minute.
+            if let held = saved[macID], held.workspaces == workspaces,
+               now.timeIntervalSince(held.savedAt) < stampInterval { continue }
+            saved[macID] = .init(workspaces: workspaces, savedAt: now)
+        }
+        return LiveSnapshot(teamID: team.id, teamName: team.name, macs: team.macs,
+                            linkedMacID: linkedMacID, workspaces: saved)
     }
 
     // MARK: Teams
@@ -716,6 +815,9 @@ public final class LiveCoordinator {
     private func activateFeed(for teamID: String) {
         guard feedTeamID != teamID || feedArchive == nil else { return }
         let archive = FeedArchive.forAccount(userID, teamID: teamID)
+        // A frame's Feed writes still waiting on their derived pass save into the team they
+        // were written for, before the archive changes.
+        feedStore.flushDerived()
         flushFeedSave()
         let itemsChange = feedStore.onItemsChange
         let knownData = feedStore.onKnownData
@@ -729,6 +831,8 @@ public final class LiveCoordinator {
         let snapshot = archive.loadIfPresent()
         feedStore.replaceAll(snapshot ?? [])
         if snapshot != nil { feedStore.markKnown() }
+        // The replacement's derived pass runs while the callbacks are still muted.
+        feedStore.flushDerived()
         feedStore.onItemsChange = itemsChange
         feedStore.onKnownData = knownData
     }
@@ -807,9 +911,10 @@ public final class LiveCoordinator {
         do {
             // One round trip: both registrations, this team's Macs and the account's Macs.
             let asked = removedMacs.mark
+            let modelKind = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
             if let boot = try await api.bootstrap(teamID: teamID, devices: [
                 (identity.link, "phone", deviceName), (identity.presence, "phone", "\(deviceName) (presence)"),
-            ]) {
+            ], modelKind: modelKind) {
                 ConnectTimeline.shared.mark("registered", detail: "bootstrap")
                 guard !Task.isCancelled, store.activeTeamID == teamID else { return true }
                 if !warm { idleSession.link.prewarm(baseURL: api.baseURL, teamID: teamID, deviceID: identity.link) }
@@ -824,8 +929,8 @@ public final class LiveCoordinator {
                 return true
             }
             // A service before 0.8.0: the separate calls, both registrations at once.
-            async let linkDevice: Void = api.registerDevice(id: identity.link, kind: "phone", name: deviceName, teamID: teamID)
-            async let presenceDevice: Void = api.registerDevice(id: identity.presence, kind: "phone", name: "\(deviceName) (presence)", teamID: teamID)
+            async let linkDevice: Void = api.registerDevice(id: identity.link, kind: "phone", name: deviceName, teamID: teamID, modelKind: modelKind)
+            async let presenceDevice: Void = api.registerDevice(id: identity.presence, kind: "phone", name: "\(deviceName) (presence)", teamID: teamID, modelKind: modelKind)
             try await linkDevice
             if !warm {
                 // The link device is registered: warm its socket while the rest loads.
@@ -887,8 +992,9 @@ public final class LiveCoordinator {
         case .mac(let mac) where mac.removed == true:
             forgetMac(mac.deviceId)
         case .mac(let mac):
-            // A Mac came or went: discovery looks now (another team's Mac to follow, or the
-            // fast wait again) instead of at its backed-off cadence.
+            // A Mac came or went: discovery looks now (another team's Mac to follow) instead of
+            // at its backed-off cadence; the backoff stays, so Macs reconnecting over and over
+            // do not keep the phone on the fast cadence (MacDiscoveryPoll.wakeSpacing).
             discovery.wake()
             var current = store.teams.first { $0.id == teamID }?.macs ?? []
             let known = current.first { $0.id == mac.deviceId }
@@ -897,7 +1003,8 @@ public final class LiveCoordinator {
             // Macs (0.10.0), so a Mac new to the list is the caller's.
             let owner = othersMacs.contains(mac.deviceId) ? known?.ownerUserID : (known?.ownerUserID ?? userID)
             let device = MacDevice(id: mac.deviceId, name: mac.name, isOnline: mac.online, lastSeenAt: mac.lastSeenDate,
-                                   ownerUserID: owner, machineID: mac.machineId ?? known?.machineID, quietMs: mac.quietMs)
+                                   ownerUserID: owner, machineID: mac.machineId ?? known?.machineID, quietMs: mac.quietMs,
+                                   deviceKind: mac.kind ?? known?.deviceKind)
             if let index = current.firstIndex(where: { $0.id == mac.deviceId }) { current[index] = device } else { current.append(device) }
             store.setMacs(current, teamID: teamID)
             let session = sessions[mac.deviceId]
@@ -954,7 +1061,8 @@ public final class LiveCoordinator {
             if let owner = mac.ownerUserId, owner != userID { othersMacs.insert(mac.deviceId) } else { othersMacs.remove(mac.deviceId) }
         }
         let devices = macs.map { MacDevice(id: $0.deviceId, name: $0.name, isOnline: $0.online, lastSeenAt: $0.lastSeenDate,
-                                           ownerUserID: $0.ownerUserId, machineID: $0.machineId, quietMs: $0.quietMs) }
+                                           ownerUserID: $0.ownerUserId, machineID: $0.machineId, quietMs: $0.quietMs,
+                                           deviceKind: $0.kind) }
         store.setMacs(devices, teamID: teamID)
         terminalSizingPeers?.replace(teamID: teamID, devices: devices, accountID: userID)
         #if DEBUG
@@ -1030,7 +1138,8 @@ public final class LiveCoordinator {
         for mac in macs where decision.linked.contains(mac.id) {
             let session = session(for: mac)
             session.name = mac.name
-            session.link.send(.target(LinkMachine.Target(macID: mac.id, name: mac.name, isOnline: mac.isOnline)))
+            // The service's presence alone: a link that drops to a Mac it lists offline is gone.
+            session.link.send(.target(LinkMachine.Target(macID: mac.id, name: mac.name, isOnline: mac.listedOnline)))
         }
         for (id, session) in sessions where !decision.linked.contains(id) && session.link.target != nil {
             log.info("link to \(session.name, privacy: .private) idle: closing it")
@@ -1096,9 +1205,11 @@ public final class LiveCoordinator {
         if store.macLinkStatus[id] != nil { store.macLinkStatus[id] = nil }
         store.macLinkDiagnostics[id] = nil
         session.offlineTask?.cancel()
-        session.quietStatusTask?.cancel()
         session.stallTask?.cancel()
         session.workspacesTimeout?.cancel()
+        // Here, not only through the link's close (`linkChanged`): a Mac removed while its link
+        // proves itself (a missed probe) holds that link as standby, and no close is said for it.
+        endWorkspacesRebind(session)
         session.acpmux.cancelWaiters()
         // Signed out: the unbind below ends each chat's link, which saves its kept copy; nothing
         // of the account may be written back after sign-out deleted it.
@@ -1140,23 +1251,29 @@ public final class LiveCoordinator {
 
     // MARK: Discovery across spaces
 
-    /// One discovery look; says whether the active team has an online Mac (the poll's cadence).
-    private func lookForMacs() async -> Bool {
-        await discoverOnce()
-        return store.activeTeam?.macs.contains(where: \.isOnline) ?? false
+    /// One discovery look; says whether the active team has an online Mac (the poll's cadence),
+    /// or that the service did not answer: a timeout is not "no Mac online", so it backs the
+    /// poll off instead of keeping it on the 4 s cadence while the service is struggling.
+    private func lookForMacs() async -> MacDiscoveryPoll.Look {
+        guard await discoverOnce() else { return .failed }
+        return store.activeTeam?.macs.contains(where: \.isOnline) == true ? .online : .noMac
     }
 
     /// One look at the account's Macs everywhere: shows each in its team and
     /// moves to the team of an online Mac while the active team has none.
-    func discoverOnce() async {
+    /// False when the service did not answer.
+    @discardableResult
+    func discoverOnce() async -> Bool {
         do {
             let asked = removedMacs.mark
             let macs = try await api.myMacs()
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled else { return true }
             applyDiscovered(macs, askedAt: asked)
+            return true
         } catch {
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled else { return true }
             log.error("Mac discovery failed: \(String(describing: error), privacy: .public)")
+            return false
         }
     }
 
@@ -1172,7 +1289,8 @@ public final class LiveCoordinator {
         let found = macs.compactMap { mac -> DiscoveredMac? in
             guard let teamID = mac.teamId else { return nil }
             return DiscoveredMac(id: mac.deviceId, name: mac.name, isOnline: mac.online, lastSeenAt: mac.lastSeenDate, teamID: teamID,
-                                 ownerUserID: mac.ownerUserId ?? userID, machineID: mac.machineId, quietMs: mac.quietMs)
+                                 ownerUserID: mac.ownerUserId ?? userID, machineID: mac.machineId, quietMs: mac.quietMs,
+                                 deviceKind: mac.kind)
         }
         store.mergeDiscoveredMacs(found, personal: personal)
         if store.accountMacCount != found.count { store.accountMacCount = found.count }
@@ -1341,11 +1459,19 @@ public final class LiveCoordinator {
         // A call's link may have been opened since the call started.
         holdCallLink()
         for session in sessions.values { session.link.send(.background) }
+        updateNetworkReturnWatch()
         discovery.pause()
         presence?.backgrounded = true
         #if canImport(CmuxMobileLinkFFI)
         pairRequests.background()
         #endif
+        // The cache's writes are spaced out (`LiveSnapshotStore.minimumWriteInterval`); the
+        // app may be suspended or killed from here, so what the phone shows now goes to disk now.
+        if snapshotSavePending {
+            snapshotSavePending = false
+            saveSnapshot()
+        }
+        snapshots.writeSoon()
     }
 
     /// The app's process (not a test): the connectivity incident watch follows UIKit's app state,

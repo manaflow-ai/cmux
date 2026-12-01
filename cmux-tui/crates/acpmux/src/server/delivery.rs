@@ -2,6 +2,17 @@
 
 use super::*;
 
+/// The `_acpmux/event` params of a record of this daemon's own chat, built once and shared by
+/// every connection (`HubEvent::event_params`). `deliver`'s `routed` leaves them as they are: it
+/// changes only a peer's chat's, and `event_value` has no `peer` to take out. None for a peer's.
+fn shared_event(ev: &HubEvent) -> Option<Arc<Value>> {
+    if ev.remote.is_some() {
+        return None;
+    }
+    ev.event_params
+        .get_or_build_for(ev.row.fanout.owed(), || Some(event_value(&ev.session_id, &ev.record)))
+}
+
 /// Turn a hub record into client notifications for one connection. It is called only for the
 /// records routed to the connection (`interest.rs`): a record a watcher is sent anything for here
 /// must be one `interest::watch_hears` names.
@@ -25,6 +36,16 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
     if ev.record.kind == crate::hub::PEER_LAGGED {
         if conn.sub_opts(&ev.session_id).is_some() {
             conn.send(&Message::notification("_acpmux/lagged", ev.record.msg.clone()));
+        }
+        return;
+    }
+    if ev.record.kind == crate::peer::PEER_REWOUND {
+        if conn.sub_opts(&ev.session_id).is_some() {
+            let mut params = ev.record.msg.clone();
+            if let (Some(remote), Some(fields)) = (&ev.remote, params.as_object_mut()) {
+                fields.insert("peer".to_owned(), json!(remote.peer));
+            }
+            conn.send(&Message::notification(method::MUX_REWOUND, params));
         }
         return;
     }
@@ -52,14 +73,14 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
             {
                 requests::without_time_breakdown(&mut session);
             }
-            let notice = json!({"sessionId": ev.session_id, "kind": ev.record.kind, "recordKind": ev.record.kind, "seq": s.meta().last_seq, "listSeq": ev.list_seq});
+            let notice = json!({"sessionId": ev.session_id, "kind": ev.record.kind, "recordKind": ev.record.kind, "seq": s.read_meta(|m| m.last_seq), "listSeq": ev.list_seq});
             // A patch names the row it builds on, so it is never replaced in the queue.
             if session_patch::send_row(conn, &ev.session_id, full, &session, notice) {
                 return;
             }
             let msg = Message::notification(
                 method::MUX_SESSION_CHANGED,
-                json!({"sessionId": ev.session_id, "session": session, "kind": ev.record.kind, "recordKind": ev.record.kind, "seq": s.meta().last_seq, "listSeq": ev.list_seq}),
+                json!({"sessionId": ev.session_id, "session": session, "kind": ev.record.kind, "recordKind": ev.record.kind, "seq": s.read_meta(|m| m.last_seq), "listSeq": ev.list_seq}),
             );
             // An attached chat's row stays among its updates; a watcher's is its latest state.
             let row = if attached { outbound::Row::None } else { outbound::Row::Latest(row_key()) };
@@ -123,11 +144,33 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
             && (!sub.event_stream || sub.filter.matches_live(rec))
             && conn.leaves_out_hidden(&ev.session_id, rec.seq);
         if repeat || quiet {
-            // Sent by the replay, or left out while hidden.
+            // Sent by the replay, or left out while hidden (the show's `_acpmux/lagged` covers
+            // those). A replayed record is the client's: the next record's `prev` counts it.
+            if repeat && sub.event_stream {
+                conn.stream_prev(&ev.session_id, rec.seq);
+            }
         } else if sub.event_stream {
             if sub.filter.matches_live(rec) {
-                let params = routed(event_value(&ev.session_id, rec));
-                conn.send(&conn.chunk_deltas.frame(&ev.session_id, params));
+                // A peer daemon's link keeps its own cursors (`peer_forward.rs`); every client
+                // that draws the chat hears what this stream sent before the record.
+                let prev = if conn.origin != Origin::Peer {
+                    conn.stream_prev(&ev.session_id, rec.seq)
+                } else {
+                    0
+                };
+                match shared_event(&ev) {
+                    // A compact chunk reads the shared params in place; `prev` rides the frame.
+                    Some(params) => {
+                        conn.send(&conn.chunk_deltas.frame_shared(&ev.session_id, &params, prev))
+                    }
+                    None => {
+                        let mut params = routed(event_value(&ev.session_id, rec));
+                        if prev > 0 {
+                            params.set("prev", json!(prev));
+                        }
+                        conn.send(&conn.chunk_deltas.frame(&ev.session_id, params));
+                    }
+                }
             }
         } else {
             // Agent -> client updates as standard ACP notifications.
@@ -152,21 +195,24 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
                 } else {
                     // Every other connection reads the line as it is: built once per record,
                     // shared (`HubEvent::update_line`). None: too large for one frame.
-                    let line = ev
-                        .update_line
-                        .get_or_init(|| message().bounded_line_replying(None).ok().map(Arc::from));
+                    // Held while this connection sends it ([`crate::hub::Shared`]).
+                    // Kept for the connections still owed it ([`crate::hub::Shared`]).
+                    let line = ev.update_line.get_or_build_for(ev.row.fanout.owed(), || {
+                        message().bounded_line_replying(None).ok()
+                    });
                     match line {
-                        Some(line) => conn.send_line(line),
+                        Some(line) => conn.send_line(&line),
                         None => conn.send(&message()),
                     }
                 }
                 sent = true;
             }
             if rec.dir == "mux" {
-                conn.send(&Message::notification(
-                    method::MUX_EVENT,
-                    routed(event_value(&ev.session_id, rec)),
-                ));
+                let params = match shared_event(&ev) {
+                    Some(params) => Value::clone(&params),
+                    None => routed(event_value(&ev.session_id, rec)),
+                };
+                conn.send(&Message::notification(method::MUX_EVENT, params));
                 sent = true;
             }
         }
@@ -236,19 +282,37 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
             if rec.dir == "peer" && !view::a_link(conn) && !batched {
                 held_rows::flush(hub, conn);
                 let sid = remote.summary.session_id().unwrap_or(&ev.session_id);
-                // The packed row, parsed for this line only (`RemoteRef::summary`).
+                // The packed row, parsed once per record for every connection that sends it
+                // (`EventRow::peers`) and kept until the last takes the event (`SharedRow`).
                 let tools = attached || conn.watch_tools.load(Ordering::SeqCst);
-                let mut session: Value = serde_json::from_str(&remote.summary.changed_text(tools))
-                    .unwrap_or(Value::Null);
-                if conn.omit_time_breakdown.load(Ordering::SeqCst) {
-                    requests::without_time_breakdown(&mut session);
-                }
                 let qualified = remote.qualified_id(&ev.session_id);
                 if !attached && conn.leaves_out_row() {
                     // Read again with the list once a chat here shows (`leaves_out_row`).
                     session_patch::forget(conn, &qualified);
                     return;
                 }
+                // A hub machine's row is not in this connection's list when it could open none
+                // (`mesh_read.rs` `list_reach`): neither is its change.
+                if !attached
+                    && !super::mesh_relay::read::list_reach(conn).hub
+                    && hub.mesh_book_has_host(&remote.peer)
+                {
+                    return;
+                }
+                let lean = conn.omit_time_breakdown.load(Ordering::SeqCst);
+                let session = ev
+                    .row
+                    .peer_cell(tools, lean)
+                    .get_or_build_for(ev.row.fanout.owed(), || {
+                        let mut session: Value =
+                            serde_json::from_str(&remote.summary.changed_text(tools))
+                                .unwrap_or(Value::Null);
+                        if lean {
+                            requests::without_time_breakdown(&mut session);
+                        }
+                        Some(session)
+                    })
+                    .unwrap_or_default();
                 if rec.kind == "purged" {
                     session_patch::forget(conn, &qualified);
                 } else if session.is_object() {
@@ -337,10 +401,11 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
         } else {
             list_row
         };
-        let summary = row.get_or_build(|| {
+        let summary = row.get_or_build_for(ev.row.fanout.owed(), || {
             let s = hub.resolve(&ev.session_id).ok()?;
+            hub.watcher_row_builds.fetch_add(1, Ordering::Relaxed);
             Some(if full {
-                let mut summary = hub.session_change_summary(&s);
+                let mut summary = hub.session_change_summary(&s, rec.seq);
                 if lean {
                     requests::without_time_breakdown(&mut summary);
                 }

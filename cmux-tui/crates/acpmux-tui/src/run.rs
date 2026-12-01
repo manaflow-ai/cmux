@@ -240,6 +240,7 @@ pub async fn run(client: Arc<Client>, initial: Option<String>) -> Result<()> {
             _ = tokio::time::sleep_until(settle) => break,
         }
     }
+    let report = app.scope.close(std::time::Duration::from_secs(1)).await;
     app.set_pointer(false);
     let _ = crossterm::execute!(
         std::io::stdout(),
@@ -249,6 +250,9 @@ pub async fn run(client: Arc<Client>, initial: Option<String>) -> Result<()> {
         crossterm::event::DisableMouseCapture
     );
     ratatui::restore();
+    if !report.joined() {
+        eprintln!("acpmux: {report}");
+    }
     if let Some(u) = &app.web_url {
         println!("acpmux: agents keep running. Web dashboard: {u}");
     }
@@ -270,8 +274,11 @@ pub(super) fn make_app(
         .chain(tui.palette_aliases.iter())
         .chain(std::iter::once(&tui.skill_prefix))
     {
+        let Some(first) = p.chars().next() else {
+            anyhow::bail!("TUI prefixes must each be one non-space character");
+        };
         anyhow::ensure!(
-            p.chars().count() == 1 && !p.chars().next().unwrap().is_whitespace(),
+            p.chars().count() == 1 && !first.is_whitespace(),
             "TUI prefixes must each be one non-space character"
         );
     }
@@ -282,6 +289,7 @@ pub(super) fn make_app(
     let keymap = keymap::Keymap::new(&tui)?;
     let palette_aliases = tui.palette_aliases.clone();
     Ok(App {
+        scope: cmux_scope::Scope::new("acpmux terminal UI"),
         client: client.clone(),
         tx: tx.clone(),
         sessions,
@@ -427,27 +435,5 @@ fn reconnected(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::initial_session_matches;
-    use serde_json::json;
-
-    #[test]
-    fn initial_selection_accepts_a_peer_qualified_id() {
-        let session = json!({"sessionId": "raw", "peer": "peer", "qualifiedSessionId": "peer/raw"});
-        assert!(initial_session_matches(&session, "peer/raw"));
-        assert!(!initial_session_matches(&session, "raw"));
-        assert!(!initial_session_matches(&session, "other/raw"));
-    }
-
-    #[test]
-    fn initial_selection_keeps_the_local_owner_when_a_peer_reuses_its_id() {
-        // The more recent peer row precedes the requested local row in the sidebar.
-        let sessions = [
-            json!({"sessionId": "raw", "peer": "peer", "qualifiedSessionId": "peer/raw"}),
-            json!({"sessionId": "raw", "qualifiedSessionId": "local/raw"}),
-        ];
-        let initial = |id| sessions.iter().position(|s| initial_session_matches(s, id));
-        assert_eq!(initial("raw"), Some(1), "a peer must not capture the local attach target");
-        assert_eq!(initial("peer/raw"), Some(0));
-    }
-}
+#[path = "run_tests.rs"]
+mod tests;

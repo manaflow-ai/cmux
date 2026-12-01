@@ -291,11 +291,8 @@ impl PreviewHub {
 
     /// A new frame of `window` (JPEG): the running cards that show it.
     pub fn frame(&self, window: &str, jpeg: &[u8]) {
-        let generation = self
-            .state
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .stream_generation;
+        let generation =
+            self.state.lock().unwrap_or_else(PoisonError::into_inner).stream_generation;
         self.frame_for_generation(window, generation, jpeg);
     }
 
@@ -338,11 +335,8 @@ impl PreviewHub {
 
     /// `window` closed (its stream ended): its cards go.
     pub fn window_closed(&self, window: &str) {
-        let generation = self
-            .state
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .stream_generation;
+        let generation =
+            self.state.lock().unwrap_or_else(PoisonError::into_inner).stream_generation;
         self.window_closed_for_generation(window, generation);
     }
 
@@ -380,6 +374,13 @@ impl PreviewHub {
     pub fn card(&self, session: &str) -> Option<Value> {
         let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         state.cards.get(session).filter(|c| c.frame.is_some()).map(|c| card_json(session, c))
+    }
+
+    /// Whether a running card shows `window` (its frames reach someone).
+    pub fn running(&self, window: &str) -> bool {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.enabled
+            && state.cards.values().any(|c| c.active && c.window.as_deref() == Some(window))
     }
 
     /// The windows streamed now.
