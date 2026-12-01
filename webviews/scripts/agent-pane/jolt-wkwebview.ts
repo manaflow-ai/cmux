@@ -83,10 +83,11 @@ for (const stream of ["on", "off"])
               finalGap: number;
               reached: boolean;
               clickedBy: string;
+              followWritesUp?: number;
             };
             console.log(
               `JOLT_ROW stream=${stream} by=${by} run=${run + 1} reached=${result.reached} fall=${result.maxFall} ` +
-                `cutFall=${result.cutFall} gap=${result.finalGap}${result.clickedBy ? ` click=${result.clickedBy}` : ""}`,
+                `cutFall=${result.cutFall} followWritesUp=${result.followWritesUp ?? 0} gap=${result.finalGap}${result.clickedBy ? ` click=${result.clickedBy}` : ""}`,
             );
             if (stream === "on" && (result.cutFall > 1 || result.finalGap > 1 || !result.reached)) failed = true;
           }
