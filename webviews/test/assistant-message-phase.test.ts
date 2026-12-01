@@ -119,7 +119,9 @@ test("the completed summary retains the actual turn start after the live clock c
   }
 });
 
-test("an intervening turn_end does not change the frozen work duration", async () => {
+// #60596 (Leo: "shouldn't the worked for count the timelines of the tool calls"): Worked for is the
+// turn's wall span, prompt to end. Running, it holds at the answer; ended, it never reads less.
+test("Worked for holds at the answer until the turn ends, then reads the whole span", async () => {
   const history = records(CHAT, [
     ...opening,
     event("progress", "Checking the caller.", "commentary"),
@@ -133,15 +135,18 @@ test("an intervening turn_end does not change the frozen work duration", async (
       )?.durationMs;
     const reply = daemon.rows().find((row) => row.assistantPhase === "final_answer")!;
     expect(reply.turnStartedAtMs).toBe(history[1]!.at);
-    expect(duration()).toBe(2_000);
+    const prompt = history[0]!.at;
+    expect(duration()).toBe(history.at(-1)!.at - prompt);
+    const held = duration()!;
     daemon.push([["mux", "turn_end", { turnId: "turn" }]]);
     await settle();
-    expect(duration()).toBe(2_000);
+    expect(duration()).toBeGreaterThanOrEqual(held);
     daemon.push([["mux", "turn_result", { turnId: "turn", status: "completed" }]]);
     await settle();
     const final = daemon.rows().find((row) => row.assistantPhase === "final_answer")!;
     expect(final.turnStartedAtMs).toBe(reply.turnStartedAtMs);
-    expect(duration()).toBe(2_000);
+    expect(duration()).toBe(history.at(-1)!.at - prompt);
+    expect(duration()).toBeGreaterThan(held);
   } finally {
     daemon.client.close();
   }
