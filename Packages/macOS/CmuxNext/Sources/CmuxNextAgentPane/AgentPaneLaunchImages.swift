@@ -271,7 +271,7 @@ public final class AgentPaneLaunchImages {
     /// True when the file at `url` already holds `data` (same size, same bytes): its save is skipped.
     nonisolated static func unchanged(_ url: URL, _ data: Data) -> Bool {
         guard let size = (try? FileManager.checked.attributesOfItem(atPath: url.path))?[.size] as? Int, size == data.count else { return false }
-        return (try? Data(contentsOf: url)) == data
+        return (try? Data(blockingContentsOf: url)) == data
     }
 
     private nonisolated static func fileName(_ key: String, scale: Int, ext: String) -> String { "\(key)@\(scale)x.\(ext)" }
