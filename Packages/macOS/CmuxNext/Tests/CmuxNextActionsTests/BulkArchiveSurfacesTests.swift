@@ -26,15 +26,18 @@ import Testing
         #expect(plan.mcp?.isOffered == true, "\(id): no MCP tool")
     }
 
-    /// The row menu lists them in the close rows' order, after the close rows.
-    @Test func theRowMenuListsThemAfterTheCloseRowsInTheSameOrder() throws {
+    /// The row menu's More has Chrome's two bulk closes and the one archive counterpart a person asked for
+    /// most, Archive Other Workspaces, after them; the Below, Above and In Group variants are in the
+    /// palette (#66977: "too much stuff here").
+    @Test func theRowMenuListsArchiveOthersAfterTheCloseRows() throws {
         let shown = ContextMenuCatalog.shared.referencedIDs(ContextMenuCatalog.shared.entries(for: .workspaceRow))
-        let rowPairs = Self.pairs.filter { shown.contains($0.close) }
-        #expect(rowPairs.count == 4, "the row menu has Close Other, Other in Group, Below and Above")
-        let closes = try rowPairs.map { pair in try #require(shown.firstIndex(of: pair.close)) }
-        let archives = try rowPairs.map { pair in try #require(shown.firstIndex(of: pair.archive), "\(pair.archive) is not in the row menu") }
-        #expect(closes == closes.sorted(), "the close rows keep their order")
-        #expect(archives == archives.sorted(), "archive rows are not in the close rows' order")
-        #expect((archives.min() ?? 0) > (closes.max() ?? 0), "archive rows come after the close rows")
+        let archive = try #require(shown.firstIndex(of: "workspace.archiveOtherWorkspaces"), "Archive Other Workspaces left the row menu")
+        for close: ActionID in ["palette.closeOtherWorkspaces", "palette.closeWorkspacesBelow"] {
+            let index = try #require(shown.firstIndex(of: close), "\(close) left the row menu")
+            #expect(index < archive, "\(close) comes after Archive Other Workspaces")
+        }
+        for id in Self.pairs.map(\.archive) where id != "workspace.archiveOtherWorkspaces" {
+            #expect(!shown.contains(id), "\(id) is back in the row menu")
+        }
     }
 }
