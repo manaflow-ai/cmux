@@ -302,3 +302,20 @@ async fn a_hub_precopy_asks_only_the_stage_and_keeps_its_steps() {
     assert!(staged.is_none() && steps.is_none());
     task.abort();
 }
+
+#[test]
+fn an_asked_move_names_the_askers_steps_beside_the_holders() {
+    // A holder's receipt keeps its own steps; the asker adds what happened before and around it.
+    let mut row = Row::new("s1", "vm-b", false);
+    row.timings = Some(json!({"totalMs": 5655, "holderMs": 5700}));
+    note_ask(&mut row, 140, 8200);
+    let t = row.timings.unwrap();
+    assert_eq!(t["totalMs"], 5655);
+    assert_eq!(t["holderMs"], 5700);
+    assert_eq!(t["askPrepMs"], 140);
+    assert_eq!(t["askMs"], 8200);
+    // A refused ask has no holder receipt, and still says how long the asking took.
+    let mut failed = Row::failed("s1", "local", anyhow::anyhow!("refused"));
+    note_ask(&mut failed, 90, 1200);
+    assert_eq!(failed.timings.unwrap()["askMs"], 1200);
+}

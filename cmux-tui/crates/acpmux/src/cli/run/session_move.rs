@@ -464,6 +464,9 @@ pub(super) async fn run(mut args: MoveArgs, json_out: bool) -> Result<()> {
     if args.from_snapshot {
         return snapshot::run(args, json_out).await;
     }
+    // The asker's clock for a move asked of a hub holder (`hub::ask_holder`): its receipt names
+    // the steps here before the ask (`askPrepMs`), which the holder's own `totalMs` never sees.
+    let invoked = std::time::Instant::now();
     let mut local = connect(true).await?;
     // A move from this machine whose client went away is ended first (`move_end.rs`).
     super::move_end::reclaim_dead_moves(&super::move_end::journal_dir()).await;
@@ -571,7 +574,7 @@ pub(super) async fn run(mut args: MoveArgs, json_out: bool) -> Result<()> {
     let mut hub_outcomes = Vec::new();
     for (key, holder) in ids.iter().zip(holders) {
         let row = if let Some((holder, session)) = holder {
-            hub::ask_holder(&local, &holder, &session, &args, &here).await
+            hub::ask_holder(&local, &holder, &session, &args, &here, invoked).await
         } else if let Some(target) = &hub_target {
             // Always this machine's daemon (`hub_target` needs `Source::Here`): a restart of
             // it is dialed again, and the chats after it move on the next one.

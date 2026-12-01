@@ -211,6 +211,7 @@ pub(crate) async fn move_out(
         as_harness: None,
         send_env: Vec::new(),
     };
+    let received = std::time::Instant::now();
     let result = async {
         // Resolve here before the CLI sees the key. A remote name must not expand against
         // the daemon process's current-session environment or select a mirrored chat.
@@ -224,7 +225,12 @@ pub(crate) async fn move_out(
         Ok(one(&src, &session.id, &args, &home, &machine).await)
     }
     .await;
-    let row = result.unwrap_or_else(|e| Row::failed(&request.session_id, &args.host, e));
+    let mut row = result.unwrap_or_else(|e| Row::failed(&request.session_id, &args.host, e));
+    // The holder's whole answer (its resolve and in-process client, then the move's `totalMs`),
+    // so the asker's `askMs` less this is the two hub legs.
+    if let Some(out) = row.timings.get_or_insert_with(|| json!({})).as_object_mut() {
+        out.insert("holderMs".into(), json!(elapsed_ms(received)));
+    }
     Ok(serde_json::to_value(row)?)
 }
 
@@ -234,16 +240,35 @@ pub(super) async fn ask_holder(
     session: &str,
     args: &MoveArgs,
     here: &str,
+    invoked: std::time::Instant,
 ) -> Row {
     let to = if names_here(&args.host, here) { "local" } else { &args.host };
     let params = json!({"moveOut": holder, "sessionId": session, "to": to, "afterTurn": args.after_turn,
                         "interrupt": args.interrupt, "timeoutSecs": args.turn_timeout.as_secs()});
+    let ask_prep = elapsed_ms(invoked);
+    let asked = std::time::Instant::now();
     let result = async {
         let reply = src.request("_acpmux/transfer_hub", params).await?;
         Ok::<Row, anyhow::Error>(serde_json::from_value(reply)?)
     }
     .await;
-    result.unwrap_or_else(|e| Row::failed(session, to, e))
+    let mut row = result.unwrap_or_else(|e| Row::failed(session, to, e));
+    note_ask(&mut row, ask_prep, elapsed_ms(asked));
+    row
+}
+
+/// The asker's side of a move asked of a hub holder, added to the holder's receipt: `askPrepMs`
+/// (this command's start to the ask: daemon connect, peers, hub resolves) and `askMs` (the ask's
+/// round trip through the hub, the holder's `holderMs` and `totalMs` inside it). The 2026-12-01
+/// 06:48Z echo row's return move took 8421 ms against a receipt `totalMs` of 5655, and no step
+/// named the other 2.8 s. Leo: "if they're not making progress or responsive in 10 minutes it de
+/// facto means there's some bullshit".
+fn note_ask(row: &mut Row, ask_prep: u64, ask: u64) {
+    let timings = row.timings.get_or_insert_with(|| json!({}));
+    if let Some(out) = timings.as_object_mut() {
+        out.insert("askPrepMs".into(), json!(ask_prep));
+        out.insert("askMs".into(), json!(ask));
+    }
 }
 
 /// The folder op `move` names: `{cwd}` for `--cwd`, `{home}` for a plain folder under the home
