@@ -83,7 +83,7 @@ fn row(id: u64) -> RawJson {
 /// encoded delta frames the measured run feeds it.
 fn chat_setup() -> (Client<Value>, Vec<Vec<u8>>) {
     let mut client = Client::<Value>::connected_v2();
-    let hello = Frame::json(FrameKind::Hello, &HelloReply::new("d".into(), Limits::default()))
+    let hello = Frame::json(FrameKind::Hello, &HelloReply::new("d", Limits::default()))
         .expect("hello")
         .encode();
     client.received(&hello);
