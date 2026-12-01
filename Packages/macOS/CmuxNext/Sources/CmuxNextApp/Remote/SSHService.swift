@@ -38,7 +38,7 @@ final class SSHService {
     /// Forgotten machines, so a stale registry echo does not bring them back.
     @ObservationIgnored private var forgotten: Set<String> = []
     /// Tests: stands in for the home-daemon writes of a Forget (`writeForget`); nil writes them.
-    @ObservationIgnored var forgetWrites: ((SSHPeerForgets.Pending) async -> Bool)?
+    @ObservationIgnored var forgetWrites: (@MainActor (SSHPeerForgets.Pending) async -> Bool)?
     /// Saved hosts on the home daemon's current connection (`SSHService+SavedHosts`).
     @ObservationIgnored var savedHosts: (connection: ObjectIdentifier, store: SavedHostsStore)?
     /// Machines with an install (and its handoffs) running from this app: one at a time (cx-3r9mt).
@@ -293,7 +293,8 @@ final class SSHService {
         // A connect to the same machine while the toast showed took it back.
         peerForgets.ended(pending)
         guard stillForgotten(pending) else { return true }
-        let written = await (forgetWrites ?? { [weak self] in await self?.writeForget($0) ?? false })(pending)
+        let written: Bool
+        if let forgetWrites { written = await forgetWrites(pending) } else { written = await writeForget(pending) }
         guard written else { return false }
         // Last, after every write: the peer goes only while the Forget still holds and no other
         // session reaches its route (checked again before each `host rm`).
@@ -326,6 +327,9 @@ final class SSHService {
         }
         return await forgetSavedHost(pending.machineID)
     }
+
+    /// The machine is hidden by a Forget not yet written or undone (its restore is refused).
+    func isForgotten(_ machineID: String) -> Bool { forgotten.contains(machineID) }
 
     /// A connect to the same machine (while the toast showed, or during a write) takes it back.
     private func stillForgotten(_ pending: SSHPeerForgets.Pending) -> Bool {
