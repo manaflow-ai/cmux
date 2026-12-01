@@ -147,6 +147,7 @@ import { codeword, deviceHome as memoryDeviceHome, follow as memoryFollow, PROMP
 import { collectGuestDiagnostics, guestFailedStep, type GuestDiagnostics } from "./cloud-journey-guest-diagnostics.ts";
 import { authDetail, authReading, FIRST_RUN_AUTH_STEP, FIRST_RUN_FLOW_STEP, FIRST_RUN_FORK_STEP, flowCommand, flowDetail, flowProblem, forkProblem, forkJobReading, FORK_JOB, forkRetryable, MACHINE_AUTH, PLANT_LOGINS, UNPLANT_LOGINS } from "./cloud-journey-first-run.ts";
 import { parseRepoSeed, REPO_SEED_STEP, repoSeedDetail, repoSeedRuns, repoSeedScripts } from "./cloud-journey-repo-seed.ts";
+import { machineTeamOf } from "./cloud-journey-exec-conformance.ts";
 import { EXEC_CONFORMANCE_CARGO_CASE, EXEC_CONFORMANCE_STEP, execConformanceCargoStart, execConformanceCargoWait, execConformanceCase, execConformanceOn, execConformanceProbe, JOURNEY_ACPMUX_DIR, JOURNEY_ACPMUX_MAX_BYTES, journeyAcpmuxAssemble, journeyAcpmuxPieces, journeyAcpmuxWrite, parseCaseNames, parseRows, rowText, verdict } from "./cloud-journey-exec-conformance.ts";
 import { ChatClient, chaosProbeRow, countingTurnScript, feltTurnScript, macComesBack, runChaos, signInToFirstToolCall } from "./cloud-chaos.ts";
 import { pauseWithReconciliation, runnerNow, runWakeEcho, setupProbe, startWithRetry, wakeEchoMarkdown, summarize as wakeEchoSummary, type WakeCycle } from "./cloud-wake-echo.ts";
@@ -8140,7 +8141,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         await J.step(FIRST_RUN_FORK_STEP, async () => {
           // The team the machine was made in (the create's own), not the account's shared team: a token for another
           // team answers the fork 404 machine.not_found (staging, 2026-11-29).
-          const forkTeam = api.team ?? install.team;
+          const forkTeam = (await machineTeamOf((op, params, t) => api.read(op, params, t), created.id)) ?? api.team ?? install.team;
           const platform = clientPlatformOrigin((await api.raw("GET", "/v1/client-config", undefined, 30_000)).body);
           const token = await teamAccessToken(backend.api, install, install.user ?? user.id ?? user.user?.id, forkTeam, J.secrets);
           // The parent must hold logins for the fork's reading to mean anything: today's agent VM has none of its own
@@ -8304,7 +8305,9 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           // (machines/Auth.ts), not the Stack session the sign-in holds: run 46159895648 forked every case with that
           // and got 401 "a cmux access token with a team claim is required", so every routed side ran here. The
           // journey's install signs one naming the team, fresh for each case (it lives 600 s).
-          const forkTeam = api.team ?? scopedTeam ?? install.team;
+          // The machine's own team first (machineTeamOf): the shared team (scopedTeam) is only a fallback, since a token
+          // for a team the machine is not in answers every fork 404 (run 46623829893).
+          const forkTeam = (await machineTeamOf((op, params, t) => api.read(op, params, t), created.id)) ?? api.team ?? install.team ?? scopedTeam;
           const forkToken = () => teamAccessToken(backend.api, install, install.user ?? user.id ?? user.user?.id, forkTeam, J.secrets);
           const rows: ReturnType<typeof parseRows> = [];
           for (const name of cases) {

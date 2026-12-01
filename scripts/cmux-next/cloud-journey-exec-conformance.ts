@@ -254,3 +254,17 @@ export function rowText(r: ConformanceRow): string {
   const cause = r.routedCause ? ` (${String(r.routedCause).slice(0, 160)})` : "";
   return `${r.case}: ${r.identical ? "identical" : "DIFF"}, routed ran ${r.routedRan ?? "?"}${cause}${exit}${diffs}`;
 }
+
+/**
+ * The team a machine was made in, from its own cloud.machine.get row: the fork token must name that team, because
+ * cmux-platform finds a machine made by cloud.machine.create only in its own team's carrier. Prod exec conformance
+ * 2026-12-01 (run 46623829893) signed the fork for the account's shared team while the create had gone to another
+ * team; every fork answered 404 machine.not_found (machines.cloud.adopt outcome not_found, why missing) and 0/13
+ * cases ran on a run VM. Undefined when the row names no team or the read fails, so the caller's fallback stands.
+ */
+export async function machineTeamOf(read: (op: string, params: unknown, timeoutMs?: number) => Promise<any>, machine: string): Promise<string | undefined> {
+  return read("cloud.machine.get", { machine }, 15_000).then(
+    (m: any) => (typeof m?.team === "string" && m.team ? m.team : typeof m?.machine?.team === "string" && m.machine.team ? m.machine.team : undefined),
+    () => undefined,
+  );
+}

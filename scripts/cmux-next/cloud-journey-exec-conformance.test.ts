@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { execConformanceCargoStart, execConformanceCargoWait, execConformanceCase, execConformanceOn, execConformanceProbe, JOURNEY_ACPMUX_DIR, journeyAcpmuxAssemble, journeyAcpmuxPieces, journeyAcpmuxWrite, journeyAcpmuxWriteRetryable, parseCaseNames, parseRows, rowText, verdict } from "./cloud-journey-exec-conformance.ts";
+import { machineTeamOf, execConformanceCargoStart, execConformanceCargoWait, execConformanceCase, execConformanceOn, execConformanceProbe, JOURNEY_ACPMUX_DIR, journeyAcpmuxAssemble, journeyAcpmuxPieces, journeyAcpmuxWrite, journeyAcpmuxWriteRetryable, parseCaseNames, parseRows, rowText, verdict } from "./cloud-journey-exec-conformance.ts";
 
 const row = (c: string, o: Record<string, unknown> = {}) => ({ case: c, identical: true, diffs: [], routedRan: "fork", ...o });
 
@@ -118,5 +118,18 @@ describe("exec conformance on prod", () => {
     expect(await journeyAcpmuxWrite("/p3", async () => { if (++m === 1) throw new Error("socket hang up"); return { status: 200, body: { ok: true } }; }, wait)).toBe(2);
     expect(journeyAcpmuxWriteRetryable({ status: 200, body: { ok: false, error: { code: "vm_unavailable" } } })).toBe(true);
     expect(journeyAcpmuxWriteRetryable({ status: 404 })).toBe(false);
+  });
+});
+
+describe("the fork names the machine's own team", () => {
+  test("the row's team, else undefined so the caller's fallback stands", async () => {
+    const asked: unknown[] = [];
+    const read = (answer: unknown) => async (op: string, params: unknown) => { asked.push([op, params]); if (answer instanceof Error) throw answer; return answer; };
+    expect(await machineTeamOf(read({ id: "vm_a", team: "team_made" }), "vm_a")).toBe("team_made");
+    expect(asked[0]).toEqual(["cloud.machine.get", { machine: "vm_a" }]);
+    expect(await machineTeamOf(read({ machine: { team: "team_nested" } }), "vm_a")).toBe("team_nested");
+    expect(await machineTeamOf(read({ id: "vm_a" }), "vm_a")).toBeUndefined();
+    expect(await machineTeamOf(read({ team: "" }), "vm_a")).toBeUndefined();
+    expect(await machineTeamOf(read(new Error("503")), "vm_a")).toBeUndefined();
   });
 });
