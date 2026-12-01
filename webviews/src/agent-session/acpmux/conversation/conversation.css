@@ -3055,6 +3055,10 @@ body {
    height; the fill reaches one step past its words on each side, so they never touch its edge, and
    the words stay where they were (the negative margin), the hairline under them too. */
 .cv-worked.is-toggle.ui-button.ui-btn {
+  /* A block flex box, as the bare toggle was: .ui-btn's inline-flex sits on a line box whose strut
+     adds about 2px under the line, so every row below moved when a turn ended and the live line
+     turned into this toggle (chat-flow-shift-budget "turn ends: stray 2px"). */
+  display: flex;
   width: calc(100% + 2 * var(--ds-space-1));
   height: var(--cv-tool-row-height);
   margin-inline: calc(-1 * var(--ds-space-1));
