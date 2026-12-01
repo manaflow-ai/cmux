@@ -66,6 +66,7 @@ import {
   ratioInterval,
   rungSeTarget,
   leastSe,
+  windowsShort,
 } from "./ladderRatio";
 import { perfRow } from "./perfRow";
 
@@ -768,7 +769,8 @@ async function measure(
     gc = { pid: gc.pid, ends: gc.ends.slice(from), heaps: gc.heaps.slice(from) };
   } else {
     await focused.waitForTimeout(Math.max(0, CPU_WINDOWS * WINDOW_MS - (performance.now() - t0)));
-    // Past CPU_WINDOWS, add three windows at a time while their standard error exceeds the rung's target, up to
+    // Past CPU_WINDOWS, add three windows at a time while their mean's or least's standard error exceeds the rung's
+    // target (FLOOR is the same for cpu_ms_per_s and cpu_window_ms_per_s, so is the target), up to
     // CPU_WINDOWS_MAX: a noisier runner reads longer instead of reading noise as a ratio.
     const target = rungSeTarget("cpu_window_ms_per_s", rungs, rung);
     for (let n = CPU_WINDOWS; n < CPU_WINDOWS_MAX; n += 3) {
@@ -781,10 +783,11 @@ async function measure(
             1e6) /
           (WINDOW_MS * 1000),
       );
-      const mean = w.reduce((x, y) => x + y, 0) / n;
-      const se = Math.sqrt(w.reduce((x, y) => x + (y - mean) ** 2, 0) / (n - 1) / n);
-      if (se <= target) break;
-      console.log(`SIM-LADDER   cpu se ${se.toFixed(1)} ms/s over ${n} windows, over its ${target.toFixed(1)}: 3 more`);
+      const se = windowsShort(w, target);
+      if (!se.short) break;
+      console.log(
+        `SIM-LADDER   cpu se ${se.mean.toFixed(1)} (mean) / ${se.least?.toFixed(1) ?? "?"} (least) ms/s over ${n} windows, over its ${target.toFixed(1)}: 3 more`,
+      );
       await focused.waitForTimeout(Math.max(0, (n + 3) * WINDOW_MS - (performance.now() - t0)));
     }
   }
