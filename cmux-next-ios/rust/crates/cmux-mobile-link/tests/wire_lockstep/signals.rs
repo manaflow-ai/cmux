@@ -188,6 +188,8 @@ pub(super) fn names() -> BTreeSet<String> {
             mapped_by: Some("pcp".into()),
             hop: Some("127.0.0.1:2".into()),
         },
+        SignalPayload::TailnetInit { token: "token".into(), lanes: vec!["input".into()] },
+        SignalPayload::TailnetResp { endpoints: vec!["100.64.0.1:1".into()], lanes: vec!["input".into()] },
         SignalPayload::WgRelay { peer_relay: Some("vm".into()) },
         SignalPayload::WgTicket {},
         SignalPayload::Bye { reason: "closed".into() },
