@@ -110,10 +110,13 @@ import { forgetNewChatMode, newChatModeFor, useNewChatMode } from "./newChatMode
 import { cachedStartMode } from "./startMode";
 import {
   cloudAgentPick,
+  cloudPickShown,
   cloudStartPick,
   dropCloudAgentPickForAdoption,
   holdCloudAgentPick,
+  localPickForCloud,
   rememberedCloudAgentPick,
+  useCloudAgentPicked,
 } from "./cloudAgentPick";
 import { HELD_EFFORT_ID } from "./heldOptions";
 import {
@@ -627,6 +630,7 @@ import {
   type RunOutput,
   type RunPlan,
   RunElsewhereStore,
+  useRunElsewhereOn,
 } from "./conversation/runElsewhereModel";
 import { NewestSteerContext, SteerChatContext } from "./conversation/pendingSteerModel";
 import { CapacityWaitContext } from "./capacityWait";
@@ -4689,10 +4693,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const [autoPick, setAutoPick] = useState<{ page: number; on: boolean }>();
   const autoRemembered = useMemo(
     () => lastNewChatPlace()?.kind === "auto",
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- read again per new chat, not per render
-    [newTabGeneration],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- read again per new chat (spare adoption included), not per render
+    [newTabGeneration, newTabAdoptions],
   );
-  const autoOn = autoPick?.page === newTabGeneration ? autoPick.on : autoRemembered;
+  const autoOn = autoPick?.page === newTabAdoptions ? autoPick.on : autoRemembered;
   const autoOffered = cloudOfferable && !onOtherMachinePage;
   const autoPicked = autoOn && autoOffered && (!snapshot.sessionId || emptyLocalChat);
   /// Read by the Where effect (sandbox.mode): with Auto picked, a non-Cloud mode keeps Auto's lease.
@@ -4701,7 +4705,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const pickAuto = (on: boolean) => {
     setAutoArrival(undefined);
     autoDecided.current = undefined;
-    setAutoPick({ page: newTabGeneration, on });
+    setAutoPick({ page: newTabAdoptions, on });
     // Off by another row's pick, which remembers its own place.
     rememberNewChatPlace(on ? { kind: "auto" } : { kind: "local" });
     // Picking Auto (AutoCloud) leases a warm Cloud machine now, as a Cloud pick does, so a Send waits for nothing (Leo, 2026-11-25: "the new tab page. so when you select cloud/autocloud.
@@ -4869,14 +4873,22 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// CloudStartView shows them). Never on another machine's page (`onOtherMachinePage`): a carried-over pick starts
   /// the chat in this pane on that machine.
   const cloudPicked = sandbox.mode === "cloud" && !onOtherMachinePage && (!snapshot.sessionId || emptyLocalChat);
+  const cloudAgentPicked = useCloudAgentPicked();
+  // The agent the Cloud picker draws and sends (cloudAgentPick.ts), not This Mac's harness: when
+  // This Mac is on another agent (or unstarted) and Cloud is on Claude, the permission mode chip
+  // and bucket belong to Cloud's agent (newChatMode.ts).
+  const cloudModeHarness =
+    cloudPicked || autoPicked
+      ? cloudPickShown(localPickForCloud(snapshot), undefined, cloudAgentPicked).harness
+      : snapshot.summary?.harness;
   // The permission mode picked for that Cloud start, else Cloud's last pick (cloudModePick.ts).
-  const cloudModePick = useCloudModePick(snapshot.summary?.harness);
+  const cloudModePick = useCloudModePick(cloudModeHarness);
   // A new chat this Mac starts begins in its bucket's last mode pick (newChatMode.ts, cmux#57157): This Mac's, or
   // Cloud's for Auto (one bucket). An existing empty session is moved to it once per pick; a page with no session
   // holds it for its first send (direct.ts holdStartMode). A Cloud start carries its own mode; another machine's
   // chat keeps its daemon's.
   const startBucket = cloudPicked ? undefined : autoPicked ? ("cloud" as const) : ("local" as const);
-  const startHarness = snapshot.summary?.harness;
+  const startHarness = autoPicked ? cloudModeHarness : snapshot.summary?.harness;
   const rememberedMode = useNewChatMode(startBucket ?? "local", startHarness);
   const rememberedModeApplied = useRef<string | undefined>(undefined);
   const emptySessionModes = emptyLocalChat ? snapshot.summary?.modes : undefined;
@@ -5392,6 +5404,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     autoOpenEligible,
     cloudReserveReplaces,
     newTabGeneration,
+    newTabAdoptions,
     cloudReservation,
     newChatPrewarm,
   ]);
@@ -6483,9 +6496,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // "Run on a bigger machine" on this chat's slow commands (conversation/RunElsewhere.tsx): only for a
   // chat on this machine (a Cloud chat's commands already run on its machine; Quick Chat has no rows).
   // One store per chat, so other chats' runs never show here.
+  // Off by default (theme `runElsewhere`): Leo, 2026-11-30, "STOP FUCKING SHOWING THIS LINE IT'S NOT USEFUL".
   const runChat = snapshot.sessionId;
+  const runElsewhereOn = useRunElsewhereOn();
   const runElsewhere = useMemo<RunElsewhere | undefined>(() => {
-    if (quick || cloudPreviewChat || !runChat) return undefined;
+    if (!runElsewhereOn || quick || cloudPreviewChat || !runChat) return undefined;
     const call = <T,>(use: (c: NonNullable<typeof directClient.current>) => Promise<unknown>) => {
       const c = directClient.current;
       // retry-prompt-ok: "Try again in a moment": running elsewhere starts a machine and runs it there.
@@ -6506,7 +6521,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       },
     };
     // The client is read at each call, so a reconnect keeps the chat's runs and their rows.
-  }, [quick, cloudPreviewChat, runChat]);
+  }, [runElsewhereOn, quick, cloudPreviewChat, runChat]);
   // The running line's dot signature asks acpmux for the pane's chat (`session/signature`), only while
   // appearance.agentSignature is on (conversation/agentSignatureModel.ts); the client is read at the
   // call, so a reconnect keeps it.
@@ -8073,18 +8088,18 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// there. A fresh connection has its origin before any summary.
   const onOtherMachine = remoteChat || snapshot.origin === "remote" || snapshot.origin === "peer";
   /// The person's last pick of where a new chat starts (lastNewChatPlace.ts), re-read per new chat:
-  /// a pick on another workspace's page counts.
+  /// a pick on another workspace's page counts, including when a prewarmed spare is adopted without remounting.
   const lastPlace = useMemo(
     () => lastNewChatPlace(),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- read again per new chat, not per render
-    [snapshot.sessionId, newTabGeneration],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- read again per new chat (spare adoption included), not per render
+    [snapshot.sessionId, newTabGeneration, newTabAdoptions],
   );
   /// The folder the default reads: the chat's first, so a later pick never moves it between This Mac
   /// and Cloud (cmux#47677).
   const [defaultFolder, setDefaultFolder] = useState<{ chat: string; folder: string } | undefined>(undefined);
   const defaultFolderNow = defaultFolderFor(
     defaultFolder,
-    `${snapshot.sessionId ?? ""}:${newTabGeneration}`,
+    `${snapshot.sessionId ?? ""}:${newTabGeneration}:${newTabAdoptions}`,
     composerSnapshot.summary?.cwd ?? newTab?.cwd,
   );
   if (defaultFolderNow !== defaultFolder) setDefaultFolder(defaultFolderNow);
@@ -8121,7 +8136,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// The chat the folder default last saw (its session, or the New Tab adoption).
   const defaultedChat = useRef<string | undefined>(undefined);
   useEffect(() => {
-    const chat = `${snapshot.sessionId ?? ""}:${newTabGeneration}`;
+    const chat = `${snapshot.sessionId ?? ""}:${newTabGeneration}:${newTabAdoptions}`;
     if (defaultedChat.current !== chat) {
       defaultedChat.current = chat;
       // A new chat: Cloud carried over from the previous chat is only a default, which this folder's
@@ -8155,6 +8170,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     snapshot.sessionId,
     snapshot.summary?.sessionId,
     newTabGeneration,
+    newTabAdoptions,
     sandbox,
     sandbox.mode,
     cloudStartsEnded,
