@@ -1,6 +1,7 @@
 // u2647 follow-up: the image viewer's icon buttons name the key that presses them, to VoiceOver
-// (aria-keyshortcuts) and in the tooltip, as every dialog button does: Close ⎋, Previous ←, Next →.
+// (aria-keyshortcuts) and in the tooltip, as every dialog button does: Close esc, Previous ←, Next →.
 import { afterAll, afterEach, expect, test } from "bun:test";
+import { settleReact } from "../../../../test/support/domTeardown";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
@@ -13,8 +14,9 @@ const frames = {
   cancelAnimationFrame: globalThis.cancelAnimationFrame,
 };
 installFrames();
-afterAll(() => {
+afterAll(async () => {
   const globals = globalThis as Record<string, unknown>;
+  await settleReact();
   for (const [key, value] of Object.entries(frames)) {
     if (value === undefined) delete globals[key];
     else globals[key] = value;
@@ -42,9 +44,10 @@ function installFrames() {
   globals.cancelAnimationFrame ??= (id: number) => clearTimeout(id);
 }
 
-afterEach(() => {
+afterEach(async () => {
   act(() => root?.unmount());
   root = undefined;
+  await settleReact();
   dom?.window.close();
   dom = undefined;
   for (const [key, value] of saved) {
@@ -98,11 +101,31 @@ test("the image viewer's Close, Previous and Next name their keys", () => {
     labels.find((l) => /next/i.test(l))!,
   );
   for (const [element, aria, glyph] of [
-    [close, "Escape", "⎋"],
+    [close, "Escape", "esc"],
     [previous, "ArrowLeft", "←"],
     [next, "ArrowRight", "→"],
   ] as const) {
     expect(element.getAttribute("aria-keyshortcuts")).toBe(aria);
     expect(element.getAttribute("title")).toBe(`${element.getAttribute("aria-label")} ${glyph}`);
   }
+});
+
+// Leo, 2026-11-27: "just have what normal standards are for this": Space closes the viewer, as Quick Look
+// does, while Space on one of the bar's buttons still presses that button.
+test("Space closes the image viewer, but not on a bar button", () => {
+  let closed = 0;
+  const document = render(
+    <ImageViewer images={[{ src: "a.png", alt: "A" }]} index={0} onIndex={() => {}} onClose={() => closed++} />,
+  );
+  const space = (target: Element) =>
+    act(() => {
+      target.dispatchEvent(new document.defaultView!.KeyboardEvent("keydown", { key: " ", bubbles: true }));
+    });
+  space(button(document, "Copy image"));
+  expect(closed).toBe(0);
+  space(document.querySelector(".acpmux-image-viewer-stage")!);
+  expect(closed).toBe(1);
+  // The popup draws no glass of its own (a `.ui-glass` dialog is the opaque sheet veil); only its bar does.
+  expect(document.querySelector(".acpmux-image-viewer")!.classList.contains("ui-glass")).toBe(false);
+  expect(document.querySelector(".acpmux-image-viewer-bar")!.classList.contains("ui-glass")).toBe(true);
 });

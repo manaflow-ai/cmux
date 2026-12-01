@@ -55,8 +55,12 @@ await requireBrowserLane("composer-field-menu.test.ts", async () => {
       );
     });
     await page.waitForSelector(".ui-context-menu [role=menuitem]");
+    // A checked row draws its check (MenuCheckGlyph, an SVG with no text): "✓" marks it here.
     return page.$$eval(".ui-context-menu [role=menuitem], .ui-context-menu [role=menuitemcheckbox]", (rows) =>
-      rows.map((row) => `${row.textContent?.trim()}${row.hasAttribute("disabled") ? " (off)" : ""}`),
+      rows.map(
+        (row) =>
+          `${row.querySelector(".ui-menu-check-glyph") ? "✓" : ""}${row.textContent?.trim()}${row.hasAttribute("disabled") ? " (off)" : ""}`,
+      ),
     );
   };
   const pick = async (page: Page, label: string) => {
@@ -110,8 +114,9 @@ await requireBrowserLane("composer-field-menu.test.ts", async () => {
         "Attach Files…",
         "Insert Mention",
         "✓Scroll to bottom when I send",
-        "✓Attachments Inline",
-        "Attachments at Top",
+        // Attachments at Top (`strip`) is the default since #55723 ("an attachment shows once, in the tray").
+        "Attachments Inline",
+        "✓Attachments at Top",
       ],
       selected: "Rename the retry helper",
       undone: true,
@@ -140,13 +145,13 @@ await requireBrowserLane("composer-field-menu.test.ts", async () => {
   test("the composer menu picks Attachments at Top and back to Attachments Inline", async () => {
     const page = await stage();
     const view = () => page.locator(".acpmux-composer-box").first().getAttribute("data-attachment-view");
-    expect(await view()).toBe("inline");
-    expect(await openMenu(page)).toEqual(expect.arrayContaining(["✓Attachments Inline", "Attachments at Top"]));
-    await pick(page, "Attachments at Top");
     expect(await view()).toBe("strip");
     expect(await openMenu(page)).toEqual(expect.arrayContaining(["Attachments Inline", "✓Attachments at Top"]));
     await pick(page, "Attachments Inline");
     expect(await view()).toBe("inline");
+    expect(await openMenu(page)).toEqual(expect.arrayContaining(["✓Attachments Inline", "Attachments at Top"]));
+    await pick(page, "Attachments at Top");
+    expect(await view()).toBe("strip");
     await page.close();
   });
 });

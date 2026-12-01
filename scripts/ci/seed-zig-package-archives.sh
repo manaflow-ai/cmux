@@ -1,7 +1,16 @@
 #!/usr/bin/env bash
 # Pre-downloads the hashed packages a Zig source's build.zig.zon files name,
 # with curl, into Zig's global cache as p/<hash>.tar.gz, so `zig build
-# --fetch=all` unpacks them with no network. Zig's own HTTP read has no retry,
+# --fetch=all` unpacks them with no network.
+#
+# First, from our mirror: every package scripts/ci/zig-packages.lock tags with
+# the source's name (ghostty-next, ghostty, or CMUX_ZIG_LOCK_TAG), transitive
+# ones included, each checked against the sha256 the lock pins. No build
+# fetches from a third-party host (scripts/ci/zig_package_mirror.py). With
+# CMUX_ZIG_MIRROR_ONLY=1 (the default when CI=true; 0 turns it off) the seed
+# stops there, and Zig, given no route out by its caller, fails by name on a
+# package the mirror lacks. Otherwise the upstream rounds below fill the rest.
+# Zig's own HTTP read has no retry,
 # resume or speed floor: a mid-stream "ReadFailed" from deps.files.ghostty.org
 # failed every attempt of a job (cmux-tui publisher run 40651931144, freetype).
 # Zig 0.16 unpacks a cached p/<hash>.tar.gz before it fetches the URL and checks
@@ -31,12 +40,22 @@
 # stops after CMUX_ZIG_SEED_TIMEOUT seconds (default 300), leaving the rest to Zig.
 set -euo pipefail
 
+# The sha256 of a file, read through stdin: given a file name with a backslash (the
+# Zig cache on a Windows runner, C:\Users\...), sha256sum and shasum put a "\" before
+# the hash, and every mirror copy failed its check (cmux-tui job 130915587979).
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum < "$1" | cut -d' ' -f1
+  else shasum -a 256 < "$1" | cut -d' ' -f1; fi
+}
+
 if [[ "${1:-}" == --one ]]; then
   # One package: --one CACHE HASH URL. Written under a name with no archive
   # suffix, checked, then renamed into place, so a cut-short download never
   # takes the final name.
   # URLS is one URL or several joined by |, tried in order (a mirror after its origin).
-  cache="$2" hash="$3" urls="$4"
+  # SHA256, when given (a copy from our mirror), must match the downloaded bytes.
+  cache="$2" hash="$3" urls="$4" want="${5:-}"
+  here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   final="$cache/p/$hash.tar.gz"
   [[ -e "$final" ]] && exit 0
   part="$cache/p/.seed-$hash-$$"
@@ -46,9 +65,13 @@ if [[ "${1:-}" == --one ]]; then
   for url in "${candidates[@]}"; do
     rm -f "$part" "$part.raw"
     # --retry-max-time caps a server's Retry-After too (it can ask for an hour).
-    curl -fsSL --proto '=http,https' --retry 3 --retry-delay 3 --retry-all-errors --retry-max-time 60 \
+    # Our mirror is a github.com release: the NIGHTLY Macs get 403 from GitHub on an anonymous
+    # download ("Seeded 0 of 40", run 45776501690), so with a token (GH_TOKEN) a release download
+    # goes through the API's asset URL with it (github-release-download.sh), else as before.
+    "$here/github-release-download.sh" "$url" "$part.raw" --proto '=http,https' \
+      --retry 3 --retry-delay 3 --retry-all-errors --retry-max-time 60 \
       --connect-timeout 20 --speed-limit 51200 --speed-time 20 --max-time 120 \
-      -o "$part.raw" "$url" 2>/dev/null || { echo "seed: could not download $url" >&2; continue; }
+      2>/dev/null || { echo "seed: could not download $url" >&2; continue; }
     case "$url" in
       *.tar.gz|*.tgz) mv "$part.raw" "$part" ;;
       *.tar.xz) xz -dc "$part.raw" | gzip -n > "$part" || continue ;;
@@ -58,8 +81,14 @@ if [[ "${1:-}" == --one ]]; then
     # A whole tar with entries, not only whole gzip: a host can answer 200 with a
     # gzipped error page (GNU tar lists a short non-tar as an empty archive, exit 0).
     # Counted, not kept: a listing can be long. pipefail keeps tar's own status.
-    entries="$(tar -tzf "$part" 2>/dev/null | wc -l)" && (( entries > 0 )) \
+    # Through stdin: GNU tar reads a C:\... path (the Zig cache on a Windows runner)
+    # as HOST:FILE and rejected every download there (cmux-tui job 130512447393).
+    entries="$(tar -tzf - < "$part" 2>/dev/null | wc -l)" && (( entries > 0 )) \
       || { echo "seed: $url is not a whole tar archive" >&2; continue; }
+    if [[ -n "$want" ]]; then
+      got="$(sha256_of "$part")"
+      [[ "$got" == "$want" ]] || { echo "seed: $url has sha256 $got, the lock pins $want" >&2; continue; }
+    fi
     mv -f "$part" "$final"
     exit 0
   done
@@ -68,6 +97,10 @@ fi
 
 cache="${1:?usage: seed-zig-package-archives.sh CACHE_DIR [SOURCE_DIR]}"
 source_dir="${2:-.}"
+lock="${CMUX_ZIG_LOCK:-$(cd "$(dirname "$0")" && pwd)/zig-packages.lock}"
+lock_tag="${CMUX_ZIG_LOCK_TAG:-$(basename "$(cd "$source_dir" && pwd)")}"
+mirror_only="${CMUX_ZIG_MIRROR_ONLY:-}"
+[[ -n "$mirror_only" ]] || { [[ "${CI:-}" == true ]] && mirror_only=1 || mirror_only=0; }
 parallel="${CMUX_ZIG_SEED_PARALLEL:-16}"
 seed_timeout="${CMUX_ZIG_SEED_TIMEOUT:-300}"
 depth="${CMUX_ZIG_SEED_DEPTH:-4}"
@@ -149,8 +182,9 @@ package_manifest() {
   if [[ -f "$source_dir/zig-pkg/$hash/build.zig.zon" ]]; then cat "$source_dir/zig-pkg/$hash/build.zig.zon"; return 0; fi
   if [[ -f "$cache/p/$hash/build.zig.zon" ]]; then cat "$cache/p/$hash/build.zig.zon"; return 0; fi
   [[ -f "$archive" ]] || return 0
-  name="$(tar -tzf "$archive" 2>/dev/null | grep -E '^(\./)?([^/]+/)?build\.zig\.zon$' | head -n 1 || true)"
-  [[ -n "$name" ]] && tar -xzOf "$archive" "$name" 2>/dev/null || true
+  # Through stdin, as in --one: a C:\... path is HOST:FILE to GNU tar.
+  name="$(tar -tzf - < "$archive" 2>/dev/null | grep -E '^(\./)?([^/]+/)?build\.zig\.zon$' | head -n 1 || true)"
+  [[ -n "$name" ]] && tar -xzOf - "$name" < "$archive" 2>/dev/null || true
 }
 
 pairs="$(find "$source_dir" -name build.zig.zon -not -path '*/zig-pkg/*' -not -path '*/.zig-cache/*' -print \
@@ -212,12 +246,16 @@ run_round() {
   list="$(mktemp "${TMPDIR:-/tmp}/zig-seed.XXXXXX")"
   printf '%s' "$todo" > "$list"
   # One process (not a pipeline), so its pid is the group's id.
-  xargs -n 2 -P "$parallel" "$0" --one "$cache" < "$list" &
+  # One package per line: -L 1 keeps a mirror copy's sha256 with its package.
+  xargs -L 1 -P "$parallel" "$0" --one "$cache" < "$list" &
   pool=$!
   set +m
   ( while kill -0 "$pool" 2>/dev/null; do
       if (( SECONDS >= deadline )); then
-        echo "seed: stopped after ${seed_timeout}s; Zig fetches the rest" >&2
+        # The message runs in a subshell that ignores SIGPIPE, and `|| true`: an echo to a stderr nobody reads
+        # any more would otherwise end this watchdog (SIGPIPE, or set -e on the failed write) before its kills
+        # (cmux#41832 review F1; tests/test_guard_logs_survive_closed_pipe.py).
+        ( trap '' PIPE; echo "seed: stopped after ${seed_timeout}s; Zig fetches the rest" >&2 ) || true
         kill -TERM -- "-$pool" 2>/dev/null; sleep 2; kill -KILL -- "-$pool" 2>/dev/null; exit 0
       fi
       sleep 1
@@ -232,9 +270,51 @@ run_round() {
   rm -f "$list"; list=""
 }
 
+deadline=$((SECONDS + seed_timeout))
+
+# Our mirror first: the lock's packages tagged with this source.
+todo="" mirror_wanted=0 mirror_total=0 mirror_seeded=0
+if [[ -f "$lock" ]]; then
+  mirror="$(awk '$1 == "mirror" { print $2; exit }' "$lock")"
+  while read -r hash sha tags _upstream _deps; do
+    # A line that starts with # is a comment (a git+ URL's #commit is not).
+    [[ -n "$hash" && "$hash" != mirror && "$hash" != \#* ]] || continue
+    [[ ",$tags," == *",$lock_tag,"* ]] || continue
+    mirror_total=$((mirror_total + 1))
+    [[ -e "$source_dir/zig-pkg/$hash" || -e "$cache/p/$hash.tar.gz" || -e "$cache/p/$hash" ]] && continue
+    todo="$todo$hash $mirror$hash.tar.gz $sha"$'\n'
+    mirror_wanted=$((mirror_wanted + 1))
+  done < "$lock"
+fi
+# One read of the mirror release's asset list before the parallel downloads, so they share it
+# (github_release_asset.py caches it per job) instead of each asking the API.
+if (( mirror_wanted > 0 )) && [[ "$mirror" == https://github.com/* ]] && command -v python3 >/dev/null 2>&1; then
+  python3 -I "$(cd "$(dirname "$0")" && pwd)/github_release_asset.py" "$(awk 'NR == 1 { print $2 }' <<<"$todo")" >/dev/null 2>&1 || true
+fi
+(( mirror_wanted > 0 )) && run_round
+# A mirror round GitHub refused (403s or a spent rate limit: nightly run 45776501690, job 139764481921)
+# leaves packages missing; the CI cache bucket holds the same sha256-checked archives (zig-packages-r2.sh).
+mirror_missing=0
+while read -r hash _url _sha; do
+  [[ -n "$hash" && ! -e "$cache/p/$hash.tar.gz" ]] && mirror_missing=$((mirror_missing + 1))
+done <<<"$todo"
+if (( mirror_missing > 0 )); then
+  CMUX_ZIG_LOCK="$lock" bash "$(dirname "${BASH_SOURCE[0]}")/zig-packages-r2.sh" restore "$cache" || true
+fi
+while read -r hash _url _sha; do
+  [[ -n "$hash" && -e "$cache/p/$hash.tar.gz" ]] && mirror_seeded=$((mirror_seeded + 1))
+done <<<"$todo"
+echo "Seeded $mirror_seeded of $mirror_wanted Zig package archives from the mirror ($((mirror_total - mirror_wanted)) of $mirror_total tagged $lock_tag already here)."
+if (( mirror_seeded < mirror_wanted )); then
+  echo "seed: $((mirror_wanted - mirror_seeded)) mirrored package(s) could not be downloaded from $mirror" >&2
+fi
+if [[ "$mirror_only" == 1 ]]; then
+  echo "Mirror only (CMUX_ZIG_MIRROR_ONLY): no package is fetched from its upstream host."
+  exit 0
+fi
+
 todo="" total=0 present=0 wanted=0 seeded=0 deep_wanted=0 deep_seeded=0
 seen="$(printf '%s\n' "$pairs" | awk 'NF { print $1 }')"
-deadline=$((SECONDS + seed_timeout))
 plan_round <<<"$pairs"
 round=1 top_total=$total top_present=$present round_set="$seen"
 while :; do

@@ -45,7 +45,7 @@ public struct ElevationCard: View {
                 .onSubmit(approve)
                 .padding(.horizontal, 14)
                 .frame(minHeight: 44)
-                .background(Color.cmuxMobileCard, in: .rect(cornerRadius: 14, style: .continuous))
+                .cmuxMobileContentSurface(.inset, in: .rect(cornerRadius: 14, style: .continuous))
             HStack(spacing: 8) {
                 Button("Deny") { answer(nil) }
                     .buttonStyle(CmuxMobileCapsuleButtonStyle(.destructive, size: .bar))
@@ -68,7 +68,7 @@ public struct ElevationCard: View {
     }
 
     private var note: String {
-        let base = "Your password goes only to sudo on the Mac; the agent never sees it. It covers this one command."
+        let base = "The agent never sees your password."
         guard let seconds = ask.timeoutSecs else { return base }
         return base + " Stops after \(seconds) s."
     }

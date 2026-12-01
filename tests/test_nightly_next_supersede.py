@@ -68,10 +68,6 @@ def queued(last_moved=58.0):
             job("build-nightly-app", start=last_moved), job("signer-build", start=last_moved)]
 
 
-SIGN_OLD = "Sign nightly-next run 42925854615 attempt 1"
-SIGN_NEW = "Sign nightly-next run 42929616529 attempt 1"
-
-
 class RuleTests(unittest.TestCase):
     def judge(self, holder=None, jobs=None, others=None, *, tip=TIP, waiter_jobs=(), now=NOW):
         holder = holder or run(42925854615, OLD, "in_progress")
@@ -131,15 +127,15 @@ class RuleTests(unittest.TestCase):
                 self.assertFalse(ok, why)
 
     def test_live_titles_and_runs_in_no_shared_group(self):
-        # Live runs on nightly-next: 42952791964 (a sign stage) and 42941668554 (a loop retry). main's
-        # nightly.yml keys main push runs by run id and nightly-sign.yml per source run: never in these groups.
+        # Live run on nightly-next: 42941668554 (a loop retry). main's nightly.yml keys main push runs by run
+        # id and nightly-sign.yml per source run: never in these groups. A title the deleted sign stage used
+        # belongs to no group.
         sign = run(42952791964, OLD, "in_progress", event="workflow_dispatch",
                    title="Sign nightly-next run 42950072283 attempt 1")
         retry = run(42941668554, OLD, "in_progress", event="workflow_dispatch", title="Retry nightly-next (1 of 2)")
-        self.assertEqual((sup.group_of(sign), sup.sign_source(sign)), ("sign", 42950072283))
         self.assertEqual(sup.group_of(retry), "push")
         push = run(1, OLD, "in_progress")
-        for other in (push | {"head_branch": "main"}, retry | {"head_branch": "main"}, sign | {"head_branch": "main"},
+        for other in (sign, push | {"head_branch": "main"}, retry | {"head_branch": "main"}, sign | {"head_branch": "main"},
                       sign | {"path": ".github/workflows/nightly-sign.yml"},
                       push | {"path": ".github/workflows/nightly-sign.yml"}, push | {"event": "schedule"},
                       run(2, OLD, "in_progress", event="workflow_dispatch", title="Promote nightly-next to x"),
@@ -154,20 +150,6 @@ class RuleTests(unittest.TestCase):
         self.assertTrue(self.judge(others=[retry_waiter])[0])
         holder = run(8, OLD, "in_progress", event="workflow_dispatch", title="Retry nightly-next (2 of 2)")
         self.assertTrue(self.judge(holder=holder)[0])
-
-    def test_a_sign_stage_waiting_on_an_older_one_even_at_the_tip(self):
-        # A sign stage's head is the tip when its push run dispatched it, not the build it signs.
-        old = run(42930383771, TIP, "in_progress", event="workflow_dispatch", title=SIGN_OLD)
-        newer = run(42950000000, TIP, "pending", event="workflow_dispatch", title=SIGN_NEW, created=2)
-        ok, why, _ = self.judge(holder=old, others=[newer])
-        self.assertTrue(ok, why)
-        self.assertIn("sign group", why)
-        self.assertFalse(self.judge(holder=old, others=[])[0], "with nothing waiting it stays")
-        same = newer | {"display_title": "Sign nightly-next run 42925854615 attempt 2"}
-        self.assertFalse(self.judge(holder=old, others=[same])[0], "a sign stage of the same build is not later")
-        self.assertFalse(self.judge(holder=old)[0], "a push run is not in the sign group")
-        # The newest sign stage is pending, never a holder.
-        self.assertNotIn("pending", sup.HOLDER_STATUSES)
 
     def test_mains_20_minute_rule_still_applies(self):
         # A newer tip run already building: main's superseded_unstarted() decides, after its own 20 min.
@@ -300,6 +282,45 @@ class SweepTests(unittest.TestCase):
         self.tick(gh, settle=True, sleep=slept.append)
         self.assertEqual(slept, [sup.SETTLE_NO_WAITER.total_seconds() + 5])
 
+    def test_a_holder_still_inside_its_ready_wait_dispatches_the_next_link(self):
+        # The settle ends (here the clock stands still) and the holder still lacks a minute: rather than wait for
+        # the next promotion, the run dispatches the next link of the chain on nightly-next.
+        gh = tonight(queued(last_moved=4))
+        done, log = self.tick(gh, settle=True, sleep=lambda s: None, chain=0)
+        self.assertEqual(done, [])
+        self.assertEqual(gh.writes, [["workflow", "run", "nightly-next-supersede.yml", "-R", "o/r", "--ref",
+                                      "nightly-next", "-f", "chain=1"]])
+        self.assertTrue(any("dispatched link 1 of at most 12" in line for line in log), log)
+        gh = tonight(queued(last_moved=4))
+        self.tick(gh, sleep=lambda s: None, chain=5)
+        self.assertEqual(gh.writes[-1][-1], "chain=6")
+
+    def test_the_chain_stops_at_its_cap_on_a_dry_run_once_cancelled_and_without_a_holder(self):
+        gh = tonight(queued(last_moved=4))
+        _, log = self.tick(gh, sleep=lambda s: None, chain=sup.CHAIN_MAX)
+        self.assertEqual(gh.writes, [])
+        self.assertTrue(any("::warning" in line and "re-dispatches" in line for line in log), log)
+        gh = tonight(queued(last_moved=4))
+        _, log = self.tick(gh, sleep=lambda s: None, chain=0, dry_run=True)
+        self.assertEqual(gh.writes, [])
+        self.assertTrue(any("would dispatch link 1" in line for line in log), log)
+        gh = tonight()  # droppable now: cancelled, nothing left to wait for
+        self.tick(gh, chain=0)
+        self.assertEqual([w[0] for w in gh.writes], ["api"])
+        gh = FakeGh([run(1, OLD, "in_progress")], {1: queued()})  # no waiter listed yet: not a holder's wait
+        self.tick(gh, settle=True, sleep=lambda s: None, chain=0)
+        self.assertEqual(gh.writes, [])
+        gh = tonight(queued(last_moved=4))  # without --chain (by hand) it never re-dispatches
+        self.tick(gh, sleep=lambda s: None)
+        self.assertEqual(gh.writes, [])
+
+    def test_a_refused_dispatch_is_a_warning(self):
+        gh = tonight(queued(last_moved=4))
+        gh.refuse = True
+        done, log = self.tick(gh, sleep=lambda s: None, chain=0)
+        self.assertEqual(done, [])
+        self.assertTrue(any("re-dispatch was refused" in line for line in log), log)
+
     def test_a_missing_gh_is_unread(self):
         old = os.environ.get("PATH")
         os.environ["PATH"] = "/nonexistent"
@@ -314,16 +335,19 @@ class SweepTests(unittest.TestCase):
         doc = yaml.safe_load((ROOT / ".github/workflows/nightly-next-supersede.yml").read_text(encoding="utf-8"))
         triggers = doc.get("on", doc.get(True))
         self.assertEqual(triggers["push"], {"branches": ["nightly-next"]})
-        self.assertIn("workflow_dispatch", triggers)
+        self.assertEqual(triggers["workflow_dispatch"]["inputs"]["chain"]["default"], "0")
         job = doc["jobs"]["supersede"]
         self.assertEqual(job["concurrency"], {"group": "nightly-next-supersede", "cancel-in-progress": False})
         self.assertEqual(job["permissions"], {"actions": "write", "contents": "read"})
         self.assertNotIn("secrets.", json.dumps(job))
         rules = job["steps"][1]["with"]
-        self.assertEqual((rules["ref"], rules["sparse-checkout"].strip()), ("main", "scripts/ci/delivery_workflows.py"))
+        # main by branch name or by its full ref (refs/heads/main: never a tag of that name).
+        self.assertIn(rules["ref"], ("main", "refs/heads/main"))
+        self.assertEqual(rules["sparse-checkout"].split(), ["scripts/ci/delivery_workflows.py", ".gitmodules"])
         step = job["steps"][-1]
         self.assertTrue(step.get("continue-on-error"))
-        self.assertIn("--rules .main-rules/scripts/ci/delivery_workflows.py --settle", step["run"])
+        self.assertIn("--rules .main-rules/scripts/ci/delivery_workflows.py --settle --chain \"$CHAIN\"", step["run"])
+        self.assertEqual(step["env"]["CHAIN"], "${{ inputs.chain || '0' }}")
 
 
 class NightlyNowTests(unittest.TestCase):
