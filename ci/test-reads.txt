@@ -80,7 +80,6 @@
 .github/workflows/chief-evals.yml
 .github/workflows/ci-cloud-overflow-probe.yml
 .github/workflows/ci-compile-attribution.yml
-.github/workflows/ci-dead-label-reaper.yml
 .github/workflows/ci-guards.yml
 .github/workflows/ci-health-report.yml
 .github/workflows/ci-macos.yml
