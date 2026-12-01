@@ -194,10 +194,24 @@
       "migrations": [{ "tag": "v1-tenant-limits", "new_sqlite_classes": ["TenantLimitsObject"] }, { "tag": "v2-paused-replicas", "new_sqlite_classes": ["PausedReplicaObject"] }],
       "vars": {
         "ENVIRONMENT": "production",
+        // One provider call per create (README "One provider call per create"), for the production platform's creates
+        // as for development's and staging's. No reads: a first attempt sends no exact-slug read and no boot image
+        // read before the create. Sized image: an image create that asks for exactly the size of the image's `large`
+        // snapshot boots it, so no resize follows; no entry of VM_BOOT_IMAGES below carries `large` yet, so this
+        // changes nothing until a roll publishes one. Rollback: remove the line.
+        "CMUX_VM_SIZED_IMAGE_SERVICE_IDS": "cloud-platform-production",
+        "CMUX_VM_CREATE_NO_READS_SERVICE_IDS": "cloud-platform-production",
         // A person's start of a machine they have takes one of 2 provider slots beside the create slots (limits/create-admission.ts
         // startSlots, cmux#68072; staging since cmux#68225). Production 2026-11-29 07:45Z, paused-claim probe run 46239432160:
         // the resume waited 6371 ms for a slot held by creates, 7437 ms of its claim over the provider's own time.
         "PROVIDER_START_SLOTS": "2",
+        // One provider call per create and the sized image, as development and staging have run them since at least
+        // 2026-11-23 (README "One provider call per create"): a first attempt sends no exact-slug read and no boot image
+        // read before the create, and an image create that asks for exactly its `large` snapshot's size boots it with no
+        // resize (no image here carries `large` yet, so that half changes nothing until a roll publishes one). Leo,
+        // 2026-12-01: "why only in staging for stuff like this for so long". Rollback: remove these two lines.
+        "CMUX_VM_CREATE_NO_READS_SERVICE_IDS": "cloud-platform-production",
+        "CMUX_VM_SIZED_IMAGE_SERVICE_IDS": "cloud-platform-production",
         // Stack team ids treated as dev/test in production (idle timeout <= 300 s).
         // cmux-vm-smoke-service is no Stack team: only the production smoke service key
         // (teams ["cmux-vm-smoke-service"], role=chief VMs only) acts for it (smoke-production).
