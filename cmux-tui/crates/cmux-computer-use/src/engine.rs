@@ -14,10 +14,14 @@
 //!    shows the click or the typing.
 //! 5. Screenshots go through [`crate::frame`]; accessibility frames come back
 //!    in the pixels of the agent's latest screenshot of that window.
-//! 6. An acting call returns the window as it is after acting: a fixed wait
-//!    ([`Settle::floor`]), then screenshots until the pixels differ from what
-//!    the agent last saw, up to [`Settle::ceiling`], plus its tree. One round
-//!    trip per step; `observe: false` skips it.
+//! 6. An acting call returns the window as it is at once after acting, plus its
+//!    tree, with no wait for the screen (`settle: "openai"`, the default).
+//!    `settle: "adaptive"` waits at most [`Settle::floor`] (cut short by the
+//!    app's accessibility signal), then one screenshot. Only when the app has
+//!    no watched signals, or signalled a change the pixels do not show yet, do
+//!    more screenshots follow until the pixels differ from what the agent last
+//!    saw, up to [`Settle::ceiling`]. One round trip per step; `observe: false`
+//!    skips it.
 //! 7. One audit line per call.
 
 use std::collections::HashMap;
@@ -176,118 +180,12 @@ fn refusal_caption(code: &str) -> Option<&'static str> {
         "foreground_not_allowed" => "Foreground input is off",
         "person_in_control" => "You're in control",
         "approval_denied" | "approval_unavailable" => "Not approved",
+        crate::locked::CODE => "Mac is locked",
         stop::STOPPED_CODE => stop::STOPPED_CAPTION,
         _ => return None,
     })
 }
 
-/// A question for the person.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Question {
-    pub session: String,
-    pub agent: String,
-    pub app: TargetApp,
-    /// Offer "Always allow" and "Never" (Approved apps mode).
-    pub remember: bool,
-    /// Set when the agent runs on another machine.
-    pub from_machine: Option<String>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Answer {
-    AllowOnce,
-    AllowSession,
-    AlwaysAllow,
-    Deny,
-    Never,
-    /// No way to ask here, or nobody answered in time.
-    Unavailable,
-}
-
-/// Asks the person (an approval panel on the machine). Blocks.
-pub trait Approver: Send + Sync {
-    fn ask(&self, question: &Question) -> Answer;
-}
-
-pub struct NoApprover;
-
-impl Approver for NoApprover {
-    fn ask(&self, _question: &Question) -> Answer {
-        Answer::Unavailable
-    }
-}
-
-/// The person's own use of the mouse and keyboard.
-pub trait PersonActivity: Send + Sync {
-    /// Waits until the person has been idle (or `limit` passes); true when idle.
-    fn wait_idle(&self, limit: Duration) -> bool;
-    /// How many deliberate inputs (keys, clicks, scrolls, drags) the person
-    /// has made so far, counted by a detector that tells theirs from ours;
-    /// `None` when nothing watches. The focus guard compares two readings to
-    /// know whether the person moved focus during a call.
-    fn input_count(&self) -> Option<u64> {
-        None
-    }
-    /// While input_count counts the person's keys too: an epoch that rises
-    /// whenever their keys may have gone uncounted (Secure Event Input, a
-    /// blind detector, dictation). `None` while the count does not cover keys
-    /// (macOS: no Input Monitoring). Two equal readings mean every key of the
-    /// person was counted between them.
-    fn keys_epoch(&self) -> Option<u64> {
-        None
-    }
-}
-
-pub struct NoTakeover;
-
-impl PersonActivity for NoTakeover {
-    fn wait_idle(&self, _limit: Duration) -> bool {
-        true
-    }
-}
-
-/// How long an acting call waits for the person to stop.
-pub const TAKEOVER_WAIT: Duration = Duration::from_secs(15);
-
-/// How an acting call waits before it reports the window's new state: a
-/// fixed `floor` first (most apps redraw within it), then a screenshot every
-/// `step` until the pixels differ from what the agent last saw, never past
-/// `ceiling`. A fixed delay with change detection, not "until quiet": an app
-/// that keeps animating never holds the reply past the ceiling.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Settle {
-    pub floor: Duration,
-    pub step: Duration,
-    pub ceiling: Duration,
-}
-
-impl Default for Settle {
-    fn default() -> Self {
-        Self {
-            floor: Duration::from_millis(120),
-            step: Duration::from_millis(100),
-            ceiling: Duration::from_millis(1000),
-        }
-    }
-}
-
-/// Anthropic's computer-use reference tool (`BaseComputerTool`): the fixed
-/// wait before the screenshot after an action, and typing in groups of
-/// [`ANTHROPIC_TYPING_GROUP`] characters at [`ANTHROPIC_TYPING_DELAY`] per key.
-pub const ANTHROPIC_SCREENSHOT_DELAY: Duration = Duration::from_millis(2000);
-pub const ANTHROPIC_TYPING_DELAY: Duration = Duration::from_millis(12);
-pub const ANTHROPIC_TYPING_GROUP: usize = 50;
-/// Anthropic's double and triple clicks (`--repeat N --delay 10`).
-pub const ANTHROPIC_CLICK_GAP: Duration = Duration::from_millis(10);
-/// The `wait` tool: OpenAI's handlers wait 2000 ms; Anthropic's `wait` takes
-/// a duration of at most 100 s.
-pub const WAIT_DEFAULT: Duration = Duration::from_millis(2000);
-pub const WAIT_MAX: Duration = Duration::from_secs(100);
-/// The most actions one `batch` runs.
-pub const BATCH_MAX: usize = 20;
-/// The longest one `batch` runs: its waits and `wait_for` timeouts together
-/// are refused past it before anything runs, and no step starts after it.
-pub const BATCH_TIME_MAX: Duration = Duration::from_secs(120);
 /// The tools a `batch` may run (and `wait_for`, which only a batch has).
 const BATCHABLE: &[&str] =
     &["click", "type_text", "press_key", "scroll", "drag", "set_value", "perform_action", "wait"];
@@ -310,7 +208,13 @@ pub struct EngineParts {
     pub stops: Arc<Stops>,
     /// The platform's window streams for the live preview ([`crate::preview`]).
     pub preview: Arc<dyn crate::preview::PreviewSource>,
+    /// Told of every call that passed the policy on a window (its session,
+    /// label, window and app), for the host's activity ([`crate::activity`]).
+    pub targets: Option<TargetObserver>,
 }
+
+/// See [`EngineParts::targets`].
+pub type TargetObserver = Arc<dyn Fn(&CallContext, &Window, &TargetApp) + Send + Sync>;
 
 /// Time since the first call, from the monotonic clock.
 fn monotonic() -> Duration {
@@ -333,6 +237,7 @@ impl EngineParts {
             clock: Arc::new(monotonic),
             stops: Arc::new(Stops::default()),
             preview: Arc::new(crate::preview::NoPreview),
+            targets: None,
         }
     }
 }
@@ -340,7 +245,7 @@ impl EngineParts {
 pub struct Engine {
     desktop: Arc<dyn Desktop>,
     config: Arc<RwLock<PolicyConfig>>,
-    sessions: Sessions,
+    sessions: Arc<Sessions>,
     /// Every cursor event goes through [`crate::cursor::Lifecycle`], which
     /// knows which sessions' Computer Use is active.
     cursor: Arc<crate::cursor::Lifecycle>,
@@ -362,6 +267,9 @@ pub struct Engine {
     sleep: Arc<dyn Fn(Duration) + Send + Sync>,
     clock: Arc<dyn Fn() -> Duration + Send + Sync>,
     stops: Arc<Stops>,
+    /// The display recordings ([`crate::record`], the `record` tool).
+    recorder: Arc<crate::record::Recorder>,
+    targets: Option<TargetObserver>,
 }
 
 /// What a capture checks before it reads a window.
@@ -421,7 +329,8 @@ impl Engine {
         let preview =
             Arc::new(crate::preview::PreviewHub::new(parts.preview, previews_on(&parts.config)));
         Self {
-            sessions: Sessions::open(parts.state_dir.as_deref()),
+            sessions: Arc::new(Sessions::open(parts.state_dir.as_deref())),
+            recorder: crate::record::Recorder::open(parts.state_dir.as_deref()),
             desktop: parts.desktop,
             config,
             cursor: Arc::new(crate::cursor::Lifecycle::new(parts.cursor, preview.clone())),
@@ -438,6 +347,7 @@ impl Engine {
             sleep: parts.sleep,
             clock: parts.clock,
             stops: parts.stops,
+            targets: parts.targets,
         }
     }
 
@@ -493,18 +403,6 @@ impl Engine {
         &self.sessions
     }
 
-    /// The window of a call that passed the policy, for its session's
-    /// preview card (also before anyone watches: the daemon's watch starts
-    /// with the session's first action); nothing while the preview is off.
-    fn note_preview_window(&self, ctx: &CallContext, window_id: &str, app: Option<&TargetApp>) {
-        if !self.preview.enabled() {
-            return;
-        }
-        let Ok(Some(window)) = self.desktop.window(window_id) else { return };
-        let name = app.map(|a| a.name.as_str()).unwrap_or_default();
-        self.preview.note_window(&ctx.session, &ctx.label, &window.id, window.frame, name);
-    }
-
     /// The agent session ended: hide its cursor and forget what it saw.
     pub fn end_session(&self, session: &str) {
         self.cursor.show(CursorEvent::Hide { session: session.to_string() });
@@ -531,6 +429,17 @@ impl Engine {
         if self.stops.is_stopped(&ctx.session) {
             return self.refuse_stopped(ctx, tool, name);
         }
+        // A window named by its title or app instead of its id: the id, so
+        // the agent needs no list_windows turn first (engine_window_name.rs).
+        let named;
+        let args = match self.window_by_name(args) {
+            Ok(Some(resolved)) => {
+                named = resolved;
+                &named
+            }
+            Ok(None) => args,
+            Err(refused) => return refused,
+        };
         // An acting call is recorded on disk before it acts and again with its
         // result, so a retry (same call_id), even after a worker restart,
         // never acts twice.
@@ -590,6 +499,11 @@ impl Engine {
         let watch = watched.and_then(|id| self.desktop.watch(id)).filter(|w| w.listening());
         let raising = self.foreground_begin(tool, &args);
         let mut guard = self.focus_begin(&ctx.session, tool, &args);
+        if let Some(window_id) = args_str(&args, "window_id") {
+            self.cursor.set_target_window(&ctx.session, Some(window_id));
+        } else if tool.acts() {
+            self.cursor.set_target_window(&ctx.session, None);
+        }
         let (mut out, app) = match self.dispatch(tool, ctx, &args) {
             Ok((out, app)) => (out, app),
             Err(out) => (out, None),
@@ -781,8 +695,24 @@ impl Engine {
         args: &Value,
     ) -> Result<(ToolOutput, Option<TargetApp>), ToolOutput> {
         let config = self.config();
+        // Before anything is read or posted: a locked screen admits only what
+        // cannot reach its password field ([`crate::locked`]). A batch's
+        // steps come back here one by one.
+        let kind = crate::locked::kind_of(tool.name, args);
+        if !crate::locked::admits(kind, config.while_locked) && self.desktop.screen_locked() {
+            let (message, detail) = crate::locked::refusal(tool.name, kind, config.while_locked);
+            let mut out = ToolOutput::error(crate::locked::CODE, message);
+            set_key(&mut out.body, "whileLocked", detail);
+            return Err(out);
+        }
         match tool.name {
             "status" => Ok((self.status(&config), None)),
+            "list_displays" => {
+                self.authorize(&config, ctx, Access::Discover, None, false)?;
+                let body = crate::displays::list(self.desktop.as_ref())
+                    .map_err(|e| ToolOutput::desktop(&e))?;
+                Ok((ToolOutput::ok(body), None))
+            }
             "list_machines" => Ok((
                 ToolOutput::ok(
                     json!({"machines": [], "note": "Only this machine is reachable from here."}),
@@ -810,29 +740,9 @@ impl Engine {
             "list_windows" => {
                 self.authorize(&config, ctx, Access::Discover, None, false)?;
                 let filter = args_str(args, "app_id");
-                let saved = self.sessions.saved();
-                let windows = self.windows()?;
-                let names = self.app_names();
-                let list: Vec<Value> = windows
-                    .into_iter()
-                    .filter(|w| filter.is_none_or(|f| w.app_id.eq_ignore_ascii_case(f)))
-                    .map(|w| {
-                        let t = self.target_of(&w, &names);
-                        let blocked = self.blocked(&config, &saved, &t);
-                        let mut v = serde_json::to_value(&w).unwrap_or(Value::Null);
-                        set_key(&mut v, "window_id", json!(w.id));
-                        if let Some(o) = v.as_object_mut() {
-                            o.remove("id");
-                        }
-                        set_key(&mut v, "app_name", json!(t.name));
-                        if let Some(r) = blocked {
-                            set_key(&mut v, "title", json!(""));
-                            set_key(&mut v, "denied", json!(true));
-                            set_key(&mut v, "denied_reason", json!(r.code()));
-                        }
-                        v
-                    })
-                    .collect();
+                let list = self.window_list(&config, |w| {
+                    filter.is_none_or(|f| w.app_id.eq_ignore_ascii_case(f))
+                })?;
                 Ok((ToolOutput::ok(json!({"windows": list})), None))
             }
             // Not focus-guarded on purpose (Access::Discover): asking for a
@@ -850,10 +760,12 @@ impl Engine {
                 }
                 self.authorize(&config, ctx, Access::Discover, None, false)?;
                 let which = need(args, "permission")?;
+                self.wait_for_person(&config, ctx, None)?;
                 self.desktop.request_permission(which).map_err(|e| ToolOutput::desktop(&e))?;
                 Ok((ToolOutput::ok(json!({"requested": which})), None))
             }
             "screenshot" => self.screenshot(&config, ctx, args),
+            "record" => self.record(&config, ctx, args),
             "get_ui_tree" => {
                 let window = self.window(need(args, "window_id")?)?;
                 let app = self.app_of(&window);
@@ -895,6 +807,7 @@ impl Engine {
                 Ok((ToolOutput::ok(Value::Object(body)), Some(app)))
             }
             "click" => self.click(&config, ctx, args),
+            "move_pointer" => self.move_pointer(&config, ctx, args),
             "type_text" => {
                 let window = self.window(need(args, "window_id")?)?;
                 let text = args
@@ -907,7 +820,7 @@ impl Engine {
                 self.cursor.show(CursorEvent::Typing {
                     session: ctx.session.clone(),
                     label: ctx.label.clone(),
-                    at: None,
+                    at: Some(center(&window.frame)),
                     text: caption(text),
                 });
                 let element = guarded.element.as_deref();
@@ -929,7 +842,7 @@ impl Engine {
                 self.cursor.show(CursorEvent::Keys {
                     session: ctx.session.clone(),
                     label: ctx.label.clone(),
-                    at: None,
+                    at: Some(center(&window.frame)),
                     keys: need(args, "keys")?.to_string(),
                 });
                 let out = self
@@ -1052,6 +965,7 @@ impl Engine {
                 let primary = identities.first().cloned().unwrap_or_else(|| id.to_string());
                 let app = TargetApp { id: primary, name: id.to_string() };
                 self.authorize(&config, ctx, Access::Act, Some(&app), false)?;
+                self.wait_for_person(&config, ctx, None)?;
                 let launch = match identities.as_slice() {
                     [only] if by_identity => only.as_str(),
                     _ => id,
@@ -1063,13 +977,24 @@ impl Engine {
                 if let Some(refusal) = policy::is_blocked(&config, &started_app) {
                     return Err(ToolOutput::refused(&refusal, Some(&started_app)));
                 }
-                Ok((
-                    ToolOutput::ok(serde_json::to_value(started).unwrap_or(Value::Null)),
-                    Some(app),
-                ))
+                // The app's windows come back in the same answer, as list_windows
+                // shapes them, so the next call can act on one: an app the task
+                // already opened costs no list_windows turn. A cold start's
+                // window may not have mapped yet; then the list is empty.
+                let (pid, app_id) = (started.pid, started.id.clone());
+                let windows = self
+                    .window_list(&config, |w| {
+                        w.pid == pid || w.app_id.eq_ignore_ascii_case(&app_id)
+                    })
+                    .unwrap_or_default();
+                let mut out = serde_json::to_value(started).unwrap_or(Value::Null);
+                set_key(&mut out, "windows", json!(windows));
+                Ok((ToolOutput::ok(out), Some(app)))
             }
             "wait" => self.wait(&config, ctx, args),
             "batch" => self.batch(ctx, args),
+            "list_alerts" => self.list_alerts(&config, ctx),
+            "dismiss_alert" => self.dismiss_alert(&config, ctx, args),
             other => Err(ToolOutput::error("unknown_tool", format!("unknown tool {other:?}"))),
         }
     }
@@ -1089,6 +1014,15 @@ impl Engine {
             "cursor": config.show_cursor,
             "cloud_vm": config.cloud_vm,
             "menus": config.menus.as_str(),
+            "screen_locked": self.desktop.screen_locked(),
+            "while_locked": config.while_locked,
+            "alerts": config.alerts,
+            // Which binary answers, so `cmux computer-use doctor` can say
+            // whether the staged, verified helper is the one running.
+            "worker": {
+                "executable": std::env::current_exe().ok(),
+                "pid": std::process::id(),
+            },
         }))
     }
 
@@ -1109,6 +1043,38 @@ impl Engine {
     fn window_ids_over_target(&self, window_id: &str) -> Option<Vec<String>> {
         let w = self.window(window_id).ok()?;
         self.desktop.window_ids_over(&w.frame).ok()
+    }
+
+    /// Windows as list_windows answers them (`window_id`, `app_name`; a
+    /// blocked app's title emptied and marked denied), those `keep` takes.
+    fn window_list(
+        &self,
+        config: &PolicyConfig,
+        keep: impl Fn(&Window) -> bool,
+    ) -> Result<Vec<Value>, ToolOutput> {
+        let saved = self.sessions.saved();
+        let names = self.app_names();
+        Ok(self
+            .windows()?
+            .into_iter()
+            .filter(|w| keep(w))
+            .map(|w| {
+                let t = self.target_of(&w, &names);
+                let blocked = self.blocked(config, &saved, &t);
+                let mut v = serde_json::to_value(&w).unwrap_or(Value::Null);
+                set_key(&mut v, "window_id", json!(w.id));
+                if let Some(o) = v.as_object_mut() {
+                    o.remove("id");
+                }
+                set_key(&mut v, "app_name", json!(t.name));
+                if let Some(r) = blocked {
+                    set_key(&mut v, "title", json!(""));
+                    set_key(&mut v, "denied", json!(true));
+                    set_key(&mut v, "denied_reason", json!(r.code()));
+                }
+                v
+            })
+            .collect())
     }
 
     fn windows(&self) -> Result<Vec<Window>, ToolOutput> {
@@ -1236,28 +1202,60 @@ impl Engine {
         // foreground input is system-wide; keys posted to an app reach its key
         // window (a sheet the person types in, too), so any window of the
         // frontmost app collides; pointer input goes to the window under the
-        // person's pointer.
-        let pointer_in = |w: &Window| self.desktop.pointer().is_some_and(|p| contains(&w.frame, p));
+        // person's pointer: the one they see there, not every window whose
+        // frame holds it (a browser behind the app they work in covers most
+        // of the screen, so its frame almost always holds their pointer).
         let could_collide = delivery == Delivery::Foreground
             || window.focused
             || self.desktop.is_frontmost_app(window)
-            || (pointer && pointer_in(window));
-        if config.pause_on_takeover && could_collide && !self.takeover.wait_idle(Duration::ZERO) {
+            || (pointer && self.desktop.pointer_over(window));
+        if could_collide {
+            self.wait_for_person(config, ctx, Some(center(&window.frame)))?;
+        }
+        Ok(app)
+    }
+
+    /// With `pause_on_takeover`, waits up to [`TAKEOVER_WAIT`] for the
+    /// person to stop using the mouse and keyboard (the agent cursor shows
+    /// Paused meanwhile, at `at`), else refuses `person_in_control`. For
+    /// input that meets theirs ([`Self::act_on`]) and for calls that bring
+    /// an app to the front on their own whatever the delivery: `launch_app`
+    /// (most apps activate when they finish launching) and
+    /// `request_permission` (the OS prompt or System Settings opens in
+    /// front). Either one while the person types sends their next keys to
+    /// the app that came forward, which the focus guard can only undo
+    /// afterwards (Leo, 2026-11-22: agents kept interrupting his input and
+    /// foregrounding apps).
+    fn wait_for_person(
+        &self,
+        config: &PolicyConfig,
+        ctx: &CallContext,
+        at: Option<Point>,
+    ) -> Result<(), ToolOutput> {
+        if !config.pause_on_takeover {
+            return Ok(());
+        }
+        if !self.takeover.wait_idle(Duration::ZERO) {
             // The person is using the mouse or keyboard right now: show that the
             // agent waits for them before it waits.
             self.cursor.show(CursorEvent::Paused {
                 session: ctx.session.clone(),
                 label: ctx.label.clone(),
-                at: Some(center(&window.frame)),
+                at,
             });
         }
-        if config.pause_on_takeover && could_collide && !self.takeover.wait_idle(TAKEOVER_WAIT) {
+        if !self.takeover.wait_idle(TAKEOVER_WAIT) {
+            // retry-prompt-ok: a wait on the person, already waited out for
+            // TAKEOVER_WAIT inside this call; the agent's next call is the only way on.
             return Err(ToolOutput::error(
                 "person_in_control",
-                "The person is using the mouse or keyboard; the agent paused and will not act until they stop. Try again shortly.",
+                format!(
+                    "The person kept using the mouse or keyboard for the {} s this call waited, so nothing was done. Make the call again once they stop, or ask them to step away.",
+                    TAKEOVER_WAIT.as_secs()
+                ),
             ));
         }
-        Ok(app)
+        Ok(())
     }
 
     fn geometry_for(&self, ctx: &CallContext, window: &Window) -> Geometry {
@@ -1359,46 +1357,7 @@ impl Engine {
             .unwrap_or_default();
         let modifiers = KeyCombo::parse_modifiers(&modifiers)
             .map_err(|e| ToolOutput::error("invalid_arguments", e))?;
-        let (window, target) = match args_str(args, "window_id") {
-            Some(id) => {
-                let window = self.window(id)?;
-                if args_str(args, "element_id").is_none()
-                    && (args_f64(args, "x").is_none() || args_f64(args, "y").is_none())
-                {
-                    return Err(ToolOutput::error(
-                        "invalid_arguments",
-                        "click needs element_id or x and y",
-                    ));
-                }
-                // Mapped after the policy check (a denied app is refused as such).
-                (window, None)
-            }
-            None => {
-                let (x, y) = (need_f64(args, "x")?, need_f64(args, "y")?);
-                let key = lock(&self.last_display).get(&ctx.session).cloned().ok_or_else(|| {
-                    ToolOutput::error(
-                        "invalid_arguments",
-                        "click with no window_id uses your latest display screenshot; take one first, or pass window_id",
-                    )
-                })?;
-                let geometry = lock(&self.seen)
-                    .get(&(ctx.session.clone(), key))
-                    .map(|(g, _)| *g)
-                    .ok_or_else(|| {
-                    ToolOutput::error("invalid_arguments", "take a display screenshot first")
-                })?;
-                let point = geometry.to_global(x, y);
-                let window = self
-                    .windows()?
-                    .into_iter()
-                    .find(|w| w.on_screen && !w.minimized && contains(&w.frame, point))
-                    .ok_or_else(|| {
-                        ToolOutput::error("target_not_found", "no window at that point")
-                    })?;
-                let target = PointerTarget::Point { window_id: window.id.clone(), point };
-                (window, Some(target))
-            }
-        };
+        let (window, target) = self.pointer_window(ctx, args, "click")?;
         if args_str(args, "menu_item").is_some() && !self.desktop.picks_menu_items() {
             return Err(ToolOutput::error(
                 "unsupported",
@@ -1597,9 +1556,12 @@ impl Engine {
 
     /// Waits as `mode` says after an acting call and adds the window's
     /// screenshot and tree to `out` as `state`:
-    /// - adaptive: [`Settle`]: a floor, then a screenshot every step until it
-    ///   differs from what the agent last saw, up to the ceiling (elapsed
-    ///   time, captures included); an unchanged window returns no image.
+    /// - adaptive: [`Settle`]: a floor (ended early by the app's signal and
+    ///   its burst), then a screenshot every step until it differs from what
+    ///   the agent last saw, up to the ceiling (elapsed time, captures
+    ///   included); an unchanged window returns no image. A watched app that
+    ///   sent no signal and whose window is unchanged at the first capture
+    ///   returns then: its frames are not waited for.
     /// - anthropic: [`ANTHROPIC_SCREENSHOT_DELAY`] (none after typing), then
     ///   the screenshot, always with its image.
     /// - openai: the screenshot at once, always with its image.
@@ -1630,10 +1592,16 @@ impl Engine {
         let mut signals_then = watch.map(|w| w.signals().total());
         let shot = match mode {
             SettleMode::Adaptive => {
-                (self.sleep)(s.floor);
+                // The floor ends at the app's own signal (and its burst),
+                // not at a fixed time: a watch that can block wakes on it.
+                // The watch counts from before the action (it starts at 0
+                // then): a signal the app sent while the action ran counts.
+                let signals_before = watch.map(|_| 0u32);
+                self.wait_change(watch, signals_then.unwrap_or(0), s.floor);
                 // The newest capture that changed: a later one compares with
                 // it, so an unchanged one after it means the window held.
                 let mut changed_shot: Option<ToolOutput> = None;
+                let mut first = true;
                 loop {
                     // Checkpoint: the person's Stop ends the settle wait.
                     if let Err(stopped) = self.stops.check(&ctx.session) {
@@ -1661,7 +1629,19 @@ impl Engine {
                             } else {
                                 Some(shot)
                             };
-                            if (changed_shot.is_some() && quiet) || elapsed >= s.ceiling {
+                            // An app that listens and sent no signal since
+                            // before the action, with its window unchanged
+                            // after the floor: nothing is coming. Its frames
+                            // are not waited for (Leo: "why do we ever even
+                            // wait for screen frames?"); only an app without
+                            // signals, or one whose signals say it changed,
+                            // is watched frame by frame up to the ceiling.
+                            let silent = first
+                                && watch.is_some()
+                                && signals_now == signals_before
+                                && changed_shot.is_none();
+                            first = false;
+                            if silent || (changed_shot.is_some() && quiet) || elapsed >= s.ceiling {
                                 // One of the two is always set.
                                 match changed_shot.take().or(shot) {
                                     Some(last) => break Ok((last, elapsed)),
@@ -2121,6 +2101,10 @@ fn rewrite_frames(e: &mut Element, g: &Geometry) {
     }
 }
 
+#[path = "engine_person.rs"]
+mod person;
+pub use person::*;
+
 #[path = "engine_focus.rs"]
 mod focus;
 
@@ -2189,6 +2173,21 @@ mod observe_glue;
 #[path = "engine_batch.rs"]
 mod batch_glue;
 
+#[path = "engine_alerts.rs"]
+mod alerts_glue;
+
+#[path = "engine_record.rs"]
+mod record_glue;
+
+#[path = "engine_window_name.rs"]
+mod window_name;
+
+#[path = "engine_pointer.rs"]
+mod pointer_glue;
+
+#[path = "engine_person_view.rs"]
+mod person_view;
+
 #[cfg(test)]
 #[path = "engine_tests.rs"]
 mod tests;
@@ -2208,3 +2207,15 @@ mod observe_tests;
 #[cfg(test)]
 #[path = "engine_batch_tests.rs"]
 mod batch_tests;
+
+#[cfg(test)]
+#[path = "engine_alerts_tests.rs"]
+mod alerts_tests;
+
+#[cfg(test)]
+#[path = "engine_record_tests.rs"]
+mod record_tests;
+
+#[cfg(test)]
+#[path = "engine_pointer_tests.rs"]
+mod pointer_tests;
