@@ -5,8 +5,8 @@ name: risk tier
 # as soon as it has graded them. A high head with no sign-off, or with a BLOCK, gets a warning only:
 # the lander lands nothing with a BLOCK at its head, and a self or helper review receipt
 # (`Review (<reviewer>): SHIP at <full head sha>`) clears it. No person is needed (Leo, 2026-11-06:
-# "this does not need a human."). The check is red for one thing, in any tier: the pull request takes
-# back another pull request's change from the last week, until a `Takes back #N: <why>` line owns it.
+# "this does not need a human."). It warns for one thing, in any tier: the pull request takes back
+# another pull request's change from the last week, until a `Takes back #N: <why>` line owns it.
 # This check never goes red (Leo, 2026-11-30: "dude stop having the risk evidence gate"): the grade and the
 # takeback steps are continue-on-error, so their findings are warnings and the job passes.
 #
@@ -259,8 +259,9 @@ jobs:
 
       # A grade both tokens' budgets refused (risk_tier.py's `risk-evidence.rate-limited {json}` marker, tier=ungraded)
       # is graded again once after the sooner of the two resets the markers name, when that is at most
-      # RATE_LIMIT_WAIT_S away, on the token that resets first. It stays red (exit 1, no verdict) when the reset is
-      # further off or the regrade is refused again: an ungraded pull request never passes as graded. Before this the
+      # RATE_LIMIT_WAIT_S away, on the token that resets first. The step fails (exit 1, no verdict, a warning only:
+      # the job passes) when the reset is further off or the regrade is refused again: an ungraded pull request
+      # is never labeled as graded. Before this the
       # red went to a rerun that, inside the same hour, was refused the same way: cmux#61052 run 45967298587 was red
       # on two attempts, the App's budget back at 08:51:11Z and GITHUB_TOKEN's at 08:54:41Z, 5.7 and 9.2 min after
       # the 08:45:29Z refusals (tests/test_ci_risk_tier_rate_limit_wait.py).
@@ -491,8 +492,8 @@ jobs:
             echo "::warning title=merge freeze status not posted::$state was not posted (risk evidence's verdict is unaffected; mergers read the freezes again): $(printf '%s' "$err" | head -n 1 | cut -c1-200)"
           fi
 
-      # Only an unowned takeback keeps this check red (any tier): a squash from a stale base that quietly
-      # reverts a change merged in the last week breaks the base. Nothing else does. A BLOCK, or a
+      # Only an unowned takeback warns here (any tier), and the check stays green: a squash from a stale base
+      # that quietly reverts a change merged in the last week breaks the base. Nothing else warns. A BLOCK, or a
       # sign-off read GitHub refused, on a high head only warns: land-judge refuses a BLOCK at the head
       # itself, and a self or helper review clears it (Leo, 2026-11-21: "its just a nice to have").
       # This step used to be "Hold high until a person looked" and failed on every held verdict with
