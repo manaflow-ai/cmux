@@ -158,7 +158,10 @@ fn chief_item(section: &str) -> Value {
 fn chief_is_none_for_no_op_array_or_no_chief() {
     assert_eq!(chief(&json!({"op": "item.add"})), None);
     assert_eq!(chief(&json!([1, 2])), None);
-    assert_eq!(chief(&json!([{"op": "item.add", "item": {"id": "itm_other", "section": "s"}}])), None);
+    assert_eq!(
+        chief(&json!([{"op": "item.add", "item": {"id": "itm_other", "section": "s"}}])),
+        None
+    );
     assert_eq!(chief(&json!([])), None);
 }
 
@@ -187,7 +190,8 @@ fn chief_takes_the_ops_to_section_and_parent_over_its_own() {
     assert_eq!(add.item["section"], json!("b"));
     assert_eq!(add.item["parent"], json!("grp_1"));
     // A `to` that is not a string leaves the record's own field.
-    let add = chief(&json!([{"op": "item.add", "item": chief_item("a"), "to": {"section": 3}}])).unwrap();
+    let add =
+        chief(&json!([{"op": "item.add", "item": chief_item("a"), "to": {"section": 3}}])).unwrap();
     assert_eq!(add.item["section"], json!("a"));
 }
 
@@ -216,7 +220,10 @@ fn chief_keeps_only_its_own_sections_in_order() {
         {"op": "item.add", "item": chief_item("a")},
     ]))
     .unwrap();
-    assert_eq!(add.sections, vec![json!({"id": "a", "title": "one"}), json!({"id": "a", "title": "two"})]);
+    assert_eq!(
+        add.sections,
+        vec![json!({"id": "a", "title": "one"}), json!({"id": "a", "title": "two"})]
+    );
 }
 
 #[test]
@@ -259,8 +266,10 @@ fn chief_ancestor_cycle_ends() {
 
 #[test]
 fn chief_request_answers_through_respond() {
-    let request: Request =
-        serde_json::from_value(json!({"op": "chief", "ops": [{"op": "item.add", "item": chief_item("a")}]})).unwrap();
+    let request: Request = serde_json::from_value(
+        json!({"op": "chief", "ops": [{"op": "item.add", "item": chief_item("a")}]}),
+    )
+    .unwrap();
     let reply = respond(request);
     assert_eq!(reply["chief"]["item"], chief_item("a"));
     let request: Request = serde_json::from_value(json!({"op": "chief", "ops": []})).unwrap();
