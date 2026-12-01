@@ -14,12 +14,12 @@ use std::time::Instant;
 
 const READS: usize = 2_000;
 
+// An integration test: no test-only Default reaches these types, so it spells a real record out
+// (skipped by rustfmt so each literal's opt-out stays on its first line).
+#[rustfmt::skip]
 fn data(rows: usize) -> LaunchRecordData {
-    // An integration test: no test-only Default reaches these types, so it spells a real record out.
-    LaunchRecordData {
-        // struct-literal-ok: integration test, see above
-        windows: vec![WindowRecord {
-            // struct-literal-ok: integration test
+    LaunchRecordData { // struct-literal-ok: integration test
+        windows: vec![WindowRecord { // struct-literal-ok: integration test
             id: "front".into(),
             frame: Frame { x: 0., y: 0., width: 1280., height: 800. },
             display_id: 1,
@@ -37,8 +37,7 @@ fn data(rows: usize) -> LaunchRecordData {
             visible_tab_ids: vec!["chat".into()],
         }],
         sidebar_rows: (0..rows)
-            .map(|i| SidebarRow {
-                // struct-literal-ok: integration test
+            .map(|i| SidebarRow { // struct-literal-ok: integration test
                 id: format!("018f6e21-7b70-7e70-8000-{i:012}"),
                 title: format!("A workspace title of a typical length {i}"),
                 icon_key: "folder".into(),
