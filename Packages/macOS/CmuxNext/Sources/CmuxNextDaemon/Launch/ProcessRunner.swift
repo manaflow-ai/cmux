@@ -11,10 +11,10 @@ public struct ProcessResult: Sendable {
 
 /// Runs a child process off the main actor (`@concurrent`: a main-actor caller's
 /// launch, stdin and waits never run on the main thread) with a deadline on an injected
-/// clock. Output goes to unlinked temp files rather than pipes: a chatty
-/// child cannot fill a pipe and deadlock, and a grandchild that keeps the
-/// descriptor (an agent started from a shell rc file) cannot hold an EOF wait
-/// open forever.
+/// clock. Output goes through pipes drained on their own threads (``PipeOutput``): a chatty child cannot fill a
+/// pipe and deadlock, a grandchild that keeps the descriptor (an agent started from a shell rc file) cannot hold
+/// the wait open past ``PipeOutput/exitGrace`` after the child's exit, and no temp file (a new path fseventsd
+/// records) is made per child.
 ///
 /// `progressIdle`: the child also fails when both its stdout and its stderr stay silent that
 /// long. A child that reports progress on either stream (`server ensure --restore-progress`
@@ -48,8 +48,12 @@ public struct ProcessRunner {
         // A caller cancelled before the child starts gets no child (its `onCancel` runs at once,
         // before anything launched).
         try Task.checkCancellation()
-        let stdoutFile = try TempOutput()
-        let stderrFile = try TempOutput()
+        // Each stdout or stderr read is a progress event for `progressIdle`.
+        let progress = progressIdle.map { _ in ProgressCount(onWrite: progressed) }
+        let stdoutPipe = try PipeOutput(tailBytes: outputTailBytes, label: "cmux.process.stdout", onLine: stdoutLine,
+                                        onWrite: progress.map { counter in { counter.note() } })
+        let stderrPipe = try PipeOutput(tailBytes: outputTailBytes, label: "cmux.process.stderr", onLine: stderrLine,
+                                        onWrite: progress.map { counter in { counter.note() } })
         let process = Process()
         process.executableURL = executable
         process.arguments = arguments
@@ -73,19 +77,11 @@ public struct ProcessRunner {
         // No child (a cancel first, a failed launch): the queued close still ends the write end.
         defer { feed?.close() }
         defer { try? input?.fileHandleForReading.close() }
-        process.standardOutput = stdoutFile.handle
-        process.standardError = stderrFile.handle
-        // Each stdout or stderr write is a progress event (a vnode event on the temp
-        // file; the child's writes land on the same file).
-        let progress = progressIdle.map { _ in
-            StdoutProgress(watching: [stdoutFile.handle.fileDescriptor, stderrFile.handle.fileDescriptor], onWrite: progressed)
-        }
-        defer { progress?.cancel() }
-        // Stops at the child's exit (`finish`, below) or when this throws (`cancel`).
-        let lines = stderrLine.map { StderrLines(watching: stderrFile.handle.fileDescriptor, onLine: $0) }
-        defer { lines?.cancel() }
-        let outLines = stdoutLine.map { StderrLines(watching: stdoutFile.handle.fileDescriptor, onLine: $0) }
-        defer { outLines?.cancel() }
+        process.standardOutput = stdoutPipe.writer
+        process.standardError = stderrPipe.writer
+        // No child (a cancel first, a failed launch): nothing drains, so the pipes close here.
+        var started = false
+        defer { if !started { stdoutPipe.abandon(); stderrPipe.abandon() } }
 
         let box = ProcessBox(process)
         // A cancelled caller kills the child, so the waiter below ends now
@@ -95,6 +91,8 @@ public struct ProcessRunner {
                 group.addTask {
                     await withCheckedContinuation { (continuation: CheckedContinuation<Int32?, Never>) in
                         box.process.terminationHandler = { process in
+                            stdoutPipe.exited()
+                            stderrPipe.exited()
                             continuation.resume(returning: process.terminationStatus)
                         }
                         do {
@@ -104,6 +102,8 @@ public struct ProcessRunner {
                                 continuation.resume(returning: nil)
                                 return
                             }
+                            stdoutPipe.launched()
+                            stderrPipe.launched()
                             if let feed, let stdin {
                                 // The child holds its own read end now: drop ours, so a child that
                                 // ends without reading fails the feed's write (EPIPE) instead of
@@ -143,9 +143,8 @@ public struct ProcessRunner {
         } onCancel: {
             box.cancel()
         }
-        lines?.finish()
-        outLines?.finish()
-        return ProcessResult(status: status, stdout: stdoutFile.contents(tailBytes: outputTailBytes), stderr: stderrFile.contents(tailBytes: outputTailBytes))
+        started = true
+        return ProcessResult(status: status, stdout: await stdoutPipe.contents(), stderr: await stderrPipe.contents())
     }
 
     /// The production watchdog, shared with deterministic clock/progress regressions. Returning
@@ -217,31 +216,17 @@ final class ProcessBox: @unchecked Sendable {
     }
 }
 
-/// Counts writes to a child's stdout and stderr files (`ProcessRunner.run(progressIdle:)`).
-/// The watch has its own duplicate of the descriptor, closed by the cancel
-/// handler, so the caller may close its file at any time.
-final class StdoutProgress: Sendable {
+/// Counts reads of a child's stdout and stderr (`ProcessRunner.run(progressIdle:)`): each is a progress event.
+final class ProgressCount: Sendable {
     private let writes = Mutex<Int>(0)
-    private let sources = Mutex<[any DispatchSourceFileSystemObject]>([])
-    private let queue = DispatchQueue(label: "com.cmuxterm.next.process-progress")
+    private let onWrite: (@Sendable () -> Void)?
 
-    init(watching fds: [Int32], onWrite: (@Sendable () -> Void)? = nil) {
-        for fd in fds {
-            let watched = fcntl(fd, F_DUPFD_CLOEXEC, 0)
-            guard watched >= 0 else { continue }
-            let watch = DispatchSource.makeFileSystemObjectSource(fileDescriptor: watched, eventMask: [.write, .extend],
-                                                                  queue: queue)
-            watch.setEventHandler { [weak self] in
-                self?.writes.withLock { $0 += 1 }
-                onWrite?()
-            }
-            watch.setCancelHandler { close(watched) }
-            watch.activate()
-            sources.withLock { $0.append(watch) }
-        }
+    init(onWrite: (@Sendable () -> Void)? = nil) { self.onWrite = onWrite }
+
+    func note() {
+        writes.withLock { $0 += 1 }
+        onWrite?()
     }
 
     var count: Int { writes.withLock { $0 } }
-
-    func cancel() { sources.withLock { $0.forEach { $0.cancel() } } }
 }
