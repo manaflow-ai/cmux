@@ -69,6 +69,23 @@ pub fn owned_by(s: &SessionSummary, home: &std::path::Path) -> bool {
 /// daemon shutdown` did for a Chief's own daemon. The daemon keeps
 /// running. Returns the names it stopped.
 pub fn end_own_sessions(home: &std::path::Path) -> Result<Vec<String>, String> {
+    if let Some(port) = engine(END_SESSIONS_LIMIT)? {
+        let mut ended = Vec::new();
+        let mut failed = Vec::new();
+        for s in port.sessions()? {
+            if owned_by(&s, home) && s.status != cmux_chief::acp::SessionStatus::Closed {
+                match port.stop(&s.session_id) {
+                    Ok(()) => ended.push(s.name),
+                    Err(e) => failed.push(format!("{}: {e}", s.name)),
+                }
+            }
+        }
+        return if failed.is_empty() {
+            Ok(ended)
+        } else {
+            Err(format!("stopping {}", failed.join("; ")))
+        };
+    }
     let client = connect_bounded()?;
     // All kills at once, bounded together: a host stops within the
     // supervisor's grace (5 s before SIGKILL), whatever one session does.
@@ -123,10 +140,15 @@ pub fn other_users(
             users.push(format!("host {}", chief.display()));
         }
     }
-    let client = connect_bounded()?;
-    let listed = sessions_bounded(&client);
-    client.close();
-    let listed = listed?;
+    let listed = match engine(END_SESSIONS_LIMIT)? {
+        Some(port) => port.sessions()?,
+        None => {
+            let client = connect_bounded()?;
+            let listed = sessions_bounded(&client);
+            client.close();
+            listed?
+        }
+    };
     let me = crate::paths::home_id(home);
     let my_parent = parent_tag(home);
     for s in listed {
@@ -148,6 +170,87 @@ pub fn other_users(
         }
     }
     Ok(users)
+}
+
+/// The engine port when this Chief drives the cmux engine
+/// (`engine_port::discovery`), connected for one short command; None: acpmux.
+fn engine(wait: Duration) -> Result<Option<std::sync::Arc<crate::engine_port::EnginePort>>, String> {
+    if !crate::engine_port::discovery::Source::wanted() {
+        return Ok(None);
+    }
+    let source = crate::engine_port::Source::from_env()
+        .ok_or_else(|| "the cmux engine is not running (no endpoint file)".to_owned())?;
+    crate::engine_port::EnginePort::connect_for_cli(source, wait).map(Some)
+}
+
+/// `agents list | prompt | allow | deny` on the engine.
+fn run_engine(
+    port: &crate::engine_port::EnginePort,
+    verb: &str,
+    args: &[String],
+) -> Result<String, String> {
+    let child = |name: &str| -> Result<SessionSummary, String> {
+        mine(port.sessions()?)
+            .into_iter()
+            .find(|s| s.name == name || s.session_id == name)
+            .ok_or_else(|| format!("no agent {name} started by the Chief (see `chief agents list`)"))
+    };
+    match verb {
+        "list" => {
+            let rows: Vec<String> = mine(port.sessions()?)
+                .into_iter()
+                .map(|s| {
+                    let pending = if s.pending_permissions > 0 {
+                        format!("\t{} pending permission(s)", s.pending_permissions)
+                    } else {
+                        String::new()
+                    };
+                    format!("{}\t{:?}\t{}\t{}{pending}", s.name, s.status, s.harness, s.cwd)
+                })
+                .collect();
+            Ok(if rows.is_empty() {
+                "(no agents)".into()
+            } else {
+                rows.join("\n")
+            })
+        }
+        "prompt" => {
+            let name = args.first().ok_or(USAGE)?;
+            let text = args[1..].join(" ");
+            if text.trim().is_empty() {
+                return Err(USAGE.into());
+            }
+            let target = child(name)?;
+            let prompt_id = format!("chief-cli-{}", std::process::id());
+            port.tell(&target.session_id, &text, &prompt_id)?;
+            Ok(format!("sent to {name}; its report comes back as a message"))
+        }
+        "allow" | "deny" => {
+            let name = args.first().ok_or(USAGE)?;
+            let target = child(name)?;
+            let (permission, request) = port
+                .pending(&target.session_id)?
+                .into_iter()
+                .next()
+                .ok_or_else(|| format!("{name} has no pending permission"))?;
+            cli_may_answer(&target, &json!({"request": request}))?;
+            let option = if verb == "allow" {
+                args.get(1)
+                    .cloned()
+                    .or_else(|| crate::approval::option_for(&request, crate::approval::Answer::Allow))
+            } else {
+                crate::approval::option_for(&request, crate::approval::Answer::Deny)
+            };
+            use crate::acpmux::AgentPort as _;
+            port.respond_permission(&target.session_id, &permission, option.as_deref())?;
+            Ok(format!(
+                "{}: {}",
+                if verb == "allow" { "allowed" } else { "denied" },
+                option.unwrap_or_else(|| "(cancelled)".into())
+            ))
+        }
+        _ => Err(USAGE.into()),
+    }
 }
 
 /// How long a stop waits for each acpmux answer ([`connect_bounded`]).
@@ -353,6 +456,12 @@ pub fn run(flags: &Flags) -> Result<String, String> {
     let words = &flags.words[1..];
     let verb = words.first().map(String::as_str).unwrap_or("");
     let args = &words[words.len().min(1)..];
+    if verb == "spawn" {
+        return Err(SPAWN_RETIRED.into());
+    }
+    if let Some(port) = engine(Duration::from_secs(10))? {
+        return run_engine(&port, verb, args);
+    }
     match verb {
         "spawn" => Err(SPAWN_RETIRED.into()),
         "list" => {
