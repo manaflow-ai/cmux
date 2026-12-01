@@ -92,8 +92,7 @@ pub(crate) fn checker_jpeg(n: u32) -> Vec<u8> {
     let mut dqt = vec![0u8];
     dqt.extend([1u8; 64]);
     segment(&mut out, 0xdb, &dqt);
-    let (h, w) =
-        (u16::try_from(n).unwrap().to_be_bytes(), u16::try_from(n).unwrap().to_be_bytes());
+    let (h, w) = (u16::try_from(n).unwrap().to_be_bytes(), u16::try_from(n).unwrap().to_be_bytes());
     segment(&mut out, 0xc0, &[8, h[0], h[1], w[0], w[1], 1, 1, 0x11, 0]);
     let mut dht = vec![0x00, 0, 1, 5, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0];
     dht.extend(0..=11u8);
@@ -175,8 +174,7 @@ fn a_pasted_checkerboard_arrives_at_the_agent_as_half_its_light() {
     assert_eq!(out[1]["name"], "Screenshot.png");
     let (w, h, px) = block_pixels(&out[1]);
     assert_eq!((w, h), (1568, 1568));
-    let off: Vec<u8> =
-        px.iter().copied().filter(|v| !(187..=188).contains(v)).take(4).collect();
+    let off: Vec<u8> = px.iter().copied().filter(|v| !(187..=188).contains(v)).take(4).collect();
     assert!(off.is_empty(), "not half the light: {off:?}");
 }
 
@@ -224,8 +222,7 @@ fn composer_fit_after() {
     let mean = px.iter().map(|v| f64::from(*v)).sum::<f64>() / px.len() as f64;
     println!("checkerboard 3136 -> {w}x{h}: mean {mean:.1}");
     std::fs::write(out.join("checker-after-acpmux.png"), &board).unwrap();
-    let shot =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../docs/assets/screenshot.png");
+    let shot = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../docs/assets/screenshot.png");
     match std::fs::read(&shot).ok().and_then(|bytes| fitted(&bytes, limits)) {
         Some((bytes, w, h)) => {
             println!("screenshot -> {w}x{h}");
