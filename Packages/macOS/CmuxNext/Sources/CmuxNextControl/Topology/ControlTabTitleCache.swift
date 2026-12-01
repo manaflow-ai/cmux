@@ -30,11 +30,17 @@ public final class ControlTabTitleCache {
     private var nextGeneration: UInt64 = 0
     /// Generations whose tracking fired; written inside the mutation.
     private nonisolated let stale = Mutex<Set<UInt64>>([])
-    private let onStale: @MainActor () -> Void
+    private let hop: ControlStaleHop
 
-    /// `onStale` runs after a kept workspace's titles went stale (the publisher's tracking does not re-read them).
-    public init(onStale: @escaping @MainActor () -> Void) {
-        self.onStale = onStale
+    /// `onStale` runs after a kept workspace's titles went stale (the publisher's tracking does not re-read them),
+    /// once for every workspace that went stale before it runs.
+    public convenience init(onStale: @escaping @MainActor @Sendable () -> Void) {
+        self.init(hop: ControlStaleHop(onStale))
+    }
+
+    /// Shares `hop` with the cache that owns these titles: one hop for its entries' marks and these.
+    init(hop: ControlStaleHop) {
+        self.hop = hop
     }
 
     /// The titles of every workspace of `workspaces`, by tab id, as one walk in order would make
@@ -73,8 +79,7 @@ public final class ControlTabTitleCache {
         let titles = withObservationTracking { build(model) } onChange: { [weak self] in
             guard let self else { return }
             self.stale.withLock { _ = $0.insert(generation) }
-            // task-owner: none needed; a one-shot hop that holds the cache weakly and ends after one publish.
-            Task { @MainActor [weak self] in self?.onStale() }
+            self.hop.fire()
         }
         return Entry(model: model, titles: titles, generation: generation)
     }

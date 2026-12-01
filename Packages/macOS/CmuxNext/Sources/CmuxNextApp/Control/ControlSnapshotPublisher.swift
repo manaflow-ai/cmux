@@ -195,14 +195,21 @@ final class ControlSnapshotPublisher {
         // Remote sessions' workspaces, qualified by session (data-model.md 1.3).
         topology.sessions = ControlSessions.sessions(machines: machines)
         var slots: Set<String> = [ControlWorkspaceInfoCache.homeSlot]
+        var remote: [[ControlWorkspaceInfo]] = []
         for daemon in machines.remoteDaemons where daemon.store.isLoaded {
             let (session, machine) = (ControlSessions.key(daemon), daemon.machineID)
             if sequences { topology.sessionSequences[session] = daemon.store.appliedSequence }
             let slot = slots.insert("\(session)|\(machine)").memberAfterInsert
-            topology.workspaces += ControlTopology.workspaces(of: daemon.store, cache: cache, slot: slot, scope: scope,
-                                                              selectedTab: selectedTab, pages: pages) { info in
+            remote.append(ControlTopology.workspaces(of: daemon.store, cache: cache, slot: slot, scope: scope,
+                                                     selectedTab: selectedTab, pages: pages) { info in
                 (info.sessionID, info.machine) = (session, machine)
-            }
+            })
+        }
+        // The home list is the cache's own buffer: copy it once at its final size, then append without regrowing
+        // (the first append copied it, the hot frame of hang-watch d5096048ea, and later ones reallocated it).
+        if !remote.isEmpty {
+            topology.workspaces.reserveCapacity(remote.reduce(topology.workspaces.count) { $0 + $1.count })
+            for list in remote { topology.workspaces += list }
         }
         cache?.retainLists(slots)
         // With the local daemon down, the remote sessions' workspaces are the
