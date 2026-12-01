@@ -503,8 +503,6 @@ EXCLUSIVE_EXEMPT: dict[tuple[str, str], str] = {
         "publishes from the one-job Linux VM (cmux-gcp-nightly-jit-x64) only; no route reaches an owned Mac",
     ("nightly.yml", "keep-published-dsyms"):
         "keeps dSYMs from the one-job Linux VM (cmux-gcp-nightly-jit-x64) only; no route reaches an owned Mac",
-    ("nightly.yml", "republish-nightly-deltas"):
-        "republishes deltas from the one-job Linux VM (cmux-gcp-nightly-jit-x64) only; no route reaches an owned Mac",
     ("stable-next.yml", "sign"):
         "rule 7b (keychain guard GATED_SECRET_JOBS): it reads its signing secrets only when SIGN is developer-id, "
         "and that condition picks a literal Blacksmith label; its owned route runs the ad-hoc dry run with no key",
