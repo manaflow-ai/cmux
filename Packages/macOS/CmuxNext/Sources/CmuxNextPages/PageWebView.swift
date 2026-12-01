@@ -22,8 +22,7 @@ public protocol PageSurface: AnyObject {
 /// engine-neutral bridge (``PageHostBridge`` + ``PageRouter``).
 ///
 /// Absorbs the Settings lead's `SettingsWebPageView` (branch feat-cmux-next-settings-react):
-/// transparency, the scheme-handler origin, the main-frame and origin check, the debug state and
-/// snapshot.
+/// transparency, the scheme-handler origin, the main-frame and origin check, the debug state and snapshot.
 @MainActor
 public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     public internal(set) var descriptor: PageDescriptor
@@ -180,6 +179,9 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     /// can keep a picture of the last frame on screen until the new document paints (Leo 2026-11-22: a reload
     /// of every chat "compLETELY blanked out this agent chat").
     public var onDocumentWillChange: (@MainActor (PageDocumentChange) -> Void)?
+    /// Who asked for the reload about to start (``PageReloadCause``), for the host's ring line at its
+    /// ``onDocumentWillChange`` `.reload`; the host takes it (``takeReloadCause()``).
+    public internal(set) var reloadCause: PageReloadCause?
     /// Why the last crash reported to ``onCrash`` ended the page's process (WebKit's reason and
     /// pid); nil before any crash.
     public internal(set) var lastTermination: PageTermination?
@@ -195,6 +197,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     public var holdsUnsavedEdits: () -> Bool = { false }
     /// The daemon tab the page shows (the agent chat's), nil for a page in no tab.
     public var healthTabKey: @MainActor () -> String? = { nil }
+    public var onLaunchStep: (@MainActor (String) -> Void)? // `chat_page.<step>` launch marks (AgentPanePageHost; chatLaunchMark)
     /// The page's own last word on unsaved edits (its heartbeat's `edits`: an editor that marked
     /// itself `[data-cmux-unsaved-edits]`, the Cloud page's file editor), kept until the next beat.
     public internal(set) var reportsUnsavedEdits = false

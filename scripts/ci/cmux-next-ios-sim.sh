@@ -750,6 +750,24 @@ rm -rf "$out" "$work"
 mkdir -p "$out/screens" "$out/bench" "$work"
 summary="$out/SUMMARY.md"
 note() { printf '%s\n' "$*" | tee -a "$summary"; }
+# ui_build_for_testing ARG...: the UI tests' build-for-testing in $dd_root/dd-ui, its output in $work/ui-build.log.
+# A kept dd-ui whose precompiled modules went stale (a header changed under them: "has been modified since the
+# module file ... was built", exit 65) is cleared and built ONE more time, as the Demo build in $dd is. All three
+# UI build sites use it (mode ui-build, test ui='s one build, the build beside the Demo build, and the duress=,
+# cold-suite and profile builds): only one had a retry, and #63553's verify at 0ddb715 failed sim 1 on the build
+# beside the Demo build (no test ran). scripts/ci/tests/ios-sim-ui-build-stale-pcm.test.sh fails on
+# a build-for-testing outside it.
+ui_build_for_testing() {
+  local s=0
+  xcodebuild build-for-testing "$@" >"$work/ui-build.log" 2>&1 || s=$?
+  if [[ $s -ne 0 ]] && "$root/scripts/cmux-next/stale-pcm-retry-needed.sh" "$work/ui-build.log"; then
+    note "- stale precompiled modules in $dd_root/dd-ui: cleared, built again"
+    bash "$root/scripts/cmux-next/clear-stale-scheme-build-state.sh" "$dd_root/dd-ui"
+    s=0
+    xcodebuild build-for-testing "$@" >"$work/ui-build.log" 2>&1 || s=$?
+  fi
+  return "$s"
+}
 # compile_open / compile_close: the step log's compile group (cmux-ci's STEP_COMPILE_GROUP, `::group::xcodebuild`
 # with a build action). cmux-ci run leaves the time inside one out of --timeout (up to CMUX_CI_STEP_COMPILE_BUDGET,
 # default 5400 s), so a cold FFI and app build no longer eats the run's own bound. Without a group the whole
@@ -1162,10 +1180,8 @@ if [[ "$mode" == ui-build ]]; then
   ffi_s=$((SECONDS - t0))
   ios_sim_dd_guard "$dd_root/dd-ui"
   ui_t0=$SECONDS
-  set +e
-  xcodebuild build-for-testing "${ui_build_args[@]}" >"$work/ui-build.log" 2>&1
-  status=$?
-  set -e
+  status=0
+  ui_build_for_testing "${ui_build_args[@]}" || status=$?
   cp "$work/ui-build.log" "$out/ui-build.log" 2>/dev/null || true
   [[ $status -eq 0 ]] || { tail -40 "$work/ui-build.log"; note "- UI test build: exit $status"; exit 1; }
   ios_sim_built
@@ -1323,21 +1339,13 @@ if [[ "$mode" == test && ${#ui_suites[@]} -gt 0 && ${#ui_cold[@]} -eq 0 && ${#du
   ios_sim_dd_guard "$dd_root/dd-ui"
   if [[ $ui_one_build -eq 0 ]]; then
     ui_prebuild_t0=$SECONDS
-    xcodebuild build-for-testing "${ui_prebuild_args[@]}" >"$work/ui-build.log" 2>&1 &
+    ui_build_for_testing "${ui_prebuild_args[@]}" &
     ui_prebuild_pid=$!
   fi
 fi
 if [[ $ui_one_build -eq 1 ]]; then
-  set +e
-  xcodebuild build-for-testing "${ui_prebuild_args[@]}" >"$work/ui-build.log" 2>&1
-  status=$?
-  if [[ $status -ne 0 ]] && "$root/scripts/cmux-next/stale-pcm-retry-needed.sh" "$work/ui-build.log"; then
-    note "- stale precompiled modules in $dd_root/dd-ui: cleared, built again"
-    bash "$root/scripts/cmux-next/clear-stale-scheme-build-state.sh" "$dd_root/dd-ui"
-    xcodebuild build-for-testing "${ui_prebuild_args[@]}" >"$work/ui-build.log" 2>&1
-    status=$?
-  fi
-  set -e
+  status=0
+  ui_build_for_testing "${ui_prebuild_args[@]}" || status=$?
   grep -E "error:|BUILD (SUCCEEDED|FAILED)" "$work/ui-build.log" | sort -u | head -40 || true
   [[ $status -eq 0 ]] || {
     cp "$work/ui-build.log" "$out/ui-build.log" 2>/dev/null || true
@@ -1363,7 +1371,8 @@ fi
 set -e
 grep -E "error:|BUILD (SUCCEEDED|FAILED)" "$work/build.log" | sort -u | head -40 || true
 [[ $status -eq 0 ]] || {
-  [[ -z "$ui_prebuild_pid" ]] || kill "$ui_prebuild_pid" 2>/dev/null || true
+  # The UI build runs in a subshell (ui_build_for_testing &): stop its xcodebuild, then the subshell.
+  [[ -z "$ui_prebuild_pid" ]] || { pkill -P "$ui_prebuild_pid" 2>/dev/null; kill "$ui_prebuild_pid" 2>/dev/null; } || true
   tail -40 "$work/build.log"; exit 1; }
 ios_sim_built
 app="$dd/Build/Products/$configuration-iphonesimulator/CmuxMobileApp.app"
@@ -1677,13 +1686,24 @@ if [[ ( "$mode" == test || "$mode" == all ) && $run_kit -eq 1 ]]; then
   # Swift Testing starts every test at once in one runner; on a shared Mac the wall-clock tests (time limits,
   # deadlines) then starve and fail a different set each run. The width is the cores, as package-test-lane.sh caps
   # it; TEST_RUNNER_ carries it to the simulator's test process. Guard: tests/test_ci_kit_test_width.py.
+  # A stale precompiled module in the kept dd-test is cleared and the tests run ONE more time, as dd and dd-ui are
+  # built again: the FFI header this step rebuilt changed under dd-test's modules ("CmuxMobileLinkFFIFFI.h has been
+  # modified since the module file ... (size changed from expected 307661 to 307670)", steps 5c6e1116 and 7e3195c5
+  # on aws-m4pro-7, 2026-11-30) and the suite died at compile time with no test run. Any other failure is the
+  # verdict. xcodebuild refuses a result bundle path that exists. Guard: tests/test_ios_sim_warm_dd.py.
   kit_env+=("TEST_RUNNER_SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=${SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH:-$(sysctl -n hw.physicalcpu 2>/dev/null || echo 4)}")
-  set +e
-  (cd cmux-next-ios/CmuxMobileKit && env ${kit_env[@]+"${kit_env[@]}"} xcodebuild test -scheme CmuxMobileKit-Package \
-    -destination "id=$test_udid,arch=arm64" -enableCodeCoverage NO -derivedDataPath "$dd_root/dd-test" \
-    -resultBundlePath "$work/kit.xcresult" CODE_SIGNING_ALLOWED=NO -quiet ${kit_only[@]+"${kit_only[@]}"}) >"$work/test.log" 2>&1
-  test_status=$?
-  set -e
+  for kit_try in 1 2; do
+    test_status=0
+    (cd cmux-next-ios/CmuxMobileKit && env ${kit_env[@]+"${kit_env[@]}"} xcodebuild test -scheme CmuxMobileKit-Package \
+      -destination "id=$test_udid,arch=arm64" -enableCodeCoverage NO -derivedDataPath "$dd_root/dd-test" \
+      -resultBundlePath "$work/kit.xcresult" CODE_SIGNING_ALLOWED=NO -quiet ${kit_only[@]+"${kit_only[@]}"}) >"$work/test.log" 2>&1 || test_status=$?
+    if [[ $test_status -eq 0 || $kit_try -eq 2 ]] || ! "$root/scripts/cmux-next/stale-pcm-retry-needed.sh" "$work/test.log"; then
+      break
+    fi
+    note "- stale precompiled modules in $dd_root/dd-test: cleared, tested again"
+    bash "$root/scripts/cmux-next/clear-stale-scheme-build-state.sh" "$dd_root/dd-test"
+    rm -rf "$work/kit.xcresult"
+  done
   xcrun simctl shutdown "$test_udid" >/dev/null 2>&1 || true
   xcrun simctl delete "$test_udid" >/dev/null 2>&1 || true
   test_udid=""
@@ -1952,8 +1972,8 @@ ui_duress_runs() {
   local spec slug dir status bundle t1
   t1=$SECONDS
   compile_open "UI suites, build-for-testing"
-  xcodebuild build-for-testing "${ui_xcodebuild[@]}" >"$work/ui-build.log" 2>&1
-  ui_status=$?
+  ui_status=0
+  ui_build_for_testing "${ui_xcodebuild[@]}" || ui_status=$?
   compile_close
   note "- UI test build (build-for-testing, for duress= runs): exit $ui_status, $((SECONDS - t1)) s"
   if [[ $ui_status -ne 0 ]]; then
@@ -2046,8 +2066,8 @@ if [[ $((${#ui_suites[@]} + ${#ui_cold[@]})) -gt 0 ]]; then
     ui_t0=$SECONDS
     set +e
     compile_open "UI suites, build-for-testing"
-    xcodebuild build-for-testing "${ui_xcodebuild[@]}" >"$work/ui-build.log" 2>&1
-    ui_status=$?
+    ui_status=0
+    ui_build_for_testing "${ui_xcodebuild[@]}" || ui_status=$?
     compile_close
     set -e
     note "- UI test build (build-for-testing, for the cold suites): exit $ui_status, $((SECONDS - ui_t0)) s"
@@ -2063,8 +2083,8 @@ if [[ $((${#ui_suites[@]} + ${#ui_cold[@]})) -gt 0 ]]; then
     ui_t0=$SECONDS
     set +e
     compile_open "UI suites, build-for-testing"
-    xcodebuild build-for-testing "${ui_xcodebuild[@]}" >"$work/ui-build.log" 2>&1
-    ui_status=$?
+    ui_status=0
+    ui_build_for_testing "${ui_xcodebuild[@]}" || ui_status=$?
     compile_close
     set -e
     note "- UI test build (build-for-testing, before the profile): exit $ui_status, $((SECONDS - ui_t0)) s"

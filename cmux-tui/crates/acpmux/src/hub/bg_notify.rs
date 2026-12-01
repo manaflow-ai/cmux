@@ -857,7 +857,7 @@ fn unlocked(file: &std::fs::File) -> bool {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 mod tests {
     use super::*;
     use crate::hub::inbox::Item;
@@ -1301,7 +1301,7 @@ mod tests {
 /// tasks running, the watcher thread's context switches over 10 idle seconds, then the delay
 /// from each task's end (its lock let go) to its end firing. Touches only `watcher().watch`, so
 /// the same bench runs on a tree without the close watch.
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, acpmux_tests_hub, target_os = "linux"))]
 mod idle_bench {
     use super::*;
     use std::time::{Duration, Instant};
