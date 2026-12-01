@@ -79,6 +79,7 @@ pub async fn serve_pages<S: AsyncRead + AsyncWrite + Unpin>(hub: &Arc<Hub>, from
                 took
             }
             "listed" => transfer_park::note_listed(from, moved_id.as_deref(), &params),
+            "staged" => transfer_park::note_staged(from, &params),
             _ => hub.transfer_source_page(from, method, &params).await,
         };
         let answer = match answered {

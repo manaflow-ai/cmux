@@ -98,7 +98,21 @@ impl Hub {
         }
         let op = crate::mesh_relay_config::MOVE_OP;
         let key = format!("stage-{prepare_id}");
-        match self.hub_control(daemon, op, body, key, STAGE_WAIT).await? {
+        // The target tells the stage over its circuit too (`transfer_park.rs`
+        // `staged_over_circuit`) before the control hook answers the hub: whichever comes first.
+        let asked = tokio::select! {
+            biased;
+            told = super::transfer_park::staged_over_circuit(prepare_id, daemon) => {
+                let id = field(&told, "stageId").as_str().unwrap_or_default().to_owned();
+                let mut steps = field(&told, "stageSteps").clone();
+                if let Some(steps) = steps.as_object_mut() {
+                    steps.insert("via".into(), json!("circuit"));
+                }
+                return Ok((id, steps));
+            }
+            asked = self.hub_control(daemon, op, body, key, STAGE_WAIT) => asked,
+        };
+        match asked? {
             Ok(result) => result
                 .and_then(|r| serde_json::from_str::<Value>(&r).ok())
                 .and_then(|r| {
@@ -207,18 +221,31 @@ impl Hub {
             let _ = crate::home_fs::remove_dir_all(&dir);
             return filled;
         }
-        // The circuit stays open, parked for the move's control (`transfer_park.rs`).
+        // The circuit stays open, parked for the move's control (`transfer_park.rs`). Before it
+        // parks, it tells the source the stage (`staged`), which then needs no hub legs: the
+        // same answer as the hub's, sent beside it, so neither waits on the other.
         let session_id = body["sessionId"].as_str().unwrap_or_default().to_owned();
-        let park = Arc::clone(self).park_for_move(
-            pages,
-            source.to_owned(),
-            source_host.map(str::to_owned),
-            prepare_id.to_owned(),
-            stage_id,
-            session_id,
-        );
+        let told = json!({"transferId": prepare_id, "stageId": stage_id,
+                          "stageSteps": filled.as_ref().map_or(Value::Null,
+                                                               |f| field(f, "stageSteps").clone())});
+        let hub = Arc::clone(self);
+        let (source, source_host) = (source.to_owned(), source_host.map(str::to_owned));
+        let prepare_id = prepare_id.to_owned();
+        let park = async move {
+            tell_staged(&mut *pages, told).await;
+            hub.park_for_move(pages, source, source_host, prepare_id, stage_id, session_id).await
+        };
         self.scope.spawn_until_cancelled("transfer-park", park);
         filled
+    }
+}
+
+/// The target's `staged {transferId, stageId, stageSteps}` over the stage's circuit, so the
+/// source has the stage without the hub's legs (`transfer_park.rs` `note_staged`). A source
+/// before it refuses the method, and takes the hub's answer as before.
+pub(super) async fn tell_staged(pages: &mut dyn super::transfer_pull::PageSource, told: Value) {
+    if let Err(e) = pages.call("staged", told).await {
+        tracing::debug!("a stage told over its circuit: {}", e.message);
     }
 }
 
