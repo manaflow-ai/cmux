@@ -91,6 +91,10 @@ export type RoomUnderInput = {
   /// Rows' height from the newest prompt's top to their end (`roomUnderRows`' `tail`); read only
   /// while room is held or kept. Absent: kept room stays fixed.
   promptTail?: () => number;
+  /// The rows alone from the newest prompt's top to their end, without the gap under them: what
+  /// `tailHoldFor` measures. The gap is the stack's (composer gap in flow, rest band over a floating
+  /// stack), so its switch as the stack first measures is no row giving back. Absent: `promptTail`.
+  promptRows?: () => number;
   /// Room that puts the newest prompt this view sent at the view's top while following (Settings
   /// `agentPane.display.sendScrollsToTop`, off by default). Absent: none. Read only while following.
   sendTop?: () => number;
@@ -310,7 +314,9 @@ export function roomUnder(input: RoomUnderInput): RoomUnder {
   // Rows' give-back stays under the last row (`tailHoldFor`). Read only while a prompt is kept and
   // following, so a scrolled-up pass reads no tail.
   const tailNow =
-    following && !sessionSwitched && input.prompt !== undefined && input.promptTail ? input.promptTail() : undefined;
+    following && !sessionSwitched && input.prompt !== undefined
+      ? (input.promptRows ?? input.promptTail)?.()
+      : undefined;
   const tail = tailHoldFor(input, input.tailBase, tailNow);
   const followedRoom = input.dockRoom - lifted - holds + tail.hold;
   const rowsRoom = roomUnderRows(input.held, {
