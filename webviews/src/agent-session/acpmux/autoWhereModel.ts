@@ -8,6 +8,7 @@
 /// bring it back. No daemon that answers, no Cloud, or not signed in: the chat runs here and the line
 /// says why; never an error.
 
+import { startOnForkOrFallback } from "./forkFallback";
 import type { StringKey } from "./i18n";
 
 /// The daemon request (acpmux rpc.rs `MUX_PLACE_CHAT`).
@@ -60,6 +61,8 @@ export type AutoLanding = {
   code: string;
   /// The daemon's own sentence, for the line's hover.
   why?: string;
+  /// The fork of the parent the chat starts on (RFD 0168 2b): `cloud.startChat {machine}` names it.
+  machine?: string;
 };
 
 /// Reads a reply into a decision; anything else is none.
@@ -116,14 +119,33 @@ export async function decideAuto(
   request: ((method: string, params: Record<string, unknown>) => Promise<unknown>) | undefined,
   targets: AutoTarget[],
   fork?: AutoForkAsk,
+  forkCall?: ForkCall,
 ): Promise<AutoLanding> {
   if (!request) return landingOf(undefined);
   try {
     const params = { where: "auto", targets, ...(fork ? { parent: fork.parent, key: fork.key } : {}) };
-    return landingOf(parseAutoDecision(await request(PLACE_CHAT_METHOD, params)));
+    const reply = await request(PLACE_CHAT_METHOD, params);
+    if (!fork || !forkCall) return landingOf(parseAutoDecision(reply));
+    return await landingOnFork(reply, forkCall);
   } catch {
     return landingOf(undefined);
   }
+}
+
+/// The App's fork of `machine` (`cloud.forkPlace`, the person's own `cloud.machine.fork`): the copy's id,
+/// or none when refused.
+export type ForkCall = (machine: string, clientKey: string) => Promise<string | undefined>;
+
+/// A reply with `fork {at: "fork"}`: the chat starts on the App's copy of the parent (landing `machine`);
+/// a refused, failed or slow fork, or `fork {at: "warm"}`, lands where the daemon's fallback placement
+/// says (forkFallback.ts), its reason the fork's own words when it has them.
+export async function landingOnFork(reply: unknown, forkCall: ForkCall): Promise<AutoLanding> {
+  const decision = parseAutoDecision(reply);
+  const start = await startOnForkOrFallback(reply, forkCall);
+  if (start.on === "fork") return { went: "cloud", code: "fork", machine: start.machine };
+  const fallen = parseAutoDecision({ ...(reply as object), placement: start.placement }) ?? decision;
+  const landing = landingOf(fallen);
+  return start.why ? { ...landing, why: start.why } : landing;
 }
 
 /// The decided send's outcome: `refused` runs if it did not go (refused now, or its promise
