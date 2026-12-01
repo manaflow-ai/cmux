@@ -137,6 +137,7 @@ export function installHiddenRebuild(doc: Document = document, options: HiddenRe
   const look = () => {
     timer = undefined;
     const block = rebuildBlock(doc, grownFrames, minGapMs, now());
+    console.info(`cmux.hiddenRebuildDbg look block=${block} frames=${frames} vis=${doc.visibilityState}`);
     if (block === "shown") return;
     // "small" too: chat-100k-flat grown x5 hid 4 pages of ~200k records each and read neither a rebuild nor a hold.
     if (block && block !== held) {
@@ -147,11 +148,13 @@ export function installHiddenRebuild(doc: Document = document, options: HiddenRe
     const asked = epoch;
     askHost().then(
       (inSight) => {
+        console.info(`cmux.hiddenRebuildDbg sight=${inSight} asked=${asked} epoch=${epoch}`);
         if (asked !== epoch) return;
         if (inSight === true) return void (timer = timers.set(look, recheckMs));
         rebuild();
       },
-      () => {
+      (error) => {
+        console.info(`cmux.hiddenRebuildDbg sightError=${String(error)}`);
         if (asked === epoch) timer = timers.set(look, recheckMs);
       },
     );
@@ -171,6 +174,7 @@ export function installHiddenRebuild(doc: Document = document, options: HiddenRe
   const changed = () => {
     epoch++;
     clear();
+    console.info(`cmux.hiddenRebuildDbg changed drawn=${pageDrawn(doc)} frames=${frames}`);
     if (!pageDrawn(doc)) timer = timers.set(look, hiddenMs);
   };
   doc.addEventListener("visibilitychange", changed);

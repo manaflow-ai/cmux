@@ -585,7 +585,10 @@ try {
           said.push(`${message.type()}: ${message.text().slice(0, 300)}`);
           if (said.length > 40) said.shift();
         });
-        page.on("pageerror", (error) => said.push(`pageerror: ${String(error).slice(0, 300)}`));
+        page.on("pageerror", (error) => {
+          said.push(`pageerror: ${String(error).slice(0, 300)}`);
+          if (process.env.BENCH_LOG_ASKS) console.log(`PAGEERR ${Date.now()} ${index}: ${String(error).slice(0, 300)}`);
+        });
         // A rebuild's own console line can go with the document it reloads (grown x5 at 46a3c364 read 0 rebuilds and
         // no hold while its settle heap fell 1698 -> 222 MB): count each main-frame load past the first instead.
         let loads = 0;
