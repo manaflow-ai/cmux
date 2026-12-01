@@ -26,6 +26,7 @@ SCRIPTS = (
     'scripts/ci/pr_owned_findings.py',
     'scripts/cmux-next/check-concurrency.sh',
     'scripts/cmux-next/check-closure-mutex.py',
+    'scripts/cmux-next/check-per-call-temp-files.py',
     'scripts/cmux-next/check-main-actor-work.py',
     'scripts/cmux-next/swift_scope.py',
     'scripts/cmux-next/caller_isolation.py',

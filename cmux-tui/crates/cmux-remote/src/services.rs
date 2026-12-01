@@ -255,7 +255,9 @@ impl RequestAdmission {
 }
 
 /// The terminal-host versions a remote renderer offers in its hello.
+#[cfg(unix)]
 const RENDERER_HELLO_MIN_VERSION: u16 = PROTOCOL_VERSION;
+#[cfg(unix)]
 const RENDERER_HELLO_MAX_VERSION: u16 = PROTOCOL_VERSION;
 
 #[derive(Clone)]
