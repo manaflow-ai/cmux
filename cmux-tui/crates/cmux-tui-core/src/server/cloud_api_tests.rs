@@ -553,7 +553,8 @@ fn many_in_flight_handoff_waits_do_not_hit_busy_or_block_short_owner_calls() {
         }
     });
 
-    let (short_origin, _) = fake(|_| (200, r#"{"handoffs":[{"id":"h"}],"nextCursor":null}"#.into()));
+    let (short_origin, _) =
+        fake(|_| (200, r#"{"handoffs":[{"id":"h"}],"nextCursor":null}"#.into()));
     let daemon = Arc::new(Daemon::start("async-runtime-no-cap"));
 
     let mut handles = Vec::with_capacity(CONCURRENT_WAITS);
@@ -579,7 +580,8 @@ fn many_in_flight_handoff_waits_do_not_hit_busy_or_block_short_owner_calls() {
             .unwrap_or_else(|e| panic!("wait {i}/{CONCURRENT_WAITS} did not reach fake API: {e}"));
     }
 
-    let short = daemon.send("cloud.owner.handoffs", params(&short_origin, "owner", json!({})), None);
+    let short =
+        daemon.send("cloud.owner.handoffs", params(&short_origin, "owner", json!({})), None);
     assert_eq!(short, Ok(json!([{"id": "h"}])));
 
     {
@@ -588,10 +590,8 @@ fn many_in_flight_handoff_waits_do_not_hit_busy_or_block_short_owner_calls() {
         cvar.notify_all();
     }
     for (i, handle) in handles.into_iter().enumerate() {
-        let wait_result = handle
-            .join()
-            .unwrap()
-            .unwrap_or_else(|err| panic!("handoff_wait {i} failed: {err:?}"));
+        let wait_result =
+            handle.join().unwrap().unwrap_or_else(|err| panic!("handoff_wait {i} failed: {err:?}"));
         assert_eq!(wait_result["handoff"]["version"], 4);
     }
 }
