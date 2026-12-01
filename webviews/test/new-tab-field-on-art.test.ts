@@ -217,7 +217,10 @@ await requireBrowserLane("new-tab-field-on-art.test.ts", async () => {
               [t, lines] as const,
             );
             expect(drawn.popover, `density ${t}, ${lines} line(s)`).toBeCloseTo(drawn.box, 3);
-            expect(drawn.box, `density ${t}, ${lines} line(s): Default's 22 px (#57406) times the zoom`).toBeCloseTo(22 * t, 2);
+            expect(drawn.box, `density ${t}, ${lines} line(s): Default's 22 px (#57406) times the zoom`).toBeCloseTo(
+              22 * t,
+              2,
+            );
             expect(drawn.lone.height, `density ${t}: a lone row's popover holds two corners`).toBeGreaterThanOrEqual(
               2 * drawn.lone.corner - 0.01,
             );
