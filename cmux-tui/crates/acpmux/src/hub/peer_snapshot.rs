@@ -56,8 +56,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, mpsc};
 use std::time::{Duration, Instant};
 
+mod bound_warns;
 mod disk;
 mod restore;
+#[cfg(test)]
+use bound_warns::BOUND_WARN_EVERY;
+use bound_warns::BoundWarns;
 /// The test allocator's count for one closure on this thread (`disk_tests.rs`); only the
 /// Linux-only chat activity scale tests read it.
 #[cfg(all(test, target_os = "linux"))]
@@ -790,6 +794,9 @@ struct Store {
     /// What every copy costs itself (`Kept::own`).
     own: u64,
     dropped: Arc<StdMutex<Dropped>>,
+    /// The copies a bound took before they were written, told in one line per
+    /// [`BOUND_WARN_EVERY`] ([`BoundWarns`]).
+    bound_warns: BoundWarns,
 }
 
 /// Which work `Store::write_due` does.
@@ -837,6 +844,7 @@ impl Store {
             own: 0,
             dropped,
             written,
+            bound_warns: BoundWarns::default(),
         }
     }
 
@@ -1436,7 +1444,7 @@ impl Store {
                 continue;
             }
             let Some((_, key)) = loaded.map(lru).min() else { break };
-            tracing::warn!(peer = %key.0, session = %key.1, "peer snapshot: unwritten copies past their memory bound; this one goes");
+            self.bound_warns.note("memory", &key);
             self.remove(&key);
         }
     }
@@ -1454,7 +1462,7 @@ impl Store {
                 break;
             };
             if unwritten {
-                tracing::warn!(peer = %key.0, session = %key.1, "peer snapshot: unwritten copies past their bound; this one goes");
+                self.bound_warns.note("kept", &key);
             }
             self.evict(&key);
         }
