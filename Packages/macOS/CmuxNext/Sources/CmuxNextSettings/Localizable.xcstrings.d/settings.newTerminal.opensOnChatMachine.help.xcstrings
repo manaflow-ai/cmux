@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.newTerminal.opensOnChatMachine.help" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "في مساحة عمل تعمل دردشتها في Cloud. انقر بزر الماوس الأيمن على + لطرفية على هذا الـ Mac."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "U radnom prostoru čiji razgovor radi u Cloudu. Desni klik na + za terminal na ovom Macu."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "I et arbejdsområde, hvis chat kører i Cloud. Højreklik på + for en terminal på denne Mac."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "In einem Arbeitsbereich, dessen Chat in Cloud läuft. Rechtsklick auf + für ein Terminal auf diesem Mac."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In a workspace whose chat runs in Cloud. Right-click + for a terminal on this Mac."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "En un espacio de trabajo cuyo chat se ejecuta en Cloud. Haz clic derecho en + para una terminal en este Mac."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Dans un espace de travail dont le chat tourne dans Cloud. Clic droit sur + pour un terminal sur ce Mac."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "In uno spazio di lavoro la cui chat gira in Cloud. Clic destro su + per un terminale su questo Mac."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "チャットが Cloud で動くワークスペースで。この Mac のターミナルは + を右クリック。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "នៅក្នុងកន្លែងធ្វើការដែលការជជែករបស់វាដំណើរការក្នុង Cloud។ ចុចខាងស្ដាំលើ + សម្រាប់ Terminal នៅលើ Mac នេះ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "채팅이 Cloud에서 실행되는 작업 공간에서. 이 Mac의 터미널은 +를 오른쪽 클릭하세요."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "I et arbeidsområde der chatten kjører i Cloud. Høyreklikk på + for en terminal på denne Macen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "W obszarze roboczym, którego czat działa w Cloud. Kliknij + prawym przyciskiem, aby otworzyć terminal na tym Macu."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Em um espaço de trabalho cujo chat roda no Cloud. Clique com o botão direito em + para um terminal neste Mac."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "В рабочем пространстве, чат которого работает в Cloud. Щёлкните + правой кнопкой для терминала на этом Mac."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ในพื้นที่ทำงานที่แชตทำงานใน Cloud คลิกขวาที่ + เพื่อเปิดเทอร์มินัลบน Mac เครื่องนี้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sohbeti Cloud'da çalışan bir çalışma alanında. Bu Mac'te terminal için + düğmesine sağ tıklayın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "У робочому просторі, чат якого працює в Cloud. Клацніть + правою кнопкою для термінала на цьому Mac."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Trong không gian làm việc có cuộc trò chuyện chạy trên Cloud. Nhấp chuột phải vào + để mở terminal trên máy Mac này."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "适用于聊天在 Cloud 中运行的工作区。右键点按 + 可在此 Mac 上打开终端。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "適用於聊天在 Cloud 中執行的工作區。右鍵點按 + 可在這部 Mac 上開啟終端機。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

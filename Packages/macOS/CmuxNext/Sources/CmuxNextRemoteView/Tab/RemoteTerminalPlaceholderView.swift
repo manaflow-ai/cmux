@@ -1,19 +1,21 @@
-import AppKit
-import CmuxNextDesign
+public import AppKit
+public import CmuxNextDesign
 import CmuxNextIcons
 
 /// What a remote-terminal tab shows while its terminal's session is not
 /// attached (plans/cmux-next/data-model.md 1.4): the machine, its state,
 /// Connect when the user can start it, and the last screen the home
 /// session saved. Never drops the reference.
-final class RemoteTerminalPlaceholderView: NSView, PaneCommitMotionPicture {
-    enum State: Equatable {
+public final class RemoteTerminalPlaceholderView: NSView, PaneCommitMotionPicture {
+    public enum State: Equatable, Sendable {
         /// The session is connecting (or its terminal is being attached).
         case reconnecting
         /// The session is known but not connected; Connect retries it.
         case offline
         /// This Mac never connected the session.
         case unknown
+        /// The session's Cloud machine is paused; Connect wakes it.
+        case paused
     }
 
     private let icon = NSImageView()
@@ -21,20 +23,20 @@ final class RemoteTerminalPlaceholderView: NSView, PaneCommitMotionPicture {
     private let connect = ThemedBezelButton()
     private let snapshotView = NSTextView()
     private let scroll = OverlayScrollView()
-    private(set) var state: State = .reconnecting
-    private(set) var machine = ""
-    var onConnect: (() -> Void)?
+    public private(set) var state: State = .reconnecting
+    public private(set) var machine = ""
+    public var onConnect: (() -> Void)?
 
     /// The glyph drawn (tests).
-    var glyph: NSImage? { icon.image }
+    public var glyph: NSImage? { icon.image }
 
-    override init(frame: NSRect) {
+    override public init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
         icon.image = NSImage.icon(.machineRemote, size: .iconRowSize(forLabelPointSize: NSFont.systemFontSize))
         status.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .medium)
         status.lineBreakMode = .byTruncatingMiddle
-        connect.title = RemoteStrings.placeholderConnect
+        connect.title = Self.connectTitle
         (connect.bezelStyle, connect.controlSize, connect.target, connect.action) = (.rounded, .small, self, #selector(connectPressed))
         (snapshotView.isEditable, snapshotView.isSelectable, snapshotView.drawsBackground) = (false, true, false)
         snapshotView.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
@@ -63,12 +65,12 @@ final class RemoteTerminalPlaceholderView: NSView, PaneCommitMotionPicture {
         applyColors()
     }
 
-    override func viewDidChangeEffectiveAppearance() {
+    override public func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         applyColors()
     }
 
-    override func viewDidMoveToWindow() {
+    override public func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         applyColors()
     }
@@ -85,30 +87,41 @@ final class RemoteTerminalPlaceholderView: NSView, PaneCommitMotionPicture {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    func show(machine: String, state: State, snapshot: String?) {
+    public func show(machine: String, state: State, snapshot: String?) {
         self.machine = machine
         self.state = state
         // A reattach shows the saved screen alone, however long it takes (Leo, 2026-11-24: "let's just keep optimistically connecting").
-        status.stringValue = switch state {
-        case .reconnecting: ""
-        case .offline: RemoteStrings.placeholderOffline(machine)
-        case .unknown: RemoteStrings.placeholderUnknown(machine)
-        }
-        connect.isHidden = state != .offline || onConnect == nil
+        status.stringValue = Self.statusText(state, machine: machine)
+        connect.isHidden = (state != .offline && state != .paused) || onConnect == nil
         setSnapshot(snapshot)
         status.isHidden = state == .reconnecting
         setAccessibilityLabel(state == .reconnecting ? machine : status.stringValue)
     }
 
-    func setSnapshot(_ snapshot: String?) {
-        let text = snapshot.flatMap { $0.isEmpty ? nil : $0 } ?? RemoteStrings.placeholderNoSnapshot
+    public func setSnapshot(_ snapshot: String?) {
+        let text = snapshot.flatMap { $0.isEmpty ? nil : $0 } ?? Self.noSnapshot
         guard snapshotView.string != text else { return }
         snapshotView.string = text
         snapshotView.scrollToEndOfDocument(nil)
     }
 
-    var snapshotText: String { snapshotView.string }
-    var statusText: String { status.stringValue }
+    public var snapshotText: String { snapshotView.string }
+    public var statusText: String { status.stringValue }
 
     @objc private func connectPressed() { onConnect?() }
+}
+
+/// The placeholder's words (Resources/Localizable.xcstrings): a paused Cloud machine says so plainly.
+public extension RemoteTerminalPlaceholderView {
+    nonisolated static func statusText(_ state: State, machine: String) -> String {
+        switch state {
+        case .reconnecting: ""
+        case .offline: String(format: String(localized: "remote.terminal.offline", defaultValue: "%@ is offline", bundle: .localizedModule), machine)
+        case .unknown: String(format: String(localized: "remote.terminal.unknown", defaultValue: "%@ is not connected on this Mac", bundle: .localizedModule), machine)
+        case .paused: String(format: String(localized: "remote.terminal.paused", defaultValue: "%@ is paused. Connect wakes it.", bundle: .localizedModule), machine)
+        }
+    }
+
+    nonisolated static var noSnapshot: String { String(localized: "remote.terminal.noSnapshot", defaultValue: "No saved screen", bundle: .localizedModule) }
+    nonisolated static var connectTitle: String { String(localized: "remote.terminal.connect", defaultValue: "Connect", bundle: .localizedModule) }
 }

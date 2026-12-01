@@ -32,6 +32,7 @@ use cmux_window_rules::history;
 use cmux_window_rules::keybind_route;
 use cmux_window_rules::launch;
 use cmux_window_rules::launch_recovery;
+use cmux_window_rules::new_terminal;
 use cmux_window_rules::notification_policy;
 use cmux_window_rules::notifications;
 use cmux_window_rules::onboarding_classic;
@@ -185,6 +186,9 @@ pub(crate) fn respond_misc(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, 
                 request.cwd,
             ))?
         }
+        // Where a new terminal opens beside a Cloud chat, and its wait for a waking machine.
+        b"window_remote_new_terminal" => value(new_terminal::place(&read(request)?))?,
+        b"window_remote_new_terminal_wake" => value(new_terminal::wake_step(read(request)?))?,
         b"window_remote_connect_step" => value(remote::connect_step(read(request)?))?,
         b"window_remote_screen_share" => value(screen_share::plan(&read(request)?))?,
         b"window_browser_fit_actions" => json!({ "actions": browser::fit_actions() }),

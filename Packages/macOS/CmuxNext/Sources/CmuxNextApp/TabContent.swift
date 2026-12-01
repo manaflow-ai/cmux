@@ -4,6 +4,7 @@ import CmuxNextBrowser
 import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextPages
+import CmuxNextRemoteView
 import CmuxNextTerminal
 
 /// What a pane shows for its selected tab.

@@ -266,7 +266,7 @@
               "terminal.linkOpener.default", "terminal.linkOpener.rules"
             ]},
             {"title": {"key": "settings.pageGroup.terminalBehavior", "text": "Behavior"}, "keys": [
-              "newTerminal.opensWorkspace", "app.warnBeforeClosingTab", "terminal.predictiveLocalEcho"
+              "newTerminal.opensWorkspace", "newTerminal.opensOnChatMachine", "app.warnBeforeClosingTab", "terminal.predictiveLocalEcho"
             ]}
           ],
           "lead": ["terminalInfo"],

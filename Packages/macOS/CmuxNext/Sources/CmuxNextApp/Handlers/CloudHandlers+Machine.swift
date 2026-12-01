@@ -405,7 +405,7 @@ extension CloudHandlers {
             }
             return try await newTerminalTab(on: session, at: try await machineWorkspace(workspace, on: session), invocation, context)
         }
-        guard let id = await context.services.windows.createWorkspace(on: daemon) else { throw ActionFailure(message: CloudStrings.notConnected) }
+        if let opened = context.services.remoteTerminals.besideChat(on: session) { return opened }; guard let id = await context.services.windows.createWorkspace(on: daemon) else { throw ActionFailure(message: CloudStrings.notConnected) }
         if invocation.allowsViewChange { show(id, context) }
         var fields: [String: ActionResultValue] = ["machine_id": .string(session.machineID), "workspace_id": .string(id)]
         // Its terminal's ids, only once the store holds the create's events (a person's run reads

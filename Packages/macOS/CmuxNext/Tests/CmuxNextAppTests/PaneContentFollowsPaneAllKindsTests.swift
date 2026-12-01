@@ -12,6 +12,7 @@ import CmuxNextPages
 import CmuxNextTestSupport
 import Foundation
 import Testing
+import CmuxNextRemoteView
 
 /// Lawrence 2026-11-11: "for perf, when i resize panes, for like file viewer, it doesnt have smooth animation, check
 /// all pane types, all must have smooth transition". The contract of every kind of pane content (`TabContent.Kind`):
