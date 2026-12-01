@@ -142,7 +142,8 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cargo_groups_lead_is_critical_path.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_cargo_groups_lead_is_critical_path.py"
 
 [[test]]
 path = "tests/test_cargo_lock_local_versions.py"
@@ -761,11 +762,19 @@ path = "tests/test_mirror_checkout_keeps_credentials.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_mirror_checkout_keeps_history.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_mobile_ffi_pin.py"
 lane = "linux-guard"
 
 [[test]]
 path = "tests/test_mobile_live_tests_guard_ios_only_types.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_move_inline_tests.py"
 lane = "linux-guard"
 
 [[test]]

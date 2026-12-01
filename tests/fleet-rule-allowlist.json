@@ -170,8 +170,7 @@
     "cmux-tui/crates/cmux-tui/src/cli/vm_tailnet/tests.rs": {"count": 3, "reason": "safe: this code only signals processes owned by the current handoff/test or documents the rule; it cannot target another run"},
     "scripts/cmux-next/cloud-scenarios.ts": {"count": 1, "reason": "safe: this code only signals processes owned by the current handoff/test or documents the rule; it cannot target another run"},
     "scripts/measure/ext-rows-nightly.sh": {"count": 1, "reason": "safe: this code only signals processes owned by the current handoff/test or documents the rule; it cannot target another run"},
-    "web/services/vms/workUser.ts": {"count": 1, "reason": "safe: this code only signals processes owned by the current handoff/test or documents the rule; it cannot target another run"},
-    "scripts/cmux-vmd/autocloud-template.sh": {"count": 1, "reason": "safe: runs only inside the throwaway autocloud template guest this script just booted (guest \"$id\"), parking its daemon the way web/scripts/cmux-vm-image/bake.ts parkCommand does; every terminal host there belongs to the bake; it never runs on a fleet Mac or a person's machine"}
+    "web/services/vms/workUser.ts": {"count": 1, "reason": "safe: this code only signals processes owned by the current handoff/test or documents the rule; it cannot target another run"}
   },
   "big-red": {
     "cmux-tui/crates/cmux-design-core/tests/theme_scope.rs": {"count": 33, "reason": "safe: a machine name used as a test fixture for per-machine color overrides (case folding, presence colors); the test runs on any host and nothing depends on that machine"},
