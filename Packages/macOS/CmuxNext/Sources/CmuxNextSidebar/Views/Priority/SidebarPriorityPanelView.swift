@@ -34,6 +34,8 @@ final class SidebarPriorityPanelView: NSView {
     let archivedHeader = SidebarSectionHeaderView()
     private(set) var archivedRows: [String: SidebarArchivedChatRowView] = [:]
     let archivedMore = SidebarArchivedChatRowView()
+    /// "N running in background" (`panel.background`): one row for the running chats no row lists, under the rows.
+    let backgroundRow = SidebarSectionHeaderView()
     /// Rows that left and still close their slot; they go when their move ends. They take no clicks
     /// (`FlippedDocument.hitTest`), so a right-click there opens no menu for a chat that left.
     private var closing: [SidebarPriorityRowView] = []
@@ -88,6 +90,9 @@ final class SidebarPriorityPanelView: NSView {
         archivedMore.onAction = { [weak self] action in self?.onAction?(action) }
         archivedHeader.isHidden = true
         archivedMore.isHidden = true
+        backgroundRow.isHidden = true
+        backgroundRow.setAccessibilityIdentifier("cmux.sidebar.priority.background")
+        document.addSubview(backgroundRow)
         document.addSubview(archivedHeader)
         document.addSubview(archivedMore)
         SystemScrollers.followThin(scroll, scrollOnly: true)
@@ -115,7 +120,12 @@ final class SidebarPriorityPanelView: NSView {
     private var showsFilterBar: Bool { panel.filters != nil && !panel.collapsed }
     private var contentHeight: CGFloat {
         guard !panel.collapsed else { return 0 }
-        return rowsHeight + Self.archivedHeight(panel.archived)
+        return rowsHeight + Self.backgroundHeight(panel.background) + Self.archivedHeight(panel.archived)
+    }
+
+    /// The background row's height: nothing while no hidden chat runs.
+    static func backgroundHeight(_ background: Int) -> CGFloat {
+        background > 0 ? SidebarArchivedChatRowView.height : 0
     }
 
     /// The ranked rows' height, or the empty line's.
@@ -163,7 +173,8 @@ final class SidebarPriorityPanelView: NSView {
         updateTicker()
         // `tops` holds every row's height, so a row that grew or a count that changed moves it.
         if old.collapsed != panel.collapsed || oldTops != tops || (old.filters == nil) != (panel.filters == nil)
-            || Self.archivedHeight(old.archived) != Self.archivedHeight(panel.archived) {
+            || Self.archivedHeight(old.archived) != Self.archivedHeight(panel.archived)
+            || Self.backgroundHeight(old.background) != Self.backgroundHeight(panel.background) {
             onHeightChange?()
         }
         needsLayout = true
@@ -226,8 +237,10 @@ final class SidebarPriorityPanelView: NSView {
             slidingOut.insert(id)
             targets.append((row, slotFrame(index, width: width)))
         }
-        let archivedTop = panel.entries.isEmpty ? SidebarDensityTokens.rowHeight : tops.last ?? 0
+        let backgroundTop = panel.entries.isEmpty ? SidebarDensityTokens.rowHeight : tops.last ?? 0
+        let archivedTop = backgroundTop + Self.backgroundHeight(panel.background)
         document.frame = NSRect(x: 0, y: 0, width: width, height: archivedTop + Self.archivedHeight(panel.archived))
+        placeBackground(top: backgroundTop, width: width)
         placeArchived(top: archivedTop, width: width)
         placed = (tops, places)
         // The held row stays under the pointer while another chat's text updates: only a re-rank or a
@@ -293,6 +306,16 @@ final class SidebarPriorityPanelView: NSView {
             if current == self.placement { self.slidingOut = [] }
             self.realizeDrawnRows()
         })
+    }
+
+    /// Lays out the background row at `top`: one collapsed row whose count changes in place, so a burst of one-shot
+    /// chats starting and ending moves no row above it.
+    private func placeBackground(top: CGFloat, width: CGFloat) {
+        let count = panel.background
+        backgroundRow.isHidden = count == 0 || panel.collapsed
+        guard count > 0 else { return }
+        backgroundRow.configure(title: Strings.backgroundRunning(count), collapsed: true)
+        backgroundRow.frame = NSRect(x: 0, y: top, width: width, height: SidebarArchivedChatRowView.height)
     }
 
     /// Lays out the Archived fold from `top`: its header "Archived (N)", then, open, the newest archives and Show More.
