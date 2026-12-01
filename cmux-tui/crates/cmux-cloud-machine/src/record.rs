@@ -303,6 +303,8 @@ pub struct Machine {
     /// The team that owns the machine (the cmux-next record's `team`); nil on a classic record.
     #[serde(default)]
     pub team: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment_id: Option<String>,
     #[serde(default)]
     pub address: Option<Address>,
     #[serde(default)]
@@ -334,12 +336,28 @@ pub struct Machine {
     /// epoch ms); nil when the record does not say (an older server, or one not deleting yet).
     #[serde(default)]
     pub evict_at: Option<f64>,
+    /// The guest's root disk (cmux-platform's last `acpmux machine load` sample, the record's
+    /// `disk_health`): used, free and the system / project / caches split; nil when not reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk: Option<cmux_cloud_disk::DiskReport>,
+    /// Each chat's bytes on that disk (`~/chats/<id>` and its worktrees), largest first; empty
+    /// when the guest does not report them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub disk_chats: Vec<cmux_cloud_disk::ChatDisk>,
+    /// What the guest cleared the last time its disk ran low (caches, idle build output).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk_evicted: Option<cmux_cloud_disk::DiskEviction>,
     /// The auto-size pick a create with `autosize` answered (`{vcpus, memoryGb, pick, reason}`).
     #[serde(default)]
     pub size_pick: Option<Value>,
     /// Why the last pause, resume or resize failed; the next change clears it on the server.
     #[serde(default, rename = "error", alias = "lastChangeFailure")]
     pub last_change_failure: Option<ChangeFailure>,
+    /// A create the server is still retrying (the next record's `pending_error`): its last
+    /// provider error, `text` naming the failed tries and the wait, so a client waiting on the
+    /// machine says why; nil once it binds or fails.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_error: Option<ChangeFailure>,
     /// The newest unresolved Pause, Resume or Kill sent from this app (never read from a server).
     #[serde(default)]
     #[serde(deserialize_with = "optional_status_compat")]
@@ -387,6 +405,7 @@ impl Machine {
             created_at: None,
             created_by: None,
             team: None,
+            environment_id: None,
             address: None,
             size: None,
             declared_capabilities: None,
@@ -398,8 +417,12 @@ impl Machine {
             server_revision: None,
             running_since: None,
             evict_at: None,
+            disk: None,
+            disk_chats: Vec::new(),
+            disk_evicted: None,
             size_pick: None,
             last_change_failure: None,
+            pending_error: None,
             pending_change: None,
             pending_mutation_id: None,
             failed_mutation_id: None,
@@ -519,6 +542,29 @@ pub fn from_classic(value: &Value) -> Strict<Machine> {
     Ok(machine)
 }
 
+/// The next record's `pending_error` (`{code, message, attempts, retry_after_ms, at}`): a create
+/// the server retries. Its `text` says so: "the provider's create is retrying (2 failed tries,
+/// next in 4 s): <message>". None without a code.
+fn pending_error(value: &Value) -> Option<ChangeFailure> {
+    let error = value.as_object()?;
+    let code = error.get("code")?.as_str().filter(|code| !code.is_empty())?;
+    let message = json::text(error.get("message")).unwrap_or_default();
+    let mut failure =
+        ChangeFailure::new(code.to_owned(), message, error.get("at").and_then(Value::as_f64));
+    let tries = error.get("attempts").and_then(Value::as_u64);
+    let wait = error.get("retry_after_ms").and_then(Value::as_u64);
+    let mut facts = Vec::new();
+    if let Some(n) = tries {
+        facts.push(format!("{n} failed {}", if n == 1 { "try" } else { "tries" }));
+    }
+    if let Some(ms) = wait {
+        facts.push(format!("next in {} s", ms.div_ceil(1000)));
+    }
+    let facts = if facts.is_empty() { String::new() } else { format!(" ({})", facts.join(", ")) };
+    failure.text = format!("the provider's create is retrying{facts}: {}", failure.text);
+    Some(failure)
+}
+
 /// Whether `value` is an auto-size pick the app reads (`{vcpus, memoryGb, pick, reason}`).
 fn size_pick(value: &Value) -> bool {
     let Some(pick) = value.as_object() else { return false };
@@ -592,6 +638,7 @@ pub fn from_next(value: &Value) -> Option<Machine> {
         let message = json::text(error.get("message")).unwrap_or_default();
         Some(ChangeFailure::new(code.to_owned(), message, error.get("at").and_then(Value::as_f64)))
     });
+    machine.pending_error = fields.get("pending_error").and_then(pending_error);
     // The machine's size (protocol `CloudMachineSize`: `cpu`, `memory_mb`, `disk_mb`), which the
     // classic record names `cpu`, `memoryMb`, `storageMb`. A field that is not a whole number drops
     // only itself; a size with none of the three is no size.
@@ -610,6 +657,8 @@ pub fn from_next(value: &Value) -> Option<Machine> {
     machine.serves_desktop = fields.get("desktop").and_then(Value::as_bool).unwrap_or(false);
     machine.created_by = json::text(fields.get("creator"));
     machine.team = json::text(fields.get("team"));
+    machine.environment_id = json::text(first(fields, &["environment_id", "environmentId"]))
+        .or_else(|| json::text(value.pointer("/environment/id")));
     // The contract's `created_at` (epoch ms); the classic `createdAt` is never in this record.
     machine.created_at = fields.get("created_at").and_then(Value::as_f64);
     // When a machine left paused is deleted (cmux-platform `evict_at`, epoch ms); null or absent
@@ -617,6 +666,11 @@ pub fn from_next(value: &Value) -> Option<Machine> {
     machine.evict_at = first(fields, &["evict_at", "evictAt"])
         .and_then(Value::as_f64)
         .filter(|at| at.is_finite() && *at > 0.0);
+    // The guest's disk use (cmux-platform `disk_health`); absent before the first sample.
+    let health = first(fields, &["disk_health", "diskHealth"]);
+    machine.disk = health.and_then(cmux_cloud_disk::DiskReport::from_health);
+    machine.disk_chats = health.map(cmux_cloud_disk::chats_from_health).unwrap_or_default();
+    machine.disk_evicted = health.and_then(cmux_cloud_disk::eviction_from_health);
     Some(machine)
 }
 

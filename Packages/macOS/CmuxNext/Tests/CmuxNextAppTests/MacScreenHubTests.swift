@@ -155,6 +155,26 @@ struct MacScreenDeviceRecordTests {
         #expect(pages.record(forDevice: "Studio", requesting: .full).isHome)
         #expect(pages.pendingScopes[hostID] == .view)
     }
+
+    /// `macScreen.open --autoconnect` into a tab that is not selected asks the hub at once,
+    /// not when the tab is first shown; a tab opened without a scope still waits.
+    @MainActor
+    @Test func anAutoconnectIntoABackgroundTabAsksTheHubBeforeItIsShown() throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: "mac-screen-bg-\(UUID().uuidString)/mac-screen.json")
+        let pages = MacScreenPages(store: MacScreenStore(file: file), work: BackgroundWork())
+        pages.prepare("background", record: pages.record(forDevice: hostID, requesting: .view), byPerson: true)
+        pages.connectInBackground("background")
+        let viewer = try #require(pages.tab("background")?.pane?.model.hub)
+        // No hub in this test: the request ran, so it was refused as signed out rather than left idle.
+        #expect(viewer.phase == .refused(.notSignedIn, requested: .view))
+        #expect(viewer.resumeScope == nil)
+
+        pages.prepare("waiting", record: MacScreenRecord(deviceID: hostID), byPerson: false)
+        pages.connectInBackground("waiting")
+        #expect(pages.tab("waiting") == nil)
+        pages.tabClosed("background")
+        pages.tabClosed("waiting")
+    }
 }
 
 @MainActor
@@ -201,7 +221,7 @@ struct MacScreenHubCardTests {
                                "too many requests; wait a minute"))
         #expect(said.contains("too many requests; wait a minute"))
         #expect(MacScreenCardView.refusedBody(.other(reason: nil), host: "Studio")
-            == L.t("macScreen.hub.otherBody", "The device hub could not start the session. Try again."))
+            == L.t("macScreen.hub.otherBody", "The device hub could not start the session."))
         // A known code keeps its own step.
         #expect(MacScreenCardView.refusedBody(.notFound, host: "Studio")
             == L.t("macScreen.hub.notFoundBody", "This device was removed from your devices."))
@@ -229,6 +249,10 @@ struct MacScreenHubCardTests {
         #expect(MacScreenEndReason("failed") == .failed)
         #expect(MacScreenEndReason("expired") == .expired)
         #expect(MacScreenEndReason("approve_failed") == .approveFailed)
+        #expect(MacScreenEndReason("approve_failed:relay") == .approveFailed)
+        #expect(MacScreenPages.hubReason(.revoked(reason: "approve_failed:relay")) == "approve_failed:relay")
+        #expect(MacScreenPages.hubReason(.ended(reason: "bye")) == "bye")
+        #expect(MacScreenPages.hubReason(.idle) == nil)
         #expect(MacScreenEndReason.approveFailed.text(host: "Mac mini 2").contains("Mac mini 2"))
         #expect(MacScreenEndReason("bye") == .other)
         #expect(MacScreenEndReason(nil) == .other)
@@ -284,8 +308,9 @@ struct MacScreenHubCardTests {
 @MainActor
 struct MacScreenViewOnlyTests {
     @Test func aViewOnlyScreenTakesNoInput() {
-        #expect(MacScreenPaneView.takesInput(gate: .open, card: nil))
-        #expect(!MacScreenPaneView.takesInput(gate: .open, card: nil, viewOnly: true))
+        #expect(MacScreenPaneView.takesInput(gate: .open, card: nil, hasFrame: true, sessionConnected: true))
+        #expect(!MacScreenPaneView.takesInput(gate: .open, card: nil, viewOnly: true,
+                                              hasFrame: true, sessionConnected: true))
     }
 
     @Test func theSessionsScopeDecidesViewOnly() {
@@ -346,14 +371,22 @@ struct MacScreenHubViewerTests {
     @Test func requestAnswersMoveThePhase() {
         let viewer = MacScreenHubViewer(deviceID: hostID) { nil }
         viewer.phase = .requesting(.full)
-        viewer.requestAnswered(.success(HubSession(id: "s1", state: .pending, scope: .full)), scope: .full, hub: nil)
+        #expect(viewer.hubApproval == nil)
+        viewer.requestAnswered(.success(HubSession(id: "s1", state: .pending, scope: .full, hubApproval: "requested")),
+                               scope: .full, hub: nil)
         #expect(viewer.phase == .waitingForApproval(sessionID: "s1", scope: .full))
+        #expect(viewer.hubApproval == "requested")
         viewer.phase = .requesting(.view)
-        viewer.requestAnswered(.success(HubSession(id: "s2", state: .approved, scope: .view)), scope: .view, hub: nil)
+        viewer.requestAnswered(.success(HubSession(id: "s2", state: .approved, scope: .view, hubApproval: "permission")),
+                               scope: .view, hub: nil)
         #expect(viewer.phase == .approved(sessionID: "s2", scope: .view))
+        // A stored permission approved it: mac-screens' hub_approval reads `permission`.
+        #expect(viewer.hubApproval == "permission")
         viewer.phase = .requesting(.full)
         viewer.requestAnswered(.failure(.server(status: 403, code: .permissionNone, message: "")), scope: .full, hub: nil)
         #expect(viewer.phase == .refused(.permissionNone, requested: .full))
+        // A refused request was not approved by anything.
+        #expect(viewer.hubApproval == nil)
     }
 
     /// A ticket can arrive before the request's answer: the answer then changes nothing.
@@ -503,6 +536,21 @@ struct MacScreenHubViewerTests {
     @Test func notFoundOffersNoRetry() {
         #expect(!MacScreenHubRefusal.notFound.canRetry)
         #expect(MacScreenHubRefusal.hostOffline.canRetry && MacScreenHubRefusal.notShared.canRetry)
+    }
+
+    /// The pane asks again on its own only after a failure, a drop or an outage, never after a person's own end, and
+    /// only while the host's permission grants the scope with no one asked (an Ask would prompt the host's person).
+    @Test func retriesOnItsOwnOnlyWhatNobodyMustAnswer() {
+        for reason: MacScreenEndReason in [.failed, .peerOffline, .signedOut, .approveFailed, .other] {
+            #expect(reason.retriesOnItsOwn, "\(reason)")
+        }
+        for reason: MacScreenEndReason in [.viewerDisconnected, .hostStopped, .sharingOff, .moved, .expired, .consentRequired,
+                                           .permissionRevoked, .accessChanged, .hostRemoved, .viewerRemoved, .deviceRemoved] {
+            #expect(!reason.retriesOnItsOwn, "\(reason)")
+        }
+        #expect(MacScreenPaneModel.grants(.full, .full) && MacScreenPaneModel.grants(.full, .view))
+        #expect(MacScreenPaneModel.grants(.view, .view) && !MacScreenPaneModel.grants(.view, .full))
+        #expect(!MacScreenPaneModel.grants(.ask, .view) && !MacScreenPaneModel.grants(.none, .view) && !MacScreenPaneModel.grants(nil, .view))
     }
 
     /// The host's reason wins over a stream that dropped a moment before it arrived (View scope too).
@@ -1478,6 +1526,46 @@ struct MacScreenRdWishTests {
         #expect(MacScreenRdDocument.wish(.auto, refresh: 60, paneWidth: 600).maxWidth == 1280, "never under 1280")
         #expect(MacScreenRdDocument.wish(.high, refresh: 60, paneWidth: 1000).maxWidth == nil, "High keeps the full size")
         #expect(MacScreenRdDocument.wish(.smooth, refresh: 120, paneWidth: 1000) == (1920, 120))
+    }
+}
+
+/// The `remoteDesktop.*` defaults seed a new session's toolbar picks, and its offer carries them:
+/// the quality's wish, the frame rate limit as a cap on `a=cmux-rd-max-fps`, the bitrate limit as `a=cmux-rd-max-kbps`.
+struct MacScreenRemoteDesktopDefaultsTests {
+    @Test func autoDefaultsAreTodaysPicks() {
+        #expect(MacScreenPages.preferences(RemoteDesktopDefaults()) == ScreenPreferences())
+    }
+
+    @Test func eachQualityMapsToTheToolbarsPreset() {
+        var defaults = RemoteDesktopDefaults()
+        let presets: [(RemoteDesktopQuality, ScreenQuality)] = [(.auto, .auto), (.sharpText, .high), (.smoothMotion, .smooth), (.lowBandwidth, .low)]
+        for (quality, preset) in presets {
+            defaults.quality = quality
+            #expect(MacScreenPages.preferences(defaults).quality == preset)
+        }
+    }
+
+    @Test func theLimitsReachTheOffer() throws {
+        var defaults = RemoteDesktopDefaults()
+        defaults.quality = .smoothMotion
+        defaults.maxFps = 30
+        defaults.maxBitrateMbps = 4
+        let preferences = MacScreenPages.preferences(defaults)
+        let wish = MacScreenRdDocument.wish(preferences.quality, refresh: 120, paneWidth: 1000, maxFps: defaults.maxFps)
+        #expect(wish == (1920, 30))
+        var offer = MacScreenRdDocument(key: String(repeating: "ab", count: 32))
+        offer.maxWidth = wish.maxWidth
+        offer.maxFps = wish.maxFps
+        offer.customize(preferences)
+        #expect(offer.text.contains("a=cmux-rd-max-fps:30\r\n"))
+        #expect(offer.text.contains("a=cmux-rd-max-kbps:4000\r\n"))
+        #expect(try #require(MacScreenRdDocument(text: offer.text)) == offer)
+    }
+
+    @Test func theFrameRateLimitOnlyLowers() {
+        #expect(MacScreenRdDocument.wish(.low, refresh: 120, maxFps: 90).maxFps == 60, "a cap over the preset's rate raised it")
+        #expect(MacScreenRdDocument.wish(.auto, refresh: 120, maxFps: 15).maxFps == 15, "the cap is not floored at 30")
+        #expect(MacScreenRdDocument.wish(.auto, refresh: 120).maxFps == 120, "no cap changed the rate")
     }
 }
 
