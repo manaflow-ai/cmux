@@ -856,7 +856,9 @@ export function ModelPicker(props: ModelPickerProps) {
             (entry) =>
               entry.ids.includes(harness ?? "") ||
               entry.ids.some((id) => forkTargets.has(id)) ||
-              forkTargets.has(entry.acpmuxHarness ?? entry.id),
+              forkTargets.has(entry.acpmuxHarness ?? entry.id) ||
+              entry.notInstalled === true ||
+              !!entry.unavailable,
           )
         : undefined,
     [allHarnesses, forkTargets, harness, props.harnessFixed],
@@ -1427,10 +1429,13 @@ export function ModelPicker(props: ModelPickerProps) {
     );
     // A started chat lists models of its own harness and each profile Continue In… can take (Leo
     // 2026-11-06: "Everybody wants to see the models"), including launch profiles expanded from a folded
-    // catalog family; a pick of another's is held for the next message, never a fork now.
+    // catalog family; a pick of another's is held for the next message, never a fork now. Uninstalled
+    // and probe-failed harnesses stay on the rail (grayed out) so the person can install or check them.
     const filterFork = !cloudServed && !!forkTargets && !!forkHarnesses;
     const takes = (id: string) => id === current?.id || !!forkTargets?.has(id);
-    const visibleRail = filterFork ? rail.filter((family) => takes(family.id)) : rail;
+    const visibleRail = filterFork
+      ? rail.filter((family) => takes(family.id) || family.notInstalled === true || family.unavailable === true)
+      : rail;
     // Deduplicate Starred across routes of the same family (and harnesses sharing a model id),
     // preferring the chat's running harness, then each family tab's lead route, while keeping rail order.
     const tabs = familyTabs(visibleRail);
