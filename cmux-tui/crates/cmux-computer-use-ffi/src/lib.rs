@@ -3,7 +3,8 @@
 
 #![allow(clippy::missing_safety_doc)]
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use cmux_computer_use::cursor::{CursorEvent, CursorSink};
@@ -117,10 +118,18 @@ impl CmuxCuHost {
 
 /// The host's callbacks. The host promises its context outlives the engine
 /// and that the callbacks are thread-safe (header contract).
-#[derive(Clone, Copy)]
-struct Host(CmuxCuHost);
+struct Host {
+    raw: CmuxCuHost,
+    target_windows: Mutex<HashMap<String, String>>,
+}
 unsafe impl Send for Host {}
 unsafe impl Sync for Host {}
+
+impl Host {
+    fn new(raw: CmuxCuHost) -> Self {
+        Self { raw, target_windows: Mutex::new(HashMap::new()) }
+    }
+}
 
 impl HostServices for Host {
     fn capture(&self, target: &CaptureTarget) -> DResult<RawFrame> {
@@ -140,14 +149,14 @@ impl HostServices for Host {
     }
 
     fn capture_apps(&self) -> DResult<Vec<cmux_computer_use::desktop::App>> {
-        let Some(f) = self.0.capture_apps else {
+        let Some(f) = self.raw.capture_apps else {
             return Err(DesktopError::Unsupported("the worker lists no capture apps".into()));
         };
         let mut buffer = vec![0u8; 64 * 1024];
         for _ in 0..3 {
             let mut len = 0usize;
             // SAFETY: header contract: writes at most `cap` bytes to `out`.
-            let status = unsafe { f(self.0.context, buffer.as_mut_ptr(), buffer.len(), &mut len) };
+            let status = unsafe { f(self.raw.context, buffer.as_mut_ptr(), buffer.len(), &mut len) };
             match status {
                 0 => {
                     let bytes = buffer.get(..len.min(buffer.len())).unwrap_or_default();
@@ -191,7 +200,7 @@ impl HostServices for Host {
 
 impl Host {
     fn capture_request(&self, request: &str) -> DResult<RawFrame> {
-        let Some(capture) = self.0.capture else {
+        let Some(capture) = self.raw.capture else {
             return Err(DesktopError::Unsupported("the worker supplies no capture".into()));
         };
         let mut frame = CmuxCuFrame {
@@ -207,7 +216,7 @@ impl Host {
         // SAFETY: the header's contract: valid pointers for the call's duration.
         let status = unsafe {
             capture(
-                self.0.context,
+                self.raw.context,
                 request.as_ptr(),
                 request.len(),
                 &mut frame,
@@ -231,9 +240,9 @@ impl Host {
             // SAFETY: the host keeps `len` bytes alive until release_frame.
             unsafe { std::slice::from_raw_parts(frame.rgba, len) }.to_vec()
         };
-        if let Some(release) = self.0.release_frame {
+        if let Some(release) = self.raw.release_frame {
             // SAFETY: token from this capture.
-            unsafe { release(self.0.context, frame.host_token) };
+            unsafe { release(self.raw.context, frame.host_token) };
         }
         Ok(RawFrame {
             width: frame.width,
@@ -245,11 +254,11 @@ impl Host {
     }
 
     fn request_permission_named(&self, which: &str) -> DResult<()> {
-        let Some(f) = self.0.request_permission else {
+        let Some(f) = self.raw.request_permission else {
             return Err(DesktopError::Unsupported("no permission prompt here".into()));
         };
         // SAFETY: valid for the call.
-        match unsafe { f(self.0.context, which.as_ptr(), which.len()) } {
+        match unsafe { f(self.raw.context, which.as_ptr(), which.len()) } {
             0 => Ok(()),
             _ => Err(DesktopError::Failed(format!("could not ask for {which}"))),
         }
@@ -258,30 +267,62 @@ impl Host {
 
 impl CursorSink for Host {
     fn show(&self, event: CursorEvent) {
-        if let Some(f) = self.0.cursor
-            && let Ok(text) = serde_json::to_string(&event)
+        let session = event.session().to_string();
+        let ends =
+            matches!(event, CursorEvent::Hide { .. } | CursorEvent::Refused { ends: true, .. });
+        let window_id = {
+            let mut map = self.target_windows.lock().unwrap_or_else(PoisonError::into_inner);
+            if ends {
+                map.remove(&session);
+                None
+            } else {
+                map.get(&session).cloned()
+            }
+        };
+        if let Some(f) = self.raw.cursor
+            && let Ok(mut value) = serde_json::to_value(&event)
         {
-            // SAFETY: valid for the call.
-            unsafe { f(self.0.context, text.as_ptr(), text.len()) };
+            if let (Some(wid), Some(obj)) = (window_id, value.as_object_mut()) {
+                obj.insert("window_id".into(), Value::String(wid));
+            }
+            if let Ok(text) = serde_json::to_string(&value) {
+                // SAFETY: valid for the call.
+                unsafe { f(self.raw.context, text.as_ptr(), text.len()) };
+            }
+        }
+    }
+
+    fn set_target_window(&self, session: &str, window_id: Option<&str>) {
+        let mut map = self.target_windows.lock().unwrap_or_else(PoisonError::into_inner);
+        match window_id {
+            Some(wid) => {
+                if map.len() >= 64 && !map.contains_key(session) {
+                    map.clear();
+                }
+                map.insert(session.to_string(), wid.to_string());
+            }
+            None => {
+                map.remove(session);
+            }
         }
     }
 }
 
 impl cmux_computer_use::preview::PreviewSource for Host {
     fn stream(&self, windows: &[String], long_side: u32, fps: u32, generation: u64) {
-        if let Some(f) = self.0.preview {
+        if let Some(f) = self.raw.preview {
             let text = json!({"windows": windows, "long_side": long_side, "fps": fps,
                 "generation": generation})
             .to_string();
             // SAFETY: valid for the call; the host returns at once (header contract).
-            unsafe { f(self.0.context, text.as_ptr(), text.len()) };
+            unsafe { f(self.raw.context, text.as_ptr(), text.len()) };
         }
     }
 }
 
 impl Approver for Host {
     fn ask(&self, q: &Question) -> Answer {
-        let Some(f) = self.0.ask else { return Answer::Unavailable };
+        let Some(f) = self.raw.ask else { return Answer::Unavailable };
         let text = json!({
             "session": q.session, "agent": q.agent,
             "app": {"id": q.app.id, "name": q.app.name},
@@ -289,7 +330,7 @@ impl Approver for Host {
         })
         .to_string();
         // SAFETY: valid for the call.
-        match unsafe { f(self.0.context, text.as_ptr(), text.len()) } {
+        match unsafe { f(self.raw.context, text.as_ptr(), text.len()) } {
             1 => Answer::AllowOnce,
             2 => Answer::AllowSession,
             3 => Answer::AlwaysAllow,
@@ -302,24 +343,24 @@ impl Approver for Host {
 
 impl PersonActivity for Host {
     fn wait_idle(&self, limit: Duration) -> bool {
-        match self.0.wait_idle {
+        match self.raw.wait_idle {
             // SAFETY: plain call.
-            Some(f) => unsafe { f(self.0.context, limit.as_millis() as u64) },
+            Some(f) => unsafe { f(self.raw.context, limit.as_millis() as u64) },
             None => true,
         }
     }
 
     fn input_count(&self) -> Option<u64> {
-        let f = self.0.person_events?;
+        let f = self.raw.person_events?;
         // SAFETY: plain call.
-        let n = unsafe { f(self.0.context) };
+        let n = unsafe { f(self.raw.context) };
         u64::try_from(n).ok()
     }
 
     fn keys_epoch(&self) -> Option<u64> {
-        let f = self.0.person_keys_epoch?;
+        let f = self.raw.person_keys_epoch?;
         // SAFETY: plain call.
-        u64::try_from(unsafe { f(self.0.context) }).ok()
+        u64::try_from(unsafe { f(self.raw.context) }).ok()
     }
 }
 
@@ -387,7 +428,7 @@ pub unsafe extern "C" fn cmux_cu_engine_create(
         return std::ptr::null_mut();
     }
     // SAFETY: non-null, caller-provided; the fields its struct_size covers are copied.
-    let host = Host(unsafe { CmuxCuHost::copy_from(host) });
+    let host = Host::new(unsafe { CmuxCuHost::copy_from(host) });
     let host_arc: Arc<Host> = Arc::new(host);
     #[cfg(target_os = "macos")]
     let desktop: Arc<dyn cmux_computer_use::Desktop> =
