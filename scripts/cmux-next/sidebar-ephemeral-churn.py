@@ -104,6 +104,10 @@ def main():
     parser.add_argument("--tag", help="the build's tag (split-spring.sh passes it; BenchApp reads the bundle's)")
     opts, _ = parser.parse_known_args()  # split-spring.sh passes its own flags too
     os.makedirs(opts.out, exist_ok=True)
+    # split-spring.sh passes --out as its own folder (artifacts/split-spring); the step's
+    # `--artifact artifacts/ephemeral-churn` must exist too, or the step fails though the run passed.
+    step_out = os.environ.get("CMUX_CI_ARTIFACT_DIR") or DEFAULT_OUT
+    os.makedirs(step_out, exist_ok=True)
 
     bench_config = {"appearance": {"backgroundOpacity": 1}}
     if opts.priority == "on":
@@ -111,10 +115,15 @@ def main():
     bench = BenchApp(opts.app, out=opts.out, config=bench_config, log_name="app.log")
     acp_home = os.path.join(bench.scratch, "acpmux")
     acp_sock = os.path.join(bench.scratch, "acpmux.sock")
-    os.makedirs(acp_home, exist_ok=True)
-    with open(os.path.join(acp_home, "config.json"), "w") as f:
+    os.makedirs(acp_home, mode=0o700, exist_ok=True)
+    # acpmux refuses a config.json another user may write (a 002 umask) and a group-writable state folder.
+    config_fd = os.open(os.path.join(acp_home, "config.json"), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(config_fd, "w") as f:
         json.dump({"harnesses": {"fake": {"argv": ["python3", FAKE]}}, "defaultHarness": "fake",
                    "permissionPolicy": "approve-all"}, f)
+    os.chmod(acp_home, 0o700)
+    cli_dir = os.path.join(opts.out, "cli")
+    os.makedirs(cli_dir, exist_ok=True)
     acp_env = {"ACPMUX_HOME": acp_home, "ACPMUX_SOCKET": acp_sock, "ACPMUX_LOGIN_ENV": "0",
                "ACPMUX_REGISTRY_FETCH": "0", "ACPMUX_HEALTH_FETCH": "0", "ACPMUX_PROBE_HARNESSES": "fake"}
     # BASE_ENV's ACPMUX_AGENT_LAUNCH=deny refuses every agent (None drops it); the only harness here is the fake one.
@@ -125,8 +134,10 @@ def main():
     cli_env = {**os.environ, **acp_env}
     results = {"rate_per_min": opts.rate, "seconds": opts.seconds, "hold_s": opts.hold, "priority": opts.priority,
                "app": bench.app, "load_at_start": os.getloadavg()}
-    live = []  # (deadline, Popen)
-    started = failed = peak = 0
+    live = []  # (deadline, Popen, index)
+    started = failed = peak = peak_listed = 0
+    exits = {}  # each CLI's end: "term" (held, then ended), "exit N" (it ended by itself)
+    samples = []  # census every 2 s: [seconds, listed, running, live agents]
     try:
         bench.launch(timeout=180)
         deadline = time.time() + 60
@@ -136,6 +147,7 @@ def main():
         status = acp(acp_sock, "_acpmux/status")
         if "error" in status:
             raise NoSessionsReachedApp(f"the app started no acpmux at {acp_sock} in 60 s: {status['error']}")
+        results["daemon"] = {k: (status.get("result") or {}).get(k) for k in ("home", "exe", "build", "agentLaunch")}
         time.sleep(opts.warmup)
         bench.rpc("debug.sidebar_perf", {"reset": True})
         bench.rpc("debug.frames", {"action": "start"})
@@ -148,24 +160,32 @@ def main():
             if now >= next_start:
                 next_start += interval
                 try:
-                    proc = subprocess.Popen([acpmux, "run", "--ephemeral", "until-cancel"],
-                                            env=cli_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                            start_new_session=True)
-                    live.append((now + opts.hold, proc))
+                    # Each CLI's output is kept: a run where no session ever runs says why.
+                    with open(os.path.join(cli_dir, f"{started:03d}.log"), "wb") as log:
+                        proc = subprocess.Popen([acpmux, "run", "--ephemeral", "until-cancel"],
+                                                env=cli_env, stdout=log, stderr=subprocess.STDOUT,
+                                                start_new_session=True)
+                    live.append((now + opts.hold, proc, started))
                     started += 1
-                except OSError:
+                except OSError as error:
                     failed += 1
+                    exits[f"spawn {error.errno}"] = exits.get(f"spawn {error.errno}", 0) + 1
             for item in [x for x in live if x[0] <= now or x[1].poll() is not None]:
                 live.remove(item)
                 if item[1].poll() is None:
                     item[1].send_signal(signal.SIGTERM)
-                elif item[1].returncode not in (0, -signal.SIGTERM):
-                    failed += 1
+                    exits["term"] = exits.get("term", 0) + 1
+                else:
+                    key = f"exit {item[1].returncode}"
+                    exits[key] = exits.get(key, 0) + 1
+                    if item[1].returncode not in (0, -signal.SIGTERM):
+                        failed += 1
             if now - last_peek >= 2:
                 last_peek = now
-                count = running(acp_sock)
-                if isinstance(count, int):
-                    peak = max(peak, count)
+                seen = census(acp_sock)
+                samples.append([round(now - t0, 1), seen["listed"], seen["running"], seen["live_agents"]])
+                peak = max(peak, seen["running"], seen["live_agents"] or 0)
+                peak_listed = max(peak_listed, seen["listed"])
             time.sleep(min(0.05, max(0.0, next_start - time.monotonic())))
         elapsed = time.monotonic() - t0
         frames = unwrap(bench.rpc("debug.frames", {"action": "stop"})) or {}
@@ -173,7 +193,8 @@ def main():
         numeric = {k: v for k, v in perf.items() if isinstance(v, (int, float))}
         results.update({
             "elapsed_s": round(elapsed, 2),
-            "sessions": {"started": started, "failed": failed, "peak_running": peak},
+            "sessions": {"started": started, "failed": failed, "peak_running": peak, "peak_listed": peak_listed,
+                         "ends": exits, "census": samples},
             "redraws_per_s": round(sum(numeric.get(k, 0) for k in REDRAW_COUNTERS) / elapsed, 2),
             "missing_counters": [k for k in REDRAW_COUNTERS if k not in numeric],
             "counters_per_s": {k: round(v / elapsed, 2) for k, v in sorted(numeric.items())},
@@ -183,20 +204,29 @@ def main():
         # nothing. Fail loudly instead of reporting 0 redraws/s.
         if started > 0 and not any(numeric.values()):
             raise NoSessionsReachedApp(f"{started} sessions started but every debug.sidebar_perf counter is 0")
+        # The CLIs started but no session ever ran on the app's daemon: the sidebar had nothing to churn, so the
+        # counters (whatever they read) measure an idle sidebar. Fail with the CLIs' and the daemon's own words.
+        if started > 0 and peak == 0:
+            raise NoSessionsReachedApp(f"{started} `acpmux run --ephemeral` CLIs started but none ran a session on "
+                                       f"{acp_sock} (peak listed {peak_listed}, ends {exits})")
     except NoSessionsReachedApp as error:
         results["no_sessions_reached_app"] = str(error)
+        results["cli_output"] = {name: tail(os.path.join(cli_dir, name), 600)
+                                 for name in sorted(os.listdir(cli_dir))[:3]}
+        results["daemon_log_tail"] = tail(os.path.join(acp_home, "daemon.log"), 2500)
         raise
     except LaunchError as error:
         results["launch_failure"] = {"reason": error.reason, "detail": error.report.get("detail")}
         raise
     finally:
-        for _, proc in live:
+        for _, proc, _ in live:
             if proc.poll() is None:
                 proc.send_signal(signal.SIGTERM)
         bench.stop()
         line = json.dumps(results, sort_keys=True)
         print("EPHEMERAL-CHURN " + line, flush=True)
-        for path in filter(None, (os.path.join(bench.out, "ephemeral-churn.json"), opts.json)):
+        for path in filter(None, (os.path.join(bench.out, "ephemeral-churn.json"),
+                                  os.path.join(step_out, "ephemeral-churn.json"), opts.json)):
             with open(path, "w") as f:
                 f.write(line + "\n")
 
