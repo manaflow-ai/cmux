@@ -82,7 +82,7 @@ fn work_line_goes_first_and_shifts_the_place() {
     let line = line(&t, &standard(), None, &words());
     assert_eq!(line.parts, ["2 subagents", "~/a"]);
     assert_eq!(line.place_index, Some(1));
-    let mut empty = t.clone();
+    let mut empty = t;
     empty.work = some("");
     assert_eq!(
         crate::sidebar_tab_hover_line::line(&empty, &standard(), None, &words()).parts,
