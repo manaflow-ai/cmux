@@ -96,6 +96,7 @@ extension AgentPaneRequest: CustomStringConvertible, CustomDebugStringConvertibl
         case .gitHub(let request): request.method
         case .cloudEnvironment: "cloudEnvironment"
         case .cloudSnapshotList: "cloudSnapshotList"
+        case .cloudSpareWarm: "cloudSpareWarm"
         case .cloudFolderEnv: "cloudFolderEnv"
         case .tryAnotherApproach: "tryAnotherApproach"
         case .cloudTurnRewind(let request): request.method
