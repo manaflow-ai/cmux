@@ -351,6 +351,78 @@ def acpmux_daemon_home(socket_path: str | None, rows=None, read_env=None) -> str
     return None
 
 
+def daemon_socket_for_home(home: str | None, rows=None, read_env=None) -> str | None:
+    """The ACPMUX_SOCKET of the acpmux daemon whose ACPMUX_HOME is `home`, from its own environment (the app launches it
+    with both). The inverse of acpmux_daemon_home, for a run that launched the app with its own ACPMUX_HOME: it names
+    the socket the app chose, where reading `lsof` names found none in 90 s on a fleet Mac with two more daemons in the
+    bundle's tree (the chief's, cmux-tui's; step dac6255b58d6, 2026-11-29). None when no daemon shows it."""
+    if not home:
+        return None
+    want = {home, os.path.realpath(home)}
+    if read_env is None:
+        def read_env(pid):
+            return subprocess.run(["ps", "-E", "-ww", "-o", "command=", "-p", str(pid)], capture_output=True,
+                                  text=True, timeout=10).stdout
+    for pid, _ppid, cmd in (process_table() if rows is None else rows):
+        if " daemon run" not in cmd:
+            continue
+        try:
+            env = acpmux_env_words(read_env(pid))
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        its = env.get("ACPMUX_HOME")
+        if env.get("ACPMUX_SOCKET") and its and (its in want or os.path.realpath(its) in want):
+            return env["ACPMUX_SOCKET"]
+    return None
+
+
+def dev_reapers(bundle: str, rows=None) -> list:
+    """The pids of the bundle's `cmux-tui __dev-reaper` processes. A tagged DEV build starts one at launch unless
+    CMUX_DEV_KEEP_HELPERS=1 is in its environment (DevBuildReaper.swift); once the app's process is gone it ends every
+    process of the bundle: the acpmux daemon, the terminal owner, the agents. A run that quits the app and measures
+    what the next launch finds still running then measures the reaper, which no shipped build has. `rows` stands in
+    for the process table in tests."""
+    return [pid for pid, _ppid, cmd in (process_table() if rows is None else rows)
+            if in_bundle(cmd, bundle) is not None and " __dev-reaper" in cmd]
+
+
+STAGED_BIND = re.compile(r"^(?P<dir>/.*)/\.b[0-9a-f]+/s$")
+
+
+def _listdir_or_empty(path: str) -> list:
+    try:
+        return os.listdir(path)
+    except OSError:
+        return []
+
+
+def daemon_socket_paths(lsof_output: str, listdir=_listdir_or_empty) -> list:
+    """The acpmux daemon's own socket paths in `lsof -U -Fn` output: `<home>/acpmux.sock` or
+    `/tmp/acpmux-<uid>/<hash>.sock`, never the `.mcp.sock` beside it.
+
+    acpmux binds its socket at `<dir>/.b<pid hex><n>/s` and renames it into place (acpmux
+    `server/unix_bind.rs` `bind_owner_only`); macOS lsof names a socket by the path it was bound at, so
+    a daemon whose staging path fits `sun_path` lists only `<dir>/.b15bb0/s` (steps 2502a61a, 79903677,
+    2026-11-30). Such a name stands for the `.sock` files in `<dir>`, `acpmux.sock` first."""
+    paths = []
+    for line in lsof_output.splitlines():
+        if not line.startswith("n/"):
+            continue
+        name = line[1:]
+        staged = STAGED_BIND.match(name)
+        if staged and "acpmux" in name:
+            folder = staged["dir"]
+            files = sorted((f for f in listdir(folder) if f.endswith(".sock") and not f.endswith(".mcp.sock")),
+                           key=lambda f: (f != "acpmux.sock", f))
+            found = [os.path.join(folder, f) for f in files]
+        elif name.endswith(".sock") and not name.endswith(".mcp.sock") and "acpmux" in name:
+            found = [name]
+        else:
+            continue
+        paths += [p for p in found if p not in paths]
+    return paths
+
+
 def acpmux_cli_env(socket_path: str, base: dict | None = None, home: str | None = None) -> dict:
     """The environment for the bundled acpmux CLI on the daemon at `socket_path`: ACPMUX_SOCKET with the ACPMUX_HOME it
     belongs to (`home`, else the daemon's own, acpmux_daemon_home), so the CLI never pairs it with HOME's."""
@@ -612,6 +684,74 @@ def sample(app_pid: int, bundle: str, label: str, workspaces: int, measure: floa
     return result
 
 
+def daemon_socket_of(app_pid: int, bundle: str) -> str | None:
+    """The app's terminal daemon's control socket: the unix socket its tui-daemon process holds (`lsof`),
+    named cmux-app-<tag>.sock (attention-ring-clear-live.py finds the same one by name)."""
+    for pid, (kind, _) in owned(app_pid, bundle).items():
+        if kind != "tui-daemon":
+            continue
+        out = subprocess.run(["lsof", "-a", "-U", "-p", str(pid), "-F", "n"], capture_output=True, text=True,
+                             timeout=30).stdout
+        for line in out.splitlines():
+            path = line[1:].split(" ")[0] if line.startswith("n") else ""
+            if path.endswith(".sock") and os.path.basename(path).startswith("cmux-app-") and os.path.exists(path):
+                return path
+    return None
+
+
+def daemon_call(path: str, cmd: str, params: dict | None = None, timeout: float = 30) -> dict:
+    """One raw daemon command (JSON Lines, `cmd`), skipping the events the connection carries."""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+        conn.settimeout(timeout)
+        conn.connect(path)
+        conn.sendall((json.dumps(dict(params or {}, id=1, cmd=cmd)) + "\n").encode())
+        buffer = b""
+        while True:
+            while b"\n" not in buffer:
+                chunk = conn.recv(1 << 20)
+                if not chunk:
+                    raise ConnectionError(f"the daemon closed the connection on {cmd}")
+                buffer += chunk
+            line, buffer = buffer.split(b"\n", 1)
+            message = json.loads(line)
+            if "event" in message and "id" not in message:
+                continue
+            return message
+
+
+def report_agent_state(app_pid: int, bundle: str, state: str) -> dict:
+    """--agent-report: the launch workspace's first terminal says it has an agent in `state` (the daemon's
+    `report-agent`, source socket, as a poller reports), so the windows measure the app with a terminal agent
+    working or waiting on the person. Returns what it did and the daemon's `list-agents` after it."""
+    deadline = time.monotonic() + 60
+    path = None
+    while path is None and time.monotonic() < deadline:
+        path = daemon_socket_of(app_pid, bundle)
+        if path is None:
+            time.sleep(1)  # test script: the app starts its daemon after launch
+    if path is None:
+        return {"error": "no daemon socket (no tui-daemon process holding a cmux-app-*.sock)"}
+    surfaces = []
+
+    def walk(node, under_tabs=False):
+        if isinstance(node, dict):
+            if under_tabs and node.get("id") is not None and str(node.get("kind", "terminal")) == "terminal":
+                surfaces.append(node)
+            for key, value in node.items():
+                walk(value, key == "tabs")
+        elif isinstance(node, list):
+            for value in node:
+                walk(value, under_tabs)
+
+    listed = daemon_call(path, "list-workspaces")
+    walk(listed.get("data") or listed.get("result") or listed)
+    if not surfaces:
+        return {"error": "no terminal tab in list-workspaces", "socket": path, "listed": json.dumps(listed)[:1500]}
+    surface = surfaces[0]["id"]
+    reply = daemon_call(path, "report-agent", {"surface": surface, "state": state, "source": "socket",
+                                               "session": "bench-memory-agent-report"})
+    return {"socket": path, "surface": surface, "state": state, "reply": reply,
+            "agents": daemon_call(path, "list-agents")}
 # The launch's scratch HOME (`launch`), whose stores an idle window's writes land in; None for an attached app.
 STORE_HOME: str | None = None
 
@@ -1332,7 +1472,10 @@ class FakeChats:
     chat, as one is after its reply. Its sessions stay in that acpmux's
     store (the app's tag under ~/.acpmux)."""
 
-    def __init__(self, app: App, bundle: str, script: str):
+    def __init__(self, app: App, bundle: str, script: str, home: str | None = None):
+        # `home`: the ACPMUX_HOME the caller launched the app with, when it gave one. Without it the socket is a guess
+        # from the bundle id and from lsof names, and a daemon in the caller's own home is found by neither: the
+        # relaunch bench then waited 90 s beside a daemon that was up (step fad038902d09, 2026-11-29).
         self.app = app
         # The app splits `args` into words like a shell: a fleet step's checkout is under
         # "/Library/Application Support/...", so the path is quoted or the agent never starts.
@@ -1348,10 +1491,12 @@ class FakeChats:
             added = {}  # five timeouts: the work went on in the app; a missing harness fails `acp new` below
         if added.get("error") or added.get("code"):
             raise SystemExit(f"bench-memory: agent.harness.add: {added.get('message') or added.get('error')}")
-        self.env = acpmux_cli_env(self.acpmux_socket(bundle))
+        self.env = acpmux_cli_env(self.acpmux_socket(bundle, home), home=home)
 
     @staticmethod
-    def acpmux_socket(bundle: str) -> str:
+    def acpmux_socket(bundle: str, home: str | None = None) -> str:
+        # `home`: the ACPMUX_HOME the caller launched the app with. Its daemon's own ACPMUX_SOCKET is then the answer
+        # (daemon_socket_for_home), before any guess from the bundle id or from lsof names.
         # The daemon's own home socket: `~/.acpmux/builds/<bundle id>/acpmux.sock`. A Debug
         # build's daemon may not carry `bin/acpmux` in its command line (it can run as the
         # multi-call `bin/cmux`, or under the DEV Files helper), so the process match below
@@ -1366,7 +1511,13 @@ class FakeChats:
         except (OSError, plistlib.InvalidFileException):
             pass
         deadline = time.monotonic() + 90
+        seen = {}
         while time.monotonic() < deadline:
+            named = daemon_socket_for_home(home)
+            if named and os.path.exists(named):
+                return named
+            if home and os.path.exists(os.path.join(home, "acpmux.sock")):  # the default socket of that home
+                return os.path.join(home, "acpmux.sock")
             if home_socket and os.path.exists(home_socket):
                 probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
                 try:
@@ -1382,8 +1533,10 @@ class FakeChats:
                     listed = subprocess.run(["lsof", "-a", "-p", str(pid), "-U", "-Fn"],
                                             capture_output=True, text=True, timeout=30).stdout
                     # `<home>/acpmux.sock`, or `/tmp/acpmux-<uid>/<hash>.sock` when that path is too long.
-                    paths = [line[1:] for line in listed.splitlines()
-                             if line.startswith("n/") and line.endswith(".sock") and "acpmux" in line]
+                    # Never `acpmux.mcp.sock` (the MCP endpoint beside it): the CLI gets "no acpmux daemon answers"
+                    # there, and acpmux_daemon_home finds no daemon whose ACPMUX_SOCKET it is (step 3943dfe72a9f).
+                    paths = daemon_socket_paths(listed)
+                    seen[pid] = [line[1:] for line in listed.splitlines() if line.startswith("n")]
                     if paths:
                         return paths[0]
             time.sleep(1)  # test script: waiting for the app's acpmux to listen
@@ -1394,6 +1547,11 @@ class FakeChats:
                 mark = "bundle" if in_bundle(cmd, bundle) is not None else "other"
                 print(f"   bench-memory: acpmux process ({mark}) pid={pid} ppid={ppid} {cmd[:300]}",
                       file=sys.stderr, flush=True)
+        for pid, names in seen.items():  # what lsof named for each daemon, so the next miss says which socket it was
+            print(f"   bench-memory: pid={pid} unix sockets: {names[:12]}", file=sys.stderr, flush=True)
+        if home:
+            print(f"   bench-memory: no daemon with ACPMUX_HOME={home} names an ACPMUX_SOCKET that exists "
+                  f"(last: {daemon_socket_for_home(home)})", file=sys.stderr, flush=True)
         import pwd
         logs = set()
         for home in {pwd.getpwuid(os.getuid()).pw_dir, os.path.expanduser("~")}:
@@ -1698,7 +1856,55 @@ def js_heaps(app: App) -> dict:
         counters = dict(pool.map(read_counters, first_of.items()))
     summary = heap_summary(own, replies)
     summary["dom"] = dom_summary(own, facts, counters)
+    summary["page_map"] = page_map(own, renderer_clients_by_pid())
     return summary
+
+
+CEF_STATE_KEYS = ("state", "unavailable", "fallback", "runtime", "spare_window", "spare_page", "spare_pages_taken",
+                  "spare_release", "likely", "default_engine")
+
+
+def cef_state(reply) -> dict:
+    """--js-heap (pure): the `debug.cef` fields that say which engine pages ran in and what Chromium holds besides
+    pages: why it is unavailable (`unavailable`: notBundled, downloading, downloadFailed, startFailed, shutDown),
+    the WebKit fallbacks so far, and the spare window/page cmux keeps for the next web tab (each is a renderer no
+    cmux page claims, so the page map's unclaimed renderers can be told apart from a lingering chat renderer)."""
+    if not isinstance(reply, dict):
+        return {"error": "no debug.cef reply"}
+    return {k: reply[k] for k in CEF_STATE_KEYS if k in reply}
+
+
+def renderer_clients_by_pid() -> dict:
+    """Each live Chromium renderer helper's `--renderer-client-id=`, by pid (`ps`), so the page map can name
+    the renderer a page with no reported clients runs in (the one no page claims)."""
+    try:
+        out = subprocess.run(["ps", "-axww", "-o", "pid=,command="], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    found = {}
+    for line in out.splitlines():
+        if "--type=renderer" not in line:
+            continue
+        match = re.search(r"--renderer-client-id=(\d+)", line)
+        pid = line.strip().split(" ", 1)[0]
+        if match and pid.isdigit():
+            found[int(pid)] = int(match.group(1))
+    return found
+
+
+def page_map(pages: list, clients_by_pid: dict) -> dict:
+    """--js-heap (pure): which renderer each cmux page runs in (`debug.cef_pages`: path, hidden, on screen,
+    renderer clients), and the renderer helpers no page claims (by client id and pid)."""
+    rows, claimed = [], set()
+    for page in pages:
+        clients = sorted(int(c) for c in (page.get("renderer_clients") or []) if isinstance(c, (int, float)))
+        claimed.update(clients)
+        rows.append({"browser": page.get("browser"), "path": str(page.get("path") or "/"),
+                     "origin": str(page.get("origin", "")), "hidden": bool(page.get("hidden")),
+                     "on_screen": bool(page.get("on_screen")), "clients": clients})
+    unclaimed = sorted(({"client": client, "pid": pid} for pid, client in clients_by_pid.items() if client not in claimed),
+                       key=lambda r: r["client"])
+    return {"pages": rows, "unclaimed_renderers": unclaimed}
 
 
 def percentile(values: list[float], share: float) -> float | None:
@@ -2766,6 +2972,12 @@ def main():
                              "time each to its first frame (show_latency)")
     parser.add_argument("--gpu", action="store_true",
                         help="each measured window also samples the GPU's counters (ioreg IOAccelerator)")
+    parser.add_argument("--agent-report", choices=("working", "blocked"),
+                        help="before the first window, the launch workspace's first terminal reports an agent in this "
+                             "state (daemon report-agent, source socket); each sample keeps the daemon's list-agents")
+    parser.add_argument("--window-snapshot", metavar="DIR",
+                        help="after each sample, the main window as composited (debug.window_snapshot) to "
+                             "DIR/window-<label>.png")
     parser.add_argument("--relaunch-restored", nargs="?", const="cold", choices=("cold", "warm"),
                         help="launch: open and show one terminal workspace, quit (the session saves), relaunch into "
                              "the same scratch and check that the window shows a terminal workspace, not Home, then "
@@ -2870,7 +3082,13 @@ def main():
     if gpu_no_app is not None:
         report["gpu_no_app"] = gpu_no_app
 
+    agent_report = {}
+
     def settle_and_sample(label, diff_tab=None, settle=None):
+        if args.agent_report and not agent_report:
+            agent_report.update(report_agent_state(app_pid, bundle, args.agent_report))
+            report["agent_report"] = agent_report
+            print(f"== agent report: {json.dumps(agent_report)[:2000]}", flush=True)
         # sleep-ok: the sample is defined as memory --settle s after the step (the report's settle_s); runs compare at the
         # same age, so the duration is the measured condition, not a stand-in for an event. --settled-at passes its own.
         time.sleep(args.settle if settle is None else settle)
@@ -2918,11 +3136,15 @@ def main():
             result["attribution"] = attribution.finish()
             print_attribution(label, result["attribution"])
         if args.js_heap:
+            result["cef"] = cef_state(app.call("debug.cef", timeout=30))
+            print(f"   cef: {json.dumps(result['cef'])[:900]}", flush=True)
             result["js_heap"] = js_heaps(app)
             heap = result["js_heap"]
             print(f"   JS heap: {heap.get('pages', 0)} cmux pages ({heap.get('hidden_pages', 0)} hidden) in "
                   f"{heap.get('renderers', 0)} renderers, used {heap.get('used_mb', 0)} MB, total {heap.get('total_mb', 0)} MB "
                   f"{json.dumps(heap.get('by_renderer') or heap.get('error'))[:600]}", flush=True)
+            if isinstance(heap.get("page_map"), dict):
+                print(f"   page map: {json.dumps(heap['page_map'])[:1500]}", flush=True)
             dom = heap.get("dom")
             if isinstance(dom, dict):
                 print(f"   DOM: {dom.get('nodes', 0)} nodes, {dom.get('decoded_images', 0)} decoded images "
@@ -2949,6 +3171,18 @@ def main():
                 result["app_vm"]["pages"] = {"error": str(e)[:300]}
             print(f"APP-VM {label} pages: {json.dumps(result['app_vm']['pages'])[:3000]}", flush=True)
             print_app_vm(label, result["app_vm"])
+        if args.agent_report and agent_report.get("socket"):
+            # After the window, so the read costs it nothing: is the agent still in the reported state?
+            result["agents_after"] = daemon_call(agent_report["socket"], "list-agents")
+            print(f"== agents after {label}: {json.dumps(result['agents_after'])[:1500]}", flush=True)
+        if args.window_snapshot:
+            os.makedirs(args.window_snapshot, exist_ok=True)
+            shot = os.path.join(os.path.realpath(args.window_snapshot), f"window-{label}.png")
+            try:
+                result["window_snapshot"] = app.call("debug.window_snapshot", {"kind": "main", "path": shot}, timeout=60)
+            except Exception as e:  # noqa: BLE001 - a build without the debug op still gets its numbers
+                result["window_snapshot"] = {"error": str(e)[:300]}
+            print(f"== window snapshot {label}: {json.dumps(result['window_snapshot'])[:600]}", flush=True)
         if args.soak_vm and args.idle_minutes > 0:
             result["soak_vm"] = soak_vm(result, label)
         result["launch_state"] = launch_state(result, chief_before)

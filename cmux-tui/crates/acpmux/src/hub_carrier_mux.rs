@@ -62,10 +62,10 @@ const HEADER: usize = 5;
 
 #[path = "hub_carrier_quiet.rs"]
 mod quiet;
+#[cfg(test)]
+pub(crate) use quiet::IDLE_KEEPALIVE;
 use quiet::serving;
-pub(crate) use quiet::{
-    IDLE_KEEPALIVE, KeepaliveTick, PAUSING_NOTE, announce_pausing, keepalive_tick,
-};
+pub(crate) use quiet::{KeepaliveTick, PAUSING_NOTE, announce_pausing, keepalive_tick};
 
 /// Each stream's credit: bytes a sender may have in flight before the receiver wrote them on.
 pub(crate) const WINDOW_BYTES: u32 = 256 * 1024;
@@ -77,6 +77,11 @@ pub(crate) const NO_MUX_ASK_AGAIN: Duration = Duration::from_secs(600);
 /// How long an OPEN waits for its answer before the circuit is suspected: past it, the circuit
 /// counts as dead only if nothing at all came back since the OPEN (its PING's PONG included).
 pub(crate) const ANSWER_SUSPECT: Duration = Duration::from_secs(3);
+
+/// The refusal an OPEN comes to when its circuit is alive (it heard the far machine after the
+/// OPEN left) but the far service never answered it before the dial's wait ran out: nothing was
+/// admitted, nothing refused, and the stream was reset unread.
+pub(crate) const UNANSWERED: &str = "the machine did not answer the service hello in time";
 
 /// The owner of every kept circuit's tasks. Each ends on its own: a stream when both its
 /// directions end or it is reset, a circuit's reader when the circuit ends, its keepalive when
@@ -718,10 +723,7 @@ impl Mux {
                     Err(_) => {
                         let _ = self.send(RESET, id, &[]).await;
                         self.remove(id);
-                        return Ok(Err(ServiceRefusal::new(
-                            "service.bad_answer",
-                            "the machine did not answer the service hello in time",
-                        )));
+                        return Ok(Err(ServiceRefusal::new("service.bad_answer", UNANSWERED)));
                     }
                 }
             }
@@ -747,8 +749,10 @@ impl Mux {
     }
 
     /// The dialer's keepalive and idle close, until the circuit closes or `owner` (the carrier)
-    /// is gone. A circuit carrying a stream is pinged every `every`; an idle one only every
-    /// [`IDLE_KEEPALIVE`] ([`keepalive_tick`]), so a paused far machine is not woken twice a minute.
+    /// is gone. A circuit carrying a stream, or held (`hub_carrier_hold.rs`), is pinged every
+    /// `every`; an idle one only every [`IDLE_KEEPALIVE`] ([`keepalive_tick`]), so a paused far
+    /// machine is not woken twice a minute. A held circuit that dies closes here and the reopen
+    /// loop opens it again before the next dial needs it.
     async fn keep(self: Arc<Self>, owner: Weak<()>, every: Duration, idle: Duration) {
         let mut pinged = Instant::now();
         loop {
@@ -764,8 +768,15 @@ impl Mux {
             let tick = if self.far_pausing() {
                 KeepaliveTick::Wait
             } else {
+                // A held circuit is pinged like a busy one: it exists so the next dial finds it
+                // live, and on the 9 min idle ping a far end that went away was found only by a
+                // dial, which then hedged 0.5 s and opened a fresh circuit (1.5-2 s first byte;
+                // 33 hedges in 3 min on cherry-chi-2, 2026-11-30). A paused far machine still
+                // hears nothing (`far_pausing` above).
                 keepalive_tick(
-                    self.streams() > 0 || self.quiet_since().elapsed() < every * 2,
+                    self.streams() > 0
+                        || self.is_held()
+                        || self.quiet_since().elapsed() < every * 2,
                     self.heard().elapsed(),
                     pinged.elapsed(),
                     every,
@@ -1025,14 +1036,14 @@ impl KeptCircuits {
 #[path = "hub_carrier_resume.rs"]
 mod resume;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "hub_carrier_mux_live_tests.rs"]
 mod live;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "hub_carrier_idle_keepalive_tests.rs"]
 mod idle_keepalive_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "hub_carrier_far_pausing_tests.rs"]
 mod far_pausing_tests;

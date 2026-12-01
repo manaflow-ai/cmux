@@ -62,6 +62,17 @@ STARTUP_S = 150.0
 SETTLE_GRACE_S = 10.0
 
 
+def _readable(fds, timeout=None):
+    """The FDS (fds or objects with fileno()) ready to read within TIMEOUT seconds (None: no limit), as
+    select.select's first list. Through poll(): select.select() refuses an fd at or above FD_SETSIZE (1024)."""
+    import select
+    poller = select.poll()
+    for f in fds:
+        poller.register(f, select.POLLIN)
+    got = {fd for fd, _ in poller.poll(None if timeout is None else min(max(0.0, timeout) * 1000, 2**31 - 1))}
+    return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
+
+
 def run_text(args: list[str], timeout: float = 120) -> tuple[int, str]:
     try:
         done = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
@@ -162,7 +173,94 @@ def prompt_driver_failure(prompt: dict) -> str | None:
             f"Accessibility, or install CuaDriver")
 
 
+class CuaSession:
+    """One `cua-driver mcp` stdio session for the whole run. cua-driver keeps a get_window_state snapshot only inside
+    the process that read it, so a `cua-driver call click` in a new process refused the `<snapshot_id>:<index>` token
+    from the read before it ("Call get_window_state, then pass <snapshot_id>:5"): startup-matrix fresh-install step
+    d23d68c1 at 150dce56, all three rounds, Open never pressed. Reading and pressing in one process keeps the snapshot
+    (leo-workspace tools/mac_prompt_sweep.py McpSession, the same cause on cmux18)."""
+
+    def __init__(self, argv: list[str], timeout: float = 60.0):
+        self.timeout, self.n = timeout, 0
+        self.p = subprocess.Popen(argv + ["mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL, text=True, bufsize=1)
+        self.rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                "clientInfo": {"name": "startup_paths", "version": "1"}})
+        self.p.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n")
+        self.p.stdin.flush()
+
+    def rpc(self, method: str, params: dict) -> dict:
+        import select
+        self.n += 1
+        self.p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": self.n, "method": method, "params": params}) + "\n")
+        self.p.stdin.flush()
+        end = time.monotonic() + self.timeout
+        while time.monotonic() < end:
+            ready, _, _ = (_readable([self.p.stdout], max(0.0, end - time.monotonic())), [], [])
+            if not ready:
+                break
+            line = self.p.stdout.readline()
+            if not line:
+                raise RuntimeError(f"cua-driver mcp {method}: exited")
+            try:
+                msg = json.loads(line)
+            except ValueError:
+                continue
+            if msg.get("id") == self.n:
+                if "error" in msg:
+                    raise RuntimeError(f"cua-driver mcp {method}: {json.dumps(msg['error'])[:300]}")
+                return msg.get("result") or {}
+        raise RuntimeError(f"cua-driver mcp {method}: no answer in {self.timeout:.0f} s")
+
+    def call(self, tool: str, args: dict) -> dict:
+        """A tools/call answer in `cua call`'s shape: structuredContent's keys (snapshot_id among them) plus the text as
+        `markdown`, or {"error": text} when the driver refused."""
+        res = self.rpc("tools/call", {"name": tool, "arguments": args})
+        text = "\n".join(c.get("text", "") for c in res.get("content") or [] if isinstance(c, dict) and c.get("type") == "text")
+        if res.get("isError"):
+            return {"error": text[-300:] or "refused"}
+        out = dict(res["structuredContent"]) if isinstance(res.get("structuredContent"), dict) else {}
+        if not out and text:
+            try:
+                parsed = json.loads(text)
+                if isinstance(parsed, dict):
+                    return parsed
+            except ValueError:
+                pass
+        if text:
+            out.setdefault("markdown", text)
+        return out
+
+    def close(self) -> None:
+        try:
+            self.p.stdin.close()
+            self.p.wait(timeout=5)
+        except (OSError, subprocess.SubprocessError):
+            self.p.kill()
+
+
+_SESSION: CuaSession | None = None
+_SESSION_DEAD: str | None = None
+
+
 def cua(tool: str, args: dict) -> dict:
+    """One driver call, through the run's `cua-driver mcp` session; a process per call only when no session starts
+    (an older driver without `mcp`), which cannot press a snapshot token."""
+    global _SESSION, _SESSION_DEAD
+    if _SESSION is None and _SESSION_DEAD is None:
+        try:
+            _SESSION = CuaSession(cua_argv())
+            import atexit
+            atexit.register(_SESSION.close)
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            _SESSION_DEAD = str(error)[-200:]
+    if _SESSION is not None:
+        try:
+            return _SESSION.call(tool, args)
+        except (OSError, RuntimeError, ValueError) as error:
+            _SESSION.close()
+            _SESSION, _SESSION_DEAD = None, str(error)[-200:]
+            return {"error": f"cua-driver mcp: {_SESSION_DEAD}"}
     code, out = run_text(cua_argv() + ["call", tool, json.dumps(args)], timeout=60)
     try:
         return json.loads(out) if code == 0 else {"error": out[-300:]}
@@ -480,6 +578,7 @@ def open_launch(smoke, root: Path, app: Path, executable: str, bundle_id: str, s
     prompt: dict = {}
     before = smoke.defaults_before(bundle_id)  # just before the `open`, inside the round's DefaultsAside
     found, home_at, snap, buffer, exited = None, None, None, b"", False
+    looks = {"asked": 0, "answered": 0}  # snapshot.get calls while Home was awaited, and how many answered
     next_look = 0.5
     opened_wall, opened = time.time(), time.monotonic()
     opener = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
@@ -514,7 +613,10 @@ def open_launch(smoke, root: Path, app: Path, executable: str, bundle_id: str, s
                 elif answer is not None:
                     prompt.setdefault("look_error", answer.get("error"))
             if home_at is None and "first_window_frame_committed" in marks:
-                snap = smoke.snapshot(root / "s.sock", timeout=2.0) or snap
+                got = smoke.snapshot(root / "s.sock", timeout=2.0)
+                looks["asked"] += 1
+                looks["answered"] += got is not None
+                snap = got or snap
                 if smoke.home_rendered(snap, marks):
                     home_at = elapsed
             if home_at is not None and elapsed >= home_at + seconds and (
@@ -548,7 +650,34 @@ def open_launch(smoke, root: Path, app: Path, executable: str, bundle_id: str, s
                launch_snapshot_applied="launch_snapshot_applied" in marks,
                open_stderr=opener.stderr.read().decode(errors="replace")[-400:] if opener.stderr else "")
     out["gate"] = gate_log(opened_wall, until_wall)
+    if home_at is None:
+        out["home_probe"] = dict(looks, last=home_probe(snap))
     return out
+
+
+def home_probe(snap: dict | None) -> dict | None:
+    """What the last snapshot showed while Home was awaited: each window (visible, workspace) and each tab of a
+    shown workspace (page, kind, selected in its pane). Kept on a row whose Home never showed, so the failure says
+    which part of `home_tab` missed: startup-matrix fresh-install round 1, step ab09f657 at 6863a5ae, marked
+    reveal.home at 8137 ms and painted Home's page, yet 150 s of snapshots never matched and none was kept."""
+    if snap is None:
+        return None
+    topology = snap.get("topology") or {}
+    windows = [{"visible": w.get("visible"), "workspace": w.get("workspace")}
+               for w in topology.get("windows") or [] if isinstance(w, dict)]
+    shown = {w["workspace"] for w in windows}
+    tabs = []
+    for workspace in topology.get("workspaces") or []:
+        if not isinstance(workspace, dict) or workspace.get("id") not in shown:
+            continue
+        for screen in workspace.get("screens") or []:
+            for pane in (screen or {}).get("panes") or []:
+                for tab in (pane or {}).get("tabs") or []:
+                    if isinstance(tab, dict):
+                        tabs.append({"workspace": workspace.get("id"), "kind": workspace.get("kind"),
+                                     "page": tab.get("page"), "selected": tab.get("id") == (pane or {}).get("selected_tab"),
+                                     "pane_selection": (pane or {}).get("selected_tab") is not None})
+    return {"windows": windows, "tabs": tabs[:40]}
 
 
 def timings(marks: dict, arrivals: dict, home_at: float | None, prompt: dict) -> dict:
@@ -630,6 +759,12 @@ class SyntheticLoad:
 
 
 def self_test() -> int:
+    probe = home_probe({"topology": {"windows": [{"visible": True, "workspace": "w"}, {"visible": False, "workspace": "x"}],
+                                     "workspaces": [{"id": "w", "kind": "home", "screens": [{"panes": [
+                                         {"selected_tab": "t2", "tabs": [{"id": "t1", "page": "home-dock"}, {"id": "t2"}]}]}]}]}})
+    assert probe["tabs"] == [{"workspace": "w", "kind": "home", "page": "home-dock", "selected": False, "pane_selection": True},
+                             {"workspace": "w", "kind": "home", "page": None, "selected": True, "pane_selection": True}], probe
+    assert home_probe(None) is None
     assert quarantine_value(now=0x6739A000, ident="ab") == "0083;6739a000;Safari;AB"
     opened = parse_log_time("2026-11-17 00:40:01.000000+0000")
     lines = [json.dumps({"timestamp": "2026-11-17 00:40:00.500000+0000", "processImagePath": "/usr/libexec/syspolicyd",
@@ -683,6 +818,34 @@ def self_test() -> int:
     assert hit["element_token"] == "s43:8", hit
     hit, labels = open_button({"elements": [{"role": "AXButton", "title": "Open", "element_token": "t1"}]})
     assert hit and hit["element_token"] == "t1" and labels == ["AXButton:Open"], (hit, labels)
+    # Read and press in one mcp process: the snapshot from get_window_state is still there for the click.
+    d = tempfile.mkdtemp()
+    fake_driver = Path(d) / "cua-driver"
+    fake_driver.write_text("#!" + sys.executable + "\n" + "\n".join([
+        "import json, sys",
+        "snaps = set()",
+        "for line in sys.stdin:",
+        "    m = json.loads(line)",
+        "    if 'id' not in m: continue",
+        "    if m['method'] == 'initialize': r = {'capabilities': {}}",
+        "    elif m['params']['name'] == 'get_window_state':",
+        "        snaps.add('s9'); r = {'content': [{'type': 'text', 'text': '[8] AXButton \"Open\"'}], 'structuredContent': {'snapshot_id': 's9'}}",
+        "    else:",
+        "        ok = m['params']['arguments'].get('element_token', '').split(':')[0] in snaps",
+        "        r = {'content': [{'type': 'text', 'text': 'pressed' if ok else 'stale'}], 'isError': not ok}",
+        "    print(json.dumps({'jsonrpc': '2.0', 'id': m['id'], 'result': r}), flush=True)"]))
+    fake_driver.chmod(0o755)
+    session = CuaSession([str(fake_driver)], timeout=10)
+    try:
+        hit, _ = open_button(session.call("get_window_state", {"pid": 1, "window_id": 2}))
+        assert hit and hit["element_token"] == "s9:8", hit
+        assert session.call("click", {"pid": 1, "window_id": 2, "element_token": hit["element_token"]}) == \
+            {"markdown": "pressed"}
+        assert session.call("click", {"element_token": "s1:8"}) == {"error": "stale"}
+    finally:
+        session.close()
+        fake_driver.unlink()
+        os.rmdir(d)
     shape = tree_shape({"window": {"role": "AXWindow"}, "markdown": "x" * 50})
     assert "1 elements {'AXWindow': 1}" in shape and "text 50 chars" in shape, shape
     print("startup_paths self-test: ok")

@@ -57,6 +57,7 @@ actions, including doctor refusal and terminal MCP denial.
 
 | bench | wraps (script) | what |
 |---|---|---|
+| png-off-main | `png-off-main.sh` → `png-off-main.swift` (fleet Mac, no app, no build) | Longest main-thread block of a 2800×1800 PNG encode on the main thread (before) vs a detached task (after), idle and under `memory_pressure -l warn` (hang-watch 3cbda935f7). |
 | localization-discovery | `localization-discovery.py` (anywhere, checkout source) | Swift source discovery with 2,000 excluded dependency directories: directory reads and wall time; compare `--arg algorithm=baseline` with `--arg algorithm=current`. |
 | local-summary | `local_summary_gate.py` (`local-summary-gate.sh` as a fleet Mac step) | Smallest installed on-device model (ollama, llama.cpp, mlx_lm) writing the sidebar's one-line session summary for 30 labeled, redacted sessions: warm/cold p95, first token, length, key-fact recall, unsupported status claims, against the deterministic baseline; verdict pass, fail or no-runtime (hq finding 2026-11-20-local-model-session-summary). |
 | coordinator-cpu | `chat-open.sh --coordinator-cpu` | Whole-renderer CPU on a 10,000-row chat with twenty ACP children updating at 1 Hz. Saves raw CPU intervals, daemon tick receipts, a JavaScript profile and a macOS sample. |
@@ -102,6 +103,7 @@ actions, including doctor refusal and terminal MCP denial.
 | coord-sim | `coord-sim-linux.sh` (crate `cmux-tui/crates/coord-sim`) on Linux CI; also the perf cron's coord-sim part | Several synthetic coordinator chats at once into a release acpmux: event delivery p50/p95/p99, lost and duplicated events, attach and first paint under load, history paging, prompt ack and echo, daemon RSS and its slope, memory and CPU per chat. |
 | projection-way-back | `a_bench_of_bring_back` (`cmux-tui/crates/cmux-tui/tests/link_project_back.rs`) on Linux CI | Bring Back of a projected folder against today's pull (`seed pull --or-copy`) at N files and 50 edits, over a 50 ms RTT link; the plan step and the pure plan's cost. |
 | app-stream-bytes | `app-stream-bytes.sh` (`cmux-tui/crates/acpmux/tests/app_stream_bytes.rs`) | Bytes a second acpmux sends the app's chat panes while chats stream, by kind, shown and hidden panes apart, and its CPU. |
+| overload-duress | `overload-duress-bench.py` (the stand-in agent's capacity storm, `tests/fake_agent.py` FAKE_CAPACITY_FILE) anywhere acpmux runs, in throwaway homes | RFD 0205 duress: N chats cut by a capacity storm, then a pool outage, a daemon SIGKILL mid-wait, or a VM hibernate (every process of the home SIGSTOPped); share of chats whose cut turn completes by itself, stranded count, time to resume. |
 | pane-compile | `pane-compile-ab.mjs` (a pane built by `build-agent-pane-web.sh --out`) in headless Chrome on any Linux host | The agent pane's JS compile before first paint, cold and with a warm V8 code cache: FCP, main-thread compile ms and count, streaming parse, code cache deserializations. |
 | projection-scale | `projection-scale/measure.py` (Linux, any host; `--import rows.jsonl`) | RFD 0065's matrix on one harness: a projection's serve, link and mount, then cold and warm `find`, `rg` and `git status` (seconds, bytes down, asks), and git clone options against a local `git daemon` (depth 1, blob:none, sparse, `.git`-only zstd archive, overlay), with projected seconds per RFD 0067 link profile. |
 | chief-latency | `chief-latency.sh` (`Native/OptChat/optchat-chief/measure/chief_driver.py --scenario latency`, `chief_latency.py`) on a fleet Mac, real model through SR2 | A scratch Chief built at two refs, alternating rounds of 15 typical asks (trivial, memory, tool, long reply, one and two subagents, a view rebuild): input tokens of each turn's first request and of every request, first token (warm, cold), turn p50/p90, cold share, refused sends, and a before/after markdown table for a PR body. |
@@ -119,6 +121,7 @@ actions, including doctor refusal and terminal MCP denial.
 | `dev-loop/bound.py` | Each loop's p50 over the Monte Carlo critical path of its stage floors; writes report.json. | goal dev-loop-ceiling | 2026-11-21 | active |
 | `app-try-plan.py` | Times hot-verify.py's snapshot() of the checkout itself, throwaway vs kept index copy vs status-led add (app-try-plan bench). | goal team-dev-build-is-swap | 2026-11-28 | active |
 | `app-try-apply.py` | Times a repeat `app try dir:`'s web apply of an unchanged tree: key hash plus bundle copy vs the kept tree id. | goal team-dev-build-is-swap | 2026-11-29 | active |
+| `app-try-phases.sh` | A cold `cmux app try channel` (and `app try <pointer sha>`) on a side copy of the published NIGHTLY, per-phase ms from `app try status` per run (fetch after cmux#68161). | Leo, "improve the shit out of cmux app try" | 2026-11-30 | active |
 
 ## Launch and update
 
@@ -214,6 +217,7 @@ actions, including doctor refusal and terminal MCP denial.
 | `split-ab.sh` | A split-spring A/B (base vs head, any suite) in one step on any measure Mac, rounds interleaved on the same host; per-arm medians and the head - base delta (`split_ab_summary.py`). Use it instead of pinning both arms to cmux20-bench. | goal instant-splits | 2026-11-28 | active |
 | `diff-page-frames.sh` | A large diff tab at two commits: code view open, Plain English first paint, rAF scroll frame times, a clip (`diff-page-frames.py`). | cmux#46299 | 2026-11-20 | active |
 | `transcript-fling.sh` | The React transcript against the native Metal one (RFD 0121), interleaved in one bench app on a 120 Hz virtual display, 3,000 rows: fling frame-interval p50/p95/max, late frames, late textures (`scripts/ci/frame-pacing/transcript_fling.py`). | RFD 0121 | 2026-11-28 | active |
+| `webviews-bench-120hz.sh` | Any `webviews/bench/*.bench.ts` in headed Chrome on a 120 Hz virtual main display (`BENCH_HEADED=1`), so its frames-over-8.33 ms and missed-120 Hz rows read a 120 Hz display, not the headless shell's 60 Hz. | c-4b52dfb1d9 | 2026-11-29 | active |
 | `perf-10x-drag.sh` | Pane and divider drags at 120 Hz, plus daemon cost per drag value. | perf-10x | 2026-10-22 | active |
 | `perf-10x-drag-daemon.py` | Daemon-side cost of one drag value. | perf-10x | 2026-11-13 | active |
 | `pane-motion-films.sh` | One movie per pane act, for a person to look at (judges nothing). | - | 2026-11-15 | active |
@@ -290,6 +294,7 @@ actions, including doctor refusal and terminal MCP denial.
 | `cloud-machine-directory.py` | Before and after CLI directory benchmark with a guest-program provider. | - | 2026-11-12 | active |
 | `git-cache-bench.sh` | A clone straight from GitHub against the per-VM git cache proxy (cold, then the second clone), n=3, and 4 clones at once; capped, bytes pulled per clone. | Leo ask-6b8661d57a | 2026-11-25 | active |
 | `cloud-machine-read.py` | Two built binaries through the same fake-provider file-read route. | - | 2026-11-12 | active |
+| `hub-link-proof.py` | AutoCloud hub proof: a client's links to the fleet (ssh clients by destination, ssh_carry children, acpmux sockets by remote host) split into hub and fleet links, while throwaway chats on 3+ machines answer a nonce; PASS when fleet links stay 0 and hub links 1. `count` is read-only and safe on a person's Mac. | Leo 2026-12-01 autocloud-hub | 2026-12-01 | active |
 
 ## Agents and chat
 
@@ -322,7 +327,7 @@ actions, including doctor refusal and terminal MCP denial.
 | `browser-fuzz.sh` | Seeded fuzz of URLs, navigation and tab storms (correctness). | fuzz row k | 2026-11-14 | active |
 | `browser-use-perf.sh` | cmux browser host REPL against other browser-automation tools, no model. | - | 2026-11-03 | active |
 | `pane-compile-ab.mjs` | The agent pane's JS compile before first paint, A against B, cold or with a warm code cache, in headless Chrome over http; `--attach PORT` checks a running cmux's pane for code cache consumption. | research:startup | 2026-11-23 | active |
-| `crash-report-read.sh` | A fleet Mac's cmux crash reports as image + offset per frame (crashed thread, lastExceptionBacktrace, main) with image UUIDs and load addresses, plus recent cef.log FATAL / Check failed lines, so a stripped CEF frame ("ChromeWebAppShortcutCopierMain") can be symbolicated against the CEF `-debug` asset. Read only; `--class light --target-worker HOST`. | feature-flows walk SIGTRAP (run 46185455947) | 2026-11-28 | active |
+| `crash-report-read.sh` | A fleet Mac's cmux crash reports as image + offset per frame (crashed thread, lastExceptionBacktrace, main) with image UUIDs and load addresses, plus recent cef.log FATAL / Check failed lines, so a stripped CEF frame ("ChromeWebAppShortcutCopierMain") can be symbolicated against the CEF `-debug` asset. `disasm=N` with `offset=` prints each offset's enclosing function (LC_FUNCTION_STARTS): brk immediates, loaded C strings, call targets, and the N innermost as disassembly, to tell a PartitionAlloc OOM trap from a CHECK without a dSYM (cmux#66083). Read only; `--class light --target-worker HOST`. | feature-flows walk SIGTRAP (run 46185455947) | 2026-11-28 | active |
 | `cef-tab.sh` | New Chromium tab: input to visible and to page pixels. | PL-cef-tab | 2026-10-27 | active |
 | `cef-embedder.sh` | CEF fork embedder tests against an unreleased fork build. | PL-cef-fork | 2026-11-12 | active |
 | `cef-helpers.sh` | Chromium helper check: renderer and GPU helpers start, no V8 OOM. | - | 2026-11-05 | active |
@@ -349,6 +354,7 @@ actions, including doctor refusal and terminal MCP denial.
 | `rust-test-bench.sh` | One cmux-tui Rust test run alone on an idle Mac. | - | 2026-11-01 | active |
 | `rust-test-at-commits.sh` | One Rust test at a change's parent and at the change. | CMUX-571 | 2026-11-14 | active |
 | `swift-test-bench.sh` | One swift-test benchmark run alone. | - | 2026-10-29 | active |
+| `swift-test-ab.sh` | One Swift test's own number lines, base and head interleaved in one shared-class step: per-key p50, max, head/base ratio per pair and the pair spread (self-normalizing, no exclusive queue). | cmux#67572 | 2026-11-29 | active |
 | `bench-at-commits.sh` | One webviews bench against the pane source of other commits. | CMUX-571 | 2026-11-14 | active |
 | `structural-rebuild.sh` | Swift change that cannot be injected: time to a relaunched app. | - | 2026-11-10 | active |
 | `structural-rebuild.py` | Python driver for structural-rebuild.sh. | - | 2026-11-10 | active |
@@ -371,6 +377,8 @@ actions, including doctor refusal and terminal MCP denial.
 | `ext-reload-nightly.py` | App half of ext-reload-nightly.sh. | - | 2026-11-19 | active |
 | `look-keys-readback.sh` | Look keys read back on a published NIGHTLY side instance (`build=VERSION` or `dmg=URL`): each case of a cases file (`look-keys-readback/cases.json`: theme file keys, chat stylesheet tokens) applied live, every theme key read through `settings.get`, window and desktop shots before and after, and a color probe for what no socket method reads. | goals/look-keys-land | 2026-11-24 | active |
 | `look-keys-readback.py` | App half of look-keys-readback.sh (`prepare`, `run`). | goals/look-keys-land | 2026-11-24 | active |
+| `web-cas-readback.sh` | RFD 0166 F4: a published NIGHTLY side instance (`build=VERSION` or `dmg=URL`) with `updates.webCas` on takes its web update; `updates.web.status` `last_fetch` read back (`by: cas` with range and meta bytes against the archive, or why cas missed). Exit 0 only on a cas hit. | rfd0166-f4-webcas-readback | 2026-12-01 | active |
+| `web-cas-readback.py` | App half of web-cas-readback.sh (`prepare`, `run`). | rfd0166-f4-webcas-readback | 2026-12-01 | active |
 | `graceful-swap.py` | Films a web bundle swap on a capture Mac and counts the frames that show a reload, per region; one JSON per run. | - | 2026-11-22 | active |
 | `ext-rows-nightly.sh` | Extension rows closed in code read back on a published NIGHTLY side instance, CLI and daemon ops only: web panes, background activation, link openers, the New Tab page, `ext new` for every kind, composer commands and mentions, chat-widget routing, extension settings, `ext add` and git references, toolbar items, overlays, the Community catalog (a registry query, its listing and `ext add` of the listed commit), `ext share` links a teammate adds, and an `ext new --kind widget` widget drawn on the New Tab page (`newtab_widget`). `mode=cli` runs the bundle's own daemon headless with no launch (rows that need the Mac app skipped) on the light queue. | - | 2026-11-19 | active |
 | `ext-rows-nightly.py` | App half of ext-rows-nightly.sh: one function per row. | - | 2026-11-19 | active |
@@ -379,6 +387,7 @@ actions, including doctor refusal and terminal MCP denial.
 | `browser-auth-webkit.sh` | Login flows in a NIGHTLY side instance's browser tab (`engine=webkit` or `chromium`): popup with opener and postMessage, window.close, cross-host redirect, SameSite and Secure cookies, third-party iframe cookie and storage (runs scripts/cmux-next/browser-auth-flows-live.py). | - | 2026-11-25 | active |
 | `screen-share-ax-walk.sh` | Screen Sharing's five entry points (Command Palette, shift+cmd+s, File menu, tab chevron menu, `cmux tab new-mac-screen`) on one build (`build=JOB`, `dmg=URL` or the NIGHTLY), each judged by an accessibility walk for `macScreen.home` as hq's feature-flow probes judge it: elements read, whether the walk was complete, whether `cmux.topPage.home` showed. Run once per build for a PR's before/after. | - | 2026-11-26 | active |
 | `screen-share-ax-walk.swift` | Driver half of screen-share-ax-walk.sh: keys, menu picks, hover and click by identifier, and the window-down walk. | - | 2026-11-26 | active |
+| `screen-share-oom-sample.sh` | cmux#66083: one side instance takes Screen Sharing's palette and shift+cmd+s entry points, then every 60 s for `minutes=` reads `vmmap --summary` (footprint, tag 254 PartitionAlloc, the process's default malloc zone under CEF) and a 3 s `sample` of every thread (the allocating stack, whether main is wedged); stops past `stop_gb=`; keeps any new .ips. | cmux#66083 | 2026-11-29 | active |
 | `rift-eval.sh` | APFS clone workspaces vs git worktree for an agent's first green build. | - | 2026-11-11 | active |
 | `cloud-partial-hydrate.sh` | A Cloud checkout's time to first read with the rest downloading in the background (hot files, wants, kill and resume) against the whole checkout. | - | 2026-11-24 | active |
 | `tick-precheck-reads.sh` | The nightly-next tick's compile-results reads and seconds over a walk of N commits (request-nightly-next.sh's precheck, one GH_TICK_CACHE), any copy of the script (`BENCH_SCRIPT=`) for before and after; no network. | goal nightly-30min | 2026-11-26 | active |

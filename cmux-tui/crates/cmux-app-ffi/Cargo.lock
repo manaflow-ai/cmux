@@ -313,6 +313,7 @@ dependencies = [
  "cmux-wallpaper",
  "libc",
  "plist",
+ "quick-xml",
  "serde",
  "serde_json",
  "sha2",
@@ -514,6 +515,7 @@ dependencies = [
  "plist",
  "serde",
  "serde_json",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -592,6 +594,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -740,6 +743,7 @@ dependencies = [
  "memchr",
  "serde",
  "serde_json",
+ "smallvec",
  "unicode-general-category",
  "unicode-normalization",
 ]
@@ -800,6 +804,7 @@ dependencies = [
 name = "cmux-rd-proto"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "serde",
  "serde_json",
 ]
@@ -834,7 +839,7 @@ dependencies = [
 name = "cmux-screen-stream"
 version = "0.1.0"
 dependencies = [
- "base64",
+ "cmux-rd-screen",
  "serde",
  "serde_json",
 ]
@@ -962,6 +967,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "unicode-normalization",
  "unicode-segmentation",
  "uuid",
 ]

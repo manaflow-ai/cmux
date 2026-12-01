@@ -45,6 +45,8 @@ export interface HarnessOptions {
   readonly defer?: Defer;
   /** The provider create queue the upstream client asks before each create send (src/limits/create-admission.ts); none by default. */
   readonly createAdmission?: CreateAdmissionClient;
+  /** RFD 0250's customer network (CMUX_VM_CUSTOMER_NETWORK); none by default. */
+  readonly customerNetwork?: { readonly id: string; readonly internalTenants: ReadonlySet<string> };
   /** The dated-version compat table the API serves (`Cmux-Api-Version`); default the Worker's own. */
   readonly apiVersions?: ApiVersionTable;
   readonly limits?: Layer.Layer<TenantLimits>;
@@ -69,7 +71,7 @@ export interface HarnessOptions {
   /** Live snapshots per tenant. */
   readonly maxSnapshots?: number;
   /** Requests per minute per tenant for each limit class. */
-  readonly ratePerMinute?: Partial<Record<"read" | "write" | "exec" | "files" | "mesh", number>>;
+  readonly ratePerMinute?: Partial<Record<"read" | "write" | "create" | "exec" | "files" | "mesh", number>>;
   /** Largest file upload accepted, in bytes. */
   readonly maxUploadBytes?: number;
   /** Mesh experiment (cx-0op): flag, allowlisted tenants (default team_alpha and team_bravo) and budgets. */
@@ -137,7 +139,7 @@ export async function makeHarness(options: HarnessOptions = {}) {
   /** Client sessions (migration 0016), as cmux_vm.vm_client_sessions holds them. */
   const clientSessions: ClientSessionRow[] = [];
   // The Worker names its provider resources with the same environment its policy runs in.
-  const upstreamClient = makeUpstreamClient(upstreamConfigOf({ baseUrl: UPSTREAM_URL, apiKey: UPSTREAM_KEY, environment: options.environment ?? "local", fetch: (request) => upstream.fetch(request), backgroundPollMs: 1, backgroundOutageMs: 5_000, startPollMs: 1, ...(options.createAdmission === undefined ? {} : { createAdmission: options.createAdmission }) }));
+  const upstreamClient = makeUpstreamClient(upstreamConfigOf({ baseUrl: UPSTREAM_URL, apiKey: UPSTREAM_KEY, environment: options.environment ?? "local", fetch: (request) => upstream.fetch(request), backgroundPollMs: 1, backgroundOutageMs: 5_000, startPollMs: 1, ...(options.createAdmission === undefined ? {} : { createAdmission: options.createAdmission }), ...(options.customerNetwork === undefined ? {} : { customerNetwork: options.customerNetwork }) }));
   const upstreamRequests = upstream.calls;
   const audit: AuditRow[] = [];
   /** Tenants whose plan allows creating VMs. */
@@ -462,7 +464,7 @@ export async function makeHarness(options: HarnessOptions = {}) {
     recordFault,
     meshRecordFault,
     setProviderConfig(baseUrl = UPSTREAM_URL, apiKey = UPSTREAM_KEY) {
-      Object.assign(upstreamClient, makeUpstreamClient(upstreamConfigOf({ baseUrl, apiKey, environment: options.environment ?? "local", fetch: (request) => upstream.fetch(request), backgroundPollMs: 1, backgroundOutageMs: 5_000, startPollMs: 1, ...(options.createAdmission === undefined ? {} : { createAdmission: options.createAdmission }) })));
+      Object.assign(upstreamClient, makeUpstreamClient(upstreamConfigOf({ baseUrl, apiKey, environment: options.environment ?? "local", fetch: (request) => upstream.fetch(request), backgroundPollMs: 1, backgroundOutageMs: 5_000, startPollMs: 1, ...(options.createAdmission === undefined ? {} : { createAdmission: options.createAdmission }), ...(options.customerNetwork === undefined ? {} : { customerNetwork: options.customerNetwork }) })));
     },
     /** One agent reaper run, as the Worker's cron does. */
     reap,

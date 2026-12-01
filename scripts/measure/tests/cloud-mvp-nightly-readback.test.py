@@ -127,6 +127,72 @@ class ReadTest(unittest.TestCase):
         self.assertEqual(rb.plan_text(plan), "none (plan_id None, max_size None)")
         self.assertTrue(rb.plan_text({"error": "no backend"}).startswith("unread (no backend"))
 
+    def test_a_refusal_with_the_apps_team_is_named_not_dropped(self):
+        """Run 46247726750: the plan read active only without the team header (team None) while the app, which sends
+        x-cmux-team, hid Runs On; the team read's refusal was dropped, so the line could not say why."""
+        import io
+        import json
+        import tempfile
+        import urllib.error
+        import urllib.request
+        store = Path(tempfile.mkdtemp()) / "store.json"
+        store.write_text(json.dumps({"accessToken": "tok"}))
+
+        class Reply(io.BytesIO):
+            status = 200
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+
+        def urlopen(request, timeout):
+            if request.headers.get("X-cmux-team"):
+                raise urllib.error.HTTPError(request.full_url, 403, "Forbidden", {}, io.BytesIO(b'{"error":"not a member"}'))
+            return Reply(json.dumps({"value": {"plan_state": "active", "plan_id": "pro", "max_size": "lg"}}).encode())
+        old = rb.lkr.rpc, urllib.request.urlopen
+        rb.lkr.rpc = lambda sock, method, timeout=0: {"backend": "https://api.example", "team_id": "t-1"}
+        urllib.request.urlopen = urlopen
+        try:
+            plan = rb.server_plan("sock", store)
+        finally:
+            rb.lkr.rpc, urllib.request.urlopen = old
+        self.assertEqual(plan["team_refused"], {"team": "t-1", "header": "t-1", "http": 403, "error": '{"error":"not a member"}'})
+        self.assertEqual(rb.plan_text(plan), 'active (plan_id pro, max_size lg) without a team; with team t-1 the server '
+                                             'answered HTTP 403: {"error":"not a member"}')
+        self.assertNotIn("tok", json.dumps(plan))
+
+    def test_a_stack_team_is_sent_as_the_apps_backend_team_id(self):
+        """Run 46256755950: auth.status's team_id is the Stack team UUID; the read sent it raw and met "x-cmux-team must
+        name a team id", a 403 the app (identity.rs team_header) never meets. The read sends the backend id the app does."""
+        import io
+        import json
+        import tempfile
+        import urllib.request
+        store = Path(tempfile.mkdtemp()) / "store.json"
+        store.write_text(json.dumps({"accessToken": "tok"}))
+        sent = []
+
+        class Reply(io.BytesIO):
+            status = 200
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+
+        def urlopen(request, timeout):
+            sent.append(request.headers.get("X-cmux-team"))
+            return Reply(json.dumps({"value": {"plan_state": "active", "plan_id": "pro", "max_size": "lg"}}).encode())
+        team = "C05EE6A0-813D-4348-944B-274BC64C2A5F"
+        old = rb.lkr.rpc, urllib.request.urlopen
+        rb.lkr.rpc = lambda sock, method, timeout=0: {"backend": "https://api.example", "team_id": team}
+        urllib.request.urlopen = urlopen
+        try:
+            plan = rb.server_plan("sock", store, "proj-1")
+        finally:
+            rb.lkr.rpc, urllib.request.urlopen = old
+        import hashlib
+        want = "team_" + hashlib.sha256(f"stack-team:proj-1:{team.lower()}".encode()).hexdigest()[:20]
+        self.assertEqual(sent, [want])
+        self.assertEqual(plan["team"], team)
+        self.assertEqual(rb.team_header("proj-1", "team_0123456789abcdef0123"), "team_0123456789abcdef0123")
+        self.assertEqual(rb.team_header(None, team), team)
+
     def toggle(self, screens):
         """step_toggle on a stand-in chat whose tree is SCREENS[face] for the chip's face, plus the menu once open."""
         state = {"face": "Auto · This Mac", "open": False}
@@ -241,6 +307,34 @@ class AppTrustTest(unittest.TestCase):
             rb.lkr.rpc = old
         self.assertNotIn("app_trust", gate)
 
+    def gate_with_plan(self, plan):
+        old_rpc, old_answer = rb.lkr.rpc, rb.plan_answer
+        rb.lkr.rpc = lambda sock, method, timeout=0: {"signed_in": True, "team_id": "t1"} if method == "auth.status" else {"loaded": True, "machines": [{}]}
+        rb.plan_answer = lambda pid: plan
+        try:
+            return rb.cloud_gate("sock")
+        finally:
+            rb.lkr.rpc, rb.plan_answer = old_rpc, old_answer
+
+    def test_the_plan_answer_is_the_apps_last_log_line(self):
+        log = ("t0 plan read failed: offline\n"
+               "t1 [app.cloud] plan: unreadable state=none pays=false\n")
+        self.assertEqual(rb.plan_answer(None, log), {"state": "none", "id": None, "read_error": None})
+        self.assertEqual(rb.plan_answer(None, "t2 plan: pro state=active pays=true\nt3 plan read failed: offline")["read_error"], "offline")
+        self.assertIsNone(rb.plan_answer(None, "t4 plan: pro pays=true"))  # a build before state= in the line
+
+    def test_a_team_with_no_plan_is_the_rigs(self):
+        # Run 46240302232: signed in, list loaded, no Runs On; the page's gate wants plan_state active (autoCloud.ts).
+        gate = self.gate_with_plan({"state": "none", "id": None, "read_error": None})
+        self.assertTrue(gate.get("rig"))
+        self.assertIn("plan_state none", gate["cause"])
+
+    def test_an_active_plan_or_an_unread_one_is_not_the_rigs(self):
+        for plan in ({"state": "active", "id": "pro", "read_error": None},
+                     {"state": "unknown", "id": None, "read_error": "offline"}, None):
+            gate = self.gate_with_plan(plan)
+            self.assertFalse(gate.get("rig"), plan)
+        self.assertIn("assumed, not read", self.gate_with_plan(None)["cause"])
 
 class WindowPickTest(unittest.TestCase):
     """Run 46245369027: Cmd-N and the window shot went to a window that was not the one on screen (an all-white shot,

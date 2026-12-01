@@ -103,6 +103,12 @@ export const CloudMachine = Schema.Struct({
   /** When the machine last started running (a start or a bind); null unless it is running. Clients show rate x time running as "about $X so far". */
   running_since: Schema.optionalKey(Schema.NullOr(Millis)),
   /**
+   * Which compute backend serves the machine: a short opaque label cmux sets (for example "own-host"), fixed for
+   * the machine's life. For display and diagnostics only (the journey, support); clients never branch on it. Absent
+   * or null when the server does not say.
+   */
+  provider: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  /**
    * Seconds this machine has run in the current usage period (the UTC month that `cloud.plan.get` usage.period_end
    * closes), as the platform's VM-hours meter counts it (cmux-platform domain/Meter.ts: a bound machine's `running`
    * stretches, by the millisecond, the open stretch counted up to the read). Its sum over a team's machines is
@@ -670,6 +676,22 @@ export const CloudPlanGet = cloudRead("cloud.plan.get", Schema.Struct({}), Cloud
  * `payment_method`: whether the team has a card on file (brand and last four only; no card data enters cmux).
  * `stripe_mode`: "test" while payments run in the processor's test mode.
  */
+export const CloudUsagePlan = Schema.Struct({
+  plan_id: Schema.String,
+  kind: Schema.Literals(["monthly", "pass"]),
+  included_minutes: Schema.Number,
+  released_minutes: Schema.Number,
+  /** When the next weekly release lands; null once all is released. */
+  next_release_at: Schema.NullOr(Millis),
+  used_minutes: Schema.Number,
+  remaining_minutes: Schema.Number,
+  percent: Schema.Number,
+  overage_minutes: Schema.Number,
+  overage_usd: Schema.Number,
+  overage_vcpu_hour_usd: Schema.Number,
+  /** When a pass ends; null for a monthly plan. */
+  ends_at: Schema.NullOr(Millis)
+}).annotate({ identifier: "CloudUsagePlan" })
 export const CloudUsageCurrent = Schema.Struct({
   /** The billing month, "YYYY-MM" (UTC). */
   period: Schema.String.check(isPattern(/^\d{4}-\d{2}$/)),
@@ -691,7 +713,9 @@ export const CloudUsageCurrent = Schema.Struct({
     brand: Schema.optionalKey(Schema.NullOr(Schema.String)),
     last4: Schema.optionalKey(Schema.NullOr(Schema.String.check(isPattern(/^\d{4}$/))))
   }),
-  stripe_mode: Schema.Literals(["test", "live"])
+  stripe_mode: Schema.Literals(["test", "live"]),
+  /** The plan's allowance in machine minutes (one awake vCPU for one minute), read from cmux-platform's pool standing: what the plan includes, what is released so far (a quarter a week), used, left, and the minutes and dollars past it as the graduated overage price bills them. A pass (intro, taste) has `kind: "pass"`, an `ends_at` and no overage. Null without a plan; absent from a server that predates it. */
+  plan: Schema.optionalKey(Schema.NullOr(CloudUsagePlan))
 }).annotate({ identifier: "CloudUsageCurrent" })
 export const CloudUsageCurrentGet = cloudRead(
   "cloud.usage.current",
@@ -737,6 +761,34 @@ export const CloudMigrationStart = cloudMutation(
   "Move this account's classic machines to cmux-next, one way.",
   "cloud migration start",
   true
+)
+
+/**
+ * The team board in one read (cmux-platform src/server/machines/Board.ts). A cloud:CloudDO op only so that the
+ * forwarder (platform-forward.ts) and the app host's relay (`cloud.*`) send it to the platform, which answers it from
+ * the team's machine records, never from CloudDO. `machines`, `usage` and `audit` are the platform's REST answers
+ * GET /v1/machines, /v1/machines/usage and /v1/machines/audit (TeamMachine[], MachineUsage, MachineAuditRow[];
+ * cmux-tui/crates/cmux-cloud-client/openapi.json), untouched.
+ */
+export const BoardMember = Schema.Struct({
+  user: UserId,
+  /** The member's display name in the team directory. */
+  name: Schema.optionalKey(Schema.String)
+}).annotate({ identifier: "BoardMember" })
+
+export const CloudMachineBoard = cloudRead(
+  "cloud.machine.board",
+  Schema.Struct({}),
+  Schema.Struct({
+    machines: Schema.Array(Schema.Unknown),
+    usage: Schema.Unknown,
+    audit: Schema.Array(Schema.Unknown),
+    members: Schema.NullOr(Schema.Array(BoardMember)),
+    self: UserId
+  }),
+  [],
+  "The team board in one read: `machines`, `usage` and `audit` are exactly what GET /v1/machines, GET /v1/machines/usage (the last 30 days) and GET /v1/machines/audit (the newest 50 rows) answer the caller (TeamMachine[], MachineUsage, MachineAuditRow[]); `members` is the first 200 of the team's members by user id with their display names (team.members.list), or null when the caller may not read them; `self` is the caller's user id. The same access as those reads: a member of the team, or its billing role.",
+  "cloud machine board"
 )
 
 /**
@@ -799,6 +851,7 @@ export const CloudSurgeCreate = {
 
 export const cloudMachineOps = [
   CloudMachineList,
+  CloudMachineBoard,
   CloudMachineGet,
   CloudMachineCreate,
   CloudMachineRename,

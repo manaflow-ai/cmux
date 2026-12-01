@@ -11,6 +11,13 @@ use super::*;
 use cmux_json::JsonSet as _;
 use std::sync::atomic::Ordering;
 
+#[path = "queue_after_compaction.rs"]
+mod queue_after_compaction;
+#[path = "queue_closing.rs"]
+mod queue_closing;
+use queue_closing::refuses_closing;
+pub(super) use queue_closing::{closed_error, closing, is_lane_report, refuses_closing_run};
+
 /// The speculative queue count while a prompt waits for the turn lock. If its
 /// admission deadline drops that wait, no queue entry exists to retire the count.
 struct TurnLockWait<'a>(Option<&'a std::sync::atomic::AtomicU64>);
@@ -461,7 +468,7 @@ impl Hub {
                     })?;
                     let mut accepted = json!({"sessionId": session.id, "promptId": p.prompt_id, "turnId": turn_id, "queued": true, "state": "queued", "position": position});
                     if awaiting_owner {
-                        accepted.set("awaitingOwner", json!(true));
+                        crate::author::mark_awaiting(&mut accepted, p.provenance);
                     }
                     accept(accepted);
                     // A small model reads each of the person's prompts that holds or joins a
@@ -593,7 +600,7 @@ impl Hub {
                 session.queued.fetch_sub(1, Ordering::SeqCst);
                 // Its close may have begun while it waited for the turn.
                 if refuses_closing(&p) && closing(session) {
-                    return Err(Err(closing_error()));
+                    return Err(Err(closed_error(session)));
                 }
                 // A move began while it waited for the lock (`transfer_out.rs`): it runs nowhere.
                 if session.moving().is_some() {
@@ -863,7 +870,7 @@ impl Hub {
         // A lane's report to a parent whose close has begun: refused, never reopening it
         // (`lane_reports.rs`).
         if refuses_closing(p) && closing(session) {
-            return Some(closing_error());
+            return Some(closed_error(session));
         }
         // Nor once a shutdown began: no agent may start from then on (`shutdown.rs`).
         if refuses_closing(p) && self.shutting_down() {
@@ -960,6 +967,8 @@ impl Hub {
             session.queued.fetch_sub(1, Ordering::SeqCst);
             return Err(super::prompt_admission::restore_deadline());
         }
+        // Read before the queue's lock, as every other reader of the turn takes it.
+        let behind_compact = queue_after_compaction::after_compaction(session, p);
         let mut queue = session.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         // Check and insert under one lock: simultaneous prompts cannot all reserve the last
         // held slot. Rejection precedes superseding and logging, so it has no queue side effects.
@@ -1018,6 +1027,7 @@ impl Hub {
         let position = at as u64 + 1;
         // Its place is known once it has one: the `queued` record names it.
         queued.set("position", json!(position));
+        queue_after_compaction::mark(&mut queued, behind_compact, position);
         let mut message_opts = PromptOptions::default();
         super::message_events::restore_message_options(&mut message_opts, p.provenance);
         queue.insert(
@@ -1714,6 +1724,8 @@ impl Hub {
             }
             // Agent messages a failed turn held before the restart go in again by themselves.
             self.retry_held_agent_messages(session);
+            // Subagents a restart cut off from their retry wait get their next attempt planned.
+            self.rearm_subagent_retries(session);
             self.start_restored(session);
         }
     }
@@ -1805,32 +1817,6 @@ impl Hub {
             }
         }
     }
-}
-
-/// Whether the prompt is one a closing session refuses: a lane's report.
-fn refuses_closing(p: &Slot<'_>) -> bool {
-    is_lane_report(p.provenance)
-}
-
-pub(super) fn is_lane_report(provenance: Option<&Value>) -> bool {
-    provenance.and_then(|v| v.get("kind")).and_then(Value::as_str)
-        == Some(super::lane_reports::KIND)
-}
-
-/// Whether a dequeued prompt with `provenance` is a lane's report to `session`, closing now.
-pub(super) fn refuses_closing_run(session: &Session, provenance: Option<&Value>) -> bool {
-    is_lane_report(provenance) && closing(session)
-}
-
-/// Whether `session`'s close has begun (`kill` marks it before anything else) or it is closed.
-pub(super) fn closing(session: &Session) -> bool {
-    session.closing.load(Ordering::SeqCst) || session.status() == SessionStatus::Closed
-}
-
-/// The refusal of a lane's report to a session whose close has begun.
-pub(super) fn closing_error() -> RpcError {
-    RpcError::invalid_params("the session is closing or closed: it takes no prompt")
-        .with_data(json!({"reason": "session.closing", "closing": true}))
 }
 
 /// What a queue restore that ended quiet carries into the next one (`Hub::restore_queue_after`,

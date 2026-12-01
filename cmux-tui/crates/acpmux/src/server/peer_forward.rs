@@ -137,8 +137,6 @@ const SESSION_SCOPED_EXCLUDED: &[&str] = &[
     "_acpmux/host_health",
     // A peer admits this daemon's WireGuard key itself (`peer_wg_learn.rs`).
     crate::peer::wg_learn::ADMIT,
-    // This machine's own load and swap, for its app's warning (`host_overload.rs`).
-    "_acpmux/host_overload",
     "_acpmux/place",
     method::MUX_PLACE_CHAT,
     "_acpmux/move_targets",
@@ -378,6 +376,14 @@ pub(super) async fn forward(
         && let Some(peer) = session_key(params).ok().and_then(|key| hub.resolve_remote(key))
     {
         crate::compose_wake::sent(&peer.0.name);
+    }
+    // One text from a script to the whole fleet is refused before any of it leaves.
+    if m == method::SESSION_PROMPT
+        && let Ok(key) = session_key(params)
+        && hub.resolve_remote(key).is_some()
+        && let Err(e) = super::script_fanout::check(hub, conn, params, key)
+    {
+        return Some(Err(e));
     }
     let reply = gated(hub, conn, m, params).await;
     // A message this daemon handed to a peer's session is a cross-host send (`xhost_audit.rs`).
@@ -623,8 +629,8 @@ async fn forward_inner(
         // A prompt that waits for the owner, and the owner's answer to one, go only to a peer
         // that holds it (`hub/queue_approve.rs`): an older one would run it unapproved.
         // It goes on the link that listed the feature, never on one a reconnect brought since.
-        let held = m == method::SESSION_PROMPT
-            && crate::author::author(params)?.is_some_and(|a| a.awaits_owner);
+        // With `cloud.autoCloud` on, every person's prompt is held too (`author::forward_hold`).
+        let (hold, held) = crate::author::forward_hold(m == method::SESSION_PROMPT, params)?;
         let approval = held || matches!(m, method::MUX_QUEUE_APPROVE | method::MUX_QUEUE_DECLINE);
         if m == method::MUX_DETACH {
             super::view::detach_remote(hub, conn, &id);
@@ -775,7 +781,7 @@ async fn forward_inner(
             && let Some(author) =
                 p.pointer_mut("/_meta/acpmux/author").and_then(Value::as_object_mut)
         {
-            author.insert("approval".into(), json!(crate::author::APPROVAL_OWNER));
+            crate::author::mark_forward_hold(author, hold);
         }
         if m == method::SESSION_CANCEL {
             super::requests::person_stop::mark(conn, params, &peer, &mut p);
@@ -1368,15 +1374,15 @@ pub(super) fn strip_new_meta(p: &mut Value) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "peer_forward_tests.rs"]
 mod tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "peer_forward_message_identity_tests.rs"]
 mod message_identity_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "row_read_tests.rs"]
 mod row_read_tests;
 
@@ -1391,13 +1397,13 @@ fn peer_feature_unsupported(peer: &crate::peer::Peer, m: &str, features: &[&str]
     .with_data(json!({"reason": "peerFeature.unsupported", "peer": peer.name, "features": features}))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "peer_read_tests.rs"]
 mod peer_read_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "prompt_link_wait_tests.rs"]
 mod prompt_link_wait_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "prompt_held_tests.rs"]
 mod prompt_held_tests;

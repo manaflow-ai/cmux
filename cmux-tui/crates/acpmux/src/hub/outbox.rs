@@ -157,6 +157,12 @@ pub struct Delivery {
     /// did not run it (no circuit, or the far daemon refused before it ran).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub direct_maybe: bool,
+    /// The hub answered `mesh.unknown_recipient` and the send relay, which lists its target, was
+    /// handed it (`server/outbox_broker.rs`): saved before the relay runs, cleared when the relay
+    /// provably sent nothing. Set, it may have been delivered, so it is never sent again. False
+    /// for a record saved before the field.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub broker_maybe: bool,
     /// Delivered to a peer's session, and not yet seen in that peer's journal after a later
     /// link: the machine may have lost it with its disk (a session moved to a fresh machine,
     /// a VM back on an older snapshot). Every link of the peer that comes up gives back its
@@ -441,6 +447,9 @@ pub struct OutboxState {
     /// (`server/outbox.rs` `redeliver_open`): the next link goes on after it, so none waits
     /// behind the others for good.
     pub(crate) redelivered_to: StdMutex<HashMap<String, (u64, String)>>,
+    /// Until when a send's name check skips the team hub's address book, after a read of it did
+    /// not answer in time (`server/send_check.rs` `read_book`).
+    pub(crate) book_quiet_until: StdMutex<Option<tokio::time::Instant>>,
     /// [`Self::unsettled`]'s last count: what `status` shows while a writer holds the book.
     unsettled_seen: std::sync::atomic::AtomicUsize,
     /// [`Self::stats`]'s last answer, for while a writer holds the book.
@@ -645,7 +654,7 @@ impl OutboxState {
     /// (not kept means not sent), and a later write never puts it on disk.
     pub fn add(&self, delivery: Delivery) -> anyhow::Result<Delivery> {
         let (delivery, change, added) = self.add_scoped(delivery, false);
-        self.save_or_take_out(change, added.then_some(delivery.id.as_str()))?;
+        self.save_or_take_out(change, added.then_some(delivery.id.as_str()), true)?;
         if added {
             self.book().stats.note_queued();
         }
@@ -663,7 +672,7 @@ impl OutboxState {
     /// write fails: no later retry can recreate its intent after a restart.
     pub fn remember_forward(&self, delivery: Delivery) -> anyhow::Result<Delivery> {
         let (delivery, change, _) = self.add_scoped(delivery, true);
-        self.save_checked(change)?;
+        self.save_or_take_out(change, None, true)?;
         self.changed.notify_waiters();
         Ok(delivery)
     }
@@ -826,6 +835,7 @@ impl OutboxState {
             relay_post: None,
             relay_unreached: false,
             direct_maybe: false,
+            broker_maybe: false,
             open_on_peer: false,
             pin: None,
             proof: None,
@@ -890,9 +900,25 @@ impl OutboxState {
     }
 
     pub fn open_on_peers(&self) -> Vec<Delivery> {
+        self.open_on_peers_where(|_| true)
+    }
+
+    /// The open deliveries `keep` takes, oldest first. `keep` runs under the book's lock, before
+    /// any clone: a reader that wants a few (`open_delivery::proofs_past`, one peer's pinned
+    /// proofs) copies those, not every open delivery's proof records while writers wait.
+    pub(crate) fn open_on_peers_where(&self, keep: impl Fn(&Delivery) -> bool) -> Vec<Delivery> {
         let book = self.book();
-        let mut out: Vec<Delivery> =
-            book.deliveries.values().filter(|d| d.open_on_peer).cloned().collect();
+        let mut out: Vec<Delivery> = book
+            .deliveries
+            .values()
+            .filter(|d| d.open_on_peer && keep(d))
+            .inspect(|_| {
+                #[cfg(test)]
+                OPEN_CLONES.with(|c| c.set(c.get() + 1));
+            })
+            .cloned()
+            .collect();
+        drop(book);
         out.sort_by(|a, b| a.created_at.cmp(&b.created_at).then_with(|| a.id.cmp(&b.id)));
         out
     }
@@ -984,14 +1010,19 @@ impl OutboxState {
     }
 
     fn save_checked(&self, change: u64) -> anyhow::Result<()> {
-        self.save_or_take_out(change, None)
+        self.save_or_take_out(change, None, false)
     }
 
     /// [`Self::save_checked`], and when the write fails, delivery `added` is taken out of the
     /// book before the next write can start: no later write puts on disk what its sender was
     /// told is not kept. Every add that shared the failed write fails too, as `saved` did not
     /// advance; each tries the write again itself.
-    fn save_or_take_out(&self, change: u64, added: Option<&str>) -> anyhow::Result<()> {
+    fn save_or_take_out(
+        &self,
+        change: u64,
+        added: Option<&str>,
+        hold_when_full: bool,
+    ) -> anyhow::Result<()> {
         let Some(path) = self.path.lock().unwrap_or_else(|e| e.into_inner()).clone() else {
             return Ok(());
         };
@@ -1039,7 +1070,7 @@ impl OutboxState {
         // readable after the snapshot they follow. The write and its sync run off the runtime's
         // workers (RFD 0124 R6): a stalled or full disk holds the callers that wait for this
         // change's durability, never a worker that serves other requests.
-        let written = crate::qos::off_worker(|| -> anyhow::Result<()> {
+        let mut write = |lines: &[u8]| -> anyhow::Result<()> {
             #[cfg(test)]
             if let Some((started, go_on)) =
                 self.stall.lock().unwrap_or_else(|e| e.into_inner()).take()
@@ -1061,7 +1092,7 @@ impl OutboxState {
                     use std::io::Write;
                     let appended = crate::store::open_private_append(&journal).and_then(|mut f| {
                         let start = f.metadata()?.len();
-                        let written = f.write_all(&lines).and_then(|()| {
+                        let written = f.write_all(lines).and_then(|()| {
                             #[cfg(test)]
                             crate::config::startup_seams::sync(&journal);
                             #[cfg(debug_assertions)]
@@ -1090,7 +1121,7 @@ impl OutboxState {
                 } else {
                     // A new journal: written whole and renamed in, its folder synced, so a power
                     // loss never drops the file a change was answered from.
-                    let fresh = [disk.header.as_slice(), &lines].concat();
+                    let fresh = [disk.header.as_slice(), lines].concat();
                     crate::config::write_atomic(&journal, &fresh)?;
                     disk.torn = false;
                     disk.written += disk.header.len() as u64;
@@ -1100,10 +1131,10 @@ impl OutboxState {
                 disk.journal += lines.len() as u64;
                 disk.written += lines.len() as u64;
             }
-            if let Some(whole) = whole {
+            if let Some(whole) = whole.as_ref() {
                 // Once this change's lines are synced it is on disk: a snapshot that fails then
                 // only waits for a later try, after another snapshot's worth of journal.
-                if let Err(e) = crate::config::write_atomic(&path, &whole) {
+                if let Err(e) = crate::config::write_atomic(&path, whole) {
                     if !disk.journal_open {
                         return Err(e);
                     }
@@ -1116,7 +1147,7 @@ impl OutboxState {
                 }
                 disk.snapshot_retry_at = 0;
                 disk.snapshot = whole.len() as u64;
-                disk.header = header_for(&whole);
+                disk.header = header_for(whole);
                 disk.written += whole.len() as u64;
                 disk.snapshot_next = false;
                 disk.journal = 0;
@@ -1134,12 +1165,23 @@ impl OutboxState {
                 }
             }
             Ok(())
-        });
+        };
+        let written = crate::qos::off_worker(|| write(&lines));
         // Failed writes never advance saved. A retry of the same in-memory intent
         // must try the write again before it can report success.
         if let Err(e) = written {
             let mut book = self.book();
             book.dirty.extend(dirty);
+            // A full disk does not stop a send (RFD 0124 R6): the delivery stays in the book,
+            // marked dirty, and every later save writes it once there is room (`saved` did not
+            // advance). Only a crash while the disk is still full loses it; the sender is told
+            // it is queued, as it is.
+            if hold_when_full && crate::recovery::is_out_of_space(&e) {
+                tracing::warn!(
+                    "outbox: the disk is full ({e:#}): holding in memory until it writes"
+                );
+                return Ok(());
+            }
             if let Some(id) = added {
                 book.deliveries.remove(id);
                 book.pending_targets = None;
@@ -1379,14 +1421,23 @@ fn projected_message(d: &Delivery) -> Option<&Value> {
 
 #[path = "outbox_cap.rs"]
 mod cap;
+#[path = "outbox_fail.rs"]
+mod fail;
 #[path = "outbox_sweep.rs"]
 mod sweep;
+#[cfg(test)]
 pub use cap::{MAX_SETTLED, MAX_SETTLED_RECEIPTS};
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "outbox_model_tests.rs"]
 mod model_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "outbox_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+thread_local! {
+    /// Tests only: open deliveries [`Outbox::open_on_peers_where`] cloned on this thread.
+    pub(crate) static OPEN_CLONES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}

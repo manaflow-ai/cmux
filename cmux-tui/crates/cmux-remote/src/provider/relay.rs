@@ -14,7 +14,7 @@ use bytes::Bytes;
 use cmux_deadline::Deadline;
 use cmux_remote_protocol::{
     CircuitId, LaneToken, MAX_RELAY_BATCH_BYTES, REMOTE_PROTOCOL_VERSION, RelayControl, RelayRole,
-    RelayTicketClaims,
+    RelayTicketClaims, VERSION_INCOMPATIBLE,
 };
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{Sink, SinkExt, StreamExt};
@@ -36,13 +36,21 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::daemon::{InboundLink, NetworkPeer, RemoteDaemon};
 
+#[path = "relay_batch.rs"]
+mod batch;
+use batch::{
+    decode_relay_batch, encode_relay_batch, ensure_relay_frame_size, relay_batch_encoded_len,
+};
 #[path = "relay_carrier.rs"]
 mod carrier;
 #[path = "relay_credential_read.rs"]
 mod credential_read;
+#[path = "relay_errors.rs"]
+mod errors;
 #[path = "relay_liveness.rs"]
 mod liveness;
 use credential_read::*;
+use errors::*;
 use liveness::retry_after_of;
 
 /// The last [`CREDENTIAL_COMMAND_STDERR_TAIL_BYTES`] a credential command
@@ -137,7 +145,6 @@ const MAX_RELAY_CONTROL_MESSAGE_BYTES: usize = 16 * 1024;
 /// parks on the relay until the daemon restarts (65 s in one measured cold
 /// start). Past this, the open fails as a retryable transport error.
 pub(crate) const RELAY_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-const DEFAULT_CREDENTIAL_COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
 /// The bound on one callback credential fetch ([`RelayCredentialSource::callback`]). A
 /// callback asks a platform for a ticket (the hub carrier's `POST /v1/mesh/carrier`, itself
 /// bounded at 30 s); one that never answers (a mint that stalls) would hold a registration in
@@ -150,6 +157,13 @@ pub const CREDENTIAL_CALLBACK_TIMEOUT: Duration = Duration::from_secs(35);
 /// this leaves it 5 s more to start and exit, so a slow answer that still
 /// comes is used, not killed at 10 s and asked for again.
 pub const DAEMON_TICKET_COMMAND_TIMEOUT: Duration = Duration::from_secs(35);
+/// A client's relay ticket command's timeout ([`RelayCredentialSource::command`]).
+/// It was 10 s, a fixed ceiling on the command: one that asks a service for
+/// its ticket, as a daemon's does, answers slower on a busy machine, and one
+/// killed at 10 s is asked again from scratch, so a slow answer never came.
+/// The same bound as a daemon's: a slow answer is used, a hung command still
+/// ends.
+const DEFAULT_CREDENTIAL_COMMAND_TIMEOUT: Duration = DAEMON_TICKET_COMMAND_TIMEOUT;
 /// How much of a failed credential command's stderr its error keeps: the
 /// last bytes, where the reason usually is.
 const CREDENTIAL_COMMAND_STDERR_TAIL_BYTES: usize = 2 * 1024;
@@ -739,6 +753,8 @@ struct RelayCircuitLink {
     receiver: Mutex<RelayCircuitReceiver>,
     terminal: watch::Sender<Option<LinkError>>,
     closed: AtomicBool,
+    /// Who ended the circuit and why, from the relay's Close frame ([`FrameLink::closed_by`]).
+    closed_by: std::sync::Mutex<Option<String>>,
 }
 
 enum RelayCircuitSender {
@@ -758,6 +774,25 @@ enum RelayCircuitCommand {
     Frame(Bytes),
     Message(Message),
     Close(oneshot::Sender<Result<(), LinkError>>),
+}
+
+/// A relay circuit's Close frame in words: the relay's code and its reason (cmux-platform
+/// `workers/cmux-remote-relay/src/slot.rs`: 1011 `circuit peer disconnected` when the far
+/// machine's end dropped, `circuit pairing failed`, 1008 policy, 1013 overloaded), so a handshake
+/// that ends on it names who ended it instead of a bare EOF. The reason is the relay's own short
+/// line, cut to 120 characters of printable text.
+pub(crate) fn relay_close_words(
+    frame: Option<&tokio_tungstenite::tungstenite::protocol::CloseFrame>,
+) -> String {
+    let Some(frame) = frame else {
+        return "the relay closed the circuit with no close code".into();
+    };
+    let reason: String = frame.reason.chars().filter(|c| !c.is_control()).take(120).collect();
+    if reason.is_empty() {
+        format!("the relay closed the circuit (close {})", u16::from(frame.code))
+    } else {
+        format!("the relay closed the circuit (close {}: {reason})", u16::from(frame.code))
+    }
 }
 
 impl RelayCircuitLink {
@@ -789,6 +824,7 @@ impl RelayCircuitLink {
             }),
             terminal,
             closed: AtomicBool::new(false),
+            closed_by: std::sync::Mutex::new(None),
         }
     }
 
@@ -852,69 +888,6 @@ impl RelayCircuitLink {
 
 fn relay_link_error(error: WebSocketError) -> LinkError {
     LinkError::Transport(error.to_string())
-}
-
-fn relay_batch_encoded_len(frames: &[Bytes]) -> Option<usize> {
-    frames.iter().try_fold(RELAY_BATCH_HEADER_BYTES, |total, frame| {
-        total.checked_add(RELAY_BATCH_ENTRY_HEADER_BYTES)?.checked_add(frame.len())
-    })
-}
-
-fn encode_relay_batch(frames: &[Bytes]) -> Result<Bytes, LinkError> {
-    if frames.is_empty() || frames.len() > MAX_RELAY_BATCH_FRAMES {
-        return Err(LinkError::Protocol("relay batch has an invalid frame count".into()));
-    }
-    let encoded_len = relay_batch_encoded_len(frames)
-        .filter(|size| *size <= MAX_RELAY_BATCH_BYTES)
-        .ok_or_else(|| LinkError::Protocol("relay batch exceeds its carrier limit".into()))?;
-    let mut encoded = Vec::with_capacity(encoded_len);
-    encoded.extend_from_slice(&RELAY_BATCH_MAGIC);
-    encoded.push(RELAY_BATCH_VERSION);
-    encoded.push(frames.len() as u8);
-    encoded.extend_from_slice(&[0, 0]);
-    for frame in frames {
-        let frame_len = u32::try_from(frame.len())
-            .map_err(|_| LinkError::Protocol("relay batch frame length overflowed".into()))?;
-        encoded.extend_from_slice(&frame_len.to_be_bytes());
-        encoded.extend_from_slice(frame);
-    }
-    Ok(Bytes::from(encoded))
-}
-
-fn decode_relay_batch(encoded: Bytes, maximum: usize) -> Result<VecDeque<Bytes>, LinkError> {
-    if encoded.len() < RELAY_BATCH_HEADER_BYTES
-        || encoded[..4] != RELAY_BATCH_MAGIC
-        || encoded[4] != RELAY_BATCH_VERSION
-        || encoded[6..8] != [0, 0]
-    {
-        return Err(LinkError::Protocol("relay batch header is invalid".into()));
-    }
-    let count = usize::from(encoded[5]);
-    if count == 0 || count > MAX_RELAY_BATCH_FRAMES {
-        return Err(LinkError::Protocol("relay batch has an invalid frame count".into()));
-    }
-    let mut frames = VecDeque::with_capacity(count);
-    let mut offset = RELAY_BATCH_HEADER_BYTES;
-    for _ in 0..count {
-        let length_end = offset
-            .checked_add(RELAY_BATCH_ENTRY_HEADER_BYTES)
-            .filter(|end| *end <= encoded.len())
-            .ok_or_else(|| LinkError::Protocol("relay batch is truncated".into()))?;
-        let length = u32::from_be_bytes(encoded[offset..length_end].try_into().unwrap()) as usize;
-        if length == 0 || length > maximum {
-            return Err(LinkError::FrameTooLarge { actual: length, maximum });
-        }
-        let frame_end = length_end
-            .checked_add(length)
-            .filter(|end| *end <= encoded.len())
-            .ok_or_else(|| LinkError::Protocol("relay batch frame is truncated".into()))?;
-        frames.push_back(encoded.slice(length_end..frame_end));
-        offset = frame_end;
-    }
-    if offset != encoded.len() {
-        return Err(LinkError::Protocol("relay batch has trailing bytes".into()));
-    }
-    Ok(frames)
 }
 
 async fn run_batched_relay_sender<S>(
@@ -1030,6 +1003,10 @@ impl FrameLink for RelayCircuitLink {
         self.maximum
     }
 
+    fn closed_by(&self) -> Option<String> {
+        self.closed_by.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
     async fn send(&self, frame: Bytes) -> Result<(), LinkError> {
         ensure_relay_frame_size(frame.len(), self.maximum)?;
         self.send_message(RelayCircuitCommand::Frame(frame)).await
@@ -1128,7 +1105,13 @@ impl FrameLink for RelayCircuitLink {
                     self.send_message(RelayCircuitCommand::Message(Message::Pong(payload))).await?;
                 }
                 Some(Ok(Message::Pong(_))) => {}
-                Some(Ok(Message::Close(_))) | None => {
+                Some(Ok(Message::Close(frame))) => {
+                    *self.closed_by.lock().unwrap_or_else(|e| e.into_inner()) =
+                        Some(relay_close_words(frame.as_ref()));
+                    self.publish_terminal(LinkError::Closed);
+                    return Ok(None);
+                }
+                None => {
                     self.publish_terminal(LinkError::Closed);
                     return Ok(None);
                 }
@@ -1171,10 +1154,6 @@ impl FrameLink for RelayCircuitLink {
         }
         result
     }
-}
-
-fn ensure_relay_frame_size(actual: usize, maximum: usize) -> Result<(), LinkError> {
-    if actual > maximum { Err(LinkError::FrameTooLarge { actual, maximum }) } else { Ok(()) }
 }
 
 #[async_trait]
@@ -1472,9 +1451,12 @@ async fn read_until_allocation(
             {
                 return Ok(Allocation::Inline(circuit));
             }
+            RelayControl::Error { code, message, .. } if code == VERSION_INCOMPATIBLE => {
+                return Err(AllocationError::Terminal(relay_version_refusal(&message)));
+            }
             RelayControl::Error { code, message, retryable } => {
-                return Err(if relay_authentication_error(&code) {
-                    AllocationError::Authentication(relay_rejection())
+                return Err(if relay_credential_refusal(&code) {
+                    AllocationError::Authentication(relay_credential_rejection(&code))
                 } else if retryable {
                     AllocationError::Reconnect(relay_unavailable_detail(
                         "relay allocation is temporarily unavailable",
@@ -1482,7 +1464,7 @@ async fn read_until_allocation(
                         &message,
                     ))
                 } else {
-                    AllocationError::Terminal(relay_rejection())
+                    AllocationError::Terminal(relay_rejection(&code))
                 });
             }
             RelayControl::Ping { nonce } => {
@@ -1547,6 +1529,9 @@ async fn join_circuit(
                     && ready_generation == generation =>
                 {
                     return Ok(());
+                }
+                RelayControl::Error { code, message, .. } if code == VERSION_INCOMPATIBLE => {
+                    return Err(relay_version_refusal(&message));
                 }
                 RelayControl::Error { code, retryable, .. } => {
                     return Err(relay_operation_rejection(
@@ -2084,6 +2069,9 @@ async fn authenticate_daemon_control(
             {
                 retried_authentication = true;
             }
+            RelayControl::Error { code, message, .. } if code == VERSION_INCOMPATIBLE => {
+                return Err(relay_version_refusal(&message));
+            }
             RelayControl::Error { code, retryable, .. } => {
                 return Err(relay_operation_rejection(
                     &code,
@@ -2279,91 +2267,6 @@ fn bearer_header(credential: &RelayCredential) -> Result<HeaderValue, ProviderEr
         .map_err(|_| ProviderError::Configuration("relay credential is not header-safe".into()))?;
     header.set_sensitive(true);
     Ok(header)
-}
-
-fn relay_authentication_error(code: &str) -> bool {
-    matches!(code, "unauthorized" | "invalid-ticket" | "ticket-expired" | "registration-expired")
-}
-
-fn relay_carrier_error(message: impl Into<String>) -> ProviderError {
-    ProviderError::Link(LinkError::Transport(message.into()))
-}
-
-fn relay_operation_rejection(
-    code: &str,
-    retryable: bool,
-    retryable_message: &'static str,
-) -> ProviderError {
-    if retryable && !relay_authentication_error(code) {
-        relay_unavailable(retryable_message, code)
-    } else {
-        relay_rejection()
-    }
-}
-
-fn relay_reconnect_error(
-    control_error: &ProviderError,
-    reconnect_error: ProviderError,
-) -> ProviderError {
-    let message =
-        format!("relay control failed ({control_error}); reconnect failed: {reconnect_error}");
-    if reconnect_error.is_retryable_carrier_failure() {
-        relay_carrier_error(message)
-    } else {
-        ProviderError::Transport(message)
-    }
-}
-
-/// The relay's code for a slot whose daemon's ticket ran out with no renewal: the machine's
-/// relay credential is unavailable (its mint is down or stalled).
-const RELAY_CREDENTIAL_UNAVAILABLE: &str = "credential-unavailable";
-
-/// A retryable refusal, naming the relay's error code: a short word the
-/// relay sets (`slot-busy`), kept only when it looks like one. A lapsed
-/// registration (`credential-unavailable`) leads with that reason, the words a
-/// link's offline reason is read from (acpmux `peer_carrier::reason`), so the
-/// dial says why the machine is offline instead of reading as still connecting.
-fn relay_unavailable(message: &str, code: &str) -> ProviderError {
-    if code == RELAY_CREDENTIAL_UNAVAILABLE {
-        return relay_carrier_error(format!(
-            "{RELAY_CREDENTIAL_UNAVAILABLE}: the machine's relay ticket expired and was not \
-             renewed (relay code {RELAY_CREDENTIAL_UNAVAILABLE})"
-        ));
-    }
-    relay_carrier_error(format!("{message} (relay code {})", sanitize_relay_code(code)))
-}
-
-/// `relay_unavailable` with the relay's own message after the code, so a refusal says which limit it hit (a
-/// `slot-circuit-capacity` refusal names the live or rate limit and its counts). The message is shown only when
-/// it is short printable ASCII; the code stays in its `(relay code ...)` parenthetical for parsers.
-fn relay_unavailable_detail(message: &str, code: &str, detail: &str) -> ProviderError {
-    let error = relay_unavailable(message, code);
-    match (error, sanitize_relay_detail(detail)) {
-        (ProviderError::Link(LinkError::Transport(text)), Some(detail)) => {
-            relay_carrier_error(format!("{text}: {detail}"))
-        }
-        (error, _) => error,
-    }
-}
-
-fn sanitize_relay_detail(detail: &str) -> Option<&str> {
-    let detail = detail.trim();
-    (!detail.is_empty()
-        && detail.len() <= 200
-        && detail.bytes().all(|b| b.is_ascii_graphic() || b == b' '))
-    .then_some(detail)
-}
-
-/// A relay's error code as shown: a short word as is, anything else `other`.
-fn sanitize_relay_code(code: &str) -> &str {
-    let word = code.len() <= 32
-        && !code.is_empty()
-        && code.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
-    if word { code } else { "other" }
-}
-
-fn relay_rejection() -> ProviderError {
-    ProviderError::Transport("relay rejected the authenticated operation".into())
 }
 
 async fn send_control(

@@ -129,6 +129,7 @@ impl Hub {
         class: PromptClass,
         given: bool,
         explicit: Option<&str>,
+        supersede: Option<&str>,
         provenance: Option<&Value>,
         human_authenticated: bool,
         wake_or_fail: bool,
@@ -139,7 +140,20 @@ impl Hub {
         let sender_session = sender_session(provenance);
         // Read before the inbox's lock, as `inbox_review` reads them.
         let meta_now = session.meta();
-        let waited = notice_waited(class, given, provenance);
+        let stamped_session =
+            provenance.and_then(|p| crate::prompt_provenance::sender_of(Some(p)).0);
+        let sender_meta = stamped_session
+            .as_deref()
+            .and_then(|id| self.resolve(id).ok().map(|session| session.meta()));
+        let sender_identity = crate::prompt_provenance::sender_record_with_auth(
+            provenance,
+            sender_session.as_deref(),
+            sender_meta.as_ref(),
+            human_authenticated,
+        );
+        // A program's FYI that waited still rides along (`program_fyi_waits_quiet`).
+        let waited = notice_waited(class, given, provenance)
+            && !super::ride_along::program_fyi_waits_quiet(class, &sender_identity);
         let surge_on = self.surge_inbox_on();
         let wakes_before_rule = (surge_on && fire_notice(provenance.and_then(|p| p.get("notice"))))
             || wakes_as(&meta_now, class, is_report(provenance), waited, sender_session.as_deref());
@@ -152,17 +166,6 @@ impl Hub {
         // sender that waits for it is refused at once (`not_woken`).
         let mut held = false;
         let mut refused = false;
-        let stamped_session =
-            provenance.and_then(|p| crate::prompt_provenance::sender_of(Some(p)).0);
-        let sender_meta = stamped_session
-            .as_deref()
-            .and_then(|id| self.resolve(id).ok().map(|session| session.meta()));
-        let sender_identity = crate::prompt_provenance::sender_record_with_auth(
-            provenance,
-            sender_session.as_deref(),
-            sender_meta.as_ref(),
-            human_authenticated,
-        );
         let thread_sender = thread_sender(provenance, sender);
         let tool_notice = notice_of(provenance, &text);
         let notice_title = tool_notice
@@ -186,15 +189,17 @@ impl Hub {
             None => thread_key(explicit, &thread_sender, &text),
         };
         let (tx, mut rx) = tokio::sync::watch::channel(None);
-        let mut resent: Option<Option<super::super::queue::Answer>> = None;
+        let mut resent: Option<Option<std::sync::Arc<super::super::queue::Answer>>> = None;
         let mut withdrawn = false;
         let mut from_log = false;
+        // The sender's messages this one replaces under its supersede key (`Item::supersede`).
+        let mut replaced: Vec<Item> = Vec::new();
         let fresh = {
             let mut inbox = session.inbox();
             // Read under the inbox's lock: `kill` marks the chat closed before `inbox_closed`
             // takes it, so a message either sees the close or is answered by it.
             if session.read_meta(|m| m.status) == SessionStatus::Closed {
-                return Err(super::super::queue::closing_error());
+                return Err(super::super::queue::closed_error(session));
             }
             // A chat being moved to another daemon (`transfer_out.rs`) takes no message: its
             // record would be written after the bundle's log was read and stay behind on the
@@ -258,6 +263,9 @@ impl Hub {
                     }
                     None => {
                         held = strands;
+                        if let Some(key) = supersede {
+                            replaced = take_superseded(&mut inbox, key, sender, prompt_id);
+                        }
                         if let (Some(m), Some(v)) = (page_message.as_ref(), verdict) {
                             page_rule::record(&mut inbox.folds, m, v, now);
                         }
@@ -271,11 +279,13 @@ impl Hub {
                             from: sender.to_owned(),
                             from_session: sender_session.clone(),
                             asker: super::super::question_replies::asker_of(provenance),
-                            sender: sender_identity.clone(),
+                            sender: sender_identity.clone().into(),
                             class,
                             report: is_report(provenance),
                             waited,
                             gather: super::super::cold_wake::requested(provenance),
+                            supersede: supersede.map(str::to_owned),
+                            watch_due: super::super::cold_wake::due_wake(provenance),
                             at: now,
                             within: crate::prompt_provenance::within(provenance),
                             text: text.clone(),
@@ -313,15 +323,27 @@ impl Hub {
         if let Some(answered) = resent {
             // Noticed, carried by no notice now and with no answer: a notice of the daemon before
             // a restart carried it and never ended, as `logged_inbox` answers.
-            let answer = answered.unwrap_or_else(|| Ok(interrupted(prompt_id)));
+            let answer = answered.map_or_else(|| Ok(interrupted(prompt_id)), |a| (*a).clone());
             let answer = answer.map(|mut done| {
                 merge_mux_meta(&mut done, json!({"duplicate": true, "noticed": true}));
                 done
             });
             tx.send_replace(Some(answer));
         }
+        for gone in replaced {
+            let why = json!({"promptId": gone.prompt_id, "threadId": gone.thread,
+                "reason": "superseded", "supersededBy": prompt_id});
+            self.append(session, "mux", "inbox_removed", why);
+            if let Some(answer) = gone.answer {
+                let reply = super::super::queue::withdrawn_reply(&gone.prompt_id, "");
+                answer.send_replace(Some(Ok(reply)));
+            }
+        }
         if fresh {
             let mut msg = json!({"promptId": prompt_id, "threadId": thread, "from": sender, "class": class, "kind": kind_of(class), "client": client, "text": text, "prompt": blocks, "sender": sender_identity});
+            if let Some(key) = supersede {
+                msg.set("supersede", json!(key));
+            }
             if let Some(from) = sender_session {
                 msg.set("fromSession", json!(from));
             }
@@ -364,7 +386,7 @@ impl Hub {
                     Ok(answer) => {
                         answer.clone().unwrap_or_else(|| Err(RpcError::internal("no answer")))
                     }
-                    Err(_) => Err(super::super::queue::closing_error()),
+                    Err(_) => Err(super::super::queue::closed_error(session)),
                 },
                 // Its connection ended or it cancelled (`server/prompt_cancel.rs`): nobody reads
                 // the answer, and the notice's reply goes where an unread one goes.
@@ -428,11 +450,13 @@ impl Hub {
                     from: from.to_owned(),
                     from_session: Some(lane.to_owned()),
                     asker: None,
-                    sender: sender_identity.clone(),
+                    sender: sender_identity.clone().into(),
                     class: PromptClass::Result,
                     report: true,
                     waited: false,
                     gather: false,
+                    supersede: None,
+                    watch_due: false,
                     at,
                     within: None,
                     text: text.to_owned(),
@@ -507,8 +531,8 @@ impl Hub {
     /// behind its turn that is not held aside (between a turn's end and the next one's start no
     /// turn runs), or one that took the turn lock and has not shown its turn yet, a message this daemon's outbox has not delivered to it yet, or its inbox's
     /// ([`turn_coming`]). A wait for its turn's end does not answer with the idle state from
-    /// before (`server/wait.rs`).
-    pub(crate) fn work_coming(&self, id: &str) -> bool {
+    /// before (`server/wait.rs`). Public so a test's settle check reads the same rule.
+    pub fn work_coming(&self, id: &str) -> bool {
         let Ok(session) = self.resolve(id) else { return false };
         if session.id != id {
             return false;
@@ -679,6 +703,7 @@ impl Hub {
                             // batch (`cold_wake.rs`), and goes in with what else came meanwhile.
                             let blocker = new.iter().any(|i| {
                                 i.fire
+                                    || i.watch_due
                                     || matches!(i.class, PromptClass::Block | PromptClass::Question)
                             });
                             let gather = new.iter().any(|i| {
@@ -785,4 +810,30 @@ fn delivered(prompt_id: &str, held: bool) -> Value {
 /// filed as an FYI by default, still wakes when it waited (#55196): it may be a question.
 pub(super) fn notice_waited(class: PromptClass, given: bool, provenance: Option<&Value>) -> bool {
     crate::prompt_provenance::waited(provenance) && !(given && class == PromptClass::Fyi)
+}
+
+/// Takes `sender`'s messages under supersede `key` that no notice carried yet out of the locked
+/// `inbox`, replaced by `by`: each is marked removed, so a resend of it stays out and a restart
+/// drops it (its `inbox_removed` record). One a notice carried stays, as a queued prompt whose
+/// turn started does (`supersede.rs`).
+pub(super) fn take_superseded(inbox: &mut Inbox, key: &str, sender: &str, by: &str) -> Vec<Item> {
+    let mut gone = Vec::new();
+    let mut kept = Vec::with_capacity(inbox.items.len());
+    for item in std::mem::take(&mut inbox.items) {
+        if !item.noticed
+            && item.prompt_id != by
+            && item.from == sender
+            && item.supersede.as_deref() == Some(key)
+        {
+            inbox.removed.insert(item.prompt_id.clone());
+            gone.push(item);
+        } else {
+            kept.push(item);
+        }
+    }
+    inbox.items = kept;
+    if !gone.is_empty() {
+        inbox.settled.notify_waiters();
+    }
+    gone
 }
