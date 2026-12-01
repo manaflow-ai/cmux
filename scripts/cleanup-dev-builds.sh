@@ -91,6 +91,7 @@ artifact_paths_for_tag() {
         "/tmp/cmux-debug-${tag}.sock" \
         "/tmp/cmux-debug-${tag}.log" \
         "/tmp/cmux-reload-${tag}.log" \
+        "/tmp/cmux-reload-${tag}-$(id -u).log" \
         "$APP_SUPPORT_DIR/cmuxd-dev-${tag}.sock"
 }
 
