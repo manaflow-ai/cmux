@@ -145,12 +145,17 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+_ZSTD_MISSING_WARNED: list[bool] = []  # one warning a process, not one a binary
+
+
 def _zstd_compress(source: Path, destination: Path) -> bool:
     """Write ``source`` zstd-compressed (ZSTD_WIRE_LEVEL, --long) to ``destination``; False, logged, when
     this host has no zstd or it fails (the sibling is optional; publish_tree)."""
     zstd = shutil.which("zstd")
     if zstd is None:
-        print(f"warning: no zstd on PATH; {source.name} publishes without a .zst sibling", file=sys.stderr)
+        if not _ZSTD_MISSING_WARNED:
+            _ZSTD_MISSING_WARNED.append(True)
+            print("warning: no zstd on PATH; the Linux binaries publish without .zst siblings", file=sys.stderr)
         return False
     command = [zstd, "-q", "-f", f"-{ZSTD_WIRE_LEVEL}", f"--long={ZSTD_WIRE_WINDOW_LOG}", "-T0",
                str(source), "-o", str(destination)]
