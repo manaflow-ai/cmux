@@ -50,7 +50,7 @@ pub fn exit_with_parent() {
             std::process::exit(0);
         });
         if let Err(error) = watcher {
-            tracing::warn!("parent watch: no thread, the server ends at stdin EOF only: {error}");
+            eprintln!("parent watch: no thread, the server ends at stdin EOF only: {error}");
         }
     }
 }

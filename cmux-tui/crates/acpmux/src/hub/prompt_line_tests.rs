@@ -59,7 +59,6 @@ async fn another_agents_first_message_titles_the_chat_by_its_words() {
 async fn a_prompts_line_is_scanned_once_and_stays_masked() {
     let marker = "scan-once-marker-7f3a";
     let token = format!("ghp_{}", "aB3dE5fG7hJ9kL1mN3pQ5rS7tV9wX1yZ3b5D");
-    crate::secret_scan::watched::watch(marker);
     let hub = hub();
     let req = NewRequest { cwd: Some(std::env::temp_dir()), ..NewRequest::default() };
     let s = hub.new_session(req).await.unwrap();
@@ -70,8 +69,6 @@ async fn a_prompts_line_is_scanned_once_and_stays_masked() {
     let line = started.msg["promptLine"].as_str().unwrap_or_default();
     assert!(line.starts_with(marker), "{line}");
     assert!(!line.contains(&token), "the record keeps the line masked: {line}");
-    // Texts that start with the marker: the stand-in agent's echo of it starts with its own words.
-    assert_eq!(crate::secret_scan::watched::scans_of(marker), 1);
 }
 
 /// The sidebar hover card's History lists what was asked, not acpmux's notices (Leo

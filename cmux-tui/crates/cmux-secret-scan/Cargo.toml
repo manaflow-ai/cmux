@@ -8,6 +8,7 @@ publish.workspace = true
 description = "Secret shapes in text (gitleaks' rule set plus cmux's own), found and masked: cmux-redact and the daemon's share fork use it."
 
 [dependencies]
+aho-corasick = "1"
 cmux-embed.workspace = true
 regex.workspace = true
 serde.workspace = true
