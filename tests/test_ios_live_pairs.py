@@ -168,7 +168,7 @@ class MacShot(unittest.TestCase):
         body = text[text.index("  pair-mac-shot)"):]
         body = body[:body.index(";;")]
         self.assertIn('[[ "$out" == /* ]] || out="$PWD/$out"', body)
-        self.assertLess(body.index("window screenshot --out"), body.index("screencapture"))
+        self.assertLess(body.index("window screenshot --out"), body.index("screencapture -x"))
         self.assertIn('die "no Mac screenshot', body)
 
 
