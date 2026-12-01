@@ -2,12 +2,15 @@ import { describe, expect, test } from "bun:test";
 import {
   cycleRate,
   interpolate,
-  leastSe,
   majorGcEnds,
   marginalRatio,
   marginals,
   ratioInterval,
+  rungSeTarget,
+  BOUND,
   steadyStart,
+  leastSe,
+  windowsShort,
 } from "../bench/ladderRatio";
 
 describe("sim-ladder marginal ratio", () => {
@@ -152,6 +155,21 @@ describe("sim-ladder steady cycles after the forced collection", () => {
   });
 });
 
+test("rungSeTarget: the lowest rung resolves the floor; the higher ones keep a flat ladder's high end under BOUND", () => {
+  // 10/50/100, x10: the 40-item span, 0.5 ms/s per item at 2 standard errors of two rungs in quadrature.
+  expect(rungSeTarget("cpu_window_ms_per_s", [10, 50, 100], 10)).toBeCloseTo((0.5 * 40) / (2 * Math.SQRT2), 6);
+  // x50 and x100: (1.2 - 0.5) x 0.5 ms/s per item over the 50-item top span at 3 errors in quadrature: 4.1 ms/s.
+  const top = (0.7 * 0.5 * 50) / (3 * Math.SQRT2);
+  expect(rungSeTarget("cpu_window_ms_per_s", [10, 50, 100], 50)).toBeCloseTo(top, 6);
+  expect(rungSeTarget("cpu_window_ms_per_s", [10, 50, 100])).toBeCloseTo(top, 6);
+  expect(rungSeTarget("script_ms_per_s", [1, 10, 100], 1)).toBeCloseTo((0.25 * 9) / (2 * Math.SQRT2), 6);
+  // A flat ladder at half the floor read at that error: its interval's high end is under BOUND by one error.
+  const se = [rungSeTarget("cpu_window_ms_per_s", [10, 50, 100], 10), top, top];
+  const ci = ratioInterval("cpu_window_ms_per_s", [10, 50, 100], [100, 110, 122.5], se);
+  expect(ci.hi).toBeLessThan(BOUND);
+  expect(ci.hi + ci.highSe / 0.5).toBeCloseTo(BOUND, 6);
+});
+
 describe("the least window's error", () => {
   test("is (n - 1) / n of the gap from the least to the second least", () => {
     expect(leastSe([235, 78, 227, 89, 257, 67, 254, 87, 284, 99, 269, 280])).toBeCloseTo((11 / 12) * 11, 6);
@@ -169,5 +187,23 @@ describe("the least window's error", () => {
     const { hi } = ratioInterval("cpu_ms_per_s", [10, 50, 100], [67, 68, 68], [10.1, 4.8, 4.8]);
     expect(hi).toBeLessThanOrEqual(1.2);
     expect(ratioInterval("cpu_ms_per_s", [10, 50, 100], [67, 68, 68], [26.4, 39.3, 39.3]).hi).toBeGreaterThan(1.2);
+  });
+});
+
+describe("sim-ladder windowsShort", () => {
+  test("a mean on target with a wide least gap still reads more", () => {
+    // Nine windows, mean se about 3.4 ms/s, the two quietest 18 ms/s apart: least se 16.
+    const w = [100, 118, 120, 121, 122, 123, 124, 125, 126];
+    const r = windowsShort(w, 7.1);
+    expect(r.mean).toBeLessThan(7.1);
+    expect(r.least!).toBeCloseTo(16, 0);
+    expect(r.short).toBe(true);
+  });
+  test("both errors on target stop", () => {
+    const w = [118, 119, 120, 121, 122, 123, 124, 125, 126];
+    expect(windowsShort(w, 7.1).short).toBe(false);
+  });
+  test("a noisy mean reads more", () => {
+    expect(windowsShort([60, 200, 61, 210, 62, 190, 63, 220, 64], 7.1).short).toBe(true);
   });
 });

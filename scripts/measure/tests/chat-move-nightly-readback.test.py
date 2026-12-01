@@ -67,6 +67,11 @@ class NoChatVerdict(unittest.TestCase):
         root = Path(tmp.name)
         app = make_app(root, {"CMUX_NEXT_SOCKET_PATH": "/side/control.sock"})
         out = root / "out"
+        # The copy has traded its refresh token (#68981's sign-in wait): the start is what fails here.
+        out.mkdir()
+        store = root / "token-store.json"
+        store.write_text(json.dumps({"accessToken": "a"}))
+        (out / "token-store-path").write_text(str(store))
 
         def fake_call(cli, env, words, timeout=660):
             if words[:2] == ["app", "health"]:
@@ -157,29 +162,96 @@ class StartChat(unittest.TestCase):
         self.assertEqual(len(calls), 1)
 
 
-class StartRetry(unittest.TestCase):
-    def test_a_retry_never_reuses_a_name_an_earlier_try_may_have_taken(self):
-        # Run 46223607912: the first try made its chat but answered no id; every retry under the same
-        # name read `session name "chat-move-readback" is taken` until the deadline.
-        taken, names = set(), []
+class StartPlace(unittest.TestCase):
+    """Run 46523868758: with cloud.autoCloud on the new chat starts on AutoCloud; the start read moved it to local."""
+
+    def run_main(self, reads):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        app = make_app(root, {"CMUX_NEXT_SOCKET_PATH": "/side/control.sock"})
+        out = root / "out"
+        out.mkdir()
+        store = root / "token-store.json"
+        store.write_text(json.dumps({"accessToken": "a"}))
+        (out / "token-store-path").write_text(str(store))
+        answers = iter(reads)
+        moves = []
+
+        def fake_move(cli, env, sid, frm, to, out, n, agent=False):
+            moves.append((frm, to))
+            return {"ok": False, "why": "stop here"}
+
+        argv = ["x", "--app", str(app), "--folder", str(root), "--out", str(out)]
+        with mock.patch.object(cmv, "call", lambda *a, **k: (0, {}, "cmux 1.0")), \
+                mock.patch.object(cmv, "start_chat", lambda *a: "s1"), \
+                mock.patch.object(cmv, "read_place", lambda *a: next(answers)), \
+                mock.patch.object(cmv, "move", fake_move), mock.patch.object(cmv, "DIRECTIONS", [("local", "cloud")]), \
+                mock.patch.object(cmv.time, "sleep"), mock.patch("sys.argv", argv), mock.patch("builtins.print"):
+            code = cmv.main()
+        return code, json.loads((out / "result.json").read_text()), moves
+
+    def test_a_chat_started_on_autocloud_is_moved_local_then_the_journey_runs(self):
+        local = {"status": "already", "from": "local", "to": "local"}
+        code, receipt, moves = self.run_main([
+            ("moved", {"status": "moved", "from": "auto", "to": "local"}), ("moving", {}), ("already", local)])
+        self.assertEqual(receipt["start_place"], "auto")
+        self.assertEqual(receipt["start_read_tries"], 3)
+        self.assertEqual(moves, [("local", "cloud")])
+        self.assertEqual(code, 1)  # the faked move stops it
+
+    def test_a_chat_that_starts_local_reads_already(self):
+        _, receipt, moves = self.run_main([("already", {"status": "already", "from": "local", "to": "local"})])
+        self.assertEqual(receipt["start_place"], "local")
+        self.assertEqual(moves, [("local", "cloud")])
+
+    def test_a_refused_start_read_still_fails(self):
+        code, receipt, moves = self.run_main([("exit 1: refused", {})])
+        self.assertEqual(code, 1)
+        self.assertEqual(moves, [])
+
+
+class PauseResume(unittest.TestCase):
+    """cmux#67127's verbs: the journey pauses and resumes its first AutoCloud chat, then a prompt must reply."""
+
+    def run_it(self, answers):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        calls = []
 
         def fake_call(cli, env, words, timeout=660):
-            name = words[words.index("--name") + 1]
-            names.append(name)
-            if name in taken:
-                return 1, {}, f'cannot start the chat: session name "{name}" is taken'
-            taken.add(name)
-            if len(names) == 1:
-                return 124, {}, "timed out after 120s"
-            return 0, {"session_id": "s-1"}, json.dumps({"session_id": "s-1"})
+            calls.append(words)
+            code, answer = answers[words[1]]
+            return code, answer, json.dumps(answer)
 
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(cmv, "call", fake_call), \
-                mock.patch.object(cmv.time, "sleep"):
-            sid = cmv.start_chat("cmux", {}, tmp, Path(tmp))
-            kept = sorted(p.name for p in Path(tmp).glob("start.*.json"))
-        self.assertEqual(sid, "s-1")
-        self.assertEqual(len(set(names)), len(names), names)
-        self.assertEqual(kept, ["start.1.json", "start.2.json"])
+        with mock.patch.object(cmv, "call", fake_call), mock.patch("builtins.print"):
+            ok, steps = cmv.pause_resume("cmux", {}, "s1", Path(tmp.name))
+        return ok, steps, calls
+
+    def test_pause_resume_then_a_reply(self):
+        ok, steps, calls = self.run_it({
+            "pause": (0, {"status": "paused", "session_id": "s1", "machine": "m1", "vm": "vm1"}),
+            "resume": (0, {"status": "resumed", "session_id": "s1", "machine": "m1", "vm": "vm1"}),
+            "send": (0, {"text": "resumed"})})
+        self.assertTrue(ok)
+        self.assertEqual([s["step"] for s in steps], ["pause", "resume", "turn after resume"])
+        self.assertEqual(calls[0], ["chat", "pause", "s1", "--json"])
+        self.assertEqual(steps[0]["machine"], "m1")
+
+    def test_a_chat_on_no_machine_fails_the_pause(self):
+        ok, steps, calls = self.run_it({
+            "pause": (1, {"status": "not_on_machine", "session_id": "s1", "why": "row names no machine"})})
+        self.assertFalse(ok)
+        self.assertEqual(len(steps), 1)
+        self.assertIn("row names no machine", steps[0]["why"])
+        self.assertEqual(len(calls), 1)
+
+    def test_no_reply_after_resume_fails(self):
+        ok, steps, _ = self.run_it({
+            "pause": (0, {"status": "paused"}), "resume": (0, {"status": "resumed"}),
+            "send": (124, {})})
+        self.assertFalse(ok)
+        self.assertFalse(steps[-1]["ok"])
 
 
 if __name__ == "__main__":

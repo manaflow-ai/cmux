@@ -12,7 +12,8 @@
 //!   flight, a retry) are never shown.
 //! - **full sync progress**: of every file of the tree, how many and how many bytes are held,
 //!   the bulk copy's rate and an ETA, whether it is done, and why it stopped when it did
-//!   ([`Paused`]). A tree bigger than the copy's share of the cache never completes:
+//!   ([`Paused`]). A tree bigger than the copy's budget (the free disk above the content store's
+//!   floor and a reserve, or the cache's share without a store) never completes:
 //!   [`Full::online_only_past_bytes`] says so, with the byte budget, instead of a progress bar
 //!   that never ends.
 //!
@@ -25,6 +26,12 @@
 //! `DerivedData/`) are left out of both totals and reported as [`TreeStatus::rebuildable_bytes`]:
 //! they are rebuilt on the machine, never waited for. Files the Mac keeps to itself (secrets,
 //! `kept` in the listing) are left out too: they never come.
+//!
+//! Files a `.gitignore` of the tree leaves out are counted apart the same way, as
+//! [`TreeStatus::ignored_bytes`]: a checkout's ignored files are build output, caches and local
+//! env the machine makes or never needs, so they are not what "fully synced" waits for. Only a
+//! `.gitignore` this machine already holds is read (never a fetch for the status); one not here
+//! yet counts its folder in full until it arrives.
 //!
 //! This module is the pure part (the counts, the rate, the state rule, the per-chat sum);
 //! [`crate::overlay::Overlay::sync_status`] walks a mounted overlay into it.
@@ -128,8 +135,9 @@ pub struct Full {
     pub done: bool,
     /// Why it is not moving, when it is not done and not running (none otherwise).
     pub paused: Option<Paused>,
-    /// The copy's byte budget, when the tree does not fit it: past this many cached bytes the rest
-    /// stays online-only (fetched on read), and `done` never comes.
+    /// The copy's byte budget, when the tree does not fit it: past this many bytes held on the
+    /// machine (the content store's, or the cache's without one) the rest stays online-only
+    /// (fetched on read), and `done` never comes.
     pub online_only_past_bytes: Option<u64>,
 }
 
@@ -206,6 +214,10 @@ pub struct TreeStatus {
     pub working_set: Counts,
     pub full: Full,
     pub rebuildable_bytes: u64,
+    /// Bytes of files the tree's `.gitignore`s leave out (build output, caches, local env):
+    /// counted apart from the full sync, like [`TreeStatus::rebuildable_bytes`].
+    #[serde(default)]
+    pub ignored_bytes: u64,
 }
 
 /// The state rule: ready when the working set is all held and not empty, or when everything is.
@@ -230,6 +242,7 @@ impl TreeStatus {
             working_set,
             full,
             rebuildable_bytes,
+            ignored_bytes: 0,
         }
     }
 }
@@ -242,6 +255,9 @@ pub struct SyncStatus {
     pub working_set: Counts,
     pub full: Full,
     pub rebuildable_bytes: u64,
+    /// See [`TreeStatus::ignored_bytes`].
+    #[serde(default)]
+    pub ignored_bytes: u64,
     pub trees: Vec<TreeStatus>,
 }
 
@@ -253,12 +269,14 @@ impl SyncStatus {
         let mut working_set = Counts::default();
         let mut counts = Counts::default();
         let mut rebuildable_bytes = 0u64;
+        let mut ignored_bytes = 0u64;
         let mut full = Full::default();
         let mut eta: Option<u64> = Some(0);
         for tree in &trees {
             working_set.merge(&tree.working_set);
             counts.merge(&tree.full.counts());
             rebuildable_bytes = rebuildable_bytes.saturating_add(tree.rebuildable_bytes);
+            ignored_bytes = ignored_bytes.saturating_add(tree.ignored_bytes);
             full.rate_bytes_per_s =
                 full.rate_bytes_per_s.saturating_add(tree.full.rate_bytes_per_s);
             eta = match (eta, tree.full.eta_s) {
@@ -291,6 +309,7 @@ impl SyncStatus {
             working_set,
             full,
             rebuildable_bytes,
+            ignored_bytes,
             trees,
         }
     }
