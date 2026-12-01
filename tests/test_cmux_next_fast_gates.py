@@ -1048,7 +1048,7 @@ class WorkflowShape(unittest.TestCase):
     def test_status_context_and_description(self):
         doc = workflow()
         poster = job(doc, "post")
-        self.assertEqual(poster["needs"], ["resolve", "fast-gates", "panic-ratchet", "compile-rust", "compile-ios-rust", "cargo-locks",
+        self.assertEqual(poster["needs"], ["resolve", "fast-gates", "panic-ratchet", "compile-route", "compile-rust", "compile-ios-rust", "cargo-locks",
                                          "compile-swift-tests", "compile-swift", "compile-ts", "pair-skew"])
         # A valid receipt posted the status itself; post judges only runs the gates ran (an audit included).
         self.assertIn("needs.resolve.outputs.receipt_valid != 'true' "
@@ -1092,6 +1092,9 @@ class WorkflowShape(unittest.TestCase):
                          .replace("needs.resolve.outputs.fast_gates", "")
                          .replace("needs.pair-skew.outputs.pair_verdict", "")
                          .replace("needs.fast-gates.outputs.unmergeable", "")
+                         # Only ever turns a success into a pending no-verdict (the land tier): a forged value can
+                         # withhold a pass, never give one; compile-rust's own `if` reads the same output.
+                         .replace("needs.compile-route.outputs.rust", "")
                          .replace("steps.status-token.outputs.token", ""))
         self.assertIn("github.run_id", post["env"]["TARGET_URL"])
         self.assertIn("github.token", post["env"]["GH_TOKEN"])
@@ -2232,6 +2235,46 @@ class ScriptBehavior(unittest.TestCase):
             code, _seconds, output, _cpu = results["webviews checks"]
             self.assertEqual(code, 0, output)
             self.assertIn("webviews checks", output)
+
+    def test_lane_next_gate_starts_after_its_log_dir_is_removed(self):
+        # The harness crashed at the next gate's open of gate-logs/<slug>.log once a sweep had removed the folder;
+        # a missing log folder is made again, and both gates in the lane report their own results.
+        module = load(SCRIPT)
+        with tempfile.TemporaryDirectory(prefix="fast-gates-logs-") as tmp:
+            log_dir = Path(tmp) / "gate-logs"
+            first = [sys.executable, "-c", f"import shutil; print('first'); shutil.rmtree({str(log_dir)!r})"]
+            second = [sys.executable, "-c", "print('webviews checks')"]
+            results = module.run_gate_batch([[("crash ratchet", first), ("webviews checks", second)]],
+                                            Path(tmp), None, log_dir)
+            self.assertEqual(results["crash ratchet"][0], 0, results["crash ratchet"][2])
+            code, _seconds, output, _cpu = results["webviews checks"]
+            self.assertEqual(code, 0, output)
+            self.assertIn("webviews checks", output)
+
+    def test_unopenable_log_dir_still_runs_and_judges_each_gate(self):
+        # gate-logs cannot be made (a file sits at its path): each gate logs to a temp file and is judged on its own
+        # exit, so a failing gate still reads as that gate's failure and the harness never raises.
+        module = load(SCRIPT)
+        with tempfile.TemporaryDirectory(prefix="fast-gates-logs-") as tmp:
+            log_dir = Path(tmp) / "gate-logs"
+            log_dir.write_text("not a folder")
+            results = module.run_gate_batch(
+                [[("webviews checks", [sys.executable, "-c", "print('ok')"])],
+                 [("web lint", [sys.executable, "-c", "import sys; print('bad'); sys.exit(3)"])]],
+                Path(tmp), None, log_dir)
+            self.assertEqual(results["webviews checks"][0], 0)
+            self.assertIn("ok", results["webviews checks"][2])
+            self.assertEqual(results["web lint"][0], 3)
+            self.assertIn("bad", results["web lint"][2])
+
+    def test_gate_that_cannot_start_is_its_own_failure(self):
+        module = load(SCRIPT)
+        with tempfile.TemporaryDirectory(prefix="fast-gates-logs-") as tmp:
+            results = module.run_gate_batch(
+                [[("web lint", [str(Path(tmp) / "no-such-gate")]), ("webviews checks", [sys.executable, "-c", "print(1)"])]],
+                Path(tmp), None, Path(tmp) / "gate-logs")
+            self.assertNotEqual(results["web lint"][0], 0)
+            self.assertEqual(results["webviews checks"][0], 0, results["webviews checks"][2])
 
     def test_no_web_change_skips_web_lint_only(self):
         work, out = self.prepared()
@@ -3504,13 +3547,75 @@ class MergedTreeCompile(unittest.TestCase):
         body = textwrap.dedent(run[start:end])
 
         def verdict(gates: str, ratchet: str, compile_: str, locks: str = "skipped", swift: str = "skipped",
-                    app: str = "skipped", ts: str = "skipped") -> str:
+                    app: str = "skipped", ts: str = "skipped", deferred: str = "", describe: bool = False):
             out = subprocess.run(["bash", "-c", "set -euo pipefail\nBASE=" + "a" * 40 + "\n" + body
-                                  + '\necho "STATE=$state"'],
+                                  + '\necho "DESC=$description"\necho "STATE=$state"'],
                                  env={**os.environ, "GATES": gates, "RATCHET": ratchet, "COMPILE": compile_, "LOCKS": locks,
-                                      "SWIFT_TESTS": swift, "SWIFT_APP": app, "TS": ts,
+                                      "SWIFT_TESTS": swift, "SWIFT_APP": app, "TS": ts, "COMPILE_DEFERRED": deferred,
                                       "GITHUB_STEP_SUMMARY": "/dev/null"},
                                  capture_output=True, text=True, check=True).stdout
-            return out.strip().splitlines()[-1].removeprefix("STATE=")
+            lines = out.strip().splitlines()
+            state = lines[-1].removeprefix("STATE=")
+            return (state, lines[-2].removeprefix("DESC=")) if describe else state
         return verdict
 
+
+
+class CompileRustLandTier(unittest.TestCase):
+    """compile-rust runs at the land tier only (goal ci-min-per-pr-14; Leo, 2026-11-21: "de facto, im asking for 99%
+    fewer minutes of ci time, period"): 2,154 compiles in 24 h on 11-30, 4.2 per pull request branch, for one landing
+    compile each. An unlabelled feat-cmux-next head skips it and post writes a pending no-verdict that every merger
+    dispatches on, so no merge goes in without a compile of its merged tree (Leo, 2026-11-29: skipped checks "should
+    honestly block changes from going in")."""
+
+    # next-autoland (cmuxterm-hq tools/fleet-reconcilers/next_autoland.py): FAST_STOPPED_WORD dispatches a pending at
+    # once, FAST_BASE names the base. land-judge (leo-workspace tools/land_judge/engine.py STOPPED_PENDING) passes over
+    # a pending in that form as no running check, and with every other check green it would land: the deferred
+    # pending must not match it, so land-judge waits on it as running until the compile posts a verdict.
+    AUTOLAND_STOPPED = re.compile(r"\bstopped\b")
+    AUTOLAND_BASE = re.compile(r"\bbase ([0-9a-f]{40})\b")
+    LAND_JUDGE_STOPPED = re.compile(r"\bstopped \([^)]*\),? no verdict\b")
+
+    def setUp(self) -> None:
+        self.jobs = workflow()["jobs"]
+        self.post = next(s for s in self.jobs["post"]["steps"] if s.get("id") == "status")
+        self.verdict = MergedTreeCompile._verdict(self.post["run"])
+
+    @staticmethod
+    def _defer(expr: str) -> str:
+        found = re.search(r"\(github\.event_name == 'pull_request' && github\.event\.pull_request\.base\.ref == "
+                          r"'feat-cmux-next'.*?CI_COMPILE_RUST_LAND_TIER\) != '0'\)", expr)
+        assert found, expr
+        return found.group(0)
+
+    def test_the_compile_and_post_read_one_land_tier_condition(self):
+        compile_if = self.jobs["compile-rust"]["if"]
+        deferred = self.post["env"]["COMPILE_DEFERRED"]
+        self.assertEqual(self._defer(compile_if), self._defer(deferred))
+        self.assertIn("needs.compile-route.outputs.rust == 'true' && !(", compile_if)
+        self.assertIn("needs.compile-route.outputs.rust == 'true' && (", deferred)
+        cond = self._defer(compile_if)
+        for clause in ("!contains(github.event.pull_request.labels.*.name, 'ready-to-land')",
+                       "!contains(github.event.pull_request.labels.*.name, 'full-ci')",
+                       "github.event.pull_request.head.repo.full_name == github.repository"):
+            self.assertIn(clause, cond)
+        # A dispatch (the merger's landing gate) always compiles a Rust change.
+        self.assertIn("github.event_name == 'workflow_dispatch' && needs.resolve.result == 'success' "
+                      "&& needs.resolve.outputs.rust == 'true'", compile_if.split("!(" + cond[1:-1] + ")")[1])
+        self.assertIn("compile-route", self.jobs["post"]["needs"])
+
+    def test_a_deferred_compile_is_no_pass_to_any_merger(self):
+        state, description = self.verdict("success", "skipped", "skipped", deferred="true", describe=True)
+        self.assertEqual(state, "pending")
+        self.assertTrue(self.AUTOLAND_STOPPED.search(description), description)
+        self.assertFalse(self.LAND_JUDGE_STOPPED.search(description), description)
+        self.assertEqual(self.AUTOLAND_BASE.search(description).group(1), "a" * 40)
+        self.assertLessEqual(len(description), 140)
+
+    def test_only_a_skipped_compile_is_deferred(self):
+        self.assertEqual(self.verdict("success", "skipped", "success", deferred="true"), "success")
+        self.assertEqual(self.verdict("success", "skipped", "failure", deferred="true"), "failure")
+        self.assertEqual(self.verdict("success", "skipped", "skipped", deferred="false"), "success")
+        # Another gate's red stays red.
+        self.assertEqual(self.verdict("failure", "skipped", "skipped", deferred="true"), "failure")
+        self.assertEqual(self.verdict("success", "skipped", "skipped", ts="failure", deferred="true"), "failure")

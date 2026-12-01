@@ -72,6 +72,8 @@ GATEWAY_MAC = frozenset({
     "nightly-pr-build.yml#swift-fleet",
     # Waits on the ASC snapshot producer through the tailnet-only controller (run 46506722302: the pool timed out).
     "ios-link-ffi-linux.yml#publication-snapshot-fleet",
+    # Took the gateway by vars.CI_EVAL_STEP_GATEWAY || 'cmux-linux'; linux-pickers-gone (cmux-next family) froze it.
+    "cmux-next.yml#release-compile-fleet",
 })
 
 MOVED = {
