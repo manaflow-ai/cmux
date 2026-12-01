@@ -20,7 +20,7 @@ extension SidebarBridge {
     /// composer strip (``AgentPaneMachineLink``). Nil for this Mac and a machine the app does not know.
     static func machineHeader(_ machineID: String, in machines: MachineRegistry) -> SidebarMachine? {
         if let cloud = machines.session(machineID) {
-            return CloudCreationRows.machine(cloud, compatibility: machines.compatibility(of: cloud.daemon), limits: machines.cloudLimits, updates: machines.updates)
+            return CloudCreationRows.machine(cloud, compatibility: machines.compatibility(of: cloud.daemon), limits: machines.cloudLimits, updates: machines.updates, headers: machines.headers)
         }
         if let ssh = machines.sshSession(machineID) { return sshMachine(ssh, machines: machines) }
         return machines.server(machineID)?.sidebarMachine(machines: machines)
