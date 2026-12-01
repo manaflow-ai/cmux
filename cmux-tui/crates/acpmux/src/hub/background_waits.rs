@@ -15,6 +15,18 @@ use super::*;
 /// The mux record of a change in a chat's background waits.
 pub const RECORD_KIND: &str = "background_waits";
 
+/// How long a running notify task holds its chat on the working shelf. One that runs longer (a
+/// stalled job that never ends) stops counting, so the chat returns to its list instead of
+/// staying folded; its end, if it comes, still wakes the chat (design-propose dp-c128683398's
+/// one concern).
+pub(super) const SHELF_TASK_BOUND_MS: u64 = 60 * 60 * 1000;
+
+/// Whether notify task `record` still holds its chat on the shelf at `now` (ms). A record with no
+/// start time (0) counts, as it did before the bound.
+fn within_shelf_bound(record: &crate::bg_run::Record, now: u64) -> bool {
+    record.started_at == 0 || now.saturating_sub(record.started_at) < SHELF_TASK_BOUND_MS
+}
+
 /// A chat's working-shelf counts (`Session::waits`).
 #[derive(Default)]
 pub(super) struct Waits {
@@ -49,9 +61,31 @@ impl Hub {
 
     /// Reads the chat's running notify tasks again (its task folder), then recounts.
     pub(super) fn refresh_background_tasks(&self, session: &Session) {
-        let tasks = u32::try_from(self.bg_notifying_count(session)).unwrap_or(u32::MAX);
+        let now = crate::store::now_ms();
+        let notifying =
+            self.bg_running_in(&self.bg_dir(session), |r| r.notify && within_shelf_bound(r, now));
+        let tasks = u32::try_from(notifying).unwrap_or(u32::MAX);
         session.waits.notifying.store(tasks, Ordering::SeqCst);
         self.refresh_background_waits(session);
+    }
+
+    /// Recounts the chat of notify task `record` once it passes [`SHELF_TASK_BOUND_MS`], so a task
+    /// that never ends leaves the shelf on time, not at the chat's next change. Weak: the timer
+    /// holds no hub. Outside a runtime it schedules nothing.
+    pub(super) fn recount_at_shelf_bound(self: &Arc<Self>, record: &crate::bg_run::Record) {
+        if !record.notify || record.started_at == 0 {
+            return;
+        }
+        let Ok(handle) = tokio::runtime::Handle::try_current() else { return };
+        let due = record.started_at.saturating_add(SHELF_TASK_BOUND_MS);
+        let wait = due.saturating_sub(crate::store::now_ms()) + 1;
+        let (hub, session) = (Arc::downgrade(self), record.session_id.clone());
+        handle.spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
+            if let Some(hub) = hub.upgrade() {
+                hub.refresh_background_tasks_of(&session);
+            }
+        });
     }
 
     /// [`Self::refresh_background_tasks`] for chat `id`, if it is here.

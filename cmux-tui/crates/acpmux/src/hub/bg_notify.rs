@@ -125,6 +125,7 @@ impl Hub {
             });
         });
         self.refresh_background_tasks_of(&record.session_id);
+        self.recount_at_shelf_bound(record);
     }
 
     /// Stops watching the tasks of chat `session_id` (it is purged): their ends go nowhere, and

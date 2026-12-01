@@ -65,6 +65,30 @@ async fn a_running_notify_task_is_a_background_wait_until_it_ends() {
     hub.shutdown_all().await;
 }
 
+/// A notify task that runs past `SHELF_TASK_BOUND_MS` (a stalled job that never ends) stops
+/// holding its chat on the shelf, so the chat returns to its list; one inside the bound still
+/// counts.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_notify_task_past_the_shelf_bound_no_longer_holds_the_chat() {
+    let (hub, session) = chat().await;
+    let run = hub.bg_fake_running(&session, true).unwrap();
+    let started = |age: u64| {
+        let mut record = hub.bg_running_records(&session).pop().unwrap();
+        record.started_at = crate::store::now_ms() - age;
+        crate::bg_run::write_record(&hub.bg_dir(&session), &record).unwrap();
+    };
+    started(SHELF_TASK_BOUND_MS - 60_000);
+    hub.refresh_background_tasks(&session);
+    assert_eq!(waits(&hub, &session), json!(1), "inside the bound it holds the chat");
+
+    started(SHELF_TASK_BOUND_MS + 1_000);
+    hub.refresh_background_tasks(&session);
+    assert_eq!(waits(&hub, &session), Value::Null, "past the bound the chat comes back");
+    drop(run);
+    hub.shutdown_all().await;
+}
+
 /// A live watch that wakes the chat counts from its add to its removal, once the hub recounts.
 #[tokio::test]
 async fn a_watch_to_the_chat_is_a_background_wait() {
