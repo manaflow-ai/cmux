@@ -328,11 +328,8 @@ export function leadRoute(tab: QuickTab, running: string | undefined): QuickFami
   // catalog models are still listed), a working Antigravity route takes precedence unless the
   // current chat is already running on Gemini CLI.
   const hasWorkingAntigravity =
-    tab.key === GEMINI_TAB &&
-    tab.routes.some((route) => route.id !== "gemini" && listsModels(route));
-  const preferredRoutes = hasWorkingAntigravity
-    ? tab.routes.filter((route) => route.id !== "gemini")
-    : tab.routes;
+    tab.key === GEMINI_TAB && tab.routes.some((route) => route.id !== "gemini" && listsModels(route));
+  const preferredRoutes = hasWorkingAntigravity ? tab.routes.filter((route) => route.id !== "gemini") : tab.routes;
   // Coming back to a family opens on the route last picked in it (after a turn on OpenCode, the
   // Claude Code route the person ran before, not the tab's first), while that route still lists models.
   const recent = lastHarnessOf(preferredRoutes.filter(listsModels).map((route) => route.id));
