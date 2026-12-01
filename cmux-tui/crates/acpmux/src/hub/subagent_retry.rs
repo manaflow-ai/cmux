@@ -147,6 +147,16 @@ fn note_gone(gone: &mut VecDeque<Gone>, id: &str, agent_id: Option<&str>, why: &
     gone.push_back(Gone { id: id.to_owned(), agent_id: agent_id.map(str::to_owned), why });
 }
 
+/// One logged state of a subagent at `at` (Unix ms), into `since`, when its run of failures
+/// began: the first `failed` starts it, a resume (`running`) keeps it, any other end clears it.
+fn note_run(since: &mut u64, state: Option<&str>, at: u64) {
+    match state {
+        Some("failed") if *since == 0 => *since = at,
+        Some("failed" | "running") | None => {}
+        Some(_) => *since = 0,
+    }
+}
+
 /// What the settle of a chat's open retries read of one subagent (`settle_subagent_retries`).
 #[derive(Default)]
 struct Settled {
@@ -158,6 +168,9 @@ struct Settled {
     open: bool,
     /// Attempts fired at it by then: an in-flight attempt counts, a waiting one not yet.
     attempts: usize,
+    /// When its run of transient failures began (Unix ms; 0: none read): the first `failed`
+    /// update since it last ended any other way. Its outage's horizon counts from here.
+    since: u64,
 }
 
 #[derive(Default)]
@@ -166,6 +179,9 @@ struct Sub {
     /// Attempts fired at it so far.
     attempts: usize,
     failed: Option<Failure>,
+    /// When the failure its attempts answer began (Unix ms): a resume that fails again keeps
+    /// it, so an outage's horizon counts from the first failure, not the latest.
+    since: Option<u64>,
     /// The agent id of a resume only Claude Code's raw `task_started` showed (the translator
     /// forgot the agent): its raw `task_notification` then ends it here.
     raw_agent: Option<String>,
@@ -424,11 +440,18 @@ impl Hub {
                         let error = text("error").unwrap_or_default();
                         let reason = super::turn_errors::transient_cause(error);
                         if let (Some(agent_id), Some(reason)) = (text("agentId"), reason) {
+                            // An attempt's resume failed again: the same outage, its horizon
+                            // unmoved (each new failure restarting it retried for good).
+                            let at = sub
+                                .since
+                                .filter(|_| sub.attempts > 0)
+                                .unwrap_or_else(crate::store::now_ms);
+                            sub.since = Some(at);
                             sub.failed = Some(Failure {
                                 agent_id: agent_id.to_owned(),
                                 error: error.to_owned(),
                                 reason,
-                                at: crate::store::now_ms(),
+                                at,
                                 idle: false,
                                 wait: None,
                             });
@@ -631,6 +654,7 @@ impl Hub {
                     let sub = subs.entry(id.to_owned()).or_default();
                     // A spawn only names the subagent: its `running` is no state to settle.
                     let spawn = e.kind == "subagent_spawned";
+                    note_run(&mut sub.since, entry.get("state").and_then(Value::as_str), e.at);
                     for (key, slot) in [
                         ("state", &mut sub.state),
                         ("agentId", &mut sub.agent_id),
@@ -705,11 +729,14 @@ impl Hub {
         };
         let Some(reason) = super::turn_errors::transient_cause(error) else { return false };
         let name = sub.task.as_str().map(str::to_owned);
+        // The horizon counts from its first failure, not from this load: a daemon restarted
+        // every few hours would otherwise retry an outage's subagent for good.
+        let at = if sub.since > 0 { sub.since } else { crate::store::now_ms() };
         let failure = Failure {
             agent_id: agent_id.to_owned(),
             error: error.to_owned(),
             reason,
-            at: crate::store::now_ms(),
+            at,
             idle: false,
             wait: None,
         };
@@ -718,7 +745,13 @@ impl Hub {
             let subs = all.subs.entry(session.id.clone()).or_default();
             subs.insert(
                 id.to_owned(),
-                Sub { name, attempts: sub.attempts, failed: Some(failure), raw_agent: None },
+                Sub {
+                    name,
+                    attempts: sub.attempts,
+                    failed: Some(failure),
+                    since: Some(at),
+                    raw_agent: None,
+                },
             );
         }
         let mut entry = json!({"id": id, "parent": null, "state": "failed",
@@ -1268,11 +1301,11 @@ impl Hub {
 #[path = "subagent_retry_manual.rs"]
 mod manual;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "subagent_retry_tests.rs"]
 mod race_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 mod tests {
     use super::*;
 
