@@ -7,6 +7,8 @@ set -euo pipefail
 : "${SIGNER_WORK:?}" "${CHANNEL_APP_NAME:?}" "${NIGHTLY_DMG_RELEASE:?}" "${CREATE_DMG_VERSION:?}"
 app="$SIGNER_WORK/$CHANNEL_APP_NAME.app"
 export npm_config_prefix="$RUNNER_TEMP/npm-global"
+# node-gyp builds create-dmg's fs-xattr against this Node's own headers, not a nodejs.org download (a 403 there failed cmux NEXT Stable / sign, run 46615881333).
+node_prefix="$(dirname "$(dirname "$(node -p process.execPath)")")"; [[ ! -f "$node_prefix/include/node/common.gypi" ]] || export npm_config_nodedir="$node_prefix"
 "$(dirname "${BASH_SOURCE[0]}")/net-retry.sh" -- npm install --global "create-dmg@${CREATE_DMG_VERSION}" >/dev/null
 work="$(mktemp -d "$RUNNER_TEMP/dmg.XXXXXX")"
 mkdir -p signer-out
