@@ -956,3 +956,9 @@ or the relay. States here are from the live run in this batch's proof report. Ri
 | Pre-claim spare login receipt from the Mac Keychain (`CloudSpareWarm`, Rust `spare_warm`) | — | — | not from a phone | Reuses the Mac-owned credential transfer; the phone cannot read the Mac Keychain or initiate local credential-copy commands (SECURITY.md, Remote CLI relay). No new phone operation. |
 
 | Terminal scrollback after process replacement | terminal output store snapshot replay, respawn seed | The respawned terminal is seeded with every row the lost terminal's scrollback held (snapshot plus tail, rebuilt at the terminal's own scrollback limit; a seed over the replay budget keeps its newest rows instead of being dropped), above the existing restart marker line, so scrolling and terminal-find reach rows written before the restart | parity by daemon projection | The seed is the daemon terminal's history, which Mac and iOS mirrors both read; bounded by the terminal's scrollback limit and the 15 MiB replay budget. |
+
+## Composer Cloud options layout (2026-12-01)
+
+| Mac action | Mac sends | Phone | State | Notes |
+|---|---|---|---|---|
+| The composer's Cloud options dropdown as one row per group (Team, Machine size, Snapshot, Environment variables, MCP servers) with its value, each group in its own submenu (`webviews/src/agent-session/acpmux/cloudOptions/CloudOptionsMenu.tsx`) | no change (`cloud.startChat` options) | none | exception: layout only | A re-layout of an existing Mac menu with the same picks. The phone has no Cloud options picker yet; when it gets one, the iOS pattern is a `Menu` with one inline `Picker` per group, which this layout mirrors. |
