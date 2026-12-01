@@ -182,6 +182,39 @@ export function budgetSummary(slow: Timing[], lower: Timing[]): string {
   return lines.join("\n");
 }
 
+export type AxeRule = { rule: string; impact: string | null; states: number; nodes: number };
+export type AxeReport = { states: number; withViolations: number; nodes: number; rules: AxeRule[] };
+
+/** RFD 0216 adoption 10: axe's WCAG violations across the render, by rule. Advisory: it never fails the check. */
+export function axeReport(results: { params?: Record<string, unknown>; axe?: unknown }[]): AxeReport {
+  const checked = new Set<string>();
+  const flagged = new Set<string>();
+  const rules = new Map<string, { impact: string | null; states: Set<string>; nodes: number }>();
+  for (const result of results) {
+    if (!Array.isArray(result.axe)) continue;
+    const state = stateKey(result);
+    checked.add(state);
+    for (const v of result.axe as { id: string; impact: string | null; nodes: number }[]) {
+      flagged.add(state);
+      const rule = rules.get(v.id) ?? { impact: v.impact, states: new Set<string>(), nodes: 0 };
+      rule.states.add(state);
+      rule.nodes += v.nodes;
+      rules.set(v.id, rule);
+    }
+  }
+  const sorted = [...rules]
+    .map(([rule, { impact, states, nodes }]) => ({ rule, impact, states: states.size, nodes }))
+    .sort((a, b) => b.states - a.states || a.rule.localeCompare(b.rule));
+  return { states: checked.size, withViolations: flagged.size, nodes: sorted.reduce((n, r) => n + r.nodes, 0), rules: sorted };
+}
+
+export function axeSummary(report: AxeReport): string {
+  if (!report.states) return "";
+  const lines = [`### axe (advisory, WCAG A/AA): ${report.withViolations} of ${report.states} states have violations, ${report.nodes} nodes`];
+  for (const r of report.rules) lines.push(`- ${r.rule} (${r.impact ?? "unknown"}): ${r.states} states, ${r.nodes} nodes`);
+  return lines.join("\n");
+}
+
 async function main(): Promise<void> {
   const { values } = parseArgs({
     options: {
@@ -233,6 +266,8 @@ async function main(): Promise<void> {
     await writeFile(join(outputDir, "health.json"), `${JSON.stringify({ error: message }, null, 2)}\n`);
     throw new Error(message);
   }
+  // axe reads the first full render only: retries render a subset, and axe never retries.
+  const axe = axeReport(results);
   let broken = brokenStates(results);
   const timings = [readyTimes(results)];
   const slowStates = () => new Set(overBudget(fastest(timings), budgets).map(({ state }) => state));
@@ -289,12 +324,12 @@ async function main(): Promise<void> {
     new Map([...everyRun(invariantRuns)].filter(([state]) => !broken.has(state))),
     invariantBaseline,
   );
-  const text = [summary(verdict, cases.length), budgetSummary(over, lower), shiftSummary(shift), undeclaredSummary(undeclared), invariantSummary(geometry)]
+  const text = [summary(verdict, cases.length), budgetSummary(over, lower), shiftSummary(shift), undeclaredSummary(undeclared), invariantSummary(geometry), axeSummary(axe)]
     .filter(Boolean)
     .join("\n");
   await writeFile(
     join(outputDir, "health.json"),
-    `${JSON.stringify({ ...verdict, slow: over, lower, shifted: shift.shifted, unbaselined: shift.unbaselined, shiftLower: shift.lower, undeclared: undeclared.moved, undeclaredLower: undeclared.lower, geometry: geometry.broke, geometryUnlisted: geometry.unlisted, geometryMended: geometry.mended }, null, 2)}\n`,
+    `${JSON.stringify({ ...verdict, slow: over, lower, shifted: shift.shifted, unbaselined: shift.unbaselined, shiftLower: shift.lower, undeclared: undeclared.moved, undeclaredLower: undeclared.lower, geometry: geometry.broke, geometryUnlisted: geometry.unlisted, geometryMended: geometry.mended, axe }, null, 2)}\n`,
   );
   console.log(text);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${text}\n`);
