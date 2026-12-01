@@ -42,6 +42,7 @@ function pane() {
   const shown = (shownSessionId: string, sourceRows: AcpmuxRow[], folds: Set<string>) =>
     turnRowsShownFrom({
       chatPresentation: "transcript" as TurnRowsShownDeps["chatPresentation"],
+      chatThoughts: false,
       childRows: undefined,
       sourceRows,
       panelAsks: new Set(),
