@@ -1005,6 +1005,17 @@ impl WorkFold {
             work.last_host_seq = h;
             self.host_seq_at = None;
         }
+        // The signs the live hub heard that its log keeps only as its own records: `turn_heard`
+        // (after a silence), `turn_alive` (every `ALIVE_EVERY` it hears the model) and a retry
+        // the model API answered (`turn_retry.rs`). Read back, an adopted turn's stalled count
+        // starts where the live one was, not at its last logged chunk.
+        let mux_sign = e.dir == "mux"
+            && (matches!(e.kind.as_str(), "turn_heard" | "turn_alive")
+                || (e.kind == "turn_retrying"
+                    && e.msg.get("errorStatus").and_then(Value::as_u64).is_some()));
+        if work.turn.is_some() && mux_sign {
+            work.heard_at = work.heard_at.max(e.at);
+        }
         if work.turn.is_some() && super::super::tap::logged_from_the_model(&e) {
             work.heard_at = e.at;
             if let Some(update) = e.msg.pointer("/params/update") {
