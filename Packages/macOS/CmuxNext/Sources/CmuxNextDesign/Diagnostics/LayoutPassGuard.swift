@@ -150,6 +150,15 @@ public final class LayoutPassGuard {
         return true
     }
 
+    /// Runs `pass` (a window's `layoutIfNeeded`), timing it by view class when it is the launch's first one and the
+    /// guard is installed.
+    public func timingFirstPass(_ pass: () -> Void) {
+        guard isInstalled, beginFirstPassAttribution() else { return pass() }
+        let began = CACurrentMediaTime()
+        pass()
+        endFirstPassAttribution(seconds: CACurrentMediaTime() - began)
+    }
+
     /// Ends the first pass's timing (`seconds`: the whole pass) and hands it to ``onFirstPass``.
     public func endFirstPassAttribution(seconds: Double) {
         attributing = false

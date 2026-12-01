@@ -575,12 +575,7 @@ final class ShellWindow: NSWindow, FocusRouting, OverlayPlaneHosting, BrowserWin
         #endif
         let layouts = LayoutPassGuard.shared.viewLayoutCalls // AppKit runs this pass before every display (each key): one that laid out no view moved no traffic light
         overlayLayer.windowWillLayout()
-        DebugTimings.markLaunch("window.present.layout_start") // startup-tti: the first layout pass (markLaunch keeps the first only)
-        let attributes = LayoutPassGuard.shared.isInstalled && LayoutPassGuard.shared.beginFirstPassAttribution() // its view classes, timed once (LayoutPassGuard.onFirstPass)
-        let passBegan = attributes ? CACurrentMediaTime() : 0
-        super.layoutIfNeeded()
-        if attributes { LayoutPassGuard.shared.endFirstPassAttribution(seconds: CACurrentMediaTime() - passBegan) }
-        DebugTimings.markLaunch("window.present.layout_done")
+        DebugTimings.markLaunch("window.present.layout_start"); LayoutPassGuard.shared.timingFirstPass { super.layoutIfNeeded() }; DebugTimings.markLaunch("window.present.layout_done") // startup-tti: the first layout pass (markLaunch keeps the first only), its view classes timed once (LayoutPassGuard.onFirstPass)
         // The outermost pass only, and before the overlay layer's own after-pass work, so an occluder change it causes joins that work.
         if overlayLayer.layoutDepth == 1 {
             (contentView as? WindowRootView)?.windowDidLayout(placesTrafficLights: !LayoutPassGuard.shared.isInstalled || LayoutPassGuard.shared.viewLayoutCalls != layouts)
