@@ -37,7 +37,7 @@ public final class OmnibarToolbarView: ArrowCursorView {
     /// The pane shows its tab strip right above this row (``ToolbarEdgeHosting/meetsTabStrip``, through its host): the open
     /// card reaches up to its tabs (`OmnibarStyle.cardTopOutset`), so the bar measures its reach again.
     public var meetsTabStrip = false {
-        didSet { if meetsTabStrip != oldValue { addressBar.needsLayout = true } }
+        didSet { if meetsTabStrip != oldValue { addressBar.needsLayout = true; needsLayout = true } }
     }
     /// Whether the row is a pane's toolbar row, under its tab strip, with the pane chrome's gaps (``OmnibarStyle/barTop(scale:withButtons:)``).
     /// A window's own location row (the popup window's) is not: its bar is centered in the row its host sizes.
