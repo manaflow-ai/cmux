@@ -63,8 +63,8 @@ const COMPUTER_USE_SCRIPT = /\b(?:cu|cmux\.cu)_[a-z]|\bcu\.[a-z]/i;
 function isComputerUseCall(call: McpCall, tool: NonNullable<AcpmuxActivity["tool"]>): boolean {
   if (COMPUTER_USE_SERVER.test(call.server) || COMPUTER_USE_TOOL.test(call.tool)) return true;
   if (!isCmuxExec(call)) return false;
-  const view = execView(call, tool);
-  if (view.calls.some((entry) => COMPUTER_USE_TOOL.test(entry.tool))) return true;
+  const view = execView(tool, call.args);
+  if (view.scriptCalls.some((name) => COMPUTER_USE_TOOL.test(name))) return true;
   return typeof view.script === "string" && COMPUTER_USE_SCRIPT.test(view.script);
 }
 

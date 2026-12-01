@@ -5,6 +5,8 @@ import { importWithDom } from "../../../test/support/importWithDom";
 const { AccountPanel } = await importWithDom(() => import("./AccountPanel"));
 const { MockCloudProvider } = await importWithDom(() => import("./mockProvider"));
 import type { CloudUsage } from "./ops";
+import type { MockCloudProvider as MockCloudProviderType } from "./mockProvider";
+import type { CloudStore as CloudStoreType } from "./store";
 const { ACTION_RUN, CloudActions, CloudOps } = await importWithDom(() => import("./ops"));
 const { CloudStore } = await importWithDom(() => import("./store"));
 const { cardBrand, meterAmount, usageAllowance } = await importWithDom(() => import("./usage"));
@@ -54,14 +56,14 @@ const usage: CloudUsage = {
   stripe_mode: "test",
 };
 
-async function open(provider: MockCloudProvider) {
+async function open(provider: MockCloudProviderType) {
   const store = new CloudStore(provider);
   const unsubscribe = store.subscribe(() => undefined);
   await settle();
   return { store, unsubscribe };
 }
 
-const panel = (store: CloudStore) =>
+const panel = (store: CloudStoreType) =>
   renderToStaticMarkup(<AccountPanel store={store} state={store.getSnapshot()} strings={strings} />);
 
 test("meters convert seconds to the units they are priced in and keep the server's dollars", () => {
