@@ -271,20 +271,16 @@ pub fn turn_agent_signed_out(
     if !auth {
         return false;
     }
-    match compactor_harness {
-        Some(comp) => comp == turn_harness,
-        None => {
-            let is_claude = turn_harness == "claude" || turn_harness.starts_with("claude-");
-            let is_codex = turn_harness == "codex" || turn_harness.starts_with("codex-");
-            if lower.contains("claude is not signed in") {
-                is_claude
-            } else if lower.contains("codex is not signed in") {
-                is_codex
-            } else {
-                false
-            }
-        }
+    let is_claude = turn_harness == "claude" || turn_harness.starts_with("claude-");
+    let is_codex = turn_harness == "codex" || turn_harness.starts_with("codex-");
+    let same = compactor_harness.is_none_or(|comp| comp == turn_harness);
+    if lower.contains("claude is not signed in") {
+        return same && is_claude;
     }
+    if lower.contains("codex is not signed in") {
+        return same && is_codex;
+    }
+    compactor_harness == Some(turn_harness)
 }
 
 /// The text the Chief gives for a refused turn: plain sentences a person can act on, never the
@@ -513,6 +509,21 @@ mod refusal_text_tests {
             "Claude is not signed in here.",
             "claude",
             None,
+        ));
+        assert!(!turn_agent_signed_out(
+            "Codex is not signed in here.",
+            "claude",
+            Some("claude"),
+        ));
+        assert!(!turn_agent_signed_out(
+            "Claude is not signed in here.",
+            "codex",
+            Some("codex"),
+        ));
+        assert!(!turn_agent_signed_out(
+            "Claude is not signed in here.",
+            "claude",
+            Some("claude-sr"),
         ));
         assert!(!turn_agent_signed_out(
             "API Error: 503: Failed to authenticate: OAuth session expired",
