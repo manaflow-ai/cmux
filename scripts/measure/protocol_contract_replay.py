@@ -97,6 +97,7 @@ def run_steps(wt: Path, sha: str, timeout: int, workflow: str = WORKFLOW, job_id
     for name, script, env, wd in contract_steps((wt / workflow).read_text(), job_id):
         try:
             p = subprocess.run(["bash", "-eo", "pipefail", "-c", script], cwd=wt / wd, capture_output=True,
+                               stdin=subprocess.DEVNULL,  # as on a runner: a step reading stdin must not wait on ours
                                text=True, timeout=timeout,
                                env={**os.environ, "GITHUB_WORKSPACE": str(wt), **env})
             rc, out = p.returncode, (p.stdout or "") + (p.stderr or "")
