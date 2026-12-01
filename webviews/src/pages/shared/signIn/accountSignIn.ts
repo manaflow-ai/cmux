@@ -9,7 +9,7 @@
 // Claude's approve-in-page) or takes the code Claude's page shows (`needsCode`). The card then
 // turns into the signed-in account. The code lives only in the card's own state: never in a store,
 // a log or a data attribute.
-import { signInURL, autoSignIn } from "../../../agent-session/acpmux/cloudAgentLogin";
+import { signInURL, autoSignIn } from "../../../shared-pane/acpmux/cloudAgentLogin";
 
 /** The providers an account can sign in to. */
 export type AccountFamily = "codex" | "claude" | "github";

@@ -1,34 +1,70 @@
 #!/usr/bin/env bash
-# Xcode "Bundle acpmux" phase for cmux-next. The binary is built by CI or
-# supplied from the commit-addressed fleet cache. This phase only copies it into
-# the app, so an ordinary local Xcode build never starts a Cargo build.
+# Xcode "Bundle agent-server" phase (historically "Bundle acpmux") for cmux-next.
+# Copies the staged agent-engine server (`dist/bin.mjs`, `dist/claude-history-worker.mjs`,
+# `dist/client/`, `run-server.sh`, and runtime `node_modules/`) into
+# `$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/agent-server/`.
+# Never triggers a heavy build during an ordinary local Xcode compile.
 set -euo pipefail
 
 repo_root="${SRCROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
-dest_dir="${TARGET_BUILD_DIR:?}/${UNLOCALIZED_RESOURCES_FOLDER_PATH:?}/bin"
-dest="$dest_dir/acpmux"
+resources_dir="${TARGET_BUILD_DIR:?}/${UNLOCALIZED_RESOURCES_FOLDER_PATH:?}"
+dest_dir="$resources_dir/agent-server"
+legacy_bin_dir="$resources_dir/bin"
 
-# cmux-tui is the canonical multi-call binary. bundle-cmux-tui.sh installs it
-# at bin/cmux and creates both bin/cmux-tui and bin/acpmux as relative aliases.
-# Do not copy the separately cached acpmux component here: that replaces the
-# relocatable alias and violates the bundle contract.
-mkdir -p "$dest_dir"
-rm -rf "$dest"
-ln -s cmux "$dest"
+# Remove any stale acpmux alias from previous builds.
+rm -rf "$legacy_bin_dir/acpmux" "$legacy_bin_dir/acpmux.version"
 
-source_kind="$(awk -F= '$1 == "source" { print $2; exit }' "$dest_dir/cmux-tui.version" 2>/dev/null || true)"
-commit="$(awk -F= '$1 == "commit" { print $2; exit }' "$dest_dir/cmux-tui.version" 2>/dev/null || true)"
-[[ -n "$source_kind" ]] || source_kind="alias"
-[[ -n "$commit" ]] || commit="$(git -C "$repo_root" rev-parse HEAD 2>/dev/null || true)"
-src="${CMUX_NEXT_ACPMUX_BIN:-}"
-if [[ -n "$src" && -f "$src.ref" ]]; then
-  commit="$(awk -F= '$1 == "commit" { print $2; exit }' "$src.ref" 2>/dev/null || true)"
-  source_kind="$(awk -F= '$1 == "source" { print $2; exit }' "$src.ref" 2>/dev/null || true)"
-  [[ -n "$source_kind" ]] || source_kind="alias"
+src_dir=""
+if [[ -n "${CMUX_AGENT_SERVER_DIR:-}" && -d "${CMUX_AGENT_SERVER_DIR}" ]]; then
+  src_dir="$CMUX_AGENT_SERVER_DIR"
+elif [[ -n "${CMUX_AGENT_SERVER_STAGE:-}" && -d "${CMUX_AGENT_SERVER_STAGE}" ]]; then
+  src_dir="$CMUX_AGENT_SERVER_STAGE"
+elif [[ -n "${CMUX_NEXT_ACPMUX_BIN:-}" && -d "${CMUX_NEXT_ACPMUX_BIN}" ]]; then
+  src_dir="$CMUX_NEXT_ACPMUX_BIN"
+else
+  cached="$("$repo_root/scripts/cmux-next/build-acpmux.sh" --cached-only --print-path 2>/dev/null || true)"
+  if [[ -n "$cached" && -d "$cached" ]]; then
+    src_dir="$cached"
+  fi
 fi
-cat > "$dest_dir/acpmux.version" <<EOF_VERSION
+
+commit="$(git -C "$repo_root" rev-parse HEAD 2>/dev/null || echo unknown)"
+source_kind="none"
+
+rm -rf "$dest_dir"
+mkdir -p "$dest_dir"
+
+if [[ -n "$src_dir" && -f "$src_dir/dist/bin.mjs" ]]; then
+  cp -R "$src_dir/." "$dest_dir/"
+  chmod 755 "$dest_dir/run-server.sh"
+  if [[ -f "$src_dir.ref" ]]; then
+    commit="$(awk -F= '$1 == "commit" { print $2; exit }' "$src_dir.ref" 2>/dev/null || echo "$commit")"
+    source_kind="$(awk -F= '$1 == "source" { print $2; exit }' "$src_dir.ref" 2>/dev/null || echo staged)"
+  else
+    source_kind="staged"
+  fi
+  cat > "$dest_dir/agent-server.version" <<EOF_VERSION
 commit=$commit
 source=$source_kind
-mode=alias-to-cmux
+mode=agent-engine
 EOF_VERSION
-echo "bundled acpmux as relative alias to bin/cmux (${commit:-unknown})"
+  echo "bundled agent-server ($source_kind, $commit) into $dest_dir"
+elif [[ "${CONFIGURATION:-Debug}" == Release && "${CMUX_AGENT_SERVER_ALLOW_MISSING:-0}" != "1" ]]; then
+  echo "error: staged agent-server not found for Release bundle; run scripts/cmux-next/build-acpmux.sh or set CMUX_AGENT_SERVER_DIR" >&2
+  exit 1
+else
+  # Debug / local compile without a prebuilt agent-server: emit a clear stub run-server.sh
+  # so the Xcode outputPaths contract is satisfied and CMUX_AGENT_SERVER_DIR can override at runtime.
+  cat > "$dest_dir/run-server.sh" <<'EOF_STUB'
+#!/usr/bin/env bash
+echo "error: agent-server bundle was not staged at build time; run scripts/cmux-next/build-acpmux.sh or set CMUX_AGENT_SERVER_DIR" >&2
+exit 1
+EOF_STUB
+  chmod 755 "$dest_dir/run-server.sh"
+  cat > "$dest_dir/agent-server.version" <<EOF_VERSION
+commit=$commit
+source=unstaged-debug
+mode=agent-engine
+EOF_VERSION
+  echo "note: agent-server not staged; wrote debug placeholder at $dest_dir (set CMUX_AGENT_SERVER_DIR or run build-acpmux.sh)"
+fi

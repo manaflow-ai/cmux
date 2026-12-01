@@ -6,7 +6,32 @@
 use std::path::Path;
 
 use super::UsageError;
-use crate::link::sync_cli::skips::{credential_folder_of, home_credential_folder, within};
+
+fn within(child: &str, ancestor: &str) -> bool {
+    Path::new(child).starts_with(Path::new(ancestor))
+}
+
+const CREDENTIAL_DIRS: &[&str] = &[".ssh", ".aws", ".gnupg", ".kube", ".docker"];
+
+fn home_credential_folder(folder: &str, home: &str) -> Option<&'static str> {
+    let folder_path = Path::new(folder);
+    let home_path = Path::new(home);
+    CREDENTIAL_DIRS.iter().copied().find(|dir| {
+        let secret = home_path.join(dir);
+        folder_path.starts_with(&secret) || secret.starts_with(folder_path)
+    })
+}
+
+fn credential_folder_of(folder: &str) -> Option<&'static str> {
+    let path = Path::new(folder);
+    for component in path.components() {
+        let name = component.as_os_str().to_str()?;
+        if let Some(&found) = CREDENTIAL_DIRS.iter().find(|&&d| d == name) {
+            return Some(found);
+        }
+    }
+    None
+}
 
 /// The code of a `--from-folder` this Mac refuses for what the folder is (home, a key folder,
 /// gone): printed as its reason and what to do, never with the whole help, exit 2 kept.

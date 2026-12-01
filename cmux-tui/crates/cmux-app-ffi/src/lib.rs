@@ -99,8 +99,6 @@ pub mod updater;
 /// so it stays out of cmux_motion_ffi.h.
 pub mod wallpaper;
 
-pub use acpmux_client::ffi as agent_client;
-pub use cmux_acpmux_remote_wire::ffi as acpmux_remote_wire;
 pub use cmux_action_catalog::ffi as action_catalog;
 pub use cmux_agent_pane_policy::ffi as agent_pane_policy;
 pub use cmux_background_ready::ffi as background_ready;

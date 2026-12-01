@@ -80,7 +80,7 @@ final class AppResourceSource: ResourceSampleSource {
         var samples = await ProcessSample.sampleLocal(Array(localPIDs))
 
         let agents = await AcpmuxSessionResources.samples(of: resolved.agents, socketPath: resolved.agents.isEmpty ? nil
-            : QuitAgents.environment(services)?.socketPath, localInstallID: try? services.cloud.localDeviceID())
+            : QuitAgents.environment(services)?.socketPath, localInstallID: services.localInstallID)
         for (tabID, found) in agents { guard let index = tabIndex[tabID] else { continue }
             for sample in found { samples[sample.key] = sample; tabs[index].processes.append(sample.key) }; tabs[index].available = true }
 

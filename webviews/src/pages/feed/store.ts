@@ -5,7 +5,7 @@
 // `pending` dims the item. The page keeps only client view state: the route, the Inbox filter, the
 // selection, unsent drafts and the reports basket's reply. React reads it through
 // `useSyncExternalStore`; tests drive it directly.
-import { AutoRetryLoop } from "../../agent-session/acpmux/autoRetry";
+import { AutoRetryLoop } from "../../shared-pane/acpmux/autoRetry";
 import { createNoticeQueue, type NoticeQueue } from "../../ui/NoticeStack";
 import { isPageError, type PageClient } from "../shared/pageClient";
 import { userMessage } from "../shared/userMessage";

@@ -2,7 +2,7 @@
 // sliding indicator, a view swap and the depth layer agree: the host's motion switch
 // (`data-agent-motion` / `data-cmux-motion` on the root, a zero `--agent-motion-in` token), Reduce
 // Motion, and a hidden page. Given the `node` that moves, also a chat's minimal motion under load
-// (`data-chat-motion="minimal"` on the chat over it, agent-session/acpmux/conversation/frameBudget.ts):
+// (`data-chat-motion="minimal"` on the chat over it, shared-pane/acpmux/conversation/frameBudget.ts):
 // the chat's own motion stops, and the rest of the page (a view swap, the sidebar, depth) moves on.
 
 import { motionToken } from "./motionTokens";

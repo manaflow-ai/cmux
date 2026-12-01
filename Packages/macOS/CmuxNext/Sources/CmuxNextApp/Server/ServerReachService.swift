@@ -27,7 +27,7 @@ import CmuxNextWakeups
 /// server shows as unreachable at once; connecting never blocks the UI.
 @MainActor
 final class ServerReachService {
-    typealias Call = CloudChiefs.Call
+    typealias Call = @Sendable (_ path: String, _ body: [String: Any]) async throws -> Data
 
     private let machines: MachineRegistry
     /// The app's main-thread scheduler (from the composition root): every server's event batches run on it.
@@ -168,7 +168,7 @@ final class ServerReachService {
         guard let user = signedInUser() else { return }
         do {
             let chiefs = try ServerReachPlan.parseChiefs(
-                try CloudPairingSource.okValue(try await call("v1/read", ["op": "chief.list", "params": [String: Any]()])))
+                try Self.okValue(try await call("v1/read", ["op": "chief.list", "params": [String: Any]()])))
             let hosts = try await readHosts()
             // A read that a sign-out or an account switch overtook applies nothing.
             guard !Task.isCancelled, signedInUser() == user else { return }
@@ -191,13 +191,21 @@ final class ServerReachService {
         for _ in 0..<20 {
             var params: [String: Any] = ["limit": 100]
             if let cursor { params["cursor"] = cursor }
-            let page = try ServerReachPlan.parseHosts(try CloudPairingSource.okValue(try await call("v1/read", ["op": "team.hosts.list", "params": params])))
+            let page = try ServerReachPlan.parseHosts(try Self.okValue(try await call("v1/read", ["op": "team.hosts.list", "params": params])))
             hosts += page.hosts
             guard let next = page.next, !next.isEmpty else { return hosts }
             cursor = next
         }
         // A directory larger than the cap is a partial read: never act on it.
         throw ServerReachPlan.ReadError.tooManyHosts
+    }
+
+    private nonisolated static func okValue(_ data: Data) throws -> Any {
+        let raw = try JSONSerialization.jsonObject(with: data)
+        guard let object = raw as? [String: Any], object["ok"] as? Bool == true else {
+            throw ServerReachPlan.ReadError.badResponse
+        }
+        return object["value"] ?? [String: Any]()
     }
 
     /// Adds the servers that should show and removes (and forgets) the rest.

@@ -42,7 +42,6 @@ import sys
 # .node-version is the Node the builds run on (toolchain_identity keys its value too; listing it routes a pin-only bump).
 INPUTS = [
     "webviews",
-    "cmux-tui/crates/acpmux/spec/acpmux-protocol.json",
     "schemas/settings",
     "schemas/design-scale/design-scale.json",
     "schemas/type-scale/type-scale.json",

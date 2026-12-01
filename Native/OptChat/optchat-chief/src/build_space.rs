@@ -1,19 +1,71 @@
-//! This Chief's cloud build space (`X-Cmux-Build-Space`), by cmux-tui's one rule
-//! (`cmux_build_space`): a dev build's Chief owner passes `CMUX_BUILD_SPACE=dev:<slug>`, and
-//! every request this crate sends to cmux Cloud carries it, so a dev build's Chief never reads
-//! or changes nightly's data. A space the launcher made unusable refuses the call instead.
+//! This Chief's optional build space header (`X-Cmux-Build-Space`), read from `CMUX_BUILD_SPACE`.
 
-pub use cmux_build_space::Resolved;
+use std::fmt;
+use std::sync::OnceLock;
+
+pub const HEADER: &str = "X-Cmux-Build-Space";
+pub const ENV: &str = "CMUX_BUILD_SPACE";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BuildSpace(String);
+
+impl BuildSpace {
+    pub fn parse(raw: &str) -> Option<Self> {
+        let trimmed = raw.trim();
+        let slug = trimmed.strip_prefix("dev:")?;
+        if slug.is_empty()
+            || slug.len() > 64
+            || !slug.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        {
+            return None;
+        }
+        Some(Self(trimmed.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unusable(String);
+
+impl fmt::Display for Unusable {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "refusing to call cmux Cloud: unusable build space ({})", self.0)
+    }
+}
+
+impl std::error::Error for Unusable {}
+
+pub type Resolved = Result<Option<BuildSpace>, Unusable>;
+
+pub fn resolve(lookup: impl Fn(&str) -> Option<String>) -> Resolved {
+    let Some(raw) = lookup(ENV) else {
+        return Ok(None);
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    BuildSpace::parse(trimmed)
+        .map(Some)
+        .ok_or_else(|| Unusable(trimmed.to_owned()))
+}
+
+static PROCESS: OnceLock<Resolved> = OnceLock::new();
 
 /// This process's space, read once.
 pub fn process() -> Resolved {
-    cmux_build_space::process().map(|space| space.cloned())
+    PROCESS
+        .get_or_init(|| resolve(|name| std::env::var(name).ok()))
+        .clone()
 }
 
 /// `request` with `space`'s header; an unusable space is an error, and nothing is sent.
 pub fn apply(request: ureq::Request, space: &Resolved) -> Result<ureq::Request, String> {
     match space {
-        Ok(Some(space)) => Ok(request.set(cmux_build_space::HEADER, space.as_str())),
+        Ok(Some(space)) => Ok(request.set(HEADER, space.as_str())),
         Ok(None) => Ok(request),
         Err(unusable) => Err(unusable.to_string()),
     }
@@ -22,7 +74,11 @@ pub fn apply(request: ureq::Request, space: &Resolved) -> Result<ureq::Request, 
 /// A WebSocket upgrade's headers with `space`'s header; an unusable space is an error.
 pub fn insert(headers: &mut tungstenite::http::HeaderMap, space: &Resolved) -> Result<(), String> {
     let space = space.as_ref().map_err(ToString::to_string)?;
-    cmux_build_space::insert_space(headers, space.as_ref());
+    if let Some(space) = space
+        && let Ok(val) = space.as_str().parse::<tungstenite::http::HeaderValue>()
+    {
+        headers.insert(HEADER, val);
+    }
     Ok(())
 }
 
@@ -72,7 +128,6 @@ pub(crate) mod testing {
             Heads { base_url, heads }
         }
 
-        /// The build space header of each request so far (`None`: it had none).
         pub fn spaces(&self) -> Vec<Option<String>> {
             self.heads
                 .lock()
@@ -88,11 +143,11 @@ pub(crate) mod testing {
     }
 
     pub fn dev() -> super::Resolved {
-        cmux_build_space::resolve(|n| (n == "CMUX_BUILD_SPACE").then(|| "dev:my-tag".to_owned()))
+        super::resolve(|n| (n == super::ENV).then(|| "dev:my-tag".to_owned()))
     }
 
     pub fn unusable() -> super::Resolved {
-        cmux_build_space::resolve(|n| (n == "CMUX_BUILD_SPACE").then(|| "unusable".to_owned()))
+        super::resolve(|n| (n == super::ENV).then(|| "unusable".to_owned()))
     }
 }
 

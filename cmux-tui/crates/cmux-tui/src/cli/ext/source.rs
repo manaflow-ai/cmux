@@ -14,7 +14,7 @@
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 
-use cmux_cloud_start_core::machine_repo::{self, Invalid, Repo};
+use super::machine_repo::{self, Invalid, Repo};
 
 /// A parsed `ext add` source.
 #[derive(Debug, Clone, PartialEq, Eq)]

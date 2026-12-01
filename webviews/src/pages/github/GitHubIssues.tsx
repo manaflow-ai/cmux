@@ -3,8 +3,8 @@
 // so the two read as one page. The list says what each issue is and where it stands (state,
 // number, title, labels, author, comment count, last activity); a row opens the issue in place.
 import { useCallback, useSyncExternalStore, type CSSProperties } from "react";
-import { relativeTime } from "../../agent-session/acpmux/conversation/relativeTime";
-import { Icon } from "../../agent-session/acpmux/icons/Icon";
+import { relativeTime } from "../../shared-pane/acpmux/conversation/relativeTime";
+import { Icon } from "../../shared-pane/acpmux/icons/Icon";
 import type { Strings } from "../shared/i18n";
 import { GitHubMarkdown } from "./GitHubMarkdown";
 import type { IssuesStore } from "./issuesStore";

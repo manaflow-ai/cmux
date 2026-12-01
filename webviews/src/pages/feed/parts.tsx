@@ -2,7 +2,7 @@
 // state, the disconnected banner (FeedView), a request card (FeedListView's FeedRequestCard), the
 // prompt summary (FeedPromptSummary) and the list that keeps only the rows in view (FeedRowsView).
 import { memo, useMemo, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
-import { sameJson } from "../../agent-session/acpmux/sameJson";
+import { sameJson } from "../../shared-pane/acpmux/sameJson";
 import { ConnectionChip } from "../../ui/ConnectionChip";
 import { cx } from "../../ui/cx";
 import type { Strings } from "../shared/i18n";

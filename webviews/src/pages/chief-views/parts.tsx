@@ -9,7 +9,7 @@ import type { Strings } from "../shared/i18n";
 import { agentPR, ciKind, folderName, LOCAL_MACHINE, nextShortDuration, sameRowProps, shortDuration } from "./model";
 import type { ChiefViewManifest, ChiefViewProps } from "./registry";
 import type { AgentState, ChiefAgent } from "./types";
-import { WithFacts } from "../../agent-session/acpmux/chips/FactsHoverCard";
+import { WithFacts } from "../../shared-pane/acpmux/chips/FactsHoverCard";
 
 const GLYPH: Record<AgentState, StatusGlyphName> = {
   working: "working",

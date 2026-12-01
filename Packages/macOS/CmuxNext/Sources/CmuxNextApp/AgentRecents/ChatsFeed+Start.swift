@@ -33,7 +33,7 @@ extension ChatsFeed {
         AgentTurnStateFeed.drained = { DebugTimings.turnStatesApplied(lines: $0, $1) }
         // Chat uploads the app wrote go once past their age, at launch (``AgentChatUploads``).
         AgentChatUploads.sweepInBackground()
-        let localHost = (try? services.cloud.localDeviceID()).map(AgentSessionRef.host(installID:))
+        let localHost: String? = AgentSessionRef.host(installID: services.localInstallID)
         turns.start(localHost: localHost)
         startChiefTurnStates(tag: services.environment.tag)
         SidebarSessionTreeFeed.shared.start(workspaces: { services.machines.allWorkspaces.map { $0.0 } }, localHost: localHost)

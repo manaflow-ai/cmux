@@ -1,6 +1,5 @@
 import CmuxNextActions
 import CmuxNextBridge
-import CmuxNextCloudUI
 import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDesign
@@ -101,7 +100,7 @@ final class SidebarRows {
         var sections = PendingWorkspaceRow.adding(self.creating.rows, to: edits.applying(to: self.live), home: self.creating.home,
                                                    catchingUp: layoutCatchingUp)
         edits.applyFolds(to: &sections)
-        sections = SidebarChatMove.applying(chatMoves, to: sections, moving: CloudMoveStrings.movingRow)
+        sections = SidebarChatMove.applying(chatMoves, to: sections, moving: "Moving…")
         // Manual order only (Leo 2026-10-20): a row state shows as a badge; attention order is the Priority view's.
         model.setSections(sections)
     }

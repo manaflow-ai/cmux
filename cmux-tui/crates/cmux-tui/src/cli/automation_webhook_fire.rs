@@ -138,7 +138,7 @@ fn post(url: &str, headers: &[(&str, String)], body: Vec<u8>) -> Result<(u16, Va
         .enable_all()
         .build()
         .map_err(|e| e.to_string())?;
-    let space = cmux_build_space::headers().map_err(|e| e.to_string())?;
+    let space = reqwest::header::HeaderMap::new();
     // Through the egress gate (docs/privacy.md); it installs the TLS provider too.
     let client = cmux_egress::client_builder("cmux_tui::cli::automation_webhook_fire")
         .default_headers(space)

@@ -69,18 +69,24 @@ pub(super) fn parse(args: &[String]) -> Result<Verb, Failure> {
 
 /// The value for `set`.
 fn read_value(name: &str, file: Option<&PathBuf>) -> Result<Zeroizing<String>, Failure> {
-    let value = match file {
+    use std::io::Read as _;
+    let mut raw = String::new();
+    match file {
         Some(path) => {
             let mut f = std::fs::File::open(path).map_err(|e| {
-                // Neither the path nor the contents go into the error (a pasted value could be in either).
                 Failure::Usage(format!("the --secret-file could not be read ({:?})", e.kind()))
             })?;
-            acpmux::cli::harness_secret::read_secret_from(&mut f)
-                .map_err(|e| Failure::Usage(e.to_string()))?
+            f.read_to_string(&mut raw)
+                .map_err(|e| Failure::Usage(format!("could not read secret file: {e}")))?;
         }
-        None => acpmux::cli::harness_secret::read_value(name)
-            .map_err(|e| Failure::Usage(e.to_string()))?,
-    };
+        None => {
+            let _ = name;
+            std::io::stdin()
+                .read_to_string(&mut raw)
+                .map_err(|e| Failure::Usage(format!("could not read secret from stdin: {e}")))?;
+        }
+    }
+    let value = Zeroizing::new(raw.trim_end_matches(['\r', '\n']).to_owned());
     if value.is_empty() {
         return usage("the value is empty");
     }

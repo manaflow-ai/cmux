@@ -1,7 +1,7 @@
-import { Icon } from "../../agent-session/acpmux/icons/Icon";
-import { useIcons } from "../../agent-session/acpmux/icons/iconsContextModel";
-import { bundledIconPack } from "../../agent-session/acpmux/icons/iconPack";
-import type { IconPack } from "../../agent-session/acpmux/icons/types";
+import { Icon } from "../../shared-pane/acpmux/icons/Icon";
+import { useIcons } from "../../shared-pane/acpmux/icons/iconsContextModel";
+import { bundledIconPack } from "../../shared-pane/acpmux/icons/iconPack";
+import type { IconPack } from "../../shared-pane/acpmux/icons/types";
 import { sceneText } from "./sceneStyle";
 import { symbolLayerPaint } from "./sceneSymbolRendering";
 

@@ -167,7 +167,14 @@ const MAX_MESSAGE_BYTES: usize = 8 << 20;
 /// The largest tool result; a larger page is cut and says where to go on.
 pub(super) const MAX_RESULT_BYTES: usize = 256 << 10;
 
-const INSTRUCTIONS: &str = acpmux::agent_tools::prompt_sources::BASE_INSTRUCTIONS;
+const INSTRUCTIONS: &str = "Use cmux MCP tools to inspect and control cmux workspaces, panes, tabs, terminals, and browsers.";
+const TOOLS_ANSWER_ENV: &str = "CMUX_AGENT_TOOLS_ANSWER";
+const NO_CLIENT_NOTICES_ENV: &str = "CMUX_MCP_NO_CLIENT_NOTICES";
+const ASKING_RULE: &str = "Ask the user before running destructive or irreversible actions.";
+
+pub(super) fn protocol_version(params: &Value) -> &str {
+    params.get("protocolVersion").and_then(Value::as_str).unwrap_or("2025-03-26")
+}
 
 /// A catalog entry that is not a tool, and why.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -644,10 +651,10 @@ pub(super) fn refusal(path: &std::path::Path) -> Option<String> {
     let caller = match (chat, std::env::var_os(ALLOWED_TOOLS_ENV).is_some()) {
         (true, true) => Caller::ChiefTurn,
         (true, false) => Caller::AgentChat,
-        _ if set(acpmux::agent_tools::TOOLS_ANSWER_ENV) => Caller::AgentChat,
+        _ if set(TOOLS_ANSWER_ENV) => Caller::AgentChat,
         _ => Caller::Outside,
     };
-    let started_with = match std::env::var(acpmux::agent_tools::TOOLS_ANSWER_ENV).as_deref() {
+    let started_with = match std::env::var(TOOLS_ANSWER_ENV).as_deref() {
         Ok("on") => Some(true),
         Ok("off") => Some(false),
         _ => None,
@@ -712,7 +719,6 @@ fn serve(global: GlobalArgs, code_mode: bool) -> i32 {
             // reason instead of a closed connection; no cmux tool runs (`off`).
             eprintln!("cmux: {message}");
             let _ = crate::restore_default_termination_signals();
-            acpmux::parent_watch::exit_with_parent();
             let output = watch::Output::new(io::stdout());
             return off::Off::new(message).run(io::stdin().lock(), &output);
         }
@@ -720,9 +726,8 @@ fn serve(global: GlobalArgs, code_mode: bool) -> i32 {
         computer_use_only = true;
         config = None;
     }
-    // Closed stdin, SIGTERM (not hidden by the blocking read) or the client's death end it.
+    // Closed stdin or SIGTERM (not hidden by the blocking read) ends it.
     let _ = crate::restore_default_termination_signals();
-    acpmux::parent_watch::exit_with_parent();
     let output = watch::Output::new(io::stdout());
     if !computer_use_only {
         watch::spawn(global.clone(), output.clone());
@@ -732,10 +737,8 @@ fn serve(global: GlobalArgs, code_mode: bool) -> i32 {
     server.code_mode = code_mode;
     server.computer_use_only = computer_use_only;
     server.allowed = allowed_tools(std::env::var_os(ALLOWED_TOOLS_ENV));
-    // Behind acpmux's MCP gateway no notice of this server reaches the client, so a stored first
-    // answer could never be corrected there; the gateway starts a chat from its own kept answers.
     server.exec_listings = upstream_listing::default_dir()
-        .filter(|_| std::env::var_os(acpmux::mcp_gateway::NO_CLIENT_NOTICES_ENV).is_none());
+        .filter(|_| std::env::var_os(NO_CLIENT_NOTICES_ENV).is_none());
     server.upstreams = upstream::specs(std::env::var_os(upstream::ENV))
         .into_iter()
         .map(|spec| upstream::Proxied::new(upstream::Upstream::new(spec)))
@@ -992,7 +995,10 @@ impl<B: Backend> Server<B> {
             "initialize" => {
                 chat_tools::remember_client(&params);
                 // Codex keeps its own Computer Use first: the folded cu_* tools say so.
-                let defer = acpmux::computer_use::mcp::defers_to_own_computer_use(&params);
+                let defer = params
+                    .pointer("/clientInfo/name")
+                    .and_then(Value::as_str)
+                    .is_some_and(|name| name.to_ascii_lowercase().contains("codex"));
                 self.defer = defer;
                 self.relists = relists_on_change(&params);
                 for proxied in &mut self.upstreams {
@@ -1509,10 +1515,9 @@ impl<B: Backend> Server<B> {
     /// one is close (`acpmux::mcp_hint`): in code mode only `cmux_exec`.
     fn unknown_tool(&self, name: &str) -> String {
         if self.code_mode && self.allowed.is_none() {
-            return acpmux::mcp_hint::unknown_tool(name, [code_mode::EXEC]);
+            return format!("unknown tool: {name} (use {})", code_mode::EXEC);
         }
-        let listed = self.listed();
-        acpmux::mcp_hint::unknown_tool(name, listed.iter().filter_map(|tool| tool["name"].as_str()))
+        format!("unknown tool: {name}")
     }
 
     /// A terminal tool called with a `tab` and no `terminal`, or a tab or pane given as
@@ -2005,13 +2010,13 @@ impl<B: Backend> Server<B> {
 /// them.
 fn initialize(params: &Value, list_changed: bool, code_mode: bool) -> Value {
     json!({
-        "protocolVersion": acpmux::secret_mcp::protocol_version(params),
+        "protocolVersion": protocol_version(params),
         "capabilities": {"tools": {"listChanged": list_changed}},
         "serverInfo": {"name": "cmux", "title": "cmux", "version": env!("CARGO_PKG_VERSION")},
         "instructions": format!(
             "{} {}",
             if code_mode { code_mode::INSTRUCTIONS } else { INSTRUCTIONS },
-            acpmux::agent_tools::ASKING_RULE,
+            ASKING_RULE,
         ),
     })
 }

@@ -7,7 +7,7 @@
 //! read. Exit status is 0 on success and 1 on an I/O error; the output is then incomplete and the
 //! caller must discard it.
 
-use acpmux::secret_scan;
+mod secret_scan;
 use std::io::{self, BufRead, BufWriter, Write};
 use std::process::ExitCode;
 

@@ -14,7 +14,7 @@ import { useStore } from "../context";
 import { Select } from "../editors/Select";
 import type { AgentMcpRun, AgentMcpServer, AgentMcpState } from "../ops";
 import { t } from "../strings";
-import { WithFacts } from "../../../agent-session/acpmux/chips/FactsHoverCard";
+import { WithFacts } from "../../../shared-pane/acpmux/chips/FactsHoverCard";
 
 type Agent = AgentMcpServer["agent"];
 type Gesture = Exclude<AgentMcpRun, { action: "refresh" | "pickFolder" | "add" }>["action"];

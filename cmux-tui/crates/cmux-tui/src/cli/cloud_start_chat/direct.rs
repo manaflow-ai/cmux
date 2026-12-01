@@ -33,10 +33,8 @@
 //! on `CMUX_CLOUD_API_URL`. The credential goes only in request headers and is redacted from every
 //! answer; nothing is kept. Revoking the session ends the route.
 
-use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{GUEST_PRELUDE, GlobalArgs, Ran, Runner, link_wait};
@@ -50,13 +48,10 @@ pub(in crate::cli) enum Route {
 
 impl Route {
     pub(in crate::cli) fn choose(
-        global: &GlobalArgs,
-        env: impl Fn(&str) -> Option<String>,
+        _global: &GlobalArgs,
+        _env: impl Fn(&str) -> Option<String>,
     ) -> Self {
-        match super::super::cloud_machine_auth::Route::choose(global, env) {
-            super::super::cloud_machine_auth::Route::App => Self::App,
-            super::super::cloud_machine_auth::Route::Direct { .. } => Self::Direct,
-        }
+        Self::App
     }
 }
 
@@ -130,7 +125,7 @@ pub(super) trait Cloud {
             .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
     }
     fn new_key(&mut self) -> String {
-        cmux_cloud_client::client_key()
+        uuid::Uuid::new_v4().to_string()
     }
     /// The caller's model connection for `agent`, given to the chat at its start (never written to
     /// the machine): the environment variable's name and value.
@@ -461,16 +456,8 @@ pub(super) fn start_program(
     agent: &str,
     model: Option<&str>,
     cwd: Option<&str>,
-    credential: Option<(String, String)>,
+    _credential: Option<(String, String)>,
 ) -> String {
-    if let Some((name, value)) = credential {
-        return format!(
-            "{GUEST_PRELUDE}{}",
-            super::super::cloud_journey::launch_credential_program_in(
-                session, agent, &name, &value, cwd
-            )
-        );
-    }
     let harness = match model {
         Some(model) => format!("{agent}/{model}"),
         None => agent.to_owned(),
@@ -560,34 +547,6 @@ impl Runner for DirectRunner<'_> {
     }
 }
 
-/// The real cmux API: wire ops for the machines, the client session (or exec route) for exec.
-pub(super) struct Api {
-    runtime: tokio::runtime::Runtime,
-    http: reqwest::Client,
-    base: String,
-    exec_client: reqwest::Client,
-    scope: cmux_cloud_client::machine::Scope,
-    credential: String,
-    team: Option<String>,
-    sessions: HashMap<String, (cmux_cloud_api::session::Session, Instant)>,
-    /// Machines on a provider with no client sessions: the exec route.
-    route_only: Vec<String>,
-    /// The last create's [`spare_origin`].
-    last_create: Option<Value>,
-}
-
-/// A client session is minted for this long and reused for most of it.
-const SESSION_TTL_S: u64 = 900;
-const SESSION_REUSE: Duration = Duration::from_secs(600);
-
-fn api_error(error: cmux_cloud_client::ApiError) -> Value {
-    json!({
-        "code": error.code.unwrap_or_else(|| "cloud.unreachable".to_owned()),
-        "message": format!("cmux: {}", error.message),
-        "retryable": error.retryable,
-    })
-}
-
 /// How a create's answer says its machine came (the platform's `spare_path` and `claim`, CloudCore withSpareAnswer):
 /// `from` is `spare` (a warm spare: `path` running or resumed), `fresh` (made new: `fallback` says why no spare), or
 /// `unknown` (the answer names no claim: a replayed create, or a caller the platform hands no spare).
@@ -619,288 +578,39 @@ pub(super) fn spare_origin(answer: &Value) -> Value {
     origin
 }
 
-/// cloud.machine.create read whole: the generated result keeps only `machine`, and the claim fields
-/// ([`spare_origin`]) ride beside it.
-struct CreateWhole;
-
-impl cmux_cloud_wire::Op for CreateWhole {
-    const NAME: &'static str = <cmux_cloud_wire::CloudMachineCreateOp as cmux_cloud_wire::Op>::NAME;
-    const CLASS: cmux_cloud_wire::WireClass =
-        <cmux_cloud_wire::CloudMachineCreateOp as cmux_cloud_wire::Op>::CLASS;
-    const IDEMPOTENCY: cmux_cloud_wire::WireIdempotency =
-        <cmux_cloud_wire::CloudMachineCreateOp as cmux_cloud_wire::Op>::IDEMPOTENCY;
-    const OWNER: &'static str =
-        <cmux_cloud_wire::CloudMachineCreateOp as cmux_cloud_wire::Op>::OWNER;
-    const RISK: &'static str = <cmux_cloud_wire::CloudMachineCreateOp as cmux_cloud_wire::Op>::RISK;
-    const PRINCIPALS: &'static [cmux_cloud_wire::WirePrincipal] =
-        <cmux_cloud_wire::CloudMachineCreateOp as cmux_cloud_wire::Op>::PRINCIPALS;
-    type Params = DirectCreateParams;
-    type Result = Value;
-    type Error = <cmux_cloud_wire::CloudMachineCreateOp as cmux_cloud_wire::Op>::Error;
-}
-
-/// The generated catalog predates the provider extension. Keep the wire shape local until the
-/// catalog is regenerated; serde preserves the backend's optional field without changing the
-/// shared generated protocol types.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub(super) struct DirectCreateParams {
-    #[serde(flatten)]
-    pub(super) machine: cmux_cloud_wire::CloudMachineCreateParams,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) provider: Option<String>,
-}
-
-fn row_of(machine: cmux_cloud_wire::CloudMachine) -> Row {
-    Row {
-        id: machine.id,
-        name: machine.name,
-        status: machine.status.as_str().to_owned(),
-        host: machine.host,
-        created_at: Some(machine.created_at),
-        running_since: machine.running_since.flatten(),
-        size: Some(json!({
-            "cpu": machine.size.cpu,
-            "memory_mb": machine.size.memory_mb,
-            "disk_mb": machine.size.disk_mb,
-        })),
-    }
-}
+/// Direct Cloud VM API client (removed with Cloud VM crates).
+pub(super) struct Api;
 
 impl Api {
-    /// From `CMUX_CLOUD_API_URL`, `CMUX_CLOUD_ACCESS_TOKEN` and `CMUX_CLOUD_TEAM` (`env`).
-    pub(super) fn from_env(env: impl Fn(&str) -> Option<String>) -> Result<Self, Value> {
-        let set = |key: &str| env(key).map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
-        let usage = |message: String| error("usage.invalid", message);
-        let api = set("CMUX_CLOUD_API_URL").ok_or_else(|| {
-            usage(
-                "CMUX_CLOUD_ACCESS_TOKEN is set: name its cmux API with CMUX_CLOUD_API_URL".into(),
-            )
-        })?;
-        let api = cmux_cloud_api::session::secure_origin(&api).map_err(usage)?;
-        let credential = super::super::api_tokens::env_credential(&env)
-            .ok_or_else(|| usage("no CMUX_CLOUD_ACCESS_TOKEN or CMUX_TOKEN".into()))?;
-        let team = set("CMUX_CLOUD_TEAM");
-        let _ = rustls::crypto::ring::default_provider().install_default();
-        let ua = concat!("cmux/", env!("CARGO_PKG_VERSION"), " start-chat-direct");
-        let (base, http) = cmux_cloud_client::http(
-            &api,
-            Some(&credential),
-            team.as_deref(),
-            ua,
-            Duration::from_secs(60),
-        )
-        .map_err(|e| usage(e.to_string()))?;
-        let exec_client = cmux_egress::client_builder("cmux_tui::cli::cloud_start_chat::direct")
-            .default_headers(cmux_build_space::headers().map_err(|e| usage(e.to_string()))?)
-            .redirect(reqwest::redirect::Policy::none())
-            .user_agent(ua)
-            .build()
-            .map_err(|e| usage(e.to_string()))?;
-        let scope = cmux_cloud_client::machine::Scope::new(&api, team.as_deref())
-            .map_err(|e| usage(e.to_string()))?;
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|e| error("cloud.unreachable", e.to_string()))?;
-        Ok(Self {
-            runtime,
-            http,
-            base,
-            exec_client,
-            scope,
-            credential,
-            team,
-            sessions: HashMap::new(),
-            route_only: Vec::new(),
-            last_create: None,
-        })
-    }
-
-    fn call<O: cmux_cloud_wire::Op>(
-        &self,
-        params: O::Params,
-        key: Option<&str>,
-    ) -> Result<O::Result, Value> {
-        // A same-key retry of an answer lost on the way never makes a second machine.
-        for attempt in 0..3 {
-            let answer = self.runtime.block_on(cmux_cloud_client::ops::call::<O>(
-                &self.http,
-                &self.base,
-                params.clone(),
-                key,
-                None,
-            ));
-            match answer.and_then(cmux_cloud_client::ops::Answer::into_result) {
-                Ok(value) => return Ok(value),
-                Err(e) if e.retryable && attempt < 2 => {
-                    let wait = e.retry_after.unwrap_or(Duration::from_secs(3));
-                    std::thread::sleep(wait.min(Duration::from_secs(20)));
-                }
-                Err(e) => return Err(api_error(e)),
-            }
-        }
-        Err(error("cloud.unreachable", "cmux: the cmux API did not answer"))
+    pub(super) fn from_env(_env: impl Fn(&str) -> Option<String>) -> Result<Self, Value> {
+        Err(error("cloud.unsupported", "direct Cloud VM route was removed"))
     }
 }
 
 impl Cloud for Api {
     fn list(&mut self) -> Result<Vec<Row>, Value> {
-        use cmux_cloud_wire::{CloudMachineListOp, CloudMachineListParams};
-        let mut rows = Vec::new();
-        let mut cursor = None;
-        for _ in 0..20 {
-            let page = self.call::<CloudMachineListOp>(
-                CloudMachineListParams { cursor: cursor.take(), limit: Some(100) },
-                None,
-            )?;
-            rows.extend(page.machines.into_iter().map(row_of));
-            match page.next_cursor {
-                Some(next) if !next.is_empty() => cursor = Some(next),
-                _ => break,
-            }
-        }
-        Ok(rows)
+        Err(error("cloud.unsupported", "direct Cloud VM route was removed"))
     }
-
-    fn get(&mut self, machine: &str) -> Result<Row, Value> {
-        use cmux_cloud_wire::{CloudMachineGetOp, CloudMachineGetParams};
-        self.call::<CloudMachineGetOp>(CloudMachineGetParams { machine: machine.to_owned() }, None)
-            .map(row_of)
+    fn get(&mut self, _machine: &str) -> Result<Row, Value> {
+        Err(error("cloud.unsupported", "direct Cloud VM route was removed"))
     }
-
-    fn create(&mut self, name: &str, key: &str, provider: Option<&str>) -> Result<Row, Value> {
-        use cmux_cloud_wire::{CloudMachineCreateParams, CloudMachineSize};
-        let (cpu, memory_mb, disk_mb) = super::super::cloud_journey::start_size_from_env();
-        let params = DirectCreateParams {
-            machine: CloudMachineCreateParams {
-                name: Some(name.to_owned()),
-                size: CloudMachineSize {
-                    cpu: Some(cpu),
-                    memory_mb: Some(memory_mb),
-                    disk_mb: Some(disk_mb),
-                },
-                image: None,
-                from_snapshot: None,
-                origin: None,
-                ttl_seconds: None,
-            },
-            provider: provider.map(str::to_owned),
-        };
-        let whole = self.call::<CreateWhole>(params, Some(key))?;
-        self.last_create = Some(spare_origin(&whole));
-        let machine = whole.get("machine").cloned().unwrap_or(Value::Null);
-        serde_json::from_value::<cmux_cloud_wire::CloudMachine>(machine).map(row_of).map_err(|e| {
-            error("cloud.bad_answer", format!("cmux: the create's machine did not parse: {e}"))
-        })
+    fn create(&mut self, _name: &str, _key: &str, _provider: Option<&str>) -> Result<Row, Value> {
+        Err(error("cloud.unsupported", "direct Cloud VM route was removed"))
     }
-
-    fn start(&mut self, machine: &str, key: &str) -> Result<Row, Value> {
-        use cmux_cloud_wire::{CloudMachineStartOp, CloudMachineStartParams};
-        self.call::<CloudMachineStartOp>(
-            CloudMachineStartParams { machine: machine.to_owned() },
-            Some(key),
-        )
-        .map(|started| row_of(started.machine))
+    fn start(&mut self, _machine: &str, _key: &str) -> Result<Row, Value> {
+        Err(error("cloud.unsupported", "direct Cloud VM route was removed"))
     }
-
-    fn pause(&mut self, machine: &str, key: &str) -> Result<Row, Value> {
-        use cmux_cloud_wire::{CloudMachinePauseOp, CloudMachinePauseParams};
-        self.call::<CloudMachinePauseOp>(
-            CloudMachinePauseParams { machine: machine.to_owned() },
-            Some(key),
-        )
-        .map(|paused| row_of(paused.machine))
+    fn pause(&mut self, _machine: &str, _key: &str) -> Result<Row, Value> {
+        Err(error("cloud.unsupported", "direct Cloud VM route was removed"))
     }
-
-    fn delete(&mut self, machine: &str, key: &str) -> Result<(), Value> {
-        use cmux_cloud_wire::{CloudMachineDeleteOp, CloudMachineDeleteParams};
-        match self.call::<CloudMachineDeleteOp>(
-            CloudMachineDeleteParams { machine: machine.to_owned() },
-            Some(key),
-        ) {
-            Ok(_) => Ok(()),
-            // A retry whose first delete landed, or a machine already gone: deleted either way.
-            Err(e) if at(&e, "code") == "cloud.machine.not_found" => Ok(()),
-            Err(e) => Err(e),
-        }
+    fn delete(&mut self, _machine: &str, _key: &str) -> Result<(), Value> {
+        Err(error("cloud.unsupported", "direct Cloud VM route was removed"))
     }
-
-    fn exec(&mut self, machine: &str, command: &str, timeout_ms: u64) -> Result<Value, Value> {
-        use cmux_cloud_api::session::{mint_session, redact};
-        let handle =
-            self.scope.machine(machine).map_err(|e| error("usage.invalid", e.to_string()))?;
-        let fail = |message: String| error("cloud.exec_failed", format!("cmux: {message}"));
-        let direct = self.route_only.iter().any(|id| id == machine);
-        let stale = self.sessions.get(machine).is_none_or(|(_, at)| at.elapsed() > SESSION_REUSE);
-        if !direct && stale {
-            match self.runtime.block_on(mint_session(
-                &self.exec_client,
-                &self.scope,
-                &self.credential,
-                &handle,
-                Some(SESSION_TTL_S),
-            )) {
-                Ok(session) => {
-                    self.sessions.insert(machine.to_owned(), (session, Instant::now()));
-                }
-                Err(refusal) if refusal.code == "cloud.provider.unsupported" => {
-                    self.route_only.push(machine.to_owned());
-                }
-                Err(refusal) => {
-                    return Err(
-                        json!({"code": refusal.code, "message": format!("cmux: {}", refusal.message), "retryable": false}),
-                    );
-                }
-            }
-        }
-        let route_only = self.route_only.iter().any(|id| id == machine);
-        let session = self.sessions.get(machine).map(|(s, _)| s).filter(|_| !route_only);
-        let answer = match session {
-            Some(session) => self.runtime.block_on(super::super::cloud_client_session::exec(
-                &self.exec_client,
-                session,
-                command,
-                timeout_ms,
-            )),
-            _ => self
-                .runtime
-                .block_on(super::super::cloud_client_session::exec_route(
-                    &self.exec_client,
-                    &self.scope,
-                    &self.credential,
-                    &handle,
-                    command,
-                    timeout_ms,
-                ))
-                .map_err(String::from),
-        }
-        .map_err(fail)?;
-        let token = session.map(|s| s.token.as_str()).unwrap_or("");
-        Ok(json!({
-            "machine_id": machine,
-            "exit_code": answer.exit_code,
-            "stdout": redact(&answer.stdout, token, &self.credential),
-            "stderr": redact(&answer.stderr, token, &self.credential),
-        }))
-    }
-
-    fn last_create(&self) -> Option<Value> {
-        self.last_create.clone()
+    fn exec(&mut self, _machine: &str, _command: &str, _timeout_ms: u64) -> Result<Value, Value> {
+        Err(error("cloud.unsupported", "direct Cloud VM route was removed"))
     }
     fn team(&self) -> Option<String> {
-        self.team.clone()
-    }
-
-    fn launch_credential(&self, agent: &str) -> Option<(String, String)> {
-        let name = match agent {
-            "claude" => "CLAUDE_CODE_OAUTH_TOKEN",
-            _ => return None,
-        };
-        std::env::var(name)
-            .ok()
-            .map(|v| v.trim().to_owned())
-            .filter(|v| !v.is_empty())
-            .map(|v| (name.to_owned(), v))
+        None
     }
 }
 

@@ -171,10 +171,11 @@ pub(super) fn store_from(
 /// A Cloud backend the other Mac can reach: a named deployment or a tailnet stack, never this Mac's own
 /// `local` one.
 pub(super) fn shareable_backend(name: &str) -> Option<String> {
-    match cmux_cloud_environment::Environment::parse(name).ok()? {
-        cmux_cloud_environment::Environment::Local
-        | cmux_cloud_environment::Environment::LocalOrigin(_) => None,
-        environment => Some(environment.name()),
+    let trimmed = name.trim();
+    if trimmed.is_empty() || trimmed == "local" || trimmed.starts_with("http://localhost") || trimmed.starts_with("http://127.0.0.1") {
+        None
+    } else {
+        Some(trimmed.to_owned())
     }
 }
 
@@ -239,8 +240,8 @@ fn home() -> Option<PathBuf> {
     std::env::var_os("HOME").filter(|value| !value.is_empty()).map(PathBuf::from)
 }
 
-fn is_dev(bundle_id: &str, home: &Path) -> bool {
-    cmux_cloud_environment::Resolver::new(bundle_id, home).is_ok_and(|r| r.dev_build())
+fn is_dev(bundle_id: &str, _home: &Path) -> bool {
+    bundle_id.contains(".debug.")
 }
 
 /// A tagged DEV build's control socket: `cmux-debug-<tag>.sock`.
@@ -395,11 +396,8 @@ pub(super) fn share_tag(build: &Build, sha256: &str) -> String {
 }
 
 /// The Cloud backend the build uses now, when the other Mac can reach it.
-fn backend_of(build: &Build) -> Option<String> {
-    let home = home()?;
-    let resolver = cmux_cloud_environment::Resolver::new(&build.bundle_id, &home).ok()?;
-    let selection = resolver.resolve(None).ok()?;
-    shareable_backend(&selection.name)
+fn backend_of(_build: &Build) -> Option<String> {
+    None
 }
 
 // ------------------------------------------------------------------ share
@@ -793,14 +791,8 @@ pub(super) fn team_of(text: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn write_backend(bundle_id: &str, home: &Path, backend: &str) -> Result<(), String> {
-    let resolver = cmux_cloud_environment::Resolver::new(bundle_id, home)?;
-    let path = resolver.backend_path();
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    }
-    let body = serde_json::to_string(&json!({ "backend": backend })).map_err(|e| e.to_string())?;
-    fs::write(&path, body).map_err(|e| format!("{}: {e}", path.display()))
+fn write_backend(_bundle_id: &str, _home: &Path, _backend: &str) -> Result<(), String> {
+    Err("cloud backend selection is not available in this build".to_owned())
 }
 
 #[cfg(test)]

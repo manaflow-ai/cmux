@@ -4,7 +4,7 @@ import { ChiefContactSheet, type ContactLayout } from "./ChiefContactSheet";
 import { MockChiefContact } from "../mockChiefContact";
 import { installCatalog, setLocale } from "../strings";
 import catalog from "../generated/strings.json";
-import mascot from "../../../agent-session/acpmux/mascots/ChiefMascotOrb.png";
+import mascot from "../../../shared-pane/acpmux/mascots/ChiefMascotOrb.png";
 import type { ChiefContactStatus, LinkErrorCode } from "../chiefContact";
 
 export interface ContactGalleryProps {

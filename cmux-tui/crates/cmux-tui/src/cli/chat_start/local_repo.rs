@@ -12,7 +12,7 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use cmux_cloud_start_core::machine_repo::{self, Invalid, Repo};
+use super::super::ext::machine_repo::{self, Invalid, Repo};
 use serde_json::{Value, json};
 
 /// The repository `spec` names, or why it names none, for the usage error.

@@ -4,7 +4,6 @@ import CmuxNextAgentActivity
 import CmuxNextAgentPane
 import CmuxNextBridge
 import CmuxNextChiefPetWiring
-import CmuxNextCloud
 import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDaemonService
@@ -35,7 +34,7 @@ enum AgentSessionBindOutcome: Equatable {
 }
 
 extension AgentTabStore {
-    func shareScreen(of key: AgentTabKey, session: String?) -> AgentPaneActionRun { guard let registry = actionRegistry, let session, let (record, _) = record(for: key), let daemon = daemon(for: key) else { return .refused(Self.screenShareUnavailable) }; let host = hostKind(record, listedHere: daemon.isLocal); let lanes = AgentLaneStore.shared; let links = lanes.links(session); let kind = host == .local ? "local" : host == .chief ? "unsupported" : daemon.isLocal ? "remote" : MachineRegistry.isCloudMachineID(daemon.machineID) ? "cloud" : "remote"; return ScreenShareAction(localMachineID: MachineRegistry.localID, showsInApp: CmuxSignInOffer.signInReasons.contains).run(registry: registry, session: session, actualSession: sessions[key] ?? record.session ?? "", machineID: daemon.machineID, kind: kind, host: record.host, hostKind: host == .local ? "local" : host == .chief ? "chief" : "remote", peer: links?.peer, registryHost: Self.registryHost(of: daemon), localSummaryCurrent: lanes.live && links != nil, unavailable: Self.screenShareUnavailable) }
+    func shareScreen(of key: AgentTabKey, session: String?) -> AgentPaneActionRun { guard let registry = actionRegistry, let session, let (record, _) = record(for: key), let daemon = daemon(for: key) else { return .refused(Self.screenShareUnavailable) }; let host = hostKind(record, listedHere: daemon.isLocal); let lanes = AgentLaneStore.shared; let links = lanes.links(session); let kind = host == .local ? "local" : host == .chief ? "unsupported" : "remote"; return ScreenShareAction(localMachineID: MachineRegistry.localID, showsInApp: { _ in false }).run(registry: registry, session: session, actualSession: sessions[key] ?? record.session ?? "", machineID: daemon.machineID, kind: kind, host: record.host, hostKind: host == .local ? "local" : host == .chief ? "chief" : "remote", peer: links?.peer, registryHost: Self.registryHost(of: daemon), localSummaryCurrent: lanes.live && links != nil, unavailable: Self.screenShareUnavailable) }
     private static var screenShareUnavailable: String { String(localized: "screenShare.chat.unavailable", defaultValue: "Screen sharing is not available for this chat’s machine. Open Machines to check its connection.", table: "MiscHandlers", bundle: .module.inAppLanguage) }
     static let showcaseMachineName = MacName.captureName
 
@@ -187,7 +186,7 @@ final class AgentTabStore {
     /// "This chat runs on <machine>" for tabs whose session another Mac's acpmux runs.
     var notices: AgentTabMap<AgentTabElsewhereView> = .init()
     /// A provisional tab's id -> the store's id once the creation answered (``AgentTabStore/rekey(_:to:)``): one page.
-    var aliases: AgentTabMap<String> = .init(); let frontedChats = CloudFrontedChats() // and the Cloud chats Mac tabs show in place (cmux#47677)
+    var aliases: AgentTabMap<String> = .init()
     /// Tabs a live tree has listed: only those can be gone from it.
     var seenLive: Set<AgentTabKey> = []
     /// The tree each opened or shown tab belongs to, so a tab closed out of sight (by the CLI,
@@ -233,8 +232,6 @@ final class AgentTabStore {
     var firstSessionWaits: [String: @MainActor (String) -> Void] = [:] // by tab id: a hybrid Cloud send begins its move at the first session (``CloudHybridGUIStart``)
     /// The daemon created a remote chat, including its effective seed folder and harness.
     var onRemoteChatStarted: (@MainActor (String, String, String?, String?) -> Void)?
-    /// The owner's model credentials: a Cloud chat's start sends the one its Cloud start chose (``CloudAgentCredentials``).
-    var cloudCredentials: CloudAgentCredentials?
     /// A new chat's seed on another machine (its folder and harness start it there, its draft and
     /// prompt reach the page), by tab (``startRemoteChat(_:machine:endpoint:)``).
     var remoteSeeds: AgentTabMap<AgentPaneSeedSource> = .init()
@@ -531,7 +528,7 @@ final class AgentTabStore {
     /// pane then shows the "runs on" notice).
     func view(for key: String, machine: String? = nil, known: (record: AgentSessionRef, store: DaemonStore)? = nil, leaving: PaneController? = nil) -> AgentPaneView? { // known: a tab no store lists (a reserved Cmd-N page); leaving: the pane that shows the tab now, and leaves another tab for it (`idlePage`)
         let tabKey = tabKey(key, machine: machine)
-        if let view = views[tabKey] { return view }; if let front = frontedChats.front(of: tabKey) { return CloudFrontedChats.view(of: tabKey, front, in: self) } // a Mac tab that shows a Cloud chat draws its page (CloudFrontedChats)
+        if let view = views[tabKey] { return view }
         pageStampBook.mark("view_requested", "\(tabKey)", page: nil); defer { views[tabKey].map { pageStampBook.made("\(tabKey)", page: $0.model) } }
         let key = tabKey.key
         guard let (record, store) = known ?? record(for: tabKey) else { return nil }
@@ -643,7 +640,7 @@ final class AgentTabStore {
             guard let self else { return [] }; let listed = remoteFoldersScoped?(resolvedRemoteKey(tabKey)) ?? [], machine = await remoteMachineFoldersScoped?(resolvedRemoteKey(tabKey)) ?? []; let folders = AgentRemoteStartFolders(listed: listed, machine: machine).merged
             guard let query = query?.lowercased(), !query.isEmpty else { return folders }; return folders.filter { $0.lowercased().contains(query) }
         }
-        model.onShareMachineWithMe = { [weak self] in guard let self, let shareMachineWithMeScoped else { return .refused(code: "unavailable", message: CloudShareStrings.notCloudMachine) }; return await shareMachineWithMeScoped(resolvedRemoteKey(tabKey)) }
+        model.onShareMachineWithMe = { [weak self] in guard let self, let shareMachineWithMeScoped else { return .refused(code: "unavailable", message: "Not available") }; return await shareMachineWithMeScoped(resolvedRemoteKey(tabKey)) }
     }
 
     /// A prewarmed new tab page (NewTabSparePool): loaded, rendered and
@@ -708,7 +705,7 @@ final class AgentTabStore {
         model.machineLink = machineLink
         model.onRunAction = { [weak self] id, arguments in
             guard let self, let registry = actionRegistry else { return .notRun }
-            return ScreenShareAction(localMachineID: MachineRegistry.localID, showsInApp: CmuxSignInOffer.signInReasons.contains).runPageAction(registry: registry, id: id, arguments: arguments, machine: scoped.machine, target: { if id == "machine.reconnect" { return self.remoteMachineID(of: provisional, machine: scoped.machine).map { ActionTargetRef(kind: .machine, id: $0) } }; return ActionTargetRef(kind: .tab, id: self.resolve(provisional, machine: scoped.machine)) }, screenShare: { self.shareScreen(of: self.resolvedKey(scoped), session: arguments["session"]) })
+            return ScreenShareAction(localMachineID: MachineRegistry.localID, showsInApp: { _ in false }).runPageAction(registry: registry, id: id, arguments: arguments, machine: scoped.machine, target: { if id == "machine.reconnect" { return self.remoteMachineID(of: provisional, machine: scoped.machine).map { ActionTargetRef(kind: .machine, id: $0) } }; return ActionTargetRef(kind: .tab, id: self.resolve(provisional, machine: scoped.machine)) }, screenShare: { self.shareScreen(of: self.resolvedKey(scoped), session: arguments["session"]) })
         }
         model.onShareOp = { [weak self] op, session in guard let self else { return nil }; return await shareOp?(resolve(provisional, machine: scoped.machine), op, session) }
         wireHeader(model, key: provisional, machine: scoped.machine)
@@ -790,7 +787,7 @@ final class AgentTabStore {
         return view
     }
 
-    func existingView(_ key: String, machine: String? = nil) -> AgentPaneView? { if !frontedChats.isEmpty, let front = frontedChats.front(of: tabKey(key, machine: machine)) { return views[front.tab] }; return machine == nil && !views.hasKey(answering: key, aliases: aliases) ? nil : views[tabKey(key, machine: machine)] }
+    func existingView(_ key: String, machine: String? = nil) -> AgentPaneView? { return machine == nil && !views.hasKey(answering: key, aliases: aliases) ? nil : views[tabKey(key, machine: machine)] }
 
     func newTabPage(_ key: String, machine: String? = nil) -> (page: AgentPaneNewTab, handler: NewTabPageHandler)? {
         let scoped = tabKey(key, machine: machine)

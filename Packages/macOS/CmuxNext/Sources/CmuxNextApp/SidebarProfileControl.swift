@@ -1,7 +1,6 @@
 import AppKit
 import CmuxNextAccounts
 import CmuxNextActions
-import CmuxNextCloud
 import CmuxNextCompat
 import CmuxNextDesign
 import CmuxNextSidebar
@@ -51,16 +50,12 @@ import Observation
         account?.avatar ?? profile
     }
 
-    /// The signed-in user, starting their picture's fetch.
-    private var account: SidebarAccount? {
-        AccountAvatarImages.shared.load(services.cloud.auth.user?.profileImageURL)
-        return SidebarAccount(services.cloud.auth)
-    }
+    private var account: SidebarAccount? { nil }
 
     func menu(workspace: String?) -> NSMenu {
         let avatar = avatar(workspace: workspace)
         let menu = ProfileMenuBuilder(registry: services.registry).make(profile: ProfileMenuProfile(name: avatar.name), avatar: avatar.image(diameter: Double(Metrics.smallIconSize)))
-        SidebarAccount.addRows(to: menu, account: account, registry: services.registry, backend: services.cloud.configuration.backendLabel, accountFirst: services.settings?.snapshot.sidebarSections.profileMenuStyle == .account)
+        SidebarAccount.addRows(to: menu, account: account, registry: services.registry, accountFirst: services.settings?.snapshot.sidebarSections.profileMenuStyle == .account)
         return menu
     }
 }

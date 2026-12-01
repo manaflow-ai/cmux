@@ -29,7 +29,7 @@ import type {
   DevicesState,
   DevicesTone,
 } from "../ops";
-import { WithFacts } from "../../../agent-session/acpmux/chips/FactsHoverCard";
+import { WithFacts } from "../../../shared-pane/acpmux/chips/FactsHoverCard";
 
 /** `focus` is the route's focused key: a join consent switch's (`devices.join.control`) is revealed,
  * scrolled to with its switch focused. */

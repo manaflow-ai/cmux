@@ -18,7 +18,7 @@
 // A tooltip is one line, as the native one (Chief, 2026-11-21: "Make web tooltips one line, like
 // native"; TooltipContentView.swift): only the text's first line shows, a text wider than the widest
 // tooltip ends in an ellipsis, and the bubble is as narrow as its line (ui/tooltipFit.ts). What a
-// row cannot show whole goes on a hover card (agent-session/acpmux/chips/FactsHoverCard.tsx).
+// row cannot show whole goes on a hover card (shared-pane/acpmux/chips/FactsHoverCard.tsx).
 import { HOVER_INTENT, HoverGroup, HoverIntent, tooltipGroup, type HoverClock } from "./hoverIntent";
 import { PointerMotion } from "./pointerMotion";
 import { UI_TOOLTIP_GAP, UI_TOOLTIP_EDGE, UI_TOOLTIP_MAX_WIDTH, tooltipScale } from "./tooltipTokens";

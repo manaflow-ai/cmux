@@ -7,7 +7,7 @@
 use crate::attach::{AttachEnd, EndReason};
 use crate::launcher::LaunchError;
 use crate::mirror::MirrorError;
-pub use acpmux_list_types::resume::ResumeErrorClass;
+pub use crate::resume::ResumeErrorClass;
 
 /// Why one connected session (or its attempt) ended.
 #[derive(Clone, Debug, PartialEq, Eq)]

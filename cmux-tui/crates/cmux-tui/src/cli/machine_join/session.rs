@@ -109,17 +109,19 @@ pub(crate) fn read_credential(
 /// 404)". An API none of the deployments has (a preview, local)
 /// gives `None`: the usual variables, then production, decide.
 pub(super) fn platform_of_api(api_origin: &str) -> Option<String> {
-    use cmux_cloud_client::backend::Backend;
-    use cmux_cloud_environment::LOCAL_DEPLOYMENT;
     let origin = api_origin.trim().trim_end_matches('/');
-    [Backend::Production, Backend::Staging, Backend::Development]
-        .into_iter()
-        .find(|backend| backend.owner_api() == origin)
-        .map(|backend| backend.platform().to_owned())
-        .or_else(|| {
-            (origin == LOCAL_DEPLOYMENT.api_origin)
-                .then(|| LOCAL_DEPLOYMENT.platform_origin.to_owned())
-        })
+    match origin {
+        "https://cloud-api.cmux.dev" => {
+            Some("https://cmux-platform-production.debussy.workers.dev".to_owned())
+        }
+        "https://cloud-api-staging.cmux.dev" => {
+            Some("https://cmux-platform-staging.debussy.workers.dev".to_owned())
+        }
+        "https://cmux-api-development.debussy.workers.dev" => {
+            Some("https://cmux-platform-development.debussy.workers.dev".to_owned())
+        }
+        _ => None,
+    }
 }
 
 #[cfg(test)]

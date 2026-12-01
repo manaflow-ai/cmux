@@ -21,11 +21,8 @@ bundled-identify = []
 
 [dependencies]
 cmux-transport-rewrite.workspace = true
-# What a Cloud machine state frame means (machine_state_push.rs, apps-machine-state-watch).
-cmux-cloud-machine.workspace = true
 cmux-presence.workspace = true
 cmux-egress.workspace = true
-cmux-build-space.workspace = true
 cmux-browser-grants.workspace = true
 cmux-json.workspace = true
 # Names a crash sidecar's backtrace in a stripped release binary.
@@ -77,7 +74,6 @@ cmux-history.workspace = true
 # The Tasks page link (tasks_link.rs): the owner socket protocol and its client.
 cmux-tasks.workspace = true
 cmux-tasks-core.workspace = true
-cmux-tui-cloud-conversations.workspace = true
 cmux-tui-platform.workspace = true
 cmux-tui-image-paste.workspace = true
 cmux-tui-remote-access.workspace = true
@@ -137,7 +133,6 @@ cmux-tui-core = { path = ".", features = ["bundled-identify"] }
 cmux-egress = { workspace = true, features = ["capture"] }
 # The headless Mac output to iPhone paint row (server/output_to_paint_tests.rs).
 cmux-output-paint.workspace = true
-cmux-tui-cloud-conversations = { workspace = true, features = ["test-support"] }
 cmux-tui-platform = { workspace = true, features = ["test-support"] }
 cmux-tui-remote-access = { workspace = true, features = ["test-support"] }
 cmux-tui-util = { workspace = true, features = ["test-support"] }
@@ -157,11 +152,6 @@ cmux-live-sync.workspace = true
 mio.workspace = true
 # Projected folders (projection.rs): the manifest, the stream to the Mac and the mount.
 cmux-projection.workspace = true
-# The agent service's v2 list: the list callers' one source (server/agent_session_list_source.rs).
-acpmux-client = { path = "../acpmux-client", features = ["tokio"] }
-acpmux-list-types = { path = "../acpmux-list-types" }
-# The Cloud API calls the daemon's cloud.* ops answer (server/cloud_api.rs).
-cmux-cloud-api.workspace = true
 reqwest.workspace = true
 rustls.workspace = true
 tokio.workspace = true
@@ -178,11 +168,8 @@ futures-util.workspace = true
 tar.workspace = true
 
 [target.'cfg(unix)'.dev-dependencies]
-# The SDK's raw client drives the cloud.* operations in server/cloud_api_tests.rs.
+# The SDK's raw client drives the operations in tests.
 cmux-sdk = { path = "../../bindings/rust", default-features = false }
-# An agent service in the test's process that serves the v2 list (acpmux's `test-support`
-# module, never in a shipped build): the list callers' recorded runs and v2.pr07c gates.
-acpmux = { path = "../acpmux", default-features = false, features = ["test-support"] }
 # The live sync test's leader (server/fs_wire_live_sync_tests.rs) takes its stop channel.
 crossbeam-channel.workspace = true
 

@@ -29,20 +29,47 @@ use std::path::{Path, PathBuf};
 use anyhow::Context as _;
 use serde_json::{Value, json};
 
-use acpmux::agent_tools::claude_plugin_dirs::{
-    CLAUDE_PLUGIN_DIRS_ENV, MANIFEST, PLUGIN_NAME, is_cmux_tui_plugin, without_cmux_tui_plugins,
-};
-
 use crate::agent_hook_install;
+
+const CLAUDE_PLUGIN_DIRS_ENV: &str = "CLAUDE_CODE_PLUGIN_DIRS";
+const PLUGIN_NAME: &str = "cmux-tui";
+const MANIFEST: &str = ".claude-plugin/plugin.json";
 
 /// The variable Claude Code reads plugin folders from (`:`-separated,
 /// absolute paths only).
 pub(crate) const PLUGIN_DIRS_ENV: &str = CLAUDE_PLUGIN_DIRS_ENV;
-/// The folder a build writes its plugin into, inside its build folder
-/// (`<data>/cmux-tui/builds/<build>/claude-plugin`, own_build_helpers.rs).
-/// Which folders are cmux-tui plugins is acpmux's rule
-/// (`agent_tools::claude_plugin_dirs`), shared with its agent environment.
-pub(crate) const PLUGIN_FOLDER: &str = acpmux::agent_tools::claude_plugin_dirs::PLUGIN_FOLDER;
+/// The folder a build writes its plugin into, inside its build folder.
+pub(crate) const PLUGIN_FOLDER: &str = "claude-plugin";
+
+fn without_cmux_tui_plugins(value: &OsStr) -> Option<OsString> {
+    let kept: Vec<_> = std::env::split_paths(value)
+        .filter(|folder| !folder.as_os_str().is_empty() && !is_cmux_tui_plugin(folder))
+        .collect();
+    if kept.is_empty() {
+        return None;
+    }
+    std::env::join_paths(kept).ok()
+}
+
+fn is_cmux_tui_plugin(folder: &Path) -> bool {
+    let builds = folder.parent().and_then(Path::parent);
+    let named = |path: Option<&Path>, name: &str| {
+        path.and_then(Path::file_name).is_some_and(|file| file == name)
+    };
+    if named(Some(folder), PLUGIN_FOLDER)
+        && named(builds, "builds")
+        && named(builds.and_then(Path::parent), "cmux-tui")
+    {
+        return true;
+    }
+    let mut data = Vec::new();
+    let read = fs::File::open(folder.join(MANIFEST))
+        .and_then(|file| file.take(MAX_FILE_BYTES).read_to_end(&mut data));
+    read.is_ok()
+        && serde_json::from_slice::<Value>(&data).is_ok_and(|manifest| {
+            manifest.get("name").and_then(Value::as_str) == Some(PLUGIN_NAME)
+        })
+}
 const HOOKS: &str = "hooks/hooks.json";
 /// The policy key that makes Claude Code refuse plugin folders from the
 /// environment.

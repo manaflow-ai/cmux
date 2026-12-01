@@ -47,13 +47,29 @@ pub(in crate::cli::mcp) const COMPUTER_USE_SCRIPTING: &str = " Script Computer U
     {type: \"image\", image: N} in its `images`; return the ones you want to see (a \
     cu.screenshot result, or r.images) and they reach you as images.";
 
-/// The cu_* acting tools whose result carries the window after acting
-/// (`cmux_computer_use::tools::OBSERVES`): inside a script they default to
-/// `observe: false`, since a script checks with its own reads.
+const OBSERVES: &[&str] = &[
+    "click",
+    "double_click",
+    "right_click",
+    "drag",
+    "type_text",
+    "set_value",
+    "press_key",
+    "scroll",
+    "focus_window",
+    "open_app",
+];
+
+const DEFER_PREFIX: &str = "Use cmux Computer Use only when your own Computer Use cannot reach the app. ";
+const DEFER_INSTRUCTIONS: &str = "Use cmux Computer Use only when your own Computer Use cannot reach the app.";
+const CU_INSTRUCTIONS: &str = "Use cmux Computer Use only with the user's permission.";
+
+/// The cu_* acting tools whose result carries the window after acting:
+/// inside a script they default to `observe: false`, since a script checks with its own reads.
 fn observing_cu_tool(name: &str) -> bool {
     name.strip_prefix(COMPUTER_USE_FAMILY)
         .and_then(|rest| rest.strip_prefix('_'))
-        .is_some_and(|tool| acpmux::computer_use::tools::OBSERVES.contains(&tool))
+        .is_some_and(|tool| OBSERVES.contains(&tool))
 }
 
 /// A script's call with the script defaults: an acting cu_* call without
@@ -75,9 +91,7 @@ pub(in crate::cli::mcp) fn script_arguments(name: &str, arguments: &mut Map<Stri
 fn deferred(tools: &[Value]) -> bool {
     tools.iter().any(|tool| {
         tool["name"].as_str().is_some_and(|name| name.starts_with("cu_"))
-            && tool["description"]
-                .as_str()
-                .is_some_and(|text| text.contains(acpmux::computer_use::mcp::DEFER_PREFIX))
+            && tool["description"].as_str().is_some_and(|text| text.contains(DEFER_PREFIX))
     })
 }
 
@@ -201,11 +215,7 @@ pub(in crate::cli::mcp) fn out_of_scope(name: &str) -> Option<Value> {
 /// for Codex, the rule that its own Computer Use comes first) and, in code mode,
 /// how to script it.
 pub(in crate::cli::mcp) fn initialize(params: &Value, defer: bool, code_mode: bool) -> Value {
-    let rules = if defer {
-        acpmux::computer_use::mcp::DEFER_INSTRUCTIONS
-    } else {
-        acpmux::computer_use::tools::INSTRUCTIONS
-    };
+    let rules = if defer { DEFER_INSTRUCTIONS } else { CU_INSTRUCTIONS };
     let how = if code_mode {
         " cmux Computer Use runs through cmux_exec scripts: `await cu.get_ui_tree({window_id})`, \
          `cu.click({window_id, element_id})` and the rest, several steps in one call; \
@@ -214,7 +224,7 @@ pub(in crate::cli::mcp) fn initialize(params: &Value, defer: bool, code_mode: bo
         ""
     };
     json!({
-        "protocolVersion": acpmux::secret_mcp::protocol_version(params),
+        "protocolVersion": crate::cli::mcp::protocol_version(params),
         "capabilities": {"tools": {"listChanged": false}},
         "serverInfo": {"name": "cmux", "title": "cmux", "version": env!("CARGO_PKG_VERSION")},
         "instructions": format!("{rules}{how}"),

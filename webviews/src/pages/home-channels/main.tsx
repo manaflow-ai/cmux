@@ -28,7 +28,7 @@ import { ComposerEdit, hostEdit } from "./composerEdit";
 import { QUOTE_COMMAND, quoteSelection } from "./quoteSelection";
 import "../shared/pageBase.css";
 import "../../ui/ui.css";
-import "../../agent-session/acpmux/conversation/conversation.css";
+import "../../shared-pane/acpmux/conversation/conversation.css";
 import "./styles.css";
 import "./ledger.css";
 import { appPopupHost } from "../shared/pagePopupHost";

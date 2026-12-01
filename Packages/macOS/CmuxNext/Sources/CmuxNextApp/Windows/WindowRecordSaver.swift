@@ -209,8 +209,8 @@ final class WindowRecordSaver {
     private func mirror(_ records: [WindowRecord]) async {
         guard let services else { return }
         let daemon = services.daemon
-        guard daemon.supports(DaemonCapability.windowRecords.rawValue), let connection = daemon.connection,
-              let install = try? await services.cloud.installID() else { return }
+        guard daemon.supports(DaemonCapability.windowRecords.rawValue), let connection = daemon.connection else { return }
+        let install = services.localInstallID
         await recordMirror.sync(records, installID: install, client: connection.state) { message in
             daemon.logger.error("\(message, privacy: .public)")
         }

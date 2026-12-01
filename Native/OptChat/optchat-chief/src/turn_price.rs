@@ -11,7 +11,7 @@ use std::sync::OnceLock;
 
 use serde_json::Value;
 
-const TABLE: &str = include_str!("../../../../cmux-tui/crates/acpmux/src/pricing/prices.json");
+const TABLE: &str = include_str!("prices.json");
 
 /// USD per million tokens.
 #[derive(Clone, Copy, Debug, PartialEq)]

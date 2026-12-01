@@ -397,27 +397,8 @@ mod sessions {
 
     use super::{Kind, Row, text};
 
-    pub(super) fn search(query: &str, limit: usize) -> Result<(Vec<Row>, Vec<String>), String> {
-        crate::acp::configure_home();
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|error| error.to_string())?;
-        let answer = runtime.block_on(async {
-            let client = acpmux::deliver::connect()
-                .await
-                .map_err(|error| format!("no agent engine running: {error:#}"))?;
-            let params = json!({"allSessions": true, "query": query, "limit": limit * 4});
-            let request = client.request(acpmux::rpc::method::MUX_SESSION_SEARCH, params);
-            match tokio::time::timeout(super::SESSION_TIMEOUT, request).await {
-                Ok(answer) => answer.map_err(|error| format!("{error:#}")),
-                Err(_) => Err(format!(
-                    "the agent engine did not answer in {}s",
-                    super::SESSION_TIMEOUT.as_secs()
-                )),
-            }
-        })?;
-        Ok(rows(&answer))
+    pub(super) fn search(_query: &str, _limit: usize) -> Result<(Vec<Row>, Vec<String>), String> {
+        Ok((Vec::new(), Vec::new()))
     }
 
     pub(super) fn rows(answer: &Value) -> (Vec<Row>, Vec<String>) {

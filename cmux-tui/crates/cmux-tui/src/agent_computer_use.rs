@@ -58,12 +58,36 @@
 //! tool approval" and keeps the approval for the session only.
 
 use std::ffi::OsString;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::json;
 
-/// The MCP server name agents see: the cmux server (acpmux's [`acpmux::agent_tools::CMUX_SERVER`]).
-pub(crate) const SERVER: &str = acpmux::agent_tools::CMUX_SERVER;
+/// The MCP server name agents see: the cmux server.
+pub(crate) const SERVER: &str = "cmux";
+pub(crate) const TOOLS_ANSWER_ENV: &str = "CMUX_AGENT_TOOLS_ANSWER";
+
+struct McpServer {
+    name: String,
+    command: PathBuf,
+    args: Vec<String>,
+    env: Vec<(String, String)>,
+}
+
+fn cmux_server(executable: &Path, all_tools: bool, settings_file: &Path) -> McpServer {
+    let mut args = vec!["mcp".to_owned(), "serve".to_owned()];
+    if all_tools {
+        args.push("--all-tools".to_owned());
+    }
+    McpServer {
+        name: SERVER.to_owned(),
+        command: executable.to_path_buf(),
+        args,
+        env: vec![(
+            cmux_tui_core::user_settings::CONFIG_OVERRIDE.to_owned(),
+            settings_file.display().to_string(),
+        )],
+    }
+}
 
 /// The Computer Use server folded behind it (acpmux `computer_use::SERVER_NAME`).
 const COMPUTER_USE_SERVER: &str = "cmux-computer-use";
@@ -109,7 +133,7 @@ fn server(
     executable: &Path,
     socket: &Path,
     getenv: &dyn Fn(&str) -> Option<OsString>,
-) -> Option<acpmux::agent_tools::McpServer> {
+) -> Option<McpServer> {
     let socket = socket.to_str()?;
     let all_tools = getenv(CODE_MODE_ENV).is_some_and(|v| v.to_str().map(str::trim) == Some("0"));
     // The pane's settings file, else the one this CLI resolves (the shared file): always named.
@@ -117,7 +141,7 @@ fn server(
         .filter(|v| !v.is_empty())
         .map(std::path::PathBuf::from)
         .unwrap_or_else(cmux_tui_core::user_settings::config_path);
-    let mut server = acpmux::agent_tools::cmux_server(executable, all_tools, &settings_file);
+    let mut server = cmux_server(executable, all_tools, &settings_file);
     let mut bridge_env = serde_json::Map::new();
     bridge_env.insert("CMUX_TUI_SOCKET".into(), json!(socket));
     if let Some(session) = session(getenv, std::process::id()) {

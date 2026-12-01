@@ -1,4 +1,3 @@
-import CmuxNextCloud
 import CmuxNextCompat
 import CmuxNextControl
 import CmuxNextDaemon
@@ -51,8 +50,6 @@ struct AppEnvironment: Sendable {
     /// daemon's launch overrides, so terminals it creates without a
     /// per-terminal `env` match. Resolved once per launch.
     var terminalEnvironment: [String: String]
-    /// Resolved by the Rust CLI before any credential-bearing service or daemon starts.
-    var cloudConfiguration: CloudConfiguration?
     /// Ghostty resources directory and bundled CLI helper for shell
     /// integration (`GhosttyShellIntegration`). Resolved once per launch.
     var ghosttyResources: String?
@@ -125,7 +122,6 @@ struct AppEnvironment: Sendable {
             testWindow: TestWindowPlacement.parse(environment, noActivate: noActivate),
             launchDisplay: launchDisplay(environment, build: launch.build),
             terminalEnvironment: terminalEnvironment(launch: launch, environment: environment).merging(openFiles?.childEnvironment ?? [:]) { $1 },
-            cloudConfiguration: nil,
             ghosttyResources: GhosttyRuntime.resourcesDirectory(environment: environment),
             ghosttyBinary: GhosttyRuntime.cliHelperPath()
         )

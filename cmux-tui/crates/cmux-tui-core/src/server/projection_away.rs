@@ -9,10 +9,11 @@ use std::path::Path;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
-use acpmux_client::wire::{ListFilter, ListView};
 use serde_json::json;
 
-use super::agent_session_attach::agent_session_link::list_source::{self, Opened};
+use super::agent_session_attach::agent_session_link::list_source::{
+    self, ListFilter, ListView, Opened,
+};
 use crate::mux::Mux;
 use crate::mux::agent_message_pump::Handover;
 

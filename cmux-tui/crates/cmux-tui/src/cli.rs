@@ -5,11 +5,7 @@
 //! accidentally fall back to the private command protocol.
 
 #[cfg(unix)]
-mod account_limit;
-#[cfg(unix)]
 mod action_hint;
-#[cfg(unix)]
-mod agent_config;
 mod agent_input_hint;
 mod agent_message;
 #[cfg(unix)]
@@ -65,8 +61,6 @@ mod caller_browser;
 mod caller_scope;
 mod capability_cache;
 mod cloud_host_call;
-#[cfg(unix)]
-mod device_login;
 mod engine_verbs;
 #[cfg(unix)]
 mod fs_stranded;
@@ -91,40 +85,12 @@ mod chief_target;
 #[cfg(unix)]
 mod cloud_agent;
 #[cfg(unix)]
-mod cloud_api;
-#[cfg(unix)]
-mod cloud_apps_relay;
-#[cfg(unix)]
-mod cloud_auth_handoff_relay;
-#[cfg(unix)]
-mod cloud_automation_relay;
-#[cfg(unix)]
 mod cloud_client_session;
-#[cfg(unix)]
-mod cloud_connect;
-#[cfg(unix)]
-mod cloud_environment;
-#[cfg(unix)]
-mod cloud_hands;
 mod cloud_help;
-#[cfg(unix)]
-mod cloud_install_post;
-#[cfg(unix)]
-mod cloud_journey;
-#[cfg(unix)]
-mod cloud_machine_auth;
-#[cfg(unix)]
-mod cloud_machine_io;
 #[cfg(unix)]
 mod cloud_machines;
 #[cfg(unix)]
-mod cloud_pair_invite_watch;
-#[cfg(unix)]
 mod cloud_pause_all;
-#[cfg(unix)]
-mod cloud_preflight;
-#[cfg(unix)]
-mod cloud_provider;
 #[cfg(unix)]
 mod cloud_repo;
 #[cfg(unix)]
@@ -134,13 +100,7 @@ mod cloud_route;
 #[cfg(unix)]
 mod cloud_run_account;
 #[cfg(unix)]
-mod cloud_secret;
-#[cfg(unix)]
 mod cloud_start_chat;
-#[cfg(unix)]
-mod cloud_team_keys;
-#[cfg(unix)]
-mod cloud_wire_watch;
 #[cfg(unix)]
 mod cloud_workspaces;
 mod code_mode;
@@ -148,17 +108,11 @@ mod code_mode;
 mod codex_app_server;
 mod command;
 mod completion;
-#[cfg(unix)]
-mod env_command;
 mod intent;
-#[cfg(unix)]
-mod key_broker;
 #[cfg(unix)]
 mod mac_screen_view;
 #[cfg(unix)]
 mod notification_banners;
-#[cfg(unix)]
-mod vault;
 #[cfg(unix)]
 mod vm_usage;
 pub(crate) use completion::refuse_in_help_reader;
@@ -168,8 +122,6 @@ mod autocloud;
 mod community;
 #[cfg(unix)]
 mod customize;
-#[cfg(unix)]
-mod debug_perf;
 #[cfg(unix)]
 mod dev;
 mod docs;
@@ -196,8 +148,6 @@ mod inference_gateway;
 mod inference_gateway_admin;
 #[cfg(unix)]
 mod inference_gateway_mac;
-#[cfg(unix)]
-mod inference_setup;
 mod internal;
 mod keys_help;
 #[cfg(unix)]
@@ -224,9 +174,6 @@ mod repo_remote;
 pub(crate) mod runnable_link;
 #[cfg(unix)]
 mod safe_mode;
-// Like the other scopes its dispatch is in (`run`, `#[cfg(unix)]`): Unix only.
-#[cfg(unix)]
-mod repro;
 #[cfg(unix)]
 mod sandbox_run;
 // `cmux search QUERY`: sessions, workspaces, scrollback and browser history (cli/search.rs).
@@ -237,21 +184,9 @@ mod start_stages;
 #[cfg(unix)]
 mod vm;
 #[cfg(unix)]
-mod vm_bootstrap;
-#[cfg(unix)]
-mod vm_cleanup;
-#[cfg(unix)]
 mod vm_exec_input;
 #[cfg(unix)]
-mod vm_gcp;
-#[cfg(unix)]
-mod vm_logout;
-#[cfg(unix)]
-mod vm_ready;
-#[cfg(unix)]
 mod vm_short;
-#[cfg(unix)]
-mod vm_tailnet;
 mod vm_words;
 #[cfg(unix)]
 mod vnc;
@@ -313,8 +248,6 @@ pub(crate) fn remote_host_requested(raw_args: &[String]) -> bool {
     Surface::current() == Surface::Cmux && crate::remote_host::handles(raw_args)
 }
 #[cfg(unix)]
-mod machine_doctor;
-#[cfg(unix)]
 mod machine_join;
 #[cfg(unix)]
 mod machine_keep_warm;
@@ -337,8 +270,6 @@ mod server_remote;
 #[cfg(test)]
 use machine_server::ServerRoute;
 pub(crate) use machine_server::is_lifecycle_scope;
-#[cfg(unix)]
-mod computer_use;
 #[cfg(unix)]
 mod mcp;
 #[cfg(unix)]
@@ -396,8 +327,6 @@ mod theme_scheme;
 mod tmux_attach;
 // `cmux wallpaper`: the window picture and how it switches by itself.
 mod topology_help;
-#[cfg(unix)]
-mod usage_insights;
 #[cfg(unix)]
 mod video;
 #[cfg(unix)]
@@ -880,30 +809,8 @@ fn agent_runs_in_acpmux(args: &[String]) -> bool {
 
 /// Existing terminal agent commands and app actions keep their own dispatch.
 /// Other session commands, including aliases, come from the engine's grammar.
-pub(crate) fn agent_engine_requested(args: &[String]) -> bool {
-    let [scope, rest @ ..] = args else { return false };
-    if scope != "agent" {
-        return false;
-    }
-    let Some(verb) =
-        rest.iter().find(|word| !matches!(word.as_str(), "--json" | "--suppress-reads"))
-    else {
-        return false;
-    };
-    !matches!(
-        verb.as_str(),
-        "list"
-            | "message"
-            | "inbox"
-            | "start"
-            | "resume"
-            | "report"
-            | "hook"
-            | "plugin"
-            | "open"
-            | "open-tab"
-            | "help"
-    ) && acpmux::cli::entry::is_command(verb)
+pub(crate) fn agent_engine_requested(_args: &[String]) -> bool {
+    false
 }
 
 /// The acpmux argv of `cmux agent …` and `cmux acp …` (the words after the scope) and of its
@@ -926,34 +833,8 @@ pub(crate) fn share_screen_args(raw_args: &[String]) -> Option<Vec<std::ffi::OsS
 /// current parser and semantics, while these verbs share the acpmux implementation
 /// without duplicating its command logic in the app CLI.
 #[cfg(unix)]
-pub(crate) fn agent_acp_scope_args(raw_args: &[String]) -> Option<Vec<std::ffi::OsString>> {
-    let [head, rest @ ..] = raw_args else { return None };
-    if head != "agent" {
-        return None;
-    }
-    let globals = rest
-        .iter()
-        .take_while(|word| matches!(word.as_str(), "--json" | "--suppress-reads"))
-        .count();
-    let verb = rest.get(globals)?;
-    if matches!(
-        verb.as_str(),
-        "list"
-            | "start"
-            | "resume"
-            | "open"
-            | "open-tab"
-            | "message"
-            | "inbox"
-            | "hook"
-            | "plugin"
-            | "view"
-            | "report"
-    ) || !acpmux::cli::command::owns_word(verb)
-    {
-        return None;
-    }
-    Some(raw_args.iter().skip(1).map(std::ffi::OsString::from).collect())
+pub(crate) fn agent_acp_scope_args(_raw_args: &[String]) -> Option<Vec<std::ffi::OsString>> {
+    None
 }
 
 /// The agent-caller refusal of a plan that writes a Chief by the raw or
@@ -977,19 +858,8 @@ fn chief_write_refusal(_plan: &CommandPlan) -> Option<serde_json::Value> {
     None
 }
 
-fn agent_card_if_requested(args: &[String]) -> Option<i32> {
-    let (global, command) = parse_globals(args).ok()?;
-    let json_flag = command.iter().any(|w| w == "--json");
-    let words: Vec<&str> = command.iter().map(String::as_str).filter(|w| *w != "--json").collect();
-    let what = match words.as_slice() {
-        ["capabilities"] => "capabilities",
-        ["machine", "info"] => "machine",
-        _ => return None,
-    };
-    let json = json_flag || matches!(global.output, OutputMode::Json | OutputMode::JsonLines);
-    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
-    println!("{}", acpmux::agent_card::cli(what, json, &cwd));
-    Some(0)
+fn agent_card_if_requested(_args: &[String]) -> Option<i32> {
+    None
 }
 
 pub fn run(args: &[String], startup_usage: &str) -> i32 {
@@ -1034,12 +904,6 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
     // `vm pin`, `vm keep-warm`, `vm stop --all`: a person's break-glass verbs (breakglass.rs).
     #[cfg(unix)]
     if let Some(code) = breakglass::run_if_requested(args) {
-        return code;
-    }
-    // `vm rm NAME --confirm --wait --with-snapshots`, `vm snapshots [--orphaned]` and
-    // `vm snapshot rm ID --confirm`: cleanup in one command (vm_cleanup.rs).
-    #[cfg(unix)]
-    if let Some(code) = vm_cleanup::run_if_requested(args) {
         return code;
     }
     // `vm pause dev`: the short Cloud VM verbs, through the app when it is here.
@@ -1093,11 +957,6 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         }
         None => args,
     };
-    // `login` with no cmux app to answer (or `--device`): sign in by link, print a CMUX_TOKEN.
-    #[cfg(unix)]
-    if let Some(code) = device_login::run_if_requested(args) {
-        return code;
-    }
     // `login` and `logout` are `vm sign-in` and `vm sign-out`, which the Cloud alias below runs.
     #[cfg(unix)]
     let account_args;
@@ -1197,7 +1056,6 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
     if let Some(code) = cloud_start_chat::direct::run_if_requested(args)
         .or_else(|| agent_move::run_if_requested(args))
         .or_else(|| agent_start::run_if_requested(args))
-        .or_else(|| agent_config::run_if_requested(args))
         .or_else(|| chat_start::run_if_requested(args))
         .or_else(|| mcp::run_if_requested(args))
         .or_else(|| workflow::run_if_requested(args))
@@ -1207,9 +1065,7 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| hosts::run_if_requested(args))
         .or_else(|| egress_status::run_if_requested(args))
         .or_else(|| inference_gateway::run_if_requested(args))
-        .or_else(|| inference_setup::run_if_requested(args))
         .or_else(|| inference_gateway_admin::run_route_if_requested(args))
-        .or_else(|| cloud_preflight::run_if_requested(args))
         .or_else(|| hub::run_if_requested(args))
         .or_else(|| autocloud::run_if_requested(args))
         .or_else(|| mcp_servers::run_if_requested(args))
@@ -1220,21 +1076,10 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| auth_token::whoami_if_requested(args))
         .or_else(|| live_code::run_if_requested(args))
         .or_else(|| sandbox_run::run_if_requested(args))
-        .or_else(|| cloud_journey::run_if_requested(args))
-        .or_else(|| repro::run_if_requested(args))
         .or_else(|| search::run_if_requested(args))
         .or_else(|| migrate::run_if_requested(args))
-        .or_else(|| vm_logout::run_if_requested(args))
         .or_else(|| vm::run_if_requested(args))
         .or_else(|| vnc::run_if_requested(args))
-        .or_else(|| cloud_environment::run_if_requested(args))
-        .or_else(|| cloud_secret::run_if_requested(args))
-        .or_else(|| vault::run_if_requested(args))
-        .or_else(|| env_command::run_if_requested(args))
-        .or_else(|| cloud_connect::run_if_requested(args))
-        .or_else(|| cloud_team_keys::run_if_requested(args))
-        .or_else(|| cloud_provider::run_if_requested(args))
-        .or_else(|| key_broker::run_if_requested(args))
         .or_else(|| cloud_start_chat::run_if_requested(args))
         .or_else(|| chat_start::hybrid_start::run_if_requested(args))
         .or_else(|| cloud_agent::run_if_requested(args))
@@ -1244,22 +1089,11 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| vm_usage::run_if_requested(args))
         .or_else(|| cloud_repo::run_if_requested(args))
         .or_else(|| cloud_client_session::run_if_requested(args))
-        .or_else(|| cloud_machine_auth::run_if_requested(args))
-        .or_else(|| cloud_machine_io::run_if_requested(args))
-        .or_else(|| cloud_api::run_if_requested(args))
-        .or_else(|| cloud_hands::run_if_requested(args))
-        .or_else(|| cloud_apps_relay::run_if_requested(args))
-        .or_else(|| cloud_automation_relay::run_if_requested(args))
-        .or_else(|| cloud_pair_invite_watch::run_if_requested(args))
-        .or_else(|| cloud_wire_watch::run_if_requested(args))
-        .or_else(|| cloud_auth_handoff_relay::run_if_requested(args))
-        .or_else(|| cloud_install_post::run_if_requested(args))
         .or_else(|| machine_request::run_if_requested(args))
         .or_else(|| machine_keep_warm::run_if_requested(args))
         .or_else(|| machine_link::run_if_requested(args))
         .or_else(|| mobile_pair_requests::run_if_requested(args))
         .or_else(|| machine_join::run_if_requested(args))
-        .or_else(|| machine_doctor::run_if_requested(args))
         .or_else(|| safe_mode::run_if_requested(args))
         .or_else(|| sign_clones::run_if_requested(args))
         .or_else(|| ps_gc::run_if_requested(args))
@@ -1272,15 +1106,12 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| theme_scheme::run_if_requested(args))
         .or_else(|| pack::run_if_requested(args))
         .or_else(|| video::run_if_requested(args))
-        .or_else(|| usage_insights::run_if_requested(args))
         .or_else(|| wallpaper::run_if_requested(args))
         .or_else(|| change_background::run_if_requested(args))
         .or_else(|| customize::run_if_requested(args))
-        .or_else(|| debug_perf::run_if_requested(args))
         .or_else(|| script::run_if_requested(args))
         .or_else(|| setup::run_if_requested(args))
         .or_else(|| remote_host::run_if_requested(args))
-        .or_else(|| computer_use::run_if_requested(args))
         .or_else(|| attention::run_if_requested(args))
         .or_else(|| fs_stranded::run_if_requested(args))
         .or_else(|| share_requests::run_if_requested(args))

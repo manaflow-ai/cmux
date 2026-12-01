@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { translate, useT } from "../agent-session/acpmux/i18n";
-import type { ChangesSource } from "../agent-session/acpmux/changes/model";
+import { translate, useT } from "../shared-pane/acpmux/i18n";
+import type { ChangesSource } from "../shared-pane/acpmux/changes/model";
 
 export type PullRequestAction = {
   available: boolean;

@@ -1,6 +1,5 @@
 import CmuxNextCompat
 import CmuxNextAgentPane
-import CmuxNextCloud
 import CmuxNextControl
 import CmuxNextDaemon
 import CmuxNextSessionTransfer
@@ -300,24 +299,25 @@ final class SessionTransferService {
     private struct Identity: Decodable { var app, build: String, tag, bundleIdentifier: String?, pid: Int32 }
 
     private nonisolated static func identity(_ answer: TransferJSONValue, ownPID: Int) -> Identity? {
-        struct Request: Encodable { var answer: TransferJSONValue, ownPid: Int }
-        struct Reply: Decodable { var identity: Identity? }
-        return CloudMoveCore().call("transfer_identity", Request(answer: answer, ownPid: ownPID), as: Reply.self)?.identity
+        guard let object = answer.objectValue else { return nil }
+        let pid = object["pid"]?.intValue.map(Int32.init) ?? 0
+        if pid != 0 && Int(pid) == ownPID { return nil }
+        let app = object["app"]?.stringValue ?? object["app_name"]?.stringValue ?? "cmux"
+        let build = object["build"]?.stringValue ?? object["version"]?.stringValue ?? ""
+        return Identity(app: app, build: build, tag: object["tag"]?.stringValue,
+                        bundleIdentifier: object["bundle_id"]?.stringValue ?? object["bundle_identifier"]?.stringValue,
+                        pid: pid)
     }
 
-    /// cmux-cloud-start-core `moves::session_transfer::is_missing_transfer_method` (op `cloud_move_transfer_missing_method`).
     private static func isMissingTransferMethod(_ error: ControlPeerClient.Failure) -> Bool {
-        struct Request: Encodable { var code: String }
-        struct Reply: Decodable { var missing: Bool }
         guard case .peer(let control) = error else { return false }
-        return CloudMoveCore().call("transfer_missing_method", Request(code: control.code), as: Reply.self)?.missing ?? false
+        return control.code == "method_not_found" || control.code == "unknown_method"
     }
 
-    /// `exec ssh -- 'target'`: `moves::session_transfer::ssh_command` (op `cloud_move_transfer_ssh_command`).
     private static func sshCommand(_ target: String) -> String? {
-        struct Request: Encodable { var target: String }
-        struct Reply: Decodable { var command: String }
-        return CloudMoveCore().call("transfer_ssh_command", Request(target: target), as: Reply.self)?.command
+        guard !target.isEmpty else { return nil }
+        let escaped = target.replacingOccurrences(of: "'", with: "'\\''")
+        return "exec ssh -- '\(escaped)'"
     }
 
     nonisolated static func message(for error: Error) -> String {

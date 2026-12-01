@@ -1,7 +1,6 @@
 import CmuxHomeCore
 import CmuxNextActions
 import CmuxNextAgentActivity
-import CmuxNextCloud
 import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextHome
@@ -185,10 +184,7 @@ final class HomeService {
             return try await feed.call(path, body, team: team)
         },
         activeTeam: { [weak self] in self?.activeWorkerTeam },
-        me: { [weak self] in
-            guard let auth = self?.services.cloud.auth, let id = auth.user?.id else { return nil }
-            return CloudIdentity.workerUserID(stackProjectID: auth.configuration.stackProjectID, stackUserID: id)
-        })
+        me: { nil })
     /// New Chief's maker on this Mac's Chief owner (`chief.profile.create`), nil while the owner
     /// is not connected. Tests give it a fake owner.
     @ObservationIgnored lazy var localChiefCreator: @MainActor () -> HomeLocalChiefCreator? = { [weak self] in
@@ -198,12 +194,7 @@ final class HomeService {
     /// New Chief's `chief.create` on the signed-in account's cloud Chiefs, the default for an engine
     /// whose Chiefs are not this Mac's (Claude). Tests give it a fake owner.
     @ObservationIgnored lazy var cloudChiefCreate: @MainActor (String) async throws -> HomeChiefRecord = { [weak self] in try await (self?.directory ?? { throw CancellationError() }()).createChief(named: $0) }
-    /// The active team (`ActiveTeam`, Switch Active Team) as the Worker names it: Home lists its people only.
-    var activeWorkerTeam: String? {
-        let auth = services.cloud.auth
-        guard auth.isSignedIn, let team = auth.activeTeam.id else { return nil }
-        return CloudIdentity.workerTeamID(stackProjectID: auth.configuration.stackProjectID, stackTeamID: team)
-    }
+    var activeWorkerTeam: String? { nil }
     /// Hide Alerts for the group actions (`groupActions`): a sidebar source over the same owners
     /// as every Home list, so a mute from the palette or the CLI reaches the row's owner.
     @ObservationIgnored private(set) lazy var groupMuting = makeSidebarSource()
@@ -214,7 +205,6 @@ final class HomeService {
     @ObservationIgnored let chatColors = HomeChatColorStore(defaults: .standard)
     @ObservationIgnored private(set) lazy var clipboardHistory = HomeClipboardHistory { [weak services] in services?.settings } // the + menu's recent copies
     @ObservationIgnored private(set) lazy var chatColorsPanel = HomeChatColorsPanel(store: chatColors, design: .shared)
-    @ObservationIgnored var cloudLinker: HomeCloudLink?
     /// Each conversation tab's view, by tab id; released with the tab.
     @ObservationIgnored var tabViews: [String: HomeHostView] = [:]
     @ObservationIgnored let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "home")
@@ -227,7 +217,6 @@ final class HomeService {
         // MessagesLab's flight recorder (HomeTunables): DEV on, NIGHTLY opt-in, Release and RC never.
         HomeFlightRecording.install(available: DevTools.isEnabled,
                                     logFolder: Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "cmux")
-        wireHostedChief()
     }
 
     /// Observes the Chief owner: each new connection reloads the list and
@@ -250,13 +239,11 @@ final class HomeService {
         watchReplies()
         DebugTimings.markLaunch("home.chief_owner_start"); chief.start()
         let local = services.machines.local
-        let auth = services.cloud.auth
         let chief = chief
         // task-owner: lives as long as the service; event-driven (Observation)
         homeObservation = Task { [weak self] in
-            // A sign-in or account change re-reads the placed chief (G6), so the Chief tab follows it.
-            for await (connection, _) in ObservationStream({
-                (local.supports(DaemonCapability.workspaceKind.rawValue) ? local.connection : nil, auth.isSignedIn ? auth.user?.id : nil)
+            for await connection in ObservationStream({
+                local.supports(DaemonCapability.workspaceKind.rawValue) ? local.connection : nil
             }) {
                 guard let self, let connection else { continue }
                 ensureHomeWorkspace(connection)
@@ -267,14 +254,6 @@ final class HomeService {
         observeChiefEngine()
         observeChiefTeleport()
         observeFeedRows()
-        // The active team behind the list's teammate rows and New Message's To:, read again once
-        // the launch restore signs in, on another account, on another active team, and when the
-        // account's teams change.
-        directory.follow { [weak auth] in
-            guard let auth, auth.isSignedIn, let user = auth.user?.id else { return nil }
-            return user + "|" + (auth.activeTeam.id ?? "") + "|" + auth.activeTeam.teams.map(\.id).sorted().joined(separator: ",")
-        }
-        startCloud()
         // task-owner: lives as long as the service; event-driven (Observation)
         homeStore.start()
         keepHomeListForLaunch()
@@ -377,8 +356,8 @@ final class HomeService {
             homeSource.publish(live)
         case .conversationRunChanged(let changed):
             homeSource.publish(changed)
-        case .cloudConversations(let event):
-            handleCloud(event)
+        case .cloudConversations:
+            break
         case .unknown(name: "chief-changed", let payload) where payload["change"]?.stringValue == "created":
             // A Chief made by a Chief's chiefs tool or `cmux chief new` has no conversation yet:
             // the list read again opens its direct message (openChiefDirectMessages).

@@ -1,6 +1,5 @@
 public import CmuxEgress
 public import Foundation
-public import CmuxNextCloud
 
 /// The app account behind an Accounts operation, independently of provider credentials.
 @MainActor public protocol CodeRouterAccountSource: Sendable {
@@ -11,13 +10,6 @@ public import CmuxNextCloud
     /// so an awaited token read cannot accept credentials from an older scope.
     var codeRouterScopeVersion: (session: UInt64, team: UInt64) { get }
     func tokens() async throws -> (access: String, refresh: String)
-}
-
-extension CloudAuth: CodeRouterAccountSource {
-    public var codeRouterAccountID: String? { isSignedIn ? user?.id : nil }
-    public var codeRouterScopeVersion: (session: UInt64, team: UInt64) {
-        (session: coordinator.authSessionGeneration, team: coordinator.authTeamScopeGeneration)
-    }
 }
 
 extension CodeRouterClient {

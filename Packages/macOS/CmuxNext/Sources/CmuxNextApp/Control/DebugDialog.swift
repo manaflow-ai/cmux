@@ -1,4 +1,3 @@
-import CmuxNextCloudUI
 import AppKit
 import CmuxNextAgentPane
 import CmuxNextDesign
@@ -8,7 +7,6 @@ import CmuxNextMobileHost
 import CmuxNextOnboarding
 import CmuxNextServer
 import CmuxNextSessionTransfer
-import CmuxNextCloud
 import CmuxNextSettings
 
 #if DEBUG || CMUX_BENCH_HOOKS
@@ -30,7 +28,7 @@ enum DebugDialog {
     /// (it admits a client to the whole daemon, cx-hnmbt.2), an iPhone pairing, an ssh:// link from another app (it connects to a host
     /// a web page chose), a cmux://session link's new tab (any page or app can open the link), a guest link an agent or script asked
     /// for (it exposes the chat's transcript, #30263), and cmux Remote's `remote.confirm` (its Allow may sign a share approval).
-    static let userOnly: Set<String> = Set([ClipboardReadStrings.identifier, AgentShareConsentSheet.identifier, AgentPaneView.harnessEnableIdentifier, CloudPresenter.createConfirmIdentifier, CloudPresenter.environmentConfirmIdentifier, CloudChangeRequest.identifier,
+    static let userOnly: Set<String> = Set([ClipboardReadStrings.identifier, AgentShareConsentSheet.identifier, AgentPaneView.harnessEnableIdentifier,
                                             DaemonPairingStrings.identifier, IPhoneHostService.pairDialogIdentifier, ExternalLinkGate.sshDialogIdentifier,
                                             SessionLinkGate.dialogIdentifier, CmuxRemoteActionEnvironment.confirmIdentifier]).union(CmuxRemoteActionEnvironment.setupIdentifiers)
 
@@ -46,37 +44,12 @@ enum DebugDialog {
         let center = CmuxDialogCenter.shared
         var result: [String: JSONValue] = [:]
         if let fixture = params["open"]?.stringValue {
-            if fixture == "cloudCreateBefore" {
-                // Previous default unnamed-machine approval, through the existing presenter.
-                // An inert completion means this fixture can never create or approve a VM.
-                CloudPresenter.confirm(CloudStrings.createConfirmTitle, CloudStrings.createConfirmApproval,
-                                       button: CloudStrings.createConfirmButton,
-                                       identifier: CloudPresenter.createConfirmIdentifier,
-                                       in: services.windows.active?.window) { _ in }
-                if let id = center.records.last(where: \.visible)?.id {
-                    result["opened"] = .number(Double(id))
-                }
-            } else if fixture == "cloudSetupGitHub" {
-                // Set Up GitHub on This Machine's confirm for a fixture identity, as the App check
-                // `app` answered (ready, not_connected, not_configured, unknown); `device` is the
-                // confirm before the App was the default. An inert completion: nothing runs.
-                let identity = CloudGitHubSetup.GitIdentity(name: "Ann Lee", email: "ann@example.com")
-                let app = params["app"]?.stringValue ?? "ready"
-                let body = app == "device" ? CloudStrings.gitHubConfirmBody(name: "Ann Lee", email: "ann@example.com")
-                    : CloudGitHubHandlers.confirmBody(identity, app: CloudGitHubApp(rawValue: app) ?? .unknown)
-                CloudPresenter.confirm(CloudStrings.gitHubConfirmTitle("demo-cloud"), body, button: CloudStrings.gitHubSetUp,
-                                       identifier: "cmux.dialog.cloud.setupGitHub", in: services.windows.active?.window) { _ in }
-                if let id = center.records.last(where: \.visible)?.id {
-                    result["opened"] = .number(Double(id))
-                }
-            } else {
-                guard let spec = fixtures(origin: params["origin"]?.stringValue)[fixture] else {
-                    return .object(["error": .string("unknown fixture \(fixture)")])
-                }
-                let window = services.windows.active?.window
-                let scope: CmuxDialogScope = if params["scope"]?.stringValue != "app", let window { .window(window) } else { .app }
-                result["opened"] = .number(Double(center.present(spec, in: scope) { _ in }))
+            guard let spec = fixtures(origin: params["origin"]?.stringValue)[fixture] else {
+                return .object(["error": .string("unknown fixture \(fixture)")])
             }
+            let window = services.windows.active?.window
+            let scope: CmuxDialogScope = if params["scope"]?.stringValue != "app", let window { .window(window) } else { .app }
+            result["opened"] = .number(Double(center.present(spec, in: scope) { _ in }))
         }
         let target = params["id"]?.intValue ?? center.records.last(where: \.visible)?.id
         // Only the user answers a clipboard read (CLIPBOARD-READ-BROKER);
@@ -180,39 +153,6 @@ enum DebugDialog {
                 .check(id: "remember", title: "Don't ask again", on: false),
             ], buttons: [.cancel(), CmuxDialogButton(id: "select", title: "Select", role: .default)],
             identifier: "cmux.dialog.fixture.choice"),
-            // Gallery variants keep the setup surface reviewable without provisioning a VM.
-            "cloudWorkspaceEmpty": CloudWorkspaceSetupWizard.setupDialogSpec(source: .empty),
-            "cloudWorkspaceRepository": CloudWorkspaceSetupWizard.setupDialogSpec(source: .repository, repository: "octo/paint"),
-            // The plan's sizes; only the 8 GB size has a listed machine, so only it shows a rate.
-            "cloudWorkspaceSized": CloudWorkspaceSetupWizard.setupDialogSpec(source: .empty, sizes: [
-                .init(memoryMb: 4096, vcpus: 2), .init(memoryMb: 8192, vcpus: 4, hourlyRateUsd: 0.26), .init(memoryMb: 16384, vcpus: 8),
-            ]),
-            // Gallery-only alternatives: compare the selected labeled form with a compact choice
-            // and with explicit source actions. These fixtures never ship or change production flow.
-            "cloudWorkspaceCompact": CmuxDialogSpec(
-                title: "New Cloud Workspace",
-                lines: ["Choose a starting point. A repository is cloned into ~/work on the new VM."],
-                fields: [
-                    .choice(id: "source", label: nil,
-                            options: [CmuxDialogOption(label: "Empty VM — start a new project", value: "empty"),
-                                      CmuxDialogOption(label: "From repository", value: "repository")],
-                            selected: "empty"),
-                    .text("repository", initial: "octo/paint", label: nil,
-                          placeholder: "owner/repository or GitHub URL"),
-                ],
-                buttons: [.cancel(), CmuxDialogButton(id: "create", title: "Create workspace", role: .default)],
-                identifier: "cmux.dialog.cloud.workspaceCompact"),
-            "cloudWorkspaceActions": CmuxDialogSpec(
-                title: "New Cloud Workspace",
-                lines: ["Choose a starting point. A repository is cloned into ~/work on the new VM."],
-                fields: [.text("repository", initial: "octo/paint", label: "GitHub repository",
-                               placeholder: "owner/repository or GitHub URL")],
-                buttons: [
-                    .cancel(),
-                    CmuxDialogButton(id: "empty", title: "Empty VM", role: .normal),
-                    CmuxDialogButton(id: "repository", title: "From repository", role: .normal),
-                ],
-                identifier: "cmux.dialog.cloud.workspaceActions"),
             // Move Sessions from Another cmux Build (session.moveFromBuild), with no other build running.
             "sessionMove": SessionMoveSelection(peers: [moveFixturePeer]).dialog,
             "sessionMoveEnd": SessionMoveSelection.endTerminalsDialog(for: ["~/code/app"]),

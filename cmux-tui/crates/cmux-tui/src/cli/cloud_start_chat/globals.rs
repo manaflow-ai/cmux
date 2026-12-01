@@ -4,8 +4,8 @@ use super::super::GlobalArgs;
 
 /// A new machine's name for [`super::Runner::fresh_name`] (also the Chief's `cloud_chat_start`, mcp/cloud_tools.rs).
 pub(in crate::cli) fn fresh_machine_name() -> String {
-    // The app reads this shape as generated (`record::is_generated_name`), never as a title.
-    cmux_cloud_machine::record::chat_machine_name(&uuid::Uuid::new_v4().simple().to_string())
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    format!("chat-{}", &id[..12.min(id.len())])
 }
 
 /// The globals a step needs to reach the same app.

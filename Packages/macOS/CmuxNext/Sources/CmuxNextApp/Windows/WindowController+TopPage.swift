@@ -17,7 +17,6 @@ extension WindowController {
         themeScope.show(nil)
         root.titlebar.title = topPages.title(for: route)
         services.windows.recordSaver.stateDidChange(state)
-        services.cloudContextDidChange()
         services.canvasContextDidChange()
         services.locationTrail.pageHistoryDidChange()
         return true

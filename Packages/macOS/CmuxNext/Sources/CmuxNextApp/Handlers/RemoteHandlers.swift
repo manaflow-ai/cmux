@@ -25,7 +25,7 @@ enum RemoteHandlers {
             return MachineStoragePopover.Source(report: { try await acpmux.worktreeCareReport() },
                                                 clean: { try await acpmux.worktreeCareClean() },
                                                 refusal: { ($0 as? AcpmuxRPCError)?.message })
-        }).bind(into: registry, window: { CloudHandlers.window(context) })
+        }).bind(into: registry, window: { RemoteHandlerSupport.window(context) })
         bindQuality(into: registry, context: context)
         let ssh = context.services.ssh
         let available: @MainActor () -> String? = { ssh.unavailableReason }
@@ -36,7 +36,7 @@ enum RemoteHandlers {
             // Asks through the registry's confirmation sheet (remote.install is destructive).
             _ = registry?.perform("remote.install", invocation: ActionInvocation(target: ActionTargetRef(kind: .machine, id: session.machineID)))
         }
-        CloudHandlers.bind("remote.connect", registry, reason: available) { invocation in
+        RemoteHandlerSupport.bind("remote.connect", registry, reason: available) { invocation in
             // A CLI/MCP run stays headless unless it explicitly requests focus;
             // capture and automation must not steal the person's active window.
             let interactive = invocation.allowsViewChange
@@ -79,7 +79,7 @@ enum RemoteHandlers {
         bindOpenRemote(into: registry, context: context)
         bindPortActions(into: registry, context: context, reason: hasMachine)
         bindSwitchHost(into: registry, context: context)
-        CloudHandlers.bind("remote.newWorkspace", registry, reason: hasMachine) { invocation in
+        RemoteHandlerSupport.bind("remote.newWorkspace", registry, reason: hasMachine) { invocation in
             let session = try machine(invocation, context)
             guard session.daemon.connection != nil else { throw ActionFailure(message: RemoteStrings.notConnected(session.host.label)) }
             let work: ActionWork = Task {
@@ -92,19 +92,19 @@ enum RemoteHandlers {
                     session.daemon.logger.error("remote new workspace failed: \(String(describing: error), privacy: .public)")
                     return ActionWorkFailure(RemoteStrings.newWorkspaceFailed(session.host.label, error))
                 }
-                CloudHandlers.show(id, context)
+                RemoteHandlerSupport.show(id, context)
                 return nil
             }
             registry.track(work)
         }
-        CloudHandlers.bind("remote.reconnect", registry, reason: hasMachine) { invocation in
+        RemoteHandlerSupport.bind("remote.reconnect", registry, reason: hasMachine) { invocation in
             ssh.reconnect(try machine(invocation, context), byPerson: invocation.isPersonsRequest)
         }
-        CloudHandlers.bind("remote.disconnect", registry, reason: hasMachine) { invocation in
+        RemoteHandlerSupport.bind("remote.disconnect", registry, reason: hasMachine) { invocation in
             ssh.disconnect(try machine(invocation, context))
         }
         // Destructive: the registry confirmed it (sheet, or `confirm: true`).
-        CloudHandlers.bind("remote.install", registry, reason: hasMachine) { invocation in
+        RemoteHandlerSupport.bind("remote.install", registry, reason: hasMachine) { invocation in
             let session = try machine(invocation, context)
             let interactive = !registry.isCapturingRefusal
             let work: ActionWork = Task {
@@ -112,24 +112,24 @@ enum RemoteHandlers {
                     try await ssh.install(session)
                     return nil
                 } catch {
-                    if interactive { CloudPresenter.failure(error, in: CloudHandlers.window(context)) }
-                    return ActionWorkFailure(log: String(describing: error), reason: CloudStrings.errorText(error))
+                    if interactive { RemoteHandlerSupport.presentFailure(error, in: RemoteHandlerSupport.window(context)) }
+                    return ActionWorkFailure(log: String(describing: error), reason: RemoteHandlerSupport.errorText(error))
                 }
             }
             registry.track(work)
         }
         // The raw SSH or install error of a machine whose connect failed
         // (its sidebar header shows it as the tooltip, cx-zdh8).
-        CloudHandlers.bind("remote.copyError", registry, reason: hasMachine) { invocation in
+        RemoteHandlerSupport.bind("remote.copyError", registry, reason: hasMachine) { invocation in
             let session = try machine(invocation, context)
             guard let error = RemoteStrings.sshError(session) else { throw ActionFailure(message: RemoteStrings.noSSHError(session.host.label)) }
             context.copy(error)
         }
         // No question (Lawrence 2026-10-07): a person's Forget hides the
         // machine at once and its undo toast writes it when it ends.
-        CloudHandlers.bind("remote.forget", registry, reason: hasMachine) { invocation in
+        RemoteHandlerSupport.bind("remote.forget", registry, reason: hasMachine) { invocation in
             let session = try machine(invocation, context)
-            if invocation.origin == .user, let window = CloudHandlers.window(context) {
+            if invocation.origin == .user, let window = RemoteHandlerSupport.window(context) {
                 return RemoteForgetUndo.forget(session, ssh: ssh, in: window)
             }
             let work: ActionWork = Task {
@@ -144,17 +144,17 @@ enum RemoteHandlers {
         // Add Device (plans/cmux-next/add-device-DESIGN.md): the one entry; Add Machine and Add Server are its ways.
         registry.bind("device.add", run: { invocation in
             let way = invocation["way"]?.stringValue.flatMap(AddDeviceWay.init(rawValue:))
-            context.services.addDevice.open(way: way, over: CloudHandlers.window(context))
+            context.services.addDevice.open(way: way, over: RemoteHandlerSupport.window(context))
         })
-        CloudHandlers.bind("machine.add", registry, reason: available) { invocation in
+        RemoteHandlerSupport.bind("machine.add", registry, reason: available) { invocation in
             let card = context.services.addMachine
             card.open(destination: invocation["destination"]?.stringValue, name: invocation["name"]?.stringValue,
-                      over: CloudHandlers.window(context))
+                      over: RemoteHandlerSupport.window(context))
         }
         // Check Machine: the same card's checklist for one SSH machine, with Fix.
-        CloudHandlers.bind("machine.doctor", registry, reason: hasMachine) { invocation in
+        RemoteHandlerSupport.bind("machine.doctor", registry, reason: hasMachine) { invocation in
             let session = try machine(invocation, context), card = context.services.addMachine
-            card.check(host: session.host.destination.description, machineID: session.machineID, over: CloudHandlers.window(context))
+            card.check(host: session.host.destination.description, machineID: session.machineID, over: RemoteHandlerSupport.window(context))
             registry.track(Task { await card.finished().map { ActionWorkFailure($0) } })
         }
     }
@@ -208,7 +208,7 @@ enum RemoteHandlers {
                     let id: String?
                     if let first = daemon.store.workspaces.first { id = first.id }
                     else { id = await context.services.windows.createWorkspace(on: daemon) }
-                    if let id, !Task.isCancelled { CloudHandlers.show(id, context) }
+                    if let id, !Task.isCancelled { RemoteHandlerSupport.show(id, context) }
                     return
                 }
                 guard let step, !step.end else { return }
@@ -216,11 +216,11 @@ enum RemoteHandlers {
                     requestedRecoveryWindow = true
                     context.services.windows.reopenOrCreateWindow()
                 }
-                guard let window = CloudHandlers.window(context) else { continue }
+                guard let window = RemoteHandlerSupport.window(context) else { continue }
                 if step.recovery {
                     let detail = RemoteStrings.detail(session) ?? ""
                     let spec = SSHConnectRecovery.spec(title: RemoteStrings.connectFailedTitle(session.host.label),
-                        detail: detail, cancel: CloudStrings.cancel, copy: RemoteStrings.copyError,
+                        detail: detail, cancel: ConfirmationStrings.cancel, copy: RemoteStrings.copyError,
                         check: RemoteStrings.checkMachine, retry: RemoteStrings.retry)  // retry-prompt-ok: SSH sign-in: only failures the link does not redial itself (auth, host key, install) open this; another dial repeats a failed sign-in (server lockouts count them), so the person retries once they fixed it
                     recovery.present(spec, error: RemoteStrings.sshError(session) ?? detail, in: window)
                 }
@@ -242,7 +242,6 @@ extension RemoteHandlers {
             guard let pane = context.daemonPane(invocation) else { throw ActionFailure.invalidTarget(RefusalStrings.noPaneID(invocation.target?.id ?? "focused")) }
             let machines = context.services.machines
             let known = machines.ssh.map { OpenRemoteMachine(id: $0.machineID, name: $0.host.label, destination: $0.host.destination.description) }
-                + machines.cloud.map { OpenRemoteMachine(id: $0.machineID, name: $0.machine.title, destination: "") }
             guard let match = OpenRemoteMachine.match(request.host, in: known) else {
                 throw ActionFailure.notFound(RemoteStrings.openRemoteHostNotFound(request.host))
             }

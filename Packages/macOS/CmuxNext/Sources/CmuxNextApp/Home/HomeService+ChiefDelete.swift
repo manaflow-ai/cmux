@@ -1,5 +1,5 @@
 import CmuxHomeCore
-import CmuxNextCloud
+import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextHomeEngine
 import CmuxNextHostedChief

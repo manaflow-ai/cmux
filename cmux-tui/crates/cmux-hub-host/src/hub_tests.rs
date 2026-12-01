@@ -161,7 +161,7 @@ fn the_machine_credential_is_never_printed() {
 
 #[test]
 fn a_dev_build_space_goes_on_every_request_and_none_without_one() {
-    let space = cmux_build_space::BuildSpace::parse("dev:rct-46546421017");
+    let space = Some("dev:rct-46546421017".to_owned());
     let hub = Hub::in_space(
         "https://hub.example",
         Device::generate("t").unwrap(),
@@ -173,7 +173,7 @@ fn a_dev_build_space_goes_on_every_request_and_none_without_one() {
     assert_eq!(hub.build_space(), Some("dev:rct-46546421017"));
     let headers = hub.device_headers("GET", "/v1/user/ws", None).unwrap();
     assert!(
-        headers.iter().any(|(k, v)| k == cmux_build_space::HEADER && v == "dev:rct-46546421017"),
+        headers.iter().any(|(k, v)| k == "X-Cmux-Build-Space" && v == "dev:rct-46546421017"),
         "{headers:?}"
     );
     let plain = Hub::in_space(
@@ -185,5 +185,5 @@ fn a_dev_build_space_goes_on_every_request_and_none_without_one() {
     )
     .unwrap();
     let headers = plain.device_headers("GET", "/v1/user/ws", None).unwrap();
-    assert!(!headers.iter().any(|(k, _)| k == cmux_build_space::HEADER), "{headers:?}");
+    assert!(!headers.iter().any(|(k, _)| k == "X-Cmux-Build-Space"), "{headers:?}");
 }

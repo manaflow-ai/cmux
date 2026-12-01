@@ -9,7 +9,6 @@ import CmuxNextActions
 import CmuxNextAgentPane
 import CmuxNextChiefMemory
 import CmuxNextChiefPetWiring
-import CmuxNextCloud
 import CmuxNextDesign
 import CmuxNextHome
 import CmuxNextHomeModel
@@ -176,8 +175,7 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
                 openPendingSettings()
                 isWorking = isChief && typing
                 transcript.isWorking = isWorking
-                // A Cloud Chief's own computer, or the Cloud machine a Chief of this Mac uses.
-                let usesComputer = cloud || ChiefComputerWiring.attachedMachine(control.services, id.rawValue) != nil
+                let usesComputer = cloud
                 if isWorking && usesComputer || computerPopup != nil { followComputerPopup(working: isWorking && usesComputer) }
                 turnActions.update(control: control.turnControl, isChief: isChief, working: isWorking, sequence: lastSeq)
                 if cloud != showsCloud || (cloud && hosted != showsHosted) {
@@ -579,15 +577,10 @@ extension HomeHostView {
         ChiefComputerWiring.wirePopover(popover, host: services, conversation: control.conversation.rawValue,
                                         popupChanged: { [weak self] in self?.computerPopup?.update() },
                                         controlChanged: { [weak self] in self?.followComputerControl() })
-        let view = popover.content, work = services.work
-        view.vault.names = {
-            let index = try? await work.run(.userVisible, mayBlock: .files) { CloudMachineSecrets.read(CloudMachineSecrets.indexURL().path) }
-            return index.flatMap(CloudMachineSecrets.index(from:)).map(CloudMachineSecrets.names(in:))
-        }
+        let view = popover.content
+        view.vault.names = { nil }
         view.connections.source = .init(services.accounts.chiefConnections)
-        view.bindCloudComputers(services.registry) { [weak services] in
-            services?.machines.cloud.compactMap { $0.effectiveStatus == .destroyed ? nil : .init(id: $0.machineID, title: $0.machine.title) } ?? []
-        }
+        view.bindCloudComputers(services.registry) { [] }
     }
 
     private func followComputerControl() {

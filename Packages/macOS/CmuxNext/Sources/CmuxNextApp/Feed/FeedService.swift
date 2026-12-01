@@ -1,39 +1,24 @@
 import AppKit
-import CmuxNextCloud
 import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDaemonService
 import Foundation
 import CmuxNextFeedClient
 
-/// The app's side of the feed (plans/cmux-next/feed-page.md): the daemon's feed client owns the
-/// mirror of the person's `FeedDO` (on the cloud lease the app gives it with `cloud-session-set`,
-/// whose origin is ``apiBaseURL``), the GitHub poller and the reports mailbox; the Feed page draws
-/// them. This keeps only what the app alone knows: its active state as presence for the owner's
-/// push rule, the GitHub setting, the update cards it posts, and `call` for the native security
-/// callers that talk to the API Worker themselves. It also hears each Cloud approval hold the owner
-/// closes (answered on any device) for ``CloudApprovalHolds``.
+/// The app's side of the feed: the daemon's feed client owns the local
+/// GitHub poller and update cards; the Feed page draws them.
 @MainActor
 final class FeedService {
-    let apiBaseURL: URL
+    let apiBaseURL = URL(string: "https://cmux.sh")!
     /// The daemon's `feed.*` ops and their change events.
     let daemon: FeedDaemonClient
-    private let auth: CloudAuth
-    /// Whether the app is active (`AppServices.appActiveSource`), for the owner's presence; never the global `NSApp`.
+    /// Whether the app is active (`AppServices.appActiveSource`), for presence; never the global `NSApp`.
     private let appActive: @MainActor () -> Bool
     private var observers: [MainActorObservation] = []
     private var tasks: [Task<Void, Never>] = []
-    private let approvalHolds: CloudApprovalHolds?
 
-    /// The API Worker for this build: `CMUX_NEXT_FEED_API_URL`, else staging
-    /// for development auth and production for production auth.
-    static func apiBaseURL(auth: CloudAuth, environment: [String: String] = ProcessInfo.processInfo.environment) -> URL {
-        auth.configuration.ownerAPIBaseURL(environment: environment)
-    }
-
-    init(auth: CloudAuth, local: DaemonService?, approvalHolds: CloudApprovalHolds? = nil, appActive: @escaping @MainActor () -> Bool) {
-        (self.auth, self.approvalHolds, self.appActive) = (auth, approvalHolds, appActive)
-        apiBaseURL = Self.apiBaseURL(auth: auth)
+    init(local: DaemonService?, appActive: @escaping @MainActor () -> Bool) {
+        self.appActive = appActive
         daemon = FeedDaemonClient(connection: { [weak local] in local?.connection })
         guard let local else { return }
         follow(local)
@@ -55,13 +40,8 @@ final class FeedService {
                 daemon.setPresence(active: appActive())
                 daemon.restore() // a new daemon starts with the poller off and no update cards
                 daemon.deliver(FeedDaemonClient.Change(changed: nil))
-                self.readClosedHolds()
             }
         })
-        daemon.observe { [weak self] change in
-            guard let ids = change.changed, !ids.isEmpty else { return }
-            self?.readHolds(ids)
-        }
     }
 
     /// Presence for the owner's push rule: active while the app is active and
@@ -88,30 +68,10 @@ final class FeedService {
         ]
     }
 
-    /// The closed Cloud holds the owner already has (a launch, a reconnect).
-    private func readClosedHolds() {
-        guard let approvalHolds else { return }
-        // task-owner: one daemon read; it records what it read and ends.
-        Task { [daemon] in
-            guard let items = try? await daemon.list(state: "closed", home: "cloud") else { return }
-            approvalHolds.recordAnswered(items.lazy.filter(\.isClosed).compactMap(\.cloudHold))
-        }
-    }
-
-    /// The changed items' owner state: a Cloud hold the owner closed.
-    private func readHolds(_ ids: [String]) {
-        guard let approvalHolds else { return }
-        // task-owner: one daemon read; it records what it read and ends.
-        Task { [daemon] in
-            guard let items = try? await daemon.items(ids, confirmed: true) else { return }
-            approvalHolds.recordAnswered(items.lazy.filter(\.isClosed).compactMap(\.cloudHold))
-        }
-    }
-
-    var isSignedIn: Bool { auth.isSignedIn }
+    var isSignedIn: Bool { false }
 
     /// Posts an installed update's card (cmux or an agent CLI) through the daemon's integration
-    /// owner, never a cloud session; the owner's dedupe keeps one card per version. A card no daemon
+    /// owner; the owner's dedupe keeps one card per version. A card no daemon
     /// took stays pending until one does.
     func post(update card: UpdateFeedCard) {
         daemon.keepPosting(item: card.item, key: card.dedupeKey)
@@ -134,14 +94,7 @@ final class FeedService {
         observers = []
     }
 
-    /// One call to the API Worker as the signed-in user (`v1/ops` or `v1/read`), in its personal team or
-    /// in `team` (`x-cmux-team`; TeamDO confirms the membership): the daemon's `cloud.owner.op`
-    /// (``FeedOwnerCall``), so the request and the session's bearer never go through Swift HTTP.
     func call(_ path: String, _ body: [String: Any], team: String? = nil) async throws -> [String: Any] {
-        guard auth.isSignedIn else { throw FeedServiceError.signedOut }
-        guard let route = FeedOwnerCall.Route(path: path) else { throw FeedServiceError.badReply }
-        let auth = auth
-        return try FeedOwnerCall.read(try await FeedOwnerCall(baseURL: apiBaseURL, credential: { try await auth.tokens().access },
-                                                              team: team, configuration: auth.configuration, machineIO: auth.machineIO).send(route, body))
+        throw FeedServiceError.signedOut
     }
 }

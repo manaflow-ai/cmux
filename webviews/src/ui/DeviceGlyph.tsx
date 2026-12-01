@@ -1,5 +1,5 @@
 import type { CSSProperties } from "react";
-import { DeviceGlyphFrame } from "../agent-session/acpmux/icons/DeviceGlyphFrame";
+import { DeviceGlyphFrame } from "../shared-pane/acpmux/icons/DeviceGlyphFrame";
 import { DEVICE_GLYPH_PATHS, DEVICE_GLYPH_VIEWBOX } from "./deviceGlyphPaths";
 import { DEVICE_SYMBOLS, type DeviceKind, useDeviceKind } from "./deviceKinds";
 import "./DeviceGlyph.css";

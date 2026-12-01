@@ -2,7 +2,7 @@
 // the default button) and a row (icon column, title over subtitle, a trailing control), at
 // pageInfoWindows.css's metrics.
 import type { KeyboardEvent, ReactNode } from "react";
-import { Icon } from "../../agent-session/acpmux/icons/Icon";
+import { Icon } from "../../shared-pane/acpmux/icons/Icon";
 import "./pageInfoWindows.css";
 
 export function WindowFrame({

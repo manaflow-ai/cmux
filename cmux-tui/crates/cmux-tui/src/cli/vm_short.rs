@@ -440,7 +440,7 @@ fn disk_cell(disk: Option<&Value>) -> String {
         let kind = segment.get("kind").and_then(Value::as_str)?;
         let gb = segment.get("gb").and_then(Value::as_f64)?;
         matches!(kind, "system" | "project" | "caches")
-            .then(|| format!("{kind} {}", cmux_cloud_disk::number(gb)))
+            .then(|| format!("{kind} {gb} GB"))
     });
     std::iter::once(label.to_owned()).chain(split).collect::<Vec<_>>().join(" ")
 }

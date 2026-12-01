@@ -1,4 +1,3 @@
-import CmuxNextCloud
 import CmuxNextCompat
 import Foundation
 
@@ -35,42 +34,33 @@ import Foundation
             let raw = input.trimmingCharacters(in: .whitespacesAndNewlines)
             guard raw.utf8.count <= 4096, !raw.contains("\0"), !raw.contains("\\"),
                   let parsed = URLComponents(string: raw), parsed.scheme?.lowercased() == "https",
-                  let host = parsed.host?.lowercased(), !host.isEmpty else { throw .invalidURL }
+                  let rawHost = parsed.host?.lowercased(), !rawHost.isEmpty else { throw .invalidURL }
             guard parsed.user == nil, parsed.password == nil, parsed.query == nil, parsed.fragment == nil
             else { throw .credentials }
             guard parsed.port == nil else { throw .invalidURL }
-            let repo: CloudMachineRepo
-            do {
-                repo = try CloudMachineRepo.parse(raw)
-            } catch CloudMachineRepo.Invalid.credentialsInURL {
-                throw .credentials
-            } catch {
+            let normalizedHost = rawHost == "www.github.com" ? "github.com" : rawHost
+            var path = parsed.percentEncodedPath
+            while path.hasPrefix("/") { path.removeFirst() }
+            while path.hasSuffix("/") { path.removeLast() }
+            if path.hasSuffix(".git") { path.removeLast(4) }
+            let parts = path.split(separator: "/").map(String.init)
+            guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty,
+                  parts[0] != ".", parts[0] != "..", parts[1] != ".", parts[1] != ".." else {
                 throw .invalidURL
             }
-            // The shared parser also accepts branch specs and web tree links. The local clone takes
-            // an HTTPS remote URL with exactly the path components that will name its checkout.
-            let expected = "/\(repo.owner)/\(repo.name)"
-            let path = parsed.percentEncodedPath
-            guard repo.ref == nil, host == repo.host || host == "www.github.com" && repo.isGitHub,
-                  [expected, expected + ".git", expected + "/", expected + ".git/"].contains(path)
-            else { throw .invalidURL }
-            (self.url, self.host, self.owner, self.name) = (raw, repo.host, repo.owner, repo.name)
+            (self.url, self.host, self.owner, self.name) = (raw, normalizedHost, parts[0], parts[1])
         }
 
         var destination: String { "\(host)/\(owner)/\(name)" }
 
-        /// The same repository whatever form its URL takes (`.git`, a trailing slash, the host's case): the
-        /// normalized host, owner and name; GitHub's owner and name ignore case as GitHub does.
         func matches(_ remote: Remote) -> Bool {
-            if host == CloudMachineRepo.gitHub {
+            if host == "github.com" {
                 return destination.caseInsensitiveCompare(remote.destination) == .orderedSame
             }
             return destination == remote.destination
         }
 
-        /// Its folder under the clone root. A GitHub repository uses the GitHub picker's own layout
-        /// (``AgentPaneGitHubCheckout``, `<owner>/<name>`), so a pasted github.com URL reuses that checkout.
-        var parentPath: String { host == CloudMachineRepo.gitHub ? owner : "\(host)/\(owner)" }
+        var parentPath: String { host == "github.com" ? owner : "\(host)/\(owner)" }
     }
 
     private struct Running {

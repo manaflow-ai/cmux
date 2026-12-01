@@ -12,14 +12,14 @@ enum SSHTargetHandlers {
     static func bind(into registry: ActionRegistry, context: AppActionContext) {
         let ssh = context.services.ssh
         let available: @MainActor () -> String? = { ssh.unavailableReason }
-        CloudHandlers.bind("reconnectWorkspace", registry, reason: available) { ssh.reconnect(try workspaceMachine($0, context), byPerson: $0.isPersonsRequest) }
-        CloudHandlers.bind("disconnectWorkspace", registry, reason: available) { ssh.disconnect(try workspaceMachine($0, context)) }
-        CloudHandlers.bind("copyWorkspaceSSHError", registry, reason: available) { invocation in
+        RemoteHandlerSupport.bind("reconnectWorkspace", registry, reason: available) { ssh.reconnect(try workspaceMachine($0, context), byPerson: $0.isPersonsRequest) }
+        RemoteHandlerSupport.bind("disconnectWorkspace", registry, reason: available) { ssh.disconnect(try workspaceMachine($0, context)) }
+        RemoteHandlerSupport.bind("copyWorkspaceSSHError", registry, reason: available) { invocation in
             let session = try workspaceMachine(invocation, context)
             guard let error = RemoteStrings.sshError(session) else { throw ActionFailure(message: RemoteStrings.noSSHError(session.host.label)) }
             context.copy(error)
         }
-        CloudHandlers.bind("disconnectRemoteTab", registry, reason: available) { invocation in
+        RemoteHandlerSupport.bind("disconnectRemoteTab", registry, reason: available) { invocation in
             guard let (tab, _) = context.daemonTab(invocation) else { return }
             guard let session = tabMachine(tab, context.services) else { throw ActionFailure(message: RemoteStrings.tabNotOnSSHMachine) }
             ssh.disconnect(session)

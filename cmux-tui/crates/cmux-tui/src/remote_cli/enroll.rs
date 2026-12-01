@@ -297,8 +297,7 @@ pub(super) fn run_enroll(
 /// in the home `cmux acp` uses): the route another machine of the account reaches its loopback
 /// daemon by.
 pub(super) fn local_hub_route() -> Option<String> {
-    crate::acp::daemon_acpmux_home()
-        .and_then(|home| acpmux::cli::cloud_join::joined_node_key_at(&home))
+    None
 }
 
 /// Put `via` into the invitation a create answered (`via_machine`), unless it names one

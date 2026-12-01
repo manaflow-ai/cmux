@@ -40,7 +40,6 @@ enum DebugCloudMachineFixture {
     /// another's (tests build their own), and DEBUG only, so a Release build never holds it.
     static func seed(_ services: AppServices, _ on: Bool = true) {
         services.debugFixtures.holdsCloudWorkspace = on
-        services.cloudContextDidChange()
     }
 
     /// `debug.cloud_machine_fixture {churn: {machines?, flip?, from?, spans?}}`: ``DaemonChurnFixture``'s fixture SSH machines (no link), their rows passes.
@@ -71,7 +70,6 @@ enum DebugCloudMachineFixture {
             return .object(["error": .string("no window")])
         }
         let sidebar = controller.sidebar
-        if let backend = params["backend"]?.boolValue { services.cloud.debugBackendFixture = backend }
         if let show = params["sidebar"]?.boolValue {
             // Machine headers are drawn only with a section per computer (`sidebar.groupByComputer`).
             DesignSettings.shared.sidebarSections.groupsByComputer = show

@@ -19,7 +19,7 @@
 // - Stop conditions: no timer and no frame loop. Each roll is a finite CSS animation that ends on
 //   its own (or is cancelled); a roll whose animations never start settles at its commit.
 import { type ReactNode, type RefObject, useLayoutEffect, useRef, useState } from "react";
-import { entranceAllowed } from "../../agent-session/shared/pageReveal";
+import { entranceAllowed } from "../../shared-pane/shared/pageReveal";
 import { experimentArm } from "../../experiments/experiment";
 import { onAnimationDone } from "./animationDone";
 import { motionMode } from "./motionMode";

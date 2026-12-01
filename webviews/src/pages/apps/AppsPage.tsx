@@ -46,7 +46,7 @@ import { SplitEdge } from "../../ui/SplitEdge";
 import { useUiDirection } from "../../ui/UiProvider";
 import { ConnectionChip } from "../../ui/ConnectionChip";
 import { useConnectionQuiet } from "../../ui/lasting";
-import { useAutoRetry } from "../../agent-session/acpmux/autoRetry";
+import { useAutoRetry } from "../../shared-pane/acpmux/autoRetry";
 
 /** The toolbar's tabs: the store's tabs, plus Examples in the `tab` placement, plus Community. */
 type ToolbarTab = StoreTab | "examples" | "community";

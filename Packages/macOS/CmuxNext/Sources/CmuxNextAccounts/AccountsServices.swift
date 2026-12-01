@@ -1,5 +1,4 @@
 public import CMUXAuthCore
-public import CmuxNextCloud
 public import CmuxNextCodeRouter
 public import Foundation
 
@@ -68,8 +67,6 @@ public protocol AccountsTeamBackend: AnyObject {
     /// Declines an invitation; the membership does not change.
     func declineTeamInvitation(id: String) async throws
 }
-
-extension CloudAuth: AccountsTeamBackend {}
 
 extension AccountsServices {
     public var isSignedInToCmux: Bool { cmuxAccount.signedIn }

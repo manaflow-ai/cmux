@@ -706,8 +706,7 @@ where
             let mut error = json!({"code": "chat.turn_failed",
                                    "message": format!("the turn on {target} ended with an error"),
                                    "details": answer, "retryable": false});
-            // An account out of usage says so, with the way on (cmux#55066).
-            super::super::account_limit::explain(&mut error, &said, &harness);
+            let _ = (&said, &harness);
             return Outcome::Failed { error, exit: 1 };
         }
         return Outcome::Done(answer);

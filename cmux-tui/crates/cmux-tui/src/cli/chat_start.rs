@@ -54,7 +54,7 @@ use super::agents::turn::{self, Begin};
 use super::cloud_start_chat::{self, Machine};
 use super::{GlobalArgs, OutputMode, UsageError};
 use cloud_vm::{cloud_vm, my_vm};
-use cmux_cloud_start_core::machine_repo::Repo;
+use super::ext::machine_repo::Repo;
 
 mod brief;
 pub(crate) mod cloud_token;

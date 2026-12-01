@@ -417,6 +417,9 @@ public final class AgentPaneView: NSView {
             addSubview(webView)
             model.pageStamps.mark("webview_load")
             source.load(into: webView)
+            if AgentServerEnvironment.resolve() != nil {
+                connectToAgentServer(.shared)
+            }
         }
         beginLoadingState()
         Self.logger.info("agent pane webview loading source=\(source.logDescription, privacy: .public) bundled=\(Self.bundledPage != nil, privacy: .public)")

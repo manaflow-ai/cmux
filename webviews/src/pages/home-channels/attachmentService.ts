@@ -9,7 +9,7 @@
 // whose policy has no `media-src` for that origin (the app's page scheme today) cannot play it.
 import type { PageClient } from "../shared/pageClient";
 import type { UploadSource } from "./textUpload";
-import { imageSize, MAX_DECODE_PIXELS, MAX_UNSIZED_DECODE_BYTES } from "../../agent-session/acpmux/composer/imageWork";
+import { imageSize, MAX_DECODE_PIXELS, MAX_UNSIZED_DECODE_BYTES } from "../../shared-pane/acpmux/composer/imageWork";
 import {
   HomeOps,
   MESSAGE_PARTS,

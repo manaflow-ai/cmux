@@ -6,7 +6,7 @@ import { SignInBackend } from "../../ui/SignInButton";
 // same rows as the first-run window would, for comparison only. Each row's trailing control keeps
 // one slot, so a button, the spinner and the done mark swap in place and nothing moves. The model is
 // setupModel.ts; the host runs each action.
-import { Spinner } from "../../agent-session/acpmux/conversation/icons";
+import { Spinner } from "../../shared-pane/acpmux/conversation/icons";
 import { Button } from "../../ui/Button";
 import { StatusGlyph } from "../../ui/StatusGlyph";
 import { TextSizePicker, type TextSizePickerLabels } from "../../ui/TextSizePicker";

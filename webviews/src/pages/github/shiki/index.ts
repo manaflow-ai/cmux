@@ -1,7 +1,7 @@
 // The `shiki` the GitHub page ships (scripts/cmux-next/build-pages-web.sh aliases `shiki` here):
 // @pierre/diffs imports from `shiki`, and the page draws its inline diffs as plain text
 // (GitHubFileDiff.tsx), so it needs Shiki's core and the JavaScript regex engine but no grammar.
-// The agent pane's trimmed shiki (agent-session/acpmux/shiki) bundles about 2 MB of grammars,
+// The agent pane's trimmed shiki (shared-pane/acpmux/shiki) bundles about 2 MB of grammars,
 // which would make the page six times as large for colours it does not draw.
 import { createBundledHighlighter, createSingletonShorthands } from "@shikijs/core";
 import { createJavaScriptRegexEngine } from "@shikijs/engine-javascript";

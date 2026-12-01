@@ -1,14 +1,16 @@
 import CmuxNextActions
-import CmuxNextCloud
+import CmuxNextControl
 import CmuxNextDaemon
 import Foundation
 
 extension AppServices {
-    /// This build's URL scheme, the one sign-in calls back on: `cmux` in
-    /// Release, `cmux-dev` in Debug, `cmux-dev-<tag>` in tagged builds
-    /// (`CloudConfiguration.callbackScheme`). Copy Link writes it and
+    /// This build's URL scheme: `cmux` in Release, `cmux-dev` in Debug,
+    /// `cmux-dev-<tag>` in tagged builds. Copy Link writes it and
     /// `link.open` opens only it.
-    var linkScheme: String { cloud.configuration.callbackScheme }
+    var linkScheme: String {
+        if let tag = environment.tag, !tag.isEmpty { return "cmux-dev-\(tag)" }
+        return ControlService.isDebugBuild ? "cmux-dev" : "cmux"
+    }
 
     /// `link` as text in this build's scheme; nil when an id does not fit
     /// its kind.

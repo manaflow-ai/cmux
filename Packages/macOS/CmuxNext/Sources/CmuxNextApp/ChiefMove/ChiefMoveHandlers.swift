@@ -1,6 +1,6 @@
 import AppKit
 import CmuxNextActions
-import CmuxNextCloud
+import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextHomeEngine
@@ -8,12 +8,8 @@ import CmuxNextRemote
 import CmuxNextSidebar
 import Foundation
 
-/// "Move Chief To…" (remote-groups-DESIGN.md slice 6, chief-migration-DESIGN.md 8a): lists This Mac, the
-/// SSH and server remote groups and cmux Cloud (`ChiefMoveTargets`), then runs the bundled
-/// `cmux chief move` (one implementation with the CLI and MCP): a dry run whose report the person reads,
-/// the move, then `move reach` on the target. The Cloud session token goes through a 0600 file that is
-/// deleted when the move ends, never the command line. Each step shows on the Chief's location chip
-/// (`AppServices.chiefTeleport`), whose Teleport menu runs this same action.
+/// "Move Chief To…" (remote-groups-DESIGN.md slice 6, chief-migration-DESIGN.md 8a): lists This Mac and
+/// SSH/server remote groups (`ChiefMoveTargets`), then runs the bundled `cmux chief move`.
 @MainActor
 enum ChiefMoveHandlers {
     static let actionID: ActionID = "chief.moveTo"
@@ -23,7 +19,7 @@ enum ChiefMoveHandlers {
         // The handler cannot wait: it reads what is known now, and this read answers before a person opens the menu.
         let bundled = context.services.bundledCLI
         Task { _ = await bundled.resolve() } // task-owner: none; one bounded file read whose answer bundled keeps
-        CloudHandlers.bind(actionID, registry, reason: { bundled.known == nil ? ChiefMoveStrings.noCLI : nil }) { invocation in
+        registry.bind(actionID, unavailable: { bundled.known == nil ? ChiefMoveStrings.noCLI : nil }, run: { invocation in
             guard let cli = bundled.known else { throw ActionFailure(message: ChiefMoveStrings.noCLI) }
             let targets = Self.targets(context)
             let interactive = !registry.isCapturingRefusal
@@ -36,7 +32,7 @@ enum ChiefMoveHandlers {
             guard interactive else { throw ActionFailure.invalidTarget(ChiefMoveStrings.targetRequired) }
             // The machines as a Cmd-Shift-P step; Return runs this again with the picked one.
             registry.ask(actionID, invocation, ActionArgumentAsk(argument: "target"))
-        }
+        })
         let otherSuggestions = registry.argumentSuggestions
         registry.argumentSuggestions = { source in
             guard source == ActionSuggestions.chiefMoveTargets else { return otherSuggestions?(source) ?? [] }
@@ -71,10 +67,8 @@ enum ChiefMoveHandlers {
             return .init(machineID: server.machineID, name: server.name, kind: .server(destination: destination),
                          isOnline: server.daemon.connection != nil, isRemoteGroup: isRemoteGroup(server.daemon))
         }
-        let cloud = context.services.cloud
         let home = ChiefHome.resolve(tag: context.services.environment.tag).root.path
-        return ChiefMoveTargets(localHome: home, hosts: hosts,
-                                cloud: cloud.isSignedIn ? .signedIn(api: cloud.configuration.isProductionAuth ? nil : cloud.configuration.apiBaseURL) : .signedOut).targets
+        return ChiefMoveTargets(localHome: home, hosts: hosts, cloud: .signedOut).targets
     }
 
     private static func matches(_ target: ChiefMoveTarget, _ wanted: String) -> Bool {
@@ -90,20 +84,34 @@ enum ChiefMoveHandlers {
         registry.track(runner(cli: cli, interactive: interactive, context: context).move(target, to: to))
     }
 
-    /// The move and rollback steps with the app's dialogs and the Cloud session token.
     private static func runner(cli: URL, interactive: Bool, context: AppActionContext) -> ChiefTeleportRunner {
-        let window = CloudHandlers.window(context)
-        let cloud = context.services.cloud
+        let window = context.activeWindow?.window
         return ChiefTeleportRunner(model: context.services.chiefTeleport, cli: cli, interactive: interactive,
-                                   writeToken: { try await writeToken(cloud) },
-                                   confirm: { title, body, button, identifier in
+                                   writeToken: { throw FeedServiceError.signedOut },
+                                   confirm: { title, body, button, _ in
                                        await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
-                                           CloudPresenter.confirm(title, body, button: button, identifier: identifier, in: window) {
-                                               done.resume(returning: $0)
+                                           let alert = NSAlert()
+                                           alert.messageText = title
+                                           alert.informativeText = body
+                                           alert.addButton(withTitle: button)
+                                           alert.addButton(withTitle: "Cancel")
+                                           if let window {
+                                               alert.beginSheetModal(for: window) { done.resume(returning: $0 == .alertFirstButtonReturn) }
+                                           } else {
+                                               done.resume(returning: alert.runModal() == .alertFirstButtonReturn)
                                            }
                                        }
                                    },
-                                   show: { CloudPresenter.show($0, $1, copyable: true, in: window) })
+                                   show: { title, body in
+                                       let alert = NSAlert()
+                                       alert.messageText = title
+                                       alert.informativeText = body
+                                       if let window {
+                                           alert.beginSheetModal(for: window)
+                                       } else {
+                                           alert.runModal()
+                                       }
+                                   })
     }
 
     /// Roll Back Chief Move (`chief.moveRollback`): `cmux chief move rollback` on the app's Chief home.
@@ -131,17 +139,5 @@ enum ChiefMoveHandlers {
         // The engine's `move watch` carries out a moved Chief's requests; after a restart nobody else starts it.
         teleport.onMoved = { _ in ChiefMoveWatchLauncher().start(home: teleport.home) }
         teleport.refresh()
-    }
-
-    /// The Cloud session token in a 0600 file inside a 0700 folder of its own.
-    static func writeToken(_ cloud: CloudService) async throws -> (folder: URL, file: URL) {
-        let token = try await cloud.auth.tokens().access
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cmux-chief-move-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-        let file = dir.appendingPathComponent("session-token")
-        guard FileManager.default.createFile(atPath: file.path, contents: Data(token.utf8), attributes: [.posixPermissions: 0o600]) else {
-            throw CocoaError(.fileWriteUnknown)
-        }
-        return (dir, file)
     }
 }

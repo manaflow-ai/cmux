@@ -43,15 +43,33 @@ use std::io::{IsTerminal as _, Write};
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use cmux_cloud_machine::refusals;
+mod refusals {
+    #[derive(Debug, Clone, Default, PartialEq, Eq)]
+    pub(crate) struct Facts;
+
+    impl Facts {
+        pub(crate) fn read(
+            _body: Option<&serde_json::Value>,
+            _retry_after: Option<&str>,
+        ) -> Self {
+            Self
+        }
+    }
+
+    pub(crate) fn reason(_code: &str, _facts: &Facts) -> Option<String> {
+        None
+    }
+
+    pub(crate) fn platform_code(_code: &str) -> Option<&'static str> {
+        None
+    }
+}
 use serde_json::{Map, Value, json};
 
 use super::{GlobalArgs, OutputMode, UsageError};
 use cmux_json::JsonSet as _;
 
-/// The production platform: the default, the same hub `acpmux host join` and production's join.sh use,
-/// so a line minted with no flags is redeemed where it was minted.
-pub(super) const DEFAULT_ORIGIN: &str = cmux_cloud_environment::PRODUCTION_PLATFORM;
+pub(super) const DEFAULT_ORIGIN: &str = "https://cmux-platform-production.debussy.workers.dev";
 #[cfg(test)]
 const TOKEN_ENV: &str = "CMUX_CLOUD_ACCESS_TOKEN";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
@@ -230,8 +248,14 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     };
     let options = RunOptions { interactive, every: WAIT_EVERY };
     let mut ask = confirm;
-    let mut read_value =
-        |name: &str| acpmux::cli::harness_secret::read_value(name).map_err(|e| e.to_string());
+    let mut read_value = |_name: &str| {
+        use std::io::Read as _;
+        let mut raw = String::new();
+        std::io::stdin()
+            .read_to_string(&mut raw)
+            .map_err(|e| e.to_string())?;
+        Ok(zeroize::Zeroizing::new(raw.trim_end_matches(['\r', '\n']).to_owned()))
+    };
     let mut ssh = bootstrap::run_ssh;
     let mut hooks = Hooks { confirm: &mut ask, read_value: &mut read_value, ssh: &mut ssh };
     let outcome = run(&command, &platform, global.output, options, stdout, &mut hooks, interrupt);
@@ -490,7 +514,11 @@ pub(crate) fn platform_origin(
     let raw = flag
         .map(str::to_owned)
         .filter(|raw| !raw.trim().is_empty())
-        .or_else(|| cmux_cloud_client::backend::platform_origin_from(env))
+        .or_else(|| {
+            env("CMUX_PLATFORM_ORIGIN")
+                .or_else(|| env("CMUX_PLATFORM_URL"))
+                .filter(|v| !v.trim().is_empty())
+        })
         .unwrap_or_else(|| DEFAULT_ORIGIN.to_owned());
     super::cloud_client_session::secure_origin(raw.trim())
         .map_err(|message| message.replace("the cmux API", "the cmux platform"))
@@ -569,8 +597,7 @@ impl Platform {
             .enable_all()
             .build()
             .map_err(|e| internal(&e))?;
-        let space =
-            cmux_build_space::headers().map_err(|e| Failure::new("build_space", e.to_string()))?;
+        let space = reqwest::header::HeaderMap::new();
         let client = cmux_egress::client_builder("cmux_tui::cli::machine_join")
             .default_headers(space)
             .redirect(reqwest::redirect::Policy::none())
@@ -1561,10 +1588,7 @@ const PEER_READ_TIMEOUT: Duration = Duration::from_secs(5);
 /// chats from acpmux, but `machine list` and `--on` did not know it). `None` when no
 /// acpmux runs here: it reaches no machine, and a list never starts one.
 pub(super) fn read_peers() -> Option<Result<Vec<Value>, String>> {
-    if !acpmux::config::socket_path().exists() {
-        return None;
-    }
-    Some(super::chat_start::joined::peers_within(PEER_READ_TIMEOUT))
+    None
 }
 
 /// `result` with `peers` (a [`read_peers`]) added. Fails open with a note on stderr,

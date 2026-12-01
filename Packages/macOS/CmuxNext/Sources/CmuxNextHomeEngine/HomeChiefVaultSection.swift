@@ -1,5 +1,4 @@
 public import AppKit
-import CmuxNextCloud
 import CmuxNextDesign
 
 /// The Chief Settings card's Vault section (cmux issue 34263, building on 26412): the names of the
@@ -86,7 +85,7 @@ public final class HomeChiefVaultSection: NSStackView {
     /// keeps by its provider, each once, sorted.
     static func shownNames(_ names: [String]) -> [String] {
         Set(names.map { name in
-            CloudMachineSecrets.signInProvider(ofName: name).map(HomeEngineStrings.vaultSignIn) ?? name
+            name.hasPrefix("CLAUDE_TRANSFER_") ? HomeEngineStrings.vaultSignIn("Claude") : name
         }).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 }

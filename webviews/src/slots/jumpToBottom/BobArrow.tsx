@@ -1,7 +1,7 @@
 // `chat.jumpToBottom` / `bob`: while the agent works and the button shows, the arrow bobs gently toward
 // the latest message once per breath, saying more is arriving below; idle, it rests. One transform loop
 // on `--cmux-breath-period` (jumpToBottom.css), drawn only while both hold.
-import { ArrowDown } from "../../agent-session/acpmux/conversation/icons";
+import { ArrowDown } from "../../shared-pane/acpmux/conversation/icons";
 import type { JumpToBottomProps } from "./slot";
 
 export function BobArrow({ working }: JumpToBottomProps) {

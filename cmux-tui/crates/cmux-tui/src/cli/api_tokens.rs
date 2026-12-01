@@ -660,7 +660,7 @@ impl Client {
         runtime: tokio::runtime::Runtime,
     ) -> Result<Self, Failure> {
         let internal = |e: &dyn std::fmt::Display| Failure::new("internal", e.to_string());
-        let space = cmux_build_space::headers().map_err(|e| internal(&e))?;
+        let space = reqwest::header::HeaderMap::new();
         let http = cmux_egress::client_builder("cmux_tui::cli::api_tokens")
             .default_headers(space)
             .redirect(reqwest::redirect::Policy::none())

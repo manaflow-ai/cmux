@@ -1,6 +1,6 @@
 // The one way page code moves the keyboard (plans/cmux-next/focus-loss-AUDIT.md, "Focus route"),
 // the web half of Swift's FocusRoute. Each move names who started it and why, so the focus log's
-// page half (agent-session/acpmux/focusLossWatch.ts) says which code took the keys, and a move the
+// page half (shared-pane/acpmux/focusLossWatch.ts) says which code took the keys, and a move the
 // person did not start (`system`) is refused while they type into another text input.
 //
 //   focusRoute(composer, "system", "a new message's composer");

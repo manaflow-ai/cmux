@@ -16,10 +16,10 @@
 // done righr."): the code and the provider's page instead of a terminal tab. Without it, or with a
 // daemon that has no `_acpmux/account/sign_in`, the same gestures open the terminal tab as before.
 import { memo, useId, useMemo, useState, type ReactNode, useLayoutEffect, useRef } from "react";
-import { useStableHandlers } from "../../../agent-session/acpmux/stableHandlers";
+import { useStableHandlers } from "../../../shared-pane/acpmux/stableHandlers";
 import { useKeptItems } from "../keptItems";
 import { useWaitingControls } from "../cardWindow";
-import { PlanUsageCardBody } from "../../../agent-session/acpmux/PlanUsageCard";
+import { PlanUsageCardBody } from "../../../shared-pane/acpmux/PlanUsageCard";
 import "../paneStrings";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";

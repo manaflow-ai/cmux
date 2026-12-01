@@ -662,75 +662,16 @@ mod acp {
 
     type Failure = (&'static str, String);
 
-    fn block_on<T>(
-        deadline: Duration,
-        work: impl Future<Output = Result<T, Failure>>,
-    ) -> Result<T, Failure> {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|error| ("acpmux.runtime", error.to_string()))?;
-        runtime.block_on(async {
-            match tokio::time::timeout(deadline, work).await {
-                Ok(result) => result,
-                Err(_) => Err(("deadline", format!("no answer in {} s", deadline.as_secs()))),
-            }
-        })
+    pub(super) fn models(_socket: &Path, _deadline: Duration) -> Result<Value, Failure> {
+        Err(("acpmux.removed", "acpmux has been replaced by the cmux agent server".into()))
     }
 
-    async fn ready_client(
-        socket: &Path,
-        until: Instant,
-    ) -> Result<std::sync::Arc<acpmux::client::Client>, Failure> {
-        let client = acpmux::client::Client::connect_without_caller(socket)
-            .await
-            .map_err(|error| ("acpmux.connect", format!("{error:#}")))?;
-        // A just-relaunched app starts acpmux; wait for it to say it is ready, inside the deadline.
-        loop {
-            let status = client
-                .request(acpmux::rpc::method::MUX_STATUS, json!({}))
-                .await
-                .map_err(|error| ("acpmux.status", format!("{error:#}")))?;
-            if status["ready"] != Value::Bool(false) {
-                return Ok(client);
-            }
-            if Instant::now() >= until {
-                return Err(("acpmux.not_ready", "acpmux never said it was ready".into()));
-            }
-            tokio::time::sleep(Duration::from_millis(250)).await;
-        }
-    }
-
-    /// `_acpmux/models`, once acpmux is ready.
-    pub(super) fn models(socket: &Path, deadline: Duration) -> Result<Value, Failure> {
-        let until = Instant::now() + deadline;
-        block_on(deadline, async {
-            let client = ready_client(socket, until).await?;
-            client
-                .request("_acpmux/models", json!({}))
-                .await
-                .map_err(|error| ("models.error", format!("{error:#}")))
-        })
-    }
-
-    /// `_acpmux/harness/doctor` for `harness`, without a prompt (no model call).
     pub(super) fn doctor(
-        socket: &Path,
-        harness: &str,
-        deadline: Duration,
+        _socket: &Path,
+        _harness: &str,
+        _deadline: Duration,
     ) -> Result<Value, Failure> {
-        let until = Instant::now() + deadline;
-        let secs = deadline.as_secs().saturating_sub(2).clamp(5, 120);
-        block_on(deadline, async {
-            let client = ready_client(socket, until).await?;
-            client
-                .request(
-                    acpmux::rpc::method::MUX_HARNESS_DOCTOR,
-                    json!({"id": harness, "prompt": false, "noPrompt": true, "timeoutSecs": secs}),
-                )
-                .await
-                .map_err(|error| ("chat.error", format!("{error:#}")))
-        })
+        Err(("acpmux.removed", "acpmux has been replaced by the cmux agent server".into()))
     }
 }
 

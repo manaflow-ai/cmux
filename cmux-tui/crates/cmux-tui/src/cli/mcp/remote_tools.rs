@@ -222,35 +222,16 @@ fn confirm(backend: &impl Backend, params: Value) -> Value {
     }
 }
 
-/// `remote_share {on: true, device}`: the person confirms on this device's cmux, which signs
-/// the approval only after the click (`remote_host::share_approval`).
-fn share_device(backend: &impl Backend, device: &str) -> Value {
-    use crate::remote_host::share_approval;
-    let ask = |params| {
-        let params = agent::with_ticket(params, || mint(backend, "share", Some(device)));
-        backend
-            .app("remote.confirm", params, CONFIRM_TIMEOUT, None, true)
-            .map_err(|failure| failure.error)
-    };
-    let record = |event: &str, mut fields: Value| {
-        if let Some(map) = fields.as_object_mut() {
-            map.insert("via".into(), json!("mcp"));
-        }
-        crate::devices::record(event, fields);
-    };
-    match share_approval::share_from_here(
-        device,
-        ask,
-        &share_approval::AwaitingSameAccountControl,
-        record,
-    ) {
-        Ok(value) => success(value, true),
-        Err(error) => failure_result(CallFailure {
-            kind: FailureKind::Rejected,
-            error,
-            idempotency_key: None,
+/// `remote_share {on: true, device}`: share approval was removed with Cloud VM remote-host crates.
+fn share_device(_backend: &impl Backend, _device: &str) -> Value {
+    failure_result(CallFailure {
+        kind: FailureKind::Rejected,
+        error: json!({
+            "code": "remote.unsupported",
+            "message": "remote device sharing is not available in this build",
         }),
-    }
+        idempotency_key: None,
+    })
 }
 
 /// A ticket for this agent session's change from the daemon (`agent.ticket`); the app makes the

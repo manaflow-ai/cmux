@@ -19,7 +19,7 @@ extension RemoteHandlers {
                 throw ActionFailure.invalidTarget(wanted.map(RemoteStrings.unknownMachine) ?? RemoteStrings.noHostChosen)
             }
             if row.isConnected, let newest = services.machines.anyDaemon(machine: row.id)?.store.workspaces.last {
-                CloudHandlers.show(newest.id, context)
+                RemoteHandlerSupport.show(newest.id, context)
             } else {
                 hosts.open(row)
             }

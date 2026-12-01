@@ -1,4 +1,3 @@
-import CmuxNextCloud
 import CmuxNextDaemon
 import CmuxNextSessionTransfer
 import CmuxNextSettings
@@ -15,9 +14,11 @@ nonisolated indirect enum TransferLayout: Equatable, Decodable {
 
     /// nil unless the tree names every index below `count` exactly once.
     init?(json: TransferJSONValue?, terminals count: Int) {
-        struct Request: Encodable { var layout: TransferJSONValue, terminals: Int }
-        struct Reply: Decodable { var layout: TransferLayout? }
-        guard let json, let layout = CloudMoveCore().call("transfer_layout", Request(layout: json, terminals: count), as: Reply.self)?.layout else { return nil }
+        guard let json, count > 0,
+              let data = try? JSONEncoder().encode(json),
+              let layout = try? JSONDecoder().decode(TransferLayout.self, from: data) else { return nil }
+        let indices = layout.terminals
+        guard indices.count == count, Set(indices) == Set(0..<count) else { return nil }
         self = layout
     }
 

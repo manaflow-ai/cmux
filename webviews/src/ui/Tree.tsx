@@ -26,7 +26,7 @@ import {
   type ReactNode,
 } from "react";
 import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
-import { useStableHandlers } from "../agent-session/acpmux/stableHandlers";
+import { useStableHandlers } from "../shared-pane/acpmux/stableHandlers";
 import { cx } from "./cx";
 
 export interface TreeItem {

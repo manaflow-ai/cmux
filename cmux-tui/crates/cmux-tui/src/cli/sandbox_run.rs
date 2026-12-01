@@ -13,7 +13,11 @@ use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-use cmux_cloud_api::sandbox::{AGENTS, TASK_MAX_CHARS, task_fits};
+const AGENTS: [&str; 2] = ["claude", "codex"];
+const TASK_MAX_CHARS: usize = 32_000;
+fn task_fits(task: &str) -> bool {
+    !task.trim().is_empty() && task.chars().count() <= TASK_MAX_CHARS
+}
 use serde_json::{Map, Value, json};
 
 use super::{GlobalArgs, OutputMode, UsageError};

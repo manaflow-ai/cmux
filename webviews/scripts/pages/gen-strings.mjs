@@ -107,7 +107,7 @@ export const PAGES = {
       { file: "webviews/src/pages/diff/Localizable.xcstrings" },
       // The changes view's Stage, Commit and Push, which the viewer reuses (cx-ueuc8, diff-viewer/git.ts).
       {
-        file: "webviews/src/agent-session/acpmux/Localizable.xcstrings.d",
+        file: "webviews/src/shared-pane/acpmux/Localizable.xcstrings.d",
         keys: (all) =>
           all.filter(
             (key) =>
@@ -207,7 +207,7 @@ export const PAGES = {
       { file: "webviews/src/pages/shared/signIn/Localizable.xcstrings" },
       {
         // Connect Claude's one click and its progress line, the chat's connect card's own words.
-        file: "webviews/src/agent-session/acpmux/Localizable.xcstrings.d",
+        file: "webviews/src/shared-pane/acpmux/Localizable.xcstrings.d",
         keys: (all) => all.filter((key) => key.startsWith("connect.")),
       },
       // Settings > Integrations > Connections: the shared connect card and All connections.
@@ -236,7 +236,7 @@ export const PAGES = {
         keys: () => ["terminalHistory.unavailable"],
       },
       {
-        file: "webviews/src/agent-session/acpmux/Localizable.xcstrings.d",
+        file: "webviews/src/shared-pane/acpmux/Localizable.xcstrings.d",
         keys: () => [
           "files.searching",
           "find.next",
@@ -429,7 +429,7 @@ export const PAGES = {
     out: "webviews/src/pages/home-channels/generated/pane-strings.json",
     catalogs: [
       {
-        file: "webviews/src/agent-session/acpmux/Localizable.xcstrings.d",
+        file: "webviews/src/shared-pane/acpmux/Localizable.xcstrings.d",
         keys: (all) =>
           all.filter(
             (key) =>
@@ -469,7 +469,7 @@ export const PAGES = {
     out: "webviews/src/pages/changelog/generated/pane-strings.json",
     catalogs: [
       {
-        file: "webviews/src/agent-session/acpmux/Localizable.xcstrings.d",
+        file: "webviews/src/shared-pane/acpmux/Localizable.xcstrings.d",
         keys: (all) =>
           all.filter(
             (key) =>
@@ -497,7 +497,7 @@ export const PAGES = {
     out: "webviews/src/pages/settings/generated/pane-strings.json",
     catalogs: [
       {
-        file: "webviews/src/agent-session/acpmux/Localizable.xcstrings.d",
+        file: "webviews/src/shared-pane/acpmux/Localizable.xcstrings.d",
         keys: (all) =>
           all.filter(
             (key) => key.startsWith("planUsage.") || key.startsWith("connect.") || CONNECT_CARD_KEYS.includes(key),
@@ -519,23 +519,6 @@ export const PAGES = {
   editor: {
     out: "webviews/src/pages/editor/generated/strings.json",
     catalogs: [{ file: "webviews/src/pages/editor/Localizable.xcstrings" }],
-  },
-  // The agent pane and its new tab screen (agent-session/acpmux, `newTab.` keys); its table lives
-  // next to it. The pane's build splits it into locales/<code>.js (build-agent-pane-web.sh).
-  agentPane: {
-    out: "webviews/src/agent-session/acpmux/generated/strings.json",
-    catalogs: [
-      { file: "webviews/src/agent-session/acpmux/Localizable.xcstrings.d" },
-      // An app section's failure row (apps/scene/SceneFailure.tsx) says what the native
-      // AppFailureNSView says: the app platform's own `apps.failure.` and Reload keys.
-      {
-        file: `${sources}/CmuxNextApps/Resources/Localizable.xcstrings`,
-        keys: (all) =>
-          all.filter(
-            (key) => key.startsWith("apps.failure.") || key === "apps.mount.reload" || key === "apps.mount.reload.help",
-          ),
-      },
-    ],
   },
   // The empty states of the diff and markdown pages and their path picker (src/viewer-empty).
   viewerEmpty: {

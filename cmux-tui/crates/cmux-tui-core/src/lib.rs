@@ -48,8 +48,8 @@ pub mod machine_state_push;
 pub mod remote_host;
 /// `list-workspaces {since}` state that `Mux` holds; the request side is `server::list_workspaces_delta`.
 pub(crate) mod workspace_delta;
-/// The cloud conversations proxy; its own crate, re-exported at the old path.
-pub use cmux_tui_cloud_conversations as cloud_conversations;
+/// Stubbed cloud conversations module (Cloud VM crates removed).
+pub mod cloud_conversations;
 mod chat_mark_error;
 pub mod chief_brains;
 mod chief_registry;

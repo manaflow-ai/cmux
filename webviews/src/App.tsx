@@ -104,8 +104,8 @@ import {
 import { diffFingerprintReader, useDiffFreshness, usePrecomputedFingerprint } from "./diff-viewer/freshness";
 import { diffPageClient, diffPageServes, type DiffPageConfig } from "./diff/page";
 import { reportFirstHunk } from "./diff-viewer/openTiming";
-import { GitToolbarButtons, GitWriteBar } from "./agent-session/acpmux/changes/GitActions";
-import { useGitWrite } from "./agent-session/acpmux/changes/useGitWrite";
+import { GitToolbarButtons, GitWriteBar } from "./shared-pane/acpmux/changes/GitActions";
+import { useGitWrite } from "./shared-pane/acpmux/changes/useGitWrite";
 import { FilesSidebar, FilesSidebarBackdrop, filteredFileTreeSource } from "./diff-viewer/FilesSidebar";
 import { LoadingLayer } from "./diff-viewer/Loading";
 import { DiffPill, Toolbar } from "./diff-viewer/Toolbar";

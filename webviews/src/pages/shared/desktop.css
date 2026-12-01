@@ -685,7 +685,7 @@ label:not([for]):has(:is(input, select, textarea):disabled):not(
   }
 }
 
-/* Blank to text fades, never pops (agent-session/shared/loadFade.ts; Leo, 2026-11-07: "going from
+/* Blank to text fades, never pops (shared-pane/shared/loadFade.ts; Leo, 2026-11-07: "going from
    blank to text is more jarring than blank to fast fade in to text"). Only content that arrives after
    a blank first paint gets the class; what is ready at the first paint draws whole. Opacity only,
    so no box moves or changes height. The host's fade-in token sets the length (0 when motion is

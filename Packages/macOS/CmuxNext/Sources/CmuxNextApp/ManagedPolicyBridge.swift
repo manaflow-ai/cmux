@@ -1,5 +1,4 @@
 import AppKit
-import CmuxNextCloud
 import CmuxNextCompat
 import CmuxNextSettings
 import CmuxNextUpdater
@@ -7,22 +6,19 @@ import Observation
 
 /// Hands managed device keys from the managed policy (the settings
 /// controller is the one reader) to their owners: `UpdateChannel` and
-/// `MinimumVersion` to the updater (P17-2), `RestrictToManagedTeam` with
-/// `ManagedTeam` to Cloud auth (P17-3).
+/// `MinimumVersion` to the updater (P17-2).
 @MainActor
 struct ManagedPolicyBridge {
     let settings: SettingsController
     let updater: UpdaterService
-    let auth: CloudAuth
 
     func start() {
         let settings = settings
-        // The current values apply now, before Cloud starts; changes follow.
         apply(settings.forcedManagedValuesNow())
         // task-owner: app-lifetime observation of the managed policy; ends with the process
-        Task { [weak updater, weak auth] in
+        Task { [weak updater] in
             for await policy in ObservationStream({ settings.managedPolicy }) {
-                guard updater != nil, auth != nil else { return }
+                guard updater != nil else { return }
                 apply(policy)
             }
         }
@@ -38,7 +34,5 @@ struct ManagedPolicyBridge {
     private func apply(_ policy: [String: JSONValue]) {
         updater.applyManagedPolicy(channel: policy["UpdateChannel"]?.stringValue,
                                    minimumVersion: policy["MinimumVersion"]?.stringValue)
-        let team = policy["RestrictToManagedTeam"]?.boolValue == true ? policy["ManagedTeam"]?.stringValue : nil
-        if auth.managedTeamID != team { auth.managedTeamID = team }
     }
 }

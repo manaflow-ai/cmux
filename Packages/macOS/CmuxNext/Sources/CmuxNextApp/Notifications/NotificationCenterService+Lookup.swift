@@ -74,7 +74,7 @@ extension NotificationCenterService {
     /// The badge count now: the store's unread tabs and Home's unread conversations.
     func currentUnreadCount() -> Int {
         let home = services?.home.unreadConversations ?? []
-        return Self.unreadCount(services?.daemon.store, homeUnread: home.map(\.rawValue)) + (services?.machines.cloud.reduce(0) { $0 + $1.daemon.store.unreadBadge() } ?? 0) // and each Cloud machine's (cmux#66086)
+        return Self.unreadCount(services?.daemon.store, homeUnread: home.map(\.rawValue))
     }
 
     /// Sets the Dock tile's unread count (``DockBadge``: written only when it changes, and again
@@ -82,31 +82,6 @@ extension NotificationCenterService {
     func updateDockBadge(_ count: Int) {
         dockAttention.unreadChanged(count)
         dockBadge.show(preferences.dockBadge && count > 0 ? String(count) : nil)
-    }
-
-    /// The handoff driver over the local daemon and this Mac's install
-    /// principal (`feed.adopt` is an install-only owner op).
-    func makeFeedDriver(_ services: AppServices, principal: FeedInstallPrincipal) -> FeedHandoffDriver {
-        let feed = services.feed
-        let daemon = services.daemon
-        func connection() throws -> DaemonConnection {
-            guard let connection = daemon.connection else { throw DaemonError.notConnected }
-            return connection
-        }
-        return FeedHandoffDriver(
-            daemon: .init(
-                serves: { daemon.isLocal && daemon.identity?.supports(DaemonCapability.feedLocalOwner.rawValue) == true },
-                list: { state, unread in
-                    try await connection().request(FeedLocalListRequest(state: state, unread: unread ? true : nil)).items
-                },
-                begin: { try await connection().request(FeedLocalHandoffBeginRequest(item: $0)).item },
-                done: { try await connection().request(FeedLocalHandoffDoneRequest(item: $0, home: $1)).item },
-                abort: { try await connection().request(FeedLocalHandoffAbortRequest(item: $0)).item }),
-            owner: { path, body in try await principal.call(path, body) },
-            isSignedIn: { [weak feed] in feed?.isSignedIn ?? false },
-            installID: { principal.installID },
-            policy: { [weak self] in self?.feedHandoffPolicy() ?? FeedHandoffPolicy(preferences: .init(), mutedWorkspaces: []) },
-            since: Self.handoffSince)
     }
 
     /// The first time the driver ran for `install` (ms), kept per Mac: open

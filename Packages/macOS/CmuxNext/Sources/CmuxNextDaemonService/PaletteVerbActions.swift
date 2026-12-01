@@ -1,6 +1,5 @@
 public import CmuxNextActions
 public import CmuxNextDaemon
-import CmuxNextCloud
 public import CmuxNextWakeups
 public import Foundation
 
@@ -139,14 +138,13 @@ public struct PaletteVerbActions {
                 PaletteVerbStrings.removeSecret)
     }
 
-    /// A picked index account (`SCOPE/NAME`, scope `*` or `OWNER/REPO`) or a typed bare `NAME` (every repo): its name
-    /// and scope; nil when the name is not a secret name.
     static func secretAccount(_ value: String?) -> (name: String, scope: String)? {
         guard let value = value?.trimmingCharacters(in: .whitespaces), !value.isEmpty else { return nil }
         let split = value.lastIndex(of: "/")
         let scope = split.map { String(value[..<$0]) } ?? "*"
         let name = split.map { String(value[value.index(after: $0)...]) } ?? value
-        guard !scope.isEmpty, CloudMachineSecrets.isName(name) else { return nil }
+        guard !scope.isEmpty, !name.isEmpty,
+              name.unicodeScalars.allSatisfy({ $0.isASCII && ($0.properties.isAlphabetic || $0.properties.isASCIIHexDigit || $0 == "_" || $0 == "-") }) else { return nil }
         return (name, scope)
     }
 
@@ -190,15 +188,7 @@ final class CloudSecretAccounts {
     }
 
     func refresh() {
-        guard !reading else { return }
-        reading = true
-        let work = work
-        Task { [weak self] in // task-owner: self; one bounded file read at a time
-            let file = try? await work.run(.userVisible, mayBlock: .files) { CloudMachineSecrets.read(CloudMachineSecrets.indexURL().path) }
-            guard let self else { return }
-            if let index = file.flatMap(CloudMachineSecrets.index(from:)) { names = index.keys.sorted() }
-            reading = false
-        }
+        names = []
     }
 }
 

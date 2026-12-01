@@ -14,12 +14,12 @@ import { Select } from "../../ui/Select";
 import { StatusGlyph } from "../../ui/StatusGlyph";
 import { ViewSwap } from "../../ui/motion/ViewSwap";
 import { cx } from "../../ui/cx";
-import { Lock, Spinner } from "../../agent-session/acpmux/conversation/icons";
+import { Lock, Spinner } from "../../shared-pane/acpmux/conversation/icons";
 import { OPS, type ImportCounts, type ImportRow, type ImportState } from "./ops";
 import { HostIcon, useOnboarding } from "./parts";
 import { countsLine, importRowDetail, importStatus, keychainLine, kindLabel } from "./text";
 import { intl } from "../../ui/intl";
-import { WithFacts } from "../../agent-session/acpmux/chips/FactsHoverCard";
+import { WithFacts } from "../../shared-pane/acpmux/chips/FactsHoverCard";
 
 /** Row slots kept mounted, so detection fills them in place. */
 export const IMPORT_ROW_SLOTS = 4;

@@ -16,7 +16,7 @@ import {
   type MouseEvent,
   memo,
 } from "react";
-import { useStableHandlers } from "../../agent-session/acpmux/stableHandlers";
+import { useStableHandlers } from "../../shared-pane/acpmux/stableHandlers";
 import { Breadcrumbs } from "../../ui/Breadcrumbs";
 import { SplitEdge } from "../../ui/SplitEdge";
 import { ConnectionChip } from "../../ui/ConnectionChip";
@@ -44,7 +44,7 @@ import {
 import type { BookmarksSnapshot, BookmarksStore, RowIcon } from "./store";
 import { FolderGlyph, GlobeGlyph } from "./glyphs";
 import type { Bookmark } from "./types";
-import { WithFacts } from "../../agent-session/acpmux/chips/FactsHoverCard";
+import { WithFacts } from "../../shared-pane/acpmux/chips/FactsHoverCard";
 
 /** `two-pane` ships: the folder tree beside the list (the tree drops below 480 px and the
  * breadcrumb takes its place). `breadcrumb` and `compact` are gallery alternatives. */

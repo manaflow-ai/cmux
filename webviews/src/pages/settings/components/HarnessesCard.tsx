@@ -16,9 +16,9 @@
 import { useCallback, useEffect, useId } from "react";
 import { Button } from "../../../ui/Button";
 import { Switch } from "../../../ui/Switch";
-import { agentDisplayName } from "../../../agent-session/acpmux/agents";
-import { installName, oneRowPerInstall } from "../../../agent-session/acpmux/harnessInstalls";
-import { AgentMark } from "../../../agent-session/shared/AgentMark";
+import { agentDisplayName } from "../../../shared-pane/acpmux/agents";
+import { installName, oneRowPerInstall } from "../../../shared-pane/acpmux/harnessInstalls";
+import { AgentMark } from "../../../shared-pane/shared/AgentMark";
 import { useRowState, useSettingsState, useStore } from "../context";
 import {
   accountRows,

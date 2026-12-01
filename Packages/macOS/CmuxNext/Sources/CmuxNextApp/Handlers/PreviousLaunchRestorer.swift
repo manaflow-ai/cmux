@@ -19,7 +19,7 @@ struct PreviousLaunchRestorer {
         guard let launch = windows.previousLaunch else { throw ActionFailure.invalidTarget(HistoryAppStrings.nothingFromPreviousLaunch) }
         let entries = DaemonClosedHistory.entries(DaemonClosedHistory.allKinds, in: services)
         let plan = launch.plan(closed: entries.map(\.item), registry: windows.registry.value,
-                               install: try? services.cloud.localDeviceID())
+                               install: services.localInstallID)
         guard !plan.isEmpty else { throw ActionFailure.invalidTarget(HistoryAppStrings.nothingFromPreviousLaunch) }
         for id in plan.windowIDs { windows.reopenClosedWindow(id: id) }
         for id in plan.closedIDs {

@@ -46,8 +46,6 @@ extension AppServices {
             BrowserDesignModeController.tempFiles.removeLeftovers(before: LaunchTimesRecorder.processStart)
         }
         DaemonClosedHistory.emptyAgentHomeTrash()
-        CloudMachineUpdates.start(self)
-        cloud.agentCredentials.resendOnNewLinks { [machines = self.machines] in machines.cloud.map { .init(machine: $0.machineID, handshake: CloudMachineUpdates.handshake($0, machines: machines)) } }
         autoArchive.start()
         workspaceHibernation.start()
         ssh.start()

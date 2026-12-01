@@ -82,21 +82,7 @@ pub(crate) fn run(args: &[OsString]) -> i32 {
 /// enhancements"). Only a session launch gets them (the one the hooks go into); a management
 /// command or an opted-out launch goes as given, as does one with an argument that is not UTF-8.
 fn with_chat_config(args: Vec<OsString>) -> Vec<OsString> {
-    let Some(words) =
-        args.iter().map(|a| a.to_str().map(str::to_owned)).collect::<Option<Vec<_>>>()
-    else {
-        return args;
-    };
-    let cwd = std::env::current_dir().unwrap_or_default();
-    let env: std::collections::BTreeMap<String, String> = std::env::var("CODEX_HOME")
-        .ok()
-        .map(|h| ("CODEX_HOME".to_string(), h))
-        .into_iter()
-        .collect();
-    acpmux::harness_limits::launch_args(true, &words, Some((&cwd, &env)))
-        .into_iter()
-        .map(OsString::from)
-        .collect()
+    args
 }
 
 fn current_executable() -> anyhow::Result<PathBuf> {
@@ -133,22 +119,11 @@ fn prepare_hooks(
     // person turned cmux's tools off for agents started in cmux
     // (agent_mcp_choice.rs).
     let cwd = std::env::current_dir().unwrap_or_default();
-    // The Codex child's environment: this one, with the shims off PATH.
-    let child_env: Vec<(OsString, OsString)> = std::env::vars_os()
-        .filter(|(key, _)| key != "PATH")
-        .chain([(OsString::from("PATH"), child_path.to_owned())])
-        .collect();
-    let started = std::time::Instant::now();
-    let entry =
-        launch_entry(args, || acpmux::codex_cmux_entry::resolve(codex, args, &cwd, &child_env).0);
-    if std::env::var_os("CMUX_TUI_MCP_RESOLVE_TRACE").is_some() {
-        eprintln!("cmux-tui: codex mcp get cmux: {} ms ({entry:?})", started.elapsed().as_millis());
-    }
+    let _ = (codex, child_path);
     let settings = mcp_settings(
         &McpLaunch { cwd: &cwd, executable: &executable, socket: &socket },
         cmux_tui_core::user_settings::AgentsCmuxMcp::current_for("codex"),
         &|name| std::env::var_os(name),
-        &entry,
     );
     for setting in settings {
         launch.push(OsString::from("-c"));
@@ -156,20 +131,6 @@ fn prepare_hooks(
     }
     launch.extend(hoist_session_global_args(args));
     Ok(Some(launch))
-}
-
-/// The person's own `cmux` entry for a launch with the person's `args`: Codex's answer (`ask`),
-/// unless the launch may load another config than the question asks
-/// (`acpmux::codex_cmux_entry::launch_doubt`: `--trust`, `--worktree`, resume, fork, ...); then
-/// doubt, and Codex is not asked.
-fn launch_entry(
-    args: &[OsString],
-    ask: impl FnOnce() -> acpmux::codex_cmux_entry::CmuxEntry,
-) -> acpmux::codex_cmux_entry::CmuxEntry {
-    match acpmux::codex_cmux_entry::launch_doubt(args) {
-        Some(why) => acpmux::codex_cmux_entry::CmuxEntry::Doubt(why),
-        None => ask(),
-    }
 }
 
 /// What [`mcp_settings`] needs of the launch: the launch folder, this
@@ -180,46 +141,13 @@ struct McpLaunch<'a> {
     socket: &'a Path,
 }
 
-/// The `-c` values that give this launch this build's server as `cmux`
-/// (agent_computer_use.rs) while cmux's tools are on for agents started in
-/// cmux (`choice`, on unless `off`), unless the person's own `cmux` entry, as the
-/// launch's Codex answers it (`entry`, `acpmux::codex_cmux_entry`), is HTTP:
-/// this build's command cannot merge into it, so none, and nothing is said.
-///
-/// Skip on doubt: when what the launch loads is in doubt (no answer from Codex,
-/// a project file Codex's answer does not show it loads, or a launch such as
-/// `--trust` or a resume: `CmuxEntry::skips`), no setting at all, neither the
-/// server nor env keys, and nothing is said: Codex starts with the person's
-/// config untouched.
-///
-/// With the setting off, a stdio `cmux` entry of the person's own, as Codex answers
-/// it, gets the env key `CMUX_AGENT_TOOLS_ANSWER` = `off` with exactly its own
-/// `command` and `args` beside it (the same entry, with the key added): its
-/// `cmux mcp serve` then follows the answer as an agent cmux started
-/// (`cli/mcp.rs` `refusal`), not `mcp.enabled` as a caller outside cmux. No
-/// entry, an HTTP one (no env), or no answer from Codex: nothing.
 fn mcp_settings(
     launch: &McpLaunch<'_>,
     choice: cmux_tui_core::user_settings::AgentsCmuxMcp,
     getenv: &dyn Fn(&str) -> Option<OsString>,
-    entry: &acpmux::codex_cmux_entry::CmuxEntry,
 ) -> Vec<OsString> {
-    use acpmux::codex_cmux_entry::CmuxEntry;
-    if entry.skips() {
-        return Vec::new();
-    }
     if !choice.injects() {
-        let CmuxEntry::Stdio { command, args } = entry else { return Vec::new() };
-        let string = |value: &str| toml::Value::String(value.to_owned());
-        let values = [
-            ("command".to_owned(), string(command)),
-            ("args".to_owned(), toml::Value::Array(args.iter().map(|arg| string(arg)).collect())),
-            (format!("env.{}", acpmux::agent_tools::TOOLS_ANSWER_ENV), string("off")),
-        ];
-        return values
-            .into_iter()
-            .map(|(key, value)| OsString::from(format!("mcp_servers.cmux.{key}={value}")))
-            .collect();
+        return Vec::new();
     }
     crate::agent_mcp_choice::codex_settings(
         choice,

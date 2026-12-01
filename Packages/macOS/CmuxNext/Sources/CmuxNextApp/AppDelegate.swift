@@ -5,7 +5,6 @@ import CmuxNextAgentIntegrations
 import CmuxNextAgentLanes
 import CmuxNextAgentPane
 import CmuxNextBrowser
-import CmuxNextCloud
 import CmuxNextCompat
 import CmuxNextControl
 import CmuxNextCrashReporting
@@ -31,9 +30,8 @@ import os
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var environment: AppEnvironment
-    /// Resolves once before any auth or daemon is constructed; cancelled on quit.
-    private var cloudBootstrap: Task<Void, Never>?
-    private let cloudEnvironment: Task<CloudEnvironmentBootstrap.LaunchRead, any Error>  // started in `main` (startAtLaunch)
+    /// Awaits stage 0's frame and initial launch reads before constructing services; cancelled on quit.
+    private var launchBootstrap: Task<Void, Never>?
     private var launchSnapshot: Task<LaunchSnapshotRead, Never>?  // started in `main` (readAtLaunch): the snapshot and the launch kind; nil once the launch took its result
     private var settingsTask: Task<SettingsController.LaunchRead, Never>?  // started in `main` (startLaunchRead); nil once the launch took its result
     /// The first live terminal frame (or no daemon), never before the first window frame: deferrable warm-up waits for it.
@@ -59,7 +57,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let mainWork: MainWorkScheduler
     private let control: AppControl
     private let mouseSideButtons = MouseSideButtons()
-    private var cloudContext: Task<Void, Never>?
     /// OSC 52 clipboard reads on the local daemon (`TerminalClipboardReadService`).
     var daemonPrompts: DaemonPrompts?
     /// The binding table's Ghostty keybinds, kept current (GHOSTTY-CONFIG).
@@ -72,8 +69,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     init(environment: AppEnvironment,
          launchReads: (work: BackgroundWork, images: AgentPaneLaunchImages, wake: AgentPaneRelaunchWake, chromium: CEFLaunchPrefetch, shell: LaunchShell),
-         cloudEnvironment: Task<CloudEnvironmentBootstrap.LaunchRead, any Error>, launchSnapshot: Task<LaunchSnapshotRead, Never>, settingsRead: Task<SettingsController.LaunchRead, Never>, launchCleanup: LaunchCleanup = LaunchCleanup()) {
-        self.environment = environment; self.cloudEnvironment = cloudEnvironment; self.launchSnapshot = launchSnapshot; self.settingsTask = settingsRead
+         launchSnapshot: Task<LaunchSnapshotRead, Never>, settingsRead: Task<SettingsController.LaunchRead, Never>, launchCleanup: LaunchCleanup = LaunchCleanup()) {
+        self.environment = environment; self.launchSnapshot = launchSnapshot; self.settingsTask = settingsRead
         self.launchReads = launchReads; self.launchCleanup = launchCleanup; DebugTimings.markLaunch("main.delegate.fields") // after the stored properties' initial values
         let firstFrame = FirstFrameGate()
         self.firstFrame = firstFrame
@@ -85,32 +82,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) { DebugTimings.markLaunch("app.did_finish_launching_entry"); launchReads.shell.show(title: Strings.appName) // stage 0's window, one commit
-        // task-owner: cloudBootstrap; awaits stage 0's frame, then the CLI read `main` started (its cancel kills that CLI) before services, then the cache refresh after the first frame, cancelled at termination.
-        cloudBootstrap = Task { [weak self, cloudEnvironment] in
+        // task-owner: launchBootstrap; awaits stage 0's frame and launch reads before services; cancelled at termination.
+        launchBootstrap = Task { [weak self] in
             guard let self, let settingsTask else { return }; await launchReads.shell.framed()
-            let read = await launchSnapshot?.value ?? LaunchSnapshotRead(snapshot: nil, kind: .unknown); launchSnapshot = nil; self.settingsTask = nil; DebugTimings.markLaunch("app.launch_snapshot_awaited"); if read.snapshot == nil { DebugTimings.markLaunch("launch.no_snapshot") }  // suspends for the read; the daemon's start reads no file. No snapshot: maybe the bare launch (piece 8); `read.kind` says whether it is
-            do {
-                let (selection, refresh) = try await withTaskCancellationHandler { try await cloudEnvironment.value } onCancel: { cloudEnvironment.cancel() }
-                try Task.checkCancellation(); DebugTimings.markLaunch("cloud_env.awaited"); DebugTimings.markLaunch("app.cloud_env_awaited") // app.*: the launch-tti line keeps it (KEPT_MARK_PREFIXES)
-                environment.cloudConfiguration = CloudConfiguration.from(selection: selection, isDebugBuild: ControlService.isDebugBuild)
-                environment.terminalEnvironment["CMUX_NEXT_CLOUD_RUNTIME"] = "1"
-                environment.terminalEnvironment["CMUX_NEXT_CLOUD_ENV"] = selection.name
-                environment.terminalEnvironment["CMUX_NEXT_CLOUD_BACKEND"] = selection.apiOrigin.absoluteString
-                environment.terminalEnvironment["CMUX_PLATFORM_ORIGIN"] = selection.platformOrigin.absoluteString
-                let settings = await settingsTask.value; DebugTimings.markLaunch("app.settings_awaited"); try await finishLaunching(read, settings: settings); await firstFrame.opened(); await refresh()
-            } catch {
-                guard !Task.isCancelled else { return }
-                logger.error("Cloud environment bootstrap failed: \(String(describing: error), privacy: .public)")
-                // Keep the native app and local daemon usable when client-config is
-                // unavailable. Never fall back to classic or pass a stale NEXT
-                // backend to a daemon started from this launch.
-                environment.cloudConfiguration = .unavailable
-                for key in LaunchIdentity.cloudSelectionKnobs + ["CMUX_PLATFORM_ORIGIN"] {
-                    environment.terminalEnvironment.removeValue(forKey: key)
-                }
-                DebugTimings.markLaunch("app.cloud_env_failed"); let settings = await settingsTask.value; DebugTimings.markLaunch("app.settings_awaited"); try? await finishLaunching(read, settings: settings) // only cancellation throws; Quit must not resume startup
-            }
-            cloudBootstrap = nil
+            let read = await launchSnapshot?.value ?? LaunchSnapshotRead(snapshot: nil, kind: .unknown); launchSnapshot = nil; self.settingsTask = nil; DebugTimings.markLaunch("app.launch_snapshot_awaited"); if read.snapshot == nil { DebugTimings.markLaunch("launch.no_snapshot") }
+            let settings = await settingsTask.value; DebugTimings.markLaunch("app.settings_awaited")
+            try? await finishLaunching(read, settings: settings)
+            launchBootstrap = nil
         }
     }
 
@@ -291,28 +269,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let webAuthWindows = WebAuthSessionWindows(host: services, logger: services.daemon.logger,
                                                    profiles: services.browserStores.offTheRecord, signInCallbacks: services.signInCallbacks,
                                                    contextMenus: services.contextMenus, activeLook: services.activeLook)
-        // The same panel opens Connect GitHub's pages over the app's window; the app finishes GitHub's return itself, and Add project's palette steps back when it ends (cmux#55104).
-        webAuthHandler = GitHubInstallSheet.install(opener: webAuthWindows, auth: services.cloud.auth); webAuthWindows.onSessionEnded = { [weak palette = services.palette] in palette?.stepBackIfAside() }; DebugTimings.markLaunch("dfl.web_auth")
+        webAuthWindows.onSessionEnded = { [weak palette = services.palette] in palette?.stepBackIfAside() }; DebugTimings.markLaunch("dfl.web_auth")
         NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleURLEvent(_:reply:)),
                                                      forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
-        // A cmux tab's return to this app (GitHub's completion, the sign-in callback): same route, no prompt, its tab closes.
-        let ownLinks = BrowserExternalApps.shared, auth = services.cloud.auth
+        let ownLinks = BrowserExternalApps.shared
         ownLinks.openOwnURL = { [weak self] in self?.routeOpenedURL($0) }
-        ownLinks.isOwnHandoff = { auth.isAppHandoff($0) }
+        ownLinks.isOwnHandoff = { _ in false }
         ownLinks.closesHandoffTab = SignInPage.startedFlow
-        ownLinks.isFlowReturn = { SettingsConnections.isReturn($0) }  // Connections' return, from the tab its Connect opened
-        auth.openSignInInApp = { [weak services] url in  // a flow page (cmux sign-in, Connections) in a front-window tab its return closes
-            guard let services, let window = services.windows.active else { return false }
-            ownLinks.noteFlowPage(url); guard services.linkOpener.openWeb(url, from: window.focusedPane, background: false) else { return false }
-            services.windows.bringToFront(window); return true }
+        ownLinks.isFlowReturn = { SettingsConnections.isReturn($0) }
         services.windows.onContentDidAppear = { [weak services] in services?.externalOpen.flush(); services?.pageHostPool.windowDidAppear($0.window) }
         // A launch whose first window never draws (no window, a daemon that never answers) still
         // starts the work waiting for that frame.
         openedURLs.start { [weak self] in self?.routeReadyURL($0) }; DebugTimings.markLaunch("dfl.opened_urls")
-        // Work the launch window does not draw: one step per main turn after the first frame (Chromium's crash-loop border and
-        // the glass look too). Cloud then Home in one turn (the front may be Home's Chief; apart, Home waited ~180 ms behind Chromium's start); the rest after the front chat drew.
         let stop: @MainActor () -> Bool = { [weak services] in services?.windows.isTerminating ?? true }, mark: @MainActor @Sendable (String) -> Void = { DebugTimings.markLaunch($0) }
-        firstFrame.afterOpen(stop: stop, [{ [weak self, weak services] in mark("after_open.cloud_start"); self?.cloudContext = services?.startCloud(); mark("after_open.cloud_done"); mark("after_open.home_start"); services?.home.start(); mark("after_open.home_done") }])
+        firstFrame.afterOpen(stop: stop, [{ [weak services] in mark("after_open.home_start"); services?.home.start(); mark("after_open.home_done") }])
         // The menu bar is built after the first frame (next-launch-instant); its readers are nil-safe (TerminalKeyEquivalent, DebugKey).
         firstFrame.afterOpen(stop: stop, mark: mark, ["menu": { [weak services] in if let services { NSApp.mainMenu = MainMenu.make(registry: services.registry, customizations: CustomizationsMenu.item(registry: services.registry,
             settings: { [weak services] in services?.settings }, openAll: { [weak services] in try? services?.settingsWindow.show(section: nil, route: SettingsDeepLink.customizeRoute) })) } },
@@ -354,7 +324,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let registry = services.registry
         let settings = SettingsController(writer: SettingsEditSender(services.daemon.settingsFile.edit(json:file:)), registry: registry, fileURL: launch.fileURL, launch: launch, resolveThemeSlots: { [daemon = services.daemon] in await daemon.resolveThemeSlots(name: $0, text: $1) }) // the home daemon writes the file and resolves theme slots
         settings.applyManagedFeaturesNow()
-        ManagedPolicyBridge(settings: settings, updater: services.updater, auth: services.cloud.auth).start()
+        ManagedPolicyBridge(settings: settings, updater: services.updater).start()
         self.settings = settings
         services.settings = settings
         services.onboarding.classicFolderDefaults = .standard
@@ -396,6 +366,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         AppProcessRoot.shared.hangReports?.start(settings: settings, asks: services.machineAsks, isFirstLaunch: OnboardingWindowPresenter.isFirstLaunch(), firstWindow: { [firstFrame] in await firstFrame.opened() })
         AnonymousTelemetryConsent.install(on: settings) // after hang reports: `app.sendAnonymousTelemetry` writes reach the app's preference
+        AgentServerHost.shared.telemetryConsentProvider = { UserDefaults.standard.bool(forKey: AnonymousTelemetryConsent.preferenceKey) }
         firstFrame.whenOpen { [weak services] in services.map { KeepAwakeService.shared.start(settings: settings, store: $0.daemon.store, menuBar: $0.menuBarExtra) } } // its per-workspace feed: after the first frame
         let acpmux = QuitAgents.environment(services)
         AgentPageChats.wirePager(services.agentTabs, environment: acpmux, opener: services.chatsOpener)
@@ -415,16 +386,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             for await _ in NotificationCenter.default.notifications(named: NSApplication.didBecomeActiveNotification) {
                 settings?.managedPreferencesMayHaveChanged()
                 services?.windows.enterRestoredFullScreens()
-                await services?.paidPlanReturned() // an upgrade's payment page sends the person back here
-                await services?.joinConsent.refresh() // a consent refusal acpmux recorded meanwhile; reads nothing with Labs off
-                if let services { CloudStartChat.warmSpare(services) } // intent, never awaited: the next activation runs at once
+                await services?.joinConsent.refresh() // reads nothing with Labs off
             }
         }
         services.configActions.start(settings: settings)
         services.projectActions.start()
         services.personInput.start(); services.cache.cef.personInput = { [ledger = services.personInput] in ledger.isPerson($0) }
         services.joinConsent.follow(settings: settings)
-        if !environment.noActivate { services.signInEnroll.follow() } // an agent-launched build enrolls no machine
         // Agent-launched builds never take system-wide keys from the person's app, nor a menu bar item.
         if !environment.noActivate { services.globalHotKeys.start(); services.menuBarExtra.follow(settings, background: services.background) }
         services.cache.browserTabs.preference.follow(settings)
@@ -448,7 +416,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Task { [daemon = services.daemon] in await settings.waitForLoad(atLeast: 1); await daemon.untilLive(); await settings.runLaunchMigrations(marker: .standard) } // legacy NEXT keys and stored defaults: written by the daemon once it is live; the control socket does not wait
             DebugTimings.markLaunch("app.control_start"); do {
                 try await control.start(registry: registry, settings: settings, launch: environment.launch, services: services, afterFirstFrame: { [firstFrame] in await firstFrame.opened() }); DebugTimings.markLaunch("app.control_started")
-                control.registerCloudMethods(services)
                 control.registerAccountsMethods(services)
                 control.registerBillingMethods(services)
                 control.registerRemoteMethods(services)
@@ -484,7 +451,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 ])
                 #endif
                 DebugBrowserExternal.register(on: control.service?.router, services: services)
-                DebugCloudMove.register(on: control.service?.router, services: services)
                 DebugTerminalLinks.register(on: control.service?.router, services: services)
                 if let router = control.service?.router {
                     // The passkey hand-off: an agent's request waits for the person's banner click.
@@ -561,14 +527,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let services else { return }
         // Something the user opened with cmux: an update relaunch's startup ends, so it can come forward.
         services.input.endRelaunchBehind("external open")
-        let auth = services.cloud.auth // GitHub's install redirect handed back here: the app finishes it itself (#46018)
-        guard !SlackConnectedLink.handle(url, scheme: services.linkScheme, show: { try? services.settingsWindow.show(section: .accounts, route: $0) }), !services.accounts.github.finishCompletion(url, auth: auth), OpenedURLRouting(isAuthCallback: { auth.isCallback($0) }, open: { services.externalOpen.open($0) }).route(url) == .auth else { return }
-        Task { if await auth.callbackFailed(url) { try? services.settingsWindow.show(section: .accounts) } }
+        guard !SlackConnectedLink.handle(url, scheme: services.linkScheme, show: { try? services.settingsWindow.show(section: .accounts, route: $0) }) else { return }
+        services.externalOpen.open(url)
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        cloudBootstrap?.cancel()
-        cloudBootstrap = nil
+        launchBootstrap?.cancel()
+        launchBootstrap = nil
+        AgentServerHost.shared.stop()
         services?.crashRecovery.applicationWillTerminate()
         services?.windows.recordSaver.layoutCache.flushNow() // what the quit's awaited flushes missed: one write, on this thread
         services?.crashReporting.reporter.stallSummary.close()  // the open hour's stall counts
@@ -583,9 +549,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         BrowserDesignModeController.tempFiles.removeAll()
         services?.home.applicationWillTerminate()
         services?.vscodeServeWeb.terminateForAppExit()
-        cloudContext?.cancel()
-        services?.cloud.stop()
-        for session in services.map({ Array($0.machines.cloud) }) ?? [] { session.disconnect() }
         services?.ssh.stop()
         services?.serverReach.stop()
         control.stop()

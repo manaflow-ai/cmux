@@ -17,7 +17,7 @@
 //   never streaks across the list.
 // - Retarget: a change during a slide cancels it after reading the drawn transform; nothing jumps.
 import { type RefObject, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { isAgentMotionOff } from "../agent-session/shared/motion";
+import { isAgentMotionOff } from "../shared-pane/shared/motion";
 import { planSyncChange, springSamples, SYNC_FADES, SYNC_SPRINGS, type SyncPlan, type SyncRow } from "./syncMotion";
 
 type Place = { x: number; y: number; width: number; height: number };

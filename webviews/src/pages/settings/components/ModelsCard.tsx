@@ -3,8 +3,8 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Skeleton } from "../../../ui/Skeleton";
 import { useSettingsState, useStore } from "../context";
 import { Switch } from "../editors/ToggleEditor";
-import { agentBrandSpec } from "../../../agent-session/shared/agentBrands.generated";
-import { CLOUD_CHATGPT_SIGN_IN_READY } from "../../../agent-session/shared/cloudModelConnections";
+import { agentBrandSpec } from "../../../shared-pane/shared/agentBrands.generated";
+import { CLOUD_CHATGPT_SIGN_IN_READY } from "../../../shared-pane/shared/cloudModelConnections";
 import {
   canAddProvider,
   cloudProviderForFamily,

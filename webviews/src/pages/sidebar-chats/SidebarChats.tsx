@@ -9,8 +9,8 @@
 // Once the host sends the slice of the page the sidebar shows, only the rows near it mount, between two
 // spacers that keep every other row's place, so the block's height (and `ready`'s) stays the same.
 import { memo, type CSSProperties, type MouseEvent } from "react";
-import { AgentMark } from "../../agent-session/shared/AgentMark";
-import { Icon } from "../../agent-session/acpmux/icons/Icon";
+import { AgentMark } from "../../shared-pane/shared/AgentMark";
+import { Icon } from "../../shared-pane/acpmux/icons/Icon";
 import {
   blockHeight,
   isFoldable,

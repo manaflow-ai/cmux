@@ -40,7 +40,7 @@ enum TunableCatalog {
             + [AgentPaneTunables.sessionInfo.descriptor]
             + AgentActivityTunables.all + AppsTunables.all + PageTunables.all + AgentPaneTunables.all + PaletteTunables.all + ServerTunables.all + DaemonTunables.all
             + SettingsPresentation.tunables + NewTabTunables.all + WhatsNewTunables.all + WorkspaceAutoNameTunables.all + QuickComposerTunables.all + ChiefPetTunables.all + HomeTunables.all + HomeTunables.headerPanels + [SidebarToggleIcon.tunable.descriptor] + BrowserPageTunables.all + AccountTunables.all + GitHubViewerTunables.all
-            + TitlebarHistoryTunables.all + CloudTunables.all
+            + TitlebarHistoryTunables.all
             + HangFileTunables.all + FocusLogTunables.all + HostPressureTunables.all + BrowserHostTunables.all + MacScreenTunables.all
     }
 }
@@ -92,8 +92,6 @@ final class DebugSettingsService: InternalPageProvider {
         ClassicFolderItemsMove().moveDebugTunables(to: url, tag: launch.tag, bundleID: launch.bundleID)
         fileURL = url
         store.activate(file: url)
-        // CmuxNextCloud does not see tunables; Release keeps CloudAuth's default (automatic).
-        services.cloud.auth.signInWindow = { .init(rawValue: AccountTunables.signInWindow.value.rawValue) ?? .automatic }
         // The store loads the file off the main actor, after the first icons draw: the family is read here.
         IconPack.useOverlay(Self.launchIconFamily(url).overlay)
     }

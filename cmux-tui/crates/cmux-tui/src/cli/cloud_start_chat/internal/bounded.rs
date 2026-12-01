@@ -170,9 +170,7 @@ const UNWAITED: &str = "step.unwaited";
 fn keep_children() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
-        if !cmux_tui_platform::ended_children::keep_their_ids() {
-            let _ = crate::carrier::tunnel::reap_own_children();
-        }
+        let _ = cmux_tui_platform::ended_children::keep_their_ids();
     });
 }
 

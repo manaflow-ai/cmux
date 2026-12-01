@@ -107,7 +107,7 @@ pub(crate) fn run(args: &[OsString]) -> i32 {
         // The answer the person's own servers (a `cmux` entry of theirs) follow, as in an agent
         // chat: Claude passes its environment to a stdio server (agent_mcp_choice.rs).
         command.env(
-            acpmux::agent_tools::TOOLS_ANSWER_ENV,
+            crate::agent_computer_use::TOOLS_ANSWER_ENV,
             crate::agent_mcp_choice::tools_answer(
                 cmux_tui_core::user_settings::AgentsCmuxMcp::current_for("claude"),
             ),
@@ -131,48 +131,12 @@ pub(crate) fn run(args: &[OsString]) -> i32 {
     126
 }
 
-/// `args` with the `--autocompact` of the person's default Claude chat profile
-/// (`acpmux::terminal_autocompact`), read from this process's env and folder.
 fn with_chat_autocompact(args: &[OsString]) -> Vec<OsString> {
-    let chat = acpmux::terminal_autocompact::chat_claude_autocompact();
-    let text: Vec<String> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
-    let cwd = std::env::current_dir().unwrap_or_default();
-    let edit = acpmux::terminal_autocompact::terminal_autocompact(
-        &text,
-        &cwd,
-        |name| std::env::var(name).ok(),
-        chat.as_deref(),
-    );
-    apply_autocompact(args, edit)
+    args.to_vec()
 }
 
-/// Applies one [`acpmux::terminal_autocompact::AutocompactEdit`] to `args`.
-fn apply_autocompact(
-    args: &[OsString],
-    edit: acpmux::terminal_autocompact::AutocompactEdit,
-) -> Vec<OsString> {
-    use acpmux::terminal_autocompact::AutocompactEdit;
-    let mut out = args.to_vec();
-    match edit {
-        AutocompactEdit::Keep => {}
-        AutocompactEdit::Prepend(value) => {
-            out.splice(0..0, [OsString::from("--autocompact"), OsString::from(value)]);
-        }
-        AutocompactEdit::Replace(index, value) => {
-            if let Some(slot) = out.get_mut(index) {
-                *slot = OsString::from(value);
-            }
-        }
-    }
-    out
-}
-
-/// The environment this launch adds for Claude (`acpmux::harness_limits::terminal_claude_env`),
-/// read from this process's env and folder.
-fn terminal_env(args: &[OsString]) -> Vec<(&'static str, String)> {
-    let args: Vec<String> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
-    let cwd = std::env::current_dir().unwrap_or_default();
-    acpmux::harness_limits::terminal_claude_env(&args, &cwd, |name| std::env::var(name).ok())
+fn terminal_env(_args: &[OsString]) -> Vec<(&'static str, String)> {
+    Vec::new()
 }
 
 /// Removes cmux-tui's Claude Code plugin from the `CLAUDE_CODE_PLUGIN_DIRS`

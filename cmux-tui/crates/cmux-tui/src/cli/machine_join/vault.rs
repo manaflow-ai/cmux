@@ -151,7 +151,17 @@ fn listed_name_ok(name: &str) -> bool {
 /// Whether `name` is a vault var name: [`PROVIDER_KEYS`], else the Cloud secrets' rules
 /// (`[A-Za-z_][A-Za-z0-9_]*`, at most 128, not one the machine's shell or cmux owns).
 pub(super) fn vault_name_ok(name: &str) -> bool {
-    PROVIDER_KEYS.contains(&name) || crate::cli::cloud_secret::check_name(name).is_ok()
+    if PROVIDER_KEYS.contains(&name) {
+        return true;
+    }
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else { return false };
+    name.len() <= 128
+        && (first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+        && !matches!(name, "PATH" | "HOME")
+        && !name.starts_with("LD_")
+        && !name.starts_with("CMUX_")
 }
 
 fn checked_name(name: &str) -> Result<String, UsageError> {

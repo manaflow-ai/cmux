@@ -19,13 +19,19 @@ use std::time::{Duration, Instant};
 use cmux_server_core::pairing::enrollment::MachineJoin;
 use serde_json::{Value, json};
 
+const PRODUCTION_API: &str = "https://cloud-api.cmux.dev";
+const STAGING_API: &str = "https://cloud-api-staging.cmux.dev";
+const DEVELOPMENT_API: &str = "https://cmux-api-development.debussy.workers.dev";
+const PRODUCTION_PLATFORM: &str = "https://cmux-platform-production.debussy.workers.dev";
+const STAGING_PLATFORM: &str = "https://cmux-platform-staging.debussy.workers.dev";
+const DEVELOPMENT_PLATFORM: &str = "https://cmux-platform-development.debussy.workers.dev";
+
 /// The cmux platform that redeems the API's join tokens: each API's own.
 pub fn platform_for(api: &str) -> Option<&'static str> {
-    use cmux_cloud_environment as e;
     match api.trim_end_matches('/') {
-        a if a == e::PRODUCTION_API => Some(e::PRODUCTION_PLATFORM),
-        a if a == e::STAGING_API => Some(e::STAGING_PLATFORM),
-        a if a == e::DEVELOPMENT_API => Some(e::DEVELOPMENT_PLATFORM),
+        PRODUCTION_API => Some(PRODUCTION_PLATFORM),
+        STAGING_API => Some(STAGING_PLATFORM),
+        DEVELOPMENT_API => Some(DEVELOPMENT_PLATFORM),
         _ => None,
     }
 }

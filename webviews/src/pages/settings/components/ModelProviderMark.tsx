@@ -1,4 +1,4 @@
-import { AgentMark } from "../../../agent-session/shared/AgentMark";
+import { AgentMark } from "../../../shared-pane/shared/AgentMark";
 import { Icon } from "../icons";
 import type { CatalogProvider } from "../providerCatalog";
 

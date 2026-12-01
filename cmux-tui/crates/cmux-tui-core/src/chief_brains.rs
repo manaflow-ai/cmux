@@ -96,7 +96,9 @@ pub struct AppValues {
     /// display_name; a Chief's own name comes first, `brain_environment`).
     pub chief_title: Option<String>,
     pub bundled_cli: Option<PathBuf>,
-    pub acpmux_bin: Option<PathBuf>,
+    pub agent_server_home: Option<PathBuf>,
+    pub agent_server_url: Option<String>,
+    pub agent_server_token: Option<String>,
     /// `MUX_HARNESS`.
     pub harness: Option<String>,
 }
@@ -234,11 +236,14 @@ pub fn brain_environment(
     // The constant links to the app that last opened Home (ChiefAppLinks).
     put("CMUX_SOCKET_PATH", config.home.join("state/app.sock").display().to_string());
     put("CMUX_APP_DAEMON_SOCKET", config.home.join("state/app-daemon.sock").display().to_string());
-    // The Chief home's acpmux, the default Chief's (the brain derives the
-    // socket from the home); shared: the brain never shuts it down.
-    put("ACPMUX_HOME", config.home.join("acpmux").display().to_string());
-    put("OPTCHAT_ACPMUX_SHARED", "1".into());
-    put("ACPMUX_SECRET_TOOLS", "1".into());
+    // Agent server discovery for Chief brains: home directory, URL, and token.
+    let agent_server_home = app
+        .agent_server_home
+        .as_ref()
+        .map(|p| p.display().to_string())
+        .or_else(|| inherited("CMUX_AGENT_SERVER_HOME"))
+        .unwrap_or_else(|| config.home.join("agent-server").display().to_string());
+    put("CMUX_AGENT_SERVER_HOME", agent_server_home);
     put("OPTCHAT_CHIEF_PARTICIPANT", chief.to_owned());
     // Lawrence 2026-10-13: Chiefs act on their own; the loop guard stops loops.
     put("OPTCHAT_GROUP_WAKE", "every".into());
@@ -252,7 +257,14 @@ pub fn brain_environment(
                 .or_else(|| app.chief_title.clone()),
         ),
         ("CMUX_BUNDLED_CLI_PATH", app.bundled_cli.as_ref().map(|p| p.display().to_string())),
-        ("ACPMUX_BIN", app.acpmux_bin.as_ref().map(|p| p.display().to_string())),
+        (
+            "CMUX_AGENT_SERVER_URL",
+            app.agent_server_url.clone().or_else(|| inherited("CMUX_AGENT_SERVER_URL")),
+        ),
+        (
+            "CMUX_AGENT_SERVER_TOKEN",
+            app.agent_server_token.clone().or_else(|| inherited("CMUX_AGENT_SERVER_TOKEN")),
+        ),
         ("MUX_HARNESS", app.harness.clone()),
     ];
     for (key, value) in optional {
@@ -605,11 +617,6 @@ pub fn start(mux: &Arc<Mux>, socket: &Path) -> Option<ChiefBrains> {
     let thread = std::thread::Builder::new()
         .name("chief-brains".into())
         .spawn(move || {
-            // Before any brain starts: its lock probe cannot race a start.
-            remove_old_acpmux_homes(
-                &supervisor.config.home,
-                supervisor.config.app.acpmux_bin.as_deref(),
-            );
             supervisor.run(&inbox);
         })
         .ok()?;

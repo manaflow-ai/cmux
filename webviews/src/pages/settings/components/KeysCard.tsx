@@ -9,7 +9,7 @@
 // (sectionQueries), after each gesture and on the host's `cmux.settings.keys.changed`; no polling.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Fragment, memo, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { useStableHandlers } from "../../../agent-session/acpmux/stableHandlers";
+import { useStableHandlers } from "../../../shared-pane/acpmux/stableHandlers";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
 import { useStore } from "../context";

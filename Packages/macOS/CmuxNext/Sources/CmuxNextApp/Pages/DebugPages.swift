@@ -64,10 +64,6 @@ enum DebugPages {
     @MainActor
     static func handle(_ params: [String: JSONValue], services: AppServices?) async -> JSONValue {
         let id = params["page"]?.stringValue
-        if params["action"]?.stringValue == "call", id == PageDescriptor.cloud.id, PageRegistry.pages(id: id).isEmpty,
-           let services, let cloud = PageFactory(services: services).cloudWebPage() {
-            made.append(cloud)
-        }
         if params["action"]?.stringValue == "open" {
             return open(id, route: params["route"]?.stringValue, services: services)
         }
@@ -142,7 +138,7 @@ enum DebugPages {
     }
 
     /// The page ids `open` can make hidden.
-    @MainActor static let openable = [PageDescriptor.cloud.id, PageDescriptor.feed.id, PageDescriptor.settings.id]
+    @MainActor static let openable = [PageDescriptor.feed.id, PageDescriptor.settings.id]
 
     /// `open`: the live page of `id`, else a hidden one made through the app's own factory.
     @MainActor
@@ -155,10 +151,10 @@ enum DebugPages {
         }
         guard let services else { return ["error": "no app services"] }
         let factory = PageFactory(services: services)
-        let made = switch id {
+        let made: PageWebView? = switch id {
         case PageDescriptor.feed.id: factory.feedWebPage(route: route ?? "#/needs-you")
         case PageDescriptor.settings.id: factory.settingsPage(route: route)
-        default: factory.cloudWebPage()
+        default: nil
         }
         guard let made else { return ["error": .string("no \(id) page: its resources are missing")] }
         Self.made.append(made)

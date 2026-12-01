@@ -10,7 +10,7 @@ use std::sync::OnceLock;
 
 use serde::Deserialize;
 
-const PROTECTED: &str = include_str!("../../../acpmux/data/protected-folders.json");
+const PROTECTED: &str = include_str!("../../data/protected-folders.json");
 const MAX_LINKS: usize = 40;
 
 #[derive(Deserialize)]

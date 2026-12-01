@@ -5,7 +5,7 @@
 import { useSettingsState } from "../context";
 import type { GhosttyDiagnostic } from "../ops";
 import { t } from "../strings";
-import { LOAD_FADE_CLASS, useLoadFade } from "../../../agent-session/shared/loadFade";
+import { LOAD_FADE_CLASS, useLoadFade } from "../../../shared-pane/shared/loadFade";
 
 function reasonText(diagnostic: GhosttyDiagnostic): string {
   switch (diagnostic.reason) {

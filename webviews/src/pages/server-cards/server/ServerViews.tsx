@@ -18,7 +18,7 @@ import type {
   ServerSnapshot,
   ServerStatus,
 } from "./types";
-import { WithFacts } from "../../../agent-session/acpmux/chips/FactsHoverCard";
+import { WithFacts } from "../../../shared-pane/acpmux/chips/FactsHoverCard";
 
 export type PanelLayout = "compact" | "dashboard" | "list";
 export type PairingLayout = "code" | "qr" | "words";

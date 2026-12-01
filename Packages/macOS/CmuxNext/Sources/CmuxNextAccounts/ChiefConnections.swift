@@ -1,4 +1,3 @@
-public import CmuxNextCloud
 import CmuxNextPages
 public import CmuxNextSettings
 public import Foundation
@@ -168,14 +167,4 @@ public final class ChiefConnections {
     }
 
     enum Failure: Error { case invalidReply, changedAccount }
-}
-
-extension ChiefConnections {
-    /// The connections of the Cloud sign-in `auth`, through the owner API at `ownerAPI`, with the
-    /// same signed-in scope and op call as ``GitHubConnections/live(auth:ownerAPI:preview:)``;
-    /// `preview` (showcase or fixture launches) is always signed out. Google's page opens through LinkRouter.
-    public static func live(auth: CloudAuth, ownerAPI: URL, preview: Bool) -> ChiefConnections {
-        let (scope, call) = GitHubConnections.liveCall(auth: auth, ownerAPI: ownerAPI, preview: preview)
-        return ChiefConnections(scope: scope, call: call, open: { url in LinkRouter.shared.open(url) })
-    }
 }

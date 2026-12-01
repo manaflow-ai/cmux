@@ -256,7 +256,6 @@ let uiLayerPreviewProducts: [Product] = [
     // The UI shell's Settings window and Cloud UI hosts (cmux-ui-settings, cmux-ui-cloud --shoot): one product per
     // module, so a push to one rebuilds only that module, what it needs and its small host.
     .library(name: "CmuxNextUiSettingsModules", targets: ["CmuxNextSettingsWindow"]),
-    .library(name: "CmuxNextUiCloudModules", targets: ["CmuxNextCloudUI"]),
     // The action catalog's menus host (cmux-ui-actions --shoot): the menu bar, context and main menus it builds.
     .library(name: "CmuxNextUiActionsModules", targets: ["CmuxNextActions"]),
     // The Accounts section host (cmux-ui-accounts --shoot): AccountsSectionView over MockAccountsServices.
@@ -364,31 +363,6 @@ let packageProducts: [Product] = [
 
 let packageTargets: [Target] = uiLayerPreviewTargets + [
         .target(
-            name: "CmuxNextCloudPlace",
-            // The chat place flow store and Auto's signals: Swift carries facts, Rust decides (cloud_move_place_*).
-            dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
-                "CmuxNextActions",
-                "CmuxNextCloud",
-                "CmuxNextCompat",
-                "CmuxNextDaemon",
-                "CmuxNextWakeups",
-            ],
-            swiftSettings: daemonSwiftSettings
-        ),
-        .target(
-            name: "CmuxNextCloudCredentials",
-            // CCmuxAppFFI: the Cloud start's harness login decision (cmux-cloud-start-core).
-            dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
-                "CCmuxAppFFI",
-                "CmuxNextCloud",
-                "CmuxNextCompat",
-                "CmuxNextDaemon",
-                "CmuxNextWakeups",
-                .product(name: "CMUXAuthCore", package: "CMUXAuthCore"),
-            ],
-            swiftSettings: daemonSwiftSettings
-        ),
-        .target(
             name: "CmuxNextAppCore",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CmuxNextActions",
@@ -437,11 +411,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextChiefViews",
                 "CmuxNextChromiumRuntime",
                 "CmuxNextChromiumWarmup",
-                "CmuxNextCloud",
-                "CmuxNextCloudCredentials",
-                "CmuxNextCloudPlace",
-                "CmuxNextCloudStart",
-                "CmuxNextCloudUI",
                 "CmuxNextCodeRouter",
                 "CmuxNextCompat",
                 "CmuxNextComputerUse",
@@ -673,7 +642,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 // The feed push rules (cmux-feed-push-core) the approve check hashes and signs with.
                 "CCmuxAppFFI",
-                "CmuxNextCloud",
                 "CmuxNextCompat",
                 "CmuxNextDaemon",
                 "CmuxNextWakeups",
@@ -755,7 +723,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextAgentList",
                 "CmuxNextAgentPanePlacement",
                 "CmuxNextApps",
-                "CmuxNextCloud",
                 "CmuxNextCompat",
                 "CmuxNextControl",
                 "CmuxNextDaemon",
@@ -789,7 +756,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CmuxNextActions",
                 "CmuxNextAgentPane",
-                "CmuxNextCloud",
                 "CmuxNextCompat",
                 "CmuxNextDaemon",
                 "CmuxNextDesign",
@@ -852,19 +818,8 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         .target(
             name: "CmuxNextCodeRouter",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
-                "CmuxNextCloud",
                 "CmuxNextCompat",
                 .product(name: "CmuxEgress", package: "CmuxEgress"),
-            ],
-            swiftSettings: daemonSwiftSettings
-        ),
-        // CmuxNextCloudStart: the Cloud start's launch and creation calls into Rust
-        // (CloudStartCore launch gate, create params, backoff, approval step machine).
-        .target(
-            name: "CmuxNextCloudStart",
-            dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
-                "CmuxNextCloud",
-                "CmuxNextDaemon",
             ],
             swiftSettings: daemonSwiftSettings
         ),
@@ -882,7 +837,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextAgentPane",
                 "CmuxNextAgentUpdates",
                 "CmuxNextBrowser",
-                "CmuxNextCloud",
                 "CmuxNextCodeRouter",
                 "CmuxNextCompat",
                 "CmuxNextDaemon",
@@ -1118,7 +1072,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CmuxNextActions",
                 "CmuxNextAgentPane",
-                "CmuxNextCloud",
                 "CmuxNextCompat",
                 "CmuxNextDaemon",
                 "CmuxNextDesign",
@@ -1172,7 +1125,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             name: "CmuxNextHostedChief",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CmuxNextActions",
-                "CmuxNextCloud",
                 "CmuxNextCompat",
                 "CmuxNextDaemon",
                 "CmuxNextHomeEngine",
@@ -1196,7 +1148,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextAgentPane",
                 "CmuxNextApps",
                 "CmuxNextBridge",
-                "CmuxNextCloud",
                 "CmuxNextCompat",
                 "CmuxNextControl",
                 "CmuxNextDaemon",
@@ -1793,7 +1744,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         .target(
             name: "CmuxNextAgentList",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
-                "CCmuxAppFFI",
                 "CmuxNextAgentActivity",
                 "CmuxNextCompat",
                 "CmuxNextWakeups",
@@ -2063,7 +2013,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextActions",
                 "CmuxNextAgentActivity",
                 "CmuxNextBrowserCore",
-                "CmuxNextCloud",
                 "CmuxNextCompat",
                 "CmuxNextComputerUse",
                 "CmuxNextControl",
@@ -2168,7 +2117,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             // CmuxNextActions, CmuxNextPalette: the palette's joined-machine pick (JoinedMachineStore+Palette).
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CmuxNextActions",
-                "CmuxNextCloud",
                 "CmuxNextCompat",
                 "CmuxNextDesign",
                 "CmuxNextIcons",
@@ -2295,76 +2243,12 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             ],
             swiftSettings: uiSwiftSettings
         ),
-        // Cloud machines: auth, REST client, tunnel and link processes. The
-        // App turns each connected machine's link socket into a DaemonService.
-        .target(
-            name: "CmuxNextCloud",
-            dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
-                // CloudStartCore: the Cloud start's decisions (cmux-cloud-start-core).
-                "CCmuxAppFFI",
-                "CmuxNextCompat",
-                // CloudMoveCLI runs cmux-tui through the daemon's ProcessRunner.
-                "CmuxNextDaemon",
-                "CmuxNextWakeups",
-                .product(name: "CMUXAuthCore", package: "CMUXAuthCore"),
-                .product(name: "CmuxAuthRuntime", package: "CmuxAuthRuntime"),
-                .product(name: "CmuxEgress", package: "CmuxEgress"),
-            ],
-            swiftSettings: daemonSwiftSettings
-        ),
-        .testTarget(
-            name: "CmuxNextCloudTests",
-            dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
-                "CmuxNextCloud",
-                "CmuxNextCompat",
-                "CmuxNextDaemon",
-                "CmuxNextWakeups",
-                "CmuxNextWakeupsTestSupport",
-                .product(name: "CMUXAuthCore", package: "CMUXAuthCore"),
-            ],
-            swiftSettings: daemonSwiftSettings
-        ),
-        .target(
-            name: "CmuxNextCloudUI",
-            // Pages: the Cloud progress page's provider (CloudProgressPageProvider).
-            // Daemon: the Team section reads the person's Cloud machines' stores (CloudTeamFeature).
-            dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
-                "CmuxNextActions",
-                "CmuxNextCloud",
-                "CmuxNextCloudStart",
-                "CmuxNextCompat",
-                "CmuxNextDaemon",
-                "CmuxNextDesign",
-                "CmuxNextPages",
-                "CmuxNextPalette",
-                "CmuxNextSettings",
-                "CmuxNextWakeups",
-            ],
-            resources: [.process("Resources")],
-            swiftSettings: uiSwiftSettings
-        ),
-        .testTarget(
-            name: "CmuxNextCloudUITests",
-            dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
-                "CmuxNextActions",
-                "CmuxNextCloud",
-                "CmuxNextCloudUI",
-                "CmuxNextDaemon",
-                "CmuxNextDesign",
-                "CmuxNextPages",
-                "CmuxNextSettings",
-                "CmuxNextTestSupport",
-                "CmuxNextWakeupsTestSupport",
-            ],
-            swiftSettings: uiSwiftSettings
-        ),
         // Machines reached over the user's own OpenSSH: destinations, the
         // `cmux-tui remote connect ssh://` link, probe, reconnect gate, the
         // pinned cmux-tui install and the remote-to-local deny policy. No UI.
         .target(
             name: "CmuxNextRemote",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
-                "CmuxNextCloud",
                 "CmuxNextCompat",
                 .product(name: "CmuxEgress", package: "CmuxEgress"),
             ],
@@ -3035,7 +2919,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CCmuxAppFFI",
                 "CmuxNextActions",
-                "CmuxNextCloud",
                 "CmuxNextCompat",
                 "CmuxNextDaemon",
                 "CmuxNextProcessEnvironment",
@@ -3121,10 +3004,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextChiefMemory",
                 "CmuxNextChiefPetWiring",
                 "CmuxNextChromiumRuntime",
-                "CmuxNextCloud",
-                "CmuxNextCloudCredentials",
-                "CmuxNextCloudPlace",
-                "CmuxNextCloudUI",
                 "CmuxNextCompat",
                 "CmuxNextComputerUse",
                 "CmuxNextComputerUsePreview",
@@ -3237,7 +3116,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CmuxNextAgentPane",
                 "CmuxNextBrowserCore",
-                "CmuxNextCloud",
                 "CmuxNextCompat",
                 "CmuxNextDaemon",
                 "CmuxNextDaemonService",

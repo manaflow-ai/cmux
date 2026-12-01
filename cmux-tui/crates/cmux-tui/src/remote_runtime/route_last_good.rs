@@ -32,6 +32,9 @@
 //! loser did it as its dial was dropped, right as the winner's connection was handed back. A
 //! write lost to the process exiting first costs the next launch only the candidates' order.
 
+#[path = "write_behind.rs"]
+mod write_behind;
+
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Mutex;
@@ -117,7 +120,7 @@ pub(super) struct LastGoodRoute {
     /// The routes broken on this network (keyed by route hash).
     broken: cmux_braid_path::LastGood<(), String>,
     /// Writes the queued changes to `path`, off the dial (`None`: in memory only).
-    writer: Option<acpmux::write_behind::WriteBehind<Op>>,
+    writer: Option<write_behind::WriteBehind<Op>>,
 }
 
 impl LastGoodRoute {
@@ -163,7 +166,7 @@ impl LastGoodRoute {
         let broken = cmux_braid_path::LastGood::new(STALE_AFTER);
         let writer = path.clone().map(|path| {
             let (daemon, network) = (daemon.clone(), network.clone());
-            acpmux::write_behind::WriteBehind::new(move |ops: Vec<Op>| {
+            write_behind::WriteBehind::new(move |ops: Vec<Op>| {
                 write_ops(&path, &daemon, network.as_deref(), ops);
             })
         });

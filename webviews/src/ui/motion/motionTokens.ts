@@ -5,7 +5,7 @@
 // later reader paid again after the next writes (cmuxterm-hq docs/findings/2026-11-23-agent-pane-send-paint.md).
 //
 // The tokens are constant per page and theme: the host's theme writes them inline on the root
-// (agent-session/shared/theme.ts), the stylesheets in the head define the rest, and two attributes over a
+// (shared-pane/shared/theme.ts), the stylesheets in the head define the rest, and two attributes over a
 // node change them for it (`data-chat-motion="minimal"`, frameBudget.ts; `data-send-entrance`, SEND-SLIM in
 // composerStates.css). So a read is kept per node and name, keyed by those two attributes (read from the
 // DOM, no style flush), and every kept read goes when the root's attributes, the head's sheets or the

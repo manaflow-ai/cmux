@@ -4,7 +4,7 @@
 // Monaco host element and a status bar. Monaco mounts through a callback ref. Cmd/Ctrl chords (Cmd-S)
 // come from the app's key dispatcher as page commands, never from page key handlers.
 import { useState, useSyncExternalStore, type ReactNode } from "react";
-import { useAutoRetry } from "../../agent-session/acpmux/autoRetry";
+import { useAutoRetry } from "../../shared-pane/acpmux/autoRetry";
 import type { Strings } from "../shared/i18n";
 import type { ReadOnlyReason } from "./host";
 import { PREFERENCE_KEYS, isLargeFile, resolveEditorSettings } from "./settings";

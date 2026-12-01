@@ -19,7 +19,7 @@
 // rows stay mounted.
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type ReactNode } from "react";
 import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
-import { useStableHandlers } from "../../agent-session/acpmux/stableHandlers";
+import { useStableHandlers } from "../../shared-pane/acpmux/stableHandlers";
 import { ContextMenu, type ContextMenuItem } from "../../ui/ContextMenu";
 import { SplitEdge } from "../../ui/SplitEdge";
 import type { Strings } from "../shared/i18n";

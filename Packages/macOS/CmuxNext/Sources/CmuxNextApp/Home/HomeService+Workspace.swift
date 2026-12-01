@@ -67,19 +67,8 @@ extension HomeService {
                                              renameFailed: { [logger] in logger.error("chief rename: \(String(describing: $0), privacy: .public)") })
     }
 
-    /// The signed-in user's cloud Chiefs (the Hosted Chief, made when this
-    /// service runs Cloud Chief brains, and the placed one), or none: signed
-    /// out, or the read failed (logged; the last read stays).
     func readCloudChiefs() async -> HomeCloudChiefs? {
-        guard services.cloud.auth.isSignedIn, case let feed = services.feed else { return HomeCloudChiefs() }
-        do {
-            // An unknown probe keeps the last read: a Hosted Chief never drops out of the tab on one failed request.
-            guard let brains = await hostedChief.brainsAvailable() else { return nil }
-            return try await HomeCloudChiefs.read(call: { path, body in try await Self.hostedCall(feed, path, body) }, hostedBrains: brains)
-        } catch {
-            logger.error("cloud chiefs: \(String(describing: error), privacy: .public)")
-            return nil
-        }
+        HomeCloudChiefs()
     }
 
     /// Re-checks the Chief tab now (a chief was just placed on a server).

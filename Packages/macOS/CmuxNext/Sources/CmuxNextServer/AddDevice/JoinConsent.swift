@@ -1,5 +1,4 @@
 public import Foundation
-public import CmuxNextCloud
 import CryptoKit
 
 /// What a joined machine's team may do on this Mac only after the person allows it here (the one-line
@@ -65,13 +64,6 @@ public nonisolated struct JoinStatus: Equatable, Sendable, Decodable {
     /// checks it, so a file an agent writes can't make one.
     public func isOwn(person: String, personalTeam: String) -> Bool {
         credentialPresent && !revoked && hubReachable && !person.isEmpty && userId == person && teamId == personalTeam
-    }
-
-    /// ``isOwn(person:personalTeam:)`` for the person signed in to `auth` (its platform user id, the id
-    /// acpmux's join names), false when nobody is signed in.
-    @MainActor public func isOwn(signedIn auth: CloudAuth?) -> Bool {
-        guard let auth, auth.isSignedIn, let person = auth.platformUserID else { return false }
-        return isOwn(person: person, personalTeam: Self.personalTeam(user: person))
     }
 
     /// The person's personal team id (`domains/user.ts::personalTeamIdFor`, as `GitHubConnections.personalTeam`).

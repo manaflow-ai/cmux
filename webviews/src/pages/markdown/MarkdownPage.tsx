@@ -4,7 +4,7 @@
 // come from the app's key dispatcher as page commands, never from page key handlers.
 import { lazy, Suspense, useRef, useState, useSyncExternalStore, type ChangeEvent, type ReactNode } from "react";
 import type { Strings } from "../shared/i18n";
-import { useAutoRetry } from "../../agent-session/acpmux/autoRetry";
+import { useAutoRetry } from "../../shared-pane/acpmux/autoRetry";
 import { Toolbar, ToolbarButton, ToolbarGroup, ToolbarToggleGroup } from "../../ui/Toolbar";
 import type { EditorFind } from "../editor/editorFind";
 import { MarkdownFindBar } from "./MarkdownFindBar";

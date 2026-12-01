@@ -200,6 +200,43 @@ fn marks_agent_caller(key: &str) -> bool {
 /// the login shell each terminal starts. Codex's sandbox mark and session
 /// ids go too, and when an agent started the owner, the caller's app socket
 /// and its password ([`CALLER_APP_SOCKET_ENV`]).
+const CHIEF_CREDENTIAL_ENV: [&str; 2] = ["MUX_AGENT_TOKEN_FILE", "OPTCHAT_CHIEF_PARTICIPANT"];
+
+fn is_prompt_cache_key(key: &str) -> bool {
+    key.starts_with("DISABLE_PROMPT_CACHING")
+        || key.starts_with("ENABLE_PROMPT_CACHING_1H")
+        || key == "FORCE_PROMPT_CACHING_5M"
+}
+
+const TURN_SCOPED_ENV: [&str; 13] = [
+    "SUBROUTER_SESSION_KEY",
+    "SUBROUTER_SESSION_HEADER",
+    "CODEX_PROMPT_CACHE_KEY",
+    "OPTCHAT_TURN_SEAL",
+    "OPTCHAT_SUBAGENT",
+    "CMUX_CHIEF_PARTICIPANT",
+    "AI_AGENT",
+    "CMUX_AGENT_TOOLS_ANSWER",
+    "CMUX_DEADLINE",
+    "CMUX_DEADLINE_OWNER",
+    "GLAEDA_WAIT_CACHE_WARM_S",
+    "TASK_WAIT_MAX_S",
+    "TASK_WAIT_DEADLINE",
+];
+
+fn is_caller_scoped_key(key: &str) -> bool {
+    is_prompt_cache_key(key) || TURN_SCOPED_ENV.contains(&key)
+}
+
+fn is_nested_claude_key(key: &str) -> bool {
+    key.starts_with("CLAUDE")
+        || key.starts_with("ANTHROPIC_")
+        || key.starts_with("CMUX_CLAUDE_")
+        || key.starts_with("SUBROUTER_CLAUDE_")
+        || key == "NODE_OPTIONS"
+        || is_prompt_cache_key(key)
+}
+
 pub(crate) fn agent_caller_keys<I, K>(env: I) -> Vec<K>
 where
     I: IntoIterator<Item = K>,
@@ -217,9 +254,9 @@ where
                 || key.starts_with(CODEX_SESSION_PREFIX)
                 || CODEX_SESSION_ENV.contains(&key)
                 || (agent_caller && CALLER_APP_SOCKET_ENV.contains(&key))
-                || acpmux::config::CHIEF_CREDENTIAL_ENV.contains(&key)
-                || acpmux::config::is_caller_scoped_key(key)
-                || (inside_claude && acpmux::config::is_nested_claude_key(key))
+                || CHIEF_CREDENTIAL_ENV.contains(&key)
+                || is_caller_scoped_key(key)
+                || (inside_claude && is_nested_claude_key(key))
         })
         .collect()
 }

@@ -12,9 +12,9 @@
 // Insert Mention; the edits run in the app (composerEdit.ts). Cmd-Z and Shift-Cmd-Z undo and redo
 // the text and the staged files on one line (attachmentUndo.ts).
 import { useContext, useEffect, useRef, useState, type RefObject } from "react";
-import { pasteIsOnlyFileNames } from "../../agent-session/acpmux/attachments";
-import { PromptEditor, type PromptEditorHandle } from "../../agent-session/acpmux/composer/PromptEditor";
-import type { MarkdownFormat } from "../../agent-session/acpmux/markdownFormat";
+import { pasteIsOnlyFileNames } from "../../shared-pane/acpmux/attachments";
+import { PromptEditor, type PromptEditorHandle } from "../../shared-pane/acpmux/composer/PromptEditor";
+import type { MarkdownFormat } from "../../shared-pane/acpmux/markdownFormat";
 import type { EmojiTable } from "../../icon-picker/emojiData";
 import { ContextMenu, type ContextMenuItem } from "../../ui/ContextMenu";
 import { Popover } from "../../ui/Popover";

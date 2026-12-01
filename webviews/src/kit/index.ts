@@ -57,10 +57,10 @@ export {
 export { motionToken, warmMotionTokens } from "../ui/motion/motionTokens";
 export { motionMode, springEasing, type MotionMode } from "../ui/motion/motionMode";
 export { INSTRUMENT_VERSION } from "./version";
-export { Icon } from "../agent-session/acpmux/icons/Icon";
+export { Icon } from "../shared-pane/acpmux/icons/Icon";
 export { StatusGlyph } from "../ui/StatusGlyph";
 export type { StatusGlyphName } from "../ui/statusGlyphs.generated";
-export { Spinner } from "../agent-session/acpmux/conversation/icons";
+export { Spinner } from "../shared-pane/acpmux/conversation/icons";
 export * from "./tokens";
 export { MinimalSessions, SessionList, type Session, type SessionListProps } from "./presets/SessionList";
 export {

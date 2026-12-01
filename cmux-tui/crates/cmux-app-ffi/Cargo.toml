@@ -20,8 +20,6 @@ members = ["../cmux-background-ready", "../cmux-launch-record", "../cmux-launch-
 crate-type = ["staticlib"]
 
 [dependencies]
-# The no-I/O agent list client (src/ffi.rs); the app owns the socket.
-acpmux-client = { path = "../acpmux-client" }
 cmux-rd-ffi = { path = "../cmux-rd-ffi" }
 cmux-layout-reducer-ffi = { path = "../cmux-layout-reducer-ffi" }
 cmux-palette-ranker = { path = "../cmux-palette-ranker" }
@@ -59,8 +57,6 @@ cmux-pane-pictures = { path = "../cmux-pane-pictures" }
 cmux-design-core = { path = "../cmux-design-core" }
 # The agent chat transcript's markdown parser (cmux-chat-markdown src/ffi.rs: the parsed document as bytes; the app renders).
 cmux-chat-markdown = { path = "../cmux-chat-markdown" }
-# The remote chat wire: the page's acpmux JSON-RPC in, daemon calls and page frames out as JSON effects (src/ffi.rs).
-cmux-acpmux-remote-wire = { path = "../cmux-acpmux-remote-wire" }
 # The Screenshots pane rules (cmux-screenshots src/ffi.rs: what a source lists, the listing, sources, the gate; the app reads disks and draws).
 cmux-screenshots = { path = "../cmux-screenshots" }
 # The spring step and motion tokens (src/motion.rs). No `settings`: the app
@@ -155,8 +151,6 @@ opt-level = 3
 [profile.release.package.cmux-rd-screen]
 opt-level = 3
 [profile.release.package.cmux-agent-pane-policy]
-opt-level = 3
-[profile.release.package.cmux-acpmux-remote-wire]
 opt-level = 3
 [profile.release.package.cmux-keymap]
 opt-level = 3

@@ -173,29 +173,7 @@ fn lower(global: &GlobalArgs, change: LowerChange) -> i32 {
 /// the app closed, cmuxterm-hq docs/design/remote-screen-share-zero-touch.md Z4); elsewhere
 /// the agent's ticket or cmux Remote's worker or the app, as before (`share_off_agent`).
 fn share_off(global: &GlobalArgs) -> i32 {
-    crate::acp::configure_home();
-    match share_off_result(acpmux::share_host::share_off_here()) {
-        None => share_off_agent(global),
-        Some(Ok(value)) => super::wire::print_local_success(&value, global.output),
-        Some(Err(error)) => super::wire::print_local_error(&error, global.output, 1),
-    }
-}
-
-/// What `share off` prints for the share host's answer; None keeps the old path.
-pub(super) fn share_off_result(
-    outcome: acpmux::share_host::OffHere,
-) -> Option<Result<Value, Value>> {
-    use acpmux::share_host::OffHere;
-    match outcome {
-        OffHere::NoHost => None,
-        OffHere::Off(answer) => {
-            let device = answer.get("device").cloned().unwrap_or(Value::Null);
-            Some(Ok(json!({"sharing": false, "via": "share-host", "device": device})))
-        }
-        OffHere::Failed(message) => {
-            Some(Err(json!({"code": "share_host.off_failed", "message": message})))
-        }
-    }
+    share_off_agent(global)
 }
 
 /// `cmux remote-host status`: the daemon's record, and in a build without
@@ -321,23 +299,12 @@ pub(crate) fn confirm_allow_agents() -> Result<Value, Value> {
 
 /// `share on --device DEVICE`: the person confirms in this device's cmux app, which signs the
 /// approval only after the click; the target Mac admits it (`remote_host::share_approval`).
-fn share_device(global: &GlobalArgs, device: &str) -> i32 {
-    use crate::remote_host::share_approval;
-    let ask = |params| {
-        // With the account's permission on, the app signs for its owner's agent with no dialog.
-        let params = agent::with_ticket(params, || {
-            daemon_value(
-                global,
-                &agent::ticket_request("share", Some(device), &agent::this_agent()),
-            )
-        });
-        super::mcp::agent_app(global, "remote.confirm", params, CONFIRM_TIMEOUT, None)
-    };
-    let deliver = share_approval::AwaitingSameAccountControl;
-    match share_approval::share_from_here(device, ask, &deliver, crate::devices::record) {
-        Ok(value) => super::wire::print_local_success(&value, global.output),
-        Err(error) => super::wire::print_local_error(&error, global.output, 1),
-    }
+fn share_device(global: &GlobalArgs, _device: &str) -> i32 {
+    super::wire::print_local_error(
+        &json!({"code": "unsupported", "message": "remote device screen sharing is not available in this build"}),
+        global.output,
+        1,
+    )
 }
 
 /// `share off` with no share host here: the app turns it off as the agent's change when it takes

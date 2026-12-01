@@ -34,10 +34,12 @@ struct AgentPeerUploads {
         }
     }
 
+    private static let peerUploads = AgentPaneStagedUploads<Target>()
+
     static func stager(tab: String, services: AppServices) -> AgentPaneUploadStager? {
         guard let target = target(tab: tab, services: services) else { return nil }
         // Files of any size, staged on this Mac until the peer takes them.
-        let stages = services.cloud.peerUploads
+        let stages = Self.peerUploads
         return { request, session in
             let failed = AgentPaneReply.failure(code: "upload_failed", message: AgentPeerUploadStrings.failed(target.machine))
             guard session == target.session else { return failed }

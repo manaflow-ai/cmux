@@ -345,9 +345,8 @@ struct ListRead {
 /// [`list_threads`], with the rows it read.
 fn list_read(link: &AcpmuxLink, socket: &Path) -> Result<Option<ListRead>, Failure> {
     use crate::server::agent_session_attach::agent_session_link::list_source::{
-        self, INFO_ROWS, Opened, bounded_away, extras, v1_status,
+        self, INFO_ROWS, ListFilter, ListView, Opened, bounded_away, extras, v1_status,
     };
-    use acpmux_client::wire::{ListFilter, ListView};
     use std::ops::ControlFlow;
     if !link.capabilities(None, CALL_TIMEOUT).iter().any(|c| c == INFO_ROWS) {
         return Ok(None);
@@ -427,9 +426,12 @@ fn list_failure(error: std::io::Error) -> Failure {
 /// A chat counts live while its harness is resident and running while it is busy: its versioned
 /// `residency` (acpmux `hub/residency.rs`) when it has one, else its status (an older acpmux).
 fn count(status: &str, residency: Option<&Value>, live: &mut usize, running: &mut usize) {
-    if let Some(r) = acpmux_list_types::residency::Residency::of(residency) {
-        *live += usize::from(r.resident);
-        *running += usize::from(r.resident && r.busy);
+    if let Some(obj) = residency.and_then(Value::as_object)
+        && let Some(resident) = obj.get("resident").and_then(Value::as_bool)
+    {
+        let busy = obj.get("busy").and_then(Value::as_bool).unwrap_or(false);
+        *live += usize::from(resident);
+        *running += usize::from(resident && busy);
         return;
     }
     match status {

@@ -9,8 +9,8 @@ import type { ReactNode } from "react";
 import { List } from "../List";
 import { Row } from "../Row";
 import { Pill } from "../Pill";
-import { Icon } from "../../agent-session/acpmux/icons/Icon";
-import { Spinner } from "../../agent-session/acpmux/conversation/icons";
+import { Icon } from "../../shared-pane/acpmux/icons/Icon";
+import { Spinner } from "../../shared-pane/acpmux/conversation/icons";
 import { StatusGlyph } from "../../ui/StatusGlyph";
 import { MINIMAL_SESSIONS_LOOK, type SessionLook, type SessionState } from "./sessionLook";
 

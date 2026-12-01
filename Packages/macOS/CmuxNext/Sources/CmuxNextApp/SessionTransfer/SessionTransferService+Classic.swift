@@ -1,4 +1,3 @@
-import CmuxNextCloud
 import CmuxNextControl
 import CmuxNextSessionTransfer
 import CmuxNextSettings
@@ -32,20 +31,17 @@ extension SessionTransferService {
         return items
     }
 
-    /// A classic `surface.list` surface as a movable item, nil for one that does not move: cmux-cloud-start-core
-    /// `moves::session_transfer::classic_item` (op `cloud_move_transfer_classic_items`). Classic keeps the agent's
-    /// session id inside its resume command; only an SSH command is replayed (another launch command may be one-shot).
     private static func classicItem(_ value: TransferJSONValue, workspace: String, fallbackCWD: String?) -> SessionTransferItem? {
-        struct Request: Encodable { var surfaces: [TransferJSONValue], workspace: String, fallbackCwd: String? }
-        struct Item: Decodable {
-            var sourceSurface, workspace, kind, title: String
-            var cwd, sshTarget, agentHarness, agentSessionID: String?
-        }
-        struct Reply: Decodable { var items: [Item] }
-        let request = Request(surfaces: [value], workspace: workspace, fallbackCwd: fallbackCWD)
-        guard let item = CloudMoveCore().call("transfer_classic_items", request, as: Reply.self)?.items.first else { return nil }
-        return SessionTransferItem(sourceSurface: item.sourceSurface, workspace: item.workspace,
-                                   kind: item.kind == "agent" ? .agent : .terminal, title: item.title, cwd: item.cwd,
-                                   sshTarget: item.sshTarget, command: nil, agentHarness: item.agentHarness, agentSessionID: item.agentSessionID)
+        guard let object = value.objectValue,
+              let id = object["id"]?.stringValue ?? object["ref"]?.stringValue, !id.isEmpty else { return nil }
+        let kind = object["type"]?.stringValue ?? object["kind"]?.stringValue ?? "terminal"
+        guard kind == "terminal" || kind == "agent" else { return nil }
+        let title = object["title"]?.stringValue ?? ""
+        let cwd = object["current_directory"]?.stringValue ?? object["cwd"]?.stringValue ?? fallbackCWD
+        return SessionTransferItem(sourceSurface: id, workspace: workspace,
+                                   kind: kind == "agent" ? .agent : .terminal, title: title, cwd: cwd,
+                                   sshTarget: nil, command: nil,
+                                   agentHarness: object["agent_harness"]?.stringValue,
+                                   agentSessionID: object["agent_session_id"]?.stringValue)
     }
 }

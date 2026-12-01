@@ -41,36 +41,8 @@ struct SessionFacts {
 }
 
 #[cfg(unix)]
-fn session_facts(id: &str) -> SessionFacts {
-    let read = async {
-        let client = acpmux::deliver::connect().await.ok()?;
-        client.request(acpmux::rpc::method::MUX_INFO, json!({"sessionId": id})).await.ok()
-    };
-    // A create never waits long on acpmux: without an answer it names the session by id.
-    let info = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .ok()
-        .and_then(|runtime| {
-            runtime.block_on(async {
-                tokio::time::timeout(std::time::Duration::from_millis(800), read)
-                    .await
-                    .ok()
-                    .flatten()
-            })
-        })
-        .unwrap_or(Value::Null);
-    let text = |value: &Value| {
-        value.as_str().map(str::trim).filter(|text| !text.is_empty()).map(str::to_owned)
-    };
-    SessionFacts {
-        name: info.get("name").and_then(text),
-        title: info
-            .get("title")
-            .and_then(text)
-            .or_else(|| info.get("summary").and_then(|s| s.get("title")).and_then(text)),
-        host: info.get("host").and_then(text),
-    }
+fn session_facts(_id: &str) -> SessionFacts {
+    SessionFacts::default()
 }
 
 #[cfg(not(unix))]
@@ -80,7 +52,7 @@ fn session_facts(_id: &str) -> SessionFacts {
 
 /// This machine's name, without its domain.
 fn short_host() -> Option<String> {
-    let name = acpmux::hand::pair::hostname();
+    let name = std::env::var("HOSTNAME").ok().unwrap_or_default();
     let short = name.split('.').next().unwrap_or_default().trim();
     (!short.is_empty()).then(|| short.to_owned())
 }

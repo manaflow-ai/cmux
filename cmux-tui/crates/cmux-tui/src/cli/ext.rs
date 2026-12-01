@@ -15,6 +15,7 @@ mod daemon;
 mod design;
 mod design_system;
 mod dev;
+pub(super) mod machine_repo;
 mod headless;
 #[cfg(test)]
 mod kinds_tests;

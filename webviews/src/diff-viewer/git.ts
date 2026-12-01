@@ -4,8 +4,8 @@
 // for a real click or key for each write. A host without the ops (the classic viewer, the dev
 // server) gets no source, and the viewer shows no git controls.
 import { useEffect, useState } from "react";
-import { setPaneLanguage, translate } from "../agent-session/acpmux/i18n";
-import type { ChangesSource } from "../agent-session/acpmux/changes/model";
+import { setPaneLanguage, translate } from "../shared-pane/acpmux/i18n";
+import type { ChangesSource } from "../shared-pane/acpmux/changes/model";
 import type { DiffSource } from "../diff/generated/protocol";
 import type { PageClient } from "../pages/shared/pageClient";
 import { diffGitStrings, diffViewerLanguage } from "../labels";

@@ -119,9 +119,16 @@ enum AgentPaneTheme {
     static func script(_ tokens: ThemeTokens, surface: SurfaceKind = .agentPane) -> String? {
         guard let data = try? JSONSerialization.data(withJSONObject: values(tokens, surface: surface), options: [.sortedKeys]),
               let json = String(data: data, encoding: .utf8) else { return nil }
-        // The shared web theme first (`--cmux-*`, the page background), then
-        // the pane's own bridge.
-        return webTheme(tokens, surface: surface).applyScript + "window.cmuxAcpmuxBridge?.applyTheme(\(json));"
+        let mode = tokens.isDark ? "dark" : "light"
+        let isDarkLiteral = tokens.isDark ? "true" : "false"
+        // Apply cmux's shared `--cmux-*` and `--cmux-app-*` web theme variables,
+        // sync dark/light root classes for the embedded agent-server UI, and notify
+        // any legacy theme bridge listener if present.
+        return webTheme(tokens, surface: surface).applyScript
+            + "document.documentElement?.classList.toggle('dark', \(isDarkLiteral));"
+            + "document.documentElement?.classList.toggle('light', !\(isDarkLiteral));"
+            + "if (document.documentElement) { document.documentElement.dataset.cmuxTheme = '\(mode)'; document.documentElement.style.colorScheme = '\(mode)'; }"
+            + "window.cmuxAgentBridge?.applyTheme?.(\(json));"
     }
 
     /// The shared web theme of `surface`. The New Tab page is transparent (the page background

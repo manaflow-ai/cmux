@@ -1,0 +1,34 @@
+{
+  "name": "@cmux/agent-engine",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "prepare": "vp config --no-agent",
+    "dev:server": "vp run --filter t3 dev",
+    "dev:web": "vp run --filter @t3tools/web dev",
+    "migrate-dev-db": "node apps/server/scripts/migrate-dev-db.ts",
+    "start": "vp run --filter t3 start",
+    "build": "vp run --filter './apps/*' build",
+    "build:web": "vp run --filter @t3tools/web build",
+    "build:server": "vp run --filter t3 build:bundle",
+    "typecheck": "vp run -r --cache --concurrency-limit 4 typecheck",
+    "tc": "vp run -r --cache --concurrency-limit 4 typecheck",
+    "lint": "vp lint --report-unused-disable-directives",
+    "test": "vp run -r test",
+    "fmt": "vp fmt",
+    "fmt:check": "vp fmt --check",
+    "clean": "rm -rf node_modules apps/*/node_modules packages/*/node_modules apps/*/dist packages/*/dist .vite-plus apps/*/.vite-plus packages/*/.vite-plus"
+  },
+  "devDependencies": {
+    "@coderabbitai/config": "1.2.0",
+    "@effect/tsgo": "0.67.1",
+    "@shadcn/lint": "0.1.5",
+    "@types/node": "catalog:",
+    "knip": "6.34.0",
+    "vite-plus": "catalog:"
+  },
+  "engines": {
+    "node": ">=22.16"
+  },
+  "packageManager": "pnpm@12.14.0"
+}

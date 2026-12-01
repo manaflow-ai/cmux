@@ -21,6 +21,10 @@ enum MainMenu {
         let placedElsewhere = Set((quitIDs + [ActionID("about")]).compactMap { registry.title(for: $0) })
         app += compactMainMenuItems(for: .app, registry: registry).filter { !placedElsewhere.contains($0.title) }
         if let customizations { app = CustomizationsMenu.inserting(customizations, into: app, after: [registry.title(for: "customize.open"), registry.title(for: "openSettings")]) }
+        if registry.action(for: "iphone.pair") != nil, let pairItem = registry.makeMenuItem(for: "iphone.pair") {
+            app.append(.separator())
+            app.append(pairItem)
+        }
         app += [
             .separator(),
             NSMenuItem(title: Strings.menuHide, action: #selector(NSApplication.hide(_:)), keyEquivalent: "h"),

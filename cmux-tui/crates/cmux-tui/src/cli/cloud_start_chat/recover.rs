@@ -11,25 +11,134 @@
 //! [`recovery`] is one exhaustive `match`: a new [`Class`] without a row does not compile, and the table test
 //! (recover_tests.rs) injects every class in [`Class::ALL`] and checks the start path recovers or passes it through.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-// The table itself is cmux-cloud-start-core's, shared with the app's chat pane start (`CloudStartChat.reply`, op
-// `cloud_start_pane_recovery`): one table for both starts, so a class added there is a row both answer.
-pub(super) use cmux_cloud_start_core::recover::{Action, Class, recovery};
-use cmux_cloud_start_core::recover::{RERUN_MAX_PAUSE, RERUN_PAUSE};
+const RERUN_PAUSE: Duration = Duration::from_secs(2);
+const RERUN_MAX_PAUSE: Duration = Duration::from_secs(15);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Action {
+    FreshMachine,
+    MakeRoom,
+    RerunOnMachine,
+    Rerun,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Class {
+    MachineStuck,
+    StartPending,
+    ListUnread,
+    MachineCap,
+    SpendCap,
+    SignedOut,
+    AccountChanged,
+    AppNotConnected,
+    NoConnection,
+    AgentSignIn,
+    AgentLimit,
+    AgentRefused,
+    StartFailed,
+    NameTaken,
+    MakeRoomFailed,
+    TurnFailed,
+    TurnTimeout,
+    ChatUnreachable,
+    SendFailed,
+    PermissionWaiting,
+}
+
+impl Class {
+    pub(super) const ALL: &'static [Self] = &[
+        Self::MachineStuck,
+        Self::StartPending,
+        Self::ListUnread,
+        Self::MachineCap,
+        Self::SpendCap,
+        Self::SignedOut,
+        Self::AccountChanged,
+        Self::AppNotConnected,
+        Self::NoConnection,
+        Self::AgentSignIn,
+        Self::AgentLimit,
+        Self::AgentRefused,
+        Self::StartFailed,
+        Self::NameTaken,
+        Self::MakeRoomFailed,
+        Self::TurnFailed,
+        Self::TurnTimeout,
+        Self::ChatUnreachable,
+        Self::SendFailed,
+        Self::PermissionWaiting,
+    ];
+
+    pub(super) const NAMES: &'static [&'static str] = &[
+        "machine_stuck",
+        "start_pending",
+        "list_unread",
+        "machine_cap",
+        "spend_cap",
+        "signed_out",
+        "account_changed",
+        "app_not_connected",
+        "no_connection",
+        "agent_sign_in",
+        "agent_limit",
+        "agent_refused",
+        "start_failed",
+        "name_taken",
+        "make_room_failed",
+        "turn_failed",
+        "turn_timeout",
+        "chat_unreachable",
+        "send_failed",
+        "permission_waiting",
+    ];
+}
+
+pub(super) fn recovery(class: Class) -> Option<Action> {
+    match class {
+        Class::MachineStuck => Some(Action::FreshMachine),
+        Class::StartPending => Some(Action::RerunOnMachine),
+        Class::ListUnread => Some(Action::Rerun),
+        Class::MachineCap => Some(Action::MakeRoom),
+        _ => None,
+    }
+}
 
 use super::{
     Deadline, Machine, Outcome, Request, Runner, at, fresh, make_room, run_once, start_fault,
 };
 
-/// The class of a start error, from its `code` (and the app's words for `unavailable`); `None` for a code no class
-/// names, which passes through as before (cmux-cloud-start-core `recover::classify`).
+/// The class of a start error, from its `code` (and the app's words for `unavailable`).
 pub(super) fn classify(error: &Value) -> Option<Class> {
     let code = at(error, "code").as_str().unwrap_or_default();
-    let message = at(error, "message").as_str().unwrap_or_default();
-    cmux_cloud_start_core::recover::classify(code, message, chat_may_exist(error))
+    let _message = at(error, "message").as_str().unwrap_or_default();
+    let may_exist = chat_may_exist(error);
+    match code {
+        "cloud.machine_stuck" => Some(Class::MachineStuck),
+        "cloud.start_pending" if !may_exist => Some(Class::StartPending),
+        "cloud.list_unread" => Some(Class::ListUnread),
+        "cloud.machine_cap" => Some(Class::MachineCap),
+        "cloud.spend_cap" => Some(Class::SpendCap),
+        "cloud.signed_out" => Some(Class::SignedOut),
+        "cloud.account_changed" => Some(Class::AccountChanged),
+        "cloud.app_not_connected" => Some(Class::AppNotConnected),
+        "auth.token" => Some(Class::AgentSignIn),
+        "agent.limit_reached" => Some(Class::AgentLimit),
+        "agent_session.bad_request" => Some(Class::AgentRefused),
+        "cloud.start_failed" => Some(Class::StartFailed),
+        "cloud.name_taken" => Some(Class::NameTaken),
+        "cloud.make_room_failed" => Some(Class::MakeRoomFailed),
+        "chat.turn_failed" => Some(Class::TurnFailed),
+        "chat.wait_timeout" => Some(Class::TurnTimeout),
+        "chat.unreachable" => Some(Class::ChatUnreachable),
+        "chat.send_failed" => Some(Class::SendFailed),
+        "chat.permission_waiting" => Some(Class::PermissionWaiting),
+        _ => None,
+    }
 }
 
 /// A pending answer that may have a chat behind it: the prompt was on its way (`sent: unknown`), or a chat had

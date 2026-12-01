@@ -74,6 +74,7 @@ pub mod launcher;
 pub mod mirror;
 mod mirror_state;
 pub mod reattach;
+pub mod resume;
 pub mod resume_class;
 pub mod spaces;
 

@@ -35,7 +35,6 @@ enum AppActions {
         PageCommandHandlers.bind(into: registry, context: context); laps.lap("PageCommandHandlers.bind")
         ListHandlers.bind(into: registry, context: context); laps.lap("ListHandlers.bind")
         PasswordHandlers.bind(into: registry, context: context); laps.lap("PasswordHandlers.bind")
-        CloudPageHandlers.bind(into: registry, context: context); laps.lap("CloudPageHandlers.bind")
         WorkspaceHandlers.bind(into: registry, context: context); laps.lap("WorkspaceHandlers.bind")
         WorkspaceVerbHandlers.bind(into: registry, context: context); laps.lap("WorkspaceVerbHandlers.bind")
         WorkspaceStructureHandlers.bind(into: registry, context: context); laps.lap("WorkspaceStructureHandlers.bind")
@@ -105,7 +104,6 @@ enum AppActions {
         AgentChatMenuHandlers.bindEditors(into: registry, context: context); laps.lap("AgentChatMenuHandlers.bindEditors")
         AgentConfigurationHandlers.bind(into: registry, context: context); laps.lap("AgentConfigurationHandlers.bind")
         AgentChatKeyHandlers.bind(into: registry, context: context); laps.lap("AgentChatKeyHandlers.bind")
-        CloudHandlers.bind(into: registry, context: context); laps.lap("CloudHandlers.bind")
         DaemonStartupWait(daemon: services.daemon).bind(into: registry); laps.lap("DaemonStartupWait")
         RemoteHandlers.bind(into: registry, context: context); laps.lap("RemoteHandlers.bind")
         SSHTargetHandlers.bind(into: registry, context: context); laps.lap("SSHTargetHandlers.bind")
@@ -227,5 +225,16 @@ enum AppActions {
             window.sidebar.container.sidebarView.focusList()
             window.focus.send(.focusTarget(.sidebar(keyboard: true), source: .intent)) // the CLI's run is not the person's intent
         }
+        registry.register(Action(
+            id: "iphone.pair",
+            title: "Pair iPhone…",
+            keywords: ["iphone", "ios", "mobile", "qr", "pair", "scan", "agent server", "lan", "tailscale"],
+            handler: { [weak services] in
+                guard let services,
+                      let window = services.windows.active?.window ?? services.windows.controllers.compactMap(\.window).first,
+                      let anchor = window.contentView else { return }
+                services.pairIPhonePopover.show(relativeTo: anchor, preferredEdge: .maxY)
+            }
+        ))
     }
 }

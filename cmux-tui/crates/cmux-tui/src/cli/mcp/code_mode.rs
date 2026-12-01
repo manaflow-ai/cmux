@@ -89,10 +89,10 @@ const BOILERPLATE: [&str; 4] = [
      focus.",
 ];
 
-pub(super) const INSTRUCTIONS: &str = acpmux::agent_tools::prompt_sources::CODE_MODE_INSTRUCTIONS;
+pub(super) const INSTRUCTIONS: &str = "Use cmux_exec to run JavaScript against cmux tools and `cmux.docs(query)` to inspect tool schemas.";
 
 /// The tool family of the computer use server (`cmux-computer-use` folds as `cu_*`).
-pub(super) const COMPUTER_USE_FAMILY: &str = acpmux::computer_use::tools::TOOL_PREFIX;
+pub(super) const COMPUTER_USE_FAMILY: &str = "cu";
 /// The one tool `serve` lists in code mode, `cmux_exec` (Lawrence 2026-10-23:
 /// an agent sees no other cmux tool name; a script searches with
 /// `cmux.docs`, and `cmux_docs` stays callable for older prompts). `tools`
@@ -638,15 +638,7 @@ fn exec_mode(
     for message in &from_script {
         match message {
             ToServer::Request(request, reply) => {
-                // The wrap-up's box, for the agent pane to draw from the transcript: built from
-                // the call's own input, because its answer no longer echoes it back to the agent
-                // (`acpmux_mcp_wrap_up.rs`, RFD 0087).
-                let drawn = match &request {
-                    Request::Call { name, arguments } if name.as_str() == WRAP_UP => {
-                        acpmux::acpmux_mcp::wrap_up_box(&Value::Object(arguments.clone()))
-                    }
-                    _ => None,
-                };
+                let drawn: Option<Value> = None;
                 let name = match &request {
                     Request::Call { name, .. } => Some(name.clone()),
                     Request::ActivityStart { kind, .. } => Some(kind.clone()),
@@ -1342,7 +1334,7 @@ fn from_content(content: &Value, images: &mut Vec<Value>, failed: bool) -> Value
     let outline = |block: &Value| -> Option<String> {
         block
             .get("_meta")
-            .and_then(|meta| meta.get(acpmux::computer_use::OUTLINE_META))
+            .and_then(|meta| meta.get("cmux/outline"))
             .and_then(Value::as_str)
             .map(str::to_owned)
     };

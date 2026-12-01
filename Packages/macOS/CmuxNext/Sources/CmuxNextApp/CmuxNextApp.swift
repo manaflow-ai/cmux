@@ -1,7 +1,6 @@
 import AppKit
 import CmuxNextAgentPane
 import CmuxNextBrowser
-import CmuxNextCloud
 import CmuxNextControl
 import CmuxNextDaemon
 import CmuxNextDesign
@@ -37,8 +36,6 @@ public struct CmuxNextApp {
         // Before any thread starts or anything reads the environment: drop
         // cmux variables inherited from a shell inside another cmux, so they
         // cannot pick this app's socket, tag, or daemon session.
-        // A debug build's sign-in choice (CMUX_AUTH_CREDENTIALS_FILE and friends) is kept for CloudAuth only.
-        CloudAuth.captureLaunchEnvironment()
         // This process's only environment writes, then the freeze: a write
         // after it stops a debug build (ProcessEnvironmentGuard).
         Self.prepareLaunchEnvironment()
@@ -75,8 +72,7 @@ public struct CmuxNextApp {
         launchImages.prefetch(on: work) { DebugTimings.markLaunch($0) }; chromium.start(on: work, when: launchImages.savedPagesExist) // a restored Chromium page's framework
         TerminalLaunchFrames.beside(state).prefetch(on: work, mark: { DebugTimings.markLaunch($0) }, markAt: { DebugTimings.markLaunch($0, at: $1) })
         relaunchWake.begin(on: work)
-        // The bundled CLI's Cloud environment read, off the main thread while AppKit starts; the daemon starts after it.
-        let cloudEnvironment = CloudEnvironmentBootstrap.startAtLaunch(work: work); let settingsRead = SettingsController.startLaunchRead(buildDefaults: .thisBuild) { DebugTimings.markLaunch($0) } // and the settings file's: from AppDelegate's init it started ~37 ms later and the launch awaited it (app.settings_awaited)
+        let settingsRead = SettingsController.startLaunchRead(buildDefaults: .thisBuild) { DebugTimings.markLaunch($0) } // and the settings file's: from AppDelegate's init it started ~37 ms later and the launch awaited it (app.settings_awaited)
         DebugTimings.markLaunch("main.reads_started") // DEV and NIGHTLY crash at an exception's throw site (cx-r3q), before NSApp exists.
         CrashOnExceptions.register(); DebugTimings.markLaunch("main.crash_handlers")
         // Instantiate the CEF-ready subclass before anything touches NSApp.
@@ -84,7 +80,7 @@ public struct CmuxNextApp {
         (app as? CmuxApplication)?.refusesActivation = ProcessInfo.processInfo.environment["CMUX_NEXT_NO_ACTIVATE"] == "1"
             || environment.relaunchBehind != nil
         let shell = LaunchShell.atLaunch(bundleID: LaunchShell.shows(noActivate: environment.noActivate, testWindow: environment.testWindow != nil, relaunchBehind: environment.relaunchBehind != nil, environment: ProcessInfo.processInfo.environment) ? environment.launch.bundleID : nil, session: environment.daemonSession) { DebugTimings.markLaunch($0) }; DebugTimings.markLaunch("main.launch_shell_made") // stage 0 (LaunchShell): its plan and image decode while AppKit starts; none for test and relaunch-behind launches, nor agent ones unless a bench sets CMUX_NEXT_LAUNCH_SHELL
-        let delegate = AppDelegate(environment: environment, launchReads: (work, launchImages, relaunchWake, chromium, shell), cloudEnvironment: cloudEnvironment, launchSnapshot: launchSnapshot, settingsRead: settingsRead)
+        let delegate = AppDelegate(environment: environment, launchReads: (work, launchImages, relaunchWake, chromium, shell), launchSnapshot: launchSnapshot, settingsRead: settingsRead)
         DebugTimings.markLaunch("main.delegate_made"); app.delegate = delegate; app.setActivationPolicy(.regular)
         DebugTimings.markLaunch("main.nsapp"); DebugTimings.markLaunch("main.run")
         // NSApplication.delegate is weak; keep the delegate alive for the run.

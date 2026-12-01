@@ -98,11 +98,7 @@ impl ForumOwner {
     /// The forum at `url` for `team`, signing with the agent key `key`.
     pub(crate) fn at(url: String, team: &str, key: &str) -> Self {
         let _ = rustls::crypto::ring::default_provider().install_default();
-        let Ok(headers) = cmux_build_space::headers() else {
-            return Self { forum: Err("build_space"), runtime: OnceLock::new() };
-        };
         let http = cmux_egress::client_builder("cmux_tui_core::server::forum_routed")
-            .default_headers(headers)
             .redirect(reqwest::redirect::Policy::none())
             .user_agent(concat!("cmux-tui/", env!("CARGO_PKG_VERSION")))
             .timeout(CALL_TIMEOUT)

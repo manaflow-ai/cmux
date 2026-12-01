@@ -17,25 +17,6 @@ pub(super) fn app_failure(error: Value) -> Outcome {
             1,
         );
     }
-    // No Cloud connection serves the harness: a stable code, the harness named, why, and the command that opens
-    // the connect-a-login setup (Leo, 2026-11-29: "a clear error and a sign-in path, not a 1 s silent failure").
-    if let Some(found) = (at(&error, "code").as_str() == Some("unavailable"))
-        .then(|| cmux_cloud_start_core::recover::no_connection(&message))
-        .flatten()
-    {
-        let gateway = found
-            .gateway_code
-            .as_ref()
-            .map(|code| json!({"team": found.gateway_team, "code": code}));
-        return failed(
-            cmux_cloud_start_core::recover::NO_CONNECTION_CODE,
-            found.message(),
-            json!({"harness": found.harness, "agent": found.agent, "connect": found.connect_command(),
-                   "connect_url": found.connect_url, "gateway": gateway, "local_login": found.local_login,
-                   "retry": found.again, "app": error}),
-            1,
-        );
-    }
     // An agent chat's start asks nobody (`cloud.agentsStartWithoutAsking`, on by default), so a
     // refusal here is the app's own; when the person turned asking back on, the app's refusal (Not
     // now, or no answer) already names the command to run again.

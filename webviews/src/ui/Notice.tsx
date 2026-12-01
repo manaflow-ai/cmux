@@ -9,7 +9,7 @@
 //   the kind shows in a small mark and the title, the card stays quiet glass (Leo 2026-10-29 on
 //   recovery cards). retry-prompt-ok: `retry` is only for a retry with a cost or side effect the person
 //   chooses (a session start, a re-sent message); a read that asking again clears gets no Retry, it asks
-//   again on its own (agent-session/acpmux/autoRetry.ts; Leo 2026-11-22: "vacuous decisions like that
+//   again on its own (shared-pane/acpmux/autoRetry.ts; Leo 2026-11-22: "vacuous decisions like that
 //   should be just done").
 //
 // A notice opens in one frame and may fade out (menus and popovers have no fade-in; rulings.md). It
@@ -18,7 +18,7 @@
 // (toolCards) rather than drawing their own.
 import { Checkbox } from "@base-ui/react/checkbox";
 import { useId, useRef, type KeyboardEvent, type ReactNode } from "react";
-import { Spinner } from "../agent-session/acpmux/conversation/Spinner";
+import { Spinner } from "../shared-pane/acpmux/conversation/Spinner";
 import { Button } from "./Button";
 import { cx } from "./cx";
 import { DismissButton } from "./DismissButton";

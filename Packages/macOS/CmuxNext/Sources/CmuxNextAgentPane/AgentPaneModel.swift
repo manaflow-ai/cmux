@@ -1,5 +1,4 @@
 public import AppKit
-public import CmuxNextCloud
 public import CmuxNextDesign
 public import CmuxNextSettings
 public import Foundation
@@ -210,54 +209,16 @@ public final class AgentPaneModel {
     @ObservationIgnored public var onCloudSendGesture: (@MainActor () -> Void)?
     /// A new chat's first send with Cloud picked (``AgentPaneCloudStart``); nil: no Cloud chats here.
     @ObservationIgnored public var onCloudStartChat: (@MainActor (AgentPaneCloudStart) async -> [String: Any])?
-    /// Signs into the app's Cloud account for inline first-send recovery; nil when Cloud is unavailable.
     @ObservationIgnored public var onCloudSignIn: (@MainActor () async -> Bool)?
-    /// The Set up Cloud card's way in, then the wait for a connection serving the family (``CloudSetup/setUp(_:family:)``);
-    /// The result binds the retry to its Cloud placement. Nil means the wait ended or Cloud is unavailable.
-    @ObservationIgnored public var onCloudSetUp: (@MainActor (CloudSetup.Action, String, String?, String?) async -> Result<CloudSetup.SetupCompletion, CloudSetup.SetUpEnd>)?
-    /// Per family a Cloud chat runs, readiness and the reason when disconnected (``CloudSetup/served()``); nil when Cloud is unavailable.
-    @ObservationIgnored public var onCloudServed: (@MainActor (String?, String?) async -> CloudSetup.Readiness)?
-    /// Opens Settings > Cloud > Cloud models for the picker's Connect (``CloudSetup/connect(family:)``); nil when Cloud is unavailable.
     @ObservationIgnored public var onCloudConnect: (@MainActor (String, String?, String?, String?) -> Void)?
-    /// Proves the current tab's connection to its own Cloud machine before opening Models for recovery.
     @ObservationIgnored var ownsCloudConnectionMachine: (@MainActor (String) -> Bool)?
     @ObservationIgnored public var mayRecoverCloudConnection: (@MainActor (String) async -> String?)?
-    /// Which families an unscoped Cloud start can run now, or nil when there was no read.
     @ObservationIgnored public var onCloudSetupState: (@MainActor () async -> [String: Bool]?)?
-
-    /// Wires Cloud setup, scoped readiness, the unscoped picker read and the Settings action.
-    public func useCloudSetup(_ setup: CloudSetup?) {
-        guard let setup else {
-            (onCloudSetUp, onCloudServed, onCloudConnect, onCloudSetupState) = (nil, nil, nil, nil)
-            ownsCloudConnectionMachine = nil
-            return
-        }
-        ownsCloudConnectionMachine = { setup.ownsMachine?($0) == true }
-        onCloudSetUp = { await setup.setUpResult($0, family: $1, machine: $2, environment: $3) }
-        onCloudServed = { await setup.served(machine: $0, environment: $1) }
-        onCloudSetupState = { await setup.serving() }
-        onCloudConnect = { setup.connect(family: $0, machine: $1, environment: $2, recoverySession: $3) }
-    }
-    /// Whether the app's Cloud account is signed in now (in another pane, window or Settings, say):
-    /// a `cloud.signIn` then resumes without opening the browser. nil reads as not signed in.
     @ObservationIgnored public var onCloudSignedIn: (@MainActor () -> Bool)?
-    /// Bumped by `cloud.signInCancel`: a `cloud.signIn` that began under an older value keeps no click.
     @ObservationIgnored var cloudSignInGeneration = 0
-    /// The empty chat of this pane a `cloud.startChat` named as the one it replaces (``AgentPaneCloudStart/replacesChat``):
-    /// its start's `cloud.signIn` and `cloud.setUp` are taken while this pane still shows that chat.
     @ObservationIgnored var cloudStartReplaces: String?
-    /// The Cloud start this pane's page sent, from its run to its end, for a page built again meanwhile
-    /// (``AgentPaneCloudStartResume``): nil when none runs or ended unseen.
     @ObservationIgnored public internal(set) var cloudStartResume: AgentPaneCloudStartResume?
-    /// This pane's browser sign-in while a `cloud.signIn` waits on it; an expired `cloud.signInCancel` cancels it.
     @ObservationIgnored var cloudSignInBrowser: Task<Bool, Never>?
-    /// This pane's Set up Cloud wait while a `cloud.setUp` waits on it; `cloud.signInCancel` cancels it.
-    @ObservationIgnored var cloudSetUpWait: Task<Result<CloudSetup.SetupCompletion, CloudSetup.SetUpEnd>, Never>?
-    /// The model picker's set up wait (`cloud.setUp` with no key), apart from the card's ``cloudSetUpWait``.
-    @ObservationIgnored var pickerSetUpWait: Task<Result<CloudSetup.SetupCompletion, CloudSetup.SetUpEnd>, Never>?
-    /// The click a `cloud.signIn` kept once it signed in, for the page's one send again of that start
-    /// (``AgentPaneModel/takeCloudSignInGrant(_:)``); `cloud.signInCancel` drops it.
-    @ObservationIgnored var cloudSignInGrant: (key: String, generation: Int, until: ContinuousClock.Instant, completion: CloudSetup.SetupCompletion)?
     /// Reads this Mac's local repository catalog through its cmux daemon frame connection.
     @ObservationIgnored public var onCloudRepositoryLocal: (@MainActor () async throws -> Data)?
     /// For a Cloud chat, forwards machine actions through its tab host even while the page's

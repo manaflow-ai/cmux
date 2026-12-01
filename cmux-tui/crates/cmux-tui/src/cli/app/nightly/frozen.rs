@@ -139,7 +139,7 @@ impl Running {
             dictionary.get(key).and_then(plist::Value::as_string).map(str::trim).map(str::to_owned)
         };
         let bundle_id = text("CFBundleIdentifier")
-            .filter(|id| id.starts_with(cmux_cloud_config::config::RELEASE_BUNDLE_ID))?;
+            .filter(|id| id.starts_with("com.cmuxterm.app"))?;
         Some(Self {
             bundle: bundle.to_path_buf(),
             build: text("CFBundleVersion").filter(|build| !build.is_empty())?,

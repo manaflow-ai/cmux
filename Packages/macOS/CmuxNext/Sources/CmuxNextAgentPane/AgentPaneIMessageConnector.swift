@@ -1,4 +1,3 @@
-import CmuxNextCloud
 import CmuxNextCompat
 public import CmuxNextSettings
 import Foundation
@@ -71,11 +70,9 @@ public final class AgentPaneIMessageConnector {
         return AgentPaneReply.success(value.foundationObject)
     }
 
-    /// The existing app Rust JSON channel; SQLite reads stay off-main.
+    /// iMessage connector helper (Cloud FFI channel removed; fails closed).
     @concurrent nonisolated private static func call(_ request: JSONValue) async -> JSONValue? {
-        guard let data = try? JSONSerialization.data(withJSONObject: request.foundationObject),
-              let reply = CloudStartCore().callData("imessage", data, startingCapacity: 1024 * 1024) else { return nil }
-        return try? JSONValue.parse(reply)
+        nil
     }
 
     /// Held per pane to one per turn, and while nobody sees it (``AgentPaneShownPushes``): the page reads the state again when it shows.

@@ -95,8 +95,6 @@ final class NotificationCenterService {
     @ObservationIgnored let dockBadge = DockBadge(tile: AppDockTile())
     /// `notifications.dockBounce`: the running bounce, ended when nothing is unread.
     @ObservationIgnored let dockAttention = DockAttention()
-    /// Hands the daemon's local feed items to the cloud owner (feed.md 9.1).
-    @ObservationIgnored var feedDriver: FeedHandoffDriver?
     /// Agent permission prompts to the person's feed, while
     /// `feed.agentPermissionPrompts` is on (cx-aocz).
     @ObservationIgnored var permissionBridge: AcpmuxPermissionFeedBridge?
@@ -146,23 +144,7 @@ final class NotificationCenterService {
         ProgramStatusSeenStore.shared.persist(to: .standard)
         desktopPostingEnabled = !services.environment.showcase
         let feed = services.feed
-        let principal = FeedInstallPrincipal(identity: services.cloud.installIdentity, baseURL: feed.apiBaseURL,
-                                             configuration: services.cloud.auth.configuration,
-                                             machineIO: { [weak services] in services?.cloud.auth.machineIO })
-        let driver = makeFeedDriver(services, principal: principal)
-        feedDriver = driver
-        // The install id comes with the first install token: at launch and at each sign-in.
-        tasks.append(Task { [weak feed] in
-            for await signedIn in ObservationStream({ feed?.isSignedIn ?? false }) where signedIn { principal.refresh() }
-        })
-        // At activation (launch, sign-in, the first install token, a daemon
-        // that starts serving the capability) one pass rebuilds the queue (B3).
-        tasks.append(Task {
-            // A trigger: an input change while active (a daemon restart, a new install id, the daemon's ephemeral flags
-            // becoming known, which a pass waits for: #31210) rebuilds the queue again.
-            let session = services.daemon.store.session
-            for await active in ObservationStream({ ObservationTrigger((driver.isActive, session.known)) }) where active.value.0 { driver.run() }
-        })
+        let principal = FeedInstallPrincipal()
         tasks.append(followPermissionBridge(services, principal: principal))
         tasks.append(FeedNeedsYouPhone.follow(feed: feed, iphone: services.iphone))
         desktop.onOpen = { [weak self] id, surface in
@@ -184,8 +166,7 @@ final class NotificationCenterService {
         }
         followApprovals(services)
         let store = services.daemon.store, arrived: @MainActor (DaemonNotification, DaemonService) -> Void = { [weak self] in self?.arrived($0, from: $1) }
-        // A Cloud chat's turn ends and `cmux notify` land in its machine's store: heard as this Mac's are (cmux#66086).
-        tasks.append(Task { [followers] in for await _ in ObservationStream({ services.machines.cloud.map { ObjectIdentifier($0.daemon) } }) { followers.sync([services.daemon] + services.machines.cloud.map(\.daemon), arrived: arrived) } })
+        followers.sync([services.daemon], arrived: arrived)
         tasks.append(followViewedProgramStatus(store))
         tasks.append(followStatusRuns(store))
         tasks.append(followNotificationLedger(services.daemon))
@@ -461,15 +442,8 @@ final class NotificationCenterService {
             chiefPet?.read(tab: tab.id)
             desktop.withdraw(banners.removeValue(forKey: tab.id) ?? [])
         } else if let remote { desktop.withdraw(banners.removeValue(forKey: Self.bannerKey(tab.id, machine: remote.machineID)) ?? []) } // its own banners only
-        let driver = remote == nil ? feedDriver : nil
-        // Read now (dots, badges, Cmd-Opt-U) and kept while the daemon is down or restoring; the tree's echo settles
-        // it, only the daemon's refusal rolls it back (DaemonService+TabReads).
         guard let daemon = remote ?? services?.daemon else { return tab.expectNotificationRead() }
-        daemon.readNotification(of: tab) { reply in
-            // Items that already moved are read in the cloud (B5).
-            // task-owner: one hop to the feed driver per answered read; nothing to cancel
-            if let refused = reply.refused, !refused.isEmpty { Task { await driver?.acknowledged(refused) } }
-        }
+        daemon.readNotification(of: tab) { _ in }
     }
 
     /// An agent chat's turn ended: with `notifications.attention.agentChats` on (off by default),
@@ -542,7 +516,6 @@ final class NotificationCenterService {
         note("arrived \(notification.notification.rawValue) \(source.rawValue) tab=\(located?.tab.id ?? "-") \(decision)")
         guard let located else {
             guard desktopPostingEnabled else { return note("desktop posting suppressed") }
-            feedDriver?.run()
             if let workspace, decision.attention { moveToTop(workspace, finishedTurn: notification.isFinishedTurn) }
             soundGate.admit(&decision, cooldownSeconds: preferences.sounds.cooldownSeconds)
             if decision.desktop {
@@ -594,7 +567,6 @@ final class NotificationCenterService {
     private func keepSeenUnread(_ located: LocatedTab, decision: NotificationPolicy.Decision, note line: String) {
         note(line)
         soundGate.playSeen(decision, sounds: preferences.sounds)
-        feedDriver?.noteArrival(terminal: located.tab.terminalResourceID?.rawValue, alerted: false)
         if let seconds = decision.timeout { scheduleTimeout(seconds, tabID: located.tab.id) }
     }
 
@@ -626,8 +598,6 @@ final class NotificationCenterService {
             if let seconds = decision.timeout { scheduleTimeout(seconds, tabID: located.tab.id) }
             return
         }
-        feedDriver?.noteArrival(terminal: located.tab.terminalResourceID?.rawValue, alerted: decision.alerts)
-        feedDriver?.run()
         soundGate.admit(&decision, cooldownSeconds: preferences.sounds.cooldownSeconds)
         if decision.desktop {
             // Agents finishing together in one workspace share one silent digest banner (FinishedBannerBursts).

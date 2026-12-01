@@ -2,10 +2,9 @@ use super::*;
 
 #[test]
 fn each_api_joins_its_own_platform_and_an_unknown_api_none() {
-    use cmux_cloud_environment as e;
-    assert_eq!(platform_for(e::PRODUCTION_API), Some(e::PRODUCTION_PLATFORM));
-    assert_eq!(platform_for(&format!("{}/", e::STAGING_API)), Some(e::STAGING_PLATFORM));
-    assert_eq!(platform_for(e::DEVELOPMENT_API), Some(e::DEVELOPMENT_PLATFORM));
+    assert_eq!(platform_for(PRODUCTION_API), Some(PRODUCTION_PLATFORM));
+    assert_eq!(platform_for(&format!("{STAGING_API}/")), Some(STAGING_PLATFORM));
+    assert_eq!(platform_for(DEVELOPMENT_API), Some(DEVELOPMENT_PLATFORM));
     assert_eq!(platform_for("https://example.com"), None);
     assert_eq!(
         redeem(

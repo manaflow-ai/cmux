@@ -43,8 +43,6 @@ mod claude_wrapper;
 mod cli;
 mod client_log;
 #[cfg(unix)]
-mod cloud_conversations_backend;
-#[cfg(unix)]
 mod cloud_environment;
 #[cfg(unix)]
 #[cfg(unix)]
@@ -146,6 +144,7 @@ mod session;
 mod sidebar_files;
 mod sidebar_projection;
 mod sidebar_status;
+mod ssh_config_hosts;
 #[cfg(unix)]
 mod staged_update;
 /// The interactive client's UI-loop hang watchdog (sample, report, cancel, restart).
@@ -1896,28 +1895,14 @@ pub fn main() -> std::process::ExitCode {
     unsafe {
         cmux_tui_core::test_owner::adopt();
     }
-    // Before any mode can serve `identify` or `ping`, or run acpmux.
+    // Before any mode can serve `identify` or `ping`.
     cmux_tui_core::server::install_build_stamp(build_stamp());
     cmux_tui_core::server::hooks::install_hooks();
     cmux_tui_core::release::install_distribution_version(version_report::DISTRIBUTION_STAMP);
-    acpmux::hub::install_build(acpmux_build_id::build());
-    // acpmux is headless; its interactive commands open the terminal UI this binary links.
-    acpmux_tui::install();
     #[cfg(unix)]
     cmux_tui_core::git_seed::on_seeded(seed_deps_warm::warm_seeded_deps);
     // The daemon's `device-setup` (the app's set-up buttons) runs `cmux device setup|start`'s code.
     cmux_tui_core::device_setup::on_device_setup(devices::setup::daemon_run);
-    // `cmux` (CLI and mux) and `acpmux` (a symlink) are one binary, one version.
-    #[cfg(unix)]
-    if std::env::args_os()
-        .next()
-        .as_deref()
-        .and_then(|argv0| Path::new(argv0).file_name())
-        .is_some_and(|name| name == "acpmux")
-    {
-        let code = acp::run_standalone(std::env::args_os().skip(1).collect());
-        return std::process::ExitCode::from(u8::try_from(code).unwrap_or(1));
-    }
     // Hook helper mode and classic cmux's hook commands (see `classic_hooks::run`).
     if let Some(code) = classic_hooks::run() {
         return code;
@@ -1936,13 +1921,10 @@ pub fn main() -> std::process::ExitCode {
 /// cmux terminal (CMUX-938).
 #[cfg(unix)]
 pub const FOLDED_HOSTS: &[&str] =
-    &["cmux-browser-host", "cmux-app-host", "cmux-agent-screen-detection", "cmux-cloud-plugin"];
+    &["cmux-browser-host", "cmux-app-host", "cmux-agent-screen-detection"];
 
-/// Old argv[0] names this binary still answers as, but that no bundle links
-/// anymore: an app whose first-party manifest is older than this binary (a
-/// hot-applied bin/) still starts its Cloud server as bin/cmux-cloud.
 #[cfg(unix)]
-const LEGACY_FOLDED_HOSTS: &[&str] = &["cmux-cloud"];
+const LEGACY_FOLDED_HOSTS: &[&str] = &[];
 
 /// Set to `1` on a run through a folded name: the binary prints
 /// `folded-hosts: <name>...` ([`FOLDED_HOSTS`]) and exits, so the bundle
@@ -1980,14 +1962,6 @@ fn run_folded_host() -> Option<std::process::ExitCode> {
         // A panic in the plugin still ends its process here, where panics
         // unwind: `cli::run` installs that hook (its own build is panic=abort).
         "cmux-agent-screen-detection" => cmux_agent_screen_detection::cli::run(args()),
-        // What a `main` returning `io::Result` prints and exits with on an error.
-        "cmux-cloud-plugin" | "cmux-cloud" => match cmux_cloud::run_stdio() {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(error) => {
-                eprintln!("Error: {error:?}");
-                ExitCode::FAILURE
-            }
-        },
         _ => return None,
     })
 }
@@ -2085,11 +2059,8 @@ fn run_main() {
     // machine in the terminal: sign in, readiness, the agent's stream, and a chat that survives
     // a dropped link. Its links dial through this binary (`carrier dial`, `acp stdio`).
     if raw_args.first().map(String::as_str) == Some("autocloud") {
-        discard_provider_secret_environment();
-        let args = std::iter::once(OsString::from("cmux autocloud"))
-            .chain(raw_args.iter().skip(1).map(OsString::from))
-            .collect();
-        client_log::exit(cmux_autocloud::run(args));
+        eprintln!("cmux: autocloud is not enabled in this build");
+        client_log::exit(1);
     }
     #[cfg(unix)]
     if let Some(args) = cli::share_screen_args(&raw_args) {
@@ -2991,16 +2962,10 @@ fn run_server(
     loopback_policy::install(&mux, loopback_forward_policy);
     mux.start_terminal_warm_compact();
     #[cfg(unix)]
-    mux.watch_agent_chats(acp::daemon_socket_path());
-    #[cfg(unix)]
-    acp::install_daemon_acpmux(&mux, &socket_path);
-    #[cfg(unix)]
     mux.set_agent_start_host(agent_start_host::source());
     let served_socket = pending_server.into_bound_path();
     mux.start_journal_plugin(served_socket.clone());
     let mut served_mux_cleanup = ServedMuxCleanup::new(mux.clone(), served_socket);
-    #[cfg(unix)]
-    cloud_conversations_backend::install(&mux);
     #[cfg(unix)]
     cmux_tui_core::server::set_link_share_app_scheme(&mux, share_room::app_scheme().as_deref());
     #[cfg(unix)]

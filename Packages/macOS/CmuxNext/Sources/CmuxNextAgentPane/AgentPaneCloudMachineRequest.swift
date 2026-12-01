@@ -1,4 +1,3 @@
-public import CmuxNextCloud
 public import Foundation
 
 /// The signed-in account's Cloud machines in the composer's environment picker, beside the peers
@@ -155,12 +154,6 @@ public final class AgentPaneCloudMachines {
                 (self.cpu, self.memoryMb, self.diskMb) = (cpu, memoryMb, diskMb)
             }
 
-            /// From a record's size; nil when it names none of the three.
-            public init?(_ size: CloudMachine.Size?) {
-                guard let size, size.cpu != nil || size.memoryMb != nil || size.storageMb != nil else { return nil }
-                self.init(cpu: size.cpu, memoryMb: size.memoryMb, diskMb: size.storageMb)
-            }
-
             /// The reply's `size` object: only the positive numbers the record gave.
             var reply: [String: Any] {
                 var row: [String: Any] = [:]
@@ -236,43 +229,6 @@ public final class AgentPaneCloudMachines {
         case connected
         /// The read failed, or the machine is gone or failed.
         case refuse
-    }
-
-    public static func recoveryAttach(fresh: Bool, status: CloudMachine.Status?, connected: Bool) -> RecoveryAttach {
-        guard fresh, let status else { return .refuse }
-        if status == .paused { return .resume }
-        guard status.isLive else { return .refuse }
-        return connected ? .connected : .connect
-    }
-
-    /// Refreshes, then reads the machine, then resumes or connects only on what that fresh read says.
-    public static func recoveryAttach(
-        refresh: @MainActor () async -> Bool,
-        machine: @MainActor () -> (status: CloudMachine.Status, connected: Bool)?,
-        resume: @MainActor () -> Void,
-        connect: @MainActor () -> Void
-    ) async -> Bool {
-        let fresh = await refresh()
-        let read = machine()
-        switch recoveryAttach(fresh: fresh, status: read?.status, connected: read?.connected ?? false) {
-        case .resume:
-            resume()
-            return true
-        case .connect:
-            connect()
-            return true
-        case .connected:
-            return true
-        case .refuse:
-            return false
-        }
-    }
-
-    /// A typing prewarm (``prewarm``) is a hint: it resumes (`resume`, script-originated) only a paused machine of the
-    /// loaded list while the App may call Cloud (`allowed`). True once the resume was accepted.
-    public static func prewarmIfPaused(allowed: Bool, status: CloudMachine.Status?, resume: @MainActor () async throws -> Void) async -> Bool {
-        guard allowed, status == .paused else { return false }
-        return (try? await resume()) != nil
     }
 
     /// Runs Open Machine on a machine of the loaded list; false when it is not one.

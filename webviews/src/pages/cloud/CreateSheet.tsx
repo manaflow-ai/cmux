@@ -8,7 +8,7 @@
 // draft holds one idempotency key, so a double submit or a retry creates one machine. Plain Return
 // submits and Escape closes; chords are ignored.
 import type { KeyboardEvent } from "react";
-import { useAutoRetry } from "../../agent-session/acpmux/autoRetry";
+import { useAutoRetry } from "../../shared-pane/acpmux/autoRetry";
 import type { Strings } from "../shared/i18n";
 import { formatMegabytes, memoryChoices, plain } from "./model";
 import { PlanNotice } from "./Notices";

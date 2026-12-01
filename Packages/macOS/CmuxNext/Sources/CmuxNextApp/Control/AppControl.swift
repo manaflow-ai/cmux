@@ -81,7 +81,7 @@ final class AppControl {
 
     func start(registry: ActionRegistry, settings: SettingsController, launch: LaunchIdentity, services: AppServices, afterFirstFrame: @escaping @MainActor () async -> Void) async throws {
         await settings.waitForLoad(atLeast: 1)
-        let service = try await ControlService.startAfterFirstFrame(firstFrame: { await afterFirstFrame(); DebugTimings.markLaunch("control.first_frame_seen") }, registry: registry, settings: settings, launch: launch, frameSource: frames, watchdog: watchdog, sessionConsent: .forNightly(launch: launch, auth: services.cloud.auth) { await CmuxDialogCenter.shared.askConsent(title: $0, lines: $1, allow: $2, deny: $3, identifier: "session-consent") }); DebugTimings.markLaunch("control.socket_bound")
+        let service = try await ControlService.startAfterFirstFrame(firstFrame: { await afterFirstFrame(); DebugTimings.markLaunch("control.first_frame_seen") }, registry: registry, settings: settings, launch: launch, frameSource: frames, watchdog: watchdog); DebugTimings.markLaunch("control.socket_bound")
         self.service = service; DebugTimings.markLaunch("control.socket_bound")
         let budget = ActionBudgetReporter(monitor: services.actionBudget, naming: ActionReportNaming(catalog: Set(registry.descriptors.map(\.id.rawValue))),
                                           overBudget: watchdog.overBudget, sampling: recordsTaskBudgets,
@@ -98,13 +98,28 @@ final class AppControl {
         service.router.register(KeybindingControl.methods(services: services))
         // `video.frames`: a video's numbers and frames for the agent tools `video_info` and `video_frames`.
         service.router.register(VideoControl().methods())
-        // `agent.acpmux`: the acpmux this app's chat tabs use (`cmux agents chat new`, #23026).
+        // `agent.acpmux`: legacy socket path query; `agent.pair_link`: mint a LAN/Tailscale QR pairing link for cmux iOS.
         let build = services.environment.build
-        service.router.register([.agentAcpmux {
-            let bin = Bundle.main.resourceURL?.appendingPathComponent("bin", isDirectory: true)
-            return AcpmuxEnvironment.resolve(build: build, bundledBinDirectory: bin, environment: ProcessInfo.processInfo.environment)
-                .map { ($0.socketPath, $0.home.path) }
-        }])
+        service.router.register([
+            .agentAcpmux {
+                let bin = Bundle.main.resourceURL?.appendingPathComponent("bin", isDirectory: true)
+                return AcpmuxEnvironment.resolve(build: build, bundledBinDirectory: bin, environment: ProcessInfo.processInfo.environment)
+                    .map { ($0.socketPath, $0.home.path) }
+            },
+            .async("agent.pair_link") { _ in
+                let link = try await { @MainActor in
+                    try await AgentServerHost.shared.mintPairingLink()
+                }()
+                var result: [String: JSONValue] = [
+                    "deep_link": .string(link.deepLinkURL.absoluteString),
+                    "pairing_url": .string(link.pairingHTTPURL.absoluteString),
+                    "host": .string(link.host),
+                    "port": .number(Double(link.port)),
+                ]
+                if let expiresAt = link.expiresAt { result["expires_at"] = .string(expiresAt) }
+                return .object(result)
+            }.withDeadline(.fixed(.seconds(30))),
+        ])
         service.router.register(SettingsControl.methods(services: services))
         service.router.register(services.cmuxRemoteActions.controlMethods())
         service.router.register(TerminalLinkOpenControl.methods(services: services))
@@ -115,7 +130,6 @@ final class AppControl {
         service.router.register(PermissionsControl.methods(services: services))
         service.router.register(ControlMethod.notifications(services: services))
         service.router.register(SessionTransferControl.methods(services: services))
-        service.router.register([CloudMachineStreamControl.method { [weak services] machine in try? await (await MainActor.run { services?.machines.session(machine)?.daemon.remoteEndpoint })?().socketPath }, CloudPlaceControl.method { [weak services] in services?.cloud.place.moveView(of: $0) }])
         // The error journal (`cmux errors`): app log, page consoles, acpmux, Chief, crash reports.
         let errors = ErrorJournalService.make(environment: services.environment)
         errorJournal = errors
@@ -256,11 +270,8 @@ final class AppControl {
                 guard let services else { return .value(.null) }
                 return .value(DebugOmnibar.report(call.params, services: services))
             },
-            // Chief hands (cx-om025): levels, presence key, waiting requests; answers HandsService.debug JSON text.
-            .mainActor("debug.hands") { [weak services] call in
-                guard let hands = services?.cloud.hands else { return .value(.null) }
-                return .followUp { [params = call.params.compactMapValues(\.stringValue)] in .string(await hands.debug(params)) }
-            },
+            // Chief hands (cx-om025): unavailable without Cloud.
+            .mainActor("debug.hands") { _ in .value(.null) },
             // Unread tabs, attention marks, banners and the dismissal log
             // (plans/cmux-next/notifications.md); "click" runs a banner click.
             .mainActor("debug.notifications") { [weak services] call in

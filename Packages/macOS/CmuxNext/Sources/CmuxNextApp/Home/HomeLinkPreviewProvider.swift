@@ -58,9 +58,6 @@ final class HomeLinkPreviewProvider: HomeLinkPreviewing {
                 return closed(kind, id)
             }
             return workspacePreview(open, services: services)
-        case .cloudSession(_, _, let session, _):
-            // A team Cloud session's record is in cmux Cloud; opening the link reads it (CloudSessionLink).
-            return closed(kind, session)
         case .legacyWorkspace, .legacyPane, .legacySurface: return closed(kind, url.lastPathComponent)
         }
     }

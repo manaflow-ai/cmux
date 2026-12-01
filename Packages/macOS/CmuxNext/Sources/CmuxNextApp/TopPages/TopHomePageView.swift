@@ -225,11 +225,6 @@ final class TopHomePageView: NSView {
                 followedChief = next.followed
             }
         }
-        let auth = home.services.cloud.auth
-        // task-owner: lives as long as this view; event-driven (Observation). Another account has its own pins.
-        accountObservation = Task {
-            for await _ in ObservationStream({ auth.user?.id }) { sidebar.reloadPins() }
-        }
         // task-owner: lives as long as this view; event-driven (Observation)
         requestsObservation = Task { [weak self] in
             for await count in ObservationStream({ home.requests.items.count }) { self?.list.showRequests(count) }
@@ -536,7 +531,7 @@ final class TopHomePageView: NSView {
         guard let services else { return }
         let home = services.home, sheet = HomeNewChiefSheet()
         sheet.onCreate = { name, backend in await home.createChief(named: name, backend: backend) }
-        sheet.onCreateOnMachine = HomeMachineChiefStart(cli: services.bundledCLI, auth: services.cloud.auth, socket: { [weak services] in await services?.machines.local.connection?.endpoint?.socketPath }, credentials: services.cloud.agentCredentials).create(opened: { [weak home] in home?.pendingSelection = $0 })
+        sheet.onCreateOnMachine = nil
         sheet.onCreateOnThisMac = { name, backend in await home.createChief(named: name, backend: backend, onThisMac: true) }
         present(sheet)
     }

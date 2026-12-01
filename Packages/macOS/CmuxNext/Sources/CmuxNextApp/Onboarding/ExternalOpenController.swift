@@ -43,9 +43,7 @@ final class ExternalOpenController {
 
     init(services: AppServices) {
         self.services = services
-        // Cloud auth's own matcher, so every callback form it accepts (host or path) reaches sign-in, never `link.open`.
-        let auth = services.cloud.auth
-        router = ExternalOpenRouter(linkScheme: services.linkScheme, isAuthCallback: { auth.isCallback($0) })
+        router = ExternalOpenRouter(linkScheme: services.linkScheme, isAuthCallback: { _ in false })
         chatAttach.retry = { [weak self] urls, claimed in self?.attachToChat(urls, from: claimed) } // files whose chat was not made go again
     }
 

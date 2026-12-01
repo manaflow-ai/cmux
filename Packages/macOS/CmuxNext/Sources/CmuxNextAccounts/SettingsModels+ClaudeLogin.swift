@@ -1,5 +1,4 @@
 public import CmuxNextAgentPane
-import CmuxNextCloud
 import CmuxNextCompat
 import CmuxNextPages
 import CmuxNextSettings
@@ -204,8 +203,9 @@ extension SettingsModels {
     func beginClaudeLogin(_ target: ClaudeLoginTarget, replacing: String?, machine requestedMachine: String?, environment: String? = nil, name: String? = nil,
                           recoverySession: String? = nil) throws {
         if let recoverySession {
-            guard target == .cloud, requestedMachine != nil, CloudSetup.isConnectionID(recoverySession) else {
-                throw PageError.invalidParams("Claude recovery requires a chat and its Cloud machine")
+            guard target == .cloud, requestedMachine != nil, !recoverySession.isEmpty,
+                  recoverySession.unicodeScalars.allSatisfy({ $0.isASCII && ($0.properties.isAlphabetic || $0.properties.isASCIIHexDigit || $0 == "_" || $0 == "-") }) else {
+                throw PageError.invalidParams("Claude recovery requires a chat and its remote machine")
             }
         }
         guard claudeLoginTasks[target] == nil, claudeLoginAttempts[target] == nil,

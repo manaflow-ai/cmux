@@ -4,7 +4,7 @@
 // action `import.card {id, action}`, the same path as the CLI's `cmux import card`.
 import { useSettingsState, useStore } from "../context";
 import { ImportCards, parseImportCards } from "../../../ui/ImportCards";
-import { LOAD_FADE_CLASS, useLoadFade } from "../../../agent-session/shared/loadFade";
+import { LOAD_FADE_CLASS, useLoadFade } from "../../../shared-pane/shared/loadFade";
 
 export function ImportSuggestionsCard() {
   const store = useStore();

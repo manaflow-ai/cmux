@@ -2,7 +2,6 @@ import CmuxNextActions
 import CmuxNextAgentPane
 import CmuxNextBridge
 import CmuxNextBrowserHistory
-import CmuxNextCloud
 import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextWindowRules
@@ -65,31 +64,31 @@ enum DaemonClosedHistory {
     /// Every kind of closed item: tabs, screens, workspaces and windows.
     static let allKinds: Set<ClosedItem.Kind> = [.tab, .screen, .workspace, .window]
 
-    /// This install's window record id (`install/window`) of window
-    /// `windowID` (`window-records-v1`), nil without an install id.
+    /// This install's window record id (`install/window`) of window `windowID` (`window-records-v1`).
     static func recordID(window windowID: String, in services: AppServices) -> String? {
-        guard let install = try? services.cloud.localDeviceID() else { return nil }
-        return install + "/" + windowID
+        services.localInstallID + "/" + windowID
     }
 
-    /// The facts of who owns `entry` for Cmd-Shift-T (decision 1, reopen-closed.md 4): the window
-    /// record a close left names one of this app's windows (on this Mac's daemon), as the registry
-    /// knows it; else the window that lists its workspace. `installs`: this install's ids, read once.
-    private static func ownerFacts(_ entry: Entry, installs: [String], in services: AppServices) -> WindowRules.OwnerFacts {
+    private static func recordedWindowID(_ recorded: String, installID: String) -> String? {
+        let prefix = installID + "/"
+        guard recorded.hasPrefix(prefix) else { return nil }
+        return String(recorded.dropFirst(prefix.count))
+    }
+
+    /// The facts of who owns `entry` for Cmd-Shift-T (decision 1, reopen-closed.md 4).
+    private static func ownerFacts(_ entry: Entry, installID: String, in services: AppServices) -> WindowRules.OwnerFacts {
         let registry = services.windows.registry.value
-        let recorded = entry.daemon.isLocal ? entry.item.window.flatMap { CloudInstallIDs.windowID($0, installs: installs) } : nil
+        let recorded = entry.daemon.isLocal ? entry.item.window.flatMap { recordedWindowID($0, installID: installID) } : nil
         let workspace = entry.item.workspaceID.flatMap { entry.daemon.store.workspace(resourceID: $0) }
         return WindowRules.OwnerFacts(kind: entry.item.kind, local: entry.daemon.isLocal, recordedWindow: recorded,
                                       recordedOpen: recorded.flatMap { registry.window($0) }.map(\.isOpen),
                                       workspaceWindow: workspace.flatMap { registry.owner(of: $0.id) })
     }
 
-    /// Cmd-Shift-T's item for window `window`: the newest group of any level (tab, screen,
-    /// workspace, window) that left this window, else the newest one no live window owns (a closed
-    /// window among them); never a group of another live window (`closed::newest`).
+    /// Cmd-Shift-T's item for window `window`.
     static func newest(for window: String?, in services: AppServices) -> Entry? {
-        let all = entries(allKinds, in: services), installs = services.cloud.installIDs.all()
-        let index = WindowRules().newestClosed(all.map { ownerFacts($0, installs: installs, in: services) }, window: window)
+        let all = entries(allKinds, in: services), installID = services.localInstallID
+        let index = WindowRules().newestClosed(all.map { ownerFacts($0, installID: installID, in: services) }, window: window)
         return index.flatMap { all.indices.contains($0) ? all[$0] : nil }
     }
 
@@ -183,7 +182,7 @@ enum DaemonClosedHistory {
     /// workspaces go (nothing could reopen them otherwise).
     private static func releaseWindow(of item: ClosedItem, daemon: DaemonService, services: AppServices) {
         guard item.kind == .window, daemon.isLocal, let recorded = item.window,
-              let windowID = CloudInstallIDs.windowID(recorded, installs: services.cloud.installIDs.all()) else { return }
+              let windowID = recordedWindowID(recorded, installID: services.localInstallID) else { return }
         services.windows.releaseClosedWindow(id: windowID)
     }
 

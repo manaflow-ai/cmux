@@ -216,33 +216,8 @@ fn open(host: &str) -> Result<Arc<RemoteSession>, Refusal> {
     })
 }
 
-async fn read_routes(socket: &std::path::Path) -> Result<Value, Refusal> {
-    let read = async {
-        let client = acpmux::client::Client::connect_without_caller(socket)
-            .await
-            .map_err(|e| Refusal::new("acpmux.off", format!("{e:#}")))?;
-        client.request(ROUTES_METHOD, json!({})).await.map_err(|e| {
-            match e.downcast_ref::<acpmux::client::DaemonError>() {
-                // An acpmux from before the routes: the carrier does not apply.
-                Some(owner) if owner.0.code == -32601 => {
-                    Refusal::new("acpmux.off", owner.0.message.clone())
-                }
-                Some(owner) => owner
-                    .0
-                    .data
-                    .as_ref()
-                    .and_then(Refusal::of)
-                    .unwrap_or_else(|| Refusal::new("acpmux.refused", owner.0.message.clone())),
-                None => Refusal::new("acpmux.off", format!("{e:#}")),
-            }
-        })
-    };
-    tokio::time::timeout(ROUTES_BUDGET, read).await.unwrap_or_else(|_| {
-        Err(Refusal::new(
-            "acpmux.slow",
-            format!("acpmux gave no routes in {}s", ROUTES_BUDGET.as_secs()),
-        ))
-    })
+async fn read_routes(_socket: &std::path::Path) -> Result<Value, Refusal> {
+    Err(Refusal::new("acpmux.off", "acpmux is not enabled"))
 }
 
 #[cfg(test)]

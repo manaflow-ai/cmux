@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# Build the acpmux daemon from the in-tree cmux-tui workspace for cmux-next.
+# Build and stage the cmux agent server (`agent-engine` web + server bundle)
+# for cmux-next.
 #
-# CI and fleet reload jobs call this script after installing Rust. It keeps an
-# immutable, commit-addressed result under cmux-tui/target/hosted so a tagged
-# reload can reuse the result without compiling locally. The script never
-# downloads or builds when --cached-only is used.
+# CI and fleet reload jobs call this script (preserving the historical
+# `build-acpmux.sh` entrypoint invoked by fleet component builders). It keeps
+# a commit-addressed staged directory under `agent-engine/target/hosted/agent-server`
+# so tagged reloads reuse the result without rebuilding. Works on both Linux
+# build hosts (x86_64/arm64) and macOS. Never builds when `--cached-only` is used.
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -14,20 +16,17 @@ usage() {
   cat <<'USAGE'
 
 Usage: build-acpmux.sh [--output PATH] [--cached-only] [--print-path] [--check-build-allowed]
-  --check-build-allowed  exit 0 when this host may build acpmux on a miss
+  --check-build-allowed  exit 0 when this host may build agent-server on a miss
 Environment:
-  CMUX_NEXT_ACPMUX_ARCHS  space/comma-separated arm64 and/or x86_64 (default: host)
-  CMUX_NEXT_ACPMUX_CACHE  cache root (default: cmux-tui/target/hosted/acpmux)
+  CMUX_AGENT_SERVER_STAGE  prebuilt staged agent-server directory to reuse
+  CMUX_AGENT_SERVER_CACHE  cache root (default: agent-engine/target/hosted/agent-server)
 USAGE
 }
 
-# A build host may run Cargo on a miss: CI, a fleet build (CMUX_FLEET_BUILD_TAG)
-# or an nx-remote job on a build host (NX_JOB_ID). A developer Mac never does.
-build_allowed() { [[ -n "${CI:-}${GITHUB_ACTIONS:-}${CMUX_FLEET_BUILD_TAG:-}${NX_JOB_ID:-}" ]]; }
+build_allowed() { [[ -n "${CI:-}${GITHUB_ACTIONS:-}${CMUX_FLEET_BUILD_TAG:-}${NX_JOB_ID:-}${CMUX_AGENT_SERVER_ALLOW_BUILD:-}" ]]; }
 cached_only=0
 print_path=0
 output=""
-build_root=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --output) output="${2:?missing path after --output}"; shift 2 ;;
@@ -39,317 +38,278 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-source_mode=in-tree
-source_root="$repo_root"
-source_commit="$(git -C "$repo_root" rev-parse HEAD 2>/dev/null || true)"
-[[ "$source_commit" =~ ^[0-9a-f]{40}$ ]] || {
-  echo "error: cannot determine the in-tree acpmux source commit" >&2
-  exit 1
-}
-[[ -f "$source_root/cmux-tui/crates/acpmux/Cargo.toml" ]] || {
-  echo "error: in-tree cmux-tui/crates/acpmux is missing" >&2
+engine_root="$repo_root/agent-engine"
+[[ -f "$engine_root/package.json" && -f "$engine_root/apps/server/package.json" ]] || {
+  echo "error: in-tree agent-engine is missing at $engine_root" >&2
   exit 1
 }
 
-normalize_archs() {
-  local raw="${CMUX_NEXT_ACPMUX_ARCHS:-${ARCHS:-}}"
-  if [[ -z "$raw" ]]; then
-    raw="$(uname -m)"
+source_commit="$(git -C "$repo_root" rev-parse HEAD 2>/dev/null || echo "dev")"
+cache_root="${CMUX_AGENT_SERVER_CACHE:-${CMUX_NEXT_ACPMUX_CACHE:-$engine_root/target/hosted/agent-server}}"
+cache_dir="$cache_root/in-tree-$source_commit/agent-server"
+cache_ref="$cache_dir.ref"
+
+sha256_of() {
+  if command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | awk '{print $1}'
+  else
+    sha256sum "$1" | awk '{print $1}'
   fi
-  raw="${raw//,/ }"
-  local arch normalized=() seen=" "
-  for arch in $raw; do
-    case "$arch" in
-      arm64|aarch64|aarch64-apple-darwin) arch=arm64 ;;
-      x86_64|x86_64-apple-darwin|amd64) arch=x86_64 ;;
-      *) echo "error: unsupported acpmux architecture '$arch' (use arm64 and/or x86_64)" >&2; exit 2 ;;
-    esac
-    if [[ "$seen" != *" $arch "* ]]; then
-      normalized+=("$arch")
-      seen+="$arch "
+}
+
+is_staged_valid() {
+  local dir="$1"
+  [[ -d "$dir" && -x "$dir/run-server.sh" && -f "$dir/dist/bin.mjs" && -d "$dir/dist/client" ]]
+}
+
+write_run_server_script() {
+  local dest="$1/run-server.sh"
+  cat > "$dest" <<'EOF_RUN'
+#!/usr/bin/env bash
+# Launches the bundled cmux agent-server (Node.js ESM server + web client).
+set -euo pipefail
+
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+find_node() {
+  if [[ -n "${CMUX_AGENT_SERVER_NODE:-}" && -x "${CMUX_AGENT_SERVER_NODE}" ]]; then
+    printf '%s\n' "$CMUX_AGENT_SERVER_NODE"
+    return 0
+  fi
+  if [[ -x "$script_dir/bin/node" ]]; then
+    printf '%s\n' "$script_dir/bin/node"
+    return 0
+  fi
+  for candidate in \
+    "$(command -v node 2>/dev/null || true)" \
+    "$HOME/.vite-plus/bin/node" \
+    "/opt/homebrew/bin/node" \
+    "/usr/local/bin/node" \
+    "$HOME/.volta/bin/node" \
+    "$HOME/.local/share/mise/shims/node" \
+    "$HOME/.asdf/shims/node"; do
+    if [[ -n "$candidate" && -x "$candidate" ]]; then
+      printf '%s\n' "$candidate"
+      return 0
     fi
   done
-  [[ ${#normalized[@]} -gt 0 ]] || { echo "error: no acpmux architectures selected" >&2; exit 2; }
-  printf '%s\n' "${normalized[*]}"
+  if [[ -d "$HOME/.nvm/versions/node" ]]; then
+    local nvm_node
+    nvm_node="$(ls -1d "$HOME/.nvm/versions/node"/*/bin/node 2>/dev/null | sort -V | tail -n 1 || true)"
+    if [[ -n "$nvm_node" && -x "$nvm_node" ]]; then
+      printf '%s\n' "$nvm_node"
+      return 0
+    fi
+  fi
+  return 1
 }
 
-archs="$(normalize_archs)"
-arch_key="${archs// /-}"
-cache_root="${CMUX_NEXT_ACPMUX_CACHE:-$repo_root/cmux-tui/target/hosted/acpmux}"
-# A build under CARGO_PROFILE_RELEASE_* overrides (tools/devbuild, a fast
-# reload-build) is not the shipped binary: its cache entry and Cargo target dir
-# name the overrides, so a nightly or release never picks up a DEV binary and
-# the two profiles never invalidate each other's incremental state. With no
-# override both paths are exactly what they were.
-profile_spec=""
-for profile_var in $(compgen -v CARGO_PROFILE_RELEASE_ | LC_ALL=C sort); do
-  profile_spec+="${profile_var#CARGO_PROFILE_RELEASE_}=${!profile_var};"
-done
-profile_suffix=""
-if [[ -n "$profile_spec" ]]; then
-  profile_suffix="-profile-$(printf '%s' "$profile_spec" | shasum -a 256 | cut -c1-12)"
-fi
-cache_dir="$cache_root/in-tree-$source_commit$profile_suffix/$arch_key"
-cache_bin="$cache_dir/acpmux"
-
-sha256_of() { shasum -a 256 "$1" | awk '{print $1}'; }
-
-# A binary's architectures, space separated: `lipo -archs`, else what file(1) names (a Mac with only the
-# /usr/bin/lipo stub, no developer tools: air-blue, 2026-11-21, where the fetched acpmux was skipped in silence).
-binary_archs() {
-  local out
-  if out="$(lipo -archs "$1" 2>/dev/null)" && [[ -n "$out" ]]; then printf '%s\n' "$out"; return 0; fi
-  out="$(file -b "$1" 2>/dev/null || true)"
-  [[ "$out" == *Mach-O* ]] || return 0
-  printf '%s\n' "$(grep -oE 'arm64|x86_64' <<<"$out" | sort -u | tr '\n' ' ' | sed 's/ $//')"
-}
-
-# An nx-remote --app-from-fleet job (NX_APP set, for example
-# `nx-remote --needs gui --app-from-fleet cmux --tag T --ref SHA -- scripts/cmux-next/build-acpmux.sh --print-path`):
-# the fleet-built app carries acpmux in Resources/bin, with acpmux.version
-# naming the commit it was built from. Seed the commit-addressed cache from it
-# instead of running Cargo, only when that commit is this tree's commit, the
-# binary is a regular file and it has every requested architecture. Without
-# NX_APP, or when any check fails, nothing changes.
-if [[ -n "${NX_APP:-}" && ! -x "$cache_bin" ]]; then
-  app_bin="$NX_APP/Contents/Resources/bin/acpmux"
-  app_commit="$(awk -F= '$1 == "commit" { print $2; exit }' "$NX_APP/Contents/Resources/bin/acpmux.version" 2>/dev/null || true)"
-  app_archs="$(binary_archs "$app_bin")"
-  why=""
-  if [[ ! -f "$app_bin" || -L "$app_bin" || ! -x "$app_bin" ]]; then
-    why="no regular executable at $app_bin"
-  elif [[ "$app_commit" != "$source_commit" ]]; then
-    why="the app's acpmux is from commit ${app_commit:-unknown}, not $source_commit"
-  else
-    for arch in $archs; do
-      [[ " $app_archs " == *" $arch "* ]] || why="the app's acpmux has architectures ${app_archs:-unknown}, not $archs"
-    done
-  fi
-  if [[ -z "$why" ]]; then
-    mkdir -p "$cache_dir"
-    cp -f "$app_bin" "$cache_bin.tmp.$$"
-    chmod 755 "$cache_bin.tmp.$$"
-    mv -f "$cache_bin.tmp.$$" "$cache_bin"
-    printf '%s\n' "commit=$source_commit" "source=nx-app" "archs=$app_archs" "sha256=$(sha256_of "$cache_bin")" > "$cache_bin.ref"
-    echo "acpmux from the fleet-built app $NX_APP (no Cargo build)" >&2
-  else
-    echo "warning: not using the acpmux of NX_APP: $why" >&2
-  fi
+node_bin="$(find_node || true)"
+if [[ -z "$node_bin" ]]; then
+  echo "error: cmux agent-server requires Node.js (>=22.16) on PATH or bundled at $script_dir/bin/node" >&2
+  exit 127
 fi
 
-# A tree fetch (pin-cmux-tui.sh fetch or fetch-acpmux) puts the published acpmux
-# of this cmux-tui tree next to cmux-tui, checksum-verified, at the path
-# `pin-cmux-tui.sh acpmux-path` names (the one place that path is computed).
-# Any commit of that tree, including a local merge commit no workflow
-# publishes, seeds its cache from it, so a developer Mac does not stop on "no
-# cached acpmux" for a binary it already has. The published companion is thin
-# arm64; a universal request (a Release reload) also takes the x86_64 slice
-# fetch-acpmux brings beside it (CMUX_TUI_TREE_TARGET=x86_64-apple-darwin) and
-# joins the two with lipo. When a slice is missing this says which, instead of
-# the resolver blaming the fetch (a RAM bench on a developer Mac at 7802ece0, 2026-11-22).
-#
-# Only this commit's own tree seeds it: the path is asked for with CMUX_TUI_TREE_KEY unset. That
-# override names an older published tree a build runs on when its own is not published yet
-# (path routing's fallback, the DEV daily's older tree), and that tree's acpmux is another
-# commit's. Seeding from it stamped an older acpmux with this commit and the app shipped it: the
-# NEXT DEV app at bc030e71 (run 46287127857) bundled tree b4bb880a's acpmux, built at ea55962b
-# without `acpmux machine echo` (#67510), though the step above it asks for a Cargo build on
-# exactly that mismatch. A cache entry an earlier run seeded that way (its ref names another
-# tree's path) is dropped and built again.
-own_tree_dir=""
-if [[ -x "$repo_root/scripts/cmux-next/pin-cmux-tui.sh" ]]; then
-  own_tree_dir="$(env -u CMUX_TUI_TREE_KEY CMUX_TUI_TREE_TARGET=aarch64-apple-darwin \
-    "$repo_root/scripts/cmux-next/pin-cmux-tui.sh" acpmux-path 2>/dev/null || true)"
-  own_tree_dir="${own_tree_dir%/acpmux}"
-fi
-cached_source="$(awk '/^source=/ { print; exit }' "$cache_bin.ref" 2>/dev/null || true)"
-if [[ -x "$cache_bin" && "$cached_source" == "source=same-tree "* &&
-      ( -z "$own_tree_dir" || "$cached_source" != "source=same-tree $own_tree_dir/"* ) ]]; then
-  echo "acpmux: dropping $cache_bin, seeded from another commit's tree (${cached_source})" >&2
-  rm -f "$cache_bin" "$cache_bin.ref"
-fi
-if [[ ! -x "$cache_bin" && -n "$own_tree_dir" ]]; then
-  tree_bins=()
-  for tree_target in aarch64-apple-darwin x86_64-apple-darwin; do
-    tree_bin="$(env -u CMUX_TUI_TREE_KEY CMUX_TUI_TREE_TARGET="$tree_target" "$repo_root/scripts/cmux-next/pin-cmux-tui.sh" acpmux-path 2>/dev/null || true)"
-    [[ -n "$tree_bin" && -f "$tree_bin" && ! -L "$tree_bin" && -x "$tree_bin" ]] || continue
-    [[ " ${tree_bins[*]-} " == *" $tree_bin "* ]] || tree_bins+=("$tree_bin")
-  done
-  if [[ ${#tree_bins[@]} -gt 0 ]]; then
-    # For each requested architecture, the first fetched binary that has it.
-    missing="" have="" picks=()
-    for arch in $archs; do
-      pick=""
-      for tree_bin in "${tree_bins[@]}"; do
-        [[ " $(binary_archs "$tree_bin") " == *" $arch "* ]] && { pick="$tree_bin"; break; }
-      done
-      if [[ -n "$pick" ]]; then picks+=("$arch=$pick"); else missing+=" $arch"; fi
-    done
-    for tree_bin in "${tree_bins[@]}"; do tb_archs="$(binary_archs "$tree_bin")"; have+=" $tree_bin (${tb_archs:-unknown})"; done
-    if [[ -z "$missing" ]]; then
-      mkdir -p "$cache_dir"
-      staged="$cache_bin.tmp.$$"
-      first="${picks[0]#*=}" one=1
-      for p in "${picks[@]}"; do [[ "${p#*=}" == "$first" ]] || one=0; done
-      if [[ "$one" -eq 1 ]]; then
-        cp -f "$first" "$staged"
-      else
-        slices=()
-        for p in "${picks[@]}"; do
-          arch="${p%%=*}" tree_bin="${p#*=}"
-          if [[ "$(binary_archs "$tree_bin")" == "$arch" ]]; then
-            slices+=("$tree_bin")
-          else
-            lipo "$tree_bin" -thin "$arch" -output "$staged.$arch"
-            slices+=("$staged.$arch")
-          fi
-        done
-        lipo -create "${slices[@]}" -output "$staged"
-        rm -f "$staged".arm64 "$staged".x86_64
+# Normalize --t3-home <path> to --base-dir <path> and export T3CODE_HOME / CMUX_AGENT_SERVER_HOME.
+args=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --t3-home)
+      if [[ $# -lt 2 ]]; then
+        echo "error: --t3-home requires a path" >&2
+        exit 2
       fi
-      chmod 755 "$staged"
-      mv -f "$staged" "$cache_bin"
-      tree_archs="$(binary_archs "$cache_bin")"; tree_archs="${tree_archs:-$archs}"
-      printf '%s\n' "commit=$source_commit" "source=same-tree${have}" "archs=$tree_archs" "sha256=$(sha256_of "$cache_bin")" > "$cache_bin.ref"
-      echo "acpmux from the same-tree fetch${have} (no Cargo build)" >&2
-    else
-      echo "acpmux: the same-tree fetch has no${missing} slice for this build (needs $archs; fetched:${have})." \
-        "The cmux-tui artifacts workflow publishes x86_64 only on main and rc/**: build for this Mac alone" \
-        "(reload.sh --native-arch, or CMUX_NEXT_ACPMUX_ARCHS=arm64 on Apple silicon), or build universal on the fleet or nx-remote" >&2
-    fi
+      export T3CODE_HOME="$2"
+      export CMUX_AGENT_SERVER_HOME="$2"
+      args+=("--base-dir" "$2")
+      shift 2
+      ;;
+    --t3-home=*)
+      val="${1#--t3-home=}"
+      export T3CODE_HOME="$val"
+      export CMUX_AGENT_SERVER_HOME="$val"
+      args+=("--base-dir" "$val")
+      shift
+      ;;
+    *)
+      args+=("$1")
+      shift
+      ;;
+  esac
+done
+
+if [[ -n "${CMUX_AGENT_SERVER_HOME:-}" && -z "${T3CODE_HOME:-}" ]]; then
+  export T3CODE_HOME="$CMUX_AGENT_SERVER_HOME"
+fi
+
+if [[ "${CMUX_TELEMETRY_ENABLED:-1}" == "0" || "${CMUX_TELEMETRY_ENABLED:-1}" == "false" ]]; then
+  export T3CODE_TELEMETRY_ENABLED=false
+fi
+
+export NODE_PATH="$script_dir/node_modules${NODE_PATH:+:$NODE_PATH}"
+cd "$script_dir"
+exec "$node_bin" "$script_dir/dist/bin.mjs" start "${args[@]}"
+EOF_RUN
+  chmod 755 "$dest"
+}
+
+copy_stage_to_output() {
+  local src_dir="$1" dst="$2"
+  rm -rf "$dst"
+  mkdir -p "$(dirname "$dst")"
+  cp -R "$src_dir" "$dst"
+  if [[ -f "$src_dir.ref" ]]; then
+    cp -f "$src_dir.ref" "$dst.ref"
+  fi
+}
+
+# Seed from an explicit prebuilt stage if supplied.
+if [[ -n "${CMUX_AGENT_SERVER_STAGE:-}" ]] && is_staged_valid "$CMUX_AGENT_SERVER_STAGE" && ! is_staged_valid "$cache_dir"; then
+  mkdir -p "$(dirname "$cache_dir")"
+  rm -rf "$cache_dir.tmp.$$"
+  cp -R "$CMUX_AGENT_SERVER_STAGE" "$cache_dir.tmp.$$"
+  mv -f "$cache_dir.tmp.$$" "$cache_dir"
+  printf '%s\n' "commit=$source_commit" "source=stage-override" "sha256=$(sha256_of "$cache_dir/dist/bin.mjs")" > "$cache_ref"
+fi
+
+# Seed from a fleet-built app bundle when NX_APP is provided.
+if [[ -n "${NX_APP:-}" ]] && ! is_staged_valid "$cache_dir"; then
+  app_stage="$NX_APP/Contents/Resources/agent-server"
+  app_commit="$(awk -F= '$1 == "commit" { print $2; exit }' "$app_stage/agent-server.version" 2>/dev/null || true)"
+  if is_staged_valid "$app_stage" && [[ "$app_commit" == "$source_commit" ]]; then
+    mkdir -p "$(dirname "$cache_dir")"
+    rm -rf "$cache_dir.tmp.$$"
+    cp -R "$app_stage" "$cache_dir.tmp.$$"
+    mv -f "$cache_dir.tmp.$$" "$cache_dir"
+    printf '%s\n' "commit=$source_commit" "source=nx-app" "sha256=$(sha256_of "$cache_dir/dist/bin.mjs")" > "$cache_ref"
+    echo "agent-server from NX_APP $NX_APP" >&2
   fi
 fi
 
-if [[ -x "$cache_bin" ]]; then
-  if [[ "$print_path" -eq 1 ]]; then
-    printf '%s\n' "$cache_bin"
-  else
-    echo "acpmux ${source_mode} $arch_key already cached at $cache_bin"
+# Reuse an already-built in-tree dist if present and cache is cold.
+if ! is_staged_valid "$cache_dir" && [[ -f "$engine_root/apps/server/dist/bin.mjs" && -d "$engine_root/apps/server/dist/client" ]]; then
+  echo "==> staging prebuilt agent-engine dist into $cache_dir" >&2
+  staged="$cache_dir.tmp.$$"
+  rm -rf "$staged"
+  mkdir -p "$staged/dist"
+  cp -R "$engine_root/apps/server/dist/." "$staged/dist/"
+  cp -f "$engine_root/apps/server/package.json" "$staged/package.json"
+  if [[ -d "$engine_root/apps/server/node_modules" ]]; then
+    cp -RL "$engine_root/apps/server/node_modules" "$staged/node_modules" 2>/dev/null || \
+      cp -R "$engine_root/apps/server/node_modules" "$staged/node_modules"
   fi
-  if [[ -n "$output" && "$output" != "$cache_bin" ]]; then
-    mkdir -p "$(dirname "$output")"
-    cp -f "$cache_bin" "$output"
-    cp -f "$cache_bin.ref" "$output.ref"
-    chmod 755 "$output"
+  write_run_server_script "$staged"
+  mkdir -p "$(dirname "$cache_dir")"
+  rm -rf "$cache_dir"
+  mv -f "$staged" "$cache_dir"
+  printf '%s\n' "commit=$source_commit" "source=in-tree-dist" "sha256=$(sha256_of "$cache_dir/dist/bin.mjs")" > "$cache_ref"
+fi
+
+if is_staged_valid "$cache_dir"; then
+  if [[ "$print_path" -eq 1 ]]; then
+    printf '%s\n' "$cache_dir"
+  else
+    echo "agent-server already cached at $cache_dir"
+  fi
+  if [[ -n "$output" && "$output" != "$cache_dir" ]]; then
+    copy_stage_to_output "$cache_dir" "$output"
   fi
   exit 0
 fi
 
 if [[ "$cached_only" -eq 1 ]]; then
-  [[ "$print_path" -eq 1 ]] || echo "error: no cached acpmux for ${source_mode} ${arch_key} at $cache_bin" >&2
+  [[ "$print_path" -eq 1 ]] || echo "error: no cached agent-server at $cache_dir" >&2
   exit 1
 fi
 
 build_allowed || {
-  echo "error: acpmux is not cached; build it on CI, the fleet or nx-remote, or set CMUX_NEXT_ACPMUX_BIN" >&2
+  echo "error: agent-server is not cached; build on CI/fleet/Freestyle or set CMUX_AGENT_SERVER_STAGE" >&2
   exit 1
 }
 
-# Fleet steps call this script directly, without GitHub's setup-go. Prepare Go
-# only on a feature-enabled cache miss, keeping its downloads inside this job.
-shipping_features="$("$repo_root/scripts/ci/acpmux-build-features.sh" \
-  "$source_root/cmux-tui/crates/acpmux/Cargo.toml" aarch64-apple-darwin)"
-if [[ -n "$shipping_features" && -z "${LIBTAILSCALE_A:-}" ]]; then
-  source "$repo_root/scripts/ci/tailnet-go.sh"
-  ensure_tailnet_go "$source_root"
-fi
-
-command -v cargo >/dev/null 2>&1 || { echo "error: cargo is required to build acpmux" >&2; exit 1; }
-command -v rustup >/dev/null 2>&1 || { echo "error: rustup is required to provision acpmux targets" >&2; exit 1; }
-
-# HQ marks managed workers explicitly. Public CI and developer invocations keep
-# their job-private temporary target directories.
-fleet_target_helper=""
-if [[ "${CMUX_FLEET_WORKER_TRUSTED:-0}" == 1 ]]; then
-  fleet_target_helper="$repo_root/scripts/ci/fleet-rust-cache.sh"
-  [[ -r "$fleet_target_helper" ]] || {
-    echo "error: managed worker is missing the reviewed Rust target resolver" >&2
-    exit 78
-  }
-  # shellcheck disable=SC1090
-  source "$fleet_target_helper"
-fi
-# Install the targets into the toolchain cargo actually uses: cmux-tui pins its
-# own channel in rust-toolchain.toml, so rustup must run from that directory
-# (from the repo root it would provision the default toolchain instead, and the
-# x86_64 slice would fail with "can't find crate for core"). Only missing
-# targets are added, so a warm toolchain needs no network here.
-rust_targets=()
-for arch in $archs; do
-  rust_targets+=("$([[ "$arch" == arm64 ]] && printf aarch64 || printf x86_64)-apple-darwin")
-done
-echo "==> ensuring Rust targets ${rust_targets[*]} for the cmux-tui toolchain"
-# shellcheck source=scripts/lib/rust-targets.sh
-source "$repo_root/scripts/lib/rust-targets.sh"
-(cd "$source_root/cmux-tui" && ensure_rust_targets "${rust_targets[@]}")
-
-# acpmux links cmux-tui-core, whose ghostty-vt-sys build script compiles libghostty-vt from the
-# ghostty-next submodule with ghostty-next's Zig (0.17, not a Mac's default 0.16). A job that
-# reaches this Cargo build without them, the NEXT DEV app compile among them (it checks out no
-# submodules and installs only the app's Zig), otherwise panics in that build script ("missing
-# build.zig"): NEXT DEV daily runs 46326627258 and 46325925345 (2026-11-30), on a fallback
-# cmux-tui tree whose acpmux is another commit's and so is built here (#68808). Nightly installs
-# both itself first.
-if [[ -z "${CMUX_GHOSTTY_SRC:-}" && ! -f "$source_root/ghostty-next/build.zig" ]]; then
-  echo "==> initializing the ghostty-next submodule (libghostty-vt for acpmux)"
-  (cd "$source_root" && bash scripts/ci/init-submodule.sh ghostty-next)
-fi
-if [[ -z "${ZIG:-}" && -n "${CMUX_VT_ZIG:-}" ]]; then
-  export ZIG="$CMUX_VT_ZIG"
-elif [[ -z "${ZIG:-}" && "${GITHUB_ACTIONS:-}" == true ]]; then
-  vt_zig_env="$(mktemp)"
-  (cd "$source_root" && GITHUB_ENV="$vt_zig_env" GITHUB_PATH="" GHOSTTY_ZIG_SOURCE=ghostty-next \
-    ZIG_FORCE_LOCAL_INSTALL=1 ZIG_PUBLISH_ENV=CMUX_VT_ZIG ./scripts/install-zig-ci.sh) >&2
-  ZIG="$(sed -n 's/^CMUX_VT_ZIG=//p' "$vt_zig_env" | tail -1)"
-  rm -f "$vt_zig_env"
-  [[ -x "$ZIG" ]] || { echo "error: no ghostty-next Zig for libghostty-vt" >&2; exit 1; }
-  export ZIG
-fi
-[[ -n "${ZIG:-}" ]] && echo "==> libghostty-vt zig: $ZIG ($("$ZIG" version 2>/dev/null || echo unknown))"
-
-# A persistent target dir in the tree's own (ignored) cmux-tui/target: the
-# next commit of a warm tree or fleet slot compiles incrementally instead of
-# all 200+ crates (cx-t3e5). Cargo locks it against concurrent builds.
-build_root="${CMUX_NEXT_ACPMUX_TARGET_DIR:-$source_root/cmux-tui/target/acpmux-app}$profile_suffix"
-mkdir -p "$build_root" "$cache_dir"
-built_slices=()
-for arch in $archs; do
-  target="$([[ "$arch" == arm64 ]] && printf aarch64 || printf x86_64)-apple-darwin"
-  target_dir="$build_root"
-  if [[ -n "$fleet_target_helper" ]]; then
-    target_dir="$(fleet_rust_target_dir "acpmux$profile_suffix" "$target" "$source_root/cmux-tui")"
-    mkdir -p "$target_dir"
+resolve_pnpm() {
+  if command -v pnpm >/dev/null 2>&1; then
+    printf '%s\n' "pnpm"
+  elif [[ -x "$HOME/.vite-plus/fallback-bin/pnpm" ]]; then
+    printf '%s\n' "$HOME/.vite-plus/fallback-bin/pnpm"
+  elif command -v corepack >/dev/null 2>&1; then
+    printf '%s\n' "corepack pnpm"
+  elif command -v npx >/dev/null 2>&1; then
+    printf '%s\n' "npx --yes pnpm@12.14.0"
+  else
+    return 1
   fi
-  echo "==> building acpmux ($source_mode $source_commit, $target)"
-  (cd "$source_root/cmux-tui" && CARGO_TARGET_DIR="$target_dir" cargo build \
-    --locked --release --package acpmux --target "$target" \
-    $shipping_features)
-  slice="$target_dir/$target/release/acpmux"
-  [[ -x "$slice" ]] || { echo "error: cargo did not produce $slice" >&2; exit 1; }
-  built_slices+=("$slice")
-done
+}
 
-staged="$cache_bin.tmp.$$"
-rm -f "$staged"
-if [[ ${#built_slices[@]} -eq 1 ]]; then
-  cp "${built_slices[0]}" "$staged"
-else
-  command -v lipo >/dev/null 2>&1 || { echo "error: lipo is required for a universal acpmux" >&2; exit 1; }
-  lipo -create "${built_slices[@]}" -output "$staged"
+command -v node >/dev/null 2>&1 || { echo "error: node is required to build agent-server" >&2; exit 1; }
+pnpm_cmd="$(resolve_pnpm || true)"
+[[ -n "$pnpm_cmd" ]] || { echo "error: pnpm, corepack, or npx is required to build agent-server" >&2; exit 1; }
+
+echo "==> building agent-engine (web + server) for $source_commit" >&2
+(
+  cd "$engine_root"
+  # shellcheck disable=SC2086
+  $pnpm_cmd install --no-frozen-lockfile
+  # shellcheck disable=SC2086
+  T3CODE_WEB_SOURCEMAP=false $pnpm_cmd --filter @t3tools/web build
+  # shellcheck disable=SC2086
+  $pnpm_cmd --filter t3 build:bundle
+  mkdir -p "$engine_root/apps/server/dist/client"
+  cp -R "$engine_root/apps/web/dist/." "$engine_root/apps/server/dist/client/"
+)
+
+[[ -f "$engine_root/apps/server/dist/bin.mjs" ]] || {
+  echo "error: agent-engine build did not produce apps/server/dist/bin.mjs" >&2
+  exit 1
+}
+[[ -d "$engine_root/apps/server/dist/client" ]] || {
+  echo "error: agent-engine build did not produce apps/server/dist/client" >&2
+  exit 1
+}
+
+staged="$cache_dir.tmp.$$"
+rm -rf "$staged"
+mkdir -p "$staged"
+
+# Deploy production runtime node_modules for apps/server cleanly via pnpm deploy when available.
+# When cross-building for macOS arm64 on a Linux builder, include darwin/arm64 optional native packages.
+deploy_arch_flags=()
+if [[ "$(uname -s)" == "Linux" ]]; then
+  deploy_arch_flags+=(--config.supportedArchitectures.os=darwin --config.supportedArchitectures.cpu=arm64)
 fi
-chmod 755 "$staged"
-mv -f "$staged" "$cache_bin"
-printf '%s\n' "commit=$source_commit" "source=$source_mode" "profile=${profile_spec:-release}" "archs=$archs" "sha256=$(sha256_of "$cache_bin")" > "$cache_bin.ref"
-
-if [[ -n "$output" && "$output" != "$cache_bin" ]]; then
-  mkdir -p "$(dirname "$output")"
-  cp -f "$cache_bin" "$output"
-  cp -f "$cache_bin.ref" "$output.ref"
-  chmod 755 "$output"
-  [[ "$print_path" -eq 1 ]] && printf '%s\n' "$output"
-  echo "built acpmux at $output"
-elif [[ "$print_path" -eq 1 ]]; then
-  printf '%s\n' "$cache_bin"
+deploy_tmp="$cache_dir.deploy.$$"
+rm -rf "$deploy_tmp"
+if (cd "$engine_root" && $pnpm_cmd "${deploy_arch_flags[@]}" --filter t3 deploy --prod --legacy "$deploy_tmp") >/dev/null 2>&1; then
+  mkdir -p "$staged/dist"
+  cp -R "$engine_root/apps/server/dist/." "$staged/dist/"
+  cp -f "$engine_root/apps/server/package.json" "$staged/package.json"
+  if [[ -d "$deploy_tmp/node_modules" ]]; then
+    cp -R "$deploy_tmp/node_modules" "$staged/node_modules"
+  fi
+  rm -rf "$deploy_tmp"
 else
-  echo "built acpmux at $cache_bin"
+  rm -rf "$deploy_tmp"
+  mkdir -p "$staged/dist"
+  cp -R "$engine_root/apps/server/dist/." "$staged/dist/"
+  cp -f "$engine_root/apps/server/package.json" "$staged/package.json"
+  if [[ -d "$engine_root/apps/server/node_modules" ]]; then
+    cp -RL "$engine_root/apps/server/node_modules" "$staged/node_modules" 2>/dev/null || \
+      cp -R "$engine_root/apps/server/node_modules" "$staged/node_modules"
+  fi
+fi
+
+write_run_server_script "$staged"
+mkdir -p "$(dirname "$cache_dir")"
+rm -rf "$cache_dir"
+mv -f "$staged" "$cache_dir"
+printf '%s\n' "commit=$source_commit" "source=in-tree" "sha256=$(sha256_of "$cache_dir/dist/bin.mjs")" > "$cache_ref"
+
+if [[ -n "$output" && "$output" != "$cache_dir" ]]; then
+  copy_stage_to_output "$cache_dir" "$output"
+  [[ "$print_path" -eq 1 ]] && printf '%s\n' "$output"
+  echo "built agent-server at $output" >&2
+elif [[ "$print_path" -eq 1 ]]; then
+  printf '%s\n' "$cache_dir"
+else
+  echo "built agent-server at $cache_dir" >&2
 fi

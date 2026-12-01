@@ -6,7 +6,7 @@ import { useId, useState } from "react";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
 import { SignInButton } from "../../../ui/SignInButton";
-import { AgentMark } from "../../../agent-session/shared/AgentMark";
+import { AgentMark } from "../../../shared-pane/shared/AgentMark";
 import { useSettingsState, useStore } from "../context";
 import { Select } from "../editors/Select";
 import type { TeamAgentKeyRow, TeamAgentKeysState } from "../ops";

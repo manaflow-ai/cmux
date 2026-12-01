@@ -48,7 +48,7 @@ import {
 import { DashboardList } from "./DashboardList";
 import type { GitHubStore } from "./store";
 import type { DashboardChecks, DashboardJob, RerunState } from "./types";
-import { WithFacts } from "../../agent-session/acpmux/chips/FactsHoverCard";
+import { WithFacts } from "../../shared-pane/acpmux/chips/FactsHoverCard";
 
 /** Past this many items (titles and lines) the dashboard mounts only those near the viewport. */
 export const WINDOW_ITEMS = 40;

@@ -11,34 +11,6 @@ import Testing
 struct AgentChatDestinationsTests {
     static let sameNameCloudID = "312fc5c9-13bd-4e68-a663-ea9f0c730d21"
 
-    static func focusedCloud(_ services: AppServices) -> CloudMachineSession {
-        let session = MachineIconTests.cloudMachine(services, id: "vm-chat-focus")
-        let first = PaneSnapshot(id: PaneID(rawValue: 11), focusedAt: 1,
-            tabs: [TabSnapshot(surface: SurfaceID(rawValue: 11), cwd: "/unrelated")])
-        let other = PaneSnapshot(id: PaneID(rawValue: 21), focusedAt: 2,
-            tabs: [TabSnapshot(surface: SurfaceID(rawValue: 21), cwd: "/other")])
-        let focused = PaneSnapshot(id: PaneID(rawValue: 22), focusedAt: 9,
-            tabs: [TabSnapshot(surface: SurfaceID(rawValue: 22), cwd: "/focused-project")])
-        session.daemon.store.apply(snapshot: DaemonTree(workspaces: [
-            WorkspaceSnapshot(id: WorkspaceHandle(rawValue: 1), key: WorkspaceKey(rawValue: "first-project"), name: "First",
-                screens: [ScreenSnapshot(id: ScreenID(rawValue: 1), layout: .leaf(first.id), panes: [first])]),
-            WorkspaceSnapshot(id: WorkspaceHandle(rawValue: 2), key: WorkspaceKey(rawValue: "focused-project"), name: "Focused",
-                screens: [ScreenSnapshot(id: ScreenID(rawValue: 2), layout: .leaf(other.id), panes: [other, focused])]),
-        ]))
-        return session
-    }
-
-    @Test func aCloudDestinationUsesItsFocusedWorkspaceAndPane() throws {
-        let services = MachineIconTests.services()
-        let session = Self.focusedCloud(services)
-        let destination = try #require(AgentChatPlacement.destination(on: session.daemon, services: services))
-        #expect(destination.daemon === session.daemon)
-        #expect(destination.workspace.id == "focused-project")
-        #expect(destination.pane.handle == PaneID(rawValue: 22))
-        #expect(destination.cwd(nil) == "/focused-project")
-        #expect(destination.cwd("/explicit") == "/explicit")
-    }
-
     static var source: AgentChatDestinations {
         AgentChatDestinations(localTitle: "This Mac", peers: {
             [AgentChatPeer(name: "dev-box", isSSH: true, connected: true, state: "connected"),
@@ -228,53 +200,6 @@ struct AgentChatDestinationActionTests {
             #expect(handshake["peer"] as? String == name)
             #expect(handshake["cwd"] as? String == "/tmp")
             #expect(view.model.remoteChat)
-        }
-    }
-
-    @Test(arguments: [false, true])
-    func cloudPlacementUsesWindowFocusBeforeDaemonRecency(away: Bool) async throws {
-        try await AgentChatActionFixture.withApp { services, _ in
-            let window = try #require(services.windows.active)
-            let localWorkspace = window.state.workspaceID
-            let session = AgentChatDestinationsTests.focusedCloud(services)
-            window.state.machineID = session.machineID
-            window.state.workspaceID = "focused-project"
-            // A workspace switch updates this selection before the mounted content/focus
-            // topology catches up. Its remembered pane must beat the old workspace's focus.
-            #expect(window.state.focus.state.topology.workspace != "focused-project")
-            window.state.focus.send(.restoredPane("pane:21", workspace: "focused-project"))
-            if away {
-                window.state.machineID = MachineRegistry.localID
-                window.state.workspaceID = localWorkspace
-            }
-            let destination = try #require(AgentChatPlacement.destination(on: session.daemon, services: services))
-            #expect(destination.workspace.id == "focused-project")
-            #expect(destination.pane.handle == PaneID(rawValue: 21))
-            #expect(destination.cwd(nil) == "/other")
-        }
-    }
-
-    @Test(arguments: ["local", "This Mac", "dev-box"])
-    func aLocalOrPeerDestinationWorksWhileARemoteDaemonIsActive(host: String) async throws {
-        try await AgentChatActionFixture.withApp { services, _ in
-            services.agentTabs.localHost = AgentSessionRef.host(installID: "destination-from-remote")
-            try #require(services.agentTabs.canHostChat)
-            let remote = MachineIconTests.cloudMachine(services, id: "vm-current-chat")
-            services.routedDaemon = remote.daemon
-            defer { services.routedDaemon = nil }
-            #expect(!services.activeDaemon.isLocal)
-            let before = Set(PasswordManagerRouteTests.tabs(services).map(\.id))
-            let cwd = host == "dev-box" ? "/tmp" : AgentChatActionFixture.localCwd
-            let invocation = ActionInvocation(arguments: ["host": .string(host), "cwd": .string(cwd)], origin: .cli)
-            let result = await AgentHandlers.createOnHost(host, invocation: invocation,
-                destinations: AgentChatDestinationsTests.source, context: AppActionContext(services: services))
-            let created = try await AgentChatActionFixture.created(in: services, after: before, fields: result.get())
-            let view = try #require(services.agentTabs.view(for: created.id))
-            let reply = await view.model.respond(to: AgentPaneRequest(body: ["method": "ready"]))
-            let handshake = try #require(reply["value"] as? [String: Any], "\(reply)")
-            #expect(handshake["cwd"] as? String == cwd)
-            #expect(handshake["peer"] as? String == (host == "dev-box" ? host : nil))
-            #expect(remote.daemon.store.workspaces.flatMap(\.screens).flatMap(\.panes).flatMap(\.tabs).isEmpty)
         }
     }
 

@@ -319,9 +319,8 @@ fn chief_kin(
     deadline: Instant,
 ) -> Result<Option<ChiefChats>, Failure> {
     use super::agent_session_attach::agent_session_link::list_source::{
-        self, INFO_ROWS, Opened, bounded_away, extras, rows_by_id,
+        self, INFO_ROWS, ListFilter, ListView, Opened, bounded_away, extras, rows_by_id,
     };
-    use acpmux_client::wire::{ListFilter, ListView};
     use std::ops::ControlFlow;
     if !link.capabilities(None, TIMEOUT).iter().any(|c| c == INFO_ROWS) {
         return Ok(None);

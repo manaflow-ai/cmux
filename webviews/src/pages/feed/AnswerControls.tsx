@@ -18,7 +18,7 @@ import {
   type ChoiceSelection,
 } from "./model";
 import type { ViewItem } from "./types";
-import { WithFacts } from "../../agent-session/acpmux/chips/FactsHoverCard";
+import { WithFacts } from "../../shared-pane/acpmux/chips/FactsHoverCard";
 
 /** How much room the controls get: under a request in a list, or the Inbox detail (every field). */
 export type FeedDensity = "inline" | "detail";

@@ -1,5 +1,5 @@
 // A connection's status pill: a dot in the state's tone and its words (connectStatus.ts). The app
-// tiles put it in the shared connect card's head (agent-session/acpmux/ConnectCard.tsx `pill`), and
+// tiles put it in the shared connect card's head (shared-pane/acpmux/ConnectCard.tsx `pill`), and
 // the All connections list puts it on every row, so a connection reads the same everywhere.
 // Leo, 2026-11-25: "are there deeper ergo things we can do wrt that? and other apps and whatnot?"
 // The pill draws the words its host gives it (`label`): the host is the card or row that carries the

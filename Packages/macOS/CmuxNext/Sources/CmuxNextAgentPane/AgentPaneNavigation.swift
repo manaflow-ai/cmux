@@ -112,6 +112,13 @@ final class AgentPaneNavigation: NSObject, WKNavigationDelegate {
         }
         guard let url else { return .cancel }
         if mainFrame, source.isPageDocument(url) { return .allow }
+        if mainFrame,
+           let origin = AgentServerHost.shared.loopbackOrigin,
+           url.scheme == origin.scheme,
+           url.host == origin.host,
+           url.port == origin.port {
+            return .allow
+        }
         // A preview frame stays on loopback pages; a click inside it does not leave the frame. It
         // never loads the pane's own page (a dev-server pane is on loopback too), which would make
         // it same-origin with the pane.

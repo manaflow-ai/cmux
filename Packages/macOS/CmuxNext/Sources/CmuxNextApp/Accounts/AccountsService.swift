@@ -1,6 +1,5 @@
 import AppKit
 public import CmuxNextAccounts
-import CmuxNextCloud
 import CmuxNextCodeRouter
 import struct CmuxNextDaemon.LoginEnvironment
 import Foundation
@@ -8,20 +7,19 @@ import os
 import CmuxNextCompat
 
 /// Owns the Accounts screen's model and its `AccountsServices`: detection
-/// over the login-shell environment, the cmux Keychain item for pasted
-/// keys, and the signed-in cmux user. Settings > Accounts, the onboarding
-/// step, the palette and the CLI all act through this one model.
+/// over the login-shell environment and the cmux Keychain item for pasted
+/// keys. Settings > Accounts, the onboarding step, the palette and the CLI
+/// all act through this one model.
 @MainActor
 final class AccountsService: AccountsServices {
     unowned let services: AppServices
     private(set) lazy var model = AccountsModel(services: self)
-    private(set) lazy var github = GitHubConnections.live(auth: services.cloud.auth, ownerAPI: services.cloud.configuration.ownerAPIBaseURL(), preview: services.environment.showcase || fixtureHome != nil)
-    /// The Chief's Gmail and Google Calendar connections (cmux issue 34263), on the same sign-in and owner API.
-    private(set) lazy var chiefConnections = ChiefConnections.live(auth: services.cloud.auth, ownerAPI: services.cloud.configuration.ownerAPIBaseURL(), preview: services.environment.showcase || fixtureHome != nil)
-    private(set) lazy var agentKeys = TeamAgentKeys.live(auth: services.cloud.auth, ownerAPI: services.cloud.configuration.ownerAPIBaseURL(), preview: services.environment.showcase || fixtureHome != nil)
-    private(set) lazy var modelsPolicy = TeamModelsPolicy.live(auth: services.cloud.auth, ownerAPI: services.cloud.configuration.ownerAPIBaseURL(), preview: services.environment.showcase || fixtureHome != nil)
+    private(set) lazy var github = GitHubConnections(scope: { nil }, call: { _, _ in throw FeedServiceError.signedOut }, open: { _ in })
+    private(set) lazy var chiefConnections = ChiefConnections(scope: { nil }, call: { _, _ in throw FeedServiceError.signedOut }, open: { _ in })
+    private(set) lazy var agentKeys = TeamAgentKeys(scope: { nil }, call: { _, _ in throw FeedServiceError.signedOut })
+    private(set) lazy var modelsPolicy = TeamModelsPolicy(scope: { nil }, call: { _, _ in throw FeedServiceError.signedOut })
     let cloudClaudeApproval = SettingsModels.CloudClaudeApproval()
-    /// `models.spreadUsage` mirrored into acpmux for the app's life (SettingsModels.mirrorSpread).
+    /// `models.spreadUsage` mirrored into the agent server for the app's life.
     private var spreadMirror: Task<Void, Never>?
     let keys: any ProviderKeyStoring
     /// The per-user salt behind every `acct_…` handle (Keychain, read once off the main actor).
@@ -92,15 +90,9 @@ final class AccountsService: AccountsServices {
         return labeler
     }
 
-    var client: CodeRouterClient? {
-        let cloud = services.cloud
-        let auth = cloud.auth, labels = labels
-        return CodeRouterClient(baseURL: cloud.configuration.apiBaseURL, account: auth,
-                                labeler: { await labels.labeler() })
-    }
+    var client: CodeRouterClient? { nil }
 
-    /// cmux.com's billing routes' client (``CodeRouterClient/billing(_:account:labeler:)``), on the web origin.
-    var billingClient: CodeRouterClient? { let labels = labels; return .billing(services.cloud.configuration, account: services.cloud.auth) { await labels.labeler() } }
+    var billingClient: CodeRouterClient? { nil }
 
     // MARK: AccountsServices
 
@@ -111,16 +103,15 @@ final class AccountsService: AccountsServices {
         return await Task.detached { await ProviderDetector(environment: environment).detectAll() }.value
     }
 
-    var cmuxAccount: CmuxAccountState { showcaseMock?.cmuxAccount ?? CmuxAccountState(services.cloud.auth, backend: services.cloud.configuration.runtimeSelection?.developerBackendLabel, signInBackend: services.cloud.configuration.signInBackendLine) }
+    var cmuxAccount: CmuxAccountState { showcaseMock?.cmuxAccount ?? .signedOut }
 
     func runCmuxAccount(_ action: CmuxAccountAction) {
         if let showcaseMock { showcaseMock.runCmuxAccount(action); model.refresh(); return }
-        services.cloud.auth.run(action, signOut: { [services] in await services.cloud.signOut() }, refresh: { [weak self] in self?.model.refresh() })
     }
 
-    var activeTeam: ActiveTeam? { showcaseMock != nil ? showcaseMock?.activeTeam : services.cloud.isSignedIn ? services.cloud.auth.activeTeam : nil }
+    var activeTeam: ActiveTeam? { showcaseMock?.activeTeam }
 
-    var teamBackend: (any AccountsTeamBackend)? { showcaseMock.map { $0 as any AccountsTeamBackend } ?? services.cloud.auth }
+    var teamBackend: (any AccountsTeamBackend)? { showcaseMock.map { $0 as any AccountsTeamBackend } }
 
     @discardableResult
     func reauthenticate(_ provider: AIProvider, plan: ReauthPlan) async -> Bool {
@@ -166,6 +157,3 @@ final class AccountsService: AccountsServices {
         return opened
     }
 }
-
-/// Settings > Accounts drives the same Cloud sign-in as every other entry point.
-extension CloudAuth: CmuxAccountSource {}

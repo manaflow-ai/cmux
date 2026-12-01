@@ -1,5 +1,5 @@
 import CmuxNextAgentPane
-import CmuxNextCloud
+import CmuxNextCompat
 import CmuxNextControl
 import CmuxNextSettings
 import Foundation
@@ -62,7 +62,7 @@ enum FeedControl {
         }, tab: { [weak services] session in
             guard let services else { return nil }
             return services.daemon.store.tab(agentSession: session, host: services.agentTabs.localHost)?.id
-        }, asks: CloudAskDialogs(services: services))
+        })
     }
 
     @MainActor

@@ -15,8 +15,8 @@ import {
   useContext,
   type ReactNode,
 } from "react";
-import { Icon } from "../../agent-session/acpmux/icons/Icon";
-import { AgentMark } from "../../agent-session/shared/AgentMark";
+import { Icon } from "../../shared-pane/acpmux/icons/Icon";
+import { AgentMark } from "../../shared-pane/shared/AgentMark";
 import { ContextMenu, type ContextMenuItem } from "../../ui/ContextMenu";
 import { Menu, MenuButton, MenuCheckboxItem, MenuGroup, MenuPopup, MenuSeparator } from "../../ui/Menu";
 import { SplitEdge } from "../../ui/SplitEdge";

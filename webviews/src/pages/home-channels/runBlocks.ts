@@ -1,4 +1,4 @@
-import type { AcpmuxActivity, AcpmuxRow } from "../../agent-session/acpmux/model";
+import type { AcpmuxActivity, AcpmuxRow } from "../../shared-pane/acpmux/model";
 import type { HomeRun, HomeRunStep } from "./types";
 import { stepActivity } from "./runMessages";
 

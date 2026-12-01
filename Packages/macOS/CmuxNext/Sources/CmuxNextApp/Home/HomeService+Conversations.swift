@@ -1,6 +1,5 @@
 import CmuxHomeCore
 import CmuxNextChiefPetWiring
-import CmuxNextCloud
 import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextFloating
@@ -146,11 +145,8 @@ extension HomeService {
         return source
     }
 
-    /// The account this Mac's Home pins and marks are kept under: the signed-in Cloud user, else "local".
-    var pinAccount: String {
-        let auth = services.cloud.auth
-        return auth.user.map { CloudIdentity.workerUserID(stackProjectID: auth.configuration.stackProjectID, stackUserID: $0.id) } ?? "local"
-    }
+    /// The account this Mac's Home pins and marks are kept under.
+    var pinAccount: String { "local" }
 
     /// Reads each listed local Chief's own avatar for its tile (its picture in the daemon's
     /// Chief registry, which the profile and chiefs tools write, else its profile.json text;

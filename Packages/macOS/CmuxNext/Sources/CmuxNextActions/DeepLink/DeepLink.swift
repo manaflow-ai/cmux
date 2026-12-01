@@ -51,10 +51,6 @@ public nonisolated struct DeepLink: Sendable, Hashable, Codable {
         /// The group's record lives in the team's cloud directory, so the link means the same
         /// thing on every Mac, the iPhone and every Chief.
         case group(String, workspace: String?)
-        /// A team's Cloud chat or workspace (contract C5): `cloud/session/<team>/<vm>/<session>` or
-        /// `cloud/workspace/<team>/<vm>/<workspace>`. Its record lives in the team's TeamDO, so it opens
-        /// for every member of the team; a person outside it is refused (``cloudSessionPlan``).
-        case cloudSession(team: String, machine: String, session: String, kind: CloudSessionKind)
         /// Nightly's `workspace/<uuid>`: the durable workspace key, with the
         /// `stable_workspace_id` fallback.
         case legacyWorkspace(UUID, fallback: UUID?)

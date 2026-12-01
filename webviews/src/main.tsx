@@ -12,7 +12,7 @@ if (!rootElement) {
 }
 
 // The diff viewer loads as its own chunk (it pulls in `@pierre/diffs`). The agent session that
-// main.mjs also booted is retired: the agent pane (agent-session/acpmux) replaced it.
+// main.mjs also booted is retired: the agent pane (shared-pane/acpmux) replaced it.
 installWebviewStyles("desktop", desktopStyles);
 installWebviewStyles("glass", glassStyles);
 void import("./surfaces/diffSurface").then((surface) => {

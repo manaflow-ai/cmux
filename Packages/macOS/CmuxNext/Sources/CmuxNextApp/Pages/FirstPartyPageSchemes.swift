@@ -1,7 +1,6 @@
 import CmuxNextAgentPane
 import CmuxNextBookmarks
 import CmuxNextBrowser
-import CmuxNextCloudUI
 import CmuxNextPages
 import CmuxNextServer
 import CmuxNextSidebar
@@ -61,8 +60,6 @@ enum FirstPartyPageSchemes {
         .changelog,
         .chiefInspector,
         .chiefUsage,
-        .cloud,
-        .cloudProgress,
         .debugSettings,
         .diff,
         .editor,

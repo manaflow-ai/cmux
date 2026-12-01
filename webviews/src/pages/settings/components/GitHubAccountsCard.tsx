@@ -5,7 +5,7 @@ import { DeviceSignInCard } from "../../shared/signIn/DeviceSignInCard";
 import { parseAccountRow, type AccountRowWire } from "../../shared/signIn/accountSignIn";
 import type { ActiveSignIn } from "../../shared/signIn/AccountSwitcher";
 import { useSettingsState, useStore } from "../context";
-import { LOAD_FADE_CLASS, useLoadFade } from "../../../agent-session/shared/loadFade";
+import { LOAD_FADE_CLASS, useLoadFade } from "../../../shared-pane/shared/loadFade";
 import { terminalSignIn, type SettingsSignIn } from "./useSettingsSignIn";
 import { t } from "../strings";
 

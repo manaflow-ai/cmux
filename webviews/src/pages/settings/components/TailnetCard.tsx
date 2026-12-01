@@ -8,7 +8,7 @@
 // beyond that. A step nobody answered shows acpmux's own state when it has one, or says it got no answer. Hidden where acpmux has no tailnet.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { copyTextResult } from "../../../agent-session/acpmux/conversation/clipboard";
+import { copyTextResult } from "../../../shared-pane/acpmux/conversation/clipboard";
 import { Button } from "../../../ui/Button";
 import { Dialog, DialogDescription, DialogTitle } from "../../../ui/Dialog";
 import { useStore, useSettingsState, useRowState } from "../context";

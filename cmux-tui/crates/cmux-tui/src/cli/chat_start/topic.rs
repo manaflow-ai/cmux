@@ -24,7 +24,12 @@ pub(in crate::cli) fn address(topic: &str) -> Result<String, UsageError> {
     let topic = topic.trim();
     let topic = topic.strip_prefix("topic:").unwrap_or(topic);
     let address = format!("topic:{topic}");
-    if acpmux::mesh::valid_role(&address) {
+    let valid = !topic.is_empty()
+        && topic.len() <= 128
+        && topic
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
+    if valid {
         Ok(address)
     } else {
         Err(UsageError::new(format!(

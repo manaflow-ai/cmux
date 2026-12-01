@@ -7,7 +7,7 @@ import { useEffect, useId, useRef } from "react";
 import { Icon } from "../icons";
 import type { BriefSpot, ReviewBrief } from "./model";
 import { isEmptyBrief } from "./model";
-import { WithFacts } from "../agent-session/acpmux/chips/FactsHoverCard";
+import { WithFacts } from "../shared-pane/acpmux/chips/FactsHoverCard";
 
 export type ReviewBriefLabels = {
   title: string;

@@ -1,5 +1,5 @@
 public import CmuxEgress
-import CmuxNextCloud
+import CmuxNextCompat
 public import Foundation
 import os
 

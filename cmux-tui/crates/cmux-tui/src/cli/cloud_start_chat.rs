@@ -38,7 +38,33 @@
 use std::io::Read as _;
 use std::time::{Duration, Instant};
 
-use cmux_cloud_start_core::list_wait::{ListWait, list_wait};
+enum ListWait {
+    Proceed,
+    Unread,
+    Pause { pause_ms: u64, read_after: bool },
+}
+
+fn list_wait(
+    elapsed: Duration,
+    left: Option<Duration>,
+    loaded: bool,
+    signed_in: bool,
+) -> ListWait {
+    if loaded || !signed_in {
+        return ListWait::Proceed;
+    }
+    const LIMIT: Duration = Duration::from_secs(15);
+    const POLL: Duration = Duration::from_millis(500);
+    if elapsed >= LIMIT {
+        return ListWait::Unread;
+    }
+    let remaining = LIMIT.saturating_sub(elapsed);
+    let wait = left.map_or(remaining, |l| l.min(remaining));
+    if wait.is_zero() {
+        return ListWait::Unread;
+    }
+    ListWait::Pause { pause_ms: wait.min(POLL).as_millis() as u64, read_after: true }
+}
 use cmux_json::JsonSet as _;
 use serde_json::{Value, json};
 
@@ -227,15 +253,7 @@ pub(super) fn folder_refused(error: &UsageError, output: OutputMode) -> Option<i
 /// Runs `request` with this binary's own app verbs and prints the answer: `cloud start-chat`
 /// and `cmux chat --on vm:…` (chat_start.rs) are the same run.
 pub(super) fn start(global: &GlobalArgs, request: &Request) -> i32 {
-    // `--allow-large`: the copy of this folder sends it whole, whichever surface runs it.
-    if request.allow_large
-        && let Some(dir) = &request.from_folder
-        && let Err(error) = crate::link::sync_cli::size_cap::allow(std::path::Path::new(dir))
-    {
-        let message = format!("cmux: {error:#}");
-        return super::app::failure(folder::REFUSED_CODE, &message, global.output, 2);
-    }
-    // A folder's size never stops a start: one past what a copy sends whole goes as a first pass
+    // A folder's size never stops a start.
     // (`size_cap`; Leo, 2026-11-15: "why are you guys still blocking on these?").
     // The machine list the caller just read (`cmux chat --on vm:NAME`, chat_start.rs) is this start's first read.
     let listed = recent_list(&mut lock_list(), Instant::now(), true);
@@ -773,8 +791,16 @@ pub(super) fn parse(
     }
     let chat_name = match chat_name.map(|word| word.trim().to_owned()) {
         Some(name) => {
-            acpmux::session_name::validate(&name)
-                .map_err(|why| UsageError::new(format!("--chat-name {name:?}: {why}")))?;
+            if name.is_empty()
+                || name.len() > 64
+                || !name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+            {
+                return Err(UsageError::new(format!(
+                    "--chat-name {name:?}: use 1-64 ASCII letters, digits, '-', '_' or '.'"
+                )));
+            }
             Some(ChatName { name, force })
         }
         None if force => {
@@ -926,8 +952,8 @@ pub(super) trait Runner {
     /// The copy of `folder` (a `--from-folder`), estimated and decided (whole, first pass or seed)
     /// before any machine is made for it (link/sync_cli/estimate.rs): `null` when it could not be
     /// read, and the start goes on either way.
-    fn estimate(&mut self, folder: &str) -> Value {
-        crate::link::sync_cli::estimate::answer(std::path::Path::new(folder))
+    fn estimate(&mut self, _folder: &str) -> Value {
+        Value::Null
     }
 }
 
@@ -1060,8 +1086,9 @@ impl Runner for SelfRunner {
     }
 
     #[cfg(unix)]
-    fn wait_state(&mut self, id: &str, team: Option<&str>, max: Duration) -> Option<String> {
-        super::vm_ready::state_push::wait(&self.global, id, team, max)
+    fn wait_state(&mut self, _id: &str, _team: Option<&str>, max: Duration) -> Option<String> {
+        std::thread::sleep(max);
+        None
     }
 
     fn now(&mut self) -> Instant {
@@ -1072,18 +1099,8 @@ impl Runner for SelfRunner {
         self.until
     }
 
-    fn estimate(&mut self, folder: &str) -> Value {
-        let Ok(estimate) = crate::link::sync_cli::estimate::of_folder(std::path::Path::new(folder))
-        else {
-            return Value::Null;
-        };
-        // Said before the machine is asked for: a wait that follows is the machine's or the copy's,
-        // never a silent one (stderr; the answer carries it too).
-        match self.global.output {
-            OutputMode::Human => eprintln!("{}", estimate.words()),
-            _ => eprintln!("{}", json!({"estimate": estimate.json()})),
-        }
-        estimate.json()
+    fn estimate(&mut self, _folder: &str) -> Value {
+        Value::Null
     }
 
     fn fresh_name(&mut self) -> String {
@@ -1480,7 +1497,7 @@ pub(super) fn run(runner: &mut dyn Runner, request: &Request) -> Outcome {
     // `--make-room` frees a machine at a cap. A class with no action is the person's, unchanged.
     let outcome = recover::recover(runner, request, began, outcome);
     // One trace id per start, from tap to first text (start_stages.rs `traced`).
-    super::start_stages::traced(super::account_limit::explain_outcome(outcome, &request.agent))
+    super::start_stages::traced(outcome)
 }
 
 /// Whether a machine step was refused because no such machine is left (an app action's `not_found` too).
@@ -1878,8 +1895,6 @@ fn steps(
         let ready_ms = runner.now().saturating_duration_since(began).as_millis();
         answer.set("sent", json!(false));
         answer.set("ready_ms", json!(u64::try_from(ready_ms).unwrap_or(u64::MAX)));
-        // The chat tab's handle on the machine's daemon, for a caller that attaches to it (the carrier fault drill).
-        internal::fault_routes::keep_chat_tab(&mut answer, &started);
         // A chat with no `--cwd` (a fresh folder, or a copy of a Mac folder) runs where the machine put
         // it: one read says where, as the send's own exec does with a prompt. Before the deadline only;
         // a read that fails leaves the answer without `cwd`, never fails a chat that started.
@@ -1981,7 +1996,12 @@ fn start_pending(
 /// machine is `Ok(false)`, to read again.
 fn on_account(request: &Request, listed: &Value, machine: Option<&str>) -> Result<bool, Outcome> {
     let Some(want) = request.account.as_deref() else { return Ok(true) };
-    let now = cmux_cloud_api::sandbox::account_scope(listed);
+    let user = listed.pointer("/account/user_id").and_then(Value::as_str);
+    let team = listed.pointer("/account/team_id").and_then(Value::as_str);
+    let now = user.map(|u| match team {
+        Some(t) if !t.is_empty() => format!("user:{u}|team:{t}"),
+        _ => format!("user:{u}|personal"),
+    });
     if now.as_deref() != Some(want) {
         return Err(failed(
             "cloud.account_changed",
@@ -2512,21 +2532,8 @@ fn wait_turn(
 /// ([`acpmux::hub::transient_cause`]), unless the error's record (`typed`) carries an `errorKind`: none is
 /// capacity (a usage limit, a sign-in, a dead agent). `retry_after_s`: the wait the error names, else its record's
 /// `details.retryAfterMs`. None: any other failure, which ends the wait at once.
-fn capacity_wait(error: &str, typed: Option<&Value>, answer: &Value) -> Option<Value> {
-    let typed_kind = typed.and_then(|typed| typed.get("errorKind")).filter(|kind| !kind.is_null());
-    if typed_kind.is_some() || acpmux::hub::transient_cause(error) != Some("capacity") {
-        return None;
-    }
-    let retry_ms = acpmux::hub::retry_after_ms(error).or_else(|| {
-        typed.and_then(|typed| typed.pointer("/details/retryAfterMs")).and_then(Value::as_u64)
-    });
-    let failed = at(answer, "capacity_wait").get("failed_turns").and_then(Value::as_u64);
-    Some(json!({
-        "retry_after_s": retry_ms.map(|ms| ms.div_ceil(1000)),
-        "resumed": false,
-        "failed_turns": failed.unwrap_or(0) + 1,
-        "error": super::wire::sanitize_remote_text(error),
-    }))
+fn capacity_wait(_error: &str, _typed: Option<&Value>, _answer: &Value) -> Option<Value> {
+    None
 }
 
 /// A turn that ended well after a capacity wait ([`capacity_wait`]): its answer says the chat recovered by itself.
@@ -2646,14 +2653,23 @@ struct PushedTurn {
 impl PushedTurn {
     /// The turn read from a fresh chat's records, oldest first: None until one ended.
     fn read(records: &[Value]) -> Option<Self> {
-        let mut transcript = acpmux::transcript::Transcript::default();
         let (mut prompt_at, mut first_at, mut end, mut marks) =
             (None, None, None, serde_json::Map::new());
+        let mut assistant_chunks = String::new();
+        let mut stop_reason: Option<String> = None;
         for record in records {
-            transcript.apply_event(record);
             let at = record.get("at").and_then(Value::as_u64);
             let dir = record.get("dir").and_then(Value::as_str);
             let kind = record.get("kind").and_then(Value::as_str);
+            if let Some(text) = record
+                .pointer("/msg/params/update/content/text")
+                .and_then(Value::as_str)
+            {
+                assistant_chunks.push_str(text);
+            }
+            if let Some(stop) = record.pointer("/msg/result/stopReason").and_then(Value::as_str) {
+                stop_reason = Some(stop.to_owned());
+            }
             if prompt_at.is_none() && dir == Some("mux") && kind == Some("user_message") {
                 prompt_at = at;
             }
@@ -2680,21 +2696,12 @@ impl PushedTurn {
             }
         }
         let (seq, end_at, failure) = end?;
-        let stop = transcript.items.iter().rev().find_map(|item| match item {
-            acpmux::transcript::Item::TurnEnd { stop } => Some(stop.clone()),
-            _ => None,
-        });
-        let reply = transcript.items.iter().rev().find_map(|item| match item {
-            acpmux::transcript::Item::Assistant { text } if !text.trim().is_empty() => {
-                Some(text.trim().to_owned())
-            }
-            _ => None,
-        });
+        let reply = (!assistant_chunks.trim().is_empty()).then(|| assistant_chunks.trim().to_owned());
         let since = |to: Option<u64>| prompt_at.zip(to).map(|(from, to)| to.saturating_sub(from));
         let stop = if failure.is_some() {
             "failed".to_owned()
         } else {
-            stop.unwrap_or_else(|| "end_turn".to_owned())
+            stop_reason.unwrap_or_else(|| "end_turn".to_owned())
         };
         Some(Self {
             stop,

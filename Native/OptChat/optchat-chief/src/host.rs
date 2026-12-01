@@ -11,7 +11,8 @@ use std::time::Duration;
 use optchat_host::{AnthropicModel, CompactModel, Config, OptChat, Report, SystemClock};
 use serde_json::json;
 
-use crate::acpmux::{Acpmux, AgentEvent, AgentPort, Family, Preset};
+use crate::acpmux::{AgentEvent, AgentPort, Family, Preset};
+use crate::agent_server::AgentServerClient;
 use crate::brain::{Brain, Engine, Input, Settings, parent_tag};
 use crate::cli::{Flags, env};
 use crate::compactor::{
@@ -713,7 +714,7 @@ fn load_chief_tools(
 fn place_moved_subagents(
     home: &std::path::Path,
     acpmux_socket: &std::path::Path,
-    agents: &Arc<Acpmux>,
+    agents: &Arc<AgentServerClient>,
     tx: &std::sync::mpsc::Sender<Input>,
 ) -> Option<Arc<crate::placed_agents::PlacedPort>> {
     let placed = crate::placed_agents::placed_sessions(home);
@@ -721,7 +722,7 @@ fn place_moved_subagents(
     if placed.is_empty() || machine == acpmux_socket {
         return None;
     }
-    let here = Acpmux::joining(machine.clone());
+    let here = AgentServerClient::joining(machine.clone());
     let port = crate::placed_agents::PlacedPort::new(agents.clone(), here.clone(), placed.clone());
     {
         let tx = tx.clone();
@@ -1405,7 +1406,7 @@ fn start(
             })
             .ok()
         });
-    let agents = Acpmux::new(acpmux_socket.clone(), preset, required);
+    let agents = AgentServerClient::new(acpmux_socket.clone(), preset, required);
     // A Chief that moved here reaches the subagents its move handed to this
     // machine's default acpmux daemon (placed_agents.rs); the brain and the
     // spawner use that port, the rest the home daemon's.

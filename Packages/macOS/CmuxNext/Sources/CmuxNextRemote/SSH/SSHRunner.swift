@@ -1,6 +1,5 @@
-import CmuxNextCloud
-public import Foundation
 import CmuxNextCompat
+public import Foundation
 
 /// The outcome of one finished ssh (or curl) run.
 public struct SSHProcessResult: Sendable {

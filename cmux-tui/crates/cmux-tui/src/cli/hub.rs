@@ -553,18 +553,23 @@ pub(super) fn restricted_key(raw: &str) -> Result<Zeroizing<String>, Value> {
 /// The platform a verb asks: the one named, else the platform of the deployment that issued the token, else
 /// production. An API origin from an unknown deployment (a local stack) is refused rather than guessed.
 pub(super) fn platform_for(named: Option<&str>, issued_by: Option<&str>) -> Result<String, String> {
-    use cmux_cloud_environment as env;
+    const PRODUCTION_PLATFORM: &str = "https://cmux-platform-production.debussy.workers.dev";
+    const DEPLOYMENTS: [(&str, &str); 3] = [
+        ("https://cloud-api.cmux.dev", PRODUCTION_PLATFORM),
+        ("https://cloud-api-staging.cmux.dev", "https://cmux-platform-staging.debussy.workers.dev"),
+        ("https://cmux-api-development.debussy.workers.dev", "https://cmux-platform-development.debussy.workers.dev"),
+    ];
     if let Some(p) = named {
         return Ok(p.trim_end_matches('/').to_owned());
     }
     let Some(api) = issued_by else {
-        return Ok(env::PRODUCTION_PLATFORM.trim_end_matches('/').to_owned());
+        return Ok(PRODUCTION_PLATFORM.to_owned());
     };
     let api = api.trim_end_matches('/');
-    [env::PRODUCTION_DEPLOYMENT, env::STAGING_DEPLOYMENT, env::DEVELOPMENT_DEPLOYMENT]
+    DEPLOYMENTS
         .iter()
-        .find(|d| d.api_origin.trim_end_matches('/') == api)
-        .map(|d| d.platform_origin.trim_end_matches('/').to_owned())
+        .find(|(api_origin, _)| *api_origin == api)
+        .map(|(_, platform_origin)| (*platform_origin).to_owned())
         .ok_or_else(|| {
             "the app's sign-in names an API with no known platform; pass --platform (or CMUX_PLATFORM_URL)".into()
         })

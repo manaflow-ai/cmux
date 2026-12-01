@@ -457,84 +457,19 @@ fn invalid(message: String) -> Value {
     tool_error(envelope(v2_tools::invalid(message), "not_run", None))
 }
 
-/// Bridge to the linked acpmux daemon. Its request methods carry opaque JSON,
-/// so this adapter stays compatible with every registered harness.
+/// Legacy acpmux bridge (replaced by the cmux agent server).
 pub(super) fn acpmux_request(
     method: &str,
-    params: Value,
-    timeout: Duration,
-    idempotency_key: Option<&str>,
-    mutation: bool,
+    _params: Value,
+    _timeout: Duration,
+    _idempotency_key: Option<&str>,
+    _mutation: bool,
 ) -> Result<Value, CallFailure> {
-    #[cfg(unix)]
-    {
-        enum RequestError {
-            Owner(acpmux::rpc::RpcError),
-            Transport { message: String, sent: bool },
-        }
-
-        crate::acp::configure_home();
-        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(
-            |error| {
-                CallFailure::local(FailureKind::NotRun, "acpmux.unavailable", error.to_string())
-            },
-        )?;
-        let result = runtime.block_on(async {
-            let client = acpmux::deliver::connect().await.map_err(|error| {
-                RequestError::Transport { message: error.to_string(), sent: false }
-            })?;
-            let answer = tokio::time::timeout(timeout, client.request(method, params))
-                .await
-                .map_err(|_| RequestError::Transport {
-                    message: format!("{method} timed out after {} seconds", timeout.as_secs()),
-                    sent: true,
-                })?
-                .map_err(|error| {
-                    if let Some(owner) = error.downcast_ref::<acpmux::client::DaemonError>() {
-                        RequestError::Owner(owner.0.clone())
-                    } else {
-                        RequestError::Transport { message: error.to_string(), sent: true }
-                    }
-                })?;
-            Ok::<Value, RequestError>(answer)
-        });
-        result.map_err(|error| match error {
-            RequestError::Owner(error) => CallFailure {
-                kind: FailureKind::Rejected,
-                // Preserve the daemon's error object and numeric RPC code so
-                // callers can distinguish invalid params, policy refusals,
-                // not-found and internal failures without guessing.
-                error: serde_json::to_value(error).unwrap_or_else(|_| {
-                    json!({
-                        "code": -32603,
-                        "message": "acpmux returned an unserializable error",
-                    })
-                }),
-                idempotency_key: idempotency_key.map(str::to_owned),
-            },
-            RequestError::Transport { message, sent } => CallFailure {
-                kind: if sent && mutation { FailureKind::InProgress } else { FailureKind::NotRun },
-                error: json!({
-                    "code": "acpmux.transport",
-                    "message": message,
-                    "details": {"sent": sent},
-                    "retryable": sent && mutation,
-                }),
-                idempotency_key: (sent && mutation)
-                    .then(|| idempotency_key.map(str::to_owned))
-                    .flatten(),
-            },
-        })
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (method, params, timeout, mutation);
-        Err(CallFailure::local(
-            FailureKind::NotRun,
-            "acpmux.unavailable",
-            "agent dispatch is unavailable on this platform",
-        ))
-    }
+    Err(CallFailure::local(
+        FailureKind::NotRun,
+        "agent_server.unavailable",
+        format!("{method}: acpmux daemon has been replaced by the cmux agent server"),
+    ))
 }
 
 #[cfg(test)]

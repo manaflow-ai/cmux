@@ -1829,16 +1829,6 @@ fn parent_process_is(_: u32) -> bool {
 /// blocking task cannot be cancelled, so a runtime shut down by a signal
 /// would wait for the parent to exit before the process could.
 async fn wait_for_parent_exit(expected: u32) {
-    if !parent_process_is(expected) {
-        return;
-    }
-    let (sender, receiver) = tokio::sync::oneshot::channel();
-    let waiter = thread::Builder::new().name("cmux-parent-exit".into()).spawn(move || {
-        let _ = sender.send(acpmux::parent_watch::wait_for_parent(expected));
-    });
-    if waiter.is_ok() && matches!(receiver.await, Ok(Ok(()))) {
-        return;
-    }
     while parent_process_is(expected) {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }

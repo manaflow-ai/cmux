@@ -135,8 +135,3 @@ actor FakeCloudDaemon: CloudConversationCommands {
         return selfHost
     }
 }
-
-// In an extension: listed on the actor itself, the `nonisolated protocol` conformance makes
-// swift-frontend 6.3.3 (-default-isolation MainActor) infer `nonisolated` on the actor and reject
-// it ("'nonisolated' on an actor's synchronous initializer is invalid").
-extension FakeCloudDaemon: CloudLeaseSessions {}

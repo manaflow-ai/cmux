@@ -15,7 +15,7 @@ use crate::launcher::{self, Launcher};
 use crate::mirror::{Applied, Mirror, MirrorChange};
 use crate::resume_class::{ResumeErrorClass, SessionEnd};
 use crate::spaces::PROFILES_CAPABILITY;
-use acpmux_list_types::resume::{Decision, NextStep, ResumeBudget};
+use crate::resume::{Decision, NextStep, ResumeBudget};
 use cmux::{
     ClientMetadataOptions, Config, ConnectedClientId, EventStreamOptions, Selector,
     StreamCancellation, Update,

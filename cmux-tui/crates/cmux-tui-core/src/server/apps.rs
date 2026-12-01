@@ -202,7 +202,7 @@ enum Command {
     /// connection's list; an empty one closes its sockets. Verified app only.
     #[serde(rename = "apps-machine-state-watch")]
     MachineStateWatch {
-        machines: Vec<cmux_cloud_machine::record::Machine>,
+        machines: Vec<Value>,
         #[serde(default)]
         platform: String,
         #[serde(default)]

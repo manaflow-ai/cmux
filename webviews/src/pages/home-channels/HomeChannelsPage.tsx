@@ -44,8 +44,8 @@ import { backToList, conversationHash, setHash, useHashPane, useNarrow, type Pan
 import { RunsContext, type RunsContextValue } from "./RunCard";
 import { useRunEntry } from "./runs";
 import { LiveTyping } from "./LiveTyping";
-import { chiefPresence } from "../../agent-session/acpmux/multiplayer/chiefAdapter";
-import { PresenceStack } from "../../agent-session/acpmux/multiplayer/Faces";
+import { chiefPresence } from "../../shared-pane/acpmux/multiplayer/chiefAdapter";
+import { PresenceStack } from "../../shared-pane/acpmux/multiplayer/Faces";
 import type { HomeChannelsStore } from "./store";
 import { lastLiveReplies, threadObject, type ThreadObject } from "./threads";
 import { ThreadSheet } from "./ThreadSheet";

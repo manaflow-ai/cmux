@@ -2,7 +2,6 @@ import AppKit
 import CmuxNextActions
 import CmuxNextAgentActivity
 import CmuxNextCompat
-import CmuxNextCloud
 import CmuxNextPages
 
 nonisolated extension InternalPageID {
@@ -32,14 +31,11 @@ enum StatsPageTab {
         }, invoke: { [weak services] _ in
             if let services { _ = services.pages.show(.stats, in: services.windows.active, focus: true) }
         })
-        // The Artifacts page (``ArtifactsPageProvider``): on for everyone; signed out, every read answers sign in.
-        services.pages.register(WebPageTab(.artifacts, symbol: "shippingbox", title: ArtifactsPageProvider.title) { [weak services] in
-            let authChanges = services.map { s in ArtifactsPageProvider.authChanges { s.cloud.auth.isSignedIn ? s.cloud.auth.user?.id : nil } }
-            return ArtifactsPageProvider.page(fetch: { @MainActor [weak services] read in // the daemon's cloud.artifacts.read
-                guard let services, let socket = await services.machines.local.connection?.endpoint?.socketPath else { throw CloudCallRefusal(code: "transport", message: "") }
-                let a = try await CloudCLICall(cli: services.bundledCLI).artifactsRead(path: read.path, query: read.query, signedIn: services.cloud.auth, socket: socket)
-                return ArtifactsReply(status: a.status, body: a.body, contentType: a.contentType, commit: a.commit, size: a.size)
-            }, authChanges: authChanges)
+        // The Artifacts page (``ArtifactsPageProvider``): Cloud artifacts are unavailable without Cloud.
+        services.pages.register(WebPageTab(.artifacts, symbol: "shippingbox", title: ArtifactsPageProvider.title) {
+            ArtifactsPageProvider.page(fetch: { _ in
+                throw FeedServiceError.signedOut
+            }, authChanges: nil)
         })
         registry.bindEffect("artifacts.show") { [weak services] invocation in
             if let services { _ = services.pages.show(.artifacts, in: services.windows.active, focus: invocation.allowsViewChange) }

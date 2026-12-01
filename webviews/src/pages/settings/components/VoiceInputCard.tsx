@@ -5,7 +5,7 @@ import { useId } from "react";
 import { useSettingsState, useStore } from "../context";
 import { t } from "../strings";
 import { Switch } from "../editors/ToggleEditor";
-import { LOAD_FADE_CLASS, useLoadFade } from "../../../agent-session/shared/loadFade";
+import { LOAD_FADE_CLASS, useLoadFade } from "../../../shared-pane/shared/loadFade";
 
 export function VoiceInputCard() {
   const store = useStore();

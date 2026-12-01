@@ -14,7 +14,7 @@ extension AppControl {
                 let model = services.accounts.model
                 return .value(.object([
                     "signed_in": .bool(model.isSignedInToCmux),
-                    "active_team": services.cloud.auth.activeTeam.team.map { .object(["id": .string($0.id), "name": .string($0.displayName)]) } ?? .null,
+                    "active_team": .null,
                     "refreshing": .bool(model.isRefreshing),
                     "handles_stable": .bool(services.accounts.handlesStable),
                     "providers": .array(model.rows.map(Self.json)),

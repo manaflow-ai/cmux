@@ -69,7 +69,7 @@ fn loopback_http() -> Network {
     loopback_http_in(None)
 }
 
-fn loopback_http_in(space: Option<cmux_build_space::BuildSpace>) -> Network {
+fn loopback_http_in(space: Option<String>) -> Network {
     let _ = rustls::crypto::ring::default_provider().install_default();
     Network {
         space,
@@ -451,7 +451,7 @@ fn space_line(bytes: &[u8]) -> Option<String> {
 /// nightly's carry none.
 #[test]
 fn a_dev_builds_pairing_sends_its_build_space_on_every_call_and_the_wait_upgrade() {
-    let space = cmux_build_space::testing::space("my-tag-2");
+    let space = "dev:my-tag-2".to_owned();
     for (network, want) in [
         (loopback_http_in(Some(space.clone())), Some("dev:my-tag-2".to_owned())),
         (loopback_http_in(None), None),
@@ -477,5 +477,5 @@ fn a_dev_builds_pairing_sends_its_build_space_on_every_call_and_the_wait_upgrade
 
 #[test]
 fn a_pairing_with_an_unusable_build_space_is_refused() {
-    assert!(Network::in_space("1.2.3", cmux_build_space::testing::refused()).is_err());
+    assert!(Network::in_space("1.2.3", Err("unusable".into())).is_err());
 }

@@ -22,7 +22,6 @@ const NATIVE: &str = "mobile-api.cmux.dev";
 
 fn start() {
     let _ = rustls::crypto::ring::default_provider().install_default();
-    cmux_build_space::init_process(Ok(None));
     capture::install().unwrap();
 }
 

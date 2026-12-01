@@ -4,7 +4,7 @@
 import { Input } from "../../../ui/Input";
 import { Button } from "../../../ui/Button";
 import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useStableHandlers } from "../../../agent-session/acpmux/stableHandlers";
+import { useStableHandlers } from "../../../shared-pane/acpmux/stableHandlers";
 import { useKeptItems } from "../keptItems";
 import { useRowState, useSettingsState, useStore } from "../context";
 import { Switch } from "../editors/ToggleEditor";
@@ -19,7 +19,7 @@ import type {
 import { rowsByKey } from "../schema";
 import { t, text } from "../strings";
 import { graphemePrefix } from "../../../ui/initials";
-import { LOAD_FADE_CLASS, useLoadFade } from "../../../agent-session/shared/loadFade";
+import { LOAD_FADE_CLASS, useLoadFade } from "../../../shared-pane/shared/loadFade";
 import { MACHINE_COLORS_KEY, SPACE_ROWS, useSeveralSpaces } from "../cardRows";
 
 const ASSET_ICON = /^(image|svg):sha256-[0-9a-f]{64}$/;

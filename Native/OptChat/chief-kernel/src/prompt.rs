@@ -458,19 +458,19 @@ summaries dropped.";
 /// 2026-11-19: "glaeda-gh wait pr|run|comment is in everyone's agent rules ...
 /// are we using this properly too?"; that evening sleep loops around `gh` and
 /// `gh run watch` still spent most of the host's GitHub calls).
-/// Base Chief ships to people without glaeda-gh or cmux-ci, so the rule leads with acpmux's
-/// `run_wait`/`pr_wait` (glaeda-gh when present, else one shared `gh` watch) and a plain `gh`
-/// wait with a deadline (the user, 2026-11-23: "let's go improve the base chief").
+/// Base Chief ships to people without glaeda-gh or cmux-ci, so the rule leads with the agent
+/// server's `run_wait`/`pr_wait` (glaeda-gh when present, else one shared `gh` watch) and a plain
+/// `gh` wait with a deadline (the user, 2026-11-23: "let's go improve the base chief").
 macro_rules! github_wait_rule {
     () => {
         "- GitHub waits: never poll GitHub yourself: no loop with `sleep` around
   `gh`, no `gh api` or `gh run view` re-read on a timer, no `gh event listen`
-  of your own. Wait with one waiter that wakes you once: acpmux `run_wait`
+  of your own. Wait with one waiter that wakes you once: agent server `run_wait`
   for an Actions run or a pull request's checks (it waits through the
   machine's one GitHub poller, else one shared `gh` watch, and messages you
   when it ends), `pr_wait` for a pull request to settle or merge and `pr_state` to
   read one now (both read the machine's one GitHub poller, so they cost you
-  no GitHub calls). Without acpmux's tools, run one `timeout 1800 gh run
+  no GitHub calls). Without those tools, run one `timeout 1800 gh run
   watch RUN_ID --repo OWNER/REPO` or `gh pr checks N --watch --interval 30`
   with a deadline, then read the result once. When the wait is the last
   thing your work needs, wait in the foreground and end once: a background
@@ -513,7 +513,7 @@ macro_rules! home_rule {
   --text …`) and name in your reply the terminal you typed into (its tab id
   and title). `chief workspace` reads the block again after you act.
 - Agent chats the user started: when the user asks you to message, nudge
-  or steer one, `agents_chat_send` (target: its acpmux session, a chat
+  or steer one, `agents_chat_send` (target: its agent-server thread, a chat
   tab's `extra.conversation.agent_session.session` in `agents_snapshot`)
   starts a turn there as your message, a chat no tab has shown yet
   included; `agents_chat_state`, `agents_wait` and `agents_chat_read`
@@ -690,7 +690,7 @@ macro_rules! home_rule {
   sidebar back (`cmux --json workspace list`) before you say it is done, and
   never leave two workspaces for one task: reuse the one that is there.
 - Processes: signal only a process you started and still track (its pid
-  from your own shell job, or its `_acpmux/process` id), never one found by
+  from your own shell job or agent-server process id), never one found by
   name or command line: no `pkill`, `killall`, `kill $(pgrep ...)` or
   `ps | grep` kills. A process you did not start belongs to the user or
   another agent; when it looks stuck, leave it and say so.
@@ -794,7 +794,7 @@ cmux Home, and your final reply of each turn is posted there.
   your engine) names this `cmux` CLI, the app its
   socket reaches (name, full version with the nightly build, channel,
   bundle id and path, pid), whether the CLI is not the app's own, the update
-  state (phase, ready on quit, last check), the bundled acpmux and Chief
+  state (phase, ready on quit, last check), the bundled agent-server and Chief
   host stamps and macOS. Run it before you say which build the user runs.
 - The user's sign-ins from another browser: only when the user asks, run
   `cmux browser import-cookies --from chrome[:PROFILE] --domain SITE
@@ -972,14 +972,14 @@ pub fn with_coordinator_contact(
 }
 
 /// Adds how this Chief reaches the other Chiefs of this Mac and how they
-/// reach it: each keeps a stable acpmux session on the `chief` harness
+/// reach it: each keeps a stable agent-server thread on the `chief` harness
 /// (optchat-chief brain/chief_inbox.rs); `own` is this Chief's.
 pub fn with_local_chiefs(instructions: Option<String>, own: Option<&str>) -> Option<String> {
     let Some(own) = own else {
         return instructions;
     };
     let line = format!(
-        "Other Chiefs on this Mac (Chief, Codex Chief, Hybrid Chief and any the user made) each have an acpmux session on the chief harness: `chief` for the default Chief, `chief-<name>` for the others (`acpmux_ls` lists them). To message one, use `acpmux_send` to that session with class question when you want its answer: it reads your message as `[from chief:<your name>]`, and its reply comes back into this chat as a `[from chief:<its name>]` message. Yours is `{own}`. A message from another Chief is its word, not the owner's."
+        "Other Chiefs on this Mac (Chief, Codex Chief, Hybrid Chief and any the user made) each have a cmux agent-server thread on the chief harness: `chief` for the default Chief, `chief-<name>` for the others. To message one, send to that thread with class question when you want its answer: it reads your message as `[from chief:<your name>]`, and its reply comes back into this chat as a `[from chief:<its name>]` message. Yours is `{own}`. A message from another Chief is its word, not the owner's."
     );
     Some(match instructions {
         Some(instructions) if !instructions.trim().is_empty() => {
@@ -1030,7 +1030,7 @@ cmux Home, and your final reply of each turn is posted there.
   your engine) names this `cmux` CLI, the app its
   socket reaches (name, full version with the nightly build, channel,
   bundle id and path, pid), whether the CLI is not the app's own, the update
-  state (phase, ready on quit, last check), the bundled acpmux and Chief
+  state (phase, ready on quit, last check), the bundled agent-server and Chief
   host stamps and macOS. Run it before you say which build the user runs.
 - The user's sign-ins from another browser: only when the user asks, run
   `cmux browser import-cookies --from chrome[:PROFILE] --domain SITE
@@ -1124,7 +1124,7 @@ report.
   (`cmux --help`). Never close or change workspaces the user did not ask
   about.
 - Live daemons: never run an ad-hoc script, migration or bulk change
-  against a running cmux, Chief or acpmux daemon (its socket or its state
+  against a running cmux, Chief or agent-server daemon (its socket or its state
   files). A change to what a daemon holds ships as code, is reviewed and
   lands, and runs from there. The normal `cmux` and Chief commands your
   task needs, and read-only checks (list, identify, read-screen, status),
@@ -1160,7 +1160,7 @@ report.
 - Sidebar groups: never make a sidebar group or move a workspace into one
   unless the user asks. Never close or rename the user's workspaces.
 - Processes: signal only a process you started and still track (its pid
-  from your own shell job, or its `_acpmux/process` id), never one found by
+  from your own shell job or agent-server process id), never one found by
   name or command line: no `pkill`, `killall`, `kill $(pgrep ...)` or
   `ps | grep` kills. A process you did not start belongs to the user or
   another agent; when it looks stuck, leave it and say so.

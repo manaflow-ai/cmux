@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from "react";
-import { pageHostClient } from "../../agent-session/acpmux/pageHostClient";
-import { SessionInfoSection } from "../../agent-session/acpmux/session-info/SessionInfoSection";
-import type { SessionInfoSectionId } from "../../agent-session/acpmux/session-info/sessionInfoState";
+import { pageHostClient } from "../../shared-pane/acpmux/pageHostClient";
+import { SessionInfoSection } from "../../shared-pane/acpmux/session-info/SessionInfoSection";
+import type { SessionInfoSectionId } from "../../shared-pane/acpmux/session-info/sessionInfoState";
 import type { PageClient } from "../../pages/shared/pageClient";
 import { SceneFailure } from "./SceneFailure";
 import { SceneRenderer } from "./SceneRenderer";

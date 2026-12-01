@@ -1,4 +1,3 @@
-import CmuxNextCloud
 public import CmuxNextSettings
 import CryptoKit
 public import Foundation
@@ -199,7 +198,7 @@ public final class GitHubConnections {
     ]
 
     /// Expiry is only a cache hint; the API still verifies the signed state on completion.
-    private nonisolated static func authorizationExpiration(_ url: URL) -> Date? { CloudGitHubApp.authorizationExpiry(url) }
+    private nonisolated static func authorizationExpiration(_ url: URL) -> Date? { nil }
 
     /// The existing API identity contract (`domains/user.ts::stackTeamIdFor`).
     public nonisolated static func backendTeam(project: String, stackTeam: String?) -> String? {

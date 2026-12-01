@@ -115,7 +115,7 @@ struct AgentChatPlacement {
                                                               seed: AgentPaneSeedSource(requested))
             let created = try await pending.value()
             if invocation.allowsViewChange {
-                CloudHandlers.reveal(created.surface, in: pane, workspaceID: workspace.id, context)
+                RemoteHandlerSupport.reveal(created.surface, in: pane, workspaceID: workspace.id, context)
             }
             return .success(["tab": .string(created.key), "pane": .string(pane.resourceID?.rawValue ?? pane.id),
                              "workspace": .string(workspace.id)])

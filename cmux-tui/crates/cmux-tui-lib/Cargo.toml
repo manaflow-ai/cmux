@@ -75,20 +75,11 @@ cmux-json.workspace = true
 cmux-intent.workspace = true
 cmux-egress.workspace = true
 cmux-lifeline.workspace = true
-cmux-build-space.workspace = true
 cmux-phone-page.workspace = true
-cmux-cloud-client.workspace = true
 # `cmux vm new --provider gcp`'s sizes (args::create_size), the app's create's table, and
 # `cmux vm new --size` headless: the app's size ladder (args.rs CREATE_SIZES).
-cmux-cloud-handlers.workspace = true
 cmux-apps.workspace = true
-cmux-cloud-environment.workspace = true
-cmux-cloud-machine.workspace = true
-cmux-cloud-disk.workspace = true
-cmux-cloud-wire.workspace = true
 # `cmux chat --repo`: the repository spec `cloud new-machine --repo` reads (cli/chat_start/local_repo.rs).
-cmux-cloud-start-core.workspace = true
-cmux-tailnet-join.workspace = true
 ghostty-vt.workspace = true
 cmux-theme-tokens.workspace = true
 png.workspace = true
@@ -115,11 +106,8 @@ cmux-process.workspace = true
 cmux-scope.workspace = true
 # `cmux vm`: the cmux VM API CLI (workers/cmux-vm/cli), linked in process so the
 # bundle needs no cmux-vm binary. Its TLS rides this crate's rustls (ring).
-cmux-vm = { path = "../../../workers/cmux-vm/cli/crates/cmux-vm", default-features = false }
 # `cmux vm token create`'s mint rules, shared with the app (cli/vm.rs `mint_exit`).
-cmux-cloud-config.workspace = true
 # `cmux vm pool`: the CI runner pool surge and idle pause (cli/vm.rs).
-cmux-vm-pool.workspace = true
 cmux-api-compat.workspace = true
 # `cmux settings list|schema|validate`: the settings schema and owner state.
 cmux-config.workspace = true
@@ -192,13 +180,9 @@ ring.workspace = true
 # (acpmux::tailnet). `-p acpmux` checks on Windows in the same CI job.
 # Without its `build-id` feature: this crate installs acpmux's build id at
 # start (acpmux-build-id docs), so a new stamp does not recompile acpmux.
-acpmux = { path = "../acpmux", default-features = false }
-acpmux-build-id = { path = "../acpmux-build-id" }
 # acpmux's terminal UI, its own crate (acpmux is headless): main installs it at start, so
 # `cmux acp attach` (the app's chat-in-a-terminal-tab, `acp.rs` `chat_tab_command`) and the
 # bundle's `acpmux` symlink open it (acpmux `src/tui_entry.rs`).
-acpmux-tui = { path = "../acpmux-tui" }
-cmux-autocloud = { path = "../cmux-autocloud" }
 # A device row's kind and glyph (`devices/model.rs`).
 cmux-device-kind = { path = "../cmux-device-kind" }
 
@@ -230,16 +214,12 @@ cmux-browser-host = { path = "../cmux-browser-host" }
 # stays its own Cargo workspace with its own binary (npm packages, the Linux
 # tree, their own tests); only the cmux-next bundle links them.
 cmux-agent-screen-detection = { path = "../../bindings/examples/rust-agent-screen-detection" }
-cmux-cloud = { path = "../../../first-party-apps/cloud/server" }
 # The phone_chat link service (src/link/phone_chat.rs): the same adapter hostd serves.
-cmux-cloud-phone-acp.workspace = true
 # The app's acpmux is this binary (bin/acpmux aliases bin/cmux), so it carries acpmux's shipping
 # hub carrier here (scripts/ci/acpmux-build-features.sh); cmux-remote is below already.
-acpmux = { path = "../acpmux", default-features = false, features = ["hub-carrier"] }
 cmux-app-host = { workspace = true, features = ["engine"] }
 # `cmux carrier dial --service desktop`: the desktop's datagram link (carrier/rd_link.rs).
 cmux-rd-link = { path = "../cmux-rd-link", features = ["net"] }
-cmux-cloud-api.workspace = true
 # `cmux cloud journey` (cli/cloud_journey.rs): the agent test account's password sign-in.
 cmux-stack-auth.workspace = true
 # `cmux automation` (cli/automation.rs, unix only): the store and the launchd runner use
@@ -251,7 +231,6 @@ cmux-file-lock.workspace = true
 cmux-install-check.workspace = true
 # Projected folders (link/sync_cli/project.rs): the manifest and the stream the machine reads through.
 cmux-projection.workspace = true
-cmux-no-checkout.workspace = true
 # `cmux vnc`: the RFB client and the zlib compression of its Kitty graphics frames.
 cmux-vnc.workspace = true
 flate2.workspace = true
@@ -320,7 +299,6 @@ cmux-build-identity.workspace = true
 # The library's tests serve `identify` in process, with no cmux-tui binary to install it
 # (cmux-tui-core server/identify_reply.rs).
 cmux-tui-core = { workspace = true, features = ["bundled-identify"] }
-cmux-build-space = { workspace = true, features = ["testing"] }
 # The TUI's list views are held to flat per-frame work in N (cmux-view-rows src/frame_work.rs).
 cmux-view-rows = { path = "../cmux-view-rows", features = ["frame-work"] }
 # cli/ext tests: the fake daemon renders a mount with the real QuickJS app host.
@@ -359,4 +337,3 @@ cmux-rd-host = { path = "../cmux-rd-host", default-features = false, features = 
 
 [target.'cfg(unix)'.dev-dependencies]
 # tests/checkout_free_bench.rs: the write side's GitHub stand-in.
-cmux-no-checkout = { workspace = true, features = ["mock"] }

@@ -1,8 +1,6 @@
 import CmuxNextActions
 import AppKit
 import CmuxNextAgentPane
-import CmuxNextCloud
-import CmuxNextCloudUI
 import CmuxNextPages
 import CmuxNextTabs
 import CmuxNextWakeups
@@ -24,8 +22,7 @@ struct AgentTabContent {
     func content(_ key: String) -> TabContent? {
         let services = pane.services
         let focused = pane.workspace?.focus.state.pane
-        // A Mac tab that shows a Cloud chat in place (CloudFrontedChats) draws that chat's page, and its files and machine are the chat's.
-        let front = services.agentTabs.frontedChats.front(of: AgentTabKey(machine: pane.daemon.machineID, key: key)), chat = front?.key ?? key, machine = front?.machine ?? pane.daemon.machineID
+        let chat = key, machine = pane.daemon.machineID
         let deferred = (services.agentTabs.existingView(chat, machine: machine) == nil && pane.defersPageUntilFrame(key)) || services.agentTabs.deferAtLaunch( // no page before the first frame: its last frame until then
             chat, machine: machine, reveal: services.launchReveal, focusedPane: focused, pane: pane.paneKey,
             focusedDraws: focused.flatMap { key in pane.workspace?.panes.values.first { $0.paneKey == key } }?.showsLiveTerminal ?? false
@@ -34,9 +31,8 @@ struct AgentTabContent {
             drawLastPage(key, until: nil)
             return nil
         }
-        guard let view = services.agentTabs.view(for: chat, machine: machine, leaving: pane.stripModel.selectedID?.rawValue == key ? pane : nil) else { // the pane leaves the tab that it shows only for its selected tab (a hover load leaves nothing); for a Cloud chat in place `leaving` has no effect: only a New Tab tab of this Mac takes an idle page
+        guard let view = services.agentTabs.view(for: chat, machine: machine, leaving: pane.stripModel.selectedID?.rawValue == key ? pane : nil) else {
             if let notice = services.agentTabs.notice(for: chat, machine: machine) { return .notice(notice) }
-            if let front { return .notice(CloudFrontedChats.unavailableNotice(for: AgentTabKey(machine: pane.daemon.machineID, key: key), front: front, services: services)) }
             drawLastPage(key, until: nil); return nil // no view yet (the first frame, before the daemon's tree): its last page, which the view that comes keeps
         }
         // Set on each show, so a tab moved to another pane opens files there.
@@ -60,7 +56,8 @@ struct AgentTabContent {
             if let opened = WebPageTab.openGitHub(url, from: pane, services: pane.services) { return opened }
             if url.scheme == "http" || url.scheme == "https" { return pane.services.linkOpener.openWeb(url, from: pane, background: false, reusesTab: true) }
             return pane.services.registry.openAgentPreview(url, pane: pane.paneKey, machineID: machine)
-        }; view.model.onOpenCloudPreview = { [weak pane, weak view] port in guard let pane, let view, let remote = pane.services.agentTabs.remoteMachineID(of: chat, machine: machine), let session = pane.services.machines.session(remote) else { return false }; let inventory = try await CloudHandlers.refreshPreviews(session, CloudPortNames(session, port: port), AppActionContext(services: pane.services)); guard let preview = inventory.previews.first(where: { $0.port == port }), pane.services.agentTabs.remoteMachineID(of: chat, machine: machine) == remote else { return false }; return view.model.onOpenPreview?(try preview.browserURL(path: "/")) ?? false }
+        }
+        view.model.onOpenCloudPreview = nil
         // A Cloud chat's Claude sign-in page, in a tab whose localhost is the chat's machine.
         view.model.onOpenSignInOnMachine = { [weak pane] url in pane.flatMap { $0.services.chatSignIn.opener(for: url, callbackPort: AgentPaneSignInPage.callbackPort(url), agentTab: chat, from: $0) } }
         if !view.model.hasPainted { drawLastPage(key, until: view) }

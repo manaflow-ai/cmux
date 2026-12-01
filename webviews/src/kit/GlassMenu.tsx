@@ -5,7 +5,7 @@
 import type { ReactNode } from "react";
 import { Menu, MenuButton, MenuItem, MenuPopup, MenuSeparator } from "../ui/Menu";
 import type { ButtonSize, ButtonVariant } from "../ui/Button";
-import { Icon } from "../agent-session/acpmux/icons/Icon";
+import { Icon } from "../shared-pane/acpmux/icons/Icon";
 import { cx } from "../ui/cx";
 
 export type GlassMenuItem =

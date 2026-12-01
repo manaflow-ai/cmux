@@ -399,7 +399,7 @@ extension AgentTabStore {
         launchImages.drop(launchImages.slot(key, machine: scoped.machine))
         seenLive.remove(scoped)
         forgetUnusedStores()
-        stopCustomizationWhenUnused(); if !frontedChats.isEmpty, record(for: scoped) == nil { frontedChats.gone(scoped) } // a gone tab ends its Cloud chat shown in place, or its Mac tab shows its own page (CloudFrontedChats)
+        stopCustomizationWhenUnused()
         // A page this release left with no owner (the pool's wait ended, a view a rekey replaced) closes now.
         scheduleOrphanSweep()
     }

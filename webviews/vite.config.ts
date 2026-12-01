@@ -37,21 +37,15 @@ export default defineConfig({
       "src/gallery/fixtures/markdown-showcase.md",
       // Build output of scripts/pane-protocol-codegen.ts.
       "src/protocol/generated/**",
-      // Build output of scripts/acpmux-protocol-codegen.ts.
-      "src/agent-session/acpmux/protocol/generated/**",
       // Byte-identical copy of the Rust lane's emitted IR.
       "src/protocol/ir/**",
       "**/*.css",
-      "src/agent-session/acpmux/handoff/schema/acpmux-schema.json",
-      "src/agent-session/acpmux/icons/cmuxIcons.json",
-      "src/agent-session/acpmux/icons/cmuxIconsCustom.json",
+      "src/shared-pane/acpmux/icons/cmuxIcons.json",
+      "src/shared-pane/acpmux/icons/cmuxIconsCustom.json",
       // scripts/icons/build_pack.py --check owns the native/web catalog bytes.
-      "src/agent-session/acpmux/icons/iconCatalog.json",
-      // Gallery-only output of scripts/icons/build_pack.py.
-      "src/agent-session/acpmux/icons/nekoCandidate.json",
-      "src/agent-session/acpmux/icons/nekoRounds.json",
+      "src/shared-pane/acpmux/icons/iconCatalog.json",
       // scripts/agent-icons/generate.py --check owns these bytes.
-      "src/agent-session/shared/agentBrands.generated.ts",
+      "src/shared-pane/shared/agentBrands.generated.ts",
       // Build output of scripts/pages/gen-design-scale.mjs.
       "src/ui/designTokens.generated.ts",
       // scripts/icon-picker/gen-emoji-data.mjs --check owns these bytes.

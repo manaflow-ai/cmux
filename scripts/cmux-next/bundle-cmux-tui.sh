@@ -96,7 +96,7 @@ on_exit() {
 }
 trap on_exit EXIT
 rm -f "$stamp"
-aliases=(cmux-tui acpmux)
+aliases=(cmux-tui)
 
 # Names other than the real file point at it, relative so the bundle stays
 # relocatable and codesign treats them as links, not second copies.
@@ -225,12 +225,6 @@ companion_source() {
     companion_src="$override"
   elif [[ "$source_kind" == override || "$source_kind" == tree-local-build ]]; then
     [[ -f "$(dirname "$src")/$file" ]] && companion_src="$(dirname "$src")/$file"
-    # A client set whose producer stages the Cloud server by its Cargo name (the fleet
-    # recipes): take that file, placed under the bundle's name. Not a link: a bundle's
-    # bin/cmux-cloud from before CMUX-938 is a link to its cmux.
-    if [[ -z "$companion_src" && "$file" == cmux-cloud-plugin && -f "$(dirname "$src")/cmux-cloud" && ! -L "$(dirname "$src")/cmux-cloud" ]]; then
-      companion_src="$(dirname "$src")/cmux-cloud"
-    fi
   elif [[ "$source_kind" == tree-hosted ]]; then
     state="$tree_dir/$file.sha256"
     if [[ ! -f "$state" ]]; then
@@ -271,7 +265,6 @@ while IFS= read -r folded_name; do
     cmux-app-host) folded_override="${CMUX_NEXT_APP_HOST_BIN:-}" ;;
     cmux-browser-host) folded_override="${CMUX_NEXT_BROWSER_HOST_BIN:-}" ;;
     cmux-agent-screen-detection) folded_override="${CMUX_NEXT_AGENT_SCREEN_DETECTION_BIN:-}" ;;
-    cmux-cloud-plugin) folded_override="${CMUX_NEXT_CLOUD_SERVER_BIN:-}" ;;
     *) continue ;;
   esac
   [[ -n "$folded_override" ]] || folded_hosts+=("$folded_name")
@@ -279,8 +272,6 @@ done < <("$repo_root/scripts/cmux-next/link-folded-hosts.sh" --list "$src")
 is_folded() { [[ " ${folded_hosts[*]:-} " == *" $1 "* ]]; }
 app_host_src=""
 is_folded cmux-app-host || { companion_source cmux-app-host "${CMUX_NEXT_APP_HOST_BIN:-}" app_host_sha256; app_host_src="$companion_src"; }
-cloud_server_src=""
-is_folded cmux-cloud-plugin || { companion_source cmux-cloud-plugin "${CMUX_NEXT_CLOUD_SERVER_BIN:-}" cloud_server_sha256; cloud_server_src="$companion_src"; }
 browser_host_src=""
 is_folded cmux-browser-host || { companion_source cmux-browser-host "${CMUX_NEXT_BROWSER_HOST_BIN:-}" browser_host_sha256; browser_host_src="$companion_src"; }
 companion_source cmux-tui-host "${CMUX_NEXT_TERMINAL_HOST_BIN:-}" terminal_host_sha256
@@ -304,7 +295,6 @@ run=$run_id
 url=$url
 version=$version_line
 app_host_sha256=${app_host_src:+$(sha256_of "$app_host_src")}
-cloud_server_sha256=${cloud_server_src:+$(sha256_of "$cloud_server_src")}
 browser_host_sha256=${browser_host_src:+$(sha256_of "$browser_host_src")}
 terminal_host_sha256=${terminal_host_src:+$(sha256_of "$terminal_host_src")}
 holder_sha256=${holder_src:+$(sha256_of "$holder_src")}
@@ -322,6 +312,7 @@ if ! { [[ -x "$dest" && ! -L "$dest" ]] && cmp -s "$src" "$dest"; }; then
   echo "bundled cmux-tui ${commit:-unknown} ($source_kind${key:+, tree $key}) as bin/cmux from $src"
 fi
 link_aliases
+rm -f "$dest_dir/acpmux" "$dest_dir/acpmux.version" "$dest_dir/cmux-cloud-plugin" "$dest_dir/cmux-cloud"
 # place_companion <source or empty> <file>: copy beside bin/cmux, or remove a copy
 # from another build when this build has none.
 place_companion() {
@@ -340,9 +331,6 @@ place_companion() {
   fi
 }
 is_folded cmux-app-host || place_companion "$app_host_src" cmux-app-host
-is_folded cmux-cloud-plugin || place_companion "$cloud_server_src" cmux-cloud-plugin
-# The Cloud server's bin/ name before CMUX-938 (a link or a copy from an earlier build).
-rm -f "$dest_dir/cmux-cloud"
 is_folded cmux-browser-host || place_companion "$browser_host_src" cmux-browser-host
 place_companion "$terminal_host_src" cmux-tui-host
 place_companion "$holder_src" cmux-holder

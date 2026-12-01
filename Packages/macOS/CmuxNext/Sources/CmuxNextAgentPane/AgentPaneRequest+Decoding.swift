@@ -1,4 +1,3 @@
-import CmuxNextCloud
 import CmuxNextDictation
 import CmuxNextSettings
 import Foundation
@@ -255,49 +254,9 @@ extension AgentPaneRequest {
         case "cloud.plan.subscribe":
             // Only the plans the cards may name; anything else is refused here.
             if let plan = params?["plan"] as? String, AgentPaneCloudMachines.Plan.subscribable.contains(plan) { self = .cloudPlanSubscribe(plan: plan) } else { self = .unsupported(method) }
-        case "cloud.setUp":
-            let environment = params?["environment"] as? String
-            guard params?["environment"] == nil || environment.map(CloudSetup.isConnectionID) == true else {
-                self = .unsupported(method)
-                return
-            }
-            // A start supplies its key. The picker's setup supplies only the action and family, with optional placement.
-            let machine = params?["machine"] as? String
-            let key = params?["key"] as? String
-            if key.map({ UUID(uuidString: $0) != nil }) ?? (params?["key"] == nil), let action = params?["action"] as? String,
-               CloudSetup.Action(rawValue: action) != nil, let family = params?["family"] as? String, CloudSetup.isSetupFamily(family),
-               params?["machine"] == nil || machine.map(CloudSetup.isConnectionID) == true {
-                self = .cloudSetUp(key: key, action: action, family: family, machine: machine, environment: environment)
-            } else { self = .unsupported(method) }
-        case "cloud.setup.state":
-            let environment = params?["environment"] as? String
-            guard params?["environment"] == nil || environment.map(CloudSetup.isConnectionID) == true else {
-                self = .unsupported(method)
-                return
-            }
-            let machine = (params?["machine"] as? String).flatMap { CloudSetup.isConnectionID($0) ? $0 : nil }
-            self = .cloudSetupState(machine: machine, environment: environment)
-        case "cloud.connect":
-            let environment = params?["environment"] as? String
-            guard params?["environment"] == nil || environment.map(CloudSetup.isConnectionID) == true else {
-                self = .unsupported(method)
-                return
-            }
-            // The picker lists catalog families even when the Cloud gateway cannot run them yet.
-            if let family = params?["family"] as? String, CloudSetup.isConnectionID(family) {
-                let machine = params?["machine"] as? String
-                if params?["machine"] == nil || machine.map(CloudSetup.isConnectionID) == true {
-                    self = .cloudConnect(family: family, machine: machine, environment: environment)
-                } else {
-                    self = .unsupported(method)
-                }
-            } else {
-                self = .unsupported(method)
-            }
-        case "cloud.setupState": self = .cloudPickerSetupState
-        case "cloud.startChat": self = AgentPaneCloudStart(params: params).map(Self.cloudStartChat) ?? .unsupported(method)
-        case "cloud.repickChat": self = AgentPaneCloudRepick(params: params).map(Self.cloudRepickChat) ?? .unsupported(method)
-        case "cloud.answerStart": self = AgentPaneCloudAnswer(params: params).map(Self.cloudAnswerStart) ?? .unsupported(method)
+        case "cloud.setUp", "cloud.setup.state", "cloud.connect", "cloud.setupState",
+             "cloud.startChat", "cloud.repickChat", "cloud.answerStart":
+            self = .unsupported(method)
         case "share.op":
             // As `action.run`: a `session` that is there must be a usable id, never dropped.
             let session = params?["session"].map { $0 as? String }

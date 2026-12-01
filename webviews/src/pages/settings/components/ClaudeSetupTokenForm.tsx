@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from "react";
-import { isClaudeToken, normalizeClaudeToken } from "../../../agent-session/shared/claudeSetupToken";
+import { isClaudeToken, normalizeClaudeToken } from "../../../shared-pane/shared/claudeSetupToken";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
 import type { ClaudeTokenPhase, ClaudeTokenState } from "../ops";

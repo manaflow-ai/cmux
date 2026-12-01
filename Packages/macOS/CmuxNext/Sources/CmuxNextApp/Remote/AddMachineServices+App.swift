@@ -1,5 +1,5 @@
+import AppKit
 import CmuxNextActions
-import CmuxNextCloud
 import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextRemote
@@ -40,7 +40,7 @@ extension AddMachineServices {
                 }
                 #endif
                 guard let cli else { return AsyncThrowingStream { $0.finish(throwing: ActionFailure(message: RemoteStrings.noClient)) } }
-                return command.needsAccount ? accountRun(cli, command, auth: services.cloud.auth, identity: services.cloud.installIdentity) : cli.lines(command.arguments)
+                return command.needsAccount ? AsyncThrowingStream { $0.finish(throwing: HostCLIStop(status: nil, message: RemoteStrings.signInToCheck)) } : cli.lines(command.arguments)
             },
             install: { host, name in
                 await .attempt { let session = try connect(host, name); try await ssh.install(session); return session.machineID }
@@ -48,31 +48,9 @@ extension AddMachineServices {
             connect: { host, name in (try? connect(host, name))?.machineID },
             record: { health.record($0, $1) },
             openWorkspace: { id in registry.perform("remote.newWorkspace", invocation: ActionInvocation(target: ActionTargetRef(kind: .machine, id: id))) },
-            copy: { CloudPresenter.copy($0) })
-    }
-
-    /// A run that reads the signed-in account's cmux access token on stdin (a joined machine's
-    /// Check): its stdout lines once it ends. A failure says the app's words, never the CLI's
-    /// stderr.
-    private static func accountRun(_ cli: HostCLI, _ command: HostCommand, auth: CloudAuth,
-                                   identity: MacInstallIdentity) -> AsyncThrowingStream<String, any Error> {
-        // concurrency-allow: bounded by one finished run: it holds the lines of a single doctor run's stdout
-        // (its checklist, about a dozen), yielded once after the process ended; dropping one would drop a step.
-        AsyncThrowingStream { continuation in
-            // task-owner: one CLI run; the stream's end cancels it (SSHProcessRunner stops the process).
-            let run = Task { @MainActor in
-                guard let access = await auth.machineRoutesToken(identity: identity) else {
-                    return continuation.finish(throwing: HostCLIStop(status: nil, message: RemoteStrings.signInToCheck))
-                }
-                guard let result = await cli.run(command.arguments, secret: access, deadline: .seconds(30), label: "machine doctor") else {
-                    return continuation.finish(throwing: HostCLIStop(status: nil, message: RemoteStrings.checkStopped))
-                }
-                for line in result.stdout.split(whereSeparator: \.isNewline) { continuation.yield(String(line)) }
-                if result.status == 0 { continuation.finish() } else {
-                    continuation.finish(throwing: HostCLIStop(status: result.status, message: RemoteStrings.checkStopped))
-                }
-            }
-            continuation.onTermination = { _ in run.cancel() }
-        }
+            copy: { text in
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(text, forType: .string)
+            })
     }
 }

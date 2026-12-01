@@ -41,10 +41,9 @@ pub(super) const CONTROL_ACTION: &str = "cloud.computerControl";
 /// `ChiefComputerControlClient+Act`; CLI name `cloud chief-computer`).
 pub(super) const OWN_ACTION: &str = "cloud.chiefComputer";
 
-/// The env that names the Chief's `engine.json` (optchat-chief `host::turn_preset`, passed to
-/// this server by acpmux `agent_tools::CHIEF_ENGINE_ENV`): its `computer` is `cloud_computer`'s
+/// The env that names the Chief's `engine.json`: its `computer` is `cloud_computer`'s
 /// default machine.
-pub(super) const CHIEF_ENGINE_ENV: &str = acpmux::agent_tools::CHIEF_ENGINE_ENV;
+pub(super) const CHIEF_ENGINE_ENV: &str = "CMUX_CHIEF_ENGINE";
 
 /// The ops of `cloud_computer`, and whether each sends input. All are refused while a person drives.
 const OPS: &[(&str, bool)] = &[

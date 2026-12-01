@@ -1,7 +1,6 @@
 import AppKit
 import CmuxNextActions
 import CmuxNextAgentPane
-import CmuxNextCloud
 import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDaemonService
@@ -30,11 +29,11 @@ extension AddDeviceServices {
             },
             addByName: { [weak services] in _ = services?.registry.perform("machine.add") },
             enterCode: { [weak services] in _ = services?.registry.perform("server.addServer") },
-            // Signed out, New Cloud Machine is refused: sign-in starts instead (the agent pane's same fallback).
-            newCloudMachine: { [weak services] in
-                _ = services?.registry.perform("newCloudMachine")
+            newCloudMachine: {},
+            copy: { text in
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(text, forType: .string)
             },
-            copy: { CloudPresenter.copy($0) },
             installTailscale: { if let url = URL(string: "https://tailscale.com/download/mac") { NSWorkspace.shared.openInBackground(url) } },
             // The default way (the pair code signed in, the line signed out), with no Labs switch.
             machineJoin: { [weak services] in
@@ -49,13 +48,8 @@ extension AddDeviceServices {
             copyConcealed: { line in
                 SystemPasswordPasteboard().write(line, markers: [ConcealedPasteboard.concealedType, ConcealedPasteboard.transientType])
             },
-            signIn: { [weak services] in _ = services?.registry.perform("palette.auth.signIn") },
-            // Signed in, the "Any machine" way hands off to Pair Another Machine (the invite code);
-            // signed out it keeps the ticket line.
-            pairAnotherMachine: { [weak services] in
-                guard let services, services.cloud.auth.isSignedIn else { return nil }
-                return { [weak services] in _ = services?.registry.perform("server.pairAnotherMachine") }
-            })
+            signIn: {},
+            pairAnotherMachine: { nil })
     }
 }
 
@@ -84,10 +78,7 @@ extension DeviceDirectory {
 extension MachineJoinService {
     static func app(_ services: AppServices) -> MachineJoinService {
         let cli = SSHService.bundledCLI?.onPlatform(of: services.environment.terminalEnvironment)
-        let auth = services.cloud.auth
-        let identity = services.cloud.installIdentity
-        // A cmux access token for the active team: the platform's machine routes refuse the session's.
-        let token: @Sendable () async -> String? = { @MainActor in await auth.machineRoutesToken(identity: identity) }
+        let token: @Sendable () async -> String? = { nil }
         // A signed-in hub command whose exit status is the whole answer (revoke, rotate, remove).
         let succeeds: @Sendable ([String]) async -> Bool = { args in
             guard let cli, let access = await token(),

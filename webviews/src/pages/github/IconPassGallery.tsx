@@ -3,7 +3,7 @@
 // tab strip holding a forked chat beside the cmux GitHub page. The pull request is the pack's
 // `git.pullrequest`; the fork candidates Leo compared on 2026-11-07 are frozen here as paths (the pack's
 // fork is now the fork mark, agent-pane.fork-glyph).
-import { Icon } from "../../agent-session/acpmux/icons/Icon";
+import { Icon } from "../../shared-pane/acpmux/icons/Icon";
 
 export interface IconPassGalleryProps {
   fork: "peel-off" | "turned-y" | "before-y" | "node-branch";

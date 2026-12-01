@@ -1,4 +1,3 @@
-public import CmuxNextCloud
 public import CmuxNextSettings
 public import Foundation
 import Observation
@@ -88,11 +87,5 @@ public final class TeamModelsPolicy {
     private nonisolated static func code(_ error: any Error) -> String {
         if case .refused(let code)? = error as? TeamAgentKeys.Failure { return code }
         return error is TeamAgentKeys.Failure ? "invalid_reply" : "owner.unreachable"
-    }
-
-    /// The live policy of the Cloud sign-in AUTH's active team, through the owner API at OWNER_API.
-    public static func live(auth: CloudAuth, ownerAPI: URL, preview: Bool) -> TeamModelsPolicy {
-        let owner = TeamAgentKeys.ownerAPICall(auth: auth, ownerAPI: ownerAPI, preview: preview)
-        return TeamModelsPolicy(scope: owner.scope, call: owner.call)
     }
 }

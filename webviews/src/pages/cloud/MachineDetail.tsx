@@ -36,7 +36,7 @@ import { canArchive, canKeep } from "./retention";
 import { L } from "./strings";
 import type { FileTransfer } from "./transfers";
 import { DiskHealthSummary } from "./DiskHealth";
-import { WithFacts } from "../../agent-session/acpmux/chips/FactsHoverCard";
+import { WithFacts } from "../../shared-pane/acpmux/chips/FactsHoverCard";
 
 export interface DetailProps {
   store: CloudStore;

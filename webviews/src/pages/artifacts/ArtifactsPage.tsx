@@ -3,9 +3,9 @@
 // sandboxed srcdoc, as the agent pane's passive artifacts do, so a saved document can never reach
 // the page, its bridge or the network. Choosing a revision shows its change against its parent.
 import { memo, useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { useAutoRetry } from "../../agent-session/acpmux/autoRetry";
-import { galleryArtifactDocument } from "../../agent-session/acpmux/conversation/artifactSandbox";
-import { useStableHandlers } from "../../agent-session/acpmux/stableHandlers";
+import { useAutoRetry } from "../../shared-pane/acpmux/autoRetry";
+import { galleryArtifactDocument } from "../../shared-pane/acpmux/conversation/artifactSandbox";
+import { useStableHandlers } from "../../shared-pane/acpmux/stableHandlers";
 import { FileIcon } from "../../file-icons";
 import { SignInButton } from "../../ui/SignInButton";
 import { SplitEdge } from "../../ui/SplitEdge";

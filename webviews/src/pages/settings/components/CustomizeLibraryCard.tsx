@@ -17,7 +17,7 @@
 // take it down) opens this card and turns them off too.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Fragment, memo, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useStableHandlers } from "../../../agent-session/acpmux/stableHandlers";
+import { useStableHandlers } from "../../../shared-pane/acpmux/stableHandlers";
 import { Button } from "../../../ui/Button";
 import { useCardWindow, windowGap, type CardWindow, cardBusy } from "../cardWindow";
 import { useStore } from "../context";
@@ -39,7 +39,7 @@ import type { LibraryEntry, LibraryListing, LibraryRun, LibraryCode } from "../o
 import { LIBRARY_KEY, libraryQuery, STANDUP_KEY, type LibraryRead } from "../sectionQueries";
 import { t } from "../strings";
 import { focusRoute } from "../../../ui/focusRoute";
-import { WithFacts } from "../../../agent-session/acpmux/chips/FactsHoverCard";
+import { WithFacts } from "../../../shared-pane/acpmux/chips/FactsHoverCard";
 
 /** How the list draws (gallery `settings.customize-library-layouts`). `layers`, the shipped one, is
  * the stack itself: one Settings row per entry, top first, with its switch and its order. `cards` is

@@ -5,3 +5,6 @@ build/
 verify/evidence/
 # The repo root ignores artifacts/ (case-insensitively on macOS); keep source folders named Artifacts.
 !CmuxMobileKit/Sources/**/Artifacts/
+# The repo root ignores GhosttyKit.xcframework (for macOS); keep the vendored iOS GhosttyKit.xcframework.
+!Vendor/GhosttyKit.xcframework
+!Vendor/GhosttyKit.xcframework/**

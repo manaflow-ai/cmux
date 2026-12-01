@@ -2,7 +2,6 @@ import AppKit
 import CmuxNextAccounts
 import CmuxNextActions
 import CmuxNextCLIInstall
-import CmuxNextCloud
 import CmuxNextCompat
 import CmuxNextHome
 import CmuxNextHomeEngine
@@ -30,14 +29,14 @@ extension HomeHostView {
     private func showSetupCard(_ form: FirstRunSetup.CardForm?) {
         if let card = setupCard, card.form != form { card.close(); setupCard = nil; transcript.setSetupCard(nil, height: 0) }
         guard let form else { return }
-        let services = control.services, auth = control.services.cloud.auth, registry = control.services.registry
+        let services = control.services
         let environment = SetupCardEnvironment(
-            account: { (auth.isSignedIn, auth.user?.primaryEmail) },
-            signInAccount: { _ = registry.perform("palette.auth.signIn", invocation: ActionInvocation(origin: .user)) },
+            account: { (false, nil) },
+            signInAccount: {},
             cliState: { CLIInstallReport.setupRow(await CLIInstallHandlers.pathCheck(CLIPathInstaller().source)) },
             installCLI: { await CLIInstallHandlers.install(.cmux, replacing: $0, in: NSApp.keyWindow) },
             openAgents: { [weak services] in services?.onboarding.show(step: .agents) },
-            look: SetupCardLook(design: .shared) { [weak services] in services?.settings }, signInBackend: services.cloud.configuration.signInBackendLine)
+            look: SetupCardLook(design: .shared) { [weak services] in services?.settings }, signInBackend: nil)
         guard setupCard == nil, let card = SetupCardHost(setup: services.onboarding.setup, agents: services.onboarding.signInHarnesses,
                                                          environment: environment, overlayProcess: services.overlayProcess,
                                                          form: form) else { return }

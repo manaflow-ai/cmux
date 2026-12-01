@@ -21,8 +21,13 @@ use serde_json::{Value, json};
 
 use super::cloud_client_session::secure_origin;
 use super::inference_gateway::{TokenSource, backend_credential};
-use cmux_cloud_api::machine_io::{Op, Request, RouteChoice, perform};
-use cmux_cloud_api::session::valid_machine;
+
+fn valid_machine(id: &str) -> bool {
+    id.starts_with("vm_")
+        && id.len() > 3
+        && id.len() <= 128
+        && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+}
 
 const PLACEHOLDER: &str = "cmux-vm-edge-placeholder";
 const ROUTE_HELP: &str = "\
@@ -308,45 +313,8 @@ async fn route(
     machine: &str,
     agent: &str,
 ) -> Value {
-    let request = Request {
-        api: api.to_owned(),
-        credential: token.to_owned(),
-        team: common.team.clone(),
-        machine: machine.to_owned(),
-        op: Op::Exec,
-        path: None,
-        data_base64: None,
-        mode: None,
-        command: Some(probe_command(agent)),
-        timeout_ms: Some(45_000),
-        cache_dir: None,
-        route: RouteChoice::Auto,
-        app_version: None,
-        local_only: false,
-        max_bytes: None,
-        answer_within_ms: None,
-    };
-    let now = || {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
-    };
-    let (_, answer) = perform(http, &request, now).await;
-    if !(200..300).contains(&answer.status) {
-        let mut e = api_error(&answer.body);
-        if e.pointer("/error/code").and_then(Value::as_str) == Some("api.bad_answer") {
-            e = error_json(
-                "machine.exec_failed",
-                &format!("the machine did not run the probe (HTTP {})", answer.status),
-            );
-        }
-        return e;
-    }
-    probe_answer(
-        machine,
-        agent,
-        answer.body.get("stdout").and_then(Value::as_str).unwrap_or_default(),
-    )
+    let _ = (http, api, common, token, machine, agent);
+    error_json("unsupported", "cloud machine probe is not available in this build")
 }
 
 /// Prints the answer: JSON as is, or one plain line per field for people.

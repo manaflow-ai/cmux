@@ -12,8 +12,11 @@ name = "cmux-redact"
 path = "src/main.rs"
 
 [dependencies]
-# One rule set: acpmux's `secret_scan::mask`, not a second copy of it.
-acpmux = { path = "../acpmux", default-features = false }
+aho-corasick = "1"
+cmux-embed.workspace = true
+regex.workspace = true
+serde = { workspace = true, features = ["derive"] }
+toml.workspace = true
 
 [dev-dependencies]
 serde_json = "1"
