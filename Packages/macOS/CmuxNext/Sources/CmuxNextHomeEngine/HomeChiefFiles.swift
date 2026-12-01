@@ -96,7 +96,7 @@ public nonisolated struct HomeChiefFiles: Sendable {
     /// `chief_settings.filesRead` reads them; nil when the rules cannot be called.
     private func read() -> HomeRules.ChiefFilesRead? {
         // concurrency-allow: HomeChiefFiles runs only inside Task.detached, never on the main actor
-        let text = { (file: URL) in try? String(contentsOf: file, encoding: .utf8) }
+        let text = { (file: URL) in try? String(blockingContentsOf: file, encoding: .utf8) }
         let request = HomeRules.ChiefFilesReadRequest(
             engine: text(engineFile), profile: text(profileFile), acpmuxConfig: text(acpmuxConfigFile),
             environmentRoute: ProcessInfo.processInfo.environment["ACPMUX_CODEROUTER_CLAUDE_ROUTE"])
@@ -279,7 +279,7 @@ public nonisolated struct HomeChiefFiles: Sendable {
         let texts = [0, -1].map { offset -> String? in
             let day = formatter.string(from: Date().addingTimeInterval(Double(offset) * 86_400))
             // concurrency-allow: HomeChiefFiles runs only inside Task.detached, never on the main actor
-            return try? String(contentsOf: traceDirectory.appendingPathComponent("\(day).jsonl"), encoding: .utf8)
+            return try? String(blockingContentsOf: traceDirectory.appendingPathComponent("\(day).jsonl"), encoding: .utf8)
         }
         return HomeEngineTurn.turns(fromTraces: texts, limit: limit)
     }
