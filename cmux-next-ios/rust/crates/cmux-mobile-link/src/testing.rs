@@ -162,6 +162,9 @@ struct State {
     relay_replayed: u64,
     /// Devices whose relay socket's network died ([`FakeSignaling::blackhole_relay`]).
     relay_blackholed: std::collections::HashSet<String>,
+    /// A peer relay's home service ([`FakeSignaling::start_peer_relay_of`]): the
+    /// sessions it bound, which a peer relay admits joins by.
+    session_source: Option<Arc<Mutex<State>>>,
 }
 
 pub struct FakeSignaling {
@@ -201,6 +204,16 @@ impl FakeSignaling {
             }
         });
         Self { base_url, state, task }
+    }
+
+    /// A same-user peer relay (RFD 0142 T-d): the relay of this fake, answering
+    /// the `/v1/relay/` joins of sessions `home` bound (the peer signals nothing;
+    /// the ends' service does), with its own join and frame counts.
+    pub async fn start_peer_relay_of(home: &FakeSignaling, options: FakeOptions) -> Self {
+        let relay = Self::start(options).await;
+        relay.state.lock().unwrap_or_else(PoisonError::into_inner).session_source =
+            Some(Arc::clone(&home.state));
+        relay
     }
 
     /// How many `route` requests (`snapshot GET`, `snapshot PUT`, `delta POST`, `catch-up`,
@@ -606,6 +619,19 @@ async fn serve_relay(
     // The join reaches the Worker after its TCP and TLS legs: it is admitted by the
     // session as it stands then, as the hub's relayPeer answers on arrival.
     tokio::time::sleep(options.relay_join_delay + options.signal_leg * 4).await;
+    // A peer relay admits by its home service's sessions.
+    let source = state.lock().unwrap_or_else(PoisonError::into_inner).session_source.clone();
+    if let Some(source) = source {
+        let bound = source.lock().unwrap_or_else(PoisonError::into_inner).sessions.get(&session).cloned();
+        if let Some(bound) = bound {
+            state
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .sessions
+                .entry(session.clone())
+                .or_insert(bound);
+        }
+    }
     let peer = {
         let state = state.lock().unwrap_or_else(PoisonError::into_inner);
         state.sessions.get(&session).and_then(|(a, b)| {
@@ -1636,6 +1662,11 @@ impl TestTurn {
     /// when, and its relayed address.
     pub fn grants(&self) -> Vec<(std::time::Instant, std::net::SocketAddr)> {
         self.granted.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// Total successful Allocate requests, retained after the relay is released.
+    pub fn allocation_count(&self) -> usize {
+        self.granted.lock().unwrap_or_else(PoisonError::into_inner).len()
     }
 
     /// Every permission every current UDP client holds lapses now, as when

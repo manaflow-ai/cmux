@@ -12,6 +12,7 @@ pub mod direct_messages;
 pub mod home_dock;
 pub mod launch_cache;
 pub mod pins;
+pub mod teleport_chip;
 pub mod tree;
 
 use crate::ops::{self, OpError};
@@ -59,6 +60,7 @@ pub const OPS: &[&str] = &[
     "move_plan",
     "move_rollback",
     "move_target_home",
+    "teleport_chip",
     "chief_dm_key",
     "chief_dm_request",
     "chief_dm_records",
@@ -555,6 +557,10 @@ pub fn call(name: &str, request: &Value) -> Result<Value, OpError> {
         "move_target_home" => {
             let req: TargetHomeReq = ops::parse(request)?;
             ops::reply(&chief_move::target_home(&req.home, &req.user_home))
+        }
+        "teleport_chip" => {
+            let req: teleport_chip::ChipInputs = ops::parse(request)?;
+            ops::reply(&teleport_chip::chip(&req))
         }
         "chief_dm_key" => {
             let req: DmKeyReq = ops::parse(request)?;

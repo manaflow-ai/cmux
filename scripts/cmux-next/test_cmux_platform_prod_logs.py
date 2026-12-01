@@ -417,6 +417,36 @@ class GuardTests(unittest.TestCase):
         for leak in ("vpc_", "hunter2", "acme-secret-team", "slack-bot", "8.8.8.0"):
             self.assertNotIn(leak, text)
 
+    def test_platform_window_keeps_forum_failure_rows_with_leg_and_cause_words(self):
+        # cmux-platform src/server/forum/Forum.ts (#2946, #2965): msg-less, event-less rows the reader used to skip.
+        auth = event({"forum": "unavailable", "leg": "auth",
+                      "cause": "D1_ERROR: no such table: forum_tokens team_hunter2 deadbeefcafe0001"})
+        store = event({"forum": "unavailable", "leg": "store 503", "cause": None})
+        retry = event({"forum": "auth_retry", "cause": "Network connection lost."})
+        odd = event({"forum": "unavailable", "leg": "https://x/hunter2", "cause": "{\"secret\":\"hunter2\"}"})
+        path = event_file({"service": PROD, "id": "window", "needles": "forum"})
+        try:
+            code, out, query, upload = run_main(["--from", "2026-11-30T17:00:00Z", "--from-event", path],
+                                                response={"result": {"events": {"events": [auth, store, retry, odd]}}})
+        finally:
+            os.unlink(path)
+        self.assertEqual(code, 0)
+        _, _, rows = upload.call_args.args
+        kept = [r["log"] for r in rows if "log" in r]
+        tag = logs.base.tag
+        self.assertIn({"forum": "unavailable", "leg": "auth", "cause": "D1_ERROR: no such table: forum_tokens",
+                       "cause_tag": tag("D1_ERROR: no such table: forum_tokens team_hunter2 deadbeefcafe0001")}, kept)
+        self.assertIn({"forum": "unavailable", "leg": "store 503", "cause": None}, kept)
+        self.assertIn({"forum": "auth_retry", "cause": "Network connection lost.",
+                       "cause_tag": tag("Network connection lost.")}, kept)
+        self.assertIn({"forum": "unavailable", "leg": "other", "cause_tag": tag("{\"secret\":\"hunter2\"}")}, kept)
+        text = json.dumps(rows) + out
+        for leak in ("hunter2", "deadbeefcafe0001", "team_"):
+            self.assertNotIn(leak, text)
+        self.assertEqual(logs.window_needle(["auth_retry"]), "auth_retry")
+        self.assertEqual(logs.window_needle(["unavailable"]), "unavailable")
+        self.assertTrue(logs.count_needle_ok("auth_retry"))
+
     def test_the_address_census_is_a_window_needle(self):
         self.assertEqual(logs.window_needle(["cmux_vm_address_census"]), "cmux_vm_address_census")
 
@@ -637,24 +667,20 @@ class ProjectionTests(unittest.TestCase):
                                       "ms": 812})
         self.assertNotIn("10.0.0.2", json.dumps(row))
 
-    def test_a_mesh_acl_backoff_keeps_its_budget_and_counts(self):
-        # cloud-carrier-ssh-failover 2026-11-29: team_d9753ae7's ACL writer backed off every minute and the reader kept
-        # only msg/team/outcome, so which VM API budget refused it (and over how many VMs) was unreadable.
-        row = logs.line(event({"msg": "cloud mesh acl", "team": TEAM, "outcome": "backoff", "mesh": "mesh_abc",
-                               "vms": 14, "budget": "firewallRule.perMesh", "retry_after_s": 60}))
-        self.assertEqual(row["log"], {"msg": "cloud mesh acl", "team": logs.base.tag(TEAM), "outcome": "backoff",
-                                      "vms": 14, "budget": "firewallRule.perMesh", "retry_after_s": 60})
-        kept = logs.line(event({"msg": "cloud mesh acl", "team": TEAM, "outcome": "kept", "acl_version": 3606,
-                                "vms": 13, "unreached": 13}))
-        self.assertEqual(kept["log"]["acl_version"], 3606)
-        self.assertEqual(kept["log"]["unreached"], 13)
-        # A budget name outside the VM API's known set is never printed as given.
-        odd = logs.line(event({"msg": "cloud mesh acl", "team": TEAM, "outcome": "backoff", "budget": "hunter2 team_x"}))
-        self.assertEqual(odd["log"]["budget"], "other")
-        self.assertNotIn("hunter2", json.dumps(odd))
-        # Other msgs never gain these fields.
-        other = logs.line(event({"msg": LISTED, "team": TEAM, "budget": "firewallRule.perMesh", "vms": 3}))
-        self.assertNotIn("budget", other.get("log", {}))
+    def test_a_mesh_acl_backoff_keeps_its_member_count_budget_and_retry_after(self):
+        # cmux-platform vmapi/Network.ts backoff(): the 2026-11-29 19:20Z team read kept only outcome "backoff", so
+        # a mesh whose every ACL write was refused (HTTP 429) could not name the limit it hit.
+        row = logs.line(event({"msg": "cloud mesh acl", "outcome": "backoff", "team": TEAM, "mesh": "mesh_secret",
+                               "vms": 21, "budget": "firewallRule.perMesh", "retry_after_s": 60}))
+        self.assertEqual(row["log"], {"msg": "cloud mesh acl", "outcome": "backoff", "team": logs.base.tag(TEAM),
+                                      "vms": 21, "budget": "firewallRule.perMesh", "retry_after_s": 60})
+        for budget in ("has space", "x" * 65, "1abc"):
+            row = logs.line(event({"msg": "cloud mesh acl", "outcome": "backoff", "budget": budget}))
+            self.assertNotIn("budget", row["log"])
+        row = logs.line(event({"msg": "cloud mesh acl", "outcome": "kept", "acl_version": 4, "vms": 13,
+                               "unreached": 13}))
+        self.assertEqual(row["log"], {"msg": "cloud mesh acl", "outcome": "kept", "acl_version": 4, "vms": 13,
+                                      "unreached": 13})
 
     def test_a_dropped_token_msg_is_named_and_free_text_is_not(self):
         counts = {}
@@ -696,6 +722,17 @@ class ProjectionTests(unittest.TestCase):
                 row = logs.line(event({"msg": "cloud.spare.promotion_failed", "step": "edge_dns", "image": image}))
                 self.assertNotIn("image_rev", row["log"])
 
+    def test_a_no_shape_create_counts_by_the_size_it_asked_never_whose(self):
+        # cmux-platform#2882: pre_no_shape was 0.29 of staging's create misses (2026-11-29) with no line naming the
+        # size; a window read groups them by cpu/memory/disk so the Scaler's spare shapes can follow the asks.
+        line = {"msg": "cloud.spare.no_shape", "cpu": 4, "memory_mb": 8192, "disk_mb": 20480, "named": 2,
+                "team": TEAM, "user": "user_secret"}
+        head, rows = logs.window_totals([event(line), event(line)], ["cloud.spare.no_shape"])
+        self.assertEqual([(r["log"], r["n"]) for r in rows],
+                         [({"msg": "cloud.spare.no_shape", "cpu": 4, "memory_mb": 8192, "disk_mb": 20480,
+                            "named": 2}, 2)])
+        self.assertNotIn("user_secret", json.dumps(rows))
+
     def test_the_spare_gateway_read_keeps_its_booleans_and_mode(self):
         # cmux-platform#1629: the 2026-11-22 09:13Z gateway claim's line was dropped unlisted (hq#18324).
         for mode, kept in (("gateway", "gateway"), (None, "null"), ("unread", "unread")):
@@ -705,6 +742,23 @@ class ProjectionTests(unittest.TestCase):
                 self.assertEqual(row["log"], {"msg": "cloud.spare.gateway_read", "team": logs.base.tag(TEAM),
                                               "mode": kept, "lacks": True, "shared": False})
                 self.assertNotIn(TEAM, json.dumps(row))
+
+    def test_an_edge_no_rule_keeps_whether_the_machine_stayed_on_the_refresh_schedule(self):
+        # cmux-platform#2662: a no_rule refresh keeps the machine rechecking for 2 h; `kept` says it did.
+        for msg in ("cloud coderouter edge", "cloud platform edge"):
+            for kept in (True, False):
+                with self.subTest(msg=msg, kept=kept):
+                    row = logs.line(event({"msg": msg, "outcome": "no_rule", "machine": VM, "kept": kept}))
+                    self.assertEqual(row["log"], {"msg": msg, "outcome": "no_rule", "machine": logs.base.tag(VM),
+                                                  "kept": kept})
+                    self.assertNotIn(VM, json.dumps(row))
+
+    def test_a_stale_gateway_token_keeps_its_route_and_age_only(self):
+        # cmux-platform#2648: an expired machine token answered 503 + retry logs its route and seconds stale.
+        for route, read in (("gateway", "gateway"), ("router", "router"), ("x" * 80, "other")):
+            with self.subTest(route=route):
+                row = logs.line(event({"msg": "inference.gateway_token_stale", "route": route, "stale_s": 42}))
+                self.assertEqual(row["log"], {"msg": "inference.gateway_token_stale", "route": read, "stale_s": 42})
 
     def test_a_late_bind_line_keeps_the_agent_state_and_whether_it_was_kicked(self):
         # cmux-platform#2182: a guest unbound at 120 s is read and its stuck bind agent restarted; the line says which
@@ -762,6 +816,18 @@ class ProjectionTests(unittest.TestCase):
         self.assertNotIn("why", odd["log"])
         self.assertNotIn("exit", odd["log"])
         self.assertNotIn("10.0.0.2", json.dumps(row))
+
+    def test_an_unresolved_edge_dns_keeps_resolv_as_link_kind_and_counts_only(self):
+        # cmux-platform#2777 adds guest.resolv (/etc/resolv.conf's link and lines) to the unresolved edge_dns row, for
+        # the vault probe's guest-DNS reds (cmuxterm-hq run 46250339872); its search words stay on the machine.
+        guest = {"resolv": "link:../run/systemd/resolve/stub-resolv.conf|nameserver 127.0.0.53|search tenant-corp.example cmux.internal|options edns0 trust-ad"}
+        row = logs.line(event({"msg": "cloud.machine.edge_dns", "machine": VM, "outcome": "unresolved", "guest": guest}))
+        self.assertEqual(row["log"]["guest"]["resolv"], {"link": "stub", "nameservers": 1, "nameserver_kinds": ["loopback"],
+                                                          "search_internal": True, "options_lines": 1})
+        self.assertNotIn("tenant-corp", json.dumps(row))
+        flat = logs.edge_dns_resolv("file|nameserver 10.0.0.2|nameserver 8.8.8.8")
+        self.assertEqual((flat["link"], flat["nameservers"], flat["nameserver_kinds"]), ("file", 2, ["private", "public"]))
+        self.assertEqual(logs.edge_dns_resolv("link:/somewhere/else")["link"], "other")
 
     def test_an_unresolved_edge_dns_keeps_guest_facts_as_counts_and_flags_only(self):
         # Production 2026-11-26 21:50Z, 22:15Z and 23:48Z: three cloud-chat auth.signed_out guests stayed unresolved
@@ -889,6 +955,19 @@ class NeverBoundTests(unittest.TestCase):
         self.assertEqual(list(row["log"]["steps"]), ["driver", "edge", "ensure"])
         for msg in ("cloud.create.submit", "cloud.start.submit", "cloud.start.trace"):
             self.assertIn(msg, logs.PLATFORM_MSGS)
+
+    def test_a_mesh_503_keeps_its_op_kind_and_type(self):
+        """Lane VM daemons got ~610 503 mesh.authority_unavailable 2026-11-29 12:00-15:10Z; cmux-platform#2831 logs
+        `mesh.authority.unavailable` with which authority call failed and how (Mesh.ts hubFailure kinds)."""
+        for msg, op in (("mesh.authority.unavailable", "member_role"), ("mesh.hub.unavailable", None)):
+            fields = {"msg": msg, "kind": "overloaded", "type": "error", "retried": False}
+            if op:
+                fields["op"] = op
+            row = logs.line(event(fields))
+            self.assertEqual(row["log"]["kind"], "overloaded", msg)
+            self.assertEqual(row["log"].get("op"), op, msg)
+        odd = logs.line(event({"msg": "mesh.authority.unavailable", "op": "member_9f3a2b1c7d", "kind": "reset"}))
+        self.assertEqual(odd["log"]["op"], "other")
 
     def test_a_create_trace_keeps_why_it_ran_as_a_fixed_word(self):
         """cmux-vm's create queue (3 slots, development and staging) refused 61 of 69 creates 2026-11-28 01:36-01:48Z;
@@ -1495,6 +1574,24 @@ class CountTests(unittest.TestCase):
                                ("cloud.carrier.delete", "destroy", None): 1})
         text = json.dumps(rows)
         for secret in (TEAM, VM, "vm_other", "Acme"):
+            self.assertNotIn(secret, text)
+
+    def test_count_splits_stranded_holds_into_git_and_histories_with_no_ids_or_paths(self):
+        # Leo, 2026-11-25: "what if data gets stranded?"; RFD 0218 step 1 needs VMs held, git vs histories.
+        def line(git, histories, why="stranded", machine=VM):
+            body = {"msg": "machine.reap_stranded", "mode": "warn", "why": why, "team": TEAM, "machine": machine,
+                    "vm": machine}
+            if git is not None:
+                body.update(count=git + histories, git=git, histories=histories,
+                            paths=["/home/user/.claude/projects/secret-project/a.jsonl"])
+            return event(body, status=200)
+        lines = [line(0, 3), line(0, 5, machine="vm_other"), line(2, 0), line(1, 4), line(None, None, "no_answer")]
+        _, rows = logs.count_totals({"machine.reap_stranded": (lines, 1, 0)}, 1)
+        got = {(r.get("why"), r.get("has_git"), r.get("has_histories")): (r["n"], r.get("sums", {}).get("histories")) for r in rows}
+        self.assertEqual(got, {("stranded", False, True): (2, 8), ("stranded", True, False): (1, 0),
+                               ("stranded", True, True): (1, 4), ("no_answer", None, None): (1, None)})
+        text = json.dumps(rows)
+        for secret in (TEAM, VM, "vm_other", "secret-project"):
             self.assertNotIn(secret, text)
 
     def test_count_refuses_free_text_needles_and_more_than_seven_days(self):
