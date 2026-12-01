@@ -70,15 +70,20 @@ jobs:
           # (cloud-journey.ts --machine-provider): staging's provider "paused" did not stop the guest (cmuxterm-hq#41054,
           # run 46249026786: 0 of 8 holds held), so its wakes time a machine that never slept.
           provider=$(printf '%s\n' "$PR_BODY" | tr -d '\r' | sed -n 's/^wake-echo-provider: *\([a-z][a-z0-9-]\{0,31\}\) *$/\1/p' | head -n 1)
+          # `wake-echo-profile: row3` alone on a body line: RFD 0167 row 3's run (dev backend, our own hosts, the dev test
+          # team) without naming the provider in a public PR body (public-body-guard refuses it).
+          profile=""; if printf '%s\n' "$PR_BODY" | tr -d '\r' | grep -qx 'wake-echo-profile: row3'; then profile=row3; provider=own-host; echo "wake-echo: profile row3"; fi
           provider_arg=""; if [ -n "$provider" ]; then provider_arg="--machine-provider $provider"; echo "wake-echo: provider ${provider}"; fi
           # `wake-echo-backend: dev` alone on a body line runs against cmux-platform-development, whose own-host settings
           # (cmux-platform dev-own-host-settings.yml) point at a live host; staging lists no test team on
           # CLOUD_OWN_HOST_TEAMS (run 46257058268: cloud.provider.unavailable). Only staging or dev; default staging.
           backend=$(printf '%s\n' "$PR_BODY" | tr -d '\r' | sed -n 's/^wake-echo-backend: *\(dev\|staging\) *$/\1/p' | head -n 1)
+          if [ "$profile" = row3 ]; then backend=dev; fi
           backend=${backend:-staging}; echo "wake-echo: backend ${backend}"; echo "$backend" > "$out/backend"
           # `wake-echo-team: team_ID` alone on a body line creates in that team (cloud-journey.ts --team): a create with no
           # team goes out as the personal team, which no CLOUD_OWN_HOST_TEAMS lists (run 46271354559).
           team=$(printf '%s\n' "$PR_BODY" | tr -d '\r' | sed -n 's/^wake-echo-team: *\(team_[a-z0-9]\{1,40\}\) *$/\1/p' | head -n 1)
+          if [ "$profile" = row3 ] && [ -z "$team" ]; then team=team_968c8afd7c1f2b21e6b8; fi
           team_arg=""; if [ -n "$team" ]; then team_arg="--team $team"; echo "wake-echo: team ${team}"; fi
           printf '%s' "$team" > "$out/team"
           # `wake-echo-provider-poll: MS` alone on a body line (50-10000): a diagnostic run that also reads the provider's
