@@ -248,6 +248,8 @@ pub mod working_set;
 pub use joined_model_plane::install_github_source;
 pub mod chat_secrets;
 pub mod exit_record;
+/// When git on a Cloud machine cannot reach GitHub, told to the agent that starts or arrives there.
+pub mod github_arrival;
 /// Hot paths for the instruction-count bench (`benches/icount.rs`); not an API.
 #[doc(hidden)]
 pub mod icount;
