@@ -1513,7 +1513,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     /// While the person drags or the list decelerates away from the top, changes wait (FEED-15).
     /// Not during a jump to the top (it keeps no anchor) and not before the first snapshot.
     private func holdsForScroll(_ view: UITableView) -> Bool {
-        guard !releasing, view.isTracking || view.isDecelerating, !jumpingToTop,
+        guard !releasing, fingerOnList(view) || view.isDecelerating, !jumpingToTop,
               dataSource?.snapshot().numberOfSections ?? 0 > 0 else { return false }
         return !syncAtTop()
     }

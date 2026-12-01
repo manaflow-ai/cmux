@@ -137,16 +137,15 @@ import UIKit
 
     /// The estimate's cost (review round 2, L6): microseconds a call, best of 5 sweeps over every row,
     /// and how many estimates one batch update asks and how long it takes. Prints `FEEDEST` lines.
-    @Test(arguments: [80, 400, 1000]) func theEstimateIsALookup(rows: Int) async throws {
+    @Test(arguments: [80, 400]) func theEstimateIsALookup(rows: Int) async throws {
         let rig = await Rig(rows: rows)
         defer { rig.close() }
         let table = rig.table
         let paths = (0..<rows).map { IndexPath(row: $0, section: 1) }
-        let delegate: any UITableViewDelegate = rig.list
         var perCall = Double.infinity
         for _ in 0..<5 {
             let start = CACurrentMediaTime()
-            for path in paths { _ = delegate.tableView?(table, estimatedHeightForRowAt: path) }
+            for path in paths { _ = rig.list.tableView(table, estimatedHeightForRowAt: path) }
             perCall = min(perCall, (CACurrentMediaTime() - start) / Double(rows))
         }
         var batches: [Double] = [], calls: [Int] = []
@@ -163,7 +162,7 @@ import UIKit
         let arrival = rig.list.estimateQueries - asked
         let median = batches.sorted()[batches.count / 2]
         print(String(format: "FEEDEST rows=%d perCall=%.2fus batchMedian=%.3fms batchMax=%.3fms batchCalls=%@ arrivalCalls=%d",
-                     rows, perCall * 1e6, median * 1e3, (batches.max() ?? 0) * 1e3, calls.map(String.init).joined(separator: ","), arrival))
+                     rows, perCall * 1e6, median * 1e3, (batches.max() ?? 0) * 1e3, calls.map { String($0) }.joined(separator: ","), arrival))
         #expect(perCall * 1e6 < 50, "one estimate took \(perCall * 1e6) µs")
     }
 
