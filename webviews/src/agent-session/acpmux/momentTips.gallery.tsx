@@ -14,7 +14,7 @@ type Props = { moment: Moment; look: FeatureTipLook; side?: "top" | "bottom"; li
 const TEXT: Record<Moment, { selector: string; title: string; body: string }> = {
   plan: {
     selector: ".acpmux-plan-build-chevron",
-    title: "Build it twice, keep the better one",
+    title: "Build twice, keep the better one",
     body: "This menu builds the plan on two agents, then compares them.",
   },
   away: {
