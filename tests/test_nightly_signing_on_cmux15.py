@@ -76,10 +76,12 @@ def route(name: str, context: dict) -> object:
 
 class SigningOnCmux15Test(unittest.TestCase):
     def test_a_nightly_next_push_takes_the_pick_then_the_signer(self) -> None:
-        # Ten since #57000 moved post-feed deltas into their own signing job; nine since #62030 moved
-        # keep-published-dsyms off the signer to the one-job JIT VM;
-        # ten again since #63757 added nightly-next-hedge.
-        self.assertEqual(len(JOBS), 10)
+        # Upload-only publishers use Linux (#57336, publish-nightly); the keychain jobs remain on the signer.
+        self.assertEqual(set(JOBS), {
+            "build-sign-notarize-nightly", "recover-nightly-next-notarization",
+            "generate-nightly-deltas", "republish-nightly-deltas", "nightly-next-one", "nightly-next-pkg",
+            "sign-live-code-variant", "nightly-next-deltas", "nightly-next-hedge",
+        })
         rng = random.Random(15)
         for name in JOBS:
             source = manaflow_route(name)
@@ -206,12 +208,9 @@ class SigningOnCmux15Test(unittest.TestCase):
                 self.assertEqual(evaluate(parse_expression(source.strip().removeprefix("${{").removesuffix("}}").strip()),
                                           context), LABEL)
 
-    def test_promote_keeps_its_earlier_route(self) -> None:
+    def test_promote_uses_isolated_linux(self) -> None:
         self.assertEqual(manaflow_route("promote-nightly-next").strip(),
-                         "${{  vars.CI_NIGHTLY_MINI != '' && vars.CI_NIGHTLY_SIGN_RUNNER || "
-                         "github.event_name == 'push' && github.ref == 'refs/heads/nightly-next' && "
-                         "vars.CI_NIGHTLY_SIGN_RUNNER || "
-                         "'mac-nightly' }}")
+                         "${{  'cmux-gcp-nightly-jit-x64' }}")
 
 
 if __name__ == "__main__":

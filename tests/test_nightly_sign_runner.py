@@ -137,9 +137,6 @@ SECRET_JOBS = secret_jobs(WORKFLOW["jobs"])
 RECOVERY_JOBS = recovery_jobs(WORKFLOW["jobs"])
 # Mac jobs that hold signing material (runs_on_labels.holds_signing_material) but no sign picker places. job -> why.
 SIGNING_MATERIAL_UNPICKED = {
-    "promote-nightly-next": "a main dispatch the signer refuses; its own route ends on the nightly slot "
-                            "(test_nightly_trusted_routing.test_no_signing_job_reads_an_owned_runner_variable)",
-    "promote-nightly-next-acked": "retired (if: false) twin of promote-nightly-next, same route",
     "nightly-next-one": "builds and signs in one job on cmux15's signer label, a literal with no pick "
                         "(tests/test_nightly_next_one_job.py)",
     "build-sign-notarize-nightly": "the dispatch-only split pipeline's signer, on the signer's label as a literal "
