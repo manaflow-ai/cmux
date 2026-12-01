@@ -85,6 +85,18 @@ jobs:
           # The range a bisect walks: the first-parent merges since the last green tip.
           fetch-depth: 300
 
+      # A pool runner reuses its workspace, and a job before this one may have left core.sparseCheckout true in
+      # .git/config with its own list (the pool mirror checkout of cmux-next-fast-gates.yml). actions/checkout turns
+      # sparsity off in config.worktree and then unsets extensions.worktreeConfig, so .git/config wins again and
+      # the tree stays the other job's list: this workflow's first run (46689252883) had no ghostty-next gitlink
+      # ("pathspec 'ghostty-next' did not match any file(s) known to git").
+      - name: Make a reused workspace whole
+        timeout-minutes: 3
+        run: |
+          git config --unset-all core.sparseCheckout || true
+          git sparse-checkout disable
+          git ls-files -s -- ghostty-next | grep -q "^160000 " || { echo "::error::the checkout holds no ghostty-next gitlink"; exit 1; }
+
       - name: Read the last green tip and the culprit already named
         id: state
         timeout-minutes: 2
