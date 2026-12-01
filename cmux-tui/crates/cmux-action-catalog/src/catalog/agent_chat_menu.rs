@@ -79,6 +79,23 @@ pub static ACTIONS: &[Action] = &[
         focuses: true,
         ..Action::DEFAULT
     },
+    // Leo, 2026-11-29: "i feel like i shuold be able to disable session recaps" / "while im in the chat itself".
+    // This chat's `session-recap` option (acpmux claude_stdio RECAP_OPTION, gated in hub/away_recap.rs): checked
+    // while the chat recaps (its own on/off, else Settings > Chats > Session Recap); a run sets the opposite.
+    Action {
+        id: "agentPane.toggleSessionRecap",
+        group: GROUP,
+        title: Text::raw("Session Recap"),
+        description: Some("Turns this chat's session recap on or off: the short summary a Claude chat shows when you come back to it after 5+ minutes away. A chat with no choice of its own follows Settings > Chats > Session Recap."),
+        keywords: &["agent", "chat", "recap", "session recap", "summary", "away", "disable", "turn off"],
+        category: "agents",
+        symbol: "text.append",
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("agentChat", "identity", 1)], ..SurfacePlan::DEFAULT },
+        requires: &["agentPaneFocused"],
+        targets: &["pane", "tab", "agent-chat"],
+        cli_name: "agent toggle-session-recap",
+        ..Action::DEFAULT
+    },
     Action {
         id: "agentPane.moveToFloatingChat",
         group: GROUP,
@@ -196,6 +213,22 @@ pub static ACTIONS: &[Action] = &[
         targets: &["pane", "agent-chat"],
         cli_name: "agent copy-cwd-path",
         focuses: true,
+        ..Action::DEFAULT
+    },
+    // Make This Agent a Chief: the focused chat's agent becomes a Chief under its own id, as
+    // `cmux chief adopt AGENT` (`chief.profile.adopt`); its conversations and history stay.
+    Action {
+        id: "agentPane.adoptAsChief",
+        group: GROUP,
+        title: t("HomeActions", "action.agentPane.adoptAsChief", "Make This Agent a Chief"),
+        keywords: &["agent", "chat", "chief", "adopt", "promote", "orchestrator", "profile"],
+        category: "agents",
+        symbol: "sparkles",
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
+        requires: &["agentPaneFocused"],
+        targets: &["pane", "agent-chat"],
+        cli_name: "chief adopt",
+        waits_for_result: true,
         ..Action::DEFAULT
     },
 ];

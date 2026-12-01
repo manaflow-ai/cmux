@@ -23,6 +23,10 @@ pub enum Cause {
         ms: u64,
     },
     PageCrashed,
+    /// Its document is loading: a navigation the host started (`navigationStarted`).
+    PageLoading {
+        ms: u64,
+    },
     RendererUnresponsive {
         ms: u64,
     },
@@ -100,6 +104,7 @@ pub fn cause(cause: Cause) -> String {
             duration(ms)
         ),
         Cause::PageCrashed | Cause::RendererCrashed => "Stopped unexpectedly.".into(),
+        Cause::PageLoading { ms } => format!("Loading for {}.", duration(ms)),
         Cause::RendererUnresponsive { ms } => format!("Not responding for {}.", duration(ms)),
         Cause::AcpmuxDisconnected => "Agent sessions are disconnected.".into(),
         Cause::AcpmuxSilent { ms } => {
@@ -140,6 +145,7 @@ pub fn cause(cause: Cause) -> String {
 /// What a repair does, in words.
 fn doing(action: RepairAction) -> &'static str {
     match action {
+        RepairAction::ProbePage => "Checking whether it still answers",
         RepairAction::ReloadPage => "Reloading it",
         RepairAction::RestartRenderer => "Restarting it",
         RepairAction::Reconnect => "Reconnecting",
@@ -158,7 +164,16 @@ fn kept(kind: Kind) -> &'static str {
 /// A part a repair is out for: "Not answering for 12 s. Reloading it
 /// (attempt 1 of 3); your draft is kept."
 pub fn repairing(kind: Kind, why: Cause, action: RepairAction, attempt: u32, max: u32) -> String {
+    if action == RepairAction::ProbePage {
+        return format!("{} {}.", cause(why), doing(action));
+    }
     format!("{} {} (attempt {attempt} of {max}){}.", cause(why), doing(action), kept(kind))
+}
+
+/// A visible page whose probe went unanswered while its process lives: "Not answering for 14 s.
+/// Busy; reloads it after 60 s with no progress."
+pub fn busy(why: Cause, hung_ms: u64) -> String {
+    format!("{} Busy; reloads it after {} with no progress.", cause(why), duration(hung_ms))
 }
 
 /// A part whose repairs ran out.
@@ -198,7 +213,11 @@ pub fn receipt_recovered(kind: Kind) -> String {
     }
 }
 
-/// The receipt of a part that gave up.
+/// The receipt of a part that gave up. It is not a dead end: once the oldest
+/// repair leaves the window (`policy::REPAIR_WINDOW_MS`), the part starts over
+/// from the first step by itself, so the words say that instead of asking the
+/// person to try again.
 pub fn receipt_gave_up(max: u32) -> String {
-    format!("Gave up after {max} repairs; waiting for you to try again.")
+    let minutes = crate::policy::REPAIR_WINDOW_MS / 60_000;
+    format!("Stopped after {max} repairs; cmux starts over by itself within {minutes} minutes.")
 }

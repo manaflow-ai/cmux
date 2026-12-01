@@ -5,6 +5,8 @@ import { cloudOpByName, PENDING_CONNECTION_TTL_MS, type Connection, type Integra
 import { chiefJobsEvent } from "./chief-brain-cc/jobs-upstash.ts"
 import { connectionsDomain, expiredForgets, githubInstallationOf, githubRepoAllowed, lockNoticePending, lockOf, mayUse, pendingExpiries, policyOf, providerAllowed, type ConnectionsState } from "./domains/connections.ts"
 import { decodeParams } from "./domains/common.ts"
+import { discoverGithubNow, GITHUB_DISCOVERY_TTL_MS, refreshGithubRepos, type GithubDiscoveryHost } from "./github-discovery.ts"
+import { personalTeamIdFor } from "./domains/user.ts"
 import type { Env, RawEnv } from "./env.ts"
 import { createFallbackTable, loadCredential, nextResealAt, resealFallbacks, storeCredential } from "./integrations/credentials.ts"
 import type { ExternalReply, ProviderEvent } from "./integrations/external.ts"
@@ -16,11 +18,23 @@ import { createWatchTable, nextWatchAt, recordStopFailure, watchOf } from "./int
 import { onDisconnect, onGmailPush, runWatchWork, startWatchSafely, stopWatchWith, watchSoon, type GooglePush, type WatchHost } from "./integrations/google-watches.ts"
 import { createRevocationTable, drainRevocations, nextRevocationAt, takeCredentialForRevocation } from "./integrations/revocations.ts"
 import * as ghTokens from "./integrations/github-tokens.ts"
-import { createConfigurePageTable, githubConnectTarget, installationConfigureUrl, type GithubConnectTarget } from "./integrations/github-connect.ts"
+import * as ghUser from "./integrations/github-user-tokens.ts"
+import { appRequestedPermissions, createConfigurePageTable, githubConnectTarget, installationPage, type GithubConnectTarget } from "./integrations/github-connect.ts"
 import { addListener, createListenerTable, githubChangeOf, GithubPushCoalescer, listeners, removeListener, type IntegrationChangedFrame } from "./integrations/github-push.ts"
-import { github, githubScopesOf, ProviderError, providerForOp, providers, scopesToRequest, type Credential, type Http } from "./integrations/providers.ts"
+import {
+  github,
+  githubScopesOf,
+  ProviderError,
+  providerForOp,
+  providers,
+  scopesToRequest,
+  type Credential,
+  type Http,
+  githubAppSlug,
+} from "./integrations/providers.ts";
 import { OwnerDO, type ReadResult } from "./owner-do.ts"
 import type { DeliverResult, TargetItem } from "./do-outbox.ts"
+import { claimGitHubDelivery, createGitHubDeliveryTable, finishGitHubDelivery } from "./ingress/github-deliveries.ts"
 import { isAgentGatewayPrincipal, resolveConnectionPrincipal } from "./agent-gateway-principal.ts"
 
 export type { ExternalReply, ProviderEvent } from "./integrations/external.ts"
@@ -39,6 +53,10 @@ const sha256 = (s: string) => createHash("sha256").update(s).digest("base64url")
  */
 /** An SSO or MDM lock, which TeamPolicy never replaces. */
 const managedBy = (source: string): "sso" | "mdm" | null => (source === "sso" || source === "mdm" ? source : null)
+
+/** How many gone installations one status read reconciles before it answers (each costs a GitHub read). */
+const MAX_STATUS_RECONCILES = 3
+export { GITHUB_DISCOVERY_TTL_MS }
 
 export class ConnectionDO extends OwnerDO<ConnectionsState> {
   /** Provider HTTP. Tests replace it on the live instance. */
@@ -69,8 +87,10 @@ export class ConnectionDO extends OwnerDO<ConnectionsState> {
     createFallbackTable(sql)
     createApprovalTable(sql)
     ghTokens.createGithubTokenTable(sql)
+    ghUser.createGithubUserTokenTable(sql)
     createListenerTable(sql)
     createConfigurePageTable(sql)
+    createGitHubDeliveryTable(sql)
   }
 
   protected read(state: ConnectionsState, op: string, _params: unknown, principal: Principal): ReadResult {
@@ -202,6 +222,8 @@ export class ConnectionDO extends OwnerDO<ConnectionsState> {
     const c = result && result.t === "result" ? (result.value as Connection) : undefined
     if (!c || c.status !== "revoked") return
     if (c.provider === "github") {
+      // The linking person's sealed refresh token goes with the connection.
+      ghUser.forgetUserTokens(this.ctx.storage.sql, c.id)
       // Mark the revoked connection's issued tokens before returning; the alarm
       // completes provider DELETE even if this isolate stops during the first try.
       const marked = ghTokens.markConnectionTokensRevoked(this.ledger(), c.id, Date.now())
@@ -226,7 +248,127 @@ export class ConnectionDO extends OwnerDO<ConnectionsState> {
   async githubToken(entity: string, principal: Principal, ask: ghTokens.TokenAsk): Promise<ghTokens.TokenReply> {
     if (principal.team !== entity) return { ok: false, status: 403, code: "auth.forbidden", message: "not this team's connections" }
     const engine = this.bind(entity)
-    return ghTokens.githubToken({ ...this.ledgerHost(entity), state: () => engine.currentState }, principal, ask, Date.now()).finally(() => this.scheduleAlarm())
+    return this.githubTokenFound(entity, principal, ask, () => ghTokens.githubToken({ ...this.ledgerHost(entity), state: () => engine.currentState }, principal, ask, Date.now()))
+  }
+
+  /**
+   * Whether `user` belongs to this team (`entity`) now: their personal team, or a shared team TeamDO confirms. The
+   * own-connection reads below (cmux#55104) answer only a member, whichever team they ask from.
+   */
+  private async memberHere(entity: string, user: string): Promise<boolean> {
+    if (entity === personalTeamIdFor(user)) return true
+    return this.env.TEAM_DO.get(this.env.TEAM_DO.idFromName(entity)).membership(entity, user).then((m) => m !== null, () => false)
+  }
+
+  /** This team's integration policy: what a mint from a member's own connections elsewhere may do here (cmux#55104). */
+  async githubPolicy(entity: string) {
+    return policyOf(this.boundTo(entity) ? this.bind(entity).currentState : connectionsDomain.initial())
+  }
+
+  /**
+   * POST /v1/integrations/github/token from the person's own connections in one of their teams (this object), for a
+   * principal acting in another team that has none on the repository's owner; this object is any team the person belongs to (cmux#55104, ghTokens.ownConnectionsUnder).
+   * `policy` is the asking team's (``githubPolicy``). The ledger, the install's revoke registration and the audit are
+   * this object's, where the connection is.
+   */
+  async githubTokenOwn(entity: string, principal: Principal, ask: ghTokens.TokenAsk, policy: ReturnType<typeof policyOf>): Promise<ghTokens.TokenReply> {
+    if (!principal.user || principal.team === entity || !(await this.memberHere(entity, principal.user))) return { ok: false, status: 403, code: "auth.forbidden", message: "not this person's own connections" }
+    if (!this.boundTo(entity)) return { ok: false, status: 404, code: "integration.not_found", message: "this team has no GitHub connection" }
+    const engine = this.bind(entity)
+    const user = principal.user
+    return this.githubTokenFound(entity, principal, ask, () => ghTokens.githubToken({ ...this.ledgerHost(entity), state: () => ghTokens.ownConnectionsUnder(engine.currentState, user, policy) }, principal, ask, Date.now()))
+  }
+
+  /**
+   * A mint, asked again once after GitHub itself says the person reaches the repository (cmux#66109): the cmux GitHub
+   * App installed on the repository's owner that no connection of theirs here links (`owner_not_connected`: an
+   * installation made on GitHub's own page, by another owner of the organization, or while another team was
+   * selected), or a repository their connection's recorded list predates (`repo_not_granted`: added to the
+   * installation, or the installation switched to all repositories, by anyone but the person who linked it). Their own
+   * GitHub authorization (github-user-tokens.ts) is the proof, as the Connect callback's is; without one, the refusal
+   * stands. A selected connection stays the only authority.
+   */
+  private async githubTokenFound(entity: string, principal: Principal, ask: ghTokens.TokenAsk, mint: () => Promise<ghTokens.TokenReply>): Promise<ghTokens.TokenReply> {
+    try {
+      const first = await mint()
+      if (first.ok || ask.connection !== undefined || !principal.user || first.code !== "policy.denied") return first
+      const found = first.reason === "owner_not_connected"
+        ? await this.discoverGithub(entity, principal, ask.repo.split("/")[0]!)
+        : first.reason === "repo_not_granted" ? await this.refreshGithubRepos(entity, principal, ask.repo) : false
+      return found ? await mint() : first
+    } finally {
+      this.scheduleAlarm()
+    }
+  }
+
+  /** Per person and owner (`*`: every one), when this object last asked GitHub which installations they reach, and the walk in flight. */
+  private readonly ghDiscovery = new Map<string, { at: number; job?: Promise<boolean> }>()
+  /** Per person and installation, when their recorded repositories were last read again from GitHub. */
+  private readonly ghRepoRefresh = new Map<string, number>()
+
+  /**
+   * The person's GitHub user-to-server token, from a connection of their own here that stored their authorization
+   * (newest first), with the connection it came from; undefined when none did.
+   */
+  private async githubUserToken(entity: string, user: string): Promise<{ token: string; connection: string } | undefined> {
+    if (!this.boundTo(entity)) return undefined
+    const own = Object.values(this.bind(entity).currentState.connections)
+      .filter((c) => c.provider === "github" && c.created_by === user && c.status === "active")
+      .sort((a, b) => b.updated_at - a.updated_at)
+    for (const c of own) {
+      const token = await ghUser.userAccessToken(this.ctx.storage.sql, this.env, this.http, c.id, user, Date.now()).catch(() => undefined)
+      if (token) return { token, connection: c.id }
+    }
+    return undefined
+  }
+
+  /**
+   * Links, for the person, each installation of the cmux GitHub App their GitHub account reaches (GET
+   * /user/installations with their own authorization) that no connection they may use here covers yet: the one on
+   * `owner` (a mint's miss), or every one (the repository picker's first page). Each is linked as the Connect callback
+   * links one: active, private to them, under this team's policy (githubLinkInstallation: the org-admin rule, the
+   * repositories they can see). Never:
+   * - an installation the person disconnected here (a revoked connection of theirs on it stays their answer);
+   * - under the `installation` scope, where a link covers every repository of the installation: that stays a person's
+   *   deliberate Connect;
+   * - for an install that may not change the person's things (a cli, daemon or mac install without mutate-own); a
+   *   session and the person's own Cloud machine (vm) may.
+   * At most once per DISCOVERY_TTL_MS per person and owner; true when it linked one.
+   */
+  private discoverGithub(entity: string, principal: Principal, owner?: string): Promise<boolean> {
+    const user = principal.user
+    if (!user || !github.configured(this.env) || !this.env.INTEGRATIONS_KEK || !this.boundTo(entity)) return Promise.resolve(false)
+    if (principal.kind === "install" && principal.install_kind !== "vm" && !principal.grant_classes?.includes("mutate-own")) return Promise.resolve(false)
+    if (principal.kind !== "session" && principal.kind !== "install") return Promise.resolve(false)
+    const key = `${user}\u0000${owner?.toLowerCase() ?? "*"}`
+    const now = Date.now()
+    const last = this.ghDiscovery.get(key)
+    if (last?.job) return last.job
+    if (last && now - last.at < GITHUB_DISCOVERY_TTL_MS) return Promise.resolve(false)
+    const job = discoverGithubNow(this.discoveryHost(), entity, principal, user, owner).catch((e) => {
+      console.log(JSON.stringify({ msg: "github.discovery_failed", error: e instanceof ProviderError ? e.code : e instanceof Error ? e.name : "unknown" }))
+      return false
+    }).finally(() => this.ghDiscovery.set(key, { at: Date.now() }))
+    this.ghDiscovery.set(key, { at: now, job })
+    return job
+  }
+
+  private discoveryHost(): GithubDiscoveryHost {
+    return {
+      env: this.env, http: this.http, sql: this.ctx.storage.sql, ghRepoRefresh: this.ghRepoRefresh,
+      boundTo: (e) => this.boundTo(e), bind: (e) => this.bind(e), index: (a) => this.index(a),
+      submitSystem: (op, params, key) => this.submitSystem(op, params, key),
+      supersedeReinstalled: (c) => this.supersedeReinstalled(c), userToken: (e, u) => this.githubUserToken(e, u),
+    }
+  }
+
+  /**
+   * The person's own connection on `repo`'s owner records a list of repositories that lacks `repo`: read what they can
+   * see in that installation now (their own authorization) and add what is new, at most once per DISCOVERY_TTL_MS per
+   * installation. true when `repo` joined the list.
+   */
+  private refreshGithubRepos(entity: string, principal: Principal, repo: string): Promise<boolean> {
+    return refreshGithubRepos(this.discoveryHost(), entity, principal, repo)
   }
 
   /** POST /v1/integrations/github/token/revoke (the Worker checked who may revoke whose tokens): how many live tokens were revoked. */
@@ -236,26 +378,94 @@ export class ConnectionDO extends OwnerDO<ConnectionsState> {
 
   async githubStatus(entity: string, principal: Principal) {
     if (principal.team !== entity) return { configured: false, app_slug: null, connection: null }
-    const state = this.boundTo(entity) ? this.bind(entity).currentState : connectionsDomain.initial()
-    const c = ghTokens.githubStatusConnection(state, principal)
-    const installation = c ? githubInstallationOf(c) : undefined
-    // Cached per installation (one GitHub read a day at most), so the picker's status read stays cheap.
-    const configureUrl = c?.account && installation !== undefined && github.configured(this.env)
-      ? await installationConfigureUrl(this.ctx.storage.sql, this.env, this.http, installation, c.account.name, Date.now())
-      : null
-    return ghTokens.githubStatus(this.env, state, principal, configureUrl)
+    return this.githubStatusOf(() => (this.boundTo(entity) ? this.bind(entity).currentState : connectionsDomain.initial()), principal)
+  }
+
+  /** GET /status from the person's own connections here (one of their teams), under the asking team's `policy` (cmux#55104). */
+  async githubStatusOwn(entity: string, principal: Principal, policy: ReturnType<typeof policyOf>) {
+    if (!principal.user || principal.team === entity || !(await this.memberHere(entity, principal.user))) return { configured: false, app_slug: null, connection: null }
+    const user = principal.user
+    return this.githubStatusOf(() => ghTokens.ownConnectionsUnder(this.boundTo(entity) ? this.bind(entity).currentState : connectionsDomain.initial(), user, policy), principal)
+  }
+
+  /**
+   * The status read verifies the installation it describes (cached per installation for CONFIGURE_PAGE_TTL_MS, so
+   * the picker's status read stays cheap). GitHub's 404 means the installation is gone, whether or not its
+   * `installation.deleted` webhook ever arrived: the connection is marked gone and the read starts over, so a
+   * reinstall's connection (or none) is described instead, and a deleted installation never names its settings
+   * page, GitHub's 404 (cmux#55104). `stateOf` is read again after each reconcile.
+   */
+  private async githubStatusOf(stateOf: () => ConnectionsState, principal: Principal) {
+    // The slug GitHub names the App now (providers.ts githubAppSlug, cached), read once per status read.
+    const appSlug = await githubAppSlug(this.env)
+    for (let reconciled = 0; ; reconciled++) {
+      const state = stateOf()
+      const c = ghTokens.githubStatusConnection(state, principal)
+      const installation = c ? githubInstallationOf(c) : undefined
+      if (!c?.account || installation === undefined || !github.configured(this.env) || ghTokens.githubInstallationGone(c)) return ghTokens.githubStatus(this.env, state, principal, null, appSlug)
+      const page = await installationPage(this.ctx.storage.sql, this.env, this.http, installation, c.account.name, Date.now())
+      if (!page.gone || reconciled >= MAX_STATUS_RECONCILES) return ghTokens.githubStatus(this.env, state, principal, page.url, appSlug, page.permissionsPending)
+      this.markNeedsReauth(c, ghTokens.GITHUB_GONE_DETAIL)
+    }
+  }
+
+  /**
+   * A reinstall: `fresh` links an installation on an account other connections here name with an older installation.
+   * GitHub keeps one installation of an App per account, so each older one is checked (uncached) and, when GitHub
+   * answers 404, marked gone at once, before it could be described or used instead of `fresh` (cmux#55104).
+   */
+  private async supersedeReinstalled(fresh: Connection) {
+    const id = githubInstallationOf(fresh)
+    const login = fresh.account?.name.toLowerCase()
+    if (id === undefined || !login || !github.configured(this.env)) return
+    const older = Object.values(this.boundEngine!.currentState.connections).filter((c) =>
+      c.provider === "github" && c.id !== fresh.id && c.account?.name.toLowerCase() === login && (c.status === "active" || c.status === "needs_reauth" || c.status === "error") &&
+      githubInstallationOf(c) !== undefined && githubInstallationOf(c) !== id && !ghTokens.githubInstallationGone(c))
+    for (const c of older) {
+      const page = await installationPage(this.ctx.storage.sql, this.env, this.http, githubInstallationOf(c)!, c.account!.name, Date.now(), true).catch(() => null)
+      if (page?.gone) this.markNeedsReauth(c, ghTokens.GITHUB_GONE_DETAIL)
+    }
   }
 
   /** integration.connect with a repo: which GitHub page to open (github-connect.ts), asked with this object's injectable HTTP. */
   async githubConnectTarget(entity: string, principal: Principal, repo: string): Promise<GithubConnectTarget> {
     if (principal.team !== entity) return { kind: "install" }
-    return githubConnectTarget(this.env, this.http, repo)
+    return githubConnectTarget(this.env, this.http, repo, () => appRequestedPermissions(this.ctx.storage.sql, this.env, this.http, Date.now()))
+  }
+
+  /**
+   * integration.connect: the page that accepts a pending App permission update on the installation of this team's
+   * active GitHub connection this principal would use (the one on `repo`'s owner, else the one GET /status describes),
+   * or null when nothing is pending or it is not known. Connect opens it instead of the install or authorize page.
+   */
+  async githubConnectAccept(entity: string, principal: Principal, repo?: string): Promise<string | null> {
+    if (principal.team !== entity || !this.boundTo(entity) || !github.configured(this.env)) return null
+    const state = this.bind(entity).currentState
+    const owner = repo?.split("/")[0]?.toLowerCase()
+    const c = owner === undefined
+      ? ghTokens.githubStatusConnection(state, principal)
+      : Object.values(state.connections).find((x) => x.provider === "github" && x.status === "active" && mayUse(x, principal) && x.account?.name.toLowerCase() === owner && githubInstallationOf(x) !== undefined)
+    const installation = c ? githubInstallationOf(c) : undefined
+    if (!c?.account || c.status !== "active" || installation === undefined) return null
+    const page = await installationPage(this.ctx.storage.sql, this.env, this.http, installation, c.account.name, Date.now()).catch(() => null)
+    return page?.permissionsPending && page.url ? page.url : null
   }
 
   async githubRepos(entity: string, principal: Principal, query: { readonly query?: string; readonly cursor?: string }) {
     if (principal.team !== entity) return { ok: false as const, status: 403, code: "auth.forbidden", message: "not this team's connections" }
     if (!this.boundTo(entity)) return { ok: false as const, status: 404, code: "integration.not_found", message: "this team has no GitHub connection" }
+    // The first page lists every installation the person reaches on GitHub (cmux#66109), not only those linked here.
+    if (query.cursor === undefined) await this.discoverGithub(entity, principal)
     return ghTokens.githubRepos({ env: this.env, http: this.http, state: () => this.bind(entity).currentState, needsReauth: this.markNeedsReauth, installActive: this.installActive }, principal, query)
+  }
+
+  /** GET /repos from the person's own connections here (one of their teams), under the asking team's `policy` (cmux#55104). */
+  async githubReposOwn(entity: string, principal: Principal, query: { readonly query?: string; readonly cursor?: string }, policy: ReturnType<typeof policyOf>) {
+    if (!principal.user || principal.team === entity || !(await this.memberHere(entity, principal.user))) return { ok: false as const, status: 403, code: "auth.forbidden", message: "not this person's own connections" }
+    if (!this.boundTo(entity)) return { ok: false as const, status: 404, code: "integration.not_found", message: "this team has no GitHub connection" }
+    const user = principal.user
+    if (query.cursor === undefined) await this.discoverGithub(entity, principal)
+    return ghTokens.githubRepos({ env: this.env, http: this.http, state: () => ghTokens.ownConnectionsUnder(this.bind(entity).currentState, user, policy), needsReauth: this.markNeedsReauth, installActive: this.installActive }, principal, query)
   }
 
   /** UserDO revoked an install (install.revoke, a machine delete's VM install): its sockets close and its GitHub tokens are revoked. */
@@ -287,7 +497,16 @@ export class ConnectionDO extends OwnerDO<ConnectionsState> {
     return (await this.env.USER_DO.get(this.env.USER_DO.idFromName(p.user)).installGrant(p.user, p.install, p.grant)).ok
   }
 
-  private markNeedsReauth = (c: Connection, detail: string) => void this.submitSystem("connection.status", { connection: c.id, status: "needs_reauth", detail }, `status:${c.id}:needs_reauth:${Date.now()}`)
+  private markNeedsReauth = (c: Connection, detail: string) => {
+    this.submitSystem("connection.status", { connection: c.id, status: "needs_reauth", detail }, `status:${c.id}:needs_reauth:${Date.now()}`)
+    if (detail === ghTokens.GITHUB_GONE_DETAIL) this.forgetConfigurePage(c)
+  }
+
+  /** Drops the cached settings page of `c`'s installation (github-connect.ts installationConfigureUrl). */
+  private forgetConfigurePage(c: Connection) {
+    const installation = githubInstallationOf(c)
+    if (installation !== undefined) this.ctx.storage.sql.exec(`DELETE FROM github_configure_pages WHERE installation = ?`, installation)
+  }
 
   /** Provider-side revocations after disconnects (G5); the alarm retries what is left. */
   private async revokeAtProviders(now: number) {
@@ -412,6 +631,7 @@ export class ConnectionDO extends OwnerDO<ConnectionsState> {
       ...(typeof params.code === "string" ? { code: params.code } : {}),
       ...(typeof params.installation_id === "string" ? { installation_id: params.installation_id } : {}),
       ...(typeof params.setup_action === "string" ? { setup_action: params.setup_action } : {}),
+      ...(typeof params.actions_oidc === "string" ? { actions_oidc: params.actions_oidc } : {}),
       redirectUri: frame.redirect_uri,
       connection: c.id,
       state: String(params.state),
@@ -454,6 +674,13 @@ export class ConnectionDO extends OwnerDO<ConnectionsState> {
       throw new ProviderError("integration.state_invalid", rej.message)
     }
     const active = this.boundEngine!.currentState.connections[c.id]!
+    // A reinstall replaces the account's old installation: its connections stop answering for the account at once.
+    if (active.provider === "github") await this.supersedeReinstalled(active).catch(() => undefined)
+    // The person's own GitHub token, so what they start posts as them; a failure keeps the App identity.
+    if (approved.user_grant) {
+      await ghUser.storeUserGrant(this.ctx.storage.sql, this.env, this.http, c.id, principal.user, approved.user_grant, Date.now()).catch((e) =>
+        console.error(JSON.stringify({ msg: "github user token store failed", connection: c.id, error: e instanceof Error ? e.name : "unknown" })))
+    }
     // Gmail push for new-mail triggers (G3); a failure here retries from the alarm, never fails the link.
     await startWatchSafely(this.watchHost(), active, Date.now())
     this.scheduleAlarm()
@@ -576,7 +803,12 @@ export class ConnectionDO extends OwnerDO<ConnectionsState> {
       checkScopes(this.usableFor(current, op, params).c)
     } : undefined
     try {
-      const r = await impl.call(this.env, this.http, await this.usableCredential(c), op, params, beforeEffect)
+      const user = principal.user
+      const asUser = provider === "github" && user ? {
+        token: () => ghUser.userAccessToken(this.ctx.storage.sql, this.env, this.http, c.id, user, Date.now()),
+        refused: (token: string) => ghUser.dropAccessToken(c.id, user, token)
+      } : undefined
+      const r = await impl.call(this.env, this.http, await this.usableCredential(c), op, params, beforeEffect, asUser)
       return r.value
     } catch (e) {
       if (e instanceof ProviderError && e.code === "needs_reauth") {
@@ -588,16 +820,29 @@ export class ConnectionDO extends OwnerDO<ConnectionsState> {
 
   /**
    * A verified provider webhook for one of this team's connections. Inactive
-   * connections drop it. Dedupe happens in the SchedulerDO per trigger
-   * (`deliver:<automation>:<trigger>:<connection>:<delivery>`), so a failed
-   * forward can be redelivered by the provider.
+   * connections drop it. A GitHub delivery runs once per connection by its
+   * `X-GitHub-Delivery` GUID, with the body digest as the replay check
+   * (github-deliveries.ts); a failed attempt stays open, so GitHub's redelivery
+   * runs again. Dedupe of what already ran happens in the SchedulerDO per trigger
+   * (`deliver:<automation>:<trigger>:<connection>:<delivery>`).
    */
-  async ingest(entity: string, connection: string, event: ProviderEvent): Promise<{ status: "forwarded" | "dropped"; runs: number }> {
+  async ingest(entity: string, connection: string, event: ProviderEvent, digest?: string): Promise<{ status: "forwarded" | "dropped" | "duplicate"; runs: number }> {
     const bound = this.boundRow()
     if (!bound || bound.entity !== entity) return { status: "dropped", runs: 0 }
     const engine = this.bind(entity)
     const arrived = engine.currentState.connections[connection]
     if (!arrived || arrived.account?.key !== event.account) return { status: "dropped", runs: 0 }
+    if (event.provider !== "github" || !digest) return this.ingestArrived(entity, connection, arrived, event)
+    const sql = this.ctx.storage.sql
+    const claim = claimGitHubDelivery(sql, connection, event.delivery_id, digest, Date.now())
+    if (claim === "duplicate" || claim === "replayed") return { status: "duplicate", runs: 0 }
+    const r = await this.ingestArrived(entity, connection, arrived, event)
+    finishGitHubDelivery(sql, connection, event.delivery_id)
+    return r
+  }
+
+  private async ingestArrived(entity: string, connection: string, arrived: Connection, event: ProviderEvent): Promise<{ status: "forwarded" | "dropped"; runs: number }> {
+    const engine = this.bind(entity)
     // The App installation's own lifecycle reaches a connection in any live status, so an unsuspend
     // restores the connection its suspension marked; every other event needs an active connection.
     if (event.provider === "github") this.githubInstallationEvent(arrived, event)
@@ -645,7 +890,8 @@ export class ConnectionDO extends OwnerDO<ConnectionsState> {
     const key = (what: string) => `${what}:${c.id}:${event.delivery_id}`
     switch (event.event) {
       case "installation.deleted":
-        this.submitSystem("connection.status", { connection: c.id, status: "needs_reauth", detail: "the GitHub App was uninstalled" }, `status:${c.id}:uninstalled:${event.delivery_id}`)
+        this.submitSystem("connection.status", { connection: c.id, status: "needs_reauth", detail: ghTokens.GITHUB_UNINSTALLED_DETAIL }, `status:${c.id}:uninstalled:${event.delivery_id}`)
+        this.forgetConfigurePage(c) // its settings page is a 404 now; a new installation gets a new id and its own row
         return
       case "installation.suspend":
         // A connection that already needs a relink for another reason keeps that reason.
@@ -655,6 +901,8 @@ export class ConnectionDO extends OwnerDO<ConnectionsState> {
       case "installation.new_permissions_accepted": {
         const perms = p.installation?.permissions
         if (perms && typeof perms === "object") this.submitSystem("connection.github.sync", { connection: c.id, scopes_granted: githubScopesOf(perms as Record<string, unknown>) }, key("github-sync"))
+        // The cached grant said an update was pending: the next status read asks GitHub again.
+        if (event.event === "installation.new_permissions_accepted") this.forgetConfigurePage(c)
         const lifted = event.event === "installation.unsuspend" || p.installation?.suspended_at === null
         if (lifted && c.status !== "active" && c.status_detail === ghTokens.GITHUB_SUSPENDED_DETAIL) this.submitSystem("connection.status", { connection: c.id, status: "active" }, key("status:unsuspended"))
         return

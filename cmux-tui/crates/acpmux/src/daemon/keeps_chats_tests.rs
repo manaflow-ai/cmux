@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_rest)]
 use super::*;
 use crate::config::StoreMode;
 
@@ -18,7 +19,7 @@ fn a_memory_daemon_with_the_default_env_keeps_no_chats_across_a_stop() {
     // so the app-orphan watch must never stop it (its chats would be lost).
     let memory = hub(StoreMode::Memory, dir.path());
     assert!(!memory.agent_hosts_enabled());
-    assert!(!keeps_chats_across_stop(&memory, true));
+    assert!(!app_orphan::keeps_chats_across_stop(&memory, true));
     let local = hub(StoreMode::Local, dir.path());
-    assert!(keeps_chats_across_stop(&local, false));
+    assert!(app_orphan::keeps_chats_across_stop(&local, false));
 }
