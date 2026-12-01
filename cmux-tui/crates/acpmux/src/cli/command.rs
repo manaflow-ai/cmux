@@ -174,6 +174,17 @@ pub struct Cli {
     pub command: Option<Command>,
 }
 
+/// The engine's root command names a person sees in `acpmux --help` (hidden ones left out), for
+/// cmux's check that each has a plain `cmux` spelling (`cmux-tui` `cli/engine_verbs.rs`).
+pub fn visible_root_words() -> Vec<String> {
+    use clap::CommandFactory as _;
+    Cli::command()
+        .get_subcommands()
+        .filter(|command| !command.is_hide_set())
+        .map(|command| command.get_name().to_owned())
+        .collect()
+}
+
 /// Whether the engine accepts this root command name or alias.
 pub fn owns_word(word: &str) -> bool {
     use clap::CommandFactory as _;

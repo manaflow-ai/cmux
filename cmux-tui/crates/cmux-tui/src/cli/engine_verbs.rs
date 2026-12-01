@@ -61,6 +61,70 @@ pub(crate) const TOP_LEVEL_ENGINE_VERBS: &[&str] = &[
     "bead",
     "channel",
     "trigger",
+    // Every other engine command a person or agent types, so no acpmux word is "unknown resource
+    // scope" in plain cmux (Leo, 2026-12-01: "for all of these acpmux things, do we have the
+    // proper (when reasonable) cmux aliases for them/instructions for them? we ought to").
+    "account",
+    "audit-export",
+    "bridge",
+    "ci",
+    "cli-agent",
+    "compare",
+    "defaults",
+    "deliver",
+    "desktop",
+    "exec-router",
+    "fetch",
+    "gh-read",
+    "gh-write",
+    "group",
+    "hand",
+    "icon",
+    "machine-auth",
+    "machine-logout",
+    "open-tab",
+    "process",
+    "restore",
+    "role",
+    "run-ask",
+    "scorecard",
+    "share-host",
+    "succeed",
+    "uniichat-agent",
+    "worktree",
+    "wt",
+    "kill-session",
+    "rename-session",
+    "kill-server",
+];
+
+/// Engine commands that stay `cmux acp WORD` only: plumbing an agent never types (the gh shim's
+/// `gh-content`, `gh-merged`), words too generic for cmux's root (`web`, `stdio`), and words cmux
+/// already answers itself (`attach`, `ls`, `search`, `history`, `open`, `session`, `machine`,
+/// `daemon`, `gc`, `skill`, `help`, `chats`, `board`, `care`, `harness`, `capabilities`) or whose
+/// meaning differs there (`grep` is cmux `search`, `peer` is cmux `machine`). A new engine
+/// command lands in [`TOP_LEVEL_ENGINE_VERBS`] or here; `engine_verbs_tests` checks every one.
+pub(crate) const ENGINE_ONLY_WORDS: &[&str] = &[
+    "gh-content",
+    "gh-merged",
+    "web",
+    "stdio",
+    "attach",
+    "ls",
+    "search",
+    "history",
+    "open",
+    "session",
+    "machine",
+    "daemon",
+    "gc",
+    "skill",
+    "help",
+    "chats",
+    "board",
+    "care",
+    "harness",
+    "capabilities",
 ];
 
 #[cfg(test)]
