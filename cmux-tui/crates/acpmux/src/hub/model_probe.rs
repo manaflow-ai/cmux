@@ -109,7 +109,13 @@ impl Hub {
         // answer without them keeps the ones known.
         let lists_ids = models.and_then(|m| m.get("availableModels")).is_some_and(Value::is_array);
         let efforts_changed = lists_ids && {
-            let efforts = crate::model_catalog::variant_efforts(&list, models);
+            let mut efforts = crate::model_catalog::variant_efforts(&list, models);
+            if let Some((model, levels)) = config_options
+                .and_then(Value::as_array)
+                .and_then(|opts| crate::model_catalog::option_efforts(opts))
+            {
+                efforts.entry(model).or_insert(levels);
+            }
             let mut known = self.known_efforts.lock().unwrap_or_else(PoisonError::into_inner);
             let old = if efforts.is_empty() {
                 known.remove(agent)
@@ -668,7 +674,8 @@ impl Hub {
             tracing::info!(agents = ?due, "ACP model lists are old; probing again");
         }
         let hub = self.clone();
-        tokio::spawn(async move {
+        // Owned by the hub's scope: its close ends a revalidation still running (check-spawn-owner).
+        self.scope.spawn_named("acp-model-revalidate", async move {
             let mut due = due;
             if check {
                 let changed = hub.changed_acp_fingerprints().await;
@@ -730,6 +737,6 @@ pub(super) fn asker(wait: bool) -> crate::background_cli::Asker {
 /// (`wait_kept_list_probe`).
 pub(super) const KEPT_LIST_PROBE_DEFER: std::time::Duration = std::time::Duration::from_secs(60);
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "model_probe_tests.rs"]
 mod tests;
