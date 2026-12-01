@@ -92,10 +92,6 @@ public final class DaemonTerminalSession: TerminalSession {
             handler?(event)
         }
     }
-    /// An attach succeeded and its reset is not shown yet: it goes to the
-    /// screen with the replay's grid (`showAttachReset`), so the screen feeds
-    /// it for the Mac's rows, not the grid it had before the attach.
-    private var attachResetPending = false
     /// The owner the screen was last told (``TerminalSessionEvent/hostGridOwner(_:)``).
     private var toldHostGridOwner: String??
 
