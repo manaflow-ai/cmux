@@ -36,6 +36,9 @@ public final class PerfRecord: Sendable {
     private let log: HangLog
     /// The watchdog's newest record when the window started and, once stopped, when it stopped; nil before any start.
     private let marks = Mutex<(start: UInt64, end: UInt64?)?>(nil)
+    /// Settings > Privacy and Security > Performance Detail is on (``PerfProbes/setStanding(_:)``): a window is always
+    /// open, and a `stop` (a `--record` run's end) opens the next one at once.
+    private let standing = Atomic<Bool>(false)
 
     init(tally: SignpostTally = .shared, log: HangLog) {
         self.tally = tally
@@ -46,20 +49,35 @@ public final class PerfRecord: Sendable {
     func handle(_ params: [String: JSONValue]) throws -> JSONValue {
         switch params["action"]?.stringValue {
         case "start":
-            let mark = log.lastSequence
-            marks.withLock { $0 = (start: mark, end: nil) }
-            tally.start()
+            open()
             return report(tally.snapshot())
         case "stop":
             let snapshot = tally.stop()
             closeWindow()
-            return report(snapshot)
+            let answer = report(snapshot)
+            if standing.load(ordering: .relaxed) { open() }
+            return answer
         case nil, "read":
             return report(tally.snapshot())
         case let other?:
             throw ControlError.invalidParams("action must be start, stop or read, not \(other)")
         }
     }
+
+    /// Clears the sums and opens a window from now.
+    private func open() {
+        let mark = log.lastSequence
+        marks.withLock { $0 = (start: mark, end: nil) }
+        tally.start()
+    }
+
+    /// On: a window opens now unless one is open, and stays open until off. Off: the window ends.
+    func setStanding(_ on: Bool) {
+        standing.store(on, ordering: .relaxed)
+        if on { if !tally.isOn { open() } } else { stop() }
+    }
+
+    var isStanding: Bool { standing.load(ordering: .relaxed) }
 
     /// Ends a recording (the probes went off).
     func stop() {

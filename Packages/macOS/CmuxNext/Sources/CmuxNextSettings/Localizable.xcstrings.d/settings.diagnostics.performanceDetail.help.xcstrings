@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.diagnostics.performanceDetail.help" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Times each pass and keeps the stacks of stalls for cmux doctor. Stays on this Mac; nothing is sent."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يقيس زمن كل مرحلة ويحتفظ بمكدسات التوقفات لـ cmux doctor. تبقى على هذا الـ Mac، ولا يُرسل شيء."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Misst jeden Durchlauf und behält die Stacks von Hängern für cmux doctor. Bleibt auf diesem Mac; nichts wird gesendet."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mide cada pasada y guarda las pilas de los bloqueos para cmux doctor. Se queda en este Mac; no se envía nada."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chronomètre chaque passe et garde les piles des blocages pour cmux doctor. Reste sur ce Mac ; rien n’est envoyé."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "各パスの時間を計り、停止時のスタックを cmux doctor 用に保持します。この Mac にのみ残り、何も送信しません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "각 패스의 시간을 재고 멈춤의 스택을 cmux doctor용으로 보관합니다. 이 Mac에만 남으며 아무것도 보내지 않습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "为每个处理过程计时，并为 cmux doctor 保留卡顿时的调用栈。只保存在这台 Mac 上，不发送任何内容。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "為每個處理過程計時，並為 cmux doctor 保留卡頓時的呼叫堆疊。只存在這台 Mac 上，不傳送任何資料。"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mjeri svaki prolaz i čuva stekove zastoja za cmux doctor. Ostaje na ovom Macu; ništa se ne šalje."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tager tid på hvert gennemløb og gemmer stakke fra hæng til cmux doctor. Bliver på denne Mac; intet sendes."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Misura ogni passaggio e conserva gli stack dei blocchi per cmux doctor. Resta su questo Mac; nulla viene inviato."
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "វាស់ពេលវេលានៃដំណាក់កាលនីមួយៗ ហើយរក្សាទុកជង់នៃការគាំងសម្រាប់ cmux doctor។ នៅលើ Mac នេះ ហើយគ្មានអ្វីត្រូវបានផ្ញើទេ។"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tar tiden på hver runde og tar vare på stakkene fra heng for cmux doctor. Blir på denne Macen; ingenting sendes."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mierzy czas każdego przebiegu i zachowuje stosy zawieszeń dla cmux doctor. Zostaje na tym Macu; nic nie jest wysyłane."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mede o tempo de cada etapa e guarda as pilhas dos travamentos para o cmux doctor. Fica neste Mac; nada é enviado."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Замеряет каждый проход и сохраняет стеки зависаний для cmux doctor. Остаётся на этом Mac; ничего не отправляется."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "จับเวลาแต่ละรอบและเก็บสแตกของการค้างไว้ให้ cmux doctor อยู่บน Mac เครื่องนี้ และไม่ส่งข้อมูลไปที่ใด"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Her geçişin süresini ölçer ve takılmaların yığınlarını cmux doctor için saklar. Bu Mac'te kalır; hiçbir şey gönderilmez."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вимірює кожен прохід і зберігає стеки зависань для cmux doctor. Лишається на цьому Mac; нічого не надсилається."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đo thời gian từng lượt và giữ ngăn xếp của các lần treo cho cmux doctor. Ở lại trên máy Mac này; không gửi gì đi."
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
