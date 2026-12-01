@@ -51,7 +51,7 @@ public protocol AgentSignInSource: AnyObject {
     func installAgent(_ id: String) async -> String?
     /// The agent's mark at `side` points, nil for the generic glyph.
     func agentIcon(_ agent: OnboardingAgent, side: CGFloat) -> NSImage?
-    /// Chief answers through a configured Claude route (CodeRouter, subrouter) rather than the person's own
+    /// Chief answers through a configured Claude route (CodeRouter, account gateway) rather than the person's own
     /// Claude Code, so a missing or signed-out Claude Code does not stop it (optchat-chief `default_harness`).
     var chiefUsesRoute: Bool { get }
     /// The Agents step's in-place sign-in (``OnboardingSignIn``); nil keeps the step as before.

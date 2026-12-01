@@ -3,7 +3,7 @@
 // and the gallery: 30 deterministic days of a Chief's usage ledger, folded the way
 // `optchat-chief usage --json` folds it. Chief turns cost about $0.07 to $0.30, compactor nodes run
 // on the cheap claude-haiku-5-5, three subagents (a102, a132, a241) cost $3 to $80 in all, and the
-// cache hit rate jumps from about 40 % to about 98 % on Oct 19 (a226's X-Subrouter-Session fix).
+// cache hit rate jumps from about 40 % to about 98 % on Oct 19 (a226's gateway session header fix).
 import { pageError, type PageClient, type PageHandler } from "../shared/pageClient";
 import {
   ChiefUsageOps,

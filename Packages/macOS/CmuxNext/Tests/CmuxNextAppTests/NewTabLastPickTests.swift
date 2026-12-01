@@ -106,7 +106,7 @@ struct NewTabLastPickTests {
     }
 
     /// Every harness pick is the next New Tab's: one on the agent's own default model and one that
-    /// names no model replace an older harness and model picked before them (a subrouter Claude
+    /// names no model replace an older harness and model picked before them (an account gateway Claude
     /// profile came back as plain Claude Code on Cmd-N).
     @Test func aDefaultOrModellessHarnessPickReplacesTheOlderPick() throws {
         let suite = "NewTabLastPickTests.\(UUID().uuidString)"

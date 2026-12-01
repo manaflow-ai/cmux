@@ -1,6 +1,6 @@
 //! A background agent a Chief session starts with `claude` (no terminal)
 //! runs the user's own Claude CLI with the user's own config, never the
-//! session harness's: a subrouter session plants `CLAUDE_CONFIG_DIR` (an
+//! session harness's: a account gateway session plants `CLAUDE_CONFIG_DIR` (an
 //! account home whose settings name `http://127.0.0.1:1`) and its route in
 //! its process env, and a `claude -p` that inherited them retried a dead
 //! base URL until it timed out (a103, 2026-10-19).

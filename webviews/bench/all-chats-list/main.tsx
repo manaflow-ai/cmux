@@ -39,7 +39,7 @@ window.benchCommits = [];
 
 const NOW = Date.UTC(2026, 10, 8, 12);
 const HARNESSES = ["claude", "codex", "opencode", "pi"];
-const PROJECTS = ["cmux", "cmux-platform", "ghostty", "cmuxterm-hq", "leo-workspace", "subrouter"];
+const PROJECTS = ["cmux", "cmux-platform", "ghostty", "cmuxterm-hq", "leo-workspace", "router"];
 const VERBS = ["Fix", "Port", "Bench", "Review", "Tidy", "Draft", "Trace", "Land"];
 const THINGS = [
   "the sidebar drag",

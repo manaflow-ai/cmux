@@ -27,7 +27,7 @@ export const realNightlies: ReleaseNotes[] = [
       {
         id: "agent-routes",
         title: "Switch a chat between proxies without a restart",
-        body: "A route says how an agent reaches its model: its own sign-in, an API key, the local CodeRouter, a subrouter, CLIProxyAPI or any Anthropic- or OpenAI-compatible endpoint. Add one as a file in ~/.config/cmux/routes and move a chat to it in the composer's Account menu. The chat keeps its conversation: the agent restarts on the new route between turns and resumes where it was. Keys stay in the Keychain or the environment; a route file holds only a reference.",
+        body: "A route says how an agent reaches its model: its own sign-in, an API key, the local CodeRouter, an account gateway, CLIProxyAPI or any Anthropic- or OpenAI-compatible endpoint. Add one as a file in ~/.config/cmux/routes and move a chat to it in the composer's Account menu. The chat keeps its conversation: the agent restarts on the new route between turns and resumes where it was. Keys stay in the Keychain or the environment; a route file holds only a reference.",
         action: {
           id: "none",
           title: "Try it",

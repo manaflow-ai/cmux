@@ -56,14 +56,14 @@ test("the gateway's own deadline before calling the model is not a rate limit", 
   const t = translatorFor("en");
   const sr2 = { name: "Claude Code (sr2 internal)", harness: "claude-sr2" };
   const stalled =
-    "API Error: 503 subrouter gateway had no response within 1m0s (before the upstream call); retry. This is a server-side issue, usually temporary \u2014 try again in a moment. If it persists, check your inference gateway (127.0.0.1:58741).";
+    "API Error: 503 account gateway had no response within 1m0s (before the upstream call); retry. This is a server-side issue, usually temporary \u2014 try again in a moment. If it persists, check your inference gateway (127.0.0.1:58741).";
   expect(failureKind(stalled, sr2)).toBe("gateway-stalled");
   expect(failureCopy(t, stalled, sr2)).toBe(
     "Claude Code (sr2 internal)'s gateway didn't answer within 1m0s; the model was never reached. Not a rate limit: retry or switch model.",
   );
   expect(failureRecovery("gateway-stalled")).toBe("retry");
   const upstream =
-    "API Error: 503 subrouter gateway had no response within 1m30s (waiting for the upstream's response headers); retry";
+    "API Error: 503 account gateway had no response within 1m30s (waiting for the upstream's response headers); retry";
   expect(failureKind(upstream, sr2)).toBe("rate-limited");
 });
 

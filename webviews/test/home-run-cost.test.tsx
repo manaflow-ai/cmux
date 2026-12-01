@@ -1,4 +1,4 @@
-// A run's dollar figure (Leo 2026-10-21: "whats the $ supposed to be? we're all using subrouter2
+// A run's dollar figure (Leo 2026-10-21: "whats the $ supposed to be? we're all using the team gateway
 // anyways"). Claude Code reports what a turn would cost at pay-per-token API prices, even on a
 // subscription or through a router, where nobody pays it. The run card shows tokens instead; the run
 // sheet keeps the figure, labelled as API prices with a tooltip that says what it is.

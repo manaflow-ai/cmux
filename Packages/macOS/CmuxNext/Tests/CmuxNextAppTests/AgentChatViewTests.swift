@@ -41,7 +41,7 @@ struct AgentChatViewTests {
         #expect(opened.map(\.watch) == [nil])
     }
 
-    /// A profile is named freely (`claude-work`, a subrouter account): the plan's family, not the
+    /// A profile is named freely (`claude-work`, an account gateway account): the plan's family, not the
     /// profile's name, says it is a Claude Code chat, so it still opens View Only.
     @Test func viewOnlyGoesByFamilyNotProfileName() throws {
         let plan = try #require(AcpmuxChatOpenPlan(result: [

@@ -115,10 +115,10 @@ test("the start card says an unclassified plain reason in its sentence; raw text
   const plain = startFailureView(translate, {
     harness: "claude-sr2",
     name: "Claude Code (sr2 internal)",
-    error: "the subrouter has no account free for this model right now",
+    error: "the account gateway has no account free for this model right now",
   });
   expect(plain.sentence).toBe(
-    "Couldn't start Claude Code (sr2 internal): the subrouter has no account free for this model right now",
+    "Couldn't start Claude Code (sr2 internal): the account gateway has no account free for this model right now",
   );
   const raw = startFailureView(translate, {
     harness: "claude-sr2",

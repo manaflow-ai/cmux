@@ -520,7 +520,7 @@ function layeredModel(
 function catalogHarness(harness: CatalogHarness, members: AcpmuxHarness[], join: Join): PickerHarness {
   const { session } = join;
   // The shown chat's profile, else the one this person's chats last finished a turn on (claude-sr
-  // where only the subrouter is signed in), never a bare harness its chats only failed on.
+  // where only the account gateway is signed in), never a bare harness its chats only failed on.
   const chosen =
     members.find((entry) => entry.id === session?.harness) ??
     join.worked

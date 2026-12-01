@@ -1219,7 +1219,7 @@ for (const signIn of [
   undefined,
   "SR2 token (sr2 claude)",
   "SR2 account pool (sr2 claude)",
-  "Subrouter account pool (sr claude proxy)",
+  "Team gateway account pool (sr claude proxy)",
 ]) {
   test(`a chat on a launcher harness reporting ${signIn ?? "nothing"} shows the composer's default account (#66547)`, async () => {
     await openMenu([claudeCode, sr2, codex], "medium", undefined, {

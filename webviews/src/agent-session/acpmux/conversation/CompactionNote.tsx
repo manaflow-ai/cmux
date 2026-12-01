@@ -3,7 +3,7 @@
 // failed. One whose turn ended before its end was heard says only that it ended: Claude Code never
 // said it failed, and it often finished (Leo, 2026-10-21: "what the hell is this compaction fail?
 // But it literally succeeded"). One compaction is one note, however often Claude Code says it is
-// still compacting. A compaction subrouter ran to move the chat to another account says so. Drawn as a tool row, like a
+// still compacting. A compaction account gateway ran to move the chat to another account says so. Drawn as a tool row, like a
 // background task's end (BackgroundTaskNote.tsx).
 //
 // A failover note says acpmux moved the chat onto its fallback harness after a usage limit, which

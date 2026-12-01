@@ -178,7 +178,7 @@ export default componentEntry<Props>({
     },
     "account-switch": {
       props: { phase: "compacting", accountSwitch: true },
-      note: "subrouter compacting to move the chat to another account: the line keeps that string's meaning.",
+      note: "account gateway compacting to move the chat to another account: the line keeps that string's meaning.",
     },
     "out-of-turn-before": {
       props: { phase: "before", outOfTurn: "ended" },

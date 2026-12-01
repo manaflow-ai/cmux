@@ -16,7 +16,7 @@
 #   for `rights` and `audit`, so the owner's own lines are told apart from teammates'.
 # --cmux is the Rust `cmux` CLI from the same build; without it cmux-tui serves as `cmux`
 #   (the Cloud Chief VM does the same).
-# --claude-base-url gives acpmux a Claude route that signs in by URL (the team subrouter).
+# --claude-base-url gives acpmux a Claude route that signs in by URL (the team account gateway).
 #   Otherwise put the model login in PREFIX/model.env (0600, never in a unit file), for
 #   example ANTHROPIC_API_KEY=..., and declare it with `chief-box rights auth api-key`.
 # --no-system writes the files only: no user, no chown, no systemctl (tests, image builds).

@@ -23,7 +23,7 @@ struct CloudSeedRefusalTests {
     }
 
     @Test func onlyASeedRefusalIsOneAndItKeepsCmuxTuisReason() throws {
-        let why = "The machine can't clone this folder: submodule subrouter has uncommitted changes; copying the folder instead would send 36,796 files (12.8 GB)"
+        let why = "The machine can't clone this folder: submodule router has uncommitted changes; copying the folder instead would send 36,796 files (12.8 GB)"
         let refused = try #require(CloudSeedRefusal(CloudMoveCLI.Answer(ok: false, errorCode: "seed_refused", error: why), machine: "cloud-chats-2"))
         #expect(refused.message == why)
         #expect(CloudSeedRefusal(CloudMoveCLI.Answer(ok: false, errorCode: "disk_full", error: "full"), machine: "m") == nil)

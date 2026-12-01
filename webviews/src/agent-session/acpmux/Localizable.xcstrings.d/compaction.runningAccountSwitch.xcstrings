@@ -2,7 +2,7 @@
   "sourceLanguage" : "en",
   "strings" : {
     "compaction.runningAccountSwitch" : {
-      "comment" : "Agent pane: transcript note while subrouter compacts the conversation before moving it to another subscription account",
+      "comment" : "Agent pane: transcript note while account gateway compacts the conversation before moving it to another subscription account",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {

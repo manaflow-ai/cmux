@@ -13,6 +13,7 @@ import { type HarnessUpdates, HarnessUpdatesContext } from "./harnessUpdateList"
 import { SOL_SEARCH_CATALOG, SOL_SEARCH_QUERY } from "../../gallery/fixtures/modelSearch";
 import { MODEL_PICKER } from "./composerSelectors";
 import { CloudServedContext, type CloudServed } from "./cloudServed";
+import { GATEWAY_ROUTE_KIND } from "./gatewayWire";
 
 /// The chat's agent CLI update on offer (hq#2569 #12), which the pane hands the chip by context, and
 /// the outdated agent CLIs the menus' footer lists (harnessUpdateList.ts), which the pane hands the
@@ -212,12 +213,12 @@ const familyRecommendationsCodex: ModelPickerProps = {
 
 /// A machine with many agents installed (Lawrence 2026-10-13: the picker grew to the window's
 /// height): each is its own harness profile, several of one brand (Claude Code, Claude Agent,
-/// the subrouter and CodeRouter Claude routes).
+/// the account gateway and CodeRouter Claude routes).
 const manyHarnesses: ModelPickerProps["catalog"] = [
   ...catalog.filter((entry) => entry.pickable !== false),
   ...[
     ["claude-acp", "Claude Agent"],
-    ["claude-sr", "Claude (subrouter)"],
+    ["claude-sr", "Claude (account gateway)"],
     ["claude-cr", "Claude (CodeRouter)"],
     ["cmux-codex", "cmux Codex"],
     ["gemini", "Gemini CLI"],
@@ -313,7 +314,7 @@ const accounts: ChatAccounts = {
     accounts: [
       { id: "max", name: "Claude Max", kind: "direct-subscription" },
       { id: "api", name: "Anthropic API key", kind: "direct-api-key" },
-      { id: "subrouter", name: "subrouter", kind: "subrouter" },
+      { id: "gateway", name: "Team gateway", kind: GATEWAY_ROUTE_KIND },
     ],
     active: "max",
     scope: "chat",

@@ -1403,14 +1403,14 @@ pub const CAPACITY_DEFAULT_WAIT: Duration = Duration::from_secs(60);
 pub const CAPACITY_MAX_WAIT: Duration = Duration::from_secs(2 * 60 * 60);
 
 /// How long to wait before a turn that the model route refused for want of
-/// capacity runs again: the subrouter's "no non-exhausted ... accounts"
+/// capacity runs again: the account gateway's "no non-exhausted ... accounts"
 /// (503) and the API's overload (529), at their "retry after Ns", else
 /// [`CAPACITY_DEFAULT_WAIT`]. None for any other error.
 pub fn capacity_retry_after(error: &str) -> Option<Duration> {
     // What the error says is read once for acpmux, the compactor and this turn
     // (cmux_upstream_error; ask-616b73f6bc): "HTTP 529 ...; retry-after: 30" waits here as
     // it does there. An overload without a retry-after stays the turn's error (the shared
-    // corpus, cmux-chief-corpus/1, pins "(turn failed: ...)" for it); the subrouter's
+    // corpus, cmux-chief-corpus/1, pins "(turn failed: ...)" for it); the account gateway's
     // exhausted pool waits even unnamed.
     let wait = cmux_upstream_error::retry_after(error);
     let exhausted = error.to_ascii_lowercase().contains("no non-exhausted");

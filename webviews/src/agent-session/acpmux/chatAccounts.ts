@@ -2,7 +2,7 @@ import { createContext, useContext } from "react";
 import type { AccountSignInTransport } from "../../pages/shared/signIn/useAccountSignIn";
 
 /// One account a chat can run on: an acpmux route (`_acpmux/route/list`, routes.rs) that serves
-/// the chat's harness family, such as a direct subscription, an API key, or a subrouter.
+/// the chat's harness family, such as a direct subscription, an API key, or an account gateway.
 export type ChatAccount = { id: string; name: string; kind?: string };
 
 /// A new local account, sent only through the native host.

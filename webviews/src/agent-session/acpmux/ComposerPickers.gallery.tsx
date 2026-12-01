@@ -11,6 +11,7 @@ import { rememberFullAccess, rememberStartMode } from "./startMode";
 import { OnNewTab } from "./newTabComposer";
 import { newTabStart } from "./newtab/chipDefaults";
 import { MODEL_PICKER_STYLE_KEY, setChatDisplay } from "./chatDisplay";
+import { GATEWAY_ROUTE_KIND } from "./gatewayWire";
 
 /// The chat's accounts: its CLI login alone, as Leo's chat had (the Account row names it).
 const galleryAccounts: ChatAccounts = {
@@ -49,9 +50,14 @@ const directAccounts: ChatAccounts = {
         { id: "personal", name: "Personal", kind: "direct-subscription", serves: true },
         { id: "work", name: "Work API", kind: "direct-api-key", serves: true },
         { id: "codex", name: "Codex account", kind: "direct-subscription", serves: false },
-        ...["subrouter", "cliproxyapi", "custom-anthropic", "custom-openai", "local-coderouter", "cmux-router"].map(
-          (kind) => ({ id: kind, name: kind, kind, serves: true }),
-        ),
+        ...[
+          GATEWAY_ROUTE_KIND,
+          "cliproxyapi",
+          "custom-anthropic",
+          "custom-openai",
+          "local-coderouter",
+          "cmux-router",
+        ].map((kind) => ({ id: kind, name: kind, kind, serves: true })),
       ],
       active: { routeId: "personal", scope: "chat" },
       family: "claude",

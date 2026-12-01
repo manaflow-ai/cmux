@@ -1,5 +1,5 @@
 //! A live check of the native engine against the real Messages API (the
-//! team subrouter unless OPTCHAT_ANTHROPIC_BASE_URL says otherwise). Ignored
+//! team account gateway unless OPTCHAT_ANTHROPIC_BASE_URL says otherwise). Ignored
 //! by default: it spends real tokens. Run on the build host with
 //! `cargo test --release --test live -- --ignored --nocapture`.
 //!
@@ -51,7 +51,7 @@ fn start(chat: &optchat_host::OptChat, n: u64, text: &str) -> TurnStart {
 }
 
 #[test]
-#[ignore = "spends real tokens; run with --ignored on a host that reaches the subrouter"]
+#[ignore = "spends real tokens; run with --ignored on a host that reaches the account gateway"]
 fn two_native_turns_against_the_real_api() {
     let dir = tempfile::tempdir().unwrap();
     let chat = open_chat(&dir.path().join("chat"));

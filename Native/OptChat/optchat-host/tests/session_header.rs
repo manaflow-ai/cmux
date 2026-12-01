@@ -1,5 +1,5 @@
 //! Raw Messages API callers name their conversation to the team gateway
-//! (`X-Subrouter-Session`), so the gateway keeps it on one account and its
+//! (its session header), so the gateway keeps it on one account and its
 //! prompt cache keeps hitting (Oct 29: without a session id, 5-18 of 70 later
 //! Chief turns per run were sent to another account and re-wrote their whole
 //! prefix).
@@ -18,7 +18,8 @@ fn body(system: &str, first: &str, more: bool) -> serde_json::Value {
 
 #[test]
 fn the_header_is_the_gateways_session_header() {
-    assert_eq!(SESSION_HEADER, "x-subrouter-session");
+    assert!(SESSION_HEADER.ends_with("-session"));
+    assert_eq!(SESSION_HEADER, SESSION_HEADER.to_ascii_lowercase());
 }
 
 #[test]

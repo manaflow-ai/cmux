@@ -1,6 +1,6 @@
 //! The compactor's model through acpmux (as mux/host/src/compactor.ts does):
-//! the team subrouter serves Claude Code clients and answers raw Messages
-//! API calls with 429, so on the subrouter each node is built by the normal
+//! the team account gateway serves Claude Code clients and answers raw Messages
+//! API calls with 429, so on the account gateway each node is built by the normal
 //! harness (claude-sr) in its own acpmux session, never by a request that
 //! pretends to be Claude Code.
 //!
@@ -158,7 +158,7 @@ pub struct CompactorSpec {
 /// compactors (one `Slots` gate): fewer than the core's `JOBS` (64), which
 /// the other calls wait behind. Each session is a Claude Code process
 /// (about 200-400 MB), and every node of one Chief goes to one sticky
-/// subrouter account, whose subscription limits concurrent requests; 16
+/// account gateway account, whose subscription limits concurrent requests; 16
 /// keeps both bounded while a burst still runs 2x the old width.
 pub const COMPACTOR_SESSIONS: usize = 16;
 
@@ -2265,13 +2265,13 @@ pub fn compactor_presets(paths: &Paths, home: &Path, harness: &str, family: Fami
     // denied, no hooks, no auto-memory, no bundled skills), the env below
     // and the preset's flags keep the session isolated; `end` deletes its
     // transcript there.
-    // One sticky subrouter account for every node of this Chief, so nodes
+    // One sticky gateway account for every node of this Chief, so nodes
     // read each other's cached context (claude-sr; harmless elsewhere).
     env.insert(
-        SUBROUTER_SESSION_KEY_ENV.to_owned(),
+        GATEWAY_SESSION_KEY_ENV.to_owned(),
         codex_cache_key(home, "compact"),
     );
-    env.insert(SUBROUTER_SESSION_HEADER_ENV.to_owned(), "1".to_owned());
+    env.insert(GATEWAY_SESSION_HEADER_ENV.to_owned(), "1".to_owned());
     for key in [
         "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
         "CLAUDE_CODE_DISABLE_CLAUDE_MDS",
@@ -2386,17 +2386,10 @@ pub fn compactor_spec(
 
 pub use crate::codex_home::*;
 
-/// `sr claude proxy` sends this as `X-Subrouter-Session` (subrouter PR 511):
-/// the subrouter keeps every process with one key on one sticky account, so
-/// fresh per-turn Claude Code processes of one Chief share its prompt cache.
-/// Earlier `sr` builds ignore it.
-pub const SUBROUTER_SESSION_KEY_ENV: &str = "SUBROUTER_SESSION_KEY";
-
-/// `1`: acpmux sends [`SUBROUTER_SESSION_KEY_ENV`] as the
-/// `X-Subrouter-Session` header itself (acpmux `subrouter_session.rs`), so
-/// routes whose launcher ignores the key (`sr2 claude`) stay sticky too.
-/// Turns and compactor nodes opt in; subagents (one long session each) do not.
-pub const SUBROUTER_SESSION_HEADER_ENV: &str = "SUBROUTER_SESSION_HEADER";
+/// The account gateway's session key and its opt-in (optchat-host `gateway_wire`).
+pub use optchat_host::gateway_wire::{
+    SESSION_HEADER_ENV as GATEWAY_SESSION_HEADER_ENV, SESSION_KEY_ENV as GATEWAY_SESSION_KEY_ENV,
+};
 
 /// Which model builds the compactor's nodes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2417,7 +2410,7 @@ impl CompactRoute {
 }
 
 /// `OPTCHAT_COMPACTOR` when set (`acpmux` or `api`); else acpmux on the
-/// team subrouter or without a real key, the Messages API on a configured
+/// team account gateway or without a real key, the Messages API on a configured
 /// endpoint with a key.
 pub fn compact_route(choice: Option<&str>, config: &Config) -> Result<CompactRoute, String> {
     match choice {
