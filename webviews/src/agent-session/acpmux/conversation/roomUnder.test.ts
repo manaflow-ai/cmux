@@ -284,6 +284,20 @@ describe("tailHoldFor (issue 66758)", () => {
     });
     expect(tailHoldFor({ ...running, sessionSwitched: true }, { ...base, hold: 90 }, 272).next).toBeUndefined();
   });
+  test("the gap under the rows switching as the stack first measures is no give-back (gallery-health-reds)", () => {
+    // The dock mounts mid-turn: the gap under the rows goes from the composer gap (16) to the rest band (40)
+    // while the rows stay 400 px. The tail with its gap drew 24 px "shorter" in reverse and held it, and the
+    // held room's give-back glided the rows 24 px a beat later (ticking-bottom-still#ticking).
+    const turn = { running: true, prompt: "u1" };
+    const first = roomUnder(pass({ ...turn, promptRows: () => 400, promptTail: () => 440 }));
+    const switched = roomUnder(
+      pass({ ...turn, tailBase: first.next.tail, promptRows: () => 400, promptTail: () => 416 }),
+    );
+    expect(switched.tailHold).toBe(0);
+    // Without the rows alone, the tail with its gap reads the switch as rows giving back.
+    const old = roomUnder(pass({ ...turn, tailBase: { prompt: "u1", tail: 440, hold: 0 }, promptTail: () => 416 }));
+    expect(old.tailHold).toBe(24);
+  });
   test("the room held stays after the turn ends until growth fills it", () => {
     const ended = tailHoldFor({ ...running, running: false }, { prompt: "p", tail: 272, hold: 128 }, 272);
     expect(ended.hold).toBe(128);

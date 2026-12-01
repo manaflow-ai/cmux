@@ -4218,8 +4218,9 @@ function TranscriptView({
   // Last pass's rows (its layout effect writes them), read once.
   const placedRows = previousRows.current;
   const keptAt = following && !sessionSwitched ? newestPromptIndex(rows) : -1;
-  const promptTail = () =>
-    measured.layout.totalHeight - (keptAt >= 0 ? layoutGeometry(measured.layout).topAt(keptAt) : 0) + tailGap;
+  const promptRows = () =>
+    measured.layout.totalHeight - (keptAt >= 0 ? layoutGeometry(measured.layout).topAt(keptAt) : 0);
+  const promptTail = () => promptRows() + tailGap;
   const under = roomUnder({
     following,
     sessionSwitched,
@@ -4244,6 +4245,7 @@ function TranscriptView({
     prompt: keptAt >= 0 ? rows[keptAt]!.id : undefined,
     // From the prompt's top, so older history landing above it takes none of the room.
     promptTail,
+    promptRows,
     // Opt-in (Leo, cmux#56827: "sent message scrolls to top"): a prompt this view sent sits at the
     // view's top, THREAD_TOP under it, with room under it for the reply. A chat opened on an old prompt
     // keeps its end: only prompts sent here (`sentPromptIds`) go to the top.

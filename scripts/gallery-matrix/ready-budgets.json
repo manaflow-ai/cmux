@@ -56,6 +56,7 @@
     "agent-pane.streaming-text#jump-during-stream": 17400,
     "agent-pane.thread-minimap-foot#tall-draft": 4400,
     "agent-pane.ticking-bottom-still#ticking": 4500,
+    "agent-pane.ticking-bottom-still#ticking-resent": 4500,
     "agent-pane.tool-group-size#n10000": 3600,
     "agent-pane.tool-toggle-motion#jump": 4400,
     "agent-pane.tool-toggle-motion#quick": 4400,
