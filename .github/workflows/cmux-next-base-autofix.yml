@@ -105,6 +105,7 @@ on:
       - web/scripts/export-next-docs.ts
       # The app-host generated files (base-autofix.sh --app-host).
       - cmux-tui/spec/resource-operations-v2.json
+      - backend/catalog/cloud-operations.json
       - first-party-apps/**
       - ios/cmux/**
       - scripts/lint-ios-package-conventions.sh
