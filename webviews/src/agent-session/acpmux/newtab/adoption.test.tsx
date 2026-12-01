@@ -8,6 +8,7 @@ import {
   injectedNewTabContext,
   NEW_TAB_ADOPT_EVENT,
   NEW_TAB_PLACES_EVENT,
+  useEarlyNewTabContext,
   useLostSharedPart,
   useNewTabAdoption,
   useNewTabPlaces,
@@ -72,6 +73,36 @@ function mount() {
 }
 
 const places = (detail: unknown) => new dom!.window.CustomEvent(NEW_TAB_PLACES_EVENT, { detail });
+
+test.each([
+  ["refused", () => Promise.reject(new Error("context unavailable"))],
+  ["answered with no New Tab", () => Promise.resolve({})],
+] as const)("an early context read that is %s gives the page no context (the chat view is opt-in)", async (_, read) => {
+  let context: NewTabHost | undefined;
+  function Probe() {
+    useEarlyNewTabContext(read, (host) => {
+      context = host;
+    });
+    return null;
+  }
+  await act(async () => root!.render(<Probe />));
+  expect(context).toBeUndefined();
+});
+
+test("an answered New Tab context is taken", async () => {
+  let context: NewTabHost | undefined;
+  function Probe() {
+    useEarlyNewTabContext(
+      () => Promise.resolve({ newTab: true }),
+      (host) => {
+        context = host;
+      },
+    );
+    return null;
+  }
+  await act(async () => root!.render(<Probe />));
+  expect(context).toBeDefined();
+});
 
 test("a cold page whose actions event came before its listener lists them from the handshake", () => {
   (dom!.window as { __cmuxNewTabContext?: unknown }).__cmuxNewTabContext = { omnibar: { ...EMPTY_OMNIBAR } };

@@ -208,6 +208,8 @@ struct CloudChatsConnectMac: View {
     var body: some View {
         ContentUnavailableView {
             Label("Connect your Mac", systemImage: "desktopcomputer")
+        } description: {
+            Text("Cloud chats open through a Mac signed in to this account.")
         } actions: {
             PrimaryCapsule("Connect a Mac", size: .inline, action: connect)
                 .accessibilityIdentifier("cloudChats.connectMac")
@@ -381,12 +383,6 @@ private struct CloudMachineChatsScreen: View {
         Group {
             if relay?.isRetired == true {
                 ContentUnavailableView("Chat unavailable", systemImage: "bubble.left")
-<<<<<<< HEAD
-            } else if let relay, relay.hub.isReady {
-                // Until the whole list is read (it comes in pages, CMUX-563) an older chat may still be on its way.
-                if let preferredSession, !openedPreferred, relay.hub.listWhole, relay.hub.sessions[preferredSession] == nil {
-                    ContentUnavailableView("Chat unavailable", systemImage: "bubble.left")
-=======
             } else if let relay, relay.hub.isReady, let preferredSession, !openedPreferred,
                       relay.hub.listWhole, relay.hub.sessions[preferredSession] == nil {
                 ContentUnavailableView("Chat unavailable", systemImage: "bubble.left",
@@ -396,7 +392,6 @@ private struct CloudMachineChatsScreen: View {
                     // A short failure keeps the wait (`autoRetry` connects again); a full
                     // `cloudConnectBudget` with no answer says so at once.
                     CloudChatsConnectFailed(cause: cause, autoRetry: autoRetry)
->>>>>>> origin/feat-cmux-next
                 } else {
                     CloudChatsConnecting()
                 }
@@ -437,22 +432,9 @@ private struct CloudMachineChatsScreen: View {
                             }
                             .disabled(relay?.hub.isReady != true || current == nil || current?.peer != nil)
                         }
-<<<<<<< HEAD
-                        if listed.hasOlder {
-                            Section {
-                                Button("Show Older Chats") { shown += CloudChatList.pageSize }
-                                    .accessibilityIdentifier("cloudChats.more")
-                            }
-                        }
-                    }
-                    .overlay {
-                        if relay.hub.sessions.isEmpty {
-                            ContentUnavailableView("No chats", systemImage: "bubble.left")
-=======
                         if page.hasOlder {
                             Button("Show Older Chats") { shown += CloudChatList.pageSize }
                                 .accessibilityIdentifier("cloudChats.more")
->>>>>>> origin/feat-cmux-next
                         }
                     }
                 }

@@ -26,7 +26,8 @@ struct CommandPaletteSheet: View {
                 if rows.isEmpty {
                     if query.isEmpty {
                         if scope == .tabs {
-                            ContentUnavailableView("No tabs", systemImage: "square.on.square")
+                            ContentUnavailableView("No tabs", systemImage: "square.on.square",
+                                                   description: Text("This team's Macs list no tabs."))
                         }
                     } else {
                         ContentUnavailableView.search(text: query)

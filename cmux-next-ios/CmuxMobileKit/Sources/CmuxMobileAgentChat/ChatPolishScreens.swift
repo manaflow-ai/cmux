@@ -165,6 +165,8 @@ struct SessionInfoScreen: View {
                 Text(actionError).foregroundStyle(Color.cmuxMobileDanger)
             } else if case .failed(let message) = permissions {
                 Text(message)
+            } else {
+                Text("Allow for This Chat is given on the Mac. Revoke it here and the agent asks again before each change.")
             }
         }
         .tint(.primary)
@@ -247,59 +249,13 @@ struct EventInspectorScreen: View {
     var body: some View {
         Group {
             if let journal {
-<<<<<<< HEAD
-                let rows = journal.events.filter { $0.matches(filter) }
-                List {
-                    Section {
-                        ForEach(rows.reversed()) { event in
-                            NavigationLink {
-                                EventInspectorDetail(event: event)
-                            } label: {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(event.title).font(.subheadline.monospaced()).lineLimit(2)
-                                    Text("\(event.dir) · \(event.kind) · \(event.at.formatted(.dateTime.hour().minute().second()))")
-                                        .font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                            .accessibilityIdentifier("chat.inspector.row")
-                        }
-                    } header: {
-                        Text(summary(shown: rows.count, total: journal.events.count, dropped: journal.dropped))
-                            .accessibilityIdentifier("chat.inspector.count")
-                    }
-                }
-                .overlay {
-                    if journal.events.isEmpty {
-                        ContentUnavailableView("No events yet", systemImage: "list.bullet.rectangle")
-                    }
-                }
-                .toolbar {
-                    ToolbarItem(placement: .primaryAction) {
-                        Menu {
-                            Button("Copy as JSON Lines", systemImage: "doc.on.doc") {
-                                // Raw tool output: kept on this iPhone (no Universal Clipboard) and
-                                // gone from the pasteboard after ten minutes.
-                                UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: journal.jsonLines(rows)]],
-                                                              options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(600)])
-                                copied = true
-                            }
-                            .disabled(rows.isEmpty)
-                            Button("Clear", systemImage: "trash", role: .destructive) { journal.clear() }
-                                .disabled(journal.events.isEmpty)
-                        } label: {
-                            Label("More", systemImage: "ellipsis")
-                        }
-                        .accessibilityIdentifier("chat.inspector.more")
-                    }
-                }
-=======
                 // The list is its own view: a keystroke changes this body (the filter text),
                 // not the list, which redraws only when the query's rows land.
                 EventInspectorList(memo: memo, journal: journal, copied: $copied)
                     .onChange(of: filter, initial: true) { memo.setQuery(filter, journal: journal) }
->>>>>>> origin/feat-cmux-next
             } else {
-                ContentUnavailableView("No events for this chat", systemImage: "list.bullet.rectangle")
+                ContentUnavailableView("No events for this chat", systemImage: "list.bullet.rectangle",
+                                       description: Text("This chat's records don't come from a Mac."))
             }
         }
         .searchable(text: $filter, prompt: "Filter")
