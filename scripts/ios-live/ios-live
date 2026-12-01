@@ -480,7 +480,8 @@ pair_main() {
     setup)  # setup HOST/N: sign the host in (when it is not), build the pair at the tip and start it
       pair_at "${1:?pair setup HOST/N}"
       host_sh signin-status >/dev/null 2>&1 || signin_host "$host"
-      pair_at "$1"; host_sh pair-up ios-live-pair-keeper ;;
+      # Detached on the host (a cold build of both apps runs past reach's command bound); `pair list` says when it is up.
+      pair_at "$1"; host_sh pair-start ;;
     *) die "ios-live pair [shot|take|beat|release|list|swap|up|tap|type|tree|video|grid|reserve|setup]" ;;
   esac
 }

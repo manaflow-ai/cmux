@@ -1166,10 +1166,13 @@ sys.exit(3)' "$root/reserved.json" "$owner" "$base_root/leases.jsonl" "pair/$pai
     [[ "${1:-}" =~ ^[a-z0-9][a-z0-9._-]{0,31}$ ]] || die "pair-reserve NAME [IDLE_H]"
     printf '{"for": "%s", "idle_h": %s, "since": %s}\n' "$1" "${2:-4}" "$(date +%s)" >"$root/reserved.json"
     echo "pair $pair: reserved for $1 (others after ${2:-4} h idle)" ;;
-  pair-reset)  # pair-reset: with no holder, the pair back at the tip with no patch (detached: pair-up ios-live-pair-keeper)
-    [[ -n "$pair" ]] || die "pair-reset needs IOS_LIVE_PAIR"
-    [[ "$(state_get patch)" == "" || "$(state_get patch)" == none ]] && [[ "$(state_get base)" == "$(git -C "$src" rev-parse -q --verify "origin/$branch" 2>/dev/null)" ]] \
+  pair-reset|pair-start)  # pair-reset: with no holder, the pair back at the tip with no patch; pair-start: build and
+    # start it at the tip whatever it runs now (`ios-live pair setup`). Both detached (pair-up ios-live-pair-keeper): a
+    # cold pair-up (both apps, the cmux-tui client) runs past reach's 1800 s command bound (2026-12-01, three hosts).
+    [[ -n "$pair" ]] || die "$cmd needs IOS_LIVE_PAIR"
+    [[ "$cmd" == pair-reset ]] && [[ "$(state_get patch)" == "" || "$(state_get patch)" == none ]] && [[ "$(state_get base)" == "$(git -C "$src" rev-parse -q --verify "origin/$branch" 2>/dev/null)" ]] \
       && { echo "pair $pair: already at the tip"; exit 0; }
+    mkdir -p "$root/logs"
     python3 -I -c 'import os, sys
 if os.fork(): sys.exit(0)
 os.setsid()
@@ -1177,7 +1180,7 @@ if os.fork(): sys.exit(0)
 fd = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
 os.dup2(os.open(os.devnull, os.O_RDONLY), 0); os.dup2(fd, 1); os.dup2(fd, 2)
 os.execvp("bash", ["bash"] + sys.argv[2:])' "$root/logs/reset.log" "$self" pair-up ios-live-pair-keeper
-    echo "pair $pair: going back to the tip (log $root/logs/reset.log)" ;;
+    echo "pair $pair: building and starting at the tip, detached (log $root/logs/reset.log; \`ios-live pair list\` says up)" ;;
   video)  # video SECONDS OUT.mp4: the device's screen for SECONDS (1-120), H.264 (read-only)
     secs="${1:-10}"; [[ "$secs" =~ ^[0-9]+$ ]] && (( secs >= 1 && secs <= 120 )) || die "video SECONDS (1-120)"
     out="$HOME/${2:?video SECONDS OUT}"; ensure_device
