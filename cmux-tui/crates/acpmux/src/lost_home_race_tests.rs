@@ -82,8 +82,11 @@ pub(crate) fn tree(dir: &Path) -> Vec<String> {
 /// A copy of the tree at `from` made at `to`: a seed for a new home restored from the old one,
 /// so a writer that reads the new home by path and writes the held one finds the same state in
 /// both, and a write by path would change the new home.
+/// Private modes on the copy (0700 dirs, 0600 files), whatever the checkout's umask left on
+/// the fixtures: the store refuses a group-writable state file, so a 0002 checkout read nothing.
 pub(crate) fn copy_tree(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
+    set_mode(to, 0o700);
     for entry in std::fs::read_dir(from).unwrap() {
         let entry = entry.unwrap();
         let (path, target) = (entry.path(), to.join(entry.file_name()));
@@ -91,9 +94,20 @@ pub(crate) fn copy_tree(from: &Path, to: &Path) {
             copy_tree(&path, &target);
         } else {
             std::fs::copy(&path, &target).unwrap();
+            set_mode(&target, 0o600);
         }
     }
 }
+
+#[cfg(unix)]
+fn set_mode(path: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+}
+
+/// Windows has no unix modes; the store's group-writable check is unix only too.
+#[cfg(not(unix))]
+fn set_mode(_path: &Path, _mode: u32) {}
 
 /// The held check: whether it passed, and whether the test let it go on; and the writer's
 /// signal that it reached the hold, or the test's that it may go on.
@@ -170,6 +184,7 @@ pub(crate) fn forced(
 pub(crate) fn nothing(_: &Path) {}
 
 #[cfg(unix)]
+#[cfg(acpmux_tests_rest)]
 #[test]
 fn write_atomic_held_past_its_check() {
     isolated(
@@ -186,6 +201,7 @@ fn write_atomic_held_past_its_check() {
 }
 
 #[cfg(unix)]
+#[cfg(acpmux_tests_rest)]
 #[test]
 fn a_private_state_dir_held_past_its_check() {
     isolated(
@@ -202,6 +218,7 @@ fn a_private_state_dir_held_past_its_check() {
 }
 
 #[cfg(unix)]
+#[cfg(acpmux_tests_rest)]
 #[test]
 fn a_private_state_append_held_past_its_check() {
     isolated(
@@ -221,6 +238,7 @@ fn a_private_state_append_held_past_its_check() {
 
 /// An event segment the store opens to append, its folder there in both homes.
 #[cfg(unix)]
+#[cfg(acpmux_tests_rest)]
 #[test]
 fn a_store_segment_append_held_past_its_check() {
     isolated(
@@ -242,6 +260,7 @@ fn a_store_segment_append_held_past_its_check() {
 
 /// The chat index saves its cache (`chat-index/v1.json`) as it starts.
 #[cfg(unix)]
+#[cfg(acpmux_tests_rest)]
 #[test]
 fn the_chat_index_cache_held_past_its_check() {
     isolated(
@@ -268,6 +287,7 @@ fn the_chat_index_cache_held_past_its_check() {
 
 /// The ACP registry's saved copy (`acp-registry/registry.json`).
 #[cfg(unix)]
+#[cfg(acpmux_tests_rest)]
 #[test]
 fn the_registry_copy_held_past_its_check() {
     isolated(
@@ -286,6 +306,7 @@ fn the_registry_copy_held_past_its_check() {
 
 /// A removed route's backup goes to `<home>/route-backups`, moved there from the routes folder.
 #[cfg(unix)]
+#[cfg(acpmux_tests_rest)]
 #[test]
 fn a_route_backup_held_past_its_check() {
     isolated(
@@ -310,6 +331,7 @@ fn a_route_backup_held_past_its_check() {
 
 /// The web listener's record (`listener.json`).
 #[cfg(unix)]
+#[cfg(acpmux_tests_rest)]
 #[test]
 fn the_listener_record_held_past_its_check() {
     isolated(
@@ -333,6 +355,7 @@ fn the_listener_record_held_past_its_check() {
 
 /// The folder for agents no person asked for (`<home>/unattended`).
 #[cfg(unix)]
+#[cfg(acpmux_tests_rest)]
 #[test]
 fn the_unattended_folder_held_past_its_check() {
     isolated(
@@ -351,6 +374,7 @@ fn the_unattended_folder_held_past_its_check() {
 
 /// A workspace's display number (`agent-displays/`).
 #[cfg(unix)]
+#[cfg(acpmux_tests_rest)]
 #[test]
 fn an_agent_display_held_past_its_check() {
     isolated(
@@ -368,6 +392,7 @@ fn an_agent_display_held_past_its_check() {
 
 /// A file an agent's tools read (`agent_tools::write_private`).
 #[cfg(unix)]
+#[cfg(acpmux_tests_rest)]
 #[test]
 fn an_agent_tools_file_held_past_its_check() {
     isolated(
@@ -385,6 +410,7 @@ fn an_agent_tools_file_held_past_its_check() {
 
 /// A preset's system prompt file (`presets/<name>/`).
 #[cfg(unix)]
+#[cfg(acpmux_tests_rest)]
 #[test]
 fn a_preset_prompt_held_past_its_check() {
     isolated(
@@ -403,6 +429,7 @@ fn a_preset_prompt_held_past_its_check() {
 
 /// A removal: a preset's folder is removed from the held home, never from the new one.
 #[cfg(unix)]
+#[cfg(acpmux_tests_rest)]
 #[test]
 fn a_preset_removal_held_past_its_check() {
     isolated(
@@ -430,6 +457,7 @@ fn a_preset_removal_held_past_its_check() {
 
 /// The models an ACP agent named (`acp-models/`).
 #[cfg(unix)]
+#[cfg(acpmux_tests_rest)]
 #[test]
 fn an_acp_models_list_held_past_its_check() {
     isolated(
@@ -450,6 +478,7 @@ fn an_acp_models_list_held_past_its_check() {
 /// file and hard-linked into place. A replaced home never gets this host's token (#41372 review
 /// F1): a sender holding the new home's file would be verified by it.
 #[cfg(unix)]
+#[cfg(acpmux_tests_rest)]
 #[test]
 fn the_sender_token_held_past_its_check() {
     isolated(
@@ -470,6 +499,7 @@ fn the_sender_token_held_past_its_check() {
 /// and refuses a file that is not a folder, keeping it, as `std::fs::remove_dir_all` does
 /// (#41372 review F4).
 #[cfg(unix)]
+#[cfg(acpmux_tests_rest)]
 #[test]
 fn removing_a_tree_refuses_a_file_and_removes_only_a_link() {
     isolated(
@@ -501,6 +531,7 @@ fn removing_a_tree_refuses_a_file_and_removes_only_a_link() {
 /// stayed, the bind failed, and the app never reached the daemon's device (one Mac, two device
 /// rows). Leo: "i cant connect from air blue to cosmic gray even after turning on tons of shit".
 #[cfg(unix)]
+#[cfg(acpmux_tests_rest)]
 #[test]
 fn a_left_socket_is_read_and_removed() {
     isolated(
@@ -529,6 +560,7 @@ fn a_left_socket_is_read_and_removed() {
 /// Windows (and any platform): a writer under the held home checks the home's identity again
 /// right before each step (`home_fs`; on Windows the file id, its volume serial and file index).
 /// The same home passes; a replaced one is refused and gets nothing.
+#[cfg(acpmux_tests_rest)]
 #[test]
 fn a_replaced_home_is_refused_by_its_file_id_and_the_same_home_passes() {
     isolated(
@@ -555,6 +587,7 @@ fn a_replaced_home_is_refused_by_its_file_id_and_the_same_home_passes() {
 /// before it is the lost home's error. The race is forced at the end of the first check
 /// (`config::seams::on_checked`) on the same `held_read` the Windows arms use, so it runs on
 /// every platform.
+#[cfg(acpmux_tests_rest)]
 #[test]
 fn a_held_read_that_fails_in_a_replaced_home_is_the_lost_home_not_not_found() {
     isolated(
@@ -606,6 +639,7 @@ fn mode_of(path: &Path) -> u32 {
 /// home and outside it (`native::restore_in` copies outside it). The umask is process-wide, so
 /// this runs in a process of its own ([`isolated`]).
 #[cfg(unix)]
+#[cfg(acpmux_tests_rest)]
 #[test]
 fn a_copy_or_write_never_shows_its_bytes_to_others() {
     isolated(
@@ -660,6 +694,7 @@ fn a_copy_or_write_never_shows_its_bytes_to_others() {
 /// file, its length and times, a symlink itself never followed); a name in neither home is
 /// `Ok(false)`.
 #[cfg(unix)]
+#[cfg(acpmux_tests_rest)]
 #[test]
 fn a_metadata_read_reads_the_held_home_not_its_replacement() {
     isolated(

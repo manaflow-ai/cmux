@@ -127,11 +127,30 @@ another pauses it), so they add up to the run:
   backup    the copies of what the app had, kept for `rollback`
   find      the daemons running from the app (ps, lsof, `server status`)
   swap      the files renamed into place; the web overlay installed
-  reload    the daemon handoff until a new owner answers; the acpmux daemons restarted. The app's
-            own reload of its pages (on the overlay's manifest.json) is not seen from here.
+  handoff   the daemon handoff until a new owner answers (terminals kept). The app's own reload of
+            its pages (on the overlay's manifest.json) is not seen from here.
+  sessions  --restart-sessions: every other session's daemon handed to the new build (`server restart`)
+  acpmux    `acpmux daemon restart` in each home until a new daemon answers (sessions resume)
   quit      ffi: `cmux app quit --keep-sessions` until the app's pid is gone
   launch    ffi: `open APP` until a new pid answers on the app's control socket, then the stay-up check
   rollback  putting back what was there after a failed check
+
+A receipt of an apply that went in also carries `layers`, the swap time of each layer it moved, the
+part of the run the person waits on (RFD 0174, "time every layer"):
+
+  daemon    {ms, state_kept}: the app's daemon's handoff phase (terminals and the app pid kept); other
+            sessions' daemons (--restart-sessions) are their own phase, not in it
+  acpmux    {ms, state_kept, homes}: the acpmux phase; state_kept when every home answered from a new
+            daemon (its sessions resume)
+  ffi       {ms, state_kept: false, kept: "sessions"}: quit plus launch (the window layout and the app
+            process are lost, sessions kept); absent when the app was not running
+
+`layers [--history FILE]...` reads history.jsonl (this host's, else each FILE: receipts gathered from
+other hosts) and prints, per platform and layer, the count, p50 and p95 in ms and the NOW row names
+(`hot_swap_mac_daemon_handoff_p95_ms`, `hot_swap_mac_acpmux_restart_p95_ms`,
+`hot_swap_mac_ffi_warm_swap_p95_ms`). A receipt from before `layers` gives what its phases still say:
+`reload` was the daemon handoff when no acpmux or other session's daemon restarted in it; `quit` and `launch` are the ffi
+part's.
 
 `apply --dry-run` plans, fetches and verifies every part and stops before `backup`: nothing in the
 app changes, and the receipt (action `dry-run`) goes only to history.jsonl, never to last.json
@@ -161,6 +180,7 @@ import contextlib
 import hashlib
 import importlib.util
 import json
+import math
 import os
 import platform
 import plistlib
@@ -187,7 +207,7 @@ COMMIT_BASE = os.environ.get("CMUX_HOT_APPLY_COMMIT_BASE") or TUI_BASE.rsplit("/
 # The executables the app bundles beside bin/cmux from the same build (bundle-cmux-tui.sh
 # place_companion): (the published artifact, the file in bin/). The daemon runs each sibling of
 # its own executable, so they go in with bin/cmux, or go away when the build has none, as there.
-COMPANIONS = (("app-host", "cmux-app-host"), ("cloud-server", "cmux-cloud"), ("browser-host", "cmux-browser-host"),
+COMPANIONS = (("app-host", "cmux-app-host"), ("cloud-server", "cmux-cloud-plugin"), ("browser-host", "cmux-browser-host"),
               ("host", "cmux-tui-host"), ("holder", "cmux-holder"),
               ("agent-screen-detection", "cmux-agent-screen-detection"))
 WEB_BASE = os.environ.get("CMUX_WEB_BUNDLES_BASE") or "https://files.cmux.com/cmux-next-web"
@@ -293,14 +313,16 @@ def git(repo: Path, *args: str, check: bool = True) -> str:
 
 
 def have_commit(repo: Path, sha: str) -> bool:
-    """SHA is in REPO, fetched from origin when it is not yet."""
+    """SHA is in REPO, fetched when it is not yet: from origin, else the public repository (fetch_remotes), one commit
+    deep in a shallow checkout. A fleet step's source is shallow with no origin, so an origin-only fetch never found
+    a commit there (ui-proof-look.sh, 2026-11-29); a fetch without a depth into it pulls the whole history behind SHA."""
     def present() -> bool:
         return subprocess.run(["git", "-C", str(repo), "cat-file", "-e", f"{sha}^{{commit}}"],
                               capture_output=True).returncode == 0
     if present():
         return True
-    git_fetch(repo, "origin", sha)
-    return present()
+    depth = ["--depth=1"] if git(repo, "rev-parse", "--is-shallow-repository", check=False) == "true" else []
+    return any(git_fetch(repo, "--no-tags", *depth, remote, sha) and present() for remote in fetch_remotes(repo))
 
 
 def is_ancestor(repo: Path, older: str, newer: str) -> bool:
@@ -462,9 +484,12 @@ BUNDLE_COMMIT_FILES = ("cmux-tui.version", "acpmux.version")
 
 def git_fetch(repo: Path, *args: str) -> bool:
     """`git fetch -q ARGS` in REPO, bounded by FETCH_SECONDS: False when it failed or hung. Not `fetch`: that name is
-    the HTTP read fetch_kept uses, and a second def of it replaced the first (tests/test_hot_apply_fetch_names.py)."""
+    the HTTP read fetch_kept uses, and a second def of it replaced the first (tests/test_hot_apply_fetch_names.py).
+    Auto-gc off: a fetch's detached `gc --auto` rewrites a shallow checkout's .git/shallow while the caller's next
+    fetch reads it, which then dies "shallow file has changed since we read it" (scripts/measure/fetch-commit.sh)."""
     try:
-        return subprocess.run(["git", "-C", str(repo), "fetch", "-q", *args], capture_output=True,
+        return subprocess.run(["git", "-C", str(repo), "-c", "gc.auto=0", "-c", "maintenance.auto=false",
+                               "fetch", "-q", *args], capture_output=True,
                               timeout=FETCH_SECONDS).returncode == 0
     except subprocess.TimeoutExpired:
         return False
@@ -482,6 +507,17 @@ def bundle_commit(app: Path, short: str) -> str | None:
             if key.strip() == "commit" and SHA.fullmatch(value.strip()) and value.strip().startswith(short):
                 return value.strip()
     return None
+
+
+PUBLIC_REPO_URL = "https://github.com/manaflow-ai/cmux.git"
+
+
+def fetch_remotes(repo: Path) -> list[str]:
+    """Where a bounded fetch of feat-cmux-next is tried, in order: REPO's origin when it has one, then the public
+    repository (CMUX_PUBLIC_REPO_URL overrides it), each once."""
+    remotes = ["origin"] if git(repo, "remote", "get-url", "origin", check=False) else []
+    public = os.environ.get("CMUX_PUBLIC_REPO_URL") or PUBLIC_REPO_URL
+    return remotes + ([public] if public not in remotes else [])
 
 
 def resolve_app_commit(app: Path, repo: Path = ROOT, may_fetch: bool = True) -> dict:
@@ -508,11 +544,16 @@ def resolve_app_commit(app: Path, repo: Path = ROOT, may_fetch: bool = True) -> 
         return {"commit": recorded, "resolved": True, "via": "bundle"}
     # A short sha cannot be fetched by itself: the branch the nightly was cut from can. A nightly is at most a
     # day of merges behind it (LIVE_FROM_MAX), so a shallow checkout deepens by that much, not --unshallow.
+    # A fleet step's source has no origin remote at all (step cf62c1fe, 2026-11-29: "'origin' does not appear to
+    # be a git repository"), so the public repository is the second place to fetch the branch from.
     shallow = git(repo, "rev-parse", "--is-shallow-repository", check=False) == "true"
-    fetched = may_fetch and git_fetch(repo, *([f"--depth={LIVE_FROM_MAX}"] if shallow else []), "origin", "feat-cmux-next")
-    full = resolve()
-    if SHA.fullmatch(full):
-        return {"commit": full, "resolved": True, "via": "fetch"}
+    fetched = False
+    for remote in fetch_remotes(repo) if may_fetch else ():
+        if git_fetch(repo, *([f"--depth={LIVE_FROM_MAX}"] if shallow else []), remote, "feat-cmux-next"):
+            fetched = True
+            full = resolve()
+            if SHA.fullmatch(full):
+                return {"commit": full, "resolved": True, "via": "fetch"}
     where = "a shallow checkout" if shallow else "this checkout"
     tried = ("the fetch of feat-cmux-next brought no such commit" if fetched else
              f"feat-cmux-next could not be fetched within {FETCH_SECONDS} s" if may_fetch else "no fetch was asked")
@@ -615,6 +656,21 @@ def under(path: str, roots: list[str]) -> bool:
     return any(path == r or path.startswith(r + "/") for r in roots)
 
 
+# A helper crate's scripts, tests and benches are not compiled into the helper binary the app bundles (a
+# measurement script under cmux-rd-host/scripts, an integration test): they never reach a running copy either way.
+HELPER_UNBUILT = re.compile(r"^cmux-tui/crates/[^/]+/(?:scripts|tests|benches)/")
+
+
+def web_build_scripts() -> list[str]:
+    """The scripts/ builders the web source key hashes (web-bundle-key.py INPUTS): a change to one publishes new
+    web bundles on the web update channel (plans/cmux-next/web-ota.md)."""
+    try:
+        inputs = load("web_bundle_key", "web-bundle-key.py").INPUTS
+    except (OSError, AttributeError, SyntaxError):
+        return []
+    return [p for p in inputs if p.startswith("scripts/")]
+
+
 def bundled_inputs(repo: Path) -> list[str]:
     """The source paths the app bundle builds or copies that `cmux app try`'s bin swap does not replace: every
     $(SRCROOT) input of the app's Xcode project (scripts it copies, Native/DiffSidecar, resources) but the
@@ -711,7 +767,7 @@ def hot_keys(repo: Path, sha: str, web: str | None = None) -> dict:
     web_strings, swift_strings = web_catalogs(repo, sha, files.get("strings", []))
     shell = files.get("rebuild", []) + files.get("swift-live", []) + swift_strings
     daemon = files.get("daemon", [])
-    abi = json.loads(git(repo, "show", f"{sha}:webviews/src/web-abi.json"))["abi"]
+    abi = abi_needed(repo, sha)
     return {"schema": HOT_KEYS_SCHEMA, "commit": sha, "tree_key": _tree_key(repo, sha),
             # `web` decides, `web_key` fetches: the source key also covers files no bundle ships (tests).
             "web": set_digest(blobs, files.get("web-live", []) + web_strings),
@@ -846,6 +902,68 @@ def plan(repo: Path, app: Path, sha: str, branch: bool = False, base: str | None
 LIVE_FROM_MAX = 400  # a NIGHTLY is at most a day of merges behind feat-cmux-next
 
 
+WORKSPACE_LOCK = "cmux-tui/Cargo.lock"
+
+
+def lock_closure(repo: Path, rev: str, roots: set[str]) -> set | None:
+    """The resolved packages of cmux-tui/Cargo.lock at REV that ROOTS reach, with their edges; None when unreadable."""
+    import tomllib
+    try:
+        lock = tomllib.loads(git(repo, "show", f"{rev}:{WORKSPACE_LOCK}"))
+    except (RuntimeError, tomllib.TOMLDecodeError):
+        return None
+    packages = lock.get("package", [])
+    by_name: dict[str, list[dict]] = {}
+    for package in packages:
+        by_name.setdefault(package.get("name", ""), []).append(package)
+
+    def resolve(entry: str) -> list[dict]:
+        name, *rest = entry.split(" ")
+        found = by_name.get(name, [])
+        return [p for p in found if p.get("version") == rest[0]] if rest and len(found) > 1 else found
+
+    seen: dict[tuple, dict] = {}
+    queue = [p for name in roots for p in by_name.get(name, []) if "source" not in p]
+    while queue:
+        package = queue.pop()
+        key = (package.get("name"), package.get("version"), package.get("source"))
+        if key in seen:
+            continue
+        seen[key] = package
+        for entry in package.get("dependencies", []):
+            queue.extend(resolve(entry))
+    return {(*key, package.get("checksum"), tuple(sorted(package.get("dependencies", []))))
+            for key, package in seen.items()}
+
+
+def helper_lock_roots(repo: Path, rev: str) -> set[str] | None:
+    """The workspace package names of the helper crates the app builds from cmux-tui (helper_rust's crate dirs)."""
+    import cmux_next_route as route
+    names = set()
+    for path in route.scheme_phase_rust_inputs(repo):
+        parts = path.rstrip("/").split("/")
+        if parts[:2] != ["cmux-tui", "crates"] or len(parts) < 3:
+            continue
+        crate = "/".join(parts[:3])
+        manifest = git(repo, "show", f"{rev}:{crate}/Cargo.toml", check=False)
+        if not manifest:
+            continue
+        match = re.search(r'^\[package\][^\[]*?^name\s*=\s*"([^"]+)"', manifest, re.M | re.S)
+        if not match:
+            return None
+        names.add(match.group(1))
+    return names
+
+
+def helper_lock_moved(repo: Path, parent: str, commit: str) -> bool:
+    """Whether COMMIT's lockfile change moves any package the bundled helpers resolve; unreadable counts as moved."""
+    roots = helper_lock_roots(repo, commit)
+    if roots is None or roots != helper_lock_roots(repo, parent):
+        return True
+    before, after = lock_closure(repo, parent, roots), lock_closure(repo, commit, roots)
+    return before is None or after is None or before != after
+
+
 def pins_daemon(repo: Path, commit: str, *, whole_app: bool = False) -> list[str]:
     """The paths of COMMIT's own change that alter what the app links.
 
@@ -860,19 +978,33 @@ def pins_daemon(repo: Path, commit: str, *, whole_app: bool = False) -> list[str
     daemon = sorted(set(files.get("daemon", [])))
     uncarried = []
     if whole_app:
-        uncarried = [path for kind in ("swift-live", "rebuild", "web-live") for path in files.get(kind, [])]
+        uncarried = [path for kind in ("swift-live", "rebuild") for path in files.get(kind, [])]
+        # webviews/ reaches a running NIGHTLY on the web update channel (plans/cmux-next/web-ota.md), so it
+        # floors the list only when its native interface moved (web-abi.json): such a bundle waits for an app.
+        # Web outside webviews/ has no channel and still floors it.
+        web = files.get("web-live", [])
+        web_abi_moved = WEB_ABI_PATH in web or abi_at(repo, parent) != abi_at(repo, commit)
+        uncarried.extend(path for path in web if web_abi_moved or not under(path, ["webviews"]))
         # Cargo.lock can classify as no-app even though a helper build consumes it. Include the
         # complete diff for matching explicit helper inputs, while leaving unrelated no-app files
         # out of the floor.
-        uncarried.extend(helper_rust(repo, daemon + files.get("no-app", [])))
+        uncarried.extend(path for path in helper_rust(repo, daemon + files.get("no-app", []))
+                         if not HELPER_UNBUILT.match(path))
         # The separately bundled helpers share the workspace dependency graph.
         uncarried.extend(path for path in daemon if path in ("cmux-tui/Cargo.toml", "cmux-tui/Cargo.lock"))
+        # A lockfile edit only reaches a helper when it moves a package those helpers build from; one that
+        # moves another package's edges (a Linux-only allocator, a crate only the daemon links) is carried by bin/.
+        if WORKSPACE_LOCK in uncarried and not helper_lock_moved(repo, parent, commit):
+            uncarried = [path for path in uncarried if path != WORKSPACE_LOCK]
         # What the bundle copies or builds beside bin/ (the code-mode runner and other bundled scripts, the diff
         # sidecar's sources, cmux-mobile-host and the crates it links) classifies as no-app, ios-only or daemon,
         # yet an older app keeps its own copy of it.
         bundled = bundled_inputs(repo)
+        # The web bundle builders are web source key inputs: the web channel rebuilds and ships the bundles when
+        # one changes, so they ride it like webviews/ does, unless the native interface moved.
+        web_built = set() if web_abi_moved else set(web_build_scripts())
         uncarried.extend(path for kind in ("no-app", "ios-only", "daemon") for path in files.get(kind, [])
-                         if under(path, bundled))
+                         if under(path, bundled) and path not in web_built)
     before, after = pinned_ffi_source(repo, parent), pinned_ffi_source(repo, commit)
     if before is None and after is None:
         return sorted(set(uncarried + linked_rust(repo, daemon)))
@@ -922,12 +1054,52 @@ def command_live_from(args) -> int:
     return 0
 
 
+WEB_ABI_PATH = "webviews/src/web-abi.json"
+# Waits between tries of a web-abi.json read that failed: a blob-less clone fetches the blob from GitHub, which
+# answers 503 at times ("RPC failed; HTTP 503").
+ABI_READ_RETRY_SECONDS = (2, 5)
+
+
+class AbiReadError(RuntimeError):
+    """COMMIT's web-abi.json is in its tree and could not be read: an infra failure (the blob fetch failed), not
+    "no ABI". A plan that took it for None compared None with the app's ABI and planned a build (PR 57082 at
+    6c31c0584c7d, abi 9 like its app: a 503 on the worker's blob fetch planned needs_build, a 40-minute look lost)."""
+
+
 def abi_at(repo: Path, commit: str) -> int | None:
-    """The web ABI of COMMIT's tree (--base: no app to read it from)."""
-    try:
-        return json.loads(git(repo, "show", f"{commit}:webviews/src/web-abi.json"))["abi"]
-    except (RuntimeError, ValueError, KeyError):
-        return None
+    """The web ABI of COMMIT's tree (--base: no app to read it from). None only when COMMIT's tree has no
+    web-abi.json, or one with no integer `abi`. A read that fails (the blob fetch of a blob-less clone, a missing
+    commit) is retried, then raises AbiReadError: it never comes back as None."""
+    failures = []
+    for wait in (*ABI_READ_RETRY_SECONDS, None):
+        listed = subprocess.run(["git", "-C", str(repo), "ls-tree", "-z", commit, "--", WEB_ABI_PATH],
+                                capture_output=True, text=True, errors="replace")
+        if listed.returncode == 0 and not listed.stdout.strip("\0"):
+            return None  # the tree has no web-abi.json
+        if listed.returncode == 0:
+            shown = subprocess.run(["git", "-C", str(repo), "show", f"{commit}:{WEB_ABI_PATH}"],
+                                   capture_output=True, text=True, errors="replace")
+            if shown.returncode == 0:
+                try:
+                    abi = json.loads(shown.stdout)["abi"]
+                except (ValueError, KeyError, TypeError):
+                    return None
+                return abi if type(abi) is int else None
+            failures.append(f"git show: {shown.stderr.strip()[-300:]}")
+        else:
+            failures.append(f"git ls-tree: {listed.stderr.strip()[-300:]}")
+        if wait is not None:
+            time.sleep(wait)
+    raise AbiReadError(f"infra: could not read {commit}:{WEB_ABI_PATH} in {repo} after {len(failures)} tries "
+                       f"(not a missing ABI): {failures[-1]}")
+
+
+def abi_needed(repo: Path, commit: str) -> int:
+    """COMMIT's web ABI, where its tree must have one: AbiReadError on a read failure, RuntimeError when absent."""
+    abi = abi_at(repo, commit)
+    if abi is None:
+        raise RuntimeError(f"{commit} has no web ABI in {WEB_ABI_PATH}")
+    return abi
 
 
 def _plan(repo: Path, app: Path, sha: str, branch: bool, given_base: str | None, unsigned: bool = False) -> dict:
@@ -969,7 +1141,7 @@ def _plan(repo: Path, app: Path, sha: str, branch: bool, given_base: str | None,
         # A branch's web is not published: try-pr.sh serves it from the branch (web-overlay.sh follow).
         out["left"]["web (not published for a branch)"] = web
     elif web:
-        want = json.loads(git(repo, "show", f"{sha}:webviews/src/web-abi.json"))["abi"]
+        want = abi_needed(repo, sha)
         have = abi_at(repo, base) if given_base else app_abi(app)
         if have == want:
             out["parts"].append("web")
@@ -1430,7 +1602,7 @@ def restart_sessions(target: Path, sockets: list[str], state: Path) -> list[dict
         t0 = time.monotonic()
         with PHASES("find"):
             before = swapper.owner(target, timeout=10)
-        with PHASES("reload"):
+        with PHASES("sessions"):
             # The cmux-tui surface keeps `server` for the daemon's lifecycle in every build (the nightly's too, for
             # the rollback); on `cmux`, `server` is the machine server and refuses --socket (cmux 7a6e6fb, a Chief's).
             surface = target.with_name("cmux-tui") if target.with_name("cmux-tui").exists() else target
@@ -1519,7 +1691,7 @@ def swap_cmux(app: Path, new: Path, want: str, socket: str | None, state: Path, 
             raise RuntimeError(f"no daemon answers on {socket}")
         if swapper.app_file(owner[1]) != target:
             raise RuntimeError(f"the daemon on {socket} runs {owner[1]}, not {target}: not this app's")
-        with PHASES("reload"):  # the rename over target, SIGTERM, until the app's next owner answers
+        with PHASES("handoff"):  # the rename over target, SIGTERM, until the app's next owner answers
             swapper.app_handoff(new, owner[0], target)
             now = swapper.owner(target, timeout=10)
         step.update(old_pid=owner[0], new_pid=now[0] if now else None, daemon="app handoff")
@@ -1640,7 +1812,7 @@ def outside_login_session() -> bool:
 
 def restart_acpmux(app: Path, homes: list[str], before: dict[str, int] | None = None,
                    sockets: dict[str, str] | None = None) -> list[dict]:
-    with PHASES("reload"):
+    with PHASES("acpmux"):
         return _restart_acpmux(app, homes, before, sockets)
 
 
@@ -1929,9 +2101,13 @@ def apply_web(key: str, sha: str, live) -> dict:
 
 
 def record(state: Path, receipt: dict, last: bool = True) -> None:
-    """Writes the receipt, with the run's phases, to history.jsonl (and last.json unless LAST is false, as for a
-    dry run), prints it as the last line on stdout and the phases on stderr."""
+    """Writes the receipt, with the run's phases (and the layers it swapped), to history.jsonl (and last.json
+    unless LAST is false, as for a dry run), prints it as the last line on stdout and the phases on stderr."""
     receipt["phases"] = PHASES.rounded()
+    receipt.setdefault("platform", PLATFORM)
+    layers = swap_layers(receipt)
+    if layers:
+        receipt["layers"] = layers
     state.mkdir(parents=True, exist_ok=True)
     line = json.dumps(receipt)
     if last:
@@ -1940,6 +2116,81 @@ def record(state: Path, receipt: dict, last: bool = True) -> None:
         handle.write(line + "\n")
     log(timings(receipt))
     print(line)
+
+
+PLATFORM = {"darwin": "mac", "linux": "linux"}.get(sys.platform, sys.platform)
+# The NOW row each layer's p95 publishes as, per platform (hot_swap_<platform>_<row>_p95_ms).
+LAYER_ROWS = {"daemon": "daemon_handoff", "acpmux": "acpmux_restart", "ffi": "ffi_warm_swap"}
+
+
+def swap_layers(receipt: dict) -> dict:
+    """What each layer an apply moved cost the person, from its phases: {} for a dry run, a failed apply, or
+    one that moved nothing. A receipt from before the handoff and acpmux phases (one `reload` for all)
+    gives the daemon's only when no acpmux daemon and no other session's daemon restarted in it."""
+    if receipt.get("action") != "apply" or receipt.get("error") or not receipt.get("applied"):
+        return {}
+    phases, steps, out = receipt.get("phases") or {}, receipt.get("steps") or {}, {}
+    rust = steps.get("rust") or {}
+    handoff = phases.get("handoff")
+    if handoff is None and "reload" in phases and not steps.get("acpmux") and not rust.get("sessions"):
+        handoff = phases["reload"]
+    if handoff is not None and rust.get("daemon") == "app handoff":
+        out["daemon"] = {"ms": round(handoff * 1000), "state_kept": True}
+    acpmux = steps.get("acpmux") or []
+    if "acpmux" in phases and acpmux:
+        out["acpmux"] = {"ms": round(phases["acpmux"] * 1000), "homes": len(acpmux),
+                         "state_kept": all(s.get("new_pid") and s.get("new_pid") != s.get("old_pid") for s in acpmux)}
+    ffi = steps.get("ffi") or {}
+    if ffi.get("launch") and "quit" in phases and "launch" in phases:
+        out["ffi"] = {"ms": round((phases["quit"] + phases["launch"]) * 1000), "state_kept": False,
+                      "kept": "sessions"}
+    return out
+
+
+def quantile(values: list[float], q: float) -> float | None:
+    """Nearest-rank quantile (p95 of 20 samples is the 19th), None for no samples."""
+    if not values:
+        return None
+    ordered = sorted(values)
+    return ordered[min(len(ordered), max(1, math.ceil(len(ordered) * q))) - 1]
+
+
+def layer_summary(lines) -> dict:
+    """Per platform and layer: count, p50 and p95 ms, state kept count, and the NOW rows, from receipt lines."""
+    samples: dict[tuple[str, str], list[dict]] = {}
+    for line in lines:
+        try:
+            receipt = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(receipt, dict):
+            continue
+        platform = receipt.get("platform") or "mac"  # every receipt before `platform` was a Mac's
+        for layer, row in (receipt.get("layers") or swap_layers(receipt)).items():
+            if layer in LAYER_ROWS and isinstance(row.get("ms"), (int, float)):
+                samples.setdefault((platform, layer), []).append(row)
+    layers, rows = {}, {}
+    for (platform, layer), got in sorted(samples.items()):
+        ms = [r["ms"] for r in got]
+        entry = {"n": len(ms), "p50_ms": quantile(ms, 0.5), "p95_ms": quantile(ms, 0.95), "max_ms": max(ms),
+                 "state_kept": sum(1 for r in got if r.get("state_kept"))}
+        layers.setdefault(platform, {})[layer] = entry
+        rows[f"hot_swap_{platform}_{LAYER_ROWS[layer]}_p95_ms"] = entry["p95_ms"]
+    return {"layers": layers, "rows": rows}
+
+
+def command_layers(args) -> int:
+    paths = [Path(p) for p in args.history] or [state_dir() / "history.jsonl"]
+    lines, read = [], []
+    for path in paths:
+        try:
+            lines.extend(path.read_text().splitlines())
+            read.append(str(path))
+        except OSError as error:
+            print(f"hot-apply: {path}: {error.strerror or error}", file=sys.stderr)
+    out = {"read": read, **layer_summary(lines)}
+    print(json.dumps(out, indent=None if args.json else 2))
+    return 0 if read else 1
 
 
 def timings(receipt: dict) -> str:
@@ -2279,6 +2530,9 @@ def main(argv=None) -> int:
     p.add_argument("--app")
     p.add_argument("--socket")
     sub.add_parser("status")
+    p = sub.add_parser("layers", help="count, p50 and p95 ms of each layer's swap over the receipts (JSON)")
+    p.add_argument("--history", action="append", default=[], help="a history.jsonl to read (repeat); else this host's")
+    p.add_argument("--json", action="store_true", help="one line")
     p = sub.add_parser("drop-refused-overlay",
                        help="drop web-dev.json's pointer at an overlay the app refuses (it serves its bundled pages)")
     p.add_argument("--app", default=DEFAULT_APP)
@@ -2291,7 +2545,7 @@ def main(argv=None) -> int:
     try:
         return {"plan": command_plan, "apply": command_apply, "prefetch": command_prefetch, "keys": command_keys,
                 "rollback": command_rollback, "status": command_status, "live-from": command_live_from,
-                "app-commit": command_app_commit,
+                "app-commit": command_app_commit, "layers": command_layers,
                 "drop-refused-overlay": command_drop_refused_overlay}[args.command](args)
     except RuntimeError as error:
         print(f"hot-apply: {error}", file=sys.stderr)

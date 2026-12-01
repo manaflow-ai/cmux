@@ -6,6 +6,19 @@ public import CmuxNextWakeups
 import CmuxScreenKit
 import Foundation
 
+/// The machine a Full Control screen shows, for Open Terminal and Run Command: its hub record's id and
+/// physical machine id (``HubDevice/machineId``), the name the tab shows, and its platform.
+public struct MacScreenTerminalTarget: Equatable, Sendable {
+    public var deviceID: String
+    public var name: String
+    public var machineID: String?
+    public var platform: DevicePlatform?
+
+    public init(deviceID: String, name: String, machineID: String? = nil, platform: DevicePlatform? = nil) {
+        self.deviceID = deviceID; self.name = name; self.machineID = machineID; self.platform = platform
+    }
+}
+
 /// What a Mac Screen tab asks of the app that hosts its tabs.
 public struct MacScreenTabEvents {
     /// Tab `key`'s title changed (the Mac was renamed, the tab shows another record).
@@ -29,6 +42,11 @@ public struct MacScreenTabEvents {
     /// A person pressed Sign In where a tab or the home page says to sign in to cmux: the host
     /// starts the cmux sign-in (the app's `palette.auth.signIn`).
     public var signIn: () -> Void = {}
+    /// A person chose Open Terminal on NAME (`command` nil) or Run Command on NAME… in a Full Control
+    /// screen of device `deviceID` (its hub id) named `name`: the host opens a terminal on that machine
+    /// over the machine's own route, where that machine decides (Leo, 2026-11-29: "we should be able to
+    /// just send commands to the remote machine by default").
+    public var openTerminal: (_ target: MacScreenTerminalTarget, _ command: String?) -> Void = { _, _ in }
 
     public init() {}
 }
@@ -94,6 +112,9 @@ public final class MacScreenPages {
     }
     /// The hub as views observe it.
     let hubBox = MacScreenHubBox()
+    /// `mac_screen.state`'s last full answer, read off the main actor when the main actor does not answer
+    /// within ``stateAnswerBound`` (MacScreenStateControl).
+    nonisolated let stateCache = MacScreenStateCache()
     /// Scopes a person chose for a device on the home page, until its tab asks the hub.
     var pendingScopes: [String: SessionScope] = [:]
     /// Device id -> the agent that started viewing it (`MacScreenActions`), until its tab is prepared.
@@ -116,6 +137,8 @@ public final class MacScreenPages {
     /// Send System Shortcuts to the Remote Mac: the app's one system shortcut tap.
     public let systemShortcuts: MacScreenSystemShortcuts
     public var events = MacScreenTabEvents()
+    /// What a Sign In on the home page or a card signs in to ("Signs in to cmux.com"), the line under it.
+    public var signInBackend: String?
     /// Kept apart from app tab events so replacing those cannot disconnect the registered action.
     var shareThisMac: () -> Void = {}
     /// The app's shortcut matcher: true keeps a key down in cmux.
@@ -146,6 +169,10 @@ public final class MacScreenPages {
     var defaultPreferences = ScreenPreferences()
     /// `remoteDesktop.clipboard`: whether a session syncs clipboard text (default: own devices only).
     public var clipboardSetting: RemoteDesktopSettings.Clipboard = .ownDevicesOnly
+    /// Where each viewer session's report goes when it ends (goal screen-share-fast): the app passes
+    /// its crash reporting at construction, which sends only while anonymous telemetry is on. The
+    /// default drops it.
+    public private(set) var sessionReports = RemoteRdSessionReports()
     /// Settings > cmux Remote > Screen Sharing Frame Rate Limit (`remoteDesktop.maxFps`): the most the next
     /// offer's `a=cmux-rd-max-fps` asks for; nil (Auto) leaves the quality's rate.
     public var maxFpsCap: Int? {
@@ -205,6 +232,12 @@ public final class MacScreenPages {
         }
     }
 
+    /// The app's pages: as above, with each ended viewer session's report going to `sessionReports`.
+    public convenience init(store: MacScreenStore, work: BackgroundWork, sessionReports: RemoteRdSessionReports) {
+        self.init(store: store, work: work)
+        self.sessionReports = sessionReports
+    }
+
     /// Whether the worker owns hosting and approval. The active NEXT app keeps this false and
     /// uses the worker only for identity and pushes; a host ticket must have exactly one owner.
     public var remoteHosted = false {
@@ -259,13 +292,15 @@ public final class MacScreenPages {
             switch ticket.role {
             case .host: if !remoteHosted { hubHost.serve(ticket) }
             case .viewer:
-                // The tab whose session (or, before the request's answer, whose host) it names.
-                let viewers = hubViewers
-                if let target = viewers.first(where: { $0.phase.sessionID == ticket.sessionId }) ?? viewers.first(where: { $0.accepts(ticket) }) {
-                    target.accept(ticket)
-                } else if ticket.pushed {
-                    // No tab asked for it: a share moved here, or a host pushed its screen here.
-                    openPushed(ticket)
+                // The tab whose session (or, before the request's answer, whose host) it names; a pushed
+                // one no tab asked for opens (pages.ticketTarget).
+                let tabs = hubTabs
+                let target = RdUI.decode(RdUI.call("pages.ticketTarget", encoding: TicketArgs(
+                    sessionId: ticket.sessionId, pushed: ticket.pushed, tabs: Self.rdTabs(tabs, ticket: ticket))), as: TabAction.self)
+                switch target?.action {
+                case "accept": tabs.first { $0.key == target?.key }?.viewer.accept(ticket)
+                case "openPushed": openPushed(ticket)
+                default: break
                 }
             }
         case let .sessionDenied(id):
@@ -301,21 +336,19 @@ public final class MacScreenPages {
     /// (``makeHubPane``); an end or revocation of that session drops it before then.
     private func openPushed(_ ticket: SessionTicket) {
         let device = ticket.peer.id
-        guard MacScreenRecord.normalizedDeviceID(device) != nil else { return }
-        let record = MacScreenRecord(deviceID: device)
-        let moved = ticket.movedFrom.flatMap { from in
-            hubTabs.first { $0.viewer.phase.sessionID == from || $0.viewer.movedSession == from }
-        }
-        if let moved, moved.viewer.deviceID == device {
-            moved.viewer.acceptPushed(ticket)
-            return
-        }
-        pushedTickets[device] = ticket
-        let idle = hubTabs.first { $0.viewer.deviceID == device && !$0.viewer.phase.isPending && $0.viewer.phase.streamingScope == nil }
-        if let key = moved?.key ?? idle?.key {
-            replace(key, with: record)
-        } else {
-            events.openInNewTab(record, "")
+        let tabs = hubTabs
+        let pushed = RdUI.decode(RdUI.call("pages.openPushed", encoding: PushedArgs(
+            deviceId: device, movedFrom: ticket.movedFrom, tabs: Self.rdTabs(tabs, ticket: nil))), as: TabAction.self)
+        let key = pushed?.key
+        switch pushed?.action {
+        case "acceptPushed": tabs.first { $0.key == key }?.viewer.acceptPushed(ticket)
+        case "replace":
+            pushedTickets[device] = ticket
+            if let key { replace(key, with: MacScreenRecord(deviceID: device)) }
+        case "open":
+            pushedTickets[device] = ticket
+            events.openInNewTab(MacScreenRecord(deviceID: device), "")
+        default: break
         }
     }
 
@@ -483,30 +516,6 @@ public final class MacScreenPages {
         Self.route(of: tabs[key]?.record ?? records[key] ?? MacScreenRecord(macID: nil))
     }
 
-    /// The route of `record`.
-    static func route(of record: MacScreenRecord) -> String {
-        if let device = record.deviceID {
-            // A run's link keeps its display, control and name: "device:<id>?display=<n>&control=1&name=<run>".
-            let query = record.url.query(percentEncoded: true).map { $0.split(separator: "&").filter { !$0.hasPrefix("device=") }.joined(separator: "&") }
-            return "device:" + device + (query.map { $0.isEmpty ? "" : "?" + $0 } ?? "")
-        }
-        return record.macID.map { "mac:" + $0.uuidString } ?? "home"
-    }
-
-    /// The record a route names; nil for anything else.
-    public static func record(route: String) -> MacScreenRecord? {
-        if route == "home" { return MacScreenRecord(macID: nil) }
-        if route.hasPrefix("device:") {
-            let parts = route.dropFirst(7).split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
-            let id = String(parts.first ?? "")
-            guard MacScreenRecord.normalizedDeviceID(id) != nil else { return nil }
-            guard parts.count > 1, let url = URL(string: "cmux://mac-screen?device=\(id)&" + parts[1]) else { return MacScreenRecord(deviceID: id) }
-            return MacScreenRecord(url: url) ?? MacScreenRecord(deviceID: id)
-        }
-        guard route.hasPrefix("mac:"), let id = UUID(uuidString: String(route.dropFirst(4))) else { return nil }
-        return MacScreenRecord(macID: id)
-    }
-
     /// A tab came back on `route` (relaunch, Reopen Closed): it shows that
     /// record and waits for Connect. An unknown route shows the home page.
     public func restore(_ route: String, for key: String) {
@@ -615,6 +624,7 @@ public final class MacScreenPages {
         actions.openDevice = { [weak self] id, scope in self?.openDeviceFromHome(id, scope: scope, in: key) }
         actions.openDeviceInNewTab = { [weak self] id, scope in self?.openDeviceInNewTab(id, scope: scope, from: key) }
         actions.signIn = { [weak self] in self?.events.signIn() }
+        actions.signInBackend = signInBackend
         actions.shareThisMac = { [weak self] in self?.shareThisMac() }
         // In the tab's theme scope: Settings > Appearance changes show at once. The page fills the tab.
         return MacScreenHomeView(host: host, actions: actions, systemShortcuts: systemShortcuts, devices: MacScreenHomeDevices(pages: self))
@@ -644,10 +654,18 @@ public final class MacScreenPages {
         pane.session?.encodeProfile = encodeProfile
         pane.session?.offersClipboard = RemoteClipboardPolicy.allows(clipboardSetting, ownDevice: isOwnDevice(deviceID, among: viewableDevices))
         pane.session?.maxFpsCap = maxFpsCap
+        pane.session?.sessionReports = sessionReports
         pane.session?.offersSharpText = sharpLinuxText
         pane.handlers.closeTab = { [weak self] in self?.events.closeTab(key) }
         pane.handlers.openHome = { [weak self] in self?.replace(key, with: MacScreenRecord(macID: nil)) }
         pane.handlers.signIn = { [weak self] in self?.events.signIn() }
+        pane.handlers.openTerminal = { [weak self, weak pane] command in
+            guard let self, let pane, pane.model.offersTerminal else { return }
+            let device = hub?.devices.first { $0.id == deviceID }
+            events.openTerminal(MacScreenTerminalTarget(deviceID: deviceID, name: pane.model.name, machineID: device?.machineId,
+                                                        platform: device?.platform), command)
+        }
+        pane.handlers.signInBackend = signInBackend
         pane.handlers.isLocalShortcut = { [weak self] event in self?.isLocalShortcut(event) ?? false }
         pane.handlers.keyboardChanged = { [weak self] in self?.systemShortcuts.update() }
         pane.model.systemShortcuts = systemShortcuts

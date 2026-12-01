@@ -146,8 +146,11 @@ int32_t cmux_rd_receiver_pop_frame(CmuxRdReceiver *receiver, CmuxRdFrame *out);
 /* Returns 1 and fills *out with the oldest queued message, or 0 when none is queued. */
 int32_t cmux_rd_receiver_pop_message(CmuxRdReceiver *receiver, CmuxRdMessage *out);
 
-/* Records one decode time for the feedback. */
+/* Records one decode time for the feedback; acknowledges no LTR token. */
 int32_t cmux_rd_receiver_note_decode(CmuxRdReceiver *receiver, uint32_t decode_us);
+/* Records one decode time of popped frame `frame`, the frame that decoded:
+   its LTR token is acknowledged to the host. */
+int32_t cmux_rd_receiver_note_frame_decode(CmuxRdReceiver *receiver, uint32_t frame, uint32_t decode_us);
 /* Asks the host for a keyframe in every feedback until one is released. */
 int32_t cmux_rd_receiver_request_keyframe(CmuxRdReceiver *receiver);
 
@@ -215,6 +218,9 @@ int32_t cmux_rd_session_tick(CmuxRdSession *session, uint64_t now_us);
 int32_t cmux_rd_session_pop_frame(CmuxRdSession *session, CmuxRdFrame *out, uint16_t *out_stream);
 int32_t cmux_rd_session_pop_message(CmuxRdSession *session, CmuxRdMessage *out);
 int32_t cmux_rd_session_note_decode(CmuxRdSession *session, uint16_t stream, uint32_t decode_us);
+/* Records one decode time of frame `frame` of `stream`, acknowledging its LTR
+   token to the host. */
+int32_t cmux_rd_session_note_frame_decode(CmuxRdSession *session, uint16_t stream, uint32_t frame, uint32_t decode_us);
 int32_t cmux_rd_session_request_keyframe(CmuxRdSession *session, uint16_t stream);
 /* Writes the next due feedback datagram of any stream (its header names the
    stream). Returns 1 when written, 0 when none is due; call again until 0.
@@ -246,6 +252,15 @@ int32_t cmux_rd_session_note_frame_presented(CmuxRdSession *session, uint16_t st
 /* Writes the stage ledger so far as one UTF-8 JSON object. CMUX_RD_ERR_BUFFER
    when cap is too small; *out_len then holds the size needed. */
 int32_t cmux_rd_session_stage_ledger(CmuxRdSession *session, uint8_t *out, size_t cap, size_t *out_len);
+/* Session report (cmux.rd-session-report/1). The viewer began connecting at
+   at_us (the clock passed to push_*): the report's first frame counts from
+   the first call. */
+int32_t cmux_rd_session_note_connect_started(CmuxRdSession *session, uint64_t at_us);
+/* Writes this session's report so far (connect to first frame on glass,
+   display-to-glass and Present p50/p95 over every presented frame) as one
+   UTF-8 JSON object. CMUX_RD_ERR_BUFFER when cap is too small; *out_len then
+   holds the size needed. */
+int32_t cmux_rd_session_report(CmuxRdSession *session, uint8_t *out, size_t cap, size_t *out_len);
 /* The offset of the host's clock from this viewer's (host = viewer +
    *offset_us) and the round trip of the best sample: 1 when an estimate
    exists, 0 before the first answer. */
@@ -565,6 +580,29 @@ void cmux_rd_view_free(CmuxRdView *view);
    CMUX_RD_ERR_INVALID when json is not a request. */
 int32_t cmux_rd_view_call(CmuxRdView *view, const uint8_t *json, size_t json_len,
                           const uint8_t **result, size_t *result_len);
+
+/* ---- Clipboard images and files (cap "clipboard.media", added to ABI 9) ---- */
+/* Kinds: 0 UTF-8 text, 1 PNG bytes, 2 files in a container of, per file, a
+   big-endian u16 name length, the UTF-8 name (one path component), a
+   big-endian u64 data length and the data. An image, or files together, is
+   at most 16 MiB (cmux-rd-proto MAX_CLIPBOARD_MEDIA). No new #define: the
+   header stays additive for the app's pinned FFI. */
+/* Cap "clipboard.media" (images and files, same control-only rule).
+   Turns media on when welcome lists "clipboard.media"; call once right after
+   cmux_rd_clipboard_new (it starts a fresh sync). CMUX_RD_OK. */
+int32_t cmux_rd_clipboard_set_media(CmuxRdClipboard *clipboard, bool media);
+/* The viewer's clipboard holds an item of kind (0 text, 1 PNG, 2 files): 1
+   queued, 0 the host has it, CMUX_RD_ERR_TOO_LARGE over its bound (counted),
+   CMUX_RD_ERR_INVALID for malformed bytes, an unknown kind, or media while off. */
+int32_t cmux_rd_clipboard_offer_item(CmuxRdClipboard *clipboard, uint32_t kind,
+                                     const uint8_t *bytes, size_t len);
+/* Like on_control, for any item: 1 when one completed, with *kind and
+   *bytes/*bytes_len set (valid until the next call on this handle); 0 for a
+   part or another message; CMUX_RD_ERR_TOO_LARGE or CMUX_RD_ERR_INVALID for a
+   refused part. on_control (text only) takes a completed image or files as
+   received and returns 0. */
+int32_t cmux_rd_clipboard_on_control_item(CmuxRdClipboard *clipboard, const uint8_t *json, size_t len,
+                                          uint32_t *kind, const uint8_t **bytes, size_t *bytes_len);
 
 #ifdef __cplusplus
 }

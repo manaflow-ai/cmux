@@ -10,12 +10,18 @@
 //!   "done|failed", "detail"}`. `pending: true` in the answer means the hub changed its mind
 //!   meanwhile; the next pass leases it.
 //!
+//! - `POST <hub>/v1/machines/credentials/self/children` `{"slot", "label", "ttlSeconds"}`
+//!   (cmux-platform#2213) mints a one-time `cmj_` join token for a slot this host holds. Each
+//!   `create` leased here mints one before it is handed to the driver, which gives it to the
+//!   new guest ([`super::ChildJoin`]); the guest redeems it and joins the hub as its own
+//!   machine. A refused mint fails the create back to the hub with the reason.
+//!
 //! The hub's `slot` is the VM name (`cmux-<slot>`); a bare name is taken as the slot itself.
 //! Every verb is idempotent by slot name on the driver side, so a command handed out twice
 //! (an ack lost on the way) does no harm.
 
 use super::source::{Command, CommandSource, Envelope, Outcome};
-use super::{SlotName, SlotSpec};
+use super::{ChildJoin, SlotName, SlotSpec};
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -23,6 +29,9 @@ use std::collections::HashMap;
 
 pub const LEASE_PATH: &str = "/v1/machines/joined/commands/lease";
 pub const ACK_PATH: &str = "/v1/machines/joined/commands/ack";
+pub const CHILDREN_PATH: &str = "/v1/machines/credentials/self/children";
+/// How long a slot's child join token lives: the hub's cap. The guest redeems it as it boots.
+pub const CHILD_TTL_SECS: u64 = 600;
 /// The hub's cap on one lease's size.
 pub const MAX_LEASE: u32 = 32;
 /// The hub's cap on an ack's detail, in characters.
@@ -32,6 +41,8 @@ const DETAIL_MAX: usize = 1024;
 /// the body is not JSON).
 pub trait HubPost {
     fn post(&mut self, path: &str, body: &Value) -> Result<(u16, Value)>;
+    /// The hub's origin, where a guest redeems the join token minted here.
+    fn origin(&self) -> &str;
 }
 
 #[derive(Debug, Deserialize)]
@@ -131,12 +142,44 @@ fn refusal(status: u16, answer: &Value) -> String {
     }
 }
 
+/// [`refusal`] for the child token mint.
+fn mint_refusal(status: u16, answer: &Value) -> String {
+    match status {
+        404 => "the hub mints no child join tokens (404): registered machines are off for this \
+                team"
+            .to_owned(),
+        _ => refusal(status, answer),
+    }
+}
+
 fn detail_of(outcome: &Outcome) -> Option<String> {
     let text = outcome.error.as_deref()?;
     Some(text.chars().take(DETAIL_MAX).collect())
 }
 
 impl<P: HubPost> HubSource<P> {
+    /// A one-time join token for the new guest in the hub's slot `slot`, minted with this
+    /// host's own credential. The token is never logged, and wiped when dropped.
+    fn mint(&mut self, slot: &str) -> Result<ChildJoin> {
+        const WHAT: &str = "mint the slot's join token";
+        let body = json!({ "slot": slot, "label": slot, "ttlSeconds": CHILD_TTL_SECS });
+        let (status, mut answer) = self.post.post(CHILDREN_PATH, &body).context(WHAT)?;
+        // Out of the answer first, so it is wiped whatever happens next.
+        let token = match answer.get_mut("token").map(Value::take) {
+            Some(Value::String(t)) => Some(zeroize::Zeroizing::new(t)),
+            _ => None,
+        };
+        if !(200..300).contains(&status) {
+            bail!("{WHAT}: {}", mint_refusal(status, &answer));
+        }
+        let Some(token) = token else {
+            bail!("{WHAT}: the hub's answer has no token");
+        };
+        let token = crate::cli::cloud_join::parse_token_text(&token)
+            .map_err(|_| anyhow::anyhow!("{WHAT}: the hub's token is malformed"))?;
+        Ok(ChildJoin::new(self.post.origin(), zeroize::Zeroizing::new(token)))
+    }
+
     fn ack_hub(
         &mut self,
         id: &str,
@@ -172,7 +215,14 @@ impl<P: HubPost> CommandSource for HubSource<P> {
         let mut out = Vec::new();
         for c in leased.commands {
             let handed = Handed { slot: c.slot.clone(), kind: c.kind.clone() };
-            match command_of(&c) {
+            let command = command_of(&c).and_then(|mut command| {
+                // A new guest gets its own join token; only a hub-sourced create mints one.
+                if let Command::Create { spec, .. } = &mut command {
+                    spec.join = Some(self.mint(&c.slot)?);
+                }
+                Ok(command)
+            });
+            match command {
                 Ok(command) => {
                     self.handed.insert(c.id.clone(), handed);
                     out.push(Envelope { id: c.id, command });
@@ -227,6 +277,10 @@ impl JoinedHub {
 }
 
 impl HubPost for JoinedHub {
+    fn origin(&self) -> &str {
+        &self.origin
+    }
+
     fn post(&mut self, path: &str, body: &Value) -> Result<(u16, Value)> {
         let token =
             zeroize::Zeroizing::new(crate::cli::cloud_join::read_join_credential(&self.origin)?);
@@ -248,199 +302,6 @@ impl HubPost for JoinedHub {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::hypervisor::SlotState;
-
-    #[derive(Default)]
-    struct FakeHub {
-        leases: Vec<(u16, Value)>,
-        sent: Vec<(String, Value)>,
-        ack_status: u16,
-    }
-
-    impl HubPost for &mut FakeHub {
-        fn post(&mut self, path: &str, body: &Value) -> Result<(u16, Value)> {
-            self.sent.push((path.to_owned(), body.clone()));
-            if path == ACK_PATH {
-                return Ok((
-                    if self.ack_status == 0 { 200 } else { self.ack_status },
-                    json!({"acked": true, "pending": false}),
-                ));
-            }
-            Ok(if self.leases.is_empty() {
-                (200, json!({"commands": []}))
-            } else {
-                self.leases.remove(0)
-            })
-        }
-    }
-
-    /// Slots in memory, each verb idempotent by name as the real drivers are.
-    #[derive(Default)]
-    struct MemDriver(std::cell::RefCell<std::collections::BTreeMap<SlotName, SlotState>>);
-
-    impl crate::hypervisor::HypervisorDriver for MemDriver {
-        fn create(&self, slot: &SlotName, _: &SlotSpec) -> Result<SlotState> {
-            Ok(*self.0.borrow_mut().entry(slot.clone()).or_insert(SlotState::Running))
-        }
-        fn pause(&self, slot: &SlotName, _: crate::hypervisor::PauseMode) -> Result<SlotState> {
-            let mut m = self.0.borrow_mut();
-            let s = m.get_mut(slot).context("no such slot")?;
-            *s = SlotState::Paused;
-            Ok(*s)
-        }
-        fn resume(&self, slot: &SlotName) -> Result<SlotState> {
-            let mut m = self.0.borrow_mut();
-            let s = m.get_mut(slot).context("no such slot")?;
-            *s = SlotState::Running;
-            Ok(*s)
-        }
-        fn destroy(&self, slot: &SlotName) -> Result<()> {
-            self.0.borrow_mut().remove(slot);
-            Ok(())
-        }
-        fn list(&self) -> Result<Vec<crate::hypervisor::Slot>> {
-            Ok(self
-                .0
-                .borrow()
-                .iter()
-                .map(|(n, s)| crate::hypervisor::Slot { name: n.clone(), state: *s })
-                .collect())
-        }
-    }
-
-    fn done(state: Option<SlotState>) -> Outcome {
-        Outcome { ok: true, state, error: None }
-    }
-
-    #[test]
-    fn a_hub_lease_becomes_host_agent_commands_and_acks_go_back_with_the_hubs_slot_and_type() {
-        let mut hub = FakeHub {
-            leases: vec![(
-                200,
-                json!({"commands": [
-                {"id": "c1", "slot": "cmux-lane-a", "slot_id": "registered:1", "type": "create",
-                 "region": "own", "shape": {"vcpu": 2, "memGiB": 4, "diskGiB": 20},
-                 "labels": {}, "desired": "running", "attempt": 1},
-                {"id": "c2", "slot": "cmux-lane-b", "type": "pause", "desired": "paused", "attempt": 1},
-                {"id": "c3", "slot": "lane-c", "type": "destroy", "desired": "destroyed", "attempt": 2}
-            ], "lease_seconds": 60}),
-            )],
-            ..Default::default()
-        };
-        let mut source = HubSource::new(&mut hub, 8);
-        let got = source.take().unwrap();
-        assert_eq!(got.len(), 3);
-        assert_eq!(
-            got[0].command,
-            Command::Create {
-                slot: SlotName::parse("lane-a").unwrap(),
-                spec: SlotSpec { vcpus: 2, memory_mib: 4096, disk_gib: 20 },
-                lease: Default::default(),
-            }
-        );
-        assert_eq!(
-            got[1].command,
-            Command::Pause { slot: SlotName::parse("lane-b").unwrap(), mode: Default::default() }
-        );
-        assert_eq!(got[2].command, Command::Destroy { slot: SlotName::parse("lane-c").unwrap() });
-
-        source.ack(&got[0], &done(Some(SlotState::Running))).unwrap();
-        source
-            .ack(&got[2], &Outcome { ok: false, state: None, error: Some("x".repeat(3000)) })
-            .unwrap();
-        // An id acked once is not acked again.
-        assert!(source.ack(&got[0], &done(None)).is_err());
-        drop(source);
-
-        assert_eq!(hub.sent[0], (LEASE_PATH.to_owned(), json!({"max": 8})));
-        assert_eq!(
-            hub.sent[1],
-            (
-                ACK_PATH.to_owned(),
-                json!({"slot": "cmux-lane-a", "id": "c1", "type": "create", "outcome": "done"})
-            )
-        );
-        let failed = &hub.sent[2].1;
-        assert_eq!(failed["slot"], "lane-c");
-        assert_eq!(failed["outcome"], "failed");
-        assert_eq!(failed["detail"].as_str().unwrap().chars().count(), DETAIL_MAX);
-    }
-
-    #[test]
-    fn a_command_this_host_cannot_do_is_failed_back_at_once_with_the_reason() {
-        let mut hub = FakeHub {
-            leases: vec![(
-                200,
-                json!({"commands": [
-                    {"id": "u1", "slot": "cmux-ok", "type": "snapshot"},
-                    {"id": "u2", "slot": "cmux-Bad_Name", "type": "create"}
-                ]}),
-            )],
-            ..Default::default()
-        };
-        let got = HubSource::new(&mut hub, 8).take().unwrap();
-        assert!(got.is_empty());
-        let acks: Vec<&Value> =
-            hub.sent.iter().filter(|(p, _)| p == ACK_PATH).map(|(_, b)| b).collect();
-        assert_eq!(acks.len(), 2);
-        assert!(acks.iter().all(|b| b["outcome"] == "failed"));
-        assert!(acks[0]["detail"].as_str().unwrap().contains("snapshot"), "{}", acks[0]);
-        assert!(acks[1]["detail"].as_str().unwrap().contains("Bad_Name"), "{}", acks[1]);
-    }
-
-    #[test]
-    fn a_refused_lease_names_the_fix() {
-        let mut hub = FakeHub {
-            leases: vec![(401, json!({"error": "machine.unauthorized"})), (404, Value::Null)],
-            ..Default::default()
-        };
-        let mut source = HubSource::new(&mut hub, 99);
-        let e = format!("{:#}", source.take().unwrap_err());
-        assert!(e.contains("machine.unauthorized") && e.contains("acpmux machine join"), "{e}");
-        let e = format!("{:#}", source.take().unwrap_err());
-        assert!(e.contains("registered machines are off"), "{e}");
-        drop(source);
-        // The size asked for is the hub's cap at most.
-        assert_eq!(hub.sent[0].1, json!({"max": MAX_LEASE}));
-    }
-
-    #[test]
-    fn a_hub_lease_drives_the_host_agent_end_to_end() {
-        use crate::hypervisor::serve::HostAgent;
-        let mut hub = FakeHub {
-            leases: vec![
-                (
-                    200,
-                    json!({"commands": [{"id": "c1", "slot": "cmux-h1", "type": "create",
-                                           "shape": {"vcpu": 1, "memGiB": 0.5}}]}),
-                ),
-                (200, json!({"commands": [{"id": "c2", "slot": "cmux-h1", "type": "destroy"}]})),
-            ],
-            ..Default::default()
-        };
-        let dir = tempfile::tempdir().unwrap();
-        let mut agent =
-            HostAgent::open(MemDriver::default(), HubSource::new(&mut hub, 8), dir.path().into())
-                .unwrap();
-        let tick = agent.tick(1_000).unwrap();
-        assert_eq!(tick.applied.len(), 1);
-        assert!(tick.applied[0].outcome.ok, "{:?}", tick.applied[0]);
-        assert_eq!(tick.slots.len(), 1);
-        let tick = agent.tick(2_000).unwrap();
-        assert!(tick.applied[0].outcome.ok, "{:?}", tick.applied[0]);
-        assert!(tick.slots.is_empty());
-        drop(agent);
-        let acks: Vec<(String, String)> = hub
-            .sent
-            .iter()
-            .filter(|(p, _)| p == ACK_PATH)
-            .map(|(_, b)| {
-                (b["id"].as_str().unwrap().to_owned(), b["outcome"].as_str().unwrap().to_owned())
-            })
-            .collect();
-        assert_eq!(acks, vec![("c1".into(), "done".into()), ("c2".into(), "done".into())]);
-    }
-}
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "hub_tests.rs"]
+mod tests;

@@ -57,12 +57,8 @@ PAID_ONLY_JOBS: dict[tuple[str, str], str] = {
     ("auto-resume-nightly-notarization.yml", "wait-and-staple"): SIGNING,
     ("auto-resume-nightly-notarization.yml", "staple-outer"): SIGNING,
     ("ios-app-store.yml", "upload-and-validate"): SIGNING,
-    ("ios-appstore-upload.yml", "upload"): SIGNING,
     ("resume-nightly-notarization.yml", "resume"): SIGNING,
-    ("cmux-tui-team-signed.yml", "sign"): SIGNING + " (Developer ID, environment release-next)",
-    ("cmux-tui-team-signed.yml", "sign-helper"): SIGNING + " (Developer ID, environment release-next)",
     ("ios-internal-nightly.yml", "upload"): SIGNING + " (App Store Connect key and iOS distribution certificate)",
-    ("ios-testflight.yml", "upload"): SIGNING + " (App Store Connect key and iOS distribution certificate)",
 }
 
 
