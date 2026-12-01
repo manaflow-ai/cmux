@@ -2660,7 +2660,9 @@ function shapeTurn(
       headsOwnTurn(user) &&
       work.length === 0 &&
       said === undefined &&
-      !before.some((row) => row.kind === "assistant");
+      // Nothing the agent said before the steer, wherever the answer is drawn (a reply read as the turn's
+      // answer draws after the steer, yet its stretch had something to show: emptyWorkedFold.test.ts).
+      !body.some((row) => row.kind === "assistant" && (segment.until === undefined || row.at < segment.until));
     if ((work.length && !dialogue && !unlabeled) || promptOnly || holdsHeader || heldBeforeSteer) {
       if (!promptOnly) folded = style.conclusion;
     } else if (lone) {

@@ -10,6 +10,7 @@
 // of every chat whatever it plays. An entry with `open` is a known hole: nothing plays it yet, or the
 // pane does not do the expected thing yet. test/chat-sim-map.test.ts runs the lot;
 // `bun scripts/chat-sim.ts --map` prints it.
+import { FOOTER_WORKING_GAP_LOOKS, footerWorkingGapLook } from "../transcriptGrid";
 import type { RowProbe, SimResult, StepTrace } from "./run";
 
 export type MapEntry = {
@@ -471,15 +472,16 @@ export const MAP: MapEntry[] = [
     when: "Five notices and messages from other agents in a row: some answered in a line, one with a command.",
     wrong: "Lines stacked flush or doubled their gaps.",
     expected:
-      "Each is its own turn with one footer, and each turn's first row stands the 24 gap under the turn before.",
+      "Each is its own turn with one footer, and each turn's first row (its \"Worked for\", which folds the line in) stands the footer-to-Working-for gap under the turn before: the run gap, 16 (transcriptGrid.ts FOOTER_WORKING_GAP_LOOKS, #57085; this entry, from #52246, still read the 24 block gap).",
     scenario: "incoming-burst",
     check: (run) => {
       const rows = last(run);
       const firsts = [2, 3, 4, 5, 6].map((turn) => rows.find((row) => row.turn === turn));
+      const gap = FOOTER_WORKING_GAP_LOOKS[footerWorkingGapLook()];
       return [
         ...want(footers(rows).length === 7, `${footers(rows).length} footers for 7 turns`),
         ...firsts.flatMap((row, index) =>
-          want(row?.gap === 24, `turn ${index + 2} opens ${row?.gap}px under the turn before`),
+          want(row?.gap === gap, `turn ${index + 2} opens ${row?.gap}px under the turn before, not ${gap}`),
         ),
       ];
     },
