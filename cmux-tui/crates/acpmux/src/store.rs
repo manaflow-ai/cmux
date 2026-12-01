@@ -1311,9 +1311,7 @@ pub(crate) mod test_write_fault;
 
 /// [`LocalStore::history_writer`]'s segment `000000`.
 struct SegmentZero<'a> {
-    /// Its rename is under the store's writers' lock: a cold move's commit (`store/cold_segments.rs`)
-    /// checks the segment and removes it under that lock, so it never removes a `000000` written
-    /// again meanwhile.
+    /// Renamed in under `writers`: a cold commit never removes a new one.
     store: &'a LocalStore,
     /// Taken by `commit`.
     file: Option<std::io::BufWriter<File>>,
