@@ -7,6 +7,8 @@ import CmuxMobileNotifications
 import CmuxSpinner
 import SwiftUI
 
+private let theme = CmuxMobileTheme.standard
+
 /// Native navigation over the paired Mac's Cloud directory. Chat rendering and
 /// interaction remain the existing AgentChatScreen and AcpmuxSessionSource.
 struct CloudChatsScreen: View {
@@ -47,6 +49,8 @@ private struct CloudDirectoryList: View {
     @Environment(\.dismiss) private var dismiss
     @State private var directories: [String: [CloudChatMachine]]
     @State private var selectedLocation: CloudChatLocation?
+    /// New Task's chat was started: going back and opening the machine again starts no second one.
+    @State private var taskStarted = false
     @State private var failed = false
     @State private var refresh = 0
     /// A failed directory read is read again on its own (no Retry): the spinner stays, and the
@@ -136,7 +140,8 @@ private struct CloudDirectoryList: View {
                                         macName: name, preferredSession: scope.attention?.sessionID,
                                         cachedList: shell.auth.lastKnownList(screen: "cloud-chat-sessions", teamID: scope.team,
                                             context: [location.macID, location.machine.teamID, location.machine.machineID]),
-                                        firstPrompt: task?.location == location ? task?.prompt : nil)
+                                        firstPrompt: !taskStarted && task?.location == location ? task?.prompt : nil,
+                                        onFirstStarted: { taskStarted = true })
             }
             .modifier(AutoChatsHost(auto: auto, enabled: showsAuto, refresh: refresh) { openCloudMachines() })
             .task(id: Refresh(live: shell.live.map(ObjectIdentifier.init), revision: refresh)) {
@@ -329,6 +334,10 @@ private struct CloudMachineChatsScreen: View {
     @State private var startedFirst = false
     /// The started chat the first message waits on: the machine lists a new chat after it answers.
     @State private var unsentFirst: String?
+    /// The first message, kept once its chat started (the list then passes no `firstPrompt`).
+    @State private var unsentPrompt: String?
+    /// Tells the list New Task's chat started, so opening this machine again starts no second chat.
+    private let onFirstStarted: () -> Void
     @Environment(\.scenePhase) private var scenePhase
     @State private var relay: CloudChatRelay?
     @State private var selectedSession: String?
@@ -344,12 +353,19 @@ private struct CloudMachineChatsScreen: View {
     @State private var starting = false
     @State private var startFailed = false
     @State private var startError = ""
+    /// The last start was refused for want of GitHub on the machine: its Sign in with GitHub card.
+    @State private var gitHubNeed: GitHubSignInNeed?
     /// A New Chat tap made before the relay was ready.
     @State private var startQueue = CloudChatStartQueue()
-    /// How many of the machine's chats the list draws, newest first (Show Older Chats adds a page).
+    /// How many of the machine's chats the list draws, newest first (a page more as the reader nears
+    /// the end, on the shared ``PagedList``). Kept over a reconnect.
     @State private var shown = CloudChatList.pageSize
+    /// The `shown` the drawn page was read for: below `shown`, a page more is on its way.
+    @State private var pageShown = 0
     /// The last list read failed: keep the last page and offer Retry.
     @State private var listError: String?
+    /// The last read of a page more failed: the list's end offers Try Again.
+    @State private var moreError: String?
     /// Retry and pull to refresh read the list again.
     @State private var listRetry = 0
     @State private var listRequest = 0
@@ -357,7 +373,8 @@ private struct CloudMachineChatsScreen: View {
     @State private var page: CloudChatList.CachedPage?
 
     init(live: LiveCoordinator?, macID: String, machine: CloudChatMachine, macName: String,
-         preferredSession: String?, cachedList: LastKnownList?, firstPrompt: String? = nil) {
+         preferredSession: String?, cachedList: LastKnownList?, firstPrompt: String? = nil,
+         onFirstStarted: @escaping () -> Void = {}) {
         self.live = live
         self.macID = macID
         self.machine = machine
@@ -365,15 +382,19 @@ private struct CloudMachineChatsScreen: View {
         self.preferredSession = preferredSession
         self.cachedList = cachedList
         self.firstPrompt = firstPrompt
-        _page = State(initialValue: cachedList?.read(CloudChatList.CachedPage.self))
+        self.onFirstStarted = onFirstStarted
+        let cached = cachedList?.read(CloudChatList.CachedPage.self)
+        _page = State(initialValue: cached)
+        _pageShown = State(initialValue: cached?.rows.count ?? 0)
     }
 
     var body: some View {
         Group {
             if relay?.isRetired == true {
                 ContentUnavailableView("Chat unavailable", systemImage: "bubble.left")
-            } else if let relay, relay.hub.isReady, let preferredSession, !openedPreferred,
-                      relay.hub.listWhole, relay.hub.sessions[preferredSession] == nil {
+            } else if let relay, relay.hub.isReady,
+                      CloudChatList.preferredUnavailable(preferredSession, sessions: relay.hub.sessions,
+                                                         listWhole: relay.hub.listWhole, opened: openedPreferred) {
                 ContentUnavailableView("Chat unavailable", systemImage: "bubble.left",
                                        description: Text("This chat is no longer listed on this Cloud machine."))
             } else if page == nil, relay?.hub.isReady != true, let cause = failure ?? retryingCause {
@@ -384,45 +405,31 @@ private struct CloudMachineChatsScreen: View {
                 } else {
                     CloudChatsConnecting()
                 }
+            } else if let page {
+                // The chats on the shared infinite-scroll list: a page more is read as the reader
+                // nears the end (no Show Older Chats button), and a page that lands never moves
+                // the row being read.
+                let ready = relay?.hub.isReady == true
+                let state = CloudChatsListState(
+                    rows: page.rows.map { CloudChatsListItem($0, current: relay?.hub.sessions[$0.id], ready: ready) },
+                    hasOlder: page.hasOlder, pageShown: pageShown, shown: shown, failure: moreError)
+                CloudMachineChatsList(state: state, shown: $shown, select: { selectedSession = $0 },
+                                      retry: { moreError = nil; listRetry += 1 }, refresh: { await refreshList() })
+                    .safeAreaInset(edge: .top, spacing: 0) { notices(listErrorOnTop: !state.readsOlder) }
             } else {
+                // Nothing read yet for this machine: what to say, if anything, and no rows.
                 List {
-                    if relay?.hub.isReady == true, let cause = listError {
-                        Text(cause).foregroundStyle(.secondary)
-                        // retry-prompt-ok: a list read that failed on a live link has no automatic redo; reading it is the person's call
-                        Button("Retry") { listRetry += 1 }
-                    } else if relay?.hub.isReady != true, let cause = failure ?? retryingCause, autoRetry.isQuietLineShown || timedOut {
-                        Text(cause).foregroundStyle(.secondary)
-                        AutoRetryQuietLine(autoRetry)
+                    if let need = gitHubNeed {
+                        gitHubCard(need)
+                            .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+                            .listRowBackground(Color.clear)
                     }
-                    if let page {
-                        if page.rows.isEmpty {
-                            ContentUnavailableView("No chats", systemImage: "bubble.left",
-                                                   description: Text("Tap New Chat to start one on this Cloud machine."))
-                        }
-                        ForEach(page.rows) { row in
-                            let current = relay?.hub.sessions[row.id]
-                            Button { selectedSession = row.id } label: {
-                                VStack(alignment: .leading) {
-                                    Text(current?.displayName ?? row.displayName)
-                                    if let prompt = current?.lastPrompt ?? row.lastPrompt, !prompt.isEmpty {
-                                        Text(prompt).lineLimit(2).foregroundStyle(.secondary)
-                                    }
-                                }
-                            }
-                            .disabled(relay?.hub.isReady != true || current == nil || current?.peer != nil)
-                        }
-                        if page.hasOlder {
-                            Button("Show Older Chats") { shown += CloudChatList.pageSize }
-                                .accessibilityIdentifier("cloudChats.more")
-                        }
-                    }
+                    if let line = topLine(listErrorOnTop: true) { topLineViews(line) }
                 }
-                .refreshable {
-                    if let hub = relay?.hub, hub.isReady { await readList(hub, settle: false) }
-                    else { await connect() }
-                }
+                .refreshable { await refreshList() }
             }
         }
+        .background(theme.colors.bg.color.ignoresSafeArea())
         .navigationTitle(machine.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -521,17 +528,83 @@ private struct CloudMachineChatsScreen: View {
         let request = listRequest
         if settle { try? await Task.sleep(for: .milliseconds(250)) }
         guard !Task.isCancelled, request == listRequest, hub === relay?.hub else { return }
+        let asked = shown
         do {
-            let page = try await CloudChatList.newest(hub, shown: shown)
+            let page = try await CloudChatList.newest(hub, shown: asked)
             guard !Task.isCancelled, request == listRequest, hub === relay?.hub else { return }
             let snapshot = CloudChatList.CachedPage(rows: page.sessions(in: hub).map(CloudChatList.CachedRow.init),
                                                     hasOlder: page.hasOlder)
             self.page = snapshot
+            pageShown = asked
             listError = nil
+            moreError = nil
             cachedList?.save(snapshot)
         } catch {
             guard !Task.isCancelled, request == listRequest, hub === relay?.hub else { return }
-            listError = "Couldn't load chats. Try again."
+            // A page more that failed says so at the list's end (Try Again); a failed read of the
+            // chats drawn says so over them.
+            if self.page?.hasOlder == true, asked > pageShown {
+                moreError = "Couldn't load older chats."
+            } else {
+                listError = "Couldn't load chats. Try again."
+            }
+        }
+    }
+
+    /// Pull to refresh: the list read again on a live link, else the machine connected again.
+    private func refreshList() async {
+        if let hub = relay?.hub, hub.isReady { await readList(hub, settle: false) }
+        else { await connect() }
+    }
+
+    /// What shows over the chats, if anything: New Chat's Sign in with GitHub card, then a failed
+    /// read of the list (a failed page more is the end's instead) or a connect failure past the quiet bound.
+    @ViewBuilder private func notices(listErrorOnTop: Bool) -> some View {
+        let line = topLine(listErrorOnTop: listErrorOnTop)
+        if gitHubNeed != nil || line != nil {
+            VStack(spacing: 8) {
+                if let need = gitHubNeed { gitHubCard(need) }
+                if let line { topLineViews(line) }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .background(theme.colors.bg.color)
+        }
+    }
+
+    /// The line over the chats: a failed list read on a live link, or why the connect stopped.
+    private enum TopLine: Equatable {
+        case listFailed(String)
+        case connectFailed(String)
+    }
+
+    private func topLine(listErrorOnTop: Bool) -> TopLine? {
+        if relay?.hub.isReady == true {
+            return listErrorOnTop ? listError.map(TopLine.listFailed) : nil
+        }
+        guard let cause = failure ?? retryingCause, autoRetry.isQuietLineShown || timedOut else { return nil }
+        return .connectFailed(cause)
+    }
+
+    @ViewBuilder private func topLineViews(_ line: TopLine) -> some View {
+        switch line {
+        case let .listFailed(cause):
+            Text(cause).foregroundStyle(.secondary)
+            // retry-prompt-ok: a list read that failed on a live link has no automatic redo; reading it is the person's call
+            Button("Retry") { listRetry += 1 }
+        case let .connectFailed(cause):
+            Text(cause).foregroundStyle(.secondary)
+            AutoRetryQuietLine(autoRetry)
+        }
+    }
+
+    /// Back from GitHub, the start runs again.
+    private func gitHubCard(_ need: GitHubSignInNeed) -> some View {
+        GitHubSignInCard(need: need) {
+            gitHubNeed = nil
+            // New Task's chat keeps its first prompt through the sign-in.
+            if firstPrompt != nil, !startedFirst { startFirst() } else { startChat() }
         }
     }
 
@@ -553,10 +626,18 @@ private struct CloudMachineChatsScreen: View {
             do {
                 let session = try await relay.startChat()
                 startedFirst = true
+                unsentPrompt = firstPrompt
                 unsentFirst = session
+                onFirstStarted()
                 sendFirst()
                 selectedSession = session
+                gitHubNeed = nil
             } catch {
+                // Same Sign in with GitHub card as a plain New Chat start.
+                if let need = (error as? CloudChatStartError)?.github {
+                    gitHubNeed = need
+                    return
+                }
                 startError = (error as? CloudChatStartError)?.message ?? "Try again."
                 startFailed = true
             }
@@ -565,9 +646,10 @@ private struct CloudMachineChatsScreen: View {
 
     /// Sends the first message once the started chat is listed.
     private func sendFirst() {
-        guard let session = unsentFirst, let firstPrompt, let store = relay?.store(sessionID: session) else { return }
+        guard let session = unsentFirst, let prompt = unsentPrompt, let store = relay?.store(sessionID: session) else { return }
         unsentFirst = nil
-        store.send(prompt: firstPrompt)
+        unsentPrompt = nil
+        store.send(prompt: prompt)
     }
 
     private func newChatTapped() {
@@ -582,11 +664,147 @@ private struct CloudMachineChatsScreen: View {
             defer { starting = false }
             do {
                 selectedSession = try await relay.startChat()
+                gitHubNeed = nil
             } catch {
+                // No GitHub access on the machine: one Sign in with GitHub card, not an alert.
+                if let need = (error as? CloudChatStartError)?.github {
+                    gitHubNeed = need
+                    return
+                }
                 startError = (error as? CloudChatStartError)?.message ?? "The Cloud machine didn't start the chat."
                 startFailed = true
             }
         }
+    }
+}
+
+/// A Cloud machine's chats on the shared infinite-scroll list (``PagedList``, verify/paged-list.md),
+/// in acpmux's order: a page more is read as the reader nears the end (no Show Older Chats button),
+/// and rows that land or move never shift the row being read. While a page more is read the end
+/// spins; if that read failed, the end offers Try Again. Apart from the screen, so its DEBUG gallery
+/// (``CloudChatsGallery``) draws the same view on fixed chats.
+struct CloudMachineChatsList: View {
+    let rows: [CloudChatsListItem]
+    let edge: PagedListEdge
+    let hasOlder: Bool
+    /// How many chats show; a page more when the reader nears the end.
+    @Binding var shown: Int
+    /// The `shown` this list was drawn with: the list asks on every scroll step near the end, and
+    /// one drawn list adds one page.
+    let drawnShown: Int
+    let select: @MainActor (String) -> Void
+    /// The end's Try Again: the page more is read again.
+    let retry: @MainActor () -> Void
+    /// Pull to refresh (nil: none).
+    var refresh: (@MainActor () async -> Void)?
+    var probe: PagedListProbe?
+
+    init(state: CloudChatsListState, shown: Binding<Int>, select: @escaping @MainActor (String) -> Void,
+         retry: @escaping @MainActor () -> Void, refresh: (@MainActor () async -> Void)? = nil,
+         probe: PagedListProbe? = nil) {
+        rows = state.rows
+        edge = state.edge
+        hasOlder = state.hasOlder
+        _shown = shown
+        drawnShown = shown.wrappedValue
+        self.select = select
+        self.retry = retry
+        self.refresh = refresh
+        self.probe = probe
+    }
+
+    var body: some View {
+        let list = PagedList(direction: .down, items: rows, phase: .loaded, edge: edge,
+                             loadMore: { showMore() }, retry: { retry() }) { item in
+            Button { select(item.id) } label: {
+                CloudChatRow(item: item)
+            }
+            .buttonStyle(.cmuxPressFill)
+            .disabled(!item.openable)
+            .accessibilityIdentifier("cloudChats.row.\(item.id)")
+        } empty: {
+            ContentUnavailableView("No chats", systemImage: "bubble.left",
+                                   description: Text("Tap New Chat to start one on this Cloud machine."))
+        }
+        .pagedIdentifier("cloudChats.list")
+        .pagedProbe(probe)
+        if let refresh { list.pagedRefresh(refresh) } else { list }
+    }
+}
+
+/// The adapter between a Cloud machine's chats and their list: the chats drawn (the page acpmux
+/// sent for `pageShown`), whether older ones follow, whether a page more is on its way, and the
+/// list's edge. The screen makes it from its acpmux page, the gallery from fixed chats.
+struct CloudChatsListState: Equatable {
+    let rows: [CloudChatsListItem]
+    let hasOlder: Bool
+    /// A page more was asked for (`shown` past `pageShown`) and has not landed: its read runs, or failed.
+    let readsOlder: Bool
+    let edge: PagedListEdge
+
+    init(rows: [CloudChatsListItem], hasOlder: Bool, pageShown: Int, shown: Int, failure: String?) {
+        self.rows = rows
+        self.hasOlder = hasOlder
+        readsOlder = hasOlder && shown > pageShown
+        edge = CloudChatList.edge(hasOlder: hasOlder, readingMore: readsOlder, failure: failure)
+    }
+}
+
+extension CloudMachineChatsList {
+    /// One page more of the chats, once per drawn list.
+    func showMore() {
+        let next = drawnShown + CloudChatList.pageSize
+        if hasOlder, shown < next { shown = next }
+    }
+}
+
+/// One Cloud chat as its row draws it (the row's height is cached per value).
+struct CloudChatsListItem: Identifiable, Equatable {
+    let id: String
+    let title: String
+    let prompt: String?
+    /// A tap opens the chat: the link is live and the hub lists it as this machine's own.
+    let openable: Bool
+
+    init(id: String, title: String, prompt: String?, openable: Bool = true) {
+        self.id = id
+        self.title = title
+        self.prompt = prompt
+        self.openable = openable
+    }
+
+    /// A row of acpmux's page, as the hub knows the chat now (the watch keeps it current), else as
+    /// the page sent it.
+    init(_ row: CloudChatList.CachedRow, current: AcpmuxSession?, ready: Bool) {
+        self.init(id: row.id, title: current?.displayName ?? row.displayName,
+                  prompt: (current?.lastPrompt ?? row.lastPrompt).flatMap { $0.isEmpty ? nil : $0 },
+                  openable: ready && current != nil && current?.peer == nil)
+    }
+}
+
+struct CloudChatRow: View {
+    let item: CloudChatsListItem
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(item.title)
+                .font(theme.type.rowTitle)
+                .foregroundStyle(theme.colors.label.color)
+            if let prompt = item.prompt {
+                Text(prompt)
+                    .font(theme.type.rowSubtitle)
+                    .foregroundStyle(theme.colors.label2.color)
+                    .lineLimit(2)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .contentShape(.rect)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(Color(uiColor: .separator)).frame(height: 1 / 3).padding(.leading, 16)
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 #endif

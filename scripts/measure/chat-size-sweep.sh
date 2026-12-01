@@ -11,6 +11,8 @@
 # SIZES: comma separated, binary units (default 1M,100M,1G,4G). The chats come from coord-sim
 # (cmux-tui/crates/coord-sim) when this tree has it, else from acpmux's chat_size_fixture.rs; each line
 # names its "source". Every chat is generated in the run, into the test's scratch, and removed after its size.
+# The 1M baseline runs ACPMUX_CHAT_BASE_RUNS times (default 3) and every ratio divides by each metric's median:
+# one 1M run's RSS moves by about 10% between runs, which alone moved the max across the 1.2x bar.
 #
 # Any runner is a producer of NOW's infinite_chat_size_ratio_max (cmuxterm-hq now_benches.py), beside the perf
 # cron's fleet Mac part (scripts/cmux-next/chat-size-ratio.py, which stays authoritative while fresh): the run also
@@ -31,8 +33,14 @@ if [ "${CHAT_SIZE_DHAT:-}" = 1 ]; then
   features=(--features dhat-heap)
   export ACPMUX_GOD_DHAT=1 CARGO_PROFILE_RELEASE_DEBUG=line-tables-only
 fi
+# The allocator behind a number: CHAT_SIZE_ALLOC=mimalloc builds a gnu daemon with mimalloc (the shipped
+# musl packages' allocator) in place of glibc's, so a gap glibc keeps and mimalloc returns shows as such.
+if [ "${CHAT_SIZE_ALLOC:-}" = mimalloc ]; then
+  features+=(--features mimalloc-gnu)
+fi
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 out_dir="${FAST_CHECKS_OUT:-${TMPDIR:-/tmp}}"
+mkdir -p "$out_dir"
 log="$out_dir/chat-size-sweep.log"
 [ -n "${FAST_CHECKS_OUT:-}" ] && exec > >(tee -a "$log") 2>&1
 head_sha="$(git -C "$root" rev-parse HEAD)"
@@ -53,7 +61,7 @@ run_log="$(mktemp)"
 trap 'rm -f "$run_log"' EXIT
 code=0
 ACPMUX_CHAT_SIZES="$sizes" ACPMUX_CHAT_SIM_BIN="$sim_bin" \
-  cargo test -p acpmux --release "${features[@]}" --test god_daemon chat_size_sweep -- --ignored --nocapture 2>&1 | tee "$run_log" \
+  cargo test -p acpmux --release ${features[@]+"${features[@]}"} --test god_daemon chat_size_sweep -- --ignored --nocapture 2>&1 | tee "$run_log" \
   || code=$?
 # The row any runner publishes: the harness's last `infinite_chat_size_ratio_max <ratio> <axis> <size>` line.
 python3 - "$run_log" "$out_dir/chat-size-row.json" "$sizes" "$head_sha" "$(hostname -s 2>/dev/null || hostname)" <<'PY'

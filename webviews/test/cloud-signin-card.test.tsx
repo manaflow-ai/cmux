@@ -5,17 +5,6 @@
 // the person's click. These tests drive the card and its wire with a mocked client.
 import { afterAll, beforeEach, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import {
-  autoSignIn,
-  cloudAgentLogin,
-  localApiKeyLogin,
-  loginAgent,
-  loginFailure,
-  offersGateway,
-  signInURL,
-  signsInByPage,
-  takesApiKey,
-} from "../src/agent-session/acpmux/cloudAgentLogin";
 import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
@@ -54,6 +43,17 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
+const {
+  autoSignIn,
+  cloudAgentLogin,
+  localApiKeyLogin,
+  loginAgent,
+  loginFailure,
+  offersGateway,
+  signInURL,
+  signsInByPage,
+  takesApiKey,
+} = await import("../src/agent-session/acpmux/cloudAgentLogin");
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
@@ -172,41 +172,36 @@ beforeEach(async () => {
   await act(async () => root.render(<></>));
 });
 
-test.each(["full", "off", "reduced"])("sign-in steps resize their action row with motion %s", async (motion) => {
-  const { client } = mockClient();
-  const { signIn } = signInFor(client);
-  await render({ route: cloudRoute, cloudSignIn: signIn });
-  const actions = host.querySelector<HTMLElement>(".cv-turn-error__actions")!;
-  const frames: Keyframe[][] = [];
-  let cancellations = 0;
-  const html = dom.window.document.documentElement;
-  html.dataset.agentMotion = motion;
-  actions.getBoundingClientRect = () => ({ height: actions.querySelector("input") ? 100 : 24 }) as DOMRect;
-  actions.animate = (keyframes) => {
-    frames.push(keyframes as Keyframe[]);
-    return { cancel: () => cancellations++ } as unknown as Animation;
-  };
-  try {
-    await act(async () => button("Use an API key")!.click());
-    expect(actions.querySelector('input[type="password"]')).not.toBeNull();
-    expect(frames).toEqual(
-      motion === "full"
-        ? [
-            [
-              { height: "24px", maxHeight: "24px" },
-              { height: "100px", maxHeight: "100px" },
-            ],
-          ]
-        : [],
-    );
-    // Going away cancels the finite resize and removes the clip immediately.
-    await act(async () => root.render(<></>));
-    expect(cancellations).toBe(motion === "full" ? 1 : 0);
-    expect(actions.style.overflow).toBe("");
-  } finally {
-    delete html.dataset.agentMotion;
-  }
-});
+// Rule 7 (design/transcript-motion-model.md): a step's action row takes its new height in one frame
+// under every motion setting; nothing animates its size.
+test.each(["full", "off", "reduced"])(
+  "sign-in steps change their action row in one frame with motion %s",
+  async (motion) => {
+    const { client } = mockClient();
+    const { signIn } = signInFor(client);
+    await render({ route: cloudRoute, cloudSignIn: signIn });
+    const actions = host.querySelector<HTMLElement>(".cv-turn-error__actions")!;
+    const frames: Keyframe[][] = [];
+    let cancellations = 0;
+    const html = dom.window.document.documentElement;
+    html.dataset.agentMotion = motion;
+    actions.getBoundingClientRect = () => ({ height: actions.querySelector("input") ? 100 : 24 }) as DOMRect;
+    actions.animate = (keyframes) => {
+      frames.push(keyframes as Keyframe[]);
+      return { cancel: () => cancellations++ } as unknown as Animation;
+    };
+    try {
+      await act(async () => button("Use an API key")!.click());
+      expect(actions.querySelector('input[type="password"]')).not.toBeNull();
+      expect(frames).toEqual([]);
+      await act(async () => root.render(<></>));
+      expect(cancellations).toBe(0);
+      expect(actions.style.overflow).toBe("");
+    } finally {
+      delete html.dataset.agentMotion;
+    }
+  },
+);
 
 test("only an allowed provider page over https opens", () => {
   expect(signInURL("https://claude.ai/oauth/authorize?code=true")).toBe("https://claude.ai/oauth/authorize?code=true");
@@ -975,7 +970,8 @@ test("Gemini and Grok are login agents, each with its own ways in", () => {
   expect([signsInByPage("opencode"), takesApiKey("opencode")]).toEqual([false, true]);
   expect(loginAgent(undefined)).toBeUndefined();
   expect([signsInByPage("cursor"), takesApiKey("cursor")]).toEqual([true, false]);
-  expect([signsInByPage("gemini"), takesApiKey("gemini")]).toEqual([false, true]);
+  // Gemini signs in with Google on its page or with a key (#69330).
+  expect([signsInByPage("gemini"), takesApiKey("gemini")]).toEqual([true, true]);
   expect([signsInByPage("grok"), takesApiKey("grok")]).toEqual([true, false]);
   expect([signsInByPage("codex"), takesApiKey("codex")]).toEqual([true, true]);
   // Grok's sign-in hosts open; look-alikes never do.
@@ -1001,21 +997,21 @@ test("Gemini and Grok are login agents, each with its own ways in", () => {
   expect(localApiKeyLogin({ ...base, machineID: undefined, harness: "gemini" })).toBeUndefined();
 });
 
-test("Gemini: Use an API key is the card's one filled button, and the key is saved for gemini", async () => {
+test("Gemini: Open sign-in page leads, Use an API key follows, and the key is saved for gemini", async () => {
   const { client, calls, sent } = mockClient({ apiKey: () => ({ saved: true, restarted: true }) });
   const { signIn, intents } = signInFor(client, { harness: "gemini" });
   await render({ route: geminiRoute, cloudSignIn: signIn, switchModel: () => undefined });
-  expect(labels().slice(0, 2)).toEqual(["Use an API key", "Switch model"]);
-  expect(buttons().some((element) => element.textContent?.startsWith("Sign in to"))).toBe(false);
-  expect(button("Use an API key")!.classList.contains("cv-turn-error__primary")).toBe(true);
-  expect(button("Switch model")!.classList.contains("cv-turn-error__primary")).toBe(false);
+  // Gemini signs in with Google on its page first, a key second (#69330).
+  expect(labels().slice(0, 2)).toEqual(["Open sign-in page", "Use an API key"]);
+  expect(button("Open sign-in page")!.classList.contains("cv-turn-error__primary")).toBe(true);
+  expect(button("Use an API key")!.classList.contains("cv-turn-error__primary")).toBe(false);
   await act(async () => button("Use an API key")!.click());
   const input = host.querySelector<HTMLInputElement>('.cv-turn-signin__input[type="password"]')!;
   await typeInto(input, "  AIzaTest123  ");
   await act(async () => button("Save")!.click());
   await flush();
   expect(calls).toContainEqual(["apiKey", "gemini", "chat-1", "AIzaTest123"]);
-  // No start ever ran: Gemini has no sign-in page here.
+  // The key path never starts the page sign-in.
   expect(calls.some((call) => call[0] === "start")).toBe(false);
   expect(host.textContent).toContain("Signed in.");
   expect(host.innerHTML).not.toContain("AIzaTest123");

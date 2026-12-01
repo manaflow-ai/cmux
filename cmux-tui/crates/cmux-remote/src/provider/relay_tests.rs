@@ -12,6 +12,7 @@ use tokio_tungstenite::tungstenite::handshake::server::Request;
 use tokio_tungstenite::tungstenite::protocol::frame::Frame;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::{Data, OpCode};
 
+use super::liveness::RETRY_AFTER_MAX;
 use super::*;
 
 /// The wall clock of [`a_pause_longer_than_the_backoff_resets_the_counters_whichever_wakeup_fires`]:
@@ -1916,6 +1917,111 @@ async fn an_inline_ready_makes_the_control_socket_the_circuit() {
     tokio::time::timeout(Duration::from_secs(10), server).await.unwrap().unwrap();
 }
 
+/// An early Connect (`with_early_connect`): `open` hands the control socket back before the
+/// relay answers, so the first frame reaches the relay *before* its `Ready`, one round trip
+/// sooner; the link's first receive reads that `Ready`, then the frames.
+#[tokio::test]
+async fn an_early_connect_sends_the_first_frame_before_the_ready() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let (mut control, _) = accept_with_authorization(stream).await;
+        let RelayControl::Connect { lane, generation, inline, .. } =
+            receive_test_control(&mut control).await
+        else {
+            panic!("expected client connect");
+        };
+        assert!(inline, "an early Connect is an inline one");
+        // Nothing answered yet, and the first frame is already here.
+        let message = control.next().await.unwrap().unwrap();
+        let Message::Binary(payload) = message else {
+            panic!("expected the first frame behind the Connect, got {message:?}");
+        };
+        let circuit = CircuitId("early-circuit".into());
+        send_test_control(&mut control, &RelayControl::Ready { circuit, lane, generation }).await;
+        control.send(Message::Binary(payload)).await.unwrap();
+        let _ = control.next().await;
+    });
+
+    let group = early_provider().connect(early_request(address)).await.unwrap();
+    let link = tokio::time::timeout(
+        Duration::from_secs(10),
+        group.open(LinkRequest { lane: Lane::Control, generation: 0 }),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    link.send(Bytes::from_static(b"msg1")).await.unwrap();
+    assert_eq!(link.receive().await.unwrap().unwrap(), &b"msg1"[..]);
+    link.close().await.unwrap();
+    group.close().await.unwrap();
+    tokio::time::timeout(Duration::from_secs(10), server).await.unwrap().unwrap();
+}
+
+/// An early Connect the relay answers with `Allocated` (no Standby free) or an error: the link
+/// fails with `EARLY_CONNECT_NOT_INLINE`, the caller's cue to dial again with it off.
+#[tokio::test]
+async fn an_early_connect_answered_without_a_circuit_fails_for_the_redial() {
+    for answer in ["allocated", "error"] {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let (mut control, _) = accept_with_authorization(stream).await;
+            let RelayControl::Connect { lane, generation, .. } =
+                receive_test_control(&mut control).await
+            else {
+                panic!("expected client connect");
+            };
+            let reply = if answer == "allocated" {
+                RelayControl::Allocated {
+                    circuit: CircuitId("two-hop".into()),
+                    lane,
+                    generation,
+                    join_ticket: "join".into(),
+                }
+            } else {
+                RelayControl::Error {
+                    code: "slot-offline".into(),
+                    message: "no daemon".into(),
+                    retryable: true,
+                }
+            };
+            send_test_control(&mut control, &reply).await;
+            let _ = control.next().await;
+        });
+
+        let group = early_provider().connect(early_request(address)).await.unwrap();
+        let link = group.open(LinkRequest { lane: Lane::Control, generation: 0 }).await.unwrap();
+        let error = link.receive().await.unwrap_err().to_string();
+        assert!(error.contains(EARLY_CONNECT_NOT_INLINE), "{answer}: {error}");
+        let _ = link.close().await;
+        group.close().await.unwrap();
+        tokio::time::timeout(Duration::from_secs(10), server).await.unwrap().unwrap();
+    }
+}
+
+fn early_provider() -> RelayProvider {
+    RelayProvider::new(RelayClientConfig {
+        slot: "test-slot".into(),
+        ticket: "client-ticket".into(),
+        maximum_frame_bytes: 64,
+        control_timeout: Duration::from_secs(5),
+    })
+    .unwrap()
+    .with_early_connect(true)
+}
+
+fn early_request(address: std::net::SocketAddr) -> ConnectRequest {
+    ConnectRequest {
+        endpoint: Url::parse(&format!("relay+ws://{address}/v1/relay")).unwrap(),
+        session: SessionId::ZERO,
+        lane_policy: LanePolicy::Isolated,
+        routing: BTreeMap::new(),
+    }
+}
+
 /// A registration's config as its loop holds it: the endpoint already the WebSocket URL.
 fn standby_config(address: std::net::SocketAddr) -> RelayDaemonConfig {
     RelayDaemonConfig {
@@ -2380,4 +2486,130 @@ async fn a_daemon_registers_on_a_second_socket_when_the_first_open_hangs() {
         .await
         .expect("relay registration shutdown did not complete");
     server.abort();
+}
+
+#[test]
+fn retryable_allocation_error_carries_the_relays_reason() {
+    let error = relay_unavailable_detail(
+        "relay allocation is temporarily unavailable",
+        "slot-circuit-capacity",
+        "slot live circuit limit reached: 30 leased (2 unjoined, 28 active) + 2 inline of 32",
+    );
+    assert_eq!(
+        error.to_string(),
+        relay_unavailable("relay allocation is temporarily unavailable", "slot-circuit-capacity")
+            .to_string()
+            + ": slot live circuit limit reached: 30 leased (2 unjoined, 28 active) + 2 inline of 32"
+    );
+    assert!(error.to_string().contains("(relay code slot-circuit-capacity): slot live"));
+    for hostile in ["", "line\nbreak", &"x".repeat(201)] {
+        assert_eq!(
+            relay_unavailable_detail("prefix", "slot-busy", hostile).to_string(),
+            relay_unavailable("prefix", "slot-busy").to_string(),
+            "{hostile:?} is not shown"
+        );
+    }
+}
+
+#[test]
+fn retry_after_is_read_in_seconds_and_capped() {
+    let mut headers = http::HeaderMap::new();
+    assert_eq!(retry_after_of(&headers), None);
+    headers.insert(http::header::RETRY_AFTER, "1".parse().unwrap());
+    assert_eq!(retry_after_of(&headers), Some(Duration::from_secs(1)));
+    headers.insert(http::header::RETRY_AFTER, " 7 ".parse().unwrap());
+    assert_eq!(retry_after_of(&headers), Some(Duration::from_secs(7)));
+    headers.insert(http::header::RETRY_AFTER, "86400".parse().unwrap());
+    assert_eq!(retry_after_of(&headers), Some(RETRY_AFTER_MAX));
+    headers.insert(http::header::RETRY_AFTER, "Wed, 21 Oct 2026 07:28:00 GMT".parse().unwrap());
+    assert_eq!(retry_after_of(&headers), None);
+}
+
+/// A Connect refused for its ticket or its CarrierGrant is retryable and names the relay's code,
+/// so the dial's next attempt fetches a fresh pair (cloud-link-connect-production, 2026-11-30
+/// 09:55Z: one refusal ended dial 19 of both runners as "relay rejected the authenticated
+/// operation", with no code). A refusal no fresh credential cures stays terminal, with its code.
+#[test]
+fn a_refused_ticket_or_grant_is_retryable_and_names_its_code() {
+    for code in [
+        "unauthorized",
+        "ticket-expired",
+        "grant-replayed",
+        "grant-expired",
+        "grant-rejected",
+        "grant-required",
+    ] {
+        assert!(relay_credential_refusal(code), "{code}");
+        let error = relay_credential_rejection(code);
+        assert!(error.is_retryable_carrier_failure(), "{code}: {error}");
+        assert!(error.to_string().contains(&format!("(relay code {code})")), "{error}");
+    }
+    for code in ["grant-unverifiable", "invalid-connect", "slot-busy"] {
+        assert!(!relay_credential_refusal(code), "{code}");
+    }
+    let terminal = relay_rejection("invalid-connect");
+    assert!(!terminal.is_retryable_carrier_failure());
+    assert!(terminal.to_string().contains("(relay code invalid-connect)"), "{terminal}");
+}
+
+#[test]
+fn relay_close_words_name_the_code_and_a_clean_reason() {
+    use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+    use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+
+    assert_eq!(relay_close_words(None), "the relay closed the circuit with no close code");
+    let empty = CloseFrame { code: CloseCode::Away, reason: "".into() };
+    assert_eq!(relay_close_words(Some(&empty)), "the relay closed the circuit (close 1001)");
+    let noisy = CloseFrame {
+        code: CloseCode::Error,
+        reason: format!("peer\n\u{7}gone{}", "x".repeat(400)).into(),
+    };
+    let words = relay_close_words(Some(&noisy));
+    assert!(words.starts_with("the relay closed the circuit (close 1011: peergone"), "{words}");
+    assert!(!words.contains('\n') && !words.contains('\u{7}'), "{words}");
+    assert!(words.len() < 200, "reason was not bounded: {words}");
+}
+
+// Every session-move page dial that failed since 19:09Z said only
+// "link closed during handshake": the relay's close code and reason were dropped, so nobody
+// could tell a relay-side close from the source dropping the link. The link keeps them now,
+// and the handshake error carries them (keeping the prefix the carrier contract matches).
+#[tokio::test]
+async fn relay_circuit_close_frame_reaches_the_handshake_error() {
+    use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+    use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = Url::parse(&format!("ws://{}", listener.local_addr().unwrap())).unwrap();
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+        socket
+            .close(Some(CloseFrame {
+                code: CloseCode::Error,
+                reason: "circuit peer disconnected".into(),
+            }))
+            .await
+            .unwrap();
+        while socket.next().await.is_some() {}
+    });
+    let socket =
+        match connect_relay_socket_once(&endpoint, None, 1 << 16, &RelayTls::default()).await {
+            Ok(socket) => socket,
+            Err(_) => panic!("relay WebSocket dial failed"),
+        };
+    let link =
+        RelayCircuitLink::new_with_framing("test", 1 << 16, RelayCircuitFraming::Single, socket);
+    assert_eq!(link.closed_by(), None);
+    assert!(link.receive().await.unwrap().is_none(), "a Close frame ends the link");
+    let who = link.closed_by().expect("the relay's close was not kept");
+    assert!(who.contains("close 1011: circuit peer disconnected"), "{who}");
+
+    let error = crate::crypto::CryptoError::UnexpectedEof { closed_by: Some(who) };
+    let text = error.to_string();
+    assert!(
+        text.starts_with("link closed during handshake: the relay closed the circuit"),
+        "{text}"
+    );
+    server.await.unwrap();
 }

@@ -321,7 +321,8 @@ final class WindowRootView: NSView, WindowSurfacePainting, PaintHoldHosting {
         let (left, bandEdge) = (sidebarSide == .left, convert(toolbarBand.frame, to: nil).maxX + Metrics.space2) // the band's edge as it closes up
         sidebar.sidebarView.followToolbarBand(windowControls: left, reserve: left ? fullBandMaxX + Metrics.space2 : Metrics.space3, edgeInWindow: left ? bandEdge : nil)
         if presenceChanged { onToolbarBandPresenceChange?() }
-        layoutTitlebarReveal(rowHeight: rowHeight, openForwardMaxX: alignedFullBand.minX + toolbarBand.slots().width)
+        let slots = toolbarBand.slots(), toggle = slots.frames.first.map { $0.x + $0.width } ?? 0
+        layoutTitlebarReveal(rowHeight: rowHeight, openForwardMaxX: alignedFullBand.minX + slots.width, openToggleMaxX: alignedFullBand.minX + toggle)
         sidebarFloat.layout(in: self, rowHeight: rowHeight, sidebarHidden: sidebarHidden, side: sidebarSide, cornerRadius: mainPaneCornerRadius)
         layoutTitlebarAccessories(midY: midY)
     }
@@ -337,6 +338,9 @@ final class WindowRootView: NSView, WindowSurfacePainting, PaintHoldHosting {
 
     /// Called after `show(_:)` swaps the content (a top page or a workspace).
     var onContentChange: (() -> Void)?
+    /// A workspace's view is about to hide (a switch to another workspace or a top page) while it is still on screen:
+    /// its chats are pictured now, since a hidden chat never is (`AgentPanePictures.willHide`, #56159).
+    var willHideWorkspace: ((NSView) -> Void)?
 
     /// Keeps the outgoing content until its unpainted pages paint, or show their pictures after two frames of its screen.
     let paintHold = PanePaintHold(owner: "window.paint-hold", frames: 2)
@@ -399,6 +403,7 @@ final class WindowRootView: NSView, WindowSurfacePainting, PaintHoldHosting {
     /// leaves the window). Other content leaves the window.
     private func withdraw(_ view: NSView) {
         guard view is WorkspaceContentView, view.superview === contentHost else { return view.removeFromSuperview() }
+        if !view.isHidden { willHideWorkspace?(view) }
         if !view.handKeyboardToWindow(), let window {
             // A field editor that refuses to resign while it validates: end the edit, then resign.
             window.endEditing(for: nil)

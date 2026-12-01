@@ -28,6 +28,20 @@ public nonisolated struct CloudNewWorkspaceSetting: Sendable {
         root.value(at: Self.turnCheckpointsPath)?.boolValue ?? Self.turnCheckpointsDefault
     }
 
+    /// Whether a Cloud start carries this Mac's GitHub CLI login to the person's own machine: on unless the person's
+    /// file turns it off, or an administrator's policy does (cmux#66109: the person's own login is how a Cloud machine's
+    /// git pushes and gh opens pull requests; the cmux GitHub App stays the fallback). Only the person's file can turn
+    /// it on: a policy's `true` never reaches `effective` (cmux-config `limit_github_login_policy`).
+    public func useMyGitHubLogin(personal: JSONValue, effective: JSONValue) -> Bool {
+        personal.value(at: Self.useMyGitHubLoginPath)?.boolValue != false
+            && effective.value(at: Self.useMyGitHubLoginPath)?.boolValue != false
+    }
+
+    @MainActor public static func useMyGitHubLogin(_ settings: SettingsController?) -> Bool {
+        guard let settings else { return false }
+        return Self().useMyGitHubLogin(personal: settings.fileRoot, effective: settings.snapshot.root)
+    }
+
     /// Whether a running Cloud chat takes Mac folders live (`cloud.addFolderLive`): Sources' Add
     /// Folder and an agent's access-request cards in every Cloud chat. A missing or non-boolean
     /// value is on (Leo, 2026-11-25: "it doesnt work if it's not \"on by default\"").

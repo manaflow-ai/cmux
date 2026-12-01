@@ -29,7 +29,14 @@ fn health(ram_gb: f64, cores: u64, load: f64, disk_gb: f64, live: u64) -> Value 
 }
 
 fn c(name: &str, health: Value) -> Candidate {
-    Candidate { name: name.into(), local: false, health, health_at: None, via_hub: false }
+    Candidate {
+        name: name.into(),
+        local: false,
+        health,
+        health_at: None,
+        via_hub: false,
+        unreachable: None,
+    }
 }
 
 fn host<'a>(v: &'a Value, name: &str) -> &'a Value {
@@ -334,6 +341,25 @@ fn a_drained_lane_host_is_never_a_placement_candidate() {
         reg["machines"]["big"]["lanes"]["accept_new"] = open.clone();
         assert_eq!(place(&both, Some(&reg), Work::Agent)["pick"], "big", "{open}");
     }
+}
+
+/// A machine that is never a lane host (`lanes.lane_host` false: Leo's own box; Leo,
+/// 2026-11-27: "then please don't rely on" it) is refused even while it accepts new lanes.
+#[test]
+fn a_machine_that_is_never_a_lane_host_is_refused() {
+    let both =
+        [c("big", health(60.0, 32, 1.0, 400.0, 0)), c("small", health(5.0, 8, 7.9, 30.0, 0))];
+    let mut reg = registry();
+    reg["machines"]["big"]["lanes"]["accept_new"] = json!(true);
+    reg["machines"]["big"]["lanes"]["lane_host"] = json!(false);
+    let v = place(&both, Some(&reg), Work::Agent);
+    assert_eq!(v["pick"], "small", "{v}");
+    assert_eq!(host(&v, "big")["refused"], "never a lane host (lanes.lane_host false)");
+    reg["machines"]["big"]["lanes"]["lane_host_why"] = json!("Leo's personal box");
+    let v = place(&both, Some(&reg), Work::Agent);
+    assert_eq!(host(&v, "big")["refused"], "never a lane host: Leo's personal box");
+    reg["machines"]["big"]["lanes"]["lane_host"] = json!(true);
+    assert_eq!(place(&both, Some(&reg), Work::Agent)["pick"], "big");
 }
 
 /// A machine a person works at: `interactive: true`, or the registry's role for one (`leo-mac`,
@@ -705,10 +731,11 @@ fn the_lane_cap_is_counted_as_lane_admission_room_for_counts_it() {
             );
         }
     }
-    // No cap, or no count: unknown. A ceiling under max_lanes is no ceiling.
+    // No cap configured, or a cap with no count read. A ceiling under max_lanes is no ceiling.
     let none = Lanes::from_registry(&json!({"headroom_max_lanes": 12}));
-    assert_eq!(none.cap_state(Some(3), true), CapState::Unknown);
-    assert_eq!(lanes.cap_state(None, true), CapState::Unknown);
+    assert_eq!(none.cap_state(Some(3), true), CapState::NoCap);
+    assert_eq!(none.cap_state(None, true), CapState::NoCap);
+    assert_eq!(lanes.cap_state(None, true), CapState::NoCount);
     let low = Lanes::from_registry(&json!({"max_lanes": 6, "headroom_max_lanes": 4}));
     assert_eq!(low.cap_state(Some(6), true), CapState::Full);
 
@@ -774,6 +801,193 @@ fn the_pick_order_is_under_then_headroom_then_unread_then_full() {
 }
 
 #[test]
+fn a_cap_with_no_live_count_ranks_after_headroom_and_no_cap_ranks_with_under() {
+    // max_lanes 3, headroom_max_lanes 5 on light and small; desk has no max_lanes at all.
+    let mut reg = registry();
+    for name in ["light", "small", "big"] {
+        let lanes = &mut reg["machines"][name]["lanes"];
+        lanes["max_lanes"] = json!(3);
+        lanes["headroom_max_lanes"] = json!(5);
+    }
+    reg["machines"]["desk"]["lanes"].as_object_mut().unwrap().remove("max_lanes");
+    let no_live = |ram: f64| {
+        let mut h = health(ram, 12, 1.0, 300.0, 0);
+        h.as_object_mut().unwrap().remove("liveSessions");
+        h
+    };
+    // light has a cap and no count, with room for 11 (RAM); small is past max_lanes on headroom
+    // with room for 1. Where light stands against its cap is not known: headroom goes first.
+    let no_count = c("light", no_live(40.0));
+    let headroom = c("small", health(60.0, 16, 1.0, 300.0, 4));
+    let v = place(&[no_count.clone(), headroom.clone()], Some(&reg), Work::Agent);
+    assert_eq!(v["pick"], "small", "{v:#}");
+    assert_eq!(host(&v, "light")["room"], 11.0, "{v:#}");
+    // A host with no cap configured ranks with under: ahead of the headroom host.
+    let no_cap = c("desk", health(40.0, 16, 1.0, 300.0, 9));
+    let v = place(&[headroom, no_count, no_cap], Some(&reg), Work::Agent);
+    assert_eq!(v["pick"], "desk", "{v:#}");
+    // With no room anywhere, the cap with no count still goes ahead of a full host.
+    let full = c("big", health(60.0, 32, 1.0, 400.0, 5));
+    let v = place(&[full, c("light", no_live(8.0))], Some(&reg), Work::Agent);
+    assert_eq!((&v["pick"], &v["overloaded"]), (&json!("light"), &json!(true)), "{v:#}");
+}
+
+#[test]
+fn headroom_needs_ram_and_load_read() {
+    // light: max_lanes 3, headroom_max_lanes 5, 4 live. With RAM and load read it has headroom
+    // (room for 1); a reading missing either shows none, so 4 of 3 lanes is full.
+    let mut reg = registry();
+    reg["machines"]["light"]["lanes"]["headroom_max_lanes"] = json!(5);
+    let read = health(40.0, 12, 1.0, 300.0, 4);
+    let v = place(&[c("light", read.clone())], Some(&reg), Work::Agent);
+    assert_eq!((&host(&v, "light")["ok"], &host(&v, "light")["room"]), (&json!(true), &json!(1.0)));
+    for missing in ["ram", "load"] {
+        let mut h = read.clone();
+        h.as_object_mut().unwrap().remove(missing);
+        let v = place(&[c("light", h)], Some(&reg), Work::Agent);
+        assert_eq!(host(&v, "light")["refused"], "no room: lanes is the limit", "{missing}: {v:#}");
+        assert!(host(&v, "light")["why"].as_str().unwrap().contains("4/3 lanes"), "{v:#}");
+    }
+}
+
+/// A host whose remote chain refused a start not long ago (`place_demoting`) goes after the
+/// hosts that stand the same against their lane cap and room, and is never taken out: a host
+/// under its cap with the record still goes ahead of one at its cap and of an unread one, and
+/// with nothing else it is the pick `place` would make, so a record alone never makes "no host
+/// has room".
+#[test]
+fn a_refusal_record_ranks_after_the_lane_cap_and_room_and_before_the_tier() {
+    let reg = registry();
+    let line = || vec![("big".to_owned(), "its remote chain refused a start at T".to_owned())];
+    let roomy = || c("big", health(60.0, 32, 2.0, 400.0, 0));
+    // Both under the cap, both with room: the one without a record, though it has less room.
+    let v = place_demoting(
+        &[roomy(), c("small", health(16.0, 8, 0.2, 200.0, 0))],
+        &line(),
+        Some(&reg),
+        Work::Agent,
+    );
+    assert_eq!(v["pick"], "small", "{v:#}");
+    assert_eq!(host(&v, "big")["demoted"], "its remote chain refused a start at T", "{v:#}");
+    assert_eq!(host(&v, "big")["ok"], true, "demoted, not refused: {v:#}");
+    // The other is at its lane cap, or has no reading, or has no room: the recorded one is
+    // picked, not "overloaded", and says why.
+    for small in [health(16.0, 8, 0.2, 200.0, 12), Value::Null, health(2.0, 8, 0.2, 200.0, 0)] {
+        let v = place_demoting(&[roomy(), c("small", small)], &line(), Some(&reg), Work::Agent);
+        assert_eq!((&v["pick"], &v["overloaded"]), (&json!("big"), &json!(false)), "{v:#}");
+        assert!(v["why"].as_str().unwrap().contains("picked although its remote chain"), "{v:#}");
+    }
+    // Ahead of the tier: with both in the same cap state, the record outranks a better tier.
+    let mut tiered = reg.clone();
+    tiered["lane_place"] = json!({"placement_preference": ["big", "small"]});
+    let v = place_demoting(
+        &[roomy(), c("small", health(16.0, 8, 0.2, 200.0, 0))],
+        &line(),
+        Some(&tiered),
+        Work::Agent,
+    );
+    assert_eq!(v["pick"], "small", "{v:#}");
+    // Alone, the verdict is the one `place` gives.
+    let alone = place_demoting(&[roomy()], &line(), Some(&reg), Work::Agent);
+    assert_eq!(alone["pick"], place(&[roomy()], Some(&reg), Work::Agent)["pick"]);
+    assert_eq!(alone["pick"], "big", "{alone:#}");
+    // Every host recorded and none with room: the one `place` would take, never no pick.
+    let full =
+        || [c("big", health(2.0, 32, 2.0, 400.0, 0)), c("small", health(1.0, 8, 0.2, 200.0, 0))];
+    let both = vec![line()[0].clone(), ("small".to_owned(), "x".to_owned())];
+    let v = place_demoting(&full(), &both, Some(&reg), Work::Agent);
+    assert_eq!(v["pick"], place(&full(), Some(&reg), Work::Agent)["pick"], "{v:#}");
+    assert!(v["pick"].is_string(), "{v:#}");
+    // Past the room too, the pick's why still says it has a record.
+    assert_eq!(v["overloaded"], true, "{v:#}");
+    assert!(v["why"].as_str().unwrap().contains("; picked although "), "{v:#}");
+}
+
+/// 2026-11-25: `machine pick` chose a host whose copy then failed with "Connection closed", and
+/// the launch went elsewhere by hand. A host the transport cannot reach takes nothing, even the
+/// overloaded fallback: the one it can reach takes the work, over its cap if it must.
+#[test]
+fn a_host_the_transport_cannot_reach_is_never_picked() {
+    let gone = Candidate {
+        unreachable: Some("unreachable: scp: Connection closed 30s ago".into()),
+        ..c("big", health(60.0, 32, 0.0, 400.0, 0))
+    };
+    let v = place(
+        &[gone.clone(), c("small", health(16.0, 8, 0.2, 200.0, 0))],
+        Some(&registry()),
+        Work::Agent,
+    );
+    assert_eq!(v["pick"], "small", "{v:#}");
+    let big = host(&v, "big");
+    assert_eq!(big["ok"], false, "{v:#}");
+    assert_eq!(big["load"], false, "not a load refusal, so never the overloaded fallback: {v:#}");
+    assert!(big["refused"].as_str().unwrap().contains("Connection closed"), "{v:#}");
+
+    // The only other host is past its cap: it takes the work overloaded, not the unreachable one.
+    let v = place(
+        &[gone.clone(), c("small", health(16.0, 8, 0.2, 200.0, 12))],
+        Some(&registry()),
+        Work::Agent,
+    );
+    assert_eq!((&v["pick"], &v["overloaded"]), (&json!("small"), &json!(true)), "{v:#}");
+
+    // Alone, it is no pick at all: the caller falls back as it does when no host takes the work.
+    let v = place(&[gone], Some(&registry()), Work::Agent);
+    assert_eq!(v["pick"], Value::Null, "{v:#}");
+}
+
+/// A peer row's stale reading, failed read, or recorded transfer failure marks the candidate.
+#[test]
+fn a_peer_row_says_when_it_cannot_be_reached() {
+    let now = 100 * reach::STALE_MS;
+    let row =
+        |at: u64| json!({"name": "lane", "connected": true, "health": {"cpus": 4}, "healthAt": at});
+    let none = reach::Failures::default();
+    assert_eq!(Candidate::peer_at(&row(now - 1_000), now, &none).unwrap().unreachable, None);
+    let stale = Candidate::peer_at(&row(now - 2 * reach::STALE_MS), now, &none).unwrap();
+    assert!(stale.unreachable.unwrap().contains("min old"));
+    let mut failed = reach::Failures::default();
+    failed.record("lane", "scp: Connection closed", now - 1_000);
+    let c = Candidate::peer_at(&row(now - 1_000), now, &failed).unwrap();
+    assert!(c.unreachable.unwrap().contains("scp: Connection closed"));
+}
+
+/// A lane host, 2026-11-28: room for 6 by its reading, but it refused every start. A
+/// refused start passes it over for the next pick; the other host takes the work.
+#[test]
+fn a_host_that_refused_a_start_takes_no_pick_while_another_has_room() {
+    let now = reach::STALE_MS;
+    let row = |name: &str| {
+        json!({"name": name, "connected": true, "state": "connected",
+        "health": health(40.0, 12, 1.0, 300.0, 1), "healthAt": now})
+    };
+    let mut refused = reach::Failures::default();
+    refused.record_refused("big", "session_new.invalid_params: chats is not a directory", now);
+    let cands: Vec<_> = ["big", "small"]
+        .iter()
+        .map(|n| Candidate::peer_at(&row(n), now, &refused).unwrap())
+        .collect();
+    let v = place(&cands, Some(&registry()), Work::Agent);
+    assert_eq!(v["pick"], "small", "{v:#}");
+    let why = host(&v, "big")["refused"].as_str().unwrap_or_default().to_owned();
+    assert!(why.starts_with("start refused: session_new.invalid_params"), "{why}");
+}
+
+#[test]
+fn a_hub_only_host_with_a_pushed_reading_is_weighed_not_unknown() {
+    // The row `mesh_book_hosts` builds from the address book: via the hub, health pushed.
+    let now = reach::STALE_MS;
+    let row = json!({"name": "big", "connected": true, "state": "connected", "via": "hub",
+        "health": health(40.0, 12, 1.0, 300.0, 1), "healthAt": now});
+    let cand = Candidate::peer_at(&row, now, &reach::Failures::default()).unwrap();
+    assert!(cand.via_hub);
+    let v = place(&[cand], Some(&registry()), Work::Agent);
+    let why = host(&v, "big")["why"].as_str().unwrap_or_default().to_owned();
+    assert!(!why.contains("resources unknown"), "{why}");
+    assert_eq!(v["pick"], "big", "{v:#}");
+}
+
+#[test]
 fn role_holders_fold_into_machine_roles() {
     let mut reg = json!({
         "machines": {"mac": {"roles": ["ci-runner"]}, "air": {}, "other": {"roles": ["x"]}},
@@ -791,4 +1005,71 @@ fn role_holders_fold_into_machine_roles() {
     let once = reg.clone();
     fold_role_holders(&mut reg);
     assert_eq!(reg, once);
+}
+
+/// A host whose health says a Claude start from another machine has no sign-in there is left out
+/// of a Claude pick, in `down` with why; Codex work and this machine keep it, and a host that
+/// says nothing (an older build) stays a candidate (2026-11-29: `--machine auto` picked such
+/// hosts and every Claude start there failed at create).
+#[test]
+fn a_claude_pick_leaves_out_a_host_with_no_claude_sign_in() {
+    let mut unsigned = health(40.0, 32, 1.0, 200.0, 0);
+    unsigned["signIn"] = json!({"claude": {"remote": false}});
+    let all = || vec![c("big", unsigned.clone()), c("small", health(10.0, 8, 1.0, 200.0, 0))];
+    let mut down = Vec::new();
+    let kept = signed_in(all(), "claude", &mut down);
+    assert_eq!(kept.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["small"]);
+    assert_eq!(down.len(), 1);
+    assert_eq!(down[0].0, "big");
+    assert!(down[0].1.contains("no Claude sign-in"), "{down:?}");
+    let v = with_down(place(&kept, Some(&registry()), Work::Agent), &down);
+    assert_eq!(v["pick"], "small");
+    assert_eq!(host(&v, "big")["ok"], false);
+
+    let mut down = Vec::new();
+    assert_eq!(signed_in(all(), "codex", &mut down).len(), 2);
+    assert!(down.is_empty());
+    assert_eq!(place(&all(), Some(&registry()), Work::Agent)["pick"], "big");
+
+    let mut here = c("big", unsigned.clone());
+    here.local = true;
+    assert!(claude_signin_refusal(&here).is_none(), "this machine signs in its own way");
+    let mut said_yes = unsigned.clone();
+    said_yes["signIn"] = json!({"claude": {"remote": true}});
+    assert!(claude_signin_refusal(&c("big", said_yes)).is_none());
+}
+
+/// A host whose RAM headroom past `reserved_gb` is short of one lane's measured peak has under one
+/// lane of room, however many `per_lane_gb` slices it holds: one lint, type check or rustc must fit
+/// (2026-11-29: a held GCP lane VM, 31 GB and no swap, hung when one lane's `tsgolint` reached
+/// 5.7 GB). A build needs a build's peak; `lanes.peak_gb` overrides the agent default.
+#[test]
+fn a_host_takes_a_lane_only_with_ram_for_one_peak() {
+    let reg = json!({"machines": {
+        "tight": {"lanes": {"reserved_gb": 2, "per_lane_gb": 2, "max_lanes": 8, "build": true}},
+        "roomy": {"lanes": {"reserved_gb": 2, "per_lane_gb": 2, "max_lanes": 20, "build": true}},
+        "sized": {"lanes": {"reserved_gb": 2, "per_lane_gb": 2, "max_lanes": 8, "peak_gb": 2}}
+    }});
+    // 7 GB free: 2.5 lanes of `per_lane_gb`, but 5 GB is short of a 6 GB peak.
+    let tight = || c("tight", health(7.0, 16, 1.0, 200.0, 2));
+    let v = place(&[tight()], Some(&reg), Work::Agent);
+    assert_eq!(host(&v, "tight")["ok"], false, "{v}");
+    assert_eq!(host(&v, "tight")["room"].as_f64(), Some(0.0));
+    let v = place(&[tight(), c("roomy", health(30.0, 16, 1.0, 200.0, 2))], Some(&reg), Work::Agent);
+    assert_eq!(v["pick"], "roomy");
+    assert_eq!(
+        host(&v, "roomy")["room"].as_f64(),
+        Some(14.0),
+        "past one peak, per_lane_gb counts the lanes"
+    );
+    // A host measured lighter keeps its per-lane count.
+    let v = place(&[c("sized", health(7.0, 16, 1.0, 200.0, 2))], Some(&reg), Work::Agent);
+    assert_eq!(v["pick"], "sized");
+    // 12 GB free holds an agent lane's peak, not a build's.
+    let mid = c("roomy", health(12.0, 16, 1.0, 200.0, 0));
+    assert_eq!(
+        host(&place(std::slice::from_ref(&mid), Some(&reg), Work::Agent), "roomy")["ok"],
+        true
+    );
+    assert_eq!(host(&place(&[mid], Some(&reg), Work::Build), "roomy")["ok"], false);
 }

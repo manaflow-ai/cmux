@@ -1,15 +1,8 @@
-// The chat header's Needs you badge and its pinned list (Leo 2026-10-20), shaped like Discord's
-// pinned messages: a count in the header, and a press opens every open ask in one list. Each ask
-// says who asked and how long ago, answers in one click when the answer is simple (Allow, Deny, one
-// of its choices), jumps to where it was asked (Go to source) and can be asked about in a side
-// question seeded with the ask (Ask about this), so nobody re-reads a thread to answer it. An ask
-// leaves the list once acpmux says it was answered, wherever that was (asks.ts).
+// The chat header's Needs you badge and pinned list (Leo 2026-10-20), shaped like Discord's pinned messages: a header count, and a press opens every open ask. Each ask shows who asked and how long ago, answers in one click when simple (Allow, Deny, a choice), jumps to its source (Go to source) and opens a side question seeded with the ask (Ask about this). An ask leaves once acpmux says it was answered, anywhere (asks.ts).
 //
 // A row has stages (Leo 2026-10-21: "THERE'S MULTIPLE STATES WHERE YOU CAN MAYBE EXPAND, ANSWER
 // INLINE AND MAYBE EXPAND FURTHER FOR THE CONTEXT AND MAYBE JUMP TO THAT WORKSPACE... OR OPEN NEW
-// WORKSPACE... OR OPEN ON RIGHT"): the one-line card; expanded, with the whole ask, every option
-// and a typed answer for a question, and the ways to open its chat (on the right, the default; the
-// workspace that shows it; a new workspace); and its context, the last turns before the ask.
+// WORKSPACE... OR OPEN ON RIGHT"): the one-line card; expanded (whole ask, every option, typed answer, ways to open its chat: right, its workspace, new workspace); and its context, the last turns before the ask.
 import {
   createContext,
   memo,
@@ -20,6 +13,9 @@ import {
   useRef,
   useState,
   type RefObject,
+  useLayoutEffect,
+  type CSSProperties,
+  type FocusEvent,
 } from "react";
 import { useStableCallback } from "../stableCallback";
 import { SessionMark } from "../../shared/AgentMark";
@@ -29,26 +25,32 @@ import { HEADER_GLYPH } from "../header/chatHeaderToolsModel";
 import { HeaderIcon } from "../header/HeaderIcon";
 import { useT, type StringKey } from "../i18n";
 import { Icon } from "../icons/Icon";
+import { NeedsYouMark } from "./NeedsYouMark";
 import { useAnswerHoldSet } from "../answerHold";
 import { KeyHint } from "../../../ui/KeyHint";
 import { nextShortAge, shortAge } from "../sessionList";
 import { Popover } from "../../../ui/Popover";
 import { usePopoverTrigger } from "../../../ui/popoverTrigger";
+import { VirtualList } from "../../../ui/VirtualList";
 import { onOpenNeedsYou } from "./links";
 import type { NeedsYouAnswer, NeedsYouItem, NeedsYouKind } from "./model";
 import type { AskContext } from "./context";
 import { sameItemRowProps } from "./rowProps";
+import { RowMemory, RowMemoryContext, useRowState } from "./rowMemory";
 import { reply as questionReply, selection, type AgentQuestion, type QuestionReply } from "../question/model";
 import "./needsYou.css";
 import {
   answerKey,
   askText,
-  keyedAnswer,
   sideQuestionPrompt,
   type NeedsYouActions,
   type NeedsYouMode,
   type NeedsYouPlace,
+  answerButton,
+  keyedLetter,
+  lettered,
 } from "./needsYouModel";
+import { cssEscape } from "../../../cssEscape";
 
 export type { NeedsYouActions, NeedsYouPlace } from "./needsYouModel";
 
@@ -69,16 +71,31 @@ const KINDS: Record<NeedsYouKind, StringKey> = {
 
 const CHIEF_AVATAR = new URL("../mascots/ChiefMascotOrb.png", import.meta.url).href;
 
-/// What a row calls on a press. The panel hands every row the same object, which calls the latest
-/// actions, so a parent's new `actions` draws no row.
+/// What a row calls on a press. One shared object calls the latest actions, so a new `actions` draws no row.
 type RowActions = Pick<NeedsYouActions, "answer" | "goTo" | "ask" | "reply" | "open">;
 
-/// What the list's `actions` say during a draw (the turns before an ask, whether its chat opens
-/// elsewhere), read only by an expanded row's parts (AskContextTurns, OpenPlaces): they follow the
-/// chat while no row redraws for them.
+/// The list's `actions` read during a draw (context, opensElsewhere), used only by expanded-row parts (AskContextTurns, OpenPlaces), which follow the chat without redrawing rows.
 const RowSources = createContext<Pick<NeedsYouActions, "context" | "opensElsewhere">>({});
 
-/// The header's badge: the count of open asks; a press opens the list.
+/// Rows in view plus NEEDS_YOU_OVERSCAN per side (about one 520 px list each way) are drawn and measured; ROW_ESTIMATE is a row's first guess.
+const NEEDS_YOU_OVERSCAN = 6;
+/// A list this short draws every row: about a list's rows plus overscan, so the window would save nothing.
+const WINDOW_FROM = 24;
+/// One shared style object for rows drawn outside the window, placed in the flow.
+const IN_FLOW: CSSProperties = Object.freeze({});
+const ROW_ESTIMATE: Record<NeedsYouMode, () => number> = {
+  pinned: () => 88,
+  compact: () => 52,
+  off: () => 88,
+};
+
+type Stage = "row" | "expanded" | "context";
+/// RowMemory keys for one ask's parts (rowMemory.ts).
+const kept = (id: string, part: string) => `${id}\u0000${part}`;
+const NO_PICKS: Readonly<Record<string, readonly string[]>> = {};
+const NO_OTHER: Readonly<Record<string, string>> = {};
+
+/// The header badge: the count of open asks; a press opens the list.
 export function NeedsYouButton({
   items,
   mode = "pinned",
@@ -95,12 +112,10 @@ export function NeedsYouButton({
   const [focus, setFocus] = useState<string>();
   const [button, setButton] = useState<HTMLButtonElement | null>(null);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
-  // The list takes focus on open, not its first row's Go to source: a ring on that arrow read as a
-  // bordered button (Leo 2026-10-21). Tab still reaches every row's tools from here.
+  // The list takes focus on open, not the first Go to source: a ring on that arrow looked like a bordered button (Leo 2026-10-21). Tab still reaches every row.
   const panelRef = useRef<HTMLDivElement | null>(null);
   const trigger = usePopoverTrigger(open, setOpen);
-  // A `cmux://needs-you/<id>` chip in a reply opens the list on its ask (links.ts). Off (the App
-  // Store item not installed) registers no opener, so nothing can open a list that is not drawn.
+  // A `cmux://needs-you/<id>` chip in a reply opens the list on its ask (links.ts). Off (App Store item not installed) registers no opener.
   useEffect(
     () =>
       mode === "off"
@@ -125,15 +140,14 @@ export function NeedsYouButton({
         className="acpmux-header-tool acpmux-needs-you-button"
         data-count={count > 0 ? "" : undefined}
         aria-label={label}
-        // A tooltip only names an icon-only control (test/tooltip-rules.ts): with asks open the
-        // count shows, so the button keeps just its aria-label; with none it is the inbox icon alone.
+        // A tooltip only names an icon-only control (test/tooltip-rules.ts): with asks open the count shows and only aria-label stays; with none, the icon alone gets the title.
         {...(count > 0 ? {} : { title: label })}
         {...trigger}
       >
         <HeaderIcon name="inbox" size={HEADER_GLYPH} />
         {count > 0 && (
           <span className="acpmux-needs-you-count">
-            <span className="acpmux-needs-you-dot" aria-hidden="true" />
+            <NeedsYouMark size={12} />
             {count > 99 ? "99+" : count}
           </span>
         )}
@@ -180,7 +194,7 @@ export function NeedsYouButton({
   );
 }
 
-/// The list itself: a title with the count, then each ask, newest first.
+/// The list: a title with the count, then asks newest first.
 export function NeedsYouPanel({
   items,
   mode = "pinned",
@@ -197,29 +211,66 @@ export function NeedsYouPanel({
   panelRef?: RefObject<HTMLDivElement | null>;
 }) {
   const t = useT();
-  // Asks answered here, hidden until acpmux's change takes them off the list, ANSWER_HOLD_MS at most
-  // (answerHold.ts): one acpmux never took off (the chat ended, the answer was dropped) shows again,
-  // so the list and the pill's count never disagree for long and the ask can be answered.
+  // Asks answered here stay hidden until acpmux drops them, ANSWER_HOLD_MS at most (answerHold.ts); one acpmux never dropped (chat ended, answer lost) reappears, so list and pill count agree and it can be answered.
   const { held: sent, add: holdSent, remove: releaseSent } = useAnswerHoldSet();
   const shown = items.filter((item) => !sent.has(item.id));
   const missing = focus !== undefined && !items.some((item) => item.id === focus);
-  // y and n answer an approval as its card does: the row with focus, else the top one. The key
-  // presses the row's own button, so it answers once and says so when acpmux refuses.
+  // Each ask's row state, kept while its row is scrolled out of the window.
+  const [memory] = useState(() => new RowMemory());
+  // The ask whose row has the keyboard stays drawn, so focus never leaves the list.
+  const [focusWithin, setFocusWithin] = useState<string>();
+  // A y or n pressed for an ask outside the window: draw it, then press.
+  const [keyed, setKeyed] = useState<{ id: string; key: "y" | "n" }>();
+  const activeId = focusWithin ?? keyed?.id ?? focus;
+  const activeAt = activeId === undefined ? -1 : shown.findIndex((item) => item.id === activeId);
+  const onFocus = (event: FocusEvent<HTMLDivElement>) => {
+    const slot = (event.target as Element).closest?.("[data-item-id]");
+    setFocusWithin(slot?.getAttribute("data-item-id") ?? undefined);
+  };
+  // y and n answer an approval like its card: the focused row, else the top one (the list's, drawn or not; outside the window it is drawn first). The key presses the row's own button, so it answers once and reports when acpmux refuses.
   const panel = useRef<HTMLDivElement | null>(null);
+  const onKey = useStableCallback((event: KeyboardEvent) => {
+    const element = panel.current;
+    const pressed = keyedLetter(event);
+    if (!element || !pressed) return;
+    let button: HTMLButtonElement | null = null;
+    if (pressed.row) button = answerButton(pressed.row, pressed.key);
+    else {
+      // A compact row shows its answers only expanded.
+      const index = shown.findIndex(
+        (item) =>
+          lettered(item) && (mode !== "compact" || (memory.read<Stage>(kept(item.id, "stage")) ?? "row") !== "row"),
+      );
+      if (index < 0) return;
+      const row = element.querySelector(`[data-index="${index}"] .acpmux-needs-you-item`);
+      if (!row) {
+        event.preventDefault();
+        event.stopPropagation();
+        setKeyed({ id: shown[index]!.id, key: pressed.key });
+        return;
+      }
+      button = answerButton(row, pressed.key);
+    }
+    if (!button) return;
+    event.preventDefault();
+    event.stopPropagation();
+    button.click();
+  });
   useEffect(() => {
     const element = panel.current;
     if (!element) return;
-    const onKey = (event: KeyboardEvent) => {
-      const button = keyedAnswer(event, element);
-      if (!button) return;
-      event.preventDefault();
-      event.stopPropagation();
-      button.click();
-    };
     element.addEventListener("keydown", onKey);
     return () => element.removeEventListener("keydown", onKey);
-  }, []);
-  // One set of row actions for the panel's life, each calling what `actions` holds now.
+  }, [onKey]);
+  // The keyed ask's row is drawn now: press its answer, once.
+  const pressedFor = useRef<typeof keyed>(undefined);
+  useLayoutEffect(() => {
+    if (!keyed || pressedFor.current === keyed) return;
+    pressedFor.current = keyed;
+    const row = panel.current?.querySelector(`[data-item-id="${cssEscape(keyed.id)}"] .acpmux-needs-you-item`);
+    if (row) answerButton(row, keyed.key)?.click();
+  }, [keyed]);
+  // Stable row actions for the panel's life, each calling the current `actions`.
   const answer = useStableCallback((item: NeedsYouItem, choice: NeedsYouAnswer) => actions.answer(item, choice));
   const goTo = useStableCallback((item: NeedsYouItem) => actions.goTo(item));
   const ask = useStableCallback((item: NeedsYouItem, question: string) => actions.ask(item, question));
@@ -247,6 +298,7 @@ export function NeedsYouPanel({
       className="acpmux-needs-you-panel"
       data-mode={mode}
       tabIndex={-1}
+      onFocus={onFocus}
     >
       <header className="acpmux-needs-you-head">
         <span className="acpmux-needs-you-title">{t("needsYou.title")}</span>
@@ -259,31 +311,75 @@ export function NeedsYouPanel({
           <span>{t("needsYou.empty")}</span>
         </div>
       ) : (
-        <RowSources.Provider value={sources}>
-          <ul className="acpmux-needs-you-list">
-            {shown.map((item) => (
-              <NeedsYouRow
-                key={item.id}
-                item={item}
-                mode={mode}
-                focused={item.id === focus}
-                hasContext={actions.context !== undefined}
-                actions={rowActions}
-                onSent={holdSent}
-                onRefused={releaseSent}
+        <RowMemoryContext.Provider value={memory}>
+          <RowSources.Provider value={sources}>
+            {shown.length < WINDOW_FROM ? (
+              // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- same list as the windowed one below, whose rows are placed divs
+              <div className="acpmux-needs-you-list" role="list" aria-label={t("needsYou.title")}>
+                {shown.map((item, index) => (
+                  <NeedsYouRow
+                    key={item.id}
+                    item={item}
+                    index={index}
+                    count={shown.length}
+                    style={IN_FLOW}
+                    measure={undefined}
+                    mode={mode}
+                    focused={item.id === focus}
+                    hasContext={actions.context !== undefined}
+                    actions={rowActions}
+                    onSent={holdSent}
+                    onRefused={releaseSent}
+                  />
+                ))}
+              </div>
+            ) : (
+              // Only rows in and near view are drawn and measured; the focused row, a link's ask and a keyed ask stay drawn.
+              <VirtualList
+                className="acpmux-needs-you-list"
+                // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- VirtualList draws its own element and takes the role
+                role="list"
+                label={t("needsYou.title")}
+                count={shown.length}
+                estimateSize={ROW_ESTIMATE[mode]}
+                measureRows
+                overscan={NEEDS_YOU_OVERSCAN}
+                {...(activeAt >= 0 ? { activeIndex: activeAt, activeScrollKey: activeId } : {})}
+                renderRow={(index, style, measure) => {
+                  const item = shown[index]!;
+                  return (
+                    <NeedsYouRow
+                      key={item.id}
+                      item={item}
+                      index={index}
+                      count={shown.length}
+                      style={style}
+                      measure={measure}
+                      mode={mode}
+                      focused={item.id === focus}
+                      hasContext={actions.context !== undefined}
+                      actions={rowActions}
+                      onSent={holdSent}
+                      onRefused={releaseSent}
+                    />
+                  );
+                }}
               />
-            ))}
-          </ul>
-        </RowSources.Provider>
+            )}
+          </RowSources.Provider>
+        </RowMemoryContext.Provider>
       )}
     </div>
   );
 }
 
-/// One ask. Its own component, drawn again only when its props change: its item by value, the rest
-/// by identity (rowProps.ts), so another ask's change, a focus move or a minute draws no other row.
+/// One ask, memoized: item by value, the rest by identity (rowProps.ts), so another ask's change, a focus move or a minute draws no other row.
 const NeedsYouRow = memo(function NeedsYouRow({
   item,
+  index,
+  count,
+  style,
+  measure,
   mode,
   focused,
   hasContext,
@@ -292,6 +388,12 @@ const NeedsYouRow = memo(function NeedsYouRow({
   onRefused: onRefusedId,
 }: {
   item: NeedsYouItem;
+  /// Place and list length for screen readers (aria-posinset, aria-setsize).
+  index: number;
+  count: number;
+  /// Its place in the drawn window (VirtualList), stable while the place holds.
+  style: CSSProperties;
+  measure: ((element: Element | null) => void) | undefined;
   mode: NeedsYouMode;
   focused: boolean;
   /// The list can show the turns before an ask (NeedsYouActions `context`).
@@ -301,12 +403,13 @@ const NeedsYouRow = memo(function NeedsYouRow({
   onRefused(id: string): void;
 }) {
   const t = useT();
-  const row = useRef<HTMLLIElement>(null);
-  const [failed, setFailed] = useState(false);
-  const [sending, setSending] = useState<string>();
-  const [asking, setAsking] = useState(false);
-  // The row's stage: the one-line card, expanded, or expanded with its context.
-  const [stage, setStage] = useState<"row" | "expanded" | "context">("row");
+  const row = useRef<HTMLDivElement>(null);
+  // Kept in the list's memory (rowMemory.ts), so a row scrolled away and back shows the same.
+  const [failed, setFailed] = useRowState(kept(item.id, "failed"), false);
+  const [sending, setSending] = useRowState<string | undefined>(kept(item.id, "sending"), undefined);
+  const [asking, setAsking] = useRowState(kept(item.id, "asking"), false);
+  // Stage: one-line card, expanded, or expanded with context.
+  const [stage, setStage] = useRowState<Stage>(kept(item.id, "stage"), "row");
   const expanded = stage !== "row";
   const itemId = item.id;
   const onSent = useCallback(() => onSentId(itemId), [onSentId, itemId]);
@@ -315,7 +418,7 @@ const NeedsYouRow = memo(function NeedsYouRow({
     if (focused) row.current?.scrollIntoView({ block: "nearest" });
   }, [focused]);
   const answer = (choice: NeedsYouAnswer) => {
-    // Review opens a guest's held message on its card, where the owner reads it whole and answers.
+    // Review opens a guest's held message on its card, where the owner reads and answers it.
     if (choice.id === "review") {
       actions.goTo(item);
       return;
@@ -337,144 +440,157 @@ const NeedsYouRow = memo(function NeedsYouRow({
   const form = expanded && item.question && item.permissionId && actions.reply ? item.question : undefined;
   const toggle = () => setStage((now) => (now === "row" ? "expanded" : "row"));
   return (
-    <li
-      ref={row}
-      className="acpmux-needs-you-item"
-      data-kind={item.kind}
-      data-focused={focused ? "" : undefined}
-      data-stage={stage === "row" ? undefined : stage}
+    // The window's placed, measured item; the row's look is on the inner element.
+    <div
+      ref={measure}
+      // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a placed, measured row inside the window's own elements, which an li cannot sit in
+      role="listitem"
+      className="acpmux-needs-you-slot"
+      style={style}
+      data-index={index}
+      data-item-id={item.id}
+      aria-posinset={index + 1}
+      aria-setsize={count}
     >
-      <div className="acpmux-needs-you-meta">
-        <Avatar item={item} />
-        <span className="acpmux-needs-you-who">{item.who.chief ? t("needsYou.chief") : item.who.name}</span>
-        {item.who.via && <span className="acpmux-needs-you-via">{t("needsYou.via", { name: item.who.via })}</span>}
-        <span className="acpmux-needs-you-kind">{t(KINDS[item.kind])}</span>
-        {/* The row's end: its age at rest; on hover or keyboard focus, its tools in the same slot,
+      <div
+        ref={row}
+        className="acpmux-needs-you-item"
+        data-kind={item.kind}
+        data-focused={focused ? "" : undefined}
+        data-stage={stage === "row" ? undefined : stage}
+      >
+        <div className="acpmux-needs-you-meta">
+          <Avatar item={item} />
+          <span className="acpmux-needs-you-who">{item.who.chief ? t("needsYou.chief") : item.who.name}</span>
+          {item.who.via && <span className="acpmux-needs-you-via">{t("needsYou.via", { name: item.who.via })}</span>}
+          <span className="acpmux-needs-you-kind">{t(KINDS[item.kind])}</span>
+          {/* The row's end: its age at rest; on hover or keyboard focus, its tools in the same slot,
             plain icons with no chrome of their own (Leo 2026-10-21). */}
-        <span className="acpmux-needs-you-end">
-          {item.at !== undefined && <NeedsYouAge at={item.at} />}
-          <span className="acpmux-needs-you-tools">
-            {/* A marked tab names no chat to ask about or open elsewhere: Go to is its one action. */}
-            {item.kind !== "tab" && (
-              <button
-                type="button"
-                className="acpmux-needs-you-expand"
-                aria-label={expanded ? t("needsYou.collapse") : t("needsYou.expand")}
-                title={expanded ? t("needsYou.collapse") : t("needsYou.expand")}
-                aria-expanded={expanded}
-                onClick={toggle}
-              >
-                <Icon name={expanded ? "disclosure.expanded" : "disclosure.collapsed"} size={14} />
-              </button>
-            )}
-            {!compact && item.kind !== "tab" && (
-              <button
-                type="button"
-                className="acpmux-needs-you-ask-about"
-                aria-label={t("needsYou.askAbout")}
-                title={t("needsYou.askAbout")}
-                aria-expanded={asking}
-                onClick={() => setAsking((open) => !open)}
-              >
-                <Icon name="agent.question" size={14} />
-              </button>
-            )}
-            <button
-              type="button"
-              className="acpmux-needs-you-go"
-              aria-label={t("needsYou.goToSource")}
-              title={t("needsYou.goToSource")}
-              onClick={() => actions.goTo(item)}
-            >
-              <Icon name="action.go" size={14} />
-            </button>
-          </span>
-        </span>
-      </div>
-      {/* The ask itself expands the row too: the person reads it and wants the rest. */}
-      <p className="acpmux-needs-you-ask">
-        {/* A marked tab's reason goes to the tab: it has no chat to expand. */}
-        <button
-          type="button"
-          className="acpmux-needs-you-ask-toggle"
-          aria-expanded={item.kind === "tab" ? undefined : expanded}
-          onClick={item.kind === "tab" ? () => actions.goTo(item) : toggle}
-        >
-          {askText(item, t)}
-        </button>
-      </p>
-      {!compact && item.detail && (
-        <p className="acpmux-needs-you-detail" data-code={item.command ? "" : undefined}>
-          {item.detail}
-        </p>
-      )}
-      {form && (
-        <QuestionForm
-          question={form}
-          send={(sent) => actions.reply!(item, sent)}
-          onSent={onSent}
-          onRefused={onRefused}
-        />
-      )}
-      {!compact && !form && item.answers.length > 0 && (
-        <div className="acpmux-needs-you-actions">
-          {/* Claude's permission card: the answers as numbered rows, the first one ready. */}
-          <fieldset className="acpmux-needs-you-options" aria-label={askText(item, t)}>
-            {item.answers.map((choice) => {
-              const key = answerKey(item, choice);
-              return (
+          <span className="acpmux-needs-you-end">
+            {item.at !== undefined && <NeedsYouAge at={item.at} />}
+            <span className="acpmux-needs-you-tools">
+              {/* A marked tab names no chat to ask about or open elsewhere: Go to is its one action. */}
+              {item.kind !== "tab" && (
                 <button
-                  key={choice.id}
                   type="button"
-                  className="acpmux-needs-you-answer"
-                  data-tone={choice.tone}
-                  data-answer-key={key}
-                  aria-keyshortcuts={key}
-                  disabled={sending !== undefined}
-                  aria-busy={sending === choice.id}
-                  onClick={() => answer(choice)}
+                  className="acpmux-needs-you-expand"
+                  aria-label={expanded ? t("needsYou.collapse") : t("needsYou.expand")}
+                  title={expanded ? t("needsYou.collapse") : t("needsYou.expand")}
+                  aria-expanded={expanded}
+                  onClick={toggle}
                 >
-                  <span className="acpmux-needs-you-answer-label">
-                    {item.kind !== "held"
-                      ? choice.label
-                      : item.promptId
-                        ? t("queue.held.review")
-                        : choice.id === "resume"
-                          ? t("needsYou.resume")
-                          : choice.label}
-                  </span>
-                  {key && <KeyHint keys={key.toUpperCase()} aria-hidden="true" />}
+                  <Icon name={expanded ? "disclosure.expanded" : "disclosure.collapsed"} size={14} />
                 </button>
-              );
-            })}
-          </fieldset>
+              )}
+              {!compact && item.kind !== "tab" && (
+                <button
+                  type="button"
+                  className="acpmux-needs-you-ask-about"
+                  aria-label={t("needsYou.askAbout")}
+                  title={t("needsYou.askAbout")}
+                  aria-expanded={asking}
+                  onClick={() => setAsking((open) => !open)}
+                >
+                  <Icon name="agent.question" size={14} />
+                </button>
+              )}
+              <button
+                type="button"
+                className="acpmux-needs-you-go"
+                aria-label={t("needsYou.goToSource")}
+                title={t("needsYou.goToSource")}
+                onClick={() => actions.goTo(item)}
+              >
+                <Icon name="action.go" size={14} />
+              </button>
+            </span>
+          </span>
         </div>
-      )}
-      {failed && <p className="acpmux-needs-you-error">{t("needsYou.answerFailed")}</p>}
-      {expanded && (
-        <div className="acpmux-needs-you-more">
-          {hasContext && (
-            <button
-              type="button"
-              className="acpmux-needs-you-more-button"
-              aria-expanded={stage === "context"}
-              onClick={() => setStage((now) => (now === "context" ? "expanded" : "context"))}
-            >
-              {stage === "context" ? t("needsYou.contextHide") : t("needsYou.context")}
-            </button>
-          )}
-          {/* Another chat opens where the person picks; this chat's ask is already on screen. */}
-          {actions.open && <OpenPlaces item={item} open={actions.open} />}
-        </div>
-      )}
-      {stage === "context" && hasContext && <AskContextTurns item={item} />}
-      {asking && !compact && <SideQuestion item={item} ask={actions.ask} onAsked={() => setAsking(false)} />}
-    </li>
+        {/* The ask itself expands the row too: the person reads it and wants the rest. */}
+        <p className="acpmux-needs-you-ask">
+          {/* A marked tab's reason goes to the tab: it has no chat to expand. */}
+          <button
+            type="button"
+            className="acpmux-needs-you-ask-toggle"
+            aria-expanded={item.kind === "tab" ? undefined : expanded}
+            onClick={item.kind === "tab" ? () => actions.goTo(item) : toggle}
+          >
+            {askText(item, t)}
+          </button>
+        </p>
+        {!compact && item.detail && (
+          <p className="acpmux-needs-you-detail" data-code={item.command ? "" : undefined}>
+            {item.detail}
+          </p>
+        )}
+        {form && (
+          <QuestionForm
+            id={item.id}
+            question={form}
+            send={(sent) => actions.reply!(item, sent)}
+            onSent={onSent}
+            onRefused={onRefused}
+          />
+        )}
+        {!compact && !form && item.answers.length > 0 && (
+          <div className="acpmux-needs-you-actions">
+            {/* Claude's permission card: the answers as numbered rows, the first one ready. */}
+            <fieldset className="acpmux-needs-you-options" aria-label={askText(item, t)}>
+              {item.answers.map((choice) => {
+                const key = answerKey(item, choice);
+                return (
+                  <button
+                    key={choice.id}
+                    type="button"
+                    className="acpmux-needs-you-answer"
+                    data-tone={choice.tone}
+                    data-answer-key={key}
+                    aria-keyshortcuts={key}
+                    disabled={sending !== undefined}
+                    aria-busy={sending === choice.id}
+                    onClick={() => answer(choice)}
+                  >
+                    <span className="acpmux-needs-you-answer-label">
+                      {item.kind !== "held"
+                        ? choice.label
+                        : item.promptId
+                          ? t("queue.held.review")
+                          : choice.id === "resume"
+                            ? t("needsYou.resume")
+                            : choice.label}
+                    </span>
+                    {key && <KeyHint keys={key.toUpperCase()} aria-hidden="true" />}
+                  </button>
+                );
+              })}
+            </fieldset>
+          </div>
+        )}
+        {failed && <p className="acpmux-needs-you-error">{t("needsYou.answerFailed")}</p>}
+        {expanded && (
+          <div className="acpmux-needs-you-more">
+            {hasContext && (
+              <button
+                type="button"
+                className="acpmux-needs-you-more-button"
+                aria-expanded={stage === "context"}
+                onClick={() => setStage((now) => (now === "context" ? "expanded" : "context"))}
+              >
+                {stage === "context" ? t("needsYou.contextHide") : t("needsYou.context")}
+              </button>
+            )}
+            {/* Another chat opens where the person picks; this chat's ask is already on screen. */}
+            {actions.open && <OpenPlaces item={item} open={actions.open} />}
+          </div>
+        )}
+        {stage === "context" && hasContext && <AskContextTurns item={item} />}
+        {asking && !compact && <SideQuestion item={item} ask={actions.ask} onAsked={() => setAsking(false)} />}
+      </div>
+    </div>
   );
 }, sameItemRowProps);
 
-/// The ways to open another chat's ask (on the right, its workspace, a new workspace), in an
-/// expanded row when the list says its chat opens elsewhere; this chat's ask is already on screen.
+/// Ways to open another chat's ask (right, its workspace, new workspace), shown expanded when its chat opens elsewhere; this chat's ask is already on screen.
 function OpenPlaces({ item, open }: { item: NeedsYouItem; open: NonNullable<RowActions["open"]> }) {
   const t = useT();
   const { opensElsewhere } = useContext(RowSources);
@@ -492,8 +608,7 @@ function OpenPlaces({ item, open }: { item: NeedsYouItem; open: NonNullable<RowA
   ));
 }
 
-/// An ask's age ("5m"), on the pane's shared clock: it wakes only at a minute its text changes, and a
-/// tick draws this label, not its row.
+/// An ask's age ("5m") on the pane's shared clock: wakes only when its text changes, drawing this label, not its row.
 function NeedsYouAge({ at }: { at: number }) {
   const t = useT();
   const now = useLabelClock(at, nextShortAge);
@@ -501,8 +616,7 @@ function NeedsYouAge({ at }: { at: number }) {
   return age ? <span className="acpmux-needs-you-age">{age}</span> : null;
 }
 
-/// The context stage: the last turns before the ask, read-only, oldest first. Another chat's is
-/// only its latest message, and says so.
+/// The context stage: the last turns before the ask, read-only, oldest first. Another chat's shows only its latest message, and says so.
 function AskContextTurns({ item }: { item: NeedsYouItem }) {
   const t = useT();
   const { context: contextOf } = useContext(RowSources);
@@ -529,25 +643,26 @@ function AskContextTurns({ item }: { item: NeedsYouItem }) {
   );
 }
 
-/// An expanded question: every item with all its options (radio or checkbox), an Other field where
-/// the ask takes typed text, and Submit, which sends the whole answer in the harness's shape
-/// (question/model.ts `reply`). A click picks and never sends, as the ask's card (QuestionCard).
+/// An expanded question: every item with all options (radio or checkbox), an Other field where typed text is allowed, and Submit, which sends the whole answer in the harness's shape (question/model.ts `reply`). A click picks, never sends, as in QuestionCard.
 function QuestionForm({
+  id,
   question,
   send,
   onSent,
   onRefused,
 }: {
+  /// The ask's id: picks and text are kept under it (rowMemory.ts).
+  id: string;
   question: AgentQuestion;
   send(sent: QuestionReply): Promise<unknown>;
   onSent(): void;
   onRefused(): void;
 }) {
   const t = useT();
-  const [picks, setPicks] = useState<Readonly<Record<string, readonly string[]>>>({});
-  const [other, setOther] = useState<Readonly<Record<string, string>>>({});
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [picks, setPicks] = useRowState<Readonly<Record<string, readonly string[]>>>(kept(id, "picks"), NO_PICKS);
+  const [other, setOther] = useRowState<Readonly<Record<string, string>>>(kept(id, "other"), NO_OTHER);
+  const [busy, setBusy] = useRowState(kept(id, "formBusy"), false);
+  const [failed, setFailed] = useRowState(kept(id, "formFailed"), false);
   const answered = (id: string) => (picks[id]?.length ?? 0) > 0 || Boolean(other[id]?.trim());
   const ready = question.items.every((item) => answered(item.id));
   const pick = (itemId: string, optionId: string, multi: boolean) => {
@@ -560,7 +675,7 @@ function QuestionForm({
         : [optionId];
       return { ...before, [itemId]: next };
     });
-    // One answer to a single choice: a picked option replaces typed text.
+    // A single choice replaces typed text.
     if (!multi) setOther((before) => ({ ...before, [itemId]: "" }));
   };
   const type = (itemId: string, text: string, multi: boolean) => {
@@ -575,7 +690,7 @@ function QuestionForm({
         selections: Object.fromEntries(
           question.items.map((item) => {
             const chosen = picks[item.id] ?? [];
-            // Option ids in the order the item lists them (question/model.ts `Selection`).
+            // Option ids in the item's order (question/model.ts `Selection`).
             const ordered = item.options.map((option) => option.id).filter((id) => chosen.includes(id));
             return [item.id, selection(ordered, item.allowsOther ? other[item.id] : undefined)];
           }),
@@ -636,14 +751,12 @@ function QuestionForm({
   );
 }
 
-/// Ask about this: a side session about the asking chat, seeded with "What is going on here?". It
-/// opens beside that chat (acpmux answers there, where the person can follow up); the field closes
-/// once it is asked, and says so when it could not be.
+/// Ask about this: a side session about the asking chat, seeded with "What is going on here?". It opens beside that chat, where acpmux answers; the field closes once asked, and reports failure.
 function SideQuestion({ item, ask, onAsked }: { item: NeedsYouItem; ask: NeedsYouActions["ask"]; onAsked(): void }) {
   const t = useT();
-  const [draft, setDraft] = useState(() => t("needsYou.askSeed"));
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
+  const [draft, setDraft] = useRowState(kept(item.id, "draft"), t("needsYou.askSeed"));
+  const [busy, setBusy] = useRowState(kept(item.id, "askBusy"), false);
+  const [error, setError] = useRowState<string | undefined>(kept(item.id, "askError"), undefined);
   const send = () => {
     const question = draft.trim();
     if (!question || busy) return;

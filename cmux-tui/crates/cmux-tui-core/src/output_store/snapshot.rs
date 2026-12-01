@@ -313,6 +313,7 @@ enum Judged {
 /// pass that writes no snapshot rebuilds nothing. Only a due snapshot reads
 /// a scratch rebuild, judged by the same look, so the stored digest is the
 /// one the next pass compares and that pass rebuilds nothing again.
+#[allow(clippy::type_complexity, reason = "a one-off tuple read where it is built")]
 fn capture_screen(
     surface: &Surface,
     log: &TerminalLog,
@@ -1088,7 +1089,8 @@ pub(super) fn enforce_total(directory: &Path, suffix: &str, cap: u64) {
     }
 }
 
-#[cfg(test)]
+// Its placeholder surface (`Surface::exited_terminal_placeholder`) is unix-only.
+#[cfg(all(unix, test))]
 #[path = "parked_capture_tests.rs"]
 mod parked_capture_tests;
 
