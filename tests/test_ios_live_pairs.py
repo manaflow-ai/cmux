@@ -88,9 +88,12 @@ class IosLivePairs(unittest.TestCase):
         two.mkdir(parents=True, exist_ok=True)
         (two / "pair.json").write_text(json.dumps({"mac_pid": os.getpid(), "paired_at": int(time.time())}))
         self.assertEqual(self.ok("a", "pair", "take", IOS_LIVE_PAIR_TAKE_DOWN="").splitlines()[-1], "fakehost/2")
+        # The other agent gets neither: fakehost/2 is held, fakehost/1 is not up (and is not leased by the refusal).
         none = self.take("b", IOS_LIVE_PAIR_TAKE_DOWN="")
         self.assertNotEqual(none.returncode, 0)
-        self.assertIn("is not up", none.stderr)
+        listed = {p["pair"]: p for p in (json.loads(line) for line in self.ok("a", "pair", "list").splitlines()
+                                         if line.startswith("{"))}
+        self.assertFalse(listed[1]["holder"])
 
     def test_reserved_pair_takes_only_its_person_until_idle(self) -> None:
         self.ok("a", "pair", "reserve", "fakehost/1", "aziz", "4")
