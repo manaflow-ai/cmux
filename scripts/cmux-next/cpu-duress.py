@@ -56,6 +56,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -464,11 +465,14 @@ def load_phase(arm: str, count: int, seconds: float, members, rpc) -> dict:
 
 
 def run_cmux(opts, url: str, work: str) -> dict:
-    home = os.path.join(work, "cmux")
+    home = os.path.join(work, "next-arm")
     shutil.rmtree(home, ignore_errors=True)
     acp_home = os.path.join(home, "acpmux-home")
     os.makedirs(acp_home)
-    sock = os.path.join(home, "acp.sock")
+    # A macOS socket path holds 103 bytes (sun_path); a fleet step's work folder alone can be longer,
+    # and the daemon cannot bind there. The socket goes in a short private folder instead.
+    sock_dir = tempfile.mkdtemp(prefix="cd-", dir="/tmp")
+    sock = os.path.join(sock_dir, "acp.sock")
     config = os.path.join(home, "cmux.json")
     with open(config, "w") as handle:
         json.dump({"updates": {"checkAutomatically": False, "downloadAutomatically": False}}, handle)
@@ -496,11 +500,8 @@ def run_cmux(opts, url: str, work: str) -> dict:
     stop = threading.Event()
     members = app_processes(opts.app, {app.pid})
     try:
-        deadline = time.monotonic() + 120
-        while not os.path.exists(sock):
-            if app.poll() is not None or time.monotonic() > deadline:
-                raise RuntimeError(f"cmux: no daemon socket at {sock} within 120 s (app exit {app.poll()})")
-            time.sleep(0.2)  # bench: waiting for the app's daemon
+        started = start_own_daemon_if_absent(opts.app, env, sock, app, home)
+        out["daemon"] = started
         time.sleep(5)  # bench: the app's first screen settles
         rpc = Rpc(sock)
         rpc.call("initialize", {"protocolVersion": 1, "clientCapabilities": {}})
@@ -546,7 +547,54 @@ def run_cmux(opts, url: str, work: str) -> dict:
     finally:
         stop.set()
         end_tree(members(), app)
+        shutil.rmtree(sock_dir, ignore_errors=True)
     return out
+
+
+APP_DAEMON_WAIT_S = 20
+DAEMON_WAIT_S = 120
+
+
+def daemon_start_argv(app_path: str) -> list[str]:
+    """The bundle's own acpmux, started on the arm's home (`daemon start`: start unless one runs, wait until it
+    accepts clients). The app starts its daemon only when an agent page or chat first asks for it, and a fresh
+    profile with no chats may not ask before the bench does, so a fleet Mac run waited 120 s on a socket nobody
+    bound (step d4a85bbf, app running). The CLI and the app resolve one daemon for one ACPMUX_HOME and
+    ACPMUX_SOCKET (AcpmuxEnvironment), so the app adopts this daemon when it looks."""
+    return [os.path.join(app_path, "Contents/Resources/bin/acpmux"), "daemon", "start"]
+
+
+def start_own_daemon_if_absent(app_path: str, env: dict, sock: str, app: subprocess.Popen, home: str,
+                               exists=os.path.exists, run=subprocess.run, clock=time.monotonic,
+                               sleep=time.sleep) -> dict:
+    """Waits APP_DAEMON_WAIT_S for the app to bind `sock`, then starts the bundle's acpmux on it (daemon_start_argv)
+    and waits up to DAEMON_WAIT_S in all. Returns how the socket came up: {"by": "app" | "cli", ...}."""
+    begin = clock()
+    tried = None
+    while not exists(sock):
+        waited = clock() - begin
+        if app.poll() is not None or waited > DAEMON_WAIT_S:
+            raise RuntimeError(f"cmux: no daemon socket at {sock} within {DAEMON_WAIT_S} s (app exit {app.poll()}; "
+                               f"own start {tried}); {app_log_tail(os.path.join(home, 'app.log'))}")
+        if tried is None and waited > APP_DAEMON_WAIT_S:
+            try:
+                done = run(daemon_start_argv(app_path), env=env, capture_output=True, text=True, timeout=60)
+                tried = {"exit": done.returncode, "out": (done.stdout + done.stderr).strip()[-300:]}
+            except (OSError, subprocess.TimeoutExpired) as error:
+                tried = {"error": f"{type(error).__name__}: {error}"}
+            print("CPU-DURESS-DAEMON " + json.dumps({"socket": sock, "own_start": tried}), flush=True)
+        sleep(0.2)  # bench: waiting for the daemon to bind its socket
+    return {"by": "cli" if tried else "app", "waited_s": round(clock() - begin, 1), "own_start": tried}
+
+
+def app_log_tail(path: str, lines: int = 8) -> str:
+    """The app log's last lines, for a failure that names what the app did instead."""
+    try:
+        with open(path, "rb") as handle:
+            tail = handle.read()[-4000:].decode("utf-8", "replace").splitlines()[-lines:]
+    except OSError as error:
+        return f"no app log ({error})"
+    return "app log tail: " + " | ".join(line.strip() for line in tail if line.strip()) if tail else "app log empty"
 
 
 PROFILE_KINDS = ("renderer", "main", "acpmux", "cmux-tui", "gpu")

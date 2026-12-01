@@ -7107,8 +7107,12 @@ class NoVerdictCompileStatus(InheritedCompileRed):
                         self.judge_status()
 
     def test_the_marker_is_what_cmux_next_yml_posts(self):
-        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/cmux-next.yml").read_text(encoding="utf-8")
-        self.assertGreaterEqual(workflow.count(f'"{excuse.COMPILE_STATUS_NO_VERDICT_MARKER} '), 5)
+        # cmux-next.yml moved its step bodies into scripts/ci/cmux-next-steps/ (its size budget), so the posts
+        # are read from the workflow and the step scripts it runs.
+        root = Path(__file__).resolve().parents[1]
+        texts = [(root / ".github/workflows/cmux-next.yml").read_text(encoding="utf-8")]
+        texts += [p.read_text(encoding="utf-8") for p in sorted((root / "scripts/ci/cmux-next-steps").glob("*.sh"))]
+        self.assertGreaterEqual(sum(t.count(f'"{excuse.COMPILE_STATUS_NO_VERDICT_MARKER} ') for t in texts), 5)
 
     def test_a_no_verdict_status_with_nothing_compiled_is_refused(self):
         for description in ("No compile result for this head in 40 minutes (last: running)",
@@ -19481,6 +19485,8 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "cmux-next-scale-fixture.yml",
             # iPhone DEV built ahead (#51721): an advisory fleet build per PR head; never a required check.
             "cmux-next-ios-try-ahead.yml",
+            # PagedList stress (cmux#45778): an iOS simulator run over product code, never a guard.
+            "cmux-next-ios-pagedlist-stress.yml",
             # cmux ios verify per iOS PR head (ask-292c9fdd30): dispatches the protected-branch run that posts the
             # ios-flows proof record; cmux/ios-fast (pr-router.yml) is the gate, this job never is.
             "cmux-next-ios-verify-auto.yml",
@@ -19513,9 +19519,11 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             # Staging journeys, perf reports and the self-host chart, path-gated on the code they drive.
             "app-store-shelf.yml", "chat-open-perf-report.yml", "cloud-chief-machine.yml", "cloud-chief-start.yml",
             "cloud-chief-turn-proof.yml", "cloud-fork-placement.yml", "cloud-resume-matrix.yml",
-            "cloud-wake-echo.yml", "executor-journey.yml", "forum-two-owner-run.yml", "helm-chart.yml",
+            "cloud-wake-echo.yml", "executor-journey.yml", "helm-chart.yml",
             "migrate-journey-pr.yml", "repro-capsule-journey.yml", "rfd0135-gates.yml", "runnable-link.yml", "tailnet-stable-node-move.yml",
             "vm-hassle.yml", "zero-to-going.yml",
+            # RFD 0087 §9.3 two-owner forum run on staging (#69483), path-gated on its own script.
+            "forum-two-owner-run.yml",
             # RFD 0166's cas/1 replay: cmux-cas's tests and the web bundle replay (reports, does not gate).
             "cas-replay.yml",
             # Its W1 row (RFD 0166): the web OTA bundles replayed through cas/1, path-gated on cmux-cas (reports).
@@ -19547,7 +19555,10 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             # Closes the issues a feat-cmux-next merge fixes ("Fixes #N" closes only on main).
             "cmux-next-closes-issues.yml",
             # Cancels a pull request's runs on its older heads (scripts/ci/cancel_superseded_pr_runs.py).
-            "ci-pr-superseded-cancel.yml"),
+            "ci-pr-superseded-cancel.yml",
+            # Runs on a feat-cmux-next merge (closed), reads the merged head's compile jobs over the API and
+            # comments; it checks out only its own script (scripts/ci/merged_before_compile.py), never base's tree.
+            "cmux-next-merged-before-compile.yml"),
         "guard checks of their own whose reds are judged as any job's: no guard test declares its reads yet": (
             "classic-api-guard.yml", "cmux-next-batch.yml", "cmux-next-car-guards.yml",
             "cmux-next-fast-gates.yml", "fleet-artifact-cdn.yml", "pr-checks.yml",
