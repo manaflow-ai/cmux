@@ -247,7 +247,7 @@ final class PalettePreviewPaneView: NSView {
         shownVersion = version
         titleLabel.stringValue = item?.title ?? ""
         icon.image = item.flatMap { item in
-            item.brand.flatMap { AgentBrandCatalog.templateImage(brand: $0, size: Metrics.iconSize) }
+            item.brand.flatMap { AgentBrandCatalog.brandImage(brand: $0, size: Metrics.iconSize) }
                 ?? PaletteText.symbol(item.symbol ?? "command", size: Metrics.iconSize)
         }
         let facts = item.map(PaletteFacts.of) ?? []

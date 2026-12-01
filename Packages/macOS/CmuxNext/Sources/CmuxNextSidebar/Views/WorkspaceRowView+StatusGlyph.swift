@@ -80,7 +80,7 @@ extension WorkspaceRowView {
     /// The workspace's own icon or its brand's mark, when one is registered.
     static func registeredAgentMark(_ workspace: SidebarWorkspace, side: CGFloat) -> NSImage? {
         workspace.agentIcon.flatMap { agentIconImage($0, side: side) }
-            ?? workspace.agentBrand.flatMap { AgentBrandCatalog.templateImage(brand: $0, size: side) }
+            ?? workspace.agentBrand.flatMap { AgentBrandCatalog.brandImage(brand: $0, size: side) }
     }
 
     /// The tint of a harness workspace's fallback mark (its stable per-item colour, resolved in the

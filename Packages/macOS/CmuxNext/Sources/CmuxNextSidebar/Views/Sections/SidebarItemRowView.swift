@@ -242,7 +242,7 @@ class SidebarItemRowView: NSView {
             pin.contentTintColor = Palette.textSecondary
             let fallbackAgentTint = info.agentColor.flatMap { color in
                 guard let brand = info.brand else { return SidebarStyle.color(color) }
-                return AgentBrandCatalog.templateImage(brand: brand, size: SidebarStyle.kindGlyphSize) == nil
+                return AgentBrandCatalog.brandImage(brand: brand, size: SidebarStyle.kindGlyphSize) == nil
                     ? SidebarStyle.color(color) : nil
             }
             icon.contentTintColor = fallbackAgentTint
@@ -572,7 +572,7 @@ class SidebarItemRowView: NSView {
         if let emoji = info.emoji { return Self.emojiImage(emoji, side: side) }
         // An empty title has no initial: the item's neutral symbol keeps an icon-only look visible.
         if info.textOnly, let initial = Self.initialImage(info.caption ?? info.title, side: side) { return initial }
-        if let brand = info.brand, let mark = AgentBrandCatalog.templateImage(brand: brand, size: side) { return mark }
+        if let brand = info.brand, let mark = AgentBrandCatalog.brandImage(brand: brand, size: side) { return mark }
         var glyphIcon = info.icon, symbolName = info.symbol
         // The Notifications item draws the Debug Settings glyph (`NotificationIconLook`, cx-epgo).
         if glyphIcon == .notification {

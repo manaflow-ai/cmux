@@ -255,10 +255,10 @@ final class PaletteRowCell: NSTableCellView {
         let iconKey = item.image.map { "image:\(ObjectIdentifier($0).hashValue)" } ?? item.brand.map { "brand:\($0)" } ?? item.symbol
         if symbolName != iconKey {
             symbolName = iconKey
-            // A page's favicon draws as is; an agent row draws its brand mark as a template,
-            // tinted like the symbols.
+            // A page's favicon draws as is; an agent row draws its brand mark in its own colors
+            // (AgentBrandCatalog.brandImage), never whited out to the symbols' tint.
             icon.image = item.image.map { NSImage(cgImage: $0, size: NSSize(width: Metrics.iconSize, height: Metrics.iconSize)) }
-                ?? item.brand.flatMap { AgentBrandCatalog.templateImage(brand: $0, size: Metrics.iconSize) }
+                ?? item.brand.flatMap { AgentBrandCatalog.brandImage(brand: $0, size: Metrics.iconSize) }
                 ?? PaletteText.symbol(item.symbol ?? "command", size: Metrics.iconSize)
         }
         swatches = item.swatches
