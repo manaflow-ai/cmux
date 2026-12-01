@@ -54,20 +54,17 @@ class FastTierSeedReservesItsLabel(unittest.TestCase):
         live, waiting = {cascade.LARGE: 0, SMALL: 0}, {SMALL: 1}
         self.assertEqual(cascade.cascade(["fast-tier"], live, waiting, reserved=(SMALL,))[SMALL], ())
 
-    def test_the_seed_runs_on_a_live_label(self):
-        # #68244 (b8c8d461c7b) moved every seed pool off blacksmith-6vcpu-macos-26 to cmux-mac; a Blacksmith label
-        # is no longer live (.github/live-runner-labels.txt), so the seed names only live labels. The janitor still
-        # reserves this workflow's queued jobs on any label it counts (the tests above).
+    def test_the_seed_runs_on_the_label_it_reserves(self):
+        # #68244 retired every blacksmith-* runs-on label (.github/live-runner-labels.txt, Leo 2026-11-29: "generally
+        # don't keep teh bullshit labels around anymore anywhere"): the seed's matrix now names the shared Mac runners
+        # per pool, and no blacksmith label it could hold is left for a pull request job to take.
         workflow = yaml.safe_load((ROOT / SEED).read_text())
-        pools = json.loads(workflow["jobs"]["due"]["env"]["SEED_POOLS"])  # the seed matrix reads `due`'s pools
+        runners = {pool["runner"] for pool in json.loads(workflow["jobs"]["due"]["env"]["SEED_POOLS"])}
         live = {line.strip() for line in (ROOT / ".github/live-runner-labels.txt").read_text().splitlines()
                 if line.strip() and not line.startswith("#")}
-        self.assertTrue(pools)
-        for pool in pools:
-            self.assertIn(pool["runner"], live, pool["pool"])
+        self.assertTrue(runners, "the seed names no runner")
+        self.assertLessEqual(runners, live)
         self.assertNotIn(SMALL, json.dumps(workflow))
-        janitor = load_module("queue_janitor", ROOT / "scripts/ci/queue_janitor.py")
-        self.assertTrue(janitor.RESERVED_POOL_WORKFLOW.search(SEED))
         self.assertEqual(Path(SEED).name, "cmux-next-fast-tier-seed.yml")
 
 

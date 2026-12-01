@@ -71,6 +71,7 @@ pub mod multipath;
 mod paths;
 #[path = "wireguard_reply_source.rs"]
 mod reply_source;
+pub use super::turn::{FAST_FAILOVER_ENV, fast_failover, set_fast_failover};
 pub use multipath::{InterfaceKind, NetInterface, set_cellular_assist, set_interfaces};
 pub use paths::{app_backgrounded, set_app_backgrounded};
 #[cfg(feature = "testing")]
@@ -537,6 +538,8 @@ impl EarlyTurn {
         let options = options.clone();
         let task = tokio::spawn(async move {
             if let Ok(Some(carrier)) = held.await {
+                // The dial took the hold's allocation, made while it waited.
+                options.timeline.mark("turn_held");
                 return Allocated { carrier: Some(carrier), refusal: None };
             }
             options.timeline.mark("turn_hold_missed");
@@ -735,6 +738,64 @@ fn relay_endpoint(options: &DialOptions) -> Option<RelayEndpoint> {
     let mut endpoint = options.relay.clone()?;
     endpoint.egress = options.egress.clone();
     Some(crate::peer_relay::endpoint_for(endpoint, &options.relay_choice))
+}
+
+/// The phone's peer relay pick for this dial (RFD 0142 T-d, [`crate::peer_relay::pick_for_dial`]),
+/// when the host chose none and the switch is on; `None` (nothing timed, the dial as before)
+/// otherwise. Only with relay first: the early `wg-relay` cue is how the Mac learns the pick.
+async fn picked_relay(
+    signaling: &SignalingClient,
+    mac: &str,
+    options: &DialOptions,
+) -> Option<crate::peer_relay::RelayChoice> {
+    use crate::peer_relay::{self, RelayChoice};
+    if !peer_relay::enabled() || options.relay_choice != RelayChoice::Pop || !options.relay_first {
+        return None;
+    }
+    let pop = options.relay.as_ref()?.base_url.clone();
+    let book = signaling.peer_relays();
+    let egress = &options.egress;
+    let choice = peer_relay::pick_for_dial(
+        &book,
+        signaling.device_id(),
+        mac,
+        &pop,
+        peer_relay::now_ms(),
+        |url| async move { peer_relay::connect_ms(&url, egress, peer_relay::PROBE_CAP).await },
+    )
+    .await;
+    options.timeline.mark("peer_relay_picked");
+    match choice {
+        RelayChoice::Pop => None,
+        peer => {
+            tracing::info!(?peer, "peer relay picked for this dial");
+            Some(peer)
+        }
+    }
+}
+
+/// The Mac's side: the peer relay the phone's early `wg-relay` named, when this device's own
+/// book holds that offer ([`crate::peer_relay::adopt`]) and the host chose none.
+fn adopted_relay(
+    signaling: &SignalingClient,
+    first: &SignalEnvelope,
+    options: &DialOptions,
+) -> Option<crate::peer_relay::RelayChoice> {
+    use crate::peer_relay::{self, RelayChoice};
+    let SignalPayload::WgRelay { peer_relay: Some(named) } = &first.payload else {
+        return None;
+    };
+    if options.relay_choice != RelayChoice::Pop {
+        return None;
+    }
+    let book = signaling.peer_relays();
+    match peer_relay::adopt(&book, &first.from, signaling.device_id(), Some(named), peer_relay::now_ms()) {
+        RelayChoice::Pop => {
+            tracing::info!(named, "phone named a peer relay this Mac does not hold; joining the PoP");
+            None
+        }
+        peer => Some(peer),
+    }
 }
 
 /// Stops a join started on an early ticket that no plan will take.
@@ -1810,6 +1871,18 @@ impl HybridUnderlay {
                 self.resend_initiation_now();
             }
             Control::Reached { from, via_turn } => self.reached(from, via_turn),
+            Control::PeerQuiet => {
+                if super::turn::fast_failover()
+                    && let Some(turn) = self.turn.as_ref()
+                {
+                    let bound = turn.fast_server_bound();
+                    tracing::debug!(
+                        ?bound,
+                        "the peer's route to us went quiet; checking our TURN server now"
+                    );
+                    turn.check_server(bound);
+                }
+            }
             Control::Blackhole => {
                 self.blackhole = true;
                 self.retire_turn();
@@ -2915,7 +2988,14 @@ impl Underlay for HybridUnderlay {
         if let Some(rtt_us) = self.paths.take_turn_quiet()
             && let Some(turn) = self.turn.as_ref()
         {
-            turn.check_server(paths::Paths::turn_server_bound(rtt_us));
+            // Fast failover: the server's own round trip bounds the check,
+            // not the peer's (`TurnCarrier::fast_server_bound`).
+            let bound = if super::turn::fast_failover() {
+                turn.fast_server_bound()
+            } else {
+                paths::Paths::turn_server_bound(rtt_us)
+            };
+            turn.check_server(bound);
         }
         due
     }
@@ -3556,7 +3636,10 @@ pub(super) fn dial_wireguard<'a>(
 ) -> DialFuture<'a> {
     Box::pin(async move {
         // Debug "relay via cmux only": no TURN server, no plain UDP.
-        let effective = effective_options(options);
+        let mut effective = effective_options(options);
+        if let Some(choice) = picked_relay(signaling, mac, &effective).await {
+            effective.to_mut().relay_choice = choice;
+        }
         let options: &DialOptions = &effective;
         // Relay first: tell the Mac now, before the gather that `wg-init` waits
         // for, so it joins the relay meanwhile (an older Mac ignores the kind).
@@ -3565,7 +3648,8 @@ pub(super) fn dial_wireguard<'a>(
         // round trip: the relay is up when the Mac's answer arrives.
         let mut early_join: Option<roam::EarlyJoin> = None;
         if let Some(endpoint) = relay_endpoint(options).filter(|_| options.relay_first) {
-            let sent = signaling.send_signal(mac, session_id, SignalPayload::WgRelay {}).is_ok();
+            let cue = SignalPayload::WgRelay { peer_relay: crate::peer_relay::named(&options.relay_choice) };
+            let sent = signaling.send_signal(mac, session_id, cue).is_ok();
             options.timeline.mark("early_wg_relay_sent");
             if sent && options.relay_join_early {
                 early_join =
@@ -3717,7 +3801,7 @@ pub(super) fn dial_wireguard<'a>(
                     // the tunnel learns its endpoints from inside.
                     SignalPayload::WgEndpoints { .. } => {}
                     // The Mac already joined the relay; so will this side.
-                    SignalPayload::WgRelay {} => {}
+                    SignalPayload::WgRelay { .. } => {}
                     // The service's answer to `ticketEarly`: this side's ticket,
                     // before the Mac's. The join starts now, off the wait.
                     SignalPayload::WgTicket {} => {
@@ -3953,7 +4037,10 @@ impl Dialer for WireGuardDialer {
                 return dormant::resumed(ticket);
             }
             let from_user_id = first.from_user_id.clone();
-            let effective = effective_options(options);
+            let mut effective = effective_options(options);
+            if let Some(choice) = adopted_relay(signaling, &first, &effective) {
+                effective.to_mut().relay_choice = choice;
+            }
             let options: &DialOptions = &effective;
             // The phone's early `wg-relay` came first (relay first): join the relay now,
             // while its `wg-init` is still being gathered, then wait for that. The cue bound
