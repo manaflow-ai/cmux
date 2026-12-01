@@ -28,12 +28,13 @@ check() { # DIR STAMP
 IFS=, read -ra list <<<"$refs"
 for ref in "${list[@]}"; do
   sha="$(git rev-parse "$ref^{commit}")"
-  # HEAD is measured in place: a fresh worktree has no ghostty-next submodule checkout, which the build reads.
+  # ghostty-vt-sys builds from the ghostty-next submodule, which a fresh worktree and a fleet source upload
+  # leave empty; HEAD is measured in place.
   if [ "$sha" = "$(git rev-parse HEAD)" ]; then dir="$root"; else
     dir="$work/tree-${sha:0:12}"
     git worktree add -q --detach "$dir" "$sha"
-    git -C "$dir" submodule update -q --init ghostty-next
   fi
+  [ -f "$dir/ghostty-next/build.zig" ] || (cd "$dir" && bash scripts/ci/init-submodule.sh ghostty-next >&2)
   if ! warm="$(check "$dir" aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)"; then echo "$warm" | tail -n 60 >&2; exit 1; fi
   echo "$warm" | tail -n 1
   start="$(date +%s%N)"
