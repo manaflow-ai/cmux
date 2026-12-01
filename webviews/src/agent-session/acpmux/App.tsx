@@ -438,6 +438,7 @@ import {
   TurnActionsContext,
   chatLoginCommand,
   compactThrough,
+  failureRouteForTurn,
   offersCompact,
   answerThrough,
   type TurnActions,
@@ -8825,7 +8826,13 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const continueAfterErrorRef = useRef<() => void>(() => undefined);
   continueAfterErrorRef.current = () => {
     const failed = lastFailedTurn(transcriptRows);
-    const recovery = failed && errorRecovery(failed, turnActions.route, turnActions);
+    const recovery =
+      failed &&
+      errorRecovery(
+        failed,
+        failureRouteForTurn(turnActions.route, failed.harness, turnActions.harnessName),
+        turnActions,
+      );
     // A refusal (busy, nothing failed any more) says why, like the card's note.
     const notice = (text: string) => notices.transient(text);
     if (!recovery) notice(t("turn.nothingToContinue"));
