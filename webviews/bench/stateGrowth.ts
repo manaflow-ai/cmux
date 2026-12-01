@@ -313,6 +313,42 @@ export async function connectClient(daemon: FakeDaemon, sessionId: string, clock
 // ---------- what the client retains ----------
 /// Every Map, Set and array the client reaches within `depth` objects of it, by path, with its size: the
 /// growth samples that name what grew. Shared objects count once, under the first path that reaches them.
+/// The paths under `root` that hold a string of at least `min` characters, longest first (at most `limit`): which
+/// stores keep their own copy of a growing text (a streamed reply's), which the entry counts cannot see (one string is
+/// one cell however long). Walks own fields, arrays and Map/Set values, each object once, to `depth`.
+export function longStrings(root: object, min: number, depth = 12, limit = 12): [string, number][] {
+  const out: [string, number][] = [];
+  const seen = new Set<object>();
+  let budget = 200_000;
+  const walk = (value: unknown, path: string, left: number) => {
+    if (typeof value === "string") {
+      if (value.length >= min) out.push([path, value.length]);
+      return;
+    }
+    if (value === null || typeof value !== "object" || seen.has(value) || left <= 0 || --budget <= 0) return;
+    seen.add(value);
+    if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer || value instanceof Promise) return;
+    if (value instanceof Map || value instanceof Set) {
+      let index = 0;
+      for (const item of value.values()) walk(item, `${path}[${index++}]`, left - 1);
+    } else if (Array.isArray(value)) {
+      for (const [index, item] of value.entries()) walk(item, `${path}[${index}]`, left - 1);
+      return;
+    }
+    for (const key of Object.keys(value)) {
+      let child: unknown;
+      try {
+        child = (value as Record<string, unknown>)[key];
+      } catch {
+        continue;
+      }
+      walk(child, path ? `${path}.${key}` : key, left - 1);
+    }
+  };
+  walk(root, "", depth);
+  return out.sort((a, b) => b[1] - a[1]).slice(0, limit);
+}
+
 export function retainedEntries(root: object, depth = 3): Map<string, number> {
   const out = new Map<string, number>();
   const seen = new Set<object>();
@@ -655,6 +691,15 @@ export async function reconnectMidStream(options: ScenarioOptions): Promise<Grow
     (path) => path === "events",
     weight,
   );
+  // Past its heap band: name every store that keeps its own copy of the reply's whole text (the weight counts one).
+  if (growth.failures.some((failure) => failure.includes("heapBytes")))
+    growth.failures.push(
+      `reply-text copies: ${
+        longStrings(client, (growth.ops * 5 * chunk.length) / 2)
+          .map(([path, length]) => `${path || "(root)"} ${length}`)
+          .join(", ") || "none"
+      }`,
+    );
   // The scenario measures nothing unless each drop was followed by a fresh connection.
   if (daemon.opened < growth.ops)
     growth.failures.push(`reconnect-mid-stream: ${daemon.opened} connections for ${growth.ops} drops`);
