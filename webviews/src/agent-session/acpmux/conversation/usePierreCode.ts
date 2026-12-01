@@ -5,6 +5,7 @@ import { DIFFS_TAG_NAME, File as PierreFile } from "@pierre/diffs";
 import { AGENT_DIFF_THEME, AGENT_DIFF_THEME_LIGHT, registerAgentDiffTheme } from "../diffTheme";
 import { isHighlighted } from "../shikiLanguages";
 import { MAX_TOKENIZED_LINE } from "./highlightLimits";
+import { codeCacheKey } from "./codeCacheKey";
 import { onHighlightTimeout, paneHighlightPool } from "./highlightPool";
 import { highlightWorkerFailed, subscribeHighlightWorker } from "./highlightWorkerState";
 
@@ -15,7 +16,8 @@ const paneThemeType = () => (document.documentElement.dataset.theme === "light" 
 /// fenced card and a read's bare lines (HighlightedLines.tsx) share. `painted` turns true once its lines
 /// are on screen; `workerAvailable` false (no pool, a failed worker, a job past its budget) means the
 /// caller draws plain lines instead.
-export function usePierreCode(code: string, lang: string, unsafeCSS: string, wrap: boolean) {
+/// `open`: the fence is still arriving, so its highlight is not kept for a later mount (codeCacheKey.ts).
+export function usePierreCode(code: string, lang: string, unsafeCSS: string, wrap: boolean, open = false) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<PierreFile | undefined>(undefined);
   // The last draw, repeated when Pierre asks its owner to draw again (a highlight landing late).
@@ -68,14 +70,18 @@ export function usePierreCode(code: string, lang: string, unsafeCSS: string, wra
     if (!el || !file || !workerAvailable || highlightWorkerFailed() || !pool?.isWorkingPool()) return;
     file.setOptions({ ...file.options, overflow: wrap ? "wrap" : "scroll" });
     // Shiki throws for a language the bundle does not ship; those draw as plain text.
+    const shown = isHighlighted(lang) ? lang : "text";
+    // A finished card names its content as its cacheKey: the pool keeps its highlight under it, and a card
+    // built again (scrolled back into view) draws from it in this render, not plain lines until the worker.
+    const cacheKey = codeCacheKey(code, shown, open);
     const draw = () =>
       file.render({
         fileContainer: el,
-        file: { name, contents: code, lang: (isHighlighted(lang) ? lang : "text") as never },
+        file: { name, contents: code, lang: shown as never, ...(cacheKey ? { cacheKey } : {}) },
       });
     redraw.current = draw;
     draw();
-  }, [code, lang, unsafeCSS, pool, wrap, name, workerAvailable]);
+  }, [code, lang, unsafeCSS, pool, wrap, name, workerAvailable, open]);
   return { host, painted, workerAvailable };
 }
 
