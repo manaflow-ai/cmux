@@ -1051,7 +1051,8 @@ fn interactive(headers: &[(String, String)]) -> bool {
         .any(|(k, v)| k == PRIORITY_HEADER && v.trim().eq_ignore_ascii_case("interactive"))
 }
 
-/// The call's priority as its log lines name it (`pri WORD`), short so the line stays under the 200 characters the
+/// The call's priority as its log lines name it (`pri WORD`, after the closing parenthesis the probe's
+/// `GATEWAY_CALL_TIMES` reads up to), short so the line stays under the 200 characters the
 /// Cloud probe keeps: `int`, `bg`, `coord`, `batch`, `none` when the call sent no [`PRIORITY_HEADER`], `other` for
 /// any other value. A probe row then shows whether a 529 for background work met a call that asked for interactive.
 fn priority_word(headers: &[(String, String)]) -> &'static str {
@@ -1136,7 +1137,7 @@ async fn admitted(
         slots.take(interactive, if interactive { INTERACTIVE_WAIT } else { BACKGROUND_WAIT }).await
     else {
         log(&format!(
-            "{} {} {} -> 529 busy, waited {} ms ({} in flight, pri {})",
+            "{} {} {} -> 529 busy, waited {} ms ({} in flight) pri {}",
             call.headers
                 .iter()
                 .find(|(k, _)| k == "x-cmux-machine")
@@ -1279,7 +1280,7 @@ async fn answer(upstream: &Provider, id: &str, call: Pending, tx: &mpsc::Sender<
             .map_or_else(|| "none".to_owned(), printable);
         drop(response);
         log(&format!(
-            "{machine} {} {path} -> {status} ({} ms, retry-after {asked}, sending again in {} ms, retry {retries} of {UPSTREAM_RETRIES}, at {taken_at}, pri {pri})",
+            "{machine} {} {path} -> {status} ({} ms, retry-after {asked}, sending again in {} ms, retry {retries} of {UPSTREAM_RETRIES}, at {taken_at}) pri {pri}",
             printable(&call.method),
             tried.elapsed().as_millis(),
             wait.as_millis(),
@@ -1391,7 +1392,7 @@ fn call_line(
     let CallTiming { total_ms, head_ms, first_ms, taken_at } = *timing;
     let first = first_ms.map_or_else(|| "none".to_owned(), |ms| format!("{ms} ms"));
     format!(
-        "{machine} {} {path} -> {status} ({total_ms} ms, head {head_ms} ms, first data {first}, at {taken_at}, pri {pri})",
+        "{machine} {} {path} -> {status} ({total_ms} ms, head {head_ms} ms, first data {first}, at {taken_at}) pri {pri}",
         printable(method)
     )
 }

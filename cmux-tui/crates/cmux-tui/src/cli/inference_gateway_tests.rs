@@ -816,11 +816,11 @@ fn call_line_splits_head_from_stream() {
         call_line("m-1", "POST", "/v1/messages", 200, &timing(2057, 1900, Some(1902), at), "int");
     assert_eq!(
         line,
-        "m-1 POST /v1/messages -> 200 (2057 ms, head 1900 ms, first data 1902 ms, at 1795900000123, pri int)"
+        "m-1 POST /v1/messages -> 200 (2057 ms, head 1900 ms, first data 1902 ms, at 1795900000123) pri int"
     );
     let empty = call_line("m-1", "POST", "/v1/messages", 204, &timing(30, 29, None, at), "none");
     assert!(
-        empty.ends_with("-> 204 (30 ms, head 29 ms, first data none, at 1795900000123, pri none)"),
+        empty.ends_with("-> 204 (30 ms, head 29 ms, first data none, at 1795900000123) pri none"),
         "{empty}"
     );
     let longest = &timing(600_000, 600_000, Some(600_000), u128::from(u64::MAX));
