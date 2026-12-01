@@ -179,8 +179,9 @@ async fn the_freeze_rereads_only_a_checkouts_branch_and_changes() {
     assert_eq!(after.top, top);
 }
 
-/// A fake daemon on `socket`: it answers `initialize`, then every other request with `answer`,
+/// A fake daemon on `socket` (a unix socket; the daemon client is unix-only here): it answers `initialize`, then every other request with `answer`,
 /// or closes the connection when that is `None` (a daemon restarting under the move).
+#[cfg(unix)]
 fn fake_daemon(socket: &Path, answer: fn(&str) -> Option<Value>) -> tokio::task::JoinHandle<()> {
     use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
     let listener = tokio::net::UnixListener::bind(socket).unwrap();
@@ -207,6 +208,7 @@ fn fake_daemon(socket: &Path, answer: fn(&str) -> Option<Value>) -> tokio::task:
 /// (an update) and every chat after was cut on the dead connection. A move whose daemon goes
 /// away is sent once more on the next daemon, which the rest of the drain then uses; a move the
 /// daemon refuses for any other reason is not sent again.
+#[cfg(unix)]
 #[tokio::test]
 async fn a_move_cut_by_a_daemon_restart_is_sent_again_on_the_next_daemon() {
     let dir = tempfile::tempdir().unwrap();
