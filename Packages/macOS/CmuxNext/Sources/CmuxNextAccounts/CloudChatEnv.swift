@@ -38,7 +38,7 @@ public struct CloudChatEnv {
     }
 
     /// The largest secret value a header carries (the platform's limit).
-    static let maxSecretBytes = 16 * 1024
+    nonisolated static let maxSecretBytes = 16 * 1024
 
     /// `vars` for a chat in `cwd`, the folder's values read now. Blocking file work: callers run it off the main actor.
     public nonisolated static func plan(_ vars: [AgentPaneCloudEnvVar], cwd: String?) -> Plan {
