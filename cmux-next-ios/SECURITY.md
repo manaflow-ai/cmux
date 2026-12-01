@@ -1471,6 +1471,18 @@ outside the edit/bash/webfetch asks (details and source paths in `verify/parity-
 round 3 and `web_modes::REFUSED_FAMILIES`). The remote row's reason now says this:
 "opencode's own settings on this Mac can let it edit and run commands without asking".
 
+## `link-events`: the phone's journal of its links (`link-events-v1`, 2026-12-01)
+
+A paired phone hands this Mac its own record of why its links ended; nothing on the Mac is
+read or run. The host takes at most 400 lines of at most 2 KiB from one channel, parses each
+into a fixed shape (a sequence number, a time, a kind from a closed list, a detail cut to 240
+characters with control characters removed) and writes it to hostd's own log; anything else is
+dropped and counted. The lines carry timestamps, link moments and close reasons (an I/O error
+and its errno), never screen or chat content, keys or tokens. Only a paired phone reaches the
+service (the pairing gate before every service), and machines are never offered it
+(`peer.rs`). No new trust: the same shape as `phone-frames`, a phone's diagnostics written to
+this Mac's own state.
+
 ## Test-only pairing seed (DEBUG builds)
 
 A hidden rig app cannot press the person-only "Allow … to connect?" prompt.

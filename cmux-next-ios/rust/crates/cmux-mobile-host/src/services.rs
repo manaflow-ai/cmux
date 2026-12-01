@@ -222,6 +222,7 @@ pub async fn serve_with_upload_timeout(
         Some(HostService::PhonePage) => {
             crate::phone_page::serve(&peer.device_id, &args, &sender, receiver).await
         }
+        Some(HostService::LinkEvents) => crate::link_events::serve(&peer.device_id, &sender, receiver).await,
         Some(HostService::PhoneFrames) => {
             let route = peer.route.clone();
             crate::phone_frames::serve_on(
@@ -338,8 +339,10 @@ const UPLOAD_PART_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(
 /// applied once in each phone's `seq` order (`mailbox.rs`, PROTOCOL.md "Store and forward").
 /// `bundle-v1`: the `bundle` service (attachment `put` and file `get` as sealed
 /// content-defined chunks, `bundle.rs`).
+/// `link-events-v1`: the `link-events` service (the phone's journal of why its links ended,
+/// logged beside this Mac's `link down` lines, `link_events.rs`).
 /// The names are declared once in `cmux_mobile_link::names`.
-pub const CAPABILITIES: [&str; 16] = [
+pub const CAPABILITIES: [&str; 17] = [
     names::REMOVAL,
     names::FILE_PREVIEW,
     names::LOCALHOST_FORWARD,
@@ -356,6 +359,7 @@ pub const CAPABILITIES: [&str; 16] = [
     names::BUNDLE,
     names::ZSTD_STREAM,
     names::API_DESCRIBE,
+    names::LINK_EVENTS,
 ];
 /// Added to [`CAPABILITIES`] when this Mac can stream browser tabs (`browser`).
 pub const BROWSER_STREAM: &str = names::BROWSER_STREAM;
@@ -3784,7 +3788,8 @@ mod tests {
                 "mailbox-send-v1",
                 "bundle-v1",
                 "zstd-stream-v1",
-                "api-describe-v1"
+                "api-describe-v1",
+                "link-events-v1"
             ]
         );
         let launcher: crate::browser::Launcher = std::sync::Arc::new(|_| {
@@ -3810,6 +3815,7 @@ mod tests {
                 "bundle-v1",
                 "zstd-stream-v1",
                 "api-describe-v1",
+                "link-events-v1",
                 BROWSER_STREAM,
                 BROWSER_VIDEO_TRACK
             ]

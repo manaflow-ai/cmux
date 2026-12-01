@@ -1383,6 +1383,10 @@ async fn connect_on(
     let timeline = Timeline::new();
     let transport = request.transport;
     emit(&observer, LinkEvent::Connecting { transport });
+    cmux_mobile_link::link_journal::record(
+        cmux_mobile_link::link_journal::Kind::Dial,
+        &format!("{transport:?}"),
+    );
     // The relay dial may itself come back without a socket (a dormant resume), so the race's
     // "no socket" and the dial's fold into one. A simulated distant network (relay only, UDP blocked,
     // proxy only, WireGuard dropped, HTTPS relay only) dials the relayed paths alone: a LAN or tailnet
@@ -1401,6 +1405,10 @@ async fn connect_on(
     let (connected, signaling, held_turn) = match result {
         Ok(ok) => ok,
         Err(error) => {
+            cmux_mobile_link::link_journal::record(
+                cmux_mobile_link::link_journal::Kind::DialFailed,
+                &error.to_string(),
+            );
             emit(&observer, LinkEvent::Disconnected { reason: error.to_string() });
             return Err(error);
         }
@@ -1427,6 +1435,12 @@ async fn finish_link(
         _ => None,
     };
     lan::enroll_later(connected.link.clone(), request.mac_device_id.clone());
+    // The phone's side of why links end, handed to the Mac on this link (`link-events`).
+    cmux_mobile_link::link_journal::follow(
+        connected.link.clone(),
+        &connected.session_id,
+        &format!("{transport:?} {:?}", *path.borrow()),
+    );
     let mut media_status = media.as_ref().map(cmux_mobile_link::hybrid::MediaManager::status);
     let link = connected.link.clone();
     let closed_hold = held_turn.clone();
@@ -2156,6 +2170,8 @@ pub async fn prewarm(base_url: String, token: String, team_id: String, device_id
 #[uniffi::export]
 pub fn set_cellular_path(cellular: bool) {
     cmux_mobile_link::dial::wireguard::set_cellular_path(cellular);
+    let detail = if cellular { "cellular" } else { "not cellular" };
+    cmux_mobile_link::link_journal::record(cmux_mobile_link::link_journal::Kind::Path, detail);
 }
 
 /// The phone app went to (`true`) or came back from (`false`) the
@@ -2166,6 +2182,13 @@ pub fn set_cellular_path(cellular: bool) {
 #[uniffi::export]
 pub fn set_app_backgrounded(backgrounded: bool) {
     cmux_mobile_link::dial::wireguard::set_app_backgrounded(backgrounded);
+    // Each link's controller says it, so only a change is a line of the journal.
+    static LAST: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+    let now = if backgrounded { 2 } else { 1 };
+    if LAST.swap(now, Ordering::Relaxed) != now {
+        use cmux_mobile_link::link_journal::{Kind, record};
+        record(if backgrounded { Kind::Background } else { Kind::Foreground }, "");
+    }
 }
 
 /// Keep the IP literals every dialed host (TURN, STUN, signaling, API) last resolved to in the

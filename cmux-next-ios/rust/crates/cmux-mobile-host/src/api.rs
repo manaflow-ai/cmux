@@ -133,6 +133,11 @@ pub const LINK_SERVICES: &[LinkService] = &[
         meaning: "Agents' browser.page.* verbs on a phone tab.",
     },
     LinkService {
+        name: "link-events",
+        capability: Some(names::LINK_EVENTS),
+        meaning: "The phone's journal of why its links ended.",
+    },
+    LinkService {
         name: "phone-frames",
         capability: Some(names::PHONE_FRAMES),
         meaning: "Frames from the phone's own tabs.",

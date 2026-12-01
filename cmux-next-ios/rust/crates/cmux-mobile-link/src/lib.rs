@@ -43,6 +43,7 @@ pub mod key_echo;
 pub mod key_paint;
 pub mod lan;
 pub mod link;
+pub mod link_journal;
 pub mod link_stat;
 mod liveness;
 pub mod local;

@@ -1728,6 +1728,17 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   to the folder's `live-code.log`. The host checks nothing about the code: the phone opens the
   service only in a DEBUG dev build launched with `CMUX_LIVE_CODE_LINK=1` and loads only a patch
   signed by its own team. Machines are never offered it.
+- `link-events` (2026-12-01, `link-events-v1`): the phone's journal of why its links ended
+  (`cmux_mobile_link::link_journal`, host `link_events.rs`). The phone keeps its last 300
+  link moments, each `{"seq","at_ms","kind","detail"?}`: `kind` is `launch`, `background`,
+  `foreground`, `paused` (the process did not run; `detail` says how long), `path` (a network
+  path update), `dial`, `dial_failed`, `link_up` or `link_closed` (the session's first 8
+  characters, how long the Mac had been quiet and the close reason, which carries an I/O
+  error's errno). On each new link it sends the lines the Mac has not had, one data frame each,
+  then `{"done":true}`; the host writes each into its log as a `phone link event` and answers
+  `{"logged":N}`, and only then are they marked sent. Timestamps, kinds and short reasons
+  only: no content and no keys. The phone skips the hand-over on a parked link (a frame would
+  end the Mac's park). Machines are never offered it.
 - `echo`: test service.
 - `version` (link protocol 2, added 2026-10-14): one data frame
   `{"hostd": "<version>", "link": 2}`, then `eof`. A host that refuses it
@@ -1861,6 +1872,7 @@ cmux-tui daemon's names hostd itself declares or checks. Printed from
 | `bundle-v1` | hostd `version` | (2026-11-24) The host serves `bundle`: an attachment upload (`put`) or file open (`get`) as sealed content-defined chunks, so a file the far end already holds costs one round trip and its manifest. |
 | `zstd-stream-v1` | hostd `version` | (2026-11-24) An `acpmux` channel opened with `args.compressions` listing `zstd-stream-v1` carries every message through one zstd stream kept for the channel's life (`0x01` envelopes, PROTOCOL.md "acpmux compression"). |
 | `api-describe-v1` | hostd `version` | (2026-11-27) The host serves `api`: every method a phone may call on this Mac with its JSON Schemas (`list`, `describe`, `llms`), so a phone checks what this Mac answers instead of its version (cmux-mobile-api). |
+| `link-events-v1` | hostd `version` | (2026-12-01) The host serves `link-events`: the phone hands over its journal of why its links ended (the app left the screen, the process paused, the network changed, a dial, a close with its errno), logged in hostd's log beside its own `link down` lines. |
 | `browser-stream-v1` | hostd `version` | The host streams browser tabs (`browser`); listed only when the Mac has a browser host. |
 | `browser-video-track-v1` | hostd `version` | With `browser-stream-v1`: `browser {"video":"track"}` carries the page's video on the media lane (WebRTC, and WireGuard since 2026-10-14). |
 | `surface-stream-v1` | hostd `version` | (2026-10-22) The host streams the Mac's phone tabs' simulators (`surface`); listed only when the Mac app streams simulators. |

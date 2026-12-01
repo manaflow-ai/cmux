@@ -350,6 +350,9 @@
       "param:file-preview#path",
       "service:file-preview"
     ],
+    "link-events-v1": [
+      "service:link-events"
+    ],
     "liveness": [
       "control:liveness/ping=1",
       "control:liveness/pong=2"
