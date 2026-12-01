@@ -41,9 +41,15 @@ Each step that is slow, wrong, unclear or off-style goes here, with a screenshot
 
 ## Journey test
 
-Planned: a cmux-tui integration test drives create, pause, resume and delete through `cmux vm` against the
-backend's fake provider, and asserts the state each step reads back and the message each failure prints. A GUI
-matrix run on cmux-ci covers the app pane on the same flow.
+`cmux-tui/crates/cmux-tui/tests/cloud_vm_journey.rs` (cmux#70629), run with
+`cargo test -p cmux-tui --test it cloud_vm_journey`. The built `cmux` binary, with no app (the VM API route), runs
+`vm new` → `vm show` (running) → `vm pause` (paused, read back) → `vm resume` (running, read back) → `vm rm`
+(gone from `vm ls`). It then checks the failures: `resume` and `rm` of a gone VM (not found, exit 14), and a
+create the provider refuses (503, exit 18, which prints the `--idempotency-key` to retry with). Each step runs
+against a stateful fake VM API on loopback: no network, no spend.
+
+Still to come: the app route (`cloud pause-machine` and the others through the app socket), which carries bugs
+R1 to R4, and a GUI matrix run on cmux-ci for the pane on the same flow.
 
 Related open work: cmux#70473 (team never-sleep, wake path recovers), cmux#35919 (Reconnect wakes a paused
 machine), cmux#42274 (resume by label), cmux#48206 (find a VM in every team), cmux#69545 (relay quiet before pause).
