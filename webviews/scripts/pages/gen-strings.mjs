@@ -767,19 +767,17 @@ function writeStamp(name, page, outputs) {
   } catch {}
 }
 
-/** Writes the pane and acpmux protocol types; true when a generator failed. */
+/** Writes the pane protocol types; true when a generator failed. */
 async function writeProtocols() {
   const scripts = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
   if (process.versions.bun) {
     const { writePaneProtocol } = await import("../pane-protocol-codegen.ts");
-    const { writeAcpmuxProtocol } = await import("../acpmux-protocol-codegen.ts");
     writePaneProtocol({ log: () => {} });
-    writeAcpmuxProtocol({ log: () => {} });
     return false;
   }
   const { spawnSync } = await import("node:child_process");
   let failed = false;
-  for (const script of ["pane-protocol-codegen.ts", "acpmux-protocol-codegen.ts"]) {
+  for (const script of ["pane-protocol-codegen.ts"]) {
     const run = spawnSync("bun", [path.join(scripts, script)], { stdio: ["ignore", "ignore", "inherit"] });
     if (run.error?.code === "ENOENT") return false;
     failed ||= run.status !== 0;
