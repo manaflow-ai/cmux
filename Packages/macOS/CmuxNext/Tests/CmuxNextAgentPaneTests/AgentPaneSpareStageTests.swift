@@ -82,4 +82,18 @@ struct AgentPaneSpareStageTests {
         stage.unstage(into: parking)
         #expect(view.superview === host, "unstaging moved a page a tab holds")
     }
+
+    @Test func aStagedSpareWhosePaneClosesGoesBackToParkingAtOnce() async throws {
+        let (view, parking, host, window) = try await spare()
+        defer { view.page?.close(); window.close() }
+        let stage = AgentPaneSpareStage()
+        stage.isOn = true
+        stage.stage(view, in: host, when: true)
+        #expect(view.superview === host)
+        host.removeFromSuperview() // its pane closed
+        await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+        #expect(view.superview === parking && view.window === window, "a closed pane's staged spare left the window")
+        #expect(!stage.holds(view) && !view.isStagedAway && !view.isAccessibilityHidden())
+        #expect(view.subviews.allSatisfy { !($0 is StagedLeaveSentinel) }, "the sentinel stayed in a parked spare")
+    }
 }
