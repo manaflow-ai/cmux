@@ -2941,9 +2941,7 @@ jobs:
         run: echo "build=${GITHUB_RUN_ID}$(printf '%02d' "${GITHUB_RUN_ATTEMPT:-1}")" >> "$GITHUB_OUTPUT"
 
       - *github-token-for-git
-      # The host's cmux mirror (the Linux runners' /var/lib/cmux-git, the Macs' fleet mirror) holds the build ref: the
-      # workspace borrows its objects, full history, no network, and actions/checkout's github.com fetch (58 s in run
-      # 46142021653) is skipped. No ready mirror, a repair pending, a commit it lacks or any failure: checkout runs as before.
+      # Why: docs/ci/nightly-workflow-notes/2026-12-01-mirror-checkout.md
       - &bring-mirror-checkout-action
         name: Bring the mirror-checkout action from the host's git mirror
         # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
@@ -3218,36 +3216,11 @@ jobs:
         run: ./scripts/install-zig-ci.sh
       - name: Set up pinned cmux-tui Rust
         uses: ./.github/actions/setup-cmux-tui-rust
-      # The seeded R2 cargo build, as in app-store-shelf.yml: 22.4 -> 15.8 min median (2026-12-01).
-      - name: Key the cargo build in R2
-        id: r2-cargo-key
-        if: ${{ github.repository == 'manaflow-ai/cmux' }}
+      # The seeded shelf build: 22.4 -> 15.8 min median (2026-12-01).
+      - name: Restore the seeded shelf cargo build from R2
+        timeout-minutes: 8
         continue-on-error: true
-        run: bash scripts/ci/app-store-shelf-cargo-key.sh >> "$GITHUB_OUTPUT"
-      - name: Restore the cargo build from R2
-        if: ${{ steps.r2-cargo-key.outputs.target-key != '' }}
-        timeout-minutes: 4
-        continue-on-error: true
-        uses: ./.github/actions/cache-restore
-        env:
-          CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
-        with:
-          backend: r2
-          path: cmux-tui/target
-          key: ${{ steps.r2-cargo-key.outputs.target-key }}
-          restore-keys: ${{ steps.r2-cargo-key.outputs.target-prefix }}
-      - name: Restore the cargo registry from R2
-        if: ${{ steps.r2-cargo-key.outputs.registry-key != '' }}
-        timeout-minutes: 4
-        continue-on-error: true
-        uses: ./.github/actions/cache-restore
-        env:
-          CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
-        with:
-          backend: r2
-          path: ${{ steps.r2-cargo-key.outputs.registry }}
-          key: ${{ steps.r2-cargo-key.outputs.registry-key }}
-          restore-keys: ${{ steps.r2-cargo-key.outputs.registry-prefix }}
+        uses: ./.github/actions/shelf-cargo-seed
       - name: Every Discover listing installs and shows something, on the build commit
         id: shelf
         run: bash scripts/ci/app-store-shelf-check.sh

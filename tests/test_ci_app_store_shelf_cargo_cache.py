@@ -43,12 +43,43 @@ def triggers(document: dict) -> dict:
     return document.get("on") or document.get(True) or {}
 
 
+def expand_composites(steps: list[dict]) -> list[dict]:
+    """A step that uses a local composite action reads as the action's own steps, in place.
+
+    The composite step's timeout bounds them all (a composite step takes no timeout-minutes of its own), and every
+    inner step must still continue on error; the caller's continue-on-error then covers a missing action file.
+    """
+    out: list[dict] = []
+    for step in steps:
+        uses = str(step.get("uses", ""))
+        action = ROOT / uses / "action.yml" if uses.startswith("./.github/actions/") else None
+        inner = []
+        if action is not None and uses != "./.github/actions/cache-restore" and action.is_file():
+            runs = yaml.safe_load(action.read_text(encoding="utf-8")).get("runs", {})
+            if runs.get("using") == "composite":
+                inner = runs.get("steps", [])
+        if not inner:
+            out.append(step)
+            continue
+        bounded = step.get("continue-on-error") is True and bool(step.get("timeout-minutes"))
+        for sub in inner:
+            sub = dict(sub)
+            if not bounded:
+                sub.pop("timeout-minutes", None)
+            elif "timeout-minutes" not in sub:
+                sub["timeout-minutes"] = step["timeout-minutes"]
+            if not bounded or sub.get("continue-on-error") is not True:
+                sub["continue-on-error"] = False
+            out.append(sub)
+    return out
+
+
 def check_consumer(document: dict, workflow: str, job: str) -> list[str]:
     failures: list[str] = []
     spec = document["jobs"].get(job)
     if spec is None:
         return [f"{workflow} has no {job} job; this guard is reading the wrong file"]
-    steps = spec.get("steps", [])
+    steps = expand_composites(spec.get("steps", []))
 
     def index(predicate) -> int:
         return next((i for i, step in enumerate(steps) if predicate(step)), -1)
