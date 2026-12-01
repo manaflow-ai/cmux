@@ -92,6 +92,31 @@ pub(crate) struct AppControlMessages {
     pub record: RecordMessages,
     /// `cmux app health` (cli/app/health.rs).
     pub health: HealthMessages,
+    /// `cmux app perf doctor` (cli/app/perf_doctor.rs).
+    pub perf_doctor: PerfDoctorMessages,
+}
+
+/// `cmux app perf doctor`: where the app's frames, CPU and memory go over one window. The JSON keys
+/// and counter names stay English (they are the probes' keys); `{name}` placeholders are filled by
+/// cli/app/perf_doctor.rs.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct PerfDoctorMessages {
+    pub usage: &'static str,
+    pub title: &'static str,
+    pub frames: &'static str,
+    pub input: &'static str,
+    pub stalls: &'static str,
+    pub layout: &'static str,
+    pub top_callers: &'static str,
+    pub processes: &'static str,
+    pub unavailable: &'static str,
+    pub gone: &'static str,
+    /// The probes were on before the run, so it left them on.
+    pub left_on: &'static str,
+    /// `{path}`.
+    pub logged: &'static str,
+    /// `{path}`, `{error}`.
+    pub log_failed: &'static str,
 }
 
 /// `cmux window record` / `cmux pane record`: a clip of the app's own window or pane, from its own
@@ -178,6 +203,16 @@ pub(crate) struct ChatPerfMessages {
     pub long_tasks_unsupported: &'static str,
     pub script: &'static str,
     pub layout_shift: &'static str,
+    /// Layout shifts the page sampled per frame (WebKit has no layout-shift entries): `{count}`, `{frames}`, `{max}` px.
+    pub layout_shift_sampled: &'static str,
+    /// One sampled shift row: `{what}` moved `{count}` times, at most `{max}` px.
+    pub layout_shift_row: &'static str,
+    /// React commits and renders in the window: `{commits}`, `{renders}`, `{mounts}`.
+    pub renders: &'static str,
+    /// One component's re-renders: `{component}`, `{rerenders}`, `{mounts}`.
+    pub render_row: &'static str,
+    /// The page did not count renders (a build from before they were added).
+    pub renders_unsupported: &'static str,
     pub records: &'static str,
     pub record: &'static str,
     pub no_records: &'static str,
@@ -480,6 +515,21 @@ pub(super) const ENGLISH: AppControlMessages = AppControlMessages {
         healthy: "healthy",
         unhealthy: "unhealthy: a check failed",
     },
+    perf_doctor: PerfDoctorMessages {
+        usage: "usage: cmux app perf doctor [--seconds <1-120>] [--top <1-50>] [--log | --log-file <path>] [--json]\nWhere the running app's frames, CPU and memory go over --seconds (default 10): frame times and main-thread\nwork per frame, key-to-frame latency of keys typed meanwhile, main-thread stalls, layout work (layout passes,\npane snapshots, terminal grid reports, each per frame) with the call sites that ran it most (--top, default\n10), pane counts that flickered back, and CPU and memory of the app, its daemons and each chat page's\nprocess. Turns the app's perf probes on for the window and off after (left on if they were on). --log\nappends the report as one JSON line to ~/Library/Logs/cmux-next/perf-doctor.jsonl; --log-file to another file.",
+        title: "perf doctor",
+        frames: "frames",
+        input: "input",
+        stalls: "stalls",
+        layout: "layout work",
+        top_callers: "top callers",
+        processes: "processes",
+        unavailable: "unavailable:",
+        gone: "gone",
+        left_on: "the perf probes were on before this run; left on",
+        logged: "logged to {path}",
+        log_failed: "could not log to {path}: {error}",
+    },
     launch_times: LaunchTimesMessages {
         usage: "usage: cmux app launch-times [--limit <n>] [--file <path>] [--phases]\nThe app's last launches (at most 50), oldest first: build, commit, pre-main ms (process start to main),\nmain ms (main to the first window frame), first window frame ms, Home's first page ms, Home's reveal ms,\nwhether Home showed by its page or its deadline, ms to the window taking keys (Home's message field), ms to\nthe first shell output, whether the launch had no saved snapshot to show, whether the updater pre-warmed the\nbuild, and whether it was the build's first launch. --phases adds a line under each launch with its phases\n(ms since process start, in order, each with its step from the one before). Read from\n~/Library/Application Support/<bundle id>/launch-times.jsonl; the app need not run.",
         no_app: "no cmux app around this CLI: run the CLI bundled in the app, or set CMUX_BUNDLE_ID",
@@ -688,6 +738,11 @@ pub(super) const ENGLISH: AppControlMessages = AppControlMessages {
         long_tasks_unsupported: "Long tasks: this page does not report them",
         script: "  {total} ms in {count}: {invoker} {source}",
         layout_shift: "Layout shift: {sum} over {count} shifts",
+        layout_shift_sampled: "Layout shift (sampled): {count} moves of 8 px or more with no input, in {frames} frames, largest {max} px",
+        layout_shift_row: "  {what}: {count}, largest {max} px",
+        renders: "Renders: {commits} commits, {renders} component renders ({mounts} mounts); most re-rendered:",
+        render_row: "  {component}: {rerenders} re-renders, {mounts} mounts",
+        renders_unsupported: "Renders: this chat page does not count them (a build from before they were added)",
         records: "Records, arrival to first painted frame:",
         record: "  {kind}: {count}, p50 {p50} ms, p95 {p95} ms, max {max} ms (applying it: max {apply} ms)",
         no_records: "  no records arrived for this chat",

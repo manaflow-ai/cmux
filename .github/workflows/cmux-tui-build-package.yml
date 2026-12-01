@@ -194,6 +194,12 @@ on:
       windows_built:
         description: "true when build-windows uploaded the cmux-tui-x86_64-pc-windows-gnu artifact"
         value: ${{ jobs.build-windows.outputs.built }}
+      # `true` when a Linux cross leg on a feat-cmux-next push failed with a rustc `error[E` and fixit-compile found
+      # no machine fix (fixit_handoff.py signal): cmux-tui-artifacts.yml's fixit-handoff job dispatches
+      # fixit-handoff.yml with check=cargo, as cmux-next-post-merge.yml does for the web type check.
+      fixit_nofix:
+        description: "true when a Linux cross build's compile error had no machine fix"
+        value: ${{ jobs.build.outputs.fixit_nofix }}
 
 permissions: {}
 
@@ -265,7 +271,7 @@ jobs:
           # (05:23-09:54Z, 9 runs), and NIGHTLY 46250330635 failed waiting on it. Detector:
           # tests/test_ci_tui_fat_legs_never_one_shot.py.
           LINUX_FAT_RUNNER: ${{ github.repository_owner == 'manaflow-ai' && (inputs.nightly_runner && inputs.lto != 'thin' || inputs.lto == 'thin' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && (inputs.linux_fat_runner != '' && inputs.linux_fat_runner || 'cmux-gcp-build-jit-x64') || '' }}
-          LINUX_ARM64_RUNNER: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04-arm' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04-arm' || (inputs.linux_arm64_runner != '' && inputs.linux_arm64_runner || vars.LINUX_ARM64_RUNNER || fromJSON(vars.RUNNER_POOLS).linux_arm64) }}
+          LINUX_ARM64_RUNNER: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04-arm' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04-arm' || (inputs.linux_arm64_runner != '' && inputs.linux_arm64_runner || 'cmux-linux') }}
           VERIFY_LINUX_ARM64: ${{ inputs.verify_linux_arm64 }}
           LTO: ${{ inputs.lto }}
           ARTIFACT_PREFIX: ${{ inputs.artifact_prefix }}
@@ -317,6 +323,9 @@ jobs:
     timeout-minutes: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && github.run_attempt == 1) && 90 || 120 }}
     permissions:
       contents: read
+    outputs:
+      # Only a red leg writes it (`nofix=true`), so a green leg never blanks another leg's true.
+      fixit_nofix: ${{ steps.fixit-nofix.outputs.nofix }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(inputs.targets_matrix || needs.plan-build.outputs.matrix) }}
@@ -913,6 +922,7 @@ jobs:
           commit: on-change
 
       - name: Build cmux-tui (Linux cross)
+        id: linux-cross
         if: matrix.cross == true && runner.os == 'Linux' && !matrix.darwin_on_linux
         env:
           CMUX_TUI_DISTRIBUTION_VERSION: ${{ inputs.version }}
@@ -1019,11 +1029,38 @@ jobs:
             "cmux-relay" "$(zb 3) -p cmux-relay --bin cmux-relay" \
             "chatmux-relay" "$(zb 4) -p chatmux-relay --bin chatmux-relay" \
             "cmux-agent-screen-detection" "$(zb 6) --manifest-path bindings/examples/rust-agent-screen-detection/Cargo.toml" \
-            ${rd[@]+"${rd[@]}"}
+            ${rd[@]+"${rd[@]}"} 2>&1 | tee "$RUNNER_TEMP/cmux-tui-linux-cross.log"
+          # (The tee keeps the groups' output for the fixit-handoff step below; `shell: bash` runs with pipefail,
+          # so a red group still fails this step.)
           # acpmux-standalone is the acpmux program with its build id stamped in the binary
           # only: `-p acpmux` stamps the acpmux lib, and every new commit recompiled it, 209 s
           # of a warm leg (run 43497362002). "Stage binary" reads it as acpmux.
           cp "target/$t/release/acpmux-standalone" "target/$t/release/acpmux"
+
+      # A Linux cross build red with a rustc compile error (`error[E`) on a feat-cmux-next push: the check
+      # fixit-handoff bisects with (fixit_handoff.py CHECKS["cargo"]) runs under fixit-compile, which writes a
+      # MachineApplicable patch when every error has one, else the handoff record; `signal` then sets
+      # fixit_nofix, and cmux-tui-artifacts.yml's fixit-handoff job dispatches the culprit's revert. A red with no
+      # `error[E` (OOM, a link or network failure) costs nothing here. Never fails the leg: the build's red stands.
+      - name: Hand a cargo compile error with no machine fix to fixit-handoff
+        id: fixit-nofix
+        if: >-
+          ${{ failure() && steps.linux-cross.outcome == 'failure' && github.event_name == 'push' &&
+              github.ref == 'refs/heads/feat-cmux-next' && (vars.FIXIT_HANDOFF || '1') != '0' }}
+        continue-on-error: true
+        timeout-minutes: 25
+        working-directory: cmux-tui
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/cmux-tui-linux-cross.log"
+          if ! grep -q '^error\[E[0-9]' "$log" 2>/dev/null; then
+            echo "no rustc error[E line in the cross build's output: not a compile red, no handoff"
+            exit 0
+          fi
+          unset CMUX_GHOSTTY_SRC
+          python3 -I ../scripts/ci/oops/fixit_compile.py run --kind cargo --name cargo-cmux-tui \
+            -- cargo check --locked -p cmux-tui-lib --lib --tests || true
+          python3 -I ../scripts/ci/oops/fixit_handoff.py signal | { grep -x 'nofix=true' || true; } >> "$GITHUB_OUTPUT"
 
       - name: Build cmux-tui (macOS cross)
         if: matrix.cross == true && runner.os == 'macOS'
@@ -1913,7 +1950,7 @@ jobs:
       - name: Set up Python for ConPTY verification
         uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6
         with:
-          python-version: "3.12.10"
+          python-version: "3.15.2"
 
       - name: Verify Windows ConPTY resize
         shell: bash
@@ -2428,6 +2465,18 @@ jobs:
         with:
           name: pypi-wheels
           path: dist/pypi-wheels
+
+      # The arm64 leg runs on the regular x64 pool (cmux-linux) and runs the linux/arm64 containers under qemu.
+      # Leo, 2026-11-30 (ask-2528c06cff), on the ARM Linux runners being down: "just use regular linux".
+      - name: Register arm64 emulation on an x64 runner
+        if: matrix.architecture == 'arm64' && runner.arch != 'ARM64'
+        run: |
+          set -euo pipefail
+          if ! [ -e /proc/sys/fs/binfmt_misc/qemu-aarch64 ]; then
+            bash scripts/ci/apt-ensure.sh qemu-user-static binfmt-support
+          fi
+          test -e /proc/sys/fs/binfmt_misc/qemu-aarch64
+          docker run --rm --platform linux/arm64 alpine:3.22 uname -m
 
       - name: Test Linux distributions
         env:

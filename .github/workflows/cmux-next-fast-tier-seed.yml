@@ -376,24 +376,34 @@ jobs:
         run: ./scripts/select-ci-xcode.sh
 
       # The due job judged this pool by its workspace path's seeds, so the build runs
-      # at that path: the checkout itself, or (blacksmith-root2) an APFS clone of it
-      # beside it, at the second seed root's path. Every step below runs there.
+      # at that path: the checkout itself, an APFS clone of it beside it, or, on an
+      # owned Mac (whose checkout is under its runner's own _work, not beside the
+      # seed roots), the mini's provisioned seed root, held for this job as the fast
+      # tier holds it (owned_spm_scratch.py seed-build). A mini that cannot take the
+      # root now seeds nothing and stays green: the pool stays due for the next window.
+      # Every step below runs there and only when it has a root.
       - name: Mirror the checkout to the pool's workspace
+        id: root
         env:
           POOL_WORKSPACE: ${{ matrix.workspace }}
         run: |
           set -euo pipefail
-          if [[ "$GITHUB_WORKSPACE" == "$POOL_WORKSPACE" ]]; then exit 0; fi
-          if [[ "$(dirname "$(dirname "$POOL_WORKSPACE")")" != "$(dirname "$(dirname "$GITHUB_WORKSPACE")")" ]]; then
-            echo "::error title=fast-tier seed::workspace $POOL_WORKSPACE is not beside $GITHUB_WORKSPACE (SEED_POOLS)"
-            exit 1
+          if [[ "$GITHUB_WORKSPACE" == "$POOL_WORKSPACE" ]]; then echo "root=$POOL_WORKSPACE" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [[ "$(dirname "$(dirname "$POOL_WORKSPACE")")" == "$(dirname "$(dirname "$GITHUB_WORKSPACE")")" ]]; then
+            rm -rf "$POOL_WORKSPACE"
+            mkdir -p "$(dirname "$POOL_WORKSPACE")"
+            cp -c -pR "$GITHUB_WORKSPACE" "$POOL_WORKSPACE"
+            echo "root=$POOL_WORKSPACE" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
-          rm -rf "$POOL_WORKSPACE"
-          mkdir -p "$(dirname "$POOL_WORKSPACE")"
-          cp -c -pR "$GITHUB_WORKSPACE" "$POOL_WORKSPACE"
+          python3 -I scripts/ci/owned_spm_scratch.py seed-build "$POOL_WORKSPACE"
+          if ! grep -qx "root=$POOL_WORKSPACE" "$GITHUB_OUTPUT"; then
+            echo "::warning title=fast-tier seed::no seed root $POOL_WORKSPACE on $RUNNER_NAME now; this pool seeds in a later window"
+          fi
 
       - name: Compute fast-tier cache keys
         id: fast-cache-key
+        if: ${{ steps.root.outputs.root != '' }}
         working-directory: ${{ matrix.workspace }}
         env:
           CMUX_FAST_CACHE_WORKSPACE: ${{ matrix.workspace }}
@@ -402,6 +412,7 @@ jobs:
       # Before the build: the times the products are built from. The fast tier
       # replays them onto every file whose content is unchanged.
       - name: Record the build's input times
+        if: ${{ steps.root.outputs.root != '' }}
         working-directory: ${{ matrix.workspace }}
         run: |
           set -euo pipefail
@@ -413,6 +424,7 @@ jobs:
       # only the builds decide whether it saves.
       - name: Run the fast tier
         id: tier
+        if: ${{ steps.root.outputs.root != '' }}
         continue-on-error: true
         working-directory: ${{ matrix.workspace }}
         run: python3 -I scripts/cmux-next/fast-tier.py --kind swift --receipt "$RUNNER_TEMP/cmux-next-fast-tier.json"
@@ -432,6 +444,7 @@ jobs:
 
       - name: Check that every build passed
         id: built
+        if: ${{ steps.root.outputs.root != '' }}
         working-directory: ${{ matrix.workspace }}
         run: |
           set -euo pipefail
@@ -471,7 +484,7 @@ jobs:
           key: ${{ steps.fast-cache-key.outputs.swift-key }}
 
       - name: Prune seeds older than a day
-        if: ${{ success() }}
+        if: ${{ success() && steps.root.outputs.root != '' }}
         continue-on-error: true
         # Bounded: the prune is best effort (storage-maintenance.yml prunes the bucket daily too), and unbounded it
         # ran 7.5 min without a line until the job's 30 min limit cancelled seed run 46139555693 after its saves.

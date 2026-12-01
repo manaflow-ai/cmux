@@ -130,8 +130,11 @@ fn live_activity_tag<'a>(m: &'a SessionMeta, key: &str, at: u64) -> Option<&'a s
     tag.expires_at.is_none_or(|expires| expires > at).then_some(tag.value.as_str())
 }
 
-/// Whether a session is agent-started and therefore must be explicitly opened before a client
-/// projects it into an automatic sidebar row. The durable `parent` and validated `spawnedBy`
+/// Whether a session is agent-started or ephemeral background work and therefore must be
+/// explicitly opened before a client projects it into an automatic sidebar row. An ephemeral
+/// one-shot (`acpmux exec`, `run --ephemeral`, fs-slot-gate's probes) lives for seconds: drawn,
+/// it is a row that appears and is gone (Leo, 2026-11-30: "the sidebar keeps redrawing adjusting
+/// things keep moving and getting added"). The durable `parent` and validated `spawnedBy`
 /// fields cover current and older daemons; the raw tags preserve the classification when a
 /// parent is gone or a coordinator child predates lineage recording.
 fn sidebar_requires_open(summary: &Value) -> bool {
@@ -139,7 +142,8 @@ fn sidebar_requires_open(summary: &Value) -> bool {
         value.and_then(Value::as_str).is_some_and(|value| !value.is_empty())
     };
     let tags = summary.get("tags");
-    nonempty(summary.get("parent"))
+    summary.get("ephemeral").and_then(Value::as_bool) == Some(true)
+        || nonempty(summary.get("parent"))
         || nonempty(summary.get("spawnedBy"))
         || nonempty(tags.and_then(|tags| tags.get(SPAWNED_BY_TAG)))
         || nonempty(tags.and_then(|tags| tags.get(COORDINATOR_PARENT_TAG)))
@@ -882,6 +886,7 @@ impl Hub {
             root: lineage.as_ref().map_or_else(|| m.id.clone(), |l| l.root.clone()),
             spawn_tool_call_id: lineage.as_ref().and_then(|l| l.tool_call_id.clone()),
             created_by: m.created_by.clone(),
+            ephemeral: crate::session_env::ephemeral(&m.session_env),
             pull_requests: m.pull_requests.clone(),
             taint: super::taint::letters(&m.taint),
             started_by: m.subsession.as_ref().map(|l| l.started_by.clone()),
@@ -1021,6 +1026,7 @@ impl Hub {
                 .unwrap_or(Value::Null),
             model: current_model(&m),
             effort: current_effort(&m).or_else(|| current_option(&m, "reasoning_effort")),
+            pending_effort: super::start_defaults::pending_effort(session, &m),
             policy: m.permission_policy.clone(),
             enforcement: self.session_enforcement(&m),
             rules: m.permission_rules.is_some(),
@@ -1295,7 +1301,10 @@ impl Hub {
                 if loading {
                     return Value::Null;
                 }
-                tokio::task::spawn_blocking(move || crate::recovery::disk_status(low))
+                // Reused for a second (`qos::Recent`): no blocking hop on most calls.
+                static DISK: crate::qos::Recent<u64, Value> =
+                    crate::qos::Recent::new(crate::qos::STATUS_READ_KEEP);
+                DISK.get(low, move || crate::recovery::disk_status(low))
                     .await
                     .unwrap_or(Value::Null)
             }),
@@ -1513,7 +1522,7 @@ pub(crate) fn runs_as_cmux_tui_acp<A: AsRef<std::ffi::OsStr>>(
         && args.next().is_some_and(|a| a.as_ref() == "acp")
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "views_lane_tests.rs"]
 mod lane_tests;
 
@@ -1547,7 +1556,7 @@ pub(crate) fn render_row(inputs: &RowInputs) -> Value {
     summary
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 mod forks_any_turn_tests {
     use serde_json::json;
 
@@ -1596,7 +1605,7 @@ mod forks_any_turn_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "views_status_tests.rs"]
 mod status_tests;
 
@@ -1613,15 +1622,15 @@ fn daemon_login_session() -> Value {
     Value::Null
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "views_time_breakdown_tests.rs"]
 mod time_breakdown_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "views_status_budget_tests.rs"]
 mod status_budget_tests;
 
 // Times thread CPU with clock_gettime, which windows-gnu libc lacks.
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_hub, unix))]
 #[path = "composer_status_cost_tests.rs"]
 mod composer_status_cost_tests;

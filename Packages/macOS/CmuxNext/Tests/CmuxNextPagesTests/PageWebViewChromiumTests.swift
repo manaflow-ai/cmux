@@ -644,6 +644,7 @@ private final class RecordingHealthFeed: PageHealthFeed {
     func pageLoaded(_ page: PageWebView) {}
     func pageLoadFailed(_ page: PageWebView) {}
     func pageCrashed(_ page: PageWebView) {}
+    func pageBusy(_ page: PageWebView) {}
     func pageRenderer(_ page: PageWebView, unresponsive: Bool) {}
     func pageClosed(_ page: PageWebView) {}
 }
