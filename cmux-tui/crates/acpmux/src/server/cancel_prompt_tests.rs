@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_server)]
 //! A client's `$/cancel_request` of its own running `session/prompt` (review F1 of #41361): the
 //! request is answered cancelled at once, and the turn still settles as a finished one does
 //! (`Hub::finish_turn`, the prompt's outcome to its waiters). Before, the cancel dropped the
