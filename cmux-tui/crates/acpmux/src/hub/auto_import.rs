@@ -60,6 +60,11 @@ impl Hub {
         let plain = (super::transfer::Live::No, None, own, false, None);
         let session = self.import_placing(bundle, None, plain, own, true).await?;
         self.settle_arrived(&session, arrival.cut, arrival.in_flight.as_ref());
+        // Its first turn was elsewhere: its next turn here says when git here cannot reach GitHub
+        // (`github_arrival.rs`), in the slot the next turn takes and appends (`take_rate_note`).
+        if let Some(note) = crate::github_arrival::note() {
+            session.rate_note.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert(note);
+        }
         self.restore_queue(&session);
         self.drop_unsent_subagent_retries(&session);
         // Its queued prompts wait for `auto_activate`, the continuation first.
