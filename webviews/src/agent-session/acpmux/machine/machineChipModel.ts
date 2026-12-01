@@ -1,16 +1,12 @@
 // What the composer's machine chip says (MachineChip.tsx): where the chat runs, the state of a move
 // in flight, and which machine controls the app offers now. Pure: it reads what the app already sends
 // (`pane.tabState`'s `place`, `moves` and `moveTargets`; the chat's own machine from chatMachine.ts)
-// and never decides anything. Moves, sizes, pauses and the resident agent are Rust's
+// and never decides anything. Moves and pauses are Rust's
 // (cmux-cloud-start-core `moves`, `computer_status`); this only picks the words and which rows draw.
 //
-// Leo, 2026-12-01: "that area is where we can have our machine sort of drop down thing ... you
-// should be able to like have manually resizing machines, but also have our option of auto resizing
-// machines ... if you want the agent to be resident or not. And the like auto pause, auto resume can
-// be potentially toggled".
+// Leo, 2026-12-01: "that area is where we can have our machine sort of drop down thing".
 import type { StringKey } from "../i18n";
 import { MOVE_STEPS, type MoveView, type PlaceState } from "../place/placeModel";
-import type { MachineSize, MachineToggle } from "./machineOffer";
 
 /// The chip's state word and dot. `ready` draws no word: the name says it.
 export type MachineChipState =
@@ -90,25 +86,9 @@ export const STATE_WORDS: Readonly<Record<Exclude<MachineChipState, "ready">, St
   reconnecting: "machineChip.state.reconnecting",
 };
 
-export const SIZE_WORDS: Readonly<Record<MachineSize["id"], StringKey>> = {
-  small: "machineChip.size.small",
-  medium: "machineChip.size.medium",
-  large: "machineChip.size.large",
-  xlarge: "machineChip.size.xlarge",
-};
-
 /// Where the chat runs now: a move in flight still runs where it was (`runsAt`) until it commits.
 export function machineWhere(place: PlaceState | undefined, machine: MachineChipWhere): MachineChipWhere {
   if (!place) return machine;
   if (place.at === "cloud") return { kind: "cloud", ...(place.cloudName ? { name: place.cloudName } : {}) };
   return machine.kind === "cloud" ? { kind: "local" } : machine;
-}
-
-/// The size toggle's and the pause toggle's state, from the chat's computer status (Rust
-/// `computer_status::Size`, `Sleep`): Auto is on; a pinned size or a kept-awake machine is off.
-export function machineToggleOn(place: PlaceState | undefined, toggle: MachineToggle): boolean {
-  if (toggle === "resident") return place?.machine?.resident === true;
-  const status = place?.status;
-  if (!status) return true;
-  return toggle === "autoSize" ? status.size.mode === "auto" : status.sleep.mode === "auto";
 }

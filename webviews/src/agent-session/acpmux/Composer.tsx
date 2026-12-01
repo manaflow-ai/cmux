@@ -2787,6 +2787,9 @@ function ComposerFrame({
   const route = chatPlace(snapshot);
   // The machine chip's machine (chatMachine.ts), as the location row names it.
   const chipMachine = chatMachine(snapshot.summary, localName, undefined, route);
+  // Its machine's last reading (acpmux's peer health), for the card's meters.
+  const chipPeer = snapshot.summary?.peer;
+  const chipReading = chipPeer ? snapshot.peerResources?.[chipPeer] : undefined;
   const context = locationVisible ? (
     <ComposerContext
       projectChoices={projectChoices}
@@ -3669,29 +3672,38 @@ function ComposerFrame({
             {/* The branch, in the row that stays at the bottom as the draft grows (ComposerBranch). */}
             {locationVisible && snapshot.summary?.branch && <ComposerBranch branch={snapshot.summary.branch} />}
             <StashedChip drafts={stashed} onRestore={unstash} chat={stashChat} />
-            {/* The machine chip, where the status dot was (machine/MachineChip.tsx). */}
-            {!shell && !locationVisible && snapshot.sessionId && (
-              <MachineChip
-                session={snapshot.sessionId}
-                kind={chipMachine.kind}
-                name={chipMachine.name}
-                localName={localName}
-                offloads={offloads}
-                offloadReasons={offloadReasons}
-                onOffload={onOffload}
-                onMoveTo={onMoveTo}
-                {...(onMachineNotice ? { say: onMachineNotice } : {})}
-                claims={machineClaims}
-              />
-            )}
             {/* No status dot (Leo, 2026-11-30: "why have you not removed this yellow dot green red dot
                 thing yet"): a remote chat's link says only a link a person must know about, in words. */}
             <MachineLinkStatus link={machineLink} look="bare" onReconnect={onReconnectMachine} />
           </PromptFocusProvider>
         }
         // Context ring sits left of the model chip (composerLocation.css; Lucas 2026-11-11).
-        // Customize button under the chat box when its experiment is on (ComposerCustomizer.tsx).
-        footCenter={<ComposerCustomizer />}
+        // The machine chip, then the Customize button when its experiment is on (ComposerCustomizer.tsx).
+        footCenter={
+          <>
+            {/* The machine chip, centered in the bottom row (machine/MachineChip.tsx; Leo, 2026-12-01: "maybe we can put it in the middle? of our composer area"). */}
+            {!shell && !locationVisible && snapshot.sessionId && (
+              <span className="acpmux-machine-chip-slot" data-place="center">
+                <MachineChip
+                session={snapshot.sessionId}
+                kind={chipMachine.kind}
+                name={chipMachine.name}
+                localName={localName}
+                ramFreeGB={chipReading?.ramFreeGB}
+                load1={chipReading?.load1}
+                cores={chipReading?.cores}
+                offloads={offloads}
+                offloadReasons={offloadReasons}
+                onOffload={onOffload}
+                onMoveTo={onMoveTo}
+                {...(onMachineNotice ? { say: onMachineNotice } : {})}
+                  claims={machineClaims}
+                />
+              </span>
+            )}
+            <ComposerCustomizer />
+          </>
+        }
         // No ring in a new chat: it shows from the first send (chatHasFirstSend, locationRow.ts), when
         // the location strip goes, and holds its place (inert, ContextRing) before usage is reported so
         // nothing moves (hq#1957). The context-usage setting (showContextUsage) or its right-click hides

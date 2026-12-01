@@ -1,14 +1,16 @@
 // l10n-allow-file: gallery fixtures (machine names, plan names and move reasons), not shipped UI.
 //
-// The composer's machine chip (MachineChip.tsx), in the composer foot where the status dot was: on a
-// device, setting up a move to Cloud, on Cloud with its card, the resize sizes, toggles, a failed
-// and a partly copied move, and moving back (Capturing, Restoring). Leo, 2026-12-01: "that area is
-// where we can have our machine sort of drop down thing".
+// The composer's machine chip (MachineChip.tsx), centered in the composer's bottom row: on a device,
+// setting up a move to Cloud, on Cloud with its card, Move to a device, paused, a failed move with
+// Retry, and moving back (Capturing, Restoring); then three placements of the chip (center ships).
+// Leo, 2026-12-01: "that area is where we can have our machine sort of drop down thing", "maybe we
+// can put it in the middle? of our composer area".
 //
 // References: another product's chip under its composer ("<device> · Worktree" with a status dot;
 // "Cloud · Setting up" with Cancel move to cloud; the Cloud card with size, vCPU, RAM and disk, Awake,
 // CPU and memory, Move to a device; "Capturing" then "Restoring" on the way back), whose machine
-// could not be resized after the fact, which Resize here answers.
+// could not be resized after the fact (Resize waits: "keep it more simple ... without bothering about
+// the resizing").
 import { useLayoutEffect } from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
@@ -18,15 +20,13 @@ import type { OffloadKind } from "../environments";
 import type { MoveView, PlaceState } from "../place/placeModel";
 import { MachineChipView, type MachineChipActions } from "./MachineChip";
 import type { MachineChipWhere } from "./machineChipModel";
-import type { MachineOffer } from "./machineOffer";
+import type { MachineResources } from "../machineResources";
 
 const actions: MachineChipActions = {
   move: () => undefined,
   moveTo: () => undefined,
   cancel: () => undefined,
   retry: () => undefined,
-  resize: () => undefined,
-  toggle: () => undefined,
 };
 
 const MOVE: MoveView = {
@@ -60,24 +60,17 @@ const STATUS = {
   sleep: { mode: "auto" },
 } as const;
 
-const OFFER: MachineOffer = {
-  sizes: [
-    { id: "small", vcpu: 2, memoryGib: 4, why: "shrink" },
-    { id: "medium", vcpu: 4, memoryGib: 8, current: true },
-    { id: "large", vcpu: 8, memoryGib: 16 },
-    { id: "xlarge", vcpu: 16, memoryGib: 24, why: "plan", plan: "Max" },
-  ],
-  resizeLive: true,
-  toggles: ["autoSize", "autoPause"],
-};
-
 const LOCAL: PlaceState = { mode: "local", at: "local" };
-const CLOUD: PlaceState = { mode: "cloud", at: "cloud", cloudName: "atlas-box", status: STATUS, machine: OFFER };
+const CLOUD: PlaceState = { mode: "cloud", at: "cloud", cloudName: "atlas-box", status: STATUS };
 
 const TARGETS: readonly HeaderMoveTarget[] = [
   { id: "vm-2", label: "gpu-box", kind: "cloud" },
   { id: "vm-3", label: "build-box", kind: "cloud", reason: "Paused for your spending limit" },
 ];
+
+/// Where the chip sits in the composer: centered in the bottom row (ships), after the model picker,
+/// or on its own line under the field.
+type Placement = "center" | "after-model" | "below-field";
 
 type StageProps = {
   machine: MachineChipWhere;
@@ -86,17 +79,35 @@ type StageProps = {
   targets?: readonly HeaderMoveTarget[];
   /// The account's record of the Cloud machine, so the menu opens on its card.
   card?: boolean;
+  /// The machine's last reading, for the card's meters.
+  resources?: MachineResources;
+  placement?: Placement;
 };
 
-function Stage({ machine, place, offloads, targets, card }: StageProps) {
+const READING: MachineResources = { ramFreeGB: 5.1, load1: 1.2, coresBusy: 1, cores: 4, busy: false, lowMemory: false };
+
+const fake = { padding: "2px 8px", borderRadius: 8, opacity: 0.7, whiteSpace: "nowrap" } as const;
+
+function Stage({ machine, place, offloads, targets, card, resources, placement = "center" }: StageProps) {
   useLayoutEffect(() => {
     setCloudMachinesForTestAccount(true);
     setCloudMachinesForTest(
       card
-        ? [{ id: "vm-1", name: "atlas-box", stage: "running", size: { cpu: 4, memoryMb: 8192, diskMb: 32768 } }]
+        ? [{ id: "vm-1", name: "atlas-box", stage: "running", size: { cpu: 4, memoryMb: 16384, diskMb: 65536 } }]
         : [],
     );
   }, [card]);
+  const chip = (
+    <MachineChipView
+      machine={machine}
+      localName="Studio"
+      {...(place ? { place } : {})}
+      {...(resources ? { resources } : {})}
+      {...(offloads ? { offloads } : {})}
+      {...(targets ? { targets } : {})}
+      actions={actions}
+    />
+  );
   return (
     <div
       style={{
@@ -108,15 +119,20 @@ function Stage({ machine, place, offloads, targets, card }: StageProps) {
         padding: "0 12px 12px",
       }}
     >
-      <div className="acpmux-composer" style={{ display: "flex", alignItems: "center", gap: 6, padding: 8 }}>
-        <MachineChipView
-          machine={machine}
-          localName="Studio"
-          {...(place ? { place } : {})}
-          {...(offloads ? { offloads } : {})}
-          {...(targets ? { targets } : {})}
-          actions={actions}
-        />
+      <div className="acpmux-composer" style={{ display: "flex", flexDirection: "column", gap: 6, padding: 8 }}>
+        <div style={{ ...fake, padding: "6px 8px" }}>Ask anything</div>
+        {placement === "below-field" && <div style={{ display: "flex" }}>{chip}</div>}
+        <div style={{ position: "relative", display: "flex", alignItems: "center", gap: 6 }}>
+          <span style={fake}>+</span>
+          <span style={fake}>Opus 4.5</span>
+          {placement === "after-model" && chip}
+          {placement === "center" && (
+            <span className="acpmux-machine-chip-slot" data-place="center">
+              {chip}
+            </span>
+          )}
+          <span style={{ ...fake, marginLeft: "auto" }}>Send</span>
+        </div>
       </div>
     </div>
   );
@@ -126,26 +142,27 @@ const open: Play = async (ctx) => {
   await ctx.click({ selector: 'button[data-menu="Machine"]' });
 };
 
-const openResize: Play = async (ctx) => {
+const openDevices: Play = async (ctx) => {
   await open(ctx);
-  await ctx.hover({ role: "menuitem", name: /Resize/ });
+  await ctx.hover({ role: "menuitem", name: /Move to a device/ });
 };
 
 const STUDIO: MachineChipWhere = { kind: "local", name: "Studio" };
 const ATLAS: MachineChipWhere = { kind: "cloud", name: "atlas-box" };
+const ON_CLOUD = { machine: ATLAS, place: CLOUD, offloads: ["bringBack"], targets: TARGETS, card: true, resources: READING } as const;
 
 export default componentEntry<StageProps>({
   id: "agent-pane.machine-chip",
-  title: "Machine chip in the composer foot",
+  title: "Machine chip in the composer",
   area: "Agent pane",
   covers: ["agent-session/acpmux/machine/MachineChip.tsx#MachineChipView"],
   pane: true,
   load: async () => Stage,
   widths: { narrow: 360, normal: 640, wide: 900 },
-  height: 420,
+  height: 460,
   variants: {
     "on-device": {
-      note: "A chat on this Mac: the device's name and a green dot, nothing else said.",
+      note: "Shipped: a chat on this Mac, centered in the bottom row: the device's name and a green dot.",
       props: { machine: STUDIO, place: LOCAL, offloads: ["move"] },
     },
     "on-device-open": {
@@ -158,35 +175,27 @@ export default componentEntry<StageProps>({
       props: { machine: STUDIO, place: { ...LOCAL, move: MOVE } },
       play: open,
     },
-    copying: {
-      note: "The machine is up and the folder copies.",
-      props: { machine: STUDIO, place: { ...LOCAL, move: { ...MOVE, step: "sync", stepIndex: 2 } } },
-    },
     "on-cloud": {
       note: "On Cloud: the machine's name and a green dot.",
-      props: { machine: ATLAS, place: CLOUD, offloads: ["bringBack"], targets: TARGETS, card: true },
+      props: ON_CLOUD,
     },
     "on-cloud-card": {
-      note: "Its menu opens on the machine card (size, Awake, last readings), then Move to Studio, Move to a device, Resize and the toggles.",
-      props: { machine: ATLAS, place: CLOUD, offloads: ["bringBack"], targets: TARGETS, card: true },
+      note: "Its menu opens on the machine card (size, Awake, load and memory), then Move to a device.",
+      props: ON_CLOUD,
       play: open,
     },
-    resize: {
-      note: "Resize: the sizes the plan offers, the current one checked; smaller is greyed (Cloud only grows a machine), a size the plan stops below says which plan has it. Cloud resizes it while it runs.",
-      props: { machine: ATLAS, place: CLOUD, offloads: ["bringBack"], card: true },
-      play: openResize,
+    "move-to-device": {
+      note: "Move to a device: Studio (this Mac), then the other Cloud machines by name; one that would refuse is greyed with why.",
+      props: ON_CLOUD,
+      play: openDevices,
     },
     paused: {
       note: "Paused while idle: a grey dot and Paused; the card offers Wake machine.",
-      props: {
-        machine: ATLAS,
-        place: { ...CLOUD, status: { ...STATUS, phase: "sleeping" } },
-        offloads: ["bringBack"],
-        card: true,
-      },
+      props: { ...ON_CLOUD, place: { ...CLOUD, status: { ...STATUS, phase: "sleeping" } } },
+      play: open,
     },
     failed: {
-      note: "A move that failed before any file was copied: red dot, Move failed; Retry with its reason.",
+      note: "The last move failed: red dot and Move failed; one muted line says why, then Retry. Move to Cloud stays out while Retry is offered.",
       props: {
         machine: STUDIO,
         place: {
@@ -197,18 +206,8 @@ export default componentEntry<StageProps>({
       },
       play: open,
     },
-    partial: {
-      note: "A move that stopped after its files began copying: Partly copied, Retry. The chat still runs here.",
-      props: {
-        machine: STUDIO,
-        place: {
-          ...LOCAL,
-          move: { ...MOVE, state: "failed", step: "carry", stepIndex: 4, canCancel: false, canRetry: true },
-        },
-      },
-    },
     capturing: {
-      note: "Moving back to Studio: Capturing on the machine.",
+      note: "Moving back to Studio: Capturing on the machine, then Restoring here.",
       props: {
         machine: ATLAS,
         place: {
@@ -217,15 +216,17 @@ export default componentEntry<StageProps>({
         },
       },
     },
-    restoring: {
-      note: "Then Restoring on Studio.",
-      props: {
-        machine: ATLAS,
-        place: {
-          ...CLOUD,
-          move: { ...MOVE, direction: "toLocal", to: "Studio", step: "attach", stepIndex: 6, runsAt: "cloud" },
-        },
-      },
+    "placement-center": {
+      note: "Placement, shipped: centered in the bottom row between the left controls and Send.",
+      props: { ...ON_CLOUD, placement: "center" },
+    },
+    "placement-after-model": {
+      note: "Placement: in the left controls, after the model picker. Moves when the model name changes width.",
+      props: { ...ON_CLOUD, placement: "after-model" },
+    },
+    "placement-below-field": {
+      note: "Placement: its own line under the field, over the bottom row. Costs a line of height.",
+      props: { ...ON_CLOUD, placement: "below-field" },
     },
   },
 });

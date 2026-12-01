@@ -1,9 +1,8 @@
-// The machine chip's words and rows (machineChipModel.ts, machineOffer.ts): what the app's `place`
-// says becomes the chip's state, dot and toggles; nothing here decides a move or a size.
+// The machine chip's words (machineChipModel.ts): what the app's `place` says becomes the chip's
+// state and dot; nothing here decides a move.
 import { expect, test } from "bun:test";
 import { placeOf, type MoveView, type PlaceState } from "../place/placeModel";
-import { machineChipDot, machineChipState, machineToggleOn, machineWhere } from "./machineChipModel";
-import { machineOfferOf } from "./machineOffer";
+import { machineChipDot, machineChipState, machineWhere } from "./machineChipModel";
 
 const MOVE: MoveView = {
   session: "s",
@@ -72,45 +71,4 @@ test("the app's place names where the chat runs over the page's guess", () => {
   });
   expect(machineWhere(local(), { kind: "cloud", name: "atlas" })).toEqual({ kind: "local" });
   expect(machineWhere(undefined, { kind: "ssh", name: "box" })).toEqual({ kind: "ssh", name: "box" });
-});
-
-test("place.machine parses the sizes and toggles the app offers and drops what it does not know", () => {
-  const offer = machineOfferOf({
-    sizes: [
-      { id: "medium", vcpu: 4, memoryGib: 8, current: true },
-      { id: "huge", vcpu: 64, memoryGib: 256 },
-      { id: "xlarge", vcpu: 16, memoryGib: 24, why: "plan", plan: "Max" },
-      { id: "large", vcpu: "8" },
-    ],
-    resizeLive: true,
-    toggles: ["autoPause", "teleport"],
-  });
-  expect(offer).toEqual({
-    sizes: [
-      { id: "medium", vcpu: 4, memoryGib: 8, current: true },
-      { id: "xlarge", vcpu: 16, memoryGib: 24, why: "plan", plan: "Max" },
-    ],
-    resizeLive: true,
-    toggles: ["autoPause"],
-  });
-  expect(placeOf({ mode: "cloud", at: "cloud", machine: { toggles: ["resident"], resident: true } })?.machine).toEqual({
-    toggles: ["resident"],
-    resident: true,
-  });
-  expect(machineOfferOf("nope")).toBeUndefined();
-});
-
-test("the toggles read the chat's computer status: Auto is on, a pinned size or kept-awake machine is off", () => {
-  const status = (size: object, sleep: object) =>
-    placeOf({
-      mode: "cloud",
-      at: "cloud",
-      status: { session_id: "s", home: "cloud", phase: "running", size, sleep },
-    });
-  expect(machineToggleOn(status({ mode: "auto" }, { mode: "auto" }), "autoSize")).toBe(true);
-  expect(machineToggleOn(status({ mode: "pinned", vcpu: 8, memory_gib: 16 }, { mode: "auto" }), "autoSize")).toBe(
-    false,
-  );
-  expect(machineToggleOn(status({ mode: "auto" }, { mode: "keep_awake" }), "autoPause")).toBe(false);
-  expect(machineToggleOn(undefined, "resident")).toBe(false);
 });

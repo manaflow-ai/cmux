@@ -5,66 +5,42 @@
 // thing", and of another product's: "you couldn't seem to like resize it after the fact, which was
 // awkward".
 //
-// The menu: the machine's card on Cloud (MachineCard.tsx: size, Awake or Asleep, its last readings,
-// Wake machine); Move to Cloud, Move to This Mac or another device; a move's Cancel or Retry while it
-// runs or after it stopped; Resize (the sizes the app offers, the current one checked, one Cloud
-// cannot give greyed with why); and the toggles the app offers (resize automatically, pause when
-// idle, the agent resident on its home machine).
+// The menu (Austin's and Leo's reference, another product's card; our look): on Cloud the machine
+// card (MachineCard.tsx: size, Awake or Asleep, its last load and memory reading; Wake machine
+// while asleep); Move to a device, a submenu of the person's devices by name (Move to Cloud on a
+// chat on this Mac); Cancel while a move runs; and one muted line when the last move failed, with
+// Retry. No sizes or toggles: Leo, 2026-12-01, "keep it more simple ... without bothering about the
+// resizing".
 //
 // Drawing only. Every row is an app action the palette and `cmux` CLI also run: `cloudMove`,
-// `cloudBringBack`, `pane.moveToMachine`, `chatMove.cancel`, `chatMove.retry`, and the machine's
-// `chatMachine.resize` and `chatMachine.toggle`, which only draw when the app's `place.machine` offers
-// them; a row whose action the app does not offer yet does not draw. On for every started chat (Leo,
-// 2026-12-01: "this is not an experiment. dont do off by default").
+// `cloudBringBack`, `pane.moveToMachine`, `chatMove.cancel`, `chatMove.retry`. On for every started
+// chat (Leo, 2026-12-01: "this is not an experiment. dont do off by default").
 import { memo, useMemo } from "react";
-import {
-  Menu,
-  MenuButton,
-  MenuCheckboxItem,
-  MenuGroup,
-  MenuItem,
-  MenuPopup,
-  MenuRadioGroup,
-  MenuRadioItem,
-  MenuSeparator,
-  Submenu,
-} from "../../../ui/Menu";
-import { callNative } from "../callNative";
-import { sayActionRefusal } from "../actionRefusal";
+import { Menu, MenuButton, MenuItem, MenuPopup, MenuSeparator, Submenu } from "../../../ui/Menu";
 import { ChevronIcon } from "../ComposerPickers";
 import { EnvironmentIcon } from "../EnvironmentPicker";
 import type { OffloadKind, OffloadReasons } from "../environments";
 import { useHeaderState, type HeaderMoveTarget } from "../header/headerState";
-import { translate, useT, type Translate } from "../i18n";
+import { useT, type Translate } from "../i18n";
+import type { MachineResources } from "../machineResources";
 import type { PlaceState } from "../place/placeModel";
 import { placeActions, type PlaceClaims } from "../place/usePlace";
 import { useMachineCard } from "../useMachineCard";
 import {
-  SIZE_WORDS,
   STATE_WORDS,
   machineChipDot,
   machineChipState,
-  machineToggleOn,
   machineWhere,
   type MachineChipState,
   type MachineChipWhere,
 } from "./machineChipModel";
-import type { MachineSize, MachineToggle } from "./machineOffer";
 import "./machineChip.css";
-
-const TOGGLE_WORDS = {
-  autoSize: "machineChip.toggle.autoSize",
-  autoPause: "machineChip.toggle.autoPause",
-  resident: "machineChip.toggle.resident",
-} as const;
 
 export type MachineChipActions = {
   move(kind: OffloadKind): void;
   moveTo(id: string): void;
   cancel(): void;
   retry(): void;
-  resize(size: MachineSize["id"]): void;
-  toggle(toggle: MachineToggle, on: boolean): void;
 };
 
 export type MachineChipProps = {
@@ -73,30 +49,19 @@ export type MachineChipProps = {
   /// This Mac's name, for Move to <this Mac>.
   localName?: string | undefined;
   place?: PlaceState | undefined;
+  /// The machine's last one-minute reading (acpmux's peer health), for the card's meters.
+  resources?: MachineResources | undefined;
   /// The moves the app offers now (`cloudMove`, `cloudBringBack`) and why one would refuse.
   offloads?: readonly OffloadKind[] | undefined;
   offloadReasons?: OffloadReasons | undefined;
   /// Other places the chat can go (Cloud machines, this Mac).
   targets?: readonly HeaderMoveTarget[] | undefined;
   actions: MachineChipActions;
-  /// Gallery seam: open on mount.
-  defaultOpen?: boolean;
 };
 
 function machineName(where: MachineChipWhere, t: Translate): string {
   if (where.name) return where.name;
   return where.kind === "cloud" ? t("place.cloud") : t("place.thisMac");
-}
-
-function sizeText(size: MachineSize, t: Translate): string {
-  return t("machineChip.sizeRow", { name: t(SIZE_WORDS[size.id]), cpu: size.vcpu, memory: size.memoryGib });
-}
-
-function sizeReason(size: MachineSize, t: Translate): string | undefined {
-  if (size.why === "shrink") return t("machineChip.sizeShrink");
-  if (size.why === "plan")
-    return size.plan ? t("machineChip.sizePlan", { plan: size.plan }) : t("machineChip.sizePlanAny");
-  return undefined;
 }
 
 function StateDot({ state }: { state: MachineChipState }) {
@@ -108,33 +73,34 @@ export function MachineChipView({
   machine,
   localName,
   place,
+  resources,
   offloads = [],
   offloadReasons = {},
   targets = [],
   actions,
-  defaultOpen,
 }: MachineChipProps) {
   const t = useT();
   const where = machineWhere(place, machine);
   const state = machineChipState(place);
   const name = machineName(where, t);
   const onCloud = where.kind === "cloud";
-  const { card } = useMachineCard(onCloud ? { id: name, label: name, kind: "cloud" } : undefined, onCloud);
+  const { card } = useMachineCard(
+    onCloud ? { id: name, label: name, kind: "cloud", ...(resources ? { resources, connected: true } : {}) } : undefined,
+    onCloud,
+  );
   const move = place?.move;
   const moving = move?.state === "moving";
   const stopped = move?.state === "failed";
-  const offer = onCloud ? place?.machine : undefined;
-  const sizes = offer?.sizes ?? [];
-  const current = sizes.find((size) => size.current)?.id;
-  const toggles = offer?.toggles ?? [];
   const word = state === "ready" ? undefined : t(STATE_WORDS[state]);
   const thisMac = localName || t("place.thisMac");
-  const others = targets.filter(
+  // The person's devices by name: this Mac (Bring Back) first, then each other Cloud machine.
+  const devices = targets.filter(
     (target) => target.kind === "cloud" && target.id !== where.name && target.label !== where.name,
   );
+  const bringBack = offloads.includes("bringBack");
   const label = word ? t("machineChip.labelState", { name, state: word }) : t("machineChip.label", { name });
   return (
-    <Menu {...(defaultOpen ? { open: true } : {})}>
+    <Menu>
       <MenuButton
         className="acpmux-machine-chip"
         label={label}
@@ -151,7 +117,7 @@ export function MachineChipView({
         {word && <span className="acpmux-machine-chip-state">{word}</span>}
         <ChevronIcon />
       </MenuButton>
-      <MenuPopup label={label} side="top" align="start" className="acpmux-quick-menu acpmux-machine-menu">
+      <MenuPopup label={label} side="top" align="center" className="acpmux-quick-menu acpmux-machine-menu">
         {card ? (
           <>
             {card.header}
@@ -175,17 +141,7 @@ export function MachineChipView({
             {t("machineChip.cancelMove", { to: move.to || name })}
           </MenuItem>
         )}
-        {stopped && (
-          <MenuItem
-            data-value="machine-retry-move"
-            disabled={!move.canRetry}
-            {...(move.reason ? { subtitle: move.reason } : {})}
-            onSelect={actions.retry}
-          >
-            {t("machineChip.retryMove", { to: move.to || t("place.cloud") })}
-          </MenuItem>
-        )}
-        {!moving && !stopped && offloads.includes("move") && (
+        {!moving && !onCloud && offloads.includes("move") && (
           <MenuItem
             data-value="machine-move-cloud"
             disabled={offloadReasons.move !== undefined}
@@ -195,19 +151,19 @@ export function MachineChipView({
             {t("composer.moveToCloud")}
           </MenuItem>
         )}
-        {!moving && offloads.includes("bringBack") && (
-          <MenuItem
-            data-value="machine-move-local"
-            disabled={offloadReasons.bringBack !== undefined}
-            {...(offloadReasons.bringBack ? { reason: offloadReasons.bringBack } : {})}
-            onSelect={() => actions.move("bringBack")}
-          >
-            {t("machineChip.moveTo", { name: thisMac })}
-          </MenuItem>
-        )}
-        {!moving && others.length > 0 && (
+        {!moving && onCloud && (bringBack || devices.length > 0) && (
           <Submenu label={t("machineChip.moveToDevice")} popupClassName="acpmux-quick-menu">
-            {others.map((target) => (
+            {bringBack && (
+              <MenuItem
+                data-value="machine-move-local"
+                disabled={offloadReasons.bringBack !== undefined}
+                {...(offloadReasons.bringBack ? { reason: offloadReasons.bringBack } : {})}
+                onSelect={() => actions.move("bringBack")}
+              >
+                {thisMac}
+              </MenuItem>
+            )}
+            {devices.map((target) => (
               <MenuItem
                 key={target.id}
                 data-value={`machine-move-${target.id}`}
@@ -220,58 +176,27 @@ export function MachineChipView({
             ))}
           </Submenu>
         )}
-        {(sizes.length > 0 || toggles.length > 0) && <MenuSeparator />}
-        {sizes.length > 0 && (
-          <Submenu label={t("machineChip.resize")} popupClassName="acpmux-quick-menu acpmux-machine-sizes">
-            <MenuGroup label={t(offer?.resizeLive ? "machineChip.resizeLive" : "machineChip.resizePaused")}>
-              <MenuRadioGroup
-                value={current ?? ""}
-                onValueChange={(id) => {
-                  if (id !== current) actions.resize(id as MachineSize["id"]);
-                }}
-              >
-                {sizes.map((size) => {
-                  const why = sizeReason(size, t);
-                  return (
-                    <MenuRadioItem
-                      key={size.id}
-                      value={size.id}
-                      closeOnClick
-                      disabled={why !== undefined}
-                      className="acpmux-machine-size"
-                      data-value={`machine-size-${size.id}`}
-                    >
-                      <span className="acpmux-machine-size-text">
-                        <span>{sizeText(size, t)}</span>
-                        {why && <span className="acpmux-machine-size-why">{why}</span>}
-                      </span>
-                    </MenuRadioItem>
-                  );
-                })}
-              </MenuRadioGroup>
-            </MenuGroup>
-          </Submenu>
+        {stopped && (
+          <>
+            <p className="acpmux-machine-menu-failed">
+              {move.reason
+                ? t("machineChip.lastFailed", { reason: move.reason })
+                : t("machineChip.lastFailedPlain")}
+            </p>
+            {move.canRetry && (
+              <MenuItem data-value="machine-retry-move" onSelect={actions.retry}>
+                {t("place.move.retry")}
+              </MenuItem>
+            )}
+          </>
         )}
-        {toggles.map((toggle) => {
-          const on = machineToggleOn(place, toggle);
-          return (
-            <MenuCheckboxItem
-              key={toggle}
-              data-value={`machine-toggle-${toggle}`}
-              checked={on}
-              onCheckedChange={(next) => actions.toggle(toggle, next)}
-            >
-              {t(TOGGLE_WORDS[toggle])}
-            </MenuCheckboxItem>
-          );
-        })}
       </MenuPopup>
     </Menu>
   );
 }
 
 /// The calls the chip's rows make, bound to the chat. The moves are the composer's own (`onOffload`,
-/// `onMoveTo`); a refusal of the rest says why in `say`.
+/// `onMoveTo`); a refused Cancel or Retry says its plain error in `say`.
 export function machineChipActions(
   session: string,
   move: (kind: OffloadKind) => void,
@@ -280,18 +205,7 @@ export function machineChipActions(
   claims?: () => PlaceClaims,
 ): MachineChipActions {
   const place = placeActions(session, say, claims);
-  const fail = say
-    ? sayActionRefusal(say, () => translate("composer.offloadNotRun", { action: translate("machineChip.resize") }))
-    : () => undefined;
-  const run = (payload: Record<string, unknown>) => void callNative("action.run", { ...payload, session }).catch(fail);
-  return {
-    move,
-    moveTo,
-    cancel: place.cancel,
-    retry: place.retry,
-    resize: (size) => run({ id: "chatMachine.resize", size }),
-    toggle: (toggle, on) => run({ id: "chatMachine.toggle", toggle, on }),
-  };
+  return { move, moveTo, cancel: place.cancel, retry: place.retry };
 }
 
 /// The chip in the composer's foot: nothing until the chat has started.
@@ -300,6 +214,9 @@ function MachineChipMount({
   kind,
   name,
   localName,
+  ramFreeGB,
+  load1,
+  cores,
   offloads,
   offloadReasons,
   onOffload,
@@ -312,6 +229,10 @@ function MachineChipMount({
   kind: MachineChipWhere["kind"];
   name?: string | undefined;
   localName?: string | undefined;
+  /// The machine's last reading (acpmux peer health), as primitives for the same reason.
+  ramFreeGB?: number | undefined;
+  load1?: number | undefined;
+  cores?: number | undefined;
   offloads?: readonly OffloadKind[] | undefined;
   offloadReasons?: OffloadReasons | undefined;
   onOffload?: ((kind: OffloadKind) => void) | undefined;
@@ -321,12 +242,26 @@ function MachineChipMount({
 }) {
   const { place, moveTargets } = useHeaderState();
   const machine = useMemo<MachineChipWhere>(() => ({ kind, ...(name ? { name } : {}) }), [kind, name]);
+  const resources = useMemo<MachineResources | undefined>(
+    () =>
+      ramFreeGB !== undefined && cores !== undefined
+        ? {
+            ramFreeGB,
+            cores,
+            coresBusy: Math.round(load1 ?? 0),
+            ...(load1 !== undefined ? { load1 } : {}),
+            busy: false,
+            lowMemory: false,
+          }
+        : undefined,
+    [ramFreeGB, load1, cores],
+  );
   const actions = useMemo(
     () =>
       session
         ? machineChipActions(
             session,
-            (kind) => onOffload?.(kind),
+            (move) => onOffload?.(move),
             (id) => onMoveTo?.(id),
             say,
             claims,
@@ -340,6 +275,7 @@ function MachineChipMount({
       machine={machine}
       localName={localName}
       place={place && (!place.move?.session || place.move.session === session) ? place : undefined}
+      resources={resources}
       offloads={offloads}
       offloadReasons={offloadReasons}
       targets={onMoveTo ? moveTargets : []}

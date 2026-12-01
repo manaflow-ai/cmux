@@ -1,134 +1,134 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "machineChip.resizePaused" : {
-      "comment" : "Agent pane: note over the resize sizes when Cloud resizes the machine by pausing it for a moment",
+    "machineChip.lastFailedPlain" : {
+      "comment" : "Agent pane: machine chip menu line after the chat's last move failed with no reason given. The chat still runs where it was",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "يتوقف الجهاز لحظة لتغيير حجمه"
+            "value" : "فشلت المحاولة الأخيرة"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mašina se nakratko pauzira radi promjene veličine"
+            "value" : "Posljednji pokušaj nije uspio"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Maskinen sættes kort på pause for at skifte størrelse"
+            "value" : "Sidste forsøg mislykkedes"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Die Maschine pausiert kurz für die Größenänderung"
+            "value" : "Letzter Versuch fehlgeschlagen"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The machine pauses for a moment to resize"
+            "value" : "Last attempt failed"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "La máquina se pausa un momento para cambiar de tamaño"
+            "value" : "El último intento falló"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "La machine se met brièvement en pause pour être redimensionnée"
+            "value" : "La dernière tentative a échoué"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "La macchina si ferma un momento per ridimensionarsi"
+            "value" : "Ultimo tentativo non riuscito"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "サイズ変更のためマシンが一時的に停止します"
+            "value" : "前回の試行は失敗しました"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ម៉ាស៊ីនផ្អាកមួយភ្លែតដើម្បីប្ដូរទំហំ"
+            "value" : "ការព្យាយាមចុងក្រោយបរាជ័យ"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "크기 조정을 위해 머신이 잠시 일시 정지됩니다"
+            "value" : "마지막 시도 실패"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Maskinen settes kort på pause for å endre størrelse"
+            "value" : "Siste forsøk mislyktes"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Maszyna na chwilę się wstrzyma, aby zmienić rozmiar"
+            "value" : "Ostatnia próba nie powiodła się"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "A máquina pausa por um momento para redimensionar"
+            "value" : "A última tentativa falhou"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Машина ненадолго приостановится для изменения размера"
+            "value" : "Последняя попытка не удалась"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "เครื่องจะหยุดชั่วครู่เพื่อปรับขนาด"
+            "value" : "ความพยายามครั้งล่าสุดล้มเหลว"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Makine yeniden boyutlanmak için kısa süre duraklar"
+            "value" : "Son deneme başarısız oldu"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Машина ненадовго призупиниться для зміни розміру"
+            "value" : "Остання спроба не вдалася"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Máy tạm dừng một lát để đổi kích thước"
+            "value" : "Lần thử gần nhất thất bại"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "机器会短暂暂停以调整大小"
+            "value" : "上次尝试失败"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "機器會短暫暫停以調整大小"
+            "value" : "上次嘗試失敗"
           }
         }
       }
