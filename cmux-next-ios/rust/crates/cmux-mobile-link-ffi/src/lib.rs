@@ -51,6 +51,7 @@ mod tabs;
 mod task_composer;
 mod terminal_chat;
 mod terminal_fit;
+mod terminal_grid_sizing;
 mod terminal_prediction;
 mod terminal_projection;
 mod terminal_sizing_view;
