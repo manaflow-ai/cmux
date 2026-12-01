@@ -111,7 +111,7 @@ pub(super) fn handle(
             .map_err(|e| RpcError::internal(e.to_string()))?;
         let through = newest_seq(&page.events);
         let keep = kept.filter(|(_, stamp)| {
-            s.meta().last_seq == last && hub.page_log_stamp(&s.id) == Some(*stamp)
+            s.read_meta(|m| m.last_seq) == last && hub.page_log_stamp(&s.id) == Some(*stamp)
         });
         let reply = json!({
             "events": values(&s.id, page.events),
@@ -160,7 +160,7 @@ pub(super) fn handle(
     // Kept only when the log neither grew nor changed while the page was read.
     let keep = kept.filter(|(_, stamp)| {
         page_replies::keepable(&page.events)
-            && s.meta().last_seq == last
+            && s.read_meta(|m| m.last_seq) == last
             && hub.page_log_stamp(&s.id) == Some(*stamp)
     });
     let mut reply = json!({
@@ -215,6 +215,6 @@ pub(super) fn values(session_id: &str, records: Vec<crate::store::EventRecord>) 
     records.into_iter().map(|r| into_event_value(session_id, r)).collect()
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "events_tests.rs"]
 mod tests;

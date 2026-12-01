@@ -29,11 +29,33 @@ class CuDriverBenchArchivePaths(unittest.TestCase):
             self.assertTrue((ROOT / p).exists(), f"cu-driver-bench.sh always archives {p}, which is gone")
 
     def test_archive_line_names_no_literal_path(self) -> None:
-        lines = [l for l in self.text.splitlines() if re.match(r'\s*git archive "\$rev"', l)]
+        lines = [l for l in self.text.splitlines() if re.search(r'git archive (-o "\$ab_tar" )?"\$rev"', l)]
         self.assertTrue(lines, "no git archive line found")
         for line in lines:
-            args = line.split('git archive "$rev"', 1)[1].split("|", 1)[0].split()
+            args = line.split('"$rev"', 1)[1].split("|", 1)[0].split("2>", 1)[0].split()
             self.assertEqual(args, ['"${archive_paths[@]}"'], f"literal paths on the archive line: {line.strip()}")
+
+    def test_falls_back_to_the_working_tree_when_git_archive_fails(self) -> None:
+        # Step 59151033ab92 (2026-11-29): git archive died on a blob its promisor bundle could no longer serve.
+        self.assertIn('git ls-files -z -- "${archive_paths[@]}" | tar -c -f "$ab_tar" --null -T -', self.text)
+        self.assertIn("<\"$ab_tar\" || { finish \"could not copy the A/B into the guest\"", self.text)
+
+    def test_fallback_tars_tracked_files_from_disk(self) -> None:
+        import subprocess
+        import tarfile
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            run = lambda *a: subprocess.run(a, cwd=d, check=True, capture_output=True)  # noqa: E731
+            run("git", "init", "-q")
+            Path(d, "a").mkdir()
+            Path(d, "a/one.txt").write_text("1")
+            Path(d, "a/stray.txt").write_text("untracked")
+            run("git", "add", "a/one.txt")
+            out = Path(d, "ab.tar")
+            subprocess.run(["bash", "-c", 'git ls-files -z -- a | tar -c -f "$0" --null -T -', str(out)],
+                           cwd=d, check=True)
+            with tarfile.open(out) as t:
+                self.assertEqual(t.getnames(), ["a/one.txt"])
 
 
 if __name__ == "__main__":
