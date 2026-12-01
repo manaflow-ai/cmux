@@ -29,6 +29,19 @@ struct CloudSetupTests {
         })
     }
 
+    /// A Cloud Claude start goes on the machine's own login (`.claudeMachineLogin`, the app's `.own` start) only when that
+    /// machine's live sign-in check passed: no live login, no `.own`, so no launch without a model route (2026-11-29).
+    @Test func onlyALiveClaudeLoginChoosesTheMachineLogin() async {
+        let setup = CloudSetup(read: { .init(personal: [], organization: []) })
+        #expect(await setup.launchReadiness(harness: "claude", model: nil, readyClaude: true).choice == .claudeMachineLogin)
+        #expect(await setup.launchReadiness(harness: "claude", model: nil, readyClaude: false).choice != .claudeMachineLogin)
+        setup.claudeMachines = { [CloudMachine(id: "vm_1")] }
+        setup.readClaudeMachineLogin = { _ in false }
+        #expect(await setup.readyClaudeMachines(machine: "vm_1").isEmpty)
+        setup.readClaudeMachineLogin = { _ in true }
+        #expect(await setup.readyClaudeMachines(machine: "vm_1") == ["vm_1"])
+    }
+
     @Test func onlyLiveOwnerLoginsInTheSelectedEnvironmentAreReady() async {
         let setup = CloudSetup(read: { .init(personal: [], organization: []) })
         var wrong = CloudMachine(id: "wrong")
@@ -56,6 +69,19 @@ struct CloudSetupTests {
         setup.openConnectionSettings = { _, _, _, _, _ in Issue.record("an existing login must skip Settings") }
         #expect(await setup.setUp(.setUpClaude, family: "claude", environment: "env_b")
                 == .init(machine: "right", usesMachineLogin: true, environment: "env_b", bindsEnvironment: true))
+    }
+
+    @Test func servedWithoutPinnedMachineNeverProbesRunningMachines() async {
+        let setup = CloudSetup(read: { .init(personal: [], organization: []) })
+        setup.claudeMachines = { [CloudMachine(id: "vm_a"), CloudMachine(id: "vm_b")] }
+        var probed: [String] = []
+        setup.readMachineLogin = { id, agent in
+            probed.append("\(id):\(agent)")
+            return true
+        }
+        let state = await setup.served()
+        #expect(probed.isEmpty)
+        #expect(state.families["claude"] == false)
     }
 
     @Test func aSavedClaudeTokenFromTheCLIServesACloudStart() async throws {

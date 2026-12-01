@@ -41,6 +41,17 @@ struct CMTime {
 const K_CM_TIME_FLAGS_VALID: u32 = 1;
 const INVALID_TIME: CMTime = CMTime { value: 0, timescale: 0, flags: 0, epoch: 0 };
 const CODEC_H264: u32 = u32::from_be_bytes(*b"avc1");
+const CODEC_HEVC: u32 = u32::from_be_bytes(*b"hvc1");
+
+/// HEVC instead of H.264, for a measurement only (`CMUX_RD_VT_CODEC=hevc`, read once): the
+/// encode self-test's cost of the other codec on the same hardware. Unset (or anything else)
+/// keeps H.264, the only codec the viewer decodes.
+fn hevc_requested() -> bool {
+    static HEVC: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *HEVC.get_or_init(|| {
+        std::env::var("CMUX_RD_VT_CODEC").is_ok_and(|v| v.trim().eq_ignore_ascii_case("hevc"))
+    })
+}
 const PIXEL_420V: u32 = u32::from_be_bytes(*b"420v");
 const CF_NUMBER_SINT32: c_long = 3;
 const CF_NUMBER_FLOAT64: c_long = 6;
@@ -116,6 +127,14 @@ crate::framework! {
     }
 }
 use cm_sys::*;
+
+// HEVC's parameter sets, bound apart from `cm_sys` so an OS without the call keeps H.264 as
+// before; only a `CMUX_RD_VT_CODEC=hevc` measurement uses it.
+crate::framework! {
+    mod cm_hevc_sys = "/System/Library/Frameworks/CoreMedia.framework/CoreMedia" {
+        fn CMVideoFormatDescriptionGetHEVCParameterSetAtIndex(d: CMFormatDescriptionRef, i: usize, ptr: *mut *const u8, size: *mut usize, count: *mut usize, nal_header_len: *mut c_int) -> OSStatus;
+    }
+}
 
 crate::framework! {
     mod vt_sys = "/System/Library/Frameworks/VideoToolbox.framework/VideoToolbox" {
@@ -441,8 +460,14 @@ fn ultra_frame_budget(kbps: u32, fps: u32, pixels: usize, budgets: u64) -> (i32,
 /// frame budget for ultra) and the fixed settings.
 fn session_name(baseline: bool, ultra: bool) -> String {
     format!(
-        "videotoolbox h264 {} {} realtime no-reordering gop=inf{}",
-        if baseline { "constrained-baseline" } else { "high" },
+        "videotoolbox {} {} realtime no-reordering gop=inf{}",
+        if hevc_requested() {
+            "hevc main"
+        } else if baseline {
+            "h264 constrained-baseline"
+        } else {
+            "h264 high"
+        },
         if ultra { "frame-budget-rc" } else { "low-latency-rc" },
         if ultra { " ultra" } else { "" },
     )
@@ -525,15 +550,26 @@ extern "C" fn on_output(
             loop {
                 let mut ptr: *const u8 = null();
                 let mut size = 0usize;
-                if CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
-                    desc,
-                    i,
-                    &mut ptr,
-                    &mut size,
-                    &mut count,
-                    &mut header,
-                ) != 0
-                {
+                let got = if hevc_requested() && cm_hevc_sys::available().is_ok() {
+                    cm_hevc_sys::CMVideoFormatDescriptionGetHEVCParameterSetAtIndex(
+                        desc,
+                        i,
+                        &mut ptr,
+                        &mut size,
+                        &mut count,
+                        &mut header,
+                    )
+                } else {
+                    CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
+                        desc,
+                        i,
+                        &mut ptr,
+                        &mut size,
+                        &mut count,
+                        &mut header,
+                    )
+                };
+                if got != 0 {
                     break;
                 }
                 out.annexb.extend_from_slice(&[0, 0, 0, 1]);
@@ -580,6 +616,7 @@ fn create_session(
     out: &Mutex<Output>,
 ) -> Res<VTCompressionSessionRef> {
     let mut session: VTCompressionSessionRef = null_mut();
+    let hevc = hevc_requested() && cm_hevc_sys::available().is_ok();
     // SAFETY: CF statics from the frameworks; the dictionary is released after use.
     let status = unsafe {
         let low_latency = if low_latency { kCFBooleanTrue() } else { kCFBooleanFalse() };
@@ -594,7 +631,7 @@ fn create_session(
             null(),
             width as i32,
             height as i32,
-            CODEC_H264,
+            if hevc { CODEC_HEVC } else { CODEC_H264 },
             spec,
             null(),
             null(),
@@ -616,12 +653,15 @@ fn create_session(
         }
         set(kVTCompressionPropertyKey_RealTime(), kCFBooleanTrue());
         set(kVTCompressionPropertyKey_AllowFrameReordering(), kCFBooleanFalse());
-        let profile = if baseline {
-            kVTProfileLevel_H264_ConstrainedBaseline_AutoLevel()
-        } else {
-            kVTProfileLevel_H264_High_AutoLevel()
-        };
-        set(kVTCompressionPropertyKey_ProfileLevel(), profile);
+        // HEVC (a measurement) keeps VideoToolbox's default profile, Main.
+        if !hevc {
+            let profile = if baseline {
+                kVTProfileLevel_H264_ConstrainedBaseline_AutoLevel()
+            } else {
+                kVTProfileLevel_H264_High_AutoLevel()
+            };
+            set(kVTCompressionPropertyKey_ProfileLevel(), profile);
+        }
         let gop = number_i32(i32::MAX);
         set(kVTCompressionPropertyKey_MaxKeyFrameInterval(), gop);
         CFRelease(gop);

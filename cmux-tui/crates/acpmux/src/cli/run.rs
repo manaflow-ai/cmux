@@ -102,14 +102,14 @@ pub(crate) async fn session_info_fields(
     session_info(client, key, false).await
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_cli, unix))]
 mod list_callers_tests;
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_cli, unix))]
 #[path = "run/info_fields_tests.rs"]
 mod info_fields_tests;
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_cli, unix))]
 mod tests {
     use super::*;
     use crate::rpc::{Message, RpcError};

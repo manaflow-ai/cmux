@@ -56,8 +56,8 @@ concurrency:
 permissions: {}
 
 env:
-  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   plan:
@@ -260,7 +260,7 @@ jobs:
           name: screen-sharing-helper-unsigned-${{ needs.plan.outputs.helper_key }}
           path: helper-unsigned
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
   sign-helper:
     name: sign the Screen Sharing helper
@@ -268,7 +268,10 @@ jobs:
     # As sign: the NEXT nightly's identity, on the release signers' ephemeral macOS runner. It runs none of
     # the helper's code: codesign reads it as data.
     environment: release-next
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'blacksmith-6vcpu-macos-26' }}
+    # GitHub-hosted macos-26, not cmux-mac (#68244 moved it there when it retired the Blacksmith labels): glaeda gives
+    # only its SIGNING_JOBS the exclusive claim, which this job is not in, so signing-runner-claim.sh failed every run
+    # on an owned mini (run 46407024805). An ephemeral runner needs no claim.
+    runs-on: macos-26 # ephemeral-required: a sign job outside SIGNING_JOBS fails signing-runner-claim.sh on an owned mini
     timeout-minutes: 30
     permissions:
       contents: read
@@ -280,8 +283,8 @@ jobs:
           ref: ${{ github.sha }}
           sparse-checkout: scripts
 
-      - name: Select Xcode
-        run: ./scripts/select-ci-xcode.sh
+      # No Select Xcode, as sign: codesign is the OS's /usr/bin/codesign, and the hosted macos-26 image has no
+      # Xcode 27.2 (the pool pin, scripts/ci/xcode-pins.txt), so the step failed every run after #69770.
 
       # Before any secret: an owned Mac must be held whole (an ephemeral runner passes).
       - name: Claim the whole Mac for signing
@@ -360,7 +363,7 @@ jobs:
           name: screen-sharing-helper-signed-${{ needs.plan.outputs.helper_key }}
           path: helper-signed
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
   publish-helper:
     name: publish the Screen Sharing helper
@@ -425,7 +428,10 @@ jobs:
     environment: release-next
     # A literal ephemeral label (tests/test_ci_signing_keychain_is_deleted_before_bundle_code.py rule 7):
     # the release signers' ephemeral macOS runner. It never takes a fleet Mac from the nightly.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'blacksmith-6vcpu-macos-26' }}
+    # GitHub-hosted macos-26, not cmux-mac (#68244 moved it there when it retired the Blacksmith labels): glaeda gives
+    # only its SIGNING_JOBS the exclusive claim, which this job is not in, so signing-runner-claim.sh failed every run
+    # on an owned mini (run 46407024805). An ephemeral runner needs no claim.
+    runs-on: macos-26 # ephemeral-required: a sign job outside SIGNING_JOBS fails signing-runner-claim.sh on an owned mini
     timeout-minutes: 30
     permissions:
       contents: read
@@ -500,7 +506,7 @@ jobs:
           name: cmux-tui-team-signed-${{ needs.plan.outputs.key }}
           path: team-signed
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
   publish:
     name: publish Team-signed tree

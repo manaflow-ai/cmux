@@ -190,7 +190,7 @@ pub fn stop_orphaned_owner(mux: &Arc<Mux>, still_orphaned: impl FnOnce() -> bool
     if !mux.control_clients().begin_orphan_shutdown() {
         return false;
     }
-    let mut fence = OrphanFence { clients: &mux.control_clients(), committed: false };
+    let mut fence = OrphanFence { clients: mux.control_clients(), committed: false };
     if !still_orphaned() {
         return false;
     }

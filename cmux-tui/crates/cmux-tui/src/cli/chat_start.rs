@@ -53,9 +53,12 @@ use serde_json::{Value, json};
 use super::agents::turn::{self, Begin};
 use super::cloud_start_chat::{self, Machine};
 use super::{GlobalArgs, OutputMode, UsageError};
+use cloud_vm::{cloud_vm, my_vm};
 use cmux_cloud_start_core::machine_repo::Repo;
 
 mod brief;
+pub(crate) mod cloud_token;
+mod cloud_vm;
 mod fallback;
 mod local_repo;
 pub(super) mod topic;
@@ -103,6 +106,71 @@ pub(super) fn own_switch(command: &[String], flag: &str) -> bool {
 pub(super) const OTHER_VERBS: &[&str] = &[
     "send", "cd", "move", "pause", "resume", "read", "wait", "list", "create", "replies", "colors",
 ];
+
+/// A lone word after `chat` that is a CLI verb, not a prompt (ask-cbd4994acf): `cmux chat ls`
+/// and `acpmux chat stop` started a chat whose prompt was "ls" or "stop". Each one is refused
+/// with the command it meant; a one-word prompt still runs as `chat new WORD`.
+pub(super) const VERB_NOT_PROMPT: &[(&str, &str)] = &[
+    ("ls", "cmux chats ls"),
+    ("show", "cmux info CHAT"),
+    ("info", "cmux info CHAT"),
+    ("status", "cmux info CHAT"),
+    ("state", "cmux agents chat state CHAT"),
+    ("last", "cmux last CHAT"),
+    ("tail", "cmux last CHAT"),
+    ("log", "cmux last CHAT"),
+    ("logs", "cmux last CHAT"),
+    ("history", "cmux history CHAT"),
+    ("search", "cmux search QUERY"),
+    ("stop", "cmux stop CHAT"),
+    ("close", "cmux stop CHAT"),
+    ("kill", "cmux stop CHAT"),
+    ("rm", "cmux stop CHAT"),
+    ("delete", "cmux stop CHAT"),
+    ("open", "cmux chats open CHAT"),
+    ("attach", "cmux chats open CHAT"),
+    ("roots", "cmux chats roots"),
+];
+
+/// The list spellings acpmux answers, typed to cmux (ask-cbd4994acf), rewritten in place before
+/// dispatch; true when one was. `chat ls …` is `chats ls …` (it started a chat whose prompt was
+/// "ls"); `agents ls|list …`, `sessions ls|list …` and a bare `sessions` are `agent ls …`, the
+/// engine's session list (`acpmux ls`). `session ls` stays the mux daemon's.
+pub(crate) fn list_spellings(raw_args: &mut Vec<String>) -> bool {
+    let at = raw_args.iter().take_while(|word| word.starts_with("--") && *word != "--").count();
+    let word = |i: usize| raw_args.get(i).map(String::as_str);
+    let (head, next) = (word(at), word(at + 1));
+    let listed = matches!(next, Some("ls" | "list"));
+    match head {
+        Some("chat") if next == Some("ls") => put(raw_args, at, "chats"),
+        Some("agents" | "sessions") if listed => {
+            put(raw_args, at, "agent");
+            put(raw_args, at + 1, "ls");
+        }
+        Some("sessions") if next.is_none_or(|w| w.starts_with('-')) => {
+            put(raw_args, at, "agent");
+            raw_args.insert(at + 1, "ls".to_owned());
+        }
+        _ => return false,
+    }
+    true
+}
+
+/// Writes `word` over `args[at]`, a word [`list_spellings`] just read there.
+fn put(args: &mut [String], at: usize, word: &str) {
+    if let Some(slot) = args.get_mut(at) {
+        word.clone_into(slot);
+    }
+}
+
+/// The refusal for `chat VERB` when VERB is a CLI verb on its own ([`VERB_NOT_PROMPT`]).
+pub(super) fn verb_not_prompt(words: &[String]) -> Option<UsageError> {
+    let [word] = words else { return None };
+    let (_, meant) = VERB_NOT_PROMPT.iter().find(|(verb, _)| verb == word)?;
+    Some(UsageError::new(format!(
+        "`chat {word}` is no chat verb, and no chat was started: run `{meant}`; a one-word prompt is `cmux chat new {word}`"
+    )))
+}
 
 /// The environment variable that names the target when `--on` is absent.
 pub(super) const TARGET_ENV: &str = "CMUX_ON";
@@ -218,8 +286,16 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     if scope != "chat" {
         return None;
     }
+    if let Some(error) = verb_not_prompt(rest) {
+        return Some(usage_failure(&error, global.output));
+    }
     let rest = start_words(rest)?;
-    let words = cloud_start_chat::lift_output_of(rest, &mut global.output, TAKES_VALUE);
+    // `--cloud-token-file` / `--cloud-token-stdin`: read first in `run_main` (cloud_token.rs).
+    let rest = match cloud_token::strip(rest) {
+        Ok(rest) => rest,
+        Err(error) => return Some(usage_failure(&error, global.output)),
+    };
+    let words = cloud_start_chat::lift_output_of(&rest, &mut global.output, TAKES_VALUE);
     // `--fallback` / `--place-timeout`: each target tried in a child, bounded (fallback.rs).
     let (words, ladder) = match fallback::take(&words, TAKES_VALUE) {
         Ok(taken) => taken,
@@ -770,10 +846,11 @@ where
 
 /// A retryable refusal when the app has not loaded its VM list yet (`loaded: false`).
 fn not_loaded(listed: &Value) -> Option<Value> {
-    (listed.get("loaded") == Some(&Value::Bool(false))).then(|| {
+    // A list with the app's `last_error` is as unread as an unloaded one (cloud_machines::Lookup).
+    super::cloud_machines::unread_why(listed).map(|why| {
         retryable(refusal(
             "chat_target.unavailable",
-            "the cmux app has not loaded your Cloud VMs yet".to_owned(),
+            format!("can't read your Cloud VMs yet: {why}"),
             "run this command again in a moment",
             json!({}),
         ))
@@ -786,76 +863,6 @@ fn retryable(mut error: Value) -> Value {
         map.insert("retryable".to_owned(), json!(true));
     }
     error
-}
-
-/// The VM statuses `--on vm` does not reuse: a VM that is failing or going away.
-const NOT_REUSED: &[&str] = &["failed", "deleting", "deleted", "destroyed"];
-
-/// `--on vm`, "my VM" (Leo's CLI walkthrough, 2026-11-07): the one VM
-/// of yours the app lists, a new one when you have none, or the one running VM of several. Several VMs and not
-/// one running is refused with their names, never guessed; a paused VM resumes when the chat
-/// starts on it (the app's `start-chat --target`).
-fn my_vm(listed: &Value) -> Result<Machine, Value> {
-    let usable = usable_vms(listed)?;
-    let running: Vec<&Value> =
-        usable.iter().copied().filter(|row| row.get_str("status") == Some("running")).collect();
-    // A VM the app is still making (`creating`, not failed) is mine too: never start a second.
-    let making = listed
-        .get("creating")
-        .and_then(Value::as_array)
-        .is_some_and(|rows| rows.iter().any(|row| row.get_str("status") != Some("failed")));
-    let id = match (usable.as_slice(), running.as_slice()) {
-        ([], _) if making => {
-            return Err(retryable(refusal(
-                "chat_target.vm_starting",
-                "your Cloud VM is still being made".to_owned(),
-                "run this command again once `cmux vm ls` lists it",
-                json!({}),
-            )));
-        }
-        ([], _) => return Ok(Machine::New),
-        ([only], _) | (_, [only]) => only.get_str("machine_id"),
-        _ => None,
-    };
-    if let Some(id) = id {
-        return Ok(Machine::Target(id.to_owned()));
-    }
-    let names: Vec<&str> = usable
-        .iter()
-        .map(|row| row.get_str("title").or(row.get_str("machine_id")).unwrap_or(""))
-        .collect();
-    Err(refusal(
-        "chat_target.which_vm",
-        format!("you have {} Cloud VMs: {}", usable.len(), names.join(", ")),
-        "name one with --on vm:NAME (`cmux vm ls`), or use --on vm:new",
-        json!({"names": names}),
-    ))
-}
-
-/// The VMs `listed` (the app's `cloud list-machines` answer) has that a chat may reuse: not
-/// failing or going away. Refused when the list says signed out, or is not loaded yet.
-fn usable_vms(listed: &Value) -> Result<Vec<&Value>, Value> {
-    if listed.pointer("/account/signed_in") == Some(&Value::Bool(false)) {
-        return Err(refused(&ChatTargetRefusal::SignedOut));
-    }
-    if let Some(error) = not_loaded(listed) {
-        return Err(error);
-    }
-    let rows = listed.get("machines").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
-    Ok(rows
-        .iter()
-        .filter(|row| !row.get_str("status").is_some_and(|status| NOT_REUSED.contains(&status)))
-        .collect())
-}
-
-/// `--on cloud`: cmux Cloud picks the place, so the person is never asked which VM (the help:
-/// "cmux Cloud runs it; where may change"; `--on vm` may still ask). It is always a new VM, never
-/// one of the person's others (the user, 2026-11-29: "never reuse any machines"): an old paused one
-/// may run an image the carrier refuses, and its resume alone takes about a minute. The list is still
-/// read so a signed-out or not-yet-loaded app is refused, never answered with a new VM.
-fn cloud_vm(listed: &Value) -> Result<Machine, Value> {
-    usable_vms(listed)?;
-    Ok(Machine::New)
 }
 
 /// The app's existing Cloud VM with machine id `id`, else the one VM titled `name`, from its
@@ -1039,10 +1046,11 @@ fn run(global: &GlobalArgs, mut start: Start) -> i32 {
                 return super::wire::print_local_error(&error, global.output, 1);
             }
         },
-        Route::Cloud(_) if let Some(error) = start.repo.as_ref().and_then(cloud_repo_refused) => {
-            return usage_failure(&error, global.output);
-        }
-        Route::Cloud(_) | Route::Peer(_) => start,
+        Route::Cloud(_) => match start.repo.as_ref().and_then(cloud_repo_refused) {
+            Some(error) => return usage_failure(&error, global.output),
+            None => start,
+        },
+        Route::Peer(_) => start,
         // A joined machine runs the chat in its own folders: no clone or copy from here.
         Route::Joined(_)
             if start.repo.is_some() || start.from_folder.is_some() || !start.attach.is_empty() =>

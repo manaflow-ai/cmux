@@ -81,7 +81,7 @@ final class OpenLog: @unchecked Sendable {
 
 /// A native browser tab's `localhost:<port>` reaches the Mac's loopback through
 /// this iPhone's own listener: the request goes over the link, the reply comes back.
-@MainActor @Suite(.serialized) struct LocalhostForwarderTests {
+@MainActor @Suite(.serialized, .timeLimit(.minutes(2))) struct LocalhostForwarderTests {
     @Test(arguments: [0, 1, 2])
     func anOpenerWithoutForwardingRefusesEverySpelling(form: Int) async {
         let opener: any BrowserStreamOpening = FakeOpener()
