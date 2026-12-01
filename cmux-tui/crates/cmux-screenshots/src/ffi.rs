@@ -8,9 +8,10 @@
 //! 3 package, anything else other. A handle is used by one thread at a time. No function unwinds
 //! across the boundary.
 
-use crate::detect::{Detector, Environment, looks_like_folder_key, sources_json};
+use crate::detect::{Detector, Environment, Origin, looks_like_folder_key, sources_json};
 use crate::gate::Gate;
 use crate::listing::{Item, Listing};
+use crate::open::{self, Note, Opened};
 use crate::pane::{ChangePlan, EntryAction, Pane, PaneSource};
 use crate::reader::{self, Entry, EntryKind};
 use crate::rule::{MediaKind, ScanRule};
@@ -20,7 +21,7 @@ use std::ffi::{CString, c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 /// Bumped on any change to a type or a function.
-pub const CMUX_SCREENSHOTS_ABI_VERSION: u32 = 2;
+pub const CMUX_SCREENSHOTS_ABI_VERSION: u32 = 5;
 
 /// A scan rule (a source's `rule` from `cmux_screenshots_detect`).
 pub struct CmuxScreenshotsRule {
@@ -110,6 +111,17 @@ pub struct CmuxScreenshotsEnvironment {
         Option<unsafe extern "C" fn(*mut c_void, *const u8, usize, *mut CmuxScreenshotsReply)>,
 }
 
+/// What `cmux_screenshots_open` tells a `screenshots.open` run.
+#[repr(C)]
+pub struct CmuxScreenshotsOpen {
+    /// 0 nothing to tell (the person's own run), 1 a new tab opened behind, 2 the tab was there.
+    pub opened: u32,
+    /// Whether the tab lists its screenshots.
+    pub listing: bool,
+    /// 0 none, 1 opened in the background, 2 open but waiting for the person's click.
+    pub note: u32,
+}
+
 fn guard<T>(fallback: T, body: impl FnOnce() -> T) -> T {
     catch_unwind(AssertUnwindSafe(body)).unwrap_or(fallback)
 }
@@ -164,6 +176,49 @@ pub unsafe extern "C" fn cmux_screenshots_looks_like_folder_key(
     // SAFETY: caller contract.
     let key = unsafe { text(key, key_len) };
     guard(false, || looks_like_folder_key(&key))
+}
+
+/// Whether a source whose origin case is `origin` (`system`, `systemPreview`, `tool`,
+/// `toolHistory`, `custom`) takes dropped files; false for any other name.
+///
+/// # Safety
+/// `origin` is null or `origin_len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cmux_screenshots_origin_accepts_drops(
+    origin: *const u8,
+    origin_len: usize,
+) -> bool {
+    // SAFETY: caller contract.
+    let origin = unsafe { text(origin, origin_len) };
+    guard(false, || Origin::named_accepts_drops(&origin))
+}
+
+/// What a `screenshots.open` run is told once the tab is open (`existing`: it was already there;
+/// `listing`: it lists). A run's note before the tab opens is its answer for a new tab.
+#[unsafe(no_mangle)]
+pub extern "C" fn cmux_screenshots_open(
+    persons_run: bool,
+    existing: bool,
+    listing: bool,
+) -> CmuxScreenshotsOpen {
+    let none = CmuxScreenshotsOpen { opened: 0, listing: false, note: 0 };
+    guard(none, || {
+        open::answer(persons_run, existing, listing).map_or(
+            CmuxScreenshotsOpen { opened: 0, listing: false, note: 0 },
+            |answer| CmuxScreenshotsOpen {
+                opened: match answer.opened {
+                    Opened::Background => 1,
+                    Opened::Existing => 2,
+                },
+                listing: answer.listing,
+                note: match answer.note {
+                    None => 0,
+                    Some(Note::OpenedInBackground) => 1,
+                    Some(Note::ExistingNeedsClick) => 2,
+                },
+            },
+        )
+    })
 }
 
 /// The name of an image dropped as data, from the local time it was saved.
@@ -283,35 +338,6 @@ pub unsafe extern "C" fn cmux_screenshots_rule_item_kind(
             modified: 0.0,
         };
         reader::item_kind(&entry, &rule.inner).map_or(0, MediaKind::raw)
-    })
-}
-
-/// Whether the scan reads a directory entry as a subfolder, `depth` levels below the source folder.
-///
-/// # Safety
-/// `rule` is null or a live rule; `name` is null or `name_len` readable bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cmux_screenshots_rule_enters(
-    rule: *const CmuxScreenshotsRule,
-    entry_kind: u32,
-    hidden: bool,
-    name: *const u8,
-    name_len: usize,
-    depth: usize,
-) -> bool {
-    // SAFETY: caller contract.
-    let Some(rule) = (unsafe { rule.as_ref() }) else { return false };
-    // SAFETY: caller contract.
-    let name = unsafe { text(name, name_len) };
-    guard(false, || {
-        let entry = Entry {
-            kind: EntryKind::from_raw(entry_kind),
-            hidden,
-            name: &name,
-            system_kind: MediaKind::Other,
-            modified: 0.0,
-        };
-        reader::enters(&entry, depth, &rule.inner)
     })
 }
 
@@ -527,6 +553,22 @@ pub unsafe extern "C" fn cmux_screenshots_listing_filter(
         }
     }
     found.len()
+}
+
+/// How many files each source lists, as a JSON object of source id to count; null for a null
+/// listing.
+///
+/// # Safety
+/// `listing` is null or a live listing.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cmux_screenshots_listing_counts(
+    listing: *const CmuxScreenshotsListing,
+) -> *mut c_char {
+    // SAFETY: caller contract.
+    let Some(listing) = (unsafe { listing.as_ref() }) else { return std::ptr::null_mut() };
+    guard(std::ptr::null_mut(), || {
+        out(serde_json::to_string(&listing.inner.counts_by_source()).ok())
+    })
 }
 
 /// No pane unlocked. Free it with `cmux_screenshots_gate_free`.
@@ -1002,439 +1044,125 @@ pub unsafe extern "C" fn cmux_screenshots_pane_entry_action(
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::ffi::CStr;
+/// A read of one source in progress (`cmux_screenshots_walk_new`).
+pub struct CmuxScreenshotsWalk {
+    inner: reader::Walk,
+}
 
-    fn take(ptr: *mut c_char) -> Option<String> {
-        if ptr.is_null() {
-            return None;
-        }
-        // SAFETY: a string from this library.
-        let s = unsafe { CStr::from_ptr(ptr) }.to_string_lossy().into_owned();
-        // SAFETY: freed once.
-        unsafe { cmux_screenshots_string_free(ptr) };
-        Some(s)
-    }
+/// A read of the folder at `root` under `rule` (the rule is copied). Free it with
+/// `cmux_screenshots_walk_free`; null when `rule` is null.
+///
+/// # Safety
+/// `rule` is null or a live rule; `root` is null or `root_len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cmux_screenshots_walk_new(
+    rule: *const CmuxScreenshotsRule,
+    root: *const u8,
+    root_len: usize,
+) -> *mut CmuxScreenshotsWalk {
+    // SAFETY: caller contract.
+    let Some(rule) = (unsafe { rule.as_ref() }) else { return std::ptr::null_mut() };
+    // SAFETY: caller contract.
+    let root = unsafe { text(root, root_len) };
+    guard(std::ptr::null_mut(), || {
+        let inner = reader::Walk::new(&root, rule.inner.clone());
+        Box::into_raw(Box::new(CmuxScreenshotsWalk { inner }))
+    })
+}
 
-    #[test]
-    fn small_functions_answer() {
-        let url = "CMUX://screenshots";
-        // SAFETY: valid bytes.
-        assert!(unsafe { cmux_screenshots_page_matches(url.as_ptr(), url.len()) });
-        // SAFETY: null is allowed.
-        assert!(!unsafe { cmux_screenshots_page_matches(std::ptr::null(), 0) });
-        let key = "exportPath";
-        // SAFETY: valid bytes.
-        assert!(unsafe { cmux_screenshots_looks_like_folder_key(key.as_ptr(), key.len()) });
-        assert_eq!(
-            take(cmux_screenshots_dropped_name(2026, 11, 26, 9, 5, 3)),
-            Some("Dropped Image 2026-11-26 at 09.05.03.png".into())
-        );
-        let (c, n) = ("a.png", " a.png ");
-        // SAFETY: valid bytes.
-        assert_eq!(
-            take(unsafe {
-                cmux_screenshots_rename_target(c.as_ptr(), c.len(), n.as_ptr(), n.len())
-            }),
-            None
-        );
-    }
-
-    #[test]
-    fn rule_handle_reads_detect_json() {
-        let json = r#"{"kinds":2,"namePrefixes":["Screen Recording"],"extraImageExtensions":["SNAGX"],"depth":1,"folderPrefix":"m_"}"#;
-        // SAFETY: valid bytes.
-        let rule = unsafe { cmux_screenshots_rule_new(json.as_ptr(), json.len()) };
-        assert!(!rule.is_null());
-        let movie = "Screen Recording 1.mov";
-        // SAFETY: live rule, valid bytes.
-        assert_eq!(
-            unsafe {
-                cmux_screenshots_rule_item_kind(rule, 1, false, movie.as_ptr(), movie.len(), 2)
-            },
-            2
-        );
-        // SAFETY: as above.
-        assert_eq!(
-            unsafe {
-                cmux_screenshots_rule_item_kind(rule, 1, true, movie.as_ptr(), movie.len(), 2)
-            },
-            0
-        );
-        let folder = "m_1";
-        // SAFETY: as above.
-        assert!(unsafe {
-            cmux_screenshots_rule_enters(rule, 2, false, folder.as_ptr(), folder.len(), 0)
-        });
-        // SAFETY: as above.
-        assert!(!unsafe {
-            cmux_screenshots_rule_enters(rule, 2, false, folder.as_ptr(), folder.len(), 1)
-        });
-        // SAFETY: freed once.
-        unsafe { cmux_screenshots_rule_free(rule) };
-        let bad = "[]";
-        // SAFETY: valid bytes.
-        let none = unsafe { cmux_screenshots_rule_new(bad.as_ptr(), bad.len()) };
-        // A JSON array has no fields: every field takes its default.
-        assert!(!none.is_null());
-        // SAFETY: freed once.
-        unsafe { cmux_screenshots_rule_free(none) };
-        let junk = "nope";
-        // SAFETY: valid bytes.
-        assert!(unsafe { cmux_screenshots_rule_new(junk.as_ptr(), junk.len()) }.is_null());
-    }
-
-    #[test]
-    fn listing_handle_keeps_order_and_filters() {
-        let listing = cmux_screenshots_listing_new();
-        let paths = ["/s/a/Shot 10.png", "/s/a/Shot 2.png", "/s/b/Café.png"];
-        let items: Vec<CmuxScreenshotsItem> = paths[..2]
-            .iter()
-            .map(|p| CmuxScreenshotsItem {
-                path: p.as_ptr(),
-                path_len: p.len(),
-                kind: 1,
-                size: 1,
-                modified: 5.0,
-            })
-            .collect();
-        // SAFETY: live listing, valid items.
-        unsafe {
-            cmux_screenshots_listing_replace(
-                listing,
-                b"a".as_ptr(),
-                1,
-                items.as_ptr(),
-                items.len(),
-            );
-        };
-        // SAFETY: live listing, valid bytes.
-        unsafe {
-            cmux_screenshots_listing_upsert(
-                listing,
-                paths[2].as_ptr(),
-                paths[2].len(),
-                1,
-                1,
-                9.0,
-                b"b".as_ptr(),
-                1,
-            );
-        };
-        // SAFETY: live listing.
-        assert_eq!(unsafe { cmux_screenshots_listing_count(listing) }, 3);
-        let order: Vec<String> = (0..3)
-            .map(|i| {
-                let mut len = 0;
-                // SAFETY: live listing, writable len.
-                let ptr = unsafe { cmux_screenshots_listing_path_at(listing, i, &raw mut len) };
-                // SAFETY: lent bytes.
-                String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(ptr, len) })
-                    .into_owned()
-            })
-            .collect();
-        assert_eq!(order, ["/s/b/Café.png", "/s/a/Shot 2.png", "/s/a/Shot 10.png"]);
-        // SAFETY: live listing; past the end gives null.
-        assert!(
-            unsafe { cmux_screenshots_listing_path_at(listing, 3, std::ptr::null_mut()) }.is_null()
-        );
-        let mut found = [0usize; 4];
-        // SAFETY: live listing, valid bytes, writable buffer.
-        let n = unsafe {
-            cmux_screenshots_listing_filter(
-                listing,
-                b"CAFE".as_ptr(),
-                4,
-                std::ptr::null(),
-                0,
-                found.as_mut_ptr(),
-                4,
-            )
-        };
-        assert_eq!((n, found[0]), (1, 0));
-        // SAFETY: as above.
-        let n = unsafe {
-            cmux_screenshots_listing_filter(
-                listing,
-                std::ptr::null(),
-                0,
-                b"a".as_ptr(),
-                1,
-                found.as_mut_ptr(),
-                1,
-            )
-        };
-        assert_eq!((n, found[0]), (2, 1));
-        // SAFETY: live listing, valid bytes.
-        assert_eq!(
-            unsafe {
-                cmux_screenshots_listing_position(listing, paths[0].as_ptr(), paths[0].len())
-            },
-            2
-        );
-        // SAFETY: as above.
-        unsafe { cmux_screenshots_listing_remove(listing, paths[0].as_ptr(), paths[0].len()) };
-        // SAFETY: as above.
-        assert_eq!(
-            unsafe {
-                cmux_screenshots_listing_position(listing, paths[0].as_ptr(), paths[0].len())
-            },
-            -1
-        );
-        // SAFETY: drops source a.
-        unsafe { cmux_screenshots_listing_replace(listing, b"a".as_ptr(), 1, std::ptr::null(), 0) };
-        // SAFETY: live listing.
-        assert_eq!(unsafe { cmux_screenshots_listing_count(listing) }, 1);
-        // SAFETY: freed once.
-        unsafe { cmux_screenshots_listing_free(listing) };
-    }
-
-    #[test]
-    fn newest_picture_and_gate() {
-        let names = ["a.png", "b.mov", "c.png"];
-        let entries: Vec<CmuxScreenshotsEntry> = names
-            .iter()
-            .zip([(1, 1.0), (2, 9.0), (1, 3.0)])
-            .map(|(n, (k, m))| CmuxScreenshotsEntry {
-                kind: 1,
-                hidden: false,
-                name: n.as_ptr(),
-                name_len: n.len(),
-                system_kind: k,
-                modified: m,
-            })
-            .collect();
-        // SAFETY: valid entries.
-        assert_eq!(unsafe { cmux_screenshots_newest_picture(entries.as_ptr(), entries.len()) }, 2);
-        // SAFETY: null allowed.
-        assert_eq!(unsafe { cmux_screenshots_newest_picture(std::ptr::null(), 0) }, -1);
-        let gate = cmux_screenshots_gate_new();
-        // SAFETY: live gate, valid bytes.
-        unsafe {
-            assert!(!cmux_screenshots_gate_may_detect(gate));
-            assert!(cmux_screenshots_gate_starts_when_shown(gate, b"p".as_ptr(), 1, true));
-            cmux_screenshots_gate_unlock(gate, b"p".as_ptr(), 1);
-            assert!(cmux_screenshots_gate_may_detect(gate));
-            assert!(cmux_screenshots_gate_is_unlocked(gate, b"p".as_ptr(), 1));
-            assert!(!cmux_screenshots_gate_starts_when_shown(gate, b"p".as_ptr(), 1, true));
-            cmux_screenshots_gate_free(gate);
-        }
-    }
-
-    /// A C-style environment: every folder below `/mac/` exists, one preference is set.
-    unsafe extern "C" fn pref(
-        _: *mut c_void,
-        d: *const u8,
-        dl: usize,
-        k: *const u8,
-        kl: usize,
-        r: *mut CmuxScreenshotsReply,
-    ) {
-        // SAFETY: the library passes readable strings.
-        let (d, k) = unsafe { (text(d, dl), text(k, kl)) };
-        if d == "com.apple.screencapture" && k == "location" {
-            let v = "~/Shots";
-            // SAFETY: the reply we were given.
-            unsafe { cmux_screenshots_reply_set(r, v.as_ptr(), v.len()) };
-        }
-    }
-
-    unsafe extern "C" fn is_dir(_: *mut c_void, p: *const u8, pl: usize) -> bool {
-        // SAFETY: the library passes readable strings.
-        let p = unsafe { text(p, pl) };
-        p == "/mac/home/Shots" || p == "/mac/tmp/TemporaryItems" || p == "/mac/home/Mine"
-    }
-
-    #[test]
-    fn detect_calls_back_and_returns_json() {
-        let env = CmuxScreenshotsEnvironment {
-            context: std::ptr::null_mut(),
-            preference: Some(pref),
-            string_preferences: None,
-            text: None,
-            is_directory: Some(is_dir),
-            real_path: None,
-        };
-        let (home, tmp, extra) = ("/mac/home", "/mac/tmp", r#"["~/Mine"]"#);
-        // SAFETY: a live environment and valid bytes.
-        let json = take(unsafe {
-            cmux_screenshots_detect(
-                &raw const env,
-                home.as_ptr(),
-                home.len(),
-                tmp.as_ptr(),
-                tmp.len(),
-                true,
-                extra.as_ptr(),
-                extra.len(),
-            )
-        })
-        .expect("json");
-        let value: serde_json::Value = serde_json::from_str(&json).expect("valid json");
-        let ids: Vec<&str> =
-            value.as_array().expect("array").iter().filter_map(|s| s["id"].as_str()).collect();
-        assert_eq!(ids, ["system", "system.preview", "custom./mac/home/Mine"]);
-        assert_eq!(value[0]["folder"], "/mac/home/Shots");
-        // SAFETY: as above.
-        assert_eq!(
-            take(unsafe {
-                cmux_screenshots_system_folder(&raw const env, home.as_ptr(), home.len())
-            })
-            .as_deref(),
-            Some("/mac/home/Shots")
-        );
-        // SAFETY: null env.
-        assert!(
-            unsafe {
-                cmux_screenshots_detect(
-                    std::ptr::null(),
-                    home.as_ptr(),
-                    0,
-                    tmp.as_ptr(),
-                    0,
-                    true,
-                    std::ptr::null(),
-                    0,
-                )
-            }
-            .is_null()
-        );
-    }
-
-    #[test]
-    fn pane_round_trip() {
-        let pane = cmux_screenshots_pane_new(true);
-        let sources = r#"[{"id":"d","label":"Desktop","folder":"/u/Desktop","acceptsDrops":false,"rule":{"namePrefixes":["Screenshot"]}},
-            {"id":"s","label":"Shots","folder":"/u/Shots","acceptsDrops":true,"rule":{"depth":1}},
-            {"label":"no id","folder":"/x"}]"#;
-        // SAFETY: live pane, valid bytes.
-        let plan = take(unsafe {
-            cmux_screenshots_pane_set_sources(pane, sources.as_ptr(), sources.len())
-        });
-        assert_eq!(plan.as_deref(), Some(r#"{"changed":true,"read":["d","s"],"removed":[]}"#));
-        // SAFETY: live pane, valid bytes.
-        let again = take(unsafe {
-            cmux_screenshots_pane_set_sources(pane, sources.as_ptr(), sources.len())
-        });
-        assert_eq!(again.as_deref(), Some(r#"{"changed":false,"read":[],"removed":[]}"#));
-        // SAFETY: live pane.
-        assert!(!unsafe { cmux_screenshots_pane_start(pane) });
-        let folders = r#"["/u/Shots","/u/Shots/a"]"#;
-        // SAFETY: live pane, valid bytes.
-        assert!(unsafe {
-            cmux_screenshots_pane_read_done(
-                pane,
-                b"s".as_ptr(),
-                1,
-                true,
-                folders.as_ptr(),
-                folders.len(),
-            )
-        });
-        // SAFETY: live pane, valid bytes.
-        assert!(unsafe {
-            cmux_screenshots_pane_read_done(pane, b"d".as_ptr(), 1, false, b"[]".as_ptr(), 2)
-        });
-        // SAFETY: live pane, valid bytes.
-        assert!(!unsafe {
-            cmux_screenshots_pane_read_done(pane, b"gone".as_ptr(), 4, true, std::ptr::null(), 0)
-        });
-        // SAFETY: live pane.
-        let state = take(unsafe { cmux_screenshots_pane_state(pane) });
-        assert_eq!(
-            state.as_deref(),
-            Some(
-                r#"{"accessMissing":false,"listing":true,"unreadable":["d"],"watched":["/u/Desktop","/u/Shots","/u/Shots/a"]}"#
-            )
-        );
-        // SAFETY: live pane, valid bytes.
-        assert_eq!(
-            take(unsafe { cmux_screenshots_pane_drop_source(pane, b"d".as_ptr(), 1) }).as_deref(),
-            Some("s")
-        );
-        // SAFETY: live pane, null selection.
-        assert_eq!(
-            take(unsafe { cmux_screenshots_pane_drop_source(pane, std::ptr::null(), 0) })
-                .as_deref(),
-            Some("s")
-        );
-        let path = "/u/Shots/a/x.png";
-        // SAFETY: live pane, valid bytes.
-        assert_eq!(
-            take(unsafe {
-                cmux_screenshots_pane_source_containing(pane, path.as_ptr(), path.len())
-            })
-            .as_deref(),
-            Some("s")
-        );
-        // SAFETY: live pane, valid bytes.
-        assert!(
-            unsafe { cmux_screenshots_pane_source_containing(pane, b"/elsewhere".as_ptr(), 10) }
-                .is_null()
-        );
-        let folder = "/u/Shots";
-        let names = r#"["a","x.png","x.png"]"#;
-        // SAFETY: live pane, valid bytes.
-        let look = take(unsafe {
-            cmux_screenshots_pane_change(
-                pane,
-                folder.as_ptr(),
-                folder.len(),
-                names.as_ptr(),
-                names.len(),
-            )
-        });
-        assert_eq!(
-            look.as_deref(),
-            Some(r#"{"paths":["/u/Shots/x.png"],"relist":true,"source":"s"}"#)
-        );
-        // SAFETY: live pane, valid bytes, null names.
-        let rescan = take(unsafe {
-            cmux_screenshots_pane_change(pane, folder.as_ptr(), folder.len(), std::ptr::null(), 0)
-        });
-        assert_eq!(rescan.as_deref(), Some(r#"{"rescan":"s"}"#));
-        let file = "/u/Shots/x.png";
-        let png = CmuxScreenshotsEntry {
-            kind: 1,
-            hidden: false,
-            name: b"x.png".as_ptr(),
-            name_len: 5,
-            system_kind: 1,
-            modified: 1.0,
-        };
-        let action = |entry: *const CmuxScreenshotsEntry| {
-            // SAFETY: live pane, valid bytes, entry null or live.
-            unsafe {
-                cmux_screenshots_pane_entry_action(
-                    pane,
-                    b"s".as_ptr(),
-                    1,
-                    folder.as_ptr(),
-                    folder.len(),
-                    file.as_ptr(),
-                    file.len(),
-                    entry,
-                )
-            }
-        };
-        assert_eq!(action(&raw const png), 2);
-        assert_eq!(action(std::ptr::null()), 0);
-        let sub = CmuxScreenshotsEntry { kind: 2, name: b"b".as_ptr(), name_len: 1, ..png };
-        assert_eq!(action(&raw const sub), 1);
-        // SAFETY: live pane.
-        unsafe { cmux_screenshots_pane_pause(pane) };
-        // SAFETY: live pane.
-        let paused = take(unsafe { cmux_screenshots_pane_state(pane) });
-        assert_eq!(
-            paused.as_deref(),
-            Some(r#"{"accessMissing":false,"listing":false,"unreadable":[],"watched":null}"#)
-        );
-        // SAFETY: live pane, freed once; null does nothing.
-        unsafe {
-            cmux_screenshots_pane_free(pane);
-            cmux_screenshots_pane_free(std::ptr::null_mut());
-        }
+/// Frees a walk; null does nothing.
+///
+/// # Safety
+/// `walk` is null or from `cmux_screenshots_walk_new`, freed once.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cmux_screenshots_walk_free(walk: *mut CmuxScreenshotsWalk) {
+    if !walk.is_null() {
+        // SAFETY: from `Box::into_raw` in `cmux_screenshots_walk_new`, freed once.
+        drop(unsafe { Box::from_raw(walk) });
     }
 }
+
+/// The next folder to list (the caller frees it), or null when the read is done. Hand its
+/// listing to `cmux_screenshots_walk_listed` before asking again.
+///
+/// # Safety
+/// `walk` is null or a live walk.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cmux_screenshots_walk_next(walk: *mut CmuxScreenshotsWalk) -> *mut c_char {
+    // SAFETY: caller contract.
+    let Some(walk) = (unsafe { walk.as_mut() }) else { return std::ptr::null_mut() };
+    guard(std::ptr::null_mut(), || out(walk.inner.next_folder().map(str::to_owned)))
+}
+
+/// Takes the listing of the folder `cmux_screenshots_walk_next` named (`readable` false: it could
+/// not be read) and writes into `kinds` the kind each entry is listed as (1 image, 2 video,
+/// 3 other; 0: not listed, or a subfolder the walk reads next).
+///
+/// # Safety
+/// `walk` is null or a live walk; `entries` is null or `count` readable entries whose names are
+/// readable; `kinds` is null or `count` writable values.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cmux_screenshots_walk_listed(
+    walk: *mut CmuxScreenshotsWalk,
+    readable: bool,
+    entries: *const CmuxScreenshotsEntry,
+    count: usize,
+    kinds: *mut u32,
+) {
+    // SAFETY: caller contract.
+    let Some(walk) = (unsafe { walk.as_mut() }) else { return };
+    let raw = if entries.is_null() || count == 0 {
+        &[][..]
+    } else {
+        // SAFETY: caller contract.
+        unsafe { std::slice::from_raw_parts(entries, count) }
+    };
+    // SAFETY: caller contract (each name readable).
+    let names: Vec<_> = raw.iter().map(|e| unsafe { text(e.name, e.name_len) }).collect();
+    let found = guard(Vec::new(), || {
+        let list: Vec<Entry<'_>> = raw
+            .iter()
+            .zip(&names)
+            .map(|(e, name)| Entry {
+                kind: EntryKind::from_raw(e.kind),
+                hidden: e.hidden,
+                name,
+                system_kind: MediaKind::from_raw(e.system_kind).unwrap_or(MediaKind::Other),
+                modified: e.modified,
+            })
+            .collect();
+        walk.inner.listed(readable.then_some(list.as_slice()))
+    });
+    if kinds.is_null() || raw.is_empty() {
+        return;
+    }
+    // SAFETY: caller contract (`count` writable values).
+    let kinds = unsafe { std::slice::from_raw_parts_mut(kinds, raw.len()) };
+    for (slot, kind) in kinds.iter_mut().zip(found.iter().chain(std::iter::repeat(&None))) {
+        *slot = kind.map_or(0, MediaKind::raw);
+    }
+}
+
+/// What the read found, as JSON `{"folders": [...], "readable": bool}` (the caller frees it):
+/// every folder listed (the source's and each subfolder entered), and false when the source's
+/// own folder could not be read. Null when `walk` is null.
+///
+/// # Safety
+/// `walk` is null or a live walk.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cmux_screenshots_walk_result(
+    walk: *const CmuxScreenshotsWalk,
+) -> *mut c_char {
+    // SAFETY: caller contract.
+    let Some(walk) = (unsafe { walk.as_ref() }) else { return std::ptr::null_mut() };
+    guard(std::ptr::null_mut(), || {
+        out(Some(
+            serde_json::json!({"folders": walk.inner.folders(), "readable": walk.inner.readable()})
+                .to_string(),
+        ))
+    })
+}
+
+#[cfg(test)]
+#[path = "ffi_tests.rs"]
+mod tests;

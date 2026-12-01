@@ -59,6 +59,11 @@ and _PASSWORD: the hourly cloud-chat-replies-production control alone signs in a
 spare. The ~15 other probes share the production account above and claimed its one spare about once a minute, so the
 control's start often found the refill still booting and made a cold machine (cmuxterm-hq goal cloud-first-reply-p95).
 
+`--target production-provider` makes a fourth production account (cmux-cloud-capture-prod-provider@manaflow.dev)
+the same way, in no team, sealed to cmuxterm-hq's cloud-capture environment as
+CLOUD_PROBE_PRODUCTION_PROVIDER_STACK_EMAIL and _PASSWORD: the production vault probe's provider_route row (C10)
+switches its team to gateway mode, so no other probe may share it.
+
 `--target production-team --team-only` does only that membership step for the existing account: no password
 change, nothing sealed, and a missing account is never created.
 
@@ -197,6 +202,16 @@ TARGETS = {
                                  "CLOUD_PROBE_PRODUCTION_CONTROL_STACK_EMAIL",
                                  "CLOUD_PROBE_PRODUCTION_CONTROL_STACK_PASSWORD",
                                  project=PRODUCTION_PROJECT_ID),
+    # The production vault probe's C10 row (cmuxterm-hq vault_bypass_probe.py provider_route, goal
+    # cloud-vault-adversarial-all-paths): its own personal-scope account, since the row turns its team's inference to
+    # gateway mode, which would reroute any other probe's model calls. Sealed beside the probes in cloud-capture.
+    "production-provider": Target("cmux-cloud-capture-prod-provider@manaflow.dev",
+                                  "cmux cloud probe (production, provider route)",
+                                  "manaflow-ai/cmuxterm-hq", "cloud-capture", "3380204578043523366",
+                                  "jjGF/Nq5EeX9Ye2kCKwzDsZaAJETgKx/H8cQgQPv9AY=",
+                                  "CLOUD_PROBE_PRODUCTION_PROVIDER_STACK_EMAIL",
+                                  "CLOUD_PROBE_PRODUCTION_PROVIDER_STACK_PASSWORD",
+                                  project=PRODUCTION_PROJECT_ID),
     # The production probe's shared-team row (cmuxterm-hq synthetic-probes.yml app-chat-production,
     # cloud-chat-replies-production-team): a second production account that joins a shared team, since the probe
     # account above must stay in none. Sealed beside it in cmuxterm-hq cloud-capture under its own names.
@@ -537,6 +552,20 @@ def plan_only(stack, target, plan, log=print):
     return before
 
 
+def id_only(stack, target, log=print):
+    """Prints TARGET's existing account's Stack user id (not a secret) and does nothing else: GET requests only, no
+    rotation, nothing sealed, never a create. The device hub names an account by `<project>:<user id>`
+    (workers/device-hub TURN_SELF_ACCOUNTS), and the provision log that first printed an id expires with its run."""
+    if stack.project_id != target.project:
+        raise ProvisionError("the Stack project is not the target's project; refusing to touch it")
+    user = stack.find(target.email)
+    if user is None:
+        raise ProvisionError("no account has the target's email; --id-only never creates one")
+    log(f"{target.email}: Stack user id {user['id']} (project {target.project}; hub owner id "
+        f"{target.project}:{user['id']})")
+    return user["id"]
+
+
 def team_only(stack, target, log=print):
     """Makes TARGET's existing account a member of its company team; no rotation, nothing sealed, never a create."""
     if not target.team_id:
@@ -634,6 +663,8 @@ def main(argv=None):
     mode.add_argument("--grant-only", metavar="EMAIL", help="only grant the operator plan to this existing capture account")
     mode.add_argument("--plan-only", metavar="PLAN",
                       help=f"only set the {PLAN_ONLY_TARGET} account's operator plan ({', '.join(sorted(PLAN_ONLY_PLANS))})")
+    mode.add_argument("--id-only", action="store_true",
+                      help="only print the target's existing account's Stack user id (read-only)")
     mode.add_argument("--team-only", action="store_true",
                       help="only make the target's existing account a member of its company team")
     mode.add_argument("--probe-teams", type=int, metavar="N",
@@ -654,6 +685,8 @@ def main(argv=None):
             grant_only(stack, args.grant_only.strip().lower())
         elif args.plan_only is not None:
             plan_only(stack, target, args.plan_only.strip().lower())
+        elif args.id_only:
+            id_only(stack, target)
         elif args.team_only:
             team_only(stack, target)
         elif args.probe_teams is not None:

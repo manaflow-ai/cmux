@@ -65,6 +65,12 @@ pub const STREAM_WINDOW_ENV: &str = "CMUX_WG_STREAM_WINDOW";
 pub const SYN_DATA_ENV: &str = "CMUX_WG_SYN_DATA";
 /// How long a connect with [`SYN_DATA_ENV`] holds its SYN for a first write.
 pub(crate) const SYN_DATA_HOLD: Duration = Duration::from_millis(30);
+/// How long a SYN carrying a first write waits for the writes right behind
+/// it, within [`SYN_DATA_HOLD`]. The link's first bytes reach the socket as
+/// two writes (62 and 304 bytes on the relay bench); a poll between them sent
+/// the SYN with the first alone, and the Mac answered the rest a round trip
+/// later (3 of 6 relay runs at rtt-400).
+pub(crate) const SYN_DATA_COALESCE: Duration = Duration::from_millis(5);
 
 /// Whether [`SYN_DATA_ENV`] is on.
 pub(crate) fn syn_data_from_env() -> bool {
@@ -82,8 +88,8 @@ const LISTENER_BACKLOG: usize = 16;
 /// being reset, and each is refilled the moment it leaves LISTEN so a retransmit
 /// of an in-progress SYN matches the existing half-open rather than a spare.
 pub(crate) const LISTEN_SPARES: usize = 8;
-/// Connections with no ACK for this long are aborted; link connections use
-/// [`LINK_TCP_TIMEOUT`] instead.
+/// Connections with no ACK for this long are aborted; link connections
+/// ([`LINK_PORTS`]) use [`LINK_TCP_TIMEOUT`] instead.
 pub(crate) const TCP_TIMEOUT: Duration = Duration::from_secs(60);
 /// Probe each idle TCP connection before its receive timeout. WireGuard
 /// keepalives and application heartbeats on another lane do not elicit its ACKs.
@@ -123,6 +129,13 @@ pub(crate) const FIRST_EPHEMERAL_PORT: u16 = 49_152;
 const EPHEMERAL_PORT_COUNT: u16 = u16::MAX - FIRST_EPHEMERAL_PORT;
 /// The overlay port of `cmux link` connections (transport.md 12a).
 pub(crate) const LINK_PORT: u16 = 4100;
+/// Overlay ports whose connections are links that must outlive a silent
+/// peer ([`LINK_TCP_TIMEOUT`]): `cmux link` (4100), and the phone link's main
+/// stream (7420, relayed and LAN) and LAN input lane (7422), which
+/// cmux-mobile-link checks against its own constants. A phone port missing
+/// here gave every phone link the 60 s timeout: an iPhone the OS suspended
+/// for a minute lost its link although the Mac had parked it for 10.
+pub const LINK_PORTS: [u16; 3] = [LINK_PORT, 7420, 7422];
 /// A link connection survives a silent peer this long (a phone in the
 /// background, a laptop lid closed briefly); its streams then resume
 /// without a reconnect.
@@ -161,7 +174,7 @@ type FlowKey = (SocketAddr, SocketAddr);
 
 /// The TCP user timeout for a connection to or on `port`.
 pub(crate) fn user_timeout(port: u16) -> Duration {
-    if port == LINK_PORT { LINK_TCP_TIMEOUT } else { TCP_TIMEOUT }
+    if LINK_PORTS.contains(&port) { LINK_TCP_TIMEOUT } else { TCP_TIMEOUT }
 }
 
 fn random_ephemeral_port() -> u16 {
@@ -573,6 +586,7 @@ impl TcpStack {
         if syn_data_from_env() {
             socket.set_syn_data(true);
             socket.set_syn_data_hold(smol_duration(SYN_DATA_HOLD));
+            socket.set_syn_data_coalesce(smol_duration(SYN_DATA_COALESCE));
         }
         socket.set_congestion_control(congestion);
         socket.set_min_rto(smoltcp::time::Duration::from_micros(

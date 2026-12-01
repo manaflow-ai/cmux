@@ -2,7 +2,7 @@
 //! at load 10x its cores, `acpmux ls`, `send` and `register` still answer fast, whoever the load
 //! belongs to.
 //!
-//! `qos.rs` lowers acpmux's own agents (nice +5 on Linux, +11 or the utility clamp on macOS) and
+//! `qos.rs` lowers acpmux's own agents (nice +5 on Linux, +11 for an opted-in class on macOS) and
 //! `session_scope.rs` gives their scopes `CPUWeight` 40 or 50, but nothing raised the daemon: on a
 //! host whose load is not acpmux's children (builds, tests, other tools) it competed as an equal.
 //! So the daemon takes what an unprivileged user can take, each knob best effort:
@@ -124,6 +124,7 @@ const UNIT: &str = "acpmux.service";
 /// `CPUWeight=` and `IOWeight=` in `cli/hosts.rs`'s `SYSTEMD_UNIT`.
 pub const UNIT_WEIGHT: u32 = 1000;
 /// How long the daemon's start waits on the user manager for [`UNIT_WEIGHT`].
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 const SET_PROPERTY_BOUND: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Whether the daemon asks the user manager for [`UNIT_WEIGHT`] at start: it runs in
@@ -315,6 +316,6 @@ mod imp {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "daemon_priority_tests.rs"]
 mod tests;

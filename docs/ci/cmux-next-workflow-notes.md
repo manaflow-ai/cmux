@@ -2127,6 +2127,16 @@ job's minutes) and 277 failed in setup (Set up job, checkout averaging 578 s aga
 min). On the GCP pool the same job passed 478 of 583 runs, median 15.5 min. 16 was already the overflow arm's size, so that
 arm is gone (linux_sizes: size 16, no failover).
 
+The `cmux-fleet-linux-x64` label alone did not keep it off Freestyle: hq's freestyle_runners.py registers every `fsr-*`
+runner with `cmux-fleet-linux-x64` too (runner_labels) and serves that label's queue as a peer, so a job on the bare label
+still started on Freestyle. On 2026-11-27 this job on `fsr-*` runners: 387 runs, 5 passed, 255 hit the 30 min timeout
+(GitHub reports them as cancelled) and 127 failed; on `cmux-runner-pool-*` its median was 14 min. So the job asks for
+`cmux-has-netem` beside the frozen label. Every pool VM registers that label (hq runner_pool.py NETEM_CAP, in
+POOL_LABELS), no Freestyle VM does (no sch_netem on its 6.1 kernel), and freestyle_runners.py's unserved_cap() leaves a
+job that asks for it out of Freestyle demand, so it is neither queue nor overflow there. hq's screenshare-bench Linux host
+asks for the same pair for the same reason. The "Stop on a Freestyle runner whose link cannot finish this job" step
+stays as a backstop. The timeout stays 30 min: Leo, "fix that today, not in a writeup".
+
 ## note-207
 
 Above `fast-tier-cargo: env` in `.github/workflows/cmux-next.yml`.
@@ -4437,7 +4447,7 @@ and private-bun.sh (scripts/cmux-next/cmux-tui-tree-inputs.txt).
 
 Above `BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.` in `.github/workflows/cmux-next.yml`.
 
-Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
+REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing). Every workflow sets the same value; tests/test_ci_api_call_log_bootstrap.py checks it.
 
 ## note-469
 
@@ -5378,3 +5388,12 @@ compile's `phase=tip` probe took in #53465. That job now ends in about 4 s.
 A labeled head (and every later head of that pull request) still gets the check and waits for it. The verdict
 `awaiting_land` is no reason for the Mac Release compile (release-compile's `if`): the Release compile at land
 compiles the head. Undo: drop `--tier`, or set CMUX_CI_TIP_LAND_TIER=0 on the controller.
+
+## note-fixture-capabilities
+
+Above `checks: Test stand-in daemons advertise what their commands need` in `.github/workflows/cmux-next.yml`.
+
+A generated request carries its schema capability and the app refuses to send it to a daemon whose `identify`
+leaves it out. A test's stand-in daemon that answered `set-viewport-pane-width` without `viewport-column-resize-v1`
+kept the daemon tests red on feat-cmux-next (#56679 generated the request, #69977 fixed the stand-in);
+check-daemon-capabilities.sh checks only the real daemon, so this checks the stand-ins.

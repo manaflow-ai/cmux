@@ -13,7 +13,12 @@
 // The Windows port lands in steps (src/platform.rs): until the daemon runs
 // there, code only its Unix paths reach is unused on Windows.
 #![cfg_attr(not(unix), allow(dead_code, unused_imports, unused_variables, unused_mut))]
+// A test shard (build.rs `test_shards`) compiles only some test modules: the shared test
+// helpers the other shards use are unused there.
+#![cfg_attr(acpmux_test_shard, allow(dead_code, unused_imports, unused_variables, unused_mut))]
 
+pub mod abi_compat;
+pub mod abi_hello;
 pub mod accept_errors;
 pub(crate) mod acp_key_auth;
 pub mod acpmux_mcp;
@@ -26,12 +31,14 @@ pub mod agent;
 pub mod agent_card;
 pub mod agent_credentials;
 pub mod agent_displays;
+pub mod agent_env;
 pub mod agent_guidance;
 pub mod agent_home;
 pub mod agent_host;
 pub mod agent_launch_choices;
 pub mod agent_link;
 pub mod agent_login;
+pub mod agent_sandbox;
 pub mod agent_text;
 pub mod agent_tools;
 mod artifacts_fs;
@@ -41,9 +48,13 @@ pub mod author;
 /// Auto mode: a chat keeps running in the Cloud when the laptop goes away (`auto_session/`).
 pub mod auto_session;
 pub mod autocloud_enroll;
+/// One budget and background priority for the agent CLIs the daemon starts unasked.
+pub mod background_cli;
 pub mod beads;
 pub mod bg_hook;
 pub mod bg_run;
+#[cfg(unix)]
+pub mod bg_supervisor;
 #[path = "cli/bounded_child.rs"]
 pub(crate) mod bounded_child;
 pub mod build_info;
@@ -57,6 +68,8 @@ pub mod chat_size_fixture;
 pub mod chatgpt;
 pub mod chats;
 pub mod ci_log_cache;
+pub mod cited_memory;
+pub mod class;
 pub mod claude_auth;
 mod claude_cloud_auth;
 pub mod claude_inbox_relay;
@@ -66,6 +79,7 @@ pub mod claude_token;
 pub mod cli;
 pub mod cli_caller;
 pub mod client;
+pub(crate) mod client_deadline;
 pub mod clock;
 pub(crate) mod clock_text;
 pub mod close_why;
@@ -75,6 +89,8 @@ pub mod cloud_model_plane;
 pub mod cloud_readme;
 pub mod cloud_repo_mcp;
 pub mod cloud_rewind;
+/// The pinned cmux-rd a joined Linux machine installs, and its `linux-host enable` (`cmux_rd.rs`).
+pub mod cmux_rd;
 /// The cmux-tui remote daemon this machine serves to its other machines (`cmux_tui_service.rs`).
 #[cfg(feature = "hub-carrier")]
 pub mod cmux_tui_service;
@@ -85,19 +101,26 @@ mod codex_auth_file;
 pub mod codex_bundle;
 mod codex_cloud_auth;
 pub mod codex_cmux_entry;
+pub mod codex_dedupe;
 pub mod codex_desktop;
 pub mod codex_repo_gate;
 mod codex_signed_out;
 pub mod complete;
+pub mod compose_wake;
 pub mod computer_use;
 pub mod config;
 pub mod conn_origin;
+/// Control and Screen switched from the owner's app on another machine, over the hub carrier
+/// (`consent_grant_service.rs`, `cli/consent_grant.rs`).
+#[cfg(feature = "hub-carrier")]
+pub mod consent_grant_service;
 pub mod context_inventory;
 pub mod cpu_class;
 pub mod customize_run;
 pub mod cwd_pin;
 pub mod daemon;
 pub(crate) mod daemon_parts;
+pub(crate) mod daemon_pause;
 pub mod daemon_priority;
 pub mod daemon_skew;
 mod dead_temps;
@@ -114,6 +137,7 @@ pub(crate) mod disk_writer;
 pub mod folder_instructions;
 pub mod fork_place;
 pub mod fork_risky;
+pub mod fork_spec;
 #[cfg(all(test, unix))]
 mod fork_tests;
 pub mod forum;
@@ -127,18 +151,30 @@ pub mod git_state;
 pub mod github_app_token;
 pub mod github_broker;
 pub mod github_budget;
+pub mod github_content;
 #[cfg(unix)]
 pub mod github_lane_mint;
 #[cfg(unix)]
 pub mod github_mcp;
+pub mod github_merged;
+pub mod github_pool;
 pub mod github_rest_op;
 #[cfg(unix)]
 pub mod github_session_env;
 pub mod god_fixture;
 pub mod hypervisor;
 pub mod install_share;
+/// Bounded journal reads reduced once into timestamped replay states.
+pub mod journal_replay;
+pub(crate) mod kept_credential;
 pub mod key_check;
 pub mod memory_follow;
+pub mod model_router;
+pub mod parked_wait;
+pub(crate) mod pause_quiet;
+pub mod spec_exec;
+mod subscription_store;
+mod subscriptions;
 /// GitHub's MCP server needs the Cloud agent's unix socket (`github_mcp.rs`): elsewhere it is
 /// never offered, and the command says so.
 #[cfg(not(unix))]
@@ -174,14 +210,16 @@ pub mod harness_limits;
 pub(crate) mod harness_secret_ref;
 pub(crate) mod heap_future;
 pub mod heap_profile;
+pub mod heap_return;
+pub mod heap_sample;
 pub mod heavy_precheck;
+pub(crate) mod heavy_tool_env;
 pub(crate) mod home_fs;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod home_writers_by_path_tests;
 pub(crate) mod host_fingerprint;
 pub mod host_load;
 pub mod host_load_watch;
-pub mod host_overload;
 pub mod host_pressure;
 pub mod hosted_mcp;
 pub mod hub;
@@ -191,12 +229,19 @@ pub mod hub_carrier;
 /// The process that holds the far end of each held pipe past a daemon restart (`hub_carrier_pipe_host.rs`).
 #[cfg(all(unix, feature = "hub-carrier"))]
 pub mod hub_carrier_pipe_host;
+#[cfg(all(windows, feature = "hub-carrier"))]
+mod hub_carrier_session_windows;
 pub mod hunk_summary;
 pub mod idempotency;
 #[cfg(windows)]
 mod job;
 mod joined_model_plane;
 pub mod terminal_autocompact;
+pub mod turns_file;
+#[cfg(all(test, acpmux_tests_rest))]
+mod unbuffered_json_reads_tests;
+pub mod update_pending;
+pub mod working_set;
 /// `cmux github` and the GitHub MCP bridge on a joined machine ask its hub (`joined_model_plane`).
 #[cfg(unix)]
 pub use joined_model_plane::install_github_source;
@@ -214,9 +259,13 @@ pub mod link_v2;
 pub(crate) mod linux_sandbox;
 pub mod list_bytes;
 pub mod listener_record;
+/// The TCP ports listening here, numbers only, for the person's other machines (`listening_ports.rs`).
+pub mod listening_ports;
 pub mod live_models;
 pub mod local_stream;
+pub mod lockdown;
 pub mod log_keep;
+pub mod log_repeats;
 pub mod log_sink;
 pub mod login_env;
 pub mod lossy_lines;
@@ -256,6 +305,7 @@ pub mod mesh_relay_config;
 pub mod mesh_retry;
 pub mod meta_fields;
 pub mod model_copies;
+pub mod model_settings;
 pub mod name_match;
 #[cfg(target_os = "macos")]
 mod named_files_watch;
@@ -278,12 +328,15 @@ pub mod peer;
 pub mod peer_kept_tokens;
 pub mod peer_last_good;
 pub mod peer_link;
+pub mod peer_verbs;
+pub(crate) mod state_read_cache;
 // How good a peer's link is (`quality` in `_acpmux/peers`), and RTT-scaled liveness waits.
 pub mod peer_link_quality;
 pub mod perf_trace;
 // One host-wide gate for peer links' dials, so many dropped links do not redial in one instant.
 pub mod peer_dial_gate;
 pub(crate) mod peer_notice_outbox;
+pub mod peer_starved;
 // The dialing side of a peer's list stream: the mirror into the index (row 8, part two).
 pub mod peer_mirror;
 pub mod peer_path_stats;
@@ -307,6 +360,7 @@ pub mod plan_build_records;
 mod platform;
 pub mod pr_poller;
 pub mod pricing;
+mod private_file;
 pub mod probe_cleanup;
 pub mod probe_prompt;
 pub mod proc_exit;
@@ -321,6 +375,7 @@ pub mod protected_folders;
 pub mod protocol;
 pub mod provenance_keys;
 mod provider_cloud_auth;
+pub mod provider_settings;
 pub mod qos;
 pub mod question_answer;
 pub(crate) mod questions;
@@ -328,6 +383,7 @@ pub(crate) mod questions;
 mod quiet_dirs;
 pub mod race_records;
 pub mod range_fetch;
+pub(crate) mod rearm;
 pub(crate) mod rebalance;
 pub mod recovery;
 pub mod registry;
@@ -340,7 +396,6 @@ pub mod review_brief;
 pub mod route_account;
 mod route_probe;
 pub mod route_shadow;
-mod router_socket;
 pub mod routes;
 pub mod rows;
 pub mod rpc;
@@ -367,6 +422,7 @@ mod session_handle;
 pub mod session_icon;
 pub mod session_identity;
 pub mod session_liveness;
+pub mod session_manifest;
 pub mod session_name;
 pub mod session_order;
 mod session_scope;
@@ -383,6 +439,7 @@ pub mod share_approval;
 /// The share host: a joined Mac's daemon serves screen shares with no app running (`share_host/`).
 pub mod share_host;
 pub(crate) mod single_flight;
+mod stamp_pool;
 /// A hub move's pages over the hub carrier (`transfer_service.rs`, `hub/transfer_pull.rs`).
 #[cfg(feature = "hub-carrier")]
 pub mod transfer_service;
@@ -402,20 +459,22 @@ pub(crate) mod slow_notice;
 pub mod perf_watch;
 pub mod scorecard;
 pub mod scorecard_replay;
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_rest, unix))]
 mod single_shot_list_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod source_scan_smoke;
 pub mod sr2_cost_labels;
 pub mod sr2_priority;
 pub mod ssh_config_hosts;
 pub(crate) mod ssh_forward;
 pub(crate) mod ssh_forward_owners;
+pub(crate) mod ssh_master_sockets;
+pub mod start_refusals;
 pub mod stash;
 pub mod stats;
 pub(crate) mod stderr;
 pub mod store;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod stress;
 pub mod subagent_call;
 pub mod subagent_notice;
@@ -427,6 +486,7 @@ pub mod subsession_settings;
 pub mod subsession_worktree;
 pub mod suggestion_gate;
 pub(crate) mod supervise;
+pub mod supervisor;
 pub mod surge_triage;
 pub mod tailnet;
 pub mod tailnet_carrier;
@@ -435,7 +495,7 @@ pub mod tailnet_carrier;
 pub(crate) mod term_sender;
 #[cfg(test)]
 mod test_exec;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod test_hooks_tree;
 #[cfg(test)]
 mod test_stack;
@@ -458,7 +518,9 @@ pub mod turn_attestation;
 pub(crate) mod turn_errors;
 pub(crate) mod uniichat_endpoint;
 pub(crate) mod unread_records;
+pub(crate) mod update_caller;
 pub mod update_inventory;
+pub mod update_turns;
 pub mod usage_insights;
 pub mod usage_stats;
 pub mod user_settings;
@@ -472,6 +534,7 @@ pub mod workflow_reply;
 pub mod workflow_runs;
 pub mod worktree_sessions;
 pub mod wrap_up_suggestion;
+pub mod write_behind;
 pub mod write_journal;
 pub mod ws_auth;
 pub mod xhost_audit;

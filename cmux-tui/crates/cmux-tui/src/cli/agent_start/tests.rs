@@ -172,6 +172,8 @@ fn w3h_launch_argv_keeps_each_argument_out_of_the_shell_and_resumes_per_harness(
     assert_eq!(launch::resume_args("amp", "t1"), Some(strings(&["threads", "continue", "t1"])));
     assert_eq!(launch::resume_args("agy", "c1"), Some(strings(&["--conversation", "c1"])));
     assert_eq!(launch::harness_of("/opt/bin/agy --sandbox").as_deref(), Some("antigravity"));
+    assert_eq!(launch::resume_args("cursor-agent", "c1"), Some(strings(&["--resume", "c1"])));
+    assert_eq!(launch::harness_of("cursor-agent --model gpt-5").as_deref(), Some("cursor"));
     assert_eq!(launch::resume_args("muse", "s1"), None);
     assert!(launch::valid_session_id(SESSION));
     assert!(!launch::valid_session_id("--dangerously-skip-permissions"));
@@ -398,6 +400,16 @@ fn w3h_antigravity_resume_falls_back_to_agy() {
         .expect("resume launch");
     assert_eq!(launch.launcher, "agy");
     assert_eq!(launch.args, strings(&["--conversation", SESSION]));
+}
+
+/// With no recorded launcher, a Cursor resume runs `cursor-agent`, the
+/// Cursor CLI on PATH, with its `--resume <chatId>` grammar.
+#[test]
+fn w3h_cursor_resume_falls_back_to_cursor_agent() {
+    let launch =
+        resume_launch(None, &env(), &Options::default(), "cursor", SESSION).expect("resume launch");
+    assert_eq!(launch.launcher, "cursor-agent");
+    assert_eq!(launch.args, strings(&["--resume", SESSION]));
 }
 
 /// An agent that quit (its hooks reported the session's end) has no agent
