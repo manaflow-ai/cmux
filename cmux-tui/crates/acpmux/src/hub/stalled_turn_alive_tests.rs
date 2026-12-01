@@ -23,6 +23,7 @@ fn a_heard_turn_logs_alive_at_most_once_a_period() {
         "harness": "claude", "cwd": "/tmp", "status": "running", "createdAt": 1, "updatedAt": 1,
     }))
     .unwrap();
+    hub.store.save(&meta).unwrap();
     let session = hub.make_session(meta);
     hub.heard_now(&session);
     assert_eq!(alive_records(&hub, &session), 0, "no turn runs: nothing to keep");
