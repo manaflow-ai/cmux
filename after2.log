@@ -1,0 +1,7 @@
+cgroup=/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/acpmuxsessions.slice/acpmuxsessions-01a230b8cd367551931831e9b1888f18.slice/claude-code-bash max=52811108352 oom_kill_before=0
+cargo_exit=0
+    Finished `release` profile [optimized] target(s) in 18m 47s
+	User time (seconds): 0.00
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 18:49.18
+	Exit status: 0
+peak=7598080 oom_kill_after=0

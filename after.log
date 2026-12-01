@@ -1,0 +1,64 @@
+0::/user.slice/user-1000.slice/user@1000.service/acpmuxsessions.slice/acpmuxsessions-01a230b8cd367551931831e9b1888f18.slice/claude-code-bash
+/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/acpmuxsessions.slice/acpmuxsessions-01a230b8cd367551931831e9b1888f18.slice/claude-code-bash max=52811108352
+/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/acpmuxsessions.slice/acpmuxsessions-01a230b8cd367551931831e9b1888f18.slice max=90166001664
+/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/acpmuxsessions.slice max=919706255360
+/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service max=max
+/sys/fs/cgroup/user.slice/user-1000.slice max=973806239744
+/sys/fs/cgroup/user.slice max=max
+warning: /mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-tui-lib/Cargo.toml: file `/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-tui-lib/../cmux-tui/src/main.rs` found to be present in multiple build targets:
+  * `lib` target `cmux_tui`
+  * `bin` target `cmux-tui-hotpatch`
+warning: unused import: `std::time::Duration`
+ --> crates/acpmux/src/hub/journal_restore/seams.rs:4:5
+  |
+4 | use std::time::Duration;
+  |     ^^^^^^^^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `lists_precopy` is never used
+   --> crates/acpmux/src/cli/run/transfer.rs:343:15
+    |
+343 | pub(super) fn lists_precopy(reply: &Value, pointer: &str) -> bool {
+    |               ^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `RESOLVE_DEADLINE` is never used
+   --> crates/acpmux/src/codex_cloud_auth.rs:213:7
+    |
+213 | const RESOLVE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
+    |       ^^^^^^^^^^^^^^^^
+
+warning: function `host_resolves` is never used
+   --> crates/acpmux/src/codex_cloud_auth.rs:222:14
+    |
+222 | pub async fn host_resolves(host: String) -> bool {
+    |              ^^^^^^^^^^^^^
+
+warning: `acpmux` (lib) generated 4 warnings (run `cargo fix --lib -p acpmux` to apply 1 suggestion)
+    Finished `release` profile [optimized] target(s) in 19m 28s
+	Command being timed: "cargo build --release -p acpmux --bin acpmux"
+	User time (seconds): 0.00
+	System time (seconds): 0.00
+	Percent of CPU this job got: 0%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 19:28.77
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 7340
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 0
+	Minor (reclaiming a frame) page faults: 549
+	Voluntary context switches: 4
+	Involuntary context switches: 2
+	Swaps: 0
+	File system inputs: 0
+	File system outputs: 0
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0
+exit=0

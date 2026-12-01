@@ -1,0 +1,582 @@
+warning: /mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-tui-lib/Cargo.toml: file `/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-tui-lib/../cmux-tui/src/main.rs` found to be present in multiple build targets:
+  * `lib` target `cmux_tui`
+  * `bin` target `cmux-tui-hotpatch`
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling libc v0.2.191
+   Compiling cfg-if v1.0.5
+   Compiling memchr v2.8.3
+   Compiling serde_core v1.0.229
+   Compiling serde v1.0.229
+   Compiling zmij v1.0.23
+   Compiling find-msvc-tools v0.1.15
+   Compiling shlex v2.0.1
+   Compiling itoa v1.0.18
+   Compiling version_check v0.9.5
+   Compiling subtle v2.6.1
+   Compiling typenum v1.20.1
+   Compiling serde_json v1.0.154
+   Compiling pin-project-lite v0.2.17
+   Compiling log v0.4.35
+   Compiling cpufeatures v0.2.17
+   Compiling bitflags v2.13.2
+   Compiling smallvec v1.16.4
+   Compiling base64 v0.22.1
+   Compiling futures-core v0.3.34
+   Compiling once_cell v1.21.4
+   Compiling generic-array v0.14.7
+   Compiling bytes v1.12.1
+   Compiling pkg-config v0.3.34
+   Compiling stable_deref_trait v1.2.1
+   Compiling autocfg v1.5.1
+   Compiling untrusted v0.9.0
+   Compiling futures-io v0.3.34
+   Compiling getrandom v0.3.4
+   Compiling slab v0.4.12
+   Compiling thiserror v2.0.21
+   Compiling getrandom v0.2.17
+   Compiling mio v1.2.4
+   Compiling errno v0.3.14
+   Compiling socket2 v0.6.5
+   Compiling percent-encoding v2.3.2
+   Compiling tracing-core v0.1.36
+   Compiling litemap v0.8.3
+   Compiling writeable v0.6.4
+   Compiling icu_properties_data v2.2.0
+   Compiling utf8_iter v1.0.4
+   Compiling icu_normalizer_data v2.2.0
+   Compiling futures-sink v0.3.34
+   Compiling futures-task v0.3.34
+   Compiling rand_core v0.6.4
+   Compiling signal-hook-registry v1.4.8
+   Compiling form_urlencoded v1.2.2
+   Compiling jobserver v0.1.35
+   Compiling futures-channel v0.3.34
+   Compiling http v1.5.0
+   Compiling syn v3.0.6
+   Compiling syn v2.0.119
+   Compiling num-traits v0.2.19
+   Compiling rustix v1.1.6
+   Compiling foldhash v0.2.0
+   Compiling aho-corasick v1.1.5
+   Compiling linux-raw-sys v0.12.1
+   Compiling cc v1.11.0
+   Compiling synstructure v0.13.2
+   Compiling regex-syntax v0.8.11
+   Compiling equivalent v1.0.3
+   Compiling rustls v0.23.46
+   Compiling httparse v1.10.1
+   Compiling atomic-waker v1.1.2
+   Compiling hashbrown v0.17.1
+   Compiling http-body v1.1.0
+   Compiling semver v1.0.28
+   Compiling cmux-process v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-process)
+   Compiling serde_derive v1.0.229
+   Compiling displaydoc v0.2.7
+   Compiling tokio-macros v2.7.2
+   Compiling zerovec-derive v0.11.7
+   Compiling thiserror-impl v2.0.21
+   Compiling zeroize_derive v1.5.0
+   Compiling ring v0.17.14
+   Compiling zerofrom-derive v0.1.7
+   Compiling yoke-derive v0.8.2
+   Compiling tracing-attributes v0.1.31
+   Compiling futures-macro v0.3.34
+   Compiling indexmap v2.14.2
+   Compiling regex-automata v0.4.18
+   Compiling rand_core v0.9.5
+   Compiling zstd-sys v2.1.2+zstd.1.5.7
+   Compiling zerocopy v0.8.62
+   Compiling tokio v1.53.1
+   Compiling tower-service v0.3.3
+   Compiling openssl-probe v0.2.2
+   Compiling try-lock v0.2.5
+   Compiling zeroize v1.9.1
+   Compiling httpdate v1.0.3
+   Compiling zerofrom v0.1.8
+   Compiling tracing v0.1.44
+   Compiling futures-util v0.3.34
+   Compiling num-conv v0.2.2
+   Compiling want v0.3.2
+   Compiling time-core v0.1.9
+   Compiling zstd-safe v7.4.0
+   Compiling sync_wrapper v1.0.2
+   Compiling yoke v0.8.3
+   Compiling rustls-pki-types v1.15.1
+   Compiling tokio-util v0.7.20
+   Compiling powerfmt v0.2.1
+   Compiling getrandom v0.4.3
+   Compiling ipnet v2.12.2
+   Compiling tower-layer v0.3.3
+   Compiling deranged v0.5.8
+   Compiling crypto-common v0.1.7
+   Compiling block-buffer v0.10.4
+   Compiling zerovec v0.11.8
+   Compiling zerotrie v0.2.5
+   Compiling rustls-webpki v0.103.16
+   Compiling rustls-native-certs v0.8.5
+   Compiling time-macros v0.2.32
+   Compiling hyper v1.12.0
+   Compiling http-body-util v0.1.5
+   Compiling cmux-unix-socket v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-unix-socket)
+   Compiling digest v0.10.7
+   Compiling tinystr v0.8.3
+   Compiling potential_utf v0.1.6
+   Compiling crc32fast v1.5.4
+   Compiling unicode-segmentation v1.13.3
+   Compiling downcast-rs v1.2.1
+   Compiling tinyvec v1.13.3
+   Compiling tower v0.5.3
+   Compiling sha2 v0.10.9
+   Compiling hyper-util v0.1.20
+   Compiling inout v0.1.4
+   Compiling regex v1.13.1
+   Compiling icu_locale_core v2.2.0
+   Compiling icu_collections v2.2.0
+   Compiling tokio-rustls v0.26.6
+   Compiling time v0.3.55
+   Compiling zstd v0.13.4
+   Compiling unicode-normalization v0.1.25
+   Compiling ryu v1.0.23
+   Compiling simd-adler32 v0.3.10
+   Compiling cipher v0.4.4
+   Compiling universal-hash v0.5.1
+   Compiling ppv-lite86 v0.2.21
+   Compiling icu_provider v2.2.0
+   Compiling serde_urlencoded v0.7.1
+   Compiling adler2 v2.0.1
+   Compiling crossbeam-utils v0.8.23
+   Compiling data-encoding v2.11.1
+   Compiling opaque-debug v0.3.1
+   Compiling hyper-rustls v0.27.10
+   Compiling rustls-platform-verifier v0.7.0
+   Compiling hmac v0.12.1
+   Compiling parking v2.2.1
+   Compiling icu_normalizer v2.2.0
+   Compiling icu_properties v2.2.0
+   Compiling rand_chacha v0.9.0
+   Compiling anyhow v1.0.104
+   Compiling fastrand v2.5.0
+   Compiling cfg_aliases v0.1.1
+   Compiling thiserror v1.0.69
+   Compiling miniz_oxide v0.9.1
+   Compiling sha1 v0.10.7
+   Compiling thiserror-impl v1.0.69
+   Compiling heck v0.5.0
+   Compiling winnow v1.0.4
+   Compiling idna_adapter v1.2.2
+   Compiling rand v0.9.5
+   Compiling uuid v1.28.0
+   Compiling aead v0.5.2
+   Compiling rustc_version v0.4.1
+   Compiling idna v1.1.0
+   Compiling nix v0.28.0
+   Compiling serde_derive_internals v0.29.1
+   Compiling cmux-json v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-json)
+   Compiling hex v0.4.3
+   Compiling tungstenite v0.29.0
+   Compiling cfg_aliases v0.2.2
+   Compiling inotify-sys v0.1.8
+   Compiling const-oid v0.9.6
+   Compiling schemars v0.8.22
+   Compiling flate2 v1.1.10
+   Compiling toml_parser v1.1.5+spec-1.1.0
+   Compiling poly1305 v0.8.0
+   Compiling chacha20 v0.9.1
+   Compiling url v2.5.8
+   Compiling curve25519-dalek v4.1.3
+   Compiling schemars_derive v0.8.22
+   Compiling tokio-tungstenite v0.29.0
+   Compiling cmux-action-catalog v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-action-catalog)
+   Compiling blake3 v1.8.6
+   Compiling serial2 v0.2.38
+   Compiling der v0.7.10
+   Compiling same-file v1.0.6
+   Compiling toml_datetime v1.1.1+spec-1.1.0
+   Compiling siphasher v1.0.4
+   Compiling dyn-clone v1.0.20
+   Compiling cmux-motion v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-motion)
+   Compiling shell-words v1.1.1
+   Compiling chacha20poly1305 v0.10.1
+   Compiling tower-http v0.6.11
+   Compiling filedescriptor v0.8.3
+   Compiling cmux-embed-macros v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-embed-macros)
+   Compiling toml_edit v0.25.13+spec-1.1.0
+   Compiling walkdir v2.5.0
+   Compiling phf_shared v0.12.1
+   Compiling num-integer v0.1.47
+   Compiling curve25519-dalek-derive v0.1.1
+   Compiling enumflags2_derive v0.7.12
+   Compiling regress v0.12.0
+   Compiling arrayvec v0.7.8
+   Compiling chrono-tz v0.10.4
+   Compiling cpufeatures v0.3.1
+   Compiling iana-time-zone v0.1.65
+   Compiling arrayref v0.3.9
+   Compiling reqwest v0.13.4
+   Compiling portable-pty v0.9.0
+   Compiling allocator-api2 v0.2.21
+   Compiling constant_time_eq v0.4.2
+   Compiling inotify v0.11.5
+   Compiling phf v0.12.1
+   Compiling proc-macro-crate v3.5.0
+   Compiling spki v0.7.3
+   Compiling concurrent-queue v2.5.0
+   Compiling hashbrown v0.16.1
+   Compiling cmux-egress v1.0.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-egress)
+   Compiling cmux-pty v1.0.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-pty)
+   Compiling chrono v0.4.45
+   Compiling typify-impl v0.8.0
+   Compiling zvariant_utils v4.2.0
+   Compiling event-listener v5.4.2
+   Compiling cmux-link v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-link)
+   Compiling cmux-embed v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-embed)
+   Compiling serde_tokenstream v0.3.0
+   Compiling ff v0.13.1
+   Compiling wayland-sys v0.31.11
+   Compiling notify-types v2.1.0
+   Compiling quick-xml v0.41.0
+   Compiling base16ct v0.2.0
+   Compiling libm v0.2.16
+   Compiling vcpkg v0.2.15
+   Compiling zvariant_derive v5.15.1
+   Compiling group v0.13.0
+   Compiling cmux-app-host v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-app-host)
+   Compiling plist v1.10.0
+   Compiling notify v8.2.0
+   Compiling event-listener-strategy v0.5.4
+   Compiling cmux-theme-tokens v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-theme-tokens)
+   Compiling x25519-dalek v2.0.1
+   Compiling pkcs8 v0.10.2
+   Compiling num-bigint v0.4.8
+   Compiling libsqlite3-sys v0.37.0
+   Compiling typify-macro v0.8.0
+   Compiling sec1 v0.7.3
+   Compiling futures-lite v2.6.1
+   Compiling hkdf v0.12.4
+   Compiling cmux-agent-pane-policy v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-agent-pane-policy)
+   Compiling cmux-message-preview v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-message-preview)
+   Compiling cmux-layout-reducer v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-layout-reducer)
+   Compiling crypto-bigint v0.5.5
+   Compiling wayland-backend v0.3.17
+   Compiling ref-cast v1.0.27
+   Compiling rustversion v1.0.23
+   Compiling parking_lot_core v0.9.12
+   Compiling minimal-lexical v0.2.1
+   Compiling typify v0.8.0
+   Compiling elliptic-curve v0.13.8
+   Compiling polyval v0.6.2
+   Compiling nom v7.1.3
+   Compiling cmux-build-space v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-build-space)
+   Compiling xattr v1.6.1
+   Compiling toml_datetime v0.6.11
+   Compiling openapiv3 v2.2.0
+   Compiling serde_spanned v0.6.9
+   Compiling zerocopy-derive v0.8.62
+   Compiling ref-cast-impl v1.0.27
+   Compiling async-io v2.6.0
+   Compiling filetime v0.2.29
+   Compiling wayland-client v0.31.15
+   Compiling winnow v0.7.15
+   Compiling lazy_static v1.5.1
+   Compiling bitflags v1.3.2
+   Compiling scopeguard v1.2.0
+   Compiling prettyplease v0.3.0
+   Compiling toml_write v0.1.2
+   Compiling progenitor-impl v0.15.1
+   Compiling tar v0.4.46
+   Compiling rusticata-macros v4.1.0
+   Compiling toml_edit v0.22.27
+   Compiling lock_api v0.4.14
+   Compiling cmux-tui-platform v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-tui-platform)
+   Compiling wayland-scanner v0.31.11
+   Compiling primeorder v0.13.6
+   Compiling ghash v0.5.1
+   Compiling hashlink v0.11.1
+   Compiling enumflags2 v0.7.12
+   Compiling naga v30.0.2
+   Compiling ctr v0.9.2
+   Compiling aes v0.8.4
+   Compiling cmux-scope v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-scope)
+   Compiling polling v3.11.0
+   Compiling zcheapstr v1.2.0
+   Compiling asn1-rs-derive v0.6.0
+   Compiling asn1-rs-impl v0.2.0
+   Compiling bit-vec v0.9.1
+   Compiling async-task v4.7.1
+   Compiling fallible-iterator v0.3.0
+   Compiling fallible-streaming-iterator v0.1.9
+   Compiling rustc-hash v1.1.0
+   Compiling endi v1.1.1
+   Compiling bytemuck v1.25.2
+   Compiling cmux-file-lock v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-file-lock)
+   Compiling utf8parse v0.2.2
+   Compiling unicode-width v0.2.2
+   Compiling rusqlite v0.39.0
+   Compiling naga-types v30.0.2
+   Compiling bit-set v0.10.0
+   Compiling asn1-rs v0.7.2
+   Compiling zvariant v5.15.1
+   Compiling half v2.7.1
+   Compiling aes-gcm v0.10.3
+   Compiling p256 v0.13.2
+   Compiling arc-swap v1.9.2
+   Compiling anstyle-parse v1.0.0
+   Compiling safe_arch v0.7.4
+   Compiling codespan-reporting v0.13.1
+   Compiling parking_lot v0.12.5
+   Compiling progenitor v0.15.0
+   Compiling cmux-cloud-environment v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-cloud-environment)
+   Compiling async-channel v2.5.0
+   Compiling nix v0.31.3
+   Compiling miniz_oxide v0.8.9
+   Compiling fdeflate v0.3.7
+   Compiling cmux-signed-envelope v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-signed-envelope)
+   Compiling async-trait v0.1.92
+   Compiling wait-timeout v0.2.1
+   Compiling ahash v0.8.12
+   Compiling mime v0.3.17
+   Compiling crossbeam-epoch v0.9.20
+   Compiling byteorder v1.5.0
+   Compiling anstyle v1.0.14
+   Compiling portable-atomic v1.15.0
+   Compiling anstyle-query v1.1.5
+   Compiling colorchoice v1.0.5
+   Compiling unicode-general-category v1.1.0
+   Compiling is_terminal_polyfill v1.70.2
+   Compiling oid-registry v0.8.1
+   Compiling heapless v0.9.3
+   Compiling axum-core v0.5.6
+   Compiling hash32 v0.3.1
+   Compiling cmux-cloud-client v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-cloud-client)
+   Compiling anstream v1.0.0
+   Compiling png v0.17.16
+   Compiling wide v0.7.33
+   Compiling wayland-protocols v0.32.13
+   Compiling async-signal v0.2.14
+   Compiling hpke v0.13.0
+   Compiling zbus_names v4.3.5
+   Compiling num-rational v0.4.2
+   Compiling async-lock v3.5.0
+   Compiling num-iter v0.1.46
+   Compiling piper v0.2.5
+   Compiling tempfile v3.27.0
+   Compiling futures-executor v0.3.34
+   Compiling acpmux-list-types v1.0.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/acpmux-list-types)
+   Compiling cmux-cloud-disk v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-cloud-disk)
+   Compiling cmux-lifeline v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-lifeline)
+   Compiling num-complex v0.4.6
+   Compiling rand_xoshiro v0.7.0
+   Compiling libmimalloc-sys v0.1.49
+   Compiling axum-macros v0.5.1
+   Compiling serde_derive_internals v0.30.0
+   Compiling serde_path_to_error v0.1.20
+   Compiling imbl-sized-chunks v0.2.0
+   Compiling ip_network_table-deps-treebitmap v0.5.0
+   Compiling matchit v0.8.4
+   Compiling borrow-or-share v0.2.4
+   Compiling crossbeam-deque v0.8.7
+   Compiling smoltcp v0.14.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/vendor/smoltcp)
+   Compiling clap_lex v1.1.1
+   Compiling option-ext v0.2.0
+   Compiling strsim v0.11.1
+   Compiling archery v1.2.3
+   Compiling linked-hash-map v0.5.6
+   Compiling ip_network v0.4.1
+   Compiling bit-vec v0.8.0
+   Compiling fluent-uri v0.4.1
+   Compiling num v0.4.3
+   Compiling cmux-cloud-machine v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-cloud-machine)
+   Compiling futures v0.3.34
+   Compiling dirs-sys v0.5.0
+   Compiling clap_builder v4.6.7
+   Compiling axum v0.8.9
+   Compiling yaml-rust v0.4.5
+   Compiling ip_network_table v0.2.0
+   Compiling bit-set v0.8.0
+   Compiling schemars_derive v1.2.2
+   Compiling imbl v7.0.2
+   Compiling zbus_macros v5.19.0
+   Compiling cmux-wallpaper v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-wallpaper)
+   Compiling blocking v1.7.0
+   Compiling async-process v2.5.0
+   Compiling cmux-cas v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-cas)
+   Compiling der-parser v10.0.0
+   Compiling async-executor v1.14.1
+   Compiling toml v0.8.23
+   Compiling async-broadcast v0.7.2
+   Compiling cmux-transport v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-transport)
+   Compiling progenitor-client v0.15.0
+   Compiling cmux-server-core v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-server-core)
+   Compiling clap_derive v4.6.7
+   Compiling yasna v0.6.0
+   Compiling blake2 v0.10.6
+   Compiling bincode v1.3.3
+   Compiling cmux-cloud-wire v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-cloud-wire)
+   Compiling serde_repr v0.1.21
+   Compiling async-recursion v1.2.0
+   Compiling pem v3.0.6
+   Compiling ordered-stream v0.2.0
+   Compiling bstr v1.13.1
+   Compiling gimli v0.34.0
+   Compiling acpmux-build-id v1.0.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/acpmux-build-id)
+   Compiling outref v0.5.2
+   Compiling nu-ansi-term v0.50.3
+   Compiling managed v0.8.0
+   Compiling vsimd v0.8.0
+   Compiling cmux-transport-rewrite v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-transport-rewrite)
+   Compiling rcgen v0.14.8
+   Compiling schemars v1.2.2
+   Compiling globset v0.4.20
+   Compiling zbus v5.19.0
+   Compiling addr2line v0.27.1
+   Compiling boringtun v0.7.1
+   Compiling clap v4.6.7
+   Compiling acpmux-book v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/acpmux-book)
+   Compiling cmux-cloud-start-core v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-cloud-start-core)
+   Compiling uuid-simd v0.8.0
+   Compiling referencing v0.34.0
+   Compiling cmux-git-cache v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-git-cache)
+   Compiling x509-parser v0.18.1
+   Compiling fancy-regex v0.16.2
+   Compiling dirs v6.0.0
+   Compiling fraction v0.15.4
+   Compiling acpmux-client v1.0.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/acpmux-client)
+   Compiling cmux-session-pack v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-session-pack)
+   Compiling wayland-protocols-wlr v0.3.12
+   Compiling wayland-protocols-misc v0.3.12
+   Compiling cmux-vault-e2e v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-vault-e2e)
+   Compiling cmux-config v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-config)
+   Compiling cmux-apps v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-apps)
+   Compiling cmux-tui-machine-protocol v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-tui-machine-protocol)
+   Compiling cmux-braid-path v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-braid-path)
+   Compiling cmux-tui-hooks v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-tui-hooks)
+   Compiling cmux-git v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-git)
+   Compiling cmux-supervise-core v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-supervise-core)
+   Compiling sharded-slab v0.1.7
+   Compiling cmux-forum-hosted v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-forum-hosted)
+   Compiling cmux-auto-session v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-auto-session)
+   Compiling cmux-sync v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-sync)
+   Compiling cmux-rollout v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-rollout)
+   Compiling cmux-deadline v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-deadline)
+   Compiling cmux-device-kind v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-device-kind)
+   Compiling cmux-rd-proto v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-rd-proto)
+   Compiling email_address v0.2.9
+   Compiling matchers v0.2.0
+   Compiling tracing-log v0.2.0
+   Compiling cmux-flow-trace v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-flow-trace)
+   Compiling thread_local v1.1.10
+   Compiling object v0.40.0
+   Compiling jpeg-encoder v0.6.1
+   Compiling rustc-demangle v0.1.28
+   Compiling bytecount v0.6.9
+   Compiling num-cmp v0.1.0
+   Compiling cmux-braid-class v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-braid-class)
+   Compiling acpmux v1.0.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/acpmux)
+   Compiling backtrace v0.3.77
+   Compiling cmux-panic-log v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-panic-log)
+   Compiling jsonschema v0.34.0
+   Compiling cmux-computer-use v1.0.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-computer-use)
+   Compiling acpmux-core v1.0.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/acpmux-core)
+   Compiling tracing-subscriber v0.3.23
+   Compiling cmux-pool-pod v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-pool-pod)
+   Compiling cmux-hub-host v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-hub-host)
+   Compiling cmux-bounded v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-bounded)
+   Compiling cmux-bytes v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-bytes)
+   Compiling cmux-worktree-care v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-worktree-care)
+   Compiling cmux-wg v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-wg)
+   Compiling cmux-host-budget v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-host-budget)
+   Compiling cmux-vault-egress v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-vault-egress)
+   Compiling mimalloc v0.1.52
+   Compiling ignore v0.4.33
+   Compiling cmux-intent v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-intent)
+   Compiling diffy v0.4.2
+   Compiling cmux-palette-ranker v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-palette-ranker)
+   Compiling cmux-signed-bundle v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-signed-bundle)
+   Compiling cmux-chat-index v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-chat-index)
+   Compiling cmux-tailnet-front v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-tailnet-front)
+   Compiling cmux-stack-auth v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-stack-auth)
+   Compiling cmux-local-url v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-local-url)
+   Compiling cmux-mcp-connect v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-mcp-connect)
+   Compiling cmux-journal v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-journal)
+   Compiling cmux-local-auth v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-local-auth)
+   Compiling cmux-web-route v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-web-route)
+   Compiling cmux-session-cloud v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-session-cloud)
+   Compiling cmux-team-messaging v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-team-messaging)
+   Compiling cmux-tailnet-local v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-tailnet-local)
+   Compiling cmux-presence v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-presence)
+   Compiling cmux-netwatch v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-netwatch)
+   Compiling cmux-share-approval v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-share-approval)
+   Compiling cmux-api-compat v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-api-compat)
+   Compiling cmux-sdk v1.0.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/bindings/rust)
+   Compiling cmux-felt v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-felt)
+   Compiling cmux-codex-acp v0.1.0 (https://github.com/manaflow-ai/cmux-codex-acp?rev=dfa59bc25deb4328b06c6a8a1ada74e86f447408#dfa59bc2)
+   Compiling cmux-tag-cache v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-tag-cache)
+   Compiling cmux-place-cost v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-place-cost)
+   Compiling cmux-tcp-listeners v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-tcp-listeners)
+   Compiling cmux-upstream-error v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-upstream-error)
+   Compiling glob v0.3.4
+   Compiling cmux-command-class v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-command-class)
+   Compiling cmux-image-linear v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-image-linear)
+   Compiling rustc-hash v2.1.3
+   Compiling cmux-cloud-api v1.0.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-cloud-api)
+   Compiling cmux-tui-util v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-tui-util)
+   Compiling cmux-agent-customize v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-agent-customize)
+   Compiling cmux-usage-share v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-usage-share)
+   Compiling cmux-usage-patterns v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-usage-patterns)
+   Compiling cmux-server v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-server)
+   Compiling cmux-host v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--agent-sandbox-cargo-cap/cmux-tui/crates/cmux-host)
+warning: unused import: `std::time::Duration`
+ --> crates/acpmux/src/hub/journal_restore/seams.rs:4:5
+  |
+4 | use std::time::Duration;
+  |     ^^^^^^^^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `lists_precopy` is never used
+   --> crates/acpmux/src/cli/run/transfer.rs:343:15
+    |
+343 | pub(super) fn lists_precopy(reply: &Value, pointer: &str) -> bool {
+    |               ^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `RESOLVE_DEADLINE` is never used
+   --> crates/acpmux/src/codex_cloud_auth.rs:213:7
+    |
+213 | const RESOLVE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
+    |       ^^^^^^^^^^^^^^^^
+
+warning: function `host_resolves` is never used
+   --> crates/acpmux/src/codex_cloud_auth.rs:222:14
+    |
+222 | pub async fn host_resolves(host: String) -> bool {
+    |              ^^^^^^^^^^^^^
+
+warning: `acpmux` (lib) generated 4 warnings (run `cargo fix --lib -p acpmux` to apply 1 suggestion)
+    Finished `release` profile [optimized] target(s) in 18m 47s
+	Command being timed: "cargo build --release -p acpmux --bin acpmux"
+	User time (seconds): 0.00
+	System time (seconds): 0.00
+	Percent of CPU this job got: 0%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 18:49.18
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 7240
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 0
+	Minor (reclaiming a frame) page faults: 545
+	Voluntary context switches: 4
+	Involuntary context switches: 1
+	Swaps: 0
+	File system inputs: 0
+	File system outputs: 0
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0
