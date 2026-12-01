@@ -55,6 +55,9 @@ pub(super) struct Facts {
     pub signed_in: Option<bool>,
     /// Whether the app has loaded its Cloud machines (`loaded: false` lists none, which says nothing).
     pub loaded: bool,
+    /// Why the list cannot say a machine is missing (`cloud_machines::unread_why`): not loaded,
+    /// the app's `last_error`, or no rows; none when it can.
+    pub unread: Option<String>,
     /// The account's Cloud machines; none when not read.
     pub machines: Option<Vec<CloudMachine>>,
 }
@@ -200,6 +203,20 @@ pub(super) fn route(
         return Ok(found(machine));
     }
     if !cloud {
+        // A degraded list says nothing about a machine missing from it: never "unknown".
+        let unread = facts.unread.clone().or_else(|| {
+            (!facts.loaded).then(|| "the cmux app has not loaded its Cloud machines yet".into())
+        });
+        if let Some(why) = unread {
+            return Err(refuse(
+                "cloud.list_unread",
+                format!(
+                    "can't tell whether {} is one of this account's Cloud machines: {why}; run \
+                     this command again in a moment",
+                    named.unwrap_or(target)
+                ),
+            ));
+        }
         return Err(refuse(
             "cloud.machine_unknown",
             format!(
@@ -272,6 +289,7 @@ pub(super) fn chats_of(topology: &Value) -> HashMap<String, ChatTab> {
 pub(super) fn read_list(listed: &Value, facts: &mut Facts) {
     facts.signed_in = listed.pointer("/account/signed_in").and_then(Value::as_bool);
     facts.loaded = listed.get("loaded").and_then(Value::as_bool) != Some(false);
+    facts.unread = super::cloud_machines::unread_why(listed);
     let rows = listed.get("machines").and_then(Value::as_array).into_iter().flatten();
     let machines = rows
         .filter_map(|row| {
