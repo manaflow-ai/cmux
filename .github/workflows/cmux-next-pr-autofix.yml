@@ -544,8 +544,12 @@ jobs:
         with:
           ref: ${{ github.sha }}
           filter: blob:none
+          # The pool step below runs scripts/ci/pool-token-pick.sh; without it the pick fails and every run mints.
+          sparse-checkout-cone-mode: false
           sparse-checkout: |
-            scripts/cmux-next
+            /scripts/cmux-next/
+            /scripts/ci/pool-token-pick.sh
+            .gitmodules
           persist-credentials: false
 
       # The lookup and its export list come from the base, as the Mac job's scripts do.
