@@ -7273,6 +7273,13 @@ a.cv-sha:focus-visible {
     animation: cv-message-enter var(--agent-motion-arrive, 80ms) var(--agent-ease-out, ease-out) backwards;
   }
 }
+/* An entering row's own entrance is held at its first keyframe until the task after the frame that
+   first draws it (entranceClock.ts holdRowEntranceForFirstFrame marks it in the mounting commit and
+   takes the mark off). Important: the recap's and live line's `animation` shorthands above reset the
+   play state; a hidden page's pause (desktop.css) is a pause too. */
+.acpmux-row[data-entrance-hold] {
+  animation-play-state: paused !important;
+}
 @media (prefers-reduced-motion: reduce) {
   .cv-enter,
   .acpmux-row--enter,
