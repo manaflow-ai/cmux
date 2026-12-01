@@ -13,8 +13,11 @@ import { createVm, forkVm, openBaseVm } from "../services/vms/workflows";
 // A create that Freestyle refuses (production 2026-11-26..12-01: 429
 // INFRASTRUCTURE_OVERLOADED, "VM start capacity queue wait expired", after a
 // ~120 s queue) used to be stored as "[freestyle] create(<image>) failed"
-// with nothing else, so the failed row read as a generic provider outage and
-// the refusal was only recoverable from 12 h of request logs.
+// with nothing else, so the failure read as a generic provider outage and
+// the refusal was only recoverable from 12 h of request logs. The failure
+// event now carries the provider's status and code. The row's message stays
+// as it was: a same-key retry replays it to the client, and provider codes
+// stay out of API error bodies.
 // https://github.com/manaflow-ai/cmux/issues/69635
 
 const ROW_ID = "00000000-0000-4000-8000-0000000c4a91";
@@ -142,8 +145,8 @@ async function runFailingCreate(cause: unknown, operation: "create" | "base" | "
   return { failures, events };
 }
 
-describe("a failed provider create records the provider's answer", () => {
-  test("Freestyle's 429 INFRASTRUCTURE_OVERLOADED is kept on the failed row and its event", async () => {
+describe("a failed provider create records the provider's answer on its failure event", () => {
+  test("Freestyle's 429 INFRASTRUCTURE_OVERLOADED is kept on the failure event, not the replayed message", async () => {
     const overloaded = new FreestyleApiError(
       429,
       { code: "INFRASTRUCTURE_OVERLOADED", message: "infrastructure overloaded: VM start capacity queue wait expired" },
@@ -153,17 +156,20 @@ describe("a failed provider create records the provider's answer", () => {
 
     expect(failures).toHaveLength(1);
     expect(failures[0].code).toBe("provider_create_unavailable");
-    expect(failures[0].message).toBe("[freestyle] create(sh-lg) failed (provider answered 429 INFRASTRUCTURE_OVERLOADED)");
+    expect(failures[0].message).toBe("[freestyle] create(sh-lg) failed");
     const failed = events.find((event) => event.eventType === "vm.create.failed");
     expect(failed?.metadata).toMatchObject({ providerStatus: 429, providerCode: "INFRASTRUCTURE_OVERLOADED" });
   });
 
   test("only the status and a well-formed code are kept, never the provider's text", async () => {
     const odd = Object.assign(new Error("secret-ish provider body"), { status: 503, code: "has spaces; not a code" });
-    const { failures } = await runFailingCreate(new ProviderError("freestyle", "create(sh-lg) failed", odd));
+    const { failures, events } = await runFailingCreate(new ProviderError("freestyle", "create(sh-lg) failed", odd));
 
-    expect(failures[0].message).toBe("[freestyle] create(sh-lg) failed (provider answered 503)");
-    expect(failures[0].message).not.toContain("secret-ish");
+    expect(failures[0].message).toBe("[freestyle] create(sh-lg) failed");
+    const failed = events.find((event) => event.eventType === "vm.create.failed");
+    expect(failed?.metadata).toMatchObject({ providerStatus: 503 });
+    expect(failed?.metadata).not.toHaveProperty("providerCode");
+    expect(JSON.stringify(failed?.metadata)).not.toContain("secret-ish");
   });
 
   test("a failure with no provider answer keeps its message unchanged", async () => {
@@ -183,7 +189,7 @@ describe("a failed provider create records the provider's answer", () => {
     const { failures, events } = await runFailingCreate(new ProviderError("freestyle", "create(sh-lg) failed", overloaded), "base");
 
     expect(failures).toHaveLength(1);
-    expect(failures[0].message).toBe("[freestyle] create(sh-lg) failed (provider answered 429 INFRASTRUCTURE_OVERLOADED)");
+    expect(failures[0].message).toBe("[freestyle] create(sh-lg) failed");
     const failed = events.find((event) => event.eventType === "vm.base.create.failed");
     expect(failed?.metadata).toMatchObject({ providerStatus: 429, providerCode: "INFRASTRUCTURE_OVERLOADED" });
   });
@@ -193,17 +199,18 @@ describe("a failed provider create records the provider's answer", () => {
     const { failures, events } = await runFailingCreate(new ProviderError("freestyle", "fork(vm-source) failed", overloaded), "fork");
 
     expect(failures).toHaveLength(1);
-    expect(failures[0].message).toBe("[freestyle] fork(vm-source) failed (provider answered 429 INFRASTRUCTURE_OVERLOADED)");
+    expect(failures[0].message).toBe("[freestyle] fork(vm-source) failed");
     const failed = events.find((event) => event.eventType === "vm.create.failed");
     expect(failed?.metadata).toMatchObject({ providerStatus: 429, providerCode: "INFRASTRUCTURE_OVERLOADED" });
   });
 
-  test("an unconfirmed rollback keeps the refused create's answer beside the cleanup failure", async () => {
+  test("an unconfirmed rollback keeps the refused create's answer on its event", async () => {
     const overloaded = new FreestyleApiError(429, { code: "INFRASTRUCTURE_OVERLOADED", message: "capacity" }, "/v5/vms");
     const created = new ProviderError("freestyle", "create(sh-lg) failed", overloaded);
-    const { failures } = await runFailingCreate(new ProviderCreateCleanupError("vm-orphan", created, new Error("delete timed out")));
+    const { failures, events } = await runFailingCreate(new ProviderCreateCleanupError("vm-orphan", created, new Error("delete timed out")));
 
     expect(failures[0].code).toBe("provider_create_cleanup_pending");
-    expect(failures[0].message).toBe("[freestyle] create(sh-lg) failed (provider answered 429 INFRASTRUCTURE_OVERLOADED); cleanup: delete timed out");
+    const failed = events.find((event) => event.eventType === "vm.create.failed");
+    expect(failed?.metadata).toMatchObject({ providerStatus: 429, providerCode: "INFRASTRUCTURE_OVERLOADED" });
   });
 });
