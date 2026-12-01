@@ -218,7 +218,7 @@ phoneapi_inputs=(
   ':(exclude)cmux-next-ios/rust/crates/cmux-mobile-api/phone-api.surface.json'
   cmux-next-ios/rust/crates/cmux-mobile-link
   cmux-next-ios/rust/Cargo.toml
-  cmux-next-ios/rust/Cargo.lock
+  cmux-tui/Cargo.lock # the phone crates' lock since RFD 0240
   cmux-next-ios/rust/rust-toolchain.toml
   cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive
   scripts/cmux-next/base-autofix.sh

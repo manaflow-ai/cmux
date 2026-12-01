@@ -41,9 +41,14 @@ esac
 
 command -v cargo >/dev/null 2>&1 || { echo "error: $0 needs cargo (rustup reads cmux-next-ios/rust/rust-toolchain.toml)" >&2; exit 1; }
 
+# The lock is the workspace's, wherever that workspace is: since RFD 0240 the phone's crates are members of
+# cmux-tui's workspace, so it is cmux-tui/Cargo.lock, not one in cmux-next-ios/rust.
+manifest="$(cd "$rust_dir" && cargo locate-project --workspace --message-format plain)"
+lock="$(dirname "$manifest")/Cargo.lock"
+[[ -f "$lock" ]] || { echo "error: no Cargo.lock beside the workspace manifest $manifest" >&2; exit 1; }
 work="$(mktemp -d)"
-cp "$rust_dir/Cargo.lock" "$work/Cargo.lock"
-restore_lock() { cmp -s "$work/Cargo.lock" "$rust_dir/Cargo.lock" || cp "$work/Cargo.lock" "$rust_dir/Cargo.lock"; }
+cp "$lock" "$work/Cargo.lock"
+restore_lock() { cmp -s "$work/Cargo.lock" "$lock" || cp "$work/Cargo.lock" "$lock"; }
 trap 'restore_lock; rm -rf "$work"' EXIT
 
 cd "$rust_dir"

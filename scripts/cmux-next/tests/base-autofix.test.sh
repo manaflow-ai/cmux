@@ -319,6 +319,12 @@ done
 for path in cmux-tui/crates/acpmux/spec/acpmux-protocol.json cmux-tui/spec/sdk-schema.json cmux-next-ios/rust/crates/cmux-mobile-host/src/api.rs cmux-next-ios/rust/Cargo.lock; do
   grep -qx 'phoneapi=true' <<<"$(bash "$ROOT_DIR/scripts/cmux-next/autofix-areas.sh" <<<"$path")" || fail "$path must turn the phoneapi repair on"
 done
+# The phone crates are members of cmux-tui's workspace (RFD 0240), so its manifest and lock move the uniffi
+# bindings too: #68624 went red at ff46dc9a on CmuxMobileLinkFFI.swift drift the iosffi repair never saw.
+for path in cmux-tui/Cargo.lock cmux-tui/Cargo.toml; do
+  grep -qx 'iosffi=true' <<<"$(bash "$ROOT_DIR/scripts/cmux-next/autofix-areas.sh" <<<"$path")" || fail "$path must turn the iosffi repair on"
+done
+grep -qx 'iosffi=false' <<<"$(bash "$ROOT_DIR/scripts/cmux-next/autofix-areas.sh" <<<"cmux-tui/crates/acpmux/Cargo.toml")" || fail "a cmux-tui member's own manifest must not turn the iosffi repair on"
 grep -qx 'phoneapi=false' <<<"$(bash "$ROOT_DIR/scripts/cmux-next/autofix-areas.sh" <<<"cmux-next-ios/rust/crates/cmux-mobile-tailnet/src/lib.rs")" || fail "an unrelated iOS crate must not turn the phoneapi repair on"
 # Both bots pass the phoneapi area on as --phone-api: the pull request's own autofix makes the change carry its
 # contract (#59376 went red at 65a872b1 and b6f7f3ed on another merge's drift), the base autofix is the backstop.
