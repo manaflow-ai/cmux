@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use super::{
     EnvelopeType, OperationClass, PROTOCOL, RequestId, ResourceError, ResourceOperation,
-    StreamPublicId, WireDecimal, validate_idempotency_key,
+    StreamPublicId, WireDecimal, protocol_accepted, validate_idempotency_key,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -51,7 +51,7 @@ impl RequestEnvelope {
     }
 
     pub fn validate(&self) -> Result<(), ResourceError> {
-        if self.protocol != PROTOCOL || self.envelope_type != EnvelopeType::Request {
+        if !protocol_accepted(&self.protocol) || self.envelope_type != EnvelopeType::Request {
             return Err(ResourceError::validation_invalid(
                 Some("protocol"),
                 "expected a cmux.protocol/2 request envelope",
@@ -136,7 +136,7 @@ impl ResponseEnvelope {
     }
 
     pub fn validate(&self) -> Result<(), ResourceError> {
-        if self.protocol != PROTOCOL || self.envelope_type != EnvelopeType::Response {
+        if !protocol_accepted(&self.protocol) || self.envelope_type != EnvelopeType::Response {
             return Err(ResourceError::validation_invalid(
                 Some("protocol"),
                 "expected a cmux.protocol/2 response envelope",

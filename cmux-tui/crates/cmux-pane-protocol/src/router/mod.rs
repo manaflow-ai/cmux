@@ -29,8 +29,8 @@ use crate::error::{self, ErrorBody};
 use crate::ir::Catalog;
 use crate::token::{Claims, SigningKey};
 use ops::{
-    Endpoint, EndpointKind, InterfaceListing, InterfacesListResult, NO_PROVIDER, PROTO,
-    ProviderHello, ProviderInfo, ProviderWelcome, REFUSED,
+    Endpoint, EndpointKind, InterfaceListing, InterfacesListResult, NO_PROVIDER, ProviderHello,
+    ProviderInfo, ProviderWelcome, REFUSED,
 };
 
 /// Longest token lifetime the router mints.
@@ -248,9 +248,7 @@ impl Router {
         admission: &Admission,
         hello: &ProviderHello,
     ) -> Result<(), ErrorBody> {
-        if hello.proto != PROTO {
-            return Err(refused(format!("protocol {:?} is not {PROTO}", hello.proto)));
-        }
+        ops::proto_accept(&hello.proto, ops::PROTO_MIN, ops::PROTO_MAX).map_err(refused)?;
         let app = state
             .apps
             .get(&hello.app)

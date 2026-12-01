@@ -15,6 +15,8 @@ mod request_id;
 pub use error::*;
 pub use idempotency::{MAX_IDEMPOTENCY_KEY_BYTES, validate_idempotency_key};
 pub use request_id::RequestId;
+mod protocol_window;
+pub use protocol_window::*;
 
 pub const PROTOCOL: &str = "cmux.protocol/2";
 pub const MAX_MESSAGE_BYTES: usize = 4 * 1024 * 1024;
