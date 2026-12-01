@@ -62,9 +62,7 @@ extension AppServices {
         let signedIn = cloud.isSignedIn
         context.remove([.signedIn, .signedOut, .cloudWorkspace])
         context.insert(signedIn ? .signedIn : .signedOut)
-        if signedIn, let machine = windows.active?.state.machineID, machines.session(machine) != nil {
-            context.insert(.cloudWorkspace)
-        }
+        if signedIn, let machine = windows.active?.state.machineID, machines.session(machine) != nil { context.insert(.cloudWorkspace) }
         #if DEBUG
         // `debug.cloud_machine_fixture`: a capture's Cloud machine header, with no session or sign-in.
         if debugFixtures.holdsCloudWorkspace { context.insert(.cloudWorkspace) }
