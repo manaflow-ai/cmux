@@ -1,3 +1,4 @@
+import CmuxMobileDesign
 import Foundation
 
 /// A subagent transcript's footer: what the subagent is doing or how it ended, or, while it runs
@@ -22,5 +23,13 @@ struct SubagentFooter: Equatable, Sendable {
         state = agent.state
         action = agent.action
         self.offline = offline
+    }
+
+    /// The footer once an outage has lasted ``QuietStatusGate/threshold`` (`quiet` shown): a reconnect inside it
+    /// keeps the running glyph and words, so "Mac offline" never flashes (hq
+    /// docs/handbook/connection-state-with-no-action-or-bound.md).
+    @MainActor
+    static func lasting(_ agent: AgentSubagent, offline: Bool, quiet: QuietStatusGate) -> SubagentFooter {
+        SubagentFooter(agent, offline: offline && quiet.isShown)
     }
 }

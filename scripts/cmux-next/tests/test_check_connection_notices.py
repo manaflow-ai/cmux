@@ -738,6 +738,20 @@ class NativeShapes(unittest.TestCase):
         code, out = tree.check()
         self.assertEqual(code, 0, out)
 
+    def test_a_row_model_naming_a_qualified_action_type_carries_an_action(self):
+        """A row decoded from Rust that names its link's action by a qualified type (`ChiefConnectionsView.Row`'s
+        `var action: HomeChiefConnection.Action?`, cmux#70307) carries an action like `var action: Action?`."""
+        view = ("struct ChiefConnectionsView {\n"
+                "    struct Row { var status: String; var action: HomeChiefConnection.Action? }\n"
+                "    var notConnected = \"Not connected\"\n}\n")
+        tree = Tree(self)
+        tree.write(f"{IOS}/ChiefConnectionsView.swift", view.replace("HomeChiefConnection.Action?", "String?"))
+        code, out = tree.check()
+        self.assertNotEqual(code, 0, out)
+        tree.write(f"{IOS}/ChiefConnectionsView.swift", view)
+        code, out = tree.check()
+        self.assertEqual(code, 0, out)
+
     # The iOS terminal's stalled cover (TerminalLoadStalledPanel, cmux#57933): failure copy with the shared
     # `RetryButton(action: retry)` beside it, the Button inside RetryButton, in another module.
     RETRY_BUTTON = ("public struct RetryButton: View {\n"
