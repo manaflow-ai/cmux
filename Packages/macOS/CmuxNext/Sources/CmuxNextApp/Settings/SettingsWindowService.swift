@@ -37,8 +37,8 @@ final class SettingsWindowService: InternalPageProvider {
         services.pages.window(showing: .settings, windows: services.windows.controllers)?.window
     }
 
-    /// The kept React page (a reopen shows it again with no reload); nil before the first show.
     private var webPage: PageWebView?
+    private var transientPages: [String: PageWebView] = [:]
     /// Customize Menu… opens so far (``showMenus(_:)``).
     private var menusOpens = 0
     /// The route the next page view opens on.
@@ -47,10 +47,15 @@ final class SettingsWindowService: InternalPageProvider {
     private var waiting: (section: SettingsSection?, setting: String?, focus: Bool, route: String?)?
     /// Cached projection for the wallpaper grid in the host-lists payload.
     var backdropRowsCache = BackdropCatalogPageRowsCache()
+    /// Settings > Menus' reads and writes (ContextMenusSettingsPage); one route, so its menus' JSON is built once per change.
+    private(set) lazy var contextMenusRoute = ContextMenusPageProvider { [weak services] in
+        guard let services, let settings = services.settings else { return nil }
+        return ContextMenusSettingsPage(registry: services.registry, settings: settings)
+    }
     var isWaiting: Bool { waiting != nil }
 
     /// Shows Settings on `section`, or on `setting` (a cmux.json key path, card or button
-    /// `SettingsAnchor(key:)` knows) with its highlight. An unknown setting is refused and opens
+    /// `SettingsAnchor(key:)` knows, or a page-only place's route, ``SettingsPageAnchor``) with its highlight. An unknown setting is refused and opens
     /// nothing. `focus` false (automation) opens the tab without selecting it.
     /// `route` opens a page-only place instead (`#/settings/agents?focus=agents.add`, Settings >
     /// Agents' Add panel), with no section or setting.
@@ -60,29 +65,26 @@ final class SettingsWindowService: InternalPageProvider {
         Task { [devices = services.devices] in await devices.refresh() }
         // task-owner: one read of this Mac's join status per opening (its consent switches)
         Task { [join = services.joinConsent] in await join.refresh() }
-        var anchor: SettingsAnchor?
-        if let setting {
-            guard let found = SettingsAnchor(key: setting) else {
-                throw ActionFailure.invalidTarget(RefusalStrings.noSuchSettingsEntry(setting))
-            }
-            anchor = found
-        }
+        let modelRoute = setting.flatMap { DeepLink.modelSettingsRoute(focus: $0) }
+        let place = setting.flatMap(SettingsPageAnchor.init(key:))
+        let anchor = modelRoute == nil && place == nil ? setting.flatMap(SettingsAnchor.init(key:)) : nil
+        if let setting, modelRoute == nil, place == nil, anchor == nil { throw ActionFailure.invalidTarget(RefusalStrings.noSuchSettingsEntry(setting)) }
         let target = anchor?.section ?? section
-        if target == .keyboard {
+        if modelRoute == nil, target == .keyboard {
             let invocation = ActionInvocation(origin: focus ? .user : .cli)
             guard services.registry.perform("keybindings.open", invocation: invocation) else {
                 throw ActionFailure(message: RefusalStrings.noWindowOpen)
             }
             return
         }
-        let route = pageRoute ?? Self.route(section: target, setting: setting)
+        let route = place?.route ?? pageRoute ?? modelRoute ?? SettingsDeepLink.route(section: target, setting: setting)
+        let asPage = services.settings.map { SettingsPresentationSetting().opensAsPage(in: $0.snapshot.root) } ?? false
         // The window's one Settings tab comes back when another workspace of the window holds it
         // (nxdog77: Cmd-, in a second workspace opened a second Settings tab).
-        if focus, let window = services.windows.active { revealSettingsTab(of: window) }
-        // A user run in a window whose workspace has no pane to hold a tab (an empty workspace,
-        // or Home standing for the home workspace) shows Settings as the window's top page
-        // (nxdog70: Cmd-, on Home with an empty workspace showed nothing).
-        if focus, let window = services.windows.active, !Self.holdsTab(window, services) {
+        if focus, !asPage, let window = services.windows.active { revealSettingsTab(of: window) }
+        // A look's `window.settingsPresentation` "page", or a user run in a window with no pane to hold a tab (an empty
+        // workspace, or Home; nxdog70: Cmd-, there showed nothing), shows Settings as the window's top page.
+        if focus, let window = services.windows.active, asPage || !Self.holdsTab(window, services) {
             waiting = nil
             showTopPage(in: window, route: route)
             return
@@ -95,7 +97,7 @@ final class SettingsWindowService: InternalPageProvider {
         waiting = nil
         pendingRoute = route
         let view = services.pages.show(.settings, in: window, focus: focus)
-        if let route, let page = view?.content as? PageWebView, page.route != route { page.open(route: route) }
+        if let route, let page = view?.content as? PageWebView { page.reopen(route: route) }
     }
 
     /// A window installed its workspace content or mounted a pane: a show that waited for a window
@@ -119,7 +121,7 @@ final class SettingsWindowService: InternalPageProvider {
                 || content.workspace.screens.contains { $0.panes.contains { $0.tabs.contains { $0.page == page.rawValue } } }
         }
         if let shown = window.content, holds(shown) { return }
-        let homeHidden = SidebarBridge.hidesHome(services.sidebarLayout.document)
+        let homeHidden = services.sidebarLayout.document.hidesHome
         let mounted = window.mountedContents.filter(holds).map(\.workspace)
         let members = services.windows.registry.members(of: window.state.id).compactMap { services.machines.workspace(id: $0)?.0 }
             .filter { $0.screens.contains { $0.panes.contains { $0.tabs.contains { $0.page == page.rawValue } } } }
@@ -139,28 +141,7 @@ final class SettingsWindowService: InternalPageProvider {
         let pageRoute = TopPageRoute.page(.settings)
         if window.topPages.views[pageRoute] == nil { pendingRoute = route }
         TopPages.show(pageRoute, services: services, in: window.state)
-        if let route, let page = (window.topPages.views[pageRoute] as? InternalPageView)?.content as? PageWebView,
-           page.route != route { page.open(route: route) }
-    }
-
-    /// The page fragment for `section` and `setting`: a schema setting focuses its row; any other
-    /// anchor opens its section.
-    /// The art picker, for `workspace` too when given (its This Workspace choice).
-    static func backgroundRoute(workspace: String?) -> String? {
-        guard let route = route(section: .appearance, setting: "appearance.background") else { return nil }
-        guard let workspace, let id = workspace.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else { return route }
-        return "\(route)&workspace=\(id)"
-    }
-
-    /// The Development section (and its keys) exists only in DEV builds: elsewhere a request for
-    /// it opens Settings on the default page (the page hides the category the same way).
-    static func route(section: SettingsSection?, setting: String?, devBuild: Bool = DevTools.isDebugBuild) -> String? {
-        if let setting, let descriptor = SettingsSchema.descriptor(for: CmuxConfigFile.keyPath(from: setting)) {
-            guard descriptor.section != .development || devBuild else { return nil }
-            return "#/settings/\(descriptor.section.rawValue)?focus=\(descriptor.id)"
-        }
-        guard let section, section != .development || devBuild else { return nil }
-        return "#/settings/\(section.rawValue)"
+        if let route, let page = (window.topPages.views[pageRoute] as? InternalPageView)?.content as? PageWebView { page.reopen(route: route) }
     }
 
     // MARK: InternalPageProvider
@@ -175,16 +156,16 @@ final class SettingsWindowService: InternalPageProvider {
         let route = pendingRoute
         pendingRoute = nil
         if let webPage, webPage.superview == nil {
-            if let route, webPage.route != route { webPage.open(route: route) }
+            if let route { webPage.reopen(route: route) }
             return webPage
         }
         guard let page = PageFactory(services: services).settingsPage(route: route) else { return NSView() }
-        if webPage == nil { webPage = page }
+        if webPage == nil { webPage = page } else { transientPages.updateValue(page, forKey: key)?.close() }
         return page
     }
 
     func tabClosed(_ key: String) {
-        // A live preview left by a closed page (mid-drag) must not stay applied.
+        transientPages.removeValue(forKey: key)?.close()
         services.settings?.endPreview()
     }
 
@@ -200,14 +181,14 @@ final class SettingsWindowService: InternalPageProvider {
     }
 
     var machines: [SettingsListRow] {
-        let machines = services.machines
+        let machines = services.machines, personal = machines.local.store.personal, recorded = personal.sessionIcons.reduce(into: [String: String]()) { if let m = MachineRegistry.machineID(transport: $1.transport), $0[m] == nil { $0[m] = $1.id } } // one parse a rebuild, not one a row
+        func icon(_ id: String) -> String? { (machines.anyDaemon(machine: id)?.store.registryID ?? recorded[id]).flatMap { personal.sessionIcon($0)?.icon } }
         let ssh = machines.ssh.map { session in
             SettingsListRow.machine(id: session.machineID, title: session.host.label, subtitle: session.host.destination.description,
-                                    icon: machines.icon(machine: session.machineID), symbol: "server.rack",
-                                    isActive: Self.isConnected(session.daemon.store.connectionState))
+                                    icon: icon(session.machineID), symbol: "server.rack", isActive: Self.isConnected(session.daemon.store.connectionState))
         }
         let cloud = machines.cloud.map { session in
-            SettingsListRow.machine(id: session.machineID, title: session.machine.title, icon: machines.icon(machine: session.machineID),
+            SettingsListRow.machine(id: session.machineID, title: session.machine.title, icon: icon(session.machineID),
                                     symbol: "cloud", isActive: Self.isConnected(session.daemon.store.connectionState))
         }
         return ssh + cloud

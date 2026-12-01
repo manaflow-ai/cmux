@@ -1,4 +1,6 @@
-//! `RecordHead::read`: the head of a line the daemon wrote, and None for any other (`store.rs`).
+#![cfg(acpmux_tests_rest)]
+//! `RecordHead::read`: the head of a line the daemon wrote, and None for any other
+//! (`store/log_line.rs`).
 
 use super::*;
 

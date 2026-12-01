@@ -26,6 +26,18 @@ pub fn file_secret(path: &str) -> Result<String, String> {
     Ok(text.to_owned())
 }
 
+/// The secret in `path` with every whitespace character taken out, line breaks too: a token a
+/// terminal wrapped over lines (`claude setup-token`), under the same owner-only checks as
+/// [`file_secret`]. Only for a kind whose value holds no whitespace of its own.
+pub fn file_secret_unwrapped(path: &str) -> Result<String, String> {
+    let text = read_owner_only(path)?;
+    let value: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+    if value.is_empty() {
+        return Err(format!("{path}: holds no secret"));
+    }
+    Ok(value)
+}
+
 /// The file's text after the owner-only checks (Unix: one O_NOFOLLOW open,
 /// every check on that descriptor).
 #[cfg(unix)]
@@ -92,21 +104,27 @@ pub fn resolve_env_refs(
     lookup_env: &dyn Fn(&str) -> Option<String>,
     lookup_keychain: &dyn Fn(&str, Option<&str>) -> Result<String, String>,
 ) -> Result<(), String> {
+    // An endpoint harness (its marker in the env) reads cmux's own items only by exact account.
+    let endpoint = crate::byo_endpoint::Kind::of_env(env).is_some();
+    let gated = |service: &str, account: Option<&str>| {
+        crate::byo_endpoint::endpoint_keychain_lookup(None, service, account, lookup_keychain)
+    };
+    let lookup_keychain: &dyn Fn(&str, Option<&str>) -> Result<String, String> =
+        if endpoint { &gated } else { lookup_keychain };
     for (key, value) in env.iter_mut() {
         if !is_reference(value) {
             continue;
         }
         let mut out = String::new();
         let mut rest = value.as_str();
-        while let Some(start) = rest.find("${") {
-            out.push_str(&rest[..start]);
-            let after = &rest[start + 2..];
-            let Some(end) = after.find('}') else {
-                out.push_str(&rest[start..]);
+        while let Some((head, after)) = rest.split_once("${") {
+            out.push_str(head);
+            let Some((inner, tail)) = after.split_once('}') else {
+                out.push_str("${");
+                out.push_str(after);
                 rest = "";
                 break;
             };
-            let inner = &after[..end];
             if let Some(var) = inner.strip_prefix("env:") {
                 let v = lookup_env(var).ok_or_else(|| {
                     format!("env {key}: ${{env:{var}}} is not set in the login environment")
@@ -125,14 +143,30 @@ pub fn resolve_env_refs(
                 out.push_str(&v);
             } else {
                 // `${cwd}`, `${model}`… are expanded elsewhere.
-                out.push_str(&rest[start..start + 2 + end + 1]);
+                out.push_str("${");
+                out.push_str(inner);
+                out.push('}');
             }
-            rest = &after[end + 1..];
+            rest = tail;
         }
         out.push_str(rest);
         *value = out;
     }
     Ok(())
+}
+
+/// The names `${env:NAME}` references in `env`'s values read from the login environment.
+pub fn env_ref_names(env: &BTreeMap<String, String>) -> Vec<String> {
+    let mut names = Vec::new();
+    for value in env.values() {
+        let mut rest = value.as_str();
+        while let Some((_, after)) = rest.split_once("${env:") {
+            let Some((name, tail)) = after.split_once('}') else { break };
+            names.push(name.to_owned());
+            rest = tail;
+        }
+    }
+    names
 }
 
 /// Whether any env value holds a reference that must be resolved.
@@ -150,6 +184,16 @@ pub fn has_keychain_refs(env: &BTreeMap<String, String>) -> bool {
 /// The value goes only to the caller; nothing is logged.
 pub fn keychain_lookup(service: &str, account: Option<&str>) -> Result<String, String> {
     use wait_timeout::ChildExt;
+    // A model key acpmux wrote trusts acpmux, not `security`: read it through the framework. One
+    // `security` wrote before (no acpmux kind) is read below, as before.
+    #[cfg(target_os = "macos")]
+    if let (crate::claude_token::store::SERVICE, Some(account)) = (service, account) {
+        use crate::claude_token::store::macos::{Read, read};
+        match read(account)? {
+            Read::Value(value) => return Ok(value.as_str().to_owned()),
+            Read::Legacy => {}
+        }
+    }
     let mut cmd = if std::env::consts::OS == "macos" {
         let mut c = std::process::Command::new("/usr/bin/security");
         c.args(["find-generic-password", "-s", service]);
@@ -177,6 +221,9 @@ pub fn keychain_lookup(service: &str, account: Option<&str>) -> Result<String, S
     let mut child = cmd.spawn().map_err(|e| format!("cannot run the secret store: {e}"))?;
     match child.wait_timeout(std::time::Duration::from_secs(30)) {
         Ok(Some(status)) if status.success() => {}
+        Ok(Some(_)) if service == crate::claude_token::store::SERVICE => {
+            return Err("not found (add the key again in Settings > Models)".into());
+        }
         Ok(Some(_)) => {
             return Err("not found (add it with `cmux harness secret set`)".into());
         }
@@ -217,7 +264,7 @@ pub fn parse_security_password(stderr: &str) -> Option<String> {
         }
         let bytes: Option<Vec<u8>> = (0..hex.len())
             .step_by(2)
-            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).ok())
+            .map(|i| hex.get(i..i + 2).and_then(|pair| u8::from_str_radix(pair, 16).ok()))
             .collect();
         return String::from_utf8(bytes?).ok();
     }

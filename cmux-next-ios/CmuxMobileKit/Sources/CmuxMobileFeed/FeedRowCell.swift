@@ -1,12 +1,15 @@
 #if os(iOS)
 import CmuxAgentQuestion
+import CmuxSpinner
 import OSLog
+import Synchronization
 import CmuxMobileAgentChat
 import CmuxMobileDesign
 import CmuxMobileMarkdown
 import CmuxMobileModel
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 /// What a Feed row asks of its list (`FeedListController`): every action
 /// goes through the row's event id, so a recycled cell never acts on the
@@ -26,26 +29,31 @@ protocol FeedRowCellDelegate: AnyObject {
     func rowQuestion(_ id: String, _ input: AgentQuestionCardState.Input)
     func rowCodeExpand(_ id: String)
     func rowCopyCommand(_ id: String)
+    /// The row's menu, from its ••• button only: a hold on the row works on its content instead.
     func rowMenu(_ id: String) -> UIMenu
-    func rowSwipeActions(_ id: String) -> [FeedSwipeAction]
-    func rowSwipeBegan(_ id: String)
-    func rowSwipeOpenChanged(_ id: String, open: Bool)
     func rowWebHeight(_ id: String, _ height: CGFloat)
     var rowsSettled: Bool { get }
 }
 
 /// One Feed row, drawn with UIKit views only: no SwiftUI view tree, no
 /// hosting. `apply(_:)` places the reused subviews at a `FeedRowLayout`'s
-/// frames; nothing is measured here (verify/feed-perf-20261022.md).
-final class FeedRowCell: UICollectionViewCell, UIGestureRecognizerDelegate, UITextViewDelegate, UITextFieldDelegate,
+/// frames; nothing is measured here (verify/feed-perf-20261022.md). Its
+/// swipe actions are the table's own (`UIContextualAction`, from
+/// `FeedListController`): UIKit slides the cell, draws the actions, arms the
+/// full swipe and plays its haptic.
+final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegate,
     UIContextMenuInteractionDelegate {
     static let reuseID = "FeedRowCell"
+    #if DEBUG
+    /// Feed row cells alive: the table's own, its reuse queue's, and any an accessibility walk built and keeps.
+    nonisolated static let alive = Atomic<Int>(0)
+    #endif
 
     weak var delegate: FeedRowCellDelegate?
     private(set) var layout: FeedRowLayout?
     private var id: String { layout?.key.item.id ?? "" }
 
-    /// Everything that slides with a swipe.
+    /// The row above its divider.
     private let row = UIView()
     private let divider = UIView()
     private let avatar = UIView()
@@ -61,7 +69,10 @@ final class FeedRowCell: UICollectionViewCell, UIGestureRecognizerDelegate, UITe
     // one when it needs more mid-scroll) costs its avatar, header, body and footer, not every part.
     private lazy var quote: FeedQuoteView = {
         let view = FeedQuoteView()
-        view.onTap = { [weak self] in self.map { $0.delegate?.rowToggleQuote($0.id) } }
+        view.onTap = { [weak self] in
+            guard let self, !self.selection.isSelecting else { return }
+            self.delegate?.rowToggleQuote(self.id)
+        }
         row.addSubview(view)
         made.insert("quote")
         FeedRowCell.drawAsync(view)
@@ -82,8 +93,8 @@ final class FeedRowCell: UICollectionViewCell, UIGestureRecognizerDelegate, UITe
         made.insert("sending")
         return label
     }()
-    private lazy var sendingSpinner: UIActivityIndicatorView = {
-        let view = UIActivityIndicatorView(style: .medium)
+    private lazy var sendingSpinner: CmuxSpinnerView = {
+        let view = CmuxSpinnerView(side: 20)
         row.addSubview(view)
         return view
     }()
@@ -103,14 +114,6 @@ final class FeedRowCell: UICollectionViewCell, UIGestureRecognizerDelegate, UITe
         made.insert("web")
         return view
     }()
-    private lazy var webPlaceholder: UILabel = {
-        let label = UILabel()
-        label.numberOfLines = 0
-        body.addSubview(label)
-        made.insert("webPlaceholder")
-        FeedRowCell.drawAsync(label)
-        return label
-    }()
     private lazy var fade: FeedFadeView = {
         let view = FeedFadeView()
         view.isUserInteractionEnabled = false
@@ -122,8 +125,8 @@ final class FeedRowCell: UICollectionViewCell, UIGestureRecognizerDelegate, UITe
     private let answerLabel = UILabel()
     /// Rarely shown parts, made the first time a row needs them: a new cell (the list makes a few
     /// as it first scrolls) costs only what most rows show.
-    private lazy var spinner: UIActivityIndicatorView = {
-        let view = UIActivityIndicatorView(style: .medium)
+    private lazy var spinner: CmuxSpinnerView = {
+        let view = CmuxSpinnerView(side: 20)
         row.addSubview(view)
         return view
     }()
@@ -169,26 +172,41 @@ final class FeedRowCell: UICollectionViewCell, UIGestureRecognizerDelegate, UITe
     private let composerPlaceholder = UILabel()
     private let send = UIButton(type: .custom)
     private var footerButtons: [UIButton] = []
-    /// Swipe actions: the strip under the row and its buttons.
-    private let strip = UIView()
-    private var stripButtons: [FeedSwipeButton] = []
-    private var actions: [FeedSwipeAction] = []
-    private var offset: CGFloat = 0
-    private var dragStart: CGFloat?
-    private var armed = false {
-        didSet { if armed, !oldValue { UIImpactFeedbackGenerator(style: .medium).impactOccurred() } }
-    }
-    private let pan = UIPanGestureRecognizer()
-    private let closeTap = UITapGestureRecognizer()
+    /// A hold on the row's text selects it in place (as chat text does), never a lifted row and
+    /// menu: the row's menu is its ••• button (Aziz, 2026-11-23: "get rid of that behavior and leave
+    /// the ellipsis for that, then the user can interact with the actual content of the feed item").
+    private lazy var selection: InPlaceTextSelection = {
+        let selection = InPlaceTextSelection(host: row) { [weak self] in self?.selectableLabels ?? [] }
+        // A hold on a link opens the link's menu instead (`contextMenuInteraction`), and the body's
+        // overflow folded under Show more is clipped, so its text is not shown to select.
+        selection.shouldBegin = { [weak self] point in
+            guard let self else { return false }
+            return self.link(atRow: point) == nil && !self.inFoldedOverflow(point)
+        }
+        // The Feed does not scroll under the finger while it drags the selection out (as the chat).
+        selection.onChange = { [weak self] selecting in
+            guard selecting, let list = self?.enclosingTable() else { return }
+            list.panGestureRecognizer.isEnabled = false
+            list.panGestureRecognizer.isEnabled = true
+        }
+        return selection
+    }()
 
-    override init(frame: CGRect) {
+    /// A permission card's command block shows (tests: a reused cell shows only its own row's parts).
+    var showsCommandBlock: Bool { made.contains("command") && !command.isHidden && command.superview != nil }
+
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         #if DEBUG
         let t0 = CACurrentMediaTime()
         defer { FeedCellTiming.log("init", t0) }
         #endif
-        super.init(frame: frame)
+        super.init(style: style, reuseIdentifier: reuseIdentifier)
+        #if DEBUG
+        Self.alive.add(1, ordering: .relaxed)
+        #endif
+        selectionStyle = .none
+        backgroundColor = .cmuxMobileBackground
         contentView.clipsToBounds = true
-        contentView.addSubview(strip)
         contentView.addSubview(row)
         row.backgroundColor = .cmuxMobileBackground
         contentView.addSubview(divider)
@@ -196,6 +214,7 @@ final class FeedRowCell: UICollectionViewCell, UIGestureRecognizerDelegate, UITe
 
         avatar.backgroundColor = .cmuxMobileSurfaceRaised
         avatar.layer.cornerRadius = 20
+        avatar.layer.cornerCurve = .continuous
         avatar.isAccessibilityElement = false
         avatarGlyph.contentMode = .center
         avatarGlyph.tintColor = .label
@@ -234,6 +253,7 @@ final class FeedRowCell: UICollectionViewCell, UIGestureRecognizerDelegate, UITe
         row.addSubview(body)
         showMore.contentHorizontalAlignment = .leading
         showMore.addAction(UIAction { [weak self] _ in self.map { $0.delegate?.rowToggleExpanded($0.id) } }, for: .touchUpInside)
+        showMore.accessibilityIdentifier = "feed.row.showMore"
         row.addSubview(showMore)
 
         answerLabel.numberOfLines = 0
@@ -263,15 +283,9 @@ final class FeedRowCell: UICollectionViewCell, UIGestureRecognizerDelegate, UITe
 
         let header = UITapGestureRecognizer(target: self, action: #selector(headerTapped(_:)))
         row.addGestureRecognizer(header)
+        // Holds: text selects in place (`selection`); a link shows Open Link and Copy Link.
+        _ = selection
         row.addInteraction(UIContextMenuInteraction(delegate: self))
-
-        pan.name = RowSwipeActions.panName
-        pan.delegate = self
-        pan.addTarget(self, action: #selector(panned(_:)))
-        contentView.addGestureRecognizer(pan)
-        closeTap.addTarget(self, action: #selector(closeTapped))
-        closeTap.isEnabled = false
-        row.addGestureRecognizer(closeTap)
 
         // Made with the cell: the permission buttons, a reply and an answer, so no row allocates views mid-scroll.
         // Text is drawn on a background thread at commit (the labels' layers draw asynchronously):
@@ -279,12 +293,18 @@ final class FeedRowCell: UICollectionViewCell, UIGestureRecognizerDelegate, UITe
         FeedRowCell.drawAsync(contentView)
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (cell: FeedRowCell, _: UITraitCollection) in
             cell.unread.layer.borderColor = UIColor.cmuxMobileBackground.resolvedColor(with: cell.traitCollection).cgColor
-            if cell.made.contains("quote") { cell.quote.updateColors() }
+            if let current = cell.current { cell.applyAvatar(current.harness, host: current.opensTerminal && AgentAvatarMark.terminalShapeEnabled ? .terminal : .chat) }
         }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    #if DEBUG
+    deinit {
+        Self.alive.subtract(1, ordering: .relaxed)
+    }
+    #endif
 
     private func makeComposer() -> UIView {
         let composer = UIView()
@@ -311,16 +331,15 @@ final class FeedRowCell: UICollectionViewCell, UIGestureRecognizerDelegate, UITe
 
     override func prepareForReuse() {
         super.prepareForReuse()
-        if offset != 0 { setOffset(0, animated: false) }
-        armed = false
-        if made.contains("web") { web.release() }
+        // A row reused while it springs in (FeedCollection.springIn) drops the spring and comes back whole.
+        layer.removeAllAnimations()
+        alpha = 1
+        transform = .identity
+        selection.end()
+        // A parked cell holds no web view (the list grants one again when the row shows on screen).
+        setWebDemand(.none, mayTake: false)
         resignQuestionOther()
         if composerText.value?.isFirstResponder == true { composerText.value?.resignFirstResponder() }
-    }
-
-    override func preferredLayoutAttributesFitting(_ attributes: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
-        // Heights come from the layout model; the cell never sizes itself.
-        attributes
     }
 
     // MARK: Applying a layout
@@ -331,18 +350,21 @@ final class FeedRowCell: UICollectionViewCell, UIGestureRecognizerDelegate, UITe
     var shownRead: Bool? { current?.isRead }
     private(set) var timeDrawnAt: CFTimeInterval = 0
 
-    func apply(_ layout: FeedRowLayout, item shown: FeedItem?, settled: Bool) {
+    /// Binds the row to `layout`. A web body shows its native fallback until the list says the row needs a
+    /// web view (`setWebDemand`): this never takes one, so a cell made off screen (an accessibility walk, a
+    /// sizing pass, a prefetch, the warm-up) never starts a WebContent process.
+    func apply(_ layout: FeedRowLayout, item shown: FeedItem?) {
         #if DEBUG
         let t0 = CACurrentMediaTime()
         defer { FeedCellTiming.log("apply \(layout.key.item.id)", t0) }
         #endif
-        let same = self.layout?.key.item.id == layout.key.item.id
+        // Another event, or the same one laid out again (its text or frames may have moved).
+        if self.layout?.key != layout.key { selection.end() }
         self.layout = layout
         let item = shown ?? layout.key.item
         current = item
         let width = CGFloat(layout.key.width)
-        if !same { setOffset(0, animated: false) }
-        row.frame = CGRect(x: offset, y: 0, width: width, height: layout.dividerY)
+        row.frame = CGRect(x: 0, y: 0, width: width, height: layout.dividerY)
         // From the text column, as every list's separators (the avatar hangs in the gutter).
         divider.frame = CGRect(x: layout.column.minX, y: layout.dividerY, width: width - layout.column.minX,
                                height: layout.height - layout.dividerY)
@@ -350,8 +372,7 @@ final class FeedRowCell: UICollectionViewCell, UIGestureRecognizerDelegate, UITe
 
         avatar.frame = layout.avatar
         avatarGlyph.frame = avatar.bounds
-        avatarGlyph.image = UIImage(systemName: Self.avatarSymbol(item.harness),
-                                    withConfiguration: UIImage.SymbolConfiguration(pointSize: 40 * 0.42, weight: .medium))
+        applyAvatar(item.harness, host: item.opensTerminal && AgentAvatarMark.terminalShapeEnabled ? .terminal : .chat)
         unread.isHidden = item.isRead
         unread.accessibilityElementsHidden = item.isRead
         unread.frame = CGRect(x: layout.avatar.maxX - 9 + 2, y: layout.avatar.minY - 2, width: 9, height: 9)
@@ -373,17 +394,16 @@ final class FeedRowCell: UICollectionViewCell, UIGestureRecognizerDelegate, UITe
             chip.isHidden = true
         }
 
-        applyBody(layout.body, settled: settled)
+        applyBody(layout.body)
         applyAnswer(layout)
         applyErrorAndReplies(layout)
         applyComposer(layout)
         applyFooter(layout)
-        actions = delegate?.rowSwipeActions(item.id) ?? []
     }
 
-    override var accessibilityCustomActions: [UIAccessibilityCustomAction]? {
-        get { actions.map { action in UIAccessibilityCustomAction(name: action.title) { _ in action.action(); return true } } }
-        set {}
+    /// The row is its stack's newest event (`FeedStacks`): its fold line follows with no divider between them.
+    var leadsStack = false {
+        didSet { if leadsStack != oldValue { divider.isHidden = leadsStack } }
     }
 
     /// The minute changed: only the time label moves.
@@ -392,18 +412,22 @@ final class FeedRowCell: UICollectionViewCell, UIGestureRecognizerDelegate, UITe
         applyHeader(layout)
     }
 
-    /// The read flag changed (no layout change): the dot and the swipe actions.
+    /// The read flag changed (no layout change): the dot. The swipe actions are asked for at each swipe.
     func redraw(_ item: FeedItem) {
         current = item
         unread.isHidden = item.isRead
         unread.accessibilityElementsHidden = item.isRead
-        actions = delegate?.rowSwipeActions(item.id) ?? []
     }
 
-    /// The Feed stopped scrolling: web bodies render now.
-    func scrollSettled() {
-        guard let layout else { return }
-        applyBody(layout.body, settled: true)
+    /// How much the row's web body needs a web view, and whether it may take one now; only the list sets them
+    /// (`syncWebBodies`), from where the row is and whether the Feed is settled.
+    func setWebDemand(_ demand: WebMarkdownRenderer.Demand, mayTake: Bool) {
+        // A row with no web body has no host to tell.
+        guard made.contains("web") else { return }
+        // Order matters: a host that may not take one is told so before it is told it needs one.
+        if !mayTake { web.mayTake = false }
+        web.demand = demand
+        if mayTake { web.mayTake = true }
     }
 
     private func applyHeader(_ layout: FeedRowLayout) {
@@ -446,13 +470,15 @@ final class FeedRowCell: UICollectionViewCell, UIGestureRecognizerDelegate, UITe
         time.frame = CGRect(x: source.frame.maxX + 4, y: frame.minY, width: timeWidth, height: line)
     }
 
-    private func applyBody(_ part: FeedRowLayout.Body, settled: Bool) {
+    private func applyBody(_ part: FeedRowLayout.Body) {
         body.frame = part.frame
         let full = CGRect(x: 0, y: 0, width: part.frame.width, height: part.fullHeight)
         inlineText.isHidden = true
         if made.contains("markdown") { markdown.isHidden = true }
-        if made.contains("web") { web.isHidden = true }
-        if made.contains("webPlaceholder") { webPlaceholder.isHidden = true }
+        if case .web = part.content {} else if made.contains("web") {
+            web.clear()
+            web.isHidden = true
+        }
         switch part.content {
         case .inline(let text):
             inlineText.isHidden = false
@@ -463,16 +489,11 @@ final class FeedRowCell: UICollectionViewCell, UIGestureRecognizerDelegate, UITe
             markdown.frame = full
             markdown.apply(native)
         case .web(let source, let height, let placeholder):
-            if settled || (made.contains("web") && web.isShowing) {
-                web.frame = full
-                web.isHidden = false
-                web.show(source, contentHeight: height)
-            } else {
-                // While the Feed moves, the body's text stands in at the web view's height.
-                webPlaceholder.isHidden = false
-                webPlaceholder.attributedText = placeholder
-                webPlaceholder.frame = full
-            }
+            // The body's text stands in at the web body's height until a web view the list lets the row
+            // hold has drawn it.
+            web.frame = full
+            web.isHidden = false
+            web.show(source, contentHeight: height, fallback: placeholder)
         }
         let fades = part.overflowing && part.frame.height < part.fullHeight
         if fades || made.contains("fade") {
@@ -554,7 +575,6 @@ final class FeedRowCell: UICollectionViewCell, UIGestureRecognizerDelegate, UITe
             }
             for (index, button) in buttons.enumerated() {
                 capsule(index).apply(button)
-                capsule(index).accessibilityHint = button.title.string.contains("Allow") ? "Approve with Face ID" : nil
             }
             used = buttons.count
         case .question(let card, let openTerminal):
@@ -697,7 +717,8 @@ final class FeedRowCell: UICollectionViewCell, UIGestureRecognizerDelegate, UITe
     // MARK: Taps
 
     @objc private func openTapped(_ tap: UITapGestureRecognizer) {
-        guard offset == 0 else { return }
+        // A tap while text is selected only clears the selection (`InPlaceTextSelection`).
+        guard !selection.isSelecting else { return }
         // A link in the body: a web link opens in Safari; a file link opens the event, whose chat previews it.
         var url: URL?
         // Only inside the shown body (its hidden overflow under Show more holds links too).
@@ -714,7 +735,7 @@ final class FeedRowCell: UICollectionViewCell, UIGestureRecognizerDelegate, UITe
     }
 
     @objc private func headerTapped(_ tap: UITapGestureRecognizer) {
-        guard offset == 0, let layout else { return }
+        guard let layout, !selection.isSelecting else { return }
         // Only the header line opens the tab (the answer card, its padding and gaps never navigate).
         let point = tap.location(in: row)
         if layout.header.insetBy(dx: 0, dy: -4).contains(point) { delegate?.rowOpen(id) }
@@ -739,136 +760,72 @@ final class FeedRowCell: UICollectionViewCell, UIGestureRecognizerDelegate, UITe
     }
 
     func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
-        guard offset == 0, let delegate else { return nil }
-        let id = id
-        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in delegate.rowMenu(id) }
-    }
-
-    // MARK: Swipe actions (Mail conventions, the rounded style of #24202)
-
-    private var width: CGFloat { bounds.width }
-    private var style: RowSwipeActionStyle { .standard }
-    private var revealWidth: CGFloat { style.revealWidth(count: actions.count) }
-    private var fullThreshold: CGFloat { max(width * 0.6, 160, revealWidth + 40) }
-    var isOpen: Bool { offset != 0 }
-
-    override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
-        guard recognizer === pan else { return super.gestureRecognizerShouldBegin(recognizer) }
-        let velocity = pan.velocity(in: self)
-        guard abs(velocity.x) > abs(velocity.y) * 1.3 else { return false }
-        // No leading edge: a rightward pan opens the team drawer unless it closes open actions.
-        return velocity.x < 0 || isOpen
-    }
-
-    @objc private func panned(_ pan: UIPanGestureRecognizer) {
-        let translation = pan.translation(in: self).x
-        switch pan.state {
-        case .began, .changed:
-            if dragStart == nil {
-                dragStart = offset
-                delegate?.rowSwipeBegan(id)
-            }
-            var next = min((dragStart ?? 0) + translation, 0)
-            if actions.isEmpty { next = 0 }
-            let limit = width * 0.9
-            if abs(next) > limit { next = -(limit + (abs(next) - limit) * 0.25) }
-            armed = abs(next) > fullThreshold
-            setOffset(next, animated: false)
-        case .ended, .cancelled, .failed:
-            dragStart = nil
-            let velocity = pan.velocity(in: self).x
-            if armed, let first = actions.first {
-                perform(first)
-                return
-            }
-            let projected = abs(min(offset + velocity * 0.12, 0))
-            let open = projected > revealWidth / 2 && (velocity <= 0 || abs(offset) > revealWidth / 2)
-            setOffset(open ? -revealWidth : 0, animated: true)
-        default:
-            break
+        // Only a link has a hold menu; anywhere else the hold selects text, and the row's own
+        // menu is its ••• button.
+        guard !selection.isSelecting, let url = link(atRow: location) else { return nil }
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in
+            UIMenu(title: Self.linkTitle(url), children: Self.linkMenu(url) { [weak self] in self?.openLink($0) })
         }
     }
 
-    @objc private func closeTapped() { close() }
+    // MARK: Hold on content
 
-    func close() {
-        guard isOpen else { return }
-        setOffset(0, animated: true)
+    /// Every shown label whose text a hold selects: the quoted message, the body (inline or markdown, its code cards
+    /// and tables), the reply and answer bubbles, the answer, the command, the error and a failed
+    /// reply's reason. Not the header (a tap opens the tab) or the footer's buttons.
+    private var selectableLabels: [UILabel] {
+        var labels: [UILabel] = []
+        if made.contains("quote"), !quote.isHidden { labels.append(quote.textLabel) }
+        labels.append(inlineText)
+        if made.contains("markdown"), !markdown.isHidden { labels += markdown.selectableLabels }
+        labels += [answerLabel, answeredCaption, errorLabel, failureLabel]
+        if made.contains("command"), !command.isHidden { labels.append(command.codeLabel) }
+        labels += bubbles.filter { !$0.isHidden }.map(\.textLabel)
+        return labels.filter { !$0.isHidden && $0.superview?.isHidden == false }
     }
 
-    /// Opens the actions (the demo driver).
-    func reveal() {
-        delegate?.rowSwipeBegan(id)
-        setOffset(-revealWidth, animated: true)
+    /// The link under `point` (in `row`), in the body's shown text.
+    private func link(atRow point: CGPoint) -> URL? {
+        guard !body.isHidden, body.bounds.contains(row.convert(point, to: body)) else { return nil }
+        if !inlineText.isHidden { if let url = NativeMarkdownView.link(in: inlineText, at: row.convert(point, to: inlineText)) { return url } }
+        if made.contains("markdown"), !markdown.isHidden { return markdown.link(at: row.convert(point, to: markdown)) }
+        return nil
     }
 
-    /// A full swipe: the row slides out, the action runs, the row comes back (or leaves).
-    func perform(_ action: FeedSwipeAction) {
-        armed = true
-        setOffset(-width, animated: true)
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(220))
-            if action.removesRow { action.action() }
-            self?.armed = false
-            self?.setOffset(0, animated: true)
-            guard !action.removesRow else { return }
-            try? await Task.sleep(for: .milliseconds(260))
-            action.action()
-        }
+    /// `point` (in `row`) is on body text clipped below the shown body (a folded row's overflow).
+    private func inFoldedOverflow(_ point: CGPoint) -> Bool {
+        guard !body.isHidden, let label = selection.label(at: point), label.isDescendant(of: body) else { return false }
+        return !body.bounds.contains(row.convert(point, to: body))
     }
 
-    func perform(actionID: String) {
-        if let action = actions.first(where: { $0.id == actionID }) { perform(action) }
+    private func enclosingTable() -> UITableView? {
+        var view = superview
+        while let current = view, !(current is UITableView) { view = current.superview }
+        return view as? UITableView
     }
 
-    private func setOffset(_ value: CGFloat, animated: Bool) {
-        let wasOpen = isOpen
-        offset = value
-        closeTap.isEnabled = value != 0
-        layoutStrip()
-        let move = { self.row.frame.origin.x = value; self.layoutStrip() }
-        if animated, !UIAccessibility.isReduceMotionEnabled {
-            UIView.animate(withDuration: 0.35, delay: 0, usingSpringWithDamping: 0.85, initialSpringVelocity: 0,
-                           options: [.allowUserInteraction, .beginFromCurrentState], animations: move)
-        } else {
-            move()
-        }
-        if wasOpen != isOpen { delegate?.rowSwipeOpenChanged(id, open: isOpen) }
+    /// Opens a link as a tap on it does: a cmux link in the app, a web link in Safari.
+    private func openLink(_ url: URL) {
+        if CmuxLinkOpener.shared.open(url) { return }
+        UIApplication.shared.open(url)
     }
 
-    /// The trailing strip (RowSwipeActionStyle): capsules that grow together as the row slides;
-    /// an armed full swipe gives the outermost one all the room.
-    private func layoutStrip() {
-        let revealed = abs(offset)
-        let height = layout?.dividerY ?? bounds.height
-        strip.isHidden = revealed < 0.5
-        // A closed row (every row that scrolls in) has nothing to lay out here.
-        guard !strip.isHidden || !stripButtons.allSatisfy(\.isHidden) else { return }
-        strip.frame = CGRect(x: width - revealed, y: 0, width: revealed, height: height)
-        while stripButtons.count < actions.count {
-            let button = FeedSwipeButton()
-            button.addAction(UIAction { [weak self, weak button] _ in
-                guard let self, let id = button?.actionID, let action = self.actions.first(where: { $0.id == id }) else { return }
-                self.perform(action)
-            }, for: .touchUpInside)
-            stripButtons.append(button)
-            strip.addSubview(button)
-        }
-        let each = style.buttonWidth(revealed: revealed, count: actions.count)
-        var x = revealed - style.trailingInset
-        for (index, button) in stripButtons.enumerated() {
-            guard index < actions.count else { button.isHidden = true; continue }
-            let action = actions[index]
-            let outermost = index == 0
-            let buttonWidth = armed ? (outermost ? style.fullSwipeWidth(revealed: revealed) : 0) : each
-            x -= buttonWidth
-            button.isHidden = false
-            button.alpha = armed && !outermost ? 0 : 1
-            button.apply(action, width: buttonWidth, rowHeight: height, style: style)
-            button.frame = CGRect(x: x, y: 0, width: buttonWidth, height: height)
-            button.accessibilityIdentifier = "feed.swipe.\(action.id)"
-            x -= armed ? 0 : style.spacing
-        }
+    /// A link's hold rows: Open Link, then Copy Link (as the chat's).
+    static func linkMenu(_ url: URL, open: @escaping (URL) -> Void) -> [UIMenuElement] {
+        [
+            UIAction(title: "Open Link", image: UIImage(systemName: "arrow.up.right.square")) { _ in open(url) },
+            UIAction(title: "Copy Link", image: UIImage(systemName: "link")) { _ in
+                UIPasteboard.general.items = [[UTType.url.identifier: url, UTType.plainText.identifier: url.absoluteString]]
+            },
+        ]
+    }
+
+    /// The menu's title: the link's address without its scheme (a file link: its name).
+    static func linkTitle(_ url: URL) -> String {
+        if url.isFileURL { return url.lastPathComponent }
+        let text = url.absoluteString
+        guard let scheme = url.scheme, text.hasPrefix(scheme + "://") else { return text }
+        return String(text.dropFirst(scheme.count + 3))
     }
 
     // MARK: Helpers
@@ -897,15 +854,16 @@ final class FeedRowCell: UICollectionViewCell, UIGestureRecognizerDelegate, UITe
         return text
     }
 
-    static func avatarSymbol(_ harness: String) -> String {
-        switch harness {
-        case "claude": "asterisk"
-        case "codex": "chevron.left.forwardslash.chevron.right"
-        case "cursor": "cursorarrow.rays"
-        case "gemini": "sparkles"
-        case "terminal": "terminal"
-        default: "sparkle"
-        }
+    /// The sender's avatar (`AgentAvatarMark`): the agent's own mark on a circle tinted with its
+    /// color, or a symbol on the raised gray circle. The images are drawn once per harness and
+    /// shared, so a row only reads the cache.
+    /// A terminal agent's event (`FeedItem.opensTerminal`) sits in a rounded square, a chat's in a circle.
+    private func applyAvatar(_ harness: String, host: AgentAvatarHost) {
+        let scale = traitCollection.displayScale
+        let rendered = AgentAvatarMark.rendered(harness: harness, side: 40, scale: scale)
+        avatar.layer.cornerRadius = AgentAvatarMark.cornerRadius(side: 40, host: host)
+        avatar.backgroundColor = rendered.fill
+        avatarGlyph.image = rendered.glyph(dark: traitCollection.userInterfaceStyle == .dark)
     }
 
     private static let fullDate: DateFormatter = {
@@ -936,9 +894,13 @@ final class FeedLazyBox<Value: AnyObject> {
 
 /// The iMessage-style quote (QuoteBubble): a caption, the bubble with its tail, a thread line for an agent's ask.
 final class FeedQuoteView: UIView {
+    /// Bubble paths computed, not taken from the cache (tests).
+    static var bubblesMade = 0
     private let caption = UILabel()
     private let bubble = CAShapeLayer()
     private let text = UILabel()
+    /// The quoted message's text (the person's prompt, or the agent's question), for in-place selection.
+    var textLabel: UILabel { text }
     private let thread = CAShapeLayer()
     private var outgoing = true
     var onTap: (() -> Void)?
@@ -956,6 +918,11 @@ final class FeedQuoteView: UIView {
         addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
         isAccessibilityElement = true
         accessibilityTraits = .button
+        // The bubble's fill is a CGColor resolved from this view's own traits, so this view follows
+        // its own appearance changes. The cell's handler ran before this view's traits caught up:
+        // backgrounding flips the app to light and back to dark for the switcher's snapshots, and
+        // the return to dark resolved the light fill, leaving white bubbles until the row was rebuilt.
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: FeedQuoteView, _: UITraitCollection) in view.updateColors() }
     }
 
     @available(*, unavailable)
@@ -967,10 +934,16 @@ final class FeedQuoteView: UIView {
         frame = part.frame
         let shift = CGPoint(x: -part.frame.minX, y: -part.frame.minY)
         caption.attributedText = part.caption
-        // A little wider than measured: an attachment's rounding must never truncate "You".
+        // A little wider than measured, the room on the side away from the bubble's edge: an
+        // attachment's rounding must never truncate "You". The text keeps to the measured edge it
+        // lines up with (the bubble text's trailing edge for your message, its leading edge for an
+        // agent's), so it is aligned to that edge, not drawn from the widened frame's other side.
         caption.lineBreakMode = .byClipping
-        caption.frame = part.captionFrame.offsetBy(dx: shift.x, dy: shift.y).insetBy(dx: -3, dy: 0)
-            .offsetBy(dx: part.outgoing ? -3 : 3, dy: 0)
+        caption.textAlignment = part.outgoing ? .right : .left
+        let measured = part.captionFrame.offsetBy(dx: shift.x, dy: shift.y)
+        caption.frame = part.outgoing
+            ? CGRect(x: measured.minX - 6, y: measured.minY, width: measured.width + 6, height: measured.height)
+            : CGRect(x: measured.minX, y: measured.minY, width: measured.width + 6, height: measured.height)
         text.attributedText = part.text
         text.numberOfLines = part.maxLines
         text.frame = part.textFrame.offsetBy(dx: shift.x, dy: shift.y)
@@ -997,7 +970,29 @@ final class FeedQuoteView: UIView {
 
     /// A 16 pt rounded rect and the tail (BubbleTail) in one path, the tail at the bottom-leading
     /// corner (bottom-trailing for your own message, mirrored).
+    /// A quote's bubble for its size: the union with the tail is a boolean path operation (~1 ms
+    /// on a quoted row's every apply, profile 8a637e86), and a Feed shows a few sizes again and again.
     static func bubblePath(_ rect: CGRect, outgoing: Bool) -> CGPath {
+        let key = BubbleKey(width: Int((rect.width * 4).rounded()), height: Int((rect.height * 4).rounded()), outgoing: outgoing)
+        if rect.origin == .zero, let path = bubbles[key] { return path }
+        let path = makeBubblePath(rect, outgoing: outgoing)
+        guard rect.origin == .zero else { return path }
+        if bubbles.count >= 256 { bubbles.removeAll(keepingCapacity: true) }
+        bubbles[key] = path
+        return path
+    }
+
+    struct BubbleKey: Hashable {
+        var width: Int
+        var height: Int
+        var outgoing: Bool
+    }
+
+    /// Bubbles made, by size (`bubblePath`), and how many were made (tests).
+    private static var bubbles: [BubbleKey: CGPath] = [:]
+
+    static func makeBubblePath(_ rect: CGRect, outgoing: Bool) -> CGPath {
+        bubblesMade += 1
         let body = UIBezierPath(roundedRect: rect, cornerRadius: 16).cgPath
         let box = CGRect(x: -6, y: rect.height - 18 + 1, width: 22, height: 18)
         let w = box.width, h = box.height
@@ -1076,6 +1071,8 @@ final class FeedFadeView: UIView {
 /// CmuxMobileCapsuleButtonStyle in UIKit: a 40 pt capsule inside a 44 pt target.
 final class FeedCapsuleButton: UIControl {
     private let fill = UIView()
+    /// The pressed wash over `fill` (design/pressed-state.md: a press changes the fill only).
+    private let pressWash = UIView()
     private let label = UILabel()
     var actionID: String?
     /// The button opens the event's terminal (not an answer: an agent's option id could be anything).
@@ -1085,6 +1082,10 @@ final class FeedCapsuleButton: UIControl {
         super.init(frame: frame)
         fill.isUserInteractionEnabled = false
         addSubview(fill)
+        pressWash.isUserInteractionEnabled = false
+        pressWash.backgroundColor = .cmuxMobileFillPressed
+        pressWash.isHidden = true
+        fill.addSubview(pressWash)
         label.textAlignment = .center
         label.numberOfLines = 1
         label.adjustsFontSizeToFitWidth = true
@@ -1105,6 +1106,8 @@ final class FeedCapsuleButton: UIControl {
         isEnabled = button.enabled
         fill.frame = bounds.insetBy(dx: 0, dy: 2)
         fill.layer.cornerRadius = fill.bounds.height / 2
+        pressWash.frame = fill.bounds
+        pressWash.layer.cornerRadius = fill.layer.cornerRadius
         let kind: FeedRowLayout.CapsuleButton.Kind = button.kind
         fill.backgroundColor = !button.enabled ? .cmuxMobileFill : (kind == .primary ? .cmuxMobileAccent : .cmuxMobileFillSelected)
         label.attributedText = button.title
@@ -1113,13 +1116,15 @@ final class FeedCapsuleButton: UIControl {
     }
 
     override var isHighlighted: Bool {
-        didSet { fill.alpha = isHighlighted ? 0.85 : 1; transform = isHighlighted ? CGAffineTransform(scaleX: 0.98, y: 0.98) : .identity }
+        didSet { pressWash.isHidden = !isHighlighted }
     }
 }
 
 /// A trailing bubble (a reply, an answered question's choice).
 final class FeedBubbleLabel: UIView {
     private let label = UILabel()
+    /// The bubble's text, for in-place selection.
+    var textLabel: UILabel { label }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -1148,6 +1153,8 @@ final class FeedCommandCardView: UIView, UIScrollViewDelegate {
     private let copy = UIButton(type: .custom)
     private let scroll = UIScrollView()
     private let code = UILabel()
+    /// The command's label (in its scroll area), for in-place selection.
+    var codeLabel: UILabel { code }
     private let fade = FeedCodeFadeView()
     private let showAll = UIButton(type: .custom)
     var onShowAll: (() -> Void)?
@@ -1306,7 +1313,7 @@ final class FeedQuestionCardView: UIView, UITextFieldDelegate {
             let before = row.chosen
             self.onInput?(.click(row: row.row))
             // The selection haptic as a row's choice changes (QuestionCard's `.sensoryFeedback(.selection)`).
-            if before != row.chosen || !before { UISelectionFeedbackGenerator().selectionChanged() }
+            if before != row.chosen || !before { CmuxMobileTheme.standard.haptics.selectionChanged() }
         }, for: .touchUpInside)
         row.isHidden = true
         rows.append(row)
@@ -1366,7 +1373,7 @@ final class FeedQuestionCardView: UIView, UITextFieldDelegate {
             button.addAction(UIAction { [weak self, weak button] _ in
                 guard let self, let id = button?.actionID else { return }
                 if id == "answer" {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    CmuxMobileTheme.standard.haptics.impact(.light, intensity: 1)
                     self.onInput?(.submit)
                 } else {
                     self.onInput?(.nextItem)
@@ -1425,54 +1432,6 @@ final class FeedOptionRow: UIControl {
     }
 }
 
-/// One swipe action button (RowSwipeActionButton): a tinted capsule with a white symbol and its title under it.
-final class FeedSwipeButton: UIControl {
-    private let capsule = UIView()
-    private let symbol = UIImageView()
-    private let title = UILabel()
-    private(set) var actionID: String?
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        capsule.isUserInteractionEnabled = false
-        addSubview(capsule)
-        symbol.tintColor = .white
-        symbol.contentMode = .center
-        capsule.addSubview(symbol)
-        title.textAlignment = .center
-        title.font = UIFont.preferredFont(forTextStyle: .caption1)
-        title.textColor = .secondaryLabel
-        addSubview(title)
-        isAccessibilityElement = true
-        accessibilityTraits = .button
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    func apply(_ action: FeedSwipeAction, width: CGFloat, rowHeight: CGFloat, style: RowSwipeActionStyle) {
-        actionID = action.id
-        accessibilityLabel = action.title
-        let showsTitle = rowHeight >= 80
-        let height = min(style.buttonHeight, width, showsTitle ? .infinity : max(0, rowHeight - 16))
-        let titleHeight: CGFloat = showsTitle ? ceil(title.font.lineHeight) : 0
-        let block = height + (showsTitle ? style.titleGap + titleHeight : 0)
-        let top = (rowHeight - block) / 2
-        capsule.frame = CGRect(x: 0, y: top, width: width, height: height)
-        capsule.layer.cornerRadius = height / 2
-        capsule.backgroundColor = UIColor(action.tint)
-        capsule.alpha = width < 1 ? 0 : 1
-        symbol.image = UIImage(systemName: action.systemImage, withConfiguration: UIImage.SymbolConfiguration(textStyle: .title3)
-            .applying(UIImage.SymbolConfiguration(weight: .medium)))
-        symbol.frame = capsule.bounds
-        title.isHidden = !showsTitle
-        title.text = action.title
-        let shown = width / style.buttonWidth
-        title.alpha = shown > 0.8 ? 1 : 0
-        let titleWidth = max(ceil(title.intrinsicContentSize.width), width)
-        title.frame = CGRect(x: (width - titleWidth) / 2, y: top + height + style.titleGap, width: titleWidth, height: titleHeight)
-    }
-}
 #if DEBUG
 
 /// DEBUG: how long a Feed cell's init and apply take (the rig's long frames).

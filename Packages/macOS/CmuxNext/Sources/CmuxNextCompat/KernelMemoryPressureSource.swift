@@ -9,7 +9,11 @@ import Dispatch
 /// or started and cancelled (libdispatch traps when an inactive source is released).
 public final class KernelMemoryPressureSource: MemoryPressureSource {
     private struct State {
+        #if canImport(Darwin)
         var source: (any DispatchSourceMemoryPressure)?
+        #else
+        var source: (any DispatchSourceProtocol)? // Linux: no memory pressure source, never set
+        #endif
         var isCancelled = false
     }
 
@@ -17,9 +21,18 @@ public final class KernelMemoryPressureSource: MemoryPressureSource {
     // nonisolated deinit on any thread; the critical sections set a flag and make, activate or
     // cancel the source, none of which waits or runs the event handler inline.
     private let state = Mutex(State())
+    private let read: @Sendable () -> MemoryPressureLevel
 
     /// Makes an idle source; the dispatch source is made and activated in ``start(delivering:)``.
-    public init() {}
+    ///
+    /// - Parameter read: Reads the level now (``currentLevel()``); the kernel's sysctl by default, a test
+    ///   passes its own.
+    public init(read: @escaping @Sendable () -> MemoryPressureLevel = { KernelMemoryPressureLevel().read() }) {
+        self.read = read
+    }
+
+    /// The kernel's level now (`kern.memorystatus_vm_pressure_level`).
+    public func currentLevel() -> MemoryPressureLevel? { read() }
 
     /// Makes the dispatch source, sets its event handler and activates it. Does nothing after
     /// ``cancel()`` or a second time.
@@ -28,6 +41,7 @@ public final class KernelMemoryPressureSource: MemoryPressureSource {
     public func start(delivering deliver: @escaping @MainActor @Sendable (MemoryPressureLevel) -> Void) {
         state.withLock { state in
             guard !state.isCancelled, state.source == nil else { return }
+            #if canImport(Darwin)
             let source = DispatchSource.makeMemoryPressureSource(eventMask: [.normal, .warning, .critical], queue: .main)
             source.setEventHandler { [weak source] in
                 guard let event = source?.data else { return }
@@ -37,6 +51,7 @@ public final class KernelMemoryPressureSource: MemoryPressureSource {
             }
             source.activate()
             state.source = source
+            #endif
         }
     }
 

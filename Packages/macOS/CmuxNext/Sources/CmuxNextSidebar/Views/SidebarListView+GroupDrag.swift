@@ -35,10 +35,12 @@ extension SidebarListViewComponents {
     }
 
     /// The model changed under a held group drag (a batch, an adopt, a close): the base is laid out again and the
-    /// card keeps its cut; the slot is the new base's under the card.
-    func rebaseGroupDrag(_ drag: Drag) {
+    /// card keeps its cut; the slot is the new base's under the card. `shift`: how far the group's own place moved in
+    /// the new base (an empty section's zone opened or closed above it, `SidebarEmptyZones`), so its origin stays its own.
+    func rebaseGroupDrag(_ drag: Drag, shift: CGFloat = 0) {
         guard let plan = drag.group?.plan else { return }
-        let group = groupDrag(drag, groupTop: plan.groupTop, card: plan.card, lead: plan.lead, trail: plan.trail, carried: plan.carried)
+        drag.restFrame.origin.y += shift
+        let group = groupDrag(drag, groupTop: plan.groupTop + shift, card: plan.card, lead: plan.lead, trail: plan.trail, carried: plan.carried)
         drag.group = group
         setGroupSlot(drag, group.plan.slot(cardCentre: groupCardCentre(drag, group)))
     }
@@ -108,6 +110,10 @@ extension SidebarListViewComponents {
         }
         guard let geometry else { return head.section == section ? SidebarGroupDrag.Drop(position: position) : nil }
         guard let key, let hit = geometry.beside(key, after: after), let target = hit.target else { return nil }
-        return SidebarGroupDrag.Drop(position: position, doc: target)
+        // The document reducer may snap a whole-group drop to another section. Keep the list
+        // reorder beside that accepted target so the two projections cannot land apart.
+        var accepted = position
+        accepted.section = model.sections.first { model.docDrag?.section($0.id) == target.section }?.id ?? position.section
+        return SidebarGroupDrag.Drop(position: accepted, doc: target)
     }
 }

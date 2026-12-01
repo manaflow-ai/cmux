@@ -4,6 +4,9 @@
 set -euo pipefail
 build_sha="${SOURCE_COMMIT:-$TIP_SHA}"
 [[ "$build_sha" =~ ^[0-9a-f]{40}$ ]] || { echo "error: no build commit" >&2; exit 1; }
+# One machine-readable log line naming the commit this run builds and checks (its head_sha can be another: a resume
+# builds its original run's commit). Readers of job logs (cmuxterm-hq base-red-watch) attribute the run's verdicts to it.
+echo "built_sha=$build_sha tip_sha=$TIP_SHA"
 {
   echo "build_sha=$build_sha"
   echo "build_short_sha=${build_sha:0:7}"
@@ -18,7 +21,12 @@ fi
 echo "already_published=$already_published" >> "$GITHUB_OUTPUT"
 {
   echo "### Nightly build commit"
-  echo "- build commit (app and cmux-tui daemon): \`$build_sha\`"
+  if [[ -n "${TREE_FROM:-}" ]]; then
+    read -r from from_behind from_hours <<<"$TREE_FROM"
+    echo "- build commit (app): \`$build_sha\`; its cmux-tui tree is not published, so the cmux-tui daemon is the tree of the older commit \`$from\` ($from_behind commits and $from_hours h behind it)"
+  else
+    echo "- build commit (app and cmux-tui daemon): \`$build_sha\`"
+  fi
   echo "- tip: \`$TIP_SHA\` (${BEHIND:-0} commits and ${BEHIND_HOURS:-0} h behind)"
   echo "- already published: $already_published"
 } >> "$GITHUB_STEP_SUMMARY"
