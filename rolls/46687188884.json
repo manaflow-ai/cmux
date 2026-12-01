@@ -1,0 +1,150 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46687188884",
+  "recorded_at": "2026-12-01T16:22:02Z",
+  "reason": "cmux-tui 09dbc302e474 changes the image's cmux-tui (pinned 9aef7d9c02a9)",
+  "dry_run": false,
+  "cmux_tui": "09dbc302e4749a3167d1b75da9cdee3e479d4452",
+  "fixes": [
+    {
+      "sha": "9859316c324408dc21f0dbec768d37601f0c672c",
+      "mergedAt": "2026-12-01T04:36:09-08:00",
+      "subject": "Cloud start waits 300 s for a machine still on its way, and says it is taking longer than usual (#71786)"
+    },
+    {
+      "sha": "e648052b078ebd63d1ddb945af597ca72336189b",
+      "mergedAt": "2026-12-01T04:35:57-08:00",
+      "subject": "acpmux: a daemon restart cuts no ephemeral run's turn, and a host update restarts the daemon once (#71579)"
+    },
+    {
+      "sha": "dbbb679213bfd6ae654384130fb8a1965362cd10",
+      "mergedAt": "2026-12-01T04:35:20-08:00",
+      "subject": "Guest updater waits for acpmux requests in flight before restarting it (#71826)"
+    },
+    {
+      "sha": "19189600772fbf4a10f48e7104480e9392f666ab",
+      "mergedAt": "2026-12-01T04:34:14-08:00",
+      "subject": "billing: Settings > Accounts > Billing usage & actions, live checkout, default-on Max spend limit (#71556)"
+    },
+    {
+      "sha": "d2d8bcc3ecb62f4738e1a043cd32323bc3062f9f",
+      "mergedAt": "2026-12-01T04:34:12-08:00",
+      "subject": "Menu bar: chat rows lead with the chat name and workspace (Rust, step A) (#71769)"
+    },
+    {
+      "sha": "9ecada2c7688b26d45d2c599164cac08f179b27d",
+      "mergedAt": "2026-12-01T04:32:37-08:00",
+      "subject": "cmux cloud move and bring-back wait for the move itself, not the app's 40 s (#71794)"
+    },
+    {
+      "sha": "a17aeb93eb64cb6360e0109005bcbb6529c9f304",
+      "mergedAt": "2026-12-01T04:32:09-08:00",
+      "subject": "First-time user: cmux's own site opens signed in, Create Team in the palette (#71856)"
+    },
+    {
+      "sha": "f0fd1fc785cbced69ae31626d35929b232e732ba",
+      "mergedAt": "2026-12-01T12:31:18Z",
+      "subject": "Cloud start stages: the record, the provider, the daemon and the link, apart (#71881)"
+    },
+    {
+      "sha": "e81069a7809b1a54bd9be9c04e4a09aac9296299",
+      "mergedAt": "2026-12-01T04:29:58-08:00",
+      "subject": "Cloud machine agent scope: one table drives the CLI, the MCP server and the card; each machine its own hostname; cmux machine preview (#71871)"
+    },
+    {
+      "sha": "77d84e6fe136a9517df946fdce1de9f9fb50ac44",
+      "mergedAt": "2026-12-01T04:29:40-08:00",
+      "subject": "fix(acpmux,agent-pane): detect Antigravity in-band warning errors, auto-resume, and hide echoed error chunks (#71902)"
+    },
+    {
+      "sha": "8e56cc3d4d46ef4faaa11b43da8c0fc5c2229fbf",
+      "mergedAt": "2026-12-01T04:26:54-08:00",
+      "subject": "cloud: keep small machine reads and listings in memory (#71452)"
+    },
+    {
+      "sha": "df8b5b0afdac93738888089afa9e259ae01663af",
+      "mergedAt": "2026-12-01T04:24:18-08:00",
+      "subject": "fix(picker): show uninstalled and unavailable harnesses in started chats and add OpenClaw to catalog (#71873)"
+    },
+    {
+      "sha": "3c7cf76ebd6e647cc86eb834a39987052cd7e6a8",
+      "mergedAt": "2026-12-01T04:22:50-08:00",
+      "subject": "fix(computer-use): draw agent cursor on target window's exact layer (#71875)"
+    },
+    {
+      "sha": "cae6eba0c73f5b49f630045a5a3143ee28cef237",
+      "mergedAt": "2026-12-01T04:18:18-08:00",
+      "subject": "cmux agent list: chats on the person's other machines, with where each agent runs (#71872)"
+    },
+    {
+      "sha": "8602f98e554719c4effcd4242a3918ca1d769bef",
+      "mergedAt": "2026-12-01T04:16:27-08:00",
+      "subject": "acpmux: a Cloud machine's team message is information, and hub rows say where each agent runs (#71822)"
+    },
+    {
+      "sha": "5e31662acf3458f22a850f196d8b5e50156a70c7",
+      "mergedAt": "2026-12-01T11:57:40Z",
+      "subject": "acpmux: peer chats keep their turn timing readable (#71558)"
+    },
+    {
+      "sha": "717b926b92e718467bb1dca17cfa2cba2a146700",
+      "mergedAt": "2026-12-01T03:49:52-08:00",
+      "subject": "cmux-tui: the start_chat_cli Cloud options tests import PlanRequest and CloudOptions (base red since #71548) (#71802)"
+    },
+    {
+      "sha": "f1af683bb2bcb631aa5e04bbb7be499bfa98fe59",
+      "mergedAt": "2026-12-01T03:48:17-08:00",
+      "subject": "fix(cloud): bound held stream opens and show Reconnecting in chat live line (#71842)"
+    },
+    {
+      "sha": "890a900c16efa7c15982bcf7f6f1ce242cde8128",
+      "mergedAt": "2026-12-01T03:39:35-08:00",
+      "subject": "Computer Use preview: manual resize, no move-resize or full-pane takeover, accurate cursor, permanent dismiss (#71855)"
+    },
+    {
+      "sha": "a60f92923db5ac8090b6985f1a1d2137357fa42f",
+      "mergedAt": "2026-12-01T11:26:17Z",
+      "subject": "egress: list the Antigravity installer hosts in hosts.txt, not by hand in privacy.md (#70578)"
+    },
+    {
+      "sha": "da484d40fc573296a342d4fff083c491edd49892",
+      "mergedAt": "2026-12-01T11:24:19Z",
+      "subject": "acpmux: carry session/cancel through the mesh hub; bound bg tool calls (#71657)"
+    },
+    {
+      "sha": "1c46e9f8749a317a9bfda949a46e1e960af70886",
+      "mergedAt": "2026-12-01T03:23:53-08:00",
+      "subject": "acpmux harness install: OpenCode and Pi install too (lifecycle p1) (#70628)"
+    },
+    {
+      "sha": "138660a9623a006b2537bf90d0719725ca1b84bc",
+      "mergedAt": "2026-12-01T03:08:09-08:00",
+      "subject": "acpmux: a chat cut ten times each way mid-move is never lost or left half moved (#71791)"
+    },
+    {
+      "sha": "8b7f87f2c81b310fc6ce0db6a06c6941f18433a8",
+      "mergedAt": "2026-12-01T11:03:47Z",
+      "subject": "Carrier chaos leg and simulation: review follow-ups (#71408)"
+    },
+    {
+      "sha": "a6dd5b5319bcf7fce9fe59cfbb319145318e5dc8",
+      "mergedAt": "2026-12-01T11:01:41Z",
+      "subject": "acpmux: pool key covers Antigravity's and pi's stores (GEMINI_HOME, PI_CODING_AGENT_DIR) (#70800)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-01T16:22:02Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
