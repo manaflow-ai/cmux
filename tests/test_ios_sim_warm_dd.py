@@ -24,10 +24,17 @@ def guard_function(script):
     return script[start:script.index("\n}\n", start) + 3]
 
 
+STALE_SIGN = re.compile(r"has been modified since the (?:module|precompiled) file '|Failed to query serialized "
+                        r"dependencies at '|fatal error: module file '[^']*' not found")
+"""The controller's stale_modules signature (cmuxterm-hq build-fleet/cmd/controller/fleet_alerts.go)."""
+
+
 def kit_test_loop(script):
-    """The kit's `xcodebuild test` and its stale-module retry, from `for kit_try` to its `done`."""
+    """The kit's `xcodebuild test`, its stale-module retry and the note after it: from `for kit_try` to the
+    `fi` that closes the note."""
     start = script.index("  for kit_try in 1 2; do\n")
-    return script[start:script.index("\n  done\n", start) + 8]
+    done = script.index("\n  done\n", start)
+    return script[start:script.index("\n  fi\n", done) + 6]
 
 
 class KeptDerivedDataTests(unittest.TestCase):
@@ -110,7 +117,7 @@ class KeptDerivedDataTests(unittest.TestCase):
             "set -euo pipefail\n"
             f'root="{root}"; work="{root}/work"; dd_root="{root}/dd"; summary="{root}/SUMMARY.md"\n'
             'test_udid=UDID; kit_env=(); kit_only=()\n'
-            'note() { printf "%s\\n" "$*" >>"$summary"; }\n'
+            'note() { printf "%s\\n" "$*" | tee -a "$summary"; }\n'
             + 'cd "$root"\n'
             + kit_test_loop(script_text())
             + 'echo "status $test_status"\n',
@@ -130,6 +137,7 @@ class KeptDerivedDataTests(unittest.TestCase):
         self.assertEqual(cleared, f"{root}/dd/dd-test\n")
         self.assertIn(f"- stale precompiled modules in {root}/dd/dd-test: cleared, tested again", summary)
         self.assertIn("TEST SUCCEEDED", log)
+        self.assertNotIn("kit tests did not run", summary)
 
     def test_kit_tests_other_failures_are_the_verdict(self):
         done, runs, cleared, summary, log, _ = self.run_kit_tests("error: cannot find 'Foo' in scope")
@@ -137,6 +145,7 @@ class KeptDerivedDataTests(unittest.TestCase):
         self.assertIn("status 65", done.stdout)
         self.assertEqual(len(runs), 1)
         self.assertEqual(cleared, "")
+        self.assertNotIn("kit tests did not run", summary)
         self.assertNotIn("cleared", summary)
         self.assertIn("cannot find 'Foo'", log)
 
@@ -150,6 +159,7 @@ class KeptDerivedDataTests(unittest.TestCase):
         self.assertEqual(cleared, f"{root}/dd/dd-test\n")
         self.assertEqual(summary.count("cleared, tested again"), 1)
         self.assertTrue((root / "work/kit.xcresult").is_dir(), "the last try's result bundle was deleted")
+        self.assert_says_no_test_ran(done, root)
 
     def test_kit_tests_a_refused_clear_keeps_the_first_try(self):
         # Review L2 of cmux#70526: under set -e a clear the helper refuses (exit 2) killed the step before its
@@ -162,6 +172,15 @@ class KeptDerivedDataTests(unittest.TestCase):
         self.assertIn("the clear was refused, so the first try is the verdict", summary)
         self.assertNotIn("cleared, tested again", summary)
         self.assertTrue((root / "work/kit.xcresult").is_dir(), "the first try's result bundle was deleted")
+        self.assert_says_no_test_ran(done, root)
+
+    def assert_says_no_test_ran(self, done, root):
+        # Review of cmuxterm-hq#44492: the stale line was only in test.log, so the controller read exit 65 as a red
+        # test result. It goes to the step log (note tees to stdout) in a form the stale_modules signature matches.
+        said = [line for line in done.stdout.splitlines() if line.startswith("- kit tests did not run")]
+        self.assertEqual(len(said), 1, done.stdout)
+        self.assertIn(f"stale precompiled modules in {root}/dd/dd-test", said[0])
+        self.assertRegex(said[0], STALE_SIGN)
 
     def test_kit_tests_tests_that_ran_are_the_verdict_whatever_they_printed(self):
         # Review L3 of cmux#70526: the stale-module text in a run whose tests ran and failed (a test's own
@@ -173,6 +192,7 @@ class KeptDerivedDataTests(unittest.TestCase):
         self.assertIn("status 65", done.stdout)
         self.assertEqual(len(runs), 1)
         self.assertEqual(cleared, "")
+        self.assertNotIn("kit tests did not run", summary)
 
     def test_declares_the_warm_contract_and_marks_a_finished_build(self):
         script = script_text()

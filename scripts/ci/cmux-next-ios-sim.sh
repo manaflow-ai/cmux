@@ -1711,6 +1711,13 @@ if [[ ( "$mode" == test || "$mode" == all ) && $run_kit -eq 1 ]]; then
     note "- stale precompiled modules in $dd_root/dd-test: cleared, tested again"
     rm -rf "$work/kit.xcresult"
   done
+  # Still stopped by stale modules (stale again after the clear, or the clear refused): no test ran. The line goes to
+  # the step log, where the controller's stale_modules signature (hq fleet_alerts.go) reads it, so the step is a host
+  # fault, not a red test result that stops the ref's other simulator steps. In test.log alone nothing saw it.
+  if [[ $test_status -ne 0 ]] && grep -q "Testing cancelled because the build failed" "$work/test.log" \
+    && "$root/scripts/cmux-next/stale-pcm-retry-needed.sh" "$work/test.log"; then
+    note "- kit tests did not run (stale precompiled modules in $dd_root/dd-test): $(grep -m1 -E "has been modified since the (module|precompiled) file '|Failed to query serialized dependencies at '|fatal error: module file '[^']+' not found" "$work/test.log")"
+  fi
   xcrun simctl shutdown "$test_udid" >/dev/null 2>&1 || true
   xcrun simctl delete "$test_udid" >/dev/null 2>&1 || true
   test_udid=""
