@@ -85,8 +85,8 @@ struct ChromiumRemotePageLayerPinTests {
         let (pane, view, render, flipped, host) = Self.page(step)
         // One live resize step: the pane takes its new size, and its views follow by autoresizing.
         pane.setFrameSize(step.to)
-        #expect(Self.follows(view.frame.size, step.to))
-        #expect(Self.follows(render.bounds.size, step.to))
+        #expect(Self.follows(view.frame.size, step.to, in: pane))
+        #expect(Self.follows(render.bounds.size, step.to, in: pane))
         // The CALayerHost hangs from the flipped layer's top left. In the render view's unflipped layer that top is the
         // flipped layer's maxY, and the render view fills the pane: its top is the pane's top when the two match.
         let below = render.bounds.height - flipped.frame.maxY
@@ -108,10 +108,12 @@ struct ChromiumRemotePageLayerPinTests {
         #expect(flipped.frame.size == render.bounds.size)
     }
 
-    /// A view that follows the pane by autoresizing has the pane's size to AppKit's pixel alignment: half points
-    /// survive on a 2x display, and on a fleet worker 355.5 became 355 (2026-12-01, layer-pin green 00c768d1). The
-    /// pin itself is checked against the render view's own size, whatever the alignment.
-    static func follows(_ size: NSSize, _ pane: NSSize) -> Bool {
-        abs(size.width - pane.width) <= 1 && abs(size.height - pane.height) <= 1
+    /// A view that follows the pane by autoresizing has the pane's size to within one device pixel: autoresizing puts
+    /// frames on the backing's pixels, so half points survive on a 2x display and are checked exactly there, and on a
+    /// fleet worker's 1x display 355.5 became 355 (2026-12-01, layer-pin green 00c768d1). The pin itself is checked
+    /// against the render view's own size, whatever the alignment.
+    static func follows(_ size: NSSize, _ pane: NSSize, in view: NSView) -> Bool {
+        let pixel = 1 / max(1, view.convertToBacking(NSSize(width: 1, height: 1)).width)
+        return abs(size.width - pane.width) < pixel && abs(size.height - pane.height) < pixel
     }
 }
