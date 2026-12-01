@@ -547,6 +547,17 @@ impl Hub {
         self.summary_with_tools(session, true, Some(seq))
     }
 
+    /// [`Hub::session_change_summary`] as the kept row itself, for a reader that only reads it
+    /// (a watcher's `session_changed`, `server::deliver`): no copy of it.
+    pub(crate) fn session_change_row(&self, session: &Session, seq: u64) -> Arc<Value> {
+        self.live_row_shared(session, true, Some(seq))
+    }
+
+    /// [`Hub::session_list_summary`] as the kept row itself, as [`Hub::session_change_row`].
+    pub(crate) fn session_list_row(&self, session: &Session) -> Arc<Value> {
+        self.live_row_shared(session, false, None)
+    }
+
     /// Start restoring a chat's time breakdown off the request path, at most one at a time. Until
     /// it is done, Session Info and attach carry no breakdown; the next read after it does. It
     /// restores the saved copy (`time_breakdown::FILE`) and folds only the records past it; a
@@ -801,12 +812,23 @@ impl Hub {
         with_tools: bool,
         change_row: Option<u64>,
     ) -> RowInputs {
+        self.row_inputs_from(session, session.row_meta(), with_tools, change_row)
+    }
+
+    /// [`Hub::row_inputs`] from a given copy of the meta (`row_meta_tests` gathers from the whole
+    /// one too, to prove a row reads none of what [`Session::row_meta`] leaves out).
+    pub(crate) fn row_inputs_from(
+        &self,
+        session: &Session,
+        m: SessionMeta,
+        with_tools: bool,
+        change_row: Option<u64>,
+    ) -> RowInputs {
         use crate::protocol::session::{
             QueuedImage, QueuedPromptSummary, SessionSummary, TurnSummary,
         };
         #[cfg(test)]
         self.summaries_built.fetch_add(1, Ordering::SeqCst);
-        let m = session.meta();
         let waiting = self.waiting_on(session);
         let turn = session.turn();
         // The running turn's prompt is acpmux's notice, not anyone's words (`prompt_line::is_notice`).
@@ -1608,6 +1630,10 @@ mod forks_any_turn_tests {
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "views_status_tests.rs"]
 mod status_tests;
+
+#[cfg(test)]
+#[path = "views_row_meta_tests.rs"]
+mod row_meta_tests;
 
 /// `true` when this daemon runs in the user's login session (its agents read the
 /// login keychain), `false` when it does not, `"unknown"` when its security session
