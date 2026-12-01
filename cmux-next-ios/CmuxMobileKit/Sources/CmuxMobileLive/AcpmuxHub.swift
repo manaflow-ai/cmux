@@ -120,6 +120,14 @@ public final class AcpmuxHub {
     /// (`AcpmuxHub+ListFollow.swift`): a reconnect with the whole list held reads only the rows
     /// changed since it.
     @ObservationIgnored var listCursor = AcpmuxListCursor()
+    /// No screen showing this Mac's chat list is on screen (``listShown(_:)``).
+    @ObservationIgnored var listHidden = false
+    /// The current connection's watch is paused (`AcpmuxHub+ListPause.swift`).
+    @ObservationIgnored var listPaused = false
+    /// The pause or resume on its way: each waits for the one before it.
+    @ObservationIgnored var listWatchTask: Task<Void, Never>?
+    /// Whether an off-screen list pauses (``AcpmuxListPause``; tests set it).
+    @ObservationIgnored var listPauseEnabled: () -> Bool = { AcpmuxListPause.enabled() }
     /// Where each chat keeps its newest records on this phone (nil: none kept, as in tests and
     /// Cloud chats). Set by the live coordinator before any chat opens.
     @ObservationIgnored public var transcriptCache: AgentTranscriptCache?
@@ -243,6 +251,8 @@ public final class AcpmuxHub {
         purgedSinceWatch = []
         droppedSinceWatch = false
         listWhole = false
+        // The new connection's watch turns on with its first page; a hidden list pauses it again.
+        listPaused = false
         deltas = AcpmuxDeltas()
         if let old = connection { Task { await old.close() } }
         connection = nil
@@ -304,6 +314,7 @@ public final class AcpmuxHub {
                 return
             }
             await connection.admit()
+            if listHidden { queueListWatch() }
             let initialized = try await Self.reply(connection, initializeID, "initialize", timeout: requestTimeout)
             personInstance = initialized["_meta"]?["acpmux"]?["personInstance"]?.stringValue
             fullAccess = initialized["_meta"]?["acpmux"]?["fullAccess"] == .bool(true)
@@ -751,7 +762,8 @@ public final class AcpmuxHub {
             // reply's position, so the rows whose notices were dropped are read, and only those;
             // else its reply is not read, so one row is asked for, not the list.
             Task { [weak self] in
-                guard let self, let connection = self.connection else { return }
+                // A paused list reads what it missed when it comes back on screen.
+                guard let self, !self.listPaused, let connection = self.connection else { return }
                 if let followed = try? await self.followList(on: connection, timeout: .seconds(20)) {
                     self.onWatchEvent?(.sessionsChanged(followed))
                     return

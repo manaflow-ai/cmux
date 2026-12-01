@@ -155,6 +155,11 @@ extension AcpmuxHub {
     /// throws.
     func followList(on connection: AcpmuxConnection, timeout: Duration) async throws -> AcpmuxFollowed? {
         guard listWhole, capabilities.contains(AcpmuxListCursor.capability) else { return nil }
+        // A follow turns the watch on: a paused list (a pull to refresh from a pushed page) is
+        // paused again once it is done (`AcpmuxHub+ListPause.swift`).
+        let wasPaused = listPaused
+        listPaused = false
+        defer { if wasPaused { queueListWatch() } }
         var followed = AcpmuxFollowed()
         for _ in 0..<Self.followTries {
             guard let cursor = listCursor.position else { return nil }

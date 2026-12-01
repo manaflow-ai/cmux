@@ -1133,6 +1133,8 @@ struct ShellTabs: View {
             }
         }
         .tabBarMinimizeBehavior(.never)
+        // Inside the reader: whether a list stays beside an open page (chat list on screen).
+        .modifier(ListBesideDetailProbe(shell: shell))
         // One pane on a phone, a list beside its detail unfolded (Rust's `window_layout`).
         .modifier(ShellWindowLayoutReader())
         .tint(theme.colors.label.color)
@@ -1153,6 +1155,16 @@ private struct TabBarProbeHost: ViewModifier {
         #else
         content
         #endif
+    }
+}
+
+/// Tells the shell whether the window shows a list beside its detail (`ShellModel.chatListOnScreen`).
+private struct ListBesideDetailProbe: ViewModifier {
+    let shell: ShellModel
+    @Environment(\.shellWindowLayout) private var layout
+
+    func body(content: Content) -> some View {
+        content.onChange(of: layout.twoPane, initial: true) { _, twoPane in shell.listBesideDetail = twoPane }
     }
 }
 

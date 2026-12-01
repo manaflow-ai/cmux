@@ -24,6 +24,8 @@ import Testing
         private var gone: [(id: String, at: UInt64)] = []
         /// What every connection asked, in order, and the rows and bytes of each reply.
         private(set) var asked: [(method: String, rows: Int, bytes: Int)] = []
+        /// The last watch turned the list on (`enabled`, default true) or paused it.
+        private var watching = false
 
         init(chats: Int) {
             for n in 0..<chats { change("s\(n)", status: "idle") }
@@ -54,6 +56,7 @@ import Testing
         }
 
         var position: UInt64 { lock.withLock { head } }
+        var isWatching: Bool { lock.withLock { watching } }
         func forget() { lock.withLock { asked = [] } }
         var methods: [String] { lock.withLock { asked.map(\.method) } }
         var rowsRead: Int { lock.withLock { asked.map(\.rows).reduce(0, +) } }
@@ -67,7 +70,11 @@ import Testing
                     let capabilities = follows ? ["session-list-follow-v1"] : []
                     result = ["protocolVersion": 1, "_meta": ["acpmux": ["capabilities": capabilities]]]
                 case "_acpmux/watch":
-                    if follows, let after = (params["afterSeq"] as? NSNumber)?.uint64Value {
+                    watching = params["enabled"] as? Bool ?? true
+                    if !watching {
+                        // A pause: the position, no rows (`list_reply.rs` `watch`).
+                        result = ["listSeq": head, "listEpoch": epoch]
+                    } else if follows, let after = (params["afterSeq"] as? NSNumber)?.uint64Value {
                         if params["listEpoch"] as? String == epoch, after <= head {
                             let changed = rows.filter { $0.value.at > after }.map(\.value.json)
                             let went = gone.filter { $0.at > after }.map { ["sessionId": $0.id] }

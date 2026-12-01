@@ -79,6 +79,8 @@ public final class LiveCoordinator {
     @ObservationIgnored var showingMacs: Set<String>? = []
     /// When each Mac was last on screen (or focused).
     @ObservationIgnored var lastShown: [String: ContinuousClock.Instant] = [:]
+    /// A screen showing the chat list is on screen (``chatListShown(_:)``).
+    @ObservationIgnored var chatListOnScreen = true
     /// Terminal tabs of a Mac whose session closed (another team's list loaded, the
     /// policy closed it) while their pages stay on screen: the Mac's next session
     /// takes them back, so they reattach on its link and follow its state instead of
@@ -1169,6 +1171,15 @@ public final class LiveCoordinator {
         applyLinks()
     }
 
+    /// Whether a screen showing the chat list (Home's chats, the Workspaces list, the Feed, the
+    /// Cloud chats sheet) is on screen. Off screen, each Mac's list watch pauses when
+    /// `listWatchPause` is on (`AcpmuxHub+ListPause.swift`); an open chat still streams.
+    public func chatListShown(_ shown: Bool) {
+        guard shown != chatListOnScreen else { return }
+        chatListOnScreen = shown
+        for session in sessions.values { session.acpmux.listShown(shown) }
+    }
+
     /// The session for `mac`, made on first use with its own link.
     private func session(for mac: MacDevice) -> MacSession {
         if let session = sessions[mac.id] { return session }
@@ -1181,6 +1192,7 @@ public final class LiveCoordinator {
         session.acpmux.transcriptCache = transcriptCache
         let macID = mac.id
         session.acpmux.onStall = { [weak self] in await self?.recoverAcpmuxChannel(macID: macID) }
+        session.acpmux.listShown(chatListOnScreen)
         wire(session)
         sessions[mac.id] = session
         if let parked = parkedTerminals.removeValue(forKey: mac.id) {

@@ -58,6 +58,7 @@ final class ShellModel {
         didSet {
             holdRootTransition(.home, wasEmpty: oldValue.isEmpty, isEmpty: homePath.isEmpty)
             updateInteractiveOpen()
+            updateChatListShown()
         }
     }
     /// Typed: a workspace page must not nest a SwiftUI NavigationStack (the
@@ -81,6 +82,7 @@ final class ShellModel {
         didSet {
             holdRootTransition(.feed, wasEmpty: oldValue.isEmpty, isEmpty: feedPath.isEmpty)
             updateInteractiveOpen()
+            updateChatListShown()
         }
     }
     var settingsPath: [SettingsRoute] = [] {
@@ -151,7 +153,15 @@ final class ShellModel {
     /// Connected Devices for the terminal on screen (its title menu).
     var connectedDevices: ConnectedDevicesItem?
     var cloudChats: CloudChatsPresentation? {
-        didSet { if cloudChats == nil { cloudMacID = nil } }
+        didSet {
+            if cloudChats == nil { cloudMacID = nil }
+            updateChatListShown()
+        }
+    }
+    /// The window shows a list beside its detail (an unfolded foldable): the list stays on
+    /// screen with a chat or a workspace open beside it.
+    var listBesideDetail = false {
+        didSet { if listBesideDetail != oldValue { updateChatListShown() } }
     }
     var cloudMacID: String? { didSet { updateShownMacs() } }
 
@@ -604,6 +614,7 @@ final class ShellModel {
     /// Mac inside it, every Mac on the Workspaces list and the Feed, none on
     /// Home and Settings (their links close after `MacLinkPolicy.idleAfter`).
     func updateShownMacs() {
+        updateChatListShown()
         if cloudChats != nil {
             // The Cloud sheet may be opened while Workspaces or the Feed has
             // links to other Macs. Keep the full directory shown while the
@@ -625,6 +636,25 @@ final class ShellModel {
         case .home, .settings:
             live.showing(macIDs: [])
         }
+    }
+
+    /// Whether a chat list is on screen: Home's chats, the Workspaces list (its rows' asks and
+    /// chat titles) or the Feed at its root, or the Cloud chats sheet. A chat, a workspace
+    /// page or Settings over it is not. The live coordinator pauses the Macs' list watches
+    /// while none is (`listWatchPause`, off by default), and each follows from its cursor the
+    /// moment one is back.
+    var chatListOnScreen: Bool {
+        if cloudChats != nil { return true }
+        switch tab {
+        case .home: return homePath.isEmpty || listBesideDetail
+        case .workspaces: return workspacesPath.isEmpty || listBesideDetail
+        case .feed: return feedPath.isEmpty || listBesideDetail
+        case .settings: return false
+        }
+    }
+
+    private func updateChatListShown() {
+        live?.chatListShown(chatListOnScreen)
     }
 
     /// A Mac left the account: a workspace page of it (and anything pushed
