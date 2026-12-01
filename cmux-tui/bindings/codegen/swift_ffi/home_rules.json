@@ -320,6 +320,44 @@
     "chief_settings::names::Pick": {
       "swift": "HomeChiefCardRules.Pick",
       "access": "internal"
+    },
+    "inbox::actions::InfoFacts": {
+      "swift": "HomeGroupActionsRules.InfoFacts",
+      "access": "internal",
+      "fields": {
+        "participants": {
+          "type": "[Participant]"
+        }
+      }
+    },
+    "inbox::actions::Info": {
+      "swift": "HomeGroupActionsRules.Info",
+      "access": "internal"
+    },
+    "inbox::model::ContactSource": {
+      "swift": "HomeGroupActionsRules.ContactSource",
+      "access": "internal"
+    },
+    "inbox::model::Contact": {
+      "swift": "HomeGroupActionsRules.Contact",
+      "access": "internal"
+    },
+    "inbox::ActionsAddableReq": {
+      "swift": "HomeGroupActionsRules.AddableRequest",
+      "access": "internal"
+    },
+    "inbox::ActionsNamedReq": {
+      "swift": "HomeGroupActionsRules.NamedRequest",
+      "access": "internal",
+      "fields": {
+        "participants": {
+          "type": "[Participant]"
+        }
+      }
+    },
+    "inbox::ActionsNamesReq": {
+      "swift": "HomeGroupActionsRules.NamesRequest",
+      "access": "internal"
     }
   },
   "names": {
