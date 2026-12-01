@@ -32,6 +32,17 @@ process_gone = importlib.util.module_from_spec(_process_gone_spec)
 _process_gone_spec.loader.exec_module(process_gone)
 
 
+def _readable(fds, timeout=None):
+    """The FDS (fds or objects with fileno()) ready to read within TIMEOUT seconds (None: no limit), as
+    select.select's first list. Through poll(): select.select() refuses an fd at or above FD_SETSIZE (1024)."""
+    import select
+    poller = select.poll()
+    for f in fds:
+        poller.register(f, select.POLLIN)
+    got = {fd for fd, _ in poller.poll(None if timeout is None else min(max(0.0, timeout) * 1000, 2**31 - 1))}
+    return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
+
+
 def progress_after(output: str) -> "watchdog.InFlight":
     progress = watchdog.TestProgress(clock=lambda: 0.0)
     for line in textwrap.dedent(output).strip("\n").splitlines():
@@ -161,6 +172,17 @@ class TestProgressParserTests(unittest.TestCase):
             watchdog.hung_summary(state),
             "while running -[BonsplitTests.BonsplitTests testHangs]",
         )
+
+    def test_xcodebuild_simulator_case_lines_are_progress(self) -> None:
+        # xcodebuild's own line per Swift Testing test on a simulator (not -quiet), lower-case "case".
+        progress = watchdog.TestProgress(clock=lambda: 0.0)
+        progress.feed("Testing started")
+        self.assertFalse(progress.testing)
+        progress.feed("Test case 'LinkRecoveryTests/resume()' passed on 'iPhone 17 Pro - CmuxMobileKit-Package (4121)' (0.2 seconds)")
+        progress.feed("Test case 'PairingRetryTests/retries()' failed on 'iPhone 17 Pro' (1.5 seconds)")
+        self.assertTrue(progress.testing)
+        self.assertEqual(progress.events, 2)
+        self.assertEqual(progress.in_flight().xctest_cases, [])
 
     def test_nothing_in_flight_names_the_last_output(self) -> None:
         state = progress_after("""
@@ -550,7 +572,7 @@ class WatchdogProcessTests(unittest.TestCase):
         try:
             # Without a deadline, a watchdog that forwards nothing would block
             # this read until the job timeout.
-            readable, _, _ = select.select([process.stdout], [], [], 20)
+            readable = _readable([process.stdout], 20)
             self.assertTrue(readable, "watchdog forwarded no output within 20 s")
             first = process.stdout.readline()
             self.assertIn("waitsForever() started", first)

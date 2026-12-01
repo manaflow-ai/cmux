@@ -156,6 +156,56 @@ export function resetModelCatalogForTests(relaunch = false): void {
   reload = undefined;
 }
 
+/// The picker catalogs built last, shared by every `usePickerCatalog` on the page. A composer mounted
+/// anew (a chat switch mounts the target's) starts with an empty memo, and rebuilt the catalog the pane
+/// already built for the same inputs: ~1.3 ms of the switch's first render (settled-page bench,
+/// chat_switch, PickerChips > buildPickerCatalog). The catalog, user layer and acpmux list by object,
+/// the session and worked profiles by value; the join reads nothing else.
+const SHARED_PICKERS = 4;
+let sharedPickers: {
+  catalog: ModelCatalog;
+  user: unknown;
+  acpmux: AcpmuxSnapshot["catalog"];
+  sessionKey: string;
+  workedKey: string;
+  provisional: boolean | undefined;
+  picker: PickerCatalog;
+}[] = [];
+
+function sharedPickerCatalog(
+  catalog: ModelCatalog,
+  user: unknown,
+  acpmux: AcpmuxSnapshot["catalog"],
+  session: Parameters<typeof usePickerCatalog>[1],
+  sessionKey: string,
+  workedKey: string,
+  provisional: boolean | undefined,
+): PickerCatalog {
+  const found = sharedPickers.find(
+    (entry) =>
+      entry.catalog === catalog &&
+      entry.user === user &&
+      entry.acpmux === acpmux &&
+      entry.sessionKey === sessionKey &&
+      entry.workedKey === workedKey &&
+      entry.provisional === provisional,
+  );
+  if (found) return found.picker;
+  const picker = buildPickerCatalog({
+    catalog,
+    user,
+    acpmux,
+    session,
+    worked: workedKey ? workedKey.split("\n") : [],
+    provisional,
+  });
+  sharedPickers = [{ catalog, user, acpmux, sessionKey, workedKey, provisional, picker }, ...sharedPickers].slice(
+    0,
+    SHARED_PICKERS,
+  );
+  return picker;
+}
+
 /**
  * The picker's data (CONTRACT section 3). `refresh()` is for the picker's open: it re-asks the host
  * for the catalog and acpmux for its harness list (profiles can change while the pane is open; a
@@ -175,17 +225,15 @@ export function usePickerCatalog(
   const { catalog, user, provisional } = useModelCatalogState();
   const queryClient = useQueryClient();
   const workedKey = workedProfiles(sessions).join("\n");
+  // The session by its value: each summary update gives the same harness, model and options in new
+  // objects (18 of a streamed reply's 80 renders here at 6000 rows, composer-typing.bench.ts stream
+  // mode), and each rebuilt the whole picker catalog, 4-8 ms inside a tool call's 60-80 ms commit.
+  const sessionKey = session ? JSON.stringify([session.harness, session.model, session.configOptions]) : "";
+  // oxlint-disable-next-line react-hooks/exhaustive-deps -- the session's value is its key.
+  const sameSession = useMemo(() => session, [sessionKey]);
   const picker = useMemo(
-    () =>
-      buildPickerCatalog({
-        catalog,
-        user,
-        acpmux,
-        session,
-        worked: workedKey ? workedKey.split("\n") : [],
-        provisional,
-      }),
-    [catalog, user, acpmux, session, workedKey, provisional],
+    () => sharedPickerCatalog(catalog, user, acpmux, sameSession, sessionKey, workedKey, provisional),
+    [catalog, user, acpmux, sameSession, sessionKey, workedKey, provisional],
   );
   return {
     catalog: picker,

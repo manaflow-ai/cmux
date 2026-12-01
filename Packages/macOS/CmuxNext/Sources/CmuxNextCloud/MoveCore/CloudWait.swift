@@ -1,7 +1,7 @@
 import CmuxNextCompat
 public import CmuxNextDaemon
 import CryptoKit
-import Foundation
+public import Foundation
 import OSLog
 public import CmuxNextWakeups
 
@@ -273,7 +273,8 @@ extension CloudWait {
     /// Whether a start's failure is its link dropping under it, which a relink and one more try can help (``retriedOnce``'s
     /// `closed`): the connection closed (an EOF right after a resume), or the link socket was gone or refused while its
     /// carrier rebound it (`connect …/cmux-link-….sock failed: No such file or directory`, start matrix run 42125025387),
-    /// or a fresh connection's first request got no reply (Rust `wait::link_dropped` decides from the timed-out request).
+    /// or a fresh connection's first request got no reply (Rust `wait::link_dropped` decides from the timed-out request),
+    /// or the machine's acpmux refused it as restarting (`daemon.restarting`, Cloud chat proof run 46167191461).
     public nonisolated static func linkDropped(_ error: any Error) -> Bool {
         struct Reply: Decodable { var dropped: Bool }
         return CloudMoveCore().call("link_dropped", StartFailure(error), as: Reply.self)?.dropped ?? false
@@ -303,14 +304,54 @@ extension CloudWait {
         return await up()
     }
 
+    /// The pauses before each try again of a start its machine's acpmux refused as restarting (Rust
+    /// `wait::restart_pauses_ms`), growing; none for any other failure.
+    public nonisolated static func restartPauses(_ error: any Error) -> [Duration] {
+        struct Reply: Decodable { var pausesMs: [Int] }
+        return CloudMoveCore().call("restart_pauses", StartFailure(error), as: Reply.self)?.pausesMs.map { .milliseconds($0) } ?? []
+    }
+
+    /// ``retriedOnce(_:closed:relinkAfter:)`` that waits out the machine's acpmux restarting: a start refused
+    /// `daemon.restarting` is tried again after each of ``restartPauses(_:)``'s growing pauses on `clock`, not once at
+    /// once. The app keys a machine's acpmux by restarting it, and the start sent right after that restart answered went
+    /// to the old acpmux while it stopped (Cloud chat proof run 46245954782, prod, 2026-11-29: the start 6 ms after
+    /// "remote approvals on" and its one more try were both refused, and the new machine was deleted). Any other dropped
+    /// link keeps its one relink and one more try; another failure, a cancellation or the pauses spent throws.
+    public static func retriedThroughRestart<T>(_ start: () async throws -> T, closed: (any Error) -> Bool,
+                                                relinkAfter relink: (any Error) async -> Bool,
+                                                clock: any Clock<Duration> = ContinuousClock()) async throws -> T {
+        func once() async throws -> T {
+            try await retriedOnce(start, closed: { closed($0) && restartPauses($0).isEmpty }, relinkAfter: relink)
+        }
+        do {
+            return try await once()
+        } catch where !Task.isCancelled {
+            var last = error
+            let pauses = restartPauses(error)
+            guard let first = pauses.first, let longest = pauses.max() else { throw error }
+            var backoff = Backoff(initial: first, maximum: longest, multiplier: 2, jitter: 0)
+            for _ in pauses {
+                try await backoff.wait(owner: "cloud.start.restarting", clock: clock)
+                do {
+                    return try await once()
+                } catch where !Task.isCancelled && !restartPauses(error).isEmpty {
+                    last = error
+                }
+            }
+            throw last
+        }
+    }
+
     /// A start's failure as Rust's `wait::StartFailure` reads it.
-    private struct StartFailure: Encodable {
-        var kind: String, code: Int32?, what: String?
+    struct StartFailure: Encodable {
+        var kind: String, code: Int32?, what: String?, reason: String?
         init(_ error: any Error) {
+            reason = nil
             switch error {
             case DaemonError.connectionClosed: (kind, code, what) = ("connectionClosed", nil, nil)
             case DaemonError.connectFailed(_, let errno): (kind, code, what) = ("connectFailed", errno, nil)
             case DaemonError.timedOut(let request): (kind, code, what) = ("timedOut", nil, request)
+            case let refused as any DaemonRefusalReason: (kind, code, what, reason) = ("refused", nil, nil, refused.refusalReason)
             default: (kind, code, what) = ("other", nil, nil)
             }
         }
@@ -337,10 +378,32 @@ extension CloudWait {
     /// restart under start-session's wait for its first tree (an image whose updater flips right after boot): `cmux chat
     /// --on vm:new` answered "didn't connect" 13 s after the machine came up (prod, 2026-11-07). A failure with the link
     /// still up, a cancellation, a relink that fails or a second failure throws as it is.
-    public static func relinkedOnce<T>(epoch: () -> Int, held: () -> Bool, relink: () async -> Bool,
-                                       _ attempt: () async throws -> T) async throws -> T {
+    /// `dropped` also counts a failure that says the link dropped (``linkDropped(_:)``: an EOF, a socket its carrier
+    /// rebound, `daemon.restarting`) before the store heard of it, as ``CloudMachineWorkspace/chatRelinked(in:held:relink:_:)``
+    /// does for the composer's start. None by default.
+    public static func relinkedOnce<T>(epoch: () -> Int, held: () -> Bool, dropped: (any Error) -> Bool = { _ in false },
+                                       relink: () async -> Bool, _ attempt: () async throws -> T) async throws -> T {
         let before = epoch()
-        return try await retriedOnce(attempt, closed: { _ in epoch() != before || !held() }, relink: relink)
+        return try await retriedOnce(attempt, closed: { epoch() != before || !held() || dropped($0) }, relink: relink)
+    }
+
+    /// Opt-in (off by default): start-session's chat open (``relinkedOnce(epoch:held:dropped:relink:_:)``) also relinks
+    /// and opens once more when its failure says the link dropped (``linkDropped(_:)``). `defaults write <app id>
+    /// cmux.cloud.startRelinkOnDrop -bool YES` turns it on.
+    public nonisolated static let startRelinkOnDropKey = "cmux.cloud.startRelinkOnDrop"
+
+    /// start-session's chat open's `dropped` (``relinkedOnce(epoch:held:dropped:relink:_:)``): ``linkDropped(_:)`` when
+    /// ``startRelinkOnDropKey`` is set, else none. The keyed acpmux restart that runs beside the open (#66441) can end
+    /// its request (an EOF, `daemon.restarting`) before the store's epoch moves, which refused the start as
+    /// cloud.machine.not_connected, one of that refusal's four sites (prod, 2026-11-30: the top cause, 8 of 11 refused
+    /// AutoCloud starts in 24 h).
+    public nonisolated static func startOpenDropped(_ defaults: UserDefaults = .standard) -> @Sendable (any Error) -> Bool {
+        // An if, not a ternary of two closures: the Linux release compile crashed on that
+        // ("failed to produce diagnostic for expression", compile job dca45a9da2e0a1d045b2bf2b).
+        let dropped: @Sendable (any Error) -> Bool = { linkDropped($0) }
+        let never: @Sendable (any Error) -> Bool = { _ in false }
+        if defaults.bool(forKey: startRelinkOnDropKey) { return dropped }
+        return never
     }
 
     public static func retriedOnce<T>(_ start: () async throws -> T, closed: (any Error) -> Bool,

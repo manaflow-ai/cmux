@@ -431,16 +431,6 @@ import CmuxNextCompat
         return true
     }
 
-    /// The finish of an upload holding a send ticket began: until it is released, the host awaits its
-    /// transfer and the hold no longer stalls out (a newer Send, the connection's end or Turn Off still
-    /// end it). False when its hold ended: the finish is refused.
-    public func uploadFinishing(_ upload: String) -> Bool {
-        dropEndedHolds()
-        guard let key = tickets.first(where: { $0.value.uploads[upload] != nil })?.key else { return false }
-        tickets[key]?.finishing.insert(upload)
-        return true
-    }
-
     /// An upload holding a send ticket finished or was cancelled: its hold ends, and when it was
     /// the last, the ticket's clock runs again from where it stopped. False when it held none.
     @discardableResult
@@ -684,6 +674,13 @@ public nonisolated final class AcpmuxPermissionOptions: Sendable {
     /// prompt.
     public func isKnownAllow(permissionId: String, optionId: String) -> Bool {
         denies.withLock { $0[permissionId]?[optionId] == false }
+    }
+
+    /// The pending permissions as the `check_frame` op reads them: each option's deny, and each
+    /// question's keys (null: seen without a question). Settled ones are already dropped.
+    var checkState: (denies: [String: [String: Bool]], questions: [String: Any]) {
+        let questions = questions.withLock { $0.mapValues { keys -> Any in keys.map(Array.init) ?? NSNull() } }
+        return (denies.withLock { $0 }, questions)
     }
 
     /// True only when `optionId` is a known deny of `permissionId`; an unknown option counts as allow.

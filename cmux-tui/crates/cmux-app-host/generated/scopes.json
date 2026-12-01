@@ -437,6 +437,10 @@
       "scope": "cloud:write",
       "class": "mutation"
     },
+    "cloud.machine.board": {
+      "scope": "cloud:read",
+      "class": "read"
+    },
     "cloud.machine.connect": {
       "scope": "cloud:write",
       "class": "mutation"
@@ -538,6 +542,10 @@
       "class": "mutation"
     },
     "cloud.vm.event.emit": {
+      "scope": "cloud:execute",
+      "class": "mutation"
+    },
+    "cloud.vm.machine.keep_warm": {
       "scope": "cloud:execute",
       "class": "mutation"
     },
@@ -2230,6 +2238,7 @@
     "client.metadata.update",
     "client.sizing.release",
     "client.sizing.set",
+    "cloud.allotment.set",
     "cloud.artifacts.read",
     "cloud.billing.checkout",
     "cloud.environment.boot",
@@ -2405,6 +2414,10 @@
     "team.members.remove",
     "team.models_policy.get",
     "team.models_policy.set",
+    "team.provider_key.remove",
+    "team.provider_key.set",
+    "team.provider_key.status",
+    "team.provider_key.test",
     "team_vm.rebuild",
     "team_vm.retired.delete",
     "team_vm.retired.export",

@@ -29,7 +29,11 @@
  * when it can, so a red row still carries the timings it could take. Cross-clock times are good to the offset's round
  * trip (`rtt_ms` in the row): half of it either way.
  *
- *   bun scripts/cmux-next/autocloud-sync-probe.ts --acpmux PATH/acpmux --out DIR --result FILE.json
+ *   bun scripts/cmux-next/autocloud-sync-probe.ts --acpmux PATH/acpmux [--cli PATH/cmux-tui] --out DIR --result FILE.json
+ *
+ * The daemon starts live sync through its `cmux` (CMUX_BIN): `carrier serve`, `link live start|stop`. The probe's
+ * stand-in `cmux` answers `--json auth token` itself and hands those to `--cli` (the NIGHTLY's cmux-tui; with
+ * `--cmux PATH` that binary). Without one they exit 2 and the edit steps read red.
  *   bun scripts/cmux-next/autocloud-sync-probe.ts --mint-token STATE     (the daemon's `cmux --json auth token`)
  *
  * Credentials: CLOUD_PROBE_PRODUCTION_STACK_EMAIL and _PASSWORD. `--backend staging` with CMUX_DOGFOOD_STACK_* runs it
@@ -90,6 +94,8 @@ async function main(): Promise<number> {
   const password = prod ? process.env.CLOUD_PROBE_PRODUCTION_STACK_PASSWORD : process.env.CMUX_DOGFOOD_STACK_PASSWORD;
   const bin = path.resolve(argValue("--acpmux") ?? argValue("--cmux") ?? "");
   const prefix = argValue("--acpmux") ? [] : ["acp"];
+  const cliArg = argValue("--cli") ?? (argValue("--acpmux") ? null : bin);
+  const cli = cliArg ? path.resolve(cliArg) : null;
   const out = path.resolve(argValue("--out") ?? "autocloud-sync-out");
   const resultFile = path.resolve(argValue("--result") ?? path.join(out, "result.json"));
   mkdirSync(out, { recursive: true });
@@ -151,6 +157,8 @@ async function main(): Promise<number> {
   try {
     if (!email || !password) throw new Error(prod ? "set CLOUD_PROBE_PRODUCTION_STACK_EMAIL and _PASSWORD" : "set CMUX_DOGFOOD_STACK_EMAIL and _PASSWORD");
     if (!existsSync(bin)) throw new Error("--acpmux PATH: the NIGHTLY acpmux (or --cmux PATH: cmux-tui)");
+    if (cli && !existsSync(cli)) throw new Error(`--cli ${cli}: no such file (the NIGHTLY cmux-tui, for live sync)`);
+    fields.live_cli = cli ? "yes" : "none";
     secrets.push(password);
 
     await setup("sign_in", async () => {
@@ -263,9 +271,13 @@ async function main(): Promise<number> {
       writeFileSync(state, JSON.stringify(installState), { mode: 0o600 });
       const stub = path.join(home, "bin", "cmux");
       mkdirSync(path.dirname(stub), { recursive: true });
-      writeFileSync(stub, `#!/bin/sh\n[ "$1 $2 $3" = "--json auth token" ] || exit 2\nexec ${shq(process.execPath)} ${shq(fileURLToPath(import.meta.url))} --mint-token ${shq(state)}\n`);
+      // Live sync's own calls (`carrier serve`, `link live ...`) go to the real CLI; the daemon hands them the token.
+      const passThrough = cli ? `case "$1" in carrier|link) exec ${shq(cli)} "$@" ;; esac\n` : "";
+      writeFileSync(stub, `#!/bin/sh\n${passThrough}[ "$1 $2 $3" = "--json auth token" ] || exit 2\nexec ${shq(process.execPath)} ${shq(fileURLToPath(import.meta.url))} --mint-token ${shq(state)}\n`);
       chmodSync(stub, 0o755);
-      Object.assign(env, { HOME: home, CMUX_BIN: stub, CMUX_NEXT_CONFIG_FILE: settings, ACPMUX_SOCKET: socketPath, PATH: `${path.dirname(stub)}:${env.PATH ?? "/usr/bin:/bin"}` });
+      // The daemon reads harnesses from $XDG_CONFIG_HOME/cmux/harnesses when that is set (CI runners
+      // set it), so a moved HOME alone hides the probe's harness: "unknown harness".
+      Object.assign(env, { HOME: home, XDG_CONFIG_HOME: path.join(home, ".config"), CMUX_BIN: stub, CMUX_NEXT_CONFIG_FILE: settings, ACPMUX_SOCKET: socketPath, PATH: `${path.dirname(stub)}:${env.PATH ?? "/usr/bin:/bin"}` });
       delete env.ACPMUX_HOME;
       const log = path.join(out, "daemon.log");
       writeFileSync(log, "");
@@ -332,6 +344,16 @@ async function main(): Promise<number> {
     if (!onMachine) put({ step: "tree_visible", status: "fail", ms: null, detail: "skipped: toggle_on failed" });
     else if (tw.seenMs === null) put({ step: "tree_visible", status: "fail", ms: null, detail: `the laptop's tree (${TREE_FILES + 2} files) ${tw.detail}` });
     else put(gated("tree_visible", crossClockMs(t0, tw.seenMs, offset), `hash ${localHash.slice(0, 12)} on the machine`));
+    // Where the time went: the machine daemon's own auto-session lines, each with the machine's clock, and when the
+    // folder appeared (autocloud-tree-visible). Never part of the verdict.
+    if (onMachine) {
+      const t0Machine = Math.round(t0 + offset);
+      const dump = await exec(`${GUEST}echo "toggle at machine-clock ms ${t0Machine}; now $(date +%s%3N)"; ls -ld --time-style=full-iso ${folder} ${folder}/tree 2>&1 | cut -c1-200; ` +
+        `for f in "$HOME/.acpmux/daemon.log" "$HOME/.acpmux-supervised"/*/daemon.log; do [ -f "$f" ] && { echo "== $f"; grep -iE "auto.?session|auto mode|assign|import|warm mirror" "$f" | tail -40 | cut -c1-260; }; done`, 60_000).catch((e) => ({ code: -1, stdout: `exec: ${msg(e)}`, stderr: "" }));
+      const text = scrub(dump.stdout, secrets).slice(-6000);
+      fields.machine_log = text.slice(-1500);
+      console.log(`machine timeline:\n${text}`);
+    }
 
     if (onMachine) {
       // The laptop's edit to the machine.

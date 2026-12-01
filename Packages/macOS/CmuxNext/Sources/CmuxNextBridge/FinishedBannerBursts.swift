@@ -39,9 +39,9 @@ public final class FinishedBannerBursts {
     /// Adds `notification`, on `tab` in `workspace`, to the burst when it is a finished turn without
     /// a reply field, opening one if none is open. A digest only while another unread agent's
     /// banner is still showing; nil: the banner posts on its own.
-    public func join(_ notification: DaemonNotification, workspace: String, tab: String, clock: any Clock<Duration>) -> Digest? {
+    /// `banner` is the id its banner posts under (DesktopNotifier.tabBannerID), which a digest withdraws.
+    public func join(_ notification: DaemonNotification, banner: String, workspace: String, tab: String, clock: any Clock<Duration>) -> Digest? {
         guard notification.isFinishedTurn, !notification.reply else { return nil }
-        let banner = "cmux-notification-\(notification.notification.rawValue)"
         var burst = bursts[workspace] ?? {
             let timer = DemandTimer(owner: "notifications.finishedBurst", clock: clock)
             timer.schedule(after: Self.window) { @MainActor [weak self] in self?.bursts[workspace] = nil }

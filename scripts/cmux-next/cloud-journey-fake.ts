@@ -43,6 +43,8 @@ export type JourneyFixture = {
   pool?: string;
   /** What the login preflight (POST /v1/messages) answers per login: an HTTP status, and a unified reset (epoch s) on 429. Unset: 200. */
   loginAnswers?: Record<string, { status: number; reset?: number }>;
+  /** CMUX_JOURNEY_TEAM_FALLBACK ("0" keeps the all-spent failure instead of team mode). */
+  teamFallback?: string;
 };
 
 export const FIXTURE_MACHINE = "vm_01JFIXTURE7Q";
@@ -59,7 +61,8 @@ export function runJourney(fixture: JourneyFixture): { steps: Step[]; probe: any
     const script = join(dir, "journey.ts");
     const out = join(dir, "out");
     const probe = join(dir, "probe.json");
-    const args = ["--api", "https://fixture.invalid", "--model", "real", "--skip", fixture.cold === undefined ? "lifecycle,keys,pause,cold" : "lifecycle,keys,pause", "--out", out, "--probe-out", probe];
+    // scroll: the fake cmux-tui (--preclaim-login) serves no carrier, so the probe would wait out its 30 s ready line.
+    const args = ["--api", "https://fixture.invalid", "--model", "real", "--skip", fixture.cold === undefined ? "lifecycle,keys,pause,scroll,cold" : "lifecycle,keys,pause,scroll", "--out", out, "--probe-out", probe];
     if (fixture.preclaim) {
       // warm-spare: a spare and a copy generation; ready and installed: an empty answer; loginReceipt: the fixture's.
       const cmux = join(dir, "cmux-tui");
@@ -99,12 +102,14 @@ const exec = (command: string) => {
   // The guest's boot 10 minutes ago and its bind 5 s before create was sent: a claimed spare.
   if (command.includes("guest_now")) return answer("guest_now " + Date.now() + " 600000\\nwall bound.json " + (createdAt - 5000) + "\\n");
   if (command.includes("CMUX_FIRST_TEXT")) return answer("@@first-text\\n");
-  // waitOwnerKind (OWNER_KIND_PROGRAM): the fixture's machine is an owner machine from its first exec.
-  if (command.includes("cmux-vm-kind-sync")) return answer("vm-kind=owner\\n");
+  // The owner read (OWNER_KIND_PROGRAM): the fixture's machine is an owner machine from its first exec. A start gated
+  // behind it (ownerKindGated) is one exec: the read's lines, then the start's own answer, as the guest prints them.
+  const kind = command.includes("cmux-vm-kind-sync") ? "vm-kind=owner\\n" + (command.includes("@@kind_ms") ? "@@kind_ms 1\\n" : "") : "";
   // A later turn: history lists the last sent prompt's marker, so the turn reads as started.
   if (command.includes("acp send")) agentSent = true;
   // A Claude start with its first prompt on the start's own link (launchCredentialStartProgram): one exec, both done.
-  if (command.includes("CMUX_JOURNEY_START")) { agentSent = true; return answer("@@session fixture-session\\n@@prompted\\n"); }
+  if (command.includes("CMUX_JOURNEY_START")) { agentSent = true; return answer(kind + "@@session fixture-session\\n@@prompted\\n"); }
+  if (kind) return answer(kind);
   if (command.includes("acp send")) lastMarker = /\\[journey turn [^\\]]+\\]/.exec(command)?.[0] ?? lastMarker;
   if (command.includes("acp --json history")) return answer(JSON.stringify({ turns: lastMarker ? [{ prompt: lastMarker + " ..." }] : [] }));
   const script = fixture.github?.script;
@@ -225,6 +230,7 @@ process.exit(await main(${JSON.stringify(args)}));
         CMUX_JOURNEY_SEND_TRACE_SETTLE_MS: "0",
         ...(fixture.login ? { CLAUDE_CODE_OAUTH_TOKEN: fixture.login } : {}),
         ...(fixture.pool ? { CMUX_JOURNEY_CLAUDE_OAUTH_POOL: fixture.pool } : {}),
+        ...(fixture.teamFallback !== undefined ? { CMUX_JOURNEY_TEAM_FALLBACK: fixture.teamFallback } : {}),
         ...(fixture.github?.sandbox ? { CMUX_JOURNEY_GITHUB_REPO: fixture.github.sandbox } : {}),
       },
     });

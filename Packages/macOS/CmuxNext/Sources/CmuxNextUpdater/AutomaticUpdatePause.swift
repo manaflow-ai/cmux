@@ -13,6 +13,17 @@ public struct AutomaticUpdatePause {
     /// be a temp thing"): while paused the card's switch could not turn on.
     public static let app = false
 
+    /// This launch's own arguments turn Sparkle's automatic checks off (`-SUEnableAutomaticChecks NO`, the
+    /// argument domain, so only this launch sees it): the fleet's probes and captures launch NIGHTLY so
+    /// (cmuxterm-hq cloud_chat_app_probe.py `SELF_UPDATE_OFF`). Sparkle alone read it, while cmux NEXT's own
+    /// updater followed `updates.automatic` (NIGHTLY: Install When Idle) and, on an idle runner Mac, installed a
+    /// newer NIGHTLY and quit the app under test 15-27 s after its launch (theme-live-reload runs 46492960692 and
+    /// 46511429910, `quit origin=explicit(keep)`). Such a launch is paused: the person's settings keep their values.
+    public static func launchTurnsOffAutomaticChecks(arguments: [String] = CommandLine.arguments) -> Bool {
+        guard let at = arguments.lastIndex(of: "-" + UpdateSettings.automaticChecksKey), at + 1 < arguments.count else { return false }
+        return ["no", "false", "0"].contains(arguments[at + 1].lowercased())
+    }
+
     /// Set once ``resumeAutomaticChecks(in:)`` ran on these defaults.
     public static let resumedKey = "cmux.next.automaticUpdatePause.resumedChecks.v1"
 
