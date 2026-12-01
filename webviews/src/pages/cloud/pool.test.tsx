@@ -26,8 +26,10 @@ async function open(provider: MockCloudProvider) {
   return store;
 }
 const strings: Strings = { language: "en", t: (key) => key, format: (key) => key };
-const render = (store: CloudStore, pool: PoolStanding) =>
-  renderToStaticMarkup(<PoolPanel store={store} state={store.getSnapshot()} pool={pool} strings={strings} />);
+const render = (store: CloudStore, pool: PoolStanding, planId = "next_max") =>
+  renderToStaticMarkup(
+    <PoolPanel store={store} state={store.getSnapshot()} pool={pool} planId={planId} strings={strings} />,
+  );
 
 const POOL = 375 * 240;
 const standing = (patch: Partial<PoolStanding> = {}): PoolStanding => ({
@@ -109,6 +111,9 @@ describe("pool (RFD 0081 spend limit)", () => {
     );
     expect(spendLimitRefusal({ code: "cmux.cloud.spend_limit_invalid" })).toBe("invalid");
     expect(spendLimitRefusal({ code: "cmux.cloud.forbidden" })).toBe("forbidden");
+    expect(
+      spendLimitRefusal({ code: "cmux.cloud.protocol_error", upstream_code: "cloud.spend_limit.plan_required" }),
+    ).toBe("plan_required");
     expect(spendLimitRefusal(new Error("x"))).toBeUndefined();
   });
 
@@ -129,5 +134,22 @@ describe("pool (RFD 0081 spend limit)", () => {
     const paused = render(store, standing({ warning: 100, percent: 100, may_run: false }));
     expect(paused).toContain("pool.pausedBody");
     expect(paused).toContain('role="alert"');
+  });
+
+  test("only NEXT Max sets a spend limit; Plus and Pro are offered a larger plan instead", async () => {
+    const store = await open(new MockCloudProvider({ signedIn: true, unsupported: [] }));
+    const max = render(store, standing());
+    expect(max).toContain("cloud-pool-input");
+    expect(max).not.toContain("pool.overageMaxOnly");
+    for (const plan of ["next_plus", "next_pro"]) {
+      const html = render(store, standing(), plan);
+      expect(html, plan).not.toContain("cloud-pool-input");
+      expect(html, plan).not.toContain("pool.limitHint");
+      expect(html, plan).toContain("pool.overageMaxOnly");
+      expect(html, plan).toContain("https://cmux.com/pricing");
+      const paused = render(store, standing({ warning: 100, percent: 100, may_run: false }), plan);
+      expect(paused, plan).toContain("pool.pausedUpgradeBody");
+      expect(paused, plan).not.toContain("pool.pausedBody");
+    }
   });
 });
