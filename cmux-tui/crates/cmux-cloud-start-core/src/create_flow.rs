@@ -149,7 +149,14 @@ pub fn fallback_op(op: &str, code: &str, message: &str) -> Option<&'static str> 
     ]
     .iter()
     .any(|text| message.contains(text));
-    (unknown_code || unknown_text).then_some(CREATE_OP)
+    // cmux-api's own words (backend connection-do.ts `unknown op ${op}`, domains/common.ts `unknown op ${op} for ${owner}`),
+    // which the Cloud app server passes on as `cmux.cloud.invalid_args`: production answered every start this way on
+    // 2026-12-01 22:47Z (build b1a0cc25), and none of the texts above matched, so no start fell back.
+    let unknown_op = message
+        .find("unknown op cloud.machine.place")
+        .map(|at| &message[at + "unknown op cloud.machine.place".len()..])
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with([' ', ')', ',', ';', '.']));
+    (unknown_code || unknown_text || unknown_op).then_some(CREATE_OP)
 }
 
 /// The create's params: `cloud.environment.boot` in an environment, else `cloud.machine.place`
