@@ -38,9 +38,9 @@ public final class IntroWalkSplitLog: IntroWalkSplitSource {
         return key
     }
 
-    private struct BundleRequest: Encodable { var installKey: String }
-    private struct BundleReply: Decodable { var id: String }
-    private struct OutcomeRequest: Encodable { var bundle: String; var ending: IntroWalkEnding; var screen: Int }
+    private nonisolated struct BundleRequest: Encodable { var installKey: String }
+    private nonisolated struct BundleReply: Decodable { var id: String }
+    private nonisolated struct OutcomeRequest: Encodable { var bundle: String; var ending: IntroWalkEnding; var screen: Int }
 
     public func bundle() -> String? {
         Self.call("onboarding_walk_bundle", BundleRequest(installKey: installKey), as: BundleReply.self)?.id
@@ -59,8 +59,9 @@ public final class IntroWalkSplitLog: IntroWalkSplitSource {
         }
     }
 
-    /// One JSON call of the app FFI; nil when it does not answer (a pinned FFI without the op).
-    private static func call<Request: Encodable, Reply: Decodable>(_ operation: String, _ request: Request, as: Reply.Type) -> Reply? {
+    /// One JSON call of the app FFI; nil when it does not answer (a pinned FFI without the op). Pure: it reads no
+    /// state of the log, so it is not main-actor work.
+    nonisolated private static func call<Request: Encodable, Reply: Decodable>(_ operation: String, _ request: Request, as: Reply.Type) -> Reply? {
         guard let data = try? JSONEncoder().encode(request) else { return nil }
         var capacity = 1024
         for _ in 0..<2 {
@@ -82,7 +83,7 @@ public final class IntroWalkSplitLog: IntroWalkSplitSource {
         return nil
     }
 
-    private static let log = Logger(subsystem: "com.cmuxterm.app.next", category: "intro-walk")
+    nonisolated private static let log = Logger(subsystem: "com.cmuxterm.app.next", category: "intro-walk")
 }
 
 /// One walk's record (`cmux_window_rules::walk_split::Outcome`).
