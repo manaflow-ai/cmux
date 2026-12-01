@@ -65,6 +65,10 @@ public final class AcpmuxHub {
     public private(set) var lastError: String?
     /// The link the channel rides on (artifact previews open `file` channels on it).
     @ObservationIgnored public var macLink: (any MacLink)?
+    #if canImport(CmuxMobileLinkFFI)
+    /// Where a chat's held sends can wait for this Mac (``HeldSendMailbox``); nil: nowhere.
+    @ObservationIgnored weak var heldSendMailbox: (any HeldSendMailbox)?
+    #endif
 
     @ObservationIgnored var connection: AcpmuxConnection?
     /// Recovers this hub's channel when a read stalls on it (`AcpmuxHub+Steady.swift`): the live
@@ -1612,22 +1616,75 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// and wakes for the next hold or retry.
     private func pumpPrompts() {
         guard let hub else { return }
-        // Stopped while it uploaded: it came back to the composer already.
-        if stoppedPromptIDs.remove(prompt.promptID) != nil { return }
-        if !heldPrompts.isEmpty || flushingHeld || !hub.isReady {
-            // Its wait for the link starts now, not at its send (an upload may have taken long).
-            var waiting = prompt
-            waiting.waitingSince = now()
-            hold(waiting)
-            return
+        let nowMs = ChatPromptClock.milliseconds(now())
+        promptOutbox.setLink(up: hub.isReady, nowMs: nowMs)
+        holdInMailbox(hub: hub, nowMs: nowMs)
+        if let write = promptWrite, write.connection === hub.connection,
+           let bytes = write.connection.sentBytes, bytes > write.bytes {
+            promptWrite = (write.connection, bytes)
+            promptOutbox.progressed(nowMs: nowMs)
         }
-        let params = Self.promptParams(prompt, session: sessionID)
+        promptsGaveUp(promptOutbox.expire(nowMs: nowMs))
+        if let request = promptOutbox.nextRequest(nowMs: nowMs) {
+            if var prompt = promptPayloads[request.promptId] {
+                prompt.resend = request.resend
+                Task { [weak self] in await self?.writePrompt(prompt, hub: hub) }
+            } else {
+                _ = promptOutbox.answered(promptId: request.promptId)
+            }
+        }
+        schedulePromptWake(nowMs)
+    }
+
+    /// How long a held send waits for the link before it also goes to the Mac's mailbox (at once
+    /// while the link is down).
+    static let mailboxAfter: Duration = .seconds(10)
+
+    /// Each held send's mailbox post until the mailbox settles it, by prompt id.
+    private var mailboxPosts: [String: Task<Void, Never>] = [:]
+
+    /// With "Keep Sends While Offline" on and a Mac whose mailbox takes sends, the sends the Rust
+    /// outbox says are due go there, in order, each once; the Mac applying one ends it as sent,
+    /// and one that ends unapplied goes over the link again as a resend.
+    private func holdInMailbox(hub: AcpmuxHub, nowMs: UInt64) {
+        let mailbox = CmuxMobilePreferences.keepSendsOffline() ? hub.heldSendMailbox : nil
+        let on = mailbox?.holdsSends(macID: summary.macID) ?? false
+        promptOutbox.setMailboxAfterMs(afterMs: on ? UInt64(Self.mailboxAfter.components.seconds) * 1000 : nil)
+        guard on, let mailbox else { return }
+        for id in promptOutbox.mailboxDue(nowMs: nowMs) {
+            // Text alone: a photo's reference or a file waits for the link (as does all behind it).
+            guard mailboxPosts[id] == nil, let held = promptPayloads[id], held.attachments.isEmpty,
+                  !held.text.isEmpty, held.blocks == Self.promptBlocks(text: held.text, attachments: []),
+                  promptOutbox.toMailbox(promptId: id) else { break }
+            let age = now() - held.at
+            let send = HeldSend(macID: summary.macID, sessionID: sessionID, promptID: id, text: held.text, steer: held.steer,
+                                tappedAt: Date().addingTimeInterval(-Double(age.components.seconds)))
+            log.notice("held send \(id, privacy: .public) of \(self.sessionID, privacy: .public) to the Mac's mailbox")
+            mailboxPosts[id] = Task { [weak self] in
+                let applied = await mailbox.holdSend(send)
+                guard let self else { return }
+                self.mailboxPosts[id] = nil
+                if self.promptOutbox.mailboxSettled(promptId: id, applied: applied,
+                                                    nowMs: ChatPromptClock.milliseconds(self.now())) != nil {
+                    self.promptPayloads[id] = nil
+                }
+                self.pumpPrompts()
+            }
+        }
+    }
+
+    private func writePrompt(_ prompt: HeldPrompt, hub: AcpmuxHub) async {
         do {
-            let (connection, id) = try await hub.submit("session/prompt", params)
+            let (connection, id) = try await Self.tracedSubmit(prompt, session: sessionID, hub: hub) { connection in
+                self.promptWrite = connection.sentBytes.map { (connection, $0) }
+            }
+            promptWrite = nil
+            promptOutbox.wrote(promptId: prompt.promptID)
+            promptOutbox.progressed(nowMs: ChatPromptClock.milliseconds(now()))
             Task { [weak self] in await self?.awaitPromptReply(prompt, connection: connection, id: id) }
-            noteUnrecorded(prompt.promptID)
         } catch {
-            promptFailed(prompt, error, written: false)
+            promptWrite = nil
+            promptOutbox.writeFailed(promptId: prompt.promptID, nowMs: ChatPromptClock.milliseconds(now()))
         }
     }
 
