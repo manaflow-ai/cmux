@@ -39,7 +39,12 @@ impl HubCarrier {
     /// health read.
     pub async fn echo(&self, daemon: &str) -> Result<EchoReport, String> {
         let rounds = self.echo_rounds(daemon, 1).await?;
-        Ok(EchoReport { open: rounds.open, round_trip: rounds.round_trips[0] })
+        let round_trip = rounds
+            .round_trips
+            .first()
+            .copied()
+            .ok_or_else(|| "the echo got no answer".to_owned())?;
+        Ok(EchoReport { open: rounds.open, round_trip })
     }
 
     /// [`Self::echo`] `count` times on one stream (at least once, at most [`ECHO_ROUNDS_MAX`]):

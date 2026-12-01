@@ -974,7 +974,7 @@ async fn call_error(hub: &Arc<Hub>, m: &str, params: Value) -> Value {
 /// The daemon's own hub identity, which no web connection may use: every call is counted and
 /// refused.
 #[derive(Default)]
-struct DaemonIdentity {
+pub(super) struct DaemonIdentity {
     calls: std::sync::atomic::AtomicUsize,
 }
 
@@ -1020,17 +1020,17 @@ impl MeshHub for DaemonIdentity {
 
 /// One request the fake HTTP hub saw: its request line, its bearer and its JSON body.
 #[derive(Debug, Clone)]
-struct Seen {
+pub(super) struct Seen {
     line: String,
     bearer: String,
     body: Value,
 }
 
-type Respond = Box<dyn Fn(usize, &Seen) -> (u16, Value) + Send + Sync>;
+pub(super) type Respond = Box<dyn Fn(usize, &Seen) -> (u16, Value) + Send + Sync>;
 
 /// The mesh hub over HTTP on a loopback port: it records every request and answers each with
 /// `respond(index, request)`. Its URL goes in the daemon's `meshRelay`.
-async fn http_hub(respond: Respond) -> (String, Arc<Mutex<Vec<Seen>>>) {
+pub(super) async fn http_hub(respond: Respond) -> (String, Arc<Mutex<Vec<Seen>>>) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
@@ -1103,7 +1103,7 @@ async fn http_hub(respond: Respond) -> (String, Arc<Mutex<Vec<Seen>>>) {
 /// The hub's answer to a mesh message, as cmux-platform gives it: a send (a read's `control` or
 /// a prompt) is queued; the read's answer comes on the sender's wait for its receipt
 /// (`GET /v1/mesh/messages/:id?waitSeconds=N`), with `info` as its result.
-fn mesh_answer(seen: &Seen, info: &Value) -> (u16, Value) {
+pub(super) fn mesh_answer(seen: &Seen, info: &Value) -> (u16, Value) {
     if let Some(rest) = seen.line.strip_prefix("GET /v1/mesh/messages/") {
         let id = rest.split(['?', ' ']).next().unwrap_or_default();
         let result = info.to_string();
@@ -1116,12 +1116,12 @@ fn mesh_answer(seen: &Seen, info: &Value) -> (u16, Value) {
     (200, json!({"messageId": id, "state": "queued", "createdAt": 1}))
 }
 
-const LISTED: &str = "019a5d1e-8f00-7000-8000-0000000000b1";
-const DEVICE: &str = "cmm_web_device_credential_for_tests";
+pub(super) const LISTED: &str = "019a5d1e-8f00-7000-8000-0000000000b1";
+pub(super) const DEVICE: &str = "cmm_web_device_credential_for_tests";
 
 /// Daemon A, on the hub at `url`, its own identity `own`, and machine-b's chat `LISTED` in the
 /// address book its own heartbeat read.
-fn daemon_a(url: &str, own: Arc<DaemonIdentity>) -> Arc<Hub> {
+pub(super) fn daemon_a(url: &str, own: Arc<DaemonIdentity>) -> Arc<Hub> {
     let mut config: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", FAKE]}},
         "defaultHarness": "fake",
@@ -1150,14 +1150,14 @@ fn daemon_a(url: &str, own: Arc<DaemonIdentity>) -> Arc<Hub> {
 
 /// One connection to a daemon, as a browser on its web listener holds it (`Origin::Web`, the
 /// listener token proven at the upgrade), or as `origin` says.
-struct Client {
+pub(super) struct Client {
     tx: mpsc::Sender<String>,
-    rx: mpsc::Receiver<String>,
+    pub(super) rx: mpsc::Receiver<String>,
     next: u64,
 }
 
 impl Client {
-    fn connect(hub: &Arc<Hub>, origin: Origin) -> Self {
+    pub(super) fn connect(hub: &Arc<Hub>, origin: Origin) -> Self {
         let (tx, in_rx) = mpsc::channel(16);
         let (out_tx, rx) = mpsc::channel(4096);
         tokio::spawn(crate::server::serve_connection_with(hub.clone(), in_rx, out_tx, origin));
@@ -1165,7 +1165,7 @@ impl Client {
     }
 
     /// The reply's result, or its error object.
-    async fn request(&mut self, m: &str, params: Value) -> Result<Value, Value> {
+    pub(super) async fn request(&mut self, m: &str, params: Value) -> Result<Value, Value> {
         let id = self.next;
         self.next += 1;
         self.tx.send(crate::rpc::Message::request(id, m, params).to_line()).await.unwrap();
@@ -1184,7 +1184,7 @@ impl Client {
         }
     }
 
-    async fn read(&mut self) -> Result<Value, Value> {
+    pub(super) async fn read(&mut self) -> Result<Value, Value> {
         self.request(method::MUX_INFO, json!({"sessionId": format!("machine-b/{LISTED}")})).await
     }
 

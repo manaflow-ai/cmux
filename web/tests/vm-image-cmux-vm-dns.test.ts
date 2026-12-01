@@ -283,6 +283,8 @@ describe("cmux-dns-scope", () => {
     expect((await runChild("bash", ["-n", SCOPE])).status).toBe(0);
     const units = dnsScopeUnits();
     expect(units["/etc/systemd/system/cmux-dns-scope.service"]).toContain(`ExecStart=${DNS_SCOPE_PATH}`);
+    // A burst of path events on resume must not fail it with start-limit-hit (one new VM, 2026-11-30).
+    expect(units["/etc/systemd/system/cmux-dns-scope.service"]).toMatch(/\[Unit\][^[]*\nStartLimitIntervalSec=0\n/);
     const pathUnit = units["/etc/systemd/system/cmux-dns-scope.path"];
     for (const watched of ["/etc/systemd/resolved.conf.d/61-freestyle-tls.conf", "/etc/resolv.conf", "/run/systemd/resolve/stub-resolv.conf"]) {
       expect(pathUnit).toContain(`PathChanged=${watched}`);

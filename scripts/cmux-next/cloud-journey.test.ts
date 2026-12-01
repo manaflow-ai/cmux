@@ -8,9 +8,9 @@ import { claudeTranscriptModelsProgram, transcriptModels } from "./cloud-journey
 import { ensureBenchCommand, ensureBenchMarkdown, parseEnsureBench } from "./cloud-journey";
 import { execProbe, execProbeCommand, execProbeHop, execProbeMarkdown, machineStopFields, markRanOnGuest, EXEC_PROBE_NONCES, type ExecProbeRun } from "./cloud-journey";
 import { rpcFailureReason } from "./cloud-journey";
-import { Api, clientPlatformOrigin, Journey, preclaimDeployFields, preclaimGuestFacts, preclaimHoldMinutes, preclaimMetMarkdown, preclaimRefillImage, preclaimRefillToReady, runPreclaimBurst, runPreclaimChat, warmSpareRefusal } from "./cloud-journey";
+import { Api, clientPlatformOrigin, Journey, preclaimDeployFields, preclaimGuestFacts, preclaimHoldMinutes, meteredMachineTime, preclaimMetMarkdown, preclaimRefillImage, preclaimRefillToReady, runPreclaimBurst, runPreclaimChat, warmSpareRefusal } from "./cloud-journey";
 import { saveSendTrace, SEND_TRACE_SETTLE_MS } from "./cloud-journey";
-import { startMarks, claudeLoginPrograms, credentialSeen, judgeStubCredentials, launchCredentialStartProgram, loginBearer, loginPathAfterClaim, loginPrograms, MODEL_PLANE_PLACEHOLDER, startsOnLaunchCredential, preclaimPublicMeta, preclaimPublicStep, stubCodexAuth, validLogin, INSTALLER_SWIFT, JOURNEY_STUB_SCRIPT, journeyReadFileCommand, journeyReadPrompt,
+import { startMarks, claudeLoginPrograms, credentialSeen, judgeStubCredentials, launchCredentialStartProgram, loginBearer, loginPathAfterClaim, loginPrograms, MODEL_PLANE_PLACEHOLDER, startsOnLaunchCredential, preclaimPublicMeta, preclaimPublicStep, stubCodexAuth, validLogin, INSTALLER_SWIFT, JOURNEY_STUB_SCRIPT, journeyReadFileCommand, journeyChatFileCommand, journeyReadPrompt,
   journeyTextPrompt,
   journeyTextReply, MODEL_STUB_PY, newReds, capacityOnly, probeRow, readEnvFile, readyMs, resolveBackend, scrub, summaryMarkdown, swiftRawString, agentReady, milestoneLines, spareTaken } from "./cloud-journey";
 import { oidcSignIn, ownerKindGated, startAfterOwnerKind, START_RESENT_ENV, waitOwnerKind, waitPreflight, CODEX_STUB_CONFIG, OWNER_KIND_GATE_EXIT, OWNER_KIND_PROGRAM, PREFLIGHT_PROBE } from "./cloud-journey";
@@ -32,6 +32,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { deployAgeS, namedCall } from "./cloud-journey";
 
 describe("cloud journey", () => {
   test("a create stuck provisioning with no host waits for the platform's verdict and names it", async () => {
@@ -611,6 +612,27 @@ describe("cloud journey", () => {
       { match: "\\[chaos-felt \\S+\\]", steps: [{ text: "Felt reply {{prompt}}." }] },
     ]));
   });
+  test("the stub file's cwd read and write run as one guest exec, a tab or bare cwd line, and fail plainly without one", () => {
+    // Run 46347240102: two execs (session info, then the write) held the first-text clock 2626 ms.
+    const dir = mkdtempSync(join(tmpdir(), "journey-chatfile-"));
+    try {
+      const fake = join(dir, "fake");
+      writeFileSync(fake, `#!/bin/sh\ncase "$FAKE" in tab) printf 'cwd\\t%s\\n' "$CWD";; bare) printf '%s\\n' "$CWD";; *) echo "error: no session"; exit 1;; esac\n`, { mode: 0o755 });
+      const chat = join(dir, "chat");
+      mkdirSync(chat);
+      const cmd = journeyChatFileCommand(`c=${fake}; `, "s'1", "3bde18dfd6b9");
+      for (const mode of ["tab", "bare"]) {
+        const w = spawnSync("bash", ["-c", cmd], { encoding: "utf8", env: { ...process.env, FAKE: mode, CWD: chat } });
+        expect(/@@file (\S+)/.exec(w.stdout)?.[1]).toBe(`${chat}/.journey-3bde18dfd6b9.txt`);
+      }
+      expect(readFileSync(`${chat}/.journey-3bde18dfd6b9.txt`, "utf8")).toBe("3bde18dfd6b9-tool\n");
+      const none = spawnSync("bash", ["-c", cmd], { encoding: "utf8", env: { ...process.env, FAKE: "none", CWD: chat } });
+      expect(none.status).toBe(3);
+      expect(none.stdout).toContain("no cwd: error: no session");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
   test("the reserved home chat's stub turn is a Read in the chat's folder, never a shell call (policy ask holds shell)", () => {
     // Prod run 45585084079: the reserved chat runs under policy `ask`, the default turn's shell call waited on a permission.
     const dir = mkdtempSync(join(tmpdir(), "journey-read-"));
@@ -790,6 +812,9 @@ describe("cloud journey: login preflight", () => {
     const none = async (command: string) => { seen3.push(command); return { code: OWNER_KIND_GATE_EXIT, stdout: "vm-kind=team\n", stderr: "" }; };
     await expect(startAfterOwnerKind(none, "START", 120_000, async () => { throw new Error("vm-kind reads team"); }, () => {})).rejects.toThrow(/vm-kind reads team/);
     expect(seen3).toHaveLength(1);
+    // A gated exec that throws (503 vm_unavailable) is an owner read with no answer: the wait runs and names it.
+    const gone = async () => { throw new Error("the machine did not take its first exec: vm_unavailable"); };
+    await expect(startAfterOwnerKind(gone, "START", 120_000, async () => { throw new Error("machine kind owner: vm_unavailable"); }, () => {})).rejects.toThrow(/machine kind owner/);
     // The gate itself, in a shell: a record that is not owner stops before the start.
     const dir = mkdtempSync(join(tmpdir(), "owner-gate-"));
     const program = (kind: string) => ownerKindGated(`echo STARTED`).replaceAll("/etc/cmux/vm-kind", join(dir, kind)).replaceAll("/usr/local/bin/cmux-vm-kind-sync", join(dir, "no-sync"));
@@ -4193,6 +4218,10 @@ open(out, 'w').write(json.dumps(seen))
     const a = launchCredentialStartProgram("journey-jr-1", "claude", null, null, "hi");
     expect(a).toContain("uuid.uuid5(uuid.NAMESPACE_URL, 'cmux-journey-first-prompt:'");
     expect(a).not.toContain("uuid.uuid4()");
+    // A prompt cut by acpmux's restart whose resend reads "stopped" (run 46442117519) goes again under the name's
+    // second id, only after a restart was seen.
+    expect(a).toContain("'cmux-journey-first-prompt-reissue:'");
+    expect(a).toContain("if restarted and (err.get('data') or {}).get('reason') == 'stopped':");
   });
   test("no acpmux socket is a failed start that names the paths it tried, after the retry window", { timeout: 30_000 }, () => {
     const home = mkdtempSync(join(tmpdir(), "journey-launch-"));
@@ -4235,6 +4264,48 @@ describe("the stub step's credential rule (cmux#40159)", () => {
   test("with a login on the machine, every request must carry it", () => {
     expect(judgeStubCredentials([turn(want), title], want, false).error).toBe("a model request did not carry the login the journey passed");
     expect(judgeStubCredentials([turn(want), { ...title, cred_sha256: want }], want, false)).toEqual({ detail: "2 model requests, each with the forwarded login (SHA-256 match)" });
+  });
+});
+
+describe("a failed step names its call, the call's time and the deploy's age", () => {
+  const reset = () => Object.assign(new Error("The socket connection was closed unexpectedly."), { code: "ECONNRESET" });
+
+  test("deployAgeS reads JOURNEY_DEPLOY_FINISHED_AT as ISO or epoch seconds, else null", () => {
+    const now = Date.parse("2026-11-19T12:00:30Z");
+    expect(deployAgeS({ JOURNEY_DEPLOY_FINISHED_AT: "2026-11-19T12:00:00Z" }, now)).toBe(30);
+    expect(deployAgeS({ JOURNEY_DEPLOY_FINISHED_AT: String(Date.parse("2026-11-19T11:59:00Z") / 1000) }, now)).toBe(90);
+    expect(deployAgeS({}, now)).toBeNull();
+    expect(deployAgeS({ JOURNEY_DEPLOY_FINISHED_AT: "soon" }, now)).toBeNull();
+  });
+
+  test("the step's row says which call failed, after how long, and how old the deploy was", async () => {
+    const journey = new Journey(resolveBackend("staging"), null, {});
+    const at = Date.now() - 12_000;
+    const step = journey.step("daemon restart keeps the session", async () => {
+      await namedCall("exec", async () => "ok");
+      await namedCall("acp ls", async () => { throw reset(); });
+      return { value: null, detail: "unreached" };
+    }, { JOURNEY_DEPLOY_FINISHED_AT: new Date(at).toISOString() });
+    await expect(step).rejects.toThrow(/closed unexpectedly/);
+    const row = journey.steps.at(-1)!;
+    expect(row.status).toBe("fail");
+    expect(row.call?.name).toBe("acp ls");
+    expect(row.call?.ms).toBeGreaterThanOrEqual(0);
+    expect(row.call?.deploy_age_s).toBeGreaterThanOrEqual(12);
+    expect(row.detail).toMatch(/\[call acp ls, failed \d+ ms in, \d+ s after the deploy\]/);
+  });
+
+  test("the innermost call is named, and a step with no named call or no deploy time says so", async () => {
+    const journey = new Journey(resolveBackend("staging"), null, {});
+    await expect(journey.step("turn", async () => {
+      await namedCall("reply", () => namedCall("exec", async () => { throw reset(); }));
+      return { value: null, detail: "" };
+    }, {})).rejects.toThrow();
+    expect(journey.steps.at(-1)!.call).toMatchObject({ name: "exec", deploy_age_s: null });
+    expect(journey.steps.at(-1)!.detail).toMatch(/\[call exec, failed \d+ ms in, deploy time unknown\]/);
+    await expect(journey.step("plain", async () => { throw new Error("no call"); }, {})).rejects.toThrow();
+    expect(journey.steps.at(-1)!.call).toBeUndefined();
+    expect(journey.steps.at(-1)!.detail).toBe("no call");
   });
 });
 
@@ -4735,5 +4806,14 @@ describe("daemon restart step: where the killed daemon ran (staging chaos run 46
       expect(said).not.toStartWith("no unit facts");
       if (pid !== process.pid) expect(said).toStartWith("process gone");
     }
+  });
+});
+
+describe("meteredMachineTime", () => {
+  test("a positive team share is metered, 0 and no number are not", () => {
+    expect(meteredMachineTime({ usage: { vm_hours_used: 0.1 } })).toEqual({ metered: true, detail: "6 machine-minutes metered to the new team (cloud.plan.get usage.vm_hours_used)" });
+    expect(meteredMachineTime({ usage: { vm_hours_used: 0 } }).metered).toBe(false);
+    expect(meteredMachineTime({ usage: { active: 1 } }).detail).toMatch(/^not metered: cloud.plan.get usage names no machine-hours/);
+    expect(meteredMachineTime(null).metered).toBe(false);
   });
 });

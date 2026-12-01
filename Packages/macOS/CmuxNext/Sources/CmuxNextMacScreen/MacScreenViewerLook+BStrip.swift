@@ -257,6 +257,7 @@ final class MacScreenStatusStripBar: MacScreenThemedView {
         let refresh = NSMenuItem.macScreen(L.t("macScreen.toolbar.refresh", "Refresh Screen")) { [weak self] in self?.actions.refresh() }
         refresh.isEnabled = model.isLive
         menu.addItem(refresh)
+        MacScreenRemoteTerminalMenu.add(to: menu, model: model, actions: actions, window: window)
         return menu
     }
 

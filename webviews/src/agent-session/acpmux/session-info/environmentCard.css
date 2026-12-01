@@ -101,7 +101,7 @@ button.acpmux-env-card__row:disabled {
 .acpmux-changes-pill-row {
   display: flex;
   justify-content: center;
-  padding: 0 var(--cv-inset, 16px) var(--ds-space-fixed-2);
+  padding: 0 var(--cv-inset-end, var(--cv-inset, 16px)) var(--ds-space-fixed-2) var(--cv-inset, 16px);
   pointer-events: none;
 }
 .acpmux-changes-pill {
@@ -111,7 +111,7 @@ button.acpmux-env-card__row:disabled {
   min-height: var(--grid-row);
   padding: var(--ds-space-1) var(--ds-space-3);
   border: var(--cmux-hairline, 0.5px) solid color-mix(in srgb, var(--agent-text) 14%, transparent);
-  border-radius: 999px;
+  border-radius: var(--ds-radius-full, 999px);
   background: var(--acpmux-changes-pill-bg, var(--ds-surface-inset));
   color: var(--agent-text);
   font: inherit;

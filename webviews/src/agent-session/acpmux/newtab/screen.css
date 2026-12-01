@@ -391,8 +391,8 @@
 .nt-all-item{box-sizing:border-box;padding:1px 0}
 .nt-all-row{display:flex;align-items:center;gap:var(--ds-space-2);width:100%;height:100%;padding:0 var(--ui-row-padding-inline);box-sizing:border-box;border:0;border-radius:var(--ds-radius-control);background:none;color:var(--agent-soft);font:inherit;font-size:var(--text-body);text-align:left;white-space:nowrap;letter-spacing:var(--text-body--letter-spacing)}
 .nt-all-row:hover,.nt-all-row:focus-visible{outline:0;background:var(--ds-color-hover);color:var(--agent-text)}
-.nt-all-glyph{flex:none;display:flex;width:16px;height:16px;filter:grayscale(1);opacity:.5}
-.nt-all-row:hover .nt-all-glyph,.nt-all-row:focus-visible .nt-all-glyph,.nt-all-row[data-state] .nt-all-glyph{filter:none;opacity:1}
+/* A chat's harness mark keeps its brand colors at rest, as in the sidebar and picker (Leo, 2026-11-30: "dont white out the antigravity symbol"). */
+.nt-all-glyph{flex:none;display:flex;width:16px;height:16px}
 .nt-all-title{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .nt-all-row[data-state] .nt-all-title{color:var(--agent-text)}
 .nt-all-row[data-untitled] .nt-all-title{color:var(--acpmux-composer-dim)}
@@ -401,7 +401,7 @@
 .nt-all-row[data-state=input] .nt-all-state{color:var(--agent-warning,var(--agent-text))}
 .nt-all-row[data-state=error] .nt-all-state,.nt-all-row[data-state=failed] .nt-all-state{color:var(--agent-danger)}
 /* Status Pills in All Chats (agentPane.display.chatListStatusPills, Taste Board #19): a live chat's state as a small tinted pill at the row's end, in the status palette. */
-.nt-all-pill{--nt-pill:var(--agent-muted);flex:none;margin-left:auto;padding:0 var(--ds-space-2);border-radius:999px;background:var(--ds-surface-inset);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--nt-pill) 28%,transparent);color:var(--nt-pill);font-size:var(--text-detail);font-weight:500;line-height:18px;letter-spacing:var(--text-detail--letter-spacing);white-space:nowrap}
+.nt-all-pill{--nt-pill:var(--agent-muted);flex:none;margin-left:auto;padding:0 var(--ds-space-2);border-radius:var(--ds-radius-full, 999px);background:var(--ds-surface-inset);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--nt-pill) 28%,transparent);color:var(--nt-pill);font-size:var(--text-detail);font-weight:500;line-height:18px;letter-spacing:var(--text-detail--letter-spacing);white-space:nowrap}
 .nt-all-state+.nt-all-pill{margin-left:var(--ds-space-2)}
 .nt-all-pill[data-tone=running]{--nt-pill:var(--agent-accent)}
 .nt-all-pill[data-tone=input]{--nt-pill:var(--agent-status-warning)}
@@ -1212,7 +1212,7 @@
   padding-top: clamp(24px, 8vh, 96px);
 }
 .nt-screen[data-template="cards"][data-pill] .nt-box {
-  border-radius: 999px;
+  border-radius: var(--ds-radius-full, 999px);
   --acpmux-attach-inset: 22px;
 }
 /* With attachments in the box the pill is taller than a line: its ends would cut into the
@@ -1263,7 +1263,7 @@
 }
 .nt-screen[data-template="cards"] .nt-chats-tab.is-selected {
   padding: var(--ds-space-1) var(--ds-space-4);
-  border-radius: 999px;
+  border-radius: var(--ds-radius-full, 999px);
   background: var(--acpmux-composer-surface, var(--cmux-surface-solid, var(--acpmux-base)));
   box-shadow:
     0 0 0 3px color-mix(in srgb, var(--agent-text) 7%, transparent),

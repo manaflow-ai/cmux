@@ -5,6 +5,75 @@
 use super::*;
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TeamVmViewLeasesItem {
+    pub lease: TeamVmLeaseId,
+    pub holder: String,
+    pub reason: String,
+    pub expires_at: i64,
+}
+
+/// RFC 3339 UTC with milliseconds.
+pub type Timestamp = String;
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Trigger {
+    pub id: TriggerId,
+    pub status: TriggerStatus,
+    pub spec: TriggerInput,
+    pub next_at: Option<i64>,
+}
+
+wire_enum! {
+    TriggerStatus {
+        Active = "active",
+        NotYetSupported = "not_yet_supported",
+    }
+}
+
+/// One trigger of an automation; assigned by the owner.
+pub type TriggerId = String;
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+pub enum TriggerInput {
+    Cron(TriggerInputCron),
+    Manual(TriggerInputManual),
+    Webhook(TriggerInputWebhook),
+    Event(TriggerInputEvent),
+    Message(TriggerInputMessage),
+    Continue(TriggerInputContinue),
+    Presence(TriggerInputPresence),
+    /// A member this build does not know (a newer backend), kept verbatim.
+    Unknown(Value),
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TriggerInputCron {
+    pub r#type: LitCron,
+    pub expr: String,
+    pub tz: String,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TriggerInputManual {
+    pub r#type: LitManual,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TriggerInputWebhook {
+    pub r#type: LitWebhook,
+}
+
+wire_enum! {
+    TriggerInputEventSource {
+        Integration = "integration",
+        Machine = "machine",
+        Store = "store",
+        Task = "task",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TriggerInputEvent {
     pub r#type: LitEvent,
     pub source: TriggerInputEventSource,
