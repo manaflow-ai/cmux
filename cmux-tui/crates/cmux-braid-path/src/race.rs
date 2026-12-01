@@ -24,7 +24,12 @@ use futures_util::stream::FuturesUnordered;
 use tokio::time::{Instant, Sleep};
 
 /// When to start another attempt and how many to keep.
+///
+/// non_exhaustive: another Cargo workspace (cmux-next-ios/rust, the iPhone app) uses this type; a literal there cannot
+/// name every field, so a field added here does not break its build (#59215 broke TestFlight runs 45887770731,
+/// 45894408828). Start from a value of it and set fields.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct RacePolicy {
     /// How long the newest attempt has alone before the next one starts.
     pub stagger: Duration,
@@ -50,6 +55,26 @@ impl RacePolicy {
         max_in_flight: 3,
         max_attempts: 6,
     };
+
+    /// INTERNET with every field this crate had when the caller was written given: the constructor for a
+    /// crate outside this one, where `#[non_exhaustive]` refuses a struct literal. A field added later takes
+    /// INTERNET's value.
+    #[must_use]
+    pub const fn new(
+        stagger: Duration,
+        attempt_timeout: Duration,
+        last_attempt_timeout: Duration,
+        max_in_flight: usize,
+        max_attempts: usize,
+    ) -> Self {
+        let mut policy = Self::INTERNET;
+        policy.stagger = stagger;
+        policy.attempt_timeout = attempt_timeout;
+        policy.last_attempt_timeout = last_attempt_timeout;
+        policy.max_in_flight = max_in_flight;
+        policy.max_attempts = max_attempts;
+        policy
+    }
 
     /// The same policy with its stagger set from a remembered connect time
     /// ([`stagger_after`]), never above this policy's own stagger.

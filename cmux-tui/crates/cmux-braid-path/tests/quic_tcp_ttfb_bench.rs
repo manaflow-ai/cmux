@@ -104,13 +104,7 @@ async fn first_byte(leg: Leg) -> io::Result<Leg> {
 }
 
 fn policy(stagger: Duration, in_flight: usize) -> RacePolicy {
-    RacePolicy {
-        stagger,
-        attempt_timeout: QUIC_GIVE_UP,
-        last_attempt_timeout: Duration::from_secs(5),
-        max_in_flight: in_flight,
-        max_attempts: 2,
-    }
+    RacePolicy::new(stagger, QUIC_GIVE_UP, Duration::from_secs(5), in_flight, 2)
 }
 
 #[derive(Clone, Copy)]

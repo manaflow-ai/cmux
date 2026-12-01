@@ -101,13 +101,14 @@ async fn a_blackholed_tailnet_candidate_falls_back_on_the_next_hedge() {
     let started = tokio::time::Instant::now();
     let connected = super::super::hedge::connect(
         &candidates,
-        super::super::hedge::HedgePolicy {
-            stagger: Duration::from_millis(10),
-            attempt_timeout: Duration::from_millis(50),
-            last_attempt_timeout: Duration::from_millis(50),
-            max_in_flight: 2,
-            max_attempts: 2,
-        },
+        // RacePolicy is #[non_exhaustive] (the iPhone workspace builds one), so a crate outside cmux-braid-path uses new().
+        super::super::hedge::HedgePolicy::new(
+            Duration::from_millis(10),
+            Duration::from_millis(50),
+            Duration::from_millis(50),
+            2,
+            2,
+        ),
         |target| async move {
             if target == address("100.64.0.3:7319") {
                 tokio::time::sleep(Duration::from_millis(100)).await;
