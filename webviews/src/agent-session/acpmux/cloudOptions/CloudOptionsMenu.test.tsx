@@ -142,6 +142,9 @@ test("sizes past the plan's largest show lock pills and open that plan's upgrade
   }
   expect(sizeRow("lg").textContent).toContain("Pro");
   expect(sizeRow("xl").textContent).toContain("Max");
+  // 2XL: no cmux NEXT plan makes it (Max stops at 16 vCPU), so a bare lock with nothing to buy, not clickable.
+  expect(sizeRow("2xl").textContent).not.toContain("Max");
+  expect(sizeRow("2xl").getAttribute("aria-disabled")).toBe("true");
   await act(async () => sizeRow("lg").click());
   expect(calls).toContainEqual({ method: "cloud.plan.subscribe", params: { plan: "next_pro" } });
 });
