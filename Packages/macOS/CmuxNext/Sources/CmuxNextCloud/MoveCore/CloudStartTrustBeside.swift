@@ -5,7 +5,8 @@ import Foundation
 /// (``AgentSessionAttachClient/prewarmTrustCapability``): one owned call where the start made two, the trust (awaited before
 /// the chat's page shows) and then the prewarm on a connection of its own. The prewarm's launch credential is read beside
 /// the workspace and tab's creation (``EarlyCredential``), so the one call goes out as soon as the tab exists.
-public enum CloudStartTrustBeside {
+public struct CloudStartTrustBeside {
+    public init() {}
     public typealias Read = @MainActor @Sendable (_ chat: String) async throws -> CloudAgentPrewarm.Credential?
 
     /// The chat's launch credential for its prewarm, read as the start reads it (never spent): the pick `choice` when it names a
