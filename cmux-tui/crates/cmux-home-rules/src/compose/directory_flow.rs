@@ -4,8 +4,8 @@
 //! flow's answer. Swift keeps only the loop that sends the calls and stores the list.
 
 use super::directory::{
-    self, Failure, Person, RenameFailure, Reply, archive_outcome, channel_plan,
-    needs_ensure, rename_failure, reply_value,
+    self, Failure, Person, RenameFailure, Reply, archive_outcome, channel_plan, needs_ensure,
+    rename_failure, reply_value,
 };
 use crate::chief_home::records::{self, Record};
 use serde::{Deserialize, Serialize};
@@ -153,9 +153,13 @@ enum Outcome {
 fn outcome(event: Option<&Event>) -> Outcome {
     match event {
         Some(Event::Reply { reply }) => match reply_value(reply) {
-            Reply::Owner { code, message } => Outcome::Failed(Failure::Owner { code, message }, false),
+            Reply::Owner { code, message } => {
+                Outcome::Failed(Failure::Owner { code, message }, false)
+            }
             // `reply["value"]`: a reply without one is a nil value.
-            Reply::Value { value } => Outcome::Value(value.get("value").cloned().unwrap_or(Value::Null)),
+            Reply::Value { value } => {
+                Outcome::Value(value.get("value").cloned().unwrap_or(Value::Null))
+            }
         },
         Some(Event::Error { error }) => Outcome::Failed(error.clone(), true),
         None => Outcome::Failed(Failure::Other, true),
@@ -167,7 +171,11 @@ fn op(name: &str, key: String, params: Value) -> Value {
 }
 
 fn list_call() -> Call {
-    Call { path: "v1/read", body: json!({"op": "chief.list", "params": {"include_archived": true}}), team: None }
+    Call {
+        path: "v1/read",
+        body: json!({"op": "chief.list", "params": {"include_archived": true}}),
+        team: None,
+    }
 }
 
 fn ops_call(body: Value) -> Call {
@@ -252,13 +260,17 @@ pub fn step(request: StepRequest) -> StepAnswer {
         }
         Flow::Create { name } => {
             let send = |nonce: &str| {
-                ops_call(op("chief.create", format!("chief-create-{nonce}"), json!({"display_name": name})))
+                ops_call(op(
+                    "chief.create",
+                    format!("chief-create-{nonce}"),
+                    json!({"display_name": name}),
+                ))
             };
             if first {
                 return StepAnswer::call(Step { phase: Phase::Send, ..step }, send(&nonce));
             }
             match ensuring(step, event, &nonce, send) {
-                Ensured::Next(answer) => answer,
+                Ensured::Next(answer) => *answer,
                 Ensured::Value(value) => match parse_one(&value) {
                     Some(record) => StepAnswer {
                         chiefs: Some(placing(chiefs, record.clone())),
@@ -268,7 +280,9 @@ pub fn step(request: StepRequest) -> StepAnswer {
                 },
             }
         }
-        Flow::Channel { title, chief_name, people } => channel(step, chiefs, event, &nonce, &title, chief_name.as_deref(), &people),
+        Flow::Channel { title, chief_name, people } => {
+            channel(step, chiefs, event, &nonce, &title, chief_name.as_deref(), &people)
+        }
         Flow::Delete { id } => {
             if first {
                 let Some(record) = chiefs.iter().find(|c| c.id == id) else {
@@ -290,24 +304,37 @@ pub fn step(request: StepRequest) -> StepAnswer {
                 Outcome::Failed(failure, by_call) => StepAnswer::done(thrown(&failure, by_call)),
             }
         }
-        Flow::Rename { conversation, name } => change(step, chiefs, event, &nonce, Change::Rename { conversation, name }),
+        Flow::Rename { conversation, name } => {
+            change(step, chiefs, event, &nonce, Change::Rename { conversation, name })
+        }
         Flow::Primary { id } => change(step, chiefs, event, &nonce, Change::Primary { id }),
     }
 }
 
-fn members(step: Step, team: Option<String>, me: Option<&str>, event: Option<&Event>) -> StepAnswer {
+fn members(
+    step: Step,
+    team: Option<String>,
+    me: Option<&str>,
+    event: Option<&Event>,
+) -> StepAnswer {
     let read = json!({"op": "team.members.list", "params": {"limit": 200}});
     match step.phase {
         Phase::Start if team.is_some() => {
             let teams = json!({"op": "user.teams.list", "params": {}});
-            StepAnswer::call(Step { phase: Phase::Teams, ..step }, Call { path: "v1/read", body: teams, team: None })
+            StepAnswer::call(
+                Step { phase: Phase::Teams, ..step },
+                Call { path: "v1/read", body: teams, team: None },
+            )
         }
         // `user.teams.list`'s answer does not matter: it only mirrors the team first.
-        Phase::Start | Phase::Teams => {
-            StepAnswer::call(Step { phase: Phase::Members, ..step }, Call { path: "v1/read", body: read, team })
-        }
+        Phase::Start | Phase::Teams => StepAnswer::call(
+            Step { phase: Phase::Members, ..step },
+            Call { path: "v1/read", body: read, team },
+        ),
         _ => match outcome(event) {
-            Outcome::Value(value) => StepAnswer::done(json!({"members": directory::members(&value, me)})),
+            Outcome::Value(value) => {
+                StepAnswer::done(json!({"members": directory::members(&value, me)}))
+            }
             Outcome::Failed(..) => StepAnswer::done(json!({"members": null})),
         },
     }
@@ -321,25 +348,42 @@ fn placing(chiefs: Vec<Record>, record: Record) -> Vec<Record> {
 }
 
 enum Ensured {
-    Next(StepAnswer),
+    Next(Box<StepAnswer>),
     Value(Value),
 }
 
 /// `ensuringUser`: the op's reply; a refusal that wants `user.ensure` runs it, then the op once more.
-fn ensuring(step: Step, event: Option<&Event>, nonce: &str, send: impl Fn(&str) -> Call) -> Ensured {
+fn ensuring(
+    step: Step,
+    event: Option<&Event>,
+    nonce: &str,
+    send: impl Fn(&str) -> Call,
+) -> Ensured {
     let result = outcome(event);
     if step.phase == Phase::Ensure {
         return match result {
-            Outcome::Value(_) => Ensured::Next(StepAnswer::call(Step { phase: Phase::Send, ..step }, send(nonce))),
-            Outcome::Failed(failure, by_call) => Ensured::Next(StepAnswer::done(thrown(&failure, by_call))),
+            Outcome::Value(_) => Ensured::Next(Box::new(StepAnswer::call(
+                Step { phase: Phase::Send, ..step },
+                send(nonce),
+            ))),
+            Outcome::Failed(failure, by_call) => {
+                Ensured::Next(Box::new(StepAnswer::done(thrown(&failure, by_call))))
+            }
         };
     }
     match result {
         Outcome::Value(value) => Ensured::Value(value),
-        Outcome::Failed(Failure::Owner { code, message }, _) if !step.ensured && needs_ensure(&code, &message) => {
-            Ensured::Next(StepAnswer::call(Step { phase: Phase::Ensure, ensured: true, ..step }, ensure_call(nonce)))
+        Outcome::Failed(Failure::Owner { code, message }, _)
+            if !step.ensured && needs_ensure(&code, &message) =>
+        {
+            Ensured::Next(Box::new(StepAnswer::call(
+                Step { phase: Phase::Ensure, ensured: true, ..step },
+                ensure_call(nonce),
+            )))
         }
-        Outcome::Failed(failure, by_call) => Ensured::Next(StepAnswer::done(thrown(&failure, by_call))),
+        Outcome::Failed(failure, by_call) => {
+            Ensured::Next(Box::new(StepAnswer::done(thrown(&failure, by_call))))
+        }
     }
 }
 
@@ -354,7 +398,9 @@ fn channel(
     people: &[ChannelPerson],
 ) -> StepAnswer {
     let entries: Vec<Person> = people.iter().map(|p| p.person.clone()).collect();
-    let plan = |key: &str, conversation: &str| channel_plan(title, chief_name, &entries, key, conversation);
+    let plan = |key: &str, conversation: &str| {
+        channel_plan(title, chief_name, &entries, key, conversation)
+    };
     let send = |key: &str| {
         let params = plan(key, "").get("params").cloned().unwrap_or(Value::Null);
         ops_call(op("channel.create", key.to_owned(), params))
@@ -365,7 +411,9 @@ fn channel(
             Some(body) => StepAnswer::call(Step { phase: Phase::Invite, ..step }, ops_call(body)),
             None => {
                 let record = step.record.clone();
-                StepAnswer::done(json!({"record": record, "conversation": conversation, "invited": step.invited}))
+                StepAnswer::done(
+                    json!({"record": record, "conversation": conversation, "invited": step.invited}),
+                )
             }
         }
     };
@@ -379,24 +427,31 @@ fn channel(
             StepAnswer::call(Step { phase: Phase::Send, key, ..step }, call)
         }
         Phase::Invite => {
-            let Some(conversation) = step.record.as_ref().and_then(|r| r.main_conversation.clone()) else {
+            let Some(conversation) = step.record.as_ref().and_then(|r| r.main_conversation.clone())
+            else {
                 return StepAnswer::done(json!({"badReply": true}));
             };
             let mut step = step;
             let who = people.get(step.invited.len()).map(|p| p.label.clone()).unwrap_or_default();
             step.invited.push(match outcome(event) {
                 Outcome::Value(_) => Invited { who, ok: true, code: None },
-                Outcome::Failed(Failure::Owner { code, .. }, _) => Invited { who, ok: false, code: Some(code) },
-                Outcome::Failed(..) => Invited { who, ok: false, code: Some("unreachable".to_owned()) },
+                Outcome::Failed(Failure::Owner { code, .. }, _) => {
+                    Invited { who, ok: false, code: Some(code) }
+                }
+                Outcome::Failed(..) => {
+                    Invited { who, ok: false, code: Some("unreachable".to_owned()) }
+                }
             });
             invite(step, &conversation)
         }
         _ => {
             let key = step.key.clone();
             match ensuring(step.clone(), event, nonce, |_| send(&key)) {
-                Ensured::Next(answer) => answer,
+                Ensured::Next(answer) => *answer,
                 Ensured::Value(value) => {
-                    let Some(record) = parse_one(&value) else { return StepAnswer::done(json!({"badReply": true})) };
+                    let Some(record) = parse_one(&value) else {
+                        return StepAnswer::done(json!({"badReply": true}));
+                    };
                     let Some(conversation) = record.main_conversation.clone() else {
                         return StepAnswer::done(json!({"badReply": true}));
                     };
@@ -417,9 +472,9 @@ enum Change {
 impl Change {
     fn target<'a>(&self, chiefs: &'a [Record]) -> Option<&'a Record> {
         match self {
-            Change::Rename { conversation, .. } => {
-                chiefs.iter().find(|c| c.main_conversation.as_deref() == Some(conversation.as_str()))
-            }
+            Change::Rename { conversation, .. } => chiefs
+                .iter()
+                .find(|c| c.main_conversation.as_deref() == Some(conversation.as_str())),
             Change::Primary { id } => chiefs.iter().find(|c| &c.id == id),
         }
     }
@@ -427,7 +482,13 @@ impl Change {
 
 /// `renameChief` and `makePrimaryChief`: read the list when the Chief is not in it (or after a conflict),
 /// `chief.update` at its revision, and one retry on a revision conflict.
-fn change(step: Step, chiefs: Vec<Record>, event: Option<&Event>, nonce: &str, change: Change) -> StepAnswer {
+fn change(
+    step: Step,
+    chiefs: Vec<Record>,
+    event: Option<&Event>,
+    nonce: &str,
+    change: Change,
+) -> StepAnswer {
     let send = |step: Step, chiefs: &[Record], answer: StepAnswer| -> StepAnswer {
         let Some(record) = change.target(chiefs) else {
             return answer.with_done(renamed(Some(RenameFailure::NotFound)));
@@ -446,7 +507,11 @@ fn change(step: Step, chiefs: Vec<Record>, event: Option<&Event>, nonce: &str, c
             ),
         };
         let next = Step { phase: Phase::Send, record: Some(record.clone()), ..step };
-        StepAnswer { step: Some(next), call: Some(ops_call(op("chief.update", key, params))), ..answer }
+        StepAnswer {
+            step: Some(next),
+            call: Some(ops_call(op("chief.update", key, params))),
+            ..answer
+        }
     };
     match step.phase {
         Phase::Start if change.target(&chiefs).is_none() => {
@@ -463,19 +528,26 @@ fn change(step: Step, chiefs: Vec<Record>, event: Option<&Event>, nonce: &str, c
                 };
                 send(step, &list, answer)
             }
-            Outcome::Failed(failure, _) => StepAnswer::done(renamed(Some(rename_failure(&failure)))),
+            Outcome::Failed(failure, _) => {
+                StepAnswer::done(renamed(Some(rename_failure(&failure))))
+            }
         },
         _ => match outcome(event) {
             Outcome::Value(value) => {
-                let Some(record) = step.record.clone() else {
+                let Some(record) = step.record else {
                     return StepAnswer::done(renamed(Some(RenameFailure::NotFound)));
                 };
                 let parsed = parse_one(&value);
                 let changed = match &change {
-                    Change::Rename { name, .. } => parsed.unwrap_or(Record { name: name.clone(), rev: record.rev + 1, ..record }),
-                    Change::Primary { .. } => {
-                        Record { is_default: true, ..parsed.unwrap_or(Record { rev: record.rev + 1, ..record }) }
-                    }
+                    Change::Rename { name, .. } => parsed.unwrap_or(Record {
+                        name: name.clone(),
+                        rev: record.rev + 1,
+                        ..record
+                    }),
+                    Change::Primary { .. } => Record {
+                        is_default: true,
+                        ..parsed.unwrap_or(Record { rev: record.rev + 1, ..record })
+                    },
                 };
                 let primary = matches!(change, Change::Primary { .. });
                 let list = chiefs
@@ -488,10 +560,14 @@ fn change(step: Step, chiefs: Vec<Record>, event: Option<&Event>, nonce: &str, c
                     .collect();
                 StepAnswer { chiefs: Some(list), ..StepAnswer::done(renamed(None)) }
             }
-            Outcome::Failed(Failure::Owner { code, .. }, _) if code == "revision.conflict" && step.attempt == 0 => {
+            Outcome::Failed(Failure::Owner { code, .. }, _)
+                if code == "revision.conflict" && step.attempt == 0 =>
+            {
                 StepAnswer::call(Step { phase: Phase::List, attempt: 1, ..step }, list_call())
             }
-            Outcome::Failed(failure, _) => StepAnswer::done(renamed(Some(rename_failure(&failure)))),
+            Outcome::Failed(failure, _) => {
+                StepAnswer::done(renamed(Some(rename_failure(&failure))))
+            }
         },
     }
 }
