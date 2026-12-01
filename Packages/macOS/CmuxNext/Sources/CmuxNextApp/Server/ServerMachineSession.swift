@@ -116,3 +116,25 @@ final class ServerMachineSession {
         started = false
     }
 }
+
+private nonisolated enum ServerLinkError: Error, LocalizedError {
+    case unsafeSocket(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .unsafeSocket(let detail): detail
+        }
+    }
+}
+
+private extension DaemonIdentity {
+    func checkNotLocal(local: DaemonIdentity?) throws {
+        guard let local else {
+            throw ServerLinkError.unsafeSocket("this Mac's daemon identity is unknown")
+        }
+        let sameSession = sessionID != nil && sessionID == local.sessionID
+        if generation == local.generation || sameSession {
+            throw ServerLinkError.unsafeSocket("the link socket is this Mac's own daemon")
+        }
+    }
+}

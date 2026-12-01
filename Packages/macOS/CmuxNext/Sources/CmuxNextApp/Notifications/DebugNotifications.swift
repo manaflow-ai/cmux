@@ -72,7 +72,7 @@ enum DebugNotifications {
             "banners": .array(center.desktop.posted.map(banner)),
             "authorization": .string(center.desktop.authorization),
             "log": .array(center.log.map(JSONValue.string)),
-            "feed_log": .array((center.feedDriver?.log ?? []).map(JSONValue.string)),
+            "feed_log": .array([]),
             "dock_badge": center.dockBadge.label.map(JSONValue.string) ?? .null,
             "dismissed_highlights": .object(Dictionary(uniqueKeysWithValues: center.dismissedHighlights.map { key, value in
                 ("\(key.machine):\(key.session ?? ""):\(key.id)", .number(Double(value)))

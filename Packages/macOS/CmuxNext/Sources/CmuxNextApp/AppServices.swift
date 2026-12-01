@@ -16,6 +16,7 @@ import CmuxNextComputerUsePreview
 import CmuxNextControl
 import CmuxNextCrashReporting
 import CmuxNextDesign
+import CmuxNextHostedChief
 import CmuxNextMobileHost
 import CmuxNextDaemon
 import CmuxNextDaemonService
@@ -128,6 +129,15 @@ final class AppServices {
                                                                   deadline: DemandTimer(owner: "workspace-hibernation"), memoryPressure: memoryPressure, terminals: LocalTerminalFreeing(DaemonParkableTerminals(store: machines.local.store, connection: { [machines] in machines.local.connection })))
     /// Local Chief computer-control switch state.
     let localComputerControl = ChiefComputerControlStore()
+    typealias ModelSignInOpened = @MainActor (String, @escaping @MainActor () -> Void) -> Void
+
+    /// The daemon handlers command: while an action runs, the machine that owns its explicit
+    /// target (`ActionRouting`); otherwise the active window's machine (local or SSH/paired server).
+    var activeDaemon: DaemonService {
+        if let routedDaemon { return routedDaemon }
+        guard let machine = windows.active?.state.machineID else { return daemon }
+        return machines.daemon(machine: machine) ?? machines.anyDaemon(machine: machine) ?? daemon
+    }
     /// The feed: the daemon's feed client (`feed.*`) and the app's presence.
     private(set) lazy var feed: FeedService = FeedService(
         local: daemon,

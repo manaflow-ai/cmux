@@ -75,7 +75,7 @@ extension AppControl {
             let data = try await call()
             return data.isEmpty ? .object([:]) : try JSONValue.parse(data)
         } catch let error as CodeRouterError {
-            throw ControlError(code: error.billingFailure.code, message: error.billingFailure.message)
+            throw ControlError(code: "unavailable", message: error.description)
         }
     }
 

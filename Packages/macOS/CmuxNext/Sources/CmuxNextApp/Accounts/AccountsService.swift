@@ -14,10 +14,10 @@ import CmuxNextCompat
 final class AccountsService: AccountsServices {
     unowned let services: AppServices
     private(set) lazy var model = AccountsModel(services: self)
-    private(set) lazy var github = GitHubConnections(scope: { nil }, call: { _, _ in throw FeedServiceError.signedOut }, open: { _ in })
-    private(set) lazy var chiefConnections = ChiefConnections(scope: { nil }, call: { _, _ in throw FeedServiceError.signedOut }, open: { _ in })
-    private(set) lazy var agentKeys = TeamAgentKeys(scope: { nil }, call: { _, _ in throw FeedServiceError.signedOut })
-    private(set) lazy var modelsPolicy = TeamModelsPolicy(scope: { nil }, call: { _, _ in throw FeedServiceError.signedOut })
+    private(set) lazy var github = GitHubConnections(scope: { nil }, call: { _, _, _, _ in throw FeedServiceError.signedOut }, open: { _ in })
+    private(set) lazy var chiefConnections = ChiefConnections(scope: { nil }, call: { _, _, _, _ in throw FeedServiceError.signedOut }, open: { _ in })
+    private(set) lazy var agentKeys = TeamAgentKeys(scope: { nil }, call: { _, _, _, _ in throw FeedServiceError.signedOut })
+    private(set) lazy var modelsPolicy = TeamModelsPolicy(scope: { nil }, call: { _, _, _, _ in throw FeedServiceError.signedOut })
     let cloudClaudeApproval = SettingsModels.CloudClaudeApproval()
     /// `models.spreadUsage` mirrored into the agent server for the app's life.
     private var spreadMirror: Task<Void, Never>?

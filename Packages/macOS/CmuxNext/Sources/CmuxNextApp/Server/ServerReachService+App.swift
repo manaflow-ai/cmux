@@ -18,9 +18,8 @@ extension ServerReachService {
         return ServerReachService(
             machines: services.machines,
             mainWork: services.mainWork,
-            call: { [weak feed] path, body in
-                guard let feed else { throw FeedServiceError.signedOut }
-                return try await feed.call(path, body)
+            call: { _, _ in
+                throw FeedServiceError.signedOut
             },
             signedInUser: { nil },
             paths: SSHPaths.standard(bundleID: services.environment.launch.bundleID),

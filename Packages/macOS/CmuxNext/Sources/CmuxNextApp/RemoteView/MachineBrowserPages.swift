@@ -34,7 +34,7 @@ struct MachineBrowserPages {
             state: { [weak machines, weak hosts] in
                 let name = machines?.machineName(record.machine) ?? record.machine
                 let daemon = machines?.daemon(machine: record.machine)
-                return .resolve(name: name, isCloud: machines?.session(record.machine) != nil,
+                return .resolve(name: name, isCloud: false,
                                 connected: daemon?.connection != nil, installed: hosts?.installed(record.machine))
             },
             openLocally: { [weak cache] url in

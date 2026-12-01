@@ -1,6 +1,7 @@
 import CmuxNextAccounts
 import CmuxNextActions
 import CmuxNextAppCore
+import CmuxNextPages
 import Foundation
 
 @MainActor

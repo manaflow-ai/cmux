@@ -203,7 +203,7 @@ final class ServerReachService {
     private nonisolated static func okValue(_ data: Data) throws -> Any {
         let raw = try JSONSerialization.jsonObject(with: data)
         guard let object = raw as? [String: Any], object["ok"] as? Bool == true else {
-            throw ServerReachPlan.ReadError.badResponse
+            throw ServerReachPlan.ReadError.malformed("response")
         }
         return object["value"] ?? [String: Any]()
     }

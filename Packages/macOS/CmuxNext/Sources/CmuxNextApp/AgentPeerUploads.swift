@@ -34,7 +34,7 @@ struct AgentPeerUploads {
         }
     }
 
-    private static let peerUploads = AgentPaneStagedUploads<Target>()
+    private static let peerUploads = AgentPaneStagedUploads<Target>(owner: "peer")
 
     static func stager(tab: String, services: AppServices) -> AgentPaneUploadStager? {
         guard let target = target(tab: tab, services: services) else { return nil }

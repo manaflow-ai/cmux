@@ -110,7 +110,7 @@ final class AppControl {
                 let link = try await { @MainActor in
                     try await AgentServerHost.shared.mintPairingLink()
                 }()
-                var result: [String: JSONValue] = [
+                var result: [String: CmuxNextSettings.JSONValue] = [
                     "deep_link": .string(link.deepLinkURL.absoluteString),
                     "pairing_url": .string(link.pairingHTTPURL.absoluteString),
                     "host": .string(link.host),
