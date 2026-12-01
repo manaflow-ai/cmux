@@ -429,6 +429,24 @@ final class PooledWebView: UIView, WKNavigationDelegate {
     #if DEBUG
     /// Made since launch (`WebMarkdownRenderer.census`).
     nonisolated static let made = Atomic<Int>(0)
+    /// What this view's page did (tests: cmux#72002): renders asked, its messages (current render's / an earlier
+    /// one's), and the paint snapshots asked, answered and dropped.
+    struct PageTrace: Sendable {
+        var renders = 0
+        var ready = 0
+        var heights = 0
+        var staleHeights = 0
+        var painted = 0
+        var stalePainted = 0
+        var answers = 0
+        var dropped = 0
+    }
+    private(set) var pageTrace = PageTrace()
+    var pageTraceLine: String {
+        let t = pageTrace
+        return "ready=\(isReady)/\(t.ready) renders=\(t.renders) heights=\(t.heights)/\(t.staleHeights) "
+            + "painted=\(t.painted)/\(t.stalePainted) snaps=\(t.answers)/\(t.dropped) alpha=\(webView.alpha)"
+    }
     #endif
 
     fileprivate let webView: MarkdownWebView
@@ -532,6 +550,9 @@ final class PooledWebView: UIView, WKNavigationDelegate {
         switch type {
         case "ready":
             isReady = true
+            #if DEBUG
+            pageTrace.ready += 1
+            #endif
             let work = pending
             pending = nil
             work?()
@@ -540,6 +561,9 @@ final class PooledWebView: UIView, WKNavigationDelegate {
         case "height":
             // The height of this view's current render only: not the page's first layout (posted before any
             // render, empty: 0), and not an earlier body's (posted as the view went to another host).
+            #if DEBUG
+            if (message["token"] as? NSNumber)?.intValue == renderToken { pageTrace.heights += 1 } else { pageTrace.staleHeights += 1 }
+            #endif
             if let value = message["height"] as? Double, (message["token"] as? NSNumber)?.intValue == renderToken {
                 onHeight?(CGFloat(value))
             }
@@ -554,6 +578,9 @@ final class PooledWebView: UIView, WKNavigationDelegate {
         let key = Self.key(markdown: markdown, style: style)
         renderedKey = key
         renderToken &+= 1
+        #if DEBUG
+        pageTrace.renders += 1
+        #endif
         let token = renderToken
         isPainted = false
         // A recycled view still shows its previous body until the new one paints: hidden until then (the host's
@@ -575,6 +602,9 @@ final class PooledWebView: UIView, WKNavigationDelegate {
     /// loaded): WebKit's next presentation update puts that frame on screen, and only then does the view show.
     /// A page that draws no frame (its process throttled, out of a window) keeps its host's text until it does.
     private func painted(_ token: Int) {
+        #if DEBUG
+        if token == renderToken, !isPainted { pageTrace.painted += 1 } else { pageTrace.stalePainted += 1 }
+        #endif
         guard token == renderToken, !isPainted else { return }
         let configuration = WKSnapshotConfiguration()
         configuration.rect = CGRect(x: 0, y: 0, width: 1, height: 1)
@@ -589,6 +619,8 @@ final class PooledWebView: UIView, WKNavigationDelegate {
                 #if DEBUG
                 let answered = CACurrentMediaTime()
                 defer { Self.paintCost.answer(CACurrentMediaTime() - answered) }
+                self?.pageTrace.answers += 1
+                if let self, token != self.renderToken || self.isPainted { self.pageTrace.dropped += 1 }
                 #endif
                 guard let self, token == self.renderToken, !self.isPainted else { return }
                 self.isPainted = true

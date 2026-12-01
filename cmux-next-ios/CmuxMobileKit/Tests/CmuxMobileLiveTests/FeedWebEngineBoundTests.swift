@@ -112,7 +112,7 @@ import UIKit
         await wait(seconds: seconds, in: rig.window) {
             blockers = restBlockers(rig)
             checks += 1
-            for blocker in blockers { failedChecks[String(blocker.prefix { $0 != "=" && $0 != "[" }), default: 0] += 1 }
+            for blocker in blockers { failedChecks[String(blocker.prefix { $0 != "=" && $0 != "[" && $0 != "(" }), default: 0] += 1 }
             return blockers.isEmpty
         }
         let counts = failedChecks.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)/\(checks)" }.joined(separator: ", ")
@@ -132,8 +132,10 @@ import UIKit
     static func restBlockers(_ rig: Rig) -> [String] {
         let table = rig.table
         var blockers: [String] = []
-        if !rig.list.rowsSettled { blockers.append("notSettled") }
-        if heldHeights(rig.list) > 0 { blockers.append("heldHeights=\(heldHeights(rig.list))") }
+        if !rig.list.rowsSettled {
+            blockers.append("notSettled(marks=\(rig.list.movingMarks) last=\(rig.list.movingOffsets.joined(separator: ",")))")
+        }
+        if heldHeights(rig.list) > 0 { blockers.append("heldHeights=\(heldHeights(rig.list))[\(rig.list.heldHeightLine)]") }
         if renderer.census.waiting > 0 { blockers.append("waiting=\(renderer.census.waiting)") }
         let paths = (table.indexPathsForVisibleRows ?? [])
             .filter { $0.section == 1 && table.bounds.intersects(table.rectForRow(at: $0)) }
@@ -145,7 +147,8 @@ import UIKit
             let web = heldView(host) as? PooledWebView
             let drawn = drawnHeight(host).map { String(format: "%.1f", $0) } ?? "nil"
             blockers.append("unshown[\(id) y=\(Int(cell.frame.minY)) holds=\(host.isShowing) webPainted=\(web?.isPainted == true) "
-                + "fallback=\(host.isShowingFallback) drawn=\(drawn) body=\(String(format: "%.1f", host.bounds.height))]")
+                + "fallback=\(host.isShowingFallback) drawn=\(drawn) body=\(String(format: "%.1f", host.bounds.height)) "
+                + "page{\(web?.pageTraceLine ?? "-")}]")
         }
         return blockers
     }
