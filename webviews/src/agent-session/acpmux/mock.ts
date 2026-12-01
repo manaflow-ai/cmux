@@ -20,7 +20,6 @@ import {
 import { mockGitCommit, mockGitDiff, mockGitPush, mockGitStatus } from "./mockGit";
 import { mockFileSearch } from "./mockFiles";
 import { dataUrlImageSize } from "./conversation/imageEntries";
-import { sampleAgentHome, type AgentHome } from "./session-info/carriedSectionModel";
 import { lightTurn, loadTurn, streamedReply, streamedTool } from "./loadFixture";
 import {
   journeyCell,
@@ -69,8 +68,9 @@ type MockAuthGlobals = {
   cmuxAcpmuxMockListSize?: number;
   /** `fleet`: those listed sessions shaped as a fleet Mac's rows (mockFixture.ts `fleetListedSession`). */
   cmuxAcpmuxMockListShape?: "fleet";
-  /** bench/sim-ladder.bench.ts: page the list by the client's `limit` (`_acpmux/watch`, then `_acpmux/sessions`
-   *  from `nextCursor`), as acpmux does (list_reply.rs), so each page holds the first page, as the app's do. */
+  /** The benches that list many sessions (sim-ladder, update-one, render-counts, session-scale-*, chat-fast-scroll):
+   *  page the list by the client's `limit` (`_acpmux/watch`, then `_acpmux/sessions` from `nextCursor`), as acpmux
+   *  does (list_reply.rs), so each page holds the first page, as the app's do. */
   cmuxAcpmuxMockPaged?: boolean;
 };
 
@@ -339,8 +339,6 @@ export class MockAcpmuxSocket {
   /// Stashed drafts by chat, newest first, as acpmux keeps them (stash.rs), without its limits.
   private stash = new Map<string, { id: string; text: string; attachments: unknown[]; at: number }[]>();
   private stashSerial = 0;
-  /** Session Info's Carried memory (`_acpmux/agent_home`): sample files and proposals, settled by resolve. */
-  private agentHome: AgentHome | undefined;
   private handoffs = new MockHandoffs(
     () => this.sessions,
     (source, harness) => {
@@ -386,6 +384,8 @@ export class MockAcpmuxSocket {
   private queue: Promise<unknown> = Promise.resolve();
   /// Prompts sent and not yet finished; one sent while another runs is reported queued.
   private pending = 0;
+  /// The text of the prompt whose turn runs now: a `/compact` makes a prompt sent behind it `afterCompaction`.
+  private runningText: string | undefined;
   /// The first-user journey cell this daemon serves (`?journey=HARNESS:STATE`), if any.
   private readonly journey: JourneyCell | undefined;
 
@@ -1053,30 +1053,6 @@ export class MockAcpmuxSocket {
         this.stash.delete(from);
         return { moved: moving.length, ids: source.map((entry) => entry.id) };
       }
-      // Session Info's Carried memory (acpmux agent_home.rs): sample files and two proposals; a
-      // resolve settles the ones it names, as the daemon would, and refuses an id it does not hold.
-      case "_acpmux/agent_home": {
-        this.agentHome ??= sampleAgentHome(Date.now(), 2);
-        return this.agentHome;
-      }
-      case "_acpmux/agent_home_resolve": {
-        this.agentHome ??= sampleAgentHome(Date.now(), 2);
-        const held = new Set(this.agentHome.proposals.map((proposal) => proposal.id));
-        const ids = (value: unknown) => (Array.isArray(value) ? value.map(String) : []);
-        const accepted = ids(params.accept).filter((id) => held.has(id));
-        const dropped = ids(params.drop).filter((id) => held.has(id) && !accepted.includes(id));
-        const refused = [...ids(params.accept), ...ids(params.drop)]
-          .filter((id) => !held.has(id))
-          .map((id) => ({ id, reason: "unknown proposal" }));
-        const settled = new Set([...accepted, ...dropped]);
-        const revision = (this.agentHome.revision ?? 0) + (accepted.length > 0 ? 1 : 0);
-        this.agentHome = {
-          ...this.agentHome,
-          revision,
-          proposals: this.agentHome.proposals.filter((proposal) => !settled.has(proposal.id)),
-        };
-        return { accepted, dropped, refused, revision };
-      }
       // The memory inbox's Accept and Dismiss (acpmux hub/memory.rs): writes nothing here, and logs
       // the `memory_resolved` record the daemon would, with only the offer's facts still open.
       case "_acpmux/memory_resolve": {
@@ -1322,16 +1298,30 @@ export class MockAcpmuxSocket {
             return { id, mimeType, ...(block.name ? { name: block.name } : {}), ...size };
           });
         const queued = this.pending > 0 && promptId !== undefined;
+        // The prompt next in line behind a running compaction starts when it ends: its bubble stays in the
+        // transcript (acpmux hub/queue.rs `afterCompaction`), never a composer queue row.
+        const afterCompaction = queued && this.pending === 1 && /^\/compact\b/.test(this.runningText?.trim() ?? "");
         // A queued prompt's record names its images too, so its row shows them (ComposerQueue.tsx).
-        if (queued) this.emit(target, { mux: "queued", msg: { promptId, text, ...(images.length && { images }) } });
+        if (queued)
+          this.emit(target, {
+            mux: "queued",
+            msg: {
+              promptId,
+              text,
+              ...(images.length && { images }),
+              ...(afterCompaction && { afterCompaction: true }),
+            },
+          });
         this.pending += 1;
         const turn = this.queue
           .then(() => {
             if (queued) this.emit(target, { mux: "dequeued", msg: { promptId } });
+            this.runningText = text;
             return this.prompt(target, text, promptId, images, recorded.pasted.length ? recorded : undefined);
           })
           .finally(() => {
             this.pending -= 1;
+            if (this.runningText === text) this.runningText = undefined;
           });
         this.queue = turn.catch(() => undefined);
         return turn;

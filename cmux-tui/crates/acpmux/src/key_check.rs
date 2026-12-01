@@ -15,6 +15,7 @@
 use std::time::Duration;
 
 /// How long the provider has to answer before the key is saved unasked.
+// timeout: past it the key is saved unchecked (Verdict::Unreachable); the save never fails on it.
 pub const CHECK_TIMEOUT: Duration = Duration::from_secs(8);
 
 /// What the provider said about a key.
@@ -83,6 +84,35 @@ pub fn without_whitespace(secret: &str) -> String {
         .collect()
 }
 
+/// CI only: the base `claude_token.add` asks about a Claude token instead of Anthropic's, a model
+/// stub on this machine's loopback (the Cloud chat proof's `--model-stub`, whose login is made up
+/// and which Anthropic refuses: runs 46450242852 and 46450289766). Only `http://127.0.0.1:PORT` or
+/// `http://localhost:PORT` counts, so the switch never sends a pasted token off the machine.
+pub const CI_ANTHROPIC_CHECK_BASE_ENV: &str = "ACPMUX_CI_ANTHROPIC_CHECK_BASE";
+
+/// The loopback base [`CI_ANTHROPIC_CHECK_BASE_ENV`] names, read at each call; none when unset or
+/// not a loopback URL.
+pub fn ci_anthropic_check_base() -> Option<String> {
+    loopback_base(std::env::var(CI_ANTHROPIC_CHECK_BASE_ENV).ok().as_deref())
+}
+
+fn loopback_base(value: Option<&str>) -> Option<String> {
+    let value = value?.trim().trim_end_matches('/');
+    let port =
+        ["http://127.0.0.1:", "http://localhost:"].iter().find_map(|p| value.strip_prefix(p))?;
+    (!port.is_empty() && port.len() <= 5 && port.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| value.to_owned())
+}
+
+/// What a Claude Code setup token starts with.
+pub const CLAUDE_TOKEN_PREFIX: &str = "sk-ant-oat";
+
+/// The made-up Claude login of the shared model stub (scripts/cmux-next/proof_model_stub.py
+/// `claude_login`; a test pins the two). Anthropic never issued it and always refuses it, so it is
+/// saved unasked, as when Anthropic is not reached: the proof's chat talks to the stub, not
+/// Anthropic (run 46450242852: the nightly Cloud chat proof could not add its connection).
+pub const MODEL_STUB_CLAUDE_TOKEN_PREFIX: &str = "sk-ant-oat01-proofstub";
+
 /// The prefix a provider's keys start with; None: no shape is checked.
 fn prefix(provider: &str) -> Option<&'static str> {
     match provider {
@@ -123,6 +153,13 @@ fn probe(
     client: &reqwest::Client,
 ) -> reqwest::RequestBuilder {
     match provider {
+        // A Claude Code setup token (`claude setup-token`) is an OAuth bearer, not an API key:
+        // Anthropic reads it from Authorization with the OAuth beta header (cmux#57418).
+        "anthropic" if key.starts_with(CLAUDE_TOKEN_PREFIX) => client
+            .get(format!("{base}/v1/models?limit=1"))
+            .bearer_auth(key)
+            .header("anthropic-beta", "oauth-2025-04-20")
+            .header("anthropic-version", "2023-06-01"),
         "anthropic" => client
             .get(format!("{base}/v1/models?limit=1"))
             .header("x-api-key", key)
@@ -142,6 +179,15 @@ pub async fn check(provider: &str, key: &str, base: Option<&str>, timeout: Durat
     if !shape_ok(provider, key) {
         return Verdict::BadShape;
     }
+    if provider == "anthropic" && key.starts_with(MODEL_STUB_CLAUDE_TOKEN_PREFIX) {
+        return Verdict::Unreachable(
+            "the model stub's made-up login: not asked of Anthropic".into(),
+        );
+    }
+    #[cfg(test)]
+    let overridden = test_base::get();
+    #[cfg(test)]
+    let base = base.or(overridden.as_deref());
     let Some(base) = base.or_else(|| default_base(provider)) else {
         return Verdict::Unreachable("no check for this provider".into());
     };
@@ -174,6 +220,37 @@ pub async fn check(provider: &str, key: &str, base: Option<&str>, timeout: Durat
     }
 }
 
+/// Tests: where [`check`] asks when its caller names no base, on this thread, so a handler test
+/// never asks a real provider about a fixture key (a networked host answered 401 and the save
+/// was refused; an offline one saved it).
 #[cfg(test)]
+pub(crate) mod test_base {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static BASE: RefCell<Option<String>> = const { RefCell::new(None) };
+    }
+
+    /// Clears the base when dropped.
+    pub(crate) struct Guard;
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            BASE.with(|b| *b.borrow_mut() = None);
+        }
+    }
+
+    /// Points [`super::check`] at BASE on this thread until the guard drops.
+    pub(crate) fn set(base: &str) -> Guard {
+        BASE.with(|b| *b.borrow_mut() = Some(base.to_owned()));
+        Guard
+    }
+
+    pub(super) fn get() -> Option<String> {
+        BASE.with(|b| b.borrow().clone())
+    }
+}
+
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "key_check_tests.rs"]
 mod tests;

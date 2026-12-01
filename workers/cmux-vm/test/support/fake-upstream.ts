@@ -39,6 +39,8 @@ export interface UpstreamCall {
   readonly search: URLSearchParams;
   readonly json: unknown;
   readonly bytes: Uint8Array | null;
+  /** The request's x-freestyle-background-after-secs, or null. */
+  readonly backgroundAfter?: string | null;
 }
 
 export type UpstreamOperation =
@@ -119,7 +121,22 @@ export function makeFakeUpstream(apiKey: string) {
     splitCreateNetworks: boolean;
     /** The create answer's `debug` object (the provider's own phase timings), when set. */
     createDebug: unknown;
-  } = { lostCreateResponses: 0, lostSnapshotResponses: 0, hideCreateNetworks: false, splitCreateNetworks: false, createDebug: undefined };
+    /**
+     * The next creates the provider is slow to make (a burst, staging 2026-11-27): held open without
+     * x-freestyle-background-after-secs, the edge cuts the call (524) before the VM exists; with it, the create answers
+     * 202 and its stored answer (the VM) follows `slowCreatePolls` pending polls.
+     */
+    slowCreates: number;
+    slowCreatePolls: number;
+    /** The next creates make their VM but none of the TLS rules their body carried (production run 46234525670). */
+    rulelessCreates: number;
+    /**
+     * The next creates' VMs are still booting at the provider: each reads "starting" for its next `bootingReads` GETs
+     * and, like the provider, refuses a disk grow (409) until it runs (staging 2026-11-29 09:16-09:22Z).
+     */
+    bootingCreates: number;
+    bootingReads: number;
+  } = { bootingCreates: 0, bootingReads: 3, rulelessCreates: 0, slowCreates: 0, slowCreatePolls: 2, lostCreateResponses: 0, lostSnapshotResponses: 0, hideCreateNetworks: false, splitCreateNetworks: false, createDebug: undefined };
   /**
    * Private networks belong to mesh-fakes.ts, which sets this: a create that names a network joins it here. Answers the
    * VM's attachments, or null when the account has no such network (the create is then refused, as the provider's).
@@ -149,6 +166,8 @@ export function makeFakeUpstream(apiKey: string) {
    */
   const backgroundRequests = new Map<string, Array<() => Response>>();
   const resizeReplies = new Map<string, () => Response>();
+  /** VMs still booting (faults.bootingCreates), with the GETs left before each runs. */
+  const booting = new Map<string, number>();
   const updateReplies = new Map<string, () => Response>();
 
   const takeFailure = (operation: UpstreamOperation): Response | null => {
@@ -233,8 +252,11 @@ export function makeFakeUpstream(apiKey: string) {
           created.vpcs = attachments;
         }
         vms.set(created.id, created);
+        if (faults.bootingCreates > 0) { faults.bootingCreates--; booting.set(created.id, faults.bootingReads); }
         const tls = read("tls");
-        const inline = typeof tls === "object" && tls !== null && "rules" in tls && Array.isArray(tls.rules) ? tls.rules : [];
+        const ruleless = faults.rulelessCreates > 0;
+        if (ruleless) faults.rulelessCreates--;
+        const inline = ruleless ? [] : typeof tls === "object" && tls !== null && "rules" in tls && Array.isArray(tls.rules) ? tls.rules : [];
         for (const value of inline) {
           if (typeof value !== "object" || value === null) continue;
           const id = `tls-${crypto.randomUUID()}`;
@@ -255,8 +277,14 @@ export function makeFakeUpstream(apiKey: string) {
           ...(faults.createDebug === undefined ? {} : { debug: faults.createDebug }),
         }, { status: 201 });
       }
-      case "get":
-        return vm === undefined ? notFound() : Response.json(vmBody(vm));
+      case "get": {
+        if (vm === undefined) return notFound();
+        const left = booting.get(vm.id);
+        if (left !== undefined) {
+          if (left <= 0) { booting.delete(vm.id); vm.state = "running"; } else booting.set(vm.id, left - 1);
+        }
+        return Response.json(vmBody(vm));
+      }
       case "getSnapshot": {
         const id = decodeURIComponent(url.pathname.slice("/v5/snapshots/".length));
         const snapshot = snapshots.get(id) ?? [...snapshots.values()].find((s) => s.slug === id);
@@ -369,6 +397,7 @@ export function makeFakeUpstream(apiKey: string) {
         if (next.cpu < vm.resources.cpu || next.memory < vm.resources.memory || next.storage < vm.resources.storage) {
           return Response.json({ code: "BAD_REQUEST", message: "grow only" }, { status: 400 });
         }
+        if ((booting.has(vm.id) || vm.state === "paused" || vm.state === "stopped") && next.storage > vm.resources.storage) return conflict("the VM is not running");
         vm.resources = next;
         return resizeReplies.get(vm.id)?.() ?? Response.json(vmBody(vm));
       }
@@ -493,7 +522,7 @@ export function makeFakeUpstream(apiKey: string) {
     const raw = request.body === null ? null : new Uint8Array(await request.clone().arrayBuffer());
     let json: unknown = null;
     if (raw !== null && contentType.includes("application/json")) json = JSON.parse(new TextDecoder().decode(raw));
-    calls.push({ method: request.method, path: url.pathname, search: url.searchParams, json, bytes: raw });
+    calls.push({ method: request.method, path: url.pathname, search: url.searchParams, json, bytes: raw, backgroundAfter: request.headers.get("x-freestyle-background-after-secs") });
     if (request.headers.get("authorization") !== `Bearer ${apiKey}`) {
       return Response.json({ code: "UNAUTHORIZED", message: "bad key" }, { status: 401 });
     }
@@ -506,6 +535,16 @@ export function makeFakeUpstream(apiKey: string) {
     }
     const route = operationOf(request.method, url);
     if (route === null) return Response.json({ code: "NOT_FOUND", message: "no route" }, { status: 404 });
+    if (route.operation === "create" && faults.slowCreates > 0) {
+      faults.slowCreates--;
+      if (request.headers.get("x-freestyle-background-after-secs") === null) return new Response("error code: 524", { status: 524 });
+      const made = await handle(route.operation, request, url, route.vmId);
+      const stored = await made.text(), status = made.status;
+      const id = `bg-${crypto.randomUUID()}`;
+      const accepted = () => Response.json({ requestId: id, status: "pending" }, { status: 202 });
+      backgroundRequests.set(id, [...Array.from({ length: faults.slowCreatePolls }, () => accepted), () => new Response(stored, { status, headers: { "content-type": "application/json" } })]);
+      return Response.json({ requestId: id }, { status: 202, headers: { "x-freestyle-background-request-id": id } });
+    }
     return handle(route.operation, request, url, route.vmId);
   };
 

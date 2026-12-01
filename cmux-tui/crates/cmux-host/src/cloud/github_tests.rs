@@ -116,6 +116,27 @@ fn asks_the_token_route_as_the_vm_install_for_its_team() {
     assert!(!note.contains(SECRET));
 }
 
+/// cmux#66109: GitHub's newer installation tokens (~390 bytes, with `-` and `.`) are handed to git
+/// and gh; before, every mint on a Cloud machine was refused as `integration.bad_answer`.
+#[test]
+fn a_newer_format_installation_token_is_handed_over() {
+    let long = format!("ghs_{}.{}-{}", "a".repeat(200), "B".repeat(120), "c9_".repeat(20));
+    assert!(long.len() > 380);
+    let answer = Answer::Http {
+        status: 200,
+        body: json!({ "token": long, "expires_at": "2026-10-25T02:00:00Z", "repo": "manaflow-ai/cmux",
+                      "permissions": { "contents": "write", "metadata": "read" }, "token_id": "0123456789abcdef" }),
+    };
+    let reply = reply_for(&ask(json!({ "contents": "write" })), &answer);
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(reply["token"], long);
+    for bad in ["ghs_", "ghs_a b", "ghs_a/b", "ghp_abc", "Bearer ghs_abc"] {
+        assert!(!super::github::installation_token(bad), "{bad}");
+    }
+    assert!(super::github::installation_token(&format!("ghs_{}", "a".repeat(2044))));
+    assert!(!super::github::installation_token(&format!("ghs_{}", "a".repeat(2045))));
+}
+
 #[test]
 fn a_policy_refusal_is_passed_through_without_a_bearer_retry() {
     let fake = Fake::default();
@@ -269,7 +290,7 @@ fn a_200_must_carry_every_field_for_the_asked_repo() {
     let read = ask(json!({ "contents": "read" }));
     let wider = Answer::Http { status: 200, body: full() };
     assert_eq!(reply_for(&read, &wider)["ok"], true, "write covers read");
-    for token in ["bearer-1", "ghs_", "ghp_personal0000", "ghs_a.b"] {
+    for token in ["bearer-1", "ghs_", "ghp_personal0000", "ghs_a b", "ghs_a/b"] {
         let mut odd = full();
         odd["token"] = json!(token);
         assert_eq!(reply(odd)["error"]["code"], "integration.bad_answer", "{token}");

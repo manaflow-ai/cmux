@@ -4,13 +4,13 @@ import {
   useCallback,
   useContext,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   useSyncExternalStore,
   type ReactNode,
   type RefObject,
+  useLayoutEffect,
 } from "react";
 import { measureElement as measureBox, useVirtualizer, type Range } from "@tanstack/react-virtual";
 import { Spinner } from "../../agent-session/acpmux/conversation/icons";
@@ -19,9 +19,10 @@ import { offsetRange, sliceBand, type VisibleSlice } from "../../ui/visibleSlice
 import { SceneContextMenu, SceneMenu } from "./sceneMenus";
 import { SceneReorderable } from "./SceneReorderable";
 import { SceneSymbol } from "./SceneSymbol";
-import { SceneChoreography, nodeChoreography } from "./SceneChoreography";
+import { nodeChoreography } from "./nodeChoreography";
+import { SceneChoreography } from "./SceneChoreography";
 import { SceneParticles } from "./SceneParticles";
-import { loopStyle, sceneTransitionKind, sceneTransitionVars, trimRange } from "./motionProps";
+import { loopStyle, trimRange, sceneTransitionKind, sceneTransitionVars } from "./motionProps";
 import {
   SceneAppeared,
   SceneLeavingContext,
@@ -34,17 +35,18 @@ import { formatSceneDate, sceneDateStyle, useSceneNow, type SceneDateStyle } fro
 import {
   sceneColor,
   sceneNumber,
+  sceneRecord,
   sceneStyle,
   sceneText,
   textStyle,
   sceneGradient,
-  sceneRecord,
   type SceneStyle,
   sceneGlass,
 } from "./sceneStyle";
 import type { SceneNode, SceneStore } from "./store";
 import { currentMotionEnv, useSceneMotion, type MotionPart } from "./useSceneMotion";
 import "./scene.css";
+import { rangeDrag } from "../../ui/rangeRelease";
 
 export type SceneDispatch = (node: string, event: string, payload?: unknown) => void;
 /** The embedding host resolves an app-relative bundle path to a trusted local resource URL.
@@ -299,15 +301,8 @@ function SceneSlider({ node, dispatch, disabled }: { node: SceneNode; dispatch: 
       value={shown}
       disabled={!live}
       aria-label={sceneText(node.props.help) || undefined}
-      onPointerDown={(event) => {
-        dragging.current = true;
-        // A release outside the track still ends the drag here.
-        event.currentTarget.setPointerCapture?.(event.pointerId);
-      }}
-      onPointerUp={endDrag}
-      onPointerCancel={endDrag}
-      onLostPointerCapture={endDrag}
-      onBlur={endDrag}
+      // No pointer capture (rangeRelease.ts): the thumb holds the mouse for its drag.
+      {...rangeDrag({ start: () => (dragging.current = true), end: endDrag })}
       onChange={(event) => {
         if (!live) return;
         const snapped = sliderSnap(Number(event.currentTarget.value), range, step);
@@ -999,8 +994,15 @@ const SceneNodeView = memo(function SceneNodeView({
   const node = live ?? (leaving ? store.getDeparted(id) : undefined);
   const entering = useSceneEntering(store, node, scrolledIn?.(id) !== true);
   const inheritedDisabled = useContext(DisabledContext);
-  const ref = useCallback((element: HTMLElement | null) => measure?.(element), [measure]);
   const element = useRef<HTMLElement>(null);
+  // One ref for both: the motion hooks read `element`, and the stack measures the node.
+  const ref = useCallback(
+    (el: HTMLElement | null) => {
+      element.current = el;
+      measure?.(el);
+    },
+    [measure],
+  );
   const partRef = useRef<Element>(null);
   const type = node?.type;
   const part = useMemo<MotionPart | undefined>(() => {
@@ -1115,7 +1117,6 @@ const SceneNodeView = memo(function SceneNodeView({
     // A ZStack child's `position` (scene.css): its center at `--app-x`, `--app-y`.
     "data-positioned": style["--app-x"] !== undefined ? "" : undefined,
     className: `cmux-app-scene-node cmux-app-scene-${node.type.toLowerCase()}${sceneGlass(props.glass) ? " ui-glass" : ""}`,
-    ref: element as RefObject<HTMLDivElement & HTMLButtonElement>,
     style,
     title: sceneText(props.help) || undefined,
   };
