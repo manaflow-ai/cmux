@@ -102,6 +102,12 @@ export type OlderReserveInput = {
   rose?: number;
   /// Keep the thumb's range while the pointer owns it, consuming only the space pages fill.
   dragging?: boolean;
+  /// The bounded history window (composerSettings.ts `boundedChatWindow`): room for at most this many
+  /// unloaded prompts, the next older window, so the scrollbar covers the loaded rows and that window
+  /// rather than the whole chat (Leo: "size it per the loaded chat, and simply load "enough" and have
+  /// that sliding window and favour recency"). Pages past it land above the loaded rows, which keep
+  /// their place on screen.
+  windowPrompts?: number;
 };
 
 /// The pin's current index, tracked through prepended pages or a search; -1 if it left the rows.
@@ -126,11 +132,13 @@ function loadedPrompts(rows: readonly AcpmuxRow[]): number {
 
 /// Prompts older than the rows, per this pass's counts.
 function unloadedPrompts(input: OlderReserveInput, loaded: number): number {
-  return input.earlier !== undefined && input.earlier > 0
-    ? input.earlier
-    : input.promptCount !== undefined
-      ? input.promptCount - loaded
-      : 0;
+  const unloaded =
+    input.earlier !== undefined && input.earlier > 0
+      ? input.earlier
+      : input.promptCount !== undefined
+        ? input.promptCount - loaded
+        : 0;
+  return input.windowPrompts !== undefined ? Math.min(unloaded, input.windowPrompts) : unloaded;
 }
 
 /// Estimated height of unloaded history: loaded height per prompt times unloaded prompts.

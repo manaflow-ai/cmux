@@ -203,6 +203,7 @@ import { transcriptRangeText } from "./conversation/transcriptCopy";
 import { chatColumnOf, useChatSizing } from "./chatWidth";
 import { useChatDisplay, useChatRenderPipeline, sendPopEnabled, useSendScrollsToTop } from "./chatDisplay";
 import { useComposerSettings } from "./composerSettings";
+import { OLDER_WINDOW_TURNS } from "./direct/turnWindow";
 import { type Folds } from "./conversation/viewFolds";
 import { noteSendFromLatest } from "./conversation/sendMorph";
 import { sinceDone } from "./conversation/unreadState";
@@ -2088,7 +2089,7 @@ function TranscriptView({
   const sendScrollsToTop = useSendScrollsToTop();
   const measuredLook = useRef(chatLook);
   // The attachment view moves attachments between a prompt's bubble and the band above it (UserBubble.tsx), so a new one re-estimates every prompt (model.ts).
-  const { attachmentView } = useComposerSettings();
+  const { attachmentView, boundedChatWindow } = useComposerSettings();
   const measuredView = useRef(attachmentView);
   // Rows place by drawn height once drawn, by estimate until then; a layered map (conversation/layeredMap.ts) so a measured row changes its layer, not a copy of every entry.
   const [drawn, setDrawn] = useState(LayeredMap.empty<DrawnHeight>);
@@ -3985,10 +3986,13 @@ function TranscriptView({
           promptCount,
           rose: roomRose,
           dragging: draggedHeight !== undefined,
-          // Exact where this chat was held whole before at this width (transcriptHeights.ts).
-          knownAbove: hasPromptTops(sessionId, rowWidth)
-            ? (row) => knownPromptTop(sessionId, rowWidth, row.id)
-            : undefined,
+          // Exact where this chat was held whole before at this width (transcriptHeights.ts); the bounded
+          // window holds room for its next window only, never the whole chat's.
+          knownAbove:
+            !boundedChatWindow && hasPromptTops(sessionId, rowWidth)
+              ? (row) => knownPromptTop(sessionId, rowWidth, row.id)
+              : undefined,
+          ...(boundedChatWindow ? { windowPrompts: OLDER_WINDOW_TURNS } : {}),
         });
     // A first page shorter than the view, with older history still to load, sits at the view's foot from its
     // first paint, where the end-pinned view puts it once the older room arrives. Drawn from the top, every
@@ -4040,6 +4044,7 @@ function TranscriptView({
     roomRose,
     canLoadNewer,
     draggedHeight,
+    boundedChatWindow,
   ]);
   useLayoutEffect(() => {
     // A render can suspend after placing rows. Only a committed placement may seed the next pass: an urgent

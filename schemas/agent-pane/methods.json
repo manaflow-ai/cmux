@@ -24,7 +24,7 @@
     "_acpmux/watch": {"params": ["enabled", "limit", "afterSeq", "listEpoch"]},
     "_acpmux/sessions": {"params": ["limit", "cursor", "usage"]},
     "_acpmux/usage": {"params": ["known"]},
-    "_acpmux/events": {"params": ["sessionId", "afterSeq", "beforeSeq", "limit", "maxBytes", "kinds", "promptIndex", "subagent", "inOrder"]},
+    "_acpmux/events": {"params": ["sessionId", "afterSeq", "beforeSeq", "limit", "maxBytes", "kinds", "promptIndex", "subagent", "inOrder", "turns", "cursor"]},
     "_acpmux/attachment": {"params": ["sessionId", "id"]},
     "_acpmux/peer_snapshot": {"params": ["sessionId"]},
     "_acpmux/peer_reconnect": {"params": ["name", "wait"]},
