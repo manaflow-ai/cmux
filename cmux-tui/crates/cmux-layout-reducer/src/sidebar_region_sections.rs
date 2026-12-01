@@ -141,7 +141,8 @@ fn move_item(
     // An items section takes it, unless it is another one that already shows the same reference.
     let accepts = |t: usize| {
         sections[t].content == Content::Items
-            && (t == s || !sections[t].items.iter().any(|item| item.reference.same(&dragged.reference)))
+            && (t == s
+                || !sections[t].items.iter().any(|item| item.reference.same(&dragged.reference)))
     };
     let mut out = sections.to_vec();
     if let Some(row) = layout.row_at(x, y)
@@ -199,13 +200,7 @@ pub enum Request {
         apps: Vec<String>,
     },
     /// A drag's in-place reorder (`SidebarRegionReorder.move`).
-    Move {
-        subject: Subject,
-        x: f64,
-        y: f64,
-        layout: RegionLayout,
-        sections: Vec<Section>,
-    },
+    Move { subject: Subject, x: f64, y: f64, layout: RegionLayout, sections: Vec<Section> },
     /// The union of a section's rows (`SidebarRegionReorder.frame(of:in:)`).
     Frame { section: String, layout: RegionLayout },
 }
@@ -235,10 +230,9 @@ pub fn respond(request: &Request) -> Reply {
         Request::Presenting { sections, hidden, apps } => {
             Reply { sections: Some(presenting(sections, hidden, apps)), ..Reply::default() }
         }
-        Request::Move { subject, x, y, layout, sections } => Reply {
-            sections: move_subject(subject, *x, *y, layout, sections),
-            ..Reply::default()
-        },
+        Request::Move { subject, x, y, layout, sections } => {
+            Reply { sections: move_subject(subject, *x, *y, layout, sections), ..Reply::default() }
+        }
         Request::Frame { section, layout } => {
             Reply { frame: section_frame(section, layout), ..Reply::default() }
         }
