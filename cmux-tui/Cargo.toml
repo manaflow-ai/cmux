@@ -16,10 +16,10 @@ workspace = true
 [workspace]
 resolver = "2"
 members = [
+    "crates/cmux-workspace-hack",
     "crates/acpmux",
     "crates/cmux-bytes",
     "crates/cmux-pool-pod",
-    "crates/cmux-vmd",
     "crates/cmux-terminal-host-protocol",
     "crates/acpmux-tui",
     "crates/cmux-egress",
@@ -84,6 +84,7 @@ members = [
     "crates/cmux-bundle",
     "crates/cmux-kitty-media",
     "crates/cmux-api-compat",
+    "crates/cmux-wire-lockstep",
     "crates/cmux-tui-remote-access",
     "crates/cmux-layout-reducer",
     "crates/cmux-focus-core",
@@ -101,7 +102,6 @@ members = [
     "crates/cmux-auto-session",
     "crates/cmux-cloud-tasks",
     "crates/cmux-cloud-config",
-    "crates/cmux-vm-pool",
     "crates/cmux-auth-coordinator",
     "crates/cmux-cloud-handlers",
     "crates/cmux-window-rules",
@@ -135,6 +135,7 @@ members = [
     "crates/cmux-cloud-phone-acp",
     "crates/cmux-tailnet-join",
     "crates/cmux-bounded",
+    "crates/cmux-tier-caps",
     "crates/cmux-place-cost",
     "crates/cmux-no-checkout",
     "crates/cmux-remote-protocol",
@@ -317,7 +318,6 @@ default-members = [
     "crates/cmux-auto-session",
     "crates/cmux-cloud-tasks",
     "crates/cmux-cloud-config",
-    "crates/cmux-vm-pool",
     "crates/cmux-auth-coordinator",
     "crates/cmux-cloud-handlers",
     "crates/cmux-window-rules",
@@ -342,6 +342,7 @@ default-members = [
     "crates/cmux-cloud-phone-acp",
     "crates/cmux-tailnet-join",
     "crates/cmux-bounded",
+    "crates/cmux-tier-caps",
     "crates/cmux-place-cost",
     "crates/cmux-remote-protocol",
     "crates/cmux-braid-session",
@@ -518,6 +519,7 @@ cmux-cloud-phone-acp = { path = "crates/cmux-cloud-phone-acp" }
 cmux-interactivity = { path = "crates/cmux-interactivity" }
 cmux-tailnet-join = { path = "crates/cmux-tailnet-join" }
 cmux-bounded = { path = "crates/cmux-bounded" }
+cmux-tier-caps = { path = "crates/cmux-tier-caps" }
 cmux-place-cost = { path = "crates/cmux-place-cost" }
 cmux-no-checkout = { path = "crates/cmux-no-checkout" }
 cmux-worktree-care = { path = "crates/cmux-worktree-care" }
@@ -539,7 +541,6 @@ cmux-cloud-machine = { path = "crates/cmux-cloud-machine" }
 cmux-auto-session = { path = "crates/cmux-auto-session" }
 cmux-cloud-tasks = { path = "crates/cmux-cloud-tasks" }
 cmux-cloud-config = { path = "crates/cmux-cloud-config" }
-cmux-vm-pool = { path = "crates/cmux-vm-pool" }
 cmux-cloud-handlers = { path = "crates/cmux-cloud-handlers" }
 cmux-window-rules = { path = "crates/cmux-window-rules" }
 cmux-apps = { path = "crates/cmux-apps" }
@@ -614,6 +615,7 @@ cmux-local-url = { path = "crates/cmux-local-url" }
 cmux-journal = { path = "crates/cmux-journal" }
 cmux-kitty-media = { path = "crates/cmux-kitty-media" }
 cmux-api-compat = { path = "crates/cmux-api-compat" }
+cmux-wire-lockstep = { path = "crates/cmux-wire-lockstep" }
 cmux-tui-remote-access = { path = "crates/cmux-tui-remote-access" }
 cmux-link = { path = "crates/cmux-link" }
 cmux-build-identity = { path = "crates/cmux-build-identity" }

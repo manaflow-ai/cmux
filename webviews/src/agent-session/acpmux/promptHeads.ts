@@ -346,6 +346,10 @@ export const PromptHeads = {
     list.sort((a, b) => a.seq - b.seq);
     return of(list);
   },
+  /// Each prompt as one head, oldest first (a `merged` of two indexes).
+  *heads(heads: PromptHeads): Generator<PromptHead> {
+    for (let index = 0; index < heads.length; index += 1) yield PromptHeads.head(heads, index);
+  },
   /// The number of prompts before `seq`.
   countBefore,
   /// The prompts before `seq`, sharing these columns: `heads` itself when it holds no later one.

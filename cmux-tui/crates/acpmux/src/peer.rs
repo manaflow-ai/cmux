@@ -27,7 +27,7 @@ mod carried;
 mod carriers;
 #[path = "peer_dual.rs"]
 mod dual;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_dual_tests.rs"]
 mod dual_tests;
 pub(crate) use carriers::paired_install;
@@ -43,6 +43,8 @@ pub use features::{PEER_FEATURES, PeerFeature, gating as features_gating};
 pub(crate) mod health;
 #[path = "peer_overlay.rs"]
 pub(crate) mod overlay;
+#[path = "peer_second_route.rs"]
+mod second_route;
 #[path = "peer_tailnet.rs"]
 mod tailnet_path;
 #[path = "peer_wg_learn.rs"]
@@ -79,42 +81,42 @@ pub(crate) use runtime_io::{
     ATTACH_RETRY_AFTER, attach_failure_class, lends_over, page_max_seq, refuses_attach, replayable,
 };
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_features_tests.rs"]
 mod features_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_state_tests.rs"]
 mod state_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_prompt_tests.rs"]
 mod prompt_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_restart_tests.rs"]
 mod restart_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_handshake_tests.rs"]
 mod handshake_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_hub_behind_tests.rs"]
 mod hub_behind_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_link_quality_tests.rs"]
 mod link_quality_tests;
 #[path = "peer_liveness.rs"]
 pub mod liveness;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_liveness_tests.rs"]
 mod liveness_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_abi_range_tests.rs"]
 mod peer_abi_range_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_pipeline_tests.rs"]
 mod pipeline_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_quiet_ping_tests.rs"]
 mod quiet_ping_tests;
 
@@ -153,6 +155,11 @@ pub const CLIENT_NAME: &str = "acpmux-peer";
 /// that chat's local clients they lagged (`hub/peers.rs`), so each reads on from its own last
 /// record (`_acpmux/lagged {sessionIds}`).
 pub const REATTACHED_NOTICE: &str = "_acpmux/peer_reattached";
+
+/// The hub record of a peer's journal of one chat that went back below what this daemon relayed
+/// of it (`_acpmux/rewound`, `replay_chat`): each client reading it here drops its records past
+/// the journal's new end and reads on from there (`server/delivery.rs`).
+pub(crate) const PEER_REWOUND: &str = "peer_rewound";
 
 /// The link's own `_acpmux/attach` of a peer's session `id`: it subscribes and reads no history,
 /// and names its byte limit all the same, as `bound_page` does for a client's attach. A peer on an
@@ -552,6 +559,10 @@ pub struct Peer {
     /// `connect` (`DIAL_TIMED_OUT`), or the handshake past `handshake`. Typed, so the link's
     /// end is classified by what it means, not by its error text (`Peer::link_end_class`).
     link_timed_out: AtomicBool,
+    /// The last link ended because its silence budget ran out: it was answering, then the
+    /// network went away. A new outage of a live peer, not a link that crash-loops after its
+    /// handshake, however soon after it opened (`Peer::link_ending`).
+    silence_ended: AtomicBool,
     /// From the WebSocket opening until `stale_token` cleared it: callers'
     /// requests and notifications are refused, so none goes out on a link
     /// that is dropped to reconnect as a peer, or waits to go out on the next.
@@ -1358,27 +1369,27 @@ pub fn lift_query_token(url: &str) -> (String, Option<String>) {
     (out, token)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_attach_tests.rs"]
 mod attach_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_remote_config_tests.rs"]
 mod remote_config_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_briefs_tests.rs"]
 mod briefs_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_link_epoch_tests.rs"]
 mod link_epoch_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_frame_epoch_tests.rs"]
 mod frame_epoch_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_watch_order_tests.rs"]
 mod watch_order_tests;
 

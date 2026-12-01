@@ -103,6 +103,7 @@ struct Setup {
     /// off). The window server shows a commit about one refresh late, so key to screen halves at
     /// 120 Hz; the mode is this process's only and goes back when it exits.
     #[serde(default)]
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     raise_refresh: bool,
 }
 
@@ -733,6 +734,9 @@ fn serve_session(
     // apply or send one anyway: it never holds control (clipboard.rs).
     if crate::clipboard::offered(setup.clipboard && !view_only, display) {
         host_caps.push(cmux_rd_core::service::caps::CLIPBOARD_TEXT);
+        // Images and files too, under the same control-only rule (clipboard.rs): both
+        // clipboards it watches carry them.
+        host_caps.push(cmux_rd_core::service::caps::CLIPBOARD_MEDIA);
     }
     let negotiated = match negotiate(&service, &caps, &[SERVICE_DESKTOP], &host_caps) {
         Ok(n) => n,
