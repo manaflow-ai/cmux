@@ -357,3 +357,4 @@ mod tests;
 
 // scratch: deliberately does not compile (pre-merge compile check proof; never merged)
 const _SCRATCH_COMPILE_PROOF: u32 = "not a number";
+const _SCRATCH_COMPILE_PROOF_2: u64 = "still not a number";
