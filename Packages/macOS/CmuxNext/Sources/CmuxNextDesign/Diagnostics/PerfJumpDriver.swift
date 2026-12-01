@@ -30,8 +30,8 @@ public final class PerfJumpDriver {
     public nonisolated static let awayRange = 200.0...20_000.0
     /// Frames `focus: true` waits for the composer's page window to become key.
     static let focusFrames = 90
-    /// Gives the focused pane's chat composer the keyboard; false when no chat is shown there.
-    private let focusComposer: @MainActor () -> Bool
+    /// `perf.drive.keys`' driver, whose `focusComposer` gives the focused pane's chat composer the keyboard.
+    private let keys: PerfKeyDriver?
     private var focusing = 0
     private var blur = false
     private lazy var client = FrameClient(owner: "perf.drive.jump", isAnimation: false, on: .app) { [weak self] tick in
@@ -45,8 +45,8 @@ public final class PerfJumpDriver {
     private var target: [String: Any] = [:]
     private var error: String?
 
-    public init(focusComposer: @escaping @MainActor () -> Bool = { false }) {
-        self.focusComposer = focusComposer
+    public init(keys: PerfKeyDriver? = nil) {
+        self.keys = keys
     }
 
     /// `action`: "start" with `count` (jumps, 1 to ``maximumJumps``, default 20), `interval_ms` (600 to 10000, default
@@ -77,7 +77,7 @@ public final class PerfJumpDriver {
         plan = JumpDrivePlan(count: Int(count), interval: interval, awayPx: awayPx)
         self.blur = blur
         if focus, NSApp.keyWindow?.parent == nil {
-            guard focusComposer() else {
+            guard keys?.focusComposer() == true else {
                 error = "focus: no chat is shown in the focused pane"
                 return
             }
