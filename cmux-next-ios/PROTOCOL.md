@@ -541,6 +541,12 @@ is forwarded, and the service never answers it.
   transport (`cmux-mobile-link/src/outbox_wait.rs`). `echo` slow with
   `outboxUs` slow is the phone's own writer, not the network or the Mac.
   Clamped to 600000000.
+- `bulkMetered`, `bulkUnconsented` (added 2026-11-24, optional, still `v` 1):
+  upload bytes the link sent since it came up while the phone was metered
+  (cellular or Low Data Mode), with and without the person's yes
+  (`cmux-mobile-link/src/metered.rs`); absent when 0, clamped to 10^12. The
+  phone holds uploads until the yes, so `bulkUnconsented` stays absent. An
+  older Worker ignores both; an older phone never sends them.
 - Bounded: every stat is under 768 bytes; ms values are clamped to 600000.
   It names no user, device, session or address.
 - `portmap` (optional, added 2026-11-24): `{"by":"pcp"|"nat-pmp"|"upnp"|"unknown","used":bool}`,

@@ -92,6 +92,7 @@ const LINK_STAT_MAX_MS = 600_000
 const LINK_STAT_MAX_US = 600_000_000
 /** The most slow keys a `link_stat` carries (`cmux-mobile-link` `key_echo::MAX_SPIKES`). */
 const LINK_STAT_MAX_SPIKES = 6
+const LINK_STAT_MAX_BULK_BYTES = 1e12
 const LIB_VERSION = /^[0-9A-Za-z.+-]{1,32}$/
 
 /**
@@ -187,6 +188,11 @@ export function linkStatLine(f: Record<string, unknown>, kind: Attachment["kind"
     }
     if (spikes.length) line.spikes = spikes
   }
+  // Upload bytes sent on a metered network with and without the person's yes (optional, v1).
+  const bulkMetered = num(f.bulkMetered, LINK_STAT_MAX_BULK_BYTES)
+  if (bulkMetered !== undefined) line.bulkMetered = bulkMetered
+  const bulkUnconsented = num(f.bulkUnconsented, LINK_STAT_MAX_BULK_BYTES)
+  if (bulkUnconsented !== undefined) line.bulkUnconsented = bulkUnconsented
   Object.assign(line, { ingressColo: ingress?.colo ?? null, country: ingress?.country ?? null, continent: ingress?.continent ?? null, hubColo })
   return line
 }

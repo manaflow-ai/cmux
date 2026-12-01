@@ -495,6 +495,10 @@ struct Queues {
     background_since: Option<Instant>,
     /// Queued payload bytes per channel (input and bulk).
     bytes: HashMap<u32, usize>,
+    /// The phone's bulk channels whose data waits for consent on a metered network
+    /// ([`crate::metered`]), and their queued data bytes.
+    consent: std::collections::HashSet<u32>,
+    consent_bytes: usize,
     shutdown: bool,
 }
 
@@ -532,12 +536,14 @@ impl Tier {
     /// The next frame, round robin per channel by bytes: the channel
     /// whose turn it is goes on while its next frame fits what is left of
     /// its [`DATA_CHUNK`]; then the next channel's turn starts (its first
-    /// frame always goes).
-    fn pop(&mut self) -> Option<Frame> {
+    /// frame always goes). A channel whose head frame is `held` (consent
+    /// data on a metered network) is passed over, keeping its place.
+    fn pop(&mut self, held: impl Fn(u32, &Frame) -> bool) -> Option<Frame> {
         if let Some((channel, left)) = self.turn.take() {
             let queue = self.queues.get_mut(&channel).expect("a turn has a queue");
-            let size = queue.front().expect("a turn has a frame").queue_bytes();
-            if size <= left {
+            let head = queue.front().expect("a turn has a frame");
+            if head.queue_bytes() <= left && !held(channel, head) {
+                let size = head.queue_bytes();
                 let frame = queue.pop_front().expect("a turn has a frame");
                 if queue.is_empty() {
                     self.queues.remove(&channel);
@@ -548,7 +554,11 @@ impl Tier {
             }
             self.turns.push_back(channel);
         }
-        let channel = self.turns.pop_front()?;
+        let index = (0..self.turns.len()).find(|index| {
+            let channel = self.turns[*index];
+            !held(channel, self.queues[&channel].front().expect("a turn has a frame"))
+        })?;
+        let channel = self.turns.remove(index)?;
         let queue = self.queues.get_mut(&channel).expect("a turn has a queue");
         let frame = queue.pop_front().expect("a turn has a frame");
         if queue.is_empty() {
@@ -558,6 +568,40 @@ impl Tier {
         }
         Some(frame)
     }
+
+    /// Drop `channel`'s queued data frames, keeping its other frames (its
+    /// close). Returns the bytes dropped.
+    fn drop_data(&mut self, channel: u32) -> usize {
+        let Some(queue) = self.queues.get_mut(&channel) else { return 0 };
+        let mut dropped = 0;
+        queue.retain(|frame| {
+            let data = is_data(frame.kind);
+            if data {
+                dropped += frame.queue_bytes();
+            }
+            !data
+        });
+        if queue.is_empty() {
+            self.queues.remove(&channel);
+            self.turns.retain(|turn| *turn != channel);
+            if self.turn.is_some_and(|(turn, _)| turn == channel) {
+                self.turn = None;
+            }
+        }
+        dropped
+    }
+}
+
+impl Drop for Queues {
+    fn drop(&mut self) {
+        if self.consent_bytes > 0 {
+            crate::metered::dequeued(self.consent_bytes);
+        }
+    }
+}
+
+fn is_data(kind: FrameType) -> bool {
+    matches!(kind, FrameType::Data | FrameType::DeflatedData | FrameType::Sequenced)
 }
 
 enum Next {
@@ -582,6 +626,9 @@ struct Outbox {
     ready: Notify,
     /// Wakes senders waiting for room in their channel's queue.
     room: Notify,
+    /// Consent-channel data bytes written while the phone was metered ([`crate::metered`]).
+    metered_consented: AtomicU64,
+    metered_unconsented: AtomicU64,
 }
 
 impl Outbox {
@@ -598,7 +645,16 @@ impl Outbox {
                 queues.input.push_back(frame);
             }
             Class::Bulk => {
-                *queues.bytes.entry(frame.channel).or_default() += frame.queue_bytes();
+                let channel = frame.channel;
+                if queues.consent.contains(&channel) {
+                    if is_data(frame.kind) {
+                        queues.consent_bytes += frame.queue_bytes();
+                        crate::metered::queued(frame.queue_bytes());
+                    } else if frame.kind == FrameType::Close {
+                        Self::drop_held(queues, channel);
+                    }
+                }
+                *queues.bytes.entry(channel).or_default() += frame.queue_bytes();
                 queues.bulk.push(frame);
             }
             Class::Background => {
@@ -609,6 +665,31 @@ impl Outbox {
                 queues.background.push(frame);
             }
         }
+    }
+
+    /// A consent channel closes while its data is held (a cancelled upload on a metered
+    /// network): its held data is never sent, so the close goes alone.
+    fn drop_held(queues: &mut Queues, channel: u32) {
+        queues.consent.remove(&channel);
+        if crate::metered::bulk_allowed() {
+            return;
+        }
+        let dropped = queues.bulk.drop_data(channel);
+        if dropped > 0 {
+            queues.consent_bytes = queues.consent_bytes.saturating_sub(dropped);
+            crate::metered::dequeued(dropped);
+            if let Some(used) = queues.bytes.get_mut(&channel) {
+                *used = used.saturating_sub(dropped);
+                if *used == 0 {
+                    queues.bytes.remove(&channel);
+                }
+            }
+        }
+    }
+
+    /// Hold `channel`'s data for consent on a metered network (before its open is queued).
+    fn hold_for_consent(&self, channel: u32) {
+        self.lock().consent.insert(channel);
     }
 
     /// Queue without waiting (control frames, open, close). `false` once
@@ -686,9 +767,21 @@ impl Outbox {
         if held && !queues.shutdown {
             return None;
         }
+        let allowed = queues.consent.is_empty() || crate::metered::bulk_allowed();
         let frame = if let Some(frame) = queues.input.pop_front() {
             frame
-        } else if let Some(frame) = Self::pop_bulk(&mut queues) {
+        } else if let Some(frame) = Self::pop_bulk(&mut queues, allowed) {
+            if queues.consent.contains(&frame.channel) && is_data(frame.kind) {
+                let bytes = frame.queue_bytes();
+                queues.consent_bytes = queues.consent_bytes.saturating_sub(bytes);
+                crate::metered::dequeued(bytes);
+                if crate::metered::is_metered() {
+                    let counter = if allowed { &self.metered_consented } else { &self.metered_unconsented };
+                    counter.fetch_add(bytes as u64, Ordering::Relaxed);
+                }
+            } else if frame.kind == FrameType::Close {
+                queues.consent.remove(&frame.channel);
+            }
             frame
         } else if queues.shutdown {
             return Some(Next::Shutdown);
@@ -708,16 +801,27 @@ impl Outbox {
 
     /// The next bulk or background frame: bulk first, unless background
     /// has waited [`BACKGROUND_FLOOR`] (then one background frame, and the
-    /// floor's clock starts again).
-    fn pop_bulk(queues: &mut Queues) -> Option<Frame> {
+    /// floor's clock starts again). While bulk may not go (`allowed` false),
+    /// consent channels' data waits and the rest of bulk goes past it.
+    fn pop_bulk(queues: &mut Queues, allowed: bool) -> Option<Frame> {
         let starved = !queues.background.is_empty()
             && queues.background_since.is_some_and(|since| since.elapsed() >= BACKGROUND_FLOOR);
         let frame = if starved || queues.bulk.is_empty() {
-            let frame = queues.background.pop()?;
+            let frame = queues.background.pop(|_, _| false)?;
             queues.background_since = (!queues.background.is_empty()).then(Instant::now);
             frame
         } else {
-            queues.bulk.pop()?
+            let consent = &queues.consent;
+            let held =
+                |channel: u32, frame: &Frame| !allowed && consent.contains(&channel) && is_data(frame.kind);
+            match queues.bulk.pop(held) {
+                Some(frame) => frame,
+                None => {
+                    let frame = queues.background.pop(|_, _| false)?;
+                    queues.background_since = (!queues.background.is_empty()).then(Instant::now);
+                    frame
+                }
+            }
         };
         Some(frame)
     }
@@ -727,10 +831,16 @@ impl Outbox {
             let ready = self.ready.notified();
             tokio::pin!(ready);
             ready.as_mut().enable();
+            // Held consent data goes once the metered gate opens.
+            let mut gate = crate::metered::subscribe();
+            gate.borrow_and_update();
             if let Some(next) = self.pop(held.load(Ordering::Acquire)) {
                 return next;
             }
-            ready.await;
+            tokio::select! {
+                () = ready => {}
+                _ = gate.changed() => {}
+            }
         }
     }
 
@@ -2155,6 +2265,18 @@ impl Link {
         self.inner.media.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
+    /// Consent-channel bytes this link sent while the phone was metered, with and without the
+    /// person's yes ([`crate::metered`]; the scoreboard's "bulk bytes sent without consent").
+    pub fn metered_bulk_sent(&self) -> crate::metered::MeteredBulkSent {
+        let sum = |pick: fn(&Outbox) -> &AtomicU64| {
+            self.inner.outboxes.iter().map(|outbox| pick(outbox).load(Ordering::Relaxed)).sum()
+        };
+        crate::metered::MeteredBulkSent {
+            consented: sum(|outbox| &outbox.metered_consented),
+            unconsented: sum(|outbox| &outbox.metered_unconsented),
+        }
+    }
+
     pub fn role(&self) -> Role {
         self.inner.role
     }
@@ -2353,6 +2475,9 @@ impl Link {
         };
         let class = Class::of(lane, background);
         let id = self.inner.next_channel.fetch_add(2, Ordering::Relaxed);
+        if self.inner.role == Role::Phone && lane == Lane::Bulk && crate::metered::needs_consent(service) {
+            self.inner.outboxes[stream].hold_for_consent(id);
+        }
         let (tx, rx) = mpsc::channel(CHANNEL_DEPTH);
         let closed = Arc::new(AtomicBool::new(false));
         let inbox = Inbox::new(tx, &self.inner, stream, id);

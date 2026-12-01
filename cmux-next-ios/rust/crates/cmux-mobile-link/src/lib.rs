@@ -50,6 +50,7 @@ pub mod local_dns;
 pub mod local_hub;
 pub mod mailbox_client;
 pub mod media;
+pub mod metered;
 pub mod names;
 pub mod net_return;
 pub mod netcheck;
